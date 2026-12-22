@@ -514,10 +514,97 @@ fn decide_update(
     }
     check_update_scope(value, decision)?;
     decision.evidence = value.evidence.clone();
-    decision.params.status_note = value.status_note.clone();
+    decision.params.status_note = value
+        .status_note
+        .as_deref()
+        .map(orbit_common::security::redaction::redact_all);
     decision.handoff_effects.worker_update = Some(value.clone());
-    decision.state.last_event = "claim_updated".into();
+    if let Some(record) = value.pr_history.as_deref() {
+        use orbit_types::task::{TaskDecision, TaskHistoryEntry};
+        use orbit_types::workflow::{PR_EVIDENCE_FOLLOWUP_EVENT, PR_SECTION_GAP_EVENT};
+
+        let (event, run_id) = match record {
+            TaskDecision::PrEvidenceFollowup(turn) => (PR_EVIDENCE_FOLLOWUP_EVENT, &turn.run_id),
+            TaskDecision::PrSectionGap(gap) => (PR_SECTION_GAP_EVENT, &gap.run_id),
+            _ => return Err(invalid("unsupported PR history decision")),
+        };
+        if decision.claim.phase != ExecutionClaimPhase::Running
+            || decision
+                .state
+                .bound_run
+                .as_ref()
+                .is_none_or(|bound| &bound.run_id != run_id)
+            || value.status.is_some()
+            || value.candidate_resume.is_some()
+        {
+            return Err(stale_claim());
+        }
+        decision.params.append_history.push(
+            TaskHistoryEntry::new(Utc::now(), "system", event)
+                .with_note(decision.params.status_note.take())
+                .with_decision(Some(record.clone())),
+        );
+        decision.history_event = false;
+        decision.state.last_event = event.into();
+    } else if let Some(resume) = &value.candidate_resume {
+        if value.status.is_some() {
+            return Err(invalid("candidate_resume update cannot change task status"));
+        }
+        let verified = verified_claimed_candidate_resume(resume, decision)?;
+        decision.params.status_decision =
+            Some(orbit_types::task::TaskDecision::CandidateResume(verified));
+        decision.state.last_event = orbit_types::task::CANDIDATE_RESUME_EVENT.into();
+    } else {
+        decision.state.last_event = "claim_updated".into();
+    }
     Ok(())
+}
+
+/// Bind a claimed leaf's `candidate_resume` decision to the owner's own claim
+/// and bound-run records, refusing any mismatched run, claim or machine id.
+fn verified_claimed_candidate_resume(
+    resume: &orbit_types::task::CandidateResumeDecision,
+    decision: &ClaimDecision,
+) -> Result<orbit_types::task::CandidateResumeDecision, OrbitError> {
+    if decision.claim.phase != ExecutionClaimPhase::Running {
+        return Err(stale_claim());
+    }
+    let Some(bound) = decision.state.bound_run.as_ref() else {
+        return Err(invalid("claim binding is inconsistent with phase"));
+    };
+    if resume.source_head_sha.trim().is_empty() {
+        return Err(invalid(
+            "candidate_resume decision requires source_head_sha",
+        ));
+    }
+    if resume
+        .run_id
+        .as_deref()
+        .is_some_and(|run_id| run_id != bound.run_id)
+        || resume
+            .claim_id
+            .as_deref()
+            .is_some_and(|claim_id| claim_id != decision.claim.claim_id)
+        || resume
+            .machine_id
+            .as_deref()
+            .is_some_and(|machine_id| machine_id != bound.machine_id)
+    {
+        return Err(invalid(
+            "candidate_resume decision identity does not match bound claim",
+        ));
+    }
+    let mut verified = resume.clone();
+    verified.run_id = Some(bound.run_id.clone());
+    verified.claim_id = Some(decision.claim.claim_id.clone());
+    verified.machine_id = Some(bound.machine_id.clone());
+    verified.source_run_id = verified
+        .source_run_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(str::to_string);
+    Ok(verified)
 }
 
 /// A worker's status change: only a running claim's block settles as a
@@ -588,6 +675,7 @@ fn check_update_scope(
         && (value.evidence != ClaimEvidence::default()
             || value.plan.is_some()
             || value.status_note.is_some()
+            || value.candidate_resume.is_some()
             || value
                 .external_refs
                 .iter()

@@ -30,8 +30,11 @@ pub struct MaterialEvidence {
     pub pilot_feasibility_rules: Option<&'static str>,
 }
 
-/// Only unstarted work carries material worth fingerprinting, and an explicit
-/// no-diff tag opts a task out entirely — by default. The consumer's resolved
+/// Only unstarted work carries material worth fingerprinting, and `no-pilot`
+/// opts a task out on every unforced run. `no-diff-expected` and its alias
+/// `no-diff-needed` opt out only when the `task_pilot` routine triggers the
+/// run: a zero-input non-routine run reaches `Prep::exclude_no_diff` with no
+/// routine provenance and pilots those tags. The consumer's resolved
 /// `eligibility` block narrows or widens that rule [ORB-12745]; every caller
 /// that decides for the same consumer must evaluate the same resolved value.
 pub fn eligible(task: &Task, eligibility: &PreparationEligibility) -> bool {

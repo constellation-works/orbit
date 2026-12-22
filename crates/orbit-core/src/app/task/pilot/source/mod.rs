@@ -2,9 +2,10 @@
 //!
 //! Inspection and deterministic selector validation share one pinned revision
 //! so a newly merged target is not reported as missing when the primary
-//! checkout lags origin. Fetch writes only objects, a short-lived private ref
-//! and (under the shared fetch lock) the remote-tracking ref; the primary
-//! HEAD, index and working files are never aligned or otherwise modified.
+//! checkout lags origin. Fetch writes only objects, a short-lived private ref,
+//! an empty subdirectory that keeps that ref's directory in place, and (under the shared
+//! fetch lock) the remote-tracking ref; the primary HEAD, index and working
+//! files are never aligned or otherwise modified.
 
 mod admission;
 mod git;

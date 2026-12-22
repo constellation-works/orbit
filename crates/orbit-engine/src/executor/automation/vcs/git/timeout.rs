@@ -1,8 +1,9 @@
 use orbit_common::OrbitError;
 use serde_json::Value;
 use std::cell::Cell;
-use std::path::Path;
 use std::time::{Duration, Instant};
+
+pub(crate) use orbit_exec::git::timeout_error as git_timeout_error;
 
 thread_local! {
     pub(super) static GIT_DEADLINE: Cell<Option<Instant>> = const { Cell::new(None) };
@@ -126,7 +127,9 @@ impl Drop for GitTimeoutBudgetGuard {
     }
 }
 
-pub(super) fn command_timeout(args: &[&str]) -> Result<u64, OrbitError> {
+/// Resolve the activity budget and any tighter preparation deadline immediately
+/// before the adapter starts the Git command on this thread.
+pub fn command_timeout(args: &[&str]) -> Result<u64, OrbitError> {
     let timeout = GitTimeoutBudget::current().timeout_for(args);
     GIT_DEADLINE.with(|slot| match slot.get() {
         Some(deadline) => deadline
@@ -153,24 +156,6 @@ fn parse_timeout_ms(value: &Value, field: &str) -> Result<u64, OrbitError> {
         )));
     }
     Ok(ms)
-}
-
-/// Captured Git child result, including timeout vs ordinary failure.
-pub(crate) fn git_timeout_error(
-    current_dir: &Path,
-    args: &[&str],
-    timeout_ms: u64,
-    stderr: &str,
-) -> OrbitError {
-    timeout_recovery_error(
-        timeout_ms,
-        format!(
-            "git {} timed out after {timeout_ms}ms in '{}': {}",
-            args.join(" "),
-            current_dir.display(),
-            stderr.trim()
-        ),
-    )
 }
 
 /// An execution failure caused by a Git deadline, worded by the caller. The

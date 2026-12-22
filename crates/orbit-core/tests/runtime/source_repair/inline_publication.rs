@@ -37,7 +37,7 @@ fn incident() -> (Fixture, JobRun) {
     f.wait(&retry.run_id);
     f.start_actions(&retry.run_id);
     let expired = execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(&f.runtime),
+        &orbit_core::test_support::EngineHost::new(&f.runtime).with_run_id(&retry.run_id),
         "pr_complete",
         &json!({}),
         &json!({"job_run_id":f.source.run_id,"run_id":retry.run_id,
@@ -259,36 +259,6 @@ fn expired_inline_publication_gets_fresh_same_pr_repair() {
         .unwrap();
     assert!(fresh.step_states.is_empty());
     assert!(fresh.completion_deadlines.is_empty());
-    let audit = [&retry, &inherited]
-        .iter()
-        .map(|member| {
-            orbit_core::runtime::list_v2_audit_events(
-                f.runtime.stored(),
-                orbit_store::contract::V2AuditEventFilter {
-                    workspace_id: f.runtime.base().workspace_id().unwrap(),
-                    run_id: Some(member.run_id.clone()),
-                    ..Default::default()
-                },
-            )
-            .unwrap()
-            .into_iter()
-            .map(|row| row.payload_json)
-            .collect::<Vec<_>>()
-        })
-        .collect::<Vec<_>>();
-    use std::io::Write;
-    writeln!(
-        std::io::stderr(),
-        "inline-completion-lineage-evidence: {}",
-        json!({
-        "source_run":f.source,"source_state":original,
-        "grant_run":retry,"grant_state":retry_before,
-        "inherited_run":inherited,"inherited_state":inherited_before,
-        "grant_history":task::get_task_history(f.runtime.stored(), &f.task).unwrap().into_iter()
-            .filter(|entry|entry.event == "pr_auto_fix_out_of_run").collect::<Vec<_>>(),
-        "audit":audit,"inspection":inspection,"fresh_input":admitted})
-    )
-    .expect("fixture lineage evidence");
     for field in [
         "request_key",
         "diagnosis",

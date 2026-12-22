@@ -271,7 +271,7 @@ fn admission_reuses_an_explicit_assessment_off_the_scan_page() {
         },
     )
     .unwrap();
-    let routine = pilot_routine();
+    let routine = workspace.seed_task_pilot_routine();
     let now = Utc::now();
     let observed = evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
     let members = observed.state.unwrap().members.unwrap();
@@ -329,6 +329,24 @@ fn discover(workspace: &Workspace) -> Value {
     )
 }
 
+fn discover_as_task_pilot(workspace: &Workspace) -> Value {
+    let routine = workspace.seed_task_pilot_routine();
+    let run = workspace
+        .jobs
+        .insert_job_run("task_pilot_pipeline", 1, Utc::now(), None, None)
+        .unwrap();
+    let mut state = PipelineState::new(run.run_id.clone(), run.job_id, json!({}));
+    state.trigger = Some(orbit_types::workflow::JobRunTrigger::routine(
+        &routine.name,
+        "2026-12-01T00:00:00Z",
+    ));
+    orbit_core::app::run::write_run_state(workspace.runtime.stored(), &run.run_id, &state).unwrap();
+    workspace.action(
+        "prepare_task_pilot",
+        json!({"workspace_path": workspace.repo, "base_branch": "main", "run_id": run.run_id}),
+    )
+}
+
 fn edit_description_and_tags(workspace: &Workspace, task_id: &str, tags: &[&str]) {
     orbit_core::adapter::tool_execution::run_tool(
         &workspace.runtime,
@@ -349,19 +367,39 @@ fn stale_scoped_no_diff_task_is_excluded_while_eligible_stale_task_is_selected()
     apply_explicit_pilot_assessment(&workspace, &eligible, false);
     edit_description_and_tags(&workspace, &excluded.id, &["no-diff-expected"]);
     edit_description_and_tags(&workspace, &eligible.id, &[]);
-    let discovered = discover(&workspace);
-    assert_eq!(discovered["task_ids"], json!([eligible.id]), "{discovered}");
+    // Routine discovery skips the `no-diff-expected` task as `no_diff_task`,
+    // while non-routine discovery selects both stale tasks.
+    let routine_discovered = discover_as_task_pilot(&workspace);
     assert_eq!(
-        discovered["excluded_by_reason"]["no_diff_task"], 1,
-        "{discovered}"
+        routine_discovered["task_ids"],
+        json!([eligible.id]),
+        "{routine_discovered}"
+    );
+    assert_eq!(
+        routine_discovered["excluded_by_reason"]["no_diff_task"], 1,
+        "{routine_discovered}"
     );
     assert!(
-        discovered["excluded"]
+        routine_discovered["excluded"]
             .as_array()
             .unwrap()
             .iter()
             .any(|entry| entry["task_id"] == excluded.id && entry["reason"] == "no_diff_task"),
-        "{discovered}"
+        "{routine_discovered}"
+    );
+
+    let non_routine_ws = Workspace::new();
+    let nr_no_diff = non_routine_ws.task("stale no-diff non-routine");
+    let nr_eligible = non_routine_ws.task("stale eligible non-routine");
+    apply_explicit_pilot_assessment(&non_routine_ws, &nr_no_diff, false);
+    apply_explicit_pilot_assessment(&non_routine_ws, &nr_eligible, false);
+    edit_description_and_tags(&non_routine_ws, &nr_no_diff.id, &["no-diff-expected"]);
+    edit_description_and_tags(&non_routine_ws, &nr_eligible.id, &[]);
+    let non_routine = discover(&non_routine_ws);
+    assert_eq!(
+        non_routine["task_ids"],
+        json!([nr_no_diff.id, nr_eligible.id]),
+        "{non_routine}"
     );
 }
 
@@ -950,7 +988,7 @@ fn held_warning_keeps_one_decision_until_explicit_decision_repilot() {
     let task = workspace.task("held warning stays quiet");
     apply_explicit_pilot_assessment(&workspace, &task, true);
     let triage = task::record_pilot_warning_triage(
-        workspace.runtime.stored(),
+        workspace.runtime.host(),
         &PilotWarningTriageRequest {
             task_id: task.id.clone(),
             requested_by: "codex".into(),
@@ -1088,7 +1126,7 @@ fn held_warning_report_records_concise_triage_and_preserves_decision() {
     let task = workspace.task("reported held warning");
     apply_explicit_pilot_assessment(&workspace, &task, true);
     let triage = task::record_pilot_warning_triage(
-        workspace.runtime.stored(),
+        workspace.runtime.host(),
         &PilotWarningTriageRequest {
             task_id: task.id.clone(),
             requested_by: "codex".into(),
@@ -1181,7 +1219,7 @@ fn held_warning_triage_does_not_raise_approval_alongside_plugin_decision() {
         .unwrap();
 
     let triage = task::record_pilot_warning_triage(
-        workspace.runtime.stored(),
+        workspace.runtime.host(),
         &PilotWarningTriageRequest {
             task_id: task.id.clone(),
             requested_by: "codex".into(),

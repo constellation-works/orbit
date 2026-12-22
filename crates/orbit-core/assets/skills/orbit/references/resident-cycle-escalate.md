@@ -35,14 +35,13 @@ large with no precedent — escalate, and keep working on whatever the question
 does not block. Otherwise decide, record, and leave it awaiting veto.
 
 Security policy and the disposition of a security finding stay with the
-operator. For a decision covered by consensus policy, a seated cycle raises
-on its own mandate using `gate: "consensus_decision"` and the configured
-tags. A seated cycle may answer its addressed peer requests. See
-[Resident consensus requests](tool-surface-decisions.md#resident-consensus-requests).
+operator, as do `irreversible` and `spend` decisions: raise them on a separate
+related human-crew task. A config change, an auto-task definition and store GC
+are acts: see [Acts](resident-cycle-authority.md#acts).
 
-Use a separate human-crew task for an ordinary operator escalation outside
-consensus policy, including a security choice on a machine-owned repair (leave
-that repair on its assigned crew; raising on it is refused).
+Use a separate human-crew task for an ordinary operator escalation, including a
+security choice on a machine-owned repair (leave that repair on its assigned
+crew; raising on it is refused).
 
 When the denied tool and targets are already known at first escalation (e.g.,
 disposing of `pilot_already_landed` proposals with `orbit.task.update`, or

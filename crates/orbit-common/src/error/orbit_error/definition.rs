@@ -4,12 +4,12 @@ use thiserror::Error;
 use super::serde::*;
 use crate::error::{
     ArtifactOrigin, CandidateAbsorbed, ClaimRefusalKind, DecisionRefusalCode,
-    DependencyNotDelivered, ForceOverridableRefusal, ForgePushHoldFailure, FrictionNotLocal,
-    HostRegistryCode, NotFoundKind, NoticeRefusalCode, PrivateVcsFailure, RecoverableVcsConflict,
-    RemoteToolCode, ResidentCheckpointRefused, RunBindingRefusalCode, SourceRepairAuthorityRefusal,
-    SourceRepairRunStateRefusal, SqliteContention, StorageLayer, TaskPilotRefusalCode,
-    UnknownWorkspaceSelector, UpgradeAdmissionRefusal, WorkflowEvidenceUnavailable,
-    WorkspaceClaimHeld,
+    DependencyNotDelivered, FileLockTimeout, ForceOverridableRefusal, ForgePushHoldFailure,
+    FrictionNotLocal, HostRegistryCode, NotFoundKind, NoticeRefusalCode, PrivateVcsFailure,
+    RecoverableVcsConflict, RemoteToolCode, ResidentCheckpointRefused, RunBindingRefusalCode,
+    SourceRepairAuthorityRefusal, SourceRepairRunStateRefusal, SqliteContention, StorageLayer,
+    TaskPilotRefusalCode, UnknownWorkspaceSelector, UpgradeAdmissionRefusal,
+    WorkflowEvidenceUnavailable, WorkspaceClaimHeld,
 };
 use crate::governance::authorization::AuthorizationDenial;
 
@@ -19,6 +19,10 @@ use crate::governance::authorization::AuthorizationDenial;
 /// `requeue_reason_required` contract.
 pub const REQUEUE_REASON_REQUIRED_MESSAGE: &str =
     "requeue needs a reason; it is recorded with the decision";
+
+/// Reader-facing message when a custom pull request reader implements only
+/// status observation.
+pub(super) const PR_READER_STATUS_ONLY_MESSAGE: &str = "PR reader supports status only";
 
 const _: () = assert!(
     std::mem::size_of::<OrbitError>() <= 128,
@@ -151,6 +155,19 @@ pub enum OrbitError {
         /// Stable refusal classification for transport and audit.
         code: RunBindingRefusalCode,
         /// Reader-facing explanation of the refusal.
+        message: String,
+    },
+    /// A caller's call key was already claimed for a call in the same run and
+    /// workspace, so this call did not run. Never retryable: the first call
+    /// is the account of that key.
+    #[error("{message}")]
+    CallKeyClaimed {
+        /// Whether this request named the same tool and input as the call
+        /// that claimed the key; otherwise the key is bound to another call.
+        reused: bool,
+        /// The execution id of the call that claimed the key.
+        execution_id: String,
+        /// Reader-facing explanation, naming that call and its state.
         message: String,
     },
     /// The owner's pull request contract differs from this executor's build.
@@ -329,6 +346,16 @@ pub enum OrbitError {
         serialize_with = "serialize_footprint_unavailable"
     )]
     FootprintUnavailable(String),
+    /// A source-inspection checkout's bounded full-ancestry fetch timed out
+    /// before the provider started. Retains its typed hold identity across the
+    /// engine/core boundary so run finalization holds the run for later
+    /// admission instead of failing it.
+    #[error("{0}")]
+    #[serde(
+        rename = "Execution",
+        serialize_with = "serialize_footprint_unavailable"
+    )]
+    SourceInspectionFetchTimeout(String),
     /// Executable-generation admission refused an operation. Displays and
     /// serializes exactly as [`Self::Execution`]; callers select clock handling
     /// by the refusal kind, never from its message.
@@ -344,6 +371,9 @@ pub enum OrbitError {
     DeliveryRefused {
         /// Typed decision governing whether delivery enters a hold.
         refusal: orbit_types::workflow::DeliveryRefusal,
+        /// Optional detail for the held step.
+        #[serde(skip)]
+        cause: Option<orbit_types::workflow::HeldStepCause>,
         /// Reader guidance describing the failed delivery condition.
         message: String,
     },
@@ -457,7 +487,7 @@ pub enum OrbitError {
     /// Structured lock and holder fields let callers diagnose contention
     /// without parsing the display message.
     #[error("{0}")]
-    FileLockTimeout(Box<crate::fs::io::FileLockTimeout>),
+    FileLockTimeout(Box<FileLockTimeout>),
     /// A persistence operation failed without a narrower typed storage cause.
     #[error("store error: {0}")]
     Store(String),
@@ -741,4 +771,10 @@ pub enum OrbitError {
     #[error("invalid input: {}", .0.message)]
     #[serde(untagged, serialize_with = "serialize_resident_checkpoint_refused")]
     ResidentCheckpointRefused(Box<ResidentCheckpointRefused>),
+    /// A custom pull request reader implements only status observation.
+    /// Displays, reports and serializes identically to [`Self::Execution`];
+    /// callers branch on this variant alone, never on message text (STD-02 §R10).
+    #[error("execution failed: {PR_READER_STATUS_ONLY_MESSAGE}")]
+    #[serde(untagged, serialize_with = "serialize_pr_reader_status_only")]
+    PrReaderStatusOnly,
 }

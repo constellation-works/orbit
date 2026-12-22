@@ -492,7 +492,8 @@ fn json_field_name(field: &Field) -> &str {
 ///
 /// The JSONL layer is installed immediately but opens the file only on the
 /// first event. Path resolution reads environment variables only; it does
-/// not walk the log directory or parse `config.toml`.
+/// not walk the log directory or parse `config.toml`. Beside a run's broker
+/// the run's host owns the feed, and no JSONL layer is installed.
 pub fn init_default_subscriber(env: &crate::Env, default_filter: &str) {
     init_subscriber_with_file_filter(env, default_filter, default_filter);
 }
@@ -509,12 +510,15 @@ pub fn init_subscriber_with_file_filter(
     stderr_default: &str,
     file_default: &str,
 ) {
+    if run_host_owns_jsonl_feed(env) {
+        init_stderr_subscriber(env, stderr_default);
+        return;
+    }
     let stderr_layer = fmt::layer()
         .with_writer(io::stderr)
         .with_ansi(stderr_ansi_enabled(env))
         .fmt_fields(RedactingFields::default())
         .with_filter(env_filter(env, stderr_default));
-
     match global_jsonl_log_path(env) {
         Ok(path) => {
             let (file_layer, guards) = split_jsonl_layer_at_path(&path, agent_write_gate(env));
@@ -533,6 +537,22 @@ pub fn init_subscriber_with_file_filter(
             emit_log_init_warning(&err.to_string());
         }
     }
+}
+
+/// Install the stderr layer alone, for a process whose JSONL feed another
+/// process owns: nothing here resolves, opens or rotates a log file.
+/// `RUST_LOG`, when set and valid, overrides `stderr_default`.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the subscriber owns its stderr writer"
+)]
+pub fn init_stderr_subscriber(env: &crate::Env, stderr_default: &str) {
+    let stderr_layer = fmt::layer()
+        .with_writer(io::stderr)
+        .with_ansi(stderr_ansi_enabled(env))
+        .fmt_fields(RedactingFields::default())
+        .with_filter(env_filter(env, stderr_default));
+    let _ = Registry::default().with(stderr_layer).try_init();
 }
 
 /// Drain the JSONL writer's queue to disk and stop its worker.
@@ -601,8 +621,8 @@ fn stderr_ansi_enabled(env: &crate::Env) -> bool {
 
 /// Roll and prune the global JSONL feed.
 ///
-/// Call from long-lived processes (`orbit mcp serve`, `orbit sweep` /
-/// `orbit clock tick`, `orbit web serve`) so archives are reaped even when
+/// Call from long-lived processes (`orbit mcp serve`, `orbit clock tick`,
+/// `orbit web serve`) so archives are reaped even when
 /// the active file is within budget. Short-lived commands skip this and
 /// only rotate on first JSONL write when a single `metadata()` check shows
 /// the active file is oversized.
@@ -673,6 +693,20 @@ pub fn global_jsonl_log_path(env: &crate::Env) -> io::Result<PathBuf> {
     Ok(orbit_root.join("state").join("logs").join("orbit.jsonl"))
 }
 
+/// Whether this process runs beside a run's broker and would write that run's
+/// host feed. The host owns the feed then, and the process's sandbox cannot
+/// write it, so only stderr is installed. A command an explicit root diverts
+/// to its own feed keeps that feed.
+fn run_host_owns_jsonl_feed(env: &crate::Env) -> bool {
+    if env.orbit_plugin_broker().is_none() {
+        return false;
+    }
+    !matches!(
+        (managed_registry_root(env), explicit_log_root(env)),
+        (Ok(Some(managed)), Ok(Some(explicit))) if !log_paths_equivalent(&explicit, &managed)
+    )
+}
+
 /// Resolve the registry root carried by an Orbit-managed child. The run ID is
 /// part of the trust boundary: an inherited locator without it must not
 /// redirect ordinary commands' logs.
@@ -708,7 +742,7 @@ fn managed_registry_root(env: &crate::Env) -> io::Result<Option<PathBuf>> {
 /// managed context, so unmanaged invocations never reach this diversion and
 /// keep their ordinary home feed (the friction-tracing fixture depends on
 /// that). `--root` is global and may appear after a subcommand (e.g.
-/// `orbit sweep --root …`), so the whole argv is scanned for its first
+/// `orbit clock tick --root …`), so the whole argv is scanned for its first
 /// occurrence, mirroring `plugin_root_override` in `orbit-cli`; scanning
 /// stops at `--`, after which `--root` belongs to a child command.
 fn explicit_log_root(env: &crate::Env) -> io::Result<Option<PathBuf>> {

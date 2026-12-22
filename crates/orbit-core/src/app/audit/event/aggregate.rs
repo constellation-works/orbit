@@ -27,6 +27,9 @@ pub fn audit_event_stats(
     let durations = audit.durations(since.as_ref(), tool.as_deref())?;
 
     let p95_duration_ms = compute_p95(&durations);
+    let caller_reports = snapshot
+        .caller_report()
+        .count(since.as_ref(), tool.as_deref())?;
 
     Ok(AuditStats {
         total,
@@ -36,6 +39,7 @@ pub fn audit_event_stats(
         avg_duration_ms,
         p95_duration_ms,
         max_duration_ms,
+        caller_reports,
     })
 }
 
@@ -92,13 +96,31 @@ pub fn audit_policy_denial_stats(
     rt: &Stored,
     since: Option<&DateTime<Utc>>,
 ) -> Result<AuditPolicyDenialStats, OrbitError> {
+    audit_policy_denial_stats_for_tool(rt, since, None)
+}
+
+/// Shared policy-denial population, optionally narrowed to one stored
+/// operation name so `Command::Stats --tool` describes the same population
+/// as the totals above it.
+///
+/// The authorization row names its operation in `target_id` on every surface,
+/// and a governed tool's operation ID *is* its tool name, so an exact match on
+/// the normalized filter selects that operation's denials. Without the filter
+/// the whole store is in scope.
+pub fn audit_policy_denial_stats_for_tool(
+    rt: &Stored,
+    since: Option<&DateTime<Utc>>,
+    tool: Option<&str>,
+) -> Result<AuditPolicyDenialStats, OrbitError> {
     use orbit_store::contract::V2AuditEventFilter;
     use orbit_types::workflow::activity_job::{
         V2_DENIAL_EVENT_TYPES, V2_EVENT_TYPE_FS_CALL_DENIED, V2_EVENT_TYPE_STEP_DENIED,
     };
 
-    let mut operations: BTreeMap<String, i64> =
-        audit_denials_by_operation(rt, since)?.into_iter().collect();
+    let mut operations: BTreeMap<String, i64> = audit_denials_by_operation(rt, since)?
+        .into_iter()
+        .filter(|(operation, _)| tool.is_none_or(|target| operation == target))
+        .collect();
     let sql_denied = operations.values().sum();
     let mut v2_denied = 0;
     const PAGE: usize = 1000;
@@ -131,6 +153,9 @@ pub fn audit_policy_denial_stats(
                         .unwrap_or("unknown")
                         .to_string()
                 };
+                if tool.is_some_and(|target| operation != target) {
+                    continue;
+                }
                 *operations.entry(operation).or_default() += 1;
                 v2_denied += 1;
             }

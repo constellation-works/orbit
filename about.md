@@ -7,6 +7,7 @@ status: active
 stack: Rust
 gate: pr
 agents: "—"
+created_date: 2026-07-18
 ---
 
 # orbit — codebase card

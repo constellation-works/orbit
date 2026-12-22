@@ -7,7 +7,10 @@ use serde_json::Value;
 use std::path::Path;
 
 use crate::adapter::command::ToolEntryPoint;
-use crate::app::plugin::{global_only_config, global_only_config_with_env};
+use crate::adapter::command::dispatch::{
+    GlobalToolCall, execute_global_plugin_dispatch, host_global_plugin_registry,
+};
+use crate::app::plugin::global_only_config;
 use crate::runtime::plugin::discovery::{self, PluginCliGroup};
 use crate::unit::store_opener::StoreOpener;
 
@@ -48,13 +51,10 @@ pub fn execute_global_plugin_tool(
     entry_point: ToolEntryPoint,
     session_context: ToolSessionContext,
 ) -> Result<Value, OrbitError> {
-    let config = global_only_config_with_env(env, global_root)?;
-    let store = opener.open_read_only(&config.persistence.audit_db)?;
-    let (registry, _load) = discovery::host_plugin_registry(global_root, &store, &config.plugins)?;
-    drop(store);
-    crate::adapter::command::dispatch::execute_global_plugin_dispatch(
+    let registry = host_global_plugin_registry(env, opener, global_root)?;
+    execute_global_plugin_dispatch(
         env,
-        crate::adapter::command::dispatch::GlobalToolCall {
+        GlobalToolCall {
             opener,
             global_root,
             name,

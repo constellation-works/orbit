@@ -75,7 +75,7 @@ A cron or interval definition that missed several slots files one make-up task.
 |---|---|---|
 | `title` | Required | Title. |
 | `description` | Empty | Body. `--body` on the CLI. |
-| `acceptance_criteria` | None | One string per criterion. `--criterion`, repeatable. |
+| `acceptance_criteria` | None | One string per criterion. `--acceptance-criteria`, repeatable. |
 | `task_type` | `chore` | `feature`, `bug`, `refactor` or `chore`. `--type`. |
 | `tags` | None | Extra tags. `--tag`, repeatable. |
 | `required_tools` | None | Exact tool names copied onto the task. `--required-tools`. An unknown name, or one the implementing activity disallows beyond any grant, fails when the definition is saved. |
@@ -158,7 +158,7 @@ completion:
 |---|---|
 | `contract` | Required. `release-readiness/v1` is the only value a job step can require. |
 | `adapter` | Required. The name of the workspace script that judges the evidence. |
-| `form` | Required. A label passed to the adapter and echoed back in its verdict. Orbit does not judge the label itself, but the label decides what the trusted input holds: only `form: release-prep` loads the pinned `trusted.release_survey` facts described below; every other form leaves `release_survey` null. |
+| `form` | Required. A label passed to the adapter and echoed back in its verdict. Orbit does not judge the label itself, but the label decides what the trusted input holds: `form: release-prep` and `form: security-review` load the pinned `trusted.release_survey` facts, and `form: security-review` also loads `trusted.security_baseline`; every other form leaves both null. |
 | `evidence_artifact` | Required. Relative path of the manifest the task must attach. |
 | `max_age_minutes` | Required, positive. How long a later step may rely on an accepted result. |
 | `read_task_tags` | Optional. Tags whose tasks the owner reads back for the adapter. |
@@ -169,14 +169,16 @@ completion:
 | Key | Holds |
 |---|---|
 | `schema_version`, `contract`, `form` | `1` and the definition's contract and form. |
-| `trusted` | Owner-recorded `workspace_id`, `definition`, `definition_digest`, `task_id`, `run_id`, `source_revision`, `completed_at`, `execution_machine`, `release_survey` and `artifact_authority`. |
+| `trusted` | Owner-recorded `workspace_id`, `definition`, `definition_digest`, `task_id`, `run_id`, `source_revision`, `completed_at`, `execution_machine`, `release_survey`, `security_baseline` and `artifact_authority`. |
 | `evidence.manifest` | The task's candidate manifest, shown below. |
 | `evidence.artifacts` | Per listed path: its `sha256` and `json`, the parsed value or `null` when the bytes are not JSON. |
 | `tasks` | Owner-verified task facts under `bound`, `spawned`, `tagged` and `referenced`. |
 
 `trusted.artifact_authority` holds one entry per listed evidence path that the owner stamped with a trusted writer class: `system` for Orbit's own machinery, or `operator` for a human operator surface outside any agent run. Each entry carries that `writer` class and the `sha256` digest it covers. An agent-attached artifact has no entry, whatever its content claims. Evidence content cannot authenticate itself, so validate provenance against these entries rather than against producer fields inside the evidence.
 
-`trusted.release_survey` holds pinned survey facts only when `form` is `release-prep`: the latest reachable tag, the pinned revision as `head`, the surveyed commit SHAs, and the `breaking` classification from owner task records, all read from Git at the pinned revision and the owner's task board without consulting candidate evidence. For every other form it is null.
+`trusted.release_survey` holds pinned survey facts when `form` is `release-prep` or `security-review`: `latest_tag`, `latest_tag_revision`, the pinned revision as `head`, the surveyed commit SHAs (`commits`), and the `breaking` classification from owner task records, all read from Git at the pinned revision and the owner's task board without consulting candidate evidence. For every other form it is null.
+
+`trusted.security_baseline` holds the prior accepted review when `form` is `security-review` (`kind`, `revision`, `task_id`, `related` and `commits` since that revision), or null when no prior accepted result exists or for any other form.
 
 **The task.** The job step adds a **Required evidence** block to its task with the binding values. Before finishing, the agent attaches the evidence files and then this manifest, at the `evidence_artifact` path, with `orbit.task.artifact` action `put`:
 

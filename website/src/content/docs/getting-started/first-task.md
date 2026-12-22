@@ -56,7 +56,7 @@ your agent to ship the task starts the same run.
 
 A second agent reviews the change when `review.timing` is on.
 `orbit workspace init` sets it to `before_landing` for a pull-request
-workspace when `luna`, `haiku`, or `muse-spark` is enabled, and to `off`
+workspace when `luna`, `haiku`, or `muse-ember` is enabled, and to `off`
 otherwise. [Review layers](/concepts/tasks/#review-layers) explains the
 choices.
 

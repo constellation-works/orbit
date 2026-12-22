@@ -17,6 +17,8 @@ mod ci_evidence;
 mod code_scanning;
 mod crew_assignment;
 mod desktop;
+mod finding_verification;
+mod landing_repair;
 mod publication;
 mod record;
 mod recovery;
@@ -44,6 +46,16 @@ pub use crew_assignment::{
     CrewAssignmentState, RecordedCrewAssignment,
 };
 pub use desktop::{DesktopMutationReceipt, DesktopMutationReceiptError};
+pub use finding_verification::{
+    FINDING_VERIFICATION_ACTOR, FINDING_VERIFICATION_SCHEMA_VERSION, FINDING_VERIFIED_EVENT,
+    FindingEvidence, FindingRejection, FindingVerdict, FindingVerification, RejectionReason,
+    VerdictConfidence, VerdictSource, VerifierVerdict,
+};
+pub use landing_repair::{
+    CandidateResumeDecision, CandidateResumeOutcome, CandidateResumeTrigger, ClaimCandidateKept,
+    LandingRepairEvidence, LandingRepairLink, LandingRepairLinkStatus,
+    MAX_LANDING_REPAIR_CAUSE_CHARS, bounded_landing_repair_cause, correlate_landing_repairs,
+};
 pub use publication::{
     PublicationHistoryError, PublicationProofContainer, PublicationProofValue,
     PublicationPushCheckpoint, PublicationPushDecision, PublicationPushPerformed,
@@ -51,6 +63,7 @@ pub use publication::{
 };
 pub use record::{
     FINAL_RECOVERY_DECIDED_EVENT, JobStepInvocation, PILOT_ADMISSION_DECIDED_EVENT, TaskDecision,
+    UnknownTaskDecision,
 };
 pub use recovery::{
     PilotAdmissionOperatorRecord, PilotAdmissionRecordRefusal, PilotAdmissionVerdict,
@@ -60,18 +73,18 @@ pub use request::{
     ACCEPT_FINDINGS_ANSWER_ID, ACT_ALLOW_ACTOR, ACT_COUNCIL_ACTOR, ACT_COUNCIL_APPROVE,
     ACT_COUNCIL_BALLOT_EVENT, ACT_COUNCIL_DECLINE, ACT_COUNCIL_JOB, ACT_COUNCIL_PASS_UP,
     ACT_COUNCIL_SEATED_EVENT, ACT_COUNCIL_VERDICTS, ActAllowCitation, ActApproval, ActCouncil,
-    ActCouncilBallot, ActCouncilMember, ActCouncilState, CONSENSUS_CALL_APPROVE,
-    CONSENSUS_CALL_DECLINE, ConsensusResolutionSource, CouncilRuns, DECISION_ANSWERED_EVENT,
-    DECISION_APPLIED_EVENT, DECISION_APPLY_UNKNOWN_GRACE_SECS, DECISION_DIGEST_EXPIRY_WINDOW_HOURS,
-    DECISION_MODEL_CONFIRMED_EVENT, DECISION_REOPENED_EVENT, DECISION_REQUESTED_EVENT,
-    DECISION_SUPERSEDED_EVENT, DECISION_TOKEN_CONSUMED_EVENT, DECISION_WITHDRAWN_EVENT,
-    DEFAULT_DECISION_REQUEST_TTL_HOURS, DecisionAct, DecisionActApply, DecisionActBinding,
-    DecisionActInput, DecisionActRow, DecisionActState, DecisionAction, DecisionAnswer,
-    DecisionApplied, DecisionApplyOutcome, DecisionApplyProvenance, DecisionApplyRecord,
-    DecisionApplyState, DecisionBinding, DecisionGate, DecisionHistoryProjection, DecisionOption,
-    DecisionOptionError, DecisionOptionInput, DecisionRequest, DecisionRequestState,
-    DecisionResolution, DecisionRewrite, DecisionRiskTier, DecisionSummaryAnswer,
-    DecisionSummaryRow, FREE_FORM_ACT_KIND, FREE_FORM_COMMAND_MAX_CHARS,
+    ActCouncilBallot, ActCouncilMember, ActCouncilState, BallotCheck, CONSENSUS_CALL_APPROVE,
+    CONSENSUS_CALL_DECLINE, ConsensusResolutionSource, CouncilBallot, CouncilPanel, CouncilRuns,
+    DECISION_ANSWERED_EVENT, DECISION_APPLIED_EVENT, DECISION_APPLY_UNKNOWN_GRACE_SECS,
+    DECISION_DIGEST_EXPIRY_WINDOW_HOURS, DECISION_MODEL_CONFIRMED_EVENT, DECISION_REOPENED_EVENT,
+    DECISION_REQUESTED_EVENT, DECISION_SUPERSEDED_EVENT, DECISION_TOKEN_CONSUMED_EVENT,
+    DECISION_WITHDRAWN_EVENT, DEFAULT_DECISION_REQUEST_TTL_HOURS, DecisionAct, DecisionActApply,
+    DecisionActBinding, DecisionActInput, DecisionActRow, DecisionActState, DecisionAction,
+    DecisionAnswer, DecisionApplied, DecisionApplyOutcome, DecisionApplyProvenance,
+    DecisionApplyRecord, DecisionApplyState, DecisionBinding, DecisionGate,
+    DecisionHistoryProjection, DecisionOption, DecisionOptionError, DecisionOptionInput,
+    DecisionRequest, DecisionRequestState, DecisionResolution, DecisionRewrite, DecisionRiskTier,
+    DecisionSummaryAnswer, DecisionSummaryRow, FREE_FORM_ACT_KIND, FREE_FORM_COMMAND_MAX_CHARS,
     FREE_FORM_DEFAULT_TIMEOUT_SECONDS, FREE_FORM_MAX_TIMEOUT_SECONDS, FreeFormAct,
     MAX_DECISION_ACTS, MODEL_ANSWER_ACTOR, MODEL_ANSWER_CONFIRM, MODEL_ANSWER_VETO,
     MachineApproval, ModelAnswerCitation, ModelAnswerConfirmation, ModelAnswerEnablement,

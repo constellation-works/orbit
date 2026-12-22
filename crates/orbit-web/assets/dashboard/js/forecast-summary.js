@@ -621,6 +621,14 @@ function genericHoldReason(text) {
   return `${head}${GENERATED_SHIP_COMMAND.replace("`orbit run ship <id>`", `\`orbit run ship\` and ${OWN_TASK_ID}`)}`;
 }
 
+// A held row's reason. A scheduled start reads as its calendar day on the
+// dashboard clock, the wording the Forecast table and the dock use, so tasks
+// that start the same day share one reason. An excluded hold keeps its text.
+function holdReason(hold) {
+  if (hold.kind === "scheduled") return `starts ${hold.starts_at ? formatDate(hold.starts_at) : "later"}`;
+  return genericHoldReason(hold.detail || hold.reason || "held outside the drain");
+}
+
 // Held rows grouped by kind and reason, in first-seen order: each reason once,
 // the tasks that share it listed under it by ID and title.
 function drainScopeGroups(held) {
@@ -628,7 +636,7 @@ function drainScopeGroups(held) {
   for (const row of held) {
     const hold = row.drain_hold;
     const kind = hold.kind === "scheduled" ? "Scheduled" : "Excluded";
-    const reason = genericHoldReason(hold.detail || hold.reason || "held outside the drain");
+    const reason = holdReason(hold);
     const key = `${kind}\u0000${reason}`;
     if (!groups.has(key)) groups.set(key, { kind, reason, tasks: [] });
     groups.get(key).tasks.push({ id: row.id, title: row.title || "Untitled task" });

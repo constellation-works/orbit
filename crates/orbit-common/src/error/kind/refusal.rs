@@ -297,7 +297,7 @@ pub enum DecisionRefusalCode {
     PluginUnavailable,
     /// This runtime does not own coordination writes for the task.
     HostNotOwner,
-    /// A resident's consensus text names a crew, model or provider.
+    /// A council member's ballot text names a crew, model or provider.
     SeatIdentityInText,
 }
 
@@ -439,9 +439,8 @@ pub enum TaskPilotRefusalCode {
     DeliveryRunning,
     /// This checkout is a replica; the owner machine pilots.
     ReplicaCheckout,
-    /// The task is tagged `no-diff-expected`, `no-diff-needed` or `no-pilot`:
-    /// its result lies outside the repository or an operator skipped its
-    /// pilot, so only a forced request pilots it.
+    /// The task is tagged `no-pilot` (or `no-diff-expected` / `no-diff-needed`
+    /// in a `task_pilot` routine run), so only a forced request pilots it.
     NoDiffTask,
 }
 

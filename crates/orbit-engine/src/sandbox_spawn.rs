@@ -124,6 +124,15 @@ impl SpawnedChild {
 pub(crate) fn prepare_sandbox_for_dispatch(
     sandbox: Option<&ResolvedSandbox>,
 ) -> Result<PreparedSandbox<'_>, SpawnError> {
+    prepare_sandbox_for_dispatch_with_macos_availability(sandbox, sandbox_exec_available())
+}
+
+/// `prepare_sandbox_for_dispatch` with the macOS wrapper probe supplied by
+/// the caller, so the metadata decision is testable on any host OS.
+pub(crate) fn prepare_sandbox_for_dispatch_with_macos_availability<'a>(
+    sandbox: Option<&'a ResolvedSandbox>,
+    macos_sandbox_exec_available: bool,
+) -> Result<PreparedSandbox<'a>, SpawnError> {
     match sandbox {
         Some(sandbox) if sandbox.kind == ExecutorSandboxKind::Off => Ok(PreparedSandbox {
             effective: None,
@@ -141,7 +150,7 @@ pub(crate) fn prepare_sandbox_for_dispatch(
         }
         Some(sandbox)
             if sandbox.kind == ExecutorSandboxKind::MacosSandboxExec
-                && !sandbox_exec_available() =>
+                && !macos_sandbox_exec_available =>
         {
             let unavailable = sandbox_exec_unavailable_message();
             if !sandbox.allow_fallback {
@@ -160,6 +169,18 @@ pub(crate) fn prepare_sandbox_for_dispatch(
                     trusted_wrapper: Some(orbit_exec::sandbox_exec_program_for_audit().to_string()),
                     probe_outcome: Some(unavailable),
                     write_enforcement: "write_delegated".to_string(),
+                    read_enforcement: "read_delegated".to_string(),
+                },
+            })
+        }
+        Some(sandbox) if sandbox.kind == ExecutorSandboxKind::MacosSandboxExec => {
+            Ok(PreparedSandbox {
+                effective: Some(sandbox),
+                metadata: SandboxDispatchMetadata {
+                    backend: Some(sandbox.kind.as_str().to_string()),
+                    trusted_wrapper: Some(orbit_exec::sandbox_exec_program_for_audit().to_string()),
+                    probe_outcome: None,
+                    write_enforcement: "write_enforced".to_string(),
                     read_enforcement: "read_delegated".to_string(),
                 },
             })
@@ -326,20 +347,21 @@ fn spawn_linux_bwrap(
     }
     let authority = linux_bwrap_mount_authority(sandbox);
     let mask = linux_bwrap_mask(sandbox);
-    let plan = compile_linux_bwrap_scoped_argv(
+    let command = LinuxBwrapCommand {
+        program,
+        args,
+        cwd,
+        managed_worktree: sandbox.managed_worktree,
+    };
+    let plan = compile_dispatch_linux_plan(
         process_env,
         &sandbox.fs_profile,
-        &LinuxBwrapCommand {
-            program,
-            args,
-            cwd,
-            managed_worktree: sandbox.managed_worktree,
-        },
+        &command,
         authority,
         mask.as_ref(),
         sandbox.workspace_write_scope.as_ref(),
-    )
-    .map_err(|error| SpawnError::permanent(error.to_string()))?;
+    );
+    let plan = plan.map_err(|error| SpawnError::permanent(error.to_string()))?;
     reject_unsatisfiable_managed_grants(sandbox.managed_worktree, &plan.dropped_grants)?;
     report_unsatisfied_grants(&plan.dropped_grants);
     // Test builds can keep this compiled guard and exec the provider bare
@@ -364,6 +386,25 @@ fn spawn_linux_bwrap(
         child: OwnedChild::from_spawned(child),
         _linux_mount_plan: Some(plan),
     })
+}
+
+pub(crate) fn compile_dispatch_linux_plan(
+    env: &orbit_common::Env,
+    profile: &orbit_types::policy::ResolvedFsProfile,
+    command: &LinuxBwrapCommand<'_>,
+    authority: Vec<LinuxBwrapMountAuthority>,
+    mask: Option<&LinuxBwrapMask>,
+    scope: Option<&orbit_types::policy::WorkspaceWriteScope>,
+) -> Result<LinuxBwrapPlan, orbit_common::OrbitError> {
+    // The guard-only seam never launches the render-only plan. Both audit
+    // and spawn must compile the same policy without inspecting the host root.
+    #[cfg(all(target_os = "linux", any(test, feature = "test-support")))]
+    if post_run_guard_without_user_namespace() {
+        return orbit_exec::compile_linux_bwrap_golden_argv(
+            env, profile, command, authority, mask, scope,
+        );
+    }
+    compile_linux_bwrap_scoped_argv(env, profile, command, authority, mask, scope)
 }
 
 /// Borrow the runtime owner's exact descriptors for the mount plan. `File`
@@ -399,7 +440,6 @@ pub(crate) fn linux_bwrap_mask(sandbox: &ResolvedSandbox) -> Option<LinuxBwrapMa
 /// Bubblewrap: the guarantee this check carries is that an unsatisfiable grant
 /// can never reach the provider, and a test that has to spawn a real sandbox to
 /// observe it would silently skip on any host without bwrap.
-// pub(crate) widened for tests/ layout under ORB-00225; test reaches via exposed surface.
 fn reject_unsatisfiable_managed_grants(
     managed_worktree: bool,
     dropped_grants: &[UnsatisfiedWriteGrant],
@@ -435,7 +475,6 @@ fn describe_grants(grants: &[UnsatisfiedWriteGrant]) -> String {
         .join("; ")
 }
 
-// pub(crate) widened for tests/ layout under ORB-00225; test reaches via exposed surface.
 fn spawn_bare(
     program: &str,
     args: &[String],
@@ -462,10 +501,7 @@ fn spawn_bare(
         use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
-    #[cfg(target_os = "linux")]
     let child_result = orbit_common::test_process::retry_executable_busy(|| command.spawn());
-    #[cfg(not(target_os = "linux"))]
-    let child_result = command.spawn();
     let child = child_result.map_err(|err| SpawnError::from_spawn_io(program, &err))?;
     Ok(SpawnedChild {
         child: OwnedChild::from_spawned(child),
@@ -663,13 +699,19 @@ fn probe_overriding_user_namespace_refusal() -> Option<BwrapProbeOutcome> {
 #[cfg(any(test, feature = "test-support"))]
 #[cfg(target_os = "linux")]
 pub fn with_post_run_guard_without_user_namespace<T>(body: impl FnOnce() -> T) -> T {
-    struct Reset;
-    impl Drop for Reset {
+    struct Restore(bool);
+    impl Drop for Restore {
         fn drop(&mut self) {
-            POST_RUN_GUARD_WITHOUT_USER_NAMESPACE.with(|flag| flag.set(false));
+            POST_RUN_GUARD_WITHOUT_USER_NAMESPACE.with(|flag| flag.set(self.0));
         }
     }
-    POST_RUN_GUARD_WITHOUT_USER_NAMESPACE.with(|flag| flag.set(true));
-    let _reset = Reset;
+    let _restore = Restore(POST_RUN_GUARD_WITHOUT_USER_NAMESPACE.with(|flag| flag.replace(true)));
     body()
+}
+
+/// Test probe for the private post-run guard flag. Production builds never
+/// compile it; the sibling `tests/sandbox_spawn.rs` reads the flag through it.
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) fn post_run_guard_without_user_namespace_for_tests() -> bool {
+    post_run_guard_without_user_namespace()
 }

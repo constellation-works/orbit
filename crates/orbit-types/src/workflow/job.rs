@@ -55,6 +55,9 @@ pub const WORKTREE_SETUP_STEP_ID: &str = "worktree_setup";
 /// Shipped `agent_implement` activity. Run records persist this string.
 pub const AGENT_IMPLEMENT_ACTIVITY: &str = "agent_implement";
 
+/// Internal read-only turn to fill missing PR evidence.
+pub const PR_EVIDENCE_ACTIVITY: &str = "pr_evidence_followup";
+
 /// Shipped `agent_review_repair` activity. Run records persist this string.
 pub const AGENT_REVIEW_REPAIR_ACTIVITY: &str = "agent_review_repair";
 
@@ -527,6 +530,9 @@ pub struct JobRunStep {
     /// `is_owner_route_unavailable`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure_code: Option<crate::workflow::StepFailureCode>,
+    /// Additional delivery hold detail, absent on older steps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_cause: Option<crate::workflow::HeldStepCause>,
     pub error_message: Option<String>,
 }
 

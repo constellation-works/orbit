@@ -65,6 +65,19 @@ impl Host {
     ) -> Result<Crew, OrbitError> {
         let (crew, source) = self.select_configured_crew(cli_override, task_crew)?;
         if crew.enabled {
+            // Config load warns on a provider-rejected Antigravity model so
+            // unrelated commands and task writes on other crews keep working;
+            // dispatch on that crew still fails closed here.
+            if orbit_types::workflow::activity_job::Provider::parse(&crew.assignment.provider).ok()
+                == Some(orbit_types::workflow::activity_job::Provider::Antigravity)
+            {
+                orbit_types::identity::validate_antigravity_model(Some(
+                    crew.assignment.model.as_str(),
+                ))
+                .map_err(|error| {
+                    OrbitError::InvalidInput(format!("[crews.{}].model {error}", crew.base_name()))
+                })?;
+            }
             // Explicit names are also used to enumerate pools before their OS
             // filter runs. Keep those assignments intact; only the automatic
             // default fallback is refused here, at the seam shared by task

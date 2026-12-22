@@ -461,7 +461,9 @@ fn unreviewed_pushed_head_holds_the_owner_resume() {
     let error = owner_resume(&f, &run_id, &setup)
         .expect_err("a pushed head that is not the reviewed head must not resume");
     match error {
-        orbit_common::OrbitError::DeliveryRefused { refusal, message } => {
+        orbit_common::OrbitError::DeliveryRefused {
+            refusal, message, ..
+        } => {
             assert_eq!(
                 refusal,
                 orbit_types::workflow::DeliveryRefusal::SourceRepairDecision,

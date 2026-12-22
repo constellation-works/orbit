@@ -70,7 +70,7 @@ fn malformed_mutation_replies_preserve_unknown_outcome_identity_without_replay()
             .expect("valid handshake before dispatch");
         let arguments = json!({"request_id": "original-mutation"});
         let error = if method == "tools/call" {
-            session.call_tool(tool, arguments.clone())
+            session.call_tool(tool, arguments.clone(), None)
         } else {
             session.call_internal_drain(tool, arguments.clone())
         }
@@ -123,6 +123,29 @@ fn malformed_mutation_replies_preserve_unknown_outcome_identity_without_replay()
             message.contains("invalid JSON") && message.contains("line 1 column"),
             "retain JSON parser diagnostics: {message}"
         );
+    }
+}
+
+/// A routed call carries a worker's key in its `_meta`, for the owner to
+/// claim; a call without one sends no `_meta`.
+#[test]
+fn a_routed_call_carries_its_key_for_the_owner() {
+    for key in [Some("0123456789abcdef0123456789abcdef"), None] {
+        let mut session = malformed_reply_session("tools/call");
+        session
+            .handshake()
+            .expect("valid handshake before dispatch");
+        session
+            .call_tool("orbit.task.add", json!({}), key)
+            .expect_err("the destination corrupts its answer");
+        let tools = session
+            .list_tool_definitions()
+            .expect("read the consumed-request journal");
+        let params = &tools[0]["_meta"]["requests"][0]["params"];
+        match key {
+            Some(key) => assert_eq!(params["_meta"]["orbit"]["call_key"], key, "{params}"),
+            None => assert!(params.get("_meta").is_none(), "{params}"),
+        }
     }
 }
 
@@ -254,7 +277,7 @@ fn peer_requests_are_answered_before_correlating_the_actual_call_response() {
         let result = if internal {
             session.call_internal_drain("orbit.task.pull", arguments.clone())
         } else {
-            session.call_tool("orbit.task.add", arguments.clone())
+            session.call_tool("orbit.task.add", arguments.clone(), None)
         }
         .expect("peer requests must not consume the outgoing call's response");
         assert_eq!(result, json!({"actual": true, "arguments": arguments}));
@@ -269,7 +292,7 @@ fn peer_traffic_and_blocked_peer_replies_preserve_the_call_deadline_and_unknown_
         session.restart_budget(Duration::from_millis(350));
         let started = std::time::Instant::now();
         let error = session
-            .call_tool("orbit.task.add", json!({}))
+            .call_tool("orbit.task.add", json!({}), None)
             .expect_err("peer traffic must not complete or extend the dispatched call");
         assert!(
             started.elapsed() < Duration::from_secs(2),
@@ -288,7 +311,7 @@ fn only_response_shaped_messages_can_complete_a_dispatched_call() {
         let mut session = peer_request_session(scenario);
         session.handshake().expect("initialize destination");
         let error = session
-            .call_tool("orbit.task.add", json!({}))
+            .call_tool("orbit.task.add", json!({}), None)
             .expect_err("a matching ID alone does not make a valid JSON-RPC response");
         assert!(
             matches!(error, OrbitError::OutcomeUnknown { .. }),
@@ -311,7 +334,7 @@ fn replies_without_usable_structured_content_are_unknown_outcomes() {
             let outcome = if internal {
                 session.call_internal_drain(tool, json!({}))
             } else {
-                session.call_tool(tool, json!({}))
+                session.call_tool(tool, json!({}), None)
             };
             let error = outcome.expect_err("a result without structuredContent is not a success");
             let OrbitError::OutcomeUnknown {

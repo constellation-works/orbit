@@ -26,10 +26,10 @@ use serde_json::Value;
 use std::path::Path;
 
 use crate::context::{HostEnvironment, RunLifecycle, TaskAutomationUpdate};
-use crate::executor::automation::vcs::pr_answers::DeliveryEvidence;
-use crate::executor::automation::vcs::pr_answers::answer::{
+use crate::executor::automation::vcs::pr::answer::{
     RequiredChecksQuota, read_required_checks_with_policy,
 };
+use crate::executor::automation::vcs::pr::{DeliveryEvidence, ReadView};
 
 const SYSTEM_ACTOR: &str = "system";
 
@@ -375,6 +375,7 @@ pub(in crate::executor::automation::vcs) fn landed_pull_request_evidence<
     H: HostEnvironment + RunLifecycle + ?Sized,
 >(
     host: &H,
+    view: &ReadView<'_>,
     workspace_path: &Path,
     delivered: &DeliveryEvidence,
     task_ids: &[String],
@@ -405,7 +406,7 @@ pub(in crate::executor::automation::vcs) fn landed_pull_request_evidence<
             .map(|seen| seen.evidence.clone());
         if owed.contains(&PostHandoffEvidence::RequiredChecks) {
             let checks = required_checks_evidence(
-                host,
+                view,
                 workspace_path,
                 pr_number,
                 head,
@@ -428,6 +429,7 @@ pub(in crate::executor::automation::vcs) fn landed_pull_request_evidence<
             let coverage = matching_preflight.or_else(|| {
                 bubblewrap_evidence(
                     host,
+                    view,
                     workspace_path,
                     pr_number,
                     head,
@@ -444,12 +446,13 @@ pub(in crate::executor::automation::vcs) fn landed_pull_request_evidence<
 
 fn bubblewrap_evidence<H: HostEnvironment + ?Sized>(
     host: &H,
+    view: &ReadView<'_>,
     workspace: &Path,
     pr: &str,
     head: &str,
     quota: RequiredChecksQuota,
 ) -> Option<ObservedEvidence> {
-    required_checks_evidence(host, workspace, pr, head, true, quota)?;
+    required_checks_evidence(view, workspace, pr, head, true, quota)?;
     let final_pass = match quota {
         RequiredChecksQuota::Ordinary => false,
         RequiredChecksQuota::FinalPass => true,
@@ -469,6 +472,7 @@ pub(in crate::executor::automation::vcs) fn require_bubblewrap_before_merge<
     H: HostEnvironment + RunLifecycle + ?Sized,
 >(
     host: &H,
+    view: &ReadView<'_>,
     workspace: &Path,
     pr: &str,
     head: Option<&str>,
@@ -497,7 +501,14 @@ pub(in crate::executor::automation::vcs) fn require_bubblewrap_before_merge<
     };
     let coverage = head
         .and_then(|head| {
-            bubblewrap_evidence(host, workspace, pr, head, RequiredChecksQuota::FinalPass)
+            bubblewrap_evidence(
+                host,
+                view,
+                workspace,
+                pr,
+                head,
+                RequiredChecksQuota::FinalPass,
+            )
         })
         .ok_or_else(reason)?;
     let anticipated = [
@@ -523,8 +534,8 @@ pub(in crate::executor::automation::vcs) fn require_bubblewrap_before_merge<
 /// failed read, an unknown or empty policy, a missing configured check, a
 /// different head, or any check not passed observes nothing, so the criterion
 /// keeps holding.
-fn required_checks_evidence<H: HostEnvironment + ?Sized>(
-    host: &H,
+fn required_checks_evidence(
+    view: &ReadView<'_>,
     workspace_path: &Path,
     pr_number: &str,
     head: &str,
@@ -532,7 +543,7 @@ fn required_checks_evidence<H: HostEnvironment + ?Sized>(
     quota: RequiredChecksQuota,
 ) -> Option<ObservedEvidence> {
     let required =
-        match read_required_checks_with_policy(host, workspace_path, pr_number, quota, None) {
+        match read_required_checks_with_policy(view, workspace_path, pr_number, quota, None) {
             Ok(required) => required,
             Err(error) => {
                 tracing::warn!(

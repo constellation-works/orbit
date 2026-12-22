@@ -40,7 +40,7 @@
 //! - `demoted` — shipped defaults dropped for unproven yield, whose existing
 //!   copies `orbit workspace sync` keeps as workspace-local definitions.
 //! - `crud` — the shared add/list/show/update/mint domain surface.
-//! - `job_step` — `auto-task:` job steps: freeze, observe, keyed admission,
+//! - `job` — `auto-task:` job steps: freeze, observe, keyed admission,
 //!   checkpoints, parking and the step-bound start guard (ORB-20158).
 //! - `toggle` — the one toggle command; the tool, the checked operator
 //!   control and the dashboard are its profiles.
@@ -67,8 +67,7 @@ mod dashboard;
 mod delete;
 mod demoted;
 mod distributed_port;
-mod job_port;
-mod job_step;
+mod job;
 mod listing;
 mod mint;
 mod operation;
@@ -80,7 +79,6 @@ mod schedule_edit;
 mod scheduler;
 mod setting;
 mod state;
-mod step_observation;
 mod toggle;
 
 use orbit_common::OrbitError;
@@ -92,13 +90,14 @@ use std::borrow::Cow;
 use super::exec::{self, App, DashboardOrigin, DashboardRow, Operation};
 use super::tool_call;
 use crate::Core;
+use job::{observation as step_observation, step as job_step};
 
 pub use super::tool_call::Input;
 pub(crate) use crate::app::plugin::DEFAULT_AUTO_TASK_FILES;
 pub(crate) use automation_port::AutomationPort;
 pub(crate) use demoted::release_demoted_auto_tasks;
 pub(crate) use distributed_port::DistributedPort;
-pub(crate) use job_port::JobPort;
+pub(crate) use job::JobPort;
 pub(crate) use job_step::{
     admit_step, checkpoint_branch, checkpoint_step_record, observe_step, park_run,
 };

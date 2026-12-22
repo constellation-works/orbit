@@ -65,20 +65,23 @@ template:
       from the module tooling's list of newer versions, and unused or
       duplicate entries from its tidy and verification reports.
 
-    Use each ecosystem's own outdated, unused, and duplicate tooling where
-    it is available. Record any tool that is unavailable as a gap in the
-    artifact and the execution summary; do not guess its output. For each
-    detected ecosystem, record in the artifact:
+    Use each ecosystem's outdated, unused, and duplicate tooling when
+    available. Record unavailable tools as gaps in the artifact and summary;
+    never guess. For each detected ecosystem, record:
 
-    1. Direct dependencies that are behind, split into major-behind and
-       minor-behind, with the declared version, the locked version, and
-       the newest version the tooling reports.
-    2. Declared dependencies that no tracked source file imports or calls.
-    3. Duplicate versions of one dependency in the lockfile.
+    1. Every direct dependency's declared and locked versions wherever
+       observable, plus newest version and major/minor-behind classification
+       when outdated tooling reports them. Mark each unconfirmed value
+       unavailable with its reason (for example, missing tool, no lock entry,
+       or no network); never infer a version or classification.
+    2. Dependencies proven unused by source inspection or tooling; if the
+       check is unavailable, give its reason instead of an empty list.
+    3. Duplicate versions observed in the lockfile or duplicate report; if
+       unavailable, give the reason instead of an empty list.
 
-    Count usage for prioritization: for each direct dependency, count its
-    import or call sites in tracked source files (exclude vendored and
-    generated trees and test-only code, and name the exclusions).
+    For prioritization, count tracked non-test source import or call sites
+    per dependency when measurable, excluding vendored and generated trees
+    and naming exclusions; otherwise give the reason.
 
     ## Security exclusion
 
@@ -124,20 +127,20 @@ template:
 
     ## No network
 
-    With no network or registry access, the run is a successful no-op
-    that states why: still write the artifact with the ecosystems
-    detected, the tooling gaps, and `network: unavailable` as the reason
-    no target versions could be confirmed, and file no task.
+    Without network or registry access, succeed as a no-op: report detected
+    ecosystems, observable versions and usage counts, tool gaps and reasons,
+    mark newest versions `network: unavailable`, and file no task.
 
     ## Handoff
 
     Write `.orbit/tmp/dependency-freshness.json` with `schema_version: 1`,
-    the scan time, and per ecosystem: the manifest and lockfile paths,
-    the tooling used or the gap recorded, every direct dependency with
-    its declared, locked, and newest versions (or the no-network reason),
-    the unused and duplicate lists, the excluded advisory-covered entries,
-    the deferred entries with reasons, and each candidate's disposition
-    (filed task ID, grouped-removal task ID, or overflow). Diff it
+    the scan time and, per ecosystem, manifests and lockfiles; tools or
+    gaps; each direct dependency's observable declared/locked versions,
+    reported newest version/classification, measurable usage count, and
+    reasons for unavailable values; unused and duplicate entries or reasons
+    unavailable; excluded advisories; deferred entries and reasons; and each
+    candidate's disposition (filed task, grouped removal, deferred reason,
+    or overflow). Diff it
     against the previous run's artifact fetched above and record the
     delta (newly behind, newly current, removed) in the execution
     summary; absent or unreadable means this is the baseline run, say so.
@@ -149,7 +152,7 @@ template:
     delta against the previous run.
   acceptance_criteria:
   - Ecosystems were detected from tracked manifests and lockfiles under `Cargo.toml`/`Cargo.lock`, `package.json`, `pyproject.toml`/`uv.lock`, and `go.mod` rows that apply, and `dependency-freshness.json` names the tooling used or records each unavailable tool as a gap.
-  - The artifact `dependency-freshness.json` lists each direct dependency with declared, locked, and newest versions split into major-behind and minor-behind, plus the unused declared dependencies and duplicate lockfile versions, with an import or call-site count per dependency.
+  - The artifact lists each direct dependency's observable declared/locked versions, reported newest version and major/minor-behind classification, and measurable import/call-site count. It gives reasons for unavailable values and unused/duplicate results, and lists proven unused dependencies and duplicate versions.
   - Dependencies covered by a security advisory or an open `security-review` task were excluded and recorded in `dependency-freshness.json`, and no task was filed for them in this run.
   - Each filed upgrade task quotes the breaking changes that apply from the upstream release notes between its current and target versions, and at most 3 tasks were filed, all `proposed` with a `spawned_from` relation and `context_files` naming the manifest and lockfile.
   - No repository package version was bumped, no tag was created, and nothing was published; the run edited no manifest or lockfile.

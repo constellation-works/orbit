@@ -239,7 +239,7 @@ pub(crate) fn report_output(
         }
     }
 
-    // Unlike `skill doctor` / `tool doctor`, a failed check exits nonzero
+    // Unlike `tool doctor`, a failed check exits nonzero
     // so unattended callers (cron, CI, systemd) can alert on it.
     let exit_code = i32::from(failures > 0);
     let mut payload = Payload::blocks(Value::Array(values), blocks)

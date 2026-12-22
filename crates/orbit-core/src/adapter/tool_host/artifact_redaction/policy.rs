@@ -236,7 +236,7 @@ pub(super) fn policy_for_action(action: OrbitBuiltinAction) -> ActionPolicy {
         OrbitBuiltinAction::Decision(verb) => match verb {
             // A raised option's label and consequence persist in task history,
             // so they redact beside the declared question.
-            DecisionVerb::Raise | DecisionVerb::PluginRaise => ActionPolicy {
+            DecisionVerb::Raise => ActionPolicy {
                 declared: verb.spec().params,
                 nested_arrays: DECISION_REQUEST_CHOICES,
                 ..NO_REDACTION

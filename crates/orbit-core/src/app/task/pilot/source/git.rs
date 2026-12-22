@@ -2,18 +2,38 @@
 
 use orbit_common::OrbitError;
 use orbit_common::fs::git::{
-    GitAncestry, git_ancestry, git_fetch_cas_retry_delay, run_git, run_git_within,
-    should_retry_git_ref_cas, try_with_git_fetch_lock,
+    GIT_FETCH_CAS_ATTEMPTS, GitAncestry, git_ancestry, git_common_dir, git_fetch_cas_retry_delay,
+    run_git, run_git_within, should_retry_git_ref_cas, try_with_git_fetch_lock,
 };
 use orbit_engine::DispatchError;
 use orbit_types::plugin::is_full_commit_id;
-use std::io;
+use std::fs;
+use std::io::{self, Read};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Namespace of the per-call refs [`fetch_origin_branch`] fetches into.
 const PRIVATE_SOURCE_REF_PREFIX: &str = "refs/orbit/pilot-source/";
+
+/// Empty subdirectory that keeps [`PRIVATE_SOURCE_REF_PREFIX`]'s directory
+/// from being removed.
+///
+/// Git's files backend removes an empty loose-ref directory when deleting its
+/// last ref, while leaving a directory that contains a subdirectory alone.
+/// Unlike a dotfile (which `for-each-ref` ignores but `git fsck` and
+/// `git refs verify` reject with `badRefName`/`badRefContent`), an empty
+/// subdirectory passes both ref-database integrity checks and cannot collide
+/// with a refname.
+const PRIVATE_SOURCE_NAMESPACE_KEEP: &str = ".orbit-keep";
+
+/// Exact note written by older Orbit versions that pinned the namespace with a
+/// `.orbit-keep` regular file. Kept only to recognize and replace that legacy
+/// file without removing unrelated files.
+const LEGACY_PRIVATE_SOURCE_NAMESPACE_KEEP_NOTE: &str = "\
+Orbit keeps this directory so deleting a pilot source ref cannot remove it
+while another fetch is creating one.
+";
 
 /// Local-error wrapper so [`try_with_git_fetch_lock`] (which requires
 /// `E: From<io::Error>`) can carry lock-acquisition failures or a Git failure
@@ -81,9 +101,16 @@ pub(super) fn has_origin_remote(action: &str, workspace: &Path) -> Result<bool, 
 ///
 /// The fetch writes only objects and a ref private to each attempt
 /// (`refs/orbit/pilot-source/…`): no remote-tracking ref, tag or `FETCH_HEAD`.
-/// Nothing it writes is shared with another Orbit fetch, so it takes no lock
-/// and a slow remote never holds up another workspace fetch; a stalled remote
-/// is still killed at the deadline.
+/// That ref is not shared, so the fetch takes no lock and a slow remote never
+/// holds up another workspace fetch; a stalled remote is still killed at the
+/// deadline.
+///
+/// The namespace directory is shared. Git's files backend removes it when the
+/// last loose ref inside it is deleted, and a concurrent fetch then fails with
+/// `unable to create directory` while locking its own ref. An empty subdirectory
+/// (`.orbit-keep/`) pins the directory before the fetch and again before a
+/// contention retry, so deleting a private ref cannot remove it and `git fsck`
+/// and `git refs verify` stay clean.
 ///
 /// Two kinds of retry keep separate budgets:
 /// - A timed-out fetch is retried once. A timeout is not charged to the
@@ -112,6 +139,7 @@ pub(in crate::app::task::pilot) fn fetch_origin_branch(
 ) -> Result<String, DispatchError> {
     let mut timeout_retried = false;
     let mut cas_attempts = 0;
+    ensure_private_source_namespace(workspace);
     loop {
         let attempt_deadline = if timeout_retried {
             retry_deadline
@@ -150,6 +178,9 @@ pub(in crate::app::task::pilot) fn fetch_origin_branch(
                         "retrying origin fetch after git ref update contention"
                     );
                     cas_attempts += 1;
+                    // The failed attempt may have lost the race before the pin
+                    // existed. Put it back before spending another fetch.
+                    ensure_private_source_namespace(workspace);
                     std::thread::sleep(git_fetch_cas_retry_delay());
                     continue;
                 }
@@ -197,6 +228,131 @@ fn private_source_ref() -> String {
         std::process::id(),
         SEQUENCE.fetch_add(1, Ordering::Relaxed)
     )
+}
+
+/// Keep `refs/orbit/pilot-source/` from disappearing when its last loose ref is
+/// deleted. Best effort: a failure is logged and the fetch still runs, with the
+/// existing contention retries as the backstop.
+fn ensure_private_source_namespace(workspace: &Path) {
+    let Ok(common) = git_common_dir(&orbit_common::Env::capture(), workspace) else {
+        tracing::debug!(
+            workspace = %workspace.display(),
+            "could not resolve the git directory for the pilot source namespace"
+        );
+        return;
+    };
+    let namespace = common.join("refs").join("orbit").join("pilot-source");
+    let keep = namespace.join(PRIVATE_SOURCE_NAMESPACE_KEEP);
+    for attempt in 0..GIT_FETCH_CAS_ATTEMPTS {
+        if pin_private_source_namespace(&common, &namespace, &keep) {
+            return;
+        }
+        if attempt + 1 < GIT_FETCH_CAS_ATTEMPTS {
+            std::thread::sleep(git_fetch_cas_retry_delay());
+        }
+    }
+    tracing::warn!(
+        path = %namespace.display(),
+        "could not pin the pilot source namespace; a concurrent delete can remove it"
+    );
+}
+
+/// `true` when the namespace needs no pin or the empty keep subdirectory is in
+/// place.
+///
+/// A missing `refs/` directory means this checkout is not using the files
+/// backend's loose refs, so there is no empty directory for Git to remove.
+/// Each component is created only as a real directory: a symlink is left
+/// untouched rather than followed out of the git directory. A regular file left
+/// at `.orbit-keep` by older Orbit versions is replaced only when its content
+/// matches [`LEGACY_PRIVATE_SOURCE_NAMESPACE_KEEP_NOTE`].
+fn pin_private_source_namespace(common: &Path, namespace: &Path, keep: &Path) -> bool {
+    if is_real_directory(keep) {
+        return true;
+    }
+    let refs_dir = common.join("refs");
+    if !is_real_directory(&refs_dir) {
+        return true;
+    }
+    if !ensure_real_directory(&refs_dir.join("orbit")) {
+        return false;
+    }
+    if !ensure_real_directory(namespace) {
+        return false;
+    }
+    if !remove_legacy_keep_file(keep) {
+        return false;
+    }
+    ensure_real_directory(keep)
+}
+
+fn is_real_directory(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir())
+}
+
+#[allow(
+    clippy::disallowed_methods,
+    reason = "repository ref directories keep Git's umask, not Orbit's private mode"
+)]
+fn ensure_real_directory(path: &Path) -> bool {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() => true,
+        Ok(_) => false,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            fs::create_dir(path).is_ok() || is_real_directory(path)
+        }
+        Err(_) => false,
+    }
+}
+
+/// Remove a legacy `.orbit-keep` regular file left by older Orbit versions so
+/// it can be replaced with the empty keep subdirectory. Symlinks and
+/// non-matching files are left untouched and return `false`.
+fn remove_legacy_keep_file(keep: &Path) -> bool {
+    let meta = match fs::symlink_metadata(keep) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return true,
+        Err(_) => return false,
+    };
+    if meta.is_dir() {
+        return true;
+    }
+    if !meta.is_file() || meta.len() != LEGACY_PRIVATE_SOURCE_NAMESPACE_KEEP_NOTE.len() as u64 {
+        return false;
+    }
+    if !is_legacy_keep_file(keep) {
+        return false;
+    }
+    match fs::remove_file(keep) {
+        Ok(()) => true,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => true,
+        Err(_) => false,
+    }
+}
+
+fn is_legacy_keep_file(keep: &Path) -> bool {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    orbit_common::fs::io::apply_no_follow_flags(&mut options);
+    let Ok(file) = options.open(keep) else {
+        return false;
+    };
+    let Ok(meta) = file.metadata() else {
+        return false;
+    };
+    let expected = LEGACY_PRIVATE_SOURCE_NAMESPACE_KEEP_NOTE.as_bytes();
+    if !meta.is_file() || meta.len() != expected.len() as u64 {
+        return false;
+    }
+    let mut contents = Vec::with_capacity(expected.len() + 1);
+    if file
+        .take((expected.len() + 1) as u64)
+        .read_to_end(&mut contents)
+        .is_err()
+    {
+        return false;
+    }
+    contents == expected
 }
 
 /// Best-effort removal of a [`private_source_ref`]. A leftover only keeps its

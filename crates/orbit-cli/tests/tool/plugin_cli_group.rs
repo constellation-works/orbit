@@ -22,6 +22,55 @@ use std::path::Path;
 
 use fixture::*;
 
+#[test]
+fn enabled_plugin_named_reserved_command_is_refused_without_breaking_cli() {
+    for name in ["completions", "notice"] {
+        let fixture = Fixture::new();
+        let source = fixture.source(name);
+        write_status_plugin(&source, name, "");
+        let root = fixture.home.join(format!(".orbit/plugins/{name}/0.1.0"));
+        copy_tree(&source.join(".orbit-plugin"), &root);
+        let manifest = std::fs::read(root.join("plugin.yaml")).expect("manifest");
+        let digest = orbit_tools::plugin::manifest_digest(&manifest);
+        let connection = Connection::open(fixture.home.join(".orbit/orbit.db")).expect("store");
+        connection.execute(
+        "INSERT INTO plugins(name, version, source, install_path, manifest_digest, enabled) VALUES (?1, '0.1.0', ?2, ?2, ?3, 1)",
+        rusqlite::params![name, root.to_str().expect("path"), digest],
+    ).expect("legacy enabled record");
+        // An enabled row is authorized only by its record, as `plugin enable`
+        // writes it. Record that enablement so the reserved name is what is tested.
+        orbit_core::runtime::plugin::grants::record_authorized_grants(
+            &fixture.home.join(".orbit"),
+            name,
+            true,
+            &[],
+        )
+        .expect("record the legacy enablement");
+
+        let distinct = fixture.source("distinct");
+        write_status_plugin(&distinct, "distinct", "");
+        fixture.success([
+            "plugin",
+            "add",
+            distinct.to_str().expect("path"),
+            "--enable",
+        ]);
+
+        fixture
+            .run(&format!("plugin show {name}"))
+            .stdout(predicate::str::contains(format!("`orbit {name}` command")));
+        fixture
+            .run("--help")
+            .stdout(predicate::str::contains("distinct"));
+        fixture
+            .run("distinct --help")
+            .stdout(predicate::str::contains("status"));
+        fixture
+            .run("completions bash")
+            .stdout(predicate::str::contains("_orbit"));
+    }
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn program_follow_refreshes_witness_links_and_audit() {
@@ -298,6 +347,71 @@ fn derived_plugin_groups_expand_tilde_roots_and_anchor_relative_roots() {
             assert!(!cwd.join("~").exists());
             assert!(!cwd.join("unused-env-root").exists());
         }
+    }
+}
+
+#[test]
+fn a_derived_group_routes_its_input_before_it_opens_a_workspace() {
+    if !orbit_exec::macos_sandbox_test_guard(
+        &orbit_common::Env::capture(),
+        "a_derived_group_routes_its_input_before_it_opens_a_workspace",
+    ) {
+        return;
+    }
+    let fixture = Fixture::new();
+    fixture.install_shapes();
+    fixture.run("plugin enable shapes");
+    let outside = fixture._temp.path().join("outside");
+    crate::git_repo::init(&outside);
+    let from_outside = |line: &str| {
+        let mut command = fixture.op(line);
+        command.current_dir(&outside);
+        command
+    };
+
+    // The input's `workspace` picks the workspace from a foreign checkout, and
+    // the envelope identity outranks the input's self-reported `model`.
+    from_outside(
+        r#"shapes recommend --input {"query":"q","workspace":"plugin-cli","model":"grok"}"#,
+    )
+    .env("ORBIT_AGENT_NAME", "codex")
+    .env("ORBIT_AGENT_MODEL", "codex")
+    .assert()
+    .success();
+    let roles: Vec<String> = Connection::open(fixture.home.join(".orbit/orbit.db"))
+        .expect("audit database")
+        .prepare("SELECT role FROM audit_events WHERE tool_name = 'shapes.recommend'")
+        .expect("audit query")
+        .query_map([], |row| row.get(0))
+        .expect("audit roles")
+        .collect::<Result<_, _>>()
+        .expect("audit roles");
+    assert_eq!(roles, ["codex"]);
+
+    // Under a generation this binary may not write, none of these needs to.
+    let _generation = orbit_common::fs::generation::GenerationGuard::acquire(
+        &orbit_common::Env::capture(),
+        &fixture.home.join(".orbit"),
+        &"a".repeat(64),
+    )
+    .expect("hold foreign generation");
+    let explained = from_outside("shapes recommend roots --explain --format json").success_json();
+    assert_eq!(explained["input"]["query"], "roots");
+    for (line, reported) in [
+        ("shapes recommend --input {bad", "invalid JSON input"),
+        (
+            "shapes recommend --input-file missing.json",
+            "cannot read input file",
+        ),
+        (
+            "shapes recommend roots --filters-json {bad",
+            "--filters-json",
+        ),
+    ] {
+        from_outside(line)
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains(reported));
     }
 }
 

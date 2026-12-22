@@ -2,11 +2,12 @@ mod command;
 mod export;
 mod list;
 mod prune;
+mod resolve;
 mod show;
 mod stats;
 mod support;
 
-pub use command::AuditCommand;
+pub use command::{AuditCommand, AuditSubcommand};
 
 /// Whether `audit export --format json` also requests JSON for its
 /// confirmation. A global output format, when supplied, still takes priority.

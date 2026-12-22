@@ -67,6 +67,18 @@ pub trait MemberHost {
 
     fn outcome(&self, attempt: &MemberAttempt) -> Result<MemberOutcome, AutomationError>;
 
+    /// Prepare persisted member state before folding an observation `page`.
+    ///
+    /// Default is a no-op; a consumer whose member keys migrated uses this
+    /// to rewrite or retire legacy entries before `absorb` sees them.
+    fn prepare_members(
+        &self,
+        _members: &mut MemberState,
+        _page: &MemberPage,
+    ) -> Result<(), AutomationError> {
+        Ok(())
+    }
+
     /// Readiness of an assessment already accepted outside this consumer's
     /// working set, or `None` when no matching accepted evidence exists.
     /// The host must verify that its certified output matches this member's

@@ -32,6 +32,8 @@ use crate::app::task::{
 };
 use crate::app::{codebase, gc};
 use crate::runtime::Run;
+use crate::unit::crew_pool::CrewPoolDrainPort;
+use crate::unit::crew_pool::CrewPoolExperimentPort;
 use crate::unit::distributed::{
     DistributedAdmissionPort, DistributedAutoTaskPort, DistributedExperimentPort,
 };
@@ -128,8 +130,8 @@ const _: () = {
     const fn binds_automation_review<T: AutomationReviewPort>() {}
     const fn binds_job_auto_concurrency<T: JobAutoConcurrencyPort>() {}
     const fn binds_job_automation<T: JobAutomationPort>() {}
-    const fn binds_crew_pool_drain<T: crate::unit::crew_pool::CrewPoolDrainPort>() {}
-    const fn binds_crew_pool_experiment<T: crate::unit::crew_pool::CrewPoolExperimentPort>() {}
+    const fn binds_crew_pool_drain<T: CrewPoolDrainPort>() {}
+    const fn binds_crew_pool_experiment<T: CrewPoolExperimentPort>() {}
     const fn binds_job_drain<T: JobDrainPort>() {}
     const fn binds_job_drain_leaf<T: JobDrainLeafPort>() {}
     const fn binds_job_pull_settlement<T: JobPullSettlementPort>() {}

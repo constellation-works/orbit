@@ -1,7 +1,7 @@
 #![allow(missing_docs)]
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-//! `orbit sweep --workspace <selector>` must restrict a pass to one registered
+//! `orbit clock tick --workspace <selector>` must restrict a pass to one registered
 //! workspace [ORB-12108]. The flag used to be accepted and ignored, so an
 //! operator asking for one workspace's due routines got the whole host.
 //!
@@ -119,7 +119,7 @@ fn dry_run_sweep_evaluates_only_the_selected_workspace() {
     let fixture = Fixture::initialized();
 
     // The unfiltered pass still visits every registered workspace.
-    let every_workspace = fixture.sweep(&["sweep", "--dry-run", "--format", "json"]);
+    let every_workspace = fixture.sweep(&["clock", "tick", "--dry-run", "--format", "json"]);
     assert_eq!(
         report_sources(&every_workspace),
         BTreeSet::from([OTHER.to_string(), SELECTED.to_string()]),
@@ -129,7 +129,8 @@ fn dry_run_sweep_evaluates_only_the_selected_workspace() {
     let selected_only = fixture.sweep(&[
         "--workspace",
         SELECTED,
-        "sweep",
+        "clock",
+        "tick",
         "--dry-run",
         "--format",
         "json",
@@ -171,7 +172,8 @@ fn live_sweep_fires_only_the_selected_workspace() {
         ],
     );
 
-    let selected_only = fixture.sweep(&["--workspace", SELECTED, "sweep", "--format", "json"]);
+    let selected_only =
+        fixture.sweep(&["--workspace", SELECTED, "clock", "tick", "--format", "json"]);
     runs.retain_sweep(&selected_only);
     assert_eq!(
         report_sources(&selected_only),
@@ -196,7 +198,7 @@ fn live_sweep_fires_only_the_selected_workspace() {
         &fixture.home,
         &["routine", "pause", &selected_routine],
     );
-    let every_workspace = fixture.sweep(&["sweep", "--format", "json"]);
+    let every_workspace = fixture.sweep(&["clock", "tick", "--format", "json"]);
     runs.retain_sweep(&every_workspace);
     assert_eq!(
         baselined_sources(&every_workspace),
@@ -225,7 +227,8 @@ fn live_sweep_fires_only_the_selected_workspace() {
     let other_before = run_ids(&fixture.other_repo, &fixture.home);
     let other_cursor = routine_cursor(&fixture.home, &other_routine);
 
-    let selected_only = fixture.sweep(&["--workspace", SELECTED, "sweep", "--format", "json"]);
+    let selected_only =
+        fixture.sweep(&["--workspace", SELECTED, "clock", "tick", "--format", "json"]);
     runs.retain_sweep(&selected_only);
     runs.settle().expect("all selected-pass workers exit");
     assert_eq!(
@@ -264,7 +267,7 @@ fn live_sweep_fires_only_the_selected_workspace() {
     // The negative control is eligible too: an unfiltered pass fires it and
     // removes its worktree. Settle any selected re-fire as well if the clock
     // crossed a minute between passes.
-    let every_workspace = fixture.sweep(&["sweep", "--format", "json"]);
+    let every_workspace = fixture.sweep(&["clock", "tick", "--format", "json"]);
     runs.retain_sweep(&every_workspace);
     runs.settle().expect("all unfiltered-pass workers exit");
     assert_removed_worktree(
@@ -281,7 +284,13 @@ fn unknown_workspace_selector_fails_instead_of_sweeping_the_host() {
     let fixture = Fixture::initialized();
 
     command(&fixture.selected_repo, &fixture.home)
-        .args(["--workspace", "not-registered", "sweep", "--dry-run"])
+        .args([
+            "--workspace",
+            "not-registered",
+            "clock",
+            "tick",
+            "--dry-run",
+        ])
         .assert()
         .failure();
 }
@@ -309,7 +318,7 @@ fn scoped_sweep_drops_a_routine_name_another_workspace_declares() {
     fs::remove_dir_all(&routines).expect("remove third routines");
     fs::write(&routines, "not a directory\n").expect("block third routines directory");
 
-    let unscoped = fixture.sweep(&["sweep", "--dry-run", "--format", "json"]);
+    let unscoped = fixture.sweep(&["clock", "tick", "--dry-run", "--format", "json"]);
     assert!(
         !report_routines(&unscoped).contains(&colliding),
         "the unscoped pass must drop the colliding name: {unscoped}"
@@ -318,7 +327,8 @@ fn scoped_sweep_drops_a_routine_name_another_workspace_declares() {
     let scoped = fixture.sweep(&[
         "--workspace",
         SELECTED,
-        "sweep",
+        "clock",
+        "tick",
         "--dry-run",
         "--format",
         "json",
@@ -455,7 +465,8 @@ fn scoped_sweep_keeps_routines_whose_names_no_peer_declares() {
     let scoped = fixture.sweep(&[
         "--workspace",
         SELECTED,
-        "sweep",
+        "clock",
+        "tick",
         "--dry-run",
         "--format",
         "json",

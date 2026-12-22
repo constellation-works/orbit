@@ -74,43 +74,6 @@ pub(crate) trait TaskResidentPort {
         actor_label: &str,
     ) -> Result<(), OrbitError>;
 
-    /// Validate and apply an allowed answer to a `consensus_call` decision
-    /// `request` as the human `actor_label`. The caller holds the task's
-    /// write lock and has refused stale and disallowed answers.
-    fn apply_consensus_call_decision_answer(
-        &self,
-        request: &DecisionRequest,
-        answer_id: &str,
-        actor_label: &str,
-    ) -> Result<(), OrbitError>;
-
-    /// Refuse `seat_identity_in_text` when any `(field, text)` names a crew,
-    /// model or provider: the check that keeps consensus seats blind, which
-    /// an act council's ballots share.
-    fn refuse_identity_in_text(&self, fields: &[(&str, &str)]) -> Result<(), OrbitError>;
-
-    /// Raise a tagged decision through a live resident ledger ticket.
-    fn raise_consensus_as_resident(
-        &self,
-        action_key: &str,
-        params: super::AgentDecisionRaise,
-        tags: Vec<String>,
-    ) -> Result<super::AgentDecisionRaised, OrbitError>;
-
-    /// Handle a peer answer or appeal through a live resident ledger ticket.
-    fn answer_consensus_as_resident(
-        &self,
-        action_key: &str,
-        input: &Value,
-    ) -> Result<Option<Value>, OrbitError>;
-
-    /// Re-check any live configuration setting bindings on `consensus_call`
-    /// requests after folding task history.
-    fn refresh_consensus_call_states(
-        &self,
-        requests: &mut [DecisionRequest],
-    ) -> Result<(), OrbitError>;
-
     /// Admit `message`, when it is a resident record, as a comment on
     /// `task`; `human_writer` is the trusted human-writer calculation. Called
     /// under the task lock, before any part of the update writes.

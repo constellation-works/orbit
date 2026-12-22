@@ -130,20 +130,27 @@ A pending layout migration under any other authority is refused before bootstrap
 
 #### No recorded authority
 
-A workspace that recorded nothing refuses every pending layout migration, from
-  every authority including its own, with `it has recorded no generation authority`.
-  This applies, for example, to a workspace last opened by an older binary, or to a data
-  directory used as its own `--root`. Adopt it as described below. An unreadable or
-  malformed record also refuses, and Orbit never rewrites it.
+A previously stamped workspace that recorded nothing refuses every pending layout
+  migration, from every authority including its own, with `it has recorded no generation
+  authority`. This applies, for example, to a workspace last opened by an older binary,
+  or to a data directory used as its own `--root`. Adopt it as described below. An
+  unreadable or malformed record also refuses, and Orbit never rewrites it.
 
 #### Other authorities that used the workspace
 
-Every opening authority is also listed in `.orbit/state/generation-authorities.json`.
-  A pending migration under the recorded authority additionally holds admission on every
-  other listed authority. It is refused, naming that authority, while one of that
+Writing opens also list their authorities in `.orbit/state/generation-authorities.json`.
+  A pending migration under the recorded authority, and the first write-capable open of
+  a never-stamped workspace, hold admission on other served authorities in the ledger.
+  The workspace data directory itself is also fenced if it has served as an authority,
+  even without a ledger entry, such as when a live client uses `--root <workspace>/.orbit`.
+  Admission is refused, naming that authority, while one of that
   authority's long-lived clients is live (`which has also used this workspace, still has
   clients this process's authority cannot protect`). Short-lived commands are waited
-  for. Stop those clients and re-run; this authority cannot wait for them.
+  for. Stop the named authority's clients that use the workspace and re-run; this
+  authority cannot wait for them. On a never-stamped first open, the refusal occurs
+  before the authority record or layout marker is written. Once those clients quiesce,
+  retrying can record the opening authority and upgrade the layout; adoption is not
+  needed for that first open.
 
 #### When the guard applies
 
@@ -158,8 +165,9 @@ authority: the same home directory, `--root` or `ORBIT_ROOT`. Admission there wa
 incompatible clients to quiesce, as described below.
 
 Do not delete the record, the ledger, the layout marker or admission files, and do not point a scratch home at a live
-checkout. Retrying from a fresh home does not help: releasing the other authority's
-clients does not authorize a process that does not protect the workspace.
+checkout. For a workspace with a recorded authority, retrying from a fresh home does not
+help: releasing the other authority's clients does not authorize a process that does not
+protect the workspace.
 
 #### Adopt a workspace that recorded no authority
 
@@ -212,7 +220,8 @@ installed binary. With nobody live it could apply a breaking migration, and ever
 installed command on the host would be refused as "behind" although no deploy was missed.
 
 So before a process that is not the installed executable applies a workspace layout or
-store schema migration that older writers cannot keep, it asks the installed `orbit` in the
+store schema migration that older writers cannot keep, it first inspects the store with a
+read-only schema probe, and only then asks the installed `orbit` in the
 managed install directory (`$ORBIT_INSTALL_DIR`, default `~/.orbit/bin`) for its
 compatibility through `orbit update --contract --json`. When the installed binary would lose
 the state, the build refuses before writing anything:
@@ -226,10 +235,23 @@ home with their own workspace, or install this build first with
 `orbit update --local-candidate` so the installed orbit applies the migration
 ```
 
+That migration verdict comes only after the store inspection, and the inspection can
+refuse first: when `orbit.db` exists under the authority root but the read-only schema probe
+fails, the open is refused before the installed binary is asked to report its compatibility,
+and independently of whether any breaking migration is pending. Nothing is changed either way.
+A lock another process still holds refuses with a `cannot read store schema` error naming the
+database and the installed binary — wait for that process to finish (or stop it) and re-run.
+An unreadable or damaged store refuses the same way — keep the main file and any `-wal` and
+`-shm` sidecars together and run `orbit doctor --deep` to recover it (see
+[Recover a Corrupted Database](./RB-06-database-recovery.md)) before re-running. Either
+refusal stops before any migration, so clearing it never migrates the store past the
+installed binary.
+
 - Additive migrations and a fresh workspace or store (version 0) are never refused, and
   neither is the installed executable itself, however it is reached.
 - When an `orbit` exists in the managed install directory but does not report its compatibility in time,
-  nothing is refused and the open logs a warning instead.
+  no migration is refused and the open logs a warning instead. A store the probe cannot read
+  still refuses before that check, as above.
 - With no `orbit` there (as on a Homebrew, npm or `cargo install` host, or in a disposable QA home),
   nothing is refused and this guard logs no compatibility warning because there is no executable to query.
 - Run QA builds against their own home and workspace

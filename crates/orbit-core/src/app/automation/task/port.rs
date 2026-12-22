@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::app::automation::members;
 use crate::app::automation::preparation;
+use crate::app::automation::reserve_pilot_run_tasks;
 use crate::app::automation::source::Source;
 use crate::app::task::PilotFingerprints;
 use crate::app::task::PilotTaskReservation;
@@ -51,7 +52,7 @@ impl TaskAutomationPort for TaskPort<'_> {
         run_id: Option<&str>,
         task_ids: &[String],
     ) -> Result<PilotTaskReservation, OrbitError> {
-        crate::app::automation::reserve_pilot_run_tasks(self.0, run_id, task_ids)
+        reserve_pilot_run_tasks(self.0, run_id, task_ids)
     }
 
     fn state_claim(&self, value: &Value) -> Result<Option<MemberAttempt>, OrbitError> {
@@ -137,5 +138,9 @@ impl TaskAutomationPort for TaskPort<'_> {
 
     fn is_task_own_orbit_run(&self, task: &Task, run_id: Option<&str>) -> Result<bool, OrbitError> {
         super::actions::is_task_own_orbit_run(self.0, task, run_id)
+    }
+
+    fn is_task_pilot_routine(&self, routine: &str) -> bool {
+        preparation::is_task_pilot_routine(self.0.base(), routine)
     }
 }

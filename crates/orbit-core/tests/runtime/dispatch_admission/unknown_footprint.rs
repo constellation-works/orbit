@@ -783,6 +783,53 @@ backend = "cli"
     );
 }
 
+/// A replica checkout's owner orders and prepares its work, so a follower's
+/// readiness carries no task_pilot block even while no pilot is enabled on
+/// this machine; the owner read over the same backlog keeps the off block.
+fn a_replica_readiness_carries_no_task_pilot_block() {
+    let (_root, runtime, _) = configured_runtime(
+        r#"
+[workflow]
+default_crew = "default-coders"
+[crews.default-coders]
+model = "code-model"
+provider = "codex"
+backend = "cli"
+"#,
+        &["first.rs"],
+    );
+    let runtime =
+        orbit_core::runtime::with_automation_machine_identity(runtime, Some(MACHINE.into()));
+    write_pilot(&runtime.base().paths().repo_root, MACHINE, false);
+    task::add_task(
+        &runtime,
+        orbit_core::app::task::TaskAddParams {
+            title: "selector-free".into(),
+            description: "Fixture delivery.".into(),
+            acceptance_criteria: vec!["Fixture is observable.".into()],
+            plan: "Fixture plan.".into(),
+            context_files: vec![],
+            complexity: TaskComplexity::Unassessed,
+            status: Some(TaskStatus::Backlog),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    let owner =
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(&runtime, &[], Some(2), 50, &[])
+            .unwrap();
+    assert_eq!(owner["task_pilot"]["state"], "off", "{owner:#}");
+
+    let replica =
+        orbit_core::runtime::with_coordination_write_owner(runtime, Some("owner-machine".into()));
+    let readiness =
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(&replica, &[], Some(2), 50, &[])
+            .unwrap();
+    assert_eq!(readiness["replica"], json!(true), "{readiness:#}");
+    assert!(readiness.get("task_pilot").is_none(), "{readiness:#}");
+}
+
 fn pilot_path(repo: &std::path::Path) -> std::path::PathBuf {
     repo.join(".orbit/routines/fixture-pilot.yaml")
 }
@@ -1074,6 +1121,7 @@ crate::scenario_table!(
     a_multi_slot_drain_waits_for_the_pilot_to_prepare_empty_context_work,
     an_enabled_pilot_owned_elsewhere_keeps_the_whole_tree_rule,
     disabling_the_pilot_waives_backlog_readiness,
+    a_replica_readiness_carries_no_task_pilot_block,
     a_bad_preparation_catalog_keeps_the_readiness_guards,
     a_catalog_with_nine_bad_definitions_names_eight_and_counts_the_rest,
     comment_hygiene_is_prepared_before_admission,

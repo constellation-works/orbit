@@ -1,7 +1,5 @@
-#![allow(missing_docs)]
 // ORB-00045: this smoke deliberately invokes the installed Grok CLI and uses
 // expect/assert for fixture setup and end-to-end validation.
-#![allow(clippy::expect_used)]
 
 use orbit_core::runtime::Run;
 use orbit_engine::{V2AuditWriter, V2DispatchInput, dispatch_v2_activity};

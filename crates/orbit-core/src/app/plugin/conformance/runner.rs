@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use super::model::{PluginTestDeferral, PluginTestOptions, PluginTestOutcome, PluginTestReport};
 use super::{gate, golden};
+use crate::app::plugin::manifest_preview_backend_inputs;
 use crate::runtime::Stored;
 use crate::runtime::plugin::backend::{PluginBackendContext, build_plugin_backend};
 use crate::runtime::plugin::config::plugin_config_schema;
@@ -130,7 +131,7 @@ pub fn test_plugin_dir(
     }
     let config = conformance_fixture_config(&plugin, options, &workspace_root)?;
     // Consent decides whether the manifest's requested, unscoped profile runs.
-    let (provenance, grants, program_paths) = crate::app::plugin::manifest_preview_backend_inputs(
+    let (provenance, grants, program_paths) = manifest_preview_backend_inputs(
         &plugin,
         runtime.base().environment().search_path.as_deref(),
     );
@@ -472,6 +473,9 @@ fn run_case(
         binding,
         backend: backend.clone(),
     };
+    // No `orbit_host`: the backend's session is minted under a disposable
+    // global root that records no installed plugin, so no nested `orbit`
+    // call of its is admitted and there is nothing for a host to run.
     let context = ToolContext {
         env: env.clone(),
         cwd: Some(workspace_root.to_string_lossy().into_owned()),

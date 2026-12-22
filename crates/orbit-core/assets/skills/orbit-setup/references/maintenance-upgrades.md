@@ -14,8 +14,7 @@ orbit workspace sync --check --json   # no writes; exit 3 means pending changes
 orbit workspace sync --json           # converge managed defaults
 orbit workspace sync --all --json     # every workspace registered on this host
 orbit workspace sync --check --all    # preview all; writes nothing, exit 3 = pending
-orbit skill list
-orbit skill doctor
+orbit doctor                          # verify artifacts-skills health and dangling links
 orbit skill link                      # repair supported user skill symlinks
 ```
 
@@ -167,7 +166,7 @@ require durable audit writes and cannot use that read-only fallback.
 orbit migrate               # inspect pending migrations without applying
 orbit migrate --confirm     # apply
 orbit migrate --backfill-diff-stats [--limit N]  # apply, then record diff stats for done tasks landed earlier
-orbit migrate --backfill-task-crews  # apply, then set task.crew from each task's latest delivery (run or claimed-leaf settlement)
+orbit migrate --backfill-task-crews  # apply, then set task.crew from each task's latest delivery (run or claimed-leaf settlement); keeps a newer explicit crew or a standing redraw of the next assignment
 orbit migrate --backfill-dispatch-effort  # apply, then record the launch effort of agent invocations that predate dispatch identities
 orbit migrate --backfill-claimed-effort  # on a pull follower: apply, then report to the owner the effort and model of claimed leaves it settled without them
 orbit migrate --adopt-authority ~/.orbit  # record this home as the authority protecting a workspace that recorded none (stop its clients first)

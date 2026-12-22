@@ -6,7 +6,6 @@ use orbit_types::task::{
     EpicHierarchyNode, Task, TaskReferenceIndex, TaskStatus, inherited_only_epic_roots,
     is_no_diff_expected, task_dependencies_ready_with_index,
 };
-use orbit_types::workflow::activity_job::Provider;
 use orbit_types::workflow::{REVIEW_RUN_OPTION_SOURCE, ReviewAdmission, ReviewLayer, ShipMode};
 use std::cell::LazyCell;
 use std::collections::BTreeMap;
@@ -25,9 +24,18 @@ use super::{
     BacklogSnapshot, BacklogTaskConflict, BacklogTaskExclusion, BacklogTaskExclusionReason,
     sort_tasks_for_automatic_dispatch,
 };
+use crate::app::automation::{FootprintPilots, expiring_frozen_batch_tasks};
+use crate::app::review::{
+    local_route_before_landing_conflict, local_route_before_pr_conflict,
+    local_route_run_option_refusal,
+};
 use crate::app::run::PublishedResume;
+use crate::app::run::{
+    PrForgeCheck, published_resume, resolve_admitted_delivery_route, unset_crew_env,
+};
 use crate::app::task;
 use crate::app::task::ci_sweep_resolution::{CiSweepResolution, repair_candidate};
+use crate::app::task::pilot::pilot_admission_hold_from_row;
 use crate::app::task::{AdmissionProviderPass, standing_baseline_hold_from_history};
 use crate::runtime::Base;
 use crate::runtime::Run;
@@ -141,7 +149,7 @@ pub(super) fn backlog_snapshot_in_mode(
     // One host outage query for every provider-hold check in this snapshot,
     // including the crew redraw. One lightweight row per backlog task feeds
     // the pilot, baseline and provider holds.
-    let footprint_pilots = crate::app::automation::FootprintPilots::load(runtime.stored());
+    let footprint_pilots = FootprintPilots::load(runtime.stored());
     let pilot = footprint_pilots.state();
     let _provider_pass = AdmissionProviderPass::enter(runtime.stored());
     let _model_access_pass = AdmissionModelAccessPass::enter();
@@ -339,7 +347,7 @@ pub(super) fn backlog_snapshot_in_mode(
     let mut kept = Vec::with_capacity(backlog.len());
     for task in backlog {
         let exclusion = if let Some(row) = pass_rows.get(&task.id).and_then(Option::as_ref) {
-            let hold = crate::app::task::pilot::pilot_admission_hold_from_row(runtime.host(), row)
+            let hold = pilot_admission_hold_from_row(runtime.host(), row)
                 .map_err(|error| PassError::store(action, "read pilot findings", error))?;
             pilot_hold_exclusion(runtime.stored(), task, hold)
         } else {
@@ -370,10 +378,10 @@ pub(super) fn backlog_snapshot_in_mode(
     // dispatch it again, and fail again, on every pass. A task with no
     // `delivery:<job>` tag resolves to the default without a catalog read; the
     // checkout's remotes are read once, only if a task takes the PR route.
-    let forge = crate::app::run::PrForgeCheck::default();
+    let forge = PrForgeCheck::default();
     let mut routed_locally = std::collections::BTreeSet::new();
     backlog.retain(|task| {
-        let (reason, error) = match crate::app::run::resolve_admitted_delivery_route(
+        let (reason, error) = match resolve_admitted_delivery_route(
             runtime.host(),
             std::slice::from_ref(*task),
             mode,
@@ -576,21 +584,17 @@ pub(super) fn backlog_snapshot_in_mode(
                 ReviewLayer::BeforePr => BacklogTaskExclusionReason::LocalRouteBeforePr,
                 ReviewLayer::BeforeLanding => BacklogTaskExclusionReason::LocalRouteBeforeLanding,
             },
-            crate::app::review::local_route_run_option_refusal(layer),
+            local_route_run_option_refusal(layer),
         ))
     } else if policy.review_before_pr.value {
         Some((
             BacklogTaskExclusionReason::LocalRouteBeforePr,
-            crate::app::review::local_route_before_pr_conflict(
-                policy.review_before_pr.source.label(),
-            ),
+            local_route_before_pr_conflict(policy.review_before_pr.source.label()),
         ))
     } else if policy.review_before_landing.value {
         Some((
             BacklogTaskExclusionReason::LocalRouteBeforeLanding,
-            crate::app::review::local_route_before_landing_conflict(
-                policy.review_before_landing.source.label(),
-            ),
+            local_route_before_landing_conflict(policy.review_before_landing.source.label()),
         ))
     } else {
         None
@@ -627,29 +631,26 @@ pub(super) fn backlog_snapshot_in_mode(
             crew_env_unset: None,
             ..
         }
-        | BacklogReadMode::Admission { .. } => crate::app::run::unset_crew_env(runtime),
+        | BacklogReadMode::Admission { .. } => unset_crew_env(runtime),
     };
-    let has_muse = LazyCell::new(|| {
+    let has_reporting_crew = LazyCell::new(|| {
         runtime
             .host()
             .admission_crew_settings()
             .crews
             .values()
-            .any(|crew| {
-                crew.enabled
-                    && Provider::parse(&crew.assignment.provider)
-                        .is_ok_and(|provider| provider == Provider::Muse)
-            })
+            .any(|crew| crew.enabled && crew_pool::reports_model_access(crew))
     });
     // A fresh task has no run of its own, so only a live refusal recorded by
     // another task can hold or redraw it. The pass caches that workspace scan;
     // with no live refusal, fresh rows skip the per-row crew resolution.
-    let live_muse_refusals = LazyCell::new(|| {
-        crew_pool::pass_workspace_muse_model_refusals(runtime.stored())
+    let live_refusals = LazyCell::new(|| {
+        crew_pool::pass_workspace_model_refusals(runtime.stored())
             .is_ok_and(|refusals| !refusals.is_empty())
     });
     backlog.retain(|task| {
-        let model_access_applies = *has_muse && (task.job_run_id.is_some() || *live_muse_refusals);
+        let model_access_applies =
+            *has_reporting_crew && (task.job_run_id.is_some() || *live_refusals);
         if allowlist.is_none() && crew_unset.is_empty() && !model_access_applies {
             return true;
         }
@@ -740,18 +741,16 @@ pub(super) fn backlog_snapshot_in_mode(
     let published_resumes: BTreeMap<String, PublishedResume> = backlog
         .iter()
         .filter(|_| mode == ShipMode::Pr)
-        .filter_map(
-            |task| match crate::app::run::published_resume(runtime, task) {
-                Ok(resume) => resume.map(|resume| (task.id.clone(), resume)),
-                Err(error) => {
-                    tracing::warn!(
-                        "could not read {}'s preserved publication; it waits on its locks: {error}",
-                        task.id
-                    );
-                    None
-                }
-            },
-        )
+        .filter_map(|task| match published_resume(runtime, task) {
+            Ok(resume) => resume.map(|resume| (task.id.clone(), resume)),
+            Err(error) => {
+                tracing::warn!(
+                    "could not read {}'s preserved publication; it waits on its locks: {error}",
+                    task.id
+                );
+                None
+            }
+        })
         .collect();
     // A no-diff claim holds no surface, but it still prevents a second
     // dispatch of its own task, independently of context-lock conflicts.
@@ -928,7 +927,7 @@ pub(in crate::unit::admission) fn expiring_backlog_batches(
     runtime: &Stored,
     backlog: &[&Task],
 ) -> BTreeMap<String, DateTime<Utc>> {
-    match crate::app::automation::expiring_frozen_batch_tasks(runtime, Utc::now()) {
+    match expiring_frozen_batch_tasks(runtime, Utc::now()) {
         Ok(mut expiring) => {
             expiring.retain(|task_id, _| backlog.iter().any(|task| task.id == *task_id));
             expiring

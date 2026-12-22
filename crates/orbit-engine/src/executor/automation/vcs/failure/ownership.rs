@@ -19,16 +19,16 @@ use crate::context::{
 use crate::executor::automation::input::{
     canonicalize_existing_dir, input_string_field, required_input_string,
 };
-use crate::executor::automation::vcs::claim::carry_to_durable_ref;
-use crate::executor::automation::vcs::commit::{capture_uncommitted_diff, partial_repair_message};
-use crate::executor::automation::vcs::freshness::{
+use crate::executor::automation::vcs::candidate::claim::carry_to_durable_ref;
+use crate::executor::automation::vcs::candidate::push_batch_changes_inner;
+use crate::executor::automation::vcs::candidate::{
     rebase_belongs_to_attempt, rebase_provenance_summary,
 };
+use crate::executor::automation::vcs::commit::{capture_uncommitted_diff, partial_repair_message};
 use crate::executor::automation::vcs::git::commit_sha;
 use crate::executor::automation::vcs::git::{
     BINARY_PATCH_DIFF_ARGS, git_output, git_output_bytes, git_output_paths,
 };
-use crate::executor::automation::vcs::push::push_batch_changes_inner;
 use crate::executor::automation::vcs::resume::ensure_retry_descends_from;
 use crate::executor::automation::vcs::review_gate::{commit_reviewer_repairs, uncommitted_paths};
 
@@ -242,11 +242,13 @@ fn preserve_landing_reviewer_repair_inner<H: HostEnvironment + ?Sized>(
         let commit_type = CommitType::for_bundle(std::iter::once(task.task_type));
         let message =
             partial_repair_message(commit_type, &task.id, run_id, "landing_review", attempt_id);
+        let settings = host.run_settings();
         match commit_reviewer_repairs(
-            &host.run_settings().execution.delivery,
+            &settings.execution.delivery,
             &worktree,
             reviewer_model,
             &message,
+            &settings.pr_config.conventions.commit_emails,
         ) {
             Ok(Some(_)) => committed_by_handoff = true,
             Ok(None) => {}

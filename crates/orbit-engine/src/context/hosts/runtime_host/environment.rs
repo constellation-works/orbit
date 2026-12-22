@@ -4,11 +4,14 @@ use orbit_tools::ToolContext;
 use orbit_types::identity::AgentModelPair;
 use orbit_types::record::OrbitEvent;
 use orbit_types::telemetry::ProviderLimitObservation;
-use orbit_types::workflow::JobRun;
+use orbit_types::workflow::{EngineDeterministicAction, JobRun};
 use serde_json::Value;
 use std::collections::HashMap;
 
+use crate::context::git;
 use crate::context::hosts::{ScratchGcReport, ValidatedTree, WorktreeGcTaskLookup};
+use crate::context::pr_observation;
+use crate::context::validation_command::CommandPort;
 
 /// Host configuration and environment: the held run settings (through
 /// [`super::RuntimeHostRunSettings`]), owed criteria,
@@ -120,6 +123,9 @@ pub trait HostEnvironment: super::RuntimeHostRunSettings + Send + Sync {
     /// build output bindings applied by host validation runners.
     fn validation_subprocess_environment(&self) -> orbit_exec::ValidationEnvironment;
 
+    /// Launch admitted validation commands, independently of artifact storage.
+    fn validation_command(&self) -> &dyn CommandPort;
+
     /// Rebind durable runtime handles after an external CLI provider exits.
     ///
     /// Provider sandboxes may receive explicit access to a SQLite database and
@@ -197,6 +203,58 @@ pub trait HostEnvironment: super::RuntimeHostRunSettings + Send + Sync {
         input: Value,
         tool_context: ToolContext,
     ) -> Result<Value, OrbitError>;
+
+    /// The local checkout and authorized branch publication are separate ports.
+    /// Existing custom hosts may use their configured local and private drivers.
+    fn git_reader(&self) -> Option<&dyn git::Reader> {
+        None
+    }
+
+    fn git_writer(&self, _run_id: Option<&str>) -> Result<Option<&dyn git::Writer>, OrbitError> {
+        Ok(None)
+    }
+
+    /// Existing custom hosts can retain their local Git implementation.
+    fn git_index_writer(
+        &self,
+        _run_id: Option<&str>,
+    ) -> Result<Option<&dyn git::IndexWriter>, OrbitError> {
+        Ok(None)
+    }
+
+    fn git_rewriter(
+        &self,
+        _run_id: Option<&str>,
+    ) -> Result<Option<&dyn git::Rewriter>, OrbitError> {
+        Ok(None)
+    }
+
+    /// Integration is opt-in. A missing grant refuses before any local write.
+    fn git_integrator(
+        &self,
+        _action: EngineDeterministicAction,
+        _run_id: Option<&str>,
+    ) -> Result<Option<&dyn git::Integrator>, OrbitError> {
+        Ok(None)
+    }
+
+    /// Bind the reader used by completion. Existing hosts can continue to
+    /// answer status reads through their private operation transport.
+    fn pr_reader(&self) -> Option<&dyn pr_observation::Reader> {
+        None
+    }
+
+    fn pr_publisher(&self) -> pr_observation::Binding<'_, dyn pr_observation::Publisher + '_> {
+        pr_observation::Binding::Private
+    }
+
+    fn pr_merger(&self) -> pr_observation::Binding<'_, dyn pr_observation::Merger + '_> {
+        // A publisher grant never implicitly confers the private merge route.
+        match self.pr_publisher() {
+            pr_observation::Binding::Private => pr_observation::Binding::Private,
+            _ => pr_observation::Binding::Unavailable,
+        }
+    }
 
     /// Execute an engine-private VCS/PR operation for deterministic shipment.
     ///

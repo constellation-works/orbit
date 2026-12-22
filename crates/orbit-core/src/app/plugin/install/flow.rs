@@ -16,7 +16,10 @@ use super::staging::{
     StagedInstall, copy_tree, lock_plugin_namespace, prune_namespace, refuse_in_repository_source,
 };
 use super::{PluginAddOptions, PluginInstallOutcome, PluginUpgradeOptions, PluginUpgradeResult};
+use crate::app::plugin::build::finish_build;
+use crate::app::plugin::build::prepare_build;
 use crate::app::plugin::inspect::{PluginSummary, summary_for_installed};
+use crate::app::plugin::lifecycle::apply_enabled_contributions;
 use crate::app::plugin::lifecycle::{resolve_consented_programs, unrequested_grant_warnings};
 use crate::app::plugin::secret::{prune_undeclared_secrets, unset_secret_warnings};
 use crate::runtime::Host;
@@ -223,7 +226,7 @@ fn install_plugin_inner(
     }
     // A build runs before the namespace lock, as source resolution does, so
     // a long build never blocks another lifecycle operation on the namespace.
-    let prepared_build = crate::app::plugin::build::prepare_build(
+    let prepared_build = prepare_build(
         runtime.base(),
         &plugin,
         &resolved,
@@ -307,14 +310,7 @@ fn install_plugin_inner(
     let mut staged = StagedInstall::begin(&global_root, &name, &version)?;
     copy_tree(&source_root, staged.staging())?;
     let build = prepared_build
-        .map(|prepared| {
-            crate::app::plugin::build::finish_build(
-                runtime.base(),
-                &name,
-                prepared,
-                staged.staging(),
-            )
-        })
+        .map(|prepared| finish_build(runtime.base(), &name, prepared, staged.staging()))
         .transpose()?;
     staged.publish()?;
 
@@ -366,7 +362,7 @@ fn install_plugin_inner(
     // database write then fails, the old enabled row fails closed rather than
     // leaving a witness that a database writer could replay onto the new
     // manifest and its wider request.
-    if grants_reset {
+    if grants_reset || (existing.is_none() && !options.enable) {
         record_authorized_grants(&global_root, &name, false, &[])?;
     }
     // Likewise the build witness: written first, so a failed row write leaves
@@ -436,11 +432,7 @@ fn install_plugin_inner(
         // `--force` on `add` replaces an install of the same version; it is
         // deliberately not an answer about a definition the operator edited.
         // Overwriting one of those stays `orbit plugin enable <ns> --force`.
-        match crate::app::plugin::lifecycle::apply_enabled_contributions(
-            runtime,
-            &install_path,
-            false,
-        ) {
+        match apply_enabled_contributions(runtime, &install_path, false) {
             Ok(contributions) => {
                 // Same report `orbit plugin enable` returns, so the two ways
                 // of enabling render identically rather than this path

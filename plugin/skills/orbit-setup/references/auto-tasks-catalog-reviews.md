@@ -108,6 +108,10 @@ For ongoing selection and reconciliation, follow [Seeding policy](configuration-
   `qa-full-sweep` and `no-diff-expected`, at `hard` complexity or below, no
   pinned crew.
 
+  The area-task filing payload omits `crew`, so runtime policy may store a
+  compatible, automatically selected crew. Area tasks remain portable because
+  the coordinator does not pin a crew or add an `os:` tag.
+
   Each area tester builds that commit and exercises the area through its real
   boundaries in disposable roots, recording every scenario as `PASS`, `FAIL`,
   `BLOCKED` or `NOT_RUN` in a resumable `qa-progress.json`; a check needing a
@@ -125,12 +129,20 @@ For ongoing selection and reconciliation, follow [Seeding policy](configuration-
   any task in its claimed workspace; `review-*` artifact reads stay limited to
   the claimed task. The roll-up still requires owner-local evidence by policy,
   so preparation records `required_machine` and only the owning machine runs
-  it. Area tasks stay portable: no crew, no `os:` tag.
+  it. The roll-up filing payload also omits `crew` and has no `os:` tag; its
+  owner-local routing comes from that evidence contract.
 
-  The coordinator sets those dependencies with `orbit.task.update` on the owner
-  and finishes only when the roll-up's `dependencies` field lists every area.
-  If that write is unavailable it returns a `qa_rollup_dependencies_unwired`
+  If open area tasks or roll-ups belong to another coordinator, even at the
+  same SHA, the coordinator records their IDs and finishes without filing or
+  rewiring tasks. A resumed coordinator reuses its own roll-up at the pinned
+  SHA, identified by its `spawned_from` relation to that coordinator.
+
+  For a new or resumed sweep, the coordinator sets any missing dependencies
+  with `orbit.task.update` on the owner and finishes only when the roll-up's
+  `dependencies` field lists every area.
+  If a needed write is unavailable it returns a `qa_rollup_dependencies_unwired`
   blocker for the owner to apply; a comment naming the IDs is not the wiring.
+
   The roll-up carries `auto-task:qa-full-sweep`, so the schedule mints no new
   sweep until it is done, and records the swept commit as the
   `skip_if_unchanged` cursor.
@@ -161,8 +173,15 @@ For ongoing selection and reconciliation, follow [Seeding policy](configuration-
   Selection orders by latest attempt, then `last_validated` frontmatter, then
   git last-touched date, so a skipped document rotates to the back. A document
   whose two latest attempts were `skipped` or `partial` is held back and
-  reported as needing its own task. A batch already accurate is a successful
-  no-diff run with validated no-diff evidence.
+  reported as needing its own task.
+
+  A completed `doc-duties-escalation` task for that path, created after the
+  latest attempt, releases the hold. A later `skipped` or `partial` attempt,
+  even on the same day, holds it again. A ledger row with no `attempted_at`
+  time is compared by date, so a same-day task releases it.
+
+  A batch already accurate is a successful no-diff run with validated no-diff
+  evidence.
 
   Its template declares seven selectors: `dir:docs`, `README.md`,
   `CONTRIBUTING.md`, `AGENTS.md`, `SECURITY.md`, `ARCHITECTURE.md` and
@@ -188,6 +207,8 @@ For ongoing selection and reconciliation, follow [Seeding policy](configuration-
   `clean`/`fixed` check is not re-read, files in an open task's footprint are
   skipped, and two `skipped`/`partial` outcomes in a row escalate to a
   dedicated task.
+
+  Completing that task releases the hold, as for `doc-duties`.
 
   Its diff is comment-only (everything outside comments and doc comments stays
   byte-identical); a stale comment revealing a real defect is filed as a task

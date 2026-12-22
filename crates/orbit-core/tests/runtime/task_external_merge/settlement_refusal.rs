@@ -1,5 +1,5 @@
 //! Visibility when the external-merge sweep sees a merged delivery PR it
-//! cannot settle: one history entry per distinct `(PR, head, code, reason)`
+//! cannot settle: one history entry per change to `(PR, head, code, reason)`
 //! and one derived `merge_settlement_refused` attention item while the task
 //! stays in `review`.
 
@@ -228,6 +228,50 @@ fn held_partial_shortfall_surfaces_accept_shortfall_next_step_and_dedupes_by_rea
     // Repeating the new reason adds no third entry.
     assert!(fx.settle_all().is_empty());
     assert_eq!(refusal_entries(&fx, &task).len(), 2);
+
+    let before_return = query_attention(
+        &fx,
+        json!({"kind": "merge_settlement_refused", "task": task}),
+    );
+    let previous_fingerprint = before_return["items"][0]["fingerprint"].as_str().unwrap();
+    let cursor = before_return["cursor"]["next"].as_str().unwrap();
+
+    // A previously seen reason becomes current again and must replace B.
+    fx.report_partial_criterion(&task);
+    assert!(fx.settle_all().is_empty());
+    let entries = refusal_entries(&fx, &task);
+    assert_eq!(entries.len(), 3, "{entries:?}");
+    assert_eq!(entries[2].reason, entries[0].reason);
+    let after_return = query_attention(
+        &fx,
+        json!({"kind": "merge_settlement_refused", "task": task, "since": cursor}),
+    );
+    assert_eq!(
+        after_return["items"].as_array().unwrap().len(),
+        1,
+        "{after_return}"
+    );
+    let item = &after_return["items"][0];
+    assert!(
+        item["reason"]
+            .as_str()
+            .unwrap()
+            .contains("criterion 2 partial"),
+        "{item}"
+    );
+    assert_ne!(item["fingerprint"], previous_fingerprint);
+
+    let cursor = after_return["cursor"]["next"].as_str().unwrap();
+    assert!(fx.settle_all().is_empty());
+    assert_eq!(refusal_entries(&fx, &task).len(), 3);
+    let unchanged = query_attention(
+        &fx,
+        json!({"kind": "merge_settlement_refused", "task": task, "since": cursor}),
+    );
+    assert!(
+        unchanged["items"].as_array().unwrap().is_empty(),
+        "{unchanged}"
+    );
 
     // Returning to in-progress (leaving review without completing) also clears attention.
     cli_update_task(

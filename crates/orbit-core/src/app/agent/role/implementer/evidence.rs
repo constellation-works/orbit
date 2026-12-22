@@ -7,6 +7,7 @@ use super::performance::{
     path_prefixes, tier, work_by_row,
 };
 use crate::app::agent::attribution::{Charge, Credit};
+use crate::app::agent::effort;
 use crate::app::agent::fact::TaskFacts;
 use crate::app::agent::score::{REVIEW_MIN_SUPPORT, Tally, number};
 use crate::app::agent::{AgentFacts, ExecutionScope, WindowBounds};
@@ -56,8 +57,8 @@ pub(in crate::app::agent::role) fn per_task_rows(
                 "crews": performance::crews_of(facts, window, row, &[task]),
                 "model": row.0,
                 "reasoning_effort": row.1,
-                "effort_label": crate::app::agent::effort::effort_label(&row.1),
-                "label": crate::app::agent::effort::row_label(&row.0, &row.1),
+                "effort_label": effort::effort_label(&row.1),
+                "label": effort::row_label(&row.0, &row.1),
                 "tier": tier(task),
                 "type": configured_type(task, window, types),
                 "tags": admitted_tags(task, window),
@@ -244,8 +245,8 @@ pub(in crate::app::agent::role) fn by_type_cells(
                     "crews": performance::crews_of(facts, window, row, tasks),
                     "model": row.0,
                     "reasoning_effort": row.1,
-                    "effort_label": crate::app::agent::effort::effort_label(&row.1),
-                    "label": crate::app::agent::effort::row_label(&row.0, &row.1),
+                    "effort_label": effort::effort_label(&row.1),
+                    "label": effort::row_label(&row.0, &row.1),
                     "tier": tier_name,
                     "type": type_name,
                     "n": n,

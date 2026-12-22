@@ -15,13 +15,13 @@
     {
       "name": "marked",
       "npm_package": "marked",
-      "version": "18.4.0",
+      "version": "18.4.1",
       "upstream": "https://github.com/markedjs/marked",
-      "source": "https://registry.npmjs.org/marked/-/marked-18.4.0.tgz",
+      "source": "https://registry.npmjs.org/marked/-/marked-18.4.1.tgz",
       "npm_file": "lib/marked.umd.js",
       "path": "marked.umd.js",
       "patch": "marked-list-setext-tabs",
-      "sha256": "8c4353b54bf4cf007185126f5c5bb840071ea46e2909e654806dd72e3afd7fb6"
+      "sha256": "081a8166710d6b93a2805158f6540de614d1bb0dcf603a606f495c2b05e60298"
     }
   ]
 }

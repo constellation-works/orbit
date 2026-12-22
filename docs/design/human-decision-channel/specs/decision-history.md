@@ -192,9 +192,10 @@ answered on their task, and showing them here would put the same card in two pla
 
 - *Questions and grants* is the default group: `agent_request` (Question),
   `plugin_request` (Plugin request), `resident_authority` (Resident grant), `script_grant`
-  (Script grant), `act_request` (Act request), `consensus_call` (Consensus call) and
-  `consensus_decision` (Consensus decision). It groups agent questions and requests for a
-  grant, an act, or a consensus call or decision.
+  (Script grant), `act_request` (Act request), and the retired historical gates
+  `consensus_call` (Consensus call) and `consensus_decision` (Consensus decision). It groups
+  agent questions and requests for a grant, an act, or a former consensus call or decision
+  (still readable read-only; nothing raises or answers them).
 - *Task handling* is `block_triage`, `pilot_admission`, `proposed_approval`,
   `review_approval` and `model_answer_review`: what to do with one held task.
 - *All* includes every gate.

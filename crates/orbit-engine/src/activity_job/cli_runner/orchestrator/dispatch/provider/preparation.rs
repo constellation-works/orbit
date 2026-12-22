@@ -133,8 +133,9 @@ pub(super) fn prepare_provider_envelope<'a>(
         envelope_spec.instruction.push_str("\n\n");
         envelope_spec.instruction.push_str(instruction);
     }
-    // `pr.agent_sections` / `pr.required_sections`: the implementer writes
-    // their content to a task artifact `pr_open` reads.
+    // `pr.agent_sections` / `pr.required_sections` / `pr.required_fields`:
+    // the implementer fills configured sections in `pr-sections.json` and/or
+    // supplies required line-oriented body fields.
     if activity_name == AGENT_IMPLEMENT_ACTIVITY
         && let Some(instruction) = host
             .run_settings()

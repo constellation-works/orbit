@@ -1,18 +1,24 @@
 use super::*;
+use crate::app::run::get_job_run_backend;
+use crate::app::run::load_v2_job_asset_by_name;
+use crate::app::run::read_run_definition_snapshot;
+use crate::app::run::read_run_state;
 use crate::app::run::resume::source_repair::inline_publication;
 
-pub(in crate::app::run::resume::source_repair) fn source_repair_event(
+pub(super) fn source_repair_decision_event(
     rt: &Run,
     task: &str,
     event: &str,
-    value: Value,
+    note: String,
+    decision: orbit_types::task::TaskDecision,
 ) -> Result<(), OrbitError> {
     rt.engine_host().apply_task_automation_update(
         task,
         TaskAutomationUpdate {
             append_history: vec![
                 TaskHistoryEntry::new(Utc::now(), "system", event)
-                    .with_note(Some(value.to_string())),
+                    .with_note(Some(note))
+                    .with_decision(Some(decision)),
             ],
             ..Default::default()
         },
@@ -23,9 +29,9 @@ pub(in crate::app::run::resume::source_repair) fn source_repair_definition(
     rt: &Host,
     source: &JobRun,
 ) -> Result<JobV2, OrbitError> {
-    let mut job = match crate::app::run::read_run_definition_snapshot(rt.base(), &source.run_id)? {
+    let mut job = match read_run_definition_snapshot(rt.base(), &source.run_id)? {
         Some((job, _)) => job,
-        None => crate::app::run::load_v2_job_asset_by_name(rt, &source.job_id)?.1,
+        None => load_v2_job_asset_by_name(rt, &source.job_id)?.1,
     };
     if !job.holds_task_delivery() {
         return Err(refuse("source definition is not a task delivery"));
@@ -47,8 +53,8 @@ pub(in crate::app::run::resume::source_repair) fn observe_source_repair(
     adopt_retained: bool,
     allow_base_only_merge: bool,
 ) -> Result<(JobRun, Task, SourceRepairBinding), OrbitError> {
-    let source = crate::app::run::get_job_run_backend(rt.stored(), source_id)?
-        .ok_or_else(|| refuse("source run missing"))?;
+    let source =
+        get_job_run_backend(rt.stored(), source_id)?.ok_or_else(|| refuse("source run missing"))?;
     let task = task::get_task(rt.stored(), task_id)?;
     let local = rt
         .stored()
@@ -109,7 +115,7 @@ pub(in crate::app::run::resume::source_repair) fn observe_source_repair(
         )?;
     } else if task.job_run_id.as_deref() == Some(source_id)
         && !(source.state == JobRunState::Failed
-            && crate::app::run::read_run_state(rt.stored(), source_id)?
+            && read_run_state(rt.stored(), source_id)?
                 .as_ref()
                 .is_some_and(inline_publication::kept_inline_publication))
     {
@@ -131,7 +137,7 @@ pub(in crate::app::run::resume::source_repair) fn observe_source_repair(
         if let Some(listed) = newest
             .first()
             .filter(|run| run.run_id != source_id && run.state == JobRunState::Held)
-            && let Some(held) = crate::app::run::get_job_run_backend(rt.stored(), &listed.run_id)?
+            && let Some(held) = get_job_run_backend(rt.stored(), &listed.run_id)?
             && (held.retry_source_run_id.as_deref() == Some(source_id)
                 || held_completion_retry_lineage(rt.stored(), &held, &task, Some(source_id))?
                     .is_some())
@@ -155,7 +161,7 @@ pub(in crate::app::run::resume::source_repair) fn observe_source_repair(
             "a resumed source's task must remain bound to its original checkpoint owner",
         ));
     }
-    let state = crate::app::run::read_run_state(rt.stored(), source_id)?
+    let state = read_run_state(rt.stored(), source_id)?
         .ok_or_else(|| refuse("source checkpoints missing"))?;
     let inline =
         source.state == JobRunState::Failed && inline_publication::kept_inline_publication(&state);

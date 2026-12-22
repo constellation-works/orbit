@@ -17,6 +17,7 @@ use orbit_store::contract::{ClaimEvidence, ClaimedReviewCarry, ExecutionClaim};
 use orbit_types::workflow::{FinalRecoveryDecision, ReviewLedger};
 use std::path::Path;
 
+use crate::app::review::ledger::import_claimed_ledger;
 use crate::runtime::Base;
 use crate::runtime::Stored;
 
@@ -158,9 +159,7 @@ pub(super) fn import_claimed_review_ledgers(rt: &Stored, carry: Option<&ClaimedR
         return;
     };
     for ledger in &carry.ledgers {
-        if let Err(error) = store.write(|tx| {
-            crate::app::review::ledger::import_claimed_ledger(tx, &workspace_id, ledger)
-        }) {
+        if let Err(error) = store.write(|tx| import_claimed_ledger(tx, &workspace_id, ledger)) {
             tracing::warn!(
                 target: "orbit.distributed.claimed_review",
                 lineage = %ledger.lineage_key,

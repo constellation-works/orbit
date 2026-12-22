@@ -69,6 +69,7 @@ impl AlreadyLanded {
             return Err(match (scope_change, refused) {
                 (ScopeChange::StaleEvidence, OrbitError::Execution(message)) => {
                     OrbitError::DeliveryRefused {
+                        cause: None,
                         refusal: DeliveryRefusal::EvidenceStale,
                         message,
                     }

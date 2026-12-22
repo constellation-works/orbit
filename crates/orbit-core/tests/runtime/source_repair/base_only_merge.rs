@@ -452,7 +452,7 @@ pub(super) fn verified_base_only_merge_admits_review_only_repair_under_exact_rem
 }
 
 /// AC2: Additional commits, wrong merge parents, altered merge trees, manual
-/// conflict merges, changed task specifications, active writers/claims, and
+/// conflict merges, changed task specifications, active writers, and
 /// lease changes between inspection and submission are all refused before any
 /// reservation or source/forge mutation.
 pub(super) fn base_only_merge_refusals_block_altered_heads_parents_trees_spec_writers_and_lease() {

@@ -94,3 +94,6 @@ struct PipelineFailure<'a> {
     error_code: &'a str,
     error_message: &'a str,
 }
+
+#[cfg(test)]
+mod tests;

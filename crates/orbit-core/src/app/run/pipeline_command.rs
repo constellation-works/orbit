@@ -12,6 +12,11 @@ use super::fields::{
     require_object_field,
 };
 use super::{Command, Operation};
+use crate::app::run::normalize_pipeline_wait_poll_interval;
+use crate::app::run::normalize_pipeline_wait_timeout;
+use crate::app::run::submit_catalog_job_run_with_priority;
+use crate::app::run::submit_child_pipeline_run;
+use crate::app::run::wait_pipeline_runs;
 use crate::app::run::{
     ChildPipelineAdmission, ChildSubmission, JobCatalogEntry, JobRunCancelResultProfile,
     PipelineSubmissionProfile,
@@ -52,12 +57,24 @@ impl<'a> Command<'a, Value> {
                 ],
             )?;
             let run_ids = parse_string_array_field(&input, "run_ids")?;
-            let timeout_seconds = crate::app::run::normalize_pipeline_wait_timeout(
-                parse_optional_timeout_seconds(&input)?,
-            )?;
-            let poll_interval_seconds = crate::app::run::normalize_pipeline_wait_poll_interval(
+            let timeout_seconds =
+                normalize_pipeline_wait_timeout(parse_optional_timeout_seconds(&input)?)?;
+            let poll_interval_seconds = normalize_pipeline_wait_poll_interval(
                 parse_optional_poll_interval_seconds(&input)?,
             );
+            // Inside an agent's run the host owns run state: it makes every
+            // status check, and this process only sleeps between them.
+            #[cfg(unix)]
+            if let Some(socket) = runtime.base().env().orbit_plugin_broker() {
+                return serde_json::to_value(super::pipeline::wait_pipeline_runs_through_broker(
+                    runtime,
+                    std::path::Path::new(socket),
+                    &run_ids,
+                    timeout_seconds,
+                    poll_interval_seconds,
+                )?)
+                .map_err(serialize_error("serialize pipeline wait"));
+            }
             let actor = Some(
                 normalize_optional_attribution_label(
                     model.as_deref().or(agent.as_deref()),
@@ -66,7 +83,7 @@ impl<'a> Command<'a, Value> {
                 .unwrap_or_else(|| runtime.base().actor_label().to_string()),
             )
             .filter(|value| !value.trim().is_empty());
-            serde_json::to_value(crate::app::run::wait_pipeline_runs(
+            serde_json::to_value(wait_pipeline_runs(
                 runtime,
                 &run_ids,
                 timeout_seconds,
@@ -121,8 +138,8 @@ impl<'a> Command<'a, Value> {
     }
 }
 
-/// Validate a jobs-right call against the actual target before consensus can
-/// open an approval request or ledger an action.
+/// Validate a jobs-right call against the actual target before the cycle
+/// ledgers an action.
 pub(crate) fn validate_resident_job_call(
     runtime: &Host,
     tool: &str,
@@ -227,7 +244,7 @@ fn invoke(
     )
     .filter(|value| !value.trim().is_empty());
     let result = match child_admission(reservation_owner) {
-        Some(admission) => crate::app::run::submit_child_pipeline_run(
+        Some(admission) => submit_child_pipeline_run(
             runtime,
             &job_name,
             payload,
@@ -235,7 +252,7 @@ fn invoke(
             actor.as_deref(),
             &admission,
         )?,
-        None => ChildSubmission::Submitted(crate::app::run::submit_catalog_job_run_with_priority(
+        None => ChildSubmission::Submitted(submit_catalog_job_run_with_priority(
             runtime,
             &job_name,
             payload,
@@ -267,4 +284,54 @@ fn child_admission(
         action: admission.action.clone(),
         blocking: admission.blocking,
     })
+}
+
+/// The host's answer to one status check of a wait whose loop runs in a
+/// sandboxed caller: `{"settled": false}`, or `{"settled": true, "result": …}`
+/// with the wait's answer. `actor` is the run's identity, never the caller's.
+/// The whole request is checked before anything is written. The first check
+/// writes the wait's `pipeline.wait.started` record, and a settled one its
+/// `pipeline.wait.finished` record; the answer comes from the stored run
+/// state. While an awaited run is unsettled, `finalize_stale` is handed each
+/// run a stale-run pass would finalize, for the host to settle as its own
+/// maintenance; what it does changes nothing about this check but the state
+/// the answer reads.
+pub(crate) fn answer_pipeline_wait_check(
+    runtime: &Run,
+    input: &Value,
+    actor: Option<&str>,
+    mut finalize_stale: impl FnMut(&str),
+) -> Result<Value, OrbitError> {
+    reject_unknown_tool_fields(
+        input,
+        &["run_ids", "timeout_seconds", "first", "deadline_passed"],
+    )?;
+    let run_ids = parse_string_array_field(input, "run_ids")?;
+    let timeout_seconds = normalize_pipeline_wait_timeout(parse_optional_timeout_seconds(input)?)?;
+    let flag = |name: &str| match input.get(name) {
+        None => Ok(false),
+        Some(value) => value
+            .as_bool()
+            .ok_or_else(|| OrbitError::InvalidInput(format!("`{name}` must be a boolean"))),
+    };
+    let first = flag("first")?;
+    let deadline_passed = flag("deadline_passed")?;
+    let stored = runtime.stored();
+    if first {
+        super::pipeline::record_pipeline_wait_started(stored, actor, &run_ids, timeout_seconds)?;
+    }
+    if !super::pipeline::pipeline_wait_runs_settled(stored, &run_ids)? {
+        for run_id in super::stale_job_run_candidates(stored)? {
+            finalize_stale(&run_id);
+        }
+    }
+    Ok(
+        match super::pipeline::settle_pipeline_wait(stored, &run_ids, deadline_passed, actor)? {
+            Some(readout) => json!({
+                "settled": true,
+                "result": super::pipeline::PipelineWaitResult::from(readout),
+            }),
+            None => json!({"settled": false}),
+        },
+    )
 }

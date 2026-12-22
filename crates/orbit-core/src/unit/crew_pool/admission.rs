@@ -6,6 +6,7 @@ use orbit_types::task::{
     RecordedCrewAssignment, RedrawReason, Task, TaskComment, TaskComplexity, TaskDecision,
     TaskHistoryEntry, TaskStatus,
 };
+use orbit_types::workflow::JobRunState;
 use serde_json::{Value, json};
 
 use super::CrewPoolExperimentPort;
@@ -24,6 +25,7 @@ use super::pool::{
     COMPLEXITIES, CapturedCrewPools, POLICY_PIPELINES, POOLS_KEY, PoolHost, SELECTION_KEY,
 };
 use super::write_back::{AdmittedCrewSource, PendingCrewWriteBack, write_back_admitted_task_crew};
+use crate::app::port::JobExperiment;
 use crate::app::task;
 use crate::app::task::ProviderLimit;
 use crate::app::task::TaskRecords;
@@ -79,51 +81,76 @@ struct ProviderLimitWrite {
     pools: CapturedCrewPools,
 }
 
-/// Whether an implicit edit must preserve this task's execution identity.
-/// Call under the task write lock. A stopped attempt still owns historical
-/// attribution and candidate-resume provenance; only a fresh admission or
-/// an explicit audited correction may replace it. Preparation jobs do not
-/// admit an implementation and must not suppress pre-admission rerating.
+/// Under the task write lock, distinguish a released delivery from a live
+/// or resumable one. Only a tier change can replace a historical assignment.
+/// The old run and its selection remain the record of what actually ran.
 pub(super) fn task_crew_has_admitted_delivery(
-    rt: &Stored,
+    runtime: &Run,
     task: &Task,
+    tier_change: bool,
 ) -> Result<bool, OrbitError> {
+    let rt = runtime.stored();
     if !matches!(
         task.status,
         TaskStatus::Proposed | TaskStatus::Backlog | TaskStatus::Someday
-    ) || task.job_run_id.is_some()
-        || task::inspect_task_execution_claims(rt, &task.id)?
-            .iter()
-            .any(|inspection| inspection.claim.phase.protects_footprint())
+    ) || !rt.task_run_is_local(task)
     {
         return Ok(true);
     }
-    Ok(rt
-        .stores()
-        .jobs()
-        .list_job_runs_filtered(&JobRunQuery {
-            task_id: Some(task.id.clone()),
-            include_steps: false,
-            ..Default::default()
-        })?
+    let claims = task::inspect_task_execution_claims(rt, &task.id)?;
+    if claims
         .iter()
-        .any(|run| {
-            POLICY_PIPELINES.contains(&run.job_id.as_str())
-                && (!run.state.is_terminal()
-                    || run
-                        .input
-                        .as_ref()
-                        .and_then(|input| input.get(SELECTION_KEY))
-                        .is_some_and(|selection| {
-                            selection.get("task_id").and_then(Value::as_str)
-                                == Some(task.id.as_str())
-                                && selection
-                                    .get("crew")
-                                    .and_then(Value::as_str)
-                                    .and_then(non_empty)
-                                    .is_some()
-                        }))
-        }))
+        .any(|inspection| inspection.claim.phase.protects_footprint())
+        || rt
+            .inspect_active_reservations()?
+            .iter()
+            .any(|row| row.task_ids.contains(&task.id))
+    {
+        return Ok(true);
+    }
+    let runs = rt.stores().jobs().list_job_runs_filtered(&JobRunQuery {
+        task_id: Some(task.id.clone()),
+        include_steps: false,
+        ..Default::default()
+    })?;
+    let mut linked = task.job_run_id.as_deref();
+    let mut admitted = !claims.is_empty();
+    for run in runs
+        .iter()
+        .filter(|run| POLICY_PIPELINES.contains(&run.job_id.as_str()))
+    {
+        if !run.state.is_terminal() {
+            return Ok(true);
+        }
+        let selected = run
+            .input
+            .as_ref()
+            .and_then(|input| input.get(SELECTION_KEY));
+        let bound = linked == Some(run.run_id.as_str());
+        if !bound && selected.is_none() {
+            continue;
+        }
+        if !tier_change
+            || matches!(run.state, JobRunState::Held | JobRunState::Interrupted)
+            || !selected.is_some_and(|selection| {
+                selection.get("task_id").and_then(Value::as_str) == Some(task.id.as_str())
+                    && selection
+                        .get("crew")
+                        .and_then(Value::as_str)
+                        .and_then(non_empty)
+                        .is_some()
+            })
+        {
+            return Ok(true);
+        }
+        if bound {
+            linked = None;
+        }
+        admitted = true;
+    }
+    // A dangling binding is not evidence of release. A stopped delivery can
+    // also own a held candidate, kept claim or publication after it exits.
+    Ok(linked.is_some() || (admitted && task::task_has_discardable_candidate(runtime, task)?))
 }
 
 /// Transport inputs only; validation and source capture happen at the
@@ -194,12 +221,11 @@ pub(crate) fn install_auto_crew_admission(
                 if let Some(capture) = parent.get("experiment_capture") {
                     input["experiment_capture"] = capture.clone();
                 } else {
-                    crate::app::port::JobExperiment(&snapshot)
-                        .install_job_experiment_capture(input)?;
+                    JobExperiment(&snapshot).install_job_experiment_capture(input)?;
                 }
                 return Ok(None);
             }
-            crate::app::port::JobExperiment(&snapshot).install_job_experiment_capture(input)?;
+            JobExperiment(&snapshot).install_job_experiment_capture(input)?;
             capture_auto_task_selection(&snapshot, input, &task_id, random)
         }
         // A top-level submission — a drain, a ship wrapper, or an ordinary
@@ -208,7 +234,7 @@ pub(crate) fn install_auto_crew_admission(
         // multi-task or discovery run leaves each leaf to draw at its own
         // admission, so siblings stay independent.
         None => {
-            crate::app::port::JobExperiment(&snapshot).install_job_experiment_capture(input)?;
+            JobExperiment(&snapshot).install_job_experiment_capture(input)?;
             input[POOLS_KEY] = json!(capture_auto_crew_pools(snapshot.host(), input)?);
             let Some(task_id) = auto_task_id(input).map(ToOwned::to_owned) else {
                 return Ok(None);
@@ -313,7 +339,7 @@ pub(crate) fn capture_task_crew_selection(
     {
         None
     } else {
-        crate::app::port::JobExperiment(rt).job_experiment_crew_pool(task_id)?
+        JobExperiment(rt).job_experiment_crew_pool(task_id)?
     };
     let allowlist = rt.host().crew_allowlist_from_input(input)?;
     let explicit = input

@@ -21,6 +21,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use crate::adapter::command::dispatch::brokered::RunDispatch;
+use crate::adapter::command::dispatch::claimed::owner::bridge_claimed_owner_call;
 use crate::adapter::command::dispatch::claimed::owner::{
     ClaimedOwnerCall, ClaimedOwnerRoute, bridge_through,
 };
@@ -28,8 +29,14 @@ use crate::adapter::command::dispatch::claimed::tests::review::{
     FOLLOWER, Fixture, GET, PUT, TASK,
 };
 use crate::adapter::command::dispatch::execute::ToolEntryPoint;
+use crate::adapter::command::execute_tool_command;
+use crate::app::audit::list_audit_events;
 use crate::runtime::Run;
+use crate::runtime::plugin::broker::ForwardCallError::{BrokerAudit, CallerAudit};
+use crate::runtime::plugin::broker::forward_call_with_status;
 use crate::runtime::plugin::broker::{BrokerDispatch, BrokerRequest, EntryPoint};
+use crate::runtime::plugin::paths::plugin_secret_store_dir;
+use crate::runtime::plugin::sandbox_mask::PLUGIN_MASK_SENTINEL_FILE;
 
 pub(super) const SHOW: &str = "orbit.task.show";
 
@@ -59,7 +66,7 @@ impl TaskOwner {
         // Like the owner's MCP route, a family action re-enters as its family.
         input["workspace"] = json!(self.runtime.base().workspace_id()?);
         let (tool, input) = orbit_types::tool::tool_family_call(tool, input);
-        crate::adapter::command::execute_tool_command(&self.runtime, &tool, input, None, None)
+        execute_tool_command(&self.runtime, &tool, input, None, None)
     }
 
     pub(super) fn calls(&self) -> usize {
@@ -93,8 +100,7 @@ fn finding() -> Value {
 /// Stand in for the agent sandbox's mask: the Linux sentinel over the plugin
 /// secret store.
 pub(super) fn mask(fixture: &Fixture) {
-    let sentinel = crate::runtime::plugin::paths::plugin_secret_store_dir(&fixture.global_root)
-        .join(crate::runtime::plugin::sandbox_mask::PLUGIN_MASK_SENTINEL_FILE);
+    let sentinel = plugin_secret_store_dir(&fixture.global_root).join(PLUGIN_MASK_SENTINEL_FILE);
     std::fs::create_dir_all(sentinel.parent().unwrap()).unwrap();
     std::fs::write(&sentinel, b"masked").unwrap();
 }
@@ -123,7 +129,7 @@ fn recovery_spawned_tool_inherits_the_claimed_owner_broker() {
         orbit_common::security::child_env::allowlisted_child_env(&parent, &[], &[]),
     );
     let input = json!({"action": "add", "body": "validation failed", "during_task": TASK});
-    let route = crate::adapter::command::dispatch::claimed::owner::bridge_claimed_owner_call(
+    let route = bridge_claimed_owner_call(
         &child,
         &fixture.global_root,
         ClaimedOwnerCall {
@@ -218,9 +224,7 @@ fn every_allowlisted_owner_call_reaches_the_owner_through_the_broker_on_the_clai
     let content: Vec<u8> = serde_json::from_value(put["artifacts"][0]["content"].clone()).unwrap();
     assert_eq!(content, br#"{"checked": true}"#);
 
-    let rows =
-        crate::app::audit::list_audit_events(fixture.runtime.stored(), None, None, None, None, 50)
-            .unwrap();
+    let rows = list_audit_events(fixture.runtime.stored(), None, None, None, None, 50).unwrap();
     for (name, _) in &calls {
         assert!(
             rows.iter().any(|row| row.brokered
@@ -354,6 +358,7 @@ fn the_broker_refuses_cross_task_and_unlisted_calls_without_reaching_the_owner()
                 workspace: None,
                 entry_point: EntryPoint::Cli,
                 dry_run: false,
+                call_key: None,
             },
             std::process::id(),
             Arc::new(AtomicBool::new(false)),
@@ -376,6 +381,7 @@ fn the_broker_refuses_cross_task_and_unlisted_calls_without_reaching_the_owner()
             workspace: None,
             entry_point: EntryPoint::Cli,
             dry_run: false,
+            call_key: None,
         },
         std::process::id(),
         Arc::new(AtomicBool::new(false)),
@@ -401,6 +407,7 @@ fn the_broker_refuses_cross_task_and_unlisted_calls_without_reaching_the_owner()
             workspace: None,
             entry_point: EntryPoint::Cli,
             dry_run: false,
+            call_key: None,
         },
         std::process::id(),
         Arc::new(AtomicBool::new(false)),
@@ -526,17 +533,10 @@ pub(in crate::adapter::command::dispatch::claimed::tests) fn raw_call(
     name: &str,
     input: Value,
 ) -> Result<Value, String> {
-    crate::runtime::plugin::broker::forward_call_with_status(
-        socket,
-        name,
-        input,
-        &fixture.worktree,
-        None,
-        "cli",
-    )
-    .map_err(|error| match error {
-        crate::runtime::plugin::broker::ForwardCallError::BrokerAudit(error)
-        | crate::runtime::plugin::broker::ForwardCallError::CallerAudit(error) => error.to_string(),
+    forward_call_with_status(socket, name, input, &fixture.worktree, None, "cli").map_err(|error| {
+        match error {
+            BrokerAudit(error) | CallerAudit(error) => error.to_string(),
+        }
     })
 }
 
@@ -658,4 +658,63 @@ fn the_reviewer_scope_decides_on_and_forwards_the_canonical_path() {
     let puts = fixture.owner.puts();
     assert_eq!(puts.len(), 1);
     assert_eq!(puts[0]["artifacts"][0]["path"], REVIEW_REPORT_ARTIFACT);
+}
+
+/// An owner call whose answer is lost after the host acted leaves the caller
+/// with an unknown outcome and no retry advice, while the owner received the
+/// call once and the host wrote its one row and holds no reservation.
+#[test]
+fn an_owner_call_whose_answer_is_lost_after_the_host_acted_is_an_unknown_outcome() {
+    use crate::test_support::broker_relay::AnswerDroppingRelay;
+
+    let fixture = Fixture::new();
+    let broker = fixture.serve("agent_implement");
+    let relay_path = fixture.global_root.join("relay.sock");
+    let _relay =
+        AnswerDroppingRelay::start(&relay_path, broker.socket_path(), AnswerDroppingRelay::call);
+
+    let error = refused(fixture.call(
+        Some(&relay_path),
+        ADD,
+        json!({"title": "Follow-up", "description": "Found while working.",
+               "complexity": "low", "relations": spawned_from(TASK), "model": "codex"}),
+    ));
+
+    let message = error.to_string();
+    assert!(
+        matches!(error, OrbitError::OutcomeUnknown { .. }) && message.contains("check its effect"),
+        "{message}"
+    );
+    assert!(
+        !message.contains("can be retried") && !message.contains("Nothing was changed"),
+        "{message}"
+    );
+    assert_eq!(
+        fixture.owner.calls.lock().unwrap().len(),
+        1,
+        "the owner received the call once"
+    );
+    let rows = list_audit_events(fixture.runtime.stored(), None, None, None, None, 50).unwrap();
+    let host_rows: Vec<_> = rows
+        .iter()
+        .filter(|row| row.tool_name.as_deref() == Some(ADD))
+        .collect();
+    assert!(
+        host_rows.len() == 1 && host_rows[0].brokered,
+        "the host wrote one row: {rows:?}"
+    );
+    let held = fixture
+        .runtime
+        .stored()
+        .stores()
+        .host_store()
+        .read()
+        .unwrap()
+        .audit_reservation()
+        .list()
+        .unwrap();
+    assert!(
+        held.iter().all(|held| held.reservation.tool_name != ADD),
+        "{held:?}"
+    );
 }

@@ -25,7 +25,9 @@ pub struct HostPluginMcpSurface {
 /// Reuses config, a read-only store handle and the manifest-derived surface.
 /// Plugin rows are read at each boundary; unrelated audit writes do not
 /// invalidate the surface. File stamps cover config and admission files, and
-/// definition paths and content digests cover contribution admission.
+/// definition paths and content digests cover contribution admission. Loaded
+/// plugin data (including external `$ref` schemas) is part of the stamp, so
+/// editing a schema file on disk invalidates the cached surface.
 pub struct HostPluginMcpCache {
     opener: StoreOpener,
     cached: Mutex<Option<CachedHost>>,
@@ -119,11 +121,12 @@ struct CachedHost {
     surface: Option<(PluginStamp, Arc<HostPluginMcpSurface>)>,
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(PartialEq)]
 struct PluginStamp {
     rows: Vec<InstalledPlugin>,
     files: Vec<FileStamp>,
     definitions: Vec<Option<Vec<DefinitionStamp>>>,
+    loaded: Vec<Option<Arc<orbit_tools::plugin::LoadedPlugin>>>,
 }
 
 impl PluginStamp {
@@ -142,36 +145,42 @@ impl PluginStamp {
                 ]
             })
             .collect();
-        let definitions = rows
-            .iter()
-            .map(|row| {
-                let plugin = cache::load_installed_plugin(row).ok()?;
-                // Resolve membership even for a refused contribution, so fixing
-                // an invalid file or a missing literal restores admission. Read
-                // bytes rather than relying on mtime/length: permission changes
-                // and same-sized edits must also invalidate the surface.
-                Some(
-                    plugin
-                        .definitions
-                        .activities
-                        .iter()
-                        .chain(&plugin.definitions.jobs)
-                        .chain(&plugin.definitions.routines)
-                        .chain(&plugin.definitions.auto_tasks)
-                        .map(|path| DefinitionStamp {
-                            path: path.clone(),
-                            digest: std::fs::read(path)
-                                .ok()
-                                .map(|bytes| manifest_digest(&bytes)),
-                        })
-                        .collect(),
-                )
-            })
-            .collect();
+        // One load per row: `definitions` and `loaded` must describe the same
+        // on-disk state, and retaining the `Arc` avoids deep-cloning the
+        // plugin (including web page byte bundles) on every stamp read.
+        let mut definitions = Vec::with_capacity(rows.len());
+        let mut loaded = Vec::with_capacity(rows.len());
+        for row in &rows {
+            let plugin = grants::verify_install_path(global_root, row)
+                .ok()
+                .and_then(|()| cache::load_installed_plugin(row).ok());
+            // Resolve membership even for a refused contribution, so fixing
+            // an invalid file or a missing literal restores admission. Read
+            // bytes rather than relying on mtime/length: permission changes
+            // and same-sized edits must also invalidate the surface.
+            definitions.push(plugin.as_ref().map(|plugin| {
+                plugin
+                    .definitions
+                    .activities
+                    .iter()
+                    .chain(&plugin.definitions.jobs)
+                    .chain(&plugin.definitions.routines)
+                    .chain(&plugin.definitions.auto_tasks)
+                    .map(|path| DefinitionStamp {
+                        path: path.clone(),
+                        digest: std::fs::read(path)
+                            .ok()
+                            .map(|bytes| manifest_digest(&bytes)),
+                    })
+                    .collect()
+            }));
+            loaded.push(plugin);
+        }
         Ok(Self {
             rows,
             files,
             definitions,
+            loaded,
         })
     }
 }

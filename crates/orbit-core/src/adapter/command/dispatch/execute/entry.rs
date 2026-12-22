@@ -1,12 +1,22 @@
-//! Entry points for one tool call: where it arrived from, the audit flag its
-//! dispatch leaves on the thread, and the context used for recovery hints.
+//! Entry points for one tool call: where it arrived from, the audit hand-off
+//! its dispatch leaves on the thread (owned by `app::exec`), and the context
+//! used for recovery hints.
 
 use orbit_tools::ToolContext;
 use orbit_types::tool::ToolSessionContext;
-use std::cell::Cell;
 
 use crate::adapter::command::dispatch::audit::managed_run_context;
 use crate::adapter::command::dispatch::callback::read_activity_tool_policy_from_env;
+
+// The invocation's audit hand-off is the command chokepoint's; the tool entry
+// starts it and marks its row recorded or owed. Re-exported so the dispatch
+// siblings and the `adapter::command` path keep resolving.
+pub use crate::app::exec::{
+    InvocationRow, audit_write_warning, take_owed_audit_warning, take_tool_audit_recorded,
+};
+pub(super) use crate::app::exec::{
+    begin_tool_invocation, mark_tool_audit_owed, mark_tool_audit_recorded,
+};
 
 /// Where a tool invocation arrived from. Captured in the audit row so a single
 /// audit table can attribute tool calls back to their origin (CLI vs MCP).
@@ -25,6 +35,26 @@ impl ToolEntryPoint {
         match self {
             ToolEntryPoint::Cli => "run",
             ToolEntryPoint::Mcp => "run-mcp",
+        }
+    }
+}
+
+/// A plugin backend's host route carries the entry point its nested `orbit`
+/// received a call at, so the host audits the call under it.
+impl From<ToolEntryPoint> for orbit_tools::plugin::HostRouteEntryPoint {
+    fn from(entry_point: ToolEntryPoint) -> Self {
+        match entry_point {
+            ToolEntryPoint::Cli => Self::Cli,
+            ToolEntryPoint::Mcp => Self::Mcp,
+        }
+    }
+}
+
+impl From<orbit_tools::plugin::HostRouteEntryPoint> for ToolEntryPoint {
+    fn from(entry_point: orbit_tools::plugin::HostRouteEntryPoint) -> Self {
+        match entry_point {
+            orbit_tools::plugin::HostRouteEntryPoint::Cli => Self::Cli,
+            orbit_tools::plugin::HostRouteEntryPoint::Mcp => Self::Mcp,
         }
     }
 }
@@ -56,23 +86,4 @@ pub(super) fn broker_entry_point(entry_point: ToolEntryPoint) -> &'static str {
         ToolEntryPoint::Cli => "cli",
         ToolEntryPoint::Mcp => "mcp",
     }
-}
-
-thread_local! {
-    static TOOL_AUDIT_RECORDED: Cell<bool> = const { Cell::new(false) };
-}
-
-/// Mark that the runtime has already persisted an audit row for the current
-/// tool invocation on this thread. Higher layers (the CLI `AuditGuard`) call
-/// [`take_tool_audit_recorded`] during their own teardown to suppress a
-/// duplicate emission. The signal is per-thread and one-shot.
-pub(crate) fn mark_tool_audit_recorded() {
-    TOOL_AUDIT_RECORDED.with(|cell| cell.set(true));
-}
-
-/// Read and clear the per-thread tool-audit-recorded flag set by
-/// `mark_tool_audit_recorded`. Returns `true` if a runtime-level audit row
-/// was emitted on this thread since the last call.
-pub fn take_tool_audit_recorded() -> bool {
-    TOOL_AUDIT_RECORDED.with(|cell| cell.replace(false))
 }

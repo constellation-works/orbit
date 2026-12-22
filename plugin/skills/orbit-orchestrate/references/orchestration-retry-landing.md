@@ -13,8 +13,11 @@ After a stop or exhausted wait budget, inspect the owner's distributed claim
 panel, original stop, latest landing attempt and provider state. `orbit.workflow`
 action `land` reports the recorded stop cause and retry path while completion
 authority is active, and an operator revoke only when that authority was
-revoked. Never resume or rebind the foreign leaf just to retry landing. Only a
-trusted operator may request a same-handoff retry:
+revoked. Never resume or rebind the foreign leaf just to retry landing.
+
+Only a trusted operator may request a same-handoff retry. `orbit attention` and
+the `land` refusal give this command with the stopped attempt's recorded values;
+add the reason and request key. A placeholder left in it could not be read:
 
 ```bash
 orbit task retry-handoff <handoff-id> --owner-workspace <owner-workspace-id> \

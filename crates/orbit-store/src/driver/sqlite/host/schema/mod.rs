@@ -8,10 +8,14 @@ mod agent_executions;
 mod agent_task_facts;
 mod application_consents;
 mod assistance_work;
+mod audit_call_key;
 mod audit_events;
+mod audit_reservation;
+mod audit_step;
 mod automation_condition_states;
 mod backlog_forecasts;
 mod baseline;
+mod caller_report;
 mod codebase_task_facts;
 mod consensus_lease;
 mod crew_memory_revisions;
@@ -1024,6 +1028,54 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         name: "audit_plugin_binding",
         compat: MigrationCompatibility::Additive,
         apply: audit_events::apply_audit_plugin_binding,
+    },
+    Migration {
+        version: 114,
+        name: "job_run_step_held_cause",
+        compat: MigrationCompatibility::Additive,
+        apply: job_run_steps::apply_job_run_step_held_cause,
+    },
+    // Path leases were removed: their notice table goes with them.
+    // Breaking: an older binary writes `lease_notices` when a task
+    // reservation or commit overlaps a lease, and reads it for lease answers.
+    Migration {
+        version: 115,
+        name: "remove_path_leases",
+        compat: MigrationCompatibility::Breaking,
+        apply: lease_notices::apply_remove_path_leases,
+    },
+    // Resident consensus was removed: its leader lease table goes with it.
+    // Breaking: an older binary queries `consensus_lease` for leader terms
+    // and would fail on a migrated store.
+    Migration {
+        version: 116,
+        name: "remove_consensus_lease",
+        compat: MigrationCompatibility::Breaking,
+        apply: consensus_lease::apply_remove_consensus_lease,
+    },
+    Migration {
+        version: 117,
+        name: "audit_reservations",
+        compat: MigrationCompatibility::Additive,
+        apply: audit_reservation::apply_audit_reservations,
+    },
+    Migration {
+        version: 118,
+        name: "caller_reports",
+        compat: MigrationCompatibility::Additive,
+        apply: caller_report::apply_caller_reports,
+    },
+    Migration {
+        version: 119,
+        name: "audit_steps",
+        compat: MigrationCompatibility::Additive,
+        apply: audit_step::apply_audit_steps,
+    },
+    Migration {
+        version: 120,
+        name: "audit_call_keys",
+        compat: MigrationCompatibility::Additive,
+        apply: audit_call_key::apply_audit_call_keys,
     },
 ];
 

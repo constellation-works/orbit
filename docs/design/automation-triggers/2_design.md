@@ -342,9 +342,11 @@ Observe proposed/backlog tasks authorized for preparation. No-diff tasks retain
 the current exclusion unless an explicitly supported preparation contract needs
 them. Missing selectors are one reason for a first assessment. Edits to the
 description, acceptance criteria or shipped pilot feasibility rules queue a
-fresh automatic pilot. An `--approve-proposed` drain also repilots when other
-certified material drifted. Both
-require that no live execution claim or unresolved failed pilot holds the task.
+fresh automatic pilot. An ordinary selector edit also queues one when the latest
+receipt holds a warning or admission hold; a clean receipt remains settled.
+Zero-input preparation uses the same held-selector rule. An `--approve-proposed`
+drain also repilots when other certified material drifted. Automatic work
+requires that no live execution claim or unresolved failed pilot holds the task.
 Tasks in progress, review, terminal, withdrawn, or
 human-blocked are not automatic pilot candidates. Preparing proposed work does
 not approve it.
@@ -792,9 +794,24 @@ counts it as editing work in its wave. Declared selectors still lock. Task
 readiness reports the waiver source, the write warning uses the same gap text,
 and the local drain records an `admitted_unprepared` history event for a task
 admitted under the pilot-off rule ([spec](specs/unprepared-admission.md)).
-`orbit run readiness`, `GET /api/workflows/auto/readiness` and the dashboard Drain card
-report the pilot-off state and the unprepared backlog tasks the drain admits under it ([ORB-30083]). A
-multi-slot drain prints one line at start, and `orbit routine disable` on the last enabled
+`GET /api/workflows/auto/readiness` and `orbit run readiness --json` carry the pilot-off
+block `task_pilot: {state: "off", unprepared: {total, tasks: [{task_id, gaps}]}}` ([ORB-30083]).
+Plain `orbit run readiness` text instead prints a heading carrying the total — tasks
+with no context files run beside other work without file locks, and tasks with
+selectors keep their file locks — and one bounded line per unprepared backlog task
+whose readiness the waiver covers — task id and its waived gaps — ending with
+`and N more; use --limit N` when the limit cuts the list. The dashboard Drain card
+reads only the state and `unprepared.total` and shows the compact status
+`Task pilot off: N unprepared.` when the count is positive and `Task pilot off.`
+when it is zero, with the waiver sentence (`The pilot-off waiver applies to N
+unprepared backlog tasks.`) and the lock policy (`Tasks with no context files run
+beside other work without file locks; tasks with selectors keep their file locks.`)
+behind its **Details** disclosure — at zero the disclosure carries only the lock
+policy — never task ids or gaps. On a replica checkout the readiness payload omits the
+`task_pilot` block — its owner orders and prepares its work — so neither the CLI
+readiness output nor the Drain card reports the pilot as off there. A
+local multi-slot drain prints one line at start while the pilot is off; a pull
+drain never emits that line. `orbit routine disable` on the last enabled
 preparation routine and `orbit routine enable` on the first print what changes for admission; the dashboard toggle API (`POST /api/routines/toggle`) and MCP `orbit.routine.control` toggle include `task_pilot: "off"` or `"on"` only when the edit switches that state.
 A live pilot's preparation reservation or successful checkpoint still holds
 its tasks until that run settles.

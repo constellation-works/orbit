@@ -37,6 +37,7 @@ use orbit_types::workflow::handoff::AcceptedHandoff;
 use orbit_types::workflow::{ReconciliationOutcome, ReviewReconciliation};
 use serde_json::Value;
 
+use crate::app::review::ledger;
 use crate::app::task::HandoffPullRequest;
 use crate::runtime::Stored;
 
@@ -83,9 +84,7 @@ fn update_reconciliation(
         if matches!(change(&mut record)?, Change::Unchanged) {
             return Ok(record);
         }
-        match store.write(|tx| {
-            crate::app::review::ledger::update_reconciliation(tx, &workspace_id, &record)
-        }) {
+        match store.write(|tx| ledger::update_reconciliation(tx, &workspace_id, &record)) {
             Ok(updated) => return Ok(updated),
             Err(error) => last_error = Some(error),
         }

@@ -46,7 +46,7 @@ If the candidate still shows network-inconclusive output after those retries and
 
 A fail-closed delivery decision ends the run `held` with a typed diagnostic code.
 
-An `--auto-fix` drain pass (or dashboard **Fix PR**) hands a `review` task held on `delivery_evidence_stale`, `delivery_requirements_unsatisfied`, `delivery_base_checks_pending`, `delivery_completion_budget_expired`, `delivery_check_evidence_inconclusive`, `delivery_forge_observation_unavailable` or, once the published head, or a head produced by an Orbit-audited clean base refresh of it, reports a required check run or the forge positively confirms zero required status checks on the base branch, `delivery_check_runs_absent` back to its completion step, within a backoff and ceiling (see [held deliveries a fresh read can clear](27-pr-repair.md#held-deliveries-a-fresh-read-can-clear)):
+An `--auto-fix` drain pass (or dashboard **Fix PR**) hands a `review` task held on `delivery_evidence_stale`, `delivery_requirements_unsatisfied`, `delivery_base_checks_pending`, `delivery_completion_budget_expired`, `delivery_check_evidence_inconclusive`, `delivery_runner_or_network`, `delivery_forge_observation_unavailable` or, once the published head, or a head produced by an Orbit-audited clean base refresh of it, reports a required check run or the forge positively confirms zero required status checks on the base branch, `delivery_check_runs_absent` back to its completion step, within a backoff and ceiling (see [held deliveries a fresh read can clear](27-pr-repair.md#held-deliveries-a-fresh-read-can-clear)):
 
 | Code | Decision |
 | --- | --- |
@@ -66,6 +66,7 @@ An `--auto-fix` drain pass (or dashboard **Fix PR**) hands a `review` task held 
 | `delivery_base_checks_pending` | Failed checks are inherited from, or suspected to affect, the base; wait for the base's own result before candidate recovery. |
 | `delivery_completion_budget_expired` | [Details](#delivery_completion_budget_expired) |
 | `delivery_check_evidence_inconclusive` | [Details](#delivery_check_evidence_inconclusive) |
+| `delivery_runner_or_network` | [Details](#delivery_runner_or_network) |
 | `delivery_forge_observation_unavailable` | [Details](#delivery_forge_observation_unavailable) |
 | `delivery_origin_unavailable` | [Details](#delivery_origin_unavailable) |
 | `delivery_dependency_not_delivered` | [Details](#delivery_dependency_not_delivered) |
@@ -104,7 +105,7 @@ Check the pull request on the forge. If it has merged, retry landing so that mer
 
 ### `delivery_merge_quota_unsent`
 
-The local GitHub quota guard refused a completion merge or auto-merge before dispatch. The task stays in review on the same candidate. An owner drain started with `--complete` can resume the held run automatically after the recorded reset. It checks the shared quota record before each attempt and spaces recoveries in the workspace at least 60 seconds apart, with up to 15 seconds of additional jitter. The oldest eligible hold goes first.
+The local GitHub quota guard refused a completion merge before dispatch. The task stays in review on the same candidate. An owner drain started with `--complete` can resume the held run automatically after the recorded reset. It checks the shared quota record before each attempt and spaces recoveries in the workspace at least 60 seconds apart, with up to 15 seconds of additional jitter. The oldest eligible hold goes first.
 
 Automatic recovery requires proof that the merge was unsent and that the run still owns the task's recorded publication. A live owner of the task or pull request, a task hold, a completion hold, `no-drain`, `no-auto-approve`, or a merge that may have been sent prevents automatic recovery. Each attempt records its reset and attempt number in task history. An operator can also resume with `orbit job resume <run_id>`. Every resume rechecks the pull request, head, base, required checks, review and merge policy. A resident can also resume a host-authenticated core-quota hold.
 
@@ -118,11 +119,11 @@ A required check was classified as caused by the candidate. The same hold covers
 
 ### `delivery_completion_budget_expired`
 
-The completion budget (deadline) expired before completion could be confirmed; the last observed pull request state was unmerged and the task stays in review. The pull request may have merged since, through auto-merge (a hold does not cancel it) or another actor, so check the forge.
+The completion budget (deadline) expired before completion could be confirmed; the last observed pull request state was unmerged and the task stays in review. The pull request may have merged since through forge auto-merge that was already enabled (a hold does not cancel it; completion newly requests no auto-merge) or another actor, so check the forge.
 
 ### `delivery_check_evidence_inconclusive`
 
-An auto-fix stop whose check evidence could not be read conclusively; no repair agent runs. In completion's primary observation, after a merge or auto-merge mutation in this invocation, or recorded merge, auto-merge or unclassified completion-mutation provenance in task history, a transient required-checks read failure is held as `delivery_check_evidence_inconclusive`; the next auto-fix pass rereads PR status and reconciles any earlier mutation.
+An auto-fix stop whose check evidence could not be read conclusively; no repair agent runs. In completion's primary observation, after a merge mutation in this invocation, or recorded merge, auto-merge or unclassified completion-mutation provenance in task history, a transient required-checks read failure is held as `delivery_check_evidence_inconclusive`; the next auto-fix pass rereads PR status and reconciles any earlier mutation.
 
 After a completion rebase without a merge request, primary PR status, required-checks and merge-capability transport failures instead hold as `delivery_forge_observation_unavailable`. The auto-fix base-tip comparison and repair-admission recheck of required checks are a separate route: a required-checks or log read there that persists through the provider's bounded retries holds as this code with or without mutation provenance; no in-run observation retry follows, and the next auto-fix pass hands it back to completion, which rereads PR status.
 
@@ -133,6 +134,12 @@ A failed job's log read that the forge throttled for the authenticated account f
 A prerequisite evidence read the forge throttled (the failed prerequisite job's log, or the pinned workflow file) waits for the reset the same way, at most three times per read pass and never past the completion deadline, without a history record; when the reset falls past the deadline, the stop holds as `delivery_check_evidence_inconclusive` with the forge's diagnostic and no rerun is sent.
 
 The owner's landing also holds this way when a failed required check stays unclassified, its evidence is inconclusive, or a transient failure has already used its one rerun (the "failed again after its one rerun" stay): the candidate stays in review and the run is held.
+
+### `delivery_runner_or_network`
+
+An auto-fix stop whose failed-job log shows the runner or the network failed, not the candidate: a DNS or other network-inconclusive line, a runner-loss marker, or a signature in `workflow.ci_infrastructure_signatures`. No repair agent runs. The pull request stays open and the run is held.
+
+The next auto-fix pass hands the task back to completion, which rereads the job. A cancelled or timed-out conclusion, a check no job answers, and an infrastructure retry whose budget is already spent stay ordinary unheld stops.
 
 ### `delivery_forge_observation_unavailable`
 
@@ -228,11 +235,15 @@ A permanent failure to read required-check evidence in auto-fix, including a cre
 
 A candidate-caused required-check failure holds as `delivery_landing_repair_requeue`: the claim ends, the task returns to the backlog with the candidate kept (or blocks once the landing repair budget is spent), and the held run is not resumed.
 
-Transport failures after a merge or auto-merge request (in that run or recorded in the task's history) also remain failures.
+Transport failures at other observation boundaries after a merge request in that run, or after a recorded merge, auto-merge or unclassified completion-mutation request in the task's history, also remain failures. The exceptions are a transient required-checks read in completion's primary observation during auto-fix, after a merge mutation in this invocation or with recorded merge, auto-merge or unclassified completion-mutation provenance in task history, which holds as `delivery_check_evidence_inconclusive` and admits no repair or new merge — the next auto-fix pass rereads PR status and reconciles any earlier mutation — and the separate auto-fix base-tip comparison and repair-admission recheck, whose persistent required-checks read failures hold as `delivery_check_evidence_inconclusive` with or without merge provenance.
 
-A read-only PR status or merge-capability transport failure after a completion rebase without a merge request holds as `delivery_forge_observation_unavailable` (still refusing the unchanged-publication retry). A narrowly classified synchronous HTTP 500/502/503/504 merge server error, or a merge response that ends before it decodes (`unexpected end of JSON input` with an empty or truncated body), permits one read-only reconciliation within the original deadline.
+A transient failure in the primary PR status, required-checks and merge-capability observations — a read-only transport failure after a completion rebase, without a merge request in this run or recorded merge, auto-merge or unclassified completion-mutation provenance — holds as `delivery_forge_observation_unavailable` (still refusing the unchanged-publication retry).
 
-Only fresh `MERGED` evidence matching the published and reviewed candidate, PR, repository, head branch and base branch permits completion; a failed response grants no managed-merge attribution. An inconclusive read retains the original failure and mutation provenance and never sends another merge request. A transient auto-fix required-check read in completion's primary observation holds as `delivery_check_evidence_inconclusive` when completion mutation provenance is present in the invocation or task history.
+Persistent required-check transport failures in the later auto-fix base-tip comparison and repair-admission reads are a separate route: they hold as `delivery_check_evidence_inconclusive` regardless of rebase history.
+
+A narrowly classified synchronous HTTP 500/502/503/504 merge server error, or a merge response that ends before it decodes (`unexpected end of JSON input` with an empty or truncated body), permits one read-only reconciliation within the original deadline.
+
+Only fresh `MERGED` evidence matching the published and reviewed candidate, PR, repository, head branch and base branch permits completion; a failed response grants no managed-merge attribution. An inconclusive read retains the original failure and mutation provenance and never sends another merge request. A transient auto-fix required-check read in completion's primary observation holds as `delivery_check_evidence_inconclusive` after a merge mutation in this invocation or with recorded merge, auto-merge or unclassified completion-mutation provenance in task history.
 
 The auto-fix base-tip comparison and repair-admission recheck of required checks hold as that code on a read that persists through the provider's bounded retries, with or without that provenance; they get no in-run observation retry, and the next auto-fix pass hands the task back to completion. In particular, `delivery_evidence_stale` text alone does not establish a hold. Completion's ordinary conflict-recovery path also retains its existing failure and repair semantics.
 
@@ -257,11 +268,25 @@ Candidate logs record `failures` and `baseline_reproduces`; baseline records and
 
 For `make ci-guards`, every failed guard (`ci-guardrails: FAILED <guard> (exit N)`) is identified by its name, exit status and diagnostic lines before that guard's timing line. The wrapper mirrors a failed guard's stdout to stderr before replaying its stderr, so diagnostics written only to stdout can appear in the step error and contribute to the named-guard fingerprint.
 
-The fingerprint hashes the set of failed guards with those normalized lines and ignores successful guards' output, summaries and timings, so a candidate and base that fail only the same guard with the same diagnostic match even when the rest of the output differs. The step error names each failed guard and its first diagnostic line.
+The fingerprint hashes the set of failed guards with those normalized lines and ignores successful guards' output, summaries and timings, so a candidate and base that fail only the same guard with the same diagnostic match even when the rest of the output differs.
+
+The step error uses this named-guard summary only when no failure identities were parsed separately. It describes up to the first eight failed guards in report order, each with its exit status and one diagnostic line selected by the rule below, and gives a count of any remaining failed guards (`and N more`) instead of naming them, before the step error's text bound is applied.
+
+The selected line is the first `canon check: FAIL:` line of that guard (case-insensitive, after leading whitespace) when it has one. `docs/standards/check.sh` prints every finding, including those `canon.baseline` allows, before it compares them, and prints `canon check: FAIL:` for a rule and path with no baseline entry or over its allowance, so an allowed finding printed earlier is not shown. It also prints `canon check: FAIL:` for a vendored-standards integrity failure (a missing or changed `SHA256SUMS`, `canon.lock` or managed block in `AGENTS.md`, a vendored file that does not match `SHA256SUMS`, or a file not listed in it), which it reports before any script or baseline comparison runs; that line is then the failure and is selected. A guard with no FAIL line shows its first non-advisory line instead: leading `warning:` and `canon check: notice:` lines are skipped (case-insensitive, after leading whitespace), and that first non-advisory line is selected even when it is the first line, including when the next line is advisory. The fallback to the first line applies only when all available lines are advisory.
 
 The comparison stays conservative: a candidate that fails an additional or a different guard, or the same guard with a different diagnostic line, does not match.
 
-A repeated guard name, a failed guard with no diagnostic line, a malformed `FAILED` record or one that does not match its preceding timing boundary, stderr lines left unattributed after the last timing boundary, raw stdout containing `error:` or `failed` (case-insensitive), and either stream containing `truncated` (case-insensitive) have no fingerprint and cannot establish a hold. Other commands keep the whole-output fingerprint below. Cached base results from an older cache version or another base commit are never reused.
+A repeated guard name, a failed guard with no diagnostic line, a malformed `FAILED` record or one that does not match its preceding timing boundary, and stderr lines left unattributed after the last timing boundary have no fingerprint, so they cannot establish a hold by fingerprint-based comparison.
+
+Raw stdout is judged by attribution, not by its wording alone. A stdout line containing `error:` or `failed` (case-insensitive) disqualifies the fingerprint only when that trimmed line is absent from every failed guard's captured diagnostics. Lines the wrapper mirrored from a failed guard's stdout onto stderr before its timing boundary are already present in that guard's diagnostics, so they are attributed and can contribute to the fingerprint. A failure-looking stdout line with no counterpart in the failed guards' diagnostics is unattributed evidence the fingerprint would drop, so it remains disqualifying even when the bounded log's display cap omits it.
+
+Stream markers are judged by when they appear, not by how they look in the stored log. A truncation marker (below) already present in the complete stdout or stderr means bytes were lost before the fingerprint was calculated, so it disqualifies. The display cap runs after the fingerprint is calculated from those complete streams and inserts its own truncation markers into the bounded stored log; those display markers alone do not disqualify, so an oversized run whose stored log shows `[stdout truncated: …]` and `[stderr truncated: …]` can still carry a fingerprint.
+
+That refusal covers fingerprint-based comparison only: parsed failure identities are collected independently, and matching candidate and base identities still follow the ordinary red-base rules above (a comparable completed failure with the same exit status and every candidate identity confirmed on the base).
+
+A genuine stream-loss marker in the complete streams is a whole line, ignoring surrounding whitespace, in one of three shapes: `[stdout|stderr truncated: kept <h>+<t> of <total> bytes, <omitted> omitted]`, `[stdout|stderr truncated: selected <n> of <m> nextest failure blocks]`, or `[stdout|stderr truncated: <n> bytes omitted]`.
+
+Other `truncated` text, including in complete output, keeps its fingerprint. Other commands keep the whole-output fingerprint below. Cached base results from an older cache version or another base commit are never reused.
 
 ### When failed tests are known red
 

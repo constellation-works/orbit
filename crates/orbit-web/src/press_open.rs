@@ -12,7 +12,7 @@ use crate::press_binding::{self, PressKey};
 
 /// Arguments for `orbit web open`.
 #[derive(Args, Clone)]
-#[command(about = "Enrol a browser to write on this host's operator dashboard")]
+#[command(about = "Enrol a browser to write on this host's dashboard")]
 pub struct OpenArgs {
     /// Print the ticket URL instead of opening a browser
     ///
@@ -87,7 +87,7 @@ pub fn open_dashboard(
         PressKey::load(&dir)?.ok_or_else(|| {
             OrbitError::InvalidInput(
                 "this host has no press key yet; start a dashboard with \
-                 `orbit web serve --operator` first"
+                 `orbit web serve` first"
                     .to_string(),
             )
         })?

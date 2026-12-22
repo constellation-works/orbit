@@ -10,9 +10,8 @@ use orbit_cmd::registry_routines::{
 };
 use orbit_common::Env;
 use orbit_common::governance::authorization::{
-    AuthorizationDenial, DASHBOARD_CLOCK_CADENCE, DASHBOARD_CLOCK_SERVICE, DASHBOARD_JOB_RUN,
-    DASHBOARD_ROUTINE_BREAKER, DASHBOARD_ROUTINE_TOGGLE, DASHBOARD_ROUTINE_TRIGGER,
-    GovernedOperation,
+    DASHBOARD_CLOCK_CADENCE, DASHBOARD_CLOCK_SERVICE, DASHBOARD_JOB_RUN, DASHBOARD_ROUTINE_BREAKER,
+    DASHBOARD_ROUTINE_TOGGLE, DASHBOARD_ROUTINE_TRIGGER, GovernedOperation,
 };
 use orbit_core::Core;
 use orbit_core::app::DashboardOrigin;
@@ -656,19 +655,6 @@ pub(super) fn action_capability(
             "reason": denial.to_string(),
         }),
     }
-}
-
-pub(super) fn authorization_denied(denial: AuthorizationDenial) -> Response {
-    (
-        StatusCode::FORBIDDEN,
-        Json(json!({
-            "error": denial.to_string(),
-            "code": "authorization_denied",
-            "operation": denial.operation.id,
-            "provenance": denial.provenance.to_string(),
-        })),
-    )
-        .into_response()
 }
 
 /// The named routine or auto-task does not exist: a permanent 404, so a

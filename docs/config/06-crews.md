@@ -109,10 +109,10 @@ written.
 |---|---|---|---|
 | `claude` | `claude` | `opus` (`opus`), `sonnet` (`sonnet`), `haiku` (`haiku`), `fable` (`claude-fable-5-2`) | `opus` |
 | `codex` | `codex` | `astra` (`gpt-6.3-astra`), `sol` (`gpt-6.2-sol`), `terra` (`gpt-6.1-terra`), `luna` (`gpt-6-luna`) | `astra` |
-| `antigravity` | `agy` | `neon` (`gemini-4-neon-high`), `hydrogen` (`gemini-4-hydrogen-high`), `carbon` (`gemini-4-carbon-high`) | `neon` |
+| `antigravity` | `agy` | `neon` (`gemini-4-neon-high`), `helium` (`gemini-helium-high`), `hydrogen` (`gemini-4-hydrogen-high`), `carbon` (`gemini-4-carbon-high`) | `neon` |
 | `grok` | `grok` | `grok` (`grok-4.7`) | `grok` |
 | `copilot` | `copilot` | `copilot` (`claude-sonnet-5`) | `copilot` |
-| `muse` | `muse` | `muse-spark` (`muse-spark-1.3`), `muse-wonder` (`muse-wonder-1.0`), `muse-wonder-full` (`muse-wonder-full-1.0`) | `muse-spark` |
+| `muse` | `muse` | `muse-ember` (`muse-ember-1.1`), `muse-spark` (`muse-spark-1.3`), `muse-wonder` (`muse-wonder-1.0`), `muse-wonder-full` (`muse-wonder-full-1.0`) | `muse-ember` |
 
 `opus`, `sonnet` and `haiku` are Claude CLI aliases. They follow the installed CLI's
 current release. `fable` is pinned to the Fable 5.2 model ID instead, because the CLI's
@@ -212,7 +212,7 @@ names, the flag turns the pool off. `orbit run ship` has no such flags.
 | When | What happens |
 |---|---|
 | A task is created with no crew | Orbit draws one and stores it on the task as `crew`, with where it came from as `crew_source` |
-| The task's complexity changes before admission | A crew from a complexity or type pool, or the `default` fallback, is drawn again for the new tier. A crew you named, or one from a purpose pool, stays |
+| The task's assessed complexity changes and no run has reserved it | A crew from a complexity or type pool, or the `default` fallback, is drawn again for the new tier, as the task's next assignment. A crew you named, or one from a purpose pool, stays |
 | You clear the crew (`--crew ""`) | Orbit draws again for the current complexity |
 | A drain or ship admits the task | Orbit checks the drawn crew against the pool as it is now, and draws again if it no longer fits |
 | The run uses a different crew than the task recorded | Orbit writes that crew back to the task, with the reason |
@@ -224,8 +224,11 @@ Three points are easy to miss.
 - **Creation** means any way a task is made: `orbit task add`, `orbit.task.add`, an
   import, or an auto-task whose template names no crew.
 - **A redraw on a complexity change** applies only to proposed, backlog or someday work
-  that no run has reserved. The pilot or `task update --complexity` can make the change.
-  A change of status never redraws.
+  that no run has reserved. That includes work whose delivery has ended. The redraw sets
+  the task's next assignment: `task.crew` then shows it, and the finished run keeps the
+  crew it used, in `orbit run show`. A later `orbit migrate --backfill-task-crews` keeps
+  such a redraw while it still stands. The pilot or `task update --complexity` can make
+  the change. A change of status never redraws.
 - **The pilot's `recommended_crew` is advice.** Orbit draws from the pool for the
   complexity the pilot assessed. The crew that does the assessing comes from the
   task-pilot purpose pool, which is separate from the task's own crew.

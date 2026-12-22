@@ -1,26 +1,29 @@
-# Default task-pilot routine [ORB-10739, ORB-12745]. Seeded into
+# Default task-pilot routine. Seeded into
 # `.orbit/routines/` on `orbit init` with the routine name, this host's
 # registered machine id (`owner_machine`) and the workspace's registered base
 # branch resolved at seed time. A newly initialized workspace seeds it
 # enabled; set `enabled: false` to opt out of scheduled task preflight. A
 # workspace seeded earlier keeps its setting.
 #
-# State-triggered rather than cron [ORB-11331]: each clock tick fingerprints
+# State-triggered rather than cron: each clock tick fingerprints
 # the eligible tasks against the pinned branch head and admits the tasks whose
 # material has no fresh assessment once each has settled for debounce_minutes,
 # or waited max_wait_minutes, up to batch_size of them into one run.
 # Siblings with different stored crews share that run; prepare gives each
-# crew its own partitions of at most five tasks [ORB-16839, ORB-12746]. A
-# hand-assembled `orbit run task-pilot` list that mixes crews is still
-# refused. A fresh assessment, including an unready verdict, never
-# re-dispatches unless its description or acceptance criteria change. Such
-# requirements edits create new work when no live execution claim or unresolved
-# failed pilot holds the task; unrelated material/policy changes stay settled.
+# crew its own partitions of at most five tasks. A native explicit
+# `orbit run task-pilot` selection that mixes crews is submitted as
+# separate crew-homogeneous runs; only a hand-assembled direct
+# `orbit run job task_pilot_pipeline` with mixed crews is refused.
+# A fresh assessment is reused until requirements or feasibility
+# rules change, or a person or agent edits selectors after a holding warning
+# or admission hold. A clean receipt stays settled on selector edits. Live
+# execution claims and unresolved failed pilots still withhold work; unrelated
+# material/policy changes stay settled.
 # Nothing fires while the backlog is unchanged. Preparation never promotes or
 # dispatches the assessed task.
 #
-# What is material is `[workflow.task_pilot_freshness]` in config.toml
-# [ORB-13638]: by default only the title, description, acceptance criteria,
+# What is material is `[workflow.task_pilot_freshness]` in config.toml:
+# by default only the title, description, acceptance criteria,
 # plan and selectors, with branch-head moves ignored, so retagging or
 # reassigning an assessed task does not pilot it again. An optional
 # `freshness` block under `trigger.state` overrides either key for this
@@ -33,11 +36,12 @@
 # The resolved freshness guards drift during prepare/apply; changing it alone
 # does not queue another pilot after an applied task assessment.
 #
-# `eligibility` is optional and defaults to the values shown: proposed or
-# backlog tasks not tagged `no-diff-expected` / `no-diff-needed` / `no-pilot`, of any type,
-# with no required tags. Narrow it here; changing it invalidates assessments
-# accepted under the old predicate. See
-# docs/design/automation-triggers/references/operations.md.
+# `eligibility` is optional and defaults to proposed or backlog tasks not
+# tagged `no-pilot`, of any type, with no required tags. The seeded block below
+# spells the routine's predicate out explicitly: it additionally excludes
+# `no-diff-expected` / `no-diff-needed`, so it is non-default and is folded
+# into the material fingerprint. Narrow it here; changing it invalidates
+# assessments accepted under the old predicate.
 #
 # Only this host evaluates the trigger (`owner_machine`); a second host
 # registering the same workspace seeds its own owner. Explicit task-ID runs
@@ -58,8 +62,8 @@ schemaVersion: 1
 name: __ORBIT_ROUTINE_NAME__
 description: >
   Preflight proposed/backlog tasks whose material fingerprint has no fresh
-  task-pilot assessment. State-triggered: fires on creation or requirements edit
-  and stays quiet otherwise. Set enabled to false in this versioned
+  task-pilot assessment. State-triggered: also retries a held assessment after
+  an ordinary selector edit. Set enabled to false in this versioned
   definition to opt this workspace out of scheduled task preflight.
 enabled: true
 trigger:

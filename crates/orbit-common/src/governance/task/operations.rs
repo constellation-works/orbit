@@ -502,7 +502,7 @@ const SHOW: TaskOperation = TaskOperation {
                 default: None,
                 redact: crate::governance::operation::Redaction::None,
                 mcp_description: Some(Description::Static(
-                    "Keyed response fields (`delivery`, `snapshot` or task). Rejects `view`, claimed pagination.",
+                    "`delivery` alone (`field: \"delivery\"`). Ordinary: task fields; omit = full task. `snapshot: true`: snapshot fields (`revision`, `task`); omit = snapshot envelope. Rejects `view`, claimed pagination.",
                 )),
                 cli: Some(crate::governance::operation::CliBinding {
                     kind: CliArgKind::Flag {

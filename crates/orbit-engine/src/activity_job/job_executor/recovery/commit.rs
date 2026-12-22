@@ -105,6 +105,7 @@ pub(in crate::activity_job::job_executor) fn commit_recovery_repair_after_commit
             .filter_map(|id| ctx.host.get_task(id).ok())
             .map(|task| task.task_type),
     );
+    let settings = ctx.host.run_settings();
     let request = RecoveryCommitRequest {
         workspace_path: std::path::Path::new(workspace_path),
         run_id: &ctx.run_id,
@@ -117,13 +118,14 @@ pub(in crate::activity_job::job_executor) fn commit_recovery_repair_after_commit
         task_ids: &task_ids,
         commit_type,
         recovery_model: recovery_model.map(str::to_string),
+        commit_emails: &settings.pr_config.conventions.commit_emails,
         no_diff_route: checkpoint
             .get("skipped_no_diff_expected")
             .and_then(Value::as_bool)
             == Some(true),
         reviewed_heads: &reviewed_heads,
     };
-    match commit_recovery_repair(&ctx.host.run_settings().execution.delivery, &request) {
+    match commit_recovery_repair(&settings.execution.delivery, &request) {
         Ok(RecoveryCommit::Clean) => Ok(()),
         Ok(RecoveryCommit::Committed { commit_sha, paths }) => {
             tracing::info!(

@@ -22,6 +22,7 @@ use super::draw::weighted_draw;
 use super::pool::PoolHost;
 use super::purpose::purpose_pool_candidates_on;
 use super::task_type::type_pool_candidates;
+use crate::app::port::JobExperiment;
 use crate::runtime::Run;
 use crate::runtime::engine::crew::{
     BundleCrews, ClaimedTaskSnapshot, TASK_PILOT_JOB, claimed_task_from_input, loaded_job_name,
@@ -48,7 +49,7 @@ pub(crate) fn fresh_claim_crew_task(
     if rt.host().is_human_crew(task.crew.as_deref()) {
         return Ok(task.clone());
     }
-    let capture = crate::app::port::JobExperiment(rt).job_existing_experiment_capture(&task.id)?;
+    let capture = JobExperiment(rt).job_existing_experiment_capture(&task.id)?;
     if !capture.assignments.iter().any(|entry| {
         serde_json::from_str::<Value>(&entry.overlay_json)
             .ok()
@@ -428,7 +429,7 @@ fn agreed_task_crew(
         let crew = match claimed.filter(|snapshot| snapshot.id == task_id) {
             // [ORB-17773] An automatic assignment is re-drawn under
             // this follower's own usage pressure, and [ORB-25663] around
-            // a Muse model this follower was verified to be refused;
+            // a model this follower was verified to be refused;
             // `None` keeps the owner's crew exactly as the snapshot
             // carries it. A refusal that leaves no crew is a typed hold.
             Some(snapshot) => claimed_leaf_redrawn_crew(

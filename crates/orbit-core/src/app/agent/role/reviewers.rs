@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::RoleSpec;
+use crate::app::agent::CREW_UNKNOWN;
 use crate::app::agent::attribution::Owner;
 use crate::app::agent::effort::{
     MainActivity, MainInvocationUnit, ModelEffortKey, main_effort_with_source,
@@ -577,7 +578,7 @@ fn rows(
                 crew: crews
                     .first()
                     .cloned()
-                    .unwrap_or_else(|| crate::app::agent::CREW_UNKNOWN.to_string()),
+                    .unwrap_or_else(|| CREW_UNKNOWN.to_string()),
                 crews,
                 model: key.0,
                 effort: key.1,
@@ -587,7 +588,7 @@ fn rows(
                 provisional: Some(row.provisional),
                 tallies: row.tallies,
                 stats,
-                escaped_regressions_fallback: None,
+                escaped_regressions_support: None,
                 expected: None,
                 denominators: BTreeMap::new(),
                 sample_units,

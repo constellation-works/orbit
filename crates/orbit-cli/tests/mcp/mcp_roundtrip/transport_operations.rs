@@ -2,6 +2,18 @@
 
 use super::*;
 
+// Keep every process-sensitive scenario in the same isolated child harness.
+macro_rules! isolated_scenario {
+    ($name:ident) => {
+        if crate::isolated_test::run_in_child(concat!(
+            "mcp_roundtrip::transport_operations::",
+            stringify!($name)
+        )) {
+            return;
+        }
+    };
+}
+
 /// Cancel a fixture pipeline run on drop, including when an assertion unwinds.
 /// Dropping the MCP server does not reach the detached worker.
 struct DrainCleanup<'a> {
@@ -97,8 +109,10 @@ fn stdio_artifact_put_reopens_intact_bytes_and_refuses_workspace_escape() {
     );
 }
 
-// Keep the auto-task public contract independently selectable from drain controls.
-#[test]
+// Auto-task public contract runs as the
+// `stdio_auto_task_crud_mints_without_dispatch_and_reopens_definition_state` row of
+// `artifact_and_auto_task_stdio_contracts`, which also runs the drain/ship notice
+// row; there is no separate `#[test]` registration.
 fn stdio_auto_task_crud_mints_without_dispatch_and_reopens_definition_state() {
     let workspace = McpWorkspace::init();
     let selector = workspace.work.to_str().unwrap();
@@ -498,11 +512,9 @@ fn stdio_run_list_task_filter_matches_both_views_and_bounds_total() {
 
 #[test]
 fn stdio_workers_changes_one_running_record_and_preserves_it_on_stale_or_unauthorized_calls() {
-    if crate::isolated_test::run_in_child(
-        "mcp_roundtrip::transport_operations::stdio_workers_changes_one_running_record_and_preserves_it_on_stale_or_unauthorized_calls",
-    ) {
-        return;
-    }
+    isolated_scenario!(
+        stdio_workers_changes_one_running_record_and_preserves_it_on_stale_or_unauthorized_calls
+    );
     let workspace = McpWorkspace::init();
     let selector = workspace.work.to_str().unwrap();
     let id = "jrun-stdio-workers";
@@ -583,11 +595,7 @@ fn stdio_workers_changes_one_running_record_and_preserves_it_on_stale_or_unautho
 /// live drain when no `id` is given — past the former leaf ceiling of ten.
 #[test]
 fn stdio_drain_window_matches_the_drain_and_resize_reaches_a_pull_drain() {
-    if crate::isolated_test::run_in_child(
-        "mcp_roundtrip::transport_operations::stdio_drain_window_matches_the_drain_and_resize_reaches_a_pull_drain",
-    ) {
-        return;
-    }
+    isolated_scenario!(stdio_drain_window_matches_the_drain_and_resize_reaches_a_pull_drain);
     let workspace = McpWorkspace::init();
     // The unset-mode draw below reads the configured mode; pin it so the
     // check does not depend on what `orbit init` seeds.
@@ -633,49 +641,49 @@ fn stdio_drain_window_matches_the_drain_and_resize_reaches_a_pull_drain() {
         )["code"],
         "invalid_input"
     );
-    for (action, mode, expected_message) in [
+    for (action, modes, expected_message) in [
         (
             "start",
-            json!(false),
-            "invalid input: auto_concurrency must be off, shadow or enforce",
-        ),
-        (
-            "start",
-            json!(null),
-            "invalid input: auto_concurrency must be off, shadow or enforce",
-        ),
-        (
-            "start",
-            json!("invalid"),
+            vec![json!(false), json!(null), json!("invalid")],
             "invalid input: auto_concurrency must be off, shadow or enforce",
         ),
         (
             "stop",
-            json!("off"),
+            vec![json!("off")],
             "invalid input: auto_concurrency is a start setting",
         ),
         (
             "resize",
-            json!("enforce"),
+            vec![json!("enforce")],
             "invalid input: auto_concurrency is a start setting",
         ),
         (
             "status",
-            json!("shadow"),
+            vec![json!("shadow")],
             "invalid input: auto_concurrency is a start setting",
         ),
     ] {
-        let mut input =
-            json!({"action": "auto", "workspace":selector,"mode":action,"auto_concurrency":mode});
-        if action == "start" {
-            input["for_seconds"] = json!(60);
+        for mode in modes {
+            let mut input = json!({
+                "action": "auto", "workspace": selector,
+                "mode": action, "auto_concurrency": mode,
+            });
+            if action == "start" {
+                input["for_seconds"] = json!(60);
+            }
+            if action == "resize" {
+                input["concurrency"] = json!(24);
+            }
+            let refused = client.call_tool_err("orbit_workflow", input);
+            assert_eq!(
+                refused["code"], "invalid_input",
+                "{action} {mode}: {refused}"
+            );
+            assert_eq!(
+                refused["message"], expected_message,
+                "{action} {mode}: {refused}"
+            );
         }
-        if action == "resize" {
-            input["concurrency"] = json!(24);
-        }
-        let refused = client.call_tool_err("orbit_workflow", input);
-        assert_eq!(refused["code"], "invalid_input", "{refused}");
-        assert_eq!(refused["message"], expected_message, "{refused}");
     }
     let runs = client.call_tool_ok("orbit_run", json!({"action": "list", "workspace":selector}));
     assert_eq!(
@@ -763,11 +771,9 @@ fn stdio_drain_window_matches_the_drain_and_resize_reaches_a_pull_drain() {
 
 #[test]
 fn stdio_resume_runs_only_deterministic_remaining_steps_and_reopens_checkpoint_lineage() {
-    if crate::isolated_test::run_in_child(
-        "mcp_roundtrip::transport_operations::stdio_resume_runs_only_deterministic_remaining_steps_and_reopens_checkpoint_lineage",
-    ) {
-        return;
-    }
+    isolated_scenario!(
+        stdio_resume_runs_only_deterministic_remaining_steps_and_reopens_checkpoint_lineage
+    );
     let workspace = McpWorkspace::init();
     let selector = workspace.work.to_str().unwrap();
     let jobs = workspace.home.join(".orbit/resources/jobs");
@@ -867,11 +873,7 @@ fn stdio_resume_runs_only_deterministic_remaining_steps_and_reopens_checkpoint_l
 
 #[test]
 fn review_reset_requires_an_operator_and_audits_cli_and_mcp_decisions() {
-    if crate::isolated_test::run_in_child(
-        "mcp_roundtrip::transport_operations::review_reset_requires_an_operator_and_audits_cli_and_mcp_decisions",
-    ) {
-        return;
-    }
+    isolated_scenario!(review_reset_requires_an_operator_and_audits_cli_and_mcp_decisions);
     let workspace = McpWorkspace::init();
     let selector = workspace.work.to_str().unwrap();
     let mut client = workspace.serve();
@@ -1285,12 +1287,27 @@ fn drain_status_and_doctor_report_the_validation_environment() {
     );
 }
 
+fn assert_invalid_field(
+    client: &mut McpClient,
+    tool: &str,
+    base: &Value,
+    field: &str,
+    value: Value,
+) {
+    let mut arguments = base.clone();
+    arguments[field] = value.clone();
+    let refused = client.call_tool_err(tool, arguments);
+    assert_eq!(
+        refused["code"], "invalid_input",
+        "{tool} {field}={value}: {refused}"
+    );
+}
+
 /// Task writes run through the operation spec, which refuses an unknown or
 /// retired field before any write, and keeps the operator command's
 /// `cli_options` off the MCP surface.
 fn stdio_task_writes_refuse_unknown_retired_and_cli_only_fields() {
-    let workspace = McpWorkspace::init();
-    let mut client = workspace.serve();
+    let (workspace, mut client) = McpWorkspace::served();
     let task = client.call_tool_ok(
         "orbit_task_add",
         json!({"title":"Refusal proof","description":"Disposable boundary","complexity":"low","model":"codex"}),
@@ -1462,91 +1479,57 @@ fn stdio_task_writes_refuse_unknown_retired_and_cli_only_fields() {
     let add =
         json!({"title":"Refused","description":"Never stored","complexity":"low","model":"codex"});
     let update = json!({"id":id,"title":"Never stored","model":"codex"});
-    for (tool, base, field, value, expected) in [
+    for (tool, base, rows) in [
         (
             "orbit_task_add",
             &add,
-            "bogus",
-            json!(true),
-            "unknown field 'bogus'",
-        ),
-        (
-            "orbit_task_add",
-            &add,
-            "plan",
-            json!("p"),
-            "unknown field 'plan'",
-        ),
-        (
-            "orbit_task_add",
-            &add,
-            "parent_id",
-            json!("x"),
-            "unknown field 'parent_id'",
-        ),
-        (
-            "orbit_task_add",
-            &add,
-            "cli_options",
-            json!({}),
-            "unknown field 'cli_options'",
+            vec![
+                ("bogus", json!(true), "unknown field 'bogus'"),
+                ("plan", json!("p"), "unknown field 'plan'"),
+                ("parent_id", json!("x"), "unknown field 'parent_id'"),
+                ("cli_options", json!({}), "unknown field 'cli_options'"),
+            ],
         ),
         (
             "orbit_task_update",
             &update,
-            "bogus",
-            json!(true),
-            "unknown field 'bogus'",
-        ),
-        (
-            "orbit_task_update",
-            &update,
-            "force",
-            json!(true),
-            "override is a human CLI action",
-        ),
-        (
-            "orbit_task_update",
-            &update,
-            "artifacts",
-            json!([]),
-            "use orbit_task_artifact with action put",
-        ),
-        (
-            "orbit_task_update",
-            &update,
-            "required_tools",
-            json!(["x"]),
-            "task tool requirements are immutable after creation",
-        ),
-        (
-            "orbit_task_update",
-            &update,
-            "cli_options",
-            json!({"force":true}),
-            "unknown field 'cli_options'",
-        ),
-        (
-            "orbit_task_update",
-            &update,
-            "crew",
-            Value::Null,
-            "`crew` must be a string",
+            vec![
+                ("bogus", json!(true), "unknown field 'bogus'"),
+                ("force", json!(true), "override is a human CLI action"),
+                (
+                    "artifacts",
+                    json!([]),
+                    "use orbit_task_artifact with action put",
+                ),
+                (
+                    "required_tools",
+                    json!(["x"]),
+                    "task tool requirements are immutable after creation",
+                ),
+                (
+                    "cli_options",
+                    json!({"force":true}),
+                    "unknown field 'cli_options'",
+                ),
+                ("crew", Value::Null, "`crew` must be a string"),
+            ],
         ),
     ] {
-        let mut arguments = base.clone();
-        arguments[field] = value;
-        let refused = client.call_tool_err(tool, arguments);
-        assert_eq!(
-            refused["code"], "invalid_input",
-            "{tool} {field}: {refused}"
-        );
-        assert!(
-            refused["message"]
-                .as_str()
-                .is_some_and(|m| m.contains(expected)),
-            "{tool} {field}: {refused}"
-        );
+        for (field, value, expected) in rows {
+            let mut arguments = base.clone();
+            arguments[field] = value;
+            let refused = client.call_tool_err(tool, arguments);
+            assert_eq!(
+                refused["code"], "invalid_input",
+                "{tool} {field}: {refused}"
+            );
+            assert!(
+                refused["message"]
+                    .as_str()
+                    .is_some_and(|m| m.contains(expected)),
+                "{tool} {field}: {refused}"
+            );
+        }
     }
     for (tool, base, fields) in [
         ("orbit_task_add", &add, &["allow_missing_context"][..]),
@@ -1558,12 +1541,7 @@ fn stdio_task_writes_refuse_unknown_retired_and_cli_only_fields() {
     ] {
         for field in fields {
             for value in [json!("yes"), json!(""), json!(1), json!({}), json!([])] {
-                let mut arguments = base.clone();
-                arguments[*field] = value;
-                assert_eq!(
-                    client.call_tool_err(tool, arguments)["code"],
-                    "invalid_input"
-                );
+                assert_invalid_field(&mut client, tool, base, field, value);
             }
         }
         for (field, value) in [
@@ -1574,12 +1552,7 @@ fn stdio_task_writes_refuse_unknown_retired_and_cli_only_fields() {
             ("context_files", json!(["file:../outside.rs"])),
             ("context_files", json!(["dir:anchor.rs"])),
         ] {
-            let mut arguments = base.clone();
-            arguments[field] = value;
-            assert_eq!(
-                client.call_tool_err(tool, arguments)["code"],
-                "invalid_input"
-            );
+            assert_invalid_field(&mut client, tool, base, field, value);
         }
     }
     drop(client);
@@ -1603,8 +1576,7 @@ fn stdio_task_writes_refuse_unknown_retired_and_cli_only_fields() {
 }
 
 fn stdio_task_relations_report_missing_tasks_with_a_next_step() {
-    let workspace = McpWorkspace::init();
-    let mut client = workspace.serve();
+    let (_workspace, mut client) = McpWorkspace::served();
     let source = client.add_task("Missing relation target", "Disposable boundary proof.");
     let prefix = source.split_once('-').expect("task ID prefix").0;
     let missing_id = format!("{prefix}-99999");
@@ -1645,8 +1617,7 @@ fn stdio_task_relations_report_missing_tasks_with_a_next_step() {
 /// as `orbit task add --source-task` does, and the `source_task` hint never
 /// names a field the same operation then refuses [ORB-24767].
 fn stdio_task_add_accepts_source_task_id_at_creation() {
-    let workspace = McpWorkspace::init();
-    let mut client = workspace.serve();
+    let (_workspace, mut client) = McpWorkspace::served();
     let source = client.add_task("Culprit", "Disposable origin of the defect.");
     let bug = client.call_tool_ok(
         "orbit_task_add",
@@ -1760,8 +1731,7 @@ fn stdio_task_add_accepts_source_task_id_at_creation() {
 }
 
 fn stdio_task_add_shares_hold_tags_schedule_defaults_and_refusals() {
-    let workspace = McpWorkspace::init();
-    let mut client = workspace.serve();
+    let (_workspace, mut client) = McpWorkspace::served();
 
     // Valid hold plus an unrelated explicit tag appends `no-drain` while keeping the tag.
     let held = client.call_tool_ok(
@@ -1891,8 +1861,7 @@ fn stdio_task_add_shares_hold_tags_schedule_defaults_and_refusals() {
 }
 
 fn stdio_task_update_shares_input_rules_and_keeps_mcp_contracts() {
-    let workspace = McpWorkspace::init();
-    let mut client = workspace.serve();
+    let (workspace, mut client) = McpWorkspace::served();
 
     let created = client.call_tool_ok(
         "orbit_task_add",
@@ -1991,6 +1960,185 @@ fn stdio_task_update_shares_input_rules_and_keeps_mcp_contracts() {
         json!({ "id": id, "task_type": "feature", "model": "codex" }),
         "invalid_input",
     );
+
+    // Linking a manually opened pull request is operator authority. An
+    // agent's session is refused at the chokepoint whatever it states; the
+    // same call from a session served with `--operator` is admitted and
+    // reaches the link's own checks, which refuse an abbreviated head.
+    for fields in [
+        json!({ "delivery_pr": 895, "delivery_head": "327a2c8" }),
+        json!({ "delivery_pr": 895 }),
+        json!({ "delivery_head": "327a2c8" }),
+    ] {
+        let mut args = fields;
+        args["id"] = json!(id);
+        let refused = client.call_tool_err("orbit_task_update", args);
+        assert_eq!(refused["code"], "capability_denied", "{refused}");
+        assert!(
+            refused["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("orbit.task.link_delivery")),
+            "{refused}"
+        );
+    }
+    let mut operator = workspace.serve_with_args(&["--operator"]);
+    let admitted = operator.call_tool_err(
+        "orbit_task_update",
+        json!({ "id": id, "delivery_pr": 895, "delivery_head": "327a2c8" }),
+    );
+    assert_eq!(admitted["code"], "invalid_input", "{admitted}");
+    assert!(
+        admitted["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("full 40-character commit id")),
+        "{admitted}"
+    );
+    let shown = operator.call_tool_ok(
+        "orbit_task_show",
+        json!({ "id": id, "fields": ["history"] }),
+    );
+    assert!(
+        !shown.to_string().contains("manual_delivery_linked"),
+        "no refused call linked the task: {shown}"
+    );
+
+    // A captain's operator session then links a delivery end to end, with
+    // nothing from a person: the forge (a stand-in `gh`) identifies the open
+    // pull request, and the owner's history and audit trail record who linked
+    // it and under what authority. The agent's session stays refused although
+    // the forge would confirm every field it states.
+    let head = "327a2c8671908f8769058e4f31d83b5ea6cad90d";
+    let config = stdout_json(&workspace.run_ok(&["config", "show", "--json"]));
+    let base = config["workspace_binding"]["base_branch"]
+        .as_str()
+        .or_else(|| config["settings"]["workflow"]["base_branch"].as_str())
+        .expect("the workspace's delivery branch")
+        .to_string();
+    workspace.run_ok(&["task", "update", &id, "--status", "review", "--force"]);
+    let answer = workspace.home.join("gh-pr-895.json");
+    let pull_request = |base: &str| {
+        json!({
+            "number": 895, "state": "OPEN", "headRefOid": head, "baseRefName": base,
+            "url": "https://github.com/owner/repo/pull/895",
+            "headRefName": "fix/delivered-by-hand",
+        })
+        .to_string()
+    };
+    let bin = McpWorkspace::stub_bin_dir(&workspace.home);
+    plant_agent_cli_stub(&bin, "gh");
+    std::fs::write(
+        bin.join("gh"),
+        format!(
+            "#!/bin/sh\ncase \"$*\" in\n\"pr view 895 \"*) cat '{}' ;;\n*) exit 1 ;;\nesac\n",
+            answer.display()
+        ),
+    )
+    .expect("write gh stub");
+    let mut initialize = McpClient::initialize_params("claude-code", Some(utf8(&workspace.work)));
+    initialize["_meta"]["orbit"]["seat"] = json!("captain");
+    initialize["_meta"]["orbit"]["provider"] = json!("anthropic");
+    initialize["_meta"]["orbit"]["model"] = json!("claude-fable-5-2");
+    let (mut captain, _) = McpClient::initialized(
+        workspace
+            .cmd()
+            .args(["mcp", "serve", "--operator"])
+            .spawn_piped(),
+        initialize,
+    );
+    let link = json!({ "id": id, "delivery_pr": 895, "delivery_head": head });
+
+    // A pull request into another branch is refused even for the captain: a
+    // link never moves a delivery off the task's own branch.
+    std::fs::write(&answer, pull_request("not-the-delivery-branch")).expect("write gh answer");
+    let redirected = captain.call_tool_err("orbit_task_update", link.clone());
+    assert_eq!(redirected["code"], "invalid_input", "{redirected}");
+    assert!(
+        redirected["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("not-the-delivery-branch") && m.contains(&base)),
+        "{redirected}"
+    );
+
+    // With the forge confirming every field, the agent's session is still
+    // refused, and so is an operator session that names no agent: its link
+    // could not be attributed, so none is recorded.
+    std::fs::write(&answer, pull_request(&base)).expect("write gh answer");
+    let unprivileged = client.call_tool_err("orbit_task_update", link.clone());
+    assert_eq!(unprivileged["code"], "capability_denied", "{unprivileged}");
+    let unattributed = operator.call_tool_err("orbit_task_update", link.clone());
+    assert_eq!(unattributed["code"], "policy_denied", "{unattributed}");
+    assert!(
+        unattributed["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("names no agent")),
+        "{unattributed}"
+    );
+
+    captain.call_tool_ok("orbit_task_update", link);
+    let shown = captain.call_tool_ok(
+        "orbit_task_show",
+        json!({ "id": id, "fields": ["history"] }),
+    );
+    let links: Vec<&Value> = shown["history"]
+        .as_array()
+        .expect("task history")
+        .iter()
+        .filter(|entry| entry["event"] == "manual_delivery_linked")
+        .collect();
+    assert_eq!(links.len(), 1, "one link, the captain's: {shown}");
+    let note: Value = serde_json::from_str(links[0]["note"].as_str().expect("link note"))
+        .expect("the link note is structured");
+    assert_eq!(
+        (
+            &note["pull_request"],
+            &note["head_sha"],
+            &note["base_branch"],
+            &note["authority"]
+        ),
+        (
+            &json!(895),
+            &json!(head),
+            &json!(base),
+            &json!("operator_session")
+        ),
+        "the link binds what the forge confirmed and how its writer was admitted: {note}"
+    );
+    let actor = &links[0]["actor"];
+    assert_eq!(
+        (
+            &links[0]["by"],
+            &actor["actor_kind"],
+            &actor["seat"],
+            &actor["model"]
+        ),
+        (
+            &json!("claude"),
+            &json!("agent_session"),
+            &json!("captain"),
+            &json!("claude-fable-5-2")
+        ),
+        "the link is attributed to the session's agent, never to a person: {shown}"
+    );
+    drop((client, operator, captain));
+    let connection = workspace.store();
+    let decisions: Vec<String> = connection
+        .prepare(
+            "SELECT status FROM audit_events \
+             WHERE command = 'authorization' AND target_id = 'orbit.task.link_delivery' \
+             ORDER BY id",
+        )
+        .expect("prepare the authorization read")
+        .query_map([], |row| row.get(0))
+        .expect("read the authorization rows")
+        .collect::<Result<_, _>>()
+        .expect("authorization statuses");
+    let count = |status: &str| decisions.iter().filter(|seen| *seen == status).count();
+    assert_eq!(
+        (count("success"), count("denied")),
+        (4, 4),
+        "the owner audits every operator-session admission and every agent-session refusal: \
+         {decisions:?}"
+    );
 }
 
 #[test]
@@ -2030,7 +2178,9 @@ fn artifact_and_auto_task_stdio_contracts() {
         ),
     ] {
         tracing::info!(case = name, "MCP contract row");
-        check();
+        if let Err(failure) = std::panic::catch_unwind(check) {
+            panic!("MCP contract row {name} failed: {failure:?}");
+        }
         orbit_common::test_env::record_scenario_pass(name);
     }
 }
@@ -2044,11 +2194,7 @@ fn artifact_and_auto_task_stdio_contracts() {
 #[test]
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn a_fixture_auto_drain_worker_does_not_outlive_the_test() {
-    if crate::isolated_test::run_in_child(
-        "mcp_roundtrip::transport_operations::a_fixture_auto_drain_worker_does_not_outlive_the_test",
-    ) {
-        return;
-    }
+    isolated_scenario!(a_fixture_auto_drain_worker_does_not_outlive_the_test);
     let workspace = McpWorkspace::init();
     workspace.run_ok(&[
         "config",
@@ -2107,11 +2253,7 @@ fn a_fixture_auto_drain_worker_exits_when_its_cwd_is_deleted() {
     if crate::workflow_gate::wait_if_requested() {
         return;
     }
-    if crate::isolated_test::run_in_child(
-        "mcp_roundtrip::transport_operations::a_fixture_auto_drain_worker_exits_when_its_cwd_is_deleted",
-    ) {
-        return;
-    }
+    isolated_scenario!(a_fixture_auto_drain_worker_exits_when_its_cwd_is_deleted);
     for teardown in ["complete", "cwd", "fixture"] {
         let gate = crate::workflow_gate::WorkflowGate::new();
         let workspace = McpWorkspace::init();
@@ -2285,11 +2427,7 @@ fn process_cwd(pid: u32) -> Option<PathBuf> {
 /// `orbit run job` gives; an unknown name fails with the catalog's not-found.
 #[test]
 fn explicit_input_invoke_refuses_subroutine_jobs_like_the_cli() {
-    if crate::isolated_test::run_in_child(
-        "mcp_roundtrip::transport_operations::explicit_input_invoke_refuses_subroutine_jobs_like_the_cli",
-    ) {
-        return;
-    }
+    isolated_scenario!(explicit_input_invoke_refuses_subroutine_jobs_like_the_cli);
     let workspace = McpWorkspace::init();
     let jobs = workspace.home.join(".orbit/resources/jobs");
     std::fs::create_dir_all(&jobs).unwrap();
@@ -2334,11 +2472,7 @@ fn explicit_input_invoke_refuses_subroutine_jobs_like_the_cli() {
 /// kind orders.
 #[test]
 fn explicit_input_invoke_judges_the_definition_execution_loads() {
-    if crate::isolated_test::run_in_child(
-        "mcp_roundtrip::transport_operations::explicit_input_invoke_judges_the_definition_execution_loads",
-    ) {
-        return;
-    }
+    isolated_scenario!(explicit_input_invoke_judges_the_definition_execution_loads);
     let job = |name: &str, kind: &str| {
         format!(
             "schemaVersion: 2\nkind: Job\nmetadata:\n  name: {name}\nspec:\n  state: enabled\n  kind: {kind}\n  steps:\n    - id: first\n      spec:\n        type: deterministic\n        action: sleep\n        config: {{}}\n"

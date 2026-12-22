@@ -15,8 +15,9 @@ mod types;
 
 pub use agent::Agent;
 pub use providers::{
-    antigravity_background_task_diagnostic, antigravity_print_timeout_diagnostic,
-    antigravity_terminal_error_diagnostic, apply_antigravity_print_timeout,
+    ANTIGRAVITY_THIRD_PARTY_FAMILIES, antigravity_background_task_diagnostic,
+    antigravity_print_timeout_diagnostic, antigravity_terminal_error_diagnostic,
+    antigravity_terminal_rejects_model, apply_antigravity_print_timeout,
     assign_recorded_tool_calls, latest_assistant_message, muse_call_chain_server_exhausted,
     muse_terminal_failure_diagnostic, muse_terminal_rejects_model, normalize_cli_stdout,
     project_cli_response, provider_long_prompt_requests, provider_supports_continuity,

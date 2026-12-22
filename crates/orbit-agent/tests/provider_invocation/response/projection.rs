@@ -1,8 +1,8 @@
 //! Provider completion evidence through exported byte-input helpers.
 
 mod antigravity {
-    use orbit_agent::antigravity_terminal_error_diagnostic;
     use orbit_agent::normalize_cli_stdout;
+    use orbit_agent::{antigravity_terminal_error_diagnostic, antigravity_terminal_rejects_model};
 
     const ORBIT_SUCCESS: &str =
         r#"{"schemaVersion":1,"status":"success","result":{"edited":true},"error":null}"#;
@@ -62,6 +62,51 @@ mod antigravity {
             )
             .is_none()
         );
+    }
+
+    /// The forms agy 1.6.1 prints for `--model`/`--effort` pairs it rejects.
+    #[test]
+    fn only_a_terminal_error_about_the_model_itself_rejects_it() {
+        const MODEL: &str = "gemini-3.8-flash-high";
+        let selection = |effort: &str, reason: &str| {
+            format!("invalid model selection (--model \"{MODEL}\" --effort \"{effort}\"): {reason}")
+        };
+        let unsupported = selection(
+            "high",
+            &format!("--effort is not supported for model \"{MODEL}\""),
+        );
+        let unknown = selection(
+            "",
+            &format!(
+                "model {MODEL} is not recognized as a known model or custom model in settings\n\
+                 Available models:\n  Gemini Neon (High)"
+            ),
+        );
+        let conflict = selection(
+            "max",
+            &format!("--model {MODEL} conflicts with --effort=max"),
+        );
+        let invalid_effort = selection("bogus", "invalid --effort \"bogus\" (valid: none, low)");
+        for (status, error, model, rejected) in [
+            ("ERROR", &unsupported, MODEL, true),
+            ("ERROR", &unknown, MODEL, true),
+            ("ERROR", &unsupported, "gemini-3.8-flash", false),
+            ("ERROR", &conflict, MODEL, false),
+            ("ERROR", &invalid_effort, MODEL, false),
+            ("SUCCESS", &unsupported, MODEL, false),
+        ] {
+            let result = serde_json::json!({"status": status, "response": "", "error": error});
+            for stdout in [
+                result.to_string(),
+                serde_json::json!({"event": "result", "result": result}).to_string(),
+            ] {
+                assert_eq!(
+                    antigravity_terminal_rejects_model(stdout.as_bytes(), model),
+                    rejected,
+                    "{status} {model}: {error}"
+                );
+            }
+        }
     }
 }
 

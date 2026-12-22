@@ -168,7 +168,10 @@ fn fallback_run_id_for_tasks(task_ids: &[String]) -> String {
 /// Extract the `run_id` from an activity input value, returning a trimmed
 /// non-empty string. Used by activities that need to resolve the shared
 /// worktree for a run.
-pub(super) fn require_run_id<'a>(input: &'a Value, activity: &str) -> Result<&'a str, OrbitError> {
+pub(in crate::executor::automation::vcs) fn require_run_id<'a>(
+    input: &'a Value,
+    activity: &str,
+) -> Result<&'a str, OrbitError> {
     input
         .get("run_id")
         .and_then(Value::as_str)

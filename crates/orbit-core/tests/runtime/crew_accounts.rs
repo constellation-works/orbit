@@ -506,61 +506,150 @@ env = ["ANTHROPIC_API_KEY=CREDITS_CLAUDE_KEY"]
 }
 
 /// Antigravity records every weekly window under a model scope and never
-/// account-wide. Its provider row takes the minimum over those scoped
-/// windows, not neutral beside live readings [ORB-25981].
+/// account-wide. Readiness and doctor keep all scoped windows, while the
+/// dashboard bar excludes Antigravity Claude and GPT (`3p-*`) windows before
+/// choosing weekly pressure [ORB-25981] [ORB-38462].
 fn scoped_weekly_windows_set_the_provider_pressure() {
     let fx = fixture_with_global(
-        "[crews.flash]\nprovider = \"antigravity\"\nmodel = \"gemini-3.8-flash-high\"\n",
+        "[crews.flash]\nprovider = \"antigravity\"\nmodel = \"gemini-3.8-flash-high\"\n\
+         [crews.opus]\nprovider = \"claude\"\nmodel = \"opus\"\n",
         "[workflow]\ndefault_crew = \"flash\"\n",
     );
     let now = Utc::now();
-    let weekly = |scope: &str, window: &str, used: f64| ProviderLimitObservation {
-        provider: "antigravity".into(),
-        account: None,
-        model: Some(scope.into()),
-        window: Some(window.into()),
-        exhausted: false,
-        source: ProviderLimitSource::Event,
-        resets_at: Some(now + Duration::days(7)),
-        used_percent: Some(used),
-        window_minutes: Some(10080),
-        gating: true,
-        partial: false,
-        observed_at: now,
-        run_id: None,
-        crew: None,
-        detail: String::new(),
-    };
+    let weekly =
+        |provider: &str, scope: Option<&str>, window: &str, used: f64| ProviderLimitObservation {
+            provider: provider.into(),
+            account: None,
+            model: scope.map(ToOwned::to_owned),
+            window: Some(window.into()),
+            exhausted: false,
+            source: ProviderLimitSource::Event,
+            resets_at: Some(now + Duration::days(7)),
+            used_percent: Some(used),
+            window_minutes: Some(10080),
+            gating: true,
+            partial: false,
+            observed_at: now,
+            run_id: None,
+            crew: None,
+            detail: String::new(),
+        };
     orbit_core::runtime::record_provider_limit(
         fx.runtime.stored(),
-        &weekly("gemini", "gemini-weekly", 10.0),
+        &weekly("antigravity", Some("claude"), "3p-weekly", 100.0),
     )
     .unwrap();
     orbit_core::runtime::record_provider_limit(
         fx.runtime.stored(),
-        &weekly("claude", "3p-weekly", 80.0),
+        &weekly("antigravity", Some("gpt"), "3p-weekly", 100.0),
     )
     .unwrap();
-    let view = task::provider_limits_view(fx.runtime.host(), Utc::now());
-    let bar = view
+    orbit_core::runtime::record_provider_limit(
+        fx.runtime.stored(),
+        &weekly("claude", None, "seven_day", 20.0),
+    )
+    .unwrap();
+
+    // With only hidden Antigravity windows, the bar reads neutral (no invented
+    // weekly window) while readiness (`providers`) and standalone Claude stay intact.
+    let hidden_only = task::provider_limits_view(fx.runtime.host(), Utc::now());
+    let hidden_bar = hidden_only
         .bar_pressures
         .iter()
         .find(|status| status.provider == "antigravity" && status.account.is_none())
-        .unwrap_or_else(|| panic!("missing antigravity row in {view:?}"));
-    let window = bar
+        .unwrap_or_else(|| panic!("missing antigravity bar row in {hidden_only:?}"));
+    assert_eq!(hidden_bar.usage.pressure, 1.0);
+    assert!(
+        hidden_bar.usage.pressure_window.is_none(),
+        "only hidden windows must not invent a bar weekly window: {hidden_bar:?}"
+    );
+    let hidden_provider = hidden_only
+        .providers
+        .iter()
+        .find(|status| status.provider == "antigravity" && status.account.is_none())
+        .unwrap();
+    assert_eq!(
+        hidden_provider
+            .usage
+            .pressure_window
+            .as_ref()
+            .and_then(|window| window.window.as_deref()),
+        Some("3p-weekly"),
+        "readiness keeps raw Antigravity pressure windows"
+    );
+    let claude_bar = hidden_only
+        .bar_pressures
+        .iter()
+        .find(|status| status.provider == "claude" && status.account.is_none())
+        .unwrap();
+    assert_eq!(
+        claude_bar
+            .usage
+            .pressure_window
+            .as_ref()
+            .and_then(|window| window.window.as_deref()),
+        Some("seven_day")
+    );
+
+    // With Gemini weekly present alongside 100% 3p windows, the bar selects Gemini.
+    orbit_core::runtime::record_provider_limit(
+        fx.runtime.stored(),
+        &weekly("antigravity", Some("gemini"), "gemini-weekly", 7.0),
+    )
+    .unwrap();
+    let mixed = task::provider_limits_view(fx.runtime.host(), Utc::now());
+    let mixed_bar = mixed
+        .bar_pressures
+        .iter()
+        .find(|status| status.provider == "antigravity" && status.account.is_none())
+        .unwrap_or_else(|| panic!("missing antigravity row in {mixed:?}"));
+    let mixed_window = mixed_bar
         .usage
         .pressure_window
         .as_ref()
-        .unwrap_or_else(|| panic!("no weekly pressure beside live readings: {bar:?}"));
+        .unwrap_or_else(|| panic!("no weekly pressure beside live readings: {mixed_bar:?}"));
     assert_eq!(
-        (window.window.as_deref(), window.used_percent),
-        (Some("3p-weekly"), 80.0),
-        "the binding window is the most used scoped weekly window"
+        (
+            mixed_window.window.as_deref(),
+            mixed_window.scope.as_deref(),
+            mixed_window.used_percent
+        ),
+        (Some("gemini-weekly"), Some("gemini"), 7.0),
+        "bar pressure uses Gemini weekly when 3p windows are hidden"
     );
     assert!(
-        (bar.usage.pressure - 0.2).abs() < 0.001,
+        (mixed_bar.usage.pressure - 0.93).abs() < 0.001,
+        "(1 - 0.07) over a full week left: {}",
+        mixed_bar.usage.pressure
+    );
+
+    // Another non-hidden scoped Gemini window (argon) still participates in the minimum.
+    orbit_core::runtime::record_provider_limit(
+        fx.runtime.stored(),
+        &weekly(
+            "antigravity",
+            Some("argon"),
+            "gemini-argon-wtu-weekly",
+            80.0,
+        ),
+    )
+    .unwrap();
+    let argon = task::provider_limits_view(fx.runtime.host(), Utc::now());
+    let argon_bar = argon
+        .bar_pressures
+        .iter()
+        .find(|status| status.provider == "antigravity" && status.account.is_none())
+        .unwrap();
+    let argon_window = argon_bar.usage.pressure_window.as_ref().unwrap();
+    assert_eq!(
+        (argon_window.window.as_deref(), argon_window.used_percent),
+        (Some("gemini-argon-wtu-weekly"), 80.0),
+        "the binding window is the most used non-hidden scoped weekly window"
+    );
+    assert!(
+        (argon_bar.usage.pressure - 0.2).abs() < 0.001,
         "(1 - 0.80) over a full week left: {}",
-        bar.usage.pressure
+        argon_bar.usage.pressure
     );
 }
 

@@ -23,11 +23,12 @@ use read::{read_required_bytes, read_required_text};
 
 pub(crate) use artifacts::{
     ManifestBlobReadFailure, copy_artifact_blobs, read_verified_manifest_blob,
+    write_inline_artifact_blobs,
 };
 pub(crate) use commit::{
-    EnvelopeSettlement, PENDING_WRITE_FILE_NAME, PendingWriteGuard, check_envelope_pending_write,
-    publish_envelope, recover_pending_bundle_at, recover_pending_write, truncate_jsonl_file,
-    validate_log_bound,
+    BundleWriteLedger, EnvelopeSettlement, PENDING_WRITE_FILE_NAME, PendingWriteGuard,
+    check_envelope_pending_write, publish_envelope, recover_pending_bundle_at,
+    recover_pending_write, truncate_jsonl_file, validate_log_bound,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use commit::{
@@ -44,8 +45,11 @@ pub use stub::is_unpublished_stub;
 pub(crate) use stub::reap_unpublished_stub;
 pub(crate) use write::{
     cleanup_partial_bundle_best_effort, replace_bundle_at, write_bundle_at,
-    write_bundle_with_artifacts_at,
+    write_bundle_with_artifacts_at, write_bundle_with_inline_artifacts_at,
 };
+
+#[cfg(feature = "test-support")]
+pub(crate) use artifacts::initial_artifact_write_fault;
 
 /// Resolve a task-bundle file beneath a non-symlink bundle directory and reject
 /// symlinks or non-regular entries at the target path.

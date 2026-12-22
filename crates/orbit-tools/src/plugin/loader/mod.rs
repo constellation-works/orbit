@@ -30,8 +30,9 @@ pub use self::load::*;
 pub use self::model::*;
 pub use self::page::{
     LoadedPluginPage, MAX_PLUGIN_PAGE_BYTES, MAX_PLUGIN_PAGE_FILES, MAX_PLUGIN_PAGE_NAME_BYTES,
-    PluginPageBundle, PluginPageError, PluginPageFile, page_digest, page_digest_diagnostic,
+    PluginPageBundle, PluginPageError, PluginPageFile, page_digest_diagnostic,
     plugin_pages_unchanged,
 };
+pub(crate) use self::validation::fs_write_file_covers;
 pub use self::validation::*;
 pub use orbit_common::fs::physical::physical_with_missing_tail;

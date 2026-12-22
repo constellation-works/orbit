@@ -34,6 +34,9 @@ VCS = "crates/orbit-engine/src/executor/automation/vcs"
 
 # Directories the architecture scan walks, even in a small manifest fixture.
 SCAN_DIRECTORIES = (
+    # The orbit-common error-to-fs and security-to-test_env guards.
+    "crates/orbit-common/src/error",
+    "crates/orbit-common/src/security",
     "crates/orbit-core/src/app/agent",
     "crates/orbit-core/src/app/experiment",
     "crates/orbit-core/src/app/review/gate",
@@ -56,6 +59,7 @@ SCAN_DIRECTORIES = (
     # requires these roots to exist, as it does for task and auto_task above.
     "crates/orbit-core/src/app/workspace",
     "crates/orbit-core/src/app/attention",
+    "crates/orbit-core/src/app/exec",
     "crates/orbit-core/src/app/automation",
     # The migrate layer names no adapter or joiner.
     "crates/orbit-core/src/migrate",
@@ -68,6 +72,8 @@ SCAN_DIRECTORIES = (
     "crates/orbit-core/src/app/codebase",
     "crates/orbit-core/src/app/resident",
     "crates/orbit-core/src/app/gc",
+    # `app/update` has a dedicated forbidden-upcall check for adapter, bootstrap and composition.
+    "crates/orbit-core/src/app/update",
     "crates/orbit-core/src/unit/landing",
     "crates/orbit-core/src/unit/managed_asset",
     "crates/orbit-core/src/unit/sweep_filing",
@@ -94,17 +100,28 @@ SCAN_DIRECTORIES = (
     "crates/orbit-store/src/boundary",
     "crates/orbit-store/src/claim",
     "crates/orbit-store/src/contract",
+    # [ORB-39287] The task-to-migrate guard fails closed without this root.
+    "crates/orbit-store/src/task",
     "crates/orbit-store/src/driver/file",
     "crates/orbit-store/src/driver/sqlite",
     "crates/orbit-store/src/repository/task_bundle",
-    # The vcs module directories the pr_answers and checks guards scan [ORB-25311].
+    # VCS scan roots and representative siblings of PR and worktree.
+    f"{VCS}/admission",
     f"{VCS}/checks",
     f"{VCS}/pr",
+    f"{VCS}/review",
     f"{VCS}/base",
-    f"{VCS}/claim",
-    f"{VCS}/pr_answers",
-    # candidate_resume must not path-name pr [ORB-25493].
-    f"{VCS}/candidate_resume",
+    f"{VCS}/candidate/claim",
+    f"{VCS}/delivery",
+    f"{VCS}/landing",
+    f"{VCS}/operations",
+    f"{VCS}/git",
+    f"{VCS}/worktree",
+    f"{VCS}/validation/baseline",
+    f"{VCS}/validation/command",
+    f"{VCS}/validation/evidence",
+    # candidate/resume must not path-name delivery [ORB-25493].
+    f"{VCS}/candidate/resume",
     # The engine dispatch-contract leaf directory [ORB-25491].
     "crates/orbit-engine/src/context",
     # The engine activity_job children the ORB-26097 DECLARED_FAILURE_EVIDENCE_KEY
@@ -116,6 +133,8 @@ SCAN_DIRECTORIES = (
 # Single-file modules scanned directly. tag_instruction is
 # named without the .rs suffix in the upper-module list [ORB-23019].
 SCAN_FILES = (
+    # The orbit-common crate-root re-export check reads this file.
+    "crates/orbit-common/src/lib.rs",
     "crates/orbit-core/src/app/task/add.rs",
     "crates/orbit-core/src/app/task/mutation_audit.rs",
     "crates/orbit-core/src/app/task/mutation_proposal.rs",
@@ -123,6 +142,8 @@ SCAN_FILES = (
     "crates/orbit-core/src/app/task/write_response.rs",
     # The Store facade's claim-direction check scans this file directly.
     "crates/orbit-store/src/store.rs",
+    # The FileStore facade's direction check scans this file directly.
+    "crates/orbit-store/src/file_store.rs",
     # The final-recovery sibling DAG guard scans these files directly [STD-02 §R39].
     *(f"crates/orbit-core/src/app/task/final_recovery/{module}.rs" for module in (
         "requeue_count", "publication", "mechanical", "planning",
@@ -131,13 +152,17 @@ SCAN_FILES = (
     # The run app's re-exports name what `job::run` may not reach [ORB-24781].
     "crates/orbit-core/src/app/run/mod.rs",
     # The vcs conventions guard scans these engine files directly [ORB-24097].
+    f"{VCS}/validation/mod.rs",
     f"{VCS}/conventions.rs",
     f"{VCS}/handoff.rs",
+    f"{VCS}/delivery_marker.rs",
+    # Distinguish a sibling from the local worktree::cleanup module.
+    f"{VCS}/cleanup.rs",
     f"{VCS}/commit/actions.rs",
     f"{VCS}/commit/summary.rs",
     f"{VCS}/commit/already/resolved.rs",
-    f"{VCS}/push.rs",
-    f"{VCS}/claim/published.rs",
+    f"{VCS}/candidate/publication.rs",
+    f"{VCS}/candidate/claim/published.rs",
     # The hosted-check module order scans these files and their parent directories.
     *(f"{VCS}/checks/{module}.rs" for module in (
         "annotations", "base_tip", "base_update", "changed_path", "classify",
@@ -161,15 +186,15 @@ CONFIG_FILES = (
 CONFIG_DIRECTORIES = ("crew", "operation", "provider_limit", "layering", "registry")
 
 # The orbit-web module-direction scan [ORB-25492].
-WEB_DIRECTORIES = ("state", "lease")
+WEB_DIRECTORIES = ("state", "lease", "api/workspaces")
 WEB_FILES = (
-    "projections.rs", "connect.rs", "host_tunnels.rs", "health.rs",
-    "assets.rs", "shutdown.rs", "runtime_memo.rs",
+    "projections.rs", "connect.rs", "host_api_error.rs", "host_tunnels.rs",
+    "health.rs", "assets.rs", "shutdown.rs", "runtime_memo.rs", "api/helpers.rs",
 )
 
-# The orbit-tools guard enumerates consumers of builtin and checks mcp and
-# plugin for registry edges. All three roots are mandatory.
-TOOLS_DIRECTORIES = ("builtin", "mcp", "plugin")
+# The orbit-tools guard enumerates consumers of builtin, checks mcp and
+# plugin for registry edges and context.rs for plugin edges. All are mandatory.
+TOOLS_DIRECTORIES = ("builtin", "github_auth", "mcp", "plugin")
 
 # The orbit-mcp module-direction scan: the shared name_map leaf and the error
 # renderer are both mandatory roots, so each fixture tree must hold them.
@@ -215,6 +240,8 @@ def create_tools_paths(root: Path) -> None:
     for relative in TOOLS_DIRECTORIES:
         (src / relative).mkdir(parents=True, exist_ok=True)
     _touch(src / "plugin/mcp_result.rs")
+    _touch(src / "gh_budget.rs")
+    _touch(src / "context.rs")
 
 
 def create_mcp_paths(root: Path) -> None:

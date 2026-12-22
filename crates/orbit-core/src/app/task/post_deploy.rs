@@ -22,6 +22,7 @@ use super::helpers::SYSTEM_ACTOR_LABEL;
 use super::{TaskRecordUpdateParams, TaskUpdateParams};
 use crate::app::task;
 use crate::app::task::TaskRecords;
+use crate::app::task::pilot::pilot_post_deploy;
 use crate::runtime::Run;
 use crate::runtime::Stored;
 
@@ -117,7 +118,7 @@ pub(crate) fn check_owed_criteria(
     // A handoff reaches here without the implement step's shape check.
     OwedCriterion::check_all(owed).map_err(OrbitError::PolicyDenied)?;
     let comments = task::get_task_comments(rt, &task.id)?;
-    let typed = crate::app::task::pilot::pilot_post_deploy(rt, task, &comments)?;
+    let typed = pilot_post_deploy(rt, task, &comments)?;
     for claim in owed {
         let Some(requirement) = typed
             .iter()

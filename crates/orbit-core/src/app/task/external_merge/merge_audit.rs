@@ -87,7 +87,7 @@ pub(crate) fn audited_forge_merge(
             "refused",
             AuditEventStatus::Denied,
             json!({"reason": reason}),
-            None,
+            Some(reason.clone()),
         ),
         Err(error) => (
             "failed",
@@ -113,6 +113,7 @@ pub(crate) fn audited_forge_merge(
 /// [`orbit_engine::PR_MERGE_ATTRIBUTION_FIELD`].
 pub(crate) fn audited_private_vcs_merge(
     runtime: &Stored,
+    transport: &dyn orbit_engine::VcsEnvironment,
     input: &Value,
 ) -> Result<Value, OrbitError> {
     let named = |field: &str| {
@@ -149,7 +150,7 @@ pub(crate) fn audited_private_vcs_merge(
         request.clone(),
     )?;
     let outcome = orbit_engine::run_private_vcs_operation(
-        runtime.base().env(),
+        transport,
         orbit_engine::PRIVATE_VCS_PR_MERGE,
         input,
     );
@@ -182,6 +183,11 @@ pub(crate) fn audited_private_vcs_merge(
                 response
                     .get("merge_not_sent")
                     .or_else(|| response.get("ambiguous_merge"))
+                    .or_else(|| {
+                        (phase == "refused")
+                            .then(|| response.get("refusal"))
+                            .flatten()
+                    })
                     .and_then(Value::as_str)
                     .map(ToOwned::to_owned),
             )

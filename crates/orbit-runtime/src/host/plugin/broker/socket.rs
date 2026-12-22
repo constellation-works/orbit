@@ -12,12 +12,14 @@
 //! shared temporary roots.
 
 use orbit_common::OrbitError;
-use orbit_common::fs::io::atomic_write_text;
-use orbit_common::process::ancestry::{ProcessStartKey, process_start_key};
+use orbit_common::fs::io::{atomic_write_text, open_read_only_no_follow};
+use orbit_common::process::ancestry::{
+    ProcessPresence, ProcessStartKey, process_presence, process_start_key,
+};
 use orbit_common::security::token;
 use std::fs;
-use std::io;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::io::{self, Read};
+use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 
 /// The broker root, relative to the global root.
@@ -60,14 +62,12 @@ impl RunSocketDir {
             .map_err(|error| path_error("create plugin broker run directory", &dir, error))?;
         let created = Self { dir, socket };
         if let Some(owner) = process_start_key(std::process::id()) {
-            atomic_write_text(
-                &created.dir.join(OWNER_NAME),
-                &format!("{} {}\n", owner.pid, owner.starttime),
-            )
-            .map_err(|error| {
-                let _ = created.remove();
-                path_error("record plugin broker owner", &created.dir, error)
-            })?;
+            atomic_write_text(&created.dir.join(OWNER_NAME), &owner_record(owner)).map_err(
+                |error| {
+                    let _ = created.remove();
+                    path_error("record plugin broker owner", &created.dir, error)
+                },
+            )?;
         }
         Ok(created)
     }
@@ -87,13 +87,44 @@ impl RunSocketDir {
     }
 }
 
+/// Why a sweep left a run directory in place.
+#[derive(Debug)]
+enum Kept {
+    /// No owner record yet: the directory is being created right now.
+    NoOwnerRecord,
+    /// The owner record is not a regular file of this user holding exactly
+    /// `<pid> <starttime>` and a newline.
+    BadOwnerRecord,
+    /// Whether the recorded owner still runs could not be established.
+    OwnerUnknown { pid: u32 },
+    /// The owner is gone, but the directory or something in it is not what
+    /// Orbit creates.
+    NotOurs,
+    /// The owner is gone and removing the directory failed.
+    Failed(io::Error),
+}
+
+/// One of the two names Orbit creates in a run directory.
+#[derive(Clone, Copy)]
+enum Name {
+    Owner,
+    Socket,
+}
+
 /// Remove run directories whose owning host process is gone.
 ///
 /// A host that exits normally removes its own directory. One that was killed
 /// (a cancelled run's worker receives SIGTERM, then SIGKILL) cannot, so the
-/// canceller and every later broker start sweep here. A directory with no
-/// readable owner is left alone: it is either being created right now or not
-/// Orbit's to remove.
+/// canceller and every later broker start sweep here.
+///
+/// A directory is removed only when its owner is confirmed gone: its `owner`
+/// file is a regular file of this user holding exactly `<pid> <starttime>`
+/// and a newline, the kernel has no process with that pid or the pid now
+/// names a process with another start time, and the directory is this
+/// user's and holds nothing but this user's socket and owner file. Anything
+/// short of that is left untouched: a directory with no owner record is
+/// being created right now, and one whose owner could not be described may
+/// belong to a run that is still serving.
 pub fn sweep_orphaned(global_root: &Path) {
     let Ok(root) = trusted_global_root(global_root) else {
         return;
@@ -113,48 +144,159 @@ fn sweep_orphaned_in(broker_root: &Path) {
     };
     for entry in entries.flatten() {
         let dir = entry.path();
-        if !fs::symlink_metadata(&dir).is_ok_and(|metadata| metadata.is_dir()) {
-            continue;
-        }
-        let Some(owner) = read_owner(&dir) else {
+        // A link or a file beside the run directories is not one of them.
+        let Ok(metadata) = fs::symlink_metadata(&dir) else {
             continue;
         };
-        if process_start_key(owner.pid) == Some(owner) {
+        if !metadata.is_dir() {
             continue;
         }
-        if let Err(error) = remove_run_dir(&dir) {
-            tracing::warn!(
+        match sweep_one(&dir, &metadata) {
+            Ok(_) | Err(Kept::NoOwnerRecord) => {}
+            Err(Kept::OwnerUnknown { pid }) => tracing::debug!(
                 target: "orbit.plugin_broker",
                 dir = %dir.display(),
-                owner_pid = owner.pid,
+                owner_pid = pid,
+                "kept a plugin broker directory whose owner could not be described"
+            ),
+            Err(Kept::Failed(error)) => tracing::warn!(
+                target: "orbit.plugin_broker",
+                dir = %dir.display(),
                 error = %error,
                 "could not remove an orphaned plugin broker directory"
-            );
+            ),
+            Err(kept) => tracing::warn!(
+                target: "orbit.plugin_broker",
+                dir = %dir.display(),
+                reason = ?kept,
+                "kept a plugin broker directory the sweep could not prove orphaned"
+            ),
         }
     }
 }
 
-fn read_owner(dir: &Path) -> Option<ProcessStartKey> {
+/// Remove one run directory if its owner is confirmed gone: `Ok(true)` when
+/// removed, `Ok(false)` when its owner runs, and why it was kept otherwise.
+fn sweep_one(dir: &Path, metadata: &fs::Metadata) -> Result<bool, Kept> {
+    let Some(owner) = read_owner(dir)? else {
+        return Err(Kept::NoOwnerRecord);
+    };
+    match process_presence(owner.pid) {
+        ProcessPresence::Running(running) if running == owner => return Ok(false),
+        // Another process has the pid now: the owner itself has ended.
+        ProcessPresence::Gone | ProcessPresence::Running(_) => {}
+        ProcessPresence::Unknown => return Err(Kept::OwnerUnknown { pid: owner.pid }),
+    }
+    // Look at everything before anything is unlinked, so a directory that
+    // cannot be removed whole keeps its owner record and is reported again.
+    if metadata.uid() != effective_uid() {
+        return Err(Kept::NotOurs);
+    }
+    for entry in fs::read_dir(dir).map_err(Kept::Failed)? {
+        let entry = entry.map_err(Kept::Failed)?;
+        let name = match entry.file_name().to_str() {
+            Some(OWNER_NAME) => Name::Owner,
+            Some(SOCKET_NAME) => Name::Socket,
+            _ => return Err(Kept::NotOurs),
+        };
+        if !is_own(
+            &fs::symlink_metadata(entry.path()).map_err(Kept::Failed)?,
+            name,
+        ) {
+            return Err(Kept::NotOurs);
+        }
+    }
+    remove_run_dir(dir).map_err(Kept::Failed)?;
+    Ok(true)
+}
+
+/// Whether `metadata` is what Orbit creates under `name`: this user's, and a
+/// regular file or a socket. Never a link.
+fn is_own(metadata: &fs::Metadata, name: Name) -> bool {
+    let kind = metadata.file_type();
+    metadata.uid() == effective_uid()
+        && match name {
+            Name::Owner => kind.is_file(),
+            Name::Socket => kind.is_socket(),
+        }
+}
+
+fn effective_uid() -> u32 {
+    // Safety: `geteuid` is a pure query of the calling process.
+    unsafe { libc::geteuid() }
+}
+
+fn owner_record(owner: ProcessStartKey) -> String {
+    format!("{} {}\n", owner.pid, owner.starttime)
+}
+
+/// The owner record of a run directory: `Ok(None)` when there is none, and
+/// `Err` when what is there is not a record Orbit wrote.
+fn read_owner(dir: &Path) -> Result<Option<ProcessStartKey>, Kept> {
     let path = dir.join(OWNER_NAME);
-    if !fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_file()) {
-        return None;
+    let file = match open_read_only_no_follow(&path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(Kept::BadOwnerRecord),
+    };
+    let metadata = file.metadata().map_err(|_| Kept::BadOwnerRecord)?;
+    if !is_own(&metadata, Name::Owner) {
+        return Err(Kept::BadOwnerRecord);
     }
-    let text = fs::read_to_string(path).ok()?;
-    let mut fields = text.split_whitespace();
-    let pid = fields.next()?.parse().ok()?;
-    let starttime = fields.next()?.parse().ok()?;
-    Some(ProcessStartKey { pid, starttime })
+    const MAX_OWNER_BYTES: u64 = 32; // u32 PID, u64 start time, space and newline
+    let mut text = String::new();
+    file.take(MAX_OWNER_BYTES + 1)
+        .read_to_string(&mut text)
+        .map_err(|_| Kept::BadOwnerRecord)?;
+    if text.len() as u64 > MAX_OWNER_BYTES {
+        return Err(Kept::BadOwnerRecord);
+    }
+    let mut fields = text.split(' ');
+    let owner = fields
+        .next()
+        .and_then(|pid| pid.parse().ok())
+        .zip(
+            fields
+                .next()
+                .and_then(|starttime| starttime.strip_suffix('\n'))
+                .and_then(|starttime| starttime.parse().ok()),
+        )
+        .map(|(pid, starttime)| ProcessStartKey { pid, starttime });
+    // Written back, the record must be the bytes that were read: no sign, no
+    // padding, no field after the start time.
+    match owner {
+        Some(owner) if owner_record(owner) == text => Ok(Some(owner)),
+        _ => Err(Kept::BadOwnerRecord),
+    }
 }
 
+/// Remove the socket, the owner file and the directory. A name that is not
+/// what Orbit creates is left in place, and the directory with it.
 fn remove_run_dir(dir: &Path) -> io::Result<()> {
-    for name in [SOCKET_NAME, OWNER_NAME] {
-        match fs::remove_file(dir.join(name)) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error),
-        }
-    }
+    remove_own(&dir.join(SOCKET_NAME), Name::Socket)?;
+    remove_own(&dir.join(OWNER_NAME), Name::Owner)?;
     match fs::remove_dir(dir) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+/// Unlink one of Orbit's names, unless what is there is not Orbit's: that is
+/// left in place, and is an error.
+fn remove_own(path: &Path, name: Name) -> io::Result<()> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    if !is_own(&metadata, name) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("`{}` is not a file Orbit created", path.display()),
+        ));
+    }
+    match fs::remove_file(path) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(error),

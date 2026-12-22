@@ -20,14 +20,17 @@ pub(crate) use model::{ConfiguredSeat, ResidentSeats, SeatControlRecord};
 pub(super) use status::is_deadline_stop;
 
 #[cfg(feature = "test-support")]
-pub use keeper::{with_next_keeper_opening_audit_interrupt, with_next_keeper_rights_grant_failure};
+pub use keeper::{
+    with_next_keeper_mandate_attachment_failure, with_next_keeper_opening_audit_interrupt,
+    with_next_keeper_rights_grant_failure,
+};
 #[cfg(feature = "test-support")]
 pub use test_hook::{
     resident_seat_status_in_tz_for_test, run_resident_shift_keeper_tick_in_tz_for_test,
-    validate_resident_seats_owned_for_test, with_next_seat_mandate_control_failure,
-    with_seat_admission_arrival_hook_for_test, with_seat_admission_arrival_signal_for_test,
-    with_seat_admission_for_test, with_seat_admission_probe_for_test,
-    with_seat_control_gap_hook_for_test,
+    unfilled_seat_stall_for_test, validate_resident_seats_owned_for_test,
+    with_next_seat_mandate_control_failure, with_seat_admission_arrival_hook_for_test,
+    with_seat_admission_arrival_signal_for_test, with_seat_admission_for_test,
+    with_seat_admission_probe_for_test, with_seat_control_gap_hook_for_test,
 };
 
 /// Configuration key naming standing resident seats.

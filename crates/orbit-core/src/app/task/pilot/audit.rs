@@ -10,6 +10,7 @@ use orbit_types::task::{
 use serde_json::{Value, json};
 
 use crate::app::task;
+use crate::app::task::current_task_write_provenance;
 use crate::runtime::Base;
 use crate::runtime::Host;
 use crate::runtime::Stored;
@@ -76,10 +77,12 @@ pub(crate) fn task_pilot_audit_with_reader(
 
 /// [`task_pilot_audit`] using `manifest` for the receipt blob.
 ///
-/// `None` reads the artifact through the canonical bundle. A manifest the
-/// caller already holds reads that one blob and checks its size and
-/// sha256, then the receipt's `assessment_sha256`, without hashing the
-/// rest of the bundle.
+/// `None` reads that one blob through the selective single-artifact getter,
+/// which parses the manifest and verifies only the requested blob's
+/// containment, size, and sha256 without hashing the rest of the bundle. A
+/// manifest the caller already holds reads that one blob and checks its size
+/// and sha256, then the receipt's `assessment_sha256`, likewise without
+/// hashing the rest of the bundle.
 pub(crate) fn task_pilot_audit_with(
     rt: &Stored,
     task_id: &str,
@@ -181,7 +184,7 @@ pub(super) fn persist_pilot_audit(
     };
     artifact.validate_inline_size(task_id)?;
     rt.base().ensure_registered_record_workspace()?;
-    let mut provenance = crate::app::task::current_task_write_provenance().unwrap_or_default();
+    let mut provenance = current_task_write_provenance().unwrap_or_default();
     if provenance.actor.is_none() {
         provenance.actor = Some(Box::new(rt.automated_record_actor(None)));
     }

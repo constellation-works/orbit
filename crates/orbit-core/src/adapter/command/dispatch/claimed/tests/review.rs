@@ -39,8 +39,13 @@ use crate::adapter::command::dispatch::brokered::RunDispatch;
 use crate::adapter::command::dispatch::claimed::owner::{
     ClaimedOwnerCall, ClaimedOwnerRoute, bridge_through,
 };
+use crate::adapter::command::dispatch::claimed::review::execute_brokered;
 use crate::adapter::command::dispatch::execute::ToolEntryPoint;
+use crate::app::audit::list_audit_events;
+use crate::app::review::ledger::{record_invocation, reserve};
 use crate::runtime::Run;
+use crate::runtime::plugin::broker::EntryPoint::Cli;
+use crate::runtime::plugin::broker::{BrokerDispatch, BrokerRequest};
 use crate::runtime::plugin::broker::{PeerAnchor, PluginBroker};
 
 pub(super) const FOLLOWER: &str = "hm_follower";
@@ -204,7 +209,7 @@ impl Fixture {
         let store = runtime.stored().sqlite_store().unwrap();
         let (reservation, _) = store
             .write(|tx| {
-                crate::app::review::ledger::reserve(
+                reserve(
                     tx,
                     &workspace,
                     &ReviewReserveRequest {
@@ -249,7 +254,7 @@ impl Fixture {
             .sqlite_store()
             .unwrap()
             .write(|tx| {
-                crate::app::review::ledger::record_invocation(
+                record_invocation(
                     tx,
                     &self.runtime.base().workspace_id().unwrap(),
                     &ReviewInvocationRecord {
@@ -285,6 +290,7 @@ impl Fixture {
 
     pub(super) fn run(&self, activity: &str) -> PluginBrokerRun {
         PluginBrokerRun {
+            envelope: orbit_engine::test_support::managed_run_envelope(LEAF, Some(TASK)),
             run_id: format!("{LEAF}-{activity}"),
             job_run_id: Some(LEAF.into()),
             task_id: Some(TASK.into()),
@@ -363,7 +369,7 @@ impl Fixture {
             effective_capabilities: BTreeSet::from([McpCapability::Agent]),
             ..Default::default()
         };
-        crate::adapter::command::dispatch::claimed::review::execute_brokered(
+        execute_brokered(
             &self.runtime,
             &self.run("agent_review_repair"),
             &self.binding,
@@ -470,7 +476,7 @@ fn the_running_reviewer_reads_its_manifest_and_attaches_its_report_through_the_b
         );
     }
 
-    let rows = crate::app::audit::list_audit_events(
+    let rows = list_audit_events(
         fixture.runtime.stored(),
         None,
         Some(PUT.to_string()),
@@ -561,10 +567,7 @@ fn the_broker_refuses_what_its_records_do_not_admit_without_reaching_the_owner()
     }
     // What no nested `orbit` sends: fields that would widen the scope, a
     // certificate, and a tool outside the two.
-    let serving = crate::adapter::command::dispatch::brokered::RunDispatch::new(
-        fixture.runtime.clone(),
-        fixture.run("agent_review_repair"),
-    );
+    let serving = RunDispatch::new(fixture.runtime.clone(), fixture.run("agent_review_repair"));
     for (case, tool, input) in [
         (
             "claim override",
@@ -592,15 +595,16 @@ fn the_broker_refuses_what_its_records_do_not_admit_without_reaching_the_owner()
             json!({"id": TASK, "status": "done"}),
         ),
     ] {
-        let refused = crate::runtime::plugin::broker::BrokerDispatch::call(
+        let refused = BrokerDispatch::call(
             &serving,
-            crate::runtime::plugin::broker::BrokerRequest {
+            BrokerRequest {
                 tool: tool.into(),
                 input,
                 cwd: fixture.worktree.clone(),
                 workspace: None,
-                entry_point: crate::runtime::plugin::broker::EntryPoint::Cli,
+                entry_point: Cli,
                 dry_run: false,
+                call_key: None,
             },
             std::process::id(),
             Arc::new(AtomicBool::new(false)),
@@ -645,9 +649,7 @@ fn the_broker_refuses_what_its_records_do_not_admit_without_reaching_the_owner()
     assert!(ended.contains("review_attempt_stale"), "{ended}");
     assert!(fixture.owner.puts().is_empty());
 
-    let rows =
-        crate::app::audit::list_audit_events(fixture.runtime.stored(), None, None, None, None, 50)
-            .unwrap();
+    let rows = list_audit_events(fixture.runtime.stored(), None, None, None, None, 50).unwrap();
     let brokered: Vec<_> = rows.iter().filter(|row| row.brokered).collect();
     assert!(
         !brokered.is_empty()
@@ -851,7 +853,7 @@ fn a_run_two_open_attempts_name_reaches_nothing() {
     let workspace = fixture.runtime.base().workspace_id().unwrap();
     let (reservation, _) = store
         .write(|tx| {
-            crate::app::review::ledger::reserve(
+            reserve(
                 tx,
                 &workspace,
                 &ReviewReserveRequest {
@@ -874,7 +876,7 @@ fn a_run_two_open_attempts_name_reaches_nothing() {
     };
     store
         .write(|tx| {
-            crate::app::review::ledger::record_invocation(
+            record_invocation(
                 tx,
                 &workspace,
                 &ReviewInvocationRecord {

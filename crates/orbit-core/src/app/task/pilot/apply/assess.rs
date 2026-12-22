@@ -6,13 +6,23 @@ use serde_json::{Value, json};
 use super::admission::PreparedTaskSnapshot;
 use super::task::{Assessed, Scope, Settled, refused};
 use super::{ApplyContext, footprint, invalid_finding};
+use crate::app::port::TaskAutomation;
 use crate::app::task;
 use crate::app::task::TaskAutomationPort;
+use crate::app::task::pilot::OwnerMachineCheck;
 use crate::app::task::pilot::attachment_budget::{
     CONTEXT_ATTACHMENT_WARNINGS, over_attachment_findings, resolve_applied_complexity,
 };
+use crate::app::task::pilot::comment_hygiene::attach_comment_hygiene_hold;
+use crate::app::task::pilot::corpus_mapping::blocks_no_diff;
+use crate::app::task::pilot::corpus_mapping::drop_unestablished_mapping_warnings;
 use crate::app::task::pilot::no_diff::VerifiedNoDiff;
+use crate::app::task::pilot::normalize_pilot_self_blockers;
+use crate::app::task::pilot::note::settle_notes;
 use crate::app::task::pilot::persist::stale_task;
+use crate::app::task::pilot::ui_qa::attach_multi_host_qa_warnings;
+use crate::app::task::pilot::ui_qa::drop_false_manual_ui_qa_warnings;
+use crate::app::task::pilot::ui_qa::drop_post_deploy_multi_host_qa_warnings;
 use crate::app::task::pilot::validation_tool::{self, ImplementationLane};
 use crate::app::task::pilot::{
     CONTEXT_CREATION_RETAINED, CONTEXT_EVIDENCE_RETAINED, CONTEXT_REAUTHORIZATION_REQUIRED,
@@ -34,7 +44,7 @@ pub(super) fn assess_with(
     let mut pilot_normalizations = normalize_evidence_gaps(&mut assessment)
         .into_iter()
         .collect::<Vec<_>>();
-    if crate::app::task::pilot::normalize_pilot_self_blockers(&mut assessment, task_id) {
+    if normalize_pilot_self_blockers(&mut assessment, task_id) {
         pilot_normalizations.push(json!({
             "field": "blocked_by",
             "dropped_self_reference": task_id,
@@ -43,7 +53,7 @@ pub(super) fn assess_with(
     }
     // Notes add to the assessment and decide nothing: each is checked and kept
     // or dropped on its own, and no outcome here depends on one.
-    crate::app::task::pilot::note::settle_notes(&mut assessment, context.pilot_notes);
+    settle_notes(&mut assessment, context.pilot_notes);
     // A clean model assessment still holds when the text relies on a rejected
     // or archived task. The activity prompt asks for the same entry. The
     // lookup stays in this function, beside the hold it decides.
@@ -112,7 +122,7 @@ pub(super) fn assess_with(
         native_machine.as_ref(),
     )
     .map_err(refused(task_id, "invalid"))?;
-    require_explicit_owner_machine(&crate::app::task::pilot::OwnerMachineCheck {
+    require_explicit_owner_machine(&OwnerMachineCheck {
         action,
         task_id,
         assessment: &assessment,
@@ -126,13 +136,10 @@ pub(super) fn assess_with(
         user_facing_ui(action, task_id, &assessment).map_err(refused(task_id, "invalid"))?;
     // A host-computed comment-hygiene batch that came up empty has no work, not
     // a no-diff deliverable.
-    let automation = crate::app::port::TaskAutomation(context.runtime);
+    let automation = TaskAutomation(context.runtime);
     let source = context.source.map(|_| automation.bounded_source());
     let no_diff_expected = snapshot.comment_hygiene_batch.is_none()
-        && !crate::app::task::pilot::corpus_mapping::blocks_no_diff(
-            &current.tags,
-            snapshot.agent_corpus_mapping.as_ref(),
-        )
+        && !blocks_no_diff(&current.tags, snapshot.agent_corpus_mapping.as_ref())
         && VerifiedNoDiff::expects_no_repository_diff(
             &assessment,
             &scope.after,
@@ -141,10 +148,7 @@ pub(super) fn assess_with(
         );
     footprint::hold_unresolved_footprint(&mut assessment, recommended, complexity);
     if let Some(batch) = snapshot.comment_hygiene_batch.as_ref() {
-        crate::app::task::pilot::comment_hygiene::attach_comment_hygiene_hold(
-            &mut assessment,
-            batch,
-        );
+        attach_comment_hygiene_hold(&mut assessment, batch);
     }
     // The description-stated subset of an undecided consequential decision.
     // The activity prompt covers the same choice when only pinned source shows it.
@@ -161,20 +165,10 @@ pub(super) fn assess_with(
     // promotion and the stored audit then agree.
     let lane = ImplementationLane::resolve(context.runtime);
     validation_tool::drop_false_artifact_warnings(&mut assessment, &lane, &current.required_tools);
-    crate::app::task::pilot::ui_qa::drop_false_manual_ui_qa_warnings(&mut assessment, &current);
-    crate::app::task::pilot::ui_qa::drop_post_deploy_multi_host_qa_warnings(
-        &mut assessment,
-        &post_deploy,
-    );
-    crate::app::task::pilot::ui_qa::attach_multi_host_qa_warnings(
-        &mut assessment,
-        &current,
-        &post_deploy,
-    );
-    crate::app::task::pilot::corpus_mapping::drop_unestablished_mapping_warnings(
-        &mut assessment,
-        snapshot.agent_corpus_mapping.as_ref(),
-    );
+    drop_false_manual_ui_qa_warnings(&mut assessment, &current);
+    drop_post_deploy_multi_host_qa_warnings(&mut assessment, &post_deploy);
+    attach_multi_host_qa_warnings(&mut assessment, &current, &post_deploy);
+    drop_unestablished_mapping_warnings(&mut assessment, snapshot.agent_corpus_mapping.as_ref());
     // An operator-only tool the pilot classified as the change's subject is
     // no validation the lane must run, so its reserved-operation finding goes.
     validation_tool::drop_subject_operator_warnings(&mut assessment, &lane, &current);

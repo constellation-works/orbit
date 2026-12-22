@@ -26,6 +26,8 @@ use serde_json::{Value, json};
 
 use super::recovery::{Leaf, refused_with};
 use super::review::{GET, PUT, TASK};
+use crate::app::audit::list_audit_events;
+use crate::runtime::plugin::broker::PluginBroker;
 
 const FINDINGS: &str = REVIEW_EVIDENCE_FINDINGS_ARTIFACT;
 
@@ -50,6 +52,9 @@ fn kept() -> ClaimCandidateRef {
         carry_failure: None,
         interrupted_review: None,
         landing_stop: None,
+        source_claim_id: None,
+        source_machine_id: None,
+        landing_handoff_id: None,
     }
 }
 
@@ -104,10 +109,7 @@ fn findings(hold_run: &str, commit: &str) -> ReviewEvidenceFindings {
     }
 }
 
-fn read_findings(
-    fixture: &Leaf,
-    broker: &crate::runtime::plugin::broker::PluginBroker,
-) -> Result<Value, String> {
+fn read_findings(fixture: &Leaf, broker: &PluginBroker) -> Result<Value, String> {
     fixture.forwarded(
         broker,
         GET,
@@ -155,7 +157,7 @@ fn a_claimed_implementer_reads_every_finding_on_the_candidate_it_resumes() {
         assert_eq!(input["id"], TASK, "{input}");
         assert_eq!(session.worker_invocation.as_ref(), Some(&fixture.binding));
     }
-    let rows = crate::app::audit::list_audit_events(
+    let rows = list_audit_events(
         fixture.runtime.stored(),
         None,
         Some(GET.to_string()),

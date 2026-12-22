@@ -102,7 +102,9 @@ impl DestinationSession {
             })
     }
 
-    /// Deliver one routed tool call.
+    /// Deliver one routed tool call. A worker's call carries its key in the
+    /// request's `_meta`, for the owner to claim; a destination that predates
+    /// keys ignores it.
     ///
     /// Unlike every other request here this one can commit work on the
     /// destination, so a lost answer after the request is written is
@@ -111,6 +113,7 @@ impl DestinationSession {
         &mut self,
         name: &str,
         arguments: Value,
+        call_key: Option<&str>,
     ) -> Result<Value, OrbitError> {
         // Before the request is written, so the reader cannot be holding the
         // probe ceiling when the (possibly large) result starts arriving.
@@ -119,12 +122,16 @@ impl DestinationSession {
         // A worker's owner route carries the operation it resolved; the
         // destination's server takes the family call a client makes.
         let (family_name, arguments) = orbit_types::tool::tool_family_call(name, arguments);
+        let mut params = json!({
+            "name": mcp_advertised_tool_name(&family_name),
+            "arguments": arguments,
+        });
+        if let Some(key) = call_key {
+            params["_meta"] = json!({ "orbit": { "call_key": key } });
+        }
         let response = self.request(
             "tools/call",
-            json!({
-                "name": mcp_advertised_tool_name(&family_name),
-                "arguments": arguments,
-            }),
+            params,
             LostAnswer::OutcomeUnknown { tool: name },
             false,
         )?;
@@ -427,15 +434,12 @@ impl DestinationSession {
     /// The session process's exit code once it has ended, waiting briefly;
     /// `None` while it still runs or when a signal ended it.
     fn exit_code(&mut self) -> Option<i32> {
-        let deadline = Instant::now() + STDERR_SETTLE_GRACE;
-        loop {
-            match self.child.try_wait() {
-                Ok(Some(status)) => return status.code(),
-                Ok(None) if Instant::now() < deadline => {
-                    std::thread::sleep(Duration::from_millis(10));
-                }
-                Ok(None) | Err(_) => return None,
-            }
+        match self
+            .child
+            .wait_exit(STDERR_SETTLE_GRACE, Duration::from_millis(10))
+        {
+            Ok(Some(status)) => status.code(),
+            Ok(None) | Err(_) => None,
         }
     }
 

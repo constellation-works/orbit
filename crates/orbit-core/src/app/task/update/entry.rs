@@ -6,8 +6,10 @@ use orbit_types::task::{CrewSource, Task, TaskHistoryEntry, TaskStatus};
 
 use crate::app::task::CreationCrewAssignment;
 use crate::app::task::decision::{ActAllows, ActCouncils};
+use crate::app::task::is_automation_actor;
 use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskRow, TaskUpdateParams};
 use crate::runtime::Run;
+use crate::runtime::context::ActorKind;
 
 /// Which lifecycle rules a status change on this write must satisfy
 /// [ORB-12245].
@@ -188,9 +190,8 @@ pub(in crate::app::task) fn update_task_with_identity_and_note_applied(
     status_note: Option<String>,
 ) -> Result<(Task, Option<TaskRow>), OrbitError> {
     rt.stored().ensure_coordination_task_write_permitted()?;
-    let operator_decision_authority = agent.is_none()
-        && model.is_none()
-        && rt.base().actor().kind == crate::runtime::context::ActorKind::Human;
+    let operator_decision_authority =
+        agent.is_none() && model.is_none() && rt.base().actor().kind == ActorKind::Human;
     super::locked::update_task_applied(
         rt,
         id,
@@ -305,9 +306,8 @@ pub(in crate::app::task) fn force_update_task_with_identity_and_note_applied(
     status_note: Option<String>,
 ) -> Result<(Task, Option<TaskRow>), OrbitError> {
     rt.stored().ensure_coordination_task_write_permitted()?;
-    let operator_decision_authority = agent.is_none()
-        && model.is_none()
-        && rt.base().actor().kind == crate::runtime::context::ActorKind::Human;
+    let operator_decision_authority =
+        agent.is_none() && model.is_none() && rt.base().actor().kind == ActorKind::Human;
     super::locked::update_task_applied(
         rt,
         id,
@@ -427,7 +427,7 @@ pub(crate) fn task_field_writer(
         || attributed_agent_identity(canonical_agent, canonical_model)
     {
         TaskFieldWriter::Agent
-    } else if operator_decision_authority && !crate::app::task::is_automation_actor(actor_label) {
+    } else if operator_decision_authority && !is_automation_actor(actor_label) {
         TaskFieldWriter::Operator
     } else {
         TaskFieldWriter::Machinery

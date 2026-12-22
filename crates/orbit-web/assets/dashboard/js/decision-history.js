@@ -621,8 +621,19 @@ function metaRow(kind, label, value) {
   ]);
 }
 
+function consensusSourceLabel(source) {
+  if (!source || typeof source !== "object") return "";
+  if (source.kind === "seat" && source.seat) return `seat ${source.seat}`;
+  if (source.kind === "quorum_panel") return "quorum panel";
+  if (source.kind === "election_incumbent_kept") return "election: incumbent kept";
+  return "";
+}
+
 function answeredValue(resolution) {
-  const context = [resolution.provenance, formatDateTime(resolution.answered_at)]
+  // The typed consensus source is authoritative; legacy provenance is the
+  // fallback for pre-change records and ordinary decisions (as in the CLI).
+  const origin = consensusSourceLabel(resolution.consensus_source) || resolution.provenance;
+  const context = [origin, formatDateTime(resolution.answered_at)]
     .filter(Boolean).join(" · ");
   return recordActorValue(resolution.actor, resolution.answered_by || "unknown", context);
 }

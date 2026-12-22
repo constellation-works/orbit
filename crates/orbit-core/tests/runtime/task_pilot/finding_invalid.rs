@@ -7,11 +7,13 @@ use orbit_core::app::task;
 use orbit_core::app::task::{FindingVerdict, TaskAddParams, TaskUpdateParams, VerdictSource};
 use orbit_engine::Dispatch;
 use orbit_engine::RunLifecycle;
-use orbit_types::task::Task;
-use orbit_types::task::TaskStatus;
-use orbit_types::task::TaskType;
+use orbit_types::task::{
+    FINDING_VERIFICATION_ACTOR, FINDING_VERIFIED_EVENT, TASK_EVENTS_FILE_NAME, Task, TaskDecision,
+    TaskEventRowV2, TaskStatus, TaskType,
+};
 use orbit_types::workflow::handoff::{FindingInvalidCitation, FindingInvalidReport};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 use super::Workspace;
 
@@ -102,7 +104,38 @@ fn assert_review_finding_is_rejected(tags: &[&str]) {
     assert_eq!(verdict.source, VerdictSource::TaskPilot);
     assert_eq!(verdict.verified_sha, prepared["source"]["source_revision"]);
     assert_eq!(verdict.reasoning, EVIDENCE);
-    assert_eq!(verdict.rejection.unwrap().detail, EVIDENCE);
+    assert_eq!(verdict.rejection.as_ref().unwrap().detail, EVIDENCE);
+
+    let history = task::get_task_history(workspace.runtime.stored(), &task.id).unwrap();
+    let entry = history
+        .iter()
+        .rev()
+        .find(|entry| entry.event == FINDING_VERIFIED_EVENT)
+        .expect("a finding_verified history entry");
+    assert_eq!(entry.by, FINDING_VERIFICATION_ACTOR);
+    assert_eq!(
+        entry.decision,
+        Some(TaskDecision::FindingVerification(verdict.clone())),
+        "new writes persist the typed TaskDecision::FindingVerification payload"
+    );
+    assert_eq!(
+        entry.note.as_deref(),
+        Some(serde_json::to_string(&verdict).unwrap().as_str()),
+        "new writes preserve the identical JSON note for people and older readers"
+    );
+
+    let row = task::task_row_with_sidecars(workspace.runtime.stored(), rejected).unwrap();
+    let show = task::task_show_json(&workspace.runtime, &row, &BTreeMap::new()).unwrap();
+    let raw_entry = show["history"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|item| item["event"] == FINDING_VERIFIED_EVENT)
+        .expect("raw history contains finding_verified");
+    assert_eq!(raw_entry["decision"]["kind"], "finding_verification");
+    assert_eq!(raw_entry["decision"]["verdict"], "REJECTED");
+    assert_eq!(raw_entry["note"], entry.note.as_deref().unwrap());
 }
 
 fn finding_invalid_without_a_review_finding_or_evidence_writes_nothing() {
@@ -308,6 +341,15 @@ fn implementer_rejection_binds_the_material_its_prompt_carried() {
         Some(report.finding_fingerprint.as_str())
     );
     let history = task::get_task_history(workspace.runtime.stored(), &task.id).unwrap();
+    let verified_entry = history
+        .iter()
+        .rev()
+        .find(|entry| entry.event == FINDING_VERIFIED_EVENT)
+        .expect("a finding_verified history entry");
+    assert_eq!(
+        verified_entry.decision,
+        Some(TaskDecision::FindingVerification(verdict.clone()))
+    );
     RunLifecycle::reject_invalid_finding(
         &orbit_core::test_support::EngineHost::new(&workspace.runtime),
         &report,
@@ -317,6 +359,57 @@ fn implementer_rejection_binds_the_material_its_prompt_carried() {
     assert_eq!(
         task::get_task_history(workspace.runtime.stored(), &task.id).unwrap(),
         history
+    );
+
+    // Strip `decision` on disk to simulate a pre-change note-only fixture and
+    // verify the same read and same-run replay outcome without a second write.
+    let registry = orbit_store::maintenance::task_registry::TaskRegistryStore::open(
+        &orbit_store::maintenance::task_registry::task_registry_path(
+            &workspace.runtime.base().global_root(),
+        ),
+    )
+    .unwrap();
+    let events_path = registry
+        .find_task_binding(&task.id)
+        .unwrap()
+        .unwrap()
+        .canonical_path
+        .join(TASK_EVENTS_FILE_NAME);
+    let legacy_lines: Vec<String> = std::fs::read_to_string(&events_path)
+        .unwrap()
+        .lines()
+        .map(|line| {
+            let mut row: TaskEventRowV2 = serde_json::from_str(line).unwrap();
+            if row.event_type == FINDING_VERIFIED_EVENT {
+                row.decision = None;
+            }
+            serde_json::to_string(&row).unwrap()
+        })
+        .collect();
+    std::fs::write(&events_path, format!("{}\n", legacy_lines.join("\n"))).unwrap();
+
+    let legacy_history = task::get_task_history(workspace.runtime.stored(), &task.id).unwrap();
+    let legacy_entry = legacy_history
+        .iter()
+        .rev()
+        .find(|entry| entry.event == FINDING_VERIFIED_EVENT)
+        .expect("legacy finding_verified entry");
+    assert_eq!(legacy_entry.decision, None);
+    assert_eq!(
+        task::finding_verification(workspace.runtime.stored(), &task.id).unwrap(),
+        Some(verdict),
+        "pre-change note-only fixture yields the identical verdict"
+    );
+    RunLifecycle::reject_invalid_finding(
+        &orbit_core::test_support::EngineHost::new(&workspace.runtime),
+        &report,
+        "main",
+    )
+    .unwrap();
+    assert_eq!(
+        task::get_task_history(workspace.runtime.stored(), &task.id).unwrap(),
+        legacy_history,
+        "same-run replay is idempotent on a pre-change note-only fixture"
     );
 }
 

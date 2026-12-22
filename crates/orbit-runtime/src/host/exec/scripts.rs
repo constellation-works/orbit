@@ -24,7 +24,7 @@ use orbit_types::identity::lower_hex;
 use orbit_types::workflow::activity_job::{
     SCRIPT_OUTPUT_HARD_MAX_FILE_BYTES, SCRIPT_OUTPUT_HARD_MAX_FILES, ScriptGrant,
     ScriptGrantLimits, ScriptHostRole, ScriptNetwork, is_valid_script_name, script_content_digest,
-    script_grant_id, script_sha256_hex,
+    script_grant_id, script_sha256_hex, validate_script_env_pass,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -403,6 +403,8 @@ impl Stored {
         }
         let mut env_pass = asset.spec.requests.env_pass.clone();
         for env_name in &options.env_pass {
+            validate_script_env_pass(env_name)
+                .map_err(|error| OrbitError::InvalidInput(error.to_string()))?;
             if !env_pass.contains(env_name) {
                 env_pass.push(env_name.clone());
             }
@@ -437,14 +439,15 @@ impl Stored {
                 .unwrap_or_else(|| "cli".to_string()),
             expires_at: None,
         };
-        self.sqlite_store()?
-            .write(|tx| tx.script_grant().put(&grant))?;
-        record_script_grant_witness(
-            &self.base().global_root(),
-            &grant,
-            &manifest_bytes,
-            &entry_bytes,
-        )?;
+        self.sqlite_store()?.write(|tx| {
+            tx.script_grant().put(&grant)?;
+            record_script_grant_witness(
+                &self.base().global_root(),
+                &grant,
+                &manifest_bytes,
+                &entry_bytes,
+            )
+        })?;
         Ok(grant)
     }
 
@@ -457,11 +460,11 @@ impl Stored {
             )));
         }
         let workspace_id = self.base().workspace_id()?;
-        let deleted = self
-            .sqlite_store()?
-            .write(|tx| tx.script_grant().delete(&workspace_id, name))?;
-        forget_script_grant_witness(&self.base().global_root(), &workspace_id, name);
-        Ok(deleted)
+        self.sqlite_store()?.write(|tx| {
+            let deleted = tx.script_grant().delete(&workspace_id, name)?;
+            forget_script_grant_witness(&self.base().global_root(), &workspace_id, name)?;
+            Ok(deleted)
+        })
     }
 
     /// The verified grant together with the witness snapshot that matched
@@ -576,20 +579,24 @@ pub fn record_script_grant_witness(
 
 /// Drop a grant's witness, so a later row of the same name starts with no
 /// authority rather than the revoked one.
-pub fn forget_script_grant_witness(global_root: &Path, workspace_id: &str, name: &str) {
+pub fn forget_script_grant_witness(
+    global_root: &Path,
+    workspace_id: &str,
+    name: &str,
+) -> Result<(), OrbitError> {
     if !is_valid_script_name(name) {
-        return;
+        return Err(OrbitError::InvalidInput(format!(
+            "invalid script name `{name}`"
+        )));
     }
     let path = script_grant_witness_path(global_root, workspace_id, name);
-    if path.exists()
-        && let Err(error) = std::fs::remove_file(&path)
-    {
-        tracing::warn!(
-            target: "orbit.runtime.scripts",
-            script = %name,
-            path = %path.display(),
-            "could not remove the script grant witness: {error}",
-        );
+    match std::fs::remove_file(&path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(OrbitError::Io(format!(
+            "remove {}: {error}",
+            path.display()
+        ))),
     }
 }
 

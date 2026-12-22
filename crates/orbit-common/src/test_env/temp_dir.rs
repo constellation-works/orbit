@@ -31,6 +31,21 @@ fn is_enclosed_checkout(dir: &Path) -> bool {
         .any(|ancestor| ancestor.join(".git").exists() || ancestor.join(".orbit").exists())
 }
 
+/// Byte length of the parent spelling tempfile stores for `tempdir_in`.
+///
+/// tempfile 3.25.0 joins a relative base onto the current directory and does
+/// not canonicalize it. `None` when that directory cannot be read, so a
+/// relative parent is not treated as short.
+#[cfg(unix)]
+fn tempfile_parent_spelling_len(dir: &Path) -> Option<usize> {
+    if dir.is_absolute() {
+        Some(dir.as_os_str().len())
+    } else {
+        let cwd = std::env::current_dir().ok()?;
+        Some(cwd.join(dir).as_os_str().len())
+    }
+}
+
 /// The system temporary directory with every symlink resolved.
 ///
 /// macOS points `TMPDIR` under `/var`, a symlink to `/private/var`, so a
@@ -94,6 +109,14 @@ pub fn bulk_write_temp_dir() -> std::path::PathBuf {
 ///
 /// Returns `std::env::temp_dir()` when it already fits; otherwise falls back to a writable
 /// system scratch directory such as `/tmp`.
+///
+/// Both the spelling tempfile stores and the resolved (canonicalized) length
+/// must fit. A direct bind uses the stored spelling. tempfile prefixes a
+/// relative base with the current directory and keeps the alias, so a short
+/// relative `TMPDIR` under a deep working directory is a long absolute path
+/// even when its canonical target is short. The plugin broker canonicalizes
+/// its root before checking the socket length, so a short absolute alias of a
+/// long directory is refused on the resolved length as well (ORB-39585).
 #[must_use]
 pub fn short_socket_temp_dir(relative_path: &str) -> PathBuf {
     let default = std::env::temp_dir();
@@ -101,8 +124,13 @@ pub fn short_socket_temp_dir(relative_path: &str) -> PathBuf {
     {
         // Account for `/<TempDir 10 chars>/<relative_path>` plus trailing NUL.
         let fits = |dir: &Path| {
-            dir.as_os_str()
-                .len()
+            let Some(spelled) = tempfile_parent_spelling_len(dir) else {
+                return false;
+            };
+            let resolved =
+                std::fs::canonicalize(dir).map_or(spelled, |path| path.as_os_str().len());
+            spelled
+                .max(resolved)
                 .saturating_add(12)
                 .saturating_add(relative_path.len())
                 <= MAX_SOCKET_PATH_BYTES

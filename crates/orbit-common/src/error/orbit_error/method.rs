@@ -114,6 +114,15 @@ impl OrbitError {
                 mcp_call_id,
                 message: format!("{message}{suffix}"),
             },
+            Self::CallKeyClaimed {
+                reused,
+                execution_id,
+                message,
+            } => Self::CallKeyClaimed {
+                reused,
+                execution_id,
+                message: format!("{message}{suffix}"),
+            },
             Self::RemoteTool {
                 code,
                 message,
@@ -123,7 +132,12 @@ impl OrbitError {
                 message: format!("{message}{suffix}"),
                 payload,
             },
-            Self::DeliveryRefused { refusal, message } => Self::DeliveryRefused {
+            Self::DeliveryRefused {
+                cause,
+                refusal,
+                message,
+            } => Self::DeliveryRefused {
+                cause,
                 refusal,
                 message: format!("{message}{suffix}"),
             },
@@ -217,6 +231,9 @@ impl OrbitError {
             Self::FootprintUnavailable(message) => {
                 Self::FootprintUnavailable(format!("{message}{suffix}"))
             }
+            Self::SourceInspectionFetchTimeout(message) => {
+                Self::SourceInspectionFetchTimeout(format!("{message}{suffix}"))
+            }
             Self::UpgradeAdmissionRefused(mut value) => {
                 value.message.push_str(suffix);
                 Self::UpgradeAdmissionRefused(value)
@@ -227,6 +244,7 @@ impl OrbitError {
                 Self::WorkflowEvidenceUnavailable(value)
             }
             value @ Self::GitDeadlineExhausted => value,
+            value @ Self::PrReaderStatusOnly => value,
             Self::PrivateVcs(mut value) => {
                 value.message.push_str(suffix);
                 Self::PrivateVcs(value)

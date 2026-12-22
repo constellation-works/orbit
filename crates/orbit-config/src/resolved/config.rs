@@ -10,8 +10,8 @@ use super::compatibility::{
     reject_retired_backend_overrides, removed_keys_present,
 };
 use super::crew::{
-    IgnoredCrewProperty, crews_from_raw, crews_from_raw_filtered, explain_human_crew_reference,
-    human_crews_from_raw, reject_human_crew_name_collisions,
+    IgnoredCrewProperty, InvalidCrewModel, crews_from_raw, crews_from_raw_filtered,
+    explain_human_crew_reference, human_crews_from_raw, reject_human_crew_name_collisions,
 };
 use super::execution_env::{CodexExecutionPolicy, ExecutionEnvPolicy};
 use crate::config_document;
@@ -28,7 +28,6 @@ struct DocumentAdmissionOptions<'a> {
     scoped: bool,
     operation_layer_source: OperationLayerSource,
     auto_memory_threshold: AutoConcurrencyMemoryThreshold,
-    consensus: Option<crate::ConsensusSettings>,
     /// The global file's crews, when `acts.council` must resolve against
     /// them instead of the merged registry (a layered load).
     acts_crews: Option<&'a BTreeMap<String, Crew>>,
@@ -41,8 +40,6 @@ struct DocumentAdmissionOptions<'a> {
 pub(crate) struct LayeredInputs<'a> {
     /// The global layer's `workflow.resource_throttle.memory_high_percent`.
     pub(crate) global_memory_high_percent: u8,
-    /// The consensus settings, resolved per layer.
-    pub(crate) consensus: crate::ConsensusSettings,
     /// The global file's crews, when `acts.council` names any.
     pub(crate) acts_crews: Option<&'a BTreeMap<String, Crew>>,
     /// The global file's human crews, when `acts.council` names any.
@@ -123,6 +120,9 @@ pub struct ResolvedConfig {
     pub tasks_id_start: Option<u32>,
     /// Optional crew tunables ignored at admission (warn-and-unset).
     pub ignored_crew_properties: Vec<IgnoredCrewProperty>,
+    /// Required crew models rejected by their provider at admission
+    /// (warn-on-load; refused on `config set` and dispatch of that crew).
+    pub invalid_crew_models: Vec<InvalidCrewModel>,
     /// `[plugins.<ns>]` sections, one JSON object per namespace. Admitted
     /// structurally here; the plugin's own JSON Schema is applied by the layer
     /// that knows which plugins are installed (design §1).
@@ -142,9 +142,6 @@ pub struct ResolvedConfig {
     /// `[workflow.review_skip_tags.<tag>]`: path allow-list and optional
     /// guard under which a candidate carrying `<tag>` skips agent review.
     pub review_skip_tags: crate::ReviewSkipSettings,
-    /// `[consensus]`: the operator's overrides of the resident consensus
-    /// lists, with the load warnings for floor calls listed weaker.
-    pub consensus: crate::ConsensusSettings,
 }
 
 impl ResolvedConfig {
@@ -180,13 +177,13 @@ impl ResolvedConfig {
             operation: OperationPolicy::built_in(),
             tasks_id_start,
             ignored_crew_properties: Vec::new(),
+            invalid_crew_models: Vec::new(),
             plugins: BTreeMap::new(),
             plugin_enablement: BTreeMap::new(),
             tag_instructions: crate::TagInstructionSettings::default(),
             legacy_pilot_corpus_mapping: BTreeMap::new(),
             pilot_notes: crate::PilotNoteSettings::default(),
             review_skip_tags: crate::ReviewSkipSettings::default(),
-            consensus: crate::ConsensusSettings::default(),
         }
     }
 
@@ -225,7 +222,6 @@ impl ResolvedConfig {
                 } else {
                     AutoConcurrencyMemoryThreshold::Skip
                 },
-                consensus: None,
                 acts_crews: None,
                 acts_human_crews: None,
             },
@@ -252,7 +248,6 @@ impl ResolvedConfig {
     ) -> Result<Self, OrbitError> {
         let LayeredInputs {
             global_memory_high_percent,
-            consensus,
             acts_crews,
             acts_human_crews,
         } = layers;
@@ -269,7 +264,6 @@ impl ResolvedConfig {
                 auto_memory_threshold: AutoConcurrencyMemoryThreshold::Global(
                     global_memory_high_percent,
                 ),
-                consensus: Some(consensus),
                 acts_crews,
                 acts_human_crews,
             },
@@ -296,7 +290,6 @@ impl ResolvedConfig {
                 scoped: true,
                 operation_layer_source: OperationLayerSource::Workspace,
                 auto_memory_threshold: AutoConcurrencyMemoryThreshold::Skip,
-                consensus: None,
                 acts_crews: None,
                 acts_human_crews: None,
             },
@@ -321,8 +314,10 @@ impl ResolvedConfig {
             env.orbit_backend().and_then(std::ffi::OsStr::to_str),
         )?;
         let human_crews = human_crews_from_raw(parsed.crews.as_ref(), config_path)?;
-        let (crews, ignored_crew_properties) =
+        let (crews, crew_diagnostics) =
             crews_from_raw(parsed.crews.as_ref(), config_path, crew_field_path)?;
+        let ignored_crew_properties = crew_diagnostics.ignored_properties;
+        let invalid_crew_models = crew_diagnostics.invalid_models;
         reject_human_crew_name_collisions(&crews, &human_crews)?;
         let env_default = env
             .constellation_default_provider()
@@ -380,19 +375,6 @@ impl ResolvedConfig {
         let pilot_notes = crate::pilot_note::pilot_notes_from_document(&document, config_path)?;
         let review_skip_tags =
             crate::review_skip_tags::review_skip_tags_from_document(&document, config_path)?;
-        let consensus = match options.consensus {
-            Some(consensus) => consensus,
-            None => {
-                let consensus =
-                    crate::consensus_policy::consensus_from_document(&document, config_path)?;
-                if options.emit_compatibility_warnings {
-                    for warning in consensus.warnings() {
-                        tracing::warn!(path = %config_path.display(), "{warning}");
-                    }
-                }
-                consensus
-            }
-        };
 
         let SnapshotProjection {
             pr,
@@ -422,13 +404,13 @@ impl ResolvedConfig {
             operation,
             tasks_id_start,
             ignored_crew_properties,
+            invalid_crew_models,
             plugins,
             plugin_enablement,
             tag_instructions,
             legacy_pilot_corpus_mapping: legacy_pilot_corpus_mapping(&document).unwrap_or_default(),
             pilot_notes,
             review_skip_tags,
-            consensus,
         })
     }
 
@@ -479,7 +461,7 @@ impl ResolvedConfig {
         let parsed = council_document
             .try_into::<RawRuntimeConfig>()
             .map_err(|err| config_document::invalid_runtime_config(global_path, err))?;
-        let (crews, _ignored) = crews_from_raw_filtered(
+        let (crews, _diagnostics) = crews_from_raw_filtered(
             parsed.crews.as_ref(),
             global_path,
             &|_, _| global_path.to_path_buf(),

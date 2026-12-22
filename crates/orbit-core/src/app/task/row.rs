@@ -10,6 +10,9 @@ use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::app::task;
+use crate::app::task::pilot::observe_task_pilot_warning_findings;
+use crate::app::task::pilot::task_pilot_warning_findings;
+use crate::app::task::task_selectors_contain_path;
 use crate::runtime::Host;
 use crate::runtime::Stored;
 use crate::runtime::stored::locks::{
@@ -441,9 +444,10 @@ pub(crate) fn task_eligibility(
         .iter()
         .filter(|task| statuses.contains(&task.status))
         .filter(|task| {
-            query.path.as_deref().is_none_or(|path| {
-                crate::app::task::task_selectors_contain_path(&task.context_files, path)
-            })
+            query
+                .path
+                .as_deref()
+                .is_none_or(|path| task_selectors_contain_path(&task.context_files, path))
         })
         .collect();
     candidates.sort_by(|left, right| automatic_dispatch_cmp(left, right));
@@ -539,19 +543,12 @@ fn with_task_residual<T>(
                 let Some(row) = store.observe_listed_task_row(&task_id)? else {
                     continue;
                 };
-                crate::app::task::pilot::observe_task_pilot_warning_findings(
-                    runtime,
-                    &row.task,
-                    &row.comments,
-                )
+                observe_task_pilot_warning_findings(runtime, &row.task, &row.comments)
             } else {
                 let comments = task::get_task_comments(runtime, &task_id)?;
-                crate::app::task::pilot::task_pilot_warning_findings(
-                    runtime,
-                    &metadata_task(task),
-                    &comments,
-                    &|id| task::warning_prerequisite_is_done(runtime, id),
-                )
+                task_pilot_warning_findings(runtime, &metadata_task(task), &comments, &|id| {
+                    task::warning_prerequisite_is_done(runtime, id)
+                })
             };
             if !warnings.is_empty() {
                 ids.insert(task_id);
@@ -576,9 +573,10 @@ fn with_task_residual<T>(
                     statuses,
                     reference_index.get_or_init(|| TaskReferenceIndex::from_status_index(statuses)),
                 ))
-            && query.path.as_deref().is_none_or(|path| {
-                crate::app::task::task_selectors_contain_path(&task.context_files, path)
-            })
+            && query
+                .path
+                .as_deref()
+                .is_none_or(|path| task_selectors_contain_path(&task.context_files, path))
     };
     // The pilot-warnings filter reads audit sidecars and bundle-backed
     // comments, so it keeps the hydrating path even for compact callers.

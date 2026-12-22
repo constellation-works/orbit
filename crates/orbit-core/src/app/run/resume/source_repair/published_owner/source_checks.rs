@@ -2,9 +2,11 @@
 //! preserved, adopted or repaired, and the refusals when it cannot.
 
 use orbit_common::SourceRepairRunStateRefusal;
+use orbit_types::task::TaskDecision;
 use orbit_types::workflow::{self, HeldFailure, JobRunStep};
 
-use super::{PRESERVED, PreservedPublication};
+use super::{PUBLISHED_OWNER_REQUEUED_EVENT, PreservedPublication};
+use crate::app::run::held_refusal;
 use crate::app::run::resume::source_repair::*;
 
 /// Checkpoints by which a run published to the remote or the forge itself.
@@ -16,17 +18,18 @@ pub(super) fn preserved_entry(
     record: &PreservedPublication,
 ) -> Result<TaskHistoryEntry, OrbitError> {
     Ok(
-        TaskHistoryEntry::new(Utc::now(), "system", PRESERVED).with_note(Some(
-            serde_json::to_string(record).map_err(|e| refuse(e.to_string()))?,
-        )),
+        TaskHistoryEntry::new(Utc::now(), "system", PUBLISHED_OWNER_REQUEUED_EVENT)
+            .with_note(Some(
+                serde_json::to_string(record).map_err(|e| refuse(e.to_string()))?,
+            ))
+            .with_decision(Some(TaskDecision::PreservedPublication(record.clone()))),
     )
 }
 
 pub(super) fn parse_preserved(
     entry: &TaskHistoryEntry,
 ) -> Result<PreservedPublication, OrbitError> {
-    serde_json::from_str(entry.note.as_deref().unwrap_or_default())
-        .map_err(|e| refuse(e.to_string()))
+    PreservedPublication::from_history_entry(entry).map_err(|e| refuse(e.to_string()))
 }
 
 /// The worker that owned `source` is gone and the run has a finish time.
@@ -79,8 +82,7 @@ pub(super) fn held_on_forge_observation(run: &JobRun) -> bool {
     run.job_id == workflow::TASK_PR_PIPELINE_JOB
         && run.state == JobRunState::Held
         && source_owner_is_gone(run)
-        && run.steps.last().and_then(|step| step.error_code.as_deref())
-            == Some(workflow::DeliveryRefusal::ForgeObservationUnavailable.error_code())
+        && held_refusal(run) == Some(workflow::DeliveryRefusal::ForgeObservationUnavailable)
 }
 
 /// A publication the next run may adopt: a stopped failed, cancelled, or

@@ -8,24 +8,18 @@
 //! reading `answered`. A stale answer is refused by core and changes
 //! nothing.
 
-use axum::extract::{Path, RawQuery, State};
+use axum::extract::{Path, RawQuery};
 use axum::response::{IntoResponse, Json, Response};
 use orbit_common::OrbitError;
-use orbit_common::governance::authorization::{
-    DASHBOARD_ACT_APPROVE, DASHBOARD_PLUGIN_PAGE_ACTION, DASHBOARD_RESIDENT_WRITE,
-    DASHBOARD_SCRIPT_GRANT,
-};
 use orbit_core::app::run::Command as RunCommand;
 use orbit_core::app::task::{DashboardAction, DecisionListQuery, Outcome};
-use orbit_types::task::DecisionGate;
 use serde::Deserialize;
 use serde_json::json;
 
-use super::routines::{authorization_denied, authorized_caller};
 use super::tasks::human_comment_author;
 use super::{bad_request, blocking, non_empty_string, server_error};
 use crate::state::run_read;
-use crate::state::{CachedWs, DashboardState, Ws};
+use crate::state::{CachedWs, Ws};
 
 /// Body of `POST /api/decisions/:id/answer`.
 #[derive(Debug, Default, Deserialize)]
@@ -194,10 +188,9 @@ fn decision_task_hint(raw: Option<&str>) -> Result<Option<String>, String> {
 /// `plugin_request` answer runs the plugin's apply tool at operator ceiling,
 /// so it takes the operator session a plugin page action does. An
 /// `act_request` answer makes the calls its option carries as the operator,
-/// so it takes the operator session too; core checks the same session again
-/// before it records the approval.
+/// so it takes the operator session too. Core checks the session before
+/// recording the approval.
 pub(super) async fn answer_decision(
-    State(state): State<DashboardState>,
     caller: super::write_caller::WebWriteCaller,
     ws: CachedWs,
     Path(id): Path<String>,
@@ -208,43 +201,10 @@ pub(super) async fn answer_decision(
     };
     let note = body.note.as_deref().and_then(non_empty_string);
     let author = human_comment_author(body.author.as_deref());
-    let reader = std::sync::Arc::clone(ws.runtime());
-    let lookup = id.clone();
-    let (gate, existing_task_id) = match blocking("decision lookup", move || {
-        Ok(run_read(&reader, RunCommand::decision_request(&lookup))?
-            .map(|request| (Some(request.gate), Some(request.task_id)))
-            .unwrap_or((None, None)))
-    })
-    .await
-    {
-        Ok(found) => found,
-        Err(response) => return *response,
-    };
-    // An answer that writes authority takes the operator session of the
-    // view that grants it: a script grant, or a resident's widening. A
-    // plugin request's answer runs a plugin tool with the operator's
-    // authority, like a plugin page action. An act request's approval makes
-    // its option's calls as the operator.
-    let governed = match gate {
-        Some(DecisionGate::ScriptGrant) => Some(&DASHBOARD_SCRIPT_GRANT),
-        Some(
-            DecisionGate::ResidentAuthority
-            | DecisionGate::ConsensusCall
-            | DecisionGate::ConsensusDecision,
-        ) => Some(&DASHBOARD_RESIDENT_WRITE),
-        Some(DecisionGate::PluginRequest) => Some(&DASHBOARD_PLUGIN_PAGE_ACTION),
-        Some(DecisionGate::ActRequest) => Some(&DASHBOARD_ACT_APPROVE),
-        _ => None,
-    };
-    if let Some(governed) = governed
-        && let Err(denial) = authorized_caller(governed, state.operator_session())
-    {
-        return authorization_denied(denial);
-    }
     let mut meta = super::tasks::WebTaskMutationMeta::new(
         caller,
         "decision_answer",
-        existing_task_id,
+        None,
         json!({ "decision_id": id, "answer": answer }),
     );
     meta.role = Some(author.clone());

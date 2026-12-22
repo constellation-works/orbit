@@ -3,6 +3,7 @@
 use orbit_common::OrbitError;
 use orbit_engine::{PluginBrokerHandle, PluginBrokerRun};
 
+use crate::adapter::command::RunDispatch;
 use crate::runtime::Run;
 
 pub(super) fn start_plugin_broker(
@@ -11,10 +12,7 @@ pub(super) fn start_plugin_broker(
 ) -> Result<Option<Box<dyn PluginBrokerHandle>>, OrbitError> {
     #[cfg(unix)]
     {
-        let dispatch = std::sync::Arc::new(crate::adapter::command::RunDispatch::new(
-            runtime.clone(),
-            run.clone(),
-        ));
+        let dispatch = std::sync::Arc::new(RunDispatch::new(runtime.clone(), run.clone()));
         let broker = runtime.host().plugin_broker(&run.run_id, dispatch)?;
         Ok(Some(Box::new(broker)))
     }

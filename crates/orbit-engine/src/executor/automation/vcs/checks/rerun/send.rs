@@ -14,8 +14,8 @@ use super::step::CiRerunStep;
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
 use crate::executor::automation::vcs::checks::history::{HistoryWrite, record_check_history};
 use crate::executor::automation::vcs::checks::rerun_request::RerunPlanRequest;
-use crate::executor::automation::vcs::completion_deadline;
 use crate::executor::automation::vcs::operations;
+use crate::executor::automation::vcs::operations::completion_deadline;
 
 /// The route-specific meaning of spending the shared rerun budget.
 pub(super) enum RerunPurpose<'a> {

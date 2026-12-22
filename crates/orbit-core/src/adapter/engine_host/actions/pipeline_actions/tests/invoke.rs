@@ -18,10 +18,15 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
+use crate::adapter::engine_host::EngineHost;
 use crate::adapter::engine_host::actions::pipeline_actions::invoke::invoke_and_wait_with;
 use crate::app::run::DEFAULT_JOB_FILES;
 use crate::app::run::PipelineWaitClock;
 use crate::app::run::pipeline_success_guard;
+use crate::app::run::{
+    PipelineWaitResult, get_job_run_backend, read_run_state, wait_pipeline_runs_readout,
+    write_run_state,
+};
 use crate::app::task;
 use crate::app::task::TaskAddParams;
 use crate::composition::tests::fixture::runtime_with_workspace_config;
@@ -73,8 +78,7 @@ fn a_finished_ci_sweep_stores_child_summaries_and_no_resume_state() {
     let recorded_bytes = serde_json::to_string(&recorded)
         .expect("encode recorded state")
         .len();
-    crate::app::run::write_run_state(runtime.stored(), &parent.run_id, &recorded)
-        .expect("seed sweep state");
+    write_run_state(runtime.stored(), &parent.run_id, &recorded).expect("seed sweep state");
     let entries = recorded.pipeline["pilots"]
         .as_array()
         .expect("recorded pilot entries")
@@ -122,7 +126,7 @@ fn a_finished_ci_sweep_stores_child_summaries_and_no_resume_state() {
 
     // The fan-in checkpoint and the terminal write, as the engine makes them.
     let collected = Value::Array(summaries);
-    crate::adapter::engine_host::EngineHost::new(&runtime)
+    EngineHost::new(&runtime)
         .checkpoint_step(
             &parent.run_id,
             2,
@@ -155,7 +159,7 @@ fn a_finished_ci_sweep_stores_child_summaries_and_no_resume_state() {
          encoding: {stored_bytes} of {recorded_bytes} bytes"
     );
 
-    let state = crate::app::run::read_run_state(runtime.stored(), &parent.run_id)
+    let state = read_run_state(runtime.stored(), &parent.run_id)
         .expect("read sweep")
         .expect("sweep state");
     assert!(state.step_outputs.is_empty() && state.compound_outputs.is_empty());
@@ -209,7 +213,7 @@ fn running_run(runtime: &Run, job: &str, input: Option<Value>) -> String {
         .expect("insert run");
     jobs.mark_job_run_running(&run.run_id, Utc::now(), std::process::id())
         .expect("start run");
-    crate::app::run::write_run_state(
+    write_run_state(
         runtime.stored(),
         &run.run_id,
         &PipelineState::new(run.run_id.clone(), job.to_string(), json!({})),
@@ -248,7 +252,7 @@ fn dispatch_child(
         &input,
         |_| Ok(json!({"run_id": child, "queued": false})),
         |_| {
-            let result = crate::app::run::wait_pipeline_runs_readout(
+            let result = wait_pipeline_runs_readout(
                 runtime,
                 &[child.to_string()],
                 GATE_TIMEOUT_SECONDS,
@@ -256,7 +260,7 @@ fn dispatch_child(
                 None,
                 Some(&clock),
             )
-            .map(crate::app::run::PipelineWaitResult::from)?;
+            .map(PipelineWaitResult::from)?;
             Ok(serde_json::to_value(result).expect("encode wait result"))
         },
     )
@@ -270,7 +274,7 @@ fn dispatch_record(
     parent: &str,
     child: &str,
 ) -> (ChildDispatchPhase, Option<String>) {
-    let state = crate::app::run::read_run_state(runtime.stored(), parent)
+    let state = read_run_state(runtime.stored(), parent)
         .expect("read parent")
         .expect("parent state");
     let dispatch = state
@@ -282,7 +286,7 @@ fn dispatch_record(
 }
 
 fn run_state(runtime: &Run, run_id: &str) -> JobRunState {
-    crate::app::run::get_job_run_backend(runtime.stored(), run_id)
+    get_job_run_backend(runtime.stored(), run_id)
         .expect("read run")
         .expect("run exists")
         .state
@@ -342,7 +346,7 @@ fn an_expired_gate_wait_cancels_its_delivery_child_and_keeps_its_candidate() {
     // child an owned, verifiable worker rather than this test process.
     #[cfg(unix)]
     let owner = orbit_common::test_env::spawn_unrelated_process();
-    let mut child_run = crate::app::run::get_job_run_backend(runtime.stored(), &child)
+    let mut child_run = get_job_run_backend(runtime.stored(), &child)
         .unwrap()
         .unwrap();
     #[cfg(unix)]
@@ -366,7 +370,7 @@ fn an_expired_gate_wait_cancels_its_delivery_child_and_keeps_its_candidate() {
                 .put(&runtime.base().workspace_id().unwrap(), &child_run, None)
         })
         .unwrap();
-    crate::adapter::engine_host::EngineHost::new(&runtime)
+    EngineHost::new(&runtime)
         .apply_task_automation_update(
             &task,
             TaskAutomationUpdate {
@@ -445,7 +449,7 @@ fn an_expired_gate_wait_cancels_its_delivery_child_and_keeps_its_candidate() {
         error.contains(&head),
         "the error names the candidate: {error}"
     );
-    let checkpoint = crate::app::run::read_run_state(runtime.stored(), &child)
+    let checkpoint = read_run_state(runtime.stored(), &child)
         .expect("read child")
         .expect("child state")
         .failure_activity_checkpoint

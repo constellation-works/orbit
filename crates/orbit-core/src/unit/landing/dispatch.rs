@@ -9,6 +9,7 @@ use super::LANDING_JOB;
 use super::attempt;
 use super::attempt::missing_attempt;
 use super::waiting;
+use crate::app::run::{show_job_run_observed, submit_automation_pipeline_run};
 use crate::runtime::Run;
 use crate::runtime::Stored;
 
@@ -125,7 +126,7 @@ pub fn land_handoff(rt: &Run, handoff_id: &str) -> Result<LandingDispatch, Orbit
     }
     let attempt = attempt::landing_attempt(rt.stored(), handoff_id)?
         .ok_or_else(|| missing_attempt(handoff_id))?;
-    let result = crate::app::run::submit_automation_pipeline_run(
+    let result = submit_automation_pipeline_run(
         rt,
         LANDING_JOB,
         json!({ "handoff_id": handoff_id, "task_id": attempt.task_id }),
@@ -155,7 +156,7 @@ pub(super) fn landing_job_is_live(
     let Some(run_id) = attempt.job_run_id.as_deref() else {
         return Ok(false);
     };
-    match crate::app::run::show_job_run_observed(rt, run_id) {
+    match show_job_run_observed(rt, run_id) {
         Ok(run) => Ok(!run.state.is_terminal()),
         Err(OrbitError::NotFound { .. }) => Ok(false),
         Err(error) => Err(error),

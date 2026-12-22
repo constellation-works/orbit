@@ -62,6 +62,17 @@ impl TaskCoordination {
                 return Err(OrbitError::claim_refused(ClaimRefusalKind::StaleClaim));
             }
         }
+        // A lost-reply retry of `candidate_resume` must still hold an active,
+        // running claim bound to this worker; a revoked, released, handed-off
+        // or superseded claim cannot replay an old success.
+        if let ClaimMutation::Update(update) = mutation
+            && update.candidate_resume.is_some()
+        {
+            let authority = self.claim_authority(auth, false)?;
+            if authority.claim.phase != ExecutionClaimPhase::Running {
+                return Err(OrbitError::claim_refused(ClaimRefusalKind::StaleClaim));
+            }
+        }
         self.with_friction_result(receipt.result, receipt_id)
             .map(Some)
     }

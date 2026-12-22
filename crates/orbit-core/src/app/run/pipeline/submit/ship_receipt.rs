@@ -1,8 +1,12 @@
 use serde_json::{Value, json};
 
 use crate::OrbitError;
+use crate::app::port::JobReview;
 use crate::app::run::ReviewAdmissionHook;
+use crate::app::run::SHIP_WORKFLOW_ALIAS;
+use crate::app::run::pipeline::notices::submission_notices;
 use crate::app::run::pipeline::{PipelineInvokeResult, SubmissionKind, SubmissionNotices};
+use crate::app::run::review_layer_json;
 use crate::runtime::Run;
 
 /// Surface compatibility profile for a ship submission receipt.
@@ -32,7 +36,7 @@ impl ShipSubmissionReceipt {
     /// Canonical workflow alias.
     #[must_use]
     pub const fn workflow(&self) -> &'static str {
-        crate::app::run::SHIP_WORKFLOW_ALIAS
+        SHIP_WORKFLOW_ALIAS
     }
 
     /// Submission warnings in display order.
@@ -83,14 +87,11 @@ pub fn ship_submission_receipt(
         run_id: invoke.run_id.clone(),
         state: if invoke.queued { "queued" } else { "submitted" },
         submitted_at: invoke.submitted_at.clone(),
-        review: crate::app::port::JobReview(rt.stored())
+        review: JobReview(rt.stored())
             .captured_review_admission(&invoke.run_id)?
             .as_ref()
-            .map_or(Value::Null, crate::app::run::review_layer_json),
+            .map_or(Value::Null, review_layer_json),
         profile,
-        notices: crate::app::run::pipeline::notices::submission_notices(
-            rt,
-            SubmissionKind::Ship { explicit },
-        ),
+        notices: submission_notices(rt, SubmissionKind::Ship { explicit }),
     })
 }

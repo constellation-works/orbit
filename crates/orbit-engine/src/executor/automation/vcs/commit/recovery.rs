@@ -10,17 +10,17 @@
 
 use orbit_common::OrbitError;
 use orbit_common::fs::selector::claim_new_path_is_safe;
+use orbit_types::workflow::CommitEmails;
 use std::path::Path;
 
 use super::author::recovery_author;
 use super::git_ops::{
-    ensure_named_branch, ensure_no_unmerged_changes, git_commit_as, stage_paths,
-    staged_changed_files,
+    Index, ensure_named_branch, ensure_no_unmerged_changes, staged_changed_files,
 };
 use super::message::recovery_commit_message;
 use super::scope::{NewPathPolicy, irregular_candidate_paths, task_candidate_paths};
 use crate::context::VcsEnvironment;
-use crate::executor::automation::vcs::git::git_output;
+use crate::executor::automation::vcs::git::{IndexWriter, git_output};
 
 /// The recovered step and what the run already decided about its candidate.
 pub(crate) struct RecoveryCommitRequest<'a> {
@@ -36,6 +36,8 @@ pub(crate) struct RecoveryCommitRequest<'a> {
     /// The recovery activity's resolved crew model, which authors the repair
     /// commit [ORB-16768]. `None` keeps the historical role identity.
     pub(crate) recovery_model: Option<String>,
+    /// Workspace-configured commit email overrides.
+    pub(crate) commit_emails: &'a CommitEmails,
     /// The commit step skipped a clean, no-diff-expected candidate: this run
     /// has no route that delivers a change.
     pub(crate) no_diff_route: bool,
@@ -130,6 +132,15 @@ pub(crate) fn commit_recovery_repair(
     process_env: &dyn VcsEnvironment,
     request: &RecoveryCommitRequest<'_>,
 ) -> Result<RecoveryCommit, RecoveryCommitRefusal> {
+    commit_recovery_repair_with_writer(None, process_env, request)
+}
+
+/// A replay within `git_commit` retains the action's index writer.
+pub(super) fn commit_recovery_repair_with_writer(
+    writer: Option<&dyn IndexWriter>,
+    process_env: &dyn VcsEnvironment,
+    request: &RecoveryCommitRequest<'_>,
+) -> Result<RecoveryCommit, RecoveryCommitRefusal> {
     let uncommittable =
         |error: orbit_common::OrbitError| RecoveryCommitRefusal::Uncommittable(error.to_string());
     let workspace_path = request.workspace_path.canonicalize().map_err(|error| {
@@ -182,18 +193,19 @@ pub(crate) fn commit_recovery_repair(
     ensure_named_branch(process_env, &workspace_path).map_err(uncommittable)?;
     ensure_no_unmerged_changes(process_env, &workspace_path).map_err(uncommittable)?;
 
-    stage_paths(process_env, &workspace_path, &paths).map_err(uncommittable)?;
+    let index = Index::new(writer, process_env, &workspace_path, request.commit_emails);
+    index.stage_paths(&paths).map_err(uncommittable)?;
     let staged = staged_changed_files(process_env, &workspace_path).map_err(uncommittable)?;
     if staged.is_empty() {
         return Ok(RecoveryCommit::Clean);
     }
-    git_commit_as(
-        process_env,
-        &workspace_path,
-        &message(request),
-        &recovery_author(request.recovery_model.as_deref()),
-    )
-    .map_err(uncommittable)?;
+    index
+        .commit_as(
+            &message(request),
+            &recovery_author(request.recovery_model.as_deref(), request.commit_emails),
+            None,
+        )
+        .map_err(uncommittable)?;
     let commit_sha = git_output(
         process_env,
         &workspace_path,

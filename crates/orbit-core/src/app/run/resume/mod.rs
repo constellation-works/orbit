@@ -71,9 +71,7 @@ pub(crate) use source_repair::{
 };
 pub(crate) use submit::submit_drain_resume;
 pub use submit::submit_resume_run;
-pub(crate) use submit::{
-    DrainResume, MERGE_QUOTA_RECOVERY_EVENT, MergeQuotaRecovery, merge_quota_recovery_now,
-};
+pub(crate) use submit::{DrainResume, MergeQuotaRecovery, merge_quota_recovery_now};
 pub use submit::{ResumeSubmissionProfile, ResumeSubmissionReceipt};
 
 #[cfg(feature = "test-support")]

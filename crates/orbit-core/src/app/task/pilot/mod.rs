@@ -99,12 +99,13 @@ use reuse::task_pilot_scheduling_assessment;
 pub(crate) use admission::{
     HostOperationalHold, MachineRequirement, NativeOsHold, NativeOsRequirement,
     OperatorValidationHold, OperatorValidationRequirement, OwnerHostClaimContext,
-    PilotAdmissionHold, explicit_owner_host_claim_hold, load_backlog_handoff_rows,
+    PilotAdmissionHold, STABLE_TIER_BREAKING_HOLD, STABLE_TIER_BREAKING_TAG,
+    StableTierBreakingHold, explicit_owner_host_claim_hold, load_backlog_handoff_rows,
     operator_validation_requirements, pilot_admission_hold, pilot_admission_hold_from_row,
     pilot_admission_hold_in, pilot_admission_hold_with_audit, pilot_hold_resolution,
     record_backlog_pilot_operator_handoffs, record_host_operational_hold,
     record_operator_validation_hold, record_pilot_admission_as_human,
-    record_pilot_handoffs_from_rows, task_pilot_assessed,
+    record_pilot_handoffs_from_rows, stable_tier_breaking_hold, task_pilot_assessed,
 };
 pub(crate) use apply::apply;
 pub(super) use assessment::member_ready;
@@ -149,7 +150,8 @@ pub(crate) use reuse::{
     task_pilot_preparation_assessment,
 };
 pub(crate) use skip::{
-    is_no_diff_task, pilot_exempt_tag, pilot_skip_history, refuse_unauthorized_pilot_skip,
+    is_no_diff_task, no_diff_tag, no_pilot_tag, pilot_skip_history, refuse_unauthorized_pilot_skip,
+    skips_pilot,
 };
 pub(crate) use source::{
     INSPECTION_PROOF_KEY, SourceSnapshot, inspection_proof_error, inspection_proof_required,
@@ -281,7 +283,7 @@ pub(crate) fn pilot_assessable_status(status: TaskStatus) -> bool {
 /// are not proven unique on historical comments: the store refuses a second
 /// atomic apply of the same event type, and a legacy text receipt can still
 /// share an id with a later typed comment.
-fn pilot_receipts(
+pub(super) fn pilot_receipts(
     comments: &[TaskComment],
 ) -> impl DoubleEndedIterator<Item = (&TaskComment, CommentReceipt<'_>)> + '_ {
     comments.iter().rev().filter_map(|comment| {

@@ -1,0 +1,107 @@
+//! Git capabilities used by deterministic actions during host migration.
+
+use orbit_common::OrbitError;
+use std::path::Path;
+
+use super::{
+    Reader, commit_sha, exact_remote_ref_sha, git_output_paths, git_status_porcelain_z,
+    remote_ref_output,
+};
+use crate::context::{RunSettings, VcsEnvironment};
+
+/// A view of the local checkout without a publication capability.
+pub struct ReadView<'a> {
+    reader: &'a dyn Reader,
+}
+
+impl<'a> ReadView<'a> {
+    pub fn new(reader: &'a dyn Reader) -> Self {
+        Self { reader }
+    }
+
+    pub fn revision(&self, workspace: &Path, reference: &str) -> Result<String, OrbitError> {
+        self.reader.revision(workspace, reference)
+    }
+
+    pub fn status(&self, workspace: &Path) -> Result<Vec<u8>, OrbitError> {
+        self.reader.status(workspace)
+    }
+
+    pub(crate) fn changed_paths(
+        &self,
+        workspace: &Path,
+        base: &str,
+        head: &str,
+    ) -> Result<Vec<String>, OrbitError> {
+        self.reader.changed_paths(workspace, base, head)
+    }
+
+    pub(crate) fn remote_ref(
+        &self,
+        workspace: &Path,
+        reference: &str,
+        purpose: &str,
+    ) -> Result<Option<String>, OrbitError> {
+        self.reader.remote_ref(workspace, reference, purpose)
+    }
+}
+
+/// Reuse the Git driver with its caller's environment and deadline.
+pub struct LocalReader<'a> {
+    env: &'a dyn VcsEnvironment,
+}
+
+impl<'a> LocalReader<'a> {
+    pub fn for_run(settings: &'a RunSettings) -> Self {
+        Self::new(&settings.execution.delivery)
+    }
+
+    pub(crate) fn new(env: &'a dyn VcsEnvironment) -> Self {
+        Self { env }
+    }
+}
+
+impl Reader for LocalReader<'_> {
+    fn revision(&self, workspace: &Path, reference: &str) -> Result<String, OrbitError> {
+        commit_sha(self.env, workspace, reference)
+    }
+
+    fn status(&self, workspace: &Path) -> Result<Vec<u8>, OrbitError> {
+        git_status_porcelain_z(self.env, workspace)
+    }
+
+    fn changed_paths(
+        &self,
+        workspace: &Path,
+        base: &str,
+        head: &str,
+    ) -> Result<Vec<String>, OrbitError> {
+        git_output_paths(
+            self.env,
+            workspace,
+            &[
+                "diff",
+                "--name-only",
+                "-z",
+                "--no-renames",
+                &format!("{base}...{head}"),
+                "--",
+            ],
+        )
+    }
+
+    fn remote_ref(
+        &self,
+        workspace: &Path,
+        reference: &str,
+        purpose: &str,
+    ) -> Result<Option<String>, OrbitError> {
+        let probe = remote_ref_output(
+            self.env,
+            workspace,
+            &["ls-remote", "origin", reference],
+            purpose,
+        )?;
+        Ok(exact_remote_ref_sha(&probe.stdout, reference))
+    }
+}

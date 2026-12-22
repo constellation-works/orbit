@@ -44,10 +44,10 @@ pub fn local_host_facts(global_root: &Path, machine_id: &str) -> HostFacts {
     }
 }
 
-/// Open the session federated serve uses (`ssh -T -- <target> orbit mcp
-/// serve --remote-caller-machine-id <local id>`) within the federated probe
-/// budget and read the host's discovery envelope. Read-only, with ordinary
-/// agent authority: it never asks for `--operator`.
+/// Open the session federated serve uses (`ssh -T -F <orbit-ssh-config> --
+/// <target> orbit mcp serve --remote-caller-machine-id <local id>`) within
+/// the federated probe budget and read the host's discovery envelope.
+/// Read-only, with ordinary agent authority: it never asks for `--operator`.
 ///
 /// Transport errors name the host by its SSH target, which an operator can
 /// check with `ssh` itself, and carry the tail of ssh's stderr.

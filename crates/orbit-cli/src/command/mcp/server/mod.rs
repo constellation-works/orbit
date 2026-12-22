@@ -14,3 +14,6 @@ pub(super) use serve::{
     McpServerConfig, StdioLaunch, finish_stdio_session, serve_mcp_federated_stdio,
     serve_mcp_listener, serve_mcp_stdio,
 };
+
+#[cfg(test)]
+mod tests;

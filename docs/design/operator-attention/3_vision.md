@@ -2,7 +2,7 @@
 title: Operator Attention — Vision
 owner: claude
 created_date: 2026-11-01
-updated_date: 2026-11-24
+updated_date: 2026-12-20
 last_validated: 2026-12-07
 status: Draft
 feature: operator-attention
@@ -29,11 +29,13 @@ started. The implemented attention scope is in [2_design.md](./2_design.md).
    (ORB-27754) remains in `someday`, so the new acknowledgement records and `orbit ack`
    behavior have not been implemented. The scope leaves resident write authority and the
    30-day expiry cap as open questions:
-   [signal-acknowledgement](../signal-acknowledgement/1_overview.md).
-2. **Dashboard reading the same feed.** The derivation is a pure function of a runtime and a
-   filter ([2_design.md §3](./2_design.md#3-placement-in-the-code)), so a dashboard endpoint
-   can call it. Open: whether the dashboard wants severity-grouped views or live updates, and
-   whether it needs the resolved feed (question 4).
+   [signal-acknowledgement](../_archived/signal-acknowledgement/1_overview.md).
+2. **Dashboard reading the same feed.** Shipped ([user-interface 2_design.md §9d](../user-interface/2_design.md#9d-attention)):
+   WORK › Attention (`#attention`) reads `GET /api/attention`, `GET /api/attention/items/{id}/next`,
+   and `POST /api/attention/items/{id}/next/run` through `crates/orbit-web/assets/dashboard/js/attention.js`,
+   backed by the same core and federated derivation ([2_design.md §3](./2_design.md#3-placement-in-the-code)).
+   Open: whether the dashboard wants severity-grouped views, live updates beyond explicit Refresh,
+   and the resolved feed (question 4).
 3. **Notifications.** Pushing an item to a person (email, chat, desktop) is the decision
    channel's job for decisions ([human-decision-channel](../human-decision-channel/1_overview.md))
    and could consume the delta feed for the rest. Open: whether a notifier polls the

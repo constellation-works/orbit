@@ -13,6 +13,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
+use crate::app::port::JobReview;
 use crate::app::review::gate::review_gate_admit;
 use crate::app::run::ReviewAdmissionHook;
 use crate::app::run::seed_default_jobs;
@@ -163,7 +164,7 @@ fn admitted_run(runtime: &Run, job: &str, task_ids: &[String]) -> JobRun {
         "base_sync": "local",
         "allowed_crews": [],
     });
-    crate::app::port::JobReview(runtime.stored())
+    JobReview(runtime.stored())
         .install_review_admission(job, &mut input, None, false)
         .expect("capture admission");
     let run = RunLifecycle::insert_job_run(

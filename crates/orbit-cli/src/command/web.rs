@@ -27,7 +27,7 @@ pub enum WebSubcommand {
     Serve(orbit_web::ServeArgs),
     /// Open a remote workspace's dashboard over an SSH tunnel
     Connect(orbit_web::ConnectArgs),
-    /// Enrol a browser to write on this host's operator dashboard
+    /// Enrol a browser to write on this host's dashboard
     Open(orbit_web::OpenArgs),
 }
 

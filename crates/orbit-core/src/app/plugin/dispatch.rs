@@ -8,6 +8,7 @@ use super::{
     show_plugin, stale_plugin_callback_session_count, sync_plugins, test_plugin_dir,
     upgrade_plugin, validate_plugin_dir, validate_plugin_dir_for_workspace,
 };
+use crate::adapter::command::ensure_plugin_enabled_in_workspace;
 
 pub(super) struct PluginApp<'a>(std::marker::PhantomData<&'a ()>);
 
@@ -230,11 +231,7 @@ impl<'a> App for PluginApp<'a> {
                 )?)
             }
             Command::WorkspaceEnabled(namespace) => Outcome::WorkspaceEnabled(
-                crate::adapter::command::ensure_plugin_enabled_in_workspace(
-                    core.host()?,
-                    &namespace,
-                )
-                .is_ok(),
+                ensure_plugin_enabled_in_workspace(core.host()?, &namespace).is_ok(),
             ),
             Command::InstalledChanged => {
                 Outcome::InstalledChanged(runtime::plugin_installed_changed(core.host()?)?)

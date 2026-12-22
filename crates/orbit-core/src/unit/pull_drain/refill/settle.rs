@@ -12,7 +12,10 @@ use super::pass::{Pass, deterministic_failure};
 use super::record::{PullPass, record_admission_fit, record_breaker, refused_settlements};
 use super::refusal::{RefusalInputs, no_runnable_crew_refusal, pass_refusal};
 use super::request::RequestTrail;
+use crate::app::run::close_pull_window;
 use crate::unit::distributed::{OwnerAnswer, PullCrewWindow, PullPassRecord};
+use crate::unit::distributed::{pull_drain_admissions, record_pull_pass};
+use crate::unit::pull_drain::crew_health::record_pool_crew_health;
 use crate::unit::pull_drain::drain::{
     BreakerGate, ReconciliationHold, breaker_gate, settle_breaker,
 };
@@ -183,7 +186,7 @@ impl Pass<'_, '_> {
         // A half-open breaker that took no probe this pass names what it waits
         // for: the claims this drain carries that have not settled.
         let probe_waits_on = if state == BreakerGate::HalfOpen && ledger.admitted == 0 {
-            match crate::unit::distributed::pull_drain_admissions(self.runtime.stored(), run_id) {
+            match pull_drain_admissions(self.runtime.stored(), run_id) {
                 Ok(carried) => carried.len(),
                 Err(failure) => {
                     ledger.note(failure);
@@ -225,13 +228,7 @@ impl Pass<'_, '_> {
             },
         };
         if let Some(window) = crews.as_ref() {
-            crate::unit::pull_drain::crew_health::record_pool_crew_health(
-                self.runtime,
-                run_id,
-                self.input,
-                None,
-                &window.excluded,
-            );
+            record_pool_crew_health(self.runtime, run_id, self.input, None, &window.excluded);
         }
         let runs_nothing = crews.as_ref().is_some_and(PullCrewWindow::runs_nothing);
         ledger.admitting &= !runs_nothing;
@@ -310,7 +307,7 @@ impl Pass<'_, '_> {
         if !done || single_pass {
             return done;
         }
-        match crate::app::run::close_pull_window(
+        match close_pull_window(
             self.runtime.stored(),
             &self.refill.run_id,
             self.refill.forwarded_expired,
@@ -400,7 +397,7 @@ impl Pass<'_, '_> {
         // [ORB-15637] The refusal is recorded on the pass, so `orbit run show`
         // and readiness name it: an open breaker otherwise looks like an idle
         // owner.
-        let health = crate::unit::distributed::record_pull_pass(
+        let health = record_pull_pass(
             self.runtime.stored(),
             &self.refill.run_id,
             PullPassRecord {

@@ -10,7 +10,8 @@ use std::collections::BTreeSet;
 use crate::app::task;
 use crate::app::task::TaskUpdateParams;
 use crate::app::task::legacy_decision;
-use crate::runtime::Stored;
+use crate::app::task::pilot::get_task_pilot_comments;
+use crate::runtime::{Host, Stored};
 
 const PILOT_REQUIREMENTS_EDITED_EVENT: &str = "pilot_requirements_edited";
 
@@ -78,16 +79,38 @@ pub(crate) fn task_pilot_scheduling_assessment(
     task_pilot_assessment_from_comments(rt, task_id, resolved_comments, false)
 }
 
-/// Reuse applied evidence for preparation unless requirements or feasibility
-/// rules need another pilot. Unresolved pilots keep their holds, and the
-/// preparation host withholds live execution claims before consulting this evidence.
-/// Unrelated material or consumer-policy changes never queue a repilot.
+/// Reuse applied evidence for preparation unless the task needs another pilot.
+/// The preparation host withholds live execution claims before consulting it.
 pub(crate) fn task_pilot_preparation_assessment(
-    rt: &Stored,
+    rt: &Host,
     task_id: &str,
 ) -> Result<Option<bool>, OrbitError> {
-    let comments = crate::app::task::pilot::get_task_pilot_comments(rt, task_id)?;
-    task_pilot_assessment_from_comments(rt, task_id, &comments, true)
+    let comments = get_task_pilot_comments(rt.stored(), task_id)?;
+    let assessment = task_pilot_assessment_from_comments(rt.stored(), task_id, &comments, true)?;
+    if assessment.is_none() {
+        return Ok(None);
+    }
+    let Some((_, receipt)) = super::pilot_receipts(&comments)
+        .find(|(_, receipt)| orbit_types::identity::is_sha256_hex(receipt.operation_id))
+    else {
+        return Ok(assessment);
+    };
+    let Ok(audit) = serde_json::from_str::<Value>(receipt.body) else {
+        return Ok(assessment);
+    };
+    let history = task::get_task_history(rt.stored(), task_id)?;
+    if !pilot_repilot_unresolved(&history)
+        && pilot_held_selector_edit(
+            rt,
+            &task::get_task(rt.stored(), task_id)?,
+            &audit,
+            receipt.operation_id,
+            &history,
+        )?
+    {
+        return Ok(None);
+    }
+    Ok(assessment)
 }
 
 /// `comments` must carry resolved pilot audits.
@@ -139,6 +162,48 @@ fn task_pilot_assessment_from_comments(
     Ok(None)
 }
 
+/// A failed automatic pilot holds until an applicable edit or a newer apply.
+pub(super) fn pilot_repilot_unresolved(history: &[TaskHistoryEntry]) -> bool {
+    let latest_applied = history
+        .iter()
+        .rev()
+        .find(|entry| entry.event == "task_pilot_applied")
+        .map(|entry| entry.at);
+    let latest_edit = history
+        .iter()
+        .rev()
+        .find(|entry| {
+            entry.event == PILOT_CONTEXT_FILES_EDITED_EVENT || entry.specification_edited()
+        })
+        .map(|entry| entry.at);
+    history.iter().any(|entry| {
+        entry.event == "task_pilot_unresolved"
+            && latest_applied.is_none_or(|applied| entry.at > applied)
+            && latest_edit.is_none_or(|edited| entry.at >= edited)
+    })
+}
+
+/// An ordinary selector edit reopens only a holding latest receipt.
+pub(super) fn pilot_held_selector_edit(
+    rt: &Host,
+    task: &Task,
+    audit: &Value,
+    operation_id: &str,
+    history: &[TaskHistoryEntry],
+) -> Result<bool, OrbitError> {
+    if !pilot_context_files_edited(history, operation_id) {
+        return Ok(false);
+    }
+    let dependencies = super::pilot_dependency_closure(rt.stored(), task)?;
+    let warned = audit.get("assessment").is_some_and(|assessment| {
+        !super::warning_hold_findings(assessment, &dependencies, &|id| {
+            task::warning_prerequisite_is_done(rt.stored(), id)
+        })
+        .is_empty()
+    });
+    Ok(warned || super::pilot_admission_hold(rt, &task.id)?.is_some())
+}
+
 /// Preserve unchanged pre-seal receipts, while recording future edits to
 /// requirements they did not seal. The task update persists this marker
 /// atomically with its edit; a later assessment has its own receipt id.
@@ -159,7 +224,7 @@ pub(crate) fn pilot_requirement_edit_history(
     if !description_changed && !criteria_changed {
         return Ok(None);
     }
-    let comments = crate::app::task::pilot::get_task_pilot_comments(rt, &task.id)?;
+    let comments = get_task_pilot_comments(rt, &task.id)?;
     let Some((_, receipt)) = super::pilot_receipts(&comments).next() else {
         return Ok(None);
     };

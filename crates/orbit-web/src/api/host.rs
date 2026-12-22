@@ -14,8 +14,8 @@ use serde_json::{Value, json};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use super::blocking;
-use super::routines::{action_capability, authorization_denied};
+use super::routines::action_capability;
+use super::{authorization_denied, blocking};
 use crate::state::{DashboardState, HostApiErrorCode};
 
 #[derive(Debug, Deserialize)]
@@ -156,7 +156,7 @@ pub(super) fn host_resources_json(state: &DashboardState) -> Result<Value, Orbit
     Ok(body)
 }
 
-// Settings › Hosts [ORB-14451]. Every route calls the operation `orbit host`
+// Observe › Fleet [ORB-14451]. Every route calls the operation `orbit host`
 // calls, on the serving host's host file, and answers with the CLI's JSON
 // shape and error codes. Probes and file reads run on the blocking pool, and
 // each probe has its own federated budget, so an unreachable host never holds

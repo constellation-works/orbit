@@ -8,7 +8,7 @@
 
 use orbit_common::OrbitError;
 use orbit_types::workflow::automation::SourceRevision;
-use orbit_types::workflow::{CommitIdentity, RequiredValidationFailureKind};
+use orbit_types::workflow::{CommitEmails, CommitIdentity, RequiredValidationFailureKind};
 use std::path::Path;
 
 use super::commit::{
@@ -18,25 +18,26 @@ use super::git::{
     BaseSyncMode, git_failure_error, git_output, git_output_raw, git_run_bytes, git_success,
     git_timeout_error, resolve_worktree_start_point,
 };
+use super::review::landing::Landing;
+use super::review::repair::Repair;
 use crate::context::{HostEnvironment, VcsEnvironment};
 
-pub use super::base::claim::{
-    BaseFailureCheck, BaseFailureVerdict, BaseReplay, ReplayBudget, verify_base_failure,
-};
-pub use super::claim::implementer_summary;
+pub use super::candidate::claim::implementer_summary;
 pub use super::commit::reviewer_repair_message;
-pub use super::host_evidence::{HostEvidenceRun, run_host_sandbox_test};
+pub use super::git::revision;
 pub use super::interrupted_review::{
     INTERRUPTED_REVIEW_KEY, PreservedRescueCandidate, PreservedReviewRepair, RESCUE_CANDIDATE_KEY,
-    ReviewInFlight, carry_interrupted_review, interrupted_review_ref, preserve_interrupted_review,
+    carry_interrupted_review, interrupted_review_ref, preserve_interrupted_review,
     preserve_rescue_candidate, rescue_candidate_ref, review_in_flight,
 };
-pub use super::scratch_target::{
-    ScratchHostTarget, ScratchHostTargetLease, lease_scratch_host_target,
+pub use super::review::interruption::ReviewInFlight;
+pub use super::review::landing::LandedFacts;
+pub use super::review::repair::REVIEW_ATTEMPT_TRAILER;
+pub use super::validation::{
+    BaseFailureCheck, BaseFailureVerdict, BaseReplay, ReplayBudget, verify_base_failure,
 };
-
-/// Commit-message trailer naming the review attempt a repair commit belongs to.
-pub const REVIEW_ATTEMPT_TRAILER: &str = "Orbit-Review-Attempt";
+pub use super::validation::{HostEvidenceRun, run_host_sandbox_test};
+pub use super::validation::{ScratchHostTarget, ScratchHostTargetLease, lease_scratch_host_target};
 
 /// The catalog activity a before-PR reviewer runs as.
 pub const REVIEWER_ACTIVITY: &str = "agent_review_repair";
@@ -48,16 +49,6 @@ pub struct CandidateIdentity {
     pub head: SourceRevision,
     /// Commits in `base..head`, oldest first.
     pub commits: Vec<CommitIdentity>,
-}
-
-/// What a managed landing looks like against the reviewed candidate.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LandedFacts {
-    /// The integration branch immediately before the landing span.
-    pub base_at_landing: SourceRevision,
-    pub is_candidate_commit: bool,
-    pub parents: usize,
-    pub span_commits: usize,
 }
 
 /// One required validation command's result, run exactly as the delivery
@@ -74,35 +65,6 @@ pub struct RequiredValidationRun {
     pub output: String,
     /// How the validation environment was resolved.
     pub environment: serde_json::Value,
-}
-
-/// Resolve a commit-ish to its commit and tree ids.
-pub fn revision(
-    process_env: &dyn VcsEnvironment,
-    workspace_path: &Path,
-    spec: &str,
-) -> Result<SourceRevision, OrbitError> {
-    let commit = git_output(
-        process_env,
-        workspace_path,
-        &[
-            "rev-parse",
-            "--verify",
-            "--end-of-options",
-            &format!("{spec}^{{commit}}"),
-        ],
-    )?;
-    let tree = git_output(
-        process_env,
-        workspace_path,
-        &[
-            "rev-parse",
-            "--verify",
-            "--end-of-options",
-            &format!("{commit}^{{tree}}"),
-        ],
-    )?;
-    Ok(SourceRevision { commit, tree })
 }
 
 /// The base the checked-out candidate was synchronized onto: the merge base
@@ -244,12 +206,19 @@ pub fn commit_reviewer_repairs(
     workspace_path: &Path,
     reviewer_model: &str,
     message: &str,
+    commit_emails: &CommitEmails,
 ) -> Result<Option<CommitIdentity>, OrbitError> {
     stage_everything(process_env, workspace_path)?;
     if staged_paths(process_env, workspace_path)?.is_empty() {
         return Ok(None);
     }
-    commit_reviewer_repairs_in(process_env, workspace_path, reviewer_model, message)?;
+    commit_reviewer_repairs_in(
+        process_env,
+        workspace_path,
+        reviewer_model,
+        message,
+        commit_emails,
+    )?;
     let head = revision(process_env, workspace_path, "HEAD")?;
     let mut commits = commits_between(
         process_env,
@@ -278,6 +247,7 @@ pub fn review_repair_at_head(
     candidate_commit: &str,
     attempt_id: &str,
     reviewer_model: &str,
+    commit_emails: &CommitEmails,
 ) -> Result<Option<CommitIdentity>, OrbitError> {
     let head = revision(process_env, workspace_path, "HEAD")?;
     let lineage = git_output(
@@ -285,8 +255,12 @@ pub fn review_repair_at_head(
         workspace_path,
         &["rev-list", "--parents", "-n", "1", &head.commit],
     )?;
-    let parents = lineage.split_whitespace().skip(1).collect::<Vec<_>>();
-    if parents != [candidate_commit] {
+    let repair = Repair {
+        head: &head.commit,
+        candidate_commit,
+        attempt_id,
+    };
+    if !repair.is_direct_child(&lineage) {
         return Ok(None);
     }
     let message = git_output_raw(
@@ -294,8 +268,7 @@ pub fn review_repair_at_head(
         workspace_path,
         &["log", "-1", "--format=%B", "--end-of-options", &head.commit],
     )?;
-    let trailer = format!("{REVIEW_ATTEMPT_TRAILER}: {attempt_id}");
-    if !message.lines().any(|line| line.trim() == trailer) {
+    if !repair.belongs_to_attempt(&message) {
         return Ok(None);
     }
     let Some(commit) =
@@ -303,10 +276,8 @@ pub fn review_repair_at_head(
     else {
         return Ok(None);
     };
-    let owned = reviewer_repair_identities(reviewer_model)
-        .into_iter()
-        .any(|(author, committer)| commit.author == author && commit.committer == committer);
-    Ok(owned.then_some(commit))
+    let identities = reviewer_repair_identities(reviewer_model, commit_emails);
+    Ok(repair.verify(commit, &identities))
 }
 
 /// Paths `commit` changed against its first parent, reported the way
@@ -509,8 +480,14 @@ pub fn carry_evidence_candidate<H: HostEnvironment + ?Sized>(
         workspace_path,
         &["symbolic-ref", "--quiet", "--short", "HEAD"],
     )?;
-    let carried =
-        super::claim::carry_to_durable_ref(host, workspace_path, &branch, commit, task_id, run_id);
+    let carried = super::candidate::claim::carry_to_durable_ref(
+        host,
+        workspace_path,
+        &branch,
+        commit,
+        task_id,
+        run_id,
+    );
     Ok(orbit_types::workflow::ReviewEvidenceCandidateCarry {
         branch,
         published_sha,
@@ -615,33 +592,18 @@ pub fn landed_candidate_facts(
     .split_whitespace()
     .count()
     .saturating_sub(1);
-    let is_candidate_commit = landed.commit == candidate_commit;
-    let replayed = candidate_commit_count.max(1);
-    let base_after_span = format!("{}~{replayed}", landed.commit);
-    let span_base = revision(process_env, workspace_path, &base_after_span).ok();
-    let replayed_on_reviewed_base = (is_candidate_commit || (parents <= 1 && replayed > 1))
-        && span_base
-            .as_ref()
-            .is_some_and(|base| base.tree == candidate_base_tree);
-    let (base_at_landing, span_commits) = if replayed_on_reviewed_base {
-        (
-            span_base.ok_or_else(|| {
-                OrbitError::Execution("landing span base vanished while reading it".into())
-            })?,
-            replayed,
-        )
-    } else {
-        (
-            revision(process_env, workspace_path, &format!("{}^1", landed.commit))?,
-            1,
-        )
-    };
-    Ok(LandedFacts {
-        base_at_landing,
-        is_candidate_commit,
+    let span = Landing {
+        is_candidate_commit: landed.commit == candidate_commit,
         parents,
-        span_commits,
-    })
+        commits: candidate_commit_count.max(1),
+    };
+    let base_after_span = format!("{}~{}", landed.commit, span.commits);
+    let span_base = revision(process_env, workspace_path, &base_after_span).ok();
+    if let Some(facts) = span.replayed(span_base, candidate_base_tree) {
+        return Ok(facts);
+    }
+    let parent = revision(process_env, workspace_path, &format!("{}^1", landed.commit))?;
+    Ok(span.single(parent))
 }
 
 /// Run one required validation command in `workspace_path` with the shared
@@ -652,12 +614,11 @@ pub fn run_required_validation<H: HostEnvironment + ?Sized>(
     workspace_path: &Path,
     command: &str,
 ) -> Result<RequiredValidationRun, OrbitError> {
-    let run = super::required::command::run_required_command(
-        host,
+    let run = super::validation::Command::bind(host).run_required_command(
         workspace_path,
         command,
         None,
-        super::required::command::VALIDATION_TIMEOUT_MS,
+        super::validation::VALIDATION_TIMEOUT_MS,
     )?;
     let failure_kind = run.failure_kind();
     let environment = run.environment_record();

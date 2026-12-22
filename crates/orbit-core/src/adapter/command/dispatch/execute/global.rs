@@ -11,18 +11,26 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 use super::audit_store::{
-    AuditedToolCall, ToolDispatchAuditContext, ToolDispatchOutcome,
-    execute_tool_dispatch_with_audit_store,
+    AuditRecorder, AuditedToolCall, StoreAuditRecorder, ToolDispatchAuditContext,
+    ToolDispatchOutcome, execute_tool_dispatch_with_audit_store,
 };
-use super::entry::ToolEntryPoint;
 #[cfg(unix)]
-use super::entry::{broker_entry_point, mark_tool_audit_recorded};
+use super::entry::broker_entry_point;
+use super::entry::{ToolEntryPoint, mark_tool_audit_recorded};
 use crate::adapter::command::dispatch::audit::managed_run_context;
 use crate::adapter::command::dispatch::callback::{
     enforce_plugin_callback_allowlist_from_root, read_activity_tool_policy_from_env,
     read_proc_allowed_programs_from_env, read_proc_disallowed_programs_from_env,
 };
-use crate::app::plugin::{FileIdentity, FileStamp};
+use crate::adapter::command::{ReportSource, store_invocation_report};
+use crate::adapter::tool_host::record_plugin_call;
+use crate::app::plugin::{FileIdentity, FileStamp, global_only_config_with_env};
+use crate::runtime::StoreHost;
+use crate::runtime::plugin::HOST_CALL_WAIT;
+use crate::runtime::plugin::broker::ForwardCallError::{BrokerAudit, CallerAudit};
+use crate::runtime::plugin::broker::{forward_call_with_status, refuse_unbrokered_call};
+use crate::runtime::plugin::discovery::host_plugin_registry;
+use crate::runtime::stored::ReportKey;
 use crate::runtime::tool_exec::{check_activity_tool_policy, check_tool_active};
 use crate::unit::store_opener::StoreOpener;
 
@@ -125,6 +133,172 @@ pub struct GlobalToolCall<'a> {
     pub session_context: ToolSessionContext,
 }
 
+/// What a server-global in-process call can do, as its caller knows it. Only
+/// a call that may change something reserves its audit record before it
+/// runs, so a read is never refused because the audit store cannot be
+/// written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GlobalCallEffect {
+    /// The tool is registered as read-only.
+    ReadOnly,
+    /// The tool may change state, or its kind is not known.
+    MayChange,
+    /// The call only records an error the caller already holds: nothing
+    /// runs, so there is nothing to reserve.
+    Refusal,
+}
+
+impl GlobalCallEffect {
+    /// The execution kind the audit boundary applies to a success. A refusal
+    /// never succeeds, and it is recorded without a reservation.
+    fn execution_kind(self) -> ToolExecutionKind {
+        match self {
+            Self::MayChange => ToolExecutionKind::Mutating,
+            Self::ReadOnly | Self::Refusal => ToolExecutionKind::ReadOnly,
+        }
+    }
+}
+
+/// The tool host of a host-global plugin call. The process that spawns the
+/// backend has no workspace runtime, so of the calls the backend makes back
+/// it runs what this dispatch runs with none: a host-global tool of the
+/// backend's own plugin, called outside any workspace. Another plugin's tool
+/// is refused, and everything else needs a workspace: each refusal is made
+/// on the route by name, unanswered, so its caller audits it.
+struct GlobalPluginRouteHost {
+    env: orbit_common::Env,
+    opener: StoreOpener,
+    global_root: PathBuf,
+}
+
+impl orbit_tools::OrbitToolHost for GlobalPluginRouteHost {
+    fn execute(
+        &self,
+        action: orbit_tools::OrbitBuiltinAction,
+        _input: Value,
+        _agent: Option<String>,
+        _model: Option<String>,
+        _reservation_owner: Option<orbit_tools::ReservationOwnerContext>,
+    ) -> Result<Value, OrbitError> {
+        Err(OrbitError::PolicyDenied(format!(
+            "{action:?} needs a workspace, and a host-global plugin call has none"
+        )))
+    }
+
+    /// The call was reserved in this same host-global store.
+    fn run_plugin_call(
+        &self,
+        tool: &str,
+        call: &mut dyn FnMut() -> orbit_tools::PluginCallReceipt,
+    ) -> Result<(), OrbitError> {
+        let store = open_global_audit_store(&self.env, self.opener, &self.global_root)?;
+        record_plugin_call(&store, tool, call)
+    }
+
+    fn task_scope(&self) -> orbit_tools::OrbitTaskScope {
+        orbit_tools::OrbitTaskScope::default()
+    }
+
+    fn admit_host_routed_callback(
+        &self,
+        tool: &str,
+        workspace: Option<&str>,
+        plugin: &str,
+    ) -> Result<(), OrbitError> {
+        if let Some(workspace) = workspace {
+            return Err(OrbitError::PolicyDenied(format!(
+                "'{tool}' was called in workspace '{workspace}', and the host that started \
+                 this plugin backend serves no workspace: it started the backend for a \
+                 host-global plugin tool"
+            )));
+        }
+        let registry = host_global_plugin_registry(&self.env, self.opener, &self.global_root)?;
+        orbit_tools::refuse_another_plugins_tool(&registry, plugin, tool)?;
+        if !is_host_global_plugin_tool(&registry, tool) {
+            return Err(OrbitError::PolicyDenied(format!(
+                "'{tool}' needs a workspace, and the host that started this plugin backend \
+                 serves none: it started the backend for a host-global plugin tool and runs \
+                 only host-global plugin tools for it"
+            )));
+        }
+        Ok(())
+    }
+
+    /// The call re-enters this module's own dispatch on the route's thread,
+    /// where the child's session is the caller: the dispatch runs it here,
+    /// audits it in the global audit store and gives its backend a host of
+    /// this same kind.
+    fn execute_host_routed_callback(
+        &self,
+        tool: &str,
+        input: Value,
+        call: &orbit_tools::plugin::HostRoutedCall,
+    ) -> Result<Value, OrbitError> {
+        let registry = host_global_plugin_registry(&self.env, self.opener, &self.global_root)?;
+        if !is_host_global_plugin_tool(&registry, tool) {
+            return Err(OrbitError::PolicyDenied(format!(
+                "'{tool}' is not a host-global plugin tool on this host"
+            )));
+        }
+        execute_global_plugin_dispatch(
+            &self.env,
+            GlobalToolCall {
+                opener: self.opener,
+                global_root: &self.global_root,
+                name: tool,
+                input,
+                entry_point: call.entry_point.into(),
+                session_context: ToolSessionContext {
+                    mcp_call_id: call.key.clone(),
+                    ..Default::default()
+                },
+            },
+            registry,
+        )
+    }
+
+    /// A confined child's report is filed in the global audit store, under
+    /// the session this host minted for it, with no workspace, task or run:
+    /// this host has none.
+    #[cfg(unix)]
+    fn store_host_routed_report(&self, report: Value) -> Result<Value, OrbitError> {
+        let orbit_tools::plugin::CallbackResolution::Identified(identity) =
+            orbit_tools::plugin::resolve_plugin_callback_session(&self.env, &self.global_root)?
+        else {
+            return Err(OrbitError::PolicyDenied(
+                "an invocation report is stored only for a plugin backend's callback session"
+                    .to_string(),
+            ));
+        };
+        let source = ReportSource::plugin_session(&identity, None, None, None)?;
+        let registry = host_global_plugin_registry(&self.env, self.opener, &self.global_root)?;
+        let audit_db = orbit_config::resolved_audit_db_path(
+            &self.env,
+            &orbit_config::ConfigRoots::global_only(&self.global_root),
+        )?;
+        store_invocation_report(
+            &registry,
+            &self.env,
+            &self.opener.open(&audit_db)?,
+            source,
+            report,
+        )
+    }
+}
+
+/// The host store a host-global plugin call is audited in.
+fn open_global_audit_store(
+    env: &orbit_common::Env,
+    opener: StoreOpener,
+    global_root: &Path,
+) -> Result<orbit_store::Store, OrbitError> {
+    let audit_db = orbit_config::resolved_audit_db_path(
+        env,
+        &orbit_config::ConfigRoots::global_only(global_root),
+    )?;
+    opener.open(&audit_db)
+}
+
 /// Execute a server-global implementation inside Core's ordinary tool audit
 /// boundary without constructing a workspace runtime.
 ///
@@ -134,6 +308,7 @@ pub struct GlobalToolCall<'a> {
 pub fn execute_global_in_process_tool_dispatch<F>(
     env: &orbit_common::Env,
     call: GlobalToolCall<'_>,
+    effect: GlobalCallEffect,
     dispatch: F,
 ) -> Result<ToolDispatchOutcome, OrbitError>
 where
@@ -141,36 +316,56 @@ where
 {
     let opener = call.opener;
     let global_root = call.global_root;
-    execute_global_in_process_tool_dispatch_with_audit_writer(
+    global_in_process_dispatch(
         env,
         call,
-        |params, invocation| {
+        effect,
+        StoreAuditRecorder(|| {
             let audit_db = orbit_config::resolved_audit_db_path(
                 env,
                 &orbit_config::ConfigRoots::global_only(global_root),
             )?;
-            opener
-                .open(&audit_db)?
-                .write(|tx| tx.audit_event().insert_with_invocation(params, invocation))
-        },
+            opener.open(&audit_db)
+        }),
         dispatch,
     )
 }
 
-/// Like [`execute_global_in_process_tool_dispatch`], but the caller supplies
-/// the audit writer. A long-lived host can therefore reuse one writable
-/// audit store across dispatches instead of opening it per call. The writer
-/// is invoked with the same params and invocation fields, and its result
-/// goes through the same fail-closed finalization as the open-per-call path.
-pub fn execute_global_in_process_tool_dispatch_with_audit_writer<F, S>(
+/// Like [`execute_global_in_process_tool_dispatch`], but the audit
+/// reservation and row go through `audit_store`, so a long-lived host reuses
+/// one writable audit store across dispatches instead of opening it per call.
+/// The call is reserved, run and finalized exactly as on the open-per-call
+/// path.
+pub fn execute_global_in_process_tool_dispatch_with_audit_writer<F>(
     env: &orbit_common::Env,
     call: GlobalToolCall<'_>,
-    audit_writer: S,
+    effect: GlobalCallEffect,
+    audit_store: &GlobalAuditStoreCache,
     dispatch: F,
 ) -> Result<ToolDispatchOutcome, OrbitError>
 where
     F: FnOnce(Value) -> Result<Value, OrbitError>,
-    S: FnMut(&AuditEventInsertParams, AuditInvocationFields<'_>) -> Result<(), OrbitError>,
+{
+    let global_root = call.global_root;
+    global_in_process_dispatch(
+        env,
+        call,
+        effect,
+        StoreAuditRecorder(|| audit_store.store(env, global_root)),
+        dispatch,
+    )
+}
+
+fn global_in_process_dispatch<F, R>(
+    env: &orbit_common::Env,
+    call: GlobalToolCall<'_>,
+    effect: GlobalCallEffect,
+    recorder: R,
+    dispatch: F,
+) -> Result<ToolDispatchOutcome, OrbitError>
+where
+    F: FnOnce(Value) -> Result<Value, OrbitError>,
+    R: AuditRecorder,
 {
     let GlobalToolCall {
         opener,
@@ -182,11 +377,13 @@ where
     } = call;
     execute_tool_dispatch_with_audit_store(
         env,
+        StoreHost::of(env, global_root),
         AuditedToolCall {
             name,
             input,
-            execution_kind: ToolExecutionKind::Mutating,
+            execution_kind: effect.execution_kind(),
             plugin: None,
+            record_only: effect == GlobalCallEffect::Refusal,
         },
         ToolDispatchAuditContext {
             agent_override: None,
@@ -196,12 +393,31 @@ where
             brokered: None,
             orchestrator_model: None,
         },
-        audit_writer,
+        recorder,
         |input| {
             enforce_plugin_callback_allowlist_from_root(env, opener, global_root, name)?;
             dispatch(input)
         },
     )
+}
+
+/// The registry of this host's plugin tools, composed without a workspace
+/// from the host's installed rows and its global `[plugins.<ns>]` sections.
+pub(in crate::adapter::command) fn host_global_plugin_registry(
+    env: &orbit_common::Env,
+    opener: StoreOpener,
+    global_root: &Path,
+) -> Result<orbit_tools::ToolRegistry, OrbitError> {
+    let config = global_only_config_with_env(env, global_root)?;
+    let store = opener.open_read_only(&config.persistence.audit_db)?;
+    let (registry, _load) = host_plugin_registry(global_root, &store, &config.plugins)?;
+    Ok(registry)
+}
+
+/// Whether `tool` is a plugin tool `registry` serves outside any workspace.
+fn is_host_global_plugin_tool(registry: &orbit_tools::ToolRegistry, tool: &str) -> bool {
+    registry.plugin_binding(tool).is_some()
+        && registry.mcp_scope(tool) == Some(orbit_types::tool::McpToolScope::Global)
 }
 
 /// Execute one host-global plugin tool inside the audited dispatch boundary.
@@ -226,10 +442,39 @@ pub(in crate::adapter::command) fn execute_global_plugin_dispatch(
     let binding = registry
         .plugin_binding(name)
         .ok_or_else(|| OrbitError::not_found(NotFoundKind::Tool, name.to_string()))?;
+    // A confined plugin backend's descendant runs no plugin tool itself: it
+    // hands the call to the host that spawned the backend, naming no
+    // workspace because it resolved none. What the host did not answer is
+    // recorded here as is and never run here instead. An unconfined one runs
+    // it here, as any caller does.
+    let mut forward_refusal = if orbit_tools::plugin::confined_callback_holder(env, global_root) {
+        let key = ReportKey::fresh().to_string();
+        match orbit_tools::plugin::forward_host_routed_callback(
+            orbit_tools::plugin::HostRouteCall {
+                tool: name,
+                input: &input,
+                workspace: None,
+                entry_point: entry_point.into(),
+                key: &key,
+                wait: HOST_CALL_WAIT,
+            },
+        ) {
+            orbit_tools::plugin::HostRouteOutcome::Answered(result) => {
+                mark_tool_audit_recorded();
+                return result;
+            }
+            orbit_tools::plugin::HostRouteOutcome::Unanswered(error)
+            | orbit_tools::plugin::HostRouteOutcome::OutcomeUnknown(error) => Some(error),
+        }
+    } else {
+        None
+    };
     #[cfg(unix)]
-    let broker_refusal = if let Some(socket) = env.orbit_plugin_broker() {
+    if forward_refusal.is_none()
+        && let Some(socket) = env.orbit_plugin_broker()
+    {
         let cwd = std::env::current_dir()?;
-        let result = crate::runtime::plugin::broker::forward_call_with_status(
+        let result = forward_call_with_status(
             Path::new(socket),
             name,
             input.clone(),
@@ -242,19 +487,18 @@ pub(in crate::adapter::command) fn execute_global_plugin_dispatch(
                 mark_tool_audit_recorded();
                 return Ok(value);
             }
-            Err(crate::runtime::plugin::broker::ForwardCallError::BrokerAudit(error)) => {
+            Err(BrokerAudit(error)) => {
                 mark_tool_audit_recorded();
                 return Err(error);
             }
-            Err(crate::runtime::plugin::broker::ForwardCallError::CallerAudit(error)) => {
-                Some(error)
+            Err(CallerAudit(error)) => {
+                forward_refusal = Some(error);
             }
         }
-    } else {
-        None
-    };
+    }
+    let forward_refusal = forward_refusal;
     let execution_kind = registry
-        .execution_kind(name)
+        .audited_kind(name)
         .unwrap_or(ToolExecutionKind::Mutating);
     let global_root = global_root.to_path_buf();
     let trusted_env = entry_point != ToolEntryPoint::Mcp || managed_run_context(env);
@@ -281,15 +525,27 @@ pub(in crate::adapter::command) fn execute_global_plugin_dispatch(
         } else {
             None
         },
+        // The backend's calls back have no workspace runtime to run in
+        // here: its route is answered by a host that runs the host-global
+        // plugin tools among them and refuses the rest.
+        orbit_host: Some(std::sync::Arc::new(GlobalPluginRouteHost {
+            env: env.clone(),
+            opener,
+            global_root: global_root.clone(),
+        })),
         ..Default::default()
     };
     execute_tool_dispatch_with_audit_store(
         env,
+        StoreHost::of(env, &global_root),
         AuditedToolCall {
             name,
             input,
             execution_kind,
             plugin: Some(binding.provenance.clone()),
+            // A host's answer, or its absence, is recorded as is; this
+            // process does not execute a call it forwarded.
+            record_only: forward_refusal.is_some(),
         },
         ToolDispatchAuditContext {
             agent_override: None,
@@ -299,22 +555,13 @@ pub(in crate::adapter::command) fn execute_global_plugin_dispatch(
             brokered: None,
             orchestrator_model: None,
         },
-        |params, invocation| {
-            let audit_db = orbit_config::resolved_audit_db_path(
-                env,
-                &orbit_config::ConfigRoots::global_only(&global_root),
-            )?;
-            opener
-                .open(&audit_db)?
-                .write(|tx| tx.audit_event().insert_with_invocation(params, invocation))
-        },
+        StoreAuditRecorder(|| open_global_audit_store(env, opener, &global_root)),
         |input| {
-            #[cfg(unix)]
-            if let Some(error) = broker_refusal {
+            if let Some(error) = forward_refusal {
                 return Err(error);
             }
             #[cfg(unix)]
-            crate::runtime::plugin::broker::refuse_unbrokered_call(&global_root, name)?;
+            refuse_unbrokered_call(&global_root, name)?;
             // The workspace path authorizes inside `execute_registered_tool`;
             // this one has no runtime, so the same generic plugin row is
             // resolved here — inside the audited closure, so a refusal lands
@@ -348,6 +595,14 @@ fn authorize_plugin_tool(
     };
 
     let envelope = match entry_point {
+        // A call this host answers for a plugin backend's child is the
+        // child's, at either entry point: this process's envelope is the
+        // spawning caller's and never decides it, and the routed session
+        // carries no grant, so this authorization alone names its caller an
+        // agent.
+        _ if orbit_tools::plugin::answering_host_routed_callback() => {
+            CallerEnvelope::routed_plugin_callback(session_context)
+        }
         // An MCP session's authority is whatever its server was started with,
         // never this process's environment.
         ToolEntryPoint::Mcp => CallerEnvelope::mcp_session(session_context),

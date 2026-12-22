@@ -34,12 +34,13 @@ registration if no agent client is wanted.
 A prebuilt CLI provides setup, dashboard and administration:
 
 ```bash
-curl -sSf https://raw.githubusercontent.com/constellation-works/orbit/main/install.sh | sh
-# Alternative when Homebrew is the chosen package manager:
+npm install -g @orbit-tools/cli     # macOS or Linux (x64/arm64); needs Node 18+
+# macOS-only alternative when Homebrew is the chosen package manager:
 brew install constellation-works/tap/orbit
 ```
 
-Choose one method. The retired Homebrew formula conflicts with the canonical
+Choose one method (the canonical Homebrew formula supports macOS only and refuses
+Linux). The retired Homebrew formula conflicts with the canonical
 one: `orbit update` detects it and reports the exact migration (uninstall the
 legacy formula, then install the canonical one) instead of an ambiguous
 `brew upgrade orbit`. Don't improvise another.

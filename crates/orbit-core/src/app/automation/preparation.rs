@@ -2,7 +2,7 @@
 
 use orbit_automation::members::preparation::{self, MaterialEvidence};
 use orbit_automation::routines::loader::{
-    RoutineDefinitionProblem, declared_routine_names, scan_routine_definitions,
+    ROUTINES_DIR, RoutineDefinitionProblem, declared_routine_names, scan_routine_definitions,
 };
 use orbit_automation::{AutomationError, DeferredReason};
 use orbit_common::OrbitError;
@@ -23,12 +23,19 @@ use std::path::{Path, PathBuf};
 use crate::app::automation::source::{
     BudgetClock, LISTING_LIMIT, OUTPUT_LIMIT, SOURCE_DEADLINE, Source,
 };
+use crate::app::run::read_run_state;
+use crate::app::run::show_job_run;
 use crate::app::task;
+use crate::app::task::ESCALATION_TRIAGE_JOB;
 use crate::app::task::PilotFingerprints;
 use crate::runtime::Base;
 use crate::runtime::Host;
 use crate::runtime::Run;
 use crate::runtime::Stored;
+use crate::unit::managed_asset::{
+    ConfinedAssetPath, MANAGED_ASSET_MANIFEST_FILE, ManagedAssetLayout,
+    load_managed_asset_manifest, resolve_confined_asset_path,
+};
 
 /// Repository instructions captured from one immutable source revision.
 ///
@@ -50,6 +57,7 @@ pub(super) struct PreparationRoutine {
     pub(super) path: PathBuf,
     pub(super) enabled: bool,
     pub(super) owned_here: bool,
+    is_task_pilot: bool,
     eligibility: PreparationEligibility,
     wait: chrono::Duration,
 }
@@ -88,11 +96,13 @@ impl FootprintPilots {
                     let wait = trigger
                         .max_wait_minutes
                         .saturating_add(trigger.deadline_minutes);
+                    let is_task_pilot = is_task_pilot_routine_path(&path);
                     PreparationRoutine {
                         name: definition.name,
                         path,
                         enabled: definition.enabled,
                         owned_here: identity == Some(trigger.owner_machine.as_str()),
+                        is_task_pilot,
                         eligibility: trigger.eligibility,
                         wait: chrono::Duration::minutes(i64::from(wait)),
                     }
@@ -139,18 +149,61 @@ impl FootprintPilots {
         self.routines
             .iter()
             .filter(|routine| routine.enabled && routine.owned_here)
-            .filter(|routine| routine_pilot_exclusion(task, &routine.eligibility).is_none())
+            .filter(|routine| {
+                routine_pilot_exclusion(task, routine.is_task_pilot, &routine.eligibility).is_none()
+            })
             .map(|routine| task.updated_at + routine.wait)
             .max()
     }
+}
+
+/// Whether `path` is the workspace's seeded `task_pilot` routine file
+/// (`.orbit/routines/task_pilot.yaml`, directly under `routines/`). The
+/// loader also reads `.yml`, but the managed seed is only ever the exact
+/// `.yaml` file, so a `task_pilot.yml` definition is a custom routine.
+pub(crate) fn is_task_pilot_routine_path(path: &Path) -> bool {
+    path.parent()
+        .and_then(Path::file_name)
+        .is_some_and(|dir| dir == ROUTINES_DIR)
+        && path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name == "task_pilot.yaml")
+}
+
+/// Whether `routine` in `base` is the workspace's seeded `task_pilot` routine,
+/// identified by its seeded `.orbit/routines/task_pilot.yaml` file or its
+/// recorded `routineProvenance.task_pilot` manifest entry.
+pub(crate) fn is_task_pilot_routine(base: &Base, routine: &str) -> bool {
+    let shared_root = base.shared_root();
+    if let Some(path) = declared_routine_names(&shared_root).get(routine) {
+        return is_task_pilot_routine_path(path);
+    }
+    let routines_dir = shared_root.join(ROUTINES_DIR);
+    let manifest_path = routines_dir.join(MANAGED_ASSET_MANIFEST_FILE);
+    matches!(
+        resolve_confined_asset_path(&routines_dir, Path::new(MANAGED_ASSET_MANIFEST_FILE)),
+        Ok(ConfinedAssetPath::File(_))
+    ) && load_managed_asset_manifest(&manifest_path, "routine", ManagedAssetLayout::YamlStem)
+        .ok()
+        .flatten()
+        .and_then(|manifest| manifest.routine_provenance.get("task_pilot").cloned())
+        .is_some_and(|provenance| provenance.binding.name == routine)
 }
 
 /// Scheduled preparation must leave approved manual-only work free to start.
 /// This filter sits outside freshness so it does not invalidate pilot evidence.
 pub(crate) fn routine_pilot_exclusion(
     task: &Task,
+    task_pilot_routine: bool,
     eligibility: &PreparationEligibility,
 ) -> Option<String> {
+    if task::pilot::skips_pilot(&task.tags) {
+        return Some("excluded_tag: no-pilot".into());
+    }
+    if task_pilot_routine && let Some(tag) = task::pilot::no_diff_tag(&task.tags) {
+        return Some(format!("excluded_tag: {tag}"));
+    }
     if !preparation::eligible(task, eligibility) {
         return Some(
             eligibility
@@ -308,15 +361,19 @@ pub(crate) fn instructions(
     }
     let root = &runtime.paths().repo_root;
     // libgit2 reads the pinned tree without a child process per file. A
-    // repository it cannot open (a partial clone, whose blobs Git fetches on
-    // demand, or reftable refs) keeps the bounded Git commands.
+    // partial clone (whose missing blobs only Git fetches lazily from its
+    // promisor remote) or a repository libgit2 cannot open (such as reftable
+    // refs) keeps the bounded Git commands. Modern Git records partial clones
+    // via `remote.<name>.promisor = true` without `extensions.partialclone`,
+    // which libgit2 opens and then fails on missing blobs. The bare-key
+    // spelling (`promisor` with no value) is the same boolean true.
     let instructions = match git2::Repository::open(root) {
-        Ok(repo) => instructions_in_process(
+        Ok(repo) if !is_partial_clone(&repo) => instructions_in_process(
             &repo,
             revision,
             runtime.environment().delivery_environment(),
         )?,
-        Err(_) => instructions_with_git(
+        _ => instructions_with_git(
             &Source::new(root, runtime.environment().delivery_environment()),
             revision,
         )?,
@@ -330,6 +387,39 @@ pub(crate) fn instructions(
         *cached = Some((revision.to_string(), snapshot.clone()));
     }
     Ok(snapshot)
+}
+
+fn is_partial_clone(repo: &git2::Repository) -> bool {
+    let Ok(config) = repo.config() else {
+        return false;
+    };
+    if config
+        .get_string("extensions.partialclone")
+        .is_ok_and(|value| !value.is_empty())
+    {
+        return true;
+    }
+    let Ok(mut entries) = config.entries(None) else {
+        return false;
+    };
+    while let Some(entry) = entries.next() {
+        let Ok(entry) = entry else {
+            continue;
+        };
+        let Ok(name) = entry.name() else {
+            continue;
+        };
+        // A valueless entry is Git's shorthand for boolean true, and
+        // `ConfigEntry::value` panics when no value is defined, so it must
+        // not be called before `has_value` is checked.
+        if name.starts_with("remote.")
+            && name.ends_with(".promisor")
+            && (!entry.has_value() || entry.value().and_then(git2::Config::parse_bool) == Ok(true))
+        {
+            return true;
+        }
+    }
+    false
 }
 
 /// The instruction files at `revision`, in `git ls-tree -r` order (byte
@@ -786,7 +876,7 @@ pub(crate) fn active_task_pilot_preparations(
 pub(crate) fn active_escalation_triages(
     runtime: &Run,
 ) -> Result<BTreeMap<String, BTreeSet<String>>, OrbitError> {
-    active_preparations(runtime, crate::app::task::ESCALATION_TRIAGE_JOB)
+    active_preparations(runtime, ESCALATION_TRIAGE_JOB)
 }
 
 /// The prepared checkpoint of each live escalation triage run that holds
@@ -798,7 +888,7 @@ pub(crate) fn escalation_triage_checkpoints_holding(
     let mut holding = BTreeMap::new();
     for_each_active_preparation(
         runtime,
-        crate::app::task::ESCALATION_TRIAGE_JOB,
+        ESCALATION_TRIAGE_JOB,
         |run_id, output, task_ids| {
             if task_ids.iter().any(|id| id == task_id) {
                 holding.insert(run_id.to_string(), output.clone());
@@ -852,12 +942,11 @@ fn for_each_active_preparation(
                 ..Default::default()
             })?;
         for run in runs {
-            let run = crate::app::run::show_job_run(runtime, &run.run_id)?;
+            let run = show_job_run(runtime, &run.run_id)?;
             if run.state.is_terminal() {
                 continue;
             }
-            let Some(state) = crate::app::run::read_run_state(runtime.stored(), &run.run_id)?
-            else {
+            let Some(state) = read_run_state(runtime.stored(), &run.run_id)? else {
                 continue;
             };
             let Some((output, task_ids)) =

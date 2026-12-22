@@ -19,6 +19,8 @@ mod quota;
 use orbit_engine::HandoffLandingStep;
 use orbit_types::workflow::DeliveryRefusal;
 use orbit_types::workflow::handoff::{LandingStopEvidence, LandingWaitGate};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::accepted_landing::{AcceptedLanding, NEW, accepted_landing, setup};
 use super::*;
@@ -113,8 +115,9 @@ fn required_check_transport_preserves_retry_budget_and_merge_authority() {
                 );
                 assert_eq!(
                     calls(&fx, REQUIRED_READ),
-                    3,
-                    "required-check evidence recovers and is rechecked on the mergeable head"
+                    4,
+                    "required-check evidence recovers, is rechecked on the mergeable head \
+                     and its base is reread before the merge"
                 );
                 assert_eq!(mutations(&fx), "merge\n");
                 assert_eq!(steps(&host), landed_steps());
@@ -659,6 +662,305 @@ fn owner_landing_retries_a_base_modified_merge_refusal_on_fresh_evidence() {
                 assert_eq!(
                     resolved, 3,
                     "every refused intent is resolved before the stop"
+                );
+            });
+
+            // A 10-second budget runs out during the retry wait after the
+            // first base-modified refusal resolved its intent. The next loop
+            // pass hits ensure_within_deadline before reading another status,
+            // and must not blame owed checks that already passed on this head.
+            in_fresh_row(sandbox, |row| {
+                let (fx, host) = faulty_landing(row, MERGE_WRITE, BASE_MODIFIED_405, false);
+                assert!(
+                    !host.context.owed_hosted_checks.is_empty(),
+                    "the fixture owes a hosted check that already passed on the pinned head"
+                );
+                let configured_owed = host.context.owed_hosted_checks.clone();
+                let (outcome, waits) = orbit_engine::test_support::with_prerequisite_clock(
+                    || 1_000_000,
+                    |_, _| {},
+                    || land_with_wait(&host, 10, |_| {}),
+                );
+
+                let error = outcome.expect_err("the exhausted retry wait stops the landing");
+                let message = error.to_string();
+                assert_eq!(waits, [10], "default 30s poll capped to remaining 10s");
+                assert_eq!(calls(&fx, MERGE_WRITE), 1, "no second merge request");
+                assert!(mutations(&fx).is_empty(), "no merge landed");
+                assert!(
+                    message.contains("did not reach a merged state within 10s"),
+                    "{message}"
+                );
+                assert!(
+                    !message.contains("owed hosted checks not yet passed"),
+                    "{message}"
+                );
+                for check in &configured_owed {
+                    assert!(
+                        !message.contains(check),
+                        "passed owed check {check:?} blamed in error: {message}"
+                    );
+                }
+                assert_eq!(
+                    steps(&host),
+                    [
+                        HandoffLandingStep::PublishIntent {
+                            intent_id: INTENT.into()
+                        },
+                        HandoffLandingStep::ResolveIntent {
+                            intent_id: INTENT.into(),
+                            merged: false,
+                        },
+                        HandoffLandingStep::Stop { repairable: false },
+                    ],
+                    "resolved-unmerged intent followed by Stop"
+                );
+                let stop_raw = host.updates.lock().unwrap()[2].evidence.clone();
+                let stop: Value = serde_json::from_str(&stop_raw).expect("valid stop json");
+                let reason = stop["reason"]["value"].as_str().unwrap_or_default();
+                assert!(
+                    reason.contains("did not reach a merged state within 10s"),
+                    "{reason}"
+                );
+                assert!(
+                    !reason.contains("owed hosted checks not yet passed"),
+                    "{reason}"
+                );
+                for check in &configured_owed {
+                    assert!(
+                        !reason.contains(check),
+                        "passed owed check {check:?} blamed in stop reason: {reason}"
+                    );
+                }
+                let owner_owed: Vec<&str> = stop["owner_owed"]["items"]
+                    .as_array()
+                    .expect("owner_owed items")
+                    .iter()
+                    .filter_map(|item| item["value"].as_str())
+                    .collect();
+                let expected_owed: Vec<&str> = configured_owed.iter().map(String::as_str).collect();
+                assert_eq!(
+                    owner_owed, expected_owed,
+                    "structured owner_owed inventory still lists every configured check"
+                );
+            });
+        },
+    );
+}
+
+/// When the loop hits `ensure_within_deadline` after observing a mix of passed
+/// and still-waiting owed checks on the same head, the outstanding-check
+/// clause names only the still-waiting check while the structured `owner_owed`
+/// inventory still lists every configured check.
+#[test]
+fn loop_deadline_names_only_waiting_owed_checks() {
+    isolated(
+        "landing_transport::loop_deadline_names_only_waiting_owed_checks",
+        |sandbox| {
+            in_fresh_row(sandbox, |row| {
+                let (fx, mut host) = faulty_landing(row, "unused-fault", TLS, false);
+                host.context.owed_hosted_checks = vec!["test".into(), "optional".into()];
+                fx.script_checks(&["optional_pending"]);
+
+                let (outcome, waits) = orbit_engine::test_support::with_prerequisite_clock(
+                    || 1_000_000,
+                    |_, _| {},
+                    || land_with_wait(&host, 10, |_| {}),
+                );
+
+                let error = outcome.expect_err("the exhausted wait stops the landing");
+                let message = error.to_string();
+                assert_eq!(waits, [10], "default 30s poll capped to remaining 10s");
+                assert!(mutations(&fx).is_empty(), "no merge request was sent");
+                assert!(
+                    message.contains("did not reach a merged state within 10s"),
+                    "{message}"
+                );
+                assert!(
+                    message.contains("owed hosted checks not yet passed: optional)"),
+                    "{message}"
+                );
+                assert_eq!(
+                    steps(&host),
+                    [HandoffLandingStep::Stop { repairable: false }],
+                    "deadline stop recorded without a merge intent"
+                );
+                let stop_raw = host.updates.lock().unwrap()[0].evidence.clone();
+                let stop: Value = serde_json::from_str(&stop_raw).expect("valid stop json");
+                let reason = stop["reason"]["value"].as_str().unwrap_or_default();
+                assert!(
+                    reason.contains("owed hosted checks not yet passed: optional)"),
+                    "{reason}"
+                );
+                let owner_owed: Vec<&str> = stop["owner_owed"]["items"]
+                    .as_array()
+                    .expect("owner_owed items")
+                    .iter()
+                    .filter_map(|item| item["value"].as_str())
+                    .collect();
+                assert_eq!(
+                    owner_owed,
+                    vec!["test", "optional"],
+                    "structured owner_owed inventory still lists every configured check"
+                );
+            });
+        },
+    );
+}
+
+/// An accepted merge whose request ran past the landing deadline is confirmed
+/// before any stop. A stop recorded while the merge intent is open is refused
+/// by the store, which would fail a merge GitHub accepted and completed.
+/// Runs a 10s landing whose merge request reports a clock a minute past the
+/// deadline, as a slow request does, and returns the landing's outcome.
+fn land_when_merge_runs_past_the_deadline(host: &AcceptedLanding) -> Result<Value, OrbitError> {
+    let start = 1_000_000_u64;
+    let clock = Arc::new(AtomicU64::new(start));
+    let sent = Arc::clone(&clock);
+    host.before_merge(move || sent.store(start + 60_000, Ordering::SeqCst));
+    let read = Arc::clone(&clock);
+    orbit_engine::test_support::with_prerequisite_clock(
+        move || read.load(Ordering::SeqCst),
+        |_, _| {},
+        || land_with_wait(host, 10, |_| {}).0,
+    )
+}
+
+#[test]
+fn an_accepted_merge_crossing_the_deadline_is_confirmed_before_stop() {
+    isolated(
+        "landing_transport::an_accepted_merge_crossing_the_deadline_is_confirmed_before_stop",
+        |sandbox| {
+            in_fresh_row(sandbox, |row| {
+                let (fx, host) = faulty_landing(row, "unused-fault", TLS, false);
+
+                let landed = land_when_merge_runs_past_the_deadline(&host)
+                    .unwrap_or_else(|error| panic!("accepted merge: {error}"));
+
+                assert_eq!(landed["phase"], "landed", "{landed}");
+                assert_eq!(calls(&fx, MERGE_WRITE), 1, "merged once");
+                assert_eq!(mutations(&fx), "merge\n");
+                assert_eq!(
+                    steps(&host),
+                    landed_steps(),
+                    "the confirmed merge resolves its intent; no stop is recorded"
+                );
+            });
+
+            in_fresh_row(sandbox, |row| {
+                let (fx, host) = faulty_landing(row, "unused-fault", TLS, false);
+                // Accepted, yet the pull request still reads open: the intent
+                // resolves as unmerged, so the timeout stop can be recorded.
+                fs::write(fx.forge.join("accepted-unread"), "unread").unwrap();
+
+                let error = land_when_merge_runs_past_the_deadline(&host)
+                    .expect_err("an unread merge does not complete");
+
+                assert!(
+                    error
+                        .to_string()
+                        .contains("did not reach a merged state within 10s"),
+                    "{error}"
+                );
+                assert!(
+                    !error
+                        .to_string()
+                        .contains("owed hosted checks not yet passed"),
+                    "{error}"
+                );
+                assert_eq!(calls(&fx, MERGE_WRITE), 1, "never resent");
+                assert_eq!(
+                    steps(&host),
+                    [
+                        HandoffLandingStep::PublishIntent {
+                            intent_id: INTENT.into()
+                        },
+                        HandoffLandingStep::ResolveIntent {
+                            intent_id: INTENT.into(),
+                            merged: false,
+                        },
+                        HandoffLandingStep::Stop { repairable: false },
+                    ],
+                    "the intent resolves before the stop"
+                );
+                let resolved = host.updates.lock().unwrap()[1].evidence.clone();
+                assert!(resolved.contains("landing deadline"), "{resolved}");
+                let stopped = host.updates.lock().unwrap()[2].evidence.clone();
+                assert!(
+                    !stopped.contains("owed hosted checks not yet passed"),
+                    "{stopped}"
+                );
+            });
+        },
+    );
+}
+
+/// `request_merge` is entered only after every owed hosted check has
+/// reported an explicit success on the pinned head. A deadline that
+/// crosses while `resolve_permitted_merge` runs must therefore stop the
+/// landing without claiming those passed checks are still owed. The
+/// prerequisite clock crosses the deadline once the capabilities read
+/// has been issued, so the next `deadline_passed` check in
+/// `request_merge` is the one that fires.
+#[test]
+fn request_merge_deadline_timeout_does_not_report_passed_owed_checks() {
+    isolated(
+        "landing_transport::request_merge_deadline_timeout_does_not_report_passed_owed_checks",
+        |sandbox| {
+            in_fresh_row(sandbox, |row| {
+                let (fx, host) = faulty_landing(row, "unused-fault", TLS, false);
+                assert!(
+                    !host.context.owed_hosted_checks.is_empty(),
+                    "the fixture owes a hosted check that reports success on the pinned head"
+                );
+                let start = 1_000_000_u64;
+                let calls_path = fx.forge.join("calls");
+                let outcome = orbit_engine::test_support::with_prerequisite_clock(
+                    move || {
+                        let issued = fs::read_to_string(&calls_path).unwrap_or_default();
+                        if issued.contains("autoMergeAllowed")
+                            || issued.contains("squashMergeAllowed")
+                        {
+                            start + 60_000
+                        } else {
+                            start
+                        }
+                    },
+                    |_, _| {},
+                    || land_with_wait(&host, 10, |_| {}).0,
+                );
+
+                let error = outcome.expect_err("the request_merge deadline stops the landing");
+                assert!(
+                    calls(&fx, "autoMergeAllowed") + calls(&fx, "squashMergeAllowed") >= 1,
+                    "the deadline crossed after resolve_permitted_merge read capabilities"
+                );
+                assert!(
+                    error
+                        .to_string()
+                        .contains("did not reach a merged state within 10s"),
+                    "{error}"
+                );
+                assert!(
+                    !error
+                        .to_string()
+                        .contains("owed hosted checks not yet passed"),
+                    "{error}"
+                );
+                assert!(mutations(&fx).is_empty(), "no merge request was sent");
+                assert_eq!(
+                    steps(&host),
+                    [HandoffLandingStep::Stop { repairable: false }],
+                    "no merge intent was published before the deadline stop"
+                );
+                let stopped = host.updates.lock().unwrap()[0].evidence.clone();
+                assert!(
+                    stopped.contains("did not reach a merged state within 10s"),
+                    "{stopped}"
+                );
+                assert!(
+                    !stopped.contains("owed hosted checks not yet passed"),
+                    "{stopped}"
                 );
             });
         },

@@ -9,19 +9,32 @@ use orbit_types::task::{
 };
 use serde::Deserialize;
 use serde_json::Value;
+use std::path::Path;
 
 use super::handoff::{
     criteria_digest, host_operational_material, invoked_operator_requirements, native_os_resolved,
     operator_handoff_record, operator_resolution, operator_resolved,
-    operator_validation_requirements, validation_material,
+    operator_validation_requirements, stable_tier_breaking_resolved, validation_material,
 };
 use crate::app::task;
 use crate::app::task::pilot::admission::holds::{
     HOST_OPERATIONAL_HELD, HostOperationalHold, NativeOsHold, OperatorValidationHold,
-    OperatorValidationRequirement, PilotAdmissionHold,
+    OperatorValidationRequirement, PilotAdmissionHold, STABLE_TIER_BREAKING_TAG,
+    StableTierBreakingHold,
 };
+use crate::app::task::pilot::criteria_label;
+use crate::app::task::pilot::explicit_owner_host_criteria;
+use crate::app::task::pilot::feasibility::feasibility_rules_current;
 use crate::app::task::pilot::feasibility::sandboxed_git_metadata_warning;
+use crate::app::task::pilot::is_no_diff_task;
+use crate::app::task::pilot::pilot_receipts;
+use crate::app::task::pilot::post_deploy::requirements_from_audit;
 use crate::app::task::pilot::promotion::{footprint_marker, warning_text};
+use crate::app::task::pilot::reuse::pilot_requirements_stale;
+use crate::app::task::pilot::skip;
+use crate::app::task::pilot::skip::skips_pilot;
+use crate::app::task::pilot::task_pilot_audit;
+use crate::app::task::pilot::task_pilot_audit_with;
 use crate::runtime::Base;
 use crate::runtime::Host;
 
@@ -29,6 +42,15 @@ use crate::runtime::Host;
 pub(super) const OPERATOR_VALIDATION_RESOLVED: &str = "operator_validation_resolved";
 
 pub(super) const HOST_OPERATIONAL_RESOLVED: &str = "host_operational_resolved";
+
+pub(super) const STABLE_TIER_BREAKING_RESOLVED: &str = "stable_tier_breaking_resolved";
+
+/// Top-level workspace guide files checked for a stable-tier sign-off rule, in
+/// preference order.
+const STABLE_TIER_GUIDE_FILES: &[&str] = &["ARCHITECTURE.md", "AGENTS.md", "CLAUDE.md"];
+
+/// Maximum size of a workspace guide file inspected for a stable-tier rule.
+const MAX_GUIDE_FILE_BYTES: u64 = 1024 * 1024;
 
 /// One pilot classification of a detected `(criterion, tool)` mention.
 #[derive(Deserialize)]
@@ -46,6 +68,156 @@ pub(crate) struct OwnerHostClaimContext<'a> {
     pub(crate) workspace_owner_machine_id: Option<&'a str>,
     pub(crate) audit:
         &'a dyn Fn(orbit_types::task::CommentReceipt<'_>) -> Result<Value, OrbitError>,
+}
+
+/// Whether `tags` carry the `stable-tier-breaking` tag.
+pub(crate) fn has_stable_tier_breaking_tag(tags: &[String]) -> bool {
+    tags.iter().any(|tag| tag == STABLE_TIER_BREAKING_TAG)
+}
+
+/// Whether `task` currently carries an unresolved deterministic
+/// `stable-tier-breaking` admission hold.
+///
+/// Applies only to `proposed` tasks carrying the `stable-tier-breaking` tag in
+/// a workspace whose guide defines a stable-tier sign-off rule, until an
+/// operator-attributed typed sign-off resolves it. Tasks already in `backlog`
+/// or later states are never retroactively held, and the pilot's assessment
+/// can neither add nor remove this hold.
+pub(crate) fn stable_tier_breaking_hold(
+    rt: &Host,
+    task: &Task,
+    history: &dyn Fn() -> Result<Vec<TaskHistoryEntry>, OrbitError>,
+) -> Result<Option<StableTierBreakingHold>, OrbitError> {
+    if task.status != TaskStatus::Proposed || !has_stable_tier_breaking_tag(&task.tags) {
+        return Ok(None);
+    }
+    let Some(guide_file) = workspace_stable_tier_guide_file(&rt.base().paths().repo_root) else {
+        return Ok(None);
+    };
+    if stable_tier_breaking_resolved(&history()?) {
+        return Ok(None);
+    }
+    Ok(Some(StableTierBreakingHold::new(guide_file)))
+}
+
+/// The top-level workspace guide file defining a stable-tier sign-off rule, if
+/// any. Files outside `repo_root` (such as escaping symlinks) are ignored.
+fn workspace_stable_tier_guide_file(repo_root: &Path) -> Option<&'static str> {
+    let canonical_root = repo_root.canonicalize().ok()?;
+    for &file_name in STABLE_TIER_GUIDE_FILES {
+        let candidate = repo_root.join(file_name);
+        let Ok(canonical_file) = candidate.canonicalize() else {
+            continue;
+        };
+        if !canonical_file.starts_with(&canonical_root) {
+            continue;
+        }
+        let Ok(meta) = std::fs::metadata(&canonical_file) else {
+            continue;
+        };
+        if !meta.is_file() || meta.len() > MAX_GUIDE_FILE_BYTES {
+            continue;
+        }
+        let Ok(content) = std::fs::read_to_string(&canonical_file) else {
+            continue;
+        };
+        if guide_defines_stable_tier_sign_off(&content) {
+            return Some(file_name);
+        }
+    }
+    None
+}
+
+/// Whether `content` (a workspace guide document) defines a stable-tier
+/// breaking-change owner/operator sign-off rule.
+fn guide_defines_stable_tier_sign_off(content: &str) -> bool {
+    let mut in_stability_tiers_section: Option<usize> = None;
+    let mut paragraph = String::new();
+    let flush = |paragraph: &mut String, in_section: bool| -> bool {
+        if paragraph.is_empty() {
+            return false;
+        }
+        let matched = entry_defines_stable_tier_sign_off(paragraph, in_section);
+        paragraph.clear();
+        matched
+    };
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            if flush(&mut paragraph, in_stability_tiers_section.is_some()) {
+                return true;
+            }
+            continue;
+        }
+        if let Some((level, heading)) = markdown_heading(trimmed) {
+            if flush(&mut paragraph, in_stability_tiers_section.is_some()) {
+                return true;
+            }
+            let lower_heading = heading.to_ascii_lowercase();
+            if lower_heading.contains("stability tier") || lower_heading.contains("stability-tier")
+            {
+                in_stability_tiers_section = Some(level);
+            } else if in_stability_tiers_section.is_some_and(|section_level| level <= section_level)
+            {
+                in_stability_tiers_section = None;
+            }
+            continue;
+        }
+        if starts_markdown_list_item(trimmed)
+            && flush(&mut paragraph, in_stability_tiers_section.is_some())
+        {
+            return true;
+        }
+        if !paragraph.is_empty() {
+            paragraph.push(' ');
+        }
+        paragraph.push_str(trimmed);
+    }
+    flush(&mut paragraph, in_stability_tiers_section.is_some())
+}
+
+fn entry_defines_stable_tier_sign_off(entry: &str, in_stability_tiers_section: bool) -> bool {
+    let lower = entry.to_ascii_lowercase();
+    if !lower.contains("breaking") || !mentions_sign_off_or_approval(&lower) {
+        return false;
+    }
+    (in_stability_tiers_section && contains_word(&lower, "stable"))
+        || lower.contains("stable-tier")
+        || lower.contains("stable tier")
+}
+
+fn mentions_sign_off_or_approval(lower: &str) -> bool {
+    lower.contains("sign-off")
+        || lower.contains("sign off")
+        || lower.contains("signoff")
+        || ((contains_word(lower, "owner") || contains_word(lower, "operator"))
+            && contains_word(lower, "approval"))
+}
+
+fn markdown_heading(trimmed: &str) -> Option<(usize, &str)> {
+    let level = trimmed.bytes().take_while(|byte| *byte == b'#').count();
+    if !(1..=6).contains(&level) {
+        return None;
+    }
+    let rest = &trimmed[level..];
+    if !rest.starts_with(char::is_whitespace) {
+        return None;
+    }
+    Some((level, rest.trim()))
+}
+
+fn starts_markdown_list_item(trimmed: &str) -> bool {
+    trimmed.starts_with("- ") || trimmed.starts_with("* ") || trimmed.starts_with("+ ")
+}
+
+fn contains_word(text: &str, word: &str) -> bool {
+    let bytes = text.as_bytes();
+    text.match_indices(word).any(|(start, matched)| {
+        let before_ok = start == 0 || !bytes[start - 1].is_ascii_alphanumeric();
+        let end = start + matched.len();
+        let after_ok = end == bytes.len() || !bytes[end].is_ascii_alphanumeric();
+        before_ok && after_ok
+    })
 }
 
 pub(crate) fn pilot_admission_hold(
@@ -71,7 +243,7 @@ pub(crate) fn pilot_admission_hold_in(
     history: &dyn Fn() -> Result<Vec<TaskHistoryEntry>, OrbitError>,
 ) -> Result<Option<PilotAdmissionHold>, OrbitError> {
     pilot_admission_hold_with_audit(rt, task, comments, history, &|receipt| {
-        crate::app::task::pilot::task_pilot_audit(rt.stored(), &task.id, receipt)
+        task_pilot_audit(rt.stored(), &task.id, receipt)
     })
 }
 
@@ -84,10 +256,15 @@ pub(crate) fn pilot_admission_hold_with_audit(
     history: &dyn Fn() -> Result<Vec<TaskHistoryEntry>, OrbitError>,
     audit: &dyn Fn(orbit_types::task::CommentReceipt<'_>) -> Result<Value, OrbitError>,
 ) -> Result<Option<PilotAdmissionHold>, OrbitError> {
+    // Deterministic stable-tier breaking-change hold on `proposed` tasks.
+    // Independent of the pilot's assessment, `no-pilot` and `no-diff-expected`.
+    if let Some(hold) = stable_tier_breaking_hold(rt, task, history)? {
+        return Ok(Some(PilotAdmissionHold::StableTierBreaking(hold)));
+    }
     // A no-diff task's result lies outside the repository, so its pilot
     // assessment no longer applies and holds nothing, `host_operational`
     // included.
-    if crate::app::task::pilot::is_no_diff_task(&task.tags) {
+    if is_no_diff_task(&task.tags) {
         return Ok(None);
     }
     // [ORB-21238] An operator's `no-pilot` skip bypasses stale assessments
@@ -101,23 +278,18 @@ pub(crate) fn pilot_admission_hold_with_audit(
     // or an uncommitted agent result. `pilot_receipts` is the only
     // actor-and-receipt filter. The newest receipt settles the read; an
     // undecodable body is an error, not a skip.
-    if let Some((comment, receipt)) = crate::app::task::pilot::pilot_receipts(comments).next() {
+    if let Some((comment, receipt)) = pilot_receipts(comments).next() {
         let audit = audit(receipt)?;
         let assessment = audit.get("assessment").ok_or_else(|| {
             OrbitError::Execution("pilot receipt is missing its assessment".into())
         })?;
-        if crate::app::task::pilot::reuse::pilot_requirements_stale(
-            task,
-            &audit,
-            receipt.operation_id,
-            history,
-        )? {
-            if crate::app::task::pilot::skip::skips_pilot(&task.tags) {
+        if pilot_requirements_stale(task, &audit, receipt.operation_id, history)? {
+            if skips_pilot(&task.tags) {
                 return Ok(None);
             }
             return Ok(Some(PilotAdmissionHold::StaleAssessment(format!(
                 "The task description or acceptance criteria changed after its latest pilot. Dispatch is held until a new assessment completes. {}",
-                crate::app::task::pilot::skip::pilot_hold_remedies(task)
+                skip::pilot_hold_remedies(task)
             ))));
         }
         let operation_id = receipt.operation_id;
@@ -178,7 +350,7 @@ pub(crate) fn pilot_admission_hold_with_audit(
                 return Ok(Some(PilotAdmissionHold::HostOperational(hold)));
             }
         }
-        if crate::app::task::pilot::skip::skips_pilot(&task.tags) {
+        if skips_pilot(&task.tags) {
             return Ok(None);
         }
         let operator_decision = operator_resolved(
@@ -187,8 +359,7 @@ pub(crate) fn pilot_admission_hold_with_audit(
             operation_id,
             ("material", &material),
         );
-        let post_deploy =
-            crate::app::task::pilot::post_deploy::requirements_from_audit(task, &audit)?;
+        let post_deploy = requirements_from_audit(task, &audit)?;
         let is_candidate_requirement = |requirement: &OperatorValidationRequirement| {
             !post_deploy
                 .iter()
@@ -280,7 +451,7 @@ pub(crate) fn pilot_admission_hold_with(
     manifest: Option<&[ArtifactManifestFileV2]>,
 ) -> Result<Option<PilotAdmissionHold>, OrbitError> {
     pilot_admission_hold_with_audit(rt, task, comments, history, &|receipt| {
-        crate::app::task::pilot::task_pilot_audit_with(rt.stored(), &task.id, receipt, manifest)
+        task_pilot_audit_with(rt.stored(), &task.id, receipt, manifest)
     })
 }
 
@@ -303,11 +474,11 @@ pub(crate) fn pilot_admission_hold_from_row(
 
 fn feasibility_rules_hold(task: &Task, audit: &Value) -> Option<PilotAdmissionHold> {
     (matches!(task.status, TaskStatus::Proposed | TaskStatus::Backlog)
-        && !crate::app::task::pilot::feasibility::feasibility_rules_current(audit))
+        && !feasibility_rules_current(audit))
     .then(|| {
         PilotAdmissionHold::StaleAssessment(format!(
             "The latest pilot did not assess the current feasibility rules. Dispatch is held until a new assessment completes. {}",
-            crate::app::task::pilot::skip::pilot_hold_remedies(task)
+            skip::pilot_hold_remedies(task)
         ))
     })
 }
@@ -353,10 +524,10 @@ pub(crate) fn explicit_owner_host_claim_hold(
     history: &dyn Fn() -> Result<Vec<TaskHistoryEntry>, OrbitError>,
     machine_id: Option<&str>,
 ) -> Result<Option<String>, OrbitError> {
-    if crate::app::task::pilot::skip::skips_pilot(&task.tags) {
+    if skips_pilot(&task.tags) {
         return Ok(None);
     }
-    let required = crate::app::task::pilot::explicit_owner_host_criteria(&task.acceptance_criteria);
+    let required = explicit_owner_host_criteria(&task.acceptance_criteria);
     if required.is_empty() {
         return Ok(None);
     }
@@ -368,16 +539,10 @@ pub(crate) fn explicit_owner_host_claim_hold(
         return Ok(None);
     }
     let mut covered = Vec::new();
-    if let Some((_, receipt)) = crate::app::task::pilot::pilot_receipts(comments).next() {
+    if let Some((_, receipt)) = pilot_receipts(comments).next() {
         let audit = (context.audit)(receipt)?;
-        if !crate::app::task::pilot::reuse::pilot_requirements_stale(
-            task,
-            &audit,
-            receipt.operation_id,
-            history,
-        )? {
-            for owed in crate::app::task::pilot::post_deploy::requirements_from_audit(task, &audit)?
-            {
+        if !pilot_requirements_stale(task, &audit, receipt.operation_id, history)? {
+            for owed in requirements_from_audit(task, &audit)? {
                 covered.push(owed.criterion);
             }
             if let Some(hold) = audit.get("native_os_hold").filter(|value| !value.is_null()) {
@@ -402,7 +567,7 @@ pub(crate) fn explicit_owner_host_claim_hold(
     if uncovered.is_empty() {
         return Ok(None);
     }
-    let label = crate::app::task::pilot::criteria_label(&uncovered);
+    let label = criteria_label(&uncovered);
     if context.owner_machine_id.is_none() && context.workspace_owner_machine_id.is_none() {
         return Ok(Some(format!(
             "Owner-host requirement: {label} explicitly requires execution or \

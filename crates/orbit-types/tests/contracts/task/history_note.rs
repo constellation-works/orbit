@@ -79,15 +79,22 @@ fn finding_verified_shows_verdict() {
 }
 
 #[test]
-fn digest_words_are_stripped_and_long_summaries_bounded() {
+fn digest_words_are_stripped_before_clipping() {
     let note = json!({
-        "summary": format!("{} sha256:abc {}", "word ".repeat(30), SHA),
-        "code": "E1",
+        "summary": format!("before sha256:abc middle {DIGEST} after"),
     });
     let summary = history_note_summary(&note.to_string());
+
+    assert_eq!(summary, "before middle after");
+}
+
+#[test]
+fn long_summaries_are_bounded_with_ellipsis() {
+    let note = json!({"summary": "word ".repeat(30)});
+    let summary = history_note_summary(&note.to_string());
+
     assert!(summary.ends_with('…'));
     assert_eq!(summary.chars().count(), 76);
-    assert!(!summary.contains("sha256"));
 }
 
 #[test]

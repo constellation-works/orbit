@@ -109,7 +109,7 @@ pub struct Host {
     /// When an `--auto-fix` drain last found each pull request it may repair
     /// out of run without a blocker, so a pass does not ask the forge again
     /// before the recheck interval. Held in this process; shared by clones.
-    pub(crate) pr_repair_checks: PrRepairChecks,
+    pub(crate) clean_pr_repair_checks: PrRepairChecks,
     // Declared last so the probes stop before the stores below close.
     stored: Arc<Stored>,
 }
@@ -136,7 +136,7 @@ impl Host {
             browser_kit_home,
             claim_known_red_budget: Duration::from_secs(600),
             validated_trees: Arc::default(),
-            pr_repair_checks: Arc::default(),
+            clean_pr_repair_checks: Arc::default(),
             stored: Arc::new(stored),
         }
     }
@@ -160,3 +160,6 @@ impl Host {
         self
     }
 }
+
+#[cfg(test)]
+mod tests;

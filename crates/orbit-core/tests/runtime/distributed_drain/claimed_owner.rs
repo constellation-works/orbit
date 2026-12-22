@@ -635,6 +635,38 @@ fn agent_input_cannot_select_host_updates_or_escape_the_worker_allowlist() {
             .iter()
             .any(|entry| entry.note.as_deref() == Some("host-owned note"))
     );
+    // PR evidence reservations must survive the host-only worker route.
+    // A replay reads the owner's history before spending another turn.
+    let host = orbit_core::test_support::EngineHost::new(&leaf.bound);
+    let turn = orbit_types::task::TaskDecision::PrEvidenceFollowup(
+        orbit_types::workflow::PrEvidenceFollowup {
+            run_id: binding.bound_run_id.clone(),
+            outcome: orbit_types::workflow::PrEvidenceOutcome::Requested,
+            fields: String::new(),
+            sections: Default::default(),
+        },
+    );
+    let event = orbit_types::workflow::PR_EVIDENCE_FOLLOWUP_EVENT;
+    host.apply_task_automation_update(
+        &leaf.task,
+        orbit_engine::TaskAutomationUpdate {
+            append_history: vec![
+                orbit_types::task::TaskHistoryEntry::new(Utc::now(), "system", event)
+                    .with_decision(Some(turn.clone()))
+                    .with_note(Some("Requested fields".into())),
+            ],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(
+        host.get_task_history(&leaf.task)
+            .unwrap()
+            .iter()
+            .any(|entry| entry.by == "system"
+                && entry.event == event
+                && entry.decision.as_ref() == Some(&turn))
+    );
     let task = RunLifecycle::update_task_from_activity(
         &orbit_core::test_support::EngineHost::new(&leaf.bound),
         &leaf.task,

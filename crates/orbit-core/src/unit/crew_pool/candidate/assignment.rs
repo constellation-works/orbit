@@ -11,9 +11,11 @@ use super::pool::{capture_auto_crew_pools, complexity_pool_candidates};
 use crate::app::task;
 use crate::app::task::{CreationCrewAssignment, CrewCandidate};
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::run_input::non_empty;
 use crate::unit::crew_pool::admission::task_crew_has_admitted_delivery;
+use crate::unit::crew_pool::auto_effort::creation_auto_effort_subject;
 use crate::unit::crew_pool::auto_effort::reresolve_auto_candidates;
 use crate::unit::crew_pool::draw::{
     permitted_candidates, random_crew_ticket, weighted_candidates, weighted_draw,
@@ -22,6 +24,7 @@ use crate::unit::crew_pool::pool::PoolHost;
 use crate::unit::crew_pool::purpose::purpose_pool_candidates;
 use crate::unit::crew_pool::purpose::task_crew_purpose;
 use crate::unit::crew_pool::task_type::{task_type_pool_route, type_pool_candidates};
+use crate::unit::host_label::{effective_task_host_labels, label_carrier_oses};
 
 /// Recover legacy assignment provenance only from the latest assignment
 /// that names the current crew. Missing evidence preserves an explicit pin.
@@ -54,14 +57,14 @@ pub(crate) fn task_crew_source(rt: &Stored, task: &Task) -> Result<Option<CrewSo
 /// deliveries keep their admitted crew and source; a later fresh admission
 /// evaluates the edited classification independently.
 pub(crate) fn rerate_task_crew(
-    rt: &Host,
+    runtime: &Run,
     task: &mut Task,
     complexity: Option<TaskComplexity>,
 ) -> Result<Option<TaskHistoryEntry>, OrbitError> {
+    let rt = runtime.host();
     // A task assigned to a human crew keeps it: no re-rate draws it onto
     // an agent.
-    if rt.is_human_crew(task.crew.as_deref()) || task_crew_has_admitted_delivery(rt.stored(), task)?
-    {
+    if rt.is_human_crew(task.crew.as_deref()) {
         return Ok(None);
     }
     let Some(source) = task_crew_source(rt.stored(), task)? else {
@@ -84,7 +87,8 @@ pub(crate) fn rerate_task_crew(
     } else {
         target.as_ref() == Some(&source)
     };
-    if unchanged {
+    let tier_change = complexity_changed && complexity.is_some_and(|tier| tier.is_assessed());
+    if unchanged || task_crew_has_admitted_delivery(runtime, task, tier_change)? {
         return Ok(None);
     }
     let before = CrewAssignmentState::new(task.crew.clone(), Some(source.clone()));
@@ -175,10 +179,7 @@ pub(crate) fn creation_crew_assignment(
     }
     // A `<crew>@auto` member resolves from the tier and footprint this
     // write leaves the task with; admission resolves it again.
-    let subject = crate::unit::crew_pool::auto_effort::creation_auto_effort_subject(
-        complexity,
-        context_files,
-    );
+    let subject = creation_auto_effort_subject(complexity, context_files);
     if let Some(purpose) = task_crew_purpose(tags)
         && let Some((candidates, _)) = purpose_pool_candidates(rt, purpose, false)?
     {
@@ -196,8 +197,7 @@ pub(crate) fn creation_crew_assignment(
             source,
         }));
     }
-    let required =
-        crate::unit::host_label::effective_task_host_labels(rt.base(), tags, requires_labels);
+    let required = effective_task_host_labels(rt.base(), tags, requires_labels);
     let task_os = label_narrowed_os(rt.stored(), TaskOsRequirement::from_tags(tags), &required);
     if let Some(route) = task_type_pool_route(rt, complexity, tags, context_files)
         && let Some((candidates, _)) =
@@ -271,7 +271,7 @@ fn label_narrowed_os(
     task_os: TaskOsRequirement,
     requires_labels: &[String],
 ) -> TaskOsRequirement {
-    let Some(carriers) = crate::unit::host_label::label_carrier_oses(rt, requires_labels) else {
+    let Some(carriers) = label_carrier_oses(rt, requires_labels) else {
         return task_os;
     };
     if !task_os.invalid.is_empty() {

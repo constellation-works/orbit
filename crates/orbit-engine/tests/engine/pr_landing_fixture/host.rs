@@ -59,6 +59,8 @@ pub(super) struct DeliveryHost {
     /// Task-history events whose automation writes this host refuses.
     pub(super) fail_history_events: Mutex<Vec<String>>,
     pub(super) before_merge: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    pub(super) before_validation: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    pub(super) before_push: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     pub(super) artifacts: Mutex<BTreeMap<(String, String), Vec<u8>>>,
     pub(super) artifact_creators: Mutex<BTreeMap<(String, String), String>>,
     releases: Mutex<Vec<ReviewReleaseRequest>>,
@@ -82,6 +84,8 @@ pub(super) struct DeliveryHost {
     probes: Mutex<Vec<(String, Option<String>, PathBuf)>>,
     /// The OS this host runs implementers on [ORB-15587].
     os: Mutex<Option<EvidenceHostOs>>,
+    /// Recorded `pr.create` payloads sent through the private VCS boundary.
+    pr_create_payloads: Mutex<Vec<Value>>,
     /// The workspace's PR settings and delivery conventions.
     pub(super) pr_config: Mutex<orbit_engine::PrConfig>,
     completion_hold_rules: Mutex<Vec<orbit_types::workflow::CompletionHoldRule>>,
@@ -169,6 +173,10 @@ impl DeliveryHost {
 
     pub(super) fn failure_checkpoints(&self) -> Vec<(String, String, Value)> {
         locked(&self.failure_checkpoints).clone()
+    }
+
+    pub(super) fn pr_create_payloads(&self) -> Vec<Value> {
+        locked(&self.pr_create_payloads).clone()
     }
 
     pub(super) fn scripted_input(&self, action: &str) -> Value {

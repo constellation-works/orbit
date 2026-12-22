@@ -59,7 +59,7 @@ Pick the subject, then open its page. Every page in this folder is listed once.
 | Crews and providers | [Provider capabilities and executor settings](31-provider-capabilities.md) | MCP registration, executor OS targets, pilot source inspection, image input and audit labels |
 | Running agents safely | [Sandbox configuration](09-sandbox.md) | What the worker sandboxes allow: shared Cargo caches and macOS pseudo-ttys |
 | Running agents safely | [Execution configuration](10-execution.md) | `[execution]`: the agent subprocess, its environment and provider credentials |
-| Upkeep and extras | [Operational settings and limits](13-operations.md) | Housekeeping, operator acts (`[acts]`), failing-job warnings, fixed limits, the security sweep and resident consensus |
+| Upkeep and extras | [Operational settings and limits](13-operations.md) | Housekeeping, operator acts (`[acts]`), failing-job warnings, fixed limits and the security sweep |
 | Upkeep and extras | [Host-health configuration](29-host-health.md) | The weekly `host-health` auto-task: schedule, collection, service discovery, findings and artifacts |
 | Upkeep and extras | [Experiments, workspace seeding, and plugins](14-extensions.md) | Experiments, workspace seeding, plugins and run bindings |
 | Errors | [Validation and errors](15-validation.md) | Config load errors, deprecated keys and how to fix each |
@@ -114,7 +114,6 @@ Each kind of value layers in its own way.
 
 - **Tables** layer down to individual settings.
 - **Scalars and arrays** replace the global value.
-- **`[consensus.tools]` and `[consensus.decisions]`** are the exception. Their entries layer by selector or decision tag. A workspace assignment replaces that entry's global list, and unrelated entries from both files remain.
 - **Named crews** layer by crew name and field. A workspace `[crews.sol]` holding only `model = "gpt-6-astra"` overrides that one field of the global `sol` crew. A crew is a named provider and model; see [Crews and crew selection](06-crews.md).
 
 ### Security keys do not inherit
@@ -152,7 +151,7 @@ It then reports the `plugin-enablement` check, plus a `runtime` row saying no ot
 
 | Ship mode | `review.timing` | `workflow.purpose_crews.pre_landing_review` |
 |---|---|---|
-| `pr` | `before_landing`, when at least one of `luna`, `haiku` and `muse-spark` is enabled in the effective host and workspace config | The enabled members of `luna`, `haiku` and `muse-spark` |
+| `pr` | `before_landing`, when at least one of `luna`, `haiku` and `muse-ember` is enabled in the effective host and workspace config | The enabled members of `luna`, `haiku` and `muse-ember` |
 | `pr`, with none of the three enabled | `off`, set explicitly | Empty. Init never substitutes a costlier reviewer |
 | `local` | `off`, because before-landing review needs the PR route | Not seeded |
 

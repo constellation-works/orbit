@@ -75,6 +75,7 @@ pub mod test_support {
     pub use crate::claim::fallback_hook::with_repair_owner_fallback_elapsed;
     pub use crate::repository::recovery_authority::seed_legacy_authority_certificate;
     pub use crate::repository::task_bundle::lock_timeout_hook::with_task_commit_lock_timeout;
+    pub use crate::store::before_write_hook::with_change_before_next_write;
 
     /// Snapshot of thread-local store diagnostic counters on one thread, used
     /// to carry worker-thread counts back to a calling thread.
@@ -200,8 +201,10 @@ pub mod test_support {
 
     /// Arm the next `PendingWriteGuard::finish` on `bundle_dir` to run `hook`.
     ///
-    /// `finish` marks the guard committed, runs the hook, then removes
-    /// `.pending-write.yaml`. The hook therefore always sees the journal on disk.
+    /// `finish` commits the write (a write that did not publish a changed
+    /// envelope moves its journal's phase to committed), runs the hook, then
+    /// stores the write's receipt and removes `.pending-write.yaml`. The hook
+    /// therefore always sees the journal on disk.
     ///
     /// The arm is thread-local: only a `finish` on the calling thread can take
     /// it. The supplied `bundle_dir` is canonicalized when arming, falling back
@@ -213,10 +216,10 @@ pub mod test_support {
     /// thread replaces an arm that has not fired, dropping that hook unrun.
     ///
     /// A matching finish does not guarantee an envelope rewrite. `finish` also
-    /// runs while `task.yaml` still holds its pre-image: when the expected-status
-    /// check fails in `write_task_history`, and on the no-publish branches of
-    /// `write_task_history` and `update_task_document`. A hook that must observe
-    /// the post-rename state has to check the envelope bytes itself.
+    /// runs while `task.yaml` still holds its pre-image, on the no-publish
+    /// branches of `write_task_history` and `update_task_document`. A hook that
+    /// must observe the post-rename state has to check the envelope bytes
+    /// itself.
     pub fn pause_next_pending_write_finish(
         bundle_dir: std::path::PathBuf,
         hook: impl FnOnce() + 'static,
@@ -224,6 +227,27 @@ pub mod test_support {
         crate::driver::file::task_bundle::bundle_io::pending_finish_checkpoint::set(
             bundle_dir, hook,
         );
+    }
+
+    /// Run `operation` with the next initial-artifact blob write during task
+    /// bundle creation failing once (optionally only when the artifact path
+    /// equals `path`), before the bundle is published or registered.
+    ///
+    /// The arm is cleared when `operation` returns, including on panic.
+    pub fn with_next_initial_artifact_write_failure<T>(
+        path: Option<&str>,
+        operation: impl FnOnce() -> T,
+    ) -> T {
+        use crate::driver::file::task_bundle::bundle_io::initial_artifact_write_fault;
+        initial_artifact_write_fault::set(path.map(str::to_string));
+        struct Clear;
+        impl Drop for Clear {
+            fn drop(&mut self) {
+                initial_artifact_write_fault::clear();
+            }
+        }
+        let _clear = Clear;
+        operation()
     }
 }
 
@@ -264,17 +288,20 @@ pub use driver::file::policy_def_store::PolicyDefDirs;
 pub use driver::file::session_log_store::SessionLogDir;
 pub use driver::file::task_bundle::bundle_io::is_unpublished_stub;
 pub use driver::file::workspace_binding::workspace_id_for_orbit_dir;
+pub use driver::sqlite::commit_step::AuditStepScope;
 pub use driver::sqlite::host::connection::Store;
 pub(crate) use driver::sqlite::host::connection::StoreTx;
 pub use file_store::{AutoTaskStore, FileSnapshot, FileStore, FileTx};
 pub use repository::admission_load::AdmissionLoadRepository;
-pub use repository::audit::{AuditEventRepository, V2AuditRepository};
+pub use repository::audit::{
+    AuditCallKeyRepository, AuditEventRepository, AuditReservationRepository, AuditStepRepository,
+    CallerReportRepository, V2AuditRepository,
+};
 pub use repository::auto_task::AutoTaskWriteRepository;
 pub use repository::automation::AutomationRepository;
 pub use repository::backlog_forecast::BacklogForecastRepository;
 pub use repository::codebase_fact::{AgentFactRepository, CodebaseFactRepository};
 pub use repository::condition::ConditionRepository;
-pub use repository::consensus_lease::ConsensusLease;
 pub use repository::drain_intent::DrainIntentRepository;
 pub use repository::executor_def::{ExecutorDefDirStamp, ExecutorDefRepository};
 pub use repository::experiment::{ExperimentAssignmentRepository, ExperimentRepository};
@@ -283,7 +310,6 @@ pub use repository::incident::IncidentRepository;
 pub use repository::invocation::InvocationRepository;
 pub use repository::job_run::JobRunRepository;
 pub use repository::landed_diff::LandedDiffRepository;
-pub use repository::lease_notice::LeaseNoticeRepository;
 pub use repository::local_pull::LocalPullRepository;
 pub use repository::notice::NoticeRepository;
 pub use repository::plugin::PluginRepository;

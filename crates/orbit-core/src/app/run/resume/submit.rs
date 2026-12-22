@@ -1,20 +1,24 @@
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_types::record::OrbitEvent;
-use orbit_types::task::{NO_AUTO_APPROVE_TAG, NO_DRAIN_TAG, TaskHistoryEntry, TaskStatus};
+use orbit_types::task::{
+    NO_AUTO_APPROVE_TAG, NO_DRAIN_TAG, TaskDecision, TaskHistoryEntry, TaskStatus,
+};
 use orbit_types::workflow::{
-    DeliveryRefusal, current_completion_hold, pr_completion_has_merge_provenance,
+    DeliveryRefusal, MERGE_QUOTA_RECOVERY_EVENT, MergeQuotaRecoveryRecord, current_completion_hold,
+    pr_completion_has_merge_provenance,
 };
 use serde_json::{Value, json};
 
 use super::ResumePlan;
 use super::{plan_completion_repair_resume, plan_job_run_resume};
+use crate::app::run::held_refusal;
+use crate::app::run::reconcile_stale_job_runs;
+use crate::app::run::submit_persisted_pipeline_run;
 use crate::app::run::{PipelineInvokeResult, PipelineSubmission, SubmittedDefinition};
 use crate::app::task::{self, SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams, TaskRecords};
 use crate::runtime::Run;
 use crate::runtime::Stored;
-
-pub(crate) const MERGE_QUOTA_RECOVERY_EVENT: &str = "pr_merge_quota_recovered";
 
 pub(crate) struct MergeQuotaRecovery {
     pub(crate) task_id: String,
@@ -35,15 +39,17 @@ impl MergeQuotaRecovery {
         resumed_run_id: &str,
     ) -> Result<(), OrbitError> {
         rt.ensure_coordination_task_write_permitted()?;
-        let note = json!({
-            "pr_number": self.pr_number,
-            "source_run_id": source_run_id,
-            "resumed_run_id": resumed_run_id,
-            "reset_epoch_seconds": self.reset_epoch_seconds,
-            "reset_at": self.reset_at,
-            "attempt": self.attempt,
-            "drain_run_id": self.drain_run_id,
-        });
+        let record = MergeQuotaRecoveryRecord {
+            pr_number: self.pr_number.clone(),
+            source_run_id: source_run_id.to_string(),
+            resumed_run_id: resumed_run_id.to_string(),
+            reset_epoch_seconds: self.reset_epoch_seconds,
+            reset_at: self.reset_at,
+            attempt: self.attempt,
+            drain_run_id: self.drain_run_id.clone(),
+        };
+        // Older readers decode the note, so it keeps the record's JSON.
+        let note = serde_json::to_string(&record).map_err(std::io::Error::other)?;
         rt.stores()
             .tasks()
             .with_task_write_lock(&self.task_id, &mut || {
@@ -76,7 +82,10 @@ impl MergeQuotaRecovery {
                                     SYSTEM_ACTOR_LABEL,
                                     MERGE_QUOTA_RECOVERY_EVENT,
                                 )
-                                .with_note(Some(note.to_string())),
+                                .with_note(Some(note.clone()))
+                                .with_decision(Some(
+                                    TaskDecision::MergeQuotaRecovery(record.clone()),
+                                )),
                             ],
                             ..Default::default()
                         },
@@ -239,8 +248,7 @@ fn prepare_checkpoint_resume(
     mut plan: ResumePlan,
     recovery: Option<MergeQuotaRecovery>,
 ) -> Result<ResumePlan, OrbitError> {
-    let quota_held =
-        crate::app::run::held_refusal(&plan.source) == Some(DeliveryRefusal::MergeQuotaUnsent);
+    let quota_held = held_refusal(&plan.source) == Some(DeliveryRefusal::MergeQuotaUnsent);
     if let Some(recovery) = recovery {
         if !quota_held
             || plan.checkpoint_batch_id.as_deref() != Some(&recovery.batch_id)
@@ -300,11 +308,11 @@ pub(super) fn submit_planned_resume(
     // Settle orphans first: a lineage run whose worker died (a host reboot)
     // still reads as running and would otherwise refuse the resume that
     // exists to recover it.
-    crate::app::run::reconcile_stale_job_runs(rt, Some(&job_id))?;
+    reconcile_stale_job_runs(rt, Some(&job_id))?;
     let pinned = plan.pinned_definition.clone();
     let input = plan.input.clone();
     match &pinned {
-        Some(pinned) => crate::app::run::submit_persisted_pipeline_run(
+        Some(pinned) => submit_persisted_pipeline_run(
             rt,
             PipelineSubmission {
                 definition: SubmittedDefinition::Snapshot {
@@ -315,7 +323,7 @@ pub(super) fn submit_planned_resume(
                 ..PipelineSubmission::catalog(&job_id, input, actor)
             },
         ),
-        None => crate::app::run::submit_persisted_pipeline_run(
+        None => submit_persisted_pipeline_run(
             rt,
             PipelineSubmission {
                 resume: Some(plan),

@@ -77,7 +77,7 @@
   .fleet-host-card .fleet-facts, .fleet-card-health { grid-column: 1 / -1; }
 }
 @media (max-width: 600px) {
-  .fleet-layout { padding: var(--space-16); }
+  .fleet-layout { padding-block: var(--space-16); }
   .fleet-work-row.settings-btn, .fleet-work-row { grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-8); }
   .fleet-work-row > span:nth-child(2) { grid-column: 1; grid-row: 2; color: var(--fg-mute); }
   .fleet-work-row > .fleet-state { grid-column: 2; grid-row: 1; }
@@ -121,16 +121,15 @@
 .fleet-pull-receipt > .info-hint { position: absolute; top: -12px; right: -10px; margin: 0; }
 
 /* Tabs: page-level banners and the unreachable notice sit above the strip. */
-.fleet-tabs { padding: 0 0 var(--space-8); border-bottom: 1px solid var(--border); overflow: hidden; flex-wrap: nowrap; }
-.fleet-tabs .subtab { display: inline-flex; align-items: center; gap: var(--space-6); white-space: nowrap; flex: none; }
+.fleet-tabs { flex-wrap: nowrap; }
 .fleet-tab-count { color: var(--fg-mute); }
 /* hosts.js sets data-fit from the strip's own overflow, never a fixed width. */
 .fleet-tabs:is([data-fit="short"], [data-fit="min"]) .fleet-tab-long,
 .fleet-tabs[data-fit="min"] .fleet-tab-count.plain { display: none; }
-.fleet-tabs[data-fit="min"] .subtab { padding-inline: var(--space-8); }
-.fleet-tabs .subtab[data-reveal]:not([data-reveal-dismissed]):is(:hover, :focus)::after { content: attr(data-reveal); position: fixed; top: var(--fleet-reveal-top); right: var(--fleet-reveal-right); z-index: 20; max-width: calc(100vw - 2 * var(--space-8)); padding: var(--space-4) var(--space-8); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--bg-control); color: var(--fg-soft); font: 400 var(--text-sm)/1.4 var(--font-sans); white-space: normal; pointer-events: none; }
+.fleet-tabs[data-fit="min"] .band-tab { padding-inline: var(--space-8); }
+.fleet-tabs .band-tab[data-reveal]:not([data-reveal-dismissed]):is(:hover, :focus)::after { content: attr(data-reveal); position: fixed; top: var(--fleet-reveal-top); right: var(--fleet-reveal-right); z-index: 20; max-width: calc(100vw - 2 * var(--space-8)); padding: var(--space-4) var(--space-8); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--bg-control); color: var(--fg-soft); font: 400 var(--text-sm)/1.4 var(--font-sans); white-space: normal; pointer-events: none; }
 /* A pointer reveal and a keyboard-focus reveal on different tabs would draw over each other, both anchored to their tab's right edge. The focused bubble drops one bubble (line, padding and border) and a 4px gap, so both stay readable. */
-.fleet-tabs:has(.subtab[data-reveal]:not([data-reveal-dismissed]):hover) .subtab[data-reveal]:not([data-reveal-dismissed]):focus:not(:hover)::after { top: calc(var(--fleet-reveal-top) + 1lh + 3 * var(--space-4) + 2px); }
+.fleet-tabs:has(.band-tab[data-reveal]:not([data-reveal-dismissed]):hover) .band-tab[data-reveal]:not([data-reveal-dismissed]):focus:not(:hover)::after { top: calc(var(--fleet-reveal-top) + 1lh + 3 * var(--space-4) + 2px); }
 .fleet-panel { display: grid; gap: var(--space-24); min-width: 0; }
 .fleet-down-notice { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-8); padding: var(--space-8) var(--space-12); border: 1px solid var(--danger-line); border-radius: var(--radius); background: var(--danger-wash); color: var(--fg-soft); font-size: var(--text-sm); }
 .fleet-down-lead { color: var(--danger-fg); font-weight: 500; }

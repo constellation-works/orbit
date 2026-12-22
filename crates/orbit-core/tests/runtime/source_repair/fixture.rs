@@ -319,6 +319,7 @@ impl Fixture {
         drained: bool,
         extra: ConfigExtra,
     ) -> Self {
+        crate::scenarios::require_isolated_mutable_fixture("source_repair::Fixture::build_shaped");
         let ConfigExtra {
             workflow: workflow_extra,
             crews: crews_extra,
@@ -590,7 +591,7 @@ impl Fixture {
     /// The refusal a deterministic action returns instead of a result.
     pub(super) fn action_error(&self, name: &str, input: Value) -> String {
         execute_deterministic_action(
-            &orbit_core::test_support::EngineHost::new(&self.runtime),
+            &self.action_host(name, &input),
             name,
             &json!({}),
             &input,
@@ -600,6 +601,28 @@ impl Fixture {
         )
         .expect_err(name)
         .to_string()
+    }
+
+    fn action_host(&self, name: &str, input: &Value) -> orbit_core::test_support::EngineHost<'_> {
+        let host = orbit_core::test_support::EngineHost::new(&self.runtime);
+        // A resumed delivery keeps the checkout owner's job_run_id.
+        // The dispatcher supplies the executing worker separately as run_id.
+        if matches!(
+            name,
+            "git_commit"
+                | "git_rebase"
+                | "git_push"
+                | "pr_failure_handoff"
+                | "pr_open"
+                | "pr_complete"
+        ) && let Some(id) = input
+            .get("run_id")
+            .or_else(|| input.get("job_run_id"))
+            .and_then(Value::as_str)
+        {
+            return host.with_run_id(id);
+        }
+        host
     }
 
     /// Admit final recovery on this fixture's runtime: give it a crew pool
@@ -873,7 +896,7 @@ impl Fixture {
                 .unwrap()
         } else {
             execute_deterministic_action(
-                &orbit_core::test_support::EngineHost::new(&self.runtime),
+                &self.action_host(name, &input),
                 name,
                 &json!({}),
                 &input,
@@ -944,7 +967,11 @@ fn a_published_review_stays_in_its_own_checkout_and_remote() {
     drop(first);
     let second = Fixture::new();
     assert_eq!(branch, second.branch, "both copy one template");
-    assert_ne!(published, second.head);
+    assert_ne!(
+        published,
+        git(&second.repo, &["rev-parse", "HEAD"]),
+        "an earlier fixture's commit reached the next checkout"
+    );
     assert_eq!(
         origin_head(&second),
         second.head,

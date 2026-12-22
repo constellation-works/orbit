@@ -763,7 +763,7 @@ fn supported_local_contracts_commit_candidates() {
         }
         if scope == "all" {
             let output = orbit_engine::execute_deterministic_action(
-                &orbit_core::test_support::EngineHost::new(runtime),
+                &orbit_core::test_support::EngineHost::new(runtime).with_run_id(&run.run_id),
                 "git_commit",
                 &json!({}),
                 &input,
@@ -820,7 +820,7 @@ fn supported_local_contracts_commit_candidates() {
         if scope == "per_task" {
             let before = git(&fixture.repo, &["rev-parse", "HEAD"]);
             let error = orbit_engine::execute_deterministic_action(
-                &orbit_core::test_support::EngineHost::new(runtime),
+                &orbit_core::test_support::EngineHost::new(runtime).with_run_id(&run.run_id),
                 "git_commit",
                 &json!({}),
                 &json!({

@@ -1,5 +1,6 @@
 use super::rollup::*;
 use super::*;
+use crate::app::codebase::regression::summary;
 
 #[derive(Default)]
 pub(in crate::app::codebase) struct RegressionRow<'a> {
@@ -217,7 +218,7 @@ pub(in crate::app::codebase) fn regressions(facts: &CodebaseFacts, params: &Para
             "attribution": "sites",
             "unsited": { "tasks": unsited_tasks, "links": unsited_links },
         }),
-        crate::app::codebase::regression::summary(facts, params),
+        summary(facts, params),
     )
 }
 

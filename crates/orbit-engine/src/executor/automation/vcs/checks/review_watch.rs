@@ -17,7 +17,7 @@ use super::log::job_log;
 use super::read_wait::ThrottledRead;
 use crate::context::HostEnvironment;
 use crate::executor::automation::read_throttle::{read_not_before, rfc3339_ms};
-use crate::executor::automation::vcs::completion_deadline::now_ms;
+use crate::executor::automation::vcs::operations::completion_deadline::now_ms;
 
 /// The class deciding a watched pull request's failed checks, with the
 /// landing's wording of every failed job.

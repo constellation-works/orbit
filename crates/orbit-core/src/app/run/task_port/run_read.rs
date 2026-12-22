@@ -11,6 +11,26 @@ use serde_json::{Map, Value};
 use std::collections::HashMap;
 
 use super::TaskPort;
+#[cfg(unix)]
+use crate::app::run::active_cancellation_request;
+use crate::app::run::delivery_attention;
+use crate::app::run::delivery_attention_map;
+use crate::app::run::escalation_triage_eligibility_json;
+use crate::app::run::get_job_run_backend;
+use crate::app::run::handed_back_hold;
+use crate::app::run::held_refusal;
+use crate::app::run::job_run_stage;
+use crate::app::run::job_run_worktree;
+use crate::app::run::local_run_branches;
+use crate::app::run::newest_delivery_run;
+use crate::app::run::newest_single_task_delivery_run;
+use crate::app::run::observe_task_delivery;
+use crate::app::run::pr_auto_fix_spent;
+use crate::app::run::read_run_state;
+use crate::app::run::read_run_state_json;
+use crate::app::run::read_run_states_exact;
+use crate::app::run::show_job_run_observed;
+use crate::app::run::why_stuck::attach_why_stuck;
 use crate::app::run::{RunOwnerLiveness, run_owner_liveness, running_run_has_verified_owner};
 use crate::app::task::{
     DeliveryAttentionRead, DeliveryCompletion, TaskPageRunReads, TaskRow, TaskRunReadPort,
@@ -18,7 +38,7 @@ use crate::app::task::{
 
 impl TaskRunReadPort for TaskPort<'_> {
     fn observed_job_run(&self, run_id: &str) -> Result<JobRun, OrbitError> {
-        crate::app::run::show_job_run_observed(self.0.stored(), run_id)
+        show_job_run_observed(self.0.stored(), run_id)
     }
 
     fn run_owner_verified(&self, run: &JobRun) -> bool {
@@ -32,11 +52,8 @@ impl TaskRunReadPort for TaskPort<'_> {
     fn run_cancellation_pending(&self, run_id: &str) -> Result<bool, OrbitError> {
         #[cfg(unix)]
         {
-            crate::app::run::active_cancellation_request(
-                self.0.stored().stores().host_store(),
-                run_id,
-            )
-            .map(|request| request.is_some())
+            active_cancellation_request(self.0.stored().stores().host_store(), run_id)
+                .map(|request| request.is_some())
         }
         #[cfg(not(unix))]
         {
@@ -46,18 +63,18 @@ impl TaskRunReadPort for TaskPort<'_> {
     }
 
     fn stored_job_run(&self, run_id: &str) -> Result<Option<JobRun>, OrbitError> {
-        crate::app::run::get_job_run_backend(self.0.stored(), run_id)
+        get_job_run_backend(self.0.stored(), run_id)
     }
 
     fn stored_run_state(&self, run_id: &str) -> Result<Option<PipelineState>, OrbitError> {
-        crate::app::run::read_run_state(self.0.stored(), run_id)
+        read_run_state(self.0.stored(), run_id)
     }
 
     fn stored_run_states_exact(
         &self,
         run_ids: &[String],
     ) -> Result<HashMap<String, Option<PipelineState>>, OrbitError> {
-        crate::app::run::read_run_states_exact(self.0.stored(), run_ids)
+        read_run_states_exact(self.0.stored(), run_ids)
     }
 
     fn delivery_observation(
@@ -65,12 +82,11 @@ impl TaskRunReadPort for TaskPort<'_> {
         task_id: &str,
         run_id: Option<&str>,
     ) -> Result<RunDeliveryObservation, OrbitError> {
-        crate::app::run::observe_task_delivery(self.0, task_id, run_id)
+        observe_task_delivery(self.0, task_id, run_id)
     }
 
     fn delivery_completion(&self, task_id: &str) -> Result<DeliveryCompletion, OrbitError> {
-        let Some(run) = crate::app::run::newest_single_task_delivery_run(self.0.stored(), task_id)?
-        else {
+        let Some(run) = newest_single_task_delivery_run(self.0.stored(), task_id)? else {
             return Ok(DeliveryCompletion::NotAuthorized);
         };
         let authorized = run
@@ -91,7 +107,7 @@ impl TaskRunReadPort for TaskPort<'_> {
                     .jobs()
                     .get_job_run(&run.run_id)?
                     .as_ref()
-                    .and_then(crate::app::run::held_refusal);
+                    .and_then(held_refusal);
                 // [ORB-26389] A held run never merges on the hold's own
                 // missing evidence: a later read must show a required check
                 // passed on the head, not merely none failed or pending. A
@@ -99,7 +115,7 @@ impl TaskRunReadPort for TaskPort<'_> {
                 // whose read reports none required) reads as no blocker at
                 // all, which merged a held pull request before its CI ran.
                 needs_passed_check = true;
-                refusal.is_some_and(crate::app::run::handed_back_hold)
+                refusal.is_some_and(handed_back_hold)
             }
             _ => false,
         };
@@ -115,7 +131,7 @@ impl TaskRunReadPort for TaskPort<'_> {
     }
 
     fn delivery_run_authorized_completion(&self, task_id: &str) -> Result<bool, OrbitError> {
-        let Some(run) = crate::app::run::newest_delivery_run(self.0.stored(), task_id)? else {
+        let Some(run) = newest_delivery_run(self.0.stored(), task_id)? else {
             return Ok(false);
         };
         let live = matches!(
@@ -136,12 +152,13 @@ impl TaskRunReadPort for TaskPort<'_> {
         history: &[TaskHistoryEntry],
         pr_number: &str,
     ) -> Result<u32, OrbitError> {
-        crate::app::run::pr_auto_fix_spent(history, pr_number)
+        pr_auto_fix_spent(history, pr_number)
     }
 
     fn current_publication_run_digest(
         &self,
         task: &Task,
+        publisher: Option<&str>,
     ) -> Result<Option<blake3::Hash>, OrbitError> {
         let Some(run_id) = task.job_run_id.as_deref() else {
             return Ok(None);
@@ -162,12 +179,14 @@ impl TaskRunReadPort for TaskPort<'_> {
                 ..Default::default()
             })?;
             if (*job == workflow::TASK_PR_PIPELINE_JOB && newest.is_empty())
-                || newest.first().is_some_and(|latest| latest.run_id != run_id)
+                || newest
+                    .first()
+                    .is_some_and(|latest| latest.run_id != publisher.unwrap_or(run_id))
             {
                 return Ok(None);
             }
         }
-        let Some(state) = crate::app::run::read_run_state_json(self.0.stored(), run_id)? else {
+        let Some(state) = read_run_state_json(self.0.stored(), run_id)? else {
             return Ok(None);
         };
         let mut digest = blake3::Hasher::new();
@@ -176,16 +195,25 @@ impl TaskRunReadPort for TaskPort<'_> {
         })?;
         digest.update(&run);
         digest.update(state.as_bytes());
+        if let Some(retry) = publisher.filter(|id| *id != run_id) {
+            let Some(run) = jobs.get_job_run(retry)? else {
+                return Ok(None);
+            };
+            let Some(state) = read_run_state_json(self.0.stored(), retry)? else {
+                return Ok(None);
+            };
+            digest.update(&serde_json::to_vec(&run).map_err(|error| {
+                OrbitError::Store(format!("could not encode publication retry: {error}"))
+            })?);
+            digest.update(state.as_bytes());
+        }
         Ok(Some(digest.finalize()))
     }
 
     fn task_page_run_reads(&self, rows: &[TaskRow]) -> Result<TaskPageRunReads, OrbitError> {
         Ok(TaskPageRunReads {
-            delivery_attention: crate::app::run::delivery_attention_map(
-                self.0.host(),
-                rows.iter(),
-            )?,
-            run_branches: crate::app::run::local_run_branches(self.0.stored(), rows.iter()),
+            delivery_attention: delivery_attention_map(self.0.host(), rows.iter())?,
+            run_branches: local_run_branches(self.0.stored(), rows.iter()),
         })
     }
 
@@ -194,12 +222,12 @@ impl TaskRunReadPort for TaskPort<'_> {
         row: &TaskRow,
         detail: &mut Map<String, Value>,
     ) -> Result<(), OrbitError> {
-        if let Some(triage) = crate::app::run::escalation_triage_eligibility_json(self.0, row)? {
+        if let Some(triage) = escalation_triage_eligibility_json(self.0, row)? {
             detail.insert("escalation_triage".to_string(), triage);
         }
         // Detail-only: the stage reads the run and its audit trail, which
         // list rows never pay for.
-        match crate::app::run::job_run_stage(self.0, row) {
+        match job_run_stage(self.0, row) {
             Ok(Some(stage)) => {
                 detail.insert("job_run_stage".to_string(), stage);
             }
@@ -219,7 +247,7 @@ impl TaskRunReadPort for TaskPort<'_> {
             }
             Err(error) => return Err(error),
         }
-        if let Some(worktree) = crate::app::run::job_run_worktree(self.0.stored(), row)? {
+        if let Some(worktree) = job_run_worktree(self.0.stored(), row)? {
             detail.insert("job_run_worktree".to_string(), worktree);
         }
         Ok(())
@@ -230,14 +258,14 @@ impl TaskRunReadPort for TaskPort<'_> {
         row: &TaskRow,
         detail: &mut Map<String, Value>,
     ) -> Result<(), OrbitError> {
-        crate::app::run::why_stuck::attach_why_stuck(self.0, row, detail)
+        attach_why_stuck(self.0, row, detail)
     }
 
     fn task_row_delivery_attention(
         &self,
         row: &TaskRow,
     ) -> Result<DeliveryAttentionRead, OrbitError> {
-        crate::app::run::delivery_attention(self.0.host(), row)
+        delivery_attention(self.0.host(), row)
     }
 }
 

@@ -1,4 +1,5 @@
 use chrono::Utc;
+#[cfg(any(test, feature = "test-support"))]
 use orbit_common::OrbitError;
 use serde_json::{Map, Value, json};
 use std::time::Duration;
@@ -11,8 +12,12 @@ use super::render::{crews_json, effort_split, not_scored, round, row_json};
 use super::sample::{DRAWS, Record};
 use super::season::{DEFINITION_VERSION, RankSeasons, Season, SeasonScale};
 use super::{board, sample};
+#[cfg(feature = "test-support")]
+use crate::app::agent::api::agent_scan;
+use crate::app::agent::role::crew_label_run_identities;
 use crate::app::agent::score::REVIEW_MIN_SUPPORT;
 use crate::app::agent::{AgentFacts, MODEL_UNKNOWN, WindowBounds, role};
+#[cfg(feature = "test-support")]
 use crate::runtime::Run;
 use crate::unit::statistics;
 
@@ -26,33 +31,15 @@ pub(super) struct Scales {
 
 /// Scan, then rank implementer models for `query` with the workspace's
 /// current season, with a cache period of zero.
+#[cfg(feature = "test-support")]
 pub fn rank(rt: &Run, query: &RankQuery) -> Result<Value, OrbitError> {
     let seasons = super::season::agent_rank_seasons(rt.base())?;
     Ok(agent_rank(
-        &crate::app::agent::api::agent_scan(rt)?,
+        &agent_scan(rt)?,
         query,
         &seasons,
         Duration::ZERO,
     ))
-}
-
-/// Calibrate a new season's noise scales on the settled window of
-/// `query` and store it after the seasons on file. Returns the season.
-pub(in crate::app::agent) fn agent_rank_calibrate(
-    rt: &Run,
-    query: &RankQuery,
-) -> Result<Value, OrbitError> {
-    let seasons = agent_rank_calibration(
-        &crate::app::agent::api::agent_scan(rt)?,
-        query,
-        &super::season::agent_rank_seasons(rt.base())?,
-    )?;
-    super::season::write_agent_rank_seasons(rt.base(), &seasons)?;
-    Ok(json!({
-        "season": seasons.newest().map(Season::json),
-        "seasons_on_file": seasons.len(),
-        "definition": DEFINITION_VERSION,
-    }))
 }
 
 /// The reference sample size: the median eligible model's tasks, or the
@@ -168,7 +155,7 @@ pub fn agent_rank(
     });
     payload["execution_split"] = execution_json(&execution_board);
     payload["not_scored"] = not_scored(facts, window);
-    let labelled = crate::app::agent::role::crew_label_run_identities(facts);
+    let labelled = crew_label_run_identities(facts);
     payload["rows"] = Value::Array(
         board
             .order
@@ -204,6 +191,7 @@ pub fn agent_rank(
 /// `seasons` with a new season appended: noise scales calibrated on the
 /// settled window of `query`, numbered after the seasons on file. A live
 /// query is refused, and so is a window without implemented work.
+#[cfg(test)]
 pub(crate) fn agent_rank_calibration(
     facts: &AgentFacts,
     query: &RankQuery,

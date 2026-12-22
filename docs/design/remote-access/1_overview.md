@@ -3,7 +3,7 @@ title: "Remote Access — Overview"
 owner: codex
 created_date: 2026-07-02
 updated_date: 2026-12-06
-last_validated: 2026-12-06
+last_validated: 2026-12-17
 status: Accepted
 stage: shipped
 next: "—"

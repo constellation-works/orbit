@@ -23,6 +23,12 @@ pub(crate) struct NativePublicationIdentity {
     pub(crate) branch: String,
     /// The published head commit.
     pub(crate) head: String,
+    /// The authenticated run that published this revision.
+    pub(crate) publisher: String,
+    /// Earlier publication replaced by a host-authenticated push, if any.
+    pub(crate) replaced_head: Option<String>,
+    /// Base commit pinned by publication.
+    pub(crate) base_sha: String,
     /// The branch the pull request targets.
     pub(crate) base_branch: String,
     /// The pull request number, as recorded.

@@ -29,6 +29,14 @@ pub(crate) const WORKER_CLAIM_AUDIT: &str = "pipeline.worker.claimed";
 /// signal another process sent it.
 pub(crate) const SIGNAL_SENDER_MARKER: &str = "orbit pipeline worker terminating signal:";
 
+/// Maximum byte length of the sanitized sender cgroup written on one line.
+#[cfg(any(target_os = "linux", all(unix, test)))]
+pub(crate) const SENDER_CGROUP_MAX_BYTES: usize = 512;
+
+/// Maximum byte length of the sender `comm` written on one line.
+#[cfg(any(target_os = "linux", all(unix, test)))]
+pub(crate) const SENDER_COMM_MAX_BYTES: usize = 64;
+
 /// Reconciliation's clause for a worker nobody was seen reaping.
 pub(crate) const NO_EXIT_OBSERVED: &str = "no supervisor observed or recorded its exit status";
 
@@ -122,13 +130,42 @@ pub(crate) struct SignalSender {
     /// `/proc/<pid>/comm` while the handler ran; `None` once it was gone.
     #[serde(default)]
     pub(crate) command: Option<String>,
+    /// Unified (`0::`) entry of `/proc/<pid>/cgroup` while the handler ran;
+    /// `None` when absent, unreadable, or recorded before this field existed.
+    /// Diagnostic only: never feeds host-manager stop decisions.
+    #[serde(default)]
+    pub(crate) cgroup: Option<String>,
 }
 
 impl SignalSender {
     /// Parse one handler line after [`SIGNAL_SENDER_MARKER`]: the signal, the
     /// receiving worker's pid and the sender. `None` for a malformed line.
+    ///
+    /// Pre-change lines carry no `sender_cgroup=` field and parse with
+    /// `cgroup: None`. New lines write a sanitized single-token
+    /// `sender_cgroup=` before `sender_comm=`, so splitting at the first
+    /// `sender_comm=` preserves spaces and literal field delimiters in the
+    /// command while keeping the actual cgroup. When a crafted line carries
+    /// unsanitized bytes inside `sender_cgroup=`, splitting from the right
+    /// keeps fake delimiters out of the command and fixed numeric fields.
     pub(crate) fn parse_line(line: &str) -> Option<(i32, u32, Self)> {
         let (fields, command) = line.split_once(" sender_comm=").unwrap_or((line, ""));
+        let (fields, cgroup, command) = match fields.split_once(" sender_cgroup=") {
+            Some((head, cgroup)) if cgroup.bytes().all(is_sanitized_cgroup_byte) => {
+                (head, Some(cgroup), command)
+            }
+            Some(_) => {
+                // Crafted/unsanitized cgroup text may contain spaces or fake
+                // delimiters; split from the last `sender_comm=` so the cgroup
+                // stays contained instead of leaking into `command` or fields.
+                let (fields, command) = line.rsplit_once(" sender_comm=").unwrap_or((line, ""));
+                match fields.split_once(" sender_cgroup=") {
+                    Some((head, cgroup)) => (head, Some(cgroup), command),
+                    None => (fields, None, command),
+                }
+            }
+            None => (fields, None, command),
+        };
         let mut values = (None, None, None, None);
         for field in fields.split_whitespace() {
             match field.split_once('=') {
@@ -151,6 +188,7 @@ impl SignalSender {
                 command: Some(command.trim())
                     .filter(|command| !command.is_empty())
                     .map(str::to_string),
+                cgroup: cgroup.and_then(sanitize_cgroup),
             },
         ))
     }
@@ -166,10 +204,14 @@ impl SignalSender {
         (sent == signal && receiver == worker_pid).then_some(sender)
     }
 
-    /// `pid <pid> (uid <uid>, command '<comm>')`.
+    /// `pid <pid> (uid <uid>, command '<comm>'), cgroup '<path>'` (or `cgroup not recorded`).
     pub(crate) fn describe(&self) -> String {
+        let cgroup = self.cgroup.as_deref().map_or_else(
+            || "cgroup not recorded".to_string(),
+            |cgroup| format!("cgroup '{cgroup}'"),
+        );
         format!(
-            "pid {} (uid {}, command {})",
+            "pid {} (uid {}, command {}), {cgroup}",
             self.pid,
             self.uid,
             self.command.as_deref().map_or_else(
@@ -417,4 +459,30 @@ fn reconciled_worker_exit_clause_at_boot(
         }
         None => format!("worker exit: {clause}"),
     })
+}
+
+/// True for bytes allowed verbatim in a single sanitized cgroup token.
+fn is_sanitized_cgroup_byte(byte: u8) -> bool {
+    (0x21..0x7f).contains(&byte)
+}
+
+/// Trim surrounding whitespace and replace spaces and non-printable bytes so a
+/// parsed cgroup stays one safe diagnostic token.
+fn sanitize_cgroup(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some(
+        trimmed
+            .bytes()
+            .map(|byte| {
+                if is_sanitized_cgroup_byte(byte) {
+                    byte as char
+                } else {
+                    '_'
+                }
+            })
+            .collect(),
+    )
 }

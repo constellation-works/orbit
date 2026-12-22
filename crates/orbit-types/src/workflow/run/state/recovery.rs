@@ -21,6 +21,22 @@ pub struct FailureActivityCheckpoint {
     pub output: Value,
 }
 
+impl FailureActivityCheckpoint {
+    /// Whether this failure handoff kept the pipeline's published pull request
+    /// and preserved its candidate.
+    #[must_use]
+    pub fn keeps_pipeline_publication(&self) -> bool {
+        self.activity_name == "pr_failure_handoff"
+            && FailureHandoffDecision::from_output(&self.output)
+                .is_some_and(FailureHandoffDecision::keeps_pipeline_publication)
+            && self
+                .output
+                .get("candidate_preserved")
+                .and_then(Value::as_bool)
+                == Some(true)
+    }
+}
+
 /// The `decision` a `pr_failure_handoff` outcome records in its
 /// [`FailureActivityCheckpoint::output`].
 ///
@@ -65,6 +81,11 @@ pub enum FailureHandoffDecision {
     BlockedConflictPr,
     /// A `[BLOCKED]` PR was opened for a failed candidate.
     BlockedFailurePr,
+    /// Creating a `[BLOCKED]` PR was refused because configured required
+    /// body fields were missing or placeholder-only under
+    /// `pr.missing_required_section = "refuse"`. The candidate stays pushed
+    /// on its branch.
+    BlockedPrRefused,
     /// An adopted candidate's merge conflict was left unresolved in the
     /// worktree; nothing was committed, pushed or opened.
     BlockedAdoptionConflict,
@@ -93,6 +114,7 @@ impl FailureHandoffDecision {
             "no_candidate" => Some(Self::NoCandidate),
             "blocked_conflict_pr" => Some(Self::BlockedConflictPr),
             "blocked_failure_pr" => Some(Self::BlockedFailurePr),
+            "blocked_pr_refused" => Some(Self::BlockedPrRefused),
             "blocked_adoption_conflict" => Some(Self::BlockedAdoptionConflict),
             _ => None,
         }
@@ -119,6 +141,7 @@ impl FailureHandoffDecision {
             Self::NoCandidate => "no_candidate",
             Self::BlockedConflictPr => "blocked_conflict_pr",
             Self::BlockedFailurePr => "blocked_failure_pr",
+            Self::BlockedPrRefused => "blocked_pr_refused",
             Self::BlockedAdoptionConflict => "blocked_adoption_conflict",
         }
     }
@@ -130,6 +153,7 @@ impl FailureHandoffDecision {
         match self {
             Self::BlockedFailurePr
             | Self::BlockedConflictPr
+            | Self::BlockedPrRefused
             | Self::BlockedReviewGate
             | Self::AwaitingReviewEvidence
             | Self::IncompleteReviewTimeout

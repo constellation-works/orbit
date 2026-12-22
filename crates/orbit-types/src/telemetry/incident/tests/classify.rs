@@ -183,10 +183,17 @@ fn check_repair_and_footprint_holds_are_expected_but_forge_gaps_and_quotes_stay_
         "explicit denied status remains higher priority than a hold-shaped message"
     );
 
+    // [ORB-39178] `OrbitError::CapabilityRefused` renders `destination capability
+    // refused: ...`; recorded with failure status it is a denial, not a fault.
+    // [ORB-39216] It must lead the primary error (past dispatch/refusal
+    // wrappers) so paths or quoted errors stay unexpected.
+    let capability_refusal =
+        "destination capability refused: viewing shadow agreement requires the operator";
     for message in [
         "policy denied: operation is not permitted",
         "capability denied: required capability is missing",
         "permission denied: access is restricted",
+        capability_refusal,
     ] {
         assert_eq!(
             classify_failure(
@@ -196,6 +203,72 @@ fn check_repair_and_footprint_holds_are_expected_but_forge_gaps_and_quotes_stay_
             ),
             FailureClass::Denied,
             "a genuine denial message remains denied: {message}"
+        );
+    }
+    for wrapped in [
+        format!("execution failed: {capability_refusal}"),
+        format!("v2 job dispatch: {capability_refusal}"),
+        format!("deterministic action candidate_resume failed: {capability_refusal}"),
+        format!(
+            "execution failed: v2 job dispatch: deterministic action `candidate_validate` \
+             failed: execution failed: {capability_refusal}"
+        ),
+        format!(
+            "execution failed: deterministic action `candidate_resume` refused: \
+             {capability_refusal}"
+        ),
+        format!(
+            "execution failed: deterministic action `candidate_resume` refused: \
+             execution failed: {capability_refusal}"
+        ),
+        "Destination capability refused: viewing shadow agreement requires the operator"
+            .to_string(),
+    ] {
+        assert_eq!(
+            classify_failure(
+                "job run-pipeline-worker",
+                AuditEventStatus::Failure,
+                Some(&wrapped),
+            ),
+            FailureClass::Denied,
+            "a wrapped genuine destination capability refusal remains denied: {wrapped}"
+        );
+    }
+    for quoted in [
+        "execution failed: v2 job dispatch: deterministic action `candidate_validate` failed: \
+         execution failed: required validation 'make ci-guards' on candidate abc123 \
+         (exit 2; failed guards: unit-test-inventory (exit 1): \
+         crates/example/destination capability refused.rs:1: error). logs Base verdict: none"
+            .to_string(),
+        "execution failed: v2 job dispatch: deterministic action `candidate_validate` failed: \
+         execution failed: required validation 'make ci-guards' on candidate abc123 \
+         (exit 2; failed guards: docs-guard (exit 1): \
+         path `crates/destination capability refused.rs`: unexpected failure). \
+         logs Base verdict: none"
+            .to_string(),
+        format!(
+            "execution failed: v2 job dispatch: deterministic action `candidate_validate` \
+             failed: execution failed: required validation 'make ci-guards' on candidate abc123 \
+             (exit 2; failed guards: docs-guard (exit 1): quoted error: {capability_refusal}). \
+             logs Base verdict: none"
+        ),
+        "execution failed: plugin tool 'guard.run' exited with 1: retry after \
+         destination capability refused: upstream error"
+            .to_string(),
+        "execution failed: deterministic action `pr_complete` refused: required validation \
+         'make ci-guards' failed: destination capability refused: quoted"
+            .to_string(),
+        format!("cli subprocess exited with code 1\nstderr tail:\n{capability_refusal}"),
+        "destination capability refused while checking shadow agreement".to_string(),
+    ] {
+        assert_eq!(
+            classify_failure(
+                "job run-pipeline-worker",
+                AuditEventStatus::Failure,
+                Some(&quoted),
+            ),
+            FailureClass::Unexpected,
+            "destination capability text in a path, quote, stderr tail, or without colon stays unexpected: {quoted}"
         );
     }
 }
@@ -522,6 +595,736 @@ fn baseline_red_holds_are_expected_but_a_quoted_marker_stays_unexpected() {
             ),
             FailureClass::Unexpected,
             "a baseline-red marker quoted inside another failure stays unexpected: {quoted}"
+        );
+    }
+}
+
+#[test]
+fn decision_lookup_misses_are_expected_but_quoted_codes_stay_unexpected() {
+    // A documented decision-lookup miss renders as `{code}: {message}`.
+    let request_not_found = "request_not_found: no decision request `req-abc` in this \
+                             workspace; see `orbit decision list --all` or `orbit.decision` \
+                             with action `list` and `include_closed: true` for valid \
+                             request IDs";
+    for surface in ["orbit.decision.show", "orbit.decision"] {
+        assert_eq!(
+            classify_failure(surface, AuditEventStatus::Failure, Some(request_not_found)),
+            FailureClass::Expected,
+            "a documented decision-lookup miss is expected: {surface} {request_not_found}"
+        );
+    }
+
+    // The refusal still leads when the dispatcher wraps the action's error.
+    let dispatched = format!(
+        "execution failed: v2 job dispatch: deterministic action `decision_show` failed: \
+         execution failed: {request_not_found}"
+    );
+    assert_eq!(
+        classify_failure(
+            "orbit.decision.show",
+            AuditEventStatus::Failure,
+            Some(&dispatched),
+        ),
+        FailureClass::Expected,
+        "a dispatched decision-lookup miss is a documented miss even when its audit row has failure status"
+    );
+
+    // An unrelated failure without a lookup-miss code stays unexpected.
+    assert_eq!(
+        classify_failure(
+            "orbit.decision.show",
+            AuditEventStatus::Failure,
+            Some("database unavailable"),
+        ),
+        FailureClass::Unexpected,
+        "a decision lookup failure without the refusal code must stay unexpected"
+    );
+
+    // A failure that merely quotes a lookup-miss code inside another
+    // failure's text is not the miss.
+    let quoted = "execution failed: plugin tool 'locks.refresh' exited with 1: retry after \
+                  request_not_found: refresh worker failed";
+    assert_eq!(
+        classify_failure(
+            "orbit.decision.show",
+            AuditEventStatus::Failure,
+            Some(quoted)
+        ),
+        FailureClass::Unexpected,
+        "a quoted lookup-miss code inside another failure stays unexpected: {quoted}"
+    );
+
+    // A lookup-miss code quoted only in a generic CLI stderr tail is not the
+    // miss: classification sees the failure text before the tail.
+    let stderr_tail =
+        format!("cli subprocess exited with code 1\nstderr tail:\n{request_not_found}");
+    assert_eq!(
+        classify_failure(
+            "orbit.decision.show",
+            AuditEventStatus::Failure,
+            Some(&stderr_tail),
+        ),
+        FailureClass::Unexpected,
+        "a lookup-miss code quoted in a CLI stderr tail stays unexpected"
+    );
+}
+
+#[test]
+fn draft_pr_holds_are_expected_but_unrecognized_pr_complete_failures_stay_unexpected() {
+    // [ORB-38649] A draft-PR hold parks the run (`delivery_pr_draft`); the
+    // audit row keeps the refusal text, not the typed code.
+    let draft_hold = "execution failed: deterministic action `pr_complete` refused: \
+                      pr_complete: pull request #42 cannot be merged (the pull request is \
+                      still a draft); branch protection or required reviews are unsatisfied \
+                      and this run does not bypass them — the task stays in review.";
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(draft_hold),
+        ),
+        FailureClass::Expected,
+        "a draft-PR hold is a documented hold even when its audit row has failure status"
+    );
+
+    let unrecognized_hold_shape = "execution failed: deterministic action `pr_complete` refused: \
+                                   pr_complete: pull request #42 cannot be merged (transient \
+                                   forge error); the task stays in review";
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(unrecognized_hold_shape),
+        ),
+        FailureClass::Unexpected,
+        "a pr_complete refusal without a documented hold shape must stay unexpected"
+    );
+
+    // The draft fragment without the hold's `the task stays in review`
+    // marker is not the hold.
+    let draft_without_hold_marker = "execution failed: deterministic action `pr_complete` refused: \
+                                     pr_complete: pull request #42 cannot be merged (the pull \
+                                     request is still a draft); retry landing once ready";
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(draft_without_hold_marker),
+        ),
+        FailureClass::Unexpected,
+        "a draft fragment without the stays-in-review marker stays unexpected"
+    );
+
+    // A draft mention quoted outside the `pr_complete` refusal prefix is not
+    // the hold, even when it names the same draft state.
+    for quoted in [
+        "execution failed: plugin tool 'merge.run' exited with 1: pull request #42 cannot \
+         be merged (the pull request is still a draft); retry later",
+        "execution failed: deterministic action `pr_complete` failed: database unavailable \
+         (the pull request is still a draft)",
+    ] {
+        assert_eq!(
+            classify_failure(
+                "job run-pipeline-worker",
+                AuditEventStatus::Failure,
+                Some(quoted),
+            ),
+            FailureClass::Unexpected,
+            "a draft mention outside the pr_complete refusal prefix stays unexpected: {quoted}"
+        );
+    }
+}
+
+#[test]
+fn notice_invalid_field_refusals_are_expected_but_quoted_codes_stay_unexpected() {
+    // A documented notice-validation refusal renders as `{code}: {message}`.
+    let invalid_field = "notice_invalid_field: `reason` is 1 to 240 characters of single-line text";
+    for surface in ["orbit.notice.close", "orbit.notice.post"] {
+        assert_eq!(
+            classify_failure(surface, AuditEventStatus::Failure, Some(invalid_field)),
+            FailureClass::Expected,
+            "a documented notice-validation refusal is expected: {surface} {invalid_field}"
+        );
+    }
+
+    // The refusal still leads when the dispatcher wraps the action's error.
+    for wrapped in [
+        format!("execution failed: {invalid_field}"),
+        format!(
+            "execution failed: v2 job dispatch: deterministic action `notice_close` \
+             failed: execution failed: {invalid_field}"
+        ),
+    ] {
+        assert_eq!(
+            classify_failure(
+                "orbit.notice.close",
+                AuditEventStatus::Failure,
+                Some(&wrapped),
+            ),
+            FailureClass::Expected,
+            "a dispatched notice-validation refusal is expected even when its audit row has failure status: {wrapped}"
+        );
+    }
+
+    // A failure that merely quotes the code inside another failure's text is
+    // not the refusal.
+    let quoted = "execution failed: plugin tool 'locks.refresh' exited with 1: retry after \
+                  notice_invalid_field: `reason` is 1 to 240 characters of single-line \
+                  text; refresh worker failed";
+    assert_eq!(
+        classify_failure(
+            "orbit.notice.close",
+            AuditEventStatus::Failure,
+            Some(quoted)
+        ),
+        FailureClass::Unexpected,
+        "a quoted notice-validation code inside another failure stays unexpected: {quoted}"
+    );
+
+    // A code quoted only in a generic CLI stderr tail is not the refusal:
+    // classification sees the failure text before the tail.
+    let stderr_tail = format!("cli subprocess exited with code 1\nstderr tail:\n{invalid_field}");
+    assert_eq!(
+        classify_failure(
+            "orbit.notice.close",
+            AuditEventStatus::Failure,
+            Some(&stderr_tail),
+        ),
+        FailureClass::Unexpected,
+        "a notice-validation code quoted in a CLI stderr tail stays unexpected"
+    );
+}
+
+#[test]
+fn superseded_decision_requests_are_expected_but_quoted_codes_stay_unexpected() {
+    // A decision request that was already answered or superseded renders as
+    // `{code}: {message}` (`DecisionRefusalCode::RequestSuperseded`).
+    let superseded = "request_superseded: decision request `dr-abc` was already answered by \
+                      human; nothing was applied";
+    for surface in ["task.mutation", "orbit.decision"] {
+        assert_eq!(
+            classify_failure(surface, AuditEventStatus::Failure, Some(superseded)),
+            FailureClass::Expected,
+            "a superseded decision answer is a documented refusal: {surface} {superseded}"
+        );
+    }
+
+    // The refusal still leads when the dispatcher wraps the action's error.
+    let dispatched = format!(
+        "execution failed: v2 job dispatch: deterministic action `decision_answer` failed: \
+         execution failed: {superseded}"
+    );
+    assert_eq!(
+        classify_failure(
+            "task.mutation",
+            AuditEventStatus::Failure,
+            Some(&dispatched),
+        ),
+        FailureClass::Expected,
+        "a dispatched superseded-answer refusal is expected even when its audit row has failure status"
+    );
+
+    // A failure that merely quotes the code inside another failure's text is
+    // not the refusal.
+    let quoted = "execution failed: plugin tool 'locks.refresh' exited with 1: retry after \
+                  request_superseded: decision request `dr-abc` was already answered by human; \
+                  refresh worker failed";
+    assert_eq!(
+        classify_failure("task.mutation", AuditEventStatus::Failure, Some(quoted)),
+        FailureClass::Unexpected,
+        "a quoted superseded code inside another failure stays unexpected: {quoted}"
+    );
+
+    // A code quoted only in a generic CLI stderr tail is not the refusal:
+    // classification sees the failure text before the tail.
+    let stderr_tail = format!("cli subprocess exited with code 1\nstderr tail:\n{superseded}");
+    assert_eq!(
+        classify_failure(
+            "task.mutation",
+            AuditEventStatus::Failure,
+            Some(&stderr_tail),
+        ),
+        FailureClass::Unexpected,
+        "a superseded code quoted in a CLI stderr tail stays unexpected"
+    );
+}
+
+#[test]
+fn handoff_land_requeues_are_expected_but_quoted_outcomes_stay_unexpected() {
+    // [ORB-39661] `handoff_land` refuses a pull request whose status check
+    // failed, classifies the failure as the candidate's own, and ends the
+    // claim so the task requeues for repair; the audit row keeps the refusal
+    // text (`handoff_land: pull request #<N> cannot be merged (...)`), not a
+    // typed code.
+    let candidate_outcome = "the owner ends the claim and returns the task to the backlog, \
+                             where its next run repairs this candidate";
+    let requeue_outcome = "the automatic repair is already spent, so the owner ends the claim \
+                           and returns the task to the backlog, where its next run repairs \
+                           this candidate";
+    for outcome in [candidate_outcome, requeue_outcome] {
+        for refusal in [
+            format!(
+                "execution failed: deterministic action `handoff_land` refused: \
+                 handoff_land: pull request #15521 cannot be merged (status check \
+                 'Check / Clippy / Test' failed); classified `candidate`: failed checks \
+                 on head abc123; {outcome}"
+            ),
+            format!(
+                "execution failed: deterministic action handoff_land refused: \
+                 handoff_land: pull request #42 cannot be merged (status check 'Test' \
+                 failed); classified `candidate`: one failed check; {outcome}"
+            ),
+        ] {
+            assert_eq!(
+                classify_failure(
+                    "job run-pipeline-worker",
+                    AuditEventStatus::Failure,
+                    Some(&refusal),
+                ),
+                FailureClass::Expected,
+                "a handoff_land candidate-requeue outcome is a documented hold: {refusal}"
+            );
+        }
+    }
+
+    // An unclassified `handoff_land` refusal stays unexpected.
+    let unclassified = "execution failed: deterministic action `handoff_land` refused: \
+                        handoff_land: pull request #42 cannot be merged (status check 'Test' \
+                        failed); the failure was not classified (job text unreadable), so the \
+                        candidate stays in review";
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(unclassified),
+        ),
+        FailureClass::Unexpected,
+        "an unclassified handoff_land refusal must stay unexpected"
+    );
+
+    // A status-check refusal without the candidate/requeue outcome is not
+    // the requeue hold.
+    let without_outcome = "execution failed: deterministic action `handoff_land` refused: \
+                           handoff_land: pull request #42 cannot be merged (status check \
+                           'Test' failed); classified `candidate`: one failed check; retry \
+                           landing";
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(without_outcome),
+        ),
+        FailureClass::Unexpected,
+        "a handoff_land refusal without the candidate/requeue outcome stays unexpected"
+    );
+
+    // A non-status-check merge refusal carrying the outcome is not the
+    // check-failure requeue.
+    let non_check = format!(
+        "execution failed: deterministic action `handoff_land` refused: \
+         handoff_land: pull request #42 cannot be merged (the pull request is still a \
+         draft); classified `candidate`: no counterparty; {candidate_outcome}"
+    );
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(&non_check),
+        ),
+        FailureClass::Unexpected,
+        "a non-status-check handoff_land refusal stays unexpected"
+    );
+
+    // A forge/transport fault whose cause quotes the outcome is still a
+    // forge fault: the refusal reason does not lead with the pull-request
+    // merge refusal.
+    let forge_gap_quoting_outcome = format!(
+        "execution failed: deterministic action `handoff_land` refused: \
+         delivery_forge_observation_unavailable: completion could not read the forge \
+         (private automation VCS pr.status failed: TLS handshake timeout); \
+         {candidate_outcome}"
+    );
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(&forge_gap_quoting_outcome),
+        ),
+        FailureClass::Unexpected,
+        "a forge fault quoting the candidate outcome stays unexpected"
+    );
+
+    // The outcome quoted inside another failure's text is not the hold, and
+    // a `handoff_land` failure (not a refusal) never matches.
+    for quoted in [
+        format!(
+            "execution failed: plugin tool 'landing.refresh' exited with 1: retry after \
+             handoff_land: pull request #42 cannot be merged (status check 'Test' \
+             failed); classified `candidate`: one failed check; {candidate_outcome}"
+        ),
+        format!(
+            "execution failed: deterministic action `handoff_land` failed: \
+             handoff_land: pull request #42 cannot be merged (status check 'Test' \
+             failed); classified `candidate`: one failed check; {candidate_outcome}"
+        ),
+    ] {
+        assert_eq!(
+            classify_failure(
+                "job run-pipeline-worker",
+                AuditEventStatus::Failure,
+                Some(&quoted),
+            ),
+            FailureClass::Unexpected,
+            "a quoted outcome or a failed (not refused) handoff_land stays unexpected: {quoted}"
+        );
+    }
+
+    // [ORB-39800] A complete prior `handoff_land` refusal quoted after
+    // another failure's own prefix is not this row's refusal: a plugin tool
+    // replaying captured landing output names its own failure first, so the
+    // quoted wrapper does not lead the failure text.
+    for quoted in [
+        format!(
+            "execution failed: plugin tool 'landing.refresh' exited with 1: \
+             execution failed: deterministic action `handoff_land` refused: \
+             handoff_land: pull request #42 cannot be merged (status check 'Test' \
+             failed); classified `candidate`: one failed check; {candidate_outcome}"
+        ),
+        format!(
+            "execution failed: plugin tool 'landing.refresh' exited with 1: \
+             deterministic action `handoff_land` refused: \
+             handoff_land: pull request #15521 cannot be merged (status check \
+             'Check / Clippy / Test' failed); classified `candidate`: failed checks \
+             on head abc123; {requeue_outcome}"
+        ),
+        format!(
+            "execution failed: deterministic action `candidate_land` failed: \
+             execution failed: plugin tool 'landing.refresh' exited with 1: \
+             deterministic action handoff_land refused: \
+             handoff_land: pull request #42 cannot be merged (status check 'Test' \
+             failed); classified `candidate`: one failed check; {candidate_outcome}"
+        ),
+    ] {
+        assert_eq!(
+            classify_failure(
+                "job run-pipeline-worker",
+                AuditEventStatus::Failure,
+                Some(&quoted),
+            ),
+            FailureClass::Unexpected,
+            "a complete handoff_land refusal quoted after another failure stays unexpected: {quoted}"
+        );
+    }
+
+    // [ORB-39801] When an owed hosted check fails before branch protection
+    // refuses the merge, `handoff_land` renders `pull request #<N>: hosted check
+    // '<name>' (failed|reports an unreadable state); the review owed it to that
+    // check` and still routes a candidate failure through `StopForRequeue`.
+    for outcome in [candidate_outcome, requeue_outcome] {
+        for status_wording in ["failed", "reports an unreadable state"] {
+            for refusal in [
+                format!(
+                    "execution failed: deterministic action `handoff_land` refused: \
+                     handoff_land: pull request #15521: hosted check 'Check / Clippy / Test' \
+                     {status_wording}; the review owed it to that check; classified `candidate`: \
+                     failed checks on head abc123; {outcome}"
+                ),
+                format!(
+                    "execution failed: deterministic action handoff_land refused: \
+                     handoff_land: pull request #42: hosted check 'Test' {status_wording}; \
+                     the review owed it to that check; classified `candidate`: one failed check; \
+                     {outcome}"
+                ),
+            ] {
+                assert_eq!(
+                    classify_failure(
+                        "job run-pipeline-worker",
+                        AuditEventStatus::Failure,
+                        Some(&refusal),
+                    ),
+                    FailureClass::Expected,
+                    "an owed hosted-check requeue is a documented hold: {refusal}"
+                );
+            }
+        }
+    }
+
+    // Denial wording inside a log excerpt does not override a recorded requeue.
+    let requeue_with_denial_log = format!(
+        "execution failed: deterministic action `handoff_land` refused: \
+         handoff_land: pull request #42: hosted check 'Test' failed; the review owed it to \
+         that check; classified `candidate`: 'Test' (candidate: failed, run Some(1), job 2) \
+         failed with signature `sig`; log excerpt:\nPermission denied while fetching artifact; \
+         {candidate_outcome}"
+    );
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(&requeue_with_denial_log),
+        ),
+        FailureClass::Expected,
+        "denial wording in a failed owed check's log excerpt does not change a requeue hold"
+    );
+
+    // Truncated refusal reasons preserve both the owed-check prefix and the
+    // trailing requeue outcome.
+    let truncated_requeue = format!(
+        "execution failed: deterministic action `handoff_land` refused: \
+         handoff_land: pull request #42: hosted check 'Test' failed; the review owed it to \
+         that check; classified `candidate`: {}\n[… truncated …]\n{}; {requeue_outcome}",
+        "x".repeat(2900),
+        "y".repeat(800),
+    );
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(&truncated_requeue),
+        ),
+        FailureClass::Expected,
+        "a truncated owed hosted-check requeue keeping prefix and outcome stays expected"
+    );
+
+    // Non-requeue owed hosted-check failures keep their existing classifications.
+    for unexpected in [
+        "execution failed: deterministic action `handoff_land` refused: \
+         handoff_land: pull request #42: hosted check 'Test' failed; the review owed it to \
+         that check, so the candidate stays in review",
+        "execution failed: deterministic action `handoff_land` refused: \
+         handoff_land: pull request #42: hosted check 'Test' reports an unreadable state; \
+         the review owed it to that check, so the candidate stays in review",
+        "execution failed: deterministic action `handoff_land` refused: \
+         handoff_land: pull request #42: hosted check 'Test' failed; the review owed it to \
+         that check; the failure was not classified (job text unreadable), so the candidate \
+         stays in review",
+        "execution failed: deterministic action `handoff_land` refused: \
+         handoff_land: pull request #42: hosted check 'Test' failed; the review owed it to \
+         that check; classified `flaky`: one failed check; the candidate is handed to one \
+         automatic repair",
+        "execution failed: deterministic action `handoff_land` refused: \
+         handoff_land: pull request #42: hosted check 'Test' failed; the review owed it to \
+         that check; classified `base_suspect`: one failed check; waiting for a same-signature \
+         pull_request rerun and a successful same-check agent-main run on the accepted base \
+         ancestry; no candidate repair",
+        // A log excerpt quoting the requeue outcome inside a non-requeue stop
+        // must not turn that stop into an Expected requeue.
+        "execution failed: deterministic action `handoff_land` refused: \
+         handoff_land: pull request #42: hosted check 'Test' failed; the review owed it to \
+         that check; classified `candidate`: log excerpt:\n\
+         the owner ends the claim and returns the task to the backlog, where its next run \
+         repairs this candidate; the candidate stays in review",
+        "execution failed: deterministic action `handoff_land` refused: \
+         handoff_land: pull request #42: hosted check 'Test' failed; the review owed it to \
+         that check; classified `candidate`: log excerpt:\n\
+         the automatic repair is already spent, so the owner ends the claim and returns the \
+         task to the backlog, where its next run repairs this candidate; retry landing",
+    ] {
+        assert_eq!(
+            classify_failure(
+                "job run-pipeline-worker",
+                AuditEventStatus::Failure,
+                Some(unexpected),
+            ),
+            FailureClass::Unexpected,
+            "a non-requeue owed hosted-check failure stays unexpected: {unexpected}"
+        );
+    }
+
+    let denied_non_requeue = "execution failed: deterministic action `handoff_land` refused: \
+                              handoff_land: pull request #42: hosted check 'Test' failed; the \
+                              review owed it to that check; the failure was not classified \
+                              (permission denied), so the candidate stays in review";
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(denied_non_requeue),
+        ),
+        FailureClass::Denied,
+        "a non-requeue owed hosted-check failure keeps its Denied classification"
+    );
+
+    let fallback_expected_non_requeue = "execution failed: deterministic action `handoff_land` \
+                                         refused: handoff_land: pull request #42: hosted check \
+                                         'Test' failed; the review owed it to that check; the \
+                                         failure was not classified (not found), so the candidate \
+                                         stays in review";
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(fallback_expected_non_requeue),
+        ),
+        FailureClass::Expected,
+        "a non-requeue owed hosted-check failure keeps its fallback Expected classification"
+    );
+
+    // Malformed, non-anchored, or non-refusal quotes stay unexpected.
+    for quoted in [
+        format!(
+            "execution failed: plugin tool 'landing.refresh' exited with 1: \
+             execution failed: deterministic action `handoff_land` refused: \
+             handoff_land: pull request #42: hosted check 'Test' failed; the review owed it to \
+             that check; classified `candidate`: one failed check; {candidate_outcome}"
+        ),
+        format!(
+            "execution failed: deterministic action `handoff_land` failed: \
+             handoff_land: pull request #42: hosted check 'Test' failed; the review owed it to \
+             that check; classified `candidate`: one failed check; {requeue_outcome}"
+        ),
+        format!(
+            "execution failed: deterministic action `handoff_land` refused: \
+             handoff_land: pull request #abc: hosted check 'Test' failed; the review owed it to \
+             that check; classified `candidate`: one failed check; {candidate_outcome}"
+        ),
+        format!(
+            "execution failed: deterministic action `handoff_land` refused: \
+             delivery_forge_observation_unavailable: completion could not read the forge \
+             (pull request #42: hosted check 'Test' failed; the review owed it to that check); \
+             {candidate_outcome}"
+        ),
+    ] {
+        assert_eq!(
+            classify_failure(
+                "job run-pipeline-worker",
+                AuditEventStatus::Failure,
+                Some(&quoted),
+            ),
+            FailureClass::Unexpected,
+            "a quoted, malformed, or failed owed hosted-check message stays unexpected: {quoted}"
+        );
+    }
+
+    // [ORB-39884] A primary `review_gate_settle` reject/incomplete verdict is
+    // a documented delivery outcome: the refusal wrapper leads the failure
+    // text past the dispatch wrappers.
+    for primary in [
+        "deterministic action review_gate_settle refused: review_gate_blocked: verdict \
+         reject (findings); 1 finding(s) recorded",
+        "execution failed: deterministic action `review_gate_settle` refused: \
+         review_gate_blocked: verdict incomplete (missing evidence)",
+        "execution failed: v2 job dispatch: deterministic action `review_gate_settle` \
+         failed: execution failed: deterministic action `review_gate_settle` refused: \
+         review_gate_blocked: verdict reject (findings)",
+    ] {
+        assert_eq!(
+            classify_failure(
+                "job run-pipeline-worker",
+                AuditEventStatus::Failure,
+                Some(primary),
+            ),
+            FailureClass::Expected,
+            "a primary review-gate verdict stays expected: {primary}"
+        );
+    }
+
+    // A primary non-verdict review refusal is not a verdict outcome.
+    for primary in [
+        "execution failed: deterministic action `review_gate_settle` refused: \
+         review_abandoned: reviewer exited with only its placeholder report",
+        "execution failed: deterministic action `review_gate_settle` refused: \
+         review_gate_blocked: verdict rejected_by_executor",
+    ] {
+        assert_eq!(
+            classify_failure(
+                "job run-pipeline-worker",
+                AuditEventStatus::Failure,
+                Some(primary),
+            ),
+            FailureClass::Unexpected,
+            "a primary non-verdict review refusal stays unexpected: {primary}"
+        );
+    }
+
+    // A quoted review-gate verdict inside an otherwise unexpected failure
+    // does not make that failure a verdict outcome.
+    for quoted in [
+        "execution failed: plugin tool 'pilot.refresh' exited with 1: \
+         execution failed: deterministic action `review_gate_settle` refused: \
+         review_gate_blocked: verdict reject (findings)",
+        "execution failed: plugin tool 'pilot.refresh' exited with 1: \
+         deterministic action review_gate_settle refused: \
+         review_gate_blocked: verdict incomplete (missing evidence)",
+        "execution failed: deterministic action `candidate_validate` failed: \
+         execution failed: required check exited 2; earlier step recorded \
+         deterministic action `review_gate_settle` refused: \
+         review_gate_blocked: verdict reject (findings)",
+    ] {
+        assert_eq!(
+            classify_failure(
+                "job run-pipeline-worker",
+                AuditEventStatus::Failure,
+                Some(quoted),
+            ),
+            FailureClass::Unexpected,
+            "a quoted review-gate verdict stays unexpected: {quoted}"
+        );
+    }
+
+    // A recorded landing requeue stays expected when the failed job's log
+    // excerpt quotes a review-gate refusal, verdict or not, for both the
+    // candidate and already-spent repair outcomes.
+    let quoted_refusals = [
+        "deterministic action `review_gate_settle` refused: review_abandoned: \
+         reviewer exited with only its placeholder report",
+        "deterministic action review_gate_settle refused: review_gate_blocked: verdict \
+         reject (findings)",
+        "deterministic action `review_gate_settle` refused: review_gate_blocked: verdict \
+         incomplete (missing evidence)",
+    ];
+    for outcome in [candidate_outcome, requeue_outcome] {
+        for quote in quoted_refusals {
+            for refusal in [
+                format!(
+                    "execution failed: deterministic action `handoff_land` refused: \
+                     handoff_land: pull request #42 cannot be merged (status check 'Test' \
+                     failed); classified `candidate`: 'Test' (candidate: failed, run Some(1), \
+                     job 2) failed with signature `sig`; log excerpt:\n{quote}; {outcome}"
+                ),
+                format!(
+                    "execution failed: deterministic action `handoff_land` refused: \
+                     handoff_land: pull request #42: hosted check 'Test' failed; the review \
+                     owed it to that check; classified `candidate`: 'Test' \
+                     (candidate: failed, run Some(1), job 2) failed with signature `sig`; \
+                     log excerpt:\n{quote}; {outcome}"
+                ),
+            ] {
+                assert_eq!(
+                    classify_failure(
+                        "job run-pipeline-worker",
+                        AuditEventStatus::Failure,
+                        Some(&refusal),
+                    ),
+                    FailureClass::Expected,
+                    "a landing requeue quoting a review refusal stays expected: {refusal}"
+                );
+            }
+        }
+    }
+
+    // A quoted verdict inside a non-requeue landing stop does not turn that
+    // stop into an expected outcome.
+    for refusal in [
+        "execution failed: deterministic action `handoff_land` refused: \
+         handoff_land: pull request #42: hosted check 'Test' failed; the review owed it to \
+         that check; classified `candidate`: log excerpt:\n\
+         deterministic action `review_gate_settle` refused: \
+         review_gate_blocked: verdict reject (findings); the candidate stays in review",
+        "execution failed: deterministic action `handoff_land` refused: \
+         handoff_land: pull request #42 cannot be merged (status check 'Test' failed); \
+         classified `candidate`: log excerpt:\n\
+         deterministic action review_gate_settle refused: \
+         review_gate_blocked: verdict incomplete (missing evidence); retry landing",
+    ] {
+        assert_eq!(
+            classify_failure(
+                "job run-pipeline-worker",
+                AuditEventStatus::Failure,
+                Some(refusal),
+            ),
+            FailureClass::Unexpected,
+            "a non-requeue landing stop quoting a verdict stays unexpected: {refusal}"
         );
     }
 }

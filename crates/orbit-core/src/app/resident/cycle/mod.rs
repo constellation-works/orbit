@@ -7,7 +7,8 @@ mod lifecycle;
 mod test_support;
 
 pub(super) use lifecycle::{
-    clear_resident_live_cycle, live_cycle_from_history, publish_resident_live_cycle,
+    clear_resident_live_cycle, cycle_lease_holds, live_cycle_from_history, live_run_grant,
+    publish_resident_live_cycle,
 };
 
 #[cfg(feature = "test-support")]

@@ -396,6 +396,304 @@ fn torn_rebind_retry_survives_registry_normalization() {
     succeed(&moved, &home, &["--workspace", WORKSPACE, "task", "list"]);
 }
 
+/// Git 2.34 has no `worktree list --porcelain -z` (added in 2.36), so a
+/// rebind must fall back to the line-delimited listing. An ambiguous legacy
+/// listing still refuses instead of authorizing the rebind.
+#[cfg(unix)]
+#[test]
+fn rebind_falls_back_to_legacy_worktree_listing_on_old_git() {
+    if crate::isolated_test::run_in_child(
+        "workspace_rebind::rebind_falls_back_to_legacy_worktree_listing_on_old_git",
+    ) {
+        return;
+    }
+
+    let temp = tempdir().expect("fixture root");
+    let home = temp.path().join("home");
+    let repo = temp.path().join("repo");
+    fs::create_dir_all(&home).expect("home");
+    crate::git_repo::SeededRepo::new(&repo)
+        .readme("# rebind legacy git\n")
+        .build();
+    crate::git_repo::run(&repo, &["config", "maintenance.auto", "false"]);
+    crate::git_repo::run(
+        &repo,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://example.com/rebind-observe.git",
+        ],
+    );
+    // A locked linked worktree outside Orbit's managed roots, as in the QA
+    // reproduction: the listing must decode it and still allow the rebind.
+    let linked = temp.path().join("linked");
+    crate::git_repo::run(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            "--detach",
+            linked.to_string_lossy().as_ref(),
+        ],
+    );
+    crate::git_repo::run(
+        &repo,
+        &[
+            "worktree",
+            "lock",
+            "--reason",
+            "qa fixture",
+            linked.to_string_lossy().as_ref(),
+        ],
+    );
+
+    succeed(
+        &repo,
+        &home,
+        &[
+            "init",
+            "--non-interactive",
+            "--machine-name",
+            "rebind-observe-host",
+            "--task-prefix",
+            "RB",
+        ],
+    );
+    succeed(&repo, &home, &["workspace", "init", "--name", WORKSPACE]);
+    succeed(
+        &repo,
+        &home,
+        &["tool", "run", "orbit.task.list", "--input", "{}"],
+    );
+
+    // Git 2.34 shim: reject `-z` as unsupported, serve the real Git for
+    // everything else, and serve an ambiguous legacy listing while the
+    // malformed marker exists.
+    let real_git = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .map(|dir| dir.join("git"))
+        .find(|path| path.is_file())
+        .expect("real git on PATH");
+    let bin = temp.path().join("legacy-bin");
+    fs::create_dir_all(&bin).expect("shim bin");
+    let rejected = temp.path().join("rejected-z");
+    let malformed = temp.path().join("malformed-legacy");
+    let shim = bin.join("git");
+    fs::write(
+        &shim,
+        format!(
+            concat!(
+                "#!/bin/sh\ncase \"$*\" in ",
+                "*'worktree list --porcelain -z'*) echo rejected >> '{}'; ",
+                "echo \"error: unknown switch \\`z'\" >&2; exit 129;; ",
+                "*'worktree list --porcelain'*) if [ -f '{}' ]; then printf 'worktree /broken\\npath\\n\\n'; exit 0; fi;; esac\n",
+                "exec '{}' \"$@\"\n",
+            ),
+            rejected.display(),
+            malformed.display(),
+            real_git.display()
+        ),
+    )
+    .expect("write git shim");
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&shim, fs::Permissions::from_mode(0o755)).expect("chmod git shim");
+    }
+    let legacy_path = std::env::join_paths(
+        std::iter::once(bin).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .expect("legacy PATH");
+
+    let moved = temp.path().join("moved-repo");
+    fs::rename(&repo, &moved).expect("move the checkout");
+    let global = home.join(".orbit");
+    let pending = global.join("workspace-rebind-pending.json");
+    let moved_str = moved.to_string_lossy().into_owned();
+    let rebind_args: [&str; 6] = [
+        "--workspace",
+        WORKSPACE,
+        "workspace",
+        "rebind",
+        "--path",
+        &moved_str,
+    ];
+
+    // An ambiguous legacy listing fails closed.
+    fs::write(&malformed, "").expect("arm malformed legacy listing");
+    let refused = run_with_path(&home, &home, &rebind_args, Some(&legacy_path));
+    assert!(
+        !refused.status.success(),
+        "an ambiguous legacy listing must refuse the rebind\n{}",
+        text(&refused)
+    );
+    assert!(
+        text(&refused)
+            .contains("cannot inspect Git worktrees; resolve the Git error before rebinding"),
+        "refusal must name the Git inspection failure\n{}",
+        text(&refused)
+    );
+    assert!(
+        text(&refused)
+            .contains("cannot decode legacy git worktree list unambiguously; upgrade Git"),
+        "refusal must include the underlying legacy-ambiguity cause and its remedy\n{}",
+        text(&refused)
+    );
+    assert!(
+        rejected.exists(),
+        "the rebind must have tried `-z` and fallen back to the legacy listing"
+    );
+    assert!(
+        !pending.exists(),
+        "a refused dry-run must not pend a decision"
+    );
+
+    // With a readable legacy listing, dry-run and apply both succeed even
+    // though `-z` is rejected.
+    fs::remove_file(&malformed).expect("disarm malformed legacy listing");
+    let mut dry_run_args = rebind_args.to_vec();
+    dry_run_args.extend(["--dry-run", "--json"]);
+    let dry_run = succeed_json_with_path(&home, &home, &dry_run_args, Some(&legacy_path));
+    assert_eq!(
+        dry_run["dry_run"],
+        serde_json::json!(true),
+        "legacy fallback must serve the dry-run: {dry_run}"
+    );
+    assert!(!pending.exists(), "a dry-run must not pend a decision");
+
+    succeed_with_path(&home, &home, &rebind_args, Some(&legacy_path));
+    assert!(
+        rejected.exists(),
+        "the applied rebind must have exercised the legacy fallback"
+    );
+    assert!(
+        !pending.exists(),
+        "the applied rebind must retire the pending decision"
+    );
+    open_normally(&global);
+    succeed(&moved, &home, &["--workspace", WORKSPACE, "task", "list"]);
+}
+
+/// A `worktree list --porcelain -z` that outlives the bounded Git deadline
+/// must keep its timeout error class (`process_timeout`) instead of
+/// collapsing into the generic workspace refusal.
+#[cfg(unix)]
+#[test]
+fn rebind_preserves_worktree_listing_timeout_error_class() {
+    if crate::isolated_test::run_in_child(
+        "workspace_rebind::rebind_preserves_worktree_listing_timeout_error_class",
+    ) {
+        return;
+    }
+
+    let temp = tempdir().expect("fixture root");
+    let home = temp.path().join("home");
+    let repo = temp.path().join("repo");
+    fs::create_dir_all(&home).expect("home");
+    crate::git_repo::SeededRepo::new(&repo)
+        .readme("# rebind timeout\n")
+        .build();
+    crate::git_repo::run(&repo, &["config", "maintenance.auto", "false"]);
+    crate::git_repo::run(
+        &repo,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://example.com/rebind-observe.git",
+        ],
+    );
+    succeed(
+        &repo,
+        &home,
+        &[
+            "init",
+            "--non-interactive",
+            "--machine-name",
+            "rebind-observe-host",
+            "--task-prefix",
+            "RB",
+        ],
+    );
+    succeed(&repo, &home, &["workspace", "init", "--name", WORKSPACE]);
+    succeed(
+        &repo,
+        &home,
+        &["tool", "run", "orbit.task.list", "--input", "{}"],
+    );
+
+    // Git shim: delegate everything except the worktree listing, which
+    // sleeps past the bounded Git deadline so the listing times out.
+    let real_git = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .map(|dir| dir.join("git"))
+        .find(|path| path.is_file())
+        .expect("real git on PATH");
+    let bin = temp.path().join("timeout-bin");
+    fs::create_dir_all(&bin).expect("shim bin");
+    let shim = bin.join("git");
+    fs::write(
+        &shim,
+        format!(
+            concat!(
+                "#!/bin/sh\ncase \"$*\" in ",
+                "*'worktree list --porcelain -z'*) sleep 60;; esac\n",
+                "exec '{}' \"$@\"\n",
+            ),
+            real_git.display()
+        ),
+    )
+    .expect("write git shim");
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&shim, fs::Permissions::from_mode(0o755)).expect("chmod git shim");
+    }
+    let timeout_path = std::env::join_paths(
+        std::iter::once(bin).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .expect("timeout PATH");
+
+    let moved = temp.path().join("moved-repo");
+    fs::rename(&repo, &moved).expect("move the checkout");
+    let pending = home.join(".orbit").join("workspace-rebind-pending.json");
+    let moved_str = moved.to_string_lossy().into_owned();
+    let timed_out = run_with_path(
+        &home,
+        &home,
+        &[
+            "--workspace",
+            WORKSPACE,
+            "workspace",
+            "rebind",
+            "--path",
+            &moved_str,
+            "--json",
+        ],
+        Some(&timeout_path),
+    );
+    assert!(
+        !timed_out.status.success(),
+        "a timed-out worktree listing must refuse the rebind\n{}",
+        text(&timed_out)
+    );
+    let output = text(&timed_out);
+    assert!(
+        output.contains("\"process_timeout\""),
+        "rebind must preserve the timeout error class\n{output}"
+    );
+    assert!(
+        !output.contains("workspace_error"),
+        "rebind must not collapse a timeout into workspace_error\n{output}"
+    );
+    assert!(
+        output.contains("process timed out"),
+        "rebind must report the timeout cause\n{output}"
+    );
+    assert!(
+        !pending.exists(),
+        "a timed-out rebind must not pend a decision"
+    );
+}
+
 /// The observational and writable factory opens must fail as one error while
 /// the decision is pending.
 fn refusal_message(global: &Path) -> String {
@@ -471,7 +769,11 @@ fn expect_opened(result: Result<Run, OrbitError>, label: &str) {
 }
 
 fn succeed(cwd: &Path, home: &Path, args: &[&str]) {
-    let output = run(cwd, home, args);
+    succeed_with_path(cwd, home, args, None);
+}
+
+fn succeed_with_path(cwd: &Path, home: &Path, args: &[&str], path: Option<&std::ffi::OsStr>) {
+    let output = run_with_path(cwd, home, args, path);
     assert!(
         output.status.success(),
         "orbit {} failed\n{}",
@@ -481,7 +783,16 @@ fn succeed(cwd: &Path, home: &Path, args: &[&str]) {
 }
 
 fn succeed_json(cwd: &Path, home: &Path, args: &[&str]) -> Value {
-    let output = run(cwd, home, args);
+    succeed_json_with_path(cwd, home, args, None)
+}
+
+fn succeed_json_with_path(
+    cwd: &Path,
+    home: &Path,
+    args: &[&str],
+    path: Option<&std::ffi::OsStr>,
+) -> Value {
+    let output = run_with_path(cwd, home, args, path);
     assert!(
         output.status.success(),
         "orbit {} failed\n{}",
@@ -498,6 +809,10 @@ fn succeed_json(cwd: &Path, home: &Path, args: &[&str]) -> Value {
 }
 
 fn run(cwd: &Path, home: &Path, args: &[&str]) -> Output {
+    run_with_path(cwd, home, args, None)
+}
+
+fn run_with_path(cwd: &Path, home: &Path, args: &[&str], path: Option<&std::ffi::OsStr>) -> Output {
     let mut command = cargo_bin_cmd!("orbit");
     test_env::clear_inherited_authority(|name| {
         command.env_remove(name);
@@ -508,9 +823,11 @@ fn run(cwd: &Path, home: &Path, args: &[&str]) -> Output {
         .env("USERPROFILE", home)
         .env_remove("ORBIT_HOME")
         .env_remove("ORBIT_ROOT")
-        .args(args)
-        .output()
-        .expect("spawn orbit")
+        .args(args);
+    if let Some(path) = path {
+        command.env("PATH", path);
+    }
+    command.output().expect("spawn orbit")
 }
 
 fn text(output: &Output) -> String {

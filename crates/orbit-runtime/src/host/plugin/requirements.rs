@@ -15,7 +15,7 @@ pub fn unmet_requirement(plugin: &LoadedPlugin) -> Option<String> {
     let requires = &plugin.manifest.spec.requires;
     if let Some(host_api) = requires.host_api
         && host_api != PLUGIN_HOST_API
-        && Some(host_api) != PLUGIN_HOST_API.checked_sub(1)
+        && Some(host_api) != previous_host_api()
     {
         return Some(format!(
             "plugin '{}' requires host_api {host_api}; this Orbit speaks {PLUGIN_HOST_API}. \
@@ -64,7 +64,7 @@ pub fn unmet_requirement(plugin: &LoadedPlugin) -> Option<String> {
 /// deprecation is visible before the plugin actually breaks.
 pub fn host_api_deprecation(plugin: &LoadedPlugin) -> Option<String> {
     let host_api = plugin.manifest.spec.requires.host_api?;
-    if Some(host_api) == PLUGIN_HOST_API.checked_sub(1) {
+    if Some(host_api) == previous_host_api() {
         return Some(format!(
             "plugin '{}' declares host_api {host_api}; this Orbit speaks {PLUGIN_HOST_API} and \
              keeps the previous major working for now, but a future release will refuse it. \
@@ -80,6 +80,10 @@ pub fn host_version() -> Version {
     env!("CARGO_PKG_VERSION")
         .parse()
         .unwrap_or_else(|_| Version::new(0, 0, 0))
+}
+
+fn previous_host_api() -> Option<u32> {
+    PLUGIN_HOST_API.checked_sub(1).filter(|&major| major > 0)
 }
 
 fn current_platform() -> &'static str {

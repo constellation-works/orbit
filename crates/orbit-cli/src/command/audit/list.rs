@@ -5,7 +5,10 @@ use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::tool::{McpCapability, McpTransport};
 use serde_json::Value;
 
-use super::support::{AuditListFilters, audit_event_table, audit_event_to_json};
+use super::support::{
+    AuditListFilters, audit_event_table, audit_event_to_json, caller_report_table,
+    caller_report_to_json,
+};
 use crate::command::{CommandOut, ExecuteCore, Payload};
 use crate::parse::parse_since;
 
@@ -56,11 +59,37 @@ pub struct AuditListArgs {
     /// Maximum number of events to return
     #[arg(long, default_value_t = 100, value_parser = crate::parse::positive_limit)]
     pub limit: usize,
+    /// List agents' reports of calls that ran inside their runs, instead of events
+    ///
+    /// Orbit keeps these reports apart from the audit events it records itself.
+    #[arg(
+        long,
+        conflicts_with_all = [
+            "kind", "status", "role", "workspace_id", "caller_machine", "process_machine",
+            "transport", "capability", "origin_session", "mcp_call", "run", "lease",
+        ]
+    )]
+    pub reported: bool,
 }
 
 impl ExecuteCore for AuditListArgs {
     fn execute(self, core: &Core) -> CommandOut {
         let since = self.since.map(|s| parse_since(&s)).transpose()?;
+        if self.reported {
+            let Outcome::ReportsListed(reports) = exec(
+                core,
+                Command::ListReports {
+                    since,
+                    tool: self.tool,
+                    limit: self.limit,
+                },
+            )?
+            else {
+                unreachable!("audit list --reported returned an unrelated outcome");
+            };
+            let values: Vec<Value> = reports.iter().map(caller_report_to_json).collect();
+            return Ok(Payload::list(values, caller_report_table(&reports)).into());
+        }
         // Captured before the filter consumes them: a column the caller
         // filtered on stays on screen even though it now reads uniform.
         let filtered = AuditListFilters {
@@ -73,7 +102,7 @@ impl ExecuteCore for AuditListArgs {
             Command::List {
                 columns: Box::new(AuditListingColumns {
                     since,
-                    tool_name: super::support::audit_tool_filter(self.tool),
+                    tool_name: self.tool,
                     status: self.status,
                     role: self.role,
                     // Only the explicit flag scopes this. The audit log is one

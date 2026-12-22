@@ -120,7 +120,7 @@ pub(crate) fn run_history_payload(
     incidents: bool,
     failures: bool,
 ) -> CommandOut {
-    let include_job_id = params.job_id.is_none();
+    let job_filtered = params.job_id.is_some();
     let task_filtered = params.task_id.is_some();
     let state_filtered = params.state.is_some() || !params.states.is_empty();
     let history = exec(core, Command::history(params, read, failures))?.value;
@@ -177,9 +177,9 @@ pub(crate) fn run_history_payload(
         // single run tree when it is several [ORB-12111].
         Column::new("ROLE").fixed(),
     ];
-    if include_job_id {
-        columns.push(Column::new("JOB_ID").fixed());
-    }
+    // JOB_ID stays in place under a `-j` filter, like TASK and STATE: plain
+    // output is read positionally, so a filtered column must not vanish.
+    columns.push(Column::new("JOB_ID").fixed().filtered(job_filtered));
     // `orbit run show <run_id>` prints a run's untruncated error message.
     columns.extend([
         // Identity and timing stay visible even when a task filter makes them uniform.
@@ -212,26 +212,26 @@ pub(crate) fn run_history_payload(
                 state.and_then(|state| state.trigger.as_ref()),
             )),
         ];
-        if include_job_id {
-            row.push(Cell::new(&run.job_id));
-        }
+        row.push(Cell::new(&run.job_id));
+        // Absent cells render `-`, never empty (`specs/table-rendering.md` §6).
+        let task_ids = job_run_task_ids(run);
         row.extend([
-            Cell::new(job_run_task_ids(run).join(", ")),
+            Cell::new(if task_ids.is_empty() {
+                "-".to_string()
+            } else {
+                task_ids.join(", ")
+            }),
             Cell::new(run.attempt.to_string()),
             crate::output::common::color::cell(&run.state.to_string(), Domain::JobState),
             Cell::new(format_timestamp(run.started_at)),
             Cell::new(format_timestamp(run.finished_at)),
-            Cell::new(
-                run.duration_ms
-                    .map(|ms| format_duration(Some(ms)))
-                    .unwrap_or_default(),
-            ),
+            Cell::new(format_duration(run.duration_ms)),
         ]);
         if let Some(cascaded) = cascaded {
             row.push(Cell::new(cascaded.len().to_string()));
         }
         if show_errors {
-            row.push(Cell::new(error.as_deref().unwrap_or_default()));
+            row.push(Cell::new(error.as_deref().unwrap_or("-")));
         }
         table.add_row(row);
     }
@@ -307,7 +307,7 @@ fn failure_history_payload(rows: &[FailureRow], paused: usize) -> CommandOut {
 
 /// The ERROR cell for one run: the root cause it echoes, else its own failing
 /// step's error. Only a run that ended failed, held, interrupted or timed out
-/// has one, so every other row stays blank.
+/// has one; every other row renders `-` (`specs/table-rendering.md` §6).
 fn history_error(run: &JobRun, state: Option<&PipelineState>) -> Option<String> {
     if !matches!(
         run.state,

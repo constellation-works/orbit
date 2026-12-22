@@ -29,8 +29,6 @@ flate2.workspace = true
 futures-core.workspace = true
 hyper = { workspace = true, features = ["server"] }
 hyper-util = { workspace = true, features = ["service"] }
-# Lease intake socket: the token scope the lease listener sends.
-orbit-auth = { path = "../orbit-auth" }
 orbit-cmd = { path = "../orbit-cmd" }
 orbit-common = { path = "../orbit-common" }
 orbit-config = { path = "../orbit-config" }
@@ -43,9 +41,7 @@ serde.workspace = true
 serde_json.workspace = true
 # Plugin page frame policy: one script-src hash per script written.
 sha2.workspace = true
-rustls.workspace = true
-tokio-rustls.workspace = true
-# Framed lease reads, timeouts and the SSH browser-credential transport.
+# Timeouts and the SSH browser-credential transport.
 tokio = { workspace = true, features = ["io-util", "time", "process"] }
 # Answers `/api/on/<serving host>/…` by dispatching into the local router.
 tower.workspace = true
@@ -61,7 +57,6 @@ orbit-web = { path = ".", features = ["test-support"] }
 # Doctor worker spawn-failure seam for the report regression.
 orbit-cmd = { path = "../orbit-cmd", features = ["test-support"] }
 reqwest.workspace = true
-rcgen.workspace = true
 # Dates completion trends and counts SQLite VM instructions in run-page fixtures.
 rusqlite = { workspace = true, features = ["hooks"] }
 # Substitute pipeline worker for tests that submit runs [ORB-12902].

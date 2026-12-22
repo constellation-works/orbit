@@ -17,6 +17,7 @@ use serde::Serialize;
 
 use super::refusal;
 use crate::runtime::Stored;
+use crate::unit::distributed::contract::ensure_distributed_owner_workspace;
 use crate::unit::distributed::ensure_distributed_mutation_available;
 
 /// The longest model or crew name a late report may carry.
@@ -70,7 +71,7 @@ pub fn serve_claim_effort_with_crew(
     model: Option<String>,
 ) -> Result<LateEffortReportResult, OrbitError> {
     ensure_distributed_mutation_available("orbit.drain.claim.effort")?;
-    crate::unit::distributed::contract::ensure_distributed_owner_workspace(rt)?;
+    ensure_distributed_owner_workspace(rt)?;
     let machine = super::identity::session_caller_machine(rt.base(), session)?;
     if let Some(name) = effort.as_deref()
         && name

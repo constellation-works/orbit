@@ -43,7 +43,7 @@ const DEFAULT_CREW_BY_FAMILY: &[(&str, &str)] = &[
     ("antigravity", "neon"),
     ("grok", "grok"),
     ("copilot", "copilot"),
-    ("muse", "muse-spark"),
+    ("muse", "muse-ember"),
 ];
 
 /// Seeded `workflow.*_complexity_crews` pools, keyed by detected codex/claude
@@ -100,16 +100,16 @@ const PURPOSE_POOLS: &[(&str, &[&str])] = &[
     ),
     (
         "task_pilot",
-        &["luna@high", "haiku@high", "muse-spark@high"],
+        &["luna@high", "haiku@high", "muse-ember@high"],
     ),
-    ("failure_recovery", &["luna", "haiku", "muse-spark", "grok"]),
-    ("auto_fix", &["luna", "haiku", "muse-spark"]),
+    ("failure_recovery", &["luna", "haiku", "muse-ember", "grok"]),
+    ("auto_fix", &["luna", "haiku", "muse-ember"]),
     ("final_recovery", &["sol", "muse-wonder", "opus@medium"]),
     (
         "baseline_red_repair",
         &["terra", "sonnet", "muse-wonder", "grok"],
     ),
-    ("pre_landing_review", &["luna", "haiku", "muse-spark"]),
+    ("pre_landing_review", &["luna", "haiku", "muse-ember"]),
 ];
 
 /// Explicit, host-independent inputs for rendering a fresh `config.toml`.
@@ -190,8 +190,8 @@ impl ConfigSeed {
 
     /// The seeded complexity pools `[low, medium, hard, xhard]`, derived from
     /// the detected families. Codex and claude pick a base row; grok is
-    /// appended to medium; `agy` appends `hydrogen` to medium, `neon` to hard
-    /// and `carbon` to xhard (nothing to low); `muse` appends `muse-spark`,
+    /// appended to medium; `agy` appends `helium` to medium, `neon` to hard
+    /// and `carbon` to xhard (nothing to low); `muse` appends `muse-ember`,
     /// `muse-wonder` and `muse-wonder-full` to low, medium and hard. Copilot
     /// has no pool rule, and an empty pool routes to `default_crew`.
     pub fn complexity_pools(&self) -> [Vec<&'static str>; 4] {
@@ -205,12 +205,12 @@ impl ConfigSeed {
             pools[1].push("grok");
         }
         if self.has_family("antigravity") {
-            pools[1].push("hydrogen");
+            pools[1].push("helium");
             pools[2].push("neon");
             pools[3].push("carbon");
         }
         if self.has_family("muse") {
-            pools[0].push("muse-spark");
+            pools[0].push("muse-ember");
             pools[1].push("muse-wonder");
             pools[2].push("muse-wonder-full");
         }
@@ -292,7 +292,7 @@ pub fn seed_workspace_review(
     ConfigStore::with_write_lock(&path, || {
         let mut store = ConfigStore::open(env, ConfigScope::Workspace, &path)?;
         let resolved = ResolvedConfig::load(env, roots)?;
-        let cheap: Vec<&str> = ["luna", "haiku", "muse-spark"]
+        let cheap: Vec<&str> = ["luna", "haiku", "muse-ember"]
             .into_iter()
             .filter(|name| resolved.crews.get(*name).is_some_and(|crew| crew.enabled))
             .collect();
@@ -300,7 +300,7 @@ pub fn seed_workspace_review(
             ShipMode::Local => ("off", "Before-landing review needs the PR route."),
             ShipMode::Pr if cheap.is_empty() => (
                 "off",
-                "No cheap reviewer enabled (luna, haiku or muse-spark).",
+                "No cheap reviewer enabled (luna, haiku or muse-ember).",
             ),
             ShipMode::Pr => (
                 "before_landing",
@@ -353,7 +353,7 @@ pub fn seed_workspace_review(
             changed |= store.seed_missing_value(
                 "workflow.purpose_crews.pre_landing_review",
                 &toml_array(&cheap).to_string(),
-                "Only enabled luna, haiku and muse-spark crews; no costlier fallback is seeded.",
+                "Only enabled luna, haiku and muse-ember crews; no costlier fallback is seeded.",
             )?;
         }
         if changed {

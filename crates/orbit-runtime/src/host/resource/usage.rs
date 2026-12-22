@@ -85,9 +85,10 @@ pub fn read_host_usage(proc_root: &Path) -> Option<HostUsageReading> {
             })
         });
     }
-    let (busy_ticks, total_ticks, cpu_count) = parse_stat(&read(&proc_root.join("stat"))?)?;
+    let (busy_ticks, total_ticks, cpu_count) =
+        parse_stat(&read_proc(&proc_root.join("stat"), 1 << 20)?)?;
     let (memory_used_bytes, memory_total_bytes) =
-        parse_meminfo(&read(&proc_root.join("meminfo"))?)?;
+        parse_meminfo(&read_proc(&proc_root.join("meminfo"), 1 << 20)?)?;
     Some(HostUsageReading {
         ticks: CpuTicks::Proc {
             busy: busy_ticks,
@@ -99,7 +100,7 @@ pub fn read_host_usage(proc_root: &Path) -> Option<HostUsageReading> {
     })
 }
 
-fn read(path: &Path) -> Option<String> {
+pub(super) fn read_proc(path: &Path, max_bytes: u64) -> Option<String> {
     let file = open_read_only_no_follow(path).ok()?;
     // Inspect and read the same descriptor: a leaf replaced after the shared
     // pathname check must not become a symlink read or a blocking FIFO read.
@@ -107,7 +108,7 @@ fn read(path: &Path) -> Option<String> {
         return None;
     }
     let mut data = String::new();
-    file.take(1 << 20).read_to_string(&mut data).ok()?;
+    file.take(max_bytes).read_to_string(&mut data).ok()?;
     Some(data)
 }
 
@@ -129,8 +130,10 @@ fn parse_stat(data: &str) -> Option<(u64, u64, u32)> {
                 if ticks.len() < 5 {
                     return None;
                 }
-                let total: u64 = ticks.iter().sum();
-                let busy = total - ticks[3] - ticks[4];
+                let total = ticks
+                    .iter()
+                    .try_fold(0u64, |sum, &ticks| sum.checked_add(ticks))?;
+                let busy = total.checked_sub(ticks[3])?.checked_sub(ticks[4])?;
                 aggregate = Some((busy, total));
             }
             Some(name)
@@ -148,7 +151,7 @@ fn parse_stat(data: &str) -> Option<(u64, u64, u32)> {
 }
 
 /// `MemTotal - MemAvailable` and `MemTotal`, in bytes.
-fn parse_meminfo(data: &str) -> Option<(u64, u64)> {
+pub(super) fn parse_meminfo(data: &str) -> Option<(u64, u64)> {
     let mut total = None;
     let mut available = None;
     for line in data.lines() {

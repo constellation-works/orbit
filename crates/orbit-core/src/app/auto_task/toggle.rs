@@ -10,6 +10,7 @@
 use orbit_common::OrbitError;
 use orbit_types::workflow::AutoTaskDefinition;
 
+use crate::app::automation::auto_task_enabled;
 use crate::runtime::Run;
 
 /// How a toggle is checked before it writes.
@@ -113,7 +114,7 @@ pub fn auto_task_toggle_command(
                     actual_enabled: current.enabled,
                 });
             }
-            if crate::app::automation::auto_task_enabled(rt.base(), &current) == enabled {
+            if auto_task_enabled(rt.base(), &current) == enabled {
                 return Ok(AutoTaskToggleOutcome::AlreadySet(current));
             }
             Some(expected_enabled)

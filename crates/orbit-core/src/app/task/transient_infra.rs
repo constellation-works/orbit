@@ -41,16 +41,16 @@
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::security::redaction::redact_all;
-use orbit_types::task::{Task, TaskHistoryEntry, TaskStatus};
+use orbit_types::task::{RecordedFinalRecovery, Task, TaskDecision, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::{
-    MAX_TRANSIENT_INFRA_REQUEUES, TRANSIENT_INFRA_BLOCKED_EVENT,
-    TRANSIENT_INFRA_REQUEUE_DEFERRED_EVENT, TRANSIENT_INFRA_REQUEUE_REFUSED_EVENT,
-    TRANSIENT_INFRA_REQUEUED_EVENT, TransientInfraBlock, TransientInfraRequeue,
-    TransientInfrastructure,
+    MAX_TRANSIENT_INFRA_REQUEUES, TRANSIENT_INFRA_REQUEUE_DEFERRED_EVENT,
+    TRANSIENT_INFRA_REQUEUE_REFUSED_EVENT, TRANSIENT_INFRA_REQUEUED_EVENT, TransientInfraBlock,
+    TransientInfraRequeue, TransientInfrastructure,
 };
 
 use super::TaskRecordUpdateParams as StoreTaskUpdateParams;
 use super::helpers::{self, SYSTEM_ACTOR_LABEL, is_automation_actor};
+use crate::app::port::TaskJob;
 use crate::app::task;
 use crate::app::task::CandidateRequeue;
 use crate::app::task::INFRA_BLOCK_CLEARED_EVENT;
@@ -136,18 +136,20 @@ fn transient_infra_block_of(
     }
     let history = task::get_task_history(rt.stored(), task_id)?;
     let Some((index, entry, block)) = history.iter().enumerate().rev().find_map(|(i, e)| {
-        (e.event == TRANSIENT_INFRA_BLOCKED_EVENT && e.by == SYSTEM_ACTOR_LABEL)
-            .then(|| serde_json::from_str::<TransientInfraBlock>(e.note.as_deref()?).ok())
-            .flatten()
+        if e.by != SYSTEM_ACTOR_LABEL {
+            return None;
+        }
+        TransientInfraBlock::from_entry(e)
             .filter(|block| block.schema_version == 1 && block.run_id == run_id)
             .map(|block| (i, e, block))
     }) else {
         return Ok(None);
     };
     if !untouched_since(&history[index + 1..])
-        || helpers::authoritative_recovery_outcome(&history, &run_id)
-            .map(|outcome| outcome.as_str())
-            != Some("escalated")
+        || !matches!(
+            helpers::authoritative_recovery_outcome(&history, &run_id),
+            Some(RecordedFinalRecovery::Escalated { .. })
+        )
     {
         return Ok(None);
     }
@@ -158,8 +160,8 @@ fn transient_infra_block_of(
     let pull_request = task::handoff_receipt(rt, &task)?.map(|receipt| receipt.pull_request);
     let requeues = history
         .iter()
-        .filter(|e| e.event == TRANSIENT_INFRA_REQUEUED_EVENT && e.by == SYSTEM_ACTOR_LABEL)
-        .filter_map(|e| serde_json::from_str::<TransientInfraRequeue>(e.note.as_deref()?).ok())
+        .filter(|e| e.by == SYSTEM_ACTOR_LABEL)
+        .filter_map(TransientInfraRequeue::from_entry)
         .filter(|requeue| requeue.pull_request == pull_request)
         .count();
     Ok(Some(TransientInfraBlockedTask {
@@ -318,7 +320,7 @@ fn requeue_transient_infra_block(
             )?;
             return Ok(None);
         }
-        None if crate::app::port::TaskJob(rt).unbound_publication(&task)? => {
+        None if TaskJob(rt).unbound_publication(&task)? => {
             refuse_transient_infra_requeue(
                 rt,
                 scanned,
@@ -346,13 +348,13 @@ fn requeue_transient_infra_block(
             {
                 return Ok(());
             }
-            let note = TransientInfraRequeue {
+            let requeue = TransientInfraRequeue {
                 schema_version: 1,
                 run_id: current.run_id.clone(),
                 class: current.class,
                 pull_request: current.pull_request.clone(),
             };
-            let note = serde_json::to_string(&note)
+            let note = serde_json::to_string(&requeue)
                 .map_err(|error| OrbitError::Execution(format!("encode infra requeue: {error}")))?;
             task::write_candidate_requeue(
                 rt.stored(),
@@ -379,7 +381,8 @@ fn requeue_transient_infra_block(
                             SYSTEM_ACTOR_LABEL,
                             TRANSIENT_INFRA_REQUEUED_EVENT,
                         )
-                        .with_note(Some(note)),
+                        .with_note(Some(note))
+                        .with_decision(Some(TaskDecision::TransientInfraRequeue(requeue))),
                     ],
                 },
             )?;
@@ -416,7 +419,7 @@ fn failure_handoff_for_requeue(
     if let Some(message) = PRESERVATION_FAULT.with(|fault| fault.borrow_mut().take()) {
         return Err(OrbitError::Execution(message));
     }
-    crate::app::port::TaskJob(rt).failure_handoff_preservation(task)
+    TaskJob(rt).failure_handoff_preservation(task)
 }
 
 /// Append `event` (a refusal or a deferral) to `scanned`'s block, while

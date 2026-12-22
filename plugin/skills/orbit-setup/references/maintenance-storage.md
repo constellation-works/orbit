@@ -185,8 +185,7 @@ size again before renaming.
 
 Long-lived processes separately run rotation and archive pruning at startup,
 even when the active file is within budget:
-`orbit mcp serve`, `orbit mcp listen`, `orbit web serve`, and `orbit clock tick`
-(compatibility spelling `orbit sweep`).
+`orbit mcp serve`, `orbit mcp listen`, `orbit web serve`, and `orbit clock tick`.
 
 Outside invocations that run startup maintenance, a command that emits no file-routed records—such as `orbit --help`
 when it emits no file-routed diagnostics—neither opens the file nor walks the
@@ -231,10 +230,11 @@ copy, so cold and warm reads match. Only complete logs are stored.
   run's status under the caller's current credential and checkout; the cache
   serves only when that succeeds and reports completed.
   - Keys use the host and repository from the status answer, never the request's
-    repository text or placeholders: a job-scoped read keys on run, job and
-    scope; a run-scoped read on run, run attempt and scope, so a rerun never
-    serves an earlier attempt; the job-log fallback on run and job, not scope,
-    apart from the run-scoped entry for the same job.
+    repository text or placeholders: a job-scoped read keys on run, job, scope
+    and any chosen `attempt`, after checking the job belongs to that attempt; a
+    run-scoped read keys on run, attempt (the chosen one, else the latest) and
+    scope, so a rerun never serves an earlier attempt; the job-log fallback keys
+    on run and job, not scope, apart from the run-scoped entry for the same job.
   - When a run-scoped read prints nothing, is refused as not yet complete, or
     fails on an invalid-zip log archive, and the tool recovers from a completed
     job's own log, that whole-job log is cached too, so another window of the

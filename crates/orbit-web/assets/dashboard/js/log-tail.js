@@ -155,12 +155,13 @@ function applyDockMode() {
 }
 
 // The tab strip keeps its full size wherever it fits (STD-07 R39): shrink
-// only when the full-size strip would overflow, then drop secondary state
-// only when the shrunken strip still would. A fixed width breakpoint
+// only when the full-size strip would overflow, one stage at a time, and
+// never cut a tab name (dock.css). A fixed width breakpoint
 // cannot tell fitting from overflowing layouts — the same dock width fits
 // without counts and overflows with them — so the trigger is
 // measured: the visible tabs' natural widths against the head's width.
 let dockTabFitWired = false;
+const DOCK_TAB_TOUCH_REVEAL_MS = 2500;
 
 function dockTabStripNaturalWidth(group) {
   const tabs = [...group.querySelectorAll(".dock-seg")].filter((tab) => !tab.hidden);
@@ -174,11 +175,51 @@ function fitDockTabs() {
   const head = document.querySelector("#side-dock > .dock-head");
   const group = $("dock-mode-toggle");
   if (!head || !group || !group.clientWidth) return;
-  head.classList.remove("dock-tabs-compact", "dock-tabs-tight");
-  if (dockTabStripNaturalWidth(group) <= group.clientWidth) return;
-  head.classList.add("dock-tabs-compact");
-  if (dockTabStripNaturalWidth(group) <= group.clientWidth) return;
-  head.classList.add("dock-tabs-tight");
+  const stages = ["dock-tabs-compact", "dock-tabs-tight", "dock-tabs-dot"];
+  head.classList.remove(...stages);
+  for (const stage of stages) {
+    if (dockTabStripNaturalWidth(group) <= group.clientWidth) break;
+    head.classList.add(stage);
+  }
+  syncDockTabReveals(head, group);
+}
+
+// A tab whose stage hides part of its badge or state shows its accessible name
+// on hover, keyboard focus and touch (STD-07 R39, R41; dock.css).
+function syncDockTabReveals(head, group) {
+  const hidden = [];
+  if (head.classList.contains("dock-tabs-tight")) hidden.push(".dock-count-word", ".dock-drain-state:not(:empty)");
+  if (head.classList.contains("dock-tabs-dot")) hidden.push(".dock-seg-count:not(:empty)");
+  for (const tab of group.querySelectorAll(".dock-seg")) {
+    const name = tab.getAttribute("aria-label");
+    if (name && hidden.length && tab.querySelector(hidden.join(", "))) tab.dataset.reveal = name;
+    else delete tab.dataset.reveal;
+  }
+}
+
+// Touch has no hover and a tap need not focus a button, so a tap holds the
+// reveal for a moment. Escape dismisses it until the pointer or focus leaves.
+function wireDockTabReveal(tab) {
+  let timer = 0;
+  tab.addEventListener("pointerdown", (event) => {
+    if (event.pointerType === "mouse") return;
+    window.clearTimeout(timer);
+    delete tab.dataset.revealDismissed;
+    // One held reveal at a time: a second tap retires the first tab's.
+    for (const other of tab.parentElement.querySelectorAll(".dock-seg.is-revealed")) other.classList.remove("is-revealed");
+    tab.classList.add("is-revealed");
+    timer = window.setTimeout(() => tab.classList.remove("is-revealed"), DOCK_TAB_TOUCH_REVEAL_MS);
+  });
+  const restore = () => { delete tab.dataset.revealDismissed; };
+  tab.addEventListener("blur", restore);
+  tab.addEventListener("mouseleave", restore);
+  tab.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || !tab.dataset.reveal || tab.dataset.revealDismissed) return;
+    event.preventDefault();
+    event.stopPropagation();
+    tab.classList.remove("is-revealed");
+    tab.dataset.revealDismissed = "true";
+  });
 }
 
 function wireDockTabFit() {
@@ -377,12 +418,6 @@ function placeTaskFilterBar() {
 
   const compact = required > filter.getBoundingClientRect().width;
   filter.toggleAttribute("data-compact", compact);
-  // Only the primary row hides its labels (tasks.css), so only its chips need
-  // the title that names them; More's chips keep visible labels.
-  for (const chip of primary.querySelectorAll(".chip[data-status]")) {
-    if (compact) chip.title = chip.querySelector(".chip-label").textContent;
-    else chip.removeAttribute("title");
-  }
 }
 
 function wrappedFilterRows(widths, gap, room) {
@@ -452,6 +487,7 @@ function wireDockModeToggle() {
   if (!toggle) return;
   for (const btn of toggle.querySelectorAll(".dock-seg")) {
     btn.addEventListener("click", () => chooseDockMode(btn.dataset.mode));
+    wireDockTabReveal(btn);
   }
   // Arrow keys move between the segments, matching the window selectors;
   // Home and End jump to the first and last, as a tablist promises.
@@ -961,7 +997,10 @@ function writeLogCounts(counts) {
   if (!state) return;
   const level = counts.err > 0 ? "err" : counts.deny > 0 ? "deny" : counts.warn > 0 ? "warn" : "";
   const word = { err: "error", deny: "denial", warn: "warning" }[level];
-  state.textContent = level ? `${counts[level]} ${word}${counts[level] === 1 ? "" : "s"}` : "";
+  // The word is its own span so a narrow strip can keep just the number.
+  state.replaceChildren(...(level
+    ? [String(counts[level]), el("span", { class: "dock-count-word", text: ` ${word}${counts[level] === 1 ? "" : "s"}` })]
+    : []));
   state.dataset.level = level;
   const tab = $("dock-tab-log");
   if (tab) {

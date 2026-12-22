@@ -14,16 +14,16 @@ mod hardening;
 mod header;
 pub mod ledger;
 pub mod pragma;
-mod wal_lease;
 
 pub use connection::{
     ObservationCurrency, OpenedConnection, PragmaOutcome, apply_default_pragmas,
     filesystem_is_read_only, open_existing_read_only, open_existing_store_read_only,
     open_observational, open_private,
 };
-pub use errors::{is_readonly_or_access_sqlite_error, sqlite_error, sqlite_store_error};
+pub use errors::{
+    is_lock_busy_sqlite_error, is_readonly_or_access_sqlite_error, sqlite_error, sqlite_store_error,
+};
 pub use hardening::create_private_dir_all;
-pub use wal_lease::{WalFileSetLease, lease_wal_file_set, pin_wal_file_set};
 
 /// Default `busy_timeout` applied to every Orbit SQLite connection, in
 /// milliseconds. Writers under WAL still serialize; this bounds how long a

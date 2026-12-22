@@ -7,6 +7,10 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 
 use crate::app::run::PULL_DRAIN_JOB;
+use crate::app::run::{
+    claude_crews_without_recorded_credential, pipeline_run_blocker, read_run_state,
+    reconcile_stale_job_runs, resolve_run_definition,
+};
 use crate::runtime::Host;
 use crate::runtime::Run;
 use crate::runtime::Stored;
@@ -138,9 +142,7 @@ pub(super) fn live_admissions_stop(runtime: &Stored, input: &Value) -> Option<Dr
 /// id. Absent or unreadable state reads as no operator control at all.
 pub(super) fn live_drain_state(runtime: &Stored, input: &Value) -> Option<PipelineState> {
     let run_id = drain_run_id(input)?;
-    crate::app::run::read_run_state(runtime, run_id)
-        .ok()
-        .flatten()
+    read_run_state(runtime, run_id).ok().flatten()
 }
 
 /// The leaf-run ceiling the live drain admits under, and where it comes
@@ -267,7 +269,7 @@ fn queued_wait(
     if !scheduler_rows.iter().any(|row| row.run_id == run.run_id) {
         return ("unknown_liveness", None);
     }
-    match crate::app::run::pipeline_run_blocker(scheduler_rows, &run.run_id, max_active_runs) {
+    match pipeline_run_blocker(scheduler_rows, &run.run_id, max_active_runs) {
         Some(blocker) => {
             let alive =
                 blocker.pid.is_some() && run_owner_liveness(blocker) == RunOwnerLiveness::Alive;
@@ -291,7 +293,7 @@ fn queued_wait(
 /// hold (names only), and the Claude crews in its window that will start
 /// without a worker credential.
 fn queued_drain(runtime: &Host, run: &JobRun, scheduler_rows: &[JobRun]) -> Value {
-    let max_active_runs = crate::app::run::resolve_run_definition(runtime, run)
+    let max_active_runs = resolve_run_definition(runtime, run)
         .ok()
         .map(|(_, spec)| spec.max_active_runs);
     let (wait_reason, blocking_run_id) = queued_wait(run, scheduler_rows, max_active_runs);
@@ -329,7 +331,7 @@ fn queued_drain(runtime: &Host, run: &JobRun, scheduler_rows: &[JobRun]) -> Valu
         // `0` is a single pass.
         "for_seconds": field("for_seconds").and_then(json_u32).unwrap_or(0),
         "submitted_at": run.created_at.to_rfc3339_opts(SecondsFormat::Secs, true),
-        "uncredentialed_crews": crate::app::run::claude_crews_without_recorded_credential(
+        "uncredentialed_crews": claude_crews_without_recorded_credential(
             runtime.base(), &allowed_crews, &env_pass_unset,
         ),
         "env_pass_unset": env_pass_unset,
@@ -405,7 +407,7 @@ pub(super) fn live_leaf_runs(runtime: &Run, action: &str) -> Result<Vec<LiveLeaf
     // by a reboot or an OOM — would occupy a slot forever, and the drain
     // would keep shipping at a quietly lower parallelism, which is exactly
     // the kind of thing nobody notices [ORB-12649].
-    crate::app::run::reconcile_stale_job_runs(runtime, None)
+    reconcile_stale_job_runs(runtime, None)
         .map_err(|error| PassError::store(action, "reconcile stale job runs", error))?;
     read_live_leaf_runs(runtime.stored())
         .map_err(|error| PassError::store(action, format!("list live {LEAF_JOB_NAME} runs"), error))

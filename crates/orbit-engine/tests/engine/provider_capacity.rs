@@ -303,7 +303,7 @@ impl_test_host! {
         ) -> Vec<(String, String)> {
             let mut env =
                 allowlisted_child_env(&orbit_common::Env::capture(), &[], required_env_vars);
-            // Fake Grok runs must never read the host's real login or billing API.
+            // Isolate fake Grok runs from the host's login.
             if required_env_vars.contains(&"GROK_HOME") {
                 env.push((
                     "GROK_HOME".to_string(),
@@ -966,6 +966,7 @@ fn post_recovery_completion_core_quota_holds() {
         action,
         refusal,
         message,
+        ..
     }) = &run.outcome
     else {
         panic!("quota refusal must hold the run: {:?}", run.outcome);

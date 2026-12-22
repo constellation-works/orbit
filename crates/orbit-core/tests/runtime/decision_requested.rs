@@ -13,8 +13,11 @@ use orbit_core::runtime::Run;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
-use orbit_types::task::TaskStatus;
-use orbit_types::workflow::automation::members::MemberState;
+use orbit_types::task::{
+    DECISION_WITHDRAWN_EVENT, DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest,
+    DecisionRequestState, PluginApply, TaskHistoryEntry, TaskStatus,
+};
+use orbit_types::workflow::automation::members::{MemberAssessment, MemberState, StateMember};
 use orbit_types::workflow::{JobRunState, RoutineDefinition};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -163,6 +166,97 @@ impl Fixture {
             .unwrap()
     }
 
+    fn plugin_holder(&self, plugin: &str) -> String {
+        let task = task::add_task(
+            &self.runtime,
+            task::TaskAddParams {
+                title: format!("Decisions raised by plugin {plugin}"),
+                description: format!("Holds human decision requests raised by plugin {plugin}."),
+                tags: vec![format!("plugin-request:{plugin}")],
+                status: Some(TaskStatus::Someday),
+                system_created: true,
+                ..task::TaskAddParams::default()
+            },
+        )
+        .unwrap();
+        task.id
+    }
+
+    fn raise_plugin_request(
+        &self,
+        task_id: &str,
+        plugin: &str,
+        subject: &str,
+        revision: &str,
+        raised_at: chrono::DateTime<Utc>,
+    ) -> DecisionRequest {
+        let actor = format!("plugin:{plugin}");
+        let request = DecisionRequest::new(
+            task_id.to_string(),
+            DecisionGate::PluginRequest,
+            vec![
+                DecisionAnswer::plain("accept", "Accept", "Apply the plugin change"),
+                DecisionAnswer::plain("reject", "Reject", "Leave the object unchanged"),
+            ],
+            DecisionBinding::PluginObject {
+                plugin: plugin.to_string(),
+                subject: subject.to_string(),
+                revision: revision.to_string(),
+                manifest_digest: "digest-v1".to_string(),
+            },
+            actor.clone(),
+            raised_at,
+        )
+        .with_plugin_apply(PluginApply {
+            plugin: plugin.to_string(),
+            subject: subject.to_string(),
+            tool: format!("{plugin}.apply"),
+            manifest_digest: "digest-v1".to_string(),
+            input: json!({"subject": subject}),
+            revision: revision.to_string(),
+            requested_by: None,
+        });
+        RunLifecycle::apply_task_automation_update(
+            &orbit_core::test_support::EngineHost::new(&self.runtime),
+            task_id,
+            TaskAutomationUpdate {
+                append_history: vec![request.history_entry(&actor)],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        request
+    }
+
+    fn withdraw_plugin_request(&self, task_id: &str, plugin: &str, request_id: &str) {
+        let actor = format!("plugin:{plugin}");
+        RunLifecycle::apply_task_automation_update(
+            &orbit_core::test_support::EngineHost::new(&self.runtime),
+            task_id,
+            TaskAutomationUpdate {
+                append_history: vec![
+                    TaskHistoryEntry::new(Utc::now(), actor, DECISION_WITHDRAWN_EVENT)
+                        .with_note(Some(request_id.to_string())),
+                ],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    }
+
+    fn seed_members(&self, members: MemberState) {
+        let store = self.runtime.stored().sqlite_store().unwrap();
+        let state = self.routine_state();
+        let mut next = state.clone();
+        next.generation += 1;
+        next.members = Some(members);
+        assert!(
+            store
+                .write(|tx| tx.automation().replace_state(&state, &next))
+                .unwrap()
+        );
+    }
+
     fn members(&self) -> MemberState {
         self.routine_state().members.unwrap()
     }
@@ -228,32 +322,18 @@ fn decision_routine() -> RoutineDefinition {
     .unwrap()
 }
 
-/// Observe `task`'s request, prove a due pass would fire it, then claim it
-/// through the store's own transitions with a real run bound to the claim
-/// (the same manual claim the task-pilot fixtures use, so no pipeline
-/// worker is spawned). Returns the run id.
-fn fire(fx: &Fixture, task: &str, now: chrono::DateTime<Utc>) -> String {
+/// Claim one already-pending `member_key` through the store's own transitions
+/// with a real run bound to the claim (no pipeline worker is spawned).
+fn claim_pending(fx: &Fixture, member_key: &str, now: chrono::DateTime<Utc>) -> String {
     use orbit_automation::delivery::digest;
     use orbit_store::contract::KeyedJobRunAdmission;
     use orbit_types::workflow::automation::members::{MemberAttempt, StateTriggerKind};
-    let runtime = fx.automation_runtime();
-    let routine = decision_routine();
-    let observed = evaluate_routine(&runtime, &routine, false, now).unwrap();
-    assert_eq!(observed.reason, "debouncing", "{observed:?}");
-    assert!(
-        fx.members().pending.contains_key(task),
-        "{:?}",
-        fx.members()
-    );
-    let due = evaluate_routine(&runtime, &routine, true, now + Duration::minutes(3)).unwrap();
-    assert_eq!(due.reason, "would_fire", "{due:?}");
-    assert_eq!(due.batch.len(), 1, "{due:?}");
-    assert_eq!(due.batch[0].task_ids, vec![task.to_string()]);
 
     let store = fx.runtime.stored().sqlite_store().unwrap();
     let state = fx.routine_state();
-    let member = state.members.as_ref().unwrap().pending[task].clone();
-    let id = digest(format!("attempt:{task}").as_bytes());
+    let member = state.members.as_ref().unwrap().pending[member_key].clone();
+    let nanos = now.timestamp_nanos_opt().unwrap_or(0);
+    let id = digest(format!("attempt:{member_key}:{nanos}").as_bytes());
     let mut attempt = MemberAttempt {
         consumer: state.consumer.clone(),
         kind: StateTriggerKind::DecisionRequested,
@@ -305,6 +385,26 @@ fn fire(fx: &Fixture, task: &str, now: chrono::DateTime<Utc>) -> String {
     run.run_id
 }
 
+/// Observe `request_id` on `task`, prove a due pass would fire it under
+/// `request_id`, then claim it through the store's own transitions with a real
+/// run bound to the claim (the same manual claim the task-pilot fixtures use,
+/// so no pipeline worker is spawned). Returns the run id.
+fn fire(fx: &Fixture, task: &str, request_id: &str, now: chrono::DateTime<Utc>) -> String {
+    let runtime = fx.automation_runtime();
+    let routine = decision_routine();
+    let observed = evaluate_routine(&runtime, &routine, false, now).unwrap();
+    assert_eq!(observed.reason, "debouncing", "{observed:?}");
+    let members = fx.members();
+    assert!(members.pending.contains_key(request_id), "{members:?}");
+    assert!(!members.pending.contains_key(task), "{members:?}");
+    let due = evaluate_routine(&runtime, &routine, true, now + Duration::minutes(3)).unwrap();
+    assert_eq!(due.reason, "would_fire", "{due:?}");
+    assert_eq!(due.batch.len(), 1, "{due:?}");
+    assert_eq!(due.batch[0].key, request_id);
+    assert_eq!(due.batch[0].task_ids, vec![task.to_string()]);
+    claim_pending(fx, request_id, now)
+}
+
 /// Finish `run_id` as `state` with a conclusively stopped owner: a child
 /// that has already exited supplies its pid, as the delivery settlement
 /// fixtures do, so owner liveness reads stopped without timing guesses.
@@ -341,7 +441,8 @@ fn an_open_request_fires_once_per_binding_and_does_not_refire() {
     );
 
     let now = Utc::now();
-    let run_id = fire(&fx, &task, now);
+    let run_id = fire(&fx, &task, &request.id, now);
+    assert_eq!(fx.members().active.as_ref().unwrap().member.key, request.id);
     assert_eq!(
         fx.members().active.as_ref().unwrap().member.fingerprint,
         request.id
@@ -377,7 +478,11 @@ fn an_open_request_fires_once_per_binding_and_does_not_refire() {
     assert!(members.active.is_none(), "{members:?}");
     assert!(members.pending.is_empty(), "{members:?}");
     assert!(members.failed.is_empty(), "{members:?}");
-    assert_eq!(members.assessed[&task].resulting_fingerprint, request.id);
+    assert!(!members.assessed.contains_key(&task), "{members:?}");
+    assert_eq!(
+        members.assessed[&request.id].resulting_fingerprint,
+        request.id
+    );
     let again = evaluate_routine(
         &runtime,
         &decision_routine(),
@@ -400,11 +505,12 @@ fn a_member_settles_when_its_request_is_superseded_before_it_fires() {
     fx.install_job();
     let task = fx.task();
     fx.escalate(&task);
-    fx.raise_request(&task);
+    let request = fx.raise_request(&task);
     let runtime = fx.automation_runtime();
     let now = Utc::now();
     evaluate_routine(&runtime, &decision_routine(), false, now).unwrap();
-    assert!(fx.members().pending.contains_key(&task));
+    assert!(fx.members().pending.contains_key(&request.id));
+    assert!(!fx.members().pending.contains_key(&task));
 
     // Leaving the block episode supersedes the request (slice 1's rule).
     orbit_core::adapter::tool_execution::run_tool(
@@ -415,7 +521,7 @@ fn a_member_settles_when_its_request_is_superseded_before_it_fires() {
     .unwrap();
     assert_eq!(
         task::get_task_decision_requests(&fx.runtime, &task).unwrap()[0].state,
-        orbit_types::task::DecisionRequestState::Superseded
+        DecisionRequestState::Superseded
     );
     evaluate_routine(
         &runtime,
@@ -425,7 +531,7 @@ fn a_member_settles_when_its_request_is_superseded_before_it_fires() {
     )
     .unwrap();
     let members = fx.members();
-    assert!(!members.pending.contains_key(&task), "{members:?}");
+    assert!(!members.pending.contains_key(&request.id), "{members:?}");
     assert!(members.active.is_none(), "a superseded request never fires");
 }
 
@@ -436,7 +542,7 @@ fn an_active_member_settles_when_its_request_is_answered() {
     fx.escalate(&task);
     let request = fx.raise_request(&task);
     let now = Utc::now();
-    fire(&fx, &task, now);
+    fire(&fx, &task, &request.id, now);
 
     RunLifecycle::apply_task_automation_update(
         &orbit_core::test_support::EngineHost::new(&fx.runtime),
@@ -493,7 +599,7 @@ fn an_active_member_settles_when_its_request_is_answered() {
     assert!(members.pending.is_empty(), "{members:?}");
     assert!(members.failed.is_empty(), "{members:?}");
     assert!(
-        !members.assessed.contains_key(&task),
+        !members.assessed.contains_key(&request.id),
         "an answered request is released, not marked notified: {members:?}"
     );
 }
@@ -503,9 +609,9 @@ fn an_active_member_settles_when_its_request_is_superseded() {
     fx.install_job();
     let task = fx.task();
     fx.escalate(&task);
-    fx.raise_request(&task);
+    let request = fx.raise_request(&task);
     let now = Utc::now();
-    fire(&fx, &task, now);
+    fire(&fx, &task, &request.id, now);
     orbit_core::adapter::tool_execution::run_tool(
         &fx.human(),
         "orbit.task.update",
@@ -524,7 +630,7 @@ fn an_active_member_settles_when_its_request_is_superseded() {
     assert!(members.active.is_none(), "{members:?}");
     assert!(members.pending.is_empty(), "{members:?}");
     assert!(members.failed.is_empty(), "{members:?}");
-    assert!(!members.assessed.contains_key(&task), "{members:?}");
+    assert!(!members.assessed.contains_key(&request.id), "{members:?}");
 }
 
 fn member_state_from_before_the_variant_still_loads_and_runs() {
@@ -607,25 +713,90 @@ fn a_notification_run_that_does_not_complete_leaves_its_member_to_retry() {
     fx.install_job();
     let task = fx.task();
     fx.escalate(&task);
-    fx.raise_request(&task);
+    let request = fx.raise_request(&task);
     let runtime = fx.automation_runtime();
     let now = Utc::now();
-    let run_id = fire(&fx, &task, now);
+    let run_id = fire(&fx, &task, &request.id, now);
 
     stop_run(&fx, &run_id, JobRunState::Failed);
+    let routine = decision_routine();
+    // The failed run spends one retry: the attempt stays claimed for its
+    // next try after the backoff, with no failure record.
+    let failed_at = now + Duration::minutes(5);
+    let backoff = evaluate_routine(&runtime, &routine, false, failed_at).unwrap();
+    assert_eq!(backoff.reason, "retry_backoff", "{backoff:?}");
+    let members = fx.members();
+    assert!(
+        !members.assessed.contains_key(&request.id),
+        "a failed notification is not recorded as sent: {members:?}"
+    );
+    assert!(!members.failed.contains_key(&request.id), "{members:?}");
+    let active = members.active.clone().expect("the attempt retries");
+    assert_eq!(active.attempt, 2, "{active:?}");
+    assert!(active.action_id.is_none(), "{active:?}");
+    assert!(!active.exhausted, "{active:?}");
+    assert!(active.retry_after > failed_at, "{active:?}");
+
+    // Before retry_after the attempt waits; after it the member re-fires.
+    // The detached worker is substituted, so the retry run is only admitted.
+    orbit_core::test_support::install_substitute_pipeline_worker(["sh", "-c", "exit 0"]);
+    let early = evaluate_routine(
+        &runtime,
+        &routine,
+        false,
+        active.retry_after - Duration::seconds(1),
+    )
+    .unwrap();
+    assert_eq!(early.reason, "retry_backoff", "{early:?}");
+    assert!(fx.members().active.unwrap().action_id.is_none());
+    let refired = evaluate_routine(&runtime, &routine, false, active.retry_after).unwrap();
+    assert_eq!(refired.reason, "fired", "{refired:?}");
+    assert!(
+        refired.batch.iter().any(|member| member.key == request.id),
+        "{refired:?}"
+    );
+    let retry_run = fx
+        .members()
+        .active
+        .and_then(|active| active.action_id)
+        .expect("the retry is bound to a new run");
+    assert_ne!(retry_run, run_id);
+
+    // The last allowed attempt failing exhausts the budget: only then is
+    // the member recorded as failed at its fingerprint. The substitute
+    // worker exits without claiming the retry run, and its startup observer
+    // settles the run unsuccessfully; wait for that observer to finish.
+    let repo_root = fx.runtime.base().paths().repo_root.clone();
+    let worker = orbit_core::test_support::pipeline_workers_spawned(&repo_root)
+        .into_iter()
+        .find_map(|(run, pid)| (run == retry_run).then_some(pid))
+        .expect("the retry run launched a worker");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !orbit_core::test_support::pipeline_worker_observer_completed(
+        &repo_root, &retry_run, worker,
+    ) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the retry worker's observer never finished"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let settled = fx.jobs.get_job_run(&retry_run).unwrap().unwrap();
+    assert!(
+        settled.state.is_terminal() && settled.state != JobRunState::Success,
+        "{settled:?}"
+    );
     evaluate_routine(
         &runtime,
-        &decision_routine(),
+        &routine,
         false,
-        now + Duration::minutes(5),
+        active.retry_after + Duration::minutes(1),
     )
     .unwrap();
     let members = fx.members();
-    assert!(
-        !members.assessed.contains_key(&task),
-        "a failed notification is not recorded as sent: {members:?}"
-    );
-    assert!(members.failed.contains_key(&task), "{members:?}");
+    assert!(members.active.is_none(), "{members:?}");
+    assert!(!members.assessed.contains_key(&request.id), "{members:?}");
+    assert!(members.failed.contains_key(&request.id), "{members:?}");
 }
 
 fn no_member_is_observed_while_the_decision_channel_is_off() {
@@ -633,7 +804,7 @@ fn no_member_is_observed_while_the_decision_channel_is_off() {
     fx.install_job();
     let task = fx.task();
     fx.escalate(&task);
-    fx.raise_request(&task);
+    let request = fx.raise_request(&task);
     std::fs::write(
         fx.repo.join(".orbit/config.toml"),
         "[decision_channel]\nenabled = false\n",
@@ -647,6 +818,7 @@ fn no_member_is_observed_while_the_decision_channel_is_off() {
     )
     .unwrap();
     let members = fx.members();
+    assert!(!members.pending.contains_key(&request.id), "{members:?}");
     assert!(!members.pending.contains_key(&task), "{members:?}");
     assert!(members.active.is_none(), "{members:?}");
 }
@@ -656,10 +828,10 @@ fn a_pending_member_does_not_fire_after_the_decision_channel_is_turned_off() {
     fx.install_job();
     let task = fx.task();
     fx.escalate(&task);
-    fx.raise_request(&task);
+    let request = fx.raise_request(&task);
     let now = Utc::now();
     evaluate_routine(&fx.automation_runtime(), &decision_routine(), false, now).unwrap();
-    assert!(fx.members().pending.contains_key(&task));
+    assert!(fx.members().pending.contains_key(&request.id));
     std::fs::write(
         fx.repo.join(".orbit/config.toml"),
         "[decision_channel]\nenabled = false\n",
@@ -676,6 +848,371 @@ fn a_pending_member_does_not_fire_after_the_decision_channel_is_turned_off() {
     assert!(due.batch.is_empty(), "{due:?}");
 }
 
+fn two_open_plugin_requests_on_one_holder_stay_independent() {
+    let fx = fixture();
+    fx.install_job();
+    let holder = fx.plugin_holder("fixture");
+    let now = Utc::now();
+    let req1 = fx.raise_plugin_request(
+        &holder,
+        "fixture",
+        "R-001",
+        "rev-1",
+        now - Duration::seconds(20),
+    );
+    let req2 = fx.raise_plugin_request(
+        &holder,
+        "fixture",
+        "R-002",
+        "rev-1",
+        now - Duration::seconds(10),
+    );
+    assert_ne!(req1.id, req2.id);
+
+    let runtime = fx.automation_runtime();
+    let routine = decision_routine();
+
+    // After one pass, both request ids are pending under their own keys;
+    // neither key is the holder id, and each member's task_ids is [holder].
+    let observed = evaluate_routine(&runtime, &routine, false, now).unwrap();
+    assert_eq!(observed.reason, "debouncing", "{observed:?}");
+    let members = fx.members();
+    assert!(members.pending.contains_key(&req1.id), "{members:?}");
+    assert!(members.pending.contains_key(&req2.id), "{members:?}");
+    assert!(!members.pending.contains_key(&holder), "{members:?}");
+    assert_eq!(members.pending[&req1.id].task_ids, vec![holder.clone()]);
+    assert_eq!(members.pending[&req2.id].task_ids, vec![holder.clone()]);
+    assert_eq!(members.pending[&req1.id].fingerprint, req1.id);
+    assert_eq!(members.pending[&req2.id].fingerprint, req2.id);
+    assert_eq!(members.pending[&req1.id].evidence["task_id"], holder);
+    assert_eq!(members.pending[&req1.id].evidence["request_id"], req1.id);
+    assert_eq!(members.pending[&req1.id].evidence["gate"], "plugin_request");
+
+    // Assessing only the first (while the second is still debouncing) leaves
+    // the first assessed at its fingerprint and leaves the second pending,
+    // with no second attempt for the first.
+    let run1 = claim_pending(&fx, &req1.id, now + Duration::seconds(30));
+    stop_run(&fx, &run1, JobRunState::Success);
+    evaluate_routine(&runtime, &routine, false, now + Duration::minutes(1)).unwrap();
+    let members = fx.members();
+    assert!(members.active.is_none(), "{members:?}");
+    assert_eq!(members.assessed[&req1.id].resulting_fingerprint, req1.id);
+    assert!(!members.pending.contains_key(&req1.id), "{members:?}");
+    assert!(members.pending.contains_key(&req2.id), "{members:?}");
+    assert!(!members.assessed.contains_key(&req2.id), "{members:?}");
+
+    let due_only_second =
+        evaluate_routine(&runtime, &routine, true, now + Duration::minutes(3)).unwrap();
+    assert_eq!(due_only_second.reason, "would_fire", "{due_only_second:?}");
+    assert_eq!(due_only_second.batch.len(), 1, "{due_only_second:?}");
+    assert_eq!(due_only_second.batch[0].key, req2.id);
+
+    // Retrying the second leaves the first's assessment untouched.
+    let run2 = claim_pending(&fx, &req2.id, now + Duration::minutes(3));
+    stop_run(&fx, &run2, JobRunState::Failed);
+    let backoff = evaluate_routine(&runtime, &routine, false, now + Duration::minutes(4)).unwrap();
+    assert_eq!(backoff.reason, "retry_backoff", "{backoff:?}");
+    let members = fx.members();
+    assert_eq!(members.assessed[&req1.id].resulting_fingerprint, req1.id);
+    assert!(!members.pending.contains_key(&req1.id), "{members:?}");
+    assert_eq!(members.active.as_ref().unwrap().member.key, req2.id);
+
+    // Withdrawing only the second releases it without assessing it, and does
+    // not re-queue the first.
+    fx.withdraw_plugin_request(&holder, "fixture", &req2.id);
+    evaluate_routine(&runtime, &routine, false, now + Duration::minutes(5)).unwrap();
+    let members = fx.members();
+    assert!(members.active.is_none(), "{members:?}");
+    assert!(!members.pending.contains_key(&req2.id), "{members:?}");
+    assert!(!members.assessed.contains_key(&req2.id), "{members:?}");
+    assert!(!members.failed.contains_key(&req2.id), "{members:?}");
+    assert_eq!(members.assessed[&req1.id].resulting_fingerprint, req1.id);
+    assert!(!members.pending.contains_key(&req1.id), "{members:?}");
+
+    // Raising a new revision of the second becomes pending once under the new
+    // request id; a sibling still open at its assessed id does not enter
+    // pending (as after a deduped re-raise).
+    let req2_v2 = fx.raise_plugin_request(
+        &holder,
+        "fixture",
+        "R-002",
+        "rev-2",
+        now + Duration::minutes(6),
+    );
+    assert_ne!(req2_v2.id, req2.id);
+    let observed_v2 =
+        evaluate_routine(&runtime, &routine, false, now + Duration::minutes(7)).unwrap();
+    assert_eq!(observed_v2.reason, "debouncing", "{observed_v2:?}");
+    let members = fx.members();
+    assert!(members.pending.contains_key(&req2_v2.id), "{members:?}");
+    assert!(!members.pending.contains_key(&req1.id), "{members:?}");
+    assert_eq!(members.assessed[&req1.id].resulting_fingerprint, req1.id);
+
+    // Superseding a pending (unclaimed) request via a newer revision releases
+    // the older pending request without assessing it and queues only the new
+    // revision, still leaving the assessed first untouched.
+    let req2_v3 = fx.raise_plugin_request(
+        &holder,
+        "fixture",
+        "R-002",
+        "rev-3",
+        now + Duration::minutes(7) + Duration::seconds(30),
+    );
+    evaluate_routine(&runtime, &routine, false, now + Duration::minutes(8)).unwrap();
+    let members = fx.members();
+    assert!(!members.pending.contains_key(&req2_v2.id), "{members:?}");
+    assert!(!members.assessed.contains_key(&req2_v2.id), "{members:?}");
+    assert!(members.pending.contains_key(&req2_v3.id), "{members:?}");
+    assert!(!members.pending.contains_key(&req1.id), "{members:?}");
+    assert_eq!(members.assessed[&req1.id].resulting_fingerprint, req1.id);
+}
+
+fn plugin_requests_on_in_progress_and_backlog_tasks_respect_status_scope() {
+    let fx = fixture();
+    fx.install_job();
+    let now = Utc::now();
+
+    // Two plugin requests on one backlog task stay independently pending.
+    let backlog = fx.task();
+    let b1 = fx.raise_plugin_request(
+        &backlog,
+        "fixture",
+        "B-001",
+        "rev-1",
+        now - Duration::seconds(30),
+    );
+    let b2 = fx.raise_plugin_request(
+        &backlog,
+        "fixture",
+        "B-002",
+        "rev-1",
+        now - Duration::seconds(20),
+    );
+
+    // An in-progress task with an open plugin_request is observed, while a
+    // non-plugin request on an in-progress or someday task stays unobserved.
+    let in_progress = fx.task();
+    fx.update(json!({"id": in_progress, "status": "in_progress"}));
+    let ip_plugin = fx.raise_plugin_request(
+        &in_progress,
+        "fixture",
+        "IP-001",
+        "rev-1",
+        now - Duration::seconds(15),
+    );
+    let someday_non_plugin = task::add_task(
+        &fx.runtime,
+        task::TaskAddParams {
+            title: "Someday human question".into(),
+            description: "Non-plugin request on someday.".into(),
+            status: Some(TaskStatus::Someday),
+            ..task::TaskAddParams::default()
+        },
+    )
+    .unwrap();
+    let hidden_req = DecisionRequest::new(
+        someday_non_plugin.id.clone(),
+        DecisionGate::AgentRequest,
+        vec![
+            DecisionAnswer::plain("1", "Option one", "First choice"),
+            DecisionAnswer::plain("2", "Option two", "Second choice"),
+        ],
+        DecisionBinding::TaskRevision {
+            revision: someday_non_plugin.spec_digest(),
+            status: TaskStatus::Someday,
+            candidate: None,
+        },
+        "codex".into(),
+        now - Duration::seconds(10),
+    );
+    RunLifecycle::apply_task_automation_update(
+        &orbit_core::test_support::EngineHost::new(&fx.runtime),
+        &someday_non_plugin.id,
+        TaskAutomationUpdate {
+            append_history: vec![hidden_req.history_entry("codex")],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    let runtime = fx.automation_runtime();
+    let routine = decision_routine();
+    evaluate_routine(&runtime, &routine, false, now).unwrap();
+    let members = fx.members();
+    assert!(members.pending.contains_key(&b1.id), "{members:?}");
+    assert!(members.pending.contains_key(&b2.id), "{members:?}");
+    assert!(members.pending.contains_key(&ip_plugin.id), "{members:?}");
+    assert!(
+        !members.pending.contains_key(&hidden_req.id),
+        "non-plugin requests outside the four core statuses stay unobserved: {members:?}"
+    );
+    assert!(!members.pending.contains_key(&backlog), "{members:?}");
+    assert!(!members.pending.contains_key(&in_progress), "{members:?}");
+}
+
+fn legacy_task_keyed_pending_member_rekeys_and_preserves_debounce() {
+    let fx = fixture();
+    fx.install_job();
+    let task = fx.task();
+    fx.escalate(&task);
+    let request = fx.raise_request(&task);
+    let runtime = fx.automation_runtime();
+    let routine = decision_routine();
+
+    let t0 = chrono::DateTime::parse_from_rfc3339("2026-12-17T12:00:00Z")
+        .unwrap()
+        .with_timezone(&Utc);
+    let legacy_seen = t0 - Duration::minutes(1);
+
+    // Initialize consumer baseline, then seed a legacy task-keyed pending
+    // record whose fingerprint matches the open request id.
+    evaluate_routine(&runtime, &routine, false, t0 - Duration::minutes(5)).unwrap();
+    let source = fx.routine_state().baseline;
+    let mut legacy = MemberState::default();
+    legacy.pending.insert(
+        task.clone(),
+        StateMember {
+            key: task.clone(),
+            task_ids: vec![task.clone()],
+            fingerprint: request.id.clone(),
+            source,
+            evidence: json!({"task_id": task, "request_id": request.id}),
+            first_seen: legacy_seen,
+            changed_at: legacy_seen,
+            crew: None,
+        },
+    );
+    fx.seed_members(legacy);
+
+    // At t0 (1 minute after legacy changed_at, with debounce_minutes = 2),
+    // migration rekeys to the request id, preserves timestamps, removes the
+    // task-id key, does not assess the request, and keeps it debouncing.
+    let migrated = evaluate_routine(&runtime, &routine, false, t0).unwrap();
+    assert_eq!(migrated.reason, "debouncing", "{migrated:?}");
+    let members = fx.members();
+    assert!(!members.pending.contains_key(&task), "{members:?}");
+    assert!(
+        members.assessed.is_empty(),
+        "migration must not assess: {members:?}"
+    );
+    let entry = members
+        .pending
+        .get(&request.id)
+        .expect("rekeyed under request id");
+    assert_eq!(entry.key, request.id);
+    assert_eq!(entry.fingerprint, request.id);
+    assert_eq!(entry.task_ids, vec![task.clone()]);
+    assert_eq!(entry.first_seen, legacy_seen);
+    assert_eq!(entry.changed_at, legacy_seen);
+    assert_eq!(entry.evidence["request_id"], request.id);
+
+    // One minute later (2 minutes after preserved changed_at), the migrated
+    // member is due and fires under the request id.
+    let due = evaluate_routine(&runtime, &routine, true, t0 + Duration::minutes(1)).unwrap();
+    assert_eq!(due.reason, "would_fire", "{due:?}");
+    assert_eq!(due.batch.len(), 1, "{due:?}");
+    assert_eq!(due.batch[0].key, request.id);
+    assert_eq!(due.batch[0].task_ids, vec![task]);
+}
+
+fn legacy_task_keyed_assessment_and_stale_records_migrate_cleanly() {
+    let fx = fixture();
+    fx.install_job();
+    let now = Utc::now();
+
+    let holder = fx.plugin_holder("fixture");
+    let req1 = fx.raise_plugin_request(
+        &holder,
+        "fixture",
+        "S-001",
+        "rev-1",
+        now - Duration::seconds(20),
+    );
+    let req2 = fx.raise_plugin_request(
+        &holder,
+        "fixture",
+        "S-002",
+        "rev-1",
+        now - Duration::seconds(10),
+    );
+
+    let other_task = fx.task();
+    let fresh_req = fx.raise_plugin_request(
+        &other_task,
+        "fixture",
+        "O-001",
+        "rev-1",
+        now - Duration::seconds(5),
+    );
+
+    let runtime = fx.automation_runtime();
+    let routine = decision_routine();
+    evaluate_routine(&runtime, &routine, false, now - Duration::minutes(5)).unwrap();
+    let source = fx.routine_state().baseline;
+
+    // Seed a legacy task-keyed assessment matching req1 on `holder`, plus
+    // stale task-keyed assessed and pending records on `other_task` matching
+    // no open request.
+    let original_assessment = MemberAssessment {
+        input_fingerprint: req1.id.clone(),
+        resulting_fingerprint: req1.id.clone(),
+        ready: true,
+        receipt_id: "legacy-receipt-1".into(),
+    };
+    let mut legacy = MemberState::default();
+    legacy
+        .assessed
+        .insert(holder.clone(), original_assessment.clone());
+    legacy.assessed.insert(
+        other_task.clone(),
+        MemberAssessment {
+            input_fingerprint: "dr-stale-assessed".into(),
+            resulting_fingerprint: "dr-stale-assessed".into(),
+            ready: true,
+            receipt_id: "legacy-stale-receipt".into(),
+        },
+    );
+    legacy.pending.insert(
+        other_task.clone(),
+        StateMember {
+            key: other_task.clone(),
+            task_ids: vec![other_task.clone()],
+            fingerprint: "dr-stale-pending".into(),
+            source,
+            evidence: json!({"task_id": other_task}),
+            first_seen: now - Duration::minutes(10),
+            changed_at: now - Duration::minutes(10),
+            crew: None,
+        },
+    );
+    fx.seed_members(legacy);
+
+    // Migration rekeys req1's assessment, removes both task-id entries,
+    // queues sibling req2 and fresh_req, and starts no duplicate for req1.
+    let migrated = evaluate_routine(&runtime, &routine, false, now).unwrap();
+    assert_eq!(migrated.reason, "debouncing", "{migrated:?}");
+    let members = fx.members();
+    assert!(!members.assessed.contains_key(&holder), "{members:?}");
+    assert!(!members.assessed.contains_key(&other_task), "{members:?}");
+    assert!(!members.pending.contains_key(&holder), "{members:?}");
+    assert!(!members.pending.contains_key(&other_task), "{members:?}");
+    assert_eq!(members.assessed.get(&req1.id), Some(&original_assessment));
+    assert!(!members.pending.contains_key(&req1.id), "{members:?}");
+    assert!(members.pending.contains_key(&req2.id), "{members:?}");
+    assert!(members.pending.contains_key(&fresh_req.id), "{members:?}");
+
+    let due = evaluate_routine(&runtime, &routine, true, now + Duration::minutes(3)).unwrap();
+    assert_eq!(due.reason, "would_fire", "{due:?}");
+    let due_keys: std::collections::BTreeSet<&str> =
+        due.batch.iter().map(|entry| entry.key.as_str()).collect();
+    assert!(
+        !due_keys.contains(req1.id.as_str()),
+        "rekeyed assessment suppresses duplicate attempt: {due:?}"
+    );
+    assert!(due_keys.contains(req2.id.as_str()), "{due:?}");
+    assert!(due_keys.contains(fresh_req.id.as_str()), "{due:?}");
+}
+
 crate::scenario_table!(
     mutable_scenarios,
     an_open_request_fires_once_per_binding_and_does_not_refire,
@@ -686,4 +1223,8 @@ crate::scenario_table!(
     a_notification_run_that_does_not_complete_leaves_its_member_to_retry,
     no_member_is_observed_while_the_decision_channel_is_off,
     a_pending_member_does_not_fire_after_the_decision_channel_is_turned_off,
+    two_open_plugin_requests_on_one_holder_stay_independent,
+    plugin_requests_on_in_progress_and_backlog_tasks_respect_status_scope,
+    legacy_task_keyed_pending_member_rekeys_and_preserves_debounce,
+    legacy_task_keyed_assessment_and_stale_records_migrate_cleanly,
 );

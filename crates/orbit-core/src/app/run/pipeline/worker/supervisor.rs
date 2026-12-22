@@ -84,6 +84,7 @@ pub mod worker_scope_hook {
 use chrono::DateTime;
 use orbit_common::env_vars;
 use orbit_store::Store;
+use orbit_store::contract::{AuditEffect, AuditEffectReceipt};
 use orbit_types::workflow::OPERATOR_STOPPED_ERROR_CODE;
 use std::sync::Arc;
 
@@ -95,7 +96,17 @@ use crate::app::run::WORKER_TERMINATED_ERROR_CODE;
 use crate::app::run::WorkerScopeCgroup;
 #[cfg(unix)]
 use crate::app::run::active_cancellation_request;
+use crate::app::run::finalize_job_run_with_reservation_cleanup;
+use crate::app::run::get_job_run_backend;
+use crate::app::run::keep_rescue_candidate;
 use crate::app::run::pipeline::wait::announce_worker_exit;
+#[cfg(feature = "test-support")]
+use crate::app::run::pipeline::wait::record_worker_exit;
+#[cfg(feature = "test-support")]
+use crate::app::run::pipeline::wait::record_worker_spawn;
+use crate::app::run::provider_evidence_allows_orphan_finalization;
+use crate::app::run::record_worker_reap;
+use crate::app::run::show_job_run;
 use crate::app::run::{PipelineAuditRow, SupervisedRuns, diagnostic_step, pipeline_audit};
 use crate::app::run::{WORKER_CLAIM_AUDIT, WORKER_EXIT_AUDIT, WorkerExit};
 use crate::runtime::Run;
@@ -173,11 +184,11 @@ impl PipelineRunHost for Run {
     }
 
     fn reconciled_run(&self, run_id: &str) -> Result<JobRun, OrbitError> {
-        crate::app::run::show_job_run(self, run_id)
+        show_job_run(self, run_id)
     }
 
     fn providers_stopped(&self, run_id: &str) -> bool {
-        crate::app::run::provider_evidence_allows_orphan_finalization(
+        provider_evidence_allows_orphan_finalization(
             self.stored(),
             run_id,
             &orbit_common::process::identity::probe_process_liveness,
@@ -185,10 +196,8 @@ impl PipelineRunHost for Run {
     }
 
     fn preserve_rescue_candidate(&self, run_id: &str) -> Option<String> {
-        let run = crate::app::run::get_job_run_backend(self.stored(), run_id)
-            .ok()
-            .flatten()?;
-        crate::app::run::keep_rescue_candidate(self.stored(), &run)
+        let run = get_job_run_backend(self.stored(), run_id).ok().flatten()?;
+        keep_rescue_candidate(self.stored(), &run)
     }
 
     fn terminalize_run(
@@ -200,14 +209,14 @@ impl PipelineRunHost for Run {
         // A run a dead worker leaves behind still ran for a measurable time.
         // Storing no duration leaves the record "incomplete", which every
         // later read then tries to repair.
-        let duration_ms = crate::app::run::get_job_run_backend(self.stored(), run_id)?.map(|run| {
+        let duration_ms = get_job_run_backend(self.stored(), run_id)?.map(|run| {
             let started_at = run.started_at.unwrap_or(run.scheduled_at);
             finished_at
                 .signed_duration_since(started_at)
                 .num_milliseconds()
                 .max(0) as u64
         });
-        crate::app::run::finalize_job_run_with_reservation_cleanup(
+        finalize_job_run_with_reservation_cleanup(
             self,
             run_id,
             state,
@@ -275,7 +284,9 @@ impl PipelineWorkerSupervisor {
     ///
     /// The startup observer is started *before* the process so every
     /// successfully spawned worker has a parent-side path that can terminalize
-    /// a pre-claim exit.
+    /// a pre-claim exit. Inside a reserved call the start is recorded as an
+    /// effect of that call, by its run id, before the process is spawned; the
+    /// worker's own commits are another process's and stay under the run.
     pub(crate) fn spawn_process(
         &self,
         run_id: &str,
@@ -331,8 +342,17 @@ impl PipelineWorkerSupervisor {
         if self.host.worker_bound() {
             command.env(env_vars::ORBIT_WORKER_CONTEXT_REQUIRED, "1");
         }
-        let child = command
-            .spawn()
+        let child = self
+            .store
+            .run_audit_effect(
+                AuditEffect::WorkerRun,
+                &format!("run {run_id}"),
+                || command.spawn(),
+                |spawned| match spawned {
+                    Ok(child) => AuditEffectReceipt::Made(format!("started as pid {}", child.id())),
+                    Err(error) => AuditEffectReceipt::NotMade(format!("not started: {error}")),
+                },
+            )?
             .map_err(|error| OrbitError::Execution(format!("spawn pipeline worker: {error}")))?;
         let child_pid = child.id();
         if let Err(error) = self.host.register_worker_process(child_pid) {
@@ -344,7 +364,7 @@ impl PipelineWorkerSupervisor {
         // before or after this point; the record does not wait for it, and a
         // fixture can wait for this launch's exit either way.
         #[cfg(feature = "test-support")]
-        crate::app::run::pipeline::wait::record_worker_spawn(self.workspace(), run_id, child_pid);
+        record_worker_spawn(self.workspace(), run_id, child_pid);
         Ok(child_pid)
     }
 
@@ -366,7 +386,7 @@ impl PipelineWorkerSupervisor {
         let settled = self.observe_startup(run_id, child, worker_log, worker_log_reader, actor);
         announce_worker_exit();
         #[cfg(feature = "test-support")]
-        crate::app::run::pipeline::wait::record_worker_exit(self.workspace(), run_id, worker_pid);
+        record_worker_exit(self.workspace(), run_id, worker_pid);
         settled
     }
 
@@ -454,7 +474,7 @@ impl PipelineWorkerSupervisor {
                 let output = read_pipeline_worker_log_tail(&mut worker_log_reader);
                 let worker_exit =
                     WorkerExit::observe(child_pid, &status, scope.as_ref(), output.as_deref());
-                crate::app::run::record_worker_reap(&mut worker_log_reader, &worker_exit);
+                record_worker_reap(&mut worker_log_reader, &worker_exit);
                 log_best_effort(
                     "audit worker exit",
                     run_id,
@@ -880,7 +900,7 @@ impl PipelineWorkerSupervisor {
             run,
             started_at,
             finished_at,
-            error_code,
+            (error_code, None),
             message,
             state,
         )

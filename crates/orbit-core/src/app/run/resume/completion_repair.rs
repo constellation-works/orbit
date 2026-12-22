@@ -98,34 +98,27 @@ pub(super) fn rewind_to_completion(
     let completion = published
         .and_then(|publication| rounds.iter().copied().find(|&round| round > publication))
         .unwrap_or(first);
-    for (position, step) in definition.steps.iter().enumerate() {
-        let index = u32::try_from(position)
-            .map_err(|_| OrbitError::JobValidation("the run's job has too many steps".into()))?;
-        if position < completion {
-            if !matches!(
-                state.step_states.get(&index),
-                Some(JobRunState::Success | JobRunState::Skipped)
-            ) {
-                return Err(OrbitError::JobValidation(format!(
-                    "step '{}' did not finish before completion; an auto-fix resumes only a run \
-                     that reached its completion step",
-                    step.id
-                )));
-            }
-            continue;
-        }
-        state.step_states.remove(&index);
-        state.step_outputs.remove(&index);
-        state.skipped_steps.remove(&index);
-        state.step_output_pointers.remove(&index);
-        state.compound_outputs.remove(&index);
-        state.script_output_sets.remove(&index);
-        state.pipeline_patches.remove(&index);
-        if let Some(pipeline) = state.pipeline.as_object_mut() {
-            pipeline.remove(&step.id);
+    let completion = u32::try_from(completion)
+        .map_err(|_| OrbitError::JobValidation("the run's job has too many steps".into()))?;
+    for (index, step) in (0..completion).zip(&definition.steps) {
+        if !matches!(
+            state.step_states.get(&index),
+            Some(JobRunState::Success | JobRunState::Skipped)
+        ) {
+            return Err(OrbitError::JobValidation(format!(
+                "step '{}' did not finish before completion; an auto-fix resumes only a run \
+                 that reached its completion step",
+                step.id
+            )));
         }
     }
-    state.next_step_index = u32::try_from(completion).unwrap_or(u32::MAX);
+    let step_ids = definition
+        .steps
+        .iter()
+        .map(|step| step.id.as_str())
+        .collect::<Vec<_>>();
+    state.rewind_for_completion_repair(completion, &step_ids);
+    state.next_step_index = completion;
     state.completion_deadlines.clear();
     Ok(())
 }

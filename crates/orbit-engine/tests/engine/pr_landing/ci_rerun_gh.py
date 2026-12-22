@@ -164,7 +164,7 @@ if args[1] == "graphql":
         emit({"data": {"repository": {"pullRequest": {"headRefOid": head, "baseRefName": base_branch, "reviewDecision": "APPROVED", "baseRef": {"branchProtectionRule": {"requiredStatusChecks": [{"context": name, "app": {"databaseId": 900}} for name in config.get("required", names)]}}}}}})
     if any("statusCheckRollup" in arg for arg in args):
         contexts = {"pageInfo": {"hasNextPage": False}, "nodes": [{"__typename": "CheckRun", "name": name, "workflowName": "CI", "status": "COMPLETED", "conclusion": outcome(name).upper(), "isRequired": name in config.get("required", names)} for name in names]}
-        emit({"data": {"repository": {"pullRequest": {"headRefOid": head, "commits": {"nodes": [{"commit": {"oid": head, "statusCheckRollup": {"contexts": contexts}}}]}}}}})
+        emit({"data": {"repository": {"pullRequest": {"headRefOid": head, "baseRefName": base_branch, "baseRef": {"target": {"oid": base}}, "commits": {"nodes": [{"commit": {"oid": head, "statusCheckRollup": {"contexts": contexts}}}]}}}}})
     raise SystemExit(77)
 endpoint = next((arg for arg in args[1:] if arg.startswith("repos/")), "")
 if "/actions/jobs/" in endpoint and endpoint.endswith("/logs"):
@@ -218,7 +218,10 @@ if "/actions/runs" in endpoint:
                     if entry is not None:
                         emit({"total_count": len(entry), "jobs": entry})
         reads = next_commit_jobs_read() if (is_commit_jobs and not is_base) else current_commit_jobs_read()
-        emit(jobs(is_base=False, reads=reads if pending_jobs else None))
+        listing = jobs(is_base=False, reads=reads if pending_jobs else None)
+        if config.get("incomplete_proof") and not is_commit_jobs:
+            listing["total_count"] += 1
+        emit(listing)
     if endpoint.endswith("/700"):
         emit(run())
     workflow_runs = [run(is_base)]

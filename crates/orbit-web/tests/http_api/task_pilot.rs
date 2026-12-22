@@ -120,6 +120,50 @@ fn run_pilot_refuses_without_submitting_or_changing_the_task() {
             assert!(submitted["run_id"].is_string(), "{submitted}");
             assert!(submitted["submitted_at"].is_string(), "{submitted}");
             assert_eq!(submitted["queue_position"], 1, "{submitted}");
+
+            // Dashboard Run pilot accepts `no-diff-expected` and `no-diff-needed`,
+            // while `no-pilot` (including mixed tags) still refuses with 409.
+            for tag in ["no-diff-expected", "no-diff-needed"] {
+                let no_diff = task::add_task(
+                    &fixture.runtime,
+                    TaskAddParams {
+                        title: format!("dashboard {tag}"),
+                        description: "dashboard no-diff fixture".into(),
+                        tags: vec![tag.into()],
+                        status: Some(TaskStatus::Proposed),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+                let resp = operator.send("POST", &pilot_uri(&no_diff.id), json!({}));
+                assert_eq!(resp.status().as_u16(), 200, "{tag}");
+                let view: serde_json::Value = resp.json().unwrap();
+                assert_eq!(view["task_id"], json!(no_diff.id), "{view}");
+                assert!(view["run_id"].is_string(), "{view}");
+                assert_eq!(view["job_id"], "task_pilot_pipeline", "{view}");
+                assert!(
+                    view["queue_position"].as_u64().is_some_and(|p| p >= 1),
+                    "{view}"
+                );
+            }
+            for mixed in [vec!["no-pilot"], vec!["no-diff-expected", "no-pilot"]] {
+                let skipped = task::add_task(
+                    &fixture.runtime,
+                    TaskAddParams {
+                        title: "dashboard no-pilot".into(),
+                        description: "dashboard no-pilot fixture".into(),
+                        tags: mixed.into_iter().map(str::to_string).collect(),
+                        status: Some(TaskStatus::Proposed),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+                error_code(
+                    operator.send("POST", &pilot_uri(&skipped.id), json!({})),
+                    409,
+                    "task_pilot_no_diff_task",
+                );
+            }
         },
     );
 }

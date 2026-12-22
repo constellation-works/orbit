@@ -27,12 +27,7 @@ fn diff_stats_keeps_named_crews_distinct_from_attribution_buckets() {
     isolated(
         "metrics_trends::diff_stats_keeps_named_crews_distinct_from_attribution_buckets",
         || {
-            use orbit_core::test_support::fixture_store::contract::{
-                DiffClassCounts, LandedDiffSource, LandedDiffStats,
-            };
-
             let fixture = Fixture::new();
-            let store = fixture.runtime.stored().sqlite_store().unwrap();
             let now = Utc::now();
             let deliveries = [
                 (Some("other"), 2),
@@ -48,35 +43,7 @@ fn diff_stats_keeps_named_crews_distinct_from_attribution_buckets() {
                 (Some("peer-f"), 31),
             ];
             for (index, (crew, added)) in deliveries.into_iter().enumerate() {
-                let task_id = add_task(&fixture, TaskComplexity::Medium, TaskStatus::Done);
-                assert!(
-                    store
-                        .write(|tx| {
-                            tx.landed_diff().put(&LandedDiffStats {
-                                workspace_id: "ws_http_fixture".into(),
-                                task_id,
-                                base_commit: format!("{:040x}", 2 * index),
-                                landed_commit: format!("{:040x}", 2 * index + 1),
-                                landed_at: now,
-                                recorded_at: now,
-                                job_run_id: None,
-                                source: LandedDiffSource::Landing,
-                                crew: crew.map(str::to_string),
-                                model: None,
-                                complexity: Some("medium".into()),
-                                task_type: None,
-                                code: DiffClassCounts {
-                                    added,
-                                    deleted: 0,
-                                    files: 1,
-                                },
-                                tests: DiffClassCounts::default(),
-                                other: DiffClassCounts::default(),
-                                reviewable: None,
-                            })
-                        })
-                        .unwrap()
-                );
+                record_diff(&fixture, index, crew, added, now);
             }
             let server = fixture.server(false);
             let body = json_ok(server.get(&format!(
@@ -126,6 +93,41 @@ fn diff_stats_keeps_named_crews_distinct_from_attribution_buckets() {
                 body["overall"]["total"]["sum"]["code_added"]
             );
         },
+    );
+}
+
+fn record_diff(fixture: &Fixture, index: usize, crew: Option<&str>, added: u64, at: DateTime<Utc>) {
+    use orbit_core::test_support::fixture_store::contract::{
+        DiffClassCounts, LandedDiffSource, LandedDiffStats,
+    };
+    let task_id = add_task(fixture, TaskComplexity::Medium, TaskStatus::Done);
+    let store = fixture.runtime.stored().sqlite_store().unwrap();
+    assert!(
+        store
+            .write(|tx| tx.landed_diff().put(&LandedDiffStats {
+                workspace_id: "ws_http_fixture".into(),
+                task_id,
+                base_commit: format!("{:040x}", 2 * index),
+                landed_commit: format!("{:040x}", 2 * index + 1),
+                landed_at: at,
+                recorded_at: at,
+                job_run_id: None,
+                source: LandedDiffSource::Landing,
+                crew: crew.map(str::to_string),
+                model: None,
+                complexity: Some("medium".into()),
+                task_type: None,
+                code: DiffClassCounts {
+                    added,
+                    deleted: 0,
+                    files: 1
+                },
+                tests: DiffClassCounts::default(),
+                other: DiffClassCounts::default(),
+                reviewable: None,
+            }))
+            .unwrap(),
+        "delivery {index}, crew {crew:?}"
     );
 }
 
@@ -213,6 +215,7 @@ fn outcome(fixture: &Fixture, name: &str, at: DateTime<Utc>, state: JobRunState,
                 &workspace,
                 &run.run_id,
                 &JobRunStep {
+                    held_cause: None,
                     step_index: 0,
                     target_type: JobTargetType::Activity,
                     target_id: "implement_one".into(),
@@ -592,37 +595,15 @@ fn completion_trend_counts_terminal_tasks_where_they_closed() {
         || {
             let fixture = Fixture::new();
             let now = Utc::now();
+            use TaskComplexity::{Hard, Low, Medium, XHard};
+            use TaskStatus::{Archived, Done, Rejected};
             let closed = [
-                (
-                    TaskComplexity::Low,
-                    TaskStatus::Done,
-                    now - Duration::hours(1),
-                ),
-                (
-                    TaskComplexity::Hard,
-                    TaskStatus::Done,
-                    now - Duration::hours(3),
-                ),
-                (
-                    TaskComplexity::XHard,
-                    TaskStatus::Done,
-                    now - Duration::hours(3),
-                ),
-                (
-                    TaskComplexity::Medium,
-                    TaskStatus::Rejected,
-                    now - Duration::hours(2),
-                ),
-                (
-                    TaskComplexity::Medium,
-                    TaskStatus::Archived,
-                    now - Duration::hours(30),
-                ),
-                (
-                    TaskComplexity::Medium,
-                    TaskStatus::Done,
-                    now - Duration::days(40),
-                ),
+                (Low, Done, now - Duration::hours(1)),
+                (Hard, Done, now - Duration::hours(3)),
+                (XHard, Done, now - Duration::hours(3)),
+                (Medium, Rejected, now - Duration::hours(2)),
+                (Medium, Archived, now - Duration::hours(30)),
+                (Medium, Done, now - Duration::days(40)),
             ];
             for (complexity, status, at) in closed {
                 let task = add_task(&fixture, complexity, TaskStatus::Done);
@@ -707,43 +688,12 @@ fn defect_trend_refreshes_types_preserved_by_older_writers() {
         || {
             let mut observed = Vec::new();
             let mut expected = Vec::new();
+            use TaskType::{Bug, Feature};
             for (name, from, to, cause, total, fix_for_fix, regression) in [
-                (
-                    "feature to bug",
-                    TaskType::Feature,
-                    TaskType::Bug,
-                    false,
-                    1,
-                    0,
-                    0,
-                ),
-                (
-                    "bug to feature",
-                    TaskType::Bug,
-                    TaskType::Feature,
-                    false,
-                    0,
-                    0,
-                    0,
-                ),
-                (
-                    "cause becomes bug",
-                    TaskType::Feature,
-                    TaskType::Bug,
-                    true,
-                    2,
-                    1,
-                    0,
-                ),
-                (
-                    "cause becomes feature",
-                    TaskType::Bug,
-                    TaskType::Feature,
-                    true,
-                    1,
-                    0,
-                    1,
-                ),
+                ("feature to bug", Feature, Bug, false, 1, 0, 0),
+                ("bug to feature", Bug, Feature, false, 0, 0, 0),
+                ("cause becomes bug", Feature, Bug, true, 2, 1, 0),
+                ("cause becomes feature", Bug, Feature, true, 1, 0, 1),
             ] {
                 let fixture = Fixture::new();
                 let task = add_typed(&fixture, from, &[], None);
@@ -1041,6 +991,12 @@ fn add_crewed_task(fixture: &Fixture, crew: &str) -> String {
     .to_string()
 }
 
+fn add_crewed_closed(fixture: &Fixture, crew: &str, at: DateTime<Utc>) -> String {
+    let task = add_crewed_task(fixture, crew);
+    close_at(fixture, &task, TaskStatus::Done, at);
+    task
+}
+
 /// The crew picker lists the window's done-task crews whichever families
 /// the request names, and a crew filter still narrows the denominator
 /// [ORB-18424].
@@ -1057,8 +1013,7 @@ fn delivery_friction_lists_done_crews_for_non_history_families() {
                 ("sol", now - Duration::hours(3)),
                 ("sol", now - Duration::days(40)),
             ] {
-                let task = add_crewed_task(&fixture, crew);
-                close_at(&fixture, &task, TaskStatus::Done, at);
+                add_crewed_closed(&fixture, crew, at);
             }
 
             let server = fixture.server(false);
@@ -1091,6 +1046,24 @@ fn delivery_friction_lists_done_crews_for_non_history_families() {
     );
 }
 
+fn insert_invocation(fixture: &Fixture, params: InvocationInsertParams, at: Option<DateTime<Utc>>) {
+    let run = params.job_run_id.clone();
+    fixture
+        .runtime
+        .stored()
+        .insert_invocation_trace_record(&params)
+        .unwrap();
+    if let Some(at) = at {
+        fixture.runtime.stored().sqlite_store().unwrap().with_transaction(|tx| {
+            tx.connection().execute(
+                "UPDATE invocations SET ts = ?1 WHERE id = (SELECT MAX(id) FROM invocations WHERE job_run_id = ?2)",
+                (at.to_rfc3339(), &run),
+            ).map_err(|error| orbit_common::OrbitError::Store(error.to_string()))?;
+            Ok(())
+        }).unwrap();
+    }
+}
+
 /// One invocation linked to `task`, recorded now, with `cost` as its provider
 /// cost (`None` for an invocation that reported none).
 fn record_spend(fixture: &Fixture, run: &str, task: &str, cost: Option<f64>) {
@@ -1100,10 +1073,9 @@ fn record_spend(fixture: &Fixture, run: &str, task: &str, cost: Option<f64>) {
 /// [`record_spend`] stamped at `at`, so an invocation can predate every counted
 /// row of an all-time window.
 fn record_spend_at(fixture: &Fixture, run: &str, task: &str, cost: Option<f64>, at: DateTime<Utc>) {
-    fixture
-        .runtime
-        .stored()
-        .insert_invocation_trace_record(&InvocationInsertParams {
+    insert_invocation(
+        fixture,
+        InvocationInsertParams {
             agent_execution_id: None,
             job_run_id: run.into(),
             account: None,
@@ -1116,24 +1088,9 @@ fn record_spend_at(fixture: &Fixture, run: &str, task: &str, cost: Option<f64>, 
                 provider_cost_usd: cost,
                 ..Default::default()
             },
-        })
-        .unwrap();
-    fixture
-        .runtime
-        .stored()
-        .sqlite_store()
-        .unwrap()
-        .with_transaction(|tx| {
-            tx.connection()
-                .execute(
-                    "UPDATE invocations SET ts = ?1
-                     WHERE id = (SELECT MAX(id) FROM invocations WHERE job_run_id = ?2)",
-                    (at.to_rfc3339(), run),
-                )
-                .map_err(|error| orbit_common::OrbitError::Store(error.to_string()))?;
-            Ok(())
-        })
-        .unwrap();
+        },
+        Some(at),
+    );
 }
 
 /// A cost or token total that leaves invocations out is a partial sum: its
@@ -1148,22 +1105,13 @@ fn delivery_friction_withholds_rates_over_partial_cost_and_token_coverage() {
             let now = Utc::now();
             let mut sol = Vec::new();
             for hours in 1..=3 {
-                let task = add_crewed_task(&fixture, "sol");
-                close_at(
+                sol.push(add_crewed_closed(
                     &fixture,
-                    &task,
-                    TaskStatus::Done,
+                    "sol",
                     now - Duration::hours(hours),
-                );
-                sol.push(task);
+                ));
             }
-            let priced = add_crewed_task(&fixture, "haiku");
-            close_at(
-                &fixture,
-                &priced,
-                TaskStatus::Done,
-                now - Duration::hours(4),
-            );
+            let priced = add_crewed_closed(&fixture, "haiku", now - Duration::hours(4));
             record_spend(&fixture, "sol-a", &sol[0], None);
             record_spend(&fixture, "sol-b", &sol[1], None);
             record_spend(&fixture, "claude-a", &priced, Some(2.0));
@@ -1218,10 +1166,9 @@ fn delivery_friction_withholds_rates_over_partial_cost_and_token_coverage() {
 /// One invocation linked to `task` that names a priced model and measured
 /// token usage but recorded no provider cost, so the price table derives it.
 fn record_priced_spend(fixture: &Fixture, run: &str, task: &str, model: &str) {
-    fixture
-        .runtime
-        .stored()
-        .insert_invocation_trace_record(&InvocationInsertParams {
+    insert_invocation(
+        fixture,
+        InvocationInsertParams {
             agent_execution_id: None,
             job_run_id: run.into(),
             account: None,
@@ -1238,8 +1185,9 @@ fn record_priced_spend(fixture: &Fixture, run: &str, task: &str, model: &str) {
                 },
                 ..Default::default()
             },
-        })
-        .unwrap();
+        },
+        None,
+    );
 }
 
 /// A cost cell counts an invocation with no provider cost at its table-derived
@@ -1254,22 +1202,13 @@ fn delivery_friction_prices_cost_from_the_table_when_no_provider_cost() {
             let now = Utc::now();
             let mut luna = Vec::new();
             for hours in 1..=2 {
-                let task = add_crewed_task(&fixture, "luna");
-                close_at(
+                luna.push(add_crewed_closed(
                     &fixture,
-                    &task,
-                    TaskStatus::Done,
+                    "luna",
                     now - Duration::hours(hours),
-                );
-                luna.push(task);
+                ));
             }
-            let unpriced = add_crewed_task(&fixture, "sol");
-            close_at(
-                &fixture,
-                &unpriced,
-                TaskStatus::Done,
-                now - Duration::hours(3),
-            );
+            let unpriced = add_crewed_closed(&fixture, "sol", now - Duration::hours(3));
             record_priced_spend(&fixture, "luna-a", &luna[0], "gpt-6-luna");
             record_priced_spend(&fixture, "luna-b", &luna[1], "gpt-6-luna");
             record_spend(&fixture, "sol-a", &unpriced, None);
@@ -1337,10 +1276,8 @@ fn delivery_friction_all_time_counts_an_exclusion_older_than_every_counted_row()
         || {
             let fixture = Fixture::new();
             let now = Utc::now();
-            let sol = add_crewed_task(&fixture, "sol");
-            close_at(&fixture, &sol, TaskStatus::Done, now - Duration::hours(2));
-            let haiku = add_crewed_task(&fixture, "haiku");
-            close_at(&fixture, &haiku, TaskStatus::Done, now - Duration::hours(1));
+            let sol = add_crewed_closed(&fixture, "sol", now - Duration::hours(2));
+            let haiku = add_crewed_closed(&fixture, "haiku", now - Duration::hours(1));
             record_spend_at(&fixture, "sol-old", &sol, None, now - Duration::days(10));
             record_spend_at(
                 &fixture,
@@ -1498,10 +1435,9 @@ fn record_implement(
     at: DateTime<Utc>,
     calls: Vec<ToolCallTrace>,
 ) {
-    fixture
-        .runtime
-        .stored()
-        .insert_invocation_trace_record(&InvocationInsertParams {
+    insert_invocation(
+        fixture,
+        InvocationInsertParams {
             agent_execution_id: None,
             job_run_id: run.into(),
             account: None,
@@ -1514,24 +1450,9 @@ fn record_implement(
                 tool_calls: calls,
                 ..Default::default()
             },
-        })
-        .unwrap();
-    fixture
-        .runtime
-        .stored()
-        .sqlite_store()
-        .unwrap()
-        .with_transaction(|tx| {
-            tx.connection()
-                .execute(
-                    "UPDATE invocations SET ts = ?1
-                     WHERE id = (SELECT MAX(id) FROM invocations WHERE job_run_id = ?2)",
-                    (at.to_rfc3339(), run),
-                )
-                .map_err(|error| orbit_common::OrbitError::Store(error.to_string()))?;
-            Ok(())
-        })
-        .unwrap();
+        },
+        Some(at),
+    );
 }
 
 fn add_closed(
@@ -1677,144 +1598,83 @@ fn turns_to_edit_scores_the_first_implement_invocation_and_excludes_shells() {
             // Pin every closed task to the middle of one hourly bucket, so
             // tasks created across an hour boundary cannot split into two
             // points and flake the single-point assertion below.
-            let closed_at = {
-                let base = (now - Duration::hours(2)).timestamp();
-                DateTime::from_timestamp(base - base.rem_euclid(3600) + 1800, 0)
-                    .expect("pinned close time is representable")
-            };
+            let closed_at = pinned_close_time(now);
             for task in [&a, &b, &c, &d, &e, &h, &i, &j, &k, &n, &_l, &p] {
                 close_at(&fixture, task, TaskStatus::Done, closed_at);
             }
             close_at(&fixture, &q, TaskStatus::Rejected, closed_at);
 
-            // Inserted out of seq order: Read, Grep, then Edit. Turns are 2.
-            record_implement(
-                &fixture,
-                "run-a",
-                &a,
-                "implement_one",
-                "claude",
-                now - Duration::hours(2),
-                vec![
-                    tool_call(3, "Edit", 20),
-                    tool_call(1, "Read", 100),
-                    tool_call(2, "Grep", 50),
-                ],
-            );
-            record_implement(
-                &fixture,
-                "run-b",
-                &b,
-                "implement_one",
-                "codex",
-                now - Duration::hours(2),
-                vec![tool_call(1, "command_execution", 80)],
-            );
-            record_implement(
-                &fixture,
-                "run-c",
-                &c,
-                "implement_one",
-                "claude",
-                now - Duration::hours(2),
-                vec![],
-            );
-            record_implement(
-                &fixture,
-                "run-d",
-                &d,
-                "implement_one",
-                "claude",
-                now - Duration::hours(2),
-                vec![tool_call(1, "Write", 40)],
-            );
-            // The earlier shell invocation wins over a later edit.
-            record_implement(
-                &fixture,
-                "run-e-early",
-                &e,
-                "implement_one",
-                "codex",
-                now - Duration::hours(5),
-                vec![tool_call(1, "command_execution", 12)],
-            );
-            record_implement(
-                &fixture,
-                "run-e-late",
-                &e,
-                "agent_implement",
-                "claude",
-                now - Duration::hours(1),
-                vec![tool_call(1, "Edit", 9)],
-            );
-            for (run, task) in [("run-h", &h), ("run-i", &i)] {
+            // Defaults are the common implement_one/claude invocation two
+            // hours ago. Rows retain insertion order and the tool sequence.
+            let common = "implement_one";
+            let claude = "claude";
+            let codex = "codex";
+            let agent = "agent_implement";
+            let shell = "command_execution";
+            let write = "mcp__filesystem__write_file";
+            let reads = &[
+                (1, "Read", 100),
+                (2, "Read", 100),
+                (3, "Read", 100),
+                (4, "Edit", 1),
+            ][..];
+            for (run, task, activity, provider, hours, calls) in [
+                (
+                    "run-a",
+                    &a,
+                    common,
+                    claude,
+                    2,
+                    &[(3, "Edit", 20), (1, "Read", 100), (2, "Grep", 50)][..],
+                ),
+                ("run-b", &b, common, codex, 2, &[(1, shell, 80)][..]),
+                ("run-c", &c, common, claude, 2, &[][..]),
+                ("run-d", &d, common, claude, 2, &[(1, "Write", 40)][..]),
+                ("run-e-early", &e, common, codex, 5, &[(1, shell, 12)][..]),
+                ("run-e-late", &e, agent, claude, 1, &[(1, "Edit", 9)][..]),
+                ("run-h", &h, common, claude, 2, reads),
+                ("run-i", &i, common, claude, 2, reads),
+                ("run-j", &j, common, claude, 2, &[(1, "Bash", 30)][..]),
+                (
+                    "run-k",
+                    &k,
+                    common,
+                    codex,
+                    2,
+                    &[(1, shell, 10), (2, "apply_patch", 4)][..],
+                ),
+                (
+                    "run-n",
+                    &n,
+                    common,
+                    claude,
+                    2,
+                    &[(1, "Read", 4), (2, "Read", 6), (3, write, 2)][..],
+                ),
+                (
+                    "run-p",
+                    &p,
+                    agent,
+                    claude,
+                    2,
+                    &[(1, "Read", 8), (2, "Edit", 1)][..],
+                ),
+                ("run-q", &q, common, claude, 2, &[(1, "Edit", 3)][..]),
+            ] {
+                let calls = calls
+                    .iter()
+                    .map(|&(seq, name, bytes)| tool_call(seq, name, bytes))
+                    .collect();
                 record_implement(
                     &fixture,
                     run,
                     task,
-                    "implement_one",
-                    "claude",
-                    now - Duration::hours(2),
-                    vec![
-                        tool_call(1, "Read", 100),
-                        tool_call(2, "Read", 100),
-                        tool_call(3, "Read", 100),
-                        tool_call(4, "Edit", 1),
-                    ],
+                    activity,
+                    provider,
+                    now - Duration::hours(hours),
+                    calls,
                 );
             }
-            record_implement(
-                &fixture,
-                "run-j",
-                &j,
-                "implement_one",
-                "claude",
-                now - Duration::hours(2),
-                vec![tool_call(1, "Bash", 30)],
-            );
-            record_implement(
-                &fixture,
-                "run-k",
-                &k,
-                "implement_one",
-                "codex",
-                now - Duration::hours(2),
-                vec![
-                    tool_call(1, "command_execution", 10),
-                    tool_call(2, "apply_patch", 4),
-                ],
-            );
-            record_implement(
-                &fixture,
-                "run-n",
-                &n,
-                "implement_one",
-                "claude",
-                now - Duration::hours(2),
-                vec![
-                    tool_call(1, "Read", 4),
-                    tool_call(2, "Read", 6),
-                    tool_call(3, "mcp__filesystem__write_file", 2),
-                ],
-            );
-            record_implement(
-                &fixture,
-                "run-p",
-                &p,
-                "agent_implement",
-                "claude",
-                now - Duration::hours(2),
-                vec![tool_call(1, "Read", 8), tool_call(2, "Edit", 1)],
-            );
-            record_implement(
-                &fixture,
-                "run-q",
-                &q,
-                "implement_one",
-                "claude",
-                now - Duration::hours(2),
-                vec![tool_call(1, "Edit", 3)],
-            );
 
             let server = fixture.server(false);
             let body = turns_body(&server, "since=24h");
@@ -2020,11 +1880,7 @@ fn turns_to_edit_provider_filter_excludes_unattributed_tasks() {
             let task_unattributed =
                 add_closed(&fixture, TaskComplexity::Medium, TaskStatus::Done, &[]);
 
-            let closed_at = {
-                let base = (now - Duration::hours(2)).timestamp();
-                DateTime::from_timestamp(base - base.rem_euclid(3600) + 1800, 0)
-                    .expect("pinned close time is representable")
-            };
+            let closed_at = pinned_close_time(now);
             for task in [&task_a, &task_b, &task_unattributed] {
                 close_at(&fixture, task, TaskStatus::Done, closed_at);
             }
@@ -2105,6 +1961,12 @@ fn turns_to_edit_provider_filter_excludes_unattributed_tasks() {
     );
 }
 
+fn pinned_close_time(now: DateTime<Utc>) -> DateTime<Utc> {
+    let base = (now - Duration::hours(2)).timestamp();
+    DateTime::from_timestamp(base - base.rem_euclid(3600) + 1800, 0)
+        .expect("pinned close time is representable")
+}
+
 fn provider_summary<'a>(body: &'a Value, provider: &str) -> &'a Value {
     body["provider_summary"]
         .as_array()
@@ -2131,11 +1993,7 @@ fn turns_to_edit_provider_summary_marks_zero_measured_provider_thin() {
             ];
             let unmeasured = add_closed(&fixture, TaskComplexity::Medium, TaskStatus::Done, &[]);
 
-            let closed_at = {
-                let base = (now - Duration::hours(2)).timestamp();
-                DateTime::from_timestamp(base - base.rem_euclid(3600) + 1800, 0)
-                    .expect("pinned close time is representable")
-            };
+            let closed_at = pinned_close_time(now);
             for task in scored.iter().chain([&unmeasured]) {
                 close_at(&fixture, task, TaskStatus::Done, closed_at);
             }
@@ -2199,12 +2057,7 @@ fn diff_stats_keeps_lead_only_crews_for_per_day() {
     isolated(
         "metrics_trends::diff_stats_keeps_lead_only_crews_for_per_day",
         || {
-            use orbit_core::test_support::fixture_store::contract::{
-                DiffClassCounts, LandedDiffSource, LandedDiffStats,
-            };
-
             let fixture = Fixture::new();
-            let store = fixture.runtime.stored().sqlite_store().unwrap();
             let path = format!("/api/diagnostics/diff_stats?{WS}&since=24h");
             let empty = json_ok(fixture.server(false).get(&path));
             let lead_n = |series: &Value| {
@@ -2220,42 +2073,11 @@ fn diff_stats_keeps_lead_only_crews_for_per_day() {
             let width = empty["window"]["bucket_seconds"].as_i64().unwrap();
             let lead_at = since(&empty["window"]) - Duration::seconds(width / 2);
             let now = Utc::now();
-            let landed = |index: usize, crew: Option<&str>, at: DateTime<Utc>| {
-                let task_id = add_task(&fixture, TaskComplexity::Medium, TaskStatus::Done);
-                assert!(
-                    store
-                        .write(|tx| {
-                            tx.landed_diff().put(&LandedDiffStats {
-                                workspace_id: "ws_http_fixture".into(),
-                                task_id,
-                                base_commit: format!("{:040x}", 2 * index),
-                                landed_commit: format!("{:040x}", 2 * index + 1),
-                                landed_at: at,
-                                recorded_at: at,
-                                job_run_id: None,
-                                source: LandedDiffSource::Landing,
-                                crew: crew.map(str::to_string),
-                                model: None,
-                                complexity: Some("medium".into()),
-                                task_type: None,
-                                code: DiffClassCounts {
-                                    added: 10,
-                                    deleted: 0,
-                                    files: 1,
-                                },
-                                tests: DiffClassCounts::default(),
-                                other: DiffClassCounts::default(),
-                                reviewable: None,
-                            })
-                        })
-                        .unwrap()
-                );
-            };
             for index in 0..6 {
-                landed(index, Some(&format!("window-{index}")), now);
+                record_diff(&fixture, index, Some(&format!("window-{index}")), 10, now);
             }
-            landed(6, None, lead_at);
-            landed(7, Some("lead-only"), lead_at);
+            record_diff(&fixture, 6, None, 10, lead_at);
+            record_diff(&fixture, 7, Some("lead-only"), 10, lead_at);
 
             // The trends memo keeps the first answer, so read on a fresh server.
             let body = json_ok(fixture.server(false).get(&path));

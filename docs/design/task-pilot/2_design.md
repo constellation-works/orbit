@@ -2,7 +2,7 @@
 title: Task Pilot — Design
 owner: orbit
 created_date: 2026-11-09
-updated_date: 2026-12-04
+updated_date: 2026-12-19
 status: Draft
 feature: task-pilot
 doc_role: design
@@ -19,21 +19,42 @@ This doc holds the mechanisms behind [1_overview.md](./1_overview.md), which sta
 
 ### Stable-tier breaking changes hold promotion
 
-`ARCHITECTURE.md` requires owner sign-off for breaking changes to stable-tier
-crates. The pilot enforces that before implementation by returning a
-`utility_warnings` finding with `holds_promotion: true` when a task carries the
-`stable-tier-breaking` tag or its description explicitly declares a breaking
-change to the stable tier, even when its acceptance criteria omit sign-off.
-The finding cites the tag or description and names the stable-tier sign-off
-rule. A clear additive change and a change to an experimental or internal crate
-do not trigger this hold; the word "stable" alone is insufficient.
+A workspace's guide may require owner sign-off for breaking changes to
+stable-tier crates; Orbit's `ARCHITECTURE.md` ("Stability tiers") does. Where
+the target workspace's guide defines such a rule, enforcement splits by whether
+the task carries the machine-readable `stable-tier-breaking` tag:
 
-An existing operator-authored task comment that explicitly approves the
-specific change or grants its owner sign-off satisfies the requirement. The
-comment's `by` label must identify an operator or human author (for example,
-`operator`, `human` or `human:<name>`). Agent, system and pilot comments do not
-count. This hold supplements the criterion-based owner sign-off rule and
-leaves operator promotion and the resident's `promote_held` guard unchanged.
+- **Tagged (`stable-tier-breaking`) — deterministic hold at admission.** A
+  `proposed` task tagged `stable-tier-breaking` receives a typed
+  `PilotAdmissionHold::StableTierBreaking` hold in code, independent of the
+  pilot's assessment. The pilot can neither add nor remove this hold, and model
+  judgement (such as treating a description as additive) cannot waive it. Every
+  admission path that promotes `proposed` work enforces it: auto-drain
+  selection, approval and explicit-assessment reuse, resident `promote_held`
+  and `promote`, CI-sweep admission, `ProposedApproval` decision admission, and
+  footprint warning approval. Resolving it requires one typed,
+  operator-attributed sign-off through the resolvable pilot-admission clear or
+  decision path (`task-pilot-admission: clear` or `approve-anyway` with
+  evidence, recorded with a human actor — agent, system, pilot actors and
+  free-text comments cannot satisfy it), or removing the `stable-tier-breaking`
+  tag. Editing the task text does not release the hold. Tasks already in
+  `backlog` or later states are not retroactively held.
+- **Untagged prose-only declaration — pilot judgement.** For untagged tasks in
+  a workspace whose guide defines the rule, the pilot enforces it before
+  implementation by returning a `utility_warnings` finding with
+  `holds_promotion: true` when the description explicitly declares a breaking
+  change to the stable tier, even when its acceptance criteria omit sign-off.
+  The finding cites the description and names the guide's stable-tier sign-off
+  rule and its file. A guide without such a rule gets no hold from this
+  section. For these untagged tasks, a clear additive change and a change to an
+  experimental or internal crate do not trigger the hold; the word "stable"
+  alone is insufficient. An existing operator-authored task comment that
+  explicitly approves the specific change or grants its owner sign-off
+  satisfies the prompt-judged check (the comment's `by` label must identify an
+  operator or human author such as `operator`, `human` or `human:<name>`;
+  agent, system and pilot comments do not count). This hold supplements the
+  criterion-based owner sign-off rule and leaves operator promotion and the
+  resident's `promote_held` guard unchanged.
 
 ### Assessment persistence
 

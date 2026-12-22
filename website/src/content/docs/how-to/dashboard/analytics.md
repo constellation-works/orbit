@@ -143,9 +143,14 @@ forecast p50, so tasks of different sizes compare on one scale: zero sits on
 the p50 line, bars above it ran over the forecast and bars below it came in
 under. A finished task counts only when both its measured actual and the
 forecast p50 are positive, so a finished task with no measured usage leaves
-no bar. The scale reaches at least half to double the p50, and farther when
-a residual runs farther, with the top labelled how far over and the bottom
-how far under. A second chart shows **Whole-backlog time to drain** only for
+no bar. The axis end is set by the bulk of the bars, not the most extreme
+one: it reaches at least half to double the p50, and otherwise the 95th
+percentile of the bars' |residual|, with the top labelled how far over and
+the bottom how far under. A bar farther than that end is striped and clipped
+at the axis end instead of stretching the scale; its true ratio is named in
+the chart heading and on hover. A hollow bar rests on a median of fewer than
+five finished tasks, so a single noisy task cannot read as a systematic
+bias; the heading counts both clipped and hollow bars. A second chart shows **Whole-backlog time to drain** only for
 settled forecasts whose whole-backlog total scored, which can take up to 90
 days. Settlement alone does not guarantee a drain bar: the drain residual is
 also null without a positive observed drain time and p50, for example when
@@ -157,12 +162,32 @@ scored whole-backlog total.
 
 The **Calibration** card rolls the same history into hit rates: **Task
 hours**, **Task cost**, **Task tokens**, and **Whole backlog** time to drain,
-each with its share under p50, share under p90, and scored count. Opening
-**Calibration detail** separates whole-backlog totals into **Adjusted
-whole-backlog totals** and **Pre-regression baseline**. The baseline leaves
-out unsupported regression work and is scored separately against the same
-observed totals, including regression follow-ups. When a forecast has no
-adjusted prediction, it stays unscored and only the baseline counts.
+each with its share under p50, share under p90, and scored count. A forecast
+whose p90 lies beyond the 90-day horizon still has its p50 scored. It is left
+out of the share under p90, and the scored count says how many samples are
+**without p90**. A line under the table says how many stored snapshots have a
+drain p50 only. When stored
+snapshots withhold whole-backlog totals because some tasks are unforecastable,
+the card also lists **Schedulable subset** (or **Subset baseline** when
+regression follow-up was withheld). Opening **Calibration detail** separates
+**Adjusted whole-backlog totals**, **Pre-regression baseline**, **Schedulable
+subset**, and **Pre-regression baseline (schedulable subset)**. The baseline
+leaves out unsupported regression work and is scored separately against the
+same observed totals, including regression follow-ups. Subset series score
+only the schedulable tasks and their filed regression fixes (never counting
+unforecastable tasks as drained) and settle at the same 90-day cutoff under
+model 9 and later; earlier models settle once the subset has no pending tasks.
+No drain result is shown before then, even when the p50 has already passed. A
+forecast that has not drained by the cutoff has no drain time to score: read
+each drain rate beside the **not drained** count in **Calibration detail**.
+When a forecast has no adjusted prediction, it stays unscored and only the
+baseline or subset baseline counts.
+
+When no stored snapshot of the current model carries whole-backlog drain
+quantiles, **Actual vs forecast** explains why instead of promising 90-day
+settlement and shows the schedulable subset's scored count (when present). When
+a snapshot has no scorable series at all, **Stored forecasts** lists it as
+`unscorable` with the reason rather than awaiting settlement.
 
 ### Cost
 
@@ -229,7 +254,7 @@ tiers, or from single-tier models, as directly comparable.
 | A greyed, unranked row | Fewer than 10 units of work. |
 | **p10–p90** | How much the score moves when the row's own work is resampled. A narrow band means a stable score. |
 | A dash for cost | Missing or unpriced telemetry, not free work. Cost never changes the score. |
-| **Provisional** (Reviewers) | Reviews up to 14 days old at scan time, including one exactly 14 days old, can still be charged a regression filed later, so those scores can fall. |
+| **Provisional** (Reviewers) | Only PR gate reviews up to 14 days old at scan time, including one exactly 14 days old, are provisional. A later `review_missed` regression can still lower a gate reviewer's score after the review leaves this window. Sweep review-job units are never provisional or eligible for `review_missed` charges. |
 | **accepts often** (Reviewers) | The reviewer's accept rate is 10 or more points above other reviewers' on the same task tiers. Shown, never scored. |
 | **unjudged** (Reviewers or Pilots) | No score or rank; the row is left out of the fleet average. |
 

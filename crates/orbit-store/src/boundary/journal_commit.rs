@@ -11,7 +11,6 @@ use crate::contract::{
 use crate::repository::executor_census_record::upsert_executor_census_in;
 use crate::repository::friction::{allocate, project_committed_friction};
 use crate::repository::task_commit_journal::JournalCommitOutcome;
-use crate::repository::task_reservation::notices::{self, LeaseOverlapNotice};
 use crate::repository::task_reservation::reserve_files_in_tx;
 
 impl Store {
@@ -30,7 +29,6 @@ impl Store {
             Option<&TaskReservationReserveResult>,
         ) -> Result<Vec<TaskCoordinationRow>, OrbitError>,
         effects: &crate::contract::ClaimCommitEffects,
-        lease_notice: Option<&LeaseOverlapNotice<'_>>,
     ) -> Result<JournalCommitOutcome, OrbitError> {
         let mut reported_friction = None;
         let outcome = self.write(|tx| {
@@ -135,9 +133,6 @@ impl Store {
             let reservation_id = reserved
                 .as_ref()
                 .and_then(|result| result.reservation_id.clone());
-            if let Some(notice) = lease_notice {
-                notices::append_lease_overlaps(tx, notice)?;
-            }
             let affected = conn
                 .execute(
                     "UPDATE task_commit_journal

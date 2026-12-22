@@ -30,7 +30,7 @@ pub(in crate::executor::automation::vcs) fn delivery_caller() -> GithubCaller {
 /// Whether `operation` with `input` finishes a delivery: a merge request, the
 /// merge-capability read, a CI rerun request, or a read the caller marked as
 /// part of completion's final pass.
-pub(super) fn is_delivery_mutation(operation: &str, input: &Value) -> bool {
+pub fn is_delivery_mutation(operation: &str, input: &Value) -> bool {
     match operation {
         PR_MERGE | PR_MERGE_CAPABILITIES | CI_RERUN_FAILED => true,
         PR_STATUS | PR_REQUIRED_CHECKS | PR_VIEW => input

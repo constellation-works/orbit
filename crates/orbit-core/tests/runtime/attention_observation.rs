@@ -1310,6 +1310,29 @@ fn watcher_supersession_requires_a_newer_verified_delivery() {
     }
 }
 
+fn claim_stale_attention_suggests_a_bounded_claims_listing() {
+    let (_root, runtime) = attention_runtime();
+    let task_id = add_named_task(&runtime, "Stale claim attention", TaskStatus::Backlog);
+    seed_bound_claim(
+        &runtime,
+        &task_id,
+        "stale-attention",
+        ExecutionClaimPhase::Running,
+        ATTENTION_HOST,
+    );
+
+    let response = op_kind(&runtime, "claim_stale");
+    let item = one_item(&response, "claim_stale");
+    let claims = &item["next"]["also"][0];
+    assert_eq!(claims["tool"], "orbit.drain.claims", "{item}");
+    assert_eq!(claims["input"]["task_id"], task_id, "{item}");
+    assert_eq!(claims["input"]["state"], "active", "{item}");
+    let command = claims["command"].as_str().unwrap_or_default();
+    assert!(command.contains("ORBIT_OPERATOR=1"), "{item}");
+    assert!(command.contains(&task_id), "{item}");
+    assert!(command.contains("\"state\":\"active\""), "{item}");
+}
+
 fn run_failed_settled_claims_are_not_held_and_a_live_claim_is() {
     use ExecutionClaimPhase::{Failed, Landed, Revoked, Running};
     let (_root, runtime) = attention_runtime();
@@ -1568,6 +1591,27 @@ fn stale_owner_base_attention_deduplicates_and_clears() {
     fx.reset(&fx.local);
     fx.ok("agent-main", 2);
     fx.assert_cleared("cleared after success");
+}
+
+/// A Git command may hold the checkout, so the status read must not write its
+/// index, not even to refresh the recorded file times.
+#[test]
+fn stale_owner_base_attention_leaves_the_checkout_index_unchanged() {
+    let fx = StaleBaseFx::new();
+    fx.hold("agent-main", 0);
+    std::fs::File::options()
+        .write(true)
+        .open(fx.repo.join("tracked.txt"))
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600))
+        .unwrap();
+    let index = || std::fs::read(fx.repo.join(".git/index")).unwrap();
+    let before = index();
+
+    let r = fx.assert_hold("agent-main", "stale file time");
+
+    assert_eq!(r["items"][0]["detail"]["tracked_changes"], false, "{r}");
+    assert!(index() == before, "the attention read wrote the index");
 }
 
 #[test]
@@ -1838,6 +1882,7 @@ crate::scenario_table!(
     run_stuck_names_the_current_step,
     owner_run_failed_skips_a_terminal_task_and_keeps_an_open_one,
     watcher_supersession_requires_a_newer_verified_delivery,
+    claim_stale_attention_suggests_a_bounded_claims_listing,
     follower_run_failed_degrades_when_the_owner_task_status_cannot_be_read,
     run_failed_settled_claims_are_not_held_and_a_live_claim_is,
     follower_run_failed_settled_local_pull_is_not_a_held_claim,

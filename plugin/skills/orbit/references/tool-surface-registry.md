@@ -3,6 +3,7 @@
 Contents:
 
 - [Registry tool details](#registry-tool-details)
+  - [GitHub run history and attempts](#github-run-history-and-attempts)
   - [GitHub run logs](#github-run-logs)
   - [GitHub auth status](#github-auth-status)
   - [GitHub tag, pull-request and check reads](#github-tag-pull-request-and-check-reads)
@@ -22,6 +23,23 @@ Detail for tools whose registry description (`orbit tool show <tool>`,
 [Fleet notices](tool-surface-notices.md#fleet-notices), `orbit.task.block_triage` under
 [Pilot-warning triage](tool-surface-pilot.md#pilot-warning-triage) and `orbit.agents.scorecard`
 under [Agent scorecards](tool-surface-scorecards.md#agent-scorecards).
+
+### GitHub run history and attempts
+
+`github.run.list` returns at most 100 runs per call and has no paging. To reach
+further back, or to find one commit's runs, narrow it:
+
+- `created`: a date or range in GitHub search syntax, such as `2026-01-31`,
+  `>=2026-01-01` or `2026-01-01..2026-01-07`. Split a busy window into ranges
+  that each return fewer than 100 runs.
+- `commit`: the full head SHA.
+
+Both combine with `branch`, `workflow`, `status` and `event`.
+
+A rerun keeps the run id. `github.run.view` and `github.run.logs` read the
+latest attempt unless `attempt` (a positive integer) names another. Job ids are
+per attempt: take `job` from a view of the same `attempt`. `github.run.logs`
+refuses a `job` outside the chosen `attempt`.
 
 ### GitHub run logs
 
@@ -67,7 +85,7 @@ failed steps by default, or the full log, plus runner checkout evidence.
   the caller's current credential and checkout. The cache serves a read only when
   that request succeeds and reports the job or run completed. Keys use the host and
   repository GitHub reports, not the `repo` text the request names:
-  - a job-scoped read (`job`): run, job and scope;
+  - a job-scoped read (`job`): run, job, scope and any chosen `attempt`;
   - a run-scoped read: run, attempt and scope, so a rerun never serves an earlier
     attempt's log;
   - the job-log fallback: run and job, not scope, kept apart from the run-scoped
@@ -134,9 +152,11 @@ rights (`dispatch`, `promote`, `merge`, `plugin_upgrade`, `refresh`, `recover`,
 - **Widening** (`add`, `workspaces`) is the human's. From an operator it applies
   at once. From any other caller it changes nothing and raises one
   `resident_authority` decision request that quotes `quote` verbatim and names
-  your session; the authority changes only if a human answers `grant`. An open
-  request for the same addition is returned, not duplicated; any authority
-  change supersedes it.
+  your session; the authority changes only if a human answers `grant`.
+  - An open request for the same addition, authority revision, and full
+    stored-scope disclosure is returned, not duplicated; any authority change
+    supersedes it. A persisted request whose question does not disclose the
+    full stored scope cannot be granted: reject it and request approval again.
 - **Narrowing** (`remove`, `drop_workspaces`, a shorter deadline) applies at once
   for any caller that can write the assignment and is recorded with that caller.
 - A call may not widen and narrow at once. Output is

@@ -11,12 +11,15 @@ use serde_json::{Value, json};
 use super::holds::SKIP_REVIEW_REASON;
 use super::{admission, holds, reviewer};
 use crate::app::review::REVIEW_AUDIT;
+use crate::app::review::delivery_requires_security_state_review;
 use crate::app::review::gate::context::{
     GateContext, admitted_run_id, completed_task_ids, not_applicable,
     reconcile_claimed_review_admission,
 };
 use crate::app::review::gate::host_gates::HOST_VALIDATION_STEP_INPUT;
 use crate::app::review::{apply_security_state_review, run_review_admission};
+use crate::app::run::current_claimed_leaf;
+use crate::app::run::record_pipeline_audit;
 use crate::app::task;
 use crate::runtime::Run;
 use crate::runtime::Stored;
@@ -118,9 +121,14 @@ fn admission_output(
     // repeat; everything else (Git, store contention) may be transient.
     let refused_or_failed = |error: OrbitError| match error {
         OrbitError::CapabilityDenied(message) => refused(message),
-        OrbitError::DeliveryRefused { refusal, message } => {
+        OrbitError::DeliveryRefused {
+            cause,
+            refusal,
+            message,
+        } => {
             // Preserve the typed hold for job finalization; its text is diagnostic.
             DispatchError::DeliveryRefused {
+                cause,
                 action: action.to_string(),
                 refusal,
                 message,
@@ -146,11 +154,9 @@ fn admission_output(
         },
         None => None,
     };
-    let security_review = crate::app::review::delivery_requires_security_state_review(
-        runtime.stored(),
-        completed_task_ids(input),
-    )
-    .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
+    let security_review =
+        delivery_requires_security_state_review(runtime.stored(), completed_task_ids(input))
+            .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
     let no_diff = input
         .get("skipped_no_diff_expected")
         .and_then(Value::as_bool)
@@ -165,7 +171,7 @@ fn admission_output(
     let persisted = run_review_admission(runtime.stored(), &run_id)
         .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
     let claimed_leaf = if runtime.base().role().is_worker() {
-        Some(crate::app::run::current_claimed_leaf(runtime).map_err(refused_or_failed)?)
+        Some(current_claimed_leaf(runtime).map_err(refused_or_failed)?)
     } else {
         None
     };
@@ -300,7 +306,7 @@ fn admission_output(
         "outcome": outcome.as_ref().map_or(json!("refused"), |output| json!(output.decision())),
         "recorded_at": Utc::now().to_rfc3339(),
     });
-    crate::app::run::record_pipeline_audit(
+    record_pipeline_audit(
         runtime.stored(),
         REVIEW_AUDIT,
         Some(&context.run_id),

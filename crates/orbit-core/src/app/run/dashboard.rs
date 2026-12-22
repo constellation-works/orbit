@@ -28,6 +28,7 @@ use crate::runtime::host_resource::HostResourceMonitor;
 use crate::runtime::host_resource::forecast::HostCapacity;
 use crate::runtime::host_resource::profile::ProfileSet;
 use crate::runtime::run::cost::InvocationSpend;
+use crate::unit::change_watch;
 use crate::unit::change_watch::RunStateStamp;
 
 /// Define dashboard read commands: each is a constructor on the `Command`
@@ -86,10 +87,10 @@ dashboard_reads! {
         |rt| rt.stored().collect_run_audit_step_attempts(run_id);
     /// The change stamp of every run updated since `since`.
     state_stamps(since: DateTime<Utc>) -> Vec<RunStateStamp> = "state-stamps",
-        |rt| crate::unit::change_watch::run_state_stamps(rt.stored(), since);
+        |rt| change_watch::run_state_stamps(rt.stored(), since);
     /// One run's change stamp.
     state_stamp(run_id: &'a str) -> Option<RunStateStamp> = "state-stamp",
-        |rt| crate::unit::change_watch::run_state_stamp(rt.stored(), run_id);
+        |rt| change_watch::run_state_stamp(rt.stored(), run_id);
 }
 
 dashboard_reads! {
@@ -200,7 +201,7 @@ dashboard_reads! {
 dashboard_reads! {
     /// The active triage or recovery binding of each task that has one.
     active_task_triage() -> BTreeMap<String, Value> = "active-task-triage",
-        |rt| crate::app::task::active_task_triage_map(rt);
+        |rt| task::active_task_triage_map(rt);
     /// The auto-concurrency settings.
     auto_concurrency_settings() -> AutoConcurrencySettings = "auto-concurrency-settings",
         |rt| Ok(rt.host().auto_concurrency_settings());
@@ -215,11 +216,8 @@ dashboard_reads! {
         };
     /// The change stamp of each task.
     task_change_stamps() -> Arc<Vec<TaskChangeStamp>> = "task-change-stamps",
-        |rt| crate::unit::change_watch::task_change_stamps(rt.stored());
+        |rt| change_watch::task_change_stamps(rt.stored());
     /// The keys of the active task reservations.
     task_reservation_keys() -> Vec<String> = "task-reservation-keys",
         |rt| rt.stored().active_task_reservation_keys();
-    /// Whether the workspace grants leases.
-    leases_enabled() -> bool = "leases-enabled",
-        |rt| Ok(rt.base().leases_enabled());
 }

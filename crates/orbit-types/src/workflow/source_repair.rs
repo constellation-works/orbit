@@ -4,6 +4,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use super::ReviewAdmission;
+use crate::task::TaskDecision;
 
 /// Reserved run-input key, admitted only by governed source recovery.
 pub const SOURCE_REPAIR_KEY: &str = "__source_repair";
@@ -27,6 +28,52 @@ pub const SOURCE_REPAIR_RETAINED_PATCH_APPLIED: &str = "source_repair_retained_p
 /// Fresh authorization of an unbound reservation after correcting its plan.
 /// The original reservation and its budget charge remain immutable.
 pub const SOURCE_REPAIR_RECONCILED: &str = "source_repair_reconciled";
+
+/// Append-only history event preserving a stopped run's publication across a requeue.
+pub const PUBLISHED_OWNER_REQUEUED_EVENT: &str = "published_owner_requeued";
+
+/// Publication preserved across a requeue, recorded on
+/// [`PUBLISHED_OWNER_REQUEUED_EVENT`] as
+/// [`crate::task::TaskDecision::PreservedPublication`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PreservedPublication {
+    pub schema_version: u32,
+    pub source_run_id: String,
+    pub task_digest: String,
+    /// The publication is the source's failure-handoff PR, authenticated
+    /// from its handoff receipt rather than pipeline checkpoints.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub failure_handoff: bool,
+}
+
+impl PreservedPublication {
+    /// Decode a [`PUBLISHED_OWNER_REQUEUED_EVENT`] history entry.
+    ///
+    /// Prefers [`crate::task::TaskDecision::PreservedPublication`] when present
+    /// even if `entry.note` disagrees or is not JSON. Falls back to the legacy
+    /// JSON note only when `entry.decision` is `None`. Returns an error for
+    /// any other event or any mismatched `Some(_)` decision without reading
+    /// `entry.note`.
+    pub fn from_history_entry(
+        entry: &crate::task::TaskHistoryEntry,
+    ) -> Result<Self, serde_json::Error> {
+        use serde::de::Error;
+        if entry.event != PUBLISHED_OWNER_REQUEUED_EVENT {
+            return Err(serde_json::Error::custom(format!(
+                "expected `{PUBLISHED_OWNER_REQUEUED_EVENT}` event, got `{}`",
+                entry.event
+            )));
+        }
+        match &entry.decision {
+            Some(crate::task::TaskDecision::PreservedPublication(record)) => Ok(record.clone()),
+            Some(_) => Err(serde_json::Error::custom(
+                "published_owner_requeued entry carries a mismatched decision",
+            )),
+            None => serde_json::from_str(entry.note.as_deref().unwrap_or_default()),
+        }
+    }
+}
 
 /// Observed immutable source and current task scope the operator authorizes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -140,7 +187,9 @@ pub struct SourceRepairSuccessor {
 }
 
 /// One request key consumes one bounded repair reservation, even if cancelled.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+/// Recorded on [`SOURCE_REPAIR_RESERVED`] as
+/// [`crate::task::TaskDecision::SourceRepairReserved`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SourceRepairAdmission {
     pub request_key: String,
@@ -173,27 +222,104 @@ impl SourceRepairAdmission {
 }
 
 /// Append-only proof of the original consent and the separately authorized plan.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+/// Recorded on [`SOURCE_REPAIR_RECONCILED`] as
+/// [`crate::task::TaskDecision::SourceRepairReconciled`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SourceRepairReconciliation {
     pub reservation: SourceRepairAdmission,
     pub authorization: SourceRepairAdmission,
 }
 
+/// Durable link between a source-repair reservation (`request_key`) and the
+/// one admitted repair run (`run_id`), recorded on [`SOURCE_REPAIR_LINKED`] as
+/// [`TaskDecision::SourceRepairLinked`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SourceRepairLink {
+    pub request_key: String,
+    pub run_id: String,
+}
+
+impl SourceRepairLink {
+    /// Decode a [`SOURCE_REPAIR_LINKED`] history entry.
+    ///
+    /// Prefers [`TaskDecision::SourceRepairLinked`] when present
+    /// even if `entry.note` disagrees or is not JSON. Falls back to the legacy
+    /// JSON note only when `entry.decision` is `None`. Returns an error for
+    /// any other event or any mismatched `Some(_)` decision without reading
+    /// `entry.note`.
+    pub fn from_history_entry(
+        entry: &crate::task::TaskHistoryEntry,
+    ) -> Result<Self, serde_json::Error> {
+        use serde::de::Error;
+        if entry.event != SOURCE_REPAIR_LINKED {
+            return Err(serde_json::Error::custom(format!(
+                "expected `{SOURCE_REPAIR_LINKED}` event, got `{}`",
+                entry.event
+            )));
+        }
+        match &entry.decision {
+            Some(TaskDecision::SourceRepairLinked(record)) => Ok(record.clone()),
+            Some(_) => Err(serde_json::Error::custom(
+                "source_repair_linked entry carries a mismatched decision",
+            )),
+            None => serde_json::from_str(entry.note.as_deref().unwrap_or_default()),
+        }
+    }
+}
+
+fn decode_source_repair_reservation(
+    entry: &crate::task::TaskHistoryEntry,
+) -> Result<SourceRepairAdmission, serde_json::Error> {
+    use serde::de::Error;
+    match &entry.decision {
+        Some(crate::task::TaskDecision::SourceRepairReserved(record)) => Ok((**record).clone()),
+        Some(_) => Err(serde_json::Error::custom(
+            "source_repair_reserved entry carries a mismatched decision",
+        )),
+        None => serde_json::from_str(entry.note.as_deref().unwrap_or_default()),
+    }
+}
+
+fn decode_source_repair_reconciliation(
+    entry: &crate::task::TaskHistoryEntry,
+) -> Result<SourceRepairReconciliation, serde_json::Error> {
+    use serde::de::Error;
+    match &entry.decision {
+        Some(crate::task::TaskDecision::SourceRepairReconciled(record)) => Ok((**record).clone()),
+        Some(_) => Err(serde_json::Error::custom(
+            "source_repair_reconciled entry carries a mismatched decision",
+        )),
+        None => serde_json::from_str(entry.note.as_deref().unwrap_or_default()),
+    }
+}
+
 /// Read every durable reservation, refusing unreadable history rather than
 /// refunding its budget. Callers serialize access with the owning task lock.
+///
+/// Prefers [`crate::task::TaskDecision::SourceRepairReserved`] when present
+/// even if `entry.note` disagrees or is not JSON. Falls back to the legacy
+/// JSON note only when `entry.decision` is `None`. Returns an error for any
+/// mismatched `Some(_)` decision without reading `entry.note`.
 pub fn source_repair_reservations(
     history: &[crate::task::TaskHistoryEntry],
 ) -> Result<Vec<SourceRepairAdmission>, serde_json::Error> {
     history
         .iter()
         .filter(|entry| entry.event == SOURCE_REPAIR_RESERVED)
-        .map(|entry| serde_json::from_str(entry.note.as_deref().unwrap_or_default()))
+        .map(decode_source_repair_reservation)
         .collect()
 }
 
 /// Resolve each reservation's sole effective authorization without changing its
 /// charge. Refuse malformed, forged, divergent or duplicate reconciliation.
+///
+/// Prefers [`crate::task::TaskDecision::SourceRepairReserved`] and
+/// [`crate::task::TaskDecision::SourceRepairReconciled`] when present even if
+/// `entry.note` disagrees or is not JSON. Falls back to legacy JSON notes only
+/// when `entry.decision` is `None`. Returns an error for any mismatched
+/// `Some(_)` decision without reading `entry.note`.
 pub fn source_repair_authorizations(
     history: &[crate::task::TaskHistoryEntry],
 ) -> Result<Vec<SourceRepairAdmission>, serde_json::Error> {
@@ -216,8 +342,7 @@ pub fn source_repair_authorizations(
         .iter()
         .filter(|e| e.event == SOURCE_REPAIR_RECONCILED)
     {
-        let record: SourceRepairReconciliation =
-            serde_json::from_str(entry.note.as_deref().unwrap_or_default())?;
+        let record = decode_source_repair_reconciliation(entry)?;
         let Some(original) = effective
             .iter_mut()
             .find(|r| r.request_key == record.reservation.request_key)
@@ -230,8 +355,8 @@ pub fn source_repair_authorizations(
         unchanged.review.captured_at = record.reservation.review.captured_at;
         if entry.by != "system"
             || !reconciled.insert(original.request_key.clone())
-            || serde_json::to_value(&record.reservation)? != serde_json::to_value(&*original)?
-            || serde_json::to_value(&unchanged)? != serde_json::to_value(&record.reservation)?
+            || record.reservation != *original
+            || unchanged != record.reservation
             || record.authorization.authorized_at < original.authorized_at
         {
             return Err(invalid());

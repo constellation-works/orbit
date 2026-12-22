@@ -10,9 +10,9 @@ use orbit_types::task::{CI_FAILURE_KEY_TAG_PREFIX, TaskStatus};
 use serde_json::{Value, json};
 
 use crate::app::task::pilot::{
-    PILOT_VERIFIED_NO_DIFF, PromotionFindings, VerifiedNoDiff, auto_approval_hold_classification,
-    auto_approval_opted_out, promotion_findings, recommendation_has_evidence, required_string,
-    required_string_array,
+    PILOT_VERIFIED_NO_DIFF, PromotionFindings, STABLE_TIER_BREAKING_HOLD, VerifiedNoDiff,
+    auto_approval_hold_classification, auto_approval_opted_out, promotion_findings,
+    recommendation_has_evidence, required_string, required_string_array,
 };
 use crate::app::task::{
     CiSweepAdmission, CiSweepAdmissionDecision, CiSweepAdmissionRequest, PromotionDecision,
@@ -32,6 +32,7 @@ pub(crate) fn assess_ci_sweep_admission(
         promotion_authorized,
         dependencies,
         is_done,
+        stable_tier_hold,
     } = request;
     let filed_task_id = filing.required_task_id(action)?;
     if filed_task_id != task_id {
@@ -108,6 +109,12 @@ pub(crate) fn assess_ci_sweep_admission(
             PromotionDecision::Withhold,
             auto_approval_hold_classification(&task.tags),
             json!("the task is tagged no-auto-approve or no-drain; a human must approve it"),
+        )
+    } else if let Some(detail) = stable_tier_hold {
+        (
+            PromotionDecision::Withhold,
+            STABLE_TIER_BREAKING_HOLD,
+            json!(detail),
         )
     } else if let Some(finding) = release_action {
         (

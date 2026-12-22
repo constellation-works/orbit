@@ -2,7 +2,9 @@ use orbit_types::task::{TaskComplexity, TaskStatus};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::run::{MAX_EXCLUDED_SAMPLE, NO_DIFF_TAGS};
+use super::run::MAX_EXCLUDED_SAMPLE;
+use crate::app::task::pilot::is_no_diff_task;
+use crate::app::task::pilot::skips_pilot;
 
 /// Bounded evidence for routine (non-explicit) discovery exclusions: every
 /// excluded task is counted by reason, but only a capped sample is itemized
@@ -81,6 +83,8 @@ pub(super) fn automatic_exclusion_reason(
     context_files: &[String],
     complexity: Option<TaskComplexity>,
     tags: &[String],
+    exclude_no_diff: bool,
+    exclude_no_pilot: bool,
 ) -> Option<&'static str> {
     if !matches!(status, TaskStatus::Proposed | TaskStatus::Backlog) {
         return Some("status_not_eligible");
@@ -88,22 +92,25 @@ pub(super) fn automatic_exclusion_reason(
     if !context_files.is_empty() && complexity.is_some_and(TaskComplexity::is_assessed) {
         return Some("context_files_not_empty");
     }
-    // No-diff work produces its durable result outside the repository, so
-    // there are no modification selectors to assess. Automatically minted
-    // no-diff tasks are no exception: admission already exempts
-    // `no-diff-expected` from the assessed-complexity gate [ORB-12118], and a
-    // `verified_no_diff` assessment leaves `context_files` empty, so admitting
-    // them here re-piloted the same task on every routine tick.
-    no_diff_exclusion_reason(tags)
+    // In `task_pilot` routine runs, no-diff tasks (`no-diff-expected` and
+    // its alias `no-diff-needed`) produce their deliverable outside the
+    // repository and are skipped so routine ticks do not re-pilot them;
+    // `no-pilot` is skipped whenever unforced.
+    pilot_skip_exclusion_reason(tags, exclude_no_diff, exclude_no_pilot)
 }
 
-/// The no-diff exclusion alone: an independent gate that the assessed
-/// footprint reason above can hide, checked separately wherever that
-/// reason is waived for a stale repilot.
-pub(super) fn no_diff_exclusion_reason(tags: &[String]) -> Option<&'static str> {
-    tags.iter()
-        .any(|tag| NO_DIFF_TAGS.contains(&tag.as_str()))
-        .then_some("no_diff_task")
+/// Tag-based pilot skip alone (`no-pilot` on any unforced run;
+/// `no-diff-expected` / `no-diff-needed` on unforced `task_pilot` routine runs):
+/// an independent gate checked separately wherever `context_files_not_empty` is
+/// waived for a stale repilot.
+pub(super) fn pilot_skip_exclusion_reason(
+    tags: &[String],
+    exclude_no_diff: bool,
+    exclude_no_pilot: bool,
+) -> Option<&'static str> {
+    let skipped =
+        (exclude_no_pilot && skips_pilot(tags)) || (exclude_no_diff && is_no_diff_task(tags));
+    skipped.then_some("no_diff_task")
 }
 
 pub(super) fn task_snapshot(

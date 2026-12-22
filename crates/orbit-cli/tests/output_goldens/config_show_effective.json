@@ -105,6 +105,34 @@
       "path": null,
       "shadowed_by": []
     },
+    "commit.committer_email": {
+      "scope": "built-in",
+      "state": "unset",
+      "tier": "advanced",
+      "path": null,
+      "shadowed_by": []
+    },
+    "commit.implementer_email": {
+      "scope": "built-in",
+      "state": "unset",
+      "tier": "advanced",
+      "path": null,
+      "shadowed_by": []
+    },
+    "commit.recovery_email": {
+      "scope": "built-in",
+      "state": "unset",
+      "tier": "advanced",
+      "path": null,
+      "shadowed_by": []
+    },
+    "commit.reviewer_email": {
+      "scope": "built-in",
+      "state": "unset",
+      "tier": "advanced",
+      "path": null,
+      "shadowed_by": []
+    },
     "commit.subject_template": {
       "scope": "built-in",
       "state": "unset",
@@ -428,6 +456,13 @@
       "shadowed_by": []
     },
     "pr.missing_required_section": {
+      "scope": "built-in",
+      "state": "default",
+      "tier": "advanced",
+      "path": null,
+      "shadowed_by": []
+    },
+    "pr.required_fields": {
       "scope": "built-in",
       "state": "default",
       "tier": "advanced",

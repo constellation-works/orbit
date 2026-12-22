@@ -13,7 +13,9 @@ use orbit_types::task::{
     RecordedCrewAssignment, RedrawReason, TaskComplexity, TaskDecision, TaskHistoryEntry,
 };
 use orbit_types::telemetry::{ProviderLimitObservation, ProviderLimitSource};
-use orbit_types::workflow::{SOURCE_REPAIR_KEY, SOURCE_REPAIR_LINKED, SOURCE_REPAIR_RESERVED};
+use orbit_types::workflow::{
+    SOURCE_REPAIR_KEY, SOURCE_REPAIR_LINKED, SOURCE_REPAIR_RESERVED, SourceRepairLink,
+};
 
 use super::*;
 
@@ -89,15 +91,33 @@ fn admit_with(f: &Fixture, unset: bool) -> Admitted {
     let authorized_at: chrono::DateTime<Utc> =
         serde_json::from_value(input[SOURCE_REPAIR_KEY]["authorized_at"].clone())
             .expect("reservation authorized_at");
+    let request_key = input[SOURCE_REPAIR_KEY]["request_key"]
+        .as_str()
+        .expect("reservation request_key")
+        .to_string();
+    let expected_link = SourceRepairLink {
+        request_key,
+        run_id: id.clone(),
+    };
     let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
     let linked = history
         .iter()
         .find(|entry| {
             entry.by == "system"
                 && entry.event == SOURCE_REPAIR_LINKED
-                && entry.note.as_deref().is_some_and(|note| note.contains(&id))
+                && SourceRepairLink::from_history_entry(entry).ok().as_ref() == Some(&expected_link)
         })
         .expect("source_repair_linked");
+    assert_eq!(
+        linked.decision,
+        Some(TaskDecision::SourceRepairLinked(expected_link.clone())),
+        "newly written source_repair_linked must carry TaskDecision::SourceRepairLinked"
+    );
+    assert_eq!(
+        serde_json::from_str::<SourceRepairLink>(linked.note.as_deref().unwrap()).unwrap(),
+        expected_link,
+        "retained JSON note must match typed SourceRepairLink"
+    );
     assert!(
         history
             .iter()
@@ -456,3 +476,284 @@ pub(super) fn unknown_before_crew_write_back_refuses_task_meaning() {
         Some(CrewSource::Redraw(RedrawReason::ProviderLimit))
     );
 }
+
+/// An unreadable system `source_repair_linked` entry beside the valid link
+/// leaves no admission window, so this run's write-back is not reconciled.
+pub(super) fn unreadable_system_link_refuses_task_meaning() {
+    let f = Fixture::new();
+    let admitted = admit(&f);
+    write_back(&f, &admitted, Tie::ThisRun);
+    let unreadable = TaskHistoryEntry::new(Utc::now(), "system", SOURCE_REPAIR_LINKED)
+        .with_note(Some("{corrupt legacy note".into()));
+    assert!(
+        SourceRepairLink::from_history_entry(&unreadable).is_err(),
+        "the appended entry must be unreadable"
+    );
+    f.runtime
+        .stored()
+        .stores()
+        .task_history()
+        .update_task_history(
+            &f.task,
+            TaskHistoryUpdateParams {
+                actor: "system".into(),
+                append_history: vec![unreadable],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_refused(&f, &admitted.id);
+}
+
+/// Lost-spawn replay writes `source_repair_linked` with a typed
+/// `TaskDecision::SourceRepairLinked` beside its JSON note and does not
+/// duplicate it on a subsequent replay.
+fn lost_spawn_replay_writes_typed_source_repair_link() {
+    let f = Fixture::new();
+    let request = f.submit(f.inspect());
+    let expected_key = request["source_repair"]["request_key"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let missing = f._root.path().join("missing-worker");
+    orbit_core::test_support::install_substitute_pipeline_worker([missing
+        .to_string_lossy()
+        .into_owned()]);
+    let error = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        request.clone(),
+    )
+    .unwrap_err();
+    assert!(
+        error.to_string().contains("spawn pipeline worker"),
+        "{error}"
+    );
+    let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+    assert!(
+        !history
+            .iter()
+            .any(|entry| entry.event == SOURCE_REPAIR_LINKED),
+        "lost spawn leaves no source_repair_linked entry before replay"
+    );
+
+    orbit_core::test_support::install_substitute_pipeline_worker(["sh", "-c", "exit 0"]);
+    let replay = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        request.clone(),
+    )
+    .unwrap();
+    assert_eq!(replay["replayed"], true);
+    let run_id = replay["run_id"].as_str().unwrap().to_string();
+    let expected_link = SourceRepairLink {
+        request_key: expected_key,
+        run_id: run_id.clone(),
+    };
+
+    let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+    let links: Vec<_> = history
+        .iter()
+        .filter(|entry| entry.event == SOURCE_REPAIR_LINKED)
+        .collect();
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0].by, "system");
+    assert_eq!(
+        links[0].decision,
+        Some(TaskDecision::SourceRepairLinked(expected_link.clone()))
+    );
+    assert_eq!(
+        SourceRepairLink::from_history_entry(links[0]).unwrap(),
+        expected_link
+    );
+    assert_eq!(
+        serde_json::from_str::<SourceRepairLink>(links[0].note.as_deref().unwrap()).unwrap(),
+        expected_link
+    );
+
+    let again = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        request,
+    )
+    .unwrap();
+    assert_eq!(again["run_id"], run_id);
+    assert_eq!(
+        task::get_task_history(f.runtime.stored(), &f.task)
+            .unwrap()
+            .iter()
+            .filter(|entry| entry.event == SOURCE_REPAIR_LINKED)
+            .count(),
+        1,
+        "second replay must not append a duplicate source_repair_linked entry"
+    );
+}
+
+/// Typed `TaskDecision::SourceRepairLinked` entries preserve both system-actor
+/// authentication and uniqueness checks across `admission_write_back_window`
+/// and `source_repair_linked_run`.
+fn typed_source_repair_link_preserves_system_actor_and_uniqueness_checks() {
+    // (1) Uniqueness: a second system link for the same run/request_key closes
+    // the admission write-back window and refuses replay.
+    {
+        let f = Fixture::new();
+        let request = f.submit(f.inspect());
+        let submitted = orbit_core::adapter::tool_execution::run_tool_as_human(
+            &f.runtime,
+            "orbit.workflow.run.resume",
+            request.clone(),
+        )
+        .unwrap();
+        let id = submitted["run_id"].as_str().unwrap().to_string();
+        f.wait(&id);
+        let run = orbit_core::app::run::show_job_run_observed(f.runtime.stored(), &id).unwrap();
+        let input = run.input.as_ref().unwrap();
+        let authorized_at: chrono::DateTime<Utc> =
+            serde_json::from_value(input[SOURCE_REPAIR_KEY]["authorized_at"].clone()).unwrap();
+        let request_key = input[SOURCE_REPAIR_KEY]["request_key"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+        let linked = history
+            .iter()
+            .find(|entry| entry.by == "system" && entry.event == SOURCE_REPAIR_LINKED)
+            .expect("source_repair_linked");
+        let task_before = task::get_task(f.runtime.stored(), &f.task).unwrap();
+        let admitted = Admitted {
+            id: id.clone(),
+            from: task_before.crew.clone(),
+            from_source: task_before.crew_source.clone(),
+            authorized_at,
+            not_before: authorized_at.max(run.created_at),
+            not_after: linked.at,
+        };
+        write_back(&f, &admitted, Tie::ThisRun);
+
+        let duplicate = SourceRepairLink {
+            request_key,
+            run_id: id.clone(),
+        };
+        f.runtime
+            .stored()
+            .stores()
+            .task_history()
+            .update_task_history(
+                &f.task,
+                TaskHistoryUpdateParams {
+                    actor: "system".into(),
+                    append_history: vec![
+                        TaskHistoryEntry::new(Utc::now(), "system", SOURCE_REPAIR_LINKED)
+                            .with_note(Some(serde_json::to_string(&duplicate).unwrap()))
+                            .with_decision(Some(TaskDecision::SourceRepairLinked(duplicate))),
+                    ],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+
+        assert_refused(&f, &id);
+        let replay_err = orbit_core::adapter::tool_execution::run_tool_as_human(
+            &f.runtime,
+            "orbit.workflow.run.resume",
+            request,
+        )
+        .unwrap_err();
+        assert!(
+            replay_err
+                .to_string()
+                .contains("repair key has inconsistent run links"),
+            "{replay_err}"
+        );
+    }
+
+    // (2) System-actor check: a non-system `source_repair_linked` entry is
+    // refused by replay and ignored by `admission_write_back_window`, even
+    // when it carries a valid `TaskDecision::SourceRepairLinked`.
+    {
+        let f = Fixture::new();
+        let request = f.submit(f.inspect());
+        let request_key = request["source_repair"]["request_key"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let missing = f._root.path().join("missing-worker-actor");
+        orbit_core::test_support::install_substitute_pipeline_worker([missing
+            .to_string_lossy()
+            .into_owned()]);
+        let spawn_err = orbit_core::adapter::tool_execution::run_tool_as_human(
+            &f.runtime,
+            "orbit.workflow.run.resume",
+            request.clone(),
+        )
+        .unwrap_err();
+        assert!(
+            spawn_err.to_string().contains("spawn pipeline worker"),
+            "{spawn_err}"
+        );
+        orbit_core::test_support::install_substitute_pipeline_worker(["sh", "-c", "exit 0"]);
+
+        let runs = orbit_core::app::run::job_history(&f.runtime, "task_pr_pipeline").unwrap();
+        let repair_run = runs
+            .into_iter()
+            .find(|run| run.run_id != f.source.run_id)
+            .expect("inserted repair run");
+        let input = repair_run.input.as_ref().unwrap();
+        let authorized_at: chrono::DateTime<Utc> =
+            serde_json::from_value(input[SOURCE_REPAIR_KEY]["authorized_at"].clone()).unwrap();
+
+        let forged = SourceRepairLink {
+            request_key,
+            run_id: repair_run.run_id.clone(),
+        };
+        let forged_at = Utc::now();
+        f.runtime
+            .stored()
+            .stores()
+            .task_history()
+            .update_task_history(
+                &f.task,
+                TaskHistoryUpdateParams {
+                    actor: "human:daniel".into(),
+                    append_history: vec![
+                        TaskHistoryEntry::new(forged_at, "human:daniel", SOURCE_REPAIR_LINKED)
+                            .with_note(Some(serde_json::to_string(&forged).unwrap()))
+                            .with_decision(Some(TaskDecision::SourceRepairLinked(forged))),
+                    ],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+
+        let replay_err = orbit_core::adapter::tool_execution::run_tool_as_human(
+            &f.runtime,
+            "orbit.workflow.run.resume",
+            request,
+        )
+        .unwrap_err();
+        assert!(
+            replay_err
+                .to_string()
+                .contains("unauthenticated repair link"),
+            "{replay_err}"
+        );
+
+        let task_before = task::get_task(f.runtime.stored(), &f.task).unwrap();
+        let admitted = Admitted {
+            id: repair_run.run_id.clone(),
+            from: task_before.crew.clone(),
+            from_source: task_before.crew_source.clone(),
+            authorized_at,
+            not_before: authorized_at.max(repair_run.created_at),
+            not_after: forged_at,
+        };
+        write_back(&f, &admitted, Tie::ThisRun);
+        assert_refused(&f, &repair_run.run_id);
+    }
+}
+
+crate::scenario_table!(
+    source_repair_linked_decision_scenarios,
+    lost_spawn_replay_writes_typed_source_repair_link,
+    typed_source_repair_link_preserves_system_actor_and_uniqueness_checks,
+);

@@ -64,7 +64,7 @@ Findings:
 Accepted with the reviewer's fixes as a separate commit; … Full certificate: `review-gate.json`.
 - Reviewer: crew `reviewers` (…)
 - Implementation: `<sha12>` on base `<sha12>` (1 commit(s), unchanged by review)
-- Reviewer commit: `<sha12>` `fix: … [<task>]` by orbit[<model>] <reviewer@orbit.invalid>
+- Reviewer commit: `<sha12>` `fix: … [<task>]` by orbit[<model>] <reviewer@orbit.invalid> (default address)
 - Validation on final candidate: … record(s) […], complete: …
 - Reviewer runtime: …s of … min
 ```
@@ -309,7 +309,7 @@ Whether a candidate duplicates or is superseded by other work is the owner's dec
 | Verdict | Candidate branch | Delivery |
 | --- | --- | --- |
 | `accept` | the implementation commit(s) only | the PR opens on that head |
-| `accept_with_fixes` | the implementation, then one `<type>: <summary> [<task>]` commit authored by `orbit[<model>] <reviewer@orbit.invalid>` | owner validation reruns on the reviewer commit and its paths widen the task's selectors; the PR opens with a "Review fixes" section |
+| `accept_with_fixes` | the implementation, then one `<type>: <summary> [<task>]` commit authored by `orbit[<model>] <reviewer@orbit.invalid>` (default address; `commit.reviewer_email` overrides it, see [workflow identities](../config/12-delivery.md#identities)) | owner validation reruns on the reviewer commit and its paths widen the task's selectors; the PR opens with a "Review fixes" section |
 | `reject` or other substantive `incomplete` | whatever was committed, kept | the task is blocked, no PR is opened, and final recovery gets one look |
 | Abandoned review | the implementation is pushed; nothing was reviewed | see [Abandoned reviews](#abandoned-reviews) |
 | Reviewer wall-clock timeout | the implementation and any partial reviewer repairs are pushed; the partial report is retained | the first timeout on a task's implementation tree requeues it to `backlog` with `review_timeout_incomplete`; another timeout on that tree blocks it with `review_timeout_requeue_exhausted`; no PR opens |
@@ -612,7 +612,7 @@ Auto-fix completion uses a separate repair-admission policy: a source failure ge
 
 The merge gate still requires the latest required results on the head being merged to pass, even when GitHub reports it as mergeable.
 
-- A flaky or base-suspect classification never clears a red required check. Only a later passing run of that check on the same head or the repaired head does.
+- A flaky or base-suspect classification never clears a red required check. Only a passing rerun of the failed workflow run, or a pass on the repaired or new head, clears it. A pass from a separate workflow run on the same head does not clear it; the merge gate refuses and names both runs, and a new commit runs the check again.
 - A skipped or neutral required result counts as passed only when the head's complete check history shows no failed run of that check, such as a docs-only change whose required job never ran. Orbit matches the job name, workflow identity and app identity; an unresolved identity holds the result, while a failure from a different workflow or app does not.
 - Remaining suspicion records are written once per head, check and signature across base-tip changes.
 
@@ -764,7 +764,7 @@ Receipt of all matching evidence returns the current evidence-only hold to `back
 The next run resumes the held candidate by one of two routes:
 
 - **Owner-local run.** Candidate resume recognizes the evidence receipt and reports `resumed_held`: the kept candidate is reapplied onto the current base and, when it applies cleanly, the implementer is skipped (see the orchestrate skill's preserved-candidate reference).
-- **Follower claim.** The claim carries a reference to the kept candidate that is never marked held, so a clean replay is `resumed_repaired` with a `continuation` repair (`crates/orbit-engine/src/executor/automation/vcs/candidate_resume/lookup.rs`, `crates/orbit-engine/src/executor/automation/vcs/candidate_resume/apply.rs`). The leaf reapplies the candidate and still runs `implement_bundle` in continuation mode on the kept candidate, so the implementer can report validation deferrals again (`crates/orbit-core/assets/jobs/task_claimed_pr_pipeline.yaml`). An expected implementer start on a follower is therefore not loss of the kept work.
+- **Follower claim.** The claim carries a reference to the kept candidate that is never marked held, so a clean replay is `resumed_repaired` with a `continuation` repair (`crates/orbit-engine/src/executor/automation/vcs/candidate/resume/lookup.rs`, `crates/orbit-engine/src/executor/automation/vcs/candidate/resume/apply.rs`). The leaf reapplies the candidate and still runs `implement_bundle` in continuation mode on the kept candidate, so the implementer can report validation deferrals again (`crates/orbit-core/assets/jobs/task_claimed_pr_pipeline.yaml`). An expected implementer start on a follower is therefore not loss of the kept work.
 
 Neither route decides whether the reviewer runs. Skipping the reviewer needs an `evidence_received` admission, which reuses the held certificate (named in `resumed_hold_attempt`) only when every condition holds: the task has one evidence hold whose held certificate is the same attempt with the same task-meaning digest as the task now, every held requirement was owed by that certificate and the hold is evidence-only, the certificate has no repair commits, the candidate tree equals the held tree and the base tree equals the certificate's base tree, and passing evidence has arrived for the held tree ([Owed evidence from host-evidence rules](#owed-evidence-from-host-evidence-rules); [design](../design/review-gate/2_design.md#4-what-the-validation-records-establish-orb-11528-orb-11545)). Otherwise a fresh `admitted` or `resumed` decision starts the reviewer.
 

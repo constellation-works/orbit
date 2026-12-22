@@ -1,10 +1,12 @@
-//! Mutation provenance that disqualifies read-only completion continuation.
+//! Mutation provenance that disqualifies read-only completion continuation,
+//! and the audit of a drain resuming a completion the quota guard held.
 
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-use crate::task::TaskHistoryEntry;
+use crate::task::{TaskDecision, TaskHistoryEntry};
 
 /// Written before a completion merge, auto-merge or local rebase is attempted.
 /// Only a matching local refusal before dispatch can disprove a merge attempt.
@@ -12,6 +14,51 @@ pub const PR_COMPLETION_MUTATION_STARTED_EVENT: &str = "pr_completion_mutation_s
 
 /// Written when the local quota guard proves a particular merge was unsent.
 pub const PR_COMPLETION_MUTATION_UNSENT_EVENT: &str = "pr_completion_mutation_unsent";
+
+/// Written before a drain resumes a completion whose merge the local quota
+/// guard refused, so the resumed worker never acts unaudited.
+pub const MERGE_QUOTA_RECOVERY_EVENT: &str = "pr_merge_quota_recovered";
+
+/// A drain's resume of a merge-quota-held completion, recorded on
+/// [`MERGE_QUOTA_RECOVERY_EVENT`] as [`TaskDecision::MergeQuotaRecovery`]
+/// beside the same fields as a JSON note.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MergeQuotaRecoveryRecord {
+    /// The held pull request.
+    pub pr_number: String,
+    /// The held delivery run that was resumed.
+    pub source_run_id: String,
+    /// The run the resume started.
+    pub resumed_run_id: String,
+    /// Unix seconds at which the exhausted quota window ended.
+    pub reset_epoch_seconds: u64,
+    /// The same reset as an instant.
+    pub reset_at: DateTime<Utc>,
+    /// The 1-based recovery attempt for this pull request.
+    pub attempt: usize,
+    /// The drain run that resumed the delivery.
+    pub drain_run_id: String,
+}
+
+impl MergeQuotaRecoveryRecord {
+    /// Decode a [`MERGE_QUOTA_RECOVERY_EVENT`] history entry.
+    ///
+    /// A [`TaskDecision::MergeQuotaRecovery`] is authoritative even when the
+    /// note disagrees. The JSON note is read only from an entry written before
+    /// the decision existed, one with no decision; any other decision, or any
+    /// other event, yields `None`.
+    #[must_use]
+    pub fn from_history_entry(entry: &TaskHistoryEntry) -> Option<Self> {
+        if entry.event != MERGE_QUOTA_RECOVERY_EVENT {
+            return None;
+        }
+        match &entry.decision {
+            Some(TaskDecision::MergeQuotaRecovery(record)) => Some(record.clone()),
+            Some(_) => None,
+            None => serde_json::from_str(entry.note.as_deref()?).ok(),
+        }
+    }
+}
 
 /// Quota evidence that discharges one write-ahead merge attempt.
 #[derive(Debug, Clone, Serialize, Deserialize)]

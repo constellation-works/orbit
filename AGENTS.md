@@ -21,6 +21,7 @@ Orbit is a local-first Rust coding-agent runtime. `CLAUDE.md` imports this file;
 - List `docs/config/` in `context_files` only for docs-only edits there. Code tasks update those pages in the same PR.
 - Keep `last_validated` for `doc-duties` in root `AGENTS.md`, `CONTRIBUTING.md`, `SECURITY.md`, `ARCHITECTURE.md` and `RELEASING.md`.
 - At handoff list commands as passed, failed or not run. Never say "tested" or count unavailable checks as passes.
+- Never commit secrets: not in code, docs, records, commit messages or filenames.
 
 ## Branching
 
@@ -30,13 +31,13 @@ Reserve `main` for releases and hotfixes. Task PRs target `agent-main`; hotfixes
 
 - Required PR checks (Check/Clippy/Test, Test shards 1–3) cover format, lint, goldens and the full suite. Fix failures in the PR. Don't run `make ci`, `ci-fast`, `ci-lint`, `goldens` or `ci-test-affected` as blanket gates. Run what the change needs: affected tests and `make goldens` when CLI help, MCP text or other golden surfaces change (`UPDATE=1` regenerates; review the diff). See [dev docs](docs/development/validation-and-ci.md#validation-and-ci).
 - Anchor focused `cargo test -p <crate> …` on `-p orbit-cli` to share one feature set and reuse the cached build.
-- Pre-handoff checks, the `docs/INDEX.md` rule and `no-diff-expected`: [gate rules, Gates](docs/agents/gate-rules.md#gates). Light-delivery tags: [workflow tags](docs/config/04-workflow-tags.md#light-delivery-skip-review-and-skip-validation).
+- Before handing off any diff, run `make ci-guards` and `cargo fmt --all -- --check`. Pre-handoff checks, the `docs/INDEX.md` rule and `no-diff-expected`: [gate rules, Gates](docs/agents/gate-rules.md#gates). Light-delivery tags: [workflow tags](docs/config/04-workflow-tags.md#light-delivery-skip-review-and-skip-validation).
 - Cargo gates sharing a target directory run sequentially; overlapping ones need separate `CARGO_TARGET_DIR`s; a rebuilt `orbit` binary in `target/debug/` breaks generation-bound fixtures (F2026-10-118).
 
 ## Code
 
 - Layering, scoping: [`ARCHITECTURE.md`](ARCHITECTURE.md). Reusable patterns: [`docs/design-patterns/`](docs/design-patterns/).
-- `[workspace.lints]` warns on `unwrap`/`expect`. Propagate `OrbitError` across crates. Use `tracing`. No `print!` or locks across `.await`. `missing_docs` warns in `orbit-auth`, `orbit-cli` (binary), `orbit-clock`, `orbit-common`, `orbit-config`, `orbit-web` and `orbit-desktop`. Other library roots opt out.
+- `[workspace.lints]` warns on `unwrap`/`expect`. Propagate `OrbitError` across crates. Use `tracing`. No `print!` or locks across `.await`. `missing_docs` warns in `orbit-cli` (binary), `orbit-clock`, `orbit-common`, `orbit-config`, `orbit-web` and `orbit-desktop`. Other library roots opt out.
 - Default to `pub(crate)`, `.workspace = true` deps, bounded channels, typed `thiserror` variants.
 - Prefer the fewest moving parts: delete dead code and stale docs together; compatibility only for an external contract or persisted format.
 - Past ~800 lines, split a file with more than one responsibility along those; don't scatter closely related code.

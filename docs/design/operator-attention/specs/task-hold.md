@@ -195,8 +195,8 @@ remains valid; a writer can add a hold when it has a reason and release conditio
    `next`, and the skill's attention reference.
 3. **The dashboard** ([ORB-29658]). The hold on a task's detail, and the two texts in the tag
    control.
-4. **Dropped planned phase — refusal of `no-drain` without a hold** ([ORB-29662]). Daniel rejected it:
-   “I don't think we need this feature ORB-29662”.
+4. **Dropped planned phase — refusal of `no-drain` without a hold** ([ORB-29662]). Rejected by
+   the owner on 2026-11-28 as unnecessary.
 
 ## Acceptance
 
@@ -224,6 +224,6 @@ remains valid; a writer can add a hold when it has a reason and release conditio
 - [ORB-29656] — builds the hold record and the optional `hold` input.
 - [ORB-29657] — builds the `held_ready` kind.
 - [ORB-29658] — shows a hold on the dashboard and asks for it in the tag control.
-- [ORB-29662] — rejected. Daniel: “I don't think we need this feature ORB-29662”.
+- [ORB-29662] — rejected by the owner on 2026-11-28 as unnecessary.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

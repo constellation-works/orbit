@@ -765,6 +765,41 @@ fn profiles_stay_cached_until_a_delivery_finishes() {
     assert_eq!(fixture.profile("change", Some("hard")).delivery_count, 2);
 }
 
+fn changing_crew_model_rebuilds_both_profile_views() {
+    let fixture = Fixture::new(
+        r#"[workflow]
+default_crew = "test"
+[crews.test]
+provider = "codex"
+model = "first"
+"#,
+    );
+    let before = fixture.runtime.host().resource_profiles().unwrap();
+    assert_eq!(before.crew_model(Some("test")), Some("first"));
+    std::fs::write(
+        fixture.runtime.base().global_root().join("config.toml"),
+        r#"[workflow]
+default_crew = "test"
+[crews.test]
+provider = "codex"
+model = "replacement"
+"#,
+    )
+    .unwrap();
+    let after = fixture.runtime.host().resource_profiles().unwrap();
+    assert!(!Arc::ptr_eq(&before, &after));
+    assert_eq!(after.crew_model(Some("test")), Some("replacement"));
+    assert_eq!(
+        fixture
+            .runtime
+            .host()
+            .resource_profiles_over(10)
+            .unwrap()
+            .crew_model(Some("test")),
+        Some("replacement")
+    );
+}
+
 /// A template's `no-diff-expected` tag edit reclassifies it on the next
 /// profile read, with no delivery finishing in between: a cache hit must not
 /// answer with the class the template had before the edit.
@@ -1023,6 +1058,7 @@ crate::scenario_table!(
     local_base_class_rollups_include_template_only_history,
     a_class_with_no_profile_borrows_the_heaviest_on_the_host,
     profiles_stay_cached_until_a_delivery_finishes,
+    changing_crew_model_rebuilds_both_profile_views,
     no_diff_tag_edit_reclassifies_a_template_on_the_next_read,
     no_diff_profiles_flag_build_like_deliveries_except_templates_that_build_by_design,
     profiles_exclude_untrusted_cpu_without_rewriting_raw_minutes,
@@ -1030,7 +1066,8 @@ crate::scenario_table!(
     gc_preserves_profiles_behind_ineligible_deliveries,
     gc_keeps_each_crew_models_newest_window,
     interleaved_crew_models_keep_their_own_history_beside_a_union,
-    an_orbit_version_change_keeps_every_delivery
+    an_orbit_version_change_keeps_every_delivery,
+    skewed_future_timestamps_stay_bounded_at_horizon_cap
 );
 
 /// A month off must not blank admission: the newest deliveries of each key
@@ -1336,4 +1373,128 @@ fn an_orbit_version_change_keeps_every_delivery() {
         .unwrap();
     assert_eq!(crew.source, ProfileSource::Crew);
     assert_eq!(crew.profile.unwrap().delivery_count, 7);
+}
+
+/// Persisted runs whose `finished_at` or `minute_started_at` sits years after
+/// admission must stay bounded at `horizon_cap_minutes + 1` points without
+/// distorting `alive` or polluting in-range minutes.
+fn skewed_future_timestamps_stay_bounded_at_horizon_cap() {
+    let fixture = Fixture::new("min_profile_deliveries = 1\n");
+    let workspace = fixture.workspace.clone();
+    let cap = orbit_config::AUTO_CONCURRENCY_HORIZON_CAP_MINUTES;
+    let max_minutes = cap as usize + 1;
+
+    // Normal 3-minute delivery alongside one whose finish and an extra sample
+    // sit five years after admission.
+    fixture.delivery(
+        &workspace,
+        "ORB-normal",
+        "change",
+        Some("medium"),
+        vec![RunSeed::flat(3, 0.5, GIB)],
+    );
+    let skewed_admitted = fixture.admission();
+    let years_later = skewed_admitted + Duration::days(365 * 5);
+    let skewed_run_id = fixture.run(
+        &workspace,
+        "ORB-skewed",
+        "change",
+        Some("medium"),
+        skewed_admitted,
+        RunSeed::flat(3, 0.5, GIB),
+    );
+    let mut skewed_run = orbit_core::test_support::EngineHost::new(&fixture.runtime)
+        .get_job_run(&skewed_run_id)
+        .unwrap()
+        .unwrap();
+    skewed_run.finished_at = Some(years_later);
+    fixture
+        .store
+        .write(|tx| tx.job_run().put(&workspace, &skewed_run, None))
+        .unwrap();
+    fixture
+        .store
+        .write(|tx| {
+            tx.resource_usage().put_run_minute(&RunResourceMinute {
+                workspace_id: workspace.clone(),
+                run_id: skewed_run_id.clone(),
+                minute_index: 3,
+                minute_started_at: years_later,
+                task_id: "ORB-skewed".to_string(),
+                work_class: "change".to_string(),
+                complexity: Some("medium".to_string()),
+                resumed: false,
+                delivery_admitted_at: Some(skewed_admitted),
+                cpu_cores: 99.0,
+                cpu_accounting: Some(orbit_store::contract::CPU_ACCOUNTING_LINUX.into()),
+                memory_bytes: 99 * GIB,
+                samples: 12,
+                crew_model: None,
+                orbit_version: None,
+            })
+        })
+        .unwrap();
+
+    // A normal 3-minute finish whose only sample lies five years out drops the
+    // sample without extending the series or polluting any in-range minute.
+    let bad_admitted = fixture.admission();
+    let bad_years_later = bad_admitted + Duration::days(365 * 5);
+    let bad_run_id = fixture.run(
+        &workspace,
+        "ORB-bad-sample",
+        "change",
+        Some("small"),
+        bad_admitted,
+        RunSeed::flat(0, 0.0, 0),
+    );
+    fixture.finish(&workspace, &bad_run_id, 3);
+    fixture
+        .store
+        .write(|tx| {
+            tx.resource_usage().put_run_minute(&RunResourceMinute {
+                workspace_id: workspace.clone(),
+                run_id: bad_run_id,
+                minute_index: 0,
+                minute_started_at: bad_years_later,
+                task_id: "ORB-bad-sample".to_string(),
+                work_class: "change".to_string(),
+                complexity: Some("small".to_string()),
+                resumed: false,
+                delivery_admitted_at: Some(bad_admitted),
+                cpu_cores: 42.0,
+                cpu_accounting: Some(orbit_store::contract::CPU_ACCOUNTING_LINUX.into()),
+                memory_bytes: 42 * GIB,
+                samples: 12,
+                crew_model: None,
+                orbit_version: None,
+            })
+        })
+        .unwrap();
+
+    let medium = fixture.profile("change", Some("medium"));
+    assert_eq!(medium.series.len(), max_minutes);
+    assert_eq!(medium.horizon_minutes, cap);
+    assert_eq!(medium.series[0].alive, 1.0);
+    assert_eq!(medium.series[2].alive, 1.0);
+    assert_eq!(medium.series[3].alive, 0.5);
+    assert_eq!(medium.series[max_minutes - 1].alive, 0.5);
+    assert_eq!(medium.series[max_minutes - 1].cpu_cores, 0.0);
+    assert_eq!(medium.series[max_minutes - 1].memory_bytes, 0);
+    assert_eq!(medium.delivery_peak_cpu.p90, 0.5);
+    assert_eq!(medium.delivery_peak_memory_bytes.p90, GIB);
+    let skewed_delivery = medium
+        .deliveries
+        .iter()
+        .find(|d| d.task_id == "ORB-skewed")
+        .expect("skewed delivery present");
+    assert_eq!(skewed_delivery.minutes as usize, max_minutes);
+
+    let small = fixture.profile("change", Some("small"));
+    assert_eq!(small.series.len(), 3);
+    assert!(
+        small
+            .series
+            .iter()
+            .all(|m| m.alive == 1.0 && m.cpu_cores == 0.0 && m.memory_bytes == 0)
+    );
 }

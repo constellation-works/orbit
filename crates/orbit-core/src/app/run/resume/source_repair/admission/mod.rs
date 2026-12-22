@@ -18,8 +18,8 @@ use orbit_types::tool::ToolSessionContext;
 use orbit_types::workflow::{
     self, JobRun, JobRunState, JobV2, PR_AUTO_FIX_BUDGET, PipelineState,
     RESIDENT_SOURCE_REPAIR_PROVENANCE, ReviewAdmission, SOURCE_REPAIR_KEY, SOURCE_REPAIR_LINKED,
-    SOURCE_REPAIR_RESERVED, SourceRepairAdmission, SourceRepairBinding, is_claimed_run,
-    pr_auto_fix_attempts,
+    SOURCE_REPAIR_RESERVED, SourceRepairAdmission, SourceRepairBinding, SourceRepairLink,
+    is_claimed_run, pr_auto_fix_attempts,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -48,7 +48,7 @@ use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::run_input::carried_task_ids;
 use delivery_recovery::source_rework_policy;
-use observe::{history, observe_source_repair, source_repair_event};
+use observe::{history, observe_source_repair};
 use submit::{MAX_UNMET_ACCEPTANCE_BYTES, Request, submit_source_repair};
 
 pub(crate) use delivery_recovery::{
@@ -61,5 +61,4 @@ pub(super) use helper::{
     task_pr_association,
 };
 pub(super) use observe::source_repair_definition;
-pub(super) use submit::RepairLink;
 pub(crate) use submit::source_repair_request;

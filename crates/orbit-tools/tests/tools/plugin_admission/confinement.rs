@@ -237,18 +237,19 @@ fn assert_store_carved_out(
         "{launch}: nothing inside {what} is granted back"
     );
 
-    let mut sbpl = orbit_exec::compile_macos_sandbox_profile(
-        &orbit_common::Env::capture(),
-        &profile.macos_fs_rules(),
-        "plugin",
-    )
-    .expect("compile SBPL");
+    let env = orbit_common::Env::capture();
+    let rules = profile.macos_fs_rules();
+    let mut sbpl =
+        orbit_exec::compile_macos_sandbox_profile(&env, &rules, "plugin").expect("compile SBPL");
     orbit_exec::append_macos_read_boundary(
         &mut sbpl,
+        &env,
+        &rules,
         &profile.read_denies,
         &profile.readable_denied_trees(),
         &profile.readable_denied_files(),
-    );
+    )
+    .expect("append SBPL read boundary");
     let store_rule = format!("\"{}", store.display());
     let deny = format!("(deny file-read* (subpath \"{}\"))", store.display());
     let deny_at = sbpl
@@ -522,4 +523,51 @@ fn an_orbit_tools_plugin_cannot_read_the_github_run_log_cache() {
             );
         }
     }
+}
+
+/// The `{{workspace}}` value is text: a workspace root that is not valid UTF-8
+/// is refused, and an ordinary root renders as written.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_workspace_root_must_be_valid_utf8_to_render_roots() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let root = temp.path().canonicalize().expect("canonical root");
+    let plugin = root.join("plugin");
+    let ordinary = root.join("ordinary");
+    let unnamed = root.join(std::ffi::OsStr::from_bytes(b"unnamed-\xff"));
+    for dir in [&plugin, &ordinary, &unnamed] {
+        std::fs::create_dir(dir).expect("fixture dir");
+    }
+    let mut permissions = PluginPermissions::default();
+    permissions.fs.read = vec!["{{workspace}}".to_string()];
+    permissions.fs.write = vec!["{{workspace}}/out".to_string()];
+    let spec = spec(
+        plugin.join("backend"),
+        &plugin,
+        permissions,
+        &[PluginGrant::Fs],
+    );
+    let env = orbit_common::Env::capture();
+
+    for error in [
+        spec.sandbox_profile(&env, Some(&unnamed))
+            .map(|_| ())
+            .expect_err("no profile"),
+        spec.rendered_manifest_write_files(Some(&unnamed))
+            .map(|_| ())
+            .expect_err("no rendered files"),
+    ] {
+        assert!(
+            matches!(error, orbit_common::OrbitError::PolicyDenied(_)),
+            "{error:?}"
+        );
+    }
+
+    let profile = spec
+        .sandbox_profile(&env, Some(&ordinary))
+        .expect("profile for an ordinary root");
+    assert!(profile.read.contains(&ordinary), "{:?}", profile.read);
+    assert_eq!(profile.write, [ordinary.join("out")]);
 }

@@ -132,7 +132,7 @@ The `<gate-deadline>` depends on the reading:
 | A stored reading that is not exhausted | At most six hours after `observed_at` |
 
 The wait lifts by itself at the next admission pass after the gate deadline, or sooner
-when a fresher reading below 100% clears an older `error` row. For Antigravity and Grok,
+when a fresher reading below 100% clears an older `error` row. For Antigravity,
 the sweep clock reads usage directly at most once every five minutes while the host has an
 enabled crew on that provider; Claude, Codex and Muse refresh after a run completes. This
 does not claim the provider account has already reset when the six-hour cap lifts.
@@ -230,9 +230,8 @@ What usage pressure covers, and what it records, are under
 
 ## Set a budget for a provider that reports no usage
 
-Gemini does not report how close an account is to its limit. Orbit learns of the limit
-only from the failure. Antigravity's `agy usage --json` command and Grok's CLI billing
-API provide live windows when available. Accounts or CLI versions without a reading can
+Orbit learns of Grok and Gemini limits when a run reports exhaustion. To set an
+earlier threshold, configure a budget. Other accounts without a usage reading can
 use the same fallback.
 
 `provider_limit_budgets` declares your allowance per rolling window. Orbit then gates the

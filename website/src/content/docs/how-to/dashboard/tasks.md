@@ -29,13 +29,13 @@ Open a task to inspect its detail and status actions:
 |---|---|---|
 | **ship** | `backlog` | Runs workspace ship mode (`pr` or `local`). Disabled during an active ship run. |
 | **approve** | `proposed` or `review` | Moves a proposal to `backlog`, or completes a reviewed task as `done`. |
-| **reject** | `proposed`, `review`, or `backlog` | Marks the task `rejected`. |
+| **reject** | `proposed`, `review`, `backlog`, or `in-progress` | Marks the task `rejected`. |
 | **archive** | Any status except `archived` | Moves the task to `archived`. |
 | **comment** | Any status | Posts a comment. Each comment's **#** button copies its link. |
 
 Approval and decision rules on **approve**:
 
-- **Active local run:** approving is refused while an unfinished local run lists the task, naming the run. Stop that run first.
+- **Active local run:** approving a `proposed` task is refused while an unfinished local run lists it, naming the run; stop that run first. Closing a task via `review` approval (`done`), **archive**, or **reject** checks its active runs first and, if any exist, opens a confirmation dialog to cancel them (**Keep working** dismisses it). Shared runs, unverified ownership, unresolved merges, and claims held on another host must still be resolved before closing.
 - **Pending decision:** while an open revision-bound decision exists, detail hides **approve** and displays `Answer decision <id> above before approving.`; direct calls refuse with ``Answer decision request `<id>` before approving this task``.
 - **Approval decision answers:** choosing **Approve** moves a proposal to `backlog` or closes a reviewed task as `done`; **Reject** rejects it. Use **approve** afterward only if the task stays `proposed` or `review`.
 
@@ -44,8 +44,8 @@ You can also change the crew from any row and change the status from task detail
 - **Off-table moves:** non-standard targets sit under **force (off-table)**, ask for confirmation, and apply an operator override like `orbit task update <id> --status <status> --force`.
 - **Human-crew bypass:** tasks assigned to a [human crew](/reference/config/#human-crews) list every status directly without **force (off-table)** or override confirmation, logging a human-crew bypass.
 - **Hold confirmations:** moving to `blocked`, `archived`, or `rejected` asks for confirmation first, even on a human-crew task.
-- **Running owner override:** for targets other than `done` while a non-terminal local run owns the task, the dashboard can offer force confirmation and log a normal `forced` event without the human-crew bypass note.
-- **Completion guard:** moving to `done`, even with force, is refused while a linked run or recorded child has a verified live owner. Stop that owner before completing.
+- **Running owner override:** for non-terminal targets (such as `backlog` or `blocked`) while a non-terminal local run owns the task, the dashboard can offer force confirmation and log a normal `forced` event without the human-crew bypass note. Closing targets (`archived`, `rejected`, and `done`) use the cancel-active-runs confirmation instead.
+- **Completion guard:** `done` is never offered under **force (off-table)** and always enforces normal completion evidence. Closing to `done` offers to cancel the task's own active runs, but refuses while a shared run, unverified task ownership, unresolved merge, or remote claim remains.
 - **Already closed tasks:** tasks already `done` or `archived` keep the lifecycle table and **force (off-table)** group, human crew or not.
 
 The detail's [**Artifacts**](/concepts/tasks/#task-artifacts) tab lists and previews files already stored on the task; it does not attach files.

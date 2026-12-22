@@ -2,14 +2,15 @@
 
 use orbit_common::Env;
 use orbit_common::governance::authorization::{
-    CallerCapabilities, CallerEnvelope, CallerProvenance, OPERATOR_OVERRIDE_ENV, ToolGrantability,
+    CallerCapabilities, CallerEnvelope, CallerProvenance, CapabilityResolution,
+    GOVERNED_OPERATIONS, GovernedOperation, OPERATOR_OVERRIDE_ENV, PLUGIN_TOOL_AGENT_CALLABLE,
+    PLUGIN_TOOL_MUTATING, PLUGIN_TOOL_READ_ONLY, RESIDENT_GRANT_OPERATION_ID, ToolGrantability,
     authorize, classify_agent_tool_grant, governed_command, governed_tool,
     operator_override_active,
 };
-use orbit_common::governance::consensus_policy::{
-    act_floor_reason, consensus_operation, floor_reason,
-};
-use orbit_types::tool::McpCapability;
+use orbit_common::governance::consensus_policy::consensus_operation;
+use orbit_common::governance::floor::{act_call_floor_reason, act_floor_reason, floor_reason};
+use orbit_types::tool::{McpCapability, McpTransport, ToolSessionContext};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// `resident-mandates.md` says a headless CLI process with no agent declaration
@@ -136,6 +137,129 @@ fn agent_envelope_outranks_the_operator_override() {
     assert!(operator.grants().contains(&McpCapability::Operator));
 }
 
+/// A call a host answers for a plugin backend is decided as the unmanaged
+/// local CLI call the backend made: it carries no grant, is named an agent
+/// at the three plugin tool rows and at no other governed operation, the
+/// resident-grant request included, and is never told to use a signal the
+/// host ignores. A session-only surface never becomes that caller, whatever
+/// its transport or its envelope says.
+#[test]
+fn a_routed_plugin_callback_is_an_agent_at_the_plugin_tool_rows_alone() {
+    let routed = CallerEnvelope::routed_plugin_callback(&ToolSessionContext::default());
+    let agent = BTreeSet::from([McpCapability::Agent]);
+    let plugin_rows = [
+        PLUGIN_TOOL_READ_ONLY.id,
+        PLUGIN_TOOL_MUTATING.id,
+        PLUGIN_TOOL_AGENT_CALLABLE.id,
+    ];
+
+    let caller = CallerCapabilities::resolve(&routed);
+    assert_eq!(caller.provenance(), CallerProvenance::LocalCli);
+    assert!(caller.grants().is_empty());
+    assert!(!caller.is_override());
+
+    let mut named_agent = Vec::new();
+    for row in GOVERNED_OPERATIONS {
+        let caller = CallerCapabilities::resolve_for_operation(&routed, row);
+        assert_eq!(
+            caller.provenance(),
+            CallerProvenance::LocalCli,
+            "{}",
+            row.id
+        );
+        if caller.grants().is_empty() {
+            assert!(authorize(row, &caller).is_err(), "{} was admitted", row.id);
+        } else {
+            assert_eq!(caller.grants(), &agent, "{}", row.id);
+            named_agent.push(row.id);
+        }
+    }
+    named_agent.sort_unstable();
+    let mut expected = plugin_rows.to_vec();
+    expected.sort_unstable();
+    assert_eq!(named_agent, expected);
+
+    let admitted = |row: &'static GovernedOperation| {
+        authorize(
+            row,
+            &CallerCapabilities::resolve_for_operation(&routed, row),
+        )
+    };
+    assert!(admitted(&PLUGIN_TOOL_READ_ONLY).is_ok());
+    assert!(admitted(&PLUGIN_TOOL_AGENT_CALLABLE).is_ok());
+    let message = admitted(&PLUGIN_TOOL_MUTATING)
+        .expect_err("a mutating tool without agent consent is the operator's")
+        .to_string();
+    assert!(message.contains("`local-cli` holding [agent]"), "{message}");
+    assert!(
+        !message.contains("re-run it with ORBIT_OPERATOR=1")
+            && !message.contains("orbit mcp serve --operator"),
+        "{message}"
+    );
+
+    // The resident-grant request is the process-envelope CLI's floor only.
+    let grant = governed_tool(RESIDENT_GRANT_OPERATION_ID).expect("resident grant row");
+    let local_cli = CallerEnvelope {
+        local_cli: true,
+        ..CallerEnvelope::default()
+    };
+    assert_eq!(
+        CallerCapabilities::resolve_for_operation(&local_cli, grant).grants(),
+        &agent,
+        "guard: the local CLI raises the grant request"
+    );
+    assert!(admitted(grant).is_err());
+
+    // The session-only surfaces are as they were: a local transport or a
+    // claimed local CLI names nobody, and an asserted grant is the session's,
+    // as it is on a session inside a routed call.
+    let local_session = ToolSessionContext {
+        transport: Some(McpTransport::Local),
+        ..ToolSessionContext::default()
+    };
+    let agent_session = ToolSessionContext {
+        effective_capabilities: agent.clone(),
+        ..local_session.clone()
+    };
+    for session_only in [
+        CallerEnvelope::mcp_session(&local_session),
+        CallerEnvelope::dashboard_session(&local_session),
+        CallerEnvelope {
+            local_cli: true,
+            ..CallerEnvelope::mcp_session(&local_session)
+        },
+        CallerEnvelope {
+            local_cli: true,
+            ..CallerEnvelope::dashboard_session(&local_session)
+        },
+    ] {
+        for row in GOVERNED_OPERATIONS {
+            let caller = CallerCapabilities::resolve_for_operation(&session_only, row);
+            assert_eq!(caller.provenance(), CallerProvenance::Unknown, "{}", row.id);
+            assert!(caller.grants().is_empty(), "{}", row.id);
+        }
+    }
+    for (envelope, resolution) in [
+        (
+            CallerEnvelope::mcp_session(&agent_session),
+            CapabilityResolution::SessionOnly,
+        ),
+        (
+            CallerEnvelope::dashboard_session(&agent_session),
+            CapabilityResolution::DashboardSession,
+        ),
+        (
+            CallerEnvelope::routed_plugin_callback(&agent_session),
+            CapabilityResolution::RoutedPluginCallback,
+        ),
+    ] {
+        assert_eq!(envelope.resolution, resolution);
+        let caller = CallerCapabilities::resolve(&envelope);
+        assert_eq!(caller.provenance(), CallerProvenance::Session);
+        assert_eq!(caller.grants(), &agent);
+    }
+}
+
 #[test]
 fn script_grant_and_revoke_are_operator_only_for_agents_and_the_cli() {
     // The trust boundary the script-steps design rests on: no agent
@@ -194,14 +318,13 @@ fn authority_making_calls_are_on_the_floor_and_named_in_the_catalogue() {
     assert!(floor_reason("plugin.disable", &call(&[])).is_none());
 }
 
-/// An act that sets a consensus, acts, resident or credential key stays the
+/// An act that sets an acts, resident or credential key stays the
 /// operator's; other settings and tools are left to the table.
 #[test]
 fn an_act_on_a_setting_keeps_the_resident_and_credential_keys_on_the_floor() {
     for key in [
         "acts.machine_approval",
         "acts.allow",
-        "consensus.quorum",
         "resident.shift_start",
         "resident.seats",
         "execution.env.login_auth",
@@ -215,8 +338,89 @@ fn an_act_on_a_setting_keeps_the_resident_and_credential_keys_on_the_floor() {
         }
     }
     assert!(act_floor_reason("orbit.config.set", &call(&[("key", "review.timing")])).is_none());
+    assert!(act_floor_reason("orbit.config.set", &call(&[("key", "consensus.quorum")])).is_none());
+    assert!(act_floor_reason("config.set", &call(&[("key", "consensus.quorum")])).is_none());
     assert!(act_floor_reason("orbit.task.update", &call(&[("key", "resident.seats")])).is_none());
     assert!(act_floor_reason("orbit.script.grant", &call(&[])).is_some());
+}
+
+/// Tool grants on task and auto-task add/update and `expected_enabled` on
+/// auto-task add/update stay on the act floor by key presence, whatever the
+/// value shape (non-empty list, empty list, empty string, bool or null). Calls
+/// without those fields, and unrelated operations carrying them, are left to
+/// the table.
+#[test]
+fn tool_grants_and_expected_enabled_are_on_the_act_floor_by_presence() {
+    use serde_json::json;
+
+    let granted_values = [
+        json!(["orbit.decision:list"]),
+        json!([]),
+        json!(""),
+        json!(null),
+    ];
+    for operation in [
+        "orbit.task.add",
+        "orbit.task.update",
+        "orbit.auto_task.add",
+        "orbit.auto_task.update",
+    ] {
+        for value in &granted_values {
+            let reason = act_call_floor_reason(operation, &json!({ "granted_tools": value }));
+            assert_eq!(
+                reason,
+                Some("granting tools to a task or auto-task"),
+                "{operation} granted_tools={value} must be on the act floor"
+            );
+        }
+        assert!(
+            act_floor_reason(operation, &call(&[("granted_tools", "")])).is_some(),
+            "{operation} scalar granted_tools must be on the act floor"
+        );
+        assert!(
+            act_call_floor_reason(operation, &json!({ "enabled": true })).is_none(),
+            "{operation} without granted_tools or expected_enabled must stay off the act floor"
+        );
+        assert!(
+            floor_reason(operation, &call(&[("granted_tools", "")])).is_none(),
+            "{operation} consensus floor is unchanged by the act-only rule"
+        );
+    }
+
+    for operation in ["orbit.auto_task.add", "orbit.auto_task.update"] {
+        for value in [json!(true), json!(false), json!(null)] {
+            let reason = act_call_floor_reason(operation, &json!({ "expected_enabled": value }));
+            assert_eq!(
+                reason,
+                Some("toggling an auto-task with expected_enabled"),
+                "{operation} expected_enabled={value} must be on the act floor"
+            );
+        }
+        assert!(
+            act_floor_reason(operation, &call(&[("expected_enabled", "false")])).is_some(),
+            "{operation} scalar expected_enabled must be on the act floor"
+        );
+        assert!(
+            floor_reason(operation, &call(&[("expected_enabled", "true")])).is_none(),
+            "{operation} consensus floor is unchanged by the act-only rule"
+        );
+    }
+
+    // Unrelated operations carrying the same field names stay off the act floor.
+    assert!(
+        act_call_floor_reason(
+            "orbit.config.set",
+            &json!({ "key": "review.timing", "granted_tools": ["orbit.decision:list"] }),
+        )
+        .is_none()
+    );
+    assert!(
+        act_call_floor_reason(
+            "orbit.task.update",
+            &json!({ "id": "ORB-1", "expected_enabled": true }),
+        )
+        .is_none()
+    );
 }
 
 #[test]
@@ -336,4 +540,33 @@ fn operator_only_governed_refusals_name_the_act_raise_in_one_line() {
             );
         }
     }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn kernel_confinement_is_observed_in_a_child() {
+    const TEST: &str = "governance::kernel_confinement_is_observed_in_a_child";
+    const CHILD: &str = "ORBIT_TEST_CONFINED_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let output = tempfile::tempdir().expect("child output");
+        let mut command =
+            std::process::Command::new(std::env::current_exe().expect("test executable"));
+        command
+            .args(["--exact", TEST, "--nocapture"])
+            .env(CHILD, "1");
+        let result = orbit_common::test_env::run_child_test(&mut command, TEST, output.path());
+        orbit_common::test_env::assert_child_test_passed(
+            TEST,
+            result.status,
+            &result.stdout,
+            &result.stderr,
+        );
+        return;
+    }
+    // SAFETY: Restrict only this disposable test process, with no pointer arguments.
+    assert_eq!(
+        unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) },
+        0
+    );
+    assert!(orbit_common::governance::authorization::process_is_confined());
 }

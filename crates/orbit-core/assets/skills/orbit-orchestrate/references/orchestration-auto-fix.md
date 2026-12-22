@@ -51,8 +51,10 @@ or `--stop`.
   deadline. A second unreadable failure keeps the original stop; a readable
   result is classified as usual.
 - Approvals, permissions, administrative rules, unknown status, unreadable
-  evidence outside that retry, other infrastructure failures, and optional
-  failures alone launch no agent; the leaf stops in `review` with the reason.
+  evidence outside that retry, and optional failures alone launch no agent.
+  A runner or network failure in a failed job's log holds as
+  `delivery_runner_or_network` and launches no agent. Other non-repairable
+  stops leave the leaf in `review` with the reason.
 - Repairs take the ordinary commit, required final validation and
   lease-checked push; the watcher re-checks the new head, and a reviewed head
   is re-reviewed before merge.
@@ -98,10 +100,10 @@ or `--stop`.
   started with `--complete` under a drain without it are left alone.
 - A `review` task whose newest leaf ended `held` with its PR open is handed back
   the same way when a fresh forge read can clear the hold:
-  `delivery_check_evidence_inconclusive`, `delivery_completion_budget_expired`,
-  `delivery_evidence_stale`, `delivery_requirements_unsatisfied`,
-  `delivery_base_checks_pending`, `delivery_forge_observation_unavailable`, or
-  `delivery_check_runs_absent`
+  `delivery_check_evidence_inconclusive`, `delivery_runner_or_network`,
+  `delivery_completion_budget_expired`, `delivery_evidence_stale`,
+  `delivery_requirements_unsatisfied`, `delivery_base_checks_pending`,
+  `delivery_forge_observation_unavailable`, or `delivery_check_runs_absent`
   - once the published head, or a head from an Orbit-audited clean base refresh
     of it, reports a pending or passed required check, or the forge positively
     confirms the base configures no required status checks (neither classic

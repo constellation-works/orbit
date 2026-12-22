@@ -155,6 +155,27 @@ fn stop_is_immediate_and_repair_or_a_merge_clears_it() {
         "{items}"
     );
     assert_eq!(items[0]["next"]["input"]["action"], "retry_handoff");
+    // No handoff can be read for this stop, so nothing is filled in.
+    let next = &items[0]["next"];
+    assert_eq!(next["input"]["handoff_id"], Value::Null, "{next}");
+    assert!(
+        next["command"]
+            .as_str()
+            .unwrap()
+            .starts_with("orbit task retry-handoff '<handoff-id>' "),
+        "{next}"
+    );
+    assert_eq!(
+        next["needs"],
+        json!([
+            "handoff_id",
+            "expected_candidate_commit",
+            "expected_base_commit",
+            "expected_latest_attempt",
+            "reason",
+            "request_key",
+        ])
+    );
 
     let jobs = runtime.stored().stores().jobs();
     let repair = jobs

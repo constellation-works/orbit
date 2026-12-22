@@ -20,6 +20,9 @@
 
 pub use crate::builtin::github::auth::build_exec_request as auth_status_request;
 pub use crate::builtin::github::auth::{AuthProbeFault, classify_probe_error};
+pub use crate::builtin::github::classic_protection::{
+    classic_protection_absent, classic_protection_checks, ruleset_required_checks,
+};
 pub use crate::builtin::github::dependabot_alerts::{
     build_code_scanning_request as code_scanning_alerts_request,
     build_exec_request as dependabot_alerts_request,
@@ -64,9 +67,11 @@ pub use crate::builtin::github::task_prs::{
     authenticated_login as authenticated_login_request,
     base_check_rollup as base_check_rollup_request,
     bound_branch_pull_request as bound_branch_pull_request_request,
+    branch_classic_protection as branch_classic_protection_request,
     branch_protection_rules as branch_protection_rules_request,
     close_pull_request as close_pull_request_request,
-    commit_workflow_runs as commit_workflow_runs_request,
+    commit_workflow_runs_api as commit_workflow_runs_api_request,
+    merged_pull_request_checks as merged_pull_request_checks_request,
     merged_pull_requests as merged_pull_requests_request,
     open_pull_requests as open_pull_requests_request,
     pull_request_blockers as pull_request_blockers_request,

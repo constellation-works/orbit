@@ -15,7 +15,10 @@ use crate::adapter::command::dispatch::brokered::RunDispatch;
 use crate::adapter::command::dispatch::claimed::owner::{ClaimedOwnerCall, bridge_through};
 use crate::adapter::command::dispatch::claimed::tests::review::{FOLLOWER, Fixture, OWNER};
 use crate::adapter::command::dispatch::execute::ToolEntryPoint;
+use crate::adapter::command::execute_tool_command_with_session_context;
 use crate::runtime::Run;
+use crate::runtime::plugin::broker::PeerAnchor::Ancestor;
+use crate::runtime::plugin::broker::PluginBroker;
 use crate::runtime::plugin::broker::{BrokerDispatch as _, BrokerRequest, EntryPoint};
 
 const POST: &str = "orbit.notice.post";
@@ -40,14 +43,7 @@ impl NoticeOwner {
         session: ToolSessionContext,
     ) -> Result<Value, OrbitError> {
         input["workspace"] = json!(self.runtime.base().workspace_id()?);
-        crate::adapter::command::execute_tool_command_with_session_context(
-            &self.runtime,
-            tool,
-            input,
-            None,
-            None,
-            session,
-        )
+        execute_tool_command_with_session_context(&self.runtime, tool, input, None, None, session)
     }
 
     fn calls(&self) -> usize {
@@ -122,28 +118,18 @@ impl NoticeFixture {
         }
     }
 
-    fn serve(&self) -> crate::runtime::plugin::broker::PluginBroker {
+    fn serve(&self) -> PluginBroker {
         let mut run = self.fixture.run("agent_implement");
         run.task_id = Some(self.fixture.binding.task_id.clone());
         let dispatch = Arc::new(RunDispatch::new(self.fixture.runtime.clone(), run.clone()));
-        let broker = crate::runtime::plugin::broker::PluginBroker::start(
-            &self.fixture.global_root,
-            &run.run_id,
-            dispatch,
-        )
-        .unwrap();
-        broker.bind_anchor(crate::runtime::plugin::broker::PeerAnchor::Ancestor(
+        let broker = PluginBroker::start(&self.fixture.global_root, &run.run_id, dispatch).unwrap();
+        broker.bind_anchor(Ancestor(
             orbit_common::process::ancestry::process_start_key(std::process::id()).unwrap(),
         ));
         broker
     }
 
-    fn forwarded(
-        &self,
-        broker: &crate::runtime::plugin::broker::PluginBroker,
-        name: &str,
-        input: Value,
-    ) -> Result<Value, String> {
+    fn forwarded(&self, broker: &PluginBroker, name: &str, input: Value) -> Result<Value, String> {
         self.fixture.forwarded(broker, name, input)
     }
 }
@@ -258,6 +244,7 @@ fn claimed_follower_posts_shows_and_closes_its_notice_on_the_owner_through_the_b
             workspace: None,
             entry_point: EntryPoint::Cli,
             dry_run: false,
+            call_key: None,
         },
         std::process::id(),
         Arc::new(std::sync::atomic::AtomicBool::new(false)),

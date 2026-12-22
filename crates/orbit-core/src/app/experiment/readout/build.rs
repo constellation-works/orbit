@@ -12,6 +12,7 @@ use super::model::{
     SampleRatioSegment, SegmentCount,
 };
 use super::{metrics, stats, verdict};
+use crate::app::experiment::EXPERIMENTS_MIN_DELIVERED_RATE;
 use crate::app::experiment::assignment::{EXPLICIT_CREW_EXCLUSION, SURFACE_CONFLICT_EXCLUSION};
 use crate::app::experiment::definition::{
     ExperimentOverlay, Kind, METRIC_SPECS, experiment_metric_is_review_derived, metric_spec,
@@ -90,7 +91,7 @@ pub fn experiment_readout_at(
         interactive_excluded: observed.interactive_excluded,
         unreadable: enrolled.len() - observed.tasks.len() - observed.interactive_excluded,
     };
-    let min_delivered_rate = crate::app::experiment::EXPERIMENTS_MIN_DELIVERED_RATE;
+    let min_delivered_rate = EXPERIMENTS_MIN_DELIVERED_RATE;
     let mut readout = build_readout(
         &record,
         enrollment,

@@ -10,11 +10,13 @@ use orbit_types::workflow::{
 };
 use serde_json::{Value, json};
 
-use super::cycle::live_cycle_from_history;
+use super::cycle::{cycle_lease_holds, live_cycle_from_history};
 use super::due::checkpoints;
 use super::{resident_mandate_ended, resident_mandate_from_artifact};
+use crate::app::run::get_job_run_backend;
 use crate::app::task;
 use crate::app::task::TaskUpdateParams;
+use crate::app::task::update_task_with_identity;
 use crate::runtime::Run;
 use crate::runtime::Stored;
 
@@ -61,7 +63,7 @@ pub(crate) fn validate_resident_comment_write(
         let live = live_cycle_from_history(&task::get_task_history(rt.stored(), &task.id)?)?;
         let live = live
             .as_ref()
-            .filter(|live| live.cycle == cycle && live.expires_at > Utc::now())
+            .filter(|live| live.cycle == cycle && cycle_lease_holds(live, Utc::now()))
             .ok_or_else(|| {
                 OrbitError::PolicyDenied(
                     "resident_cycle_stale: record is not for the mandate's live cycle".into(),
@@ -71,14 +73,6 @@ pub(crate) fn validate_resident_comment_write(
             if checkpoint.run_id != live.run_id {
                 return Err(OrbitError::PolicyDenied(
                     "resident_cycle_stale: checkpoint run does not own the live cycle".into(),
-                ));
-            }
-            let decisions = super::ConsensusReader(rt).decisions_for_checkpoint(&task.id, cycle)?;
-            if checkpoint.consensus_decisions != decisions {
-                return Err(checkpoint_refused(
-                    ResidentCheckpointRefusalCode::ResidentCheckpointInvalid,
-                    Some("consensus_decisions"),
-                    "use orbit.resident.checkpoint to include the cycle's recorded consensus decisions",
                 ));
             }
             if comments.iter().any(|comment| {
@@ -249,14 +243,8 @@ fn try_append_resident_checkpoint(
             };
         }
     }
-    let decisions =
-        super::ConsensusReader(rt).decisions_for_checkpoint(task_id, &checkpoint.cycle)?;
-    if decisions.is_empty() {
-        if let Some(object) = record.as_object_mut() {
-            object.remove("consensus_decisions");
-        }
-    } else {
-        record["consensus_decisions"] = json!(decisions);
+    if let Some(object) = record.as_object_mut() {
+        object.remove("consensus_decisions");
     }
     let message = serde_json::to_string(&record).map_err(|error| {
         checkpoint_refused(
@@ -275,7 +263,7 @@ fn try_append_resident_checkpoint(
             "checkpoint requires a resident.checkpoint record",
         ));
     }
-    crate::app::task::update_task_with_identity(
+    update_task_with_identity(
         rt,
         task_id,
         TaskUpdateParams {
@@ -303,7 +291,7 @@ fn resolve_live_cycle_for_refusal(
     let live = live_cycle_from_history(&history)
         .ok()
         .flatten()
-        .filter(|live| live.expires_at > Utc::now())?;
+        .filter(|live| cycle_lease_holds(live, Utc::now()))?;
     if require_unwritten {
         let comments = task::get_task_comments(rt, task_id).ok()?;
         if checkpoints(task_id, &comments)
@@ -355,7 +343,7 @@ pub(crate) fn record_resident_checkpoint_refusal_if_live(
         Ok(())
     }) {
         Ok(RunStateUpdate::NoState) => {
-            if let Ok(Some(run)) = crate::app::run::get_job_run_backend(rt, &live.run_id)
+            if let Ok(Some(run)) = get_job_run_backend(rt, &live.run_id)
                 && run.job_id == RESIDENT_CYCLE_JOB
             {
                 let mut state = PipelineState::new(

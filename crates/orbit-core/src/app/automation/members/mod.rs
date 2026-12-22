@@ -12,6 +12,8 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use crate::app::automation::PinOwner;
+use crate::app::automation::SourceCache;
+use crate::app::automation::incidents::IncidentSession;
 use crate::app::automation::preparation::InstructionSnapshot;
 use crate::runtime::Run;
 
@@ -24,6 +26,7 @@ pub(crate) struct Host<'a> {
     /// The state routine this consumer serves; admitted runs name it as their
     /// trigger [ORB-13016].
     routine: &'a str,
+    task_pilot_routine: bool,
     trigger: &'a StateTrigger,
     /// Status inspection and sweep previews resolve cached refs without
     /// fetching; only a real evaluation refreshes origin.
@@ -31,14 +34,14 @@ pub(crate) struct Host<'a> {
     /// The one policy this consumer observes, admits and fingerprints with
     /// [ORB-12745, ORB-13638].
     policy: PreparationPolicy,
-    incidents: RefCell<crate::app::automation::incidents::IncidentSession>,
+    incidents: RefCell<IncidentSession>,
     instructions: RefCell<BTreeMap<String, InstructionSnapshot>>,
     /// The pin namespace owner, resolved once [ORB-14164].
     owner: RefCell<Option<PinOwner>>,
     /// Resolve once per evaluation, best-effort fetching only outside dry
     /// runs, shared by page observation, reconciliation and admission.
     head: RefCell<Option<(String, SourceRevision)>>,
-    inspection_cache: Option<&'a crate::app::automation::SourceCache>,
+    inspection_cache: Option<&'a SourceCache>,
     /// One provider-hold scan per evaluation clock, shared by observation and
     /// admission. Observation replaces it when its clock differs.
     pilot_hold: RefCell<Option<PilotHoldCache>>,

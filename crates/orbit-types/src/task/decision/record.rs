@@ -1,13 +1,14 @@
 //! The [`TaskDecision`] record and the history events that carry its
 //! final-recovery and pilot-admission variants.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
 use super::{
-    CiFailureIdentity, CodeScanningAlertEvidence, CodeScanningGroupEvidence,
-    DesktopMutationReceipt, PilotAdmissionVerdict, PublicationSettlingObservation,
-    RecordedCrewAssignment, RecordedFinalRecovery,
+    CandidateResumeDecision, CiFailureIdentity, ClaimCandidateKept, CodeScanningAlertEvidence,
+    CodeScanningGroupEvidence, DesktopMutationReceipt, FindingVerification, LandingRepairEvidence,
+    PilotAdmissionVerdict, PublicationSettlingObservation, RecordedCrewAssignment,
+    RecordedFinalRecovery,
 };
 use crate::task::{
     ContextCreationGrant, ContextFilesWidening, RegressionRiskMarks, TagsChanged, TaskDocumentKind,
@@ -15,8 +16,100 @@ use crate::task::{
 use crate::workflow::handoff::ExternalMergeSettlementEvidence;
 use crate::workflow::{
     BaselineHoldVerdict, BaselineRedHold, FlakyValidation, HeldCandidate, KnownRedValidation,
-    PostDeployOwed, PostDeployResult,
+    MergeQuotaRecoveryRecord, PostDeployOwed, PostDeployResult, PreservedPublication,
+    SourceRepairAdmission, SourceRepairLink, SourceRepairReconciliation, TransientInfraBlock,
+    TransientInfraRequeue,
 };
+
+macro_rules! emit_public_task_decision {
+    (@v [$($enum_meta:tt)*] [$($acc:tt)*]) => {
+        $($enum_meta)*
+        #[derive(Debug, Clone, PartialEq, Eq)]
+        pub enum TaskDecision {
+            $($acc)*
+            /// A decision whose `kind` this build does not recognise, preserved
+            /// verbatim so reading and rewriting a task never loses it.
+            /// Constructed only by deserialization.
+            Unknown(UnknownTaskDecision),
+        }
+    };
+    (
+        @v [$($enum_meta:tt)*] [$($acc:tt)*]
+        $(#[$var_meta:meta])* $variant:ident ($ty:ty), $($rest:tt)*
+    ) => {
+        emit_public_task_decision!(
+            @v [$($enum_meta)*] [$($acc)* $(#[$var_meta])* $variant($ty),] $($rest)*
+        );
+    };
+    (
+        @v [$($enum_meta:tt)*] [$($acc:tt)*]
+        $(#[$var_meta:meta])* $variant:ident { $($fields:tt)* }, $($rest:tt)*
+    ) => {
+        emit_public_task_decision!(
+            @f [$($enum_meta)*] [$($acc)*] [$(#[$var_meta])* $variant] [] [] [$($rest)*] $($fields)*
+        );
+    };
+    (@f [$($enum_meta:tt)*] [$($acc:tt)*] [$($var_head:tt)*] [$($facc:tt)*] [] [$($rest:tt)*]) => {
+        emit_public_task_decision!(
+            @v [$($enum_meta)*] [$($acc)* $($var_head)* { $($facc)* },] $($rest)*
+        );
+    };
+    (
+        @f [$($enum_meta:tt)*] [$($acc:tt)*] [$($var_head:tt)*] [$($facc:tt)*]
+        [$($cur:tt)*] [$($rest:tt)*] #[serde($($_s:tt)*)] $($more:tt)*
+    ) => {
+        emit_public_task_decision!(
+            @f [$($enum_meta)*] [$($acc)*] [$($var_head)*] [$($facc)*]
+            [$($cur)*] [$($rest)*] $($more)*
+        );
+    };
+    (
+        @f [$($enum_meta:tt)*] [$($acc:tt)*] [$($var_head:tt)*] [$($facc:tt)*]
+        [$($cur:tt)*] [$($rest:tt)*] #[$meta:meta] $($more:tt)*
+    ) => {
+        emit_public_task_decision!(
+            @f [$($enum_meta)*] [$($acc)*] [$($var_head)*] [$($facc)*]
+            [$($cur)* #[$meta]] [$($rest)*] $($more)*
+        );
+    };
+    (
+        @f [$($enum_meta:tt)*] [$($acc:tt)*] [$($var_head:tt)*] [$($facc:tt)*]
+        [$($cur:tt)*] [$($rest:tt)*] $field:ident : $ty:ty, $($more:tt)*
+    ) => {
+        emit_public_task_decision!(
+            @f [$($enum_meta)*] [$($acc)*] [$($var_head)*]
+            [$($facc)* $($cur)* $field: $ty,] [] [$($rest)*] $($more)*
+        );
+    };
+    (
+        @f [$($enum_meta:tt)*] [$($acc:tt)*] [$($var_head:tt)*] [$($facc:tt)*]
+        [$($cur:tt)*] [$($rest:tt)*] $field:ident : $ty:ty
+    ) => {
+        emit_public_task_decision!(
+            @f [$($enum_meta)*] [$($acc)*] [$($var_head)*]
+            [$($facc)* $($cur)* $field: $ty,] [] [$($rest)*]
+        );
+    };
+}
+
+macro_rules! define_task_decision {
+    (
+        $(#[$enum_meta:meta])*
+        pub enum TaskDecision {
+            $($body:tt)*
+        }
+    ) => {
+        emit_public_task_decision!(@v [$(#[$enum_meta])*] [] $($body)*);
+
+        #[derive(Serialize, Deserialize)]
+        #[serde(remote = "TaskDecision", tag = "kind", rename_all = "snake_case")]
+        enum KnownTaskDecision {
+            $($body)*
+            #[serde(skip)]
+            Unknown(UnknownTaskDecision),
+        }
+    };
+}
 
 /// History event the final-recovery applier records its decision on.
 pub const FINAL_RECOVERY_DECIDED_EVENT: &str = "final_recovery_decided";
@@ -25,9 +118,14 @@ pub const FINAL_RECOVERY_DECIDED_EVENT: &str = "final_recovery_decided";
 /// when no typed hold has its own resolution event.
 pub const PILOT_ADMISSION_DECIDED_EVENT: &str = "pilot_admission_decided";
 
+/// Opaque JSON payload of a [`TaskDecision`] whose `kind` this build does not
+/// recognise. Constructed only by deserialization so callers can preserve and
+/// re-serialize records written by newer builds without forging unknown kinds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnknownTaskDecision(Value);
+
+define_task_decision! {
 /// A decision recorded on a task history event.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum TaskDecision {
     /// Review outcome published atomically with its display comment.
     ReviewSettlement(super::RecordedReviewSettlement),
@@ -53,6 +151,10 @@ pub enum TaskDecision {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         fault_judged_by: Option<String>,
     },
+    /// Infrastructure failure that blocked a run during final recovery.
+    TransientInfraBlock(TransientInfraBlock),
+    /// Automatic retry charged to a publication or an unpublished task.
+    TransientInfraRequeue(TransientInfraRequeue),
     /// An operator's decision on the task-pilot assessment a receipt sealed.
     PilotAdmission {
         /// Operation id of the pilot receipt the decision answers.
@@ -109,6 +211,8 @@ pub enum TaskDecision {
         /// The run that wrote the transition.
         run_id: String,
     },
+    /// The scheduled instant an operator explicitly chose to start early.
+    ScheduleOverride(crate::task::RecordedScheduleOverride),
     /// A workflow admitted the task, recorded on the `started` event that
     /// workflow admission writes with the status transition.
     WorkflowAdmission {
@@ -147,6 +251,8 @@ pub enum TaskDecision {
     /// The required pull request sections a delivery had no content for,
     /// recorded on `pr_section_gap`.
     PrSectionGap(crate::workflow::PrSectionGap),
+    /// A reserved implementer follow-up or its checked evidence.
+    PrEvidenceFollowup(crate::workflow::PrEvidenceFollowup),
     /// The reason a reused PR stayed draft or became ready for review.
     PrDraftRecovery(crate::workflow::PrDraftRecovery),
     /// One bounded wait for a throttled pull-request log read, recorded on
@@ -236,6 +342,103 @@ pub enum TaskDecision {
     /// [`PostDeployResult::from_entry`](crate::workflow::PostDeployResult::from_entry),
     /// which decodes legacy notes only when no decision is recorded.
     PostDeployResult(PostDeployResult),
+    /// Cleanup ownership coupling a task's current batch binding to a resumed
+    /// run, recorded on `resume_readmitted` and `resume_review_restored`
+    /// history events.
+    ResumeCoupling {
+        /// The batch run id stored on the task that this resume coupling binds
+        /// to.
+        owner_run_id: String,
+        /// The resumed run that owns cleanup while the task's batch binding
+        /// still matches `owner_run_id`.
+        resumed_run_id: String,
+    },
+    /// A finding-verification verdict recorded on the
+    /// [`FINDING_VERIFIED_EVENT`](super::FINDING_VERIFIED_EVENT) history event.
+    /// Read it through [`FindingVerification::latest`] or
+    /// [`FindingVerification::from_entry`], which decode legacy notes only
+    /// when no decision is recorded.
+    FindingVerification(FindingVerification),
+    /// Candidate-check landing stop that ended the claim, kept its candidate,
+    /// and returned the task to `backlog`, recorded on
+    /// `landing_repair_requeued`.
+    LandingRepairRequeued(LandingRepairEvidence),
+    /// Candidate-check landing stop that exhausted the task's landing repair
+    /// budget and blocked it, recorded on `landing_repair_exhausted`.
+    LandingRepairExhausted(LandingRepairEvidence),
+    /// Structured identity of the candidate preserved by a claim settlement,
+    /// recorded on `claim_candidate_kept`.
+    ClaimCandidateKept(ClaimCandidateKept),
+    /// Structured outcome and candidate association recorded on
+    /// `candidate_resume` when a run actually evaluates or resumes a kept
+    /// candidate, or when claim admission refuses one as `fresh`.
+    CandidateResume(CandidateResumeDecision),
+    /// A stopped run's publication preserved across a requeue, recorded on
+    /// [`PUBLISHED_OWNER_REQUEUED_EVENT`](crate::workflow::PUBLISHED_OWNER_REQUEUED_EVENT).
+    /// Read it through
+    /// [`PreservedPublication::from_history_entry`], which decodes legacy
+    /// notes only when no decision is recorded.
+    PreservedPublication(PreservedPublication),
+    /// Durable operator or resident reservation of a source-repair attempt,
+    /// recorded on
+    /// [`SOURCE_REPAIR_RESERVED`](crate::workflow::SOURCE_REPAIR_RESERVED).
+    /// Read it through
+    /// [`source_repair_reservations`](crate::workflow::source_repair_reservations)
+    /// or
+    /// [`source_repair_authorizations`](crate::workflow::source_repair_authorizations),
+    /// which decode legacy notes only when no decision is recorded.
+    SourceRepairReserved(Box<SourceRepairAdmission>),
+    /// Fresh authorization reconciling an unbound source-repair reservation
+    /// after a plan correction, recorded on
+    /// [`SOURCE_REPAIR_RECONCILED`](crate::workflow::SOURCE_REPAIR_RECONCILED).
+    /// Read it through
+    /// [`source_repair_authorizations`](crate::workflow::source_repair_authorizations),
+    /// which decodes legacy notes only when no decision is recorded.
+    SourceRepairReconciled(Box<SourceRepairReconciliation>),
+    /// Durable link between a source-repair reservation and its one admitted
+    /// repair run, recorded on
+    /// [`SOURCE_REPAIR_LINKED`](crate::workflow::SOURCE_REPAIR_LINKED).
+    /// Read it through [`SourceRepairLink::from_history_entry`], which decodes
+    /// legacy notes only when no decision is recorded.
+    SourceRepairLinked(SourceRepairLink),
+    /// A drain's resume of a completion the merge quota guard held, recorded
+    /// on
+    /// [`MERGE_QUOTA_RECOVERY_EVENT`](crate::workflow::MERGE_QUOTA_RECOVERY_EVENT).
+    /// Read it through [`MergeQuotaRecoveryRecord::from_history_entry`], which
+    /// decodes legacy notes only when no decision is recorded.
+    MergeQuotaRecovery(MergeQuotaRecoveryRecord),
+}
+}
+
+impl Serialize for TaskDecision {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        match self {
+            Self::Unknown(raw) => raw.0.serialize(serializer),
+            known => KnownTaskDecision::serialize(known, serializer),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for TaskDecision {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let value = Value::deserialize(deserializer)?;
+        match KnownTaskDecision::deserialize(&value) {
+            Ok(known) => Ok(known),
+            Err(err) => {
+                if is_unknown_decision_kind(&value) {
+                    Ok(Self::Unknown(UnknownTaskDecision(value)))
+                } else {
+                    Err(serde::de::Error::custom(err))
+                }
+            }
+        }
+    }
 }
 
 /// Creation receipt of a task an auto-task job step minted.
@@ -250,4 +453,27 @@ pub struct JobStepInvocation {
     /// The job execution and step that minted it.
     pub run_id: String,
     pub step_id: String,
+}
+
+/// Returns `true` only when `value` is a JSON object whose string `kind` tag is
+/// not a variant of [`KnownTaskDecision`]. Probing a single-field object avoids
+/// mistaking an unknown nested enum value on a known variant for an unknown
+/// decision kind, and derives the known tag set directly from
+/// [`KnownTaskDecision`] so adding a variant cannot drift.
+fn is_unknown_decision_kind(value: &Value) -> bool {
+    let Some(kind) = value
+        .as_object()
+        .and_then(|object| object.get("kind"))
+        .and_then(Value::as_str)
+    else {
+        return false;
+    };
+    let mut probe = serde_json::Map::with_capacity(1);
+    probe.insert("kind".to_string(), Value::String(kind.to_string()));
+    match KnownTaskDecision::deserialize(Value::Object(probe)) {
+        Ok(_) => false,
+        Err(err) => err
+            .to_string()
+            .starts_with(&format!("unknown variant `{kind}`, expected ")),
+    }
 }

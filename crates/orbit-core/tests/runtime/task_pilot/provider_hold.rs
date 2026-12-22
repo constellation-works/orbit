@@ -74,6 +74,7 @@ fn save_step(
     provider: &str,
 ) {
     let step = JobRunStep {
+        held_cause: None,
         lock_wait_ms: None,
         step_index: 0,
         target_type: JobTargetType::Activity,
@@ -453,6 +454,7 @@ fn an_old_pipeline_repair_failure_holds_until_its_finish_backoff() {
             "fixture",
         );
         let step = JobRunStep {
+            held_cause: None,
             step_index: 4,
             target_type: JobTargetType::Activity,
             target_id: "repair_pilots".into(),

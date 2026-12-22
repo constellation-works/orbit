@@ -1,14 +1,14 @@
 ---
 type: design
 summary: "Spec: when the owner landing leaves a review pull request unmerged and the stop still stands thirty minutes later, core raises one decision request per pull request and head on a human-crew task, the operator receives it, and core closes it when the stop ends"
-last_validated: 2026-12-12
+last_validated: 2026-12-20
 title: Spec — Landing stop requests
 owner: claude
 status: Accepted
 feature: human-decision-channel
 tags: [human-decision-channel, owner-landing, operator-attention, spec]
 related_features: [operator-attention, distributed-drain, resident-orchestrator]
-related_artifacts: [ORB-34192, ORB-34235, ORB-34936, ORB-25966, ORB-25510, ORB-33806]
+related_artifacts: [ORB-34192, ORB-34235, ORB-34936, ORB-25966, ORB-25510, ORB-33806, ORB-38938, ORB-38939]
 created_date: 2026-12-08
 ---
 
@@ -140,7 +140,7 @@ raises for a circular base-repair wait (`raise_decision_once`,
   read: the code and its detail, the pull request and head, when the stop was first recorded,
   the delivery run and how it ended, the repairs spent of three, and the runbook's next step for
   the code. Its last line is the stop's identity (§5).
-- **One request on the holder**, an `agent_request` that is an `act_request` once an option carries an act (§7), raised as `owner-landing`. It carries no topic, so it is
+- **One request on the holder**, an `act_request`: the discard option always carries an act, so core assigns that gate at raise whenever any option carries an act (§7), raised as `owner-landing`. It carries no topic, so it is
   never answered from precedent.
 - **A record on the delivery task.** One `landing_stop_asked` history entry names the identity
   and the holder.
@@ -153,13 +153,21 @@ turned green would not merge. A resident's conflict repair refuses a task with a
 
 | Option | Offered when | Recommended when |
 |---|---|---|
-| Repair it in place | The code is `required_checks_failed` or `pull_request_conflicting`, the pull request has a repair left of its three, and the delivery run is the owner's own (held or succeeded), not a claimed follower's | Whenever it is offered |
-| Discard the candidate and run the task again | Always | `publication_identity_changed`; a conflict or failed checks on an owner-local delivery with no repair left |
+| Repair it in place | The code is `required_checks_failed` or `pull_request_conflicting`, the pull request has a repair left of its three, the delivery run is the owner's own (held or succeeded), not a claimed follower's, and the task has an execution plan (below) | Whenever it is offered |
+| Discard the candidate and run the task again | Always | `publication_identity_changed`; a conflict or failed checks on an owner-local delivery with no repair left, or whose repair is withheld for want of a plan |
 | Finish it by hand | Always | `review_not_settled`, `merge_refused`, `ambiguous_delivery_pull_requests`; a conflict or failed checks on a claimed follower's delivery |
 | Leave it | Always | Never |
 
 The pass judges publication identity before it judges a conflict or failed checks, so the two
 codes that offer a repair are reached only on a head the pass accepts.
+
+**The plan condition.** `resume_delivery` refuses a review task whose plan is blank or the
+unauthored placeholder (`ensure_task_has_execution_plan`). A repair the owner's run could take
+is therefore withheld for such a task, and the pass reads the same predicate
+(`has_execution_plan`, applied when the task's status requires a plan, as admission does). The
+request's question then says that repair in place needs an execution plan and the task has none.
+The discard is recommended, as it is for a spent budget: the next run implements fresh and
+publishes a new pull request. A task with a plan keeps the repair as before.
 
 ## 4. Who receives it
 
@@ -167,12 +175,23 @@ The operator. The request is in the decision queue and on the dashboard, `orbit 
 lists it as an open decision, and the decision channel sends its notice where the operator has
 enabled the channel.
 
-Under [decision routing](./decision-routing.md) a request goes to a seat only when its
-recommended answer is of a kind an agent may settle. These options declare no kind, so they read
-as `unknown`, and `unknown` is on the operator's list. That is deliberate. Each act an answer
-names is the operator's today: source repair of failed checks, discarding a published candidate,
-and a merge by hand. When a later decision gives a seat one of those acts, its option declares
-the kind and the routing table does the rest.
+The live route is operator-owned by default, not a seat route. [Decision routing](./decision-routing.md)
+([ORB-33806]) marks its former resident-consensus routing table historical: resident consensus
+([ORB-38938]) and the `[consensus]` configuration table ([ORB-38939]) were removed at 1.0.0, and
+nothing routes requests to a resident seat anymore. A landing-stop request therefore reaches the
+operator directly unless an act council is enabled under `[acts]`. These options declare no kind,
+so they read as `unknown`. That is deliberate, and it is not what routes the request any more: the
+discard option always carries an act, so core assigns the `act_request` gate at raise (§3, §7).
+Operator-only approval is the default because `acts.machine_approval` defaults to `"off"`:
+then the answer is the operator's press, and each act an answer names is the operator's —
+source repair of failed checks, discarding a published candidate, and a merge by hand.
+(`acts.orbit` accepts only the council thresholds `"single"`, `"quorum"`, or `"all"`,
+defaulting to `"single"`.) When `acts.machine_approval` is `"shadow"` or `"on"` (with
+`acts.council` configured and the workspace `act-council` routine enabled), an enabled act
+council can sit on a landing-stop `act_request` (under `shadow`) or approve it (under `on`)
+when its recommended option carries a non-floor `orbit.task.recover` act, which the repair
+and discard options carry (§7); under `on` the council's approval answers the request and
+applies that act.
 
 ## 5. One per pull request and head
 
@@ -198,7 +217,7 @@ open at once. A sixth stop keeps its holder and is raised when an answer frees a
 
 | Event | Effect |
 |---|---|
-| The operator answers | The request is answered and the holder completes, as for every `agent_request` |
+| The operator answers | The request is answered, and the holder completes immediately only when the chosen option carries no acts; when the chosen option carries acts, the holder completes only once every act applies, leaving it open if a guard refuses an act (the act row records `Failed`, §7) or while an async act is pending |
 | The delivery task leaves `review`: merged and settled, requeued, discarded or blocked | The pass archives the holder with the reason |
 | The pull request closes, or its head is no longer the head asked about | The pass archives the holder with the reason |
 
@@ -211,9 +230,14 @@ merges the pull request, the task leaves `review`, and the holder closes.
 
 ## 7. What an answer does
 
-It records the choice and completes the holder. Two options also carry an act
-([operator acts](../../operator-act/2_design.md)), so the request is an `act_request`: one
-operator press on the command line or the operator's dashboard answers it and runs the act.
+It records the choice and completes the holder as §6 states. The discard option always carries an act, and
+the repair option carries a second act only when it is offered (§3: a repairable code, a repair
+left, the owner's own delivery run, and an execution plan; [operator acts](../../operator-act/2_design.md);
+[ORB-34936] gave the repair and the discard their acts). Because the discard act is always
+present, core assigns the `act_request` gate at raise whenever any option carries an act, so a
+landing-stop request is always an `act_request`, with one act when no repair is offered and two
+when it is: by default one operator press on the command line or the operator's dashboard
+answers it and runs the act (§4).
 
 | Answer | The act |
 |---|---|
@@ -227,7 +251,7 @@ repair budget and lineage checks, the live-run and candidate checks of the reque
 approval's own binding to the delivery task's revision. A call a guard refuses fails its act
 row with the guard's own words, applies nothing, and leaves the holder open to answer again.
 Neither act merges anything: the merge keeps its own preconditions, taken by the owner pass or
-by hand. An agent cannot approve; the approval is the operator's. The holder's archiving (§6)
+by hand. By default an agent cannot approve; the approval is the operator's unless an act council is enabled under `[acts]` (§4). The holder's archiving (§6)
 supersedes the request as before.
 
 ## 8. What this leaves alone
@@ -236,8 +260,8 @@ supersedes the request as before.
 - The `review_delivery_stalled` item. A stop is listed there whether or not it has asked.
 - The repair act uses the existing `resume_delivery` route and its guards. It is offered for a
   conflict or failed checks with a repair left on the owner's own delivery run (held or succeeded),
-  not a claimed follower's. If that run succeeded, the operator's answer is bounded consent to
-  rework the publication as described in §7. The repair budget and tag rules do not change, and a
+  not a claimed follower's, and the task has an execution plan (§3). If that run succeeded, the
+  operator's answer is bounded consent to rework the publication as described in §7. The repair budget and tag rules do not change, and a
   resident holds exactly what it held.
 - [ORB-34198] and [ORB-34199], which repair what Orbit records about its own recovery push. When
   they land, the head of an incident like #13627 is one the pass accepts, and the stop it raises
@@ -315,6 +339,8 @@ answered, how many closed by themselves, and which answer was taken. Requests fo
 - [ORB-25966] — added the owner landing and its `landing_follow_up` entry.
 - [ORB-25510] — added the system-raised owner decision whose shape this reuses.
 - [ORB-33806] — designed decision routing and the rule that a wait raises no request.
+- [ORB-38938] — removed resident-consensus routing, leaving the operator-owned act route (§4).
+- [ORB-38939] — removed the `[consensus]` configuration table (§4).
 - [ORB-34198] — records a held run's own recovery push as its publication.
 - [ORB-34199] — compiles the workspace after a recovery run's rebase, before it pushes.
 - [ORB-34181] — escalates a warn a resident has restated for three cycles.

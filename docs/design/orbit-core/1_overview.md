@@ -2,7 +2,7 @@
 title: Orbit Core — Overview
 owner: codex
 created_date: 2026-07-04
-updated_date: 2026-12-14
+updated_date: 2026-12-18
 last_validated: 2026-12-14
 status: Implemented
 stage: shipped
@@ -53,17 +53,6 @@ policy through `orbit-runtime` (which keeps its own production
 `orbit-runtime` → `orbit-policy` edge) and `orbit-tools`.
 `scripts/architecture/check-dependency-direction.sh` enforces the dev-only edge and rejects
 a normal, build, or target-normal `orbit-core` → `orbit-policy` edge.
-
-At the surface, the same guard keeps the CLI/auth boundary explicit:
-`orbit-cli` holds no direct `orbit-auth` edge, in normal or dev form.
-`orbit-auth` stays a kernel crate (common, types) whose only surface consumer
-is `orbit-web`: its lease listener wraps credential verification, the
-client-address rule and the failed-authentication limiter, and its lease
-intake socket carries the token scope types. The CLI assembles `orbit-web`,
-`orbit-mcp`, `orbit-registry` and `orbit-core` and dispatches through Core, so
-credential code reaches the assembled binary only through that web surface.
-A synthetic `orbit-cli` → `orbit-auth` Cargo edge fails the guard, while the
-existing `orbit-web` → `orbit-auth` edge stays legal.
 
 ## 1. Motivation
 
@@ -432,11 +421,14 @@ lowest of the ten modules above `contracts`.
 it or call its inherent methods [ORB-24548]. Two
 edges leave or enter it from outside the chain:
 
-- **Forecast → `app::codebase` (authorized).** `assembly.rs` calls
-  `crate::app::codebase::task_riskiness_model(runtime)`, and the returned model
-  answers `forecast_regression_prior`. The guard allows exactly that line, and
-  refuses any other path into `app::codebase` and any reference from
-  `app::codebase` back to the forecast.
+- **Forecast → `app::codebase` (authorized).** `assembly.rs` imports
+  `use crate::app::codebase::task_riskiness_model;` and calls
+  `let risk_model = task_riskiness_model(runtime)?;`, and the returned model
+  answers `forecast_regression_prior`. The guard allows only that exact import
+  and sole call in `assembly.rs`, and refuses any other path into
+  `app::codebase`, any other use of `task_riskiness_model` in
+  `unit::backlog_forecast`, and any reference from `app::codebase` back to the
+  forecast.
 - **`routines` → forecast (downward).** The sweep clock in
   `routines/sweep/tick.rs` calls `record_scheduled_backlog_forecast`. `routines` is
   outside the chain, above `automation` and `auto_tasks` (next paragraph).
@@ -448,7 +440,7 @@ Codebase retains ownership of the estimator for its remaining consumers,
 including the authorized forecast call above. Review owns no risk-model
 identity port. The dependency guard rejects production review paths into
 `app::codebase`, including grouped imports, aliases and `super::` chains. The
-forecast's exact-line allowance does not apply to review.
+forecast's exact-import allowance does not apply to review.
 
 Reviewer effort selection still needs the candidate's reviewable lines and
 changed files. It reads them through review's `ReviewCandidateSizePort`;

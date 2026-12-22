@@ -17,6 +17,8 @@ mod check_annotations;
 mod checkout;
 mod ci_rerun;
 mod completion_observation;
+mod completion_reader;
+mod configured_gate;
 mod conventions;
 mod draft_handoff;
 mod flaky;
@@ -1499,6 +1501,89 @@ fn approve_batch(fx: &Fixture, host: &DeliveryHost) {
     locked(&host.tasks).get_mut(TASK_ID).unwrap().pr_status = Some("APPROVED".into());
 }
 
+fn active_linear_history_blocks_merge_only_repositories(sandbox: &Path) {
+    let (fx, host) = fx_host(sandbox);
+    approve_batch(&fx, &host);
+    fx.write_forge("merge-only", "");
+    fx.write_forge("required-rules", r#"[{"type":"required_linear_history"}]"#);
+    let capabilities = orbit_engine::run_private_vcs_operation(
+        &orbit_common::Env::capture(),
+        "pr.merge_capabilities",
+        &json!({"workspace_path":fx.repo,"pr":"https://github.com/orbit/test/pull/42"}),
+    )
+    .unwrap();
+    assert_eq!(capabilities["repository"]["requires_linear_history"], true);
+    let error = action_err(&host, "git_merge", &batch_merge_input(&fx));
+    assert!(
+        error.to_string().contains("requires_linear_history=true"),
+        "{error}"
+    );
+    assert!(fx.merge_requests().is_empty());
+}
+
+fn private_vcs_reads_reject_unsafe_selectors_and_incomplete_answers(sandbox: &Path) {
+    let (fx, _host) = fx_host(sandbox);
+    let env = orbit_common::Env::capture();
+    let run =
+        |operation, input: Value| orbit_engine::run_private_vcs_operation(&env, operation, &input);
+    for operation in [
+        "pr.view",
+        "pr.status",
+        "pr.merge_capabilities",
+        "pr.required_checks",
+    ] {
+        for pr in [
+            "--repo=x/github.com/a/b/pull/1",
+            "https://evil.test/github.com/a/b/pull/1",
+            " 42",
+            "https://github.com/a/b/pull/1?x/2",
+            "https://github.com/a/b/pull/1#x/2",
+            "https://github.com/a/b/c/pull/1",
+        ] {
+            let error = run(operation, json!({"workspace_path":fx.repo,"pr":pr})).unwrap_err();
+            assert!(
+                matches!(error, OrbitError::InvalidInput(_)),
+                "{operation} {pr}: {error}"
+            );
+        }
+    }
+    for draft in [None, Some(Value::Null), Some(json!("false"))] {
+        let mut view = json!({"state":"OPEN","headRefOid":fx.candidate});
+        if let Some(value) = draft {
+            view["isDraft"] = value;
+        }
+        fx.write_forge("retrigger-view", view.to_string());
+        let error = run(
+            "pr.retrigger_checks",
+            json!({"workspace_path":fx.repo,"pr":"42","head_sha":fx.candidate}),
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("isDraft"), "{error}");
+    }
+    let dir = fx.forge.join("commit-ci").join(&fx.candidate);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("run_id"), "1").unwrap();
+    fs::write(dir.join("jobs.json"), r#"{"total_count":1,"jobs":[]}"#).unwrap();
+    for (count, expected) in [(2, "commit runs"), (1, "commit jobs")] {
+        fs::write(
+            dir.join("runs.json"),
+            json!({"total_count":count,"workflow_runs":[{"id":1}]}).to_string(),
+        )
+        .unwrap();
+        let error = run(
+            "ci.commit_jobs",
+            json!({"workspace_path":fx.repo,"commit":fx.candidate}),
+        )
+        .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains(&format!("{expected} were incomplete")),
+            "{error}"
+        );
+    }
+}
+
 fn a_pr_merge_batch_lands_the_checked_head_at_its_pin(sandbox: &Path) {
     let (fx, host) = fx_host(sandbox);
     approve_batch(&fx, &host);
@@ -1507,6 +1592,29 @@ fn a_pr_merge_batch_lands_the_checked_head_at_its_pin(sandbox: &Path) {
     assert_eq!(fx.merge_requests(), squash(&fx.candidate));
     assert_ne!(fx.remote_tip(BASE), fx.base_sha, "the remote base advanced");
     assert_eq!(host.status(TASK_ID), TaskStatus::Done);
+}
+
+/// A batch merge passes the same required-check gate as completion first:
+/// with no policy and a check still running, no merge is sent.
+fn a_pr_merge_batch_waits_for_the_required_check_gate(sandbox: &Path) {
+    let (fx, host) = fx_host(sandbox);
+    approve_batch(&fx, &host);
+    fx.script_checks(&["policy"]);
+    fx.write_forge(
+        "policy-rollups",
+        r#"{"__typename":"CheckRun","name":"ci","status":"IN_PROGRESS","conclusion":"","isRequired":false}"#,
+    );
+    fx.write_forge("policy-merge-state", "CLEAN");
+    let error = action_err(&host, "git_merge", &batch_merge_input(&fx));
+    assert!(
+        error
+            .to_string()
+            .contains("still has required checks pending"),
+        "{error}"
+    );
+    assert!(fx.merge_requests().is_empty(), "no merge was sent");
+    assert_eq!(fx.remote_tip(BASE), fx.base_sha);
+    assert_eq!(host.status(TASK_ID), TaskStatus::Review);
 }
 
 fn a_pr_merge_batch_refuses_a_head_that_moved_after_its_freshness_check(sandbox: &Path) {
@@ -1663,7 +1771,25 @@ fn a_base_modified_merge_refusal_retries_the_same_candidate_on_fresh_evidence(sa
             expected.extend(["pr view", "api graphql"]);
         }
         expected.extend(["repo view", "api graphql", MERGE_CALL, "pr view"]);
-        assert_eq!(fx.forge_calls()[published..], expected, "{case}");
+        // Each mergeable observation reads rules and classic protection
+        // immediately after the GraphQL required-check query, before repo view.
+        // Each merge request first reads the base, its tip and its policy again.
+        let mut with_policy = Vec::new();
+        for (index, call) in expected.iter().enumerate() {
+            if *call == MERGE_CALL {
+                with_policy.extend([
+                    "api graphql",
+                    "api repos/{owner}/{repo}/rules/branches/agent-main?per_page=100",
+                    "api repos/{owner}/{repo}/branches/agent-main/protection",
+                ]);
+            }
+            with_policy.push(*call);
+            if *call == "api graphql" && expected.get(index + 1) == Some(&"repo view") {
+                with_policy.push("api repos/{owner}/{repo}/rules/branches/agent-main?per_page=100");
+                with_policy.push("api repos/{owner}/{repo}/branches/agent-main/protection");
+            }
+        }
+        assert_eq!(fx.forge_calls()[published..], with_policy, "{case}");
         let merge = &completed["merge"];
         let landed = fx.remote_tip(BASE);
         let concurrent = fx.remote_parent(&landed);
@@ -6204,7 +6330,10 @@ test_groups! {
     claimed_validation_failures => [identityless_diagnostics_hold_only_for_matching_completed_runs, a_claimed_candidate_on_a_red_base_fails_typed_with_both_logs, a_claimed_candidate_that_cannot_reach_the_network_fails_transient, a_required_command_red_on_the_base_holds_the_task_without_a_pr],
     claimed_publication_and_merge_pins => [
         a_pr_claim_validates_before_publication_and_pins_after_it,
+        active_linear_history_blocks_merge_only_repositories,
+        private_vcs_reads_reject_unsafe_selectors_and_incomplete_answers,
         a_pr_merge_batch_lands_the_checked_head_at_its_pin,
+        a_pr_merge_batch_waits_for_the_required_check_gate,
         a_pr_merge_batch_refuses_a_head_that_moved_after_its_freshness_check,
         a_pr_merge_batch_records_the_unmet_hold_beside_an_owed_criterion,
     ],

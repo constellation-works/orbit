@@ -18,7 +18,7 @@
 use orbit_common::OrbitError;
 use orbit_common::fs::io::{
     FileLockGuard, FileLockOptions, acquire_exclusive_file_lock,
-    atomic_write_private_text_no_follow, create_private_dir_all, open_read_only_no_follow,
+    atomic_write_private_text_no_follow, create_private_dir_chain, open_read_only_no_follow,
     sync_parent_dir,
 };
 use orbit_common::security::token;
@@ -294,6 +294,11 @@ impl PluginSecretStore {
                 self.global_root.display()
             )));
         }
+        create_private_dir_chain(
+            &self.global_root,
+            Path::new(orbit_tools::plugin::PLUGIN_SECRET_STORE_DIR),
+        )
+        .map_err(|error| OrbitError::PolicyDenied(error.to_string()))?;
         let sync_dirs = self.dirs_to_sync();
         let guard =
             acquire_exclusive_file_lock(&path, "plugin secrets", FileLockOptions::default())
@@ -395,9 +400,6 @@ impl PluginSecretStore {
         file.plugin = plugin.to_string();
         let body = serde_json::to_string(&file)
             .map_err(|error| OrbitError::Execution(format!("serialize plugin secrets: {error}")))?;
-        create_private_dir_all(&self.dir)
-            .map_err(|error| OrbitError::Io(format!("create {}: {error}", self.dir.display())))?;
-        restrict_dir(&self.dir)?;
         // Stages a file with Unix mode `0600` beside the old one (refusing a
         // symlinked destination leaf) and renames it over: a reader sees the
         // previous file or this one, and the value is never on disk under a
@@ -425,25 +427,42 @@ impl PluginSecretStore {
     /// directory that drifted away from owner-only ownership or permissions
     /// is refused before any value is loaded.
     fn refuse_unusable_dir(&self) -> Result<(), OrbitError> {
+        // Validate the state component before inspecting the leaf, so an
+        // intermediate symlink cannot redirect either a read or lock creation.
+        for dir in self.dirs_to_sync().iter().rev().skip(1) {
+            match std::fs::symlink_metadata(dir) {
+                Ok(metadata) if metadata.is_dir() =>
+                {
+                    #[cfg(unix)]
+                    if *dir == self.dir {
+                        validate_secret_store_dir(dir, &metadata)?;
+                    } else {
+                        validate_secret_state_dir(dir, &metadata)?;
+                    }
+                }
+                Ok(_) => {
+                    return Err(OrbitError::PolicyDenied(format!(
+                        "refusing the plugin secret store at {}: {} is not a plain directory",
+                        self.dir.display(),
+                        dir.display()
+                    )));
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+                    return Err(not_visible("the plugin secret store"));
+                }
+                Err(error) => {
+                    return Err(OrbitError::Io(format!(
+                        "inspect {}: {error}",
+                        dir.display()
+                    )));
+                }
+            }
+        }
         if tree_masked(&self.dir) {
             return Err(not_visible("the plugin secret store"));
         }
-        match std::fs::symlink_metadata(&self.dir) {
-            Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
-                Err(OrbitError::PolicyDenied(format!(
-                    "refusing the plugin secret store at {}: it is not a plain directory",
-                    self.dir.display()
-                )))
-            }
-            Ok(metadata) => {
-                #[cfg(unix)]
-                validate_secret_store_dir(&self.dir, &metadata)?;
-                #[cfg(not(unix))]
-                let _ = &metadata;
-                Ok(())
-            }
-            _ => Ok(()),
-        }
+        Ok(())
     }
 }
 
@@ -477,18 +496,47 @@ thread_local! {
 }
 
 #[cfg(test)]
-pub(super) fn observe_secret_lock(observer: Option<Box<dyn FnMut()>>) {
-    LOCK_OBSERVER.with(|slot| *slot.borrow_mut() = observer);
+pub(super) struct ScopedObserver<T: 'static> {
+    slot: &'static std::thread::LocalKey<std::cell::RefCell<Option<T>>>,
+    previous: Option<T>,
+    _thread_bound: std::marker::PhantomData<std::rc::Rc<()>>,
 }
 
 #[cfg(test)]
-pub(super) fn observe_secret_syncs(observer: Option<PathObserver>) {
-    SYNC_OBSERVER.with(|slot| *slot.borrow_mut() = observer);
+impl<T> ScopedObserver<T> {
+    fn new(
+        slot: &'static std::thread::LocalKey<std::cell::RefCell<Option<T>>>,
+        observer: T,
+    ) -> Self {
+        let previous = slot.with(|slot| slot.replace(Some(observer)));
+        Self {
+            slot,
+            previous,
+            _thread_bound: std::marker::PhantomData,
+        }
+    }
 }
 
 #[cfg(test)]
-pub(super) fn observe_secret_write(observer: Option<PathObserver>) {
-    WRITE_OBSERVER.with(|slot| *slot.borrow_mut() = observer);
+impl<T> Drop for ScopedObserver<T> {
+    fn drop(&mut self) {
+        self.slot.with(|slot| slot.replace(self.previous.take()));
+    }
+}
+
+#[cfg(test)]
+pub(super) fn observe_secret_lock(observer: Box<dyn FnMut()>) -> ScopedObserver<Box<dyn FnMut()>> {
+    ScopedObserver::new(&LOCK_OBSERVER, observer)
+}
+
+#[cfg(test)]
+pub(super) fn observe_secret_syncs(observer: PathObserver) -> ScopedObserver<PathObserver> {
+    ScopedObserver::new(&SYNC_OBSERVER, observer)
+}
+
+#[cfg(test)]
+pub(super) fn observe_secret_write(observer: PathObserver) -> ScopedObserver<PathObserver> {
+    ScopedObserver::new(&WRITE_OBSERVER, observer)
 }
 
 fn sync_store_dir(path: &Path) -> Result<(), OrbitError> {
@@ -501,6 +549,20 @@ fn sync_store_dir(path: &Path) -> Result<(), OrbitError> {
     std::fs::File::open(path)
         .and_then(|dir| sync_parent_dir(&dir))
         .map_err(|error| OrbitError::Io(format!("sync {}: {error}", path.display())))
+}
+
+#[cfg(unix)]
+fn validate_secret_state_dir(dir: &Path, metadata: &std::fs::Metadata) -> Result<(), OrbitError> {
+    use std::os::unix::fs::MetadataExt;
+
+    // SAFETY: geteuid only queries the calling process's credentials.
+    if metadata.uid() != unsafe { libc::geteuid() } || metadata.mode() & 0o022 != 0 {
+        return Err(OrbitError::PolicyDenied(format!(
+            "refusing the plugin secret store: {} must be owned and writable only by this user",
+            dir.display()
+        )));
+    }
+    Ok(())
 }
 
 /// On Unix, refuse an existing store directory that another user owns or
@@ -567,20 +629,6 @@ fn validate_opened_secret_file(path: &Path, handle: &std::fs::File) -> Result<()
             path.display()
         )));
     }
-    Ok(())
-}
-
-/// On Unix, keep the store directory at mode `0700` even when something
-/// created it with a broader mode.
-fn restrict_dir(dir: &Path) -> Result<(), OrbitError> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
-            .map_err(|error| OrbitError::Io(format!("restrict {}: {error}", dir.display())))?;
-    }
-    #[cfg(not(unix))]
-    let _ = dir;
     Ok(())
 }
 

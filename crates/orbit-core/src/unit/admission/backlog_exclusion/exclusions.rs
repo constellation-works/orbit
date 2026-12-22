@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use super::{BacklogTaskConflict, BacklogTaskExclusion, BacklogTaskExclusionReason};
 use crate::app::task;
 use crate::app::task::pilot::PilotAdmissionHold;
+use crate::app::task::pilot::pilot_admission_hold;
 use crate::app::task::schedule_hold_in;
 use crate::runtime::Base;
 use crate::runtime::Host;
@@ -16,6 +17,7 @@ use crate::runtime::Stored;
 use crate::unit::admission::auto_admission::{DeferralReason, DeferredAdmission};
 use crate::unit::admission::pass_error::PassError;
 use crate::unit::crew_pool::{self, CapturedCrewPools};
+use crate::unit::host_label::task_host_labels_wait;
 
 /// A ship's exclusion for a task the unknown-footprint rule withheld. A
 /// whole-tree conflict is a context lock on every path, named by its holder.
@@ -81,7 +83,7 @@ pub(super) fn host_os_exclusion(
 /// carry. Shared by automatic selection and the explicit ship override, like
 /// [`host_os_exclusion`].
 pub(super) fn host_labels_exclusion(runtime: &Base, task: &Task) -> Option<BacklogTaskExclusion> {
-    let reason = crate::unit::host_label::task_host_labels_wait(runtime, task)?;
+    let reason = task_host_labels_wait(runtime, task)?;
     Some(BacklogTaskExclusion {
         id: task.id.clone(),
         reason: BacklogTaskExclusionReason::HostLabelsMissing,
@@ -281,7 +283,7 @@ pub(super) fn pilot_finding_exclusion(
     action: &str,
     task: &Task,
 ) -> Result<Option<BacklogTaskExclusion>, PassError> {
-    let hold = crate::app::task::pilot::pilot_admission_hold(runtime, &task.id)
+    let hold = pilot_admission_hold(runtime, &task.id)
         .map_err(|error| PassError::store(action, "read pilot findings", error))?;
     Ok(pilot_hold_exclusion(runtime.stored(), task, hold))
 }
@@ -295,6 +297,9 @@ pub(super) fn pilot_hold_exclusion(
 ) -> Option<BacklogTaskExclusion> {
     hold.and_then(|hold| {
         let (reason, detail) = match hold {
+            // Stable-tier-breaking holds apply only to `proposed` work; tasks
+            // already in `backlog` are never retroactively held.
+            PilotAdmissionHold::StableTierBreaking(_) => return None,
             PilotAdmissionHold::StaleAssessment(detail) => {
                 (BacklogTaskExclusionReason::PilotAssessmentStale, detail)
             }

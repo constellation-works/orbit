@@ -537,6 +537,7 @@ fn deadline_arriving_during_read_holds_instead_of_failing_the_read() {
                         orbit_common::OrbitError::DeliveryRefused {
                             refusal: orbit_types::workflow::DeliveryRefusal::CompletionBudgetExpired,
                             message,
+                            ..
                         } if message.contains("completion deadline expired")
                             && !message.contains("process timed out")
                     ),
@@ -596,6 +597,7 @@ fn deadline_arriving_during_job_log_read_holds_instead_of_failing_the_read() {
                         orbit_common::OrbitError::DeliveryRefused {
                             refusal: orbit_types::workflow::DeliveryRefusal::CompletionBudgetExpired,
                             message,
+                            ..
                         } if message.contains("completion deadline expired")
                             && !message.contains("process timed out")
                     ),
@@ -747,6 +749,7 @@ fn prerequisite_expiry_stops_next_read_and_preserves_single_shot() {
                                 orbit_common::OrbitError::DeliveryRefused {
                                     refusal: orbit_types::workflow::DeliveryRefusal::CompletionBudgetExpired,
                                     message,
+                                    ..
                                 } if message.contains("auto_fix_stopped")
                             ),
                             "{case}: expected typed infrastructure deadline hold with stop diagnostic, got {error}; reads={:?}",
@@ -964,6 +967,7 @@ fn infrastructure_deadline_refusal_keeps_type_and_unreadable_forge_holds() {
                     Err(orbit_common::OrbitError::DeliveryRefused {
                         refusal: orbit_types::workflow::DeliveryRefusal::ForgeObservationUnavailable,
                         message,
+                        ..
                     }) if message.contains("its required checks could not be read")
                         && message.contains("error connecting to api.github.com")
                 ),
@@ -977,6 +981,7 @@ fn infrastructure_deadline_refusal_keeps_type_and_unreadable_forge_holds() {
                     Err(orbit_common::OrbitError::DeliveryRefused {
                         refusal: orbit_types::workflow::DeliveryRefusal::CompletionBudgetExpired,
                         message,
+                        ..
                     }) if message.contains("auto_fix_stopped")
                 ),
                 "a read refused before starting after expiry must remain a typed hold: {result:?}"
@@ -1336,6 +1341,7 @@ fn app_token_acquisition_and_401_refresh_respect_completion_deadline() {
     use orbit_common::env::GithubApp;
     use orbit_common::fs::io::{FileLockOptions, hold_exclusive_file_lock_options};
     use orbit_tools::github_auth::app::{seed_installation_cache, with_api_base};
+    use orbit_tools::github_quota::with_fixed_clock;
     use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::os::unix::fs::PermissionsExt;
@@ -1526,29 +1532,35 @@ fn app_token_acquisition_and_401_refresh_respect_completion_deadline() {
         }
     });
 
+    // The monotonic deadline clock stays frozen while the stub `gh` children
+    // spawn, so CPU scheduling delay cannot consume the refresh budget before
+    // the hanging `GET /app` is recorded. The real transport timeout still
+    // bounds the hang, and the 1 s budget keeps it well below the 2 s guard.
     seed_installation_cache(&app, "stale-token").unwrap();
     let started = Instant::now();
-    let retry_status = orbit_engine::test_support::with_prerequisite_clock(
-        || 1_000,
-        |_, _| {},
-        || {
-            with_api_base(&api_url, || {
-                orbit_engine::run_private_vcs_operation(
-                    &app_env,
-                    "pr.status",
-                    &json!({
-                        "workspace_path": scratch.path(),
-                        "pr": "42",
-                        "identity_only": true,
-                        "deadline_ms": 1_150_u64,
-                    }),
-                )
-            })
-        },
-    );
+    let retry_status = with_fixed_clock(|| {
+        orbit_engine::test_support::with_prerequisite_clock(
+            || 1_000,
+            |_, _| {},
+            || {
+                with_api_base(&api_url, || {
+                    orbit_engine::run_private_vcs_operation(
+                        &app_env,
+                        "pr.status",
+                        &json!({
+                            "workspace_path": scratch.path(),
+                            "pr": "42",
+                            "identity_only": true,
+                            "deadline_ms": 2_000_u64,
+                        }),
+                    )
+                })
+            },
+        )
+    });
     assert!(
         started.elapsed() < Duration::from_secs(2),
-        "401 refresh in pr.status exceeded 150 ms deadline: {:?}",
+        "401 refresh in pr.status exceeded 1000 ms deadline: {:?}",
         started.elapsed()
     );
     assert_completion_expired(retry_status, "pr.status 401 refresh timeout");
@@ -1567,27 +1579,29 @@ fn app_token_acquisition_and_401_refresh_respect_completion_deadline() {
     fs::write(&calls, "").unwrap();
     seed_installation_cache(&app, "stale-token").unwrap();
     let started = Instant::now();
-    let retry_log = orbit_engine::test_support::with_prerequisite_clock(
-        || 1_000,
-        |_, _| {},
-        || {
-            with_api_base(&api_url, || {
-                orbit_engine::run_private_vcs_operation(
-                    &app_env,
-                    "ci.job_log",
-                    &json!({
-                        "workspace_path": scratch.path(),
-                        "run_id": "700",
-                        "job_id": "1100",
-                        "deadline_ms": 1_150_u64,
-                    }),
-                )
-            })
-        },
-    );
+    let retry_log = with_fixed_clock(|| {
+        orbit_engine::test_support::with_prerequisite_clock(
+            || 1_000,
+            |_, _| {},
+            || {
+                with_api_base(&api_url, || {
+                    orbit_engine::run_private_vcs_operation(
+                        &app_env,
+                        "ci.job_log",
+                        &json!({
+                            "workspace_path": scratch.path(),
+                            "run_id": "700",
+                            "job_id": "1100",
+                            "deadline_ms": 2_000_u64,
+                        }),
+                    )
+                })
+            },
+        )
+    });
     assert!(
         started.elapsed() < Duration::from_secs(2),
-        "401 refresh in ci.job_log exceeded 150 ms deadline: {:?}",
+        "401 refresh in ci.job_log exceeded 1000 ms deadline: {:?}",
         started.elapsed()
     );
     assert_completion_expired(retry_log, "ci.job_log 401 refresh timeout");
@@ -1597,8 +1611,8 @@ fn app_token_acquisition_and_401_refresh_respect_completion_deadline() {
     // Empty primary output reaches each fallback read. A 401 there must not
     // be flattened into an unreadable-log answer or start a replacement gh.
     for (target, deadline, cap_timeout) in [
-        ("metadata", 1_150_u64, false),
-        ("job", 1_150_u64, false),
+        ("metadata", 2_000_u64, false),
+        ("job", 2_000_u64, false),
         ("job", 31_000_u64, true),
     ] {
         routes.lock().unwrap().clear();
@@ -1654,22 +1668,27 @@ fn app_token_acquisition_and_401_refresh_respect_completion_deadline() {
             ),
         )
         .unwrap();
-        let result = orbit_engine::test_support::with_prerequisite_clock(
-            || 1_000,
-            |_, _| {},
-            || {
-                with_api_base(&api_url, || {
-                    orbit_engine::run_private_vcs_operation(
-                        &app_env,
-                        "ci.job_log",
-                        &json!({
-                            "workspace_path": scratch.path(), "run_id": "700", "job_id": "1100",
-                            "deadline_ms": deadline,
-                        }),
-                    )
-                })
-            },
-        );
+        // Same frozen-clock reasoning as the 401 refresh cases above: up to
+        // three stub `gh` spawns precede the refresh, so scheduling delay must
+        // not consume the shared completion budget before `GET /app`.
+        let result = with_fixed_clock(|| {
+            orbit_engine::test_support::with_prerequisite_clock(
+                || 1_000,
+                |_, _| {},
+                || {
+                    with_api_base(&api_url, || {
+                        orbit_engine::run_private_vcs_operation(
+                            &app_env,
+                            "ci.job_log",
+                            &json!({
+                                "workspace_path": scratch.path(), "run_id": "700", "job_id": "1100",
+                                "deadline_ms": deadline,
+                            }),
+                        )
+                    })
+                },
+            )
+        });
         drop(release_cap);
         if let Some(holder) = cap_holder {
             holder.join().unwrap();
@@ -1708,16 +1727,21 @@ fn app_token_acquisition_and_401_refresh_respect_completion_deadline() {
                 &json!({"run": "700", "job": "1100", "scope": "failed"}),
             )
             .unwrap();
-            requests.run_log.timeout_ms = Some(150);
-            requests.run_view.timeout_ms = Some(150);
-            let public_result = with_api_base(&api_url, || {
-                orbit_tools::github_cli::read_run_log_guarded(
-                    &app_env,
-                    &requests,
-                    orbit_tools::github_cli::LogReadBounds::new(4096),
-                    None,
-                    &|request| orbit_tools::github_auth::bind_gh_environment(&app_env, request),
-                )
+            // A 1 s per-read cap keeps the same ProcessTimeout shape with room
+            // for loaded stub spawns; the frozen clock keeps the refresh
+            // dispatch itself off the scheduling delay.
+            requests.run_log.timeout_ms = Some(1_000);
+            requests.run_view.timeout_ms = Some(1_000);
+            let public_result = with_fixed_clock(|| {
+                with_api_base(&api_url, || {
+                    orbit_tools::github_cli::read_run_log_guarded(
+                        &app_env,
+                        &requests,
+                        orbit_tools::github_cli::LogReadBounds::new(4096),
+                        None,
+                        &|request| orbit_tools::github_auth::bind_gh_environment(&app_env, request),
+                    )
+                })
             });
             assert!(matches!(
                 public_result,
@@ -1916,4 +1940,140 @@ fn job_log_retry_after_401_refresh_keeps_per_read_timeout_while_budget_remains()
 
     let _ = stop_tx.send(());
     server.join().unwrap();
+}
+
+/// Delivery's bounded retry (`pr.status` -> `Deadline::execute` ->
+/// `run_vcs_process_within` -> `run_bound_retry_by_deadline`) evicts a
+/// replacement App token after a second HTTP 401 without a third spawn, while
+/// preserving a concurrent newer credential or a non-401 failure's cache entry.
+#[cfg(unix)]
+#[test]
+fn pr_status_bounded_retry_evicts_rejected_replacement_without_removing_other_credential() {
+    use orbit_common::env::GithubApp;
+    use orbit_tools::github_auth::app::seed_installation_cache;
+    use std::os::unix::fs::PermissionsExt;
+
+    let cases = [
+        (
+            "second 401 evicts replacement token B",
+            "gh: Bad credentials (HTTP 401)",
+            None,
+            None,
+        ),
+        (
+            "second 401 preserves concurrent credential C",
+            "gh: Bad credentials (HTTP 401)",
+            Some("token-c"),
+            Some("token-c"),
+        ),
+        (
+            "second 403 preserves replacement token B",
+            "gh: Resource not accessible by integration (HTTP 403)",
+            None,
+            Some("token-b"),
+        ),
+        (
+            "second 502 preserves replacement token B",
+            "HTTP 502: Bad Gateway",
+            None,
+            Some("token-b"),
+        ),
+    ];
+
+    for (label, second_diagnostic, swap_to_c, expected_cached) in cases {
+        let scratch = tempfile::TempDir::new().unwrap();
+        let global_dir = scratch.path().join("global");
+        let app_dir = global_dir.join("state/github-app");
+        fs::create_dir_all(&app_dir).unwrap();
+        fs::set_permissions(&app_dir, fs::Permissions::from_mode(0o700)).unwrap();
+        let app = GithubApp {
+            client_id: "Iv1.test".into(),
+            installation_id: 99,
+            private_key: scratch.path().join("unused.pem"),
+            global_dir,
+        };
+        let cache_path = app_dir.join("installation-99.json");
+        let record_b = scratch.path().join("record-b");
+        let record_c = scratch.path().join("record-c");
+        let calls = scratch.path().join("calls");
+
+        seed_installation_cache(&app, "token-b").unwrap();
+        fs::copy(&cache_path, &record_b).unwrap();
+        if let Some(token_c) = swap_to_c {
+            seed_installation_cache(&app, token_c).unwrap();
+            fs::copy(&cache_path, &record_c).unwrap();
+        }
+        seed_installation_cache(&app, "token-a").unwrap();
+
+        let swap_c_cmd = if swap_to_c.is_some() {
+            format!("cp '{}' '{}'\n", record_c.display(), cache_path.display())
+        } else {
+            String::new()
+        };
+        let gh = scratch.path().join("gh");
+        fs::write(
+            &gh,
+            format!(
+                "#!/bin/sh\n\
+                 printf '%s\\n' \"$GH_TOKEN\" >> '{}'\n\
+                 if [ \"$GH_TOKEN\" = token-a ]; then\n\
+                   cp '{}' '{}'\n\
+                   echo 'gh: Bad credentials (HTTP 401)' >&2\n\
+                   exit 1\n\
+                 fi\n\
+                 {swap_c_cmd}\
+                 echo '{second_diagnostic}' >&2\n\
+                 exit 1\n",
+                calls.display(),
+                record_b.display(),
+                cache_path.display(),
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&gh, fs::Permissions::from_mode(0o700)).unwrap();
+
+        let app_env = orbit_common::Env::from_vars([
+            (
+                "PATH".to_string(),
+                format!("{}:/usr/bin:/bin", scratch.path().display()),
+            ),
+            ("HOME".to_string(), scratch.path().display().to_string()),
+        ])
+        .with_github(Some(app), Some("test"));
+
+        let error = orbit_engine::test_support::with_prerequisite_clock(
+            || 1_000,
+            |_, _| {},
+            || {
+                orbit_engine::run_private_vcs_operation(
+                    &app_env,
+                    "pr.status",
+                    &json!({
+                        "workspace_path": scratch.path(),
+                        "pr": "42",
+                        "identity_only": true,
+                        "deadline_ms": 30_000_u64,
+                    }),
+                )
+            },
+        )
+        .expect_err(label);
+        assert!(
+            error.to_string().contains(second_diagnostic),
+            "{label}: expected `{second_diagnostic}`, got {error}"
+        );
+        assert_eq!(
+            fs::read_to_string(&calls).unwrap(),
+            "token-a\ntoken-b\n",
+            "{label}: must stop after two spawns"
+        );
+        let cached = fs::read_to_string(&cache_path).unwrap();
+        match expected_cached {
+            None => assert_eq!(cached, "{}", "{label}"),
+            Some(token) => assert!(
+                cached.contains(token),
+                "{label}: expected `{token}` to survive, got {cached}"
+            ),
+        }
+    }
 }

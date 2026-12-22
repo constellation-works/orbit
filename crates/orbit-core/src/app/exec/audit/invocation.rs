@@ -10,6 +10,7 @@ use std::time::Instant;
 
 use crate::app::exec::Operation;
 use crate::app::exec::operation::AuditRole;
+use crate::runtime::stored::{ReportConnect, ReportDelivery};
 use crate::{Core, Error};
 
 thread_local! {
@@ -48,10 +49,15 @@ pub(in crate::app::exec) struct AuditGuard {
     status: AuditEventStatus,
     exit_code: i32,
     error_message: Option<String>,
+    /// How long a report of this row waits for the run's broker.
+    report_connect: ReportConnect,
 }
 
 impl AuditGuard {
     pub(in crate::app::exec) fn start(core: &Core, operation: Operation) -> Self {
+        // A row an earlier invocation on this thread left owed is not this
+        // one's: its key must not carry over to this command's row.
+        super::scope::discard_owed_invocation();
         Self {
             runtime: core.clone(),
             operation,
@@ -60,6 +66,7 @@ impl AuditGuard {
             status: AuditEventStatus::Failure,
             exit_code: -1,
             error_message: None,
+            report_connect: ReportConnect::Full,
         }
     }
 
@@ -86,18 +93,15 @@ impl AuditGuard {
                     input,
                     agent,
                     model,
-                }) => crate::adapter::command::audit_role_label(
-                    env,
-                    input,
-                    agent.as_deref(),
-                    model.as_deref(),
-                ),
+                }) => super::role::audit_role_label(env, input, agent.as_deref(), model.as_deref()),
                 None => runtime.base().actor().audit_role().to_string(),
             },
             status: self.status,
             exit_code: self.exit_code,
             duration_ms: self.start.elapsed().as_millis() as i64,
-            working_directory: std::env::current_dir()
+            working_directory: runtime
+                .base()
+                .working_directory()
                 .map(|path| path.to_string_lossy().to_string())
                 .unwrap_or_else(|_| ".".to_string()),
             arguments_json: self.operation.arguments_json.clone(),
@@ -159,20 +163,31 @@ impl AuditGuard {
         self.error_message = Some(redact_sensitive_env_text(
             &denial.unwrap_or_else(|| error.to_string()),
         ));
+        self.report_connect = ReportConnect::after(error);
     }
 }
 
 impl Drop for AuditGuard {
     fn drop(&mut self) {
         let row = self.row();
+        // The row goes under the invocation's one report key, and briefly
+        // when an earlier writer of it found the run's broker unavailable
+        // or lost its answer.
+        let owed = super::scope::owed_report_delivery();
+        let delivery = ReportDelivery {
+            connect: self.report_connect.shorter(owed.connect),
+            ..owed
+        };
         let written = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            super::record_audit_event(self.runtime.stored()?, &row)
+            super::record_audit_event_after(self.runtime.stored()?, &row, delivery)
         }));
         // A row that was not written stays owed: the command line's
         // invocation scope then writes it, and reports the failure if it
         // fails again.
-        if matches!(written, Ok(Ok(()))) {
-            crate::adapter::command::mark_tool_audit_recorded();
+        match written {
+            Ok(Ok(())) => super::scope::mark_tool_audit_recorded(),
+            Ok(Err(error)) => super::scope::mark_tool_audit_owed(delivery, &error),
+            Err(_) => {}
         }
     }
 }

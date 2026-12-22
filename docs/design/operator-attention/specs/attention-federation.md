@@ -36,12 +36,12 @@ is authoritative for, from its catalog role for each workspace
 
 | Checkout role on the answering host | Kinds derived |
 |---|---|
-| **Owner** (`owner_machine_id` is this machine) | all task-level kinds, `delivery_stale_base`, `claim_stale`, `ci_red`, `friction_untriaged`, its own `run_failed` / `run_stuck`, its own `host_unhealthy` |
-| **Replica** | its own `run_failed` / `run_stuck` and its own `host_unhealthy` only |
+| **Owner** (`owner_machine_id` is this machine) | all task-level kinds, `delivery_stale_base`, `claim_stale`, `ci_red`, `friction_untriaged`, `notice_open`, `resident_stalled`, `routine_tripped`, `drain_paused`, `drain_breaker_open`, its own `run_failed` / `run_stuck`, its own `host_unhealthy` |
+| **Replica** | its own `run_failed` / `run_stuck`, its own `host_unhealthy`, and `routine_tripped` for the routines its workspace defines |
 
-Task, decision, review, claim and friction records on a replica are not authoritative, so a
+Task, decision, review, claim, notice, resident, standing-drain and friction records on a replica are not authoritative, so a
 replica never reports them, and no caller substitutes a replica's copy for an unreachable
-owner. This matches the rule that Orbit does not fail over to a cached or substitute route
+owner. `routine_tripped` reads host-local scheduler state (`routine_breakers`), so every checkout reports it for the routines its workspace defines. This matches the rule that Orbit does not fail over to a cached or substitute route
 ([federated-mcp 2_design.md §6](../../federated-mcp/2_design.md)). Runs are authoritative on the
 host that executes them, so a follower reports its own leaf runs; when that run fails and
 settles to the owner, the owner's `blocked` item carries the task-level consequence.

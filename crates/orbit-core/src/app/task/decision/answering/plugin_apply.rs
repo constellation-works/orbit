@@ -11,6 +11,7 @@ use orbit_types::task::{
 use serde_json::{Value, json};
 
 use super::PluginApplyCall;
+use crate::app::port::TaskPluginApply;
 use crate::app::task::ApplyToolAllowlist;
 use crate::app::task::SYSTEM_ACTOR_LABEL;
 use crate::app::task::TaskRecordUpdateParams;
@@ -66,7 +67,7 @@ pub(super) fn admit_plugin_apply(
         ));
     }
     if !rt.host().plugin_load().is_active(&apply.plugin)
-        || !crate::app::port::TaskPluginApply(rt).plugin_enabled_in_workspace(&apply.plugin)?
+        || !TaskPluginApply(rt).plugin_enabled_in_workspace(&apply.plugin)?
         || !rt.host().tool_registry().is_active(&apply.tool)
     {
         return Err(unavailable("its plugin is not enabled in this workspace"));
@@ -137,8 +138,7 @@ pub(super) fn run_plugin_decision_apply(rt: &Run, call: PluginApplyCall) -> bool
         decision,
         ..
     } = call;
-    let result =
-        crate::app::port::TaskPluginApply(rt).run_decision_apply_tool(&tool, input, decision);
+    let result = TaskPluginApply(rt).run_decision_apply_tool(&tool, input, decision);
     let (outcome, code, summary) = match result {
         Ok(output) => (
             DecisionApplyOutcome::Applied,

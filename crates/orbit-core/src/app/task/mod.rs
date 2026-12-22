@@ -69,6 +69,7 @@ mod input;
 mod job_name;
 mod job_port;
 mod json;
+mod warning_approval;
 // compat-until: 2026-11-11 (cbece167592f, ORB-15717)
 mod legacy_decision;
 mod lifecycle;
@@ -183,15 +184,13 @@ pub use decision::DecisionListQuery;
 pub(crate) use decision::host_acts;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use decision::raise::AgentDecisionRaise;
-pub(crate) use decision::raise::AgentDecisionRaised;
 pub(crate) use decision::{
     ActCouncils, CouncilCaller, act_councils_sit, council_member_read, singular_field,
 };
 pub(crate) use decision::{ActRaiser, live_allowed_line};
 pub(crate) use decision::{
-    DecisionHistoryMatches, DecisionRaiseInput, DecisionWakeReads,
-    archive_ended_act_request_holders, decision_holder_params, decision_human_crew,
-    decision_request_json, is_plugin_decision_holder, normalize_decision_question,
+    DecisionHistoryMatches, DecisionRaiseInput, archive_ended_act_request_holders,
+    decision_holder_params, decision_human_crew, decision_request_json, is_plugin_decision_holder,
     resident_triage_refusal,
 };
 #[cfg(not(feature = "test-support"))]
@@ -205,8 +204,8 @@ pub(crate) use decision::{
     answer_decision_request_as_human_with_commit_hook, answer_final_recovery_triage_as_resident,
     find_decision_request, has_open_plugin_decision, list_decision_requests_with_warnings,
     local_task_decision_requests, observe_local_task_decision_requests_in,
-    open_decision_summaries_json, open_decisions_compact_json, raise_plugin_decision,
-    search_decision_history, task_decision_requests_in,
+    open_decision_summaries_json, open_decisions_compact_json, search_decision_history,
+    task_decision_requests_in,
 };
 pub(crate) use decision::{
     call_card, checked_write_call, complete_when_every_act_applied, free_form_act_digest,
@@ -250,16 +249,23 @@ pub(crate) use executor_host_os_limit::{
 pub(crate) use experiment_port::TaskExperimentPort;
 pub(crate) use external_merge::{
     LandingStops, PullRequestMergeAttribution, STALLED_REVIEW_AFTER, audited_delivery_refreshes,
-    audited_forge_merge, audited_private_vcs_merge, current_merge_settlement_refusal,
-    delivery_target_branch, open_recorded_pull_requests, preflight_handoff_landing,
-    refresh_held_delivery_pull_request, refresh_run_delivery_pull_request,
-    settle_externally_merged_task_as,
+    audited_forge_merge, audited_private_vcs_merge, confirm_forge_merge_base,
+    current_merge_settlement_refusal, delivery_target_branch, incomplete_required_checks_reason,
+    open_recorded_pull_requests, preflight_handoff_landing, refresh_held_delivery_pull_request,
+    refresh_run_delivery_pull_request, settle_externally_merged_task_as,
 };
 #[cfg(not(feature = "test-support"))]
 pub(crate) use external_merge::{
     MergeSettlementRefusal, MergeSettlementRefusalCode, land_completion_authorized_tasks,
     land_task_pull_request, refresh_task_pull_request, settle_externally_merged_task,
     settle_externally_merged_tasks, settle_recovered_claim_merge,
+};
+pub(crate) use external_merge::{
+    ObservedHandoffMerge, foreign_claim_close_refusal, observe_foreign_handoff_merge,
+};
+pub(crate) use external_merge::{
+    ObservedManualDelivery, ensure_link_update_keeps_its_terms, manual_delivery_link_entry,
+    observe_manual_delivery,
 };
 pub(crate) use external_merge::{offer_completion_wait, pending_operator_merge};
 pub(crate) use final_recovery::wait::{RecoveryWait, recovery_wait, recovery_wait_in};
@@ -283,7 +289,9 @@ pub(crate) use finding_verification::{
 pub(crate) use finding_verification::{FindingVerdict, VerdictSource};
 pub(crate) use finding_verification::{draw_finding_verifier, reject_invalid_finding};
 pub(crate) use grant::{refuse_run_bound_tool_names, validate_granted_tools};
-pub(crate) use handoff_claim::landing_claim;
+pub(crate) use handoff_claim::{
+    StoppedLanding, landing_claim, observe_stopped_landing, retry_handoff_command,
+};
 pub(crate) use helpers::{
     SYSTEM_ACTOR_LABEL, TaskAttributionInput, assemble_task_attribution,
     authoritative_recovery_outcome, effective_actor_label,
@@ -486,11 +494,12 @@ pub(crate) use transition::{
     ensure_post_deploy_criteria_met, ensure_resolves_are_workspace_local,
     ensure_status_change_allowed, ensure_task_can_enter_workflow_as_system,
     ensure_task_can_enter_workflow_honouring_schedule, ensure_task_has_execution_plan,
-    guard_open_approval_decision, in_progress_transition_requires_plan, is_operator_rescue_close,
-    live_local_run_owning, live_local_run_owning_except, reject_blocked_task_for_triage_decision,
-    reject_task_with_identity, run_deferred_approval_effects, start_task_as_system,
-    task_status_transition_allowed, task_status_transition_required_field,
-    transition_task_to_backlog_with_identity, workflow_admissible_statuses,
+    guard_open_approval_decision, has_execution_plan, in_progress_transition_requires_plan,
+    is_operator_rescue_close, live_local_run_owning, live_local_run_owning_except,
+    reject_blocked_task_for_triage_decision, reject_task_with_identity,
+    run_deferred_approval_effects, start_task_as_system, task_status_transition_allowed,
+    task_status_transition_required_field, transition_task_to_backlog_with_identity,
+    workflow_admissible_statuses,
 };
 #[cfg(not(feature = "test-support"))]
 pub(crate) use transition::{
@@ -550,7 +559,9 @@ pub use contract::{
 };
 pub use create::TaskCreateInput;
 pub use dispatch::{admit, admit_dashboard, admit_malformed_dashboard, exec};
-pub use external_merge::{ExternalMergeSettlement, ExternalMergeSettlementProfile};
+pub use external_merge::{
+    ExternalMergeSettlement, ExternalMergeSettlementProfile, ManualDeliveryBind,
+};
 pub use input::parse_task_hold;
 pub use list_result::{TaskListResultPolicy, TaskListResultProfile};
 pub use params::{TaskAddParams, TaskUpdateParams};

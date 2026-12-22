@@ -459,11 +459,19 @@ orbit --workspace "$ORBIT_WORKSPACE" task list --limit 1 --format json
 
 ### Restore publication after a source move
 
-If publication was previously configured, use `workspace publication rebind` with the captured remote, a new publication ID, and an empty publication branch. Review the intended dedicated publication repository first.
+If publication was previously configured, restore it after the source rebind and Git-origin update. Review the dedicated publication remote captured before removal, choose a new publication ID and confirm the publication branch is absent from that repository, then bind:
+
+```sh
+orbit --workspace "$ORBIT_WORKSPACE" workspace publication bind \
+  --remote "<reviewed-publication-remote>" \
+  --publication-id "<new-publication-id>" \
+  --branch "<unused-publication-branch>" --json
+orbit --workspace "$ORBIT_WORKSPACE" workspace publication show --json
+```
+
+`bind` creates the missing binding. `publication rebind` requires an existing binding and replaces its lineage.
 
 This creates a fresh local binding and clears local last-success metadata. It does not move, rewrite, or delete snapshots in the publication repository. Follow the publication runbook's verification procedure before the next publish.
-
-Verify with `workspace publication bind` (or `rebind` when replacing lineage) and `workspace publication show --json`.
 
 ### Finish a transfer done with an older Orbit version
 

@@ -19,10 +19,11 @@
 //! `docs/design/plugins/2_design.md` §4.3), so an unreadable directory refuses
 //! a missing credential even after the child clears its environment.
 //!
-//! The two callbacks that read the decision-channel key store, which no
-//! plugin child may read, run on the host instead: the host hands the child a
-//! route back to itself beside the credential and answers those calls under
-//! the session it minted ([`host_route`]).
+//! A child holding a session runs no host-run tool itself: the host hands it
+//! a route back to itself beside the credential and answers those calls
+//! under the session it minted ([`host_route`]). That is also how the two
+//! callbacks that read the decision-channel key store, which no plugin child
+//! may read, are answered.
 //!
 //! **A descriptor is a credential only if the host wrote what is on it.** A
 //! backend can open any file it likes on the number, so three things must
@@ -58,11 +59,19 @@ use std::path::{Path, PathBuf};
 
 use crate::upsert_env;
 
+pub(crate) use self::host_route::PLUGIN_HOST_ROUTE_FD;
 pub use self::host_route::{
-    HostRouteOutcome, PLUGIN_HOST_ROUTE_FD, forward_host_routed_callback,
-    is_host_routed_callback_tool, recheck_run_binding_on_host_route,
+    CallbackHolder, HostRouteCall, HostRouteEntryPoint, HostRouteOutcome, HostRoutedCall,
+    answering_host_routed_callback, callback_holder, confined_callback_holder,
+    forward_host_routed_callback, is_decision_callback_tool, is_invocation_key,
+    recheck_run_binding_on_host_route, report_on_host_route,
 };
-pub use self::recheck::RUN_BINDING_RECHECK_CALLBACK;
+#[cfg(all(unix, test))]
+pub(in crate::plugin) use self::host_route::{
+    Exchange, Replies, call_outcome, read_exchange, report_outcome, send_call, send_report,
+    with_teardown_grace,
+};
 pub use self::resolution::*;
+pub(crate) use self::session::PLUGIN_CALLBACK_FD;
 pub use self::session::*;
 pub use self::storage::*;

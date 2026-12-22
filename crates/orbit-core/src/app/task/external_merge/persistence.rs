@@ -20,11 +20,14 @@ use super::refusal::{
 };
 use super::rescued::check_recovered_merge;
 use super::{refusal, rescued};
+use crate::app::port::TaskJob;
+use crate::app::port::TaskReview;
+use crate::app::port::TaskWorkspaceAuto;
 use crate::app::task;
 use crate::app::task::EXTERNAL_MERGE_SETTLED_EVENT;
 use crate::app::task::SYSTEM_ACTOR_LABEL;
 use crate::app::task::{
-    TaskRecordUpdateParams, TaskRecords, TaskRunReadPort, TaskWorkspaceAutoPort,
+    TaskRecordUpdateParams, TaskRecords, TaskReviewPort, TaskRunReadPort, TaskWorkspaceAutoPort,
 };
 use crate::runtime::Run;
 use crate::runtime::Stored;
@@ -38,9 +41,8 @@ pub(super) enum SettlementNote<'a> {
     /// base refresh, this names the verified starting head: the published
     /// head, or an accepted complete review's authenticated final candidate.
     Landing {
-        refreshed_from: Option<&'a str>,
+        delivery: &'a DeliveryLanding,
         backlog_delivery: Option<BacklogDelivery>,
-        owner_revision: Option<&'a OwnerPublicationRevision>,
     },
 }
 
@@ -55,8 +57,9 @@ pub(super) struct OwnerPublicationRevision {
 pub(super) fn owner_publication_revision(
     rt: &Run,
     task: &Task,
+    publisher: Option<&str>,
 ) -> Result<Option<OwnerPublicationRevision>, OrbitError> {
-    let Some(run) = crate::app::port::TaskJob(rt).current_publication_run_digest(task)? else {
+    let Some(run) = TaskJob(rt).current_publication_run_digest(task, publisher)? else {
         return Ok(None);
     };
     let history = match rt
@@ -119,11 +122,17 @@ fn write_settlement_as_checked(
         ),
         None => {
             let observed;
-            let pre_merge = if candidate.interrupted_completion {
-                observed = super::interrupted::interrupted_landing_evidence(
+            // A manually linked delivery passes the same independent gates:
+            // the link names the delivery, it never stands for its review.
+            let pre_merge = if candidate.interrupted_completion
+                || landing.replacement.is_some()
+                || landing.manual_link.is_some()
+            {
+                observed = super::interrupted::merged_landing_evidence(
                     rt,
                     &candidate.task,
                     &landing.merged,
+                    landing.replacement.as_ref(),
                 )
                 .map_err(|error| {
                     classify_merged_refusal(&candidate.task.id, &landing.merged, error)
@@ -138,9 +147,8 @@ fn write_settlement_as_checked(
                 &landing.merged,
                 actor,
                 SettlementNote::Landing {
-                    refreshed_from: landing.refreshed_from.as_deref(),
+                    delivery: landing,
                     backlog_delivery: candidate.backlog_delivery,
-                    owner_revision: landing.owner_revision.as_ref(),
                 },
                 pre_merge,
             )
@@ -174,9 +182,8 @@ fn classify_merged_refusal(
     SweepMergeError::other(error)
 }
 
-/// Record a merged-PR settlement refusal in task history once per distinct
-/// `(pull_request, head_sha, code, reason)` within `observed`'s current status
-/// episode. Returns `true` when a new entry was appended.
+/// Record a merged-PR settlement refusal when it differs from the latest
+/// refusal in `observed`'s current status episode. Returns `true` when appended.
 pub(super) fn record_sweep_refusal(
     rt: &Stored,
     observed: &Task,
@@ -199,7 +206,8 @@ pub(super) fn record_sweep_refusal(
             .filter_map(|entry| {
                 serde_json::from_str::<MergeSettlementRefusal>(entry.note.as_deref()?).ok()
             })
-            .any(|recorded| {
+            .next()
+            .is_some_and(|recorded| {
                 recorded.pull_request == refusal.pull_request
                     && recorded.head_sha.eq_ignore_ascii_case(&refusal.head_sha)
                     && recorded.code == refusal.code
@@ -381,20 +389,20 @@ fn write_external_merge_settlement_checked(
     let history_actor = actor.unwrap_or(SYSTEM_ACTOR_LABEL).to_string();
     let id = observed.id.as_str();
     let number = landing.pull.number;
-    let (landed, note, rescue, backlog_delivery, owner_revision) = match source {
+    let (landed, note, rescue, backlog_delivery, delivery) = match source {
         SettlementNote::Rescued(rescue) => {
             let (landed, note) = rescue.landing_note(landing);
             (landed, note, Some(rescue), None, None)
         }
         SettlementNote::Landing {
-            refreshed_from,
+            delivery,
             backlog_delivery,
-            owner_revision,
         } => {
-            let (landed, note) = landing_note(landing, refreshed_from);
-            (landed, note, None, backlog_delivery, owner_revision)
+            let (landed, note) = landing_note(landing, Some(delivery));
+            (landed, note, None, backlog_delivery, Some(delivery))
         }
     };
+    let owner_revision = delivery.and_then(|d| d.owner_revision.as_ref());
     let mut refused_detail: Option<MergeSettlementRefusal> = None;
     let locked = task::with_task_write_locked(rt.stored(), id, || {
         let task = task::get_task(rt.stored(), id)?;
@@ -419,13 +427,31 @@ fn write_external_merge_settlement_checked(
         if let Some(live) = task::live_task_delivery(rt.stored(), &task) {
             return Err(refusal::refused(id, &live));
         }
+        if let Some(replacement) = delivery.and_then(|d| d.replacement.as_ref()) {
+            let review_current = match &replacement.review {
+                Some(cert) => TaskReview(rt).confirm_replacement_review(&task, cert)?,
+                None => true,
+            };
+            if !review_current
+                || task.job_run_id != observed.job_run_id
+                || task.job_run_machine != observed.job_run_machine
+                || owner_revision.is_none()
+                || owner_publication_revision(rt, &task, Some(&replacement.publisher))?.as_ref()
+                    != owner_revision
+            {
+                return Err(refusal::refused(
+                    id,
+                    "replacement evidence changed during settlement",
+                ));
+            }
+        }
         if task.status == TaskStatus::Backlog {
             // Recheck the narrow backlog exception under the write lock:
             // a later rewrite, discard or run binding must invalidate it.
             let current = settlement_candidate(
                 rt,
                 task.clone(),
-                &crate::app::port::TaskWorkspaceAuto(rt.stored()).live_leaf_task_ids()?,
+                &TaskWorkspaceAuto(rt.stored()).live_leaf_task_ids()?,
                 &matching_pre_merge,
                 SettlementStage::PostMergeSweep,
             )
@@ -433,7 +459,7 @@ fn write_external_merge_settlement_checked(
             let matches_landing = match current.backlog_delivery {
                 Some(BacklogDelivery::OwnerPublication(_)) => {
                     owner_revision.is_some()
-                        && owner_publication_revision(rt, &task)?.as_ref() == owner_revision
+                        && owner_publication_revision(rt, &task, None)?.as_ref() == owner_revision
                 }
                 Some(BacklogDelivery::FailureHandoff(_)) => {
                     delivery_target_branch(rt.stored(), &task) == landing.base_branch
@@ -454,6 +480,18 @@ fn write_external_merge_settlement_checked(
         }
         if let Some(rescue) = rescue {
             check_recovered_merge(rt.stored(), &task, rescue, landing)?;
+        }
+        if let Some(linked) = delivery.and_then(|d| d.manual_link.as_ref()) {
+            // The link is the settlement's only authority: it must still
+            // stand, unchanged, when the task is written.
+            let standing = super::manual_link::standing_manual_link(rt, &task)
+                .map_err(|reason| refusal::refused(id, &reason))?;
+            if standing.as_ref() != Some(linked) {
+                return Err(refusal::refused(
+                    id,
+                    "its manual delivery link changed after the merge was matched",
+                ));
+            }
         }
         if let Some(hold) = settlement_hold_detail(rt, id, task.status, None, &evidence) {
             // The merge is verified: record what it proves, keep the task in
@@ -588,8 +626,33 @@ fn write_external_merge_settlement_checked(
 /// base refresh of the published head, or of an accepted complete review's
 /// authenticated final candidate, names both heads. The merged head is the
 /// delivered candidate.
-fn landing_note(landing: &MergedPullRequest, refreshed_from: Option<&str>) -> (String, String) {
-    let refresh = refreshed_from
+fn landing_note(
+    landing: &MergedPullRequest,
+    delivery: Option<&DeliveryLanding>,
+) -> (String, String) {
+    let replacement = delivery
+        .and_then(|d| d.replacement.as_ref())
+        .map(|proof| {
+            let authority = proof.review.as_ref().map_or_else(
+                || "successor publication".to_owned(),
+                |cert| format!("accepted review {}", cert.attempt_id),
+            );
+            format!(
+                " ({authority} by run {} replaced {} on base {} with {}, required checks passed)",
+                proof.publisher,
+                proof.recorded,
+                proof.base_sha,
+                delivery
+                    .and_then(|d| d.refreshed_from.as_ref())
+                    .unwrap_or(&landing.head_sha)
+            )
+        })
+        .unwrap_or_default();
+    let replacement = delivery
+        .and_then(|d| d.manual_link.as_ref())
+        .map_or(replacement, |linked| linked.landing_clause());
+    let refresh = delivery
+        .and_then(|d| d.refreshed_from.as_deref())
         .map(|published| {
             format!(
                 " (verified head {published}; delivered head {} adds only base merges)",
@@ -598,7 +661,7 @@ fn landing_note(landing: &MergedPullRequest, refreshed_from: Option<&str>) -> (S
         })
         .unwrap_or_default();
     let landed = format!(
-        "pull request #{}{refresh}, merged into {} at {} as {} outside Orbit",
+        "pull request #{}{replacement}{refresh}, merged into {} at {} as {} outside Orbit",
         landing.pull.number,
         landing.base_branch,
         landing

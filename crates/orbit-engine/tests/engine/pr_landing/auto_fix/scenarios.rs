@@ -1152,11 +1152,93 @@ fn auto_fix_resume_adopts_only_source_lineage_publication_chains() {
     );
 }
 
+fn assert_no_validation_evidence(host: &DeliveryHost, case: &str) {
+    assert!(
+        host.artifacts
+            .lock()
+            .unwrap()
+            .keys()
+            .all(|(_, path)| !path.starts_with("validation/")),
+        "{case}"
+    );
+}
+
+/// Move the checkout between admission, command execution and the writer's
+/// final observation. Each refusal must leave the published branch untouched.
+fn repair_validation_case(fx: &Fixture, host: &DeliveryHost, case: &str) -> Option<&'static str> {
+    const DIRTY: &str = "staged, tracked, or untracked";
+    let repo = fx.repo.clone();
+    if !case.starts_with("empty_") {
+        host.require_commands(&[match case {
+            "validation_failed" => "exit 23",
+            "during_dirty" => "echo changed >> repair.txt",
+            "during_branch" => "git checkout -b other-branch",
+            "during_revision" => "git commit --allow-empty -m drift",
+            _ => "test -f repair.txt",
+        }]);
+    }
+    match case {
+        "push_drift" => {
+            *host.before_push.lock().unwrap() = Some(Box::new(move || {
+                git(
+                    &repo,
+                    &["commit", "--allow-empty", "-m", "after validation"],
+                );
+            }));
+            return Some("moved from validated head");
+        }
+        "during_dirty" => return Some(DIRTY),
+        "during_branch" => return Some("checked-out source branch moved"),
+        "during_revision" => return Some("checked-out HEAD moved"),
+        _ => {}
+    }
+    let change = case
+        .strip_prefix("empty_")
+        .or_else(|| case.strip_prefix("required_"))?;
+    let expected = match change {
+        "branch" | "revision" => "repair candidate moved",
+        "base" => "does not descend",
+        _ => DIRTY,
+    };
+    let change = change.to_owned();
+    *host.before_validation.lock().unwrap() = Some(Box::new(move || {
+        match change.as_str() {
+            "dirty" => fs::write(repo.join("repair.txt"), "changed").unwrap(),
+            "staged" => {
+                fs::write(repo.join("repair.txt"), "staged").unwrap();
+                git(&repo, &["add", "repair.txt"]);
+            }
+            "untracked" => fs::write(repo.join("extra"), "changed").unwrap(),
+            "branch" => {
+                git(&repo, &["checkout", "-b", "other-branch"]);
+            }
+            "revision" => {
+                git(&repo, &["commit", "--allow-empty", "-m", "drift"]);
+            }
+            "base" => {
+                // Keep the pinned head but cut off its ancestry at that commit.
+                let dir = git(&repo, &["rev-parse", "--absolute-git-dir"]);
+                let head = git(&repo, &["rev-parse", "HEAD"]);
+                fs::write(
+                    std::path::Path::new(&dir).join("shallow"),
+                    format!("{head}\n"),
+                )
+                .unwrap();
+            }
+            _ => unreachable!(),
+        }
+    }));
+    Some(expected)
+}
+
 #[test]
 fn auto_fix_resume_publishes_source_admitted_local_repair_safely() {
     auto_fix_table(
         "auto_fix::auto_fix_resume_publishes_source_admitted_local_repair_safely",
-        "unpublished reviewed remote_moved validation_failed unrelated detached wrong_branch",
+        "unpublished reviewed remote_moved validation_failed unrelated detached wrong_branch \
+         empty_dirty empty_staged empty_untracked empty_branch empty_revision empty_base \
+         required_dirty required_branch required_revision required_base \
+         during_dirty during_branch during_revision push_drift",
         |case, row| {
             let (fx, host) = auto_fix_resume_fixture(row);
             if case == "unrelated" {
@@ -1166,11 +1248,7 @@ fn auto_fix_resume_publishes_source_admitted_local_repair_safely() {
             git(&fx.repo, &["add", "repair.txt"]);
             git(&fx.repo, &["commit", "-m", "admitted repair"]);
             let repair = fx.head();
-            host.require_commands(&[if case == "validation_failed" {
-                "exit 23"
-            } else {
-                "test -f repair.txt"
-            }]);
+            let rejection = repair_validation_case(&fx, &host, case);
             if case == "remote_moved" {
                 git(&fx.repo, &["push", "origin", BRANCH]);
                 fx.commit("foreign.txt", "foreign\n");
@@ -1183,8 +1261,18 @@ fn auto_fix_resume_publishes_source_admitted_local_repair_safely() {
             fx.script_checks(&["success"]);
             let remote_before = fx.remote_tip(BRANCH);
             let result = resume_auto_fix(&fx, &host, case == "reviewed");
-            match case {
-                "unpublished" => {
+            match (case, rejection) {
+                (_, Some(expected)) => {
+                    let error = result.expect_err(case);
+                    assert!(error.contains(expected), "{case}: {error}");
+                    assert_eq!(fx.remote_tip(BRANCH), remote_before, "{case}");
+                    if case == "push_drift" {
+                        assert_validated_head(&host, &repair, case);
+                    } else {
+                        assert_no_validation_evidence(&host, case);
+                    }
+                }
+                ("unpublished", _) => {
                     let output = result.expect("source-admitted committed repair must validate, publish and watch on resume");
                     assert_eq!(output["merge"]["head_sha"], repair);
                     assert_eq!(fx.remote_tip(BRANCH), repair);
@@ -1193,14 +1281,14 @@ fn auto_fix_resume_publishes_source_admitted_local_repair_safely() {
                     assert_eq!(pushes[0].run_id, "jrun-resumed");
                     assert_eq!(pushes[0].from_head_sha, fx.candidate);
                 }
-                "reviewed" => {
+                ("reviewed", _) => {
                     let output = result
                         .expect("resumed reviewed repair returns to review before publication");
                     assert_eq!(output["re_review_required"], true);
                     assert_eq!(output["rebased"]["head_sha"], repair);
                     assert_eq!(fx.remote_tip(BRANCH), fx.candidate);
                 }
-                "remote_moved" | "validation_failed" => {
+                ("remote_moved" | "validation_failed", _) => {
                     let error = result.expect_err(case);
                     let expected = if case == "remote_moved" {
                         "moved away"
@@ -1471,6 +1559,10 @@ pub(super) fn ci_answer(host: &DeliveryHost, operation: &str, input: &Value) -> 
     };
     let contract = |commit: &str| git(&host.repo, &["show", &format!("{commit}:src/contract")]);
     match operation {
+        "pr.required_checks" if input["policy_rest_only"] == true => Some(json!({
+            "effective_rules": [],
+            "classic_protection": {"absent": true},
+        })),
         "pr.required_checks" => {
             let head = git(
                 &host.repo,
@@ -1517,12 +1609,17 @@ pub(super) fn ci_answer(host: &DeliveryHost, operation: &str, input: &Value) -> 
                     json!({"name":"test","isRequired":true,"status":status,"conclusion":conclusion}),
                 ],
             };
-            Some(
-                json!({"pull_request":{"headRefOid":head,"commits":{"nodes":[{"commit":{
-                    "oid":head,
-                    "statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":nodes}}
-                }}]}}}),
-            )
+            let base = git(
+                &host.repo,
+                &["ls-remote", "origin", &format!("refs/heads/{BASE}")],
+            );
+            let base = base.split_whitespace().next().unwrap_or_default();
+            Some(json!({"pull_request":{"headRefOid":head,"baseRefName":BASE,
+                "baseRef":{"target":{"oid":base}},
+                "commits":{"nodes":[{"commit":{
+                "oid":head,
+                "statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":nodes}}
+            }}]}}}))
         }
         "ci.commit_jobs" => {
             let commit = input["commit"].as_str().unwrap();
@@ -3308,7 +3405,11 @@ fn auto_fix_watches_required_running_beside_optional_failure() {
                     ("PR check-wait identity".into(), 5_000),
                     ("commit check runs".into(), 5_000),
                     ("PR status".into(), 5_000),
-                    ("PR required checks".into(), 5_000)
+                    ("PR required checks".into(), 5_000),
+                    // A mergeable head reads rules and classic protection before
+                    // it accepts the forge's answer.
+                    ("PR branch rules".into(), 5_000),
+                    ("PR branch protection".into(), 5_000)
                 ],
                 "all observations consume the original absolute completion deadline"
             );
@@ -3447,6 +3548,204 @@ fn auto_fix_mixed_failure_wait_preserves_recovery_and_refusals() {
             );
             assert_candidate_head_unchanged(&fx, case);
             assert_nothing_landed(&fx, &host, TaskStatus::Review, case);
+        },
+    );
+}
+
+/// Mixed optional check failure alongside a skipped/neutral required check
+/// must name the unpassed required check and auto_fix route separately from
+/// the optional failure, without blaming the optional failure or changing
+/// gate or settlement proof policy.
+#[test]
+fn auto_fix_reports_skipped_required_check_separately_from_optional_failure() {
+    auto_fix_table(
+        "auto_fix::auto_fix_reports_skipped_required_check_separately_from_optional_failure",
+        "skipped_never_failed skipped_absent_history neutral_prior_failure",
+        |case, row| {
+            let (fx, host) = opened_review(row);
+            host.script("ci.prerequisite_evidence", json!({"evidence": null}));
+            fx.script_checks(&["mixed_pending"]);
+            let conclusion = if case == "neutral_prior_failure" {
+                "NEUTRAL"
+            } else {
+                "SKIPPED"
+            };
+            let suite = json!({
+                "app": {"databaseId": 1},
+                "workflowRun": {"workflow": {"name": "CI", "databaseId": 7}}
+            });
+            let mut commit = json!({
+                "oid": fx.candidate,
+                "statusCheckRollup": {"contexts": {
+                    "pageInfo": {"hasNextPage": false},
+                    "nodes": [
+                        {
+                            "name": "ci (ubuntu-latest)",
+                            "isRequired": true,
+                            "status": "COMPLETED",
+                            "conclusion": "SUCCESS",
+                            "checkSuite": suite
+                        },
+                        {
+                            "name": "ci (macos-latest)",
+                            "isRequired": true,
+                            "status": "COMPLETED",
+                            "conclusion": conclusion,
+                            "checkSuite": suite
+                        },
+                        {
+                            "name": "coverage",
+                            "isRequired": false,
+                            "status": "COMPLETED",
+                            "conclusion": "FAILURE"
+                        }
+                    ]
+                }}
+            });
+            if case != "skipped_absent_history" {
+                let failed_nodes = if case == "neutral_prior_failure" {
+                    json!([{"name": "ci (macos-latest)"}])
+                } else {
+                    json!([])
+                };
+                commit["checkSuites"] = json!({
+                    "pageInfo": {"hasNextPage": false},
+                    "nodes": [{
+                        "app": {"databaseId": 1},
+                        "workflowRun": {"workflow": {"name": "CI", "databaseId": 7}},
+                        "checkRuns": {
+                            "pageInfo": {"hasNextPage": false},
+                            "nodes": failed_nodes
+                        }
+                    }]
+                });
+            }
+            let policy = json!({
+                "headRefOid": fx.candidate,
+                "baseRefName": BASE,
+                "commits": {"nodes": [{"commit": commit}]}
+            });
+            fs::write(
+                fx.forge.join("required-policy"),
+                serde_json::to_vec(&json!({"data": {"repository": {"pullRequest": policy}}}))
+                    .unwrap(),
+            )
+            .unwrap();
+            let error = action(&host, "pr_complete", &auto_fix_input(&fx)).expect_err(case);
+            assert_refusal(&error, DeliveryRefusal::CheckEvidenceInconclusive, case);
+            let message = error.to_string();
+            assert!(
+                !message.contains("only optional checks failed"),
+                "{case}: must not blame optional failure: {message}"
+            );
+            assert!(
+                message.contains("auto_fix check-repair route"),
+                "{case}: must name route: {message}"
+            );
+            assert!(
+                message.contains("CI / ci (macos-latest)"),
+                "{case}: must name unpassed required check: {message}"
+            );
+            assert!(
+                message.contains(&conclusion.to_ascii_lowercase()),
+                "{case}: must name conclusion: {message}"
+            );
+            let expected_proof = if case == "skipped_never_failed" {
+                "accepted by branch protection with no prior failure on this head, no explicit passing run"
+            } else {
+                "no passing run on this head; prior failure or incomplete check history"
+            };
+            assert!(
+                message.contains(expected_proof),
+                "{case}: must report proof status: {message}"
+            );
+            assert!(
+                message.contains("optional check failure(s) (coverage) did not cause this refusal"),
+                "{case}: must separate optional failure as non-causal: {message}"
+            );
+            assert!(repair_attempts(&host).is_empty(), "{case}");
+            assert!(fx.merge_requests().is_empty(), "{case}");
+            assert_candidate_head_unchanged(&fx, case);
+            assert_nothing_landed(&fx, &host, TaskStatus::Review, case);
+        },
+    );
+}
+
+/// An external merge observed while waiting for checks must still be refused
+/// when a required check is skipped without complete passing/never-failed
+/// history, even when the only failed check is optional.
+#[test]
+fn external_merge_refuses_skipped_required_check_without_passing_proof() {
+    isolated(
+        "auto_fix::external_merge_refuses_skipped_required_check_without_passing_proof",
+        |row| {
+            let (fx, host) = opened_review(row);
+            host.script("ci.prerequisite_evidence", json!({"evidence": null}));
+            fx.script_checks(&["merge_pending"]);
+            let policy = json!({
+                "headRefOid": fx.candidate,
+                "baseRefName": BASE,
+                "commits": {"nodes": [{"commit": {
+                    "oid": fx.candidate,
+                    "statusCheckRollup": {"contexts": {
+                        "pageInfo": {"hasNextPage": false},
+                        "nodes": [
+                            {
+                                "name": "ci (ubuntu-latest)",
+                                "isRequired": true,
+                                "status": "COMPLETED",
+                                "conclusion": "SUCCESS"
+                            },
+                            {
+                                "name": "ci (macos-latest)",
+                                "isRequired": true,
+                                "status": "COMPLETED",
+                                "conclusion": "SKIPPED"
+                            },
+                            {
+                                "name": "coverage",
+                                "isRequired": false,
+                                "status": "COMPLETED",
+                                "conclusion": "FAILURE"
+                            }
+                        ]
+                    }}
+                }}]}
+            });
+            fs::write(
+                fx.forge.join("required-policy"),
+                serde_json::to_vec(&json!({"data": {"repository": {"pullRequest": policy}}}))
+                    .unwrap(),
+            )
+            .unwrap();
+            let forge = fx.forge.clone();
+            let candidate = fx.candidate.clone();
+            let mut input = fx.complete_ungated_input();
+            input["max_wait_seconds"] = json!(15);
+            input["poll_interval_seconds"] = json!(5);
+            let error = orbit_engine::test_support::with_vcs_retry_wait(
+                move |_| {
+                    fs::write(forge.join("merged"), &candidate).unwrap();
+                },
+                || action(&host, "pr_complete", &input),
+            )
+            .expect_err("external merge without macOS passing proof must be refused");
+            assert_refusal(
+                &error,
+                DeliveryRefusal::RequirementsUnsatisfied,
+                "external merge without passing proof",
+            );
+            let message = error.to_string();
+            assert!(
+                message.contains("merged without passing check evidence"),
+                "{message}"
+            );
+            assert!(
+                !message.contains("coverage"),
+                "must not imply optional failure caused settlement refusal: {message}"
+            );
+            assert!(fx.merge_requests().is_empty());
+            assert_eq!(host.status(TASK_ID), TaskStatus::Review);
         },
     );
 }
@@ -4980,7 +5279,7 @@ fn inherited_failure_case(row: &std::path::Path, case: &str) {
 fn failed_check_base_refresh_refuses_before_publication() {
     auto_fix_table(
         "auto_fix::failed_check_base_refresh_refuses_before_publication",
-        "validation_failed base_moved merge_moved validation_moved",
+        "validation_failed base_moved merge_moved validation_moved candidate_moved",
         |case, row| {
             let (fx, host) = opened_review(row);
             let shared = "error[E0433]: cannot find module `broken_base`\n";
@@ -4991,7 +5290,17 @@ fn failed_check_base_refresh_refuses_before_publication() {
             let mut input = waited_auto_fix_input(&fx, 30, Some(5));
             input["base_sync"] = json!("remote");
 
-            let expected_error = if case != "validation_failed" {
+            let expected_error = if case == "candidate_moved" {
+                let repo = fx.repo.clone();
+                *host.before_validation.lock().unwrap() = Some(Box::new(move || {
+                    git(&repo, &["commit", "--allow-empty", "-m", "after refresh"]);
+                }));
+                host.require_commands(&[&format!(
+                    "touch '{}/validation-started'",
+                    fx.forge.display()
+                )]);
+                "repair candidate moved"
+            } else if case != "validation_failed" {
                 // Move the remote only after Git returns the diagnosed SHA
                 // for the completion preflight, before publication can start.
                 let remote = fx.forge.join("remote.git");
@@ -5065,7 +5374,7 @@ fn failed_check_base_refresh_refuses_before_publication() {
                 "23"
             };
 
-            let error = if case == "validation_failed" {
+            let error = if matches!(case, "validation_failed" | "candidate_moved") {
                 super::complete_with_logical_clock(&host, &input)
                     .expect_err(case)
                     .to_string()
@@ -5113,6 +5422,11 @@ fn failed_check_base_refresh_refuses_before_publication() {
             };
             if case == "base_moved" {
                 assert_ne!(fx.remote_tip(BASE), tip);
+            }
+            if case == "candidate_moved" {
+                assert!(error.contains("auto_fix_stopped:"), "{error}");
+                assert!(!fx.forge.join("validation-started").exists());
+                assert_no_validation_evidence(&host, case);
             }
             assert_eq!(fx.remote_tip(BRANCH), fx.candidate, "{case}: {error}");
             assert!(error.contains(expected_error), "{case}: {error}");
@@ -6726,7 +7040,7 @@ fn auto_fix_includes_authenticated_waiter_dependency_failure() {
             config["required"] = json!(["lint"]);
             match case {
                 "unreadable" => config["log_404_jobs"] = json!([1000]),
-                "proof" => config["incomplete"] = json!(true),
+                "proof" => config["incomplete_proof"] = json!(true),
                 "forged" => config["changed_helper"] = json!(true),
                 _ => {}
             }
@@ -6959,6 +7273,7 @@ fn auto_fix_names_every_failed_sibling_partition_and_preserves_rejections() {
                         OrbitError::DeliveryRefused {
                             refusal: DeliveryRefusal::CheckEvidenceInconclusive,
                             message,
+                            ..
                         } if message.contains("names no emitted diagnostic")
                     ),
                     "{case}: expected CheckEvidenceInconclusive, got {err:?}"

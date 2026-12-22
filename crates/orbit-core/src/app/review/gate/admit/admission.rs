@@ -24,6 +24,7 @@ use crate::app::review::gate::owed::{
     defers_linux_codeql, owed_evidence, owed_hold_received, split_owner_owed,
 };
 use crate::app::review::gate::release::release_abandoned;
+use crate::app::review::ledger::reserve;
 use crate::app::task;
 use crate::runtime::Run;
 
@@ -125,7 +126,7 @@ pub(super) fn admit(
     )?;
     let now = Utc::now();
     let (reservation, ledger) = store.write(|tx| {
-        crate::app::review::ledger::reserve(
+        reserve(
             tx,
             &context.workspace_id,
             &ReviewReserveRequest {
@@ -144,6 +145,7 @@ pub(super) fn admit(
         ReviewReservation::Resumed { attempt } => (attempt, true),
         ReviewReservation::Exhausted { reason, consumed } => {
             return Err(OrbitError::DeliveryRefused {
+                cause: None,
                 refusal: DeliveryRefusal::ReviewBudgetExhausted,
                 message: format!(
                     "review_budget_exhausted: {reason} for candidate {} in lineage '{lineage_key}' \

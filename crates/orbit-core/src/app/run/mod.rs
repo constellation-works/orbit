@@ -25,6 +25,7 @@ mod drain_entry;
 mod drain_leaf_port;
 mod drain_port;
 mod exec;
+mod execution;
 mod experiment_port;
 mod failure;
 mod fields;
@@ -78,6 +79,7 @@ mod workflow_rule;
 use std::marker::PhantomData;
 
 use super::exec::{self as app_exec, App, DashboardRow, Operation};
+use crate::app::task::current_task_write_provenance;
 use crate::{Core, OrbitError};
 use catalog::{catalog_reference_layers, resolve_ci_sweep_input};
 use pipeline::{
@@ -140,12 +142,10 @@ pub use drain_entry::DrainEntryPoint;
 pub(crate) use drain_leaf_port::JobDrainLeafPort;
 pub(crate) use drain_port::{JobDrainPort, JobPullSettlementPort};
 pub use exec::V2JobRunResult;
-pub(crate) use exec::{
-    V2RunFinalizationOptions, finalize_v2_pipeline_run,
-    run_job_v2_from_yaml_with_run_id_and_resume, seed_v2_pipeline_run,
-};
+pub(crate) use exec::{V2RunFinalizationOptions, finalize_v2_pipeline_run, seed_v2_pipeline_run};
 #[cfg(not(feature = "test-support"))]
 pub(crate) use exec::{replay_job_run_with_claim, submit_replay_run};
+pub(crate) use execution::{AdmittedInvocation, ExecutionPort};
 pub(crate) use experiment_port::JobExperimentPort;
 pub(crate) use failure::failure_root_line;
 pub(crate) use final_recovery::{admit_run_final_recovery, apply_run_final_recovery};
@@ -193,11 +193,14 @@ pub(crate) use pipeline::{
     spawn_claimed_leaf_worker, submit_automation_pipeline_run, submit_catalog_job_run,
     submit_catalog_job_run_with_priority, submit_child_pipeline_run, submit_job_run_with_binding,
     submit_keyed_pipeline_run, submit_no_input_catalog_job_run, submit_persisted_pipeline_run,
-    submit_pipeline_run_with_trigger, unset_crew_env, wait_pipeline_runs_readout,
-    wake_parked_job_runs, write_run_definition_snapshot,
+    submit_pipeline_run_with_trigger, unset_crew_env, wake_parked_job_runs,
+    write_run_definition_snapshot,
 };
 #[cfg(test)]
-pub(crate) use pipeline::{PipelineWaitClock, configure_pipeline_worker_stdio, record_run_trigger};
+pub(crate) use pipeline::{
+    PipelineWaitClock, configure_pipeline_worker_stdio, record_run_trigger,
+    wait_pipeline_runs_readout,
+};
 pub use pipeline::{
     execute_pipeline_run_worker, read_pipeline_worker_log, submission_notices, submit_job_run,
     submit_pipeline_run, submit_ship_run, submit_workspace_auto_run, wait_pipeline_runs,
@@ -207,7 +210,7 @@ pub(crate) use pipeline_action::{
     record_pipeline_results_audit, reserve_locks, resolve_delivery_job, validate_bundles,
     wait_success_status,
 };
-pub(crate) use pipeline_command::validate_resident_job_call;
+pub(crate) use pipeline_command::{answer_pipeline_wait_check, validate_resident_job_call};
 pub use pr_repair::{TaskAutoFixError, TaskAutoFixRefusal};
 pub(crate) use pr_repair::{
     admit_ci_rerun, admit_handoff_base_update, admit_pr_auto_fix, admit_pr_base_update,
@@ -236,16 +239,16 @@ pub use record::{
     activity_invocation_evidence, archive_job_run, cancel_job_run, cancel_job_run_with_options,
     cancel_job_run_with_options_and_policy, cancel_job_run_with_reason, cancel_queued_job_run,
     count_job_runs_observed, delete_job_run, display_steps_with_agent_execution_to_json,
-    expand_lease, extend_drain_window, finalize_job_run_with_reservation_cleanup,
+    extend_drain_window, finalize_job_run_with_reservation_cleanup,
     finalize_job_run_with_reservation_cleanup_and_diagnostic, fold_run_incidents,
     get_job_runs_by_id, job_failure_streaks, job_history, job_run_holder,
     job_run_recording_workspaces, job_run_task_ids, job_run_to_json, list_job_runs,
     list_job_runs_observed, observe_run_delivery, observe_task_delivery, project_job_run,
     read_run_state, read_run_states, read_run_states_exact,
     reconcile_stale_owned_reservations_for_files, recorded_job_run,
-    release_stale_task_reservations, request_lease, request_lease_with_token, reserve_task_locks,
-    run_display_steps, run_error_step, run_upgrade_paused, set_drain_worker_limit, show_job_run,
-    show_job_run_observed, stop_workspace_auto_admissions, workspace_drain_intent, write_run_state,
+    release_stale_task_reservations, reserve_task_locks, run_display_steps, run_error_step,
+    run_upgrade_paused, set_drain_worker_limit, show_job_run, show_job_run_observed,
+    stop_workspace_auto_admissions, workspace_drain_intent, write_run_state,
 };
 #[cfg(unix)]
 pub(crate) use record::{CANCELLATION_WORKER_EXIT_AUDIT, active_cancellation_request};
@@ -259,24 +262,27 @@ pub(crate) use record::{
     build_budget_capacity_warnings, cancel_timed_out_child, close_pull_window,
     complete_graceful_drain_cancel, count_job_runs, diagnostic_step, drain_admission_windows_since,
     drain_admissions_stopped, drain_deadline, drain_intent_json, ensure_run_not_terminal,
-    event_count, expand_lease_with_token, find_task_delivery, get_job_run_backend,
-    get_job_run_state_backend, grant_after_stale_owner_reconcile, job_run_query,
-    keep_rescue_candidate, kept_candidate, kept_clause, list_job_run_durations,
-    list_orphaned_pending_job_runs, list_orphaned_running_job_runs, list_stale_task_reservations,
-    observe_claimed_leaf_delivery, observe_codebase_task_delivery, observe_run_delivery_for_task,
-    pipeline_audit, pipeline_worker_file_name, provider_evidence_allows_orphan_finalization,
-    pull_window_closed, read_job_run_list_states, read_run_definition_snapshot,
-    read_run_pull_drain_evidence, read_run_state_json, read_run_state_jsons,
-    reconcile_stale_job_run, reconcile_stale_job_runs, reconcile_stale_job_runs_on_open,
+    event_count, find_task_delivery, get_job_run_backend, get_job_run_state_backend,
+    grant_after_stale_owner_reconcile, job_run_query, keep_rescue_candidate, kept_candidate,
+    kept_clause, list_job_run_durations, list_orphaned_pending_job_runs,
+    list_orphaned_running_job_runs, list_stale_task_reservations, observe_claimed_leaf_delivery,
+    observe_codebase_task_delivery, observe_run_delivery_for_task, pipeline_audit,
+    pipeline_worker_file_name, provider_evidence_allows_orphan_finalization, pull_window_closed,
+    read_job_run_list_states, read_run_definition_snapshot, read_run_pull_drain_evidence,
+    read_run_state_json, read_run_state_jsons, reconcile_stale_job_run,
+    reconcile_stale_job_run_by_id, reconcile_stale_job_runs, reconcile_stale_job_runs_on_open,
     record_drain_start_intent, record_held_deferral, record_pipeline_audit,
     record_pipeline_diagnostic_step, record_run_deferral, record_run_root_cause,
     record_worker_reap, record_workspace_pipeline_audit, recovery_run_descends_from,
     resolve_run_definition, run_definition_snapshot_path, run_execution_progress_to_json,
     run_failure_cause, run_failure_context, run_outcome_reason, run_owner_liveness, run_root_cause,
     running_run_has_verified_owner, running_run_owner_is_stale,
-    show_job_run_without_drain_leaf_settlement, stat_value, terminal_run_error,
-    trim_full_show_agent_invocation_answer, validate_step_recovery_mutation,
+    show_job_run_without_drain_leaf_settlement, stale_job_run_candidates, stat_value,
+    terminal_run_error, trim_full_show_agent_invocation_answer, validate_step_recovery_mutation,
 };
+// Linux sender capture only; unix tests read these at `record::worker_exit`.
+#[cfg(target_os = "linux")]
+pub(crate) use record::{SENDER_CGROUP_MAX_BYTES, SENDER_COMM_MAX_BYTES};
 pub(crate) use review_layer::{review_layer_json, review_layer_json_for_run};
 pub(crate) use workflow_rule::{
     AUTO_WORKFLOW_ALIAS, MAX_DRAIN_WINDOW_SECONDS, SHIP_WORKFLOW_ALIAS, build_ship_input,
@@ -313,9 +319,10 @@ pub use script::DashboardScriptGrant;
 pub use script_step::ScriptGrantOverview;
 pub(crate) use script_step::{
     apply_script_grant_answer, attach_script_files, check_free_form_act, check_script_act,
-    free_form_act_card, free_form_cwd_in_own_checkout, load_script_act, prepare_free_form_act,
-    prepare_script_act, raise_script_grant_request, record_script_act, run_script_line,
-    run_script_step, script_act_card, script_sandbox_report, verify_script_output_set,
+    free_form_act_card, free_form_checkout_git, free_form_cwd_in_own_checkout, load_script_act,
+    prepare_free_form_act, prepare_script_act, raise_script_grant_request, record_script_act,
+    run_script_line, run_script_step, script_act_card, script_sandbox_report,
+    verify_script_output_set,
 };
 #[cfg(not(feature = "test-support"))]
 pub(crate) use script_step::{grant_script_from_dashboard, script_grant_overview};
@@ -363,6 +370,18 @@ pub use pull_settlement::{PullSettlementEntry, PullSettlementOutcome};
 pub use review_layer::SUPERVISOR_LOCAL_REVIEW_SCOPE;
 pub use workflow_rule::{CompletionPolicy, ShipMode, resolved_ship_mode};
 
+// Entry points a shipped build reaches only through `exec`; fixtures drive them directly.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use delivery_attention::{delivery_attention, delivery_attention_map};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use exec::{
+    replay_job_run, replay_job_run_with_claim, run_job_v2_from_yaml, submit_replay_run,
+};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use pilot_submit::submit_explicit_task_pilot;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use pipeline::auto_drain_submission_receipt;
@@ -383,18 +402,6 @@ pub use pipeline::{
     WorkerReapPhase, install_worker_reap_hook, pipeline_worker_observer_completed,
     pipeline_workers_spawned,
 };
-// Entry points a shipped build reaches only through `exec`; fixtures drive them directly.
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
-pub use delivery_attention::{delivery_attention, delivery_attention_map};
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
-pub use exec::{
-    replay_job_run, replay_job_run_with_claim, run_job_v2_from_yaml, submit_replay_run,
-};
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
-pub use pilot_submit::submit_explicit_task_pilot;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use pr_repair::{start_task_pr_auto_fix, task_pr_auto_fix_readiness};
@@ -564,7 +571,7 @@ pub(crate) fn stamp_run_starter(
         actor.routine = Some(name.clone());
         Box::new(actor)
     } else {
-        crate::app::task::current_task_write_provenance()
+        current_task_write_provenance()
             .and_then(|provenance| provenance.actor)
             .unwrap_or_else(|| Box::new(local_actor()))
     };

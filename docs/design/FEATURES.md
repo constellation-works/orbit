@@ -12,7 +12,7 @@ Where each feature in `docs/design/` stands, from the `stage` and `next` fields 
 entry doc. Stages run idea, designing, building, shipped, with parked for work on hold.
 Live task progress is in Orbit; this board records what the feature lead last set.
 
-### Building (16)
+### Building (18)
 
 | Feature | Next | Lead |
 | --- | --- | --- |
@@ -21,7 +21,7 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Claude Code Mod](./claude-code-mod/1_overview.md) | Trial peer-message links in Claude Code [ORB-28918] | claude |
 | [Condition Triggers](./condition-triggers/1_overview.md) | File phase 3: host scope and notifications | claude |
 | [Experiments](./experiments/1_overview.md) | The horizon decision-channel step remains unfiled | claude |
-| [Friction](./friction/1_overview.md) | Finish ORB-31589 (canonical references), then approve ORB-31590 (shared listing and rates). | codex |
+| [Friction](./friction/1_overview.md) | Confirm rollout status and stage with the feature lead. | codex |
 | [GitHub App Auth](./github-app-auth/1_overview.md) | Verify installation authentication for gh before adding network Git and task publication | claude |
 | [Model Ranking](./model-ranking/1_overview.md) | R4 has no open task (ORB-23305 rejected): file the freeze and 4-week shadow run | claude |
 | [Operations as Data](./operations-as-data/1_overview.md) | Audit friction warnings, then refuse unknown fields: ORB-31428 | claude |
@@ -29,26 +29,13 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Pilot Notes](./pilot-notes/1_overview.md) | Task-pilot stays owner-side; no claimed note capture [ORB-29590] | claude |
 | [Process Inventory](./process-inventory/1_overview.md) | Slice 2: the endpoint table, with the dashboard server recording its listeners | claude |
 | [Resident Orchestrator](./resident-orchestrator/1_overview.md) | Re-file slice 10 pilot (ORB-21251 archived) once mandate, authority grant & manager are ready | claude |
+| [Run execution boundaries](./run-execution/1_overview.md) | Write run state in one transaction (ORB-39868), then settle recovery the same way (ORB-39865). | codex |
 | [Script Steps](./script-steps/1_overview.md) | File the explicit script_grant raise surface for orbit-office proposals (phase 4 part; unfiled) | claude |
 | [Standing Drain](./standing-drain/1_overview.md) | Phases 1 (intent and surfaces) and 2 (the opt-in keeper) are built; enabling the keeper is Daniel's; next is the deploy hold, ORB-25992 | claude |
 | [SQLite task store](./task-store-sqlite/1_overview.md) | ORB-28173: resolve access, confirmation and restore gaps; verify managed access | codex |
+| [VCS domains](./vcs-domain/1_overview.md) | Move landing under delivery and remove its direct Git calls (ORB-39854). | codex |
 
-### Designing (10)
-
-| Feature | Next | Lead |
-| --- | --- | --- |
-| [Cloud Dispatch](./cloud-dispatch/1_overview.md) | Review the Copilot existing-PR recovery companion; the Claude phase 0 spike remains pending | claude |
-| [Context Index](./context-index/1_overview.md) | Decide from the [ORB-24866] to [ORB-24901] measurements whether to file §13 tasks 1–5 in ws_orbit-graph | claude |
-| [Eval Harness](./eval-harness/1_overview.md) | Daniel accepted every recommendation in 2_design.md §14; file build-order tasks 1 to 5 once he names the Q7 spend cap and confirms the Q2 box | claude |
-| [Host Job Identity](./host-job-identity/1_overview.md) | The design owner reviews the draft and records approval on ORB-33904 before implementation. | daniel |
-| [Operator Command Form](./operator-command-form/1_overview.md) | Operator reviews and approves the design (ORB-33886) before any implementation is filed. | gemini |
-| [Orbit Hooks](./orbit-hook/1_overview.md) | Approve ORB-31611 (hook registry) once the blocking task-store migration is promoted. | codex |
-| [Owner Failover](./owner-failover/1_overview.md) | Daniel reviews the proposal and answers its open questions | claude |
-| [Signal Acknowledgement](./signal-acknowledgement/1_overview.md) | Daniel promotes ORB-27754 from someday to start phase 1; phases 2 and 3 are unfiled | claude |
-| [Symbol Risk Index](./symbol-risk-index/1_overview.md) | Daniel reviews this overview and 2_design.md; implementation tasks are filed after acceptance | claude |
-| [Task Risk](./task-risk/1_overview.md) | Review estimands and evidence prerequisites before authorizing implementation. | codex |
-
-### Shipped (44)
+### Shipped (43)
 
 | Feature | Next | Lead |
 | --- | --- | --- |
@@ -70,7 +57,7 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Granted Tools](./granted-tools/1_overview.md) | — | claude |
 | [Host onboarding](./host-onboarding/1_overview.md) | — | claude |
 | [Host Registry](./host-registry/1_overview.md) | — | codex |
-| [Human Decision Channel](./human-decision-channel/1_overview.md) | File notification and full-routing implementation slices. | claude |
+| [Human Decision Channel](./human-decision-channel/1_overview.md) | Deliver decision-mail rendering (§12.11 slice 5) and first downstream adoption (slice 6). | claude |
 | [Orbit MCP](./mcp-bridge/1_overview.md) | — | codex |
 | [MCP Session Context](./mcp-session-context/1_overview.md) | — | codex |
 | [Mid-Run Operator Steering](./mid-run-steering/1_overview.md) | — | codex |
@@ -82,7 +69,6 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Policy & Sandboxing](./policy-sandbox/1_overview.md) | Operator reviews the restricted reads and network proposal (specs/restricted-access.md) | claude |
 | [Process Supervision](./process-supervision/1_overview.md) | — | claude |
 | [Remote Access](./remote-access/1_overview.md) | — | codex |
-| [Resident Consensus](./resident-consensus/1_overview.md) | Measure whether disputes and elections are used; the operator turns off the one shadow setting (`consensus.shadow`) once the agreement figures satisfy them. | claude |
 | [Review Gate](./review-gate/1_overview.md) | Remove the legacy selective fields after 2026-12-08 | codex |
 | [Routines](./routines/1_overview.md) | — | claude |
 | [Scheduled Tasks](./scheduled-tasks/1_overview.md) | Consumer calendar and Schedule picker in orbit-office | claude |
@@ -97,28 +83,34 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [User Interface](./user-interface/1_overview.md) | File compact viewports phase 4, scope selects in the header at wide (no task yet) | gemini |
 | [Workspace Rename](./workspace-rename/1_overview.md) | — | daniel |
 
-### Parked (3)
-
-| Feature | Next | Lead |
-| --- | --- | --- |
-| [Conflict Budget](./conflict-budget/1_overview.md) | Parked for free time (Daniel, 2026-11-02); on pickup settle open questions, file phase 1 | claude |
-| [Path Leases](./path-leases/1_overview.md) | Restore the config keys, CLI and MCP tools withdrawn in ORB-22808 before any host enables leases | claude |
-| [Performance admission](./performance-admission/1_overview.md) | Not pursued 2026-12-05. STD-15 governs; each repository sets its own budget. | codex |
-
 ### Archived
 
 | Feature |
 | --- |
 | [Application Approvals](./_archived/application-approvals/1_overview.md) |
+| [Cloud Dispatch](./_archived/cloud-dispatch/1_overview.md) |
+| [Conflict Budget](./_archived/conflict-budget/1_overview.md) |
+| [Context Index](./_archived/context-index/1_overview.md) |
 | [Corpus Issue Recency](./_archived/corpus-issue-recency/1_overview.md) |
 | [Crew Ladder](./_archived/crew-ladder/1_scope.md) |
 | [Crew Memory](./_archived/crew-memory/1_overview.md) |
 | [Crew Performance](./_archived/crew-performance/1_scope.md) |
 | [Decision Assistance](./_archived/decision-assistance/1_scope.md) |
+| [Eval Harness](./_archived/eval-harness/1_overview.md) |
 | [Explore Brief](./_archived/explore-brief/1_scope.md) |
 | [Finding Verification](./_archived/finding-verification/1_overview.md) |
 | [Hidden Acceptance](./_archived/hidden-acceptance/1_scope.md) |
+| [Host Job Identity](./_archived/host-job-identity/1_overview.md) |
+| [Operator Command Form](./_archived/operator-command-form/1_overview.md) |
+| [Orbit Hooks](./_archived/orbit-hook/1_overview.md) |
+| [Owner Failover](./_archived/owner-failover/1_overview.md) |
+| [Path Leases](./_archived/path-leases/1_overview.md) |
+| [Performance admission](./_archived/performance-admission/1_overview.md) |
 | [Project Learnings](./_archived/project-learnings/1_overview.md) |
+| [Resident Consensus](./_archived/resident-consensus/1_overview.md) |
+| [Signal Acknowledgement](./_archived/signal-acknowledgement/1_overview.md) |
+| [Symbol Risk Index](./_archived/symbol-risk-index/1_overview.md) |
+| [Task Risk](./_archived/task-risk/1_overview.md) |
 | [Ux Rules](./_archived/ux-rules/1_scope.md) |
 | [Visual Review](./_archived/visual-review/1_scope.md) |
 | [Web Terminal](./_archived/web-terminal/1_scope.md) |

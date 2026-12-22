@@ -89,6 +89,144 @@ fn admitted_scope_and_complexity_edits_preserve_execution_identity() {
     assert_eq!(redraws(&workspace, &task), 0);
 }
 
+/// A linked failure and an unlinked terminal selection both retain their
+/// delivery evidence while a later assessment moves future work to a new tier.
+#[test]
+fn only_released_deliveries_redraw() {
+    if !isolated("task_pilot::crew_selection::admitted_scope::only_released_deliveries_redraw") {
+        return;
+    }
+    use orbit_engine::{RunLifecycle, TaskAutomationUpdate};
+    use orbit_types::workflow::JobRunState;
+
+    for (linked, same_member, terminal) in [
+        (false, false, JobRunState::Failed),
+        (true, false, JobRunState::Failed),
+        (true, true, JobRunState::Failed),
+        (true, false, JobRunState::Held),
+        (true, false, JobRunState::Interrupted),
+        (false, false, JobRunState::Cancelled),
+    ] {
+        let mut workspace = workspace();
+        if same_member {
+            let config = workspace.repo.join(".orbit/config.toml");
+            let text = std::fs::read_to_string(&config).unwrap();
+            std::fs::write(
+                config,
+                text.replace(
+                    "hard_complexity_crews = [\"hard_lane\"]",
+                    "hard_complexity_crews = [\"low_lane\"]",
+                ),
+            )
+            .unwrap();
+            workspace.runtime = runtime_at(
+                &workspace.runtime.base().global_root(),
+                &workspace.repo.join(".orbit"),
+            );
+        }
+        let task = task(&workspace, false);
+        install_delivery_job(&workspace);
+        let worker = hold_delivery_worker();
+        let run = orbit_core::app::run::submit_pipeline_run(
+            &workspace.runtime,
+            "task_local_pipeline",
+            json!({"task_id": task.id}),
+            None,
+            Some("fixture"),
+        )
+        .unwrap();
+        worker.wait_for_reap();
+        if linked {
+            orbit_core::test_support::EngineHost::new(&workspace.runtime)
+                .apply_task_automation_update(
+                    &task.id,
+                    TaskAutomationUpdate {
+                        job_run_id: Some(run.run_id.clone()),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        }
+        let history = workspace
+            .jobs
+            .get_job_run(&run.run_id)
+            .unwrap()
+            .unwrap()
+            .input;
+        workspace
+            .jobs
+            .mark_job_run_running(&run.run_id, chrono::Utc::now(), std::process::id())
+            .unwrap();
+        workspace
+            .jobs
+            .finalize_job_run(&run.run_id, terminal, chrono::Utc::now(), None)
+            .unwrap();
+        drop(worker);
+        let read = || task::get_task(workspace.runtime.stored(), &task.id).unwrap();
+        let prior = read();
+        if terminal == JobRunState::Cancelled {
+            // A separate reservation can outlive the delivery that selected
+            // the old crew. No running job or linked id protects this case.
+            let reserved = orbit_core::app::run::reserve_task_locks(
+                &workspace.runtime,
+                json!({"task_ids": [task.id], "ttl_seconds": 600}),
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            assert_eq!(reserved["reserved"], true, "{reserved}");
+        }
+        assess(&workspace, &prior, TaskComplexity::Hard);
+        let next = read();
+        if terminal != JobRunState::Failed {
+            assert_eq!(next.crew, prior.crew);
+            assert_eq!(next.crew_source, prior.crew_source);
+            assert_eq!(redraws(&workspace, &task), 0);
+            continue;
+        }
+        let expected = if same_member { "low_lane" } else { "hard_lane" };
+        assert_eq!(next.crew.as_deref(), Some(expected));
+        orbit_core::unit::crew_pool::backfill_admitted_task_crews(workspace.runtime.stored())
+            .unwrap();
+        assert_eq!(read().crew, next.crew);
+        assert_eq!(next.crew_source.as_ref().unwrap().to_string(), "pool:hard");
+        assert_eq!(next.job_run_id, prior.job_run_id);
+        assess(&workspace, &next, TaskComplexity::Hard);
+        assert_eq!(redraws(&workspace, &task), 1);
+        let lowered = task::update_task_with_identity(
+            &workspace.runtime,
+            &task.id,
+            TaskUpdateParams {
+                complexity: Some(TaskComplexity::Low),
+                ..Default::default()
+            },
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(lowered.crew.as_deref(), Some("low_lane"));
+        assert_eq!(redraws(&workspace, &task), 2);
+        assert_eq!(
+            workspace
+                .jobs
+                .get_job_run(&run.run_id)
+                .unwrap()
+                .unwrap()
+                .input,
+            history
+        );
+        assert_eq!(
+            workspace
+                .jobs
+                .list_job_runs("task_local_pipeline")
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+}
+
 fn install_delivery_job(workspace: &Workspace) {
     let jobs = workspace
         .runtime

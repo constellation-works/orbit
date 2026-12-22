@@ -106,8 +106,10 @@ Rights include `dispatch`, `promote`, `merge`, `plugin_upgrade`, `refresh`,
 than the right reads a mandate that holds it as an unknown right and refuses it; adding a right is
 additive, not a breaking change, and a mandate without it reads the same on either binary.
 Releases, tags, publishing, host changes and secrets are not rights; they are not grantable to a
-resident in v1. Configuration edits are grantable only as `config`: one key at a time, never a key
-on the floor.
+resident in v1. The `config` right still parses in older authority records but grants nothing and
+reaches no tool. On the live home-broker route, a direct `orbit.config.set` call with an explicit
+workspace outside the mandate is refused as `resident_scope_refused`; a covered or omitted
+workspace selector reaches the act route and is refused as `resident_act_route`.
 
 ### Rights → tools
 
@@ -122,11 +124,11 @@ on the floor.
 | `archive_superseded` | `orbit.task.update` to `archived` with `archive_superseded` naming the superseding commit on the base branch or `done` task and the reason as `note`, for a `proposed`, `backlog` or `blocked` task the base branch already resolved [ORB-34718] (see [Archiving superseded work](#archiving-superseded-work)); no other tool. A cycle without it is refused any move to `archived` |
 | `plugin_upgrade` | none yet: no builtin tool installs or upgrades a plugin |
 | `refresh` | `orbit.workflow` action `refresh` [ORB-26834] (conflict-free base-branch merge commit into a held or review delivery pull request head, starting its required checks; lands nothing) |
-| `answer_triage` | brokered `orbit.decision.answer` for a block-triage request final recovery raised with no human action, whose request risk tier (the highest risk across offered answers) and recommended answer risk are `routine` or `reversible`, and whose recommended answer does not archive, reject or land the task; answer only with `recommended`. A non-recommended archive option is reversible and does not block `answer_triage` or `resume_delivery`; a higher-risk offered answer raises the request risk tier and still blocks both. The answer's writer is the run's agent identity and its provenance is `resident <action key>`, so it never reads as a human's or enters the decision corpus. The other brokered answer path is for seated peers reading a leader request ([reader design](../../resident-consensus/2_design.md#5-the-reader)) |
+| `answer_triage` | brokered `orbit.decision.answer` for a block-triage request final recovery raised with no human action, whose request risk tier (the highest risk across offered answers) and recommended answer risk are `routine` or `reversible`, and whose recommended answer does not archive, reject or land the task; answer only with `recommended`. A non-recommended archive option is reversible and does not block `answer_triage` or `resume_delivery`; a higher-risk offered answer raises the request risk tier and still blocks both. The answer's writer is the run's agent identity and its provenance is `resident <action key>`, so it never reads as a human's or enters the decision corpus. |
 | `recover` | `orbit.task.recover` action `resume_delivery` [ORB-26835] (starts a review-only recovery leaf for a preserved candidate, or continues an unchanged PR completion after a verified GitHub core quota reset); `orbit.drain.claims` (the owner's claim inspection, read in covered workspaces) and `orbit.task.recover` action `recover_claim` for an abandoned claim in the mandate's own workspace (see [Claim recovery](#claim-recovery)) [ORB-30761] |
-| `jobs` | In a covered workspace on the owner host, use `orbit.pipeline.invoke` to submit a directly runnable catalog job, or `orbit.pipeline.cancel` with `run_id` and `confirm: true` to cancel a run. Resident cycle and drain jobs are reserved. The shipped consensus lists hold `store_gc_pipeline` invocations for leader approval and place other job calls in `no_approval`. |
-| `auto_task` | A recognized `auto_task` right authorizes `orbit.auto_task.add` to create an auto-task definition or `orbit.auto_task.update` to edit one in a covered workspace on the owner host. A cycle call reaches the broker only when the activity's tool policy admits it; when admitted, the definition write follows any required approval. Neither operation mints a task. Both default to `leader_approval`. |
-| `config` | In a covered workspace on the owner host, use `orbit.config.set` with `key` as a plain dotted string and `value` and `old_value` each as JSON text (`old_value` is `null` for an unset key) to set one key in that workspace's `config.toml`. `old_value` is a binding: when the key's effective value is no longer it, the call is refused as `consensus_lapsed`, and a held approval lapses the same way. A binding to another workspace also lapses when that workspace can no longer be resolved or read. A key under `consensus`, `acts`, `resident.seats`, `resident.default_rights` or `resident.keeper`, or a credential key, is refused as `resident_config_floor` whatever the mandate's rights and whatever the consensus lists say. The shipped consensus list is `leader_approval`, so the call is held until a reader approves it. |
+| `jobs` | In a covered workspace on the owner host, use `orbit.pipeline.invoke` to submit a directly runnable catalog job (other than `store_gc_pipeline`), or `orbit.pipeline.cancel` with `run_id` and `confirm: true` to cancel a run. Resident cycle and drain jobs are reserved. A direct `orbit.pipeline.invoke` of `store_gc_pipeline` from a live cycle is refused (`capability_denied` without `jobs`; `resident_act_route` on the home broker once earlier checks pass); raise it as an `orbit` act instead. |
+| `auto_task` | The `auto_task` right is retired: it still parses in older authority records but grants nothing and reaches no tool. A resident cycle does not call `orbit.auto_task.add` or `orbit.auto_task.update` itself. On the live home-broker route, an explicit workspace outside the mandate is refused as `resident_scope_refused`; a covered or omitted selector reaches the act route and is refused as `resident_act_route`. The cycle raises the definition write as an `orbit` act instead. Orbit runs the approved call itself, so the resident does not repeat it. Neither operation mints a task. |
+| `config` | The `config` right is retired: it still parses in older authority records but grants nothing and reaches no tool. On the live home-broker route, an explicit workspace outside the mandate is refused as `resident_scope_refused`; a covered or omitted selector reaches the act route and is refused as `resident_act_route`. To request a configuration write, the cycle raises it as an `orbit` act through `orbit.decision` action `raise`; the raise needs no right, and Orbit runs the approved call itself. |
 
 A held proposal must be a bug, refactor or chore with a current pilot
 assessment free of holds and warnings. The `breaking-change`, `design` and
@@ -257,14 +259,20 @@ cycle sends the same reason and replays its receipt; a replay's `liveness` repor
 current state, not the evidence of the first recovery. See
 [Recover also frees an abandoned drain claim](../4_decisions.md#recover-also-frees-an-abandoned-drain-claim).
 
-Friction updates and the brokered writes of `recover` (`resume_delivery`), `jobs`
-(`orbit.pipeline.invoke`, `orbit.pipeline.cancel`), `config` (`orbit.config.set`) and
-`auto_task` (`orbit.auto_task.add`, `orbit.auto_task.update`) may write in another catalog
-workspace on the same host. Friction update needs no right and is not brokered; the other
-four go through the run's authenticated broker. The guard verifies the live cycle on the
-mandate's home workspace, refuses an uncovered target as `resident_scope_refused` before
-the target is written, and records its `resident:<mandate>:<cycle>:<n>` row on the home
-mandate's action ledger. Every other write stays in the mandate's own workspace.
+Friction updates and the brokered writes of `recover` (`resume_delivery`) and `jobs`
+(`orbit.pipeline.invoke`, `orbit.pipeline.cancel`) may write in another catalog workspace on
+the same host. Friction update needs no right and is not brokered; the other three go through
+the run's authenticated broker. The `config` and `auto_task` rights are retired and do not
+authorize direct `orbit.config.set`, `orbit.auto_task.add` or `orbit.auto_task.update` calls.
+A direct call whose input names a workspace outside the mandate is refused as
+`resident_scope_refused`; the same call with no workspace or a covered workspace is refused
+as `resident_act_route`. The cycle
+raises a configuration or auto-task definition write as an `orbit` act, and Orbit runs the
+approved call itself. For brokered calls with a covered-workspace target, the guard verifies
+the live cycle on the mandate's home workspace, refuses an uncovered target as
+`resident_scope_refused` before the target is written, and records its
+`resident:<mandate>:<cycle>:<n>` row on the home mandate's action ledger. Every other write
+stays in the mandate's own workspace.
 
 ### Accepting a shortfall
 
@@ -356,14 +364,19 @@ A binary older than this right refuses a mandate that holds it as an unknown rig
   Any MCP session, even one served `--operator`, is a relay and takes the next path.
 - **Any other caller.** Writes nothing to the authority. It raises one decision request on the
   `resident_authority` gate, bound to the authority's current revision (the stale guard), with:
-  - `question`: "Grant <rights> in <workspaces> to the resident for <task>?"
+  - `question`: "Grant <newly effective scope> to the resident for <task>?", naming every newly
+    right/workspace combination the stored authority can permit (added rights across all resulting
+    stored workspaces, including those currently outside the mandate, plus existing rights in newly
+    added workspaces)
   - the `quote`, verbatim (required, at most 2000 characters), and the relaying session (crew,
     model, session id);
   - answers `grant` and `reject`.
 
   Answering `grant` as the human applies exactly the requested addition with `via: decision:<id>`.
   `reject`, expiry or an intervening authority change supersedes it, and nothing changes. An open
-  request for the same addition is reused, not duplicated. The request rides beside other decision
+  request for the same addition, authority revision and disclosed scope is reused, not duplicated.
+  A persisted request whose question does not disclose the full stored scope cannot be granted;
+  reject it and request approval again. The request rides beside other decision
   requests on the task (neither supersedes the other), and precedent and the decision model never
   answer it: both answers are authority-tier.
 - Refused: a right outside the enum, a workspace the mandate does not list, a workspace that is
@@ -423,5 +436,6 @@ Designed by claude (claude-opus-5-5) for [ORB-21229]; built by [ORB-21242].
 - [ORB-30761] — let a cycle holding `recover` read `orbit.drain.claims` and recover an expired claim with no live run
 - [ORB-34717] — add the `accept_shortfall` right to complete a landed task held in review on partly met criteria
 - [ORB-34718] — add the `archive_superseded` right to archive a queued task the base branch already resolved, with recorded evidence
+- [ORB-38938] — removed resident consensus and routed `store_gc_pipeline`, `config` and `auto_task` writes through acts
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

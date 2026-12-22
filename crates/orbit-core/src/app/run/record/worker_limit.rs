@@ -28,6 +28,7 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 
 use super::state_write::terminal_run_error;
+use crate::app::run::resolved_job_spec;
 use crate::runtime::Host;
 use crate::runtime::Stored;
 
@@ -362,7 +363,7 @@ pub(super) fn submitted_max_active_leaf_runs(rt: &Host, run: &JobRun) -> Result<
     {
         return Ok(submitted);
     }
-    Ok(crate::app::run::resolved_job_spec(rt, &run.job_id)?
+    Ok(resolved_job_spec(rt, &run.job_id)?
         .default_input
         .as_ref()
         .and_then(|input| input.get("max_active_leaf_runs"))

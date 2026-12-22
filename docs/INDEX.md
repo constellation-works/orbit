@@ -71,7 +71,6 @@ Code map of the current tree: end-to-end data flow, store and federation, surfac
 | --- | --- |
 | [Orbit architecture — code map](./architecture/README.md) | Orbit code map: end-to-end data flow, store and federation, MCP and dashboard surfaces, and per-crate pages. |
 | [orbit-agent](./architecture/orbit-agent.md) | Architecture map for orbit-agent: what it owns, main modules, dependencies and entry points. |
-| [orbit-auth](./architecture/orbit-auth.md) | Architecture map for orbit-auth: what it owns, main modules, dependencies and entry points. |
 | [orbit-automation](./architecture/orbit-automation.md) | Architecture map for orbit-automation: what it owns, main modules, dependencies and entry points. |
 | [orbit-cli](./architecture/orbit-cli.md) | Architecture map for orbit-cli: what it owns, main modules, dependencies and entry points. |
 | [orbit-clock](./architecture/orbit-clock.md) | Architecture map for orbit-clock: what it owns, main modules, dependencies and entry points. |
@@ -97,7 +96,10 @@ Code map of the current tree: end-to-end data flow, store and federation, surfac
 | --- | --- |
 | [Reusable design patterns](./design-patterns/README.md) | Reusable implementation patterns, listed by the problem they help solve. |
 | [Command Pattern](./design-patterns/command.md) | Command Pattern |
+| [Composition root](./design-patterns/composition_root.md) | Choose implementations and lifetimes where the application assembles an operation. |
+| [Dependency injection](./design-patterns/dependency_injection.md) | Give an operation the capabilities it uses and pass request data separately. |
 | [Crate-Boundary Error Translation](./design-patterns/error_translation.md) | Crate-Boundary Error Translation |
+| [Module hierarchy and public interfaces](./design-patterns/module_hierarchy.md) | Keep public paths predictable by exposing each subject through its owning parent. |
 | [Newtype Wrapper](./design-patterns/newtype.md) | Newtype Wrapper |
 | [RAII Guard Pattern](./design-patterns/raii_guard.md) | RAII Guard Pattern |
 | [Task/Reservation Commit Boundary](./design-patterns/task_commit_boundary.md) | Task/Reservation Commit Boundary |
@@ -114,7 +116,6 @@ These records describe evidence at the recorded commit or date; they do not cert
 | [CLI command evidence](./agents/records/qa/cli-command-evidence.md) | Evidence of which CLI commands have an observed, isolated passing process case, and which are excluded. |
 | [Orbit desktop control-center validation](./agents/records/qa/mcp-apps-probe.md) | Validation record for the desktop control-center MCP App and its resource contract. |
 | [MCP behavioral evidence](./agents/records/qa/mcp-tool-evidence.md) | Behavioral evidence matrix for the advertised MCP tools and their verified limits. |
-| [Path-lease listener sudo on a disposable host](./agents/records/qa/path-leases-listener-sudo.md) | Disposable-guest recipe: a warmed sudo timestamp lets a noninteractive child become the listener user, and timestamp_timeout=0 denies that child. |
 | [Shipped workflow evidence](./agents/records/qa/workflow-evidence.md) | Evidence map for shipped Orbit jobs and the coverage boundaries of their named tests. |
 
 ## Runbooks
@@ -151,7 +152,7 @@ CLI behavior, state layout, or recovery semantics change.
 | [Recover tasks held for a red base, provider, or forge](./runbooks/RB-30-environment-and-provider-holds.md) | Handle tasks and deliveries held by a red base branch, a provider failure, a provider usage limit, or transient forge push refusals. |
 | [Recover tasks held for owner sign-off, blockers, or landing review](./runbooks/RB-31-operator-decision-holds.md) | Resolve tasks held for owner sign-off, blocked by an implementer-declared blocker, or held at the landing review gate. |
 | [Recover an unwatched, conflicting, or red delivery pull request](./runbooks/RB-32-unwatched-delivery-prs.md) | Adopt a delivery leaf that died after opening its pull request and repair a conflicting or red pull request no live run is watching. |
-| [Settle or merge an orphaned delivery pull request](./runbooks/RB-33-settle-merged-delivery-prs.md) | Settle a delivery pull request merged outside Orbit, auto-land a green pull request nobody is left to merge, and settle revoked or recovered claimed handoffs. |
+| [Settle or merge an orphaned delivery pull request](./runbooks/RB-33-settle-merged-delivery-prs.md) | Settle a delivery pull request merged outside Orbit, link a pull request opened by hand, auto-land a green pull request nobody is left to merge, and settle revoked or recovered claimed handoffs. |
 | [Set Up an Owner and Its Followers for a Distributed Drain](./runbooks/RB-35-distributed-drain-setup.md) | Set up a distributed drain: keep one owner, register followers as replicas, transfer tasks, open SSH owner access, probe the owner, verify the setup and roll it back. |
 | [Inspect Hosts Before Changing a Distributed Drain](./runbooks/RB-36-distributed-drain-inspection.md) | Inspect every host of a distributed drain before changing it: versions, roles, review crews, validation commands, operating systems, browser kits and the owner holds that keep tasks off a follower. |
 | [Start and Run a Follower's Pull Drain](./runbooks/RB-37-follower-drain.md) | Start a follower's pull drain and read what it claims, runs, hands back and settles with the owner. |

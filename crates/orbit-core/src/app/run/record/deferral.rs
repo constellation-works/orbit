@@ -60,6 +60,7 @@ pub(crate) fn record_held_deferral(
         | HeldFailure::ProviderRefusal
         | HeldFailure::UpgradePending
         | HeldFailure::GitObjectLinkEscape
+        | HeldFailure::SourceInspectionFetchTimeout
         | HeldFailure::FootprintUnavailable),
     ) = held
     {

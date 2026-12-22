@@ -11,7 +11,10 @@ use std::collections::BTreeSet;
 
 use super::prose::{invocation_states_credential_free_run, names_mcp_transport};
 use super::sign_off::requires_owner_sign_off;
+use crate::app::port::TaskJob;
 use crate::app::task::TaskDispatchPort;
+use crate::app::task::pilot::feasibility::instruction_digest;
+use crate::app::task::pilot::feasibility_rules_digest;
 use crate::app::task::pilot::{OperatorValidationRequirement, operator_validation_requirements};
 use crate::app::task::validation_tool::{
     names_tool, positive_sentences_with_raw, sentence_requires_tool_invocation,
@@ -67,9 +70,7 @@ pub(in crate::app::task::pilot) struct ImplementationLane {
 
 impl ImplementationLane {
     pub(in crate::app::task::pilot) fn resolve(runtime: &Run) -> Self {
-        let activity = crate::app::port::TaskJob(runtime)
-            .implementer_activity_name()
-            .to_string();
+        let activity = TaskJob(runtime).implementer_activity_name().to_string();
         let mut registered = runtime.host().allowlist_known_tool_names();
         registered.sort();
 
@@ -88,14 +89,12 @@ impl ImplementationLane {
             .and_then(|catalog| catalog.get("task_pilot"))
         {
             Some(activity) => match &activity.spec {
-                ActivityV2Spec::AgentLoop(spec) => {
-                    crate::app::task::pilot::feasibility::instruction_digest(&spec.instruction)
-                }
+                ActivityV2Spec::AgentLoop(spec) => instruction_digest(&spec.instruction),
                 ActivityV2Spec::Deterministic(_) => None,
             },
             // Native prepare/apply callers may have no pilot activity in the
             // catalog. A managed pilot cannot dispatch in that case.
-            None => Some(crate::app::task::pilot::feasibility_rules_digest().to_string()),
+            None => Some(feasibility_rules_digest().to_string()),
         };
         let policy = catalog.and_then(|catalog| match &catalog.get(activity.as_str())?.spec {
             ActivityV2Spec::AgentLoop(spec) => Some(match &spec.tool_disallow_list {
@@ -188,8 +187,8 @@ impl ImplementationLane {
 
         let mut findings = Findings::default();
         for tool in &task.required_tools {
-            if let Some(message) = crate::app::port::TaskJob(runtime)
-                .unliftable_implementer_requirement(&self.disallow_list, tool)
+            if let Some(message) =
+                TaskJob(runtime).unliftable_implementer_requirement(&self.disallow_list, tool)
             {
                 findings.push(message);
                 if findings.is_full() {

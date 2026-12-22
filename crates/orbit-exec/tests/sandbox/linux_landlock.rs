@@ -6,12 +6,14 @@
 
 //! Kernel-level behavior of the explicit Landlock boundary used by plugin backends.
 
+use orbit_common::OrbitError;
 use orbit_exec::{
     EnvironmentMode, ExecRequest, LandlockBoundary, NETWORK_LANDLOCK_ABI, StdinMode,
     WRITE_LANDLOCK_ABI, grants_read, linux_landlock_boundary_grants, probe_landlock,
     spawn_under_linux_landlock_boundary,
 };
 use std::fs;
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
 struct Fixture {
@@ -829,4 +831,249 @@ fn a_host_only_wildcard_exclusion_is_carved_out_of_the_tool_state_grants() {
     .assert_withheld("VAULT_SENTINEL");
     spawn_bounded(&fixture, &boundary, &format!("cat {}", sibling.display()))
         .assert_returned("TOOL_SIBLING_SENTINEL");
+}
+
+/// A wildcard read exclusion written through a symbolic link must be resolved
+/// physically before the overlap check against granted roots and before glob
+/// expansion, so its existing matches are carved out while siblings stay
+/// readable.
+#[test]
+fn a_wildcard_read_exclusion_through_a_symlink_prefix_is_carved() {
+    let fixture = Fixture::new();
+    let real_root = fixture.root().join("real");
+    let link_root = fixture.root().join("link");
+    let secrets = real_root.join("secrets");
+    let vault = real_root.join("vault-a");
+    let public = real_root.join("public");
+    fs::create_dir_all(&secrets).expect("create secrets");
+    fs::create_dir_all(&vault).expect("create vault");
+    fs::create_dir_all(&public).expect("create public");
+
+    let secret_env = secrets.join("token.env");
+    let secret_note = secrets.join("notes.txt");
+    let vault_key = vault.join("key");
+    let public_file = public.join("readme.txt");
+    fs::write(&secret_env, "SECRET_TOKEN").expect("write secret env");
+    fs::write(&secret_note, "NOTES").expect("write secret notes");
+    fs::write(&vault_key, "VAULT_KEY").expect("write vault key");
+    fs::write(&public_file, "PUBLIC").expect("write public");
+    symlink(&real_root, &link_root).expect("symlink root");
+
+    let boundary = LandlockBoundary {
+        read: vec![real_root.clone()],
+        read_exclusions: vec![
+            format!("{}/secrets/*.env", link_root.display()),
+            format!("{}/vault*/**", link_root.display()),
+        ],
+        ..LandlockBoundary::default()
+    };
+    let grants = linux_landlock_boundary_grants(
+        &orbit_common::Env::capture(),
+        &fixture_request(&fixture),
+        &boundary,
+    )
+    .expect("compile boundary");
+
+    assert!(
+        !grants_read(&grants, &secret_env),
+        "symlink-prefixed wildcard exclusion must carve matched file: {grants:?}"
+    );
+    assert!(
+        !grants_read(&grants, &vault_key),
+        "symlink-prefixed wildcard subtree exclusion must carve matched subtree: {grants:?}"
+    );
+    assert!(
+        grants_read(&grants, &secret_note),
+        "unmatched sibling in the same directory stays readable: {grants:?}"
+    );
+    assert!(
+        grants_read(&grants, &public_file),
+        "unrelated directory stays readable: {grants:?}"
+    );
+}
+
+/// A wildcard read exclusion beneath a regular file has no descendants to
+/// carve, so it must not prevent the remaining boundary grants from compiling.
+#[test]
+fn a_wildcard_read_exclusion_beneath_a_regular_file_has_no_matches() {
+    let fixture = Fixture::new();
+    let regular_file = fixture.write("regular-file", "FILE");
+    let unrelated = fixture.write("unrelated.txt", "UNRELATED");
+    let boundary = LandlockBoundary {
+        read: vec![fixture.root()],
+        read_exclusions: vec![format!("{}/missing/*.env", regular_file.display())],
+        ..LandlockBoundary::default()
+    };
+
+    let grants = linux_landlock_boundary_grants(
+        &orbit_common::Env::capture(),
+        &fixture_request(&fixture),
+        &boundary,
+    )
+    .expect("a wildcard below a regular file has no matches");
+
+    assert!(
+        grants_read(&grants, &unrelated),
+        "an unrelated file under the granted root stays readable: {grants:?}"
+    );
+}
+
+/// A wildcard exclusion with an unresolvable directory still fails closed.
+#[test]
+fn a_wildcard_read_exclusion_beneath_a_symlink_loop_is_refused() {
+    let fixture = Fixture::new();
+    let loop_path = fixture.root().join("loop");
+    symlink("loop", &loop_path).expect("create symlink loop");
+    let boundary = LandlockBoundary {
+        read: vec![fixture.root()],
+        read_exclusions: vec![format!("{}/*.env", loop_path.display())],
+        ..LandlockBoundary::default()
+    };
+
+    let error = linux_landlock_boundary_grants(
+        &orbit_common::Env::capture(),
+        &fixture_request(&fixture),
+        &boundary,
+    )
+    .expect_err("an unresolved wildcard directory must be refused");
+
+    assert!(
+        matches!(error, OrbitError::InvalidInput(_)),
+        "expected InvalidInput for the symlink loop, got: {error:?}"
+    );
+    assert!(
+        error.to_string().contains("must resolve canonically"),
+        "the error should preserve the canonicalization failure: {error}"
+    );
+}
+
+/// A wildcard exclusion whose prefix has no `/` before its first wildcard
+/// must be refused with a typed error instead of panicking.
+#[test]
+fn a_wildcard_read_exclusion_without_slash_before_wildcard_is_refused() {
+    let fixture = Fixture::new();
+    let request = fixture_request(&fixture);
+    for rule in ["*.env", "dir*.env"] {
+        let boundary = LandlockBoundary {
+            read_exclusions: vec![rule.to_string()],
+            ..LandlockBoundary::default()
+        };
+        let error =
+            linux_landlock_boundary_grants(&orbit_common::Env::capture(), &request, &boundary)
+                .expect_err("rule without slash before wildcard must be refused");
+        assert!(
+            matches!(error, OrbitError::InvalidInput(_)),
+            "expected InvalidInput for `{rule}`, got: {error:?}"
+        );
+        assert!(
+            error.to_string().contains(rule),
+            "error should name the offending rule `{rule}`: {error}"
+        );
+    }
+}
+
+/// A wildcard read exclusion reached through a link walks the resolved
+/// directory as a path: a `*`, `?`, `[` or byte that is not UTF-8 in its
+/// name is itself, so the directory's match is carved and the sibling that
+/// name would match as a pattern, or that its lossy rendering would name,
+/// stays readable.
+#[test]
+fn a_linked_wildcard_exclusion_walks_its_resolved_directory_as_a_path() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let cases: [(&str, &[u8], &[u8]); 4] = [
+        ("literal star", b"star*dir", b"starXdir"),
+        ("literal question mark", b"q?dir", b"qXdir"),
+        ("literal bracket", b"br[a]dir", b"bradir"),
+        // The replacement character a lossy rendering would put in its place.
+        ("non-UTF-8 name", b"bad\xff", "bad\u{fffd}".as_bytes()),
+    ];
+    for (name, target, sibling) in cases {
+        let fixture = Fixture::new();
+        let target = fixture.root().join(OsStr::from_bytes(target));
+        let sibling = fixture.root().join(OsStr::from_bytes(sibling));
+        let link = fixture.root().join("link");
+        fs::create_dir_all(&target).expect("create target");
+        fs::create_dir_all(&sibling).expect("create sibling");
+        let matched = target.join("token.env");
+        let kept = target.join("notes.txt");
+        let sibling_file = sibling.join("token.env");
+        fs::write(&matched, "MATCHED").expect("write matched");
+        fs::write(&kept, "KEPT").expect("write kept");
+        fs::write(&sibling_file, "SIBLING").expect("write sibling");
+        symlink(&target, &link).expect("symlink target");
+
+        let boundary = LandlockBoundary {
+            read: vec![fixture.root()],
+            read_exclusions: vec![format!("{}/*.env", link.display())],
+            ..LandlockBoundary::default()
+        };
+        let grants = linux_landlock_boundary_grants(
+            &orbit_common::Env::capture(),
+            &fixture_request(&fixture),
+            &boundary,
+        )
+        .expect(name);
+        assert!(
+            !grants_read(&grants, &matched),
+            "{name}: the linked directory's match must be carved: {grants:?}"
+        );
+        assert!(
+            grants_read(&grants, &kept),
+            "{name}: an unmatched file beside it stays readable: {grants:?}"
+        );
+        assert!(
+            grants_read(&grants, &sibling_file),
+            "{name}: the sibling its name would match as a pattern stays readable: {grants:?}"
+        );
+    }
+}
+
+/// A wildcard exclusion covers a name that holds a backslash, and a name that
+/// is not UTF-8. A rule that holds U+FFFD names only the file really called
+/// that, and leaves its sibling whose name is not UTF-8 readable.
+#[test]
+fn a_wildcard_exclusion_covers_backslash_and_non_utf8_names_and_tells_siblings_apart() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let fixture = Fixture::new();
+    let app = fixture.root().join("app");
+    fs::create_dir_all(&app).expect("create app");
+    let backslash = app.join("a\\b.env");
+    let bytes = app.join(OsStr::from_bytes(b"caf\xe9.env"));
+    let named = app.join("caf\u{fffd}.env");
+    let code = app.join("main.rs");
+    for (path, body) in [
+        (&backslash, "BACKSLASH"),
+        (&bytes, "BYTES"),
+        (&named, "NAMED"),
+        (&code, "CODE"),
+    ] {
+        fs::write(path, body).expect("write fixture file");
+    }
+    let excluding = |tail: &str| {
+        let boundary = LandlockBoundary {
+            read: vec![fixture.root()],
+            read_exclusions: vec![format!("{}/{tail}", app.display())],
+            ..LandlockBoundary::default()
+        };
+        linux_landlock_boundary_grants(
+            &orbit_common::Env::capture(),
+            &fixture_request(&fixture),
+            &boundary,
+        )
+        .expect(tail)
+    };
+
+    let every = excluding("*.env");
+    for carved in [&backslash, &bytes, &named] {
+        assert!(!grants_read(&every, carved), "{carved:?}: {every:?}");
+    }
+    assert!(grants_read(&every, &code), "{every:?}");
+
+    let one = excluding("*\u{fffd}.env");
+    assert!(!grants_read(&one, &named), "{one:?}");
+    assert!(grants_read(&one, &bytes), "{one:?}");
 }

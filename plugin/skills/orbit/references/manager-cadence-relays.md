@@ -23,17 +23,28 @@ Changed wake items, open requests, deadlines, a mandate reopened after a
 handoff, a sweep due alone and other wake reasons still run a cycle.
 
 The **floor** is the shortest gap between two cycles, however much changes; it
-bounds cost when the resident has something to react to. Between them, each
-checkpoint's `next_wake.not_before` picks the next cycle time when nothing wakes
-it sooner.
+bounds cost when the resident has something to react to. A planned wake can
+pick the next cycle time when nothing wakes it sooner, but only a non-
+`incomplete` checkpoint belonging to the latest started cycle supplies that
+plan. Its `next_wake.not_before` is clamped between the floor and the heartbeat
+measured from that cycle's start.
 
-A resident wakes early only on a change it acts on (or on a sweep, below): any
-change to a task in `watch`, or a state change (blocked, review, review
-decision, done, rejected, a settled decision request) of a task its cycles
-acted on; a warn, incident or maintenance notice opening or clearing (every
-`resident:`-keyed notice, any resident's status line or warn, and notices
-authored by the assignment excluded); an answer, comment or mandate or
-authority change on the assignment.
+If the latest started cycle has no usable checkpoint of its own, including a
+missing or superseded checkpoint or one with an `incomplete` outcome, its
+heartbeat is the planned check; a plan from an earlier cycle no longer applies.
+
+Only a usable `next_wake` from the latest cycle is an independent planned-wake
+reason, and only when its time, clamped between the floor and heartbeat, is
+strictly earlier than heartbeat. The cadence floor and live-cycle guard still
+apply. Other wake reasons remain independent and can still wake the resident
+sooner.
+
+Change-driven early wakes include any change to a task in `watch`, or a state
+change (blocked, review, review decision, done, rejected, a settled decision
+request) of a task its cycles acted on; a warn, incident or maintenance notice
+opening or clearing (every `resident:`-keyed notice, any resident's status line
+or warn, and notices authored by the assignment excluded); an answer, comment
+or mandate or authority change on the assignment.
 
 Edits, run retries and moves between active states do not wake it.
 
@@ -85,10 +96,9 @@ on a quiet mandate, set `sweep_minutes`, for example `sweep_minutes: 360`; a
 sweep due without the heartbeat starts a model cycle, while a sweep due with
 the heartbeat can still take the unchanged skip above. Leave it out otherwise.
 
-A cycle that ended `incomplete` has its planned next wake ignored, so the
-heartbeat is its planned check. Ignoring that planned wake does not suppress the
-other wake reasons: a change, a sweep, a deadline or a control action still
-wakes the resident, subject to the floor and no live cycle.
+When an incomplete cycle falls back to its heartbeat, other wake reasons still
+apply: a change, a sweep, a deadline or a control action can wake the resident
+sooner, subject to the floor and no live cycle.
 
 Leave `floor_minutes` out: it defaults to the heartbeat. Set a lower floor
 only when the operator asks for faster reaction ("react within 5 minutes");
@@ -99,17 +109,11 @@ busy queue makes the floor the interval.
 ## Relay grants verbatim
 
 Authority rights are `dispatch`, `promote`, `merge`, `plugin_upgrade`,
-`refresh`, `recover`, `promote_held`, `answer_triage`, `jobs`, `config`,
-`auto_task`, `accept_shortfall` and `archive_superseded`. Grant `jobs` to let the resident invoke catalog jobs and cancel
-runs in covered workspaces. Grant `config` to let it set one configuration key
-in a covered workspace, held for leader approval and never a key on the
-consensus floor.
-
-Grant `auto_task` to authorize `orbit.auto_task` actions `add` and `update` for
-definitions in covered workspaces. Add creates a definition and update edits
-one; neither immediately mints a task. Both default to leader approval, and the
-cycle activity's tool policy must also admit the
-call before it reaches the broker.
+`refresh`, `recover`, `promote_held`, `answer_triage`, `jobs`,
+`accept_shortfall` and `archive_superseded`. Grant `jobs` to let the resident
+invoke catalog jobs and cancel runs in covered workspaces. A config change, an
+auto-task definition and store GC need no right: the resident raises them as
+acts. `config` and `auto_task` still parse but grant nothing.
 
 Grant `promote_held` to let a mandate approve eligible `no-auto-approve`
 proposals with a current clean pilot. Grant `answer_triage` to let it answer a
@@ -134,8 +138,11 @@ Use `orbit.resident.grant` with `task_id`, and one side only per call:
   `resident_authority` decision request that quotes `quote` verbatim and
   names your session.
   - The authority changes only when the human answers
-    `grant` through the decision channel. An open request for the same addition
-    is returned, not duplicated. Report the outcome (`granted`, `requested` or
+    `grant` through the decision channel. An open request for the same
+    addition, authority revision, and full stored-scope disclosure is
+    returned, not duplicated. A persisted request whose question does not
+    disclose the full stored scope cannot be granted: reject it and ask for
+    fresh approval. Report the outcome (`granted`, `requested` or
     `narrowed`) to the human; never report a request as a grant.
 - Narrow: `remove`, `drop_workspaces`, or a shorter `deadline`. Any caller that
   can write the assignment may narrow, and the change is recorded with that

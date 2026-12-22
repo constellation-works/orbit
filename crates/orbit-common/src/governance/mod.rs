@@ -10,6 +10,7 @@ pub mod consensus_policy;
 pub mod decision;
 pub mod drain;
 pub mod experiment;
+pub mod floor;
 pub mod friction;
 pub mod notice;
 pub mod operation;

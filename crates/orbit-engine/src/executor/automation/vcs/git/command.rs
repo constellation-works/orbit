@@ -1,15 +1,12 @@
 use orbit_common::OrbitError;
-use orbit_common::env_vars;
-use orbit_common::security::child_env::AGENT_SUBPROCESS_BASELINE_VARS;
-use orbit_exec::{
-    EnvironmentMode, ExecRequest, NoSandbox, StdinMode, run_process, run_process_streaming_stdout,
-};
+use orbit_exec::git::{Command, Outcome};
 use serde_json::Value;
-use std::io::Read;
 use std::path::Path;
 
 use super::timeout::{command_timeout, git_timeout_error};
 use crate::context::VcsEnvironment;
+
+pub(crate) use orbit_exec::git::failure_error as git_failure_error;
 
 /// Git diff flags for producing self-contained patches that recreate binary
 /// changes and exact text lines regardless of user diff configuration.
@@ -24,27 +21,10 @@ pub(crate) const BINARY_PATCH_DIFF_ARGS: &[&str] = &[
     "--no-textconv",
 ];
 
-/// Captured Git child result, including timeout vs ordinary failure.
-#[derive(Debug, Clone)]
-pub(crate) struct GitOutcome {
-    pub stdout: String,
-    pub stderr: String,
-    pub success: bool,
-    pub timed_out: bool,
-    pub timeout_ms: u64,
-    pub exit_code: Option<i32>,
-}
+/// The supervisor keeps text and byte captures distinct.
+pub(crate) type GitOutcome = Outcome<String>;
 
-/// Raw stdout for Git commands whose output is a fingerprint input. The
-/// timeout verdict is structural; stderr remains diagnostic text only.
-pub(crate) struct GitBytesOutcome {
-    pub stdout: Vec<u8>,
-    pub stderr: String,
-    pub success: bool,
-    pub timed_out: bool,
-    pub timeout_ms: u64,
-    pub exit_code: Option<i32>,
-}
+pub(crate) type GitBytesOutcome = Outcome<Vec<u8>>;
 
 /// How a run resolves its configured base branch.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -129,26 +109,6 @@ impl DirectRemoteTarget {
     }
 }
 
-pub(crate) fn git_failure_error(
-    current_dir: &Path,
-    args: &[&str],
-    exit_code: Option<i32>,
-    stderr: &str,
-) -> OrbitError {
-    // Signal termination is reported by the process supervisor on stderr.
-    // An absent code alone must not be guessed to mean a signal: cancellation
-    // and output-capture limits also return no exit code.
-    let status = exit_code
-        .map(|code| format!("exit status: {code}"))
-        .unwrap_or_else(|| "no exit code".to_string());
-    OrbitError::Execution(format!(
-        "git {} failed in '{}' ({status}): {}",
-        args.join(" "),
-        current_dir.display(),
-        stderr.trim()
-    ))
-}
-
 #[cfg(test)]
 thread_local! {
     /// Git children this thread has started through [`git_run`]. Per thread,
@@ -165,6 +125,12 @@ pub(crate) fn git_run_count() -> usize {
     GIT_RUNS.with(std::cell::Cell::get)
 }
 
+pub(super) fn record_git_run() {
+    tracing::trace!(target: "orbit.engine.git", "run Git command");
+    #[cfg(test)]
+    GIT_RUNS.with(|runs| runs.set(runs.get() + 1));
+}
+
 /// Run Git under the current budget. Callers that recover from timeout must
 /// inspect [`GitOutcome::timed_out`] instead of treating it as a Git exit.
 /// That flag is the supervisor's deadline verdict, not a match against
@@ -175,21 +141,21 @@ pub(crate) fn git_run(
     args: &[&str],
 ) -> Result<GitOutcome, OrbitError> {
     let timeout_ms = command_timeout(args)?;
-    tracing::trace!(target: "orbit.engine.git", "run Git command");
-    #[cfg(test)]
-    GIT_RUNS.with(|runs| runs.set(runs.get() + 1));
-    let result = run_process(
-        process_env.command_inputs(),
-        &git_request(process_env, current_dir, args, timeout_ms)?,
-        &NoSandbox,
-    )?;
-    Ok(GitOutcome {
-        stdout: result.stdout,
-        stderr: result.stderr,
-        success: result.success,
-        timed_out: result.timed_out,
-        timeout_ms,
-        exit_code: result.exit_code,
+    record_git_run();
+    Command::new(process_env.command_inputs(), current_dir, args, timeout_ms).run(&[])
+}
+
+/// Read worktree registration with this engine's Git supervision policy,
+/// bounding stdout capture under `ORBIT_EXEC_OUTPUT_CAPTURE_LIMIT_BYTES`
+/// while preserving exact raw path bytes.
+pub(crate) fn git_worktrees(
+    process_env: &dyn VcsEnvironment,
+    current_dir: &Path,
+) -> Result<Vec<orbit_common::fs::git::GitWorktreePorcelainRecord>, OrbitError> {
+    orbit_common::fs::git::list_worktrees_with(|args| {
+        let timeout_ms = command_timeout(args)?;
+        tracing::trace!(target: "orbit.engine.git", "run bounded-bytes Git command");
+        Command::new(process_env.command_inputs(), current_dir, args, timeout_ms).worktree_output()
     })
 }
 
@@ -204,8 +170,7 @@ pub(crate) fn git_run_bytes(
     git_run_bytes_with_env(process_env, current_dir, args, stdin, &[])
 }
 
-/// Supervise host Git with `env` added to its secured environment, retaining
-/// raw stdout bytes and optional stdin bytes.
+/// [`git_run_bytes`] with process-scoped environment added for that command.
 pub(crate) fn git_run_bytes_with_env(
     process_env: &dyn VcsEnvironment,
     current_dir: &Path,
@@ -214,109 +179,7 @@ pub(crate) fn git_run_bytes_with_env(
     env: &[(&str, &str)],
 ) -> Result<GitBytesOutcome, OrbitError> {
     let timeout_ms = command_timeout(args)?;
-    let mut request = git_request(process_env, current_dir, args, timeout_ms)?;
-    if !env.is_empty()
-        && let EnvironmentMode::ClearAndSet(environment) = &mut request.environment_mode
-    {
-        environment.extend(
-            env.iter()
-                .map(|(key, value)| ((*key).to_string(), (*value).to_string())),
-        );
-    }
-    if let Some(bytes) = stdin {
-        request.stdin_mode = StdinMode::Bytes(bytes.to_vec());
-    }
-    let (result, stdout) = run_process_streaming_stdout(
-        process_env.command_inputs(),
-        &request,
-        &NoSandbox,
-        |mut pipe| {
-            let mut bytes = Vec::new();
-            pipe.read_to_end(&mut bytes)
-                .map_err(|error| OrbitError::Execution(format!("read Git stdout: {error}")))?;
-            Ok(bytes)
-        },
-    )?;
-    Ok(GitBytesOutcome {
-        stdout,
-        stderr: result.stderr,
-        success: result.success,
-        timed_out: result.timed_out,
-        timeout_ms,
-        exit_code: result.exit_code,
-    })
-}
-
-/// Compose host VCS environments by name. Git needs the SSH agent socket for
-/// authenticated remotes, but never the provider's credentials or ORBIT_* envelope.
-/// GitHub CLI callers take `orbit_tools::github_auth::gh_environment`.
-fn vcs_environment(process_env: &orbit_common::Env, extras: &[&str]) -> Vec<(String, String)> {
-    AGENT_SUBPROCESS_BASELINE_VARS
-        .iter()
-        .copied()
-        .chain(extras.iter().copied())
-        .filter_map(|name| {
-            process_env
-                .var(name)
-                .and_then(std::ffi::OsStr::to_str)
-                .map(|value| (name.to_owned(), value.to_owned()))
-        })
-        .collect()
-}
-
-fn git_environment(process_env: &dyn VcsEnvironment) -> Vec<(String, String)> {
-    let mut environment = vcs_environment(process_env.command_inputs(), &[env_vars::SSH_AUTH_SOCK]);
-    // Git stderr drives retry classification. LANGUAGE can override gettext's
-    // locale selection, so never admit it and replace the parent's LC_ALL.
-    environment.retain(|(name, _)| name != env_vars::LC_ALL && name != "LANGUAGE");
-    environment.push((env_vars::LC_ALL.to_string(), "C".to_string()));
-    environment.push(("GIT_OPTIONAL_LOCKS".to_string(), "0".to_string()));
-    environment
-}
-
-fn git_args(args: &[&str]) -> Vec<String> {
-    // Command-line configuration wins over tracked hooksPath configuration.
-    // Disable automatic maintenance too: it may launch additional Git children.
-    // Porcelain status and diff never recurse into a gitlink's checkout, whose
-    // own repository config (a filter, fsmonitor or hook) an agent could plant.
-    let mut secured = vec![
-        "-c".to_string(),
-        "core.hooksPath=/dev/null".to_string(),
-        "-c".to_string(),
-        "core.fsmonitor=false".to_string(),
-        "-c".to_string(),
-        "gc.auto=0".to_string(),
-        "-c".to_string(),
-        "diff.ignoreSubmodules=all".to_string(),
-    ];
-    if let Some((command, rest)) = args.split_first()
-        && matches!(*command, "commit" | "push")
-    {
-        secured.extend([(*command).to_string(), "--no-verify".to_string()]);
-        secured.extend(rest.iter().map(|arg| (*arg).to_string()));
-    } else {
-        secured.extend(args.iter().map(|arg| (*arg).to_string()));
-    }
-    secured
-}
-
-/// The host Git policy shared by deterministic delivery and workspace recovery.
-pub(crate) fn git_request(
-    process_env: &dyn VcsEnvironment,
-    current_dir: &Path,
-    args: &[&str],
-    timeout_ms: u64,
-) -> Result<ExecRequest, OrbitError> {
-    orbit_common::fs::git::require_network_auth(process_env.command_inputs(), args)?;
-    Ok(ExecRequest {
-        program: "git".to_string(),
-        args: git_args(args),
-        current_dir: Some(current_dir.to_string_lossy().into_owned()),
-        timeout_ms: Some(timeout_ms),
-        stdin_mode: StdinMode::Null,
-        environment_mode: EnvironmentMode::ClearAndSet(git_environment(process_env)),
-        debug: false,
-    })
+    Command::new(process_env.command_inputs(), current_dir, args, timeout_ms).run_bytes(stdin, env)
 }
 
 pub(in crate::executor::automation) fn base_sync_mode_from_input(
@@ -418,25 +281,7 @@ pub(crate) fn git_output_raw(
     current_dir: &Path,
     args: &[&str],
 ) -> Result<String, OrbitError> {
-    let outcome = git_run(process_env, current_dir, args)?;
-    if outcome.timed_out {
-        return Err(git_timeout_error(
-            current_dir,
-            args,
-            outcome.timeout_ms,
-            &outcome.stderr,
-        ));
-    }
-    if !outcome.success {
-        return Err(git_failure_error(
-            current_dir,
-            args,
-            outcome.exit_code,
-            &outcome.stderr,
-        ));
-    }
-
-    Ok(outcome.stdout)
+    git_run(process_env, current_dir, args)?.checked(current_dir, args)
 }
 
 /// Run Git and return its raw stdout bytes without UTF-8 lossy decoding or trimming.
@@ -478,24 +323,10 @@ fn git_checked_bytes_with_env(
     stdin: Option<&[u8]>,
     env: &[(&str, &str)],
 ) -> Result<Vec<u8>, OrbitError> {
-    let outcome = git_run_bytes_with_env(process_env, current_dir, args, stdin, env)?;
-    if outcome.timed_out {
-        return Err(git_timeout_error(
-            current_dir,
-            args,
-            outcome.timeout_ms,
-            &outcome.stderr,
-        ));
-    }
-    if !outcome.success {
-        return Err(git_failure_error(
-            current_dir,
-            args,
-            outcome.exit_code,
-            &outcome.stderr,
-        ));
-    }
-    Ok(outcome.stdout)
+    let timeout_ms = command_timeout(args)?;
+    Command::new(process_env.command_inputs(), current_dir, args, timeout_ms)
+        .run_bytes(stdin, env)?
+        .checked(current_dir, args)
 }
 
 /// Run Git with `env` added to its secured environment; its raw stdout.
@@ -506,31 +337,9 @@ pub(crate) fn git_output_raw_with_env(
     env: &[(&str, &str)],
 ) -> Result<String, OrbitError> {
     let timeout_ms = command_timeout(args)?;
-    let mut request = git_request(process_env, current_dir, args, timeout_ms)?;
-    if let EnvironmentMode::ClearAndSet(environment) = &mut request.environment_mode {
-        environment.extend(
-            env.iter()
-                .map(|(key, value)| ((*key).to_string(), (*value).to_string())),
-        );
-    }
-    let result = run_process(process_env.command_inputs(), &request, &NoSandbox)?;
-    if result.timed_out {
-        return Err(git_timeout_error(
-            current_dir,
-            args,
-            timeout_ms,
-            &result.stderr,
-        ));
-    }
-    if !result.success {
-        return Err(git_failure_error(
-            current_dir,
-            args,
-            result.exit_code,
-            &result.stderr,
-        ));
-    }
-    Ok(result.stdout)
+    Command::new(process_env.command_inputs(), current_dir, args, timeout_ms)
+        .run(env)?
+        .checked(current_dir, args)
 }
 
 /// Run Git with `env` added to its secured environment; its trimmed stdout.

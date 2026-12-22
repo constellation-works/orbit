@@ -7,6 +7,8 @@
 //! action the dead cycle completed.
 
 mod accept_shortfall;
+#[cfg(unix)]
+mod act_route;
 mod answer_triage;
 mod archive_superseded;
 mod assignment_lifecycle;
@@ -17,13 +19,6 @@ mod brokered_review_attention;
 mod checkpoint_history;
 mod claim_recovery;
 mod config_right;
-#[cfg(unix)]
-mod consensus_dispute;
-#[cfg(unix)]
-mod consensus_dispute_expiry;
-mod consensus_hold;
-#[cfg(unix)]
-mod consensus_reader;
 mod control_admission;
 mod cycle_tools;
 mod deadline_expiry;
@@ -70,10 +65,12 @@ const CONFIG: &str = "[workflow]\ndefault_crew = \"sol\"\n\n\
      [crews.gem]\nprovider = \"gemini\"\nmodel = \"test\"\n\n\
      [crews.dk]\nkind = \"human\"\ndescription = \"Daniel's own work\"\n";
 
-const TOOL_ENV: [&str; 9] = [
+const TOOL_ENV: [&str; 11] = [
+    "ORBIT_OPERATOR",
     "ORBIT_PLUGIN_BROKER",
     "ORBIT_MANAGED_RUN_CONTEXT",
     "ORBIT_RUN_ID",
+    "ORBIT_SESSION_ID",
     "ORBIT_TASK_ID",
     "ORBIT_ACTIVE_TASK_ID",
     "ORBIT_AGENT_NAME",
@@ -1010,6 +1007,7 @@ fn resident_broker_under(
         modify: vec![],
     };
     let run = PluginBrokerRun {
+        envelope: orbit_engine::test_support::managed_run_envelope(run_id, Some(mandate)),
         run_id: run_id.into(),
         job_run_id: Some(run_id.into()),
         task_id: Some(mandate.into()),
@@ -1319,6 +1317,189 @@ fn preexisting_resident_worktree_scenarios() {
             fx.assert_worktree_listed(&planted, kind);
         }
     }
+}
+
+/// Re-run `test` alone in a child whose `git` rejects
+/// `worktree list --porcelain -z` the way Git 2.34 does (exit 129,
+/// `unknown switch` for `z`) and delegates every other invocation to the
+/// real Git, so the resident worktree lookup must fall back to
+/// line-delimited `--porcelain`. The shim logs each argv it receives.
+#[cfg(unix)]
+fn enter_legacy_git_worktree_child(test: &str) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Command;
+
+    let module = module_path!()
+        .strip_prefix(concat!(env!("CARGO_CRATE_NAME"), "::"))
+        .unwrap_or(module_path!());
+    let exact_test = format!("{module}::{test}");
+    if std::env::var("ORBIT_TEST_RESIDENT_LEGACY_GIT_CHILD")
+        .ok()
+        .as_deref()
+        == Some(&exact_test)
+    {
+        return true;
+    }
+
+    let temp = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir())
+        .expect("legacy git shim directory");
+    let args_capture = temp.path().join("args");
+    let real_git = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .map(|dir| dir.join("git"))
+        .find(|candidate| candidate.is_file())
+        .expect("real git on PATH");
+    let quote =
+        |value: &std::path::Path| format!("'{}'", value.to_string_lossy().replace('\'', "'\"'\"'"));
+    let git = temp.path().join("git");
+    std::fs::write(
+        &git,
+        format!(
+            r#"#!/bin/sh
+printf '%s\n' "$*" >> {args}
+case "$*" in
+  *"worktree list --porcelain -z"*|*"worktree list -z --porcelain"*)
+    printf '%s\n' "error: unknown switch \`z'" >&2
+    exit 129
+    ;;
+esac
+exec {real} "$@"
+"#,
+            args = quote(&args_capture),
+            real = quote(&real_git),
+        ),
+    )
+    .expect("write legacy git shim");
+    std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755))
+        .expect("make legacy git shim executable");
+
+    let mut paths = vec![temp.path().to_path_buf()];
+    paths.extend(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    ));
+    let mut child = Command::new(std::env::current_exe().expect("test executable"));
+    orbit_common::test_env::clear_inherited_authority(|name| {
+        child.env_remove(name);
+    });
+    child
+        .args(["--exact", &exact_test, "--nocapture", "--test-threads=1"])
+        .env("ORBIT_TEST_RESIDENT_LEGACY_GIT_CHILD", &exact_test)
+        .env("ORBIT_TEST_RESIDENT_LEGACY_GIT_ARGS", &args_capture)
+        .env(
+            "PATH",
+            std::env::join_paths(paths).expect("legacy git PATH"),
+        );
+    let logs = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir())
+        .expect("legacy git child logs");
+    let output = orbit_common::test_env::run_child_test(&mut child, &exact_test, logs.path());
+    orbit_common::test_env::assert_child_test_passed(
+        &exact_test,
+        output.status,
+        &output.stdout,
+        &output.stderr,
+    );
+    false
+}
+
+/// The resident worktree lookup routes through `list_worktrees`: Git 2.34
+/// has no `worktree list -z`, so registration checks must fall back to
+/// line-delimited `--porcelain`, while an ambiguous legacy listing (a
+/// worktree path holding a newline) still fails closed as preserved.
+#[cfg(unix)]
+#[test]
+fn resident_worktree_lookup_falls_back_to_legacy_worktree_list_without_z() {
+    if !super::dispatch_admission::isolated(
+        "resident_cycle::resident_worktree_lookup_falls_back_to_legacy_worktree_list_without_z",
+    ) {
+        return;
+    }
+    if !enter_legacy_git_worktree_child(
+        "resident_worktree_lookup_falls_back_to_legacy_worktree_list_without_z",
+    ) {
+        return;
+    }
+
+    // Ordinary paths: resume and finalize both list worktrees through the
+    // legacy fallback under the Git 2.34 shim.
+    let fx = fixture();
+    let (_watched, mandate) = fx.watched_mandate("Ship scribe v2 slice 4");
+    let (run, brief) = fx.start_cycle(&mandate, "legacy-git-worktree", Utc::now());
+    let wt = fx.worktree_path(&brief, "legacy-git");
+    assert!(wt.join(".git").exists(), "launch created its worktree");
+
+    let resumed = fx.begin_cycle(&run, Utc::now());
+    assert_eq!(
+        resumed["workspace_path"],
+        json!(wt.to_str().unwrap()),
+        "legacy listing must resolve the registered worktree: {resumed}"
+    );
+    assert!(
+        resumed["worktree_error"].is_null(),
+        "legacy listing must not refuse the registered worktree: {resumed}"
+    );
+
+    fx.checkpoint(&brief, &run);
+    let fin = resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
+    assert!(
+        fin["worktree_removal_error"].is_null(),
+        "finalize must remove through the legacy listing: {fin}"
+    );
+    assert!(!wt.exists(), "finalize removes the managed worktree");
+
+    // The shim saw the modern `-z` attempt first, then the legacy retry.
+    let args_capture = std::path::PathBuf::from(
+        std::env::var_os("ORBIT_TEST_RESIDENT_LEGACY_GIT_ARGS").expect("shim argv log path"),
+    );
+    let calls = std::fs::read_to_string(&args_capture).expect("shim argv log");
+    let saw_z_attempt = calls
+        .lines()
+        .any(|line| line.contains("worktree list --porcelain -z"));
+    let saw_legacy_retry = calls
+        .lines()
+        .any(|line| line.contains("worktree list --porcelain") && !line.contains("-z"));
+    assert!(
+        saw_z_attempt && saw_legacy_retry,
+        "lookup must try -z then fall back to legacy --porcelain:\n{calls}"
+    );
+    drop(fx);
+
+    // A newline in the managed worktree's path makes the legacy listing
+    // ambiguous, so the lookup fails closed and preserves the worktree.
+    let fx = fixture_at("multi\nline repo");
+    let (_watched, mandate) = fx.watched_mandate("Ship scribe v2 slice 4");
+    let run = fx.cycle_run(&mandate, "legacy-git-ambiguous");
+    let brief = fx.begin_cycle(&run, Utc::now());
+    let wt = fx
+        .repo
+        .join(format!(".orbit/state/worktrees/resident-{run}"));
+    assert!(
+        wt.join(".git").exists(),
+        "launch created its worktree: {brief}"
+    );
+
+    let resumed = fx.begin_cycle(&run, Utc::now());
+    assert!(resumed["workspace_path"].is_null(), "{resumed}");
+    assert_err_contains(
+        &resumed,
+        "worktree_error",
+        "preserved resident cycle worktree path",
+        "legacy ambiguous",
+    );
+    assert_err_contains(
+        &resumed,
+        "worktree_error",
+        "cannot decode legacy git worktree list",
+        "legacy ambiguous",
+    );
+    assert!(wt.join(".git").exists(), "ambiguous listing preserves it");
+
+    let fin = resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
+    assert_err_contains(
+        &fin,
+        "worktree_removal_error",
+        "preserved resident cycle worktree path",
+        "legacy ambiguous finalize",
+    );
+    assert!(wt.join(".git").exists(), "finalize preserves it too");
 }
 
 #[test]
@@ -2087,8 +2268,9 @@ fn brief_reconstruction_scenarios() {
         brief["continuity"] == "rebuilt"
             && brief["conversation_ref"].is_null()
             && brief["mandate"]["goal"] == "Deliver the remaining scribe v2 slices"
-            && brief["standing_goals"]["exit_criteria"]
+            && brief["mandate"]["exit_criteria"]
                 == json!(["Every scribe-v2 task is done or rejected"])
+            && brief.get("standing_goals").is_none()
             && brief["authority"]["rights"] == json!(["dispatch", "promote"])
     );
 

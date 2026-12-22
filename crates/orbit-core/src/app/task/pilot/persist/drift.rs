@@ -4,6 +4,7 @@ use orbit_types::task::Task;
 use orbit_types::workflow::automation::members::PreparationPolicy;
 
 use super::history::{MATERIAL_CHANGED_DETAIL, material_change_detail, status_only_fingerprint};
+use crate::app::port::TaskAutomation;
 use crate::app::task::TaskAutomationPort;
 use crate::app::task::pilot::apply::admission::{PreparedTaskSnapshot, ValidatedTask};
 use crate::runtime::Run;
@@ -18,7 +19,7 @@ pub(super) fn task_snapshot_drift(
         .material
         .as_ref()
         .is_some_and(|(expected, revision)| {
-            crate::app::port::TaskAutomation(runtime)
+            TaskAutomation(runtime)
                 .task_material_fingerprint(current, revision, policy)
                 .map_or(true, |fingerprint| &fingerprint != expected)
         })

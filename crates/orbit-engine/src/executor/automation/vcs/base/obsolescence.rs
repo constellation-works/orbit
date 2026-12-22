@@ -30,7 +30,7 @@
 //!    no work of its own to have landed yet and must accept its first delivery.
 //!
 //! Test 2 deliberately reuses `delivery_marker`, the same reasoning
-//! `worktree::dependency_delivery` uses for "is this actually merged into
+//! `admission::dependency_delivery` uses for "is this actually merged into
 //! base", rather than a parallel rule.
 //!
 //! # False positives
@@ -54,8 +54,8 @@ use std::path::Path;
 
 use crate::context::VcsEnvironment;
 use crate::executor::automation::input::input_string_field;
+use crate::executor::automation::vcs::candidate::remote_branch_sha;
 use crate::executor::automation::vcs::delivery_marker::{delivery_markers, marker_reachable};
-use crate::executor::automation::vcs::freshness::remote_branch_sha;
 use crate::executor::automation::vcs::git::commit_sha;
 use crate::executor::automation::vcs::git::{
     BaseSyncMode, base_sync_mode_from_input, git_command_success, git_output_raw,

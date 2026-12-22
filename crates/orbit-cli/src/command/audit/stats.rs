@@ -1,6 +1,9 @@
 use clap::Args;
 use orbit_core::Core;
-use orbit_core::app::audit::{Command, Outcome, exec};
+use orbit_core::app::audit::{
+    AuditReservationState, AuditStep, AuditStepOutcome, Command, HeldAuditCall,
+    HeldAuditReservation, Outcome, exec,
+};
 use orbit_types::telemetry::AuditStats;
 use serde_json::{Value, json};
 
@@ -20,24 +23,24 @@ pub struct AuditStatsArgs {
 impl ExecuteCore for AuditStatsArgs {
     fn execute(self, core: &Core) -> CommandOut {
         let since = self.since.map(|s| parse_since(&s)).transpose()?;
-        let tool = super::support::audit_tool_filter(self.tool);
         let Outcome::Stats {
             stats,
             policy_denials,
+            reservations,
+            held_calls,
         } = exec(
             core,
             Command::Stats {
                 since,
-                tool: tool.clone(),
+                tool: self.tool,
             },
         )?
         else {
             unreachable!("audit stats returned an unrelated outcome");
         };
-        let denied_by_operation = scoped_to_tool(policy_denials.by_operation, tool.as_deref());
 
         let text = format!(
-            "Total:             {}\nSuccess:           {}\nFailure:           {}\nDenied:            {}\nAvg duration (ms): {:.1}\nP95 duration (ms): {}\nMax duration (ms): {}{}",
+            "Total:             {}\nSuccess:           {}\nFailure:           {}\nDenied:            {}\nAvg duration (ms): {:.1}\nP95 duration (ms): {}\nMax duration (ms): {}\nCaller reports:    {} (not included above){}{}{}",
             stats.total,
             stats.success_count,
             stats.failure_count,
@@ -45,27 +48,16 @@ impl ExecuteCore for AuditStatsArgs {
             stats.avg_duration_ms,
             stats.p95_duration_ms,
             stats.max_duration_ms,
-            denied_operations_section(&denied_by_operation),
+            stats.caller_reports,
+            denied_operations_section(&policy_denials.by_operation),
+            reservations_section(&reservations),
+            held_calls_section(&held_calls),
         );
-        Ok(Payload::detail(stats_to_json(&stats, &denied_by_operation), text).into())
+        let mut doc = stats_to_json(&stats, &policy_denials.by_operation);
+        doc["reservations"] = reservations_to_json(&reservations);
+        doc["held_calls"] = held_calls_to_json(&held_calls);
+        Ok(Payload::detail(doc, text).into())
     }
-}
-
-/// Narrow the breakdown to the operation `--tool` selected, so the section
-/// describes the same population as the totals above it.
-///
-/// The authorization row names its operation in `target_id` on every surface,
-/// and a governed tool's operation ID *is* its tool name, so an exact match on
-/// the filter selects that operation's denials. Without the filter the whole
-/// store is in scope.
-fn scoped_to_tool(
-    mut denied_by_operation: Vec<(String, i64)>,
-    tool: Option<&str>,
-) -> Vec<(String, i64)> {
-    if let Some(tool) = tool {
-        denied_by_operation.retain(|(operation, _)| operation == tool);
-    }
-    denied_by_operation
 }
 
 /// The governed-operation denial breakdown, or an empty string when no
@@ -89,12 +81,218 @@ fn denied_operations_section(denied_by_operation: &[(String, i64)]) -> String {
     section
 }
 
+/// Mutating calls whose audit record is still reserved, or an empty string
+/// when none is. A pending call is still running; an unresolved one ended
+/// without recording an outcome, so whether its change was made is not known.
+fn reservations_section(reservations: &[HeldAuditReservation]) -> String {
+    use std::fmt::Write as _;
+
+    let mut section = String::new();
+    if reservations.is_empty() {
+        return section;
+    }
+    let count = |state| {
+        reservations
+            .iter()
+            .filter(|held| held.state == state)
+            .count()
+    };
+    let _ = write!(
+        section,
+        "\nReserved calls:    {} pending, {} unresolved",
+        count(AuditReservationState::Pending),
+        count(AuditReservationState::Unresolved),
+    );
+    for held in reservations
+        .iter()
+        .filter(|held| held.state == AuditReservationState::Unresolved)
+    {
+        let call = &held.reservation.reservation;
+        let _ = write!(
+            section,
+            "\n  unresolved  {}  {}  {}{}{}{}",
+            held.reservation.created_at.to_rfc3339(),
+            call.tool_name,
+            call.execution_id,
+            call.target
+                .as_deref()
+                .map(|target| format!("  target {target}"))
+                .unwrap_or_default(),
+            call.destination_workspace_id
+                .as_deref()
+                .map(|workspace| format!("  in workspace {workspace}"))
+                .unwrap_or_default(),
+            call.task_id
+                .as_deref()
+                .map(|task| format!("  run's task {task}"))
+                .unwrap_or_default(),
+        );
+        let _ = write!(section, "\n    {}", steps_line(held));
+    }
+    section
+}
+
+/// What an unresolved call's steps show about its commits.
+fn steps_line(held: &HeldAuditReservation) -> String {
+    if !held.reservation.records_steps {
+        return "steps not captured: reserved before Orbit recorded them".to_string();
+    }
+    if held.steps.is_empty() {
+        return "no commit recorded".to_string();
+    }
+    steps_text(&held.steps)
+}
+
+/// The steps one call recorded, as the operator reads them.
+fn steps_text(steps: &[AuditStep]) -> String {
+    let listed = steps
+        .iter()
+        .map(|step| match (&step.target, step.generation) {
+            (Some(task), Some(generation)) => format!(
+                "{} (task {task} write {generation}: {})",
+                step.code_path,
+                step_outcome_label(step.outcome)
+            ),
+            (Some(target), None) => format!(
+                "{} {target} ({})",
+                step.kind,
+                effect_outcome_label(step.outcome, step.receipt.as_deref())
+            ),
+            _ => step.code_path.clone(),
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("{} step(s) recorded: {listed}", steps.len())
+}
+
+/// A step's outcome as the operator reads it: a prepared step has no
+/// receipt, so whether it committed is not known.
+fn step_outcome_label(outcome: AuditStepOutcome) -> &'static str {
+    match outcome {
+        AuditStepOutcome::Prepared => "unknown, no receipt",
+        AuditStepOutcome::Committed => "committed",
+        AuditStepOutcome::Aborted => "rolled back",
+    }
+}
+
+/// An effect's outcome as the operator reads it, with its receipt.
+fn effect_outcome_label(outcome: AuditStepOutcome, receipt: Option<&str>) -> String {
+    let label = match outcome {
+        AuditStepOutcome::Prepared => return "unknown, no receipt".to_string(),
+        AuditStepOutcome::Committed => "made",
+        AuditStepOutcome::Aborted => "not made",
+    };
+    match receipt {
+        Some(receipt) => format!("{label}: {receipt}"),
+        None => label.to_string(),
+    }
+}
+
+/// Calls that completed while a step of theirs has no receipt, or an empty
+/// string when none did. Their rows stay until the step settles or the
+/// owner records what they found.
+fn held_calls_section(held_calls: &[HeldAuditCall]) -> String {
+    use std::fmt::Write as _;
+
+    let mut section = String::new();
+    if held_calls.is_empty() {
+        return section;
+    }
+    let _ = write!(
+        section,
+        "\nCalls with an unknown step: {}",
+        held_calls.len()
+    );
+    for held in held_calls {
+        let event = &held.event;
+        let _ = write!(
+            section,
+            "\n  {}  {}  {}  {}",
+            event.timestamp.to_rfc3339(),
+            event.tool_name.as_deref().unwrap_or(&event.command),
+            event.execution_id,
+            event.status,
+        );
+        let _ = write!(section, "\n    {}", steps_text(&held.steps));
+    }
+    section
+}
+
+fn steps_to_json(steps: &[AuditStep]) -> Value {
+    Value::Array(
+        steps
+            .iter()
+            .map(|step| {
+                json!({
+                    "step": step.step,
+                    "kind": step.kind,
+                    "code_path": step.code_path,
+                    "recorded_at": step.recorded_at,
+                    "target": step.target,
+                    "generation": step.generation,
+                    "outcome": step.outcome.as_str(),
+                    "receipt": step.receipt,
+                })
+            })
+            .collect(),
+    )
+}
+
+fn held_calls_to_json(held_calls: &[HeldAuditCall]) -> Value {
+    Value::Array(
+        held_calls
+            .iter()
+            .map(|held| {
+                json!({
+                    "execution_id": held.event.execution_id,
+                    "timestamp": held.event.timestamp,
+                    "tool_name": held.event.tool_name,
+                    "command": held.event.command,
+                    "status": held.event.status,
+                    "steps": steps_to_json(&held.steps),
+                })
+            })
+            .collect(),
+    )
+}
+
+fn reservations_to_json(reservations: &[HeldAuditReservation]) -> Value {
+    Value::Array(
+        reservations
+            .iter()
+            .map(|held| {
+                let call = &held.reservation.reservation;
+                json!({
+                    "execution_id": call.execution_id,
+                    "state": held.state,
+                    "tool_name": call.tool_name,
+                    "entry_point": call.entry_point,
+                    "role": call.role,
+                    "workspace_id": call.workspace_id,
+                    "task_id": call.task_id,
+                    "target": call.target,
+                    "destination_workspace_id": call.destination_workspace_id,
+                    "job_run_id": call.job_run_id,
+                    "activity_id": call.activity_id,
+                    "pid": call.pid,
+                    "host": call.host,
+                    "created_at": held.reservation.created_at,
+                    "unresolved_at": held.reservation.unresolved_at,
+                    "records_steps": held.reservation.records_steps,
+                    "steps": steps_to_json(&held.steps),
+                })
+            })
+            .collect(),
+    )
+}
+
 fn stats_to_json(stats: &AuditStats, denied_by_operation: &[(String, i64)]) -> Value {
     json!({
         "total": stats.total,
         "success_count": stats.success_count,
         "failure_count": stats.failure_count,
         "denied_count": stats.denied_count,
+        "caller_report_count": stats.caller_reports,
         "policy_denied_count": denied_by_operation.iter().map(|(_, count)| count).sum::<i64>(),
         "avg_duration_ms": stats.avg_duration_ms,
         "p95_duration_ms": stats.p95_duration_ms,

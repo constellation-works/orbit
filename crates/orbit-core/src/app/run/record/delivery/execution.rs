@@ -8,6 +8,7 @@ use orbit_types::workflow::{DeliveryEvidenceGap, JobRun, JobRunState, JobRunStep
 use std::collections::HashMap;
 
 use super::observation::DeliveryJobShape;
+use crate::app::run::SYSTEM_AUDIT_IDENTITY;
 use crate::runtime::Stored;
 
 /// Bound execution metadata independently of retry depth.
@@ -66,7 +67,7 @@ pub(super) fn delivery_execution_records(
         {
             return Err(DeliveryEvidenceGap::CheckpointInconsistent);
         }
-        if row.agent_identity != crate::app::run::SYSTEM_AUDIT_IDENTITY
+        if row.agent_identity != SYSTEM_AUDIT_IDENTITY
             || envelope.agent_identity != row.agent_identity
             || envelope.run_id != run.run_id.as_str()
             || envelope.run_id != row.run_id
@@ -98,6 +99,7 @@ pub(super) fn delivery_execution_records(
             records.insert(
                 step_id.clone(),
                 JobRunStep {
+                    held_cause: None,
                     lock_wait_ms: None,
                     step_index: step.index,
                     target_type: JobTargetType::Activity,

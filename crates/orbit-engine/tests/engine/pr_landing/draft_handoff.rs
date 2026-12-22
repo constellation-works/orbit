@@ -223,3 +223,51 @@ fn follower_section_gap_draft_returns_for_repair_then_lands() {
         },
     );
 }
+
+#[test]
+fn follower_required_field_gap_draft_returns_for_repair_then_lands() {
+    isolated(
+        "draft_handoff::follower_required_field_gap_draft_returns_for_repair_then_lands",
+        |sandbox| {
+            let (fx, follower) = fx_host(sandbox);
+            fs::create_dir(fx.forge.join("orbit")).unwrap();
+            let remote = fx.forge.join("orbit/test.git");
+            std::os::unix::fs::symlink(fx.forge.join("remote.git"), &remote).unwrap();
+            fx.git(&["remote", "set-url", "origin", path_str(&remote)]);
+            follower.set_conventions(DeliveryConventions {
+                required_fields: vec!["Cases".into(), "Validation".into()],
+                ..DeliveryConventions::default()
+            });
+            let opened = open_ok(&fx, &follower);
+            assert_eq!(opened["draft"], true);
+            assert_eq!(
+                opened["missing_required_fields"],
+                json!(["Cases", "Validation"])
+            );
+
+            let owner = hand_off(&fx, &follower, false);
+            let error = land(&owner).expect_err("draft cannot merge").to_string();
+            assert!(
+                error.contains("Cases") && error.contains("Validation") && error.contains("repair"),
+                "{error}"
+            );
+            assert_eq!(
+                locked(&owner.updates)[0].step,
+                HandoffLandingStep::Stop { repairable: true }
+            );
+
+            locked(&follower.tasks)
+                .get_mut(TASK_ID)
+                .unwrap()
+                .execution_summary = "Cases: 2 field checks\nValidation: cargo test passed".into();
+            assert_eq!(open_ok(&fx, &follower)["pr_reused"], true);
+            assert!(fx.forge_state("pr-draft").is_none());
+            let repaired = hand_off(&fx, &follower, true);
+            assert_eq!(land(&repaired).unwrap()["phase"], "landed");
+            assert_eq!(
+                locked(&repaired.updates).last().unwrap().step,
+                HandoffLandingStep::Complete
+            );
+        },
+    );
+}

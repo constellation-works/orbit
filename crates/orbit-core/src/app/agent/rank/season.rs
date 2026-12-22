@@ -1,11 +1,10 @@
-//! Frozen noise scales, one record per season (§4.2). A season is appended
-//! by `orbit agents rank calibrate` and never edited: the ranking reads the
-//! newest season calibrated under the current measure definition, and
-//! records which one it used.
+//! Frozen noise scales, one record per season (§4.2). A season is never
+//! edited: the ranking reads the newest season calibrated under the current
+//! measure definition, and records which one it used.
 
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
-use orbit_common::fs::io::{atomic_write_text, open_read_only_no_follow};
+use orbit_common::fs::io::open_read_only_no_follow;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::io::Read as _;
@@ -85,6 +84,7 @@ impl RankSeasons {
             .find(|season| season.definition == DEFINITION_VERSION)
     }
 
+    #[cfg(test)]
     pub(super) fn next_number(&self) -> u32 {
         self.seasons
             .iter()
@@ -93,22 +93,14 @@ impl RankSeasons {
             .unwrap_or(0)
     }
 
+    #[cfg(test)]
     pub(super) fn push(&mut self, season: Season) {
         self.seasons.push(season);
     }
-
-    pub(super) fn len(&self) -> usize {
-        self.seasons.len()
-    }
-
-    pub(super) fn newest(&self) -> Option<&Season> {
-        self.seasons.last()
-    }
 }
 
-/// The workspace's calibrated ranking seasons; none before the first
-/// `orbit agents rank calibrate`. An unreadable file is an error rather
-/// than an empty history, so a calibration never overwrites it.
+/// The workspace's calibrated ranking seasons, if any exist on file. An
+/// unreadable file is an error rather than an empty history.
 pub(in crate::app::agent) fn agent_rank_seasons(rt: &Base) -> Result<RankSeasons, OrbitError> {
     let path = path(rt);
     let mut text = String::new();
@@ -125,13 +117,6 @@ pub(in crate::app::agent) fn agent_rank_seasons(rt: &Base) -> Result<RankSeasons
             path.display()
         ))
     })
-}
-
-pub(super) fn write_agent_rank_seasons(rt: &Base, seasons: &RankSeasons) -> Result<(), OrbitError> {
-    let path = path(rt);
-    let text = serde_json::to_string_pretty(seasons)
-        .map_err(|error| OrbitError::Store(format!("serialize ranking seasons: {error}")))?;
-    atomic_write_text(&path, &text).map_err(|error| OrbitError::from_write_io(&path, error))
 }
 
 fn path(runtime: &Base) -> PathBuf {

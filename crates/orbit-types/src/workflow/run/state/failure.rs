@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::workflow::IMAGE_NOT_SEEN_ERROR_CODE;
+use crate::workflow::run::ANTIGRAVITY_MODEL_ACCESS_REFUSED_ERROR_CODE;
 use crate::workflow::run::MUSE_MODEL_ACCESS_REFUSED_ERROR_CODE;
 use crate::workflow::run::failure_classification_text;
 
@@ -187,6 +188,11 @@ pub const STALLED_MARKER: &str = "[stalled]";
 /// instead of excluding the crew or suppressing the host for its window.
 pub const OWNER_BUSY_MARKER: &str = "[owner_busy]";
 
+/// Token a step failure carries when `SourceInspection`'s bounded full-ancestry
+/// fetch timed out before the provider started. Only the host's typed
+/// classification raises this hold.
+pub const SOURCE_INSPECTION_FETCH_TIMEOUT_ERROR_CODE: &str = "source_inspection_fetch_timeout";
+
 /// The typed code a step failure carries beside its message.
 ///
 /// Assigned at the step boundary from a provider outcome, declared
@@ -213,9 +219,14 @@ pub enum StepFailureCode {
     ClaimedPrimaryCheckoutMoved,
     /// Muse's failed terminal refused access to the invoked model.
     MuseModelAccessRefused,
+    /// Antigravity's failed terminal refused to select the invoked model.
+    AntigravityModelAccessRefused,
     /// No crew an inspection-requiring activity may draw can inspect
     /// ([`INSPECTION_CREW_UNAVAILABLE_ERROR_CODE`]).
     InspectionCrewUnavailable,
+    /// `SourceInspection`'s bounded full-ancestry fetch timed out before the
+    /// provider started ([`SOURCE_INSPECTION_FETCH_TIMEOUT_ERROR_CODE`]).
+    SourceInspectionFetchTimeout,
     /// The host verified that a finished image-input turn did not return
     /// its canary code ([`IMAGE_NOT_SEEN_ERROR_CODE`]). Only the runner's
     /// canary check assigns it; a child's declaration of the same code is
@@ -237,8 +248,10 @@ impl StepFailureCode {
             FOOTPRINT_UNAVAILABLE_ERROR_CODE => Self::FootprintUnavailable,
             CLAIMED_PRIMARY_CHECKOUT_MOVED_ERROR_CODE => Self::ClaimedPrimaryCheckoutMoved,
             MUSE_MODEL_ACCESS_REFUSED_ERROR_CODE => Self::MuseModelAccessRefused,
+            ANTIGRAVITY_MODEL_ACCESS_REFUSED_ERROR_CODE => Self::AntigravityModelAccessRefused,
             IMAGE_NOT_SEEN_ERROR_CODE => Self::ImageNotSeen,
             INSPECTION_CREW_UNAVAILABLE_ERROR_CODE => Self::InspectionCrewUnavailable,
+            SOURCE_INSPECTION_FETCH_TIMEOUT_ERROR_CODE => Self::SourceInspectionFetchTimeout,
             other => Self::Other(other.to_string()),
         }
     }
@@ -253,8 +266,10 @@ impl StepFailureCode {
             Self::FootprintUnavailable => FOOTPRINT_UNAVAILABLE_ERROR_CODE,
             Self::ClaimedPrimaryCheckoutMoved => CLAIMED_PRIMARY_CHECKOUT_MOVED_ERROR_CODE,
             Self::MuseModelAccessRefused => MUSE_MODEL_ACCESS_REFUSED_ERROR_CODE,
+            Self::AntigravityModelAccessRefused => ANTIGRAVITY_MODEL_ACCESS_REFUSED_ERROR_CODE,
             Self::ImageNotSeen => IMAGE_NOT_SEEN_ERROR_CODE,
             Self::InspectionCrewUnavailable => INSPECTION_CREW_UNAVAILABLE_ERROR_CODE,
+            Self::SourceInspectionFetchTimeout => SOURCE_INSPECTION_FETCH_TIMEOUT_ERROR_CODE,
             Self::Other(code) => code,
         }
     }
@@ -263,6 +278,15 @@ impl StepFailureCode {
     #[must_use]
     pub const fn is_owner_route_unavailable(&self) -> bool {
         matches!(self, Self::OwnerRouteUnavailable)
+    }
+
+    /// Whether this code says the provider refused the invoked model.
+    #[must_use]
+    pub const fn is_model_access_refused(&self) -> bool {
+        matches!(
+            self,
+            Self::MuseModelAccessRefused | Self::AntigravityModelAccessRefused
+        )
     }
 }
 
@@ -287,8 +311,10 @@ impl From<String> for StepFailureCode {
             FOOTPRINT_UNAVAILABLE_ERROR_CODE => Self::FootprintUnavailable,
             CLAIMED_PRIMARY_CHECKOUT_MOVED_ERROR_CODE => Self::ClaimedPrimaryCheckoutMoved,
             MUSE_MODEL_ACCESS_REFUSED_ERROR_CODE => Self::MuseModelAccessRefused,
+            ANTIGRAVITY_MODEL_ACCESS_REFUSED_ERROR_CODE => Self::AntigravityModelAccessRefused,
             IMAGE_NOT_SEEN_ERROR_CODE => Self::ImageNotSeen,
             INSPECTION_CREW_UNAVAILABLE_ERROR_CODE => Self::InspectionCrewUnavailable,
+            SOURCE_INSPECTION_FETCH_TIMEOUT_ERROR_CODE => Self::SourceInspectionFetchTimeout,
             _ => Self::Other(code),
         }
     }

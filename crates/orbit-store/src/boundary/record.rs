@@ -16,7 +16,6 @@ use crate::contract::{
 use crate::repository::task_bundle::{
     TaskBundleStoreV2, TaskBundleV2, TaskDocumentV2, TaskIndexSelector,
 };
-use crate::repository::task_reservation::notices::LeaseOverlapNotice;
 
 impl TaskCommitBoundary {
     pub(crate) fn for_partition(&self, workspace_id: &str) -> Result<Self, OrbitError> {
@@ -24,7 +23,8 @@ impl TaskCommitBoundary {
             checks: self.checks,
             store: self.store.clone(),
             registry: self.registry.clone(),
-            bundle_store: TaskBundleStoreV2::new(self.registry.clone(), workspace_id.to_owned()),
+            bundle_store: TaskBundleStoreV2::new(self.registry.clone(), workspace_id.to_owned())
+                .with_ledger(self.store.clone()),
             workspace_id: workspace_id.to_owned(),
             partition_dir: self.registry.workspace_partition_dir(workspace_id)?,
             lock_options: self.lock_options,
@@ -181,13 +181,6 @@ impl TaskCommitBoundary {
         entry: &ExecutorCensusEntry,
     ) -> Result<(), OrbitError> {
         self.store.upsert_executor_census(&self.workspace_id, entry)
-    }
-
-    pub(crate) fn record_lease_overlaps(
-        &self,
-        event: &LeaseOverlapNotice<'_>,
-    ) -> Result<(), OrbitError> {
-        self.store.record_lease_overlaps(event)
     }
 
     pub(crate) fn inspect_active_task_reservations(

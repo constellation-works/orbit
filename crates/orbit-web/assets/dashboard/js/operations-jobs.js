@@ -1,6 +1,6 @@
 // Job catalogue operations [ORB-10875, ORB-10876].
 
-import { captureWorkspaceVisit, copyText, el, fetchJson, formatDayHeading, hostWriteRefusal, isAggregateView, postJson, requestPanel, relativeTime, setBadgeDescription, setRailCountText } from './common.js';
+import { captureWorkspaceVisit, copyText, el, fetchJson, formatDayHeading, hostWriteRefusal, isAggregateView, pinnedInfoHint, postJson, requestPanel, relativeTime, setBadgeDescription, setRailCountText } from './common.js';
 
 import {
   $,
@@ -37,6 +37,15 @@ import { jobIdFromTarget, scopedRoutines, updateRoutineFailureBadge } from './op
 // task-input jobs never appear there; their runs stay in History.
 
 const JOB_RUN_LIMIT = 100;
+const JOBS_CATALOGUE_HINT = `Catalogue projected from routine targets and the last ${JOB_RUN_LIMIT} runs.`;
+
+function ensureJobsCatalogueHint() {
+  const title = document.querySelector("#jobs-panel > header > span:first-child");
+  if (!title || document.getElementById("jobs-catalogue-hint")) return;
+  const hint = pinnedInfoHint(JOBS_CATALOGUE_HINT, { id: "jobs-catalogue-hint-text", label: "About jobs catalogue" });
+  hint.id = "jobs-catalogue-hint";
+  title.appendChild(hint);
+}
 export let lastJobs = null;
 registerOperationsReset(() => { lastJobs = null; updateJobFailureBadges([]); });
 
@@ -249,6 +258,7 @@ function jobRow(job, workspace, streak) {
 }
 
 export function renderJobs(payload) {
+  ensureJobsCatalogueHint();
   // A workspace change clears the cache mid-flight; a repaint then has
   // nothing to draw and must not dereference the cleared payload.
   if (!payload) return;
@@ -287,7 +297,6 @@ export function renderJobs(payload) {
       for (const job of members) group.appendChild(jobRow(job, workspace, failing.get(job.id)));
       body.appendChild(group);
     }
-    body.appendChild(el("p", { class: "operation-control-note", text: `Catalogue projected from routine targets and the last ${JOB_RUN_LIMIT} runs.` }));
   }
   // The running figure describes the listed jobs, matching their Active column.
   // Delivery and other non-runnable runs in flight are counted in Jobs › History › Running.

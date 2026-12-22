@@ -103,7 +103,7 @@ impl TaskCrewPoolPort for TaskPort<'_> {
         task: &mut Task,
         complexity: Option<TaskComplexity>,
     ) -> Result<Option<TaskHistoryEntry>, OrbitError> {
-        crew_pool::rerate_task_crew(self.0.host(), task, complexity)
+        crew_pool::rerate_task_crew(self.0, task, complexity)
     }
 
     fn crew_pools_for_input(&self, input: &Value) -> Result<CapturedCrewPools, OrbitError> {

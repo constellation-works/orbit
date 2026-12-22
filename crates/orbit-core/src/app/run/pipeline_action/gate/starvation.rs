@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 use super::reservation::{context_conflict_check, dependency_admission_for_input};
+use crate::app::port::JobAdmission;
 use crate::app::run::JobAdmissionPort;
 use crate::app::tool_call::ToolInvocationPort;
 use crate::runtime::Run;
@@ -235,7 +236,7 @@ fn gate_starvation_defer(
         blocking_task_ids.remove(task_id);
     }
     let (blocking_claims, claims_detail) =
-        crate::app::port::JobAdmission(runtime).execution_claims_holding(&blocking_task_ids);
+        JobAdmission(runtime).execution_claims_holding(&blocking_task_ids);
 
     let mut detail = format!(
         "admission window never opened within {}; deferred to backlog",
@@ -310,7 +311,6 @@ fn blocking_lock_holders(
             TaskLockHolder::Reservation => {
                 reservations.insert(conflict.held_by_id.clone());
             }
-            TaskLockHolder::Lease => {}
         }
     }
     if reservations.is_empty() {

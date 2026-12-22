@@ -3,7 +3,7 @@ title: Distributions — Overview
 owner: claude
 created_date: 2026-10-27
 updated_date: 2026-11-28
-last_validated: 2026-12-05
+last_validated: 2026-12-20
 status: Accepted
 stage: shipped
 next: "—"
@@ -25,9 +25,9 @@ unbuilt are called out separately in [2_design.md](./2_design.md#future-ideas-no
 Bearing: The [plugin standard](../plugins/1_overview.md) lets a package add tools, CLI groups,
 panels, routines, auto-tasks, activities, jobs and skills from one manifest. Plugin-seeded
 definitions land disabled and become active only through an operator act. Orbit also ships
-7 default routines and 18 default auto-tasks: 25 defaults in total. By default it seeds all
-25 into each workspace. The routines `worktree_gc` and `task_pilot` are seeded
-enabled. Other shipped routines are seeded disabled. Among auto-tasks, `host-health` is also seeded disabled
+8 default routines and 18 default auto-tasks: 26 defaults in total. By default it seeds all
+26 into each workspace. The routines `worktree_gc` and `task_pilot` are seeded
+enabled. Other shipped routines are seeded disabled. Among auto-tasks, none is seeded enabled; `host-health` is seeded disabled
 ([ORB-24934], reversing [ORB-21596]); enable it with
 `orbit auto-task toggle host-health on`. The routine
 `crew_performance_refresh` ([ORB-17816]), once seeded enabled,

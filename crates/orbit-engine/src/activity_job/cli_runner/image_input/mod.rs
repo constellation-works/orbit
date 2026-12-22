@@ -7,12 +7,12 @@
 //! At launch a fresh canary is rendered and staged first, beside copies of
 //! the requested images, in a private directory under the run's scratch
 //! directory; only those scratch paths reach the prompt or argv. After the
-//! provider finishes, a result that does not return the canary code is
-//! `image_not_seen`. A delivery fails the step, so work is not treated as
-//! having seen its images. The image-input probe records the same check and
-//! leaves the run successful, so one crew's miss does not fail the probe
-//! batch. The check is audited either way, and two misses in a row hold the
-//! crew for visual purposes.
+//! provider finishes, that invocation's result is checked against its
+//! canary and audited either way. A result that does not return the canary
+//! code is `image_not_seen` and fails the step, so work is not treated as
+//! having seen its images. Each invocation is admitted and verified on its
+//! own: admission uses the request, the crew's `vision` setting, and the
+//! executor's declaration, and reads no prior canary result.
 
 mod canary;
 
@@ -27,9 +27,6 @@ use std::path::{Path, PathBuf};
 
 use crate::activity_job::audit_writer::V2AuditWriter;
 use crate::activity_job::dispatcher::{DispatchError, DispatchOutcome};
-
-/// The canary probe activity. A miss here is that crew's probe result.
-const PROBE_ACTIVITY: &str = "image_input_probe";
 
 /// An admitted image-input request: the lane's declaration and the images
 /// to stage after the canary.
@@ -99,10 +96,9 @@ pub(super) struct StagedImages {
 impl StagedImages {
     /// Audit whether the finished turn returned the canary code. A delivery
     /// that missed fails the step with the typed
-    /// [`StepFailureCode::ImageNotSeen`], the only producer of that code. The
-    /// image-input probe records the miss and stays successful, so one crew
-    /// does not fail the probe batch. A run that already failed is left as it
-    /// is: its failure is not a canary miss.
+    /// [`StepFailureCode::ImageNotSeen`], the only producer of that code,
+    /// regardless of the activity name. A run that already failed is left as
+    /// it is: its failure is not a canary miss.
     pub(super) fn verify(
         &self,
         outcome: &mut DispatchOutcome,
@@ -141,7 +137,7 @@ impl StagedImages {
                 }),
             );
         }
-        if !seen && activity_name != PROBE_ACTIVITY {
+        if !seen {
             outcome.success = false;
             outcome.failure_code = Some(StepFailureCode::ImageNotSeen);
             outcome.message = Some(format!(
@@ -184,7 +180,8 @@ pub(super) fn admit_image_input(
         unavailable(
             provider,
             "it declares no `spec.image_input`, so its crews cannot take images; declare one \
-             on the executor once its canary probe passes, or select another crew",
+             on the executor definition if its CLI can present staged images to the model, \
+             or select another crew",
         )
     })?;
     let staged = images.len().saturating_add(1);

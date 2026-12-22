@@ -27,7 +27,7 @@ use crate::executor::automation::vcs::checks::rerun_diagnostic::{
 use crate::executor::automation::vcs::checks::rerun_request::{
     PlanError, RerunPlanRequest, authenticated_plan,
 };
-use crate::executor::automation::vcs::pr_answers::PullRequestStatus;
+use crate::executor::automation::vcs::pr::PullRequestStatus;
 
 /// What one unchanged-head retry plan reads: the owner tasks or handoff,
 /// the pull status and its failed checks, the candidate's base, the base

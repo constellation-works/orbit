@@ -191,15 +191,15 @@ record carries:
 | `interpreter_paths` | Canonical paths resolved at grant |
 | `network` | `none` (default), `https` or `any` (§3) |
 | `read_roots`, `write_roots` | Extra absolute paths beyond the defaults in §3 |
-| `env_pass` | Variable names copied into the child env; `ORBIT_*` refused |
+| `env_pass` | Environment identifiers copied into the child; `ORBIT_*` and fixed launcher names are reserved |
 | `limits` | `timeout_max_seconds`, `scratch_max_bytes`, output-file caps, and the optional scope ceilings `memory_max_bytes`, `tasks_max` and `cpu_quota_percent` (§3 Resources). An unset scope ceiling takes the host's `machine.worker_*` value; a set one is capped at it when the scope is built. Unset ceilings are omitted from the record, so a grant made before they existed keeps its witness, and an older binary refuses a grant that sets one rather than run without it |
 | `host_role` | `owner` (default) or `follower` (§7) |
 | `grantor`, `granted_at`, `provenance` | Human label, time, and `cli`, `dashboard` or `decision-channel <name>` |
 | `expires_at` | Optional; none by default |
 
 The loader refuses a row whose witness integrity value doesn't match, as the plugin
-loader does. `orbit_tools` makes `orbit.db` writable but never `scripts/.grants/`, so a
-forged row has no matching witness.
+loader does. No sandbox grant makes `scripts/.grants/` writable, so a row forged by
+whatever can write `orbit.db` has no matching witness.
 
 **Who can grant.** Only a human, through three routes:
 
@@ -249,7 +249,7 @@ Both are refused from an agent envelope and from a plugin callback session.
   digest, finds no match and refuses with `grant_stale`, naming the granted and
   current digests. Nothing runs until an operator re-grants after seeing the diff.
 - **Grants are out of reach.** The grant store and witness sit under the global root,
-  where no agent fs profile and no plugin `orbit_tools` inventory grants writes. The
+  where no agent fs profile and no plugin sandbox grants writes. The
   grant tools are operator-only, and a decision answer needs a human.
 - **No time-of-check gap.** Before checking the grant, Orbit copies the manifest and
   entry into the step's private scratch directory. It digests and executes that copy,
@@ -296,11 +296,27 @@ is no unsandboxed fallback and no `unsandboxed` grant in v1.
 | Script snapshot (manifest and entry) | read | In the step's scratch directory; the `entry` argument |
 | Run worktree (when the job has one) | read, write | The cwd |
 | Workspace root (when the job has no worktree) | read only | The cwd; write only if the grant lists it in `write_roots` |
-| Git metadata of the enclosing cwd checkout and each writable checkout root | read only | Includes linked-worktree pointers, gitdirs and common directories, so `git describe` and `git archive` work without granting metadata writes |
+| Git metadata for checkouts discovered from the job cwd and eligible writable roots | read only | Includes linked-worktree pointers, gitdirs and common directories; metadata writes are never granted |
 | `.orbit/` of the workspace | none | Masked: no store, no config, no task bundles |
 | Step scratch: `home/`, `tmp/`, `in/`, `out/` | `in/` read, the rest read-write | `$HOME` and `$TMPDIR` point here; size-bounded |
-| Grant `read_roots` / `write_roots` | as granted | Absolute paths that must exist; probed at grant and again before every spawn (§9 item 5), and never created by Orbit |
+| Grant `read_roots` | read only | Absolute paths that must exist; probed at grant and again before every spawn (§9 item 5), and never created by Orbit. A read grant does not add a path to Git metadata discovery. |
+| Grant `write_roots` | read, write | Absolute paths that must exist; probed at grant and again before every spawn (§9 item 5), and never created by Orbit. Eligible writable roots are considered for Git metadata discovery. |
 | Credential paths (`~/.ssh`, `~/.config/gh`, …) and the global root | none | The credential denies win over every grant |
+
+On both Linux and macOS, profile compilation searches for Git metadata starting
+from the job cwd and each eligible writable root. For each start, it walks
+parents only as far as the outermost of those starting paths that contains it,
+then stops. Read roots are not search starts or boundaries: a read grant can
+expose a checkout's paths without making the grant a discovery source. If the
+cwd and writable roots are below a checkout, its `.git` path above their
+boundary is not added by the automatic metadata mounts. When a checkout is
+discovered, its `.git` directory or linked-worktree pointer is mounted read
+only. A linked-worktree checkout may contain a readable `.git` pointer to an
+external per-worktree gitdir and shared common directory. A read grant covering
+only the checkout does not expose those external paths. Automatic Git metadata
+mounts include them only when found by the cwd or writable-root searches, so
+Git commands that need unavailable metadata may fail. Git metadata writes are
+never granted.
 
 **Network.** `none` by default. On Linux the network namespace is unshared. On macOS
 the profile uses `(deny network*)`.
@@ -323,11 +339,12 @@ the profile uses `(deny network*)`.
   `ORBIT_SCRIPT_STEP_ID`, `ORBIT_SCRIPT_IN` and `ORBIT_SCRIPT_OUT`.
 - **Granted names:** each `env_pass` name, copied when the job's process has it. A
   missing one is unset, never an empty string, and is recorded (`env_pass_unset` on the
-  `script_execution` entry, beside the passed names in `env_pass`). An `ORBIT_*` name
-  or a fixed name above is never copied, so a grant can't override the profile's values.
+  `script_execution` entry, beside the passed names in `env_pass`). Both the manifest and grant options
+  refuse non-identifiers, `ORBIT_*` names and fixed launcher names. Existing grants also
+  cannot replace the fixed launcher values at execution.
 
 No Orbit credential, claim token or provider key is passed. The script can't call
-`orbit` tools, because no `orbit_tools` inventory is mounted. Writes back to Orbit
+`orbit` tools, because it is given no callback session. Writes back to Orbit
 happen in a later deterministic step that reads the script's output.
 
 **Secrets.** They reach a script only through the grant's `env_pass` list, read from
@@ -670,8 +687,8 @@ this tool", and a script step answers "run this chore here".
 
 - **`target: script:<name>` on routines.** It is sugar for a one-step job, and it would
   reopen the catalog-only decision for a convenience. Open question 1 tracks it.
-- **Scripts calling `orbit`.** That would need an `orbit_tools` inventory and callback
-  authority inside a sandbox meant to hold nothing.
+- **Scripts calling `orbit`.** That would need a callback session and a host to run its
+  calls, for a sandbox meant to hold nothing.
 
 ### 7. Placement
 
@@ -728,9 +745,11 @@ to another machine would run code where nobody approved it.
   kept output files would drop `script_output_sets` on its next rewrite of the run
   state, and would read a `script_branch` checkpoint as the branch's own output.
   Skipping the empty fields does not protect a run once a set exists. So this binary
-  fences such writers instead of trusting them to retain the fields. A workspace it
-  opens is at workspace layout version 8 (`script-output-set-checkpoints`, a breaking
-  migration with no file change). A binary below layout 8 refuses to open the
+  fences such writers instead of trusting them to retain the fields. The fence is
+  the workspace layout version 8 migration (`script-output-set-checkpoints`, a
+  breaking migration with no file change); later layout versions have been added
+  since, and this binary opens workspaces at layout version 13
+  (`SUPPORTED_LAYOUT_VERSION`). A binary below layout 8 refuses to open the
   workspace and names the migration. Upgrade admission compares layout ledgers, not
   executable digests, so neither side joins beside the other. While an older
   participant such as a configured stdio MCP server is live, this binary refuses
@@ -782,8 +801,9 @@ set (§4 Files out).
   is one. Revocation is available through `orbit script revoke <name>` on the CLI.
   Answering a `script_grant` request from the dashboard's decision surface also takes
   an operator session. The run view shows `script_execution`.
-- **MCP.** `orbit.script.list` and `orbit.script.show` are read-only and grantable to
-  agents. Grant and revoke are operator-only (§2).
+- **MCP.** There are no script MCP tools: `orbit script list|show` are CLI reads,
+  and grant and revoke stay operator-only on the CLI, dashboard and decision
+  routes (§2).
 
 ### 9. orbit-office requirements
 

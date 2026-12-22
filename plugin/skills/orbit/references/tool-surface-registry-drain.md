@@ -168,8 +168,10 @@ model unknown.
     full assessment if the repository moved at its footprint, scope changed
     beyond a bounded edit, or the prior assessment is too old or was a re-check;
     `full` forces a full assessment.
-  - A task tagged `no-diff-expected`, `no-diff-needed` or `no-pilot` is refused
-    with `task_pilot_no_diff_task` unless the operator sets `force`.
+  - A task tagged `no-pilot` is refused with `task_pilot_no_diff_task` unless the
+    operator sets `force`. Tasks tagged `no-diff-expected` or its alias
+    `no-diff-needed` are only skipped by the `task_pilot` routine, not
+    explicit manual, dashboard, MCP, decision or edit pilot requests.
 - `orbit.task.recover` action `resume_delivery`
   continues a stopped delivery through an authenticated cycle with the `recover`
   right, or for an operator holding the override with no cycle (see below). The

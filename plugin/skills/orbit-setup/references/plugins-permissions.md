@@ -87,6 +87,39 @@ cannot expand access.
 The retired environment token and process
 ancestry never authorize callbacks; backends must preserve the descriptor.
 
+A notice post is a callback with a second gate: who posts. Listing
+`orbit.notice.post` under `permissions.orbit_tools` lets the backend reach
+that tool through `orbit tool run`, and the broker forwards a managed
+notice write — but neither creates a poster. `resolve_notice_poster`
+derives the poster from the caller's resolved capabilities and its run
+binding, never from tool input.
+
+It accepts only an attributed operator, an orchestrator session naming a
+configured crew, or a managed agent run with a validated worker binding or
+host-attested activity binding. Anything else is refused
+`notice_poster_unidentified` (`PosterUnidentified`).
+
+A deterministic `plugin.tool_call` step with no managed task has none of
+these bindings, so granting the callback cannot give it a notice identity;
+a run-stamped `orbit tool run` alone is refused the same way. No manifest
+permission changes this: do not add an identity, permission, or
+cross-workspace grant to work around it.
+
+Retain the event for a run that can post it. Return the finding as
+structured plugin output (title, body, evidence references), and post from
+a managed escalation task that owns a worker binding: that run calls
+`orbit.notice.post` after checking the open notices, preferring a
+`linked_task` (the fix task) or citing evidence. Re-posting the same
+subject corroborates the open notice instead of opening a duplicate.
+
+This matches `resolve_notice_poster` (who may post) with `may_post_scope`
+and `may_post_kind` (what that poster may post). An ordinary managed agent
+may post only `workspace` scope and only `incident` or `info` kinds; a
+resident cycle may also post `warn`, and `maintenance` is never an agent
+kind. Its notice needs a `linked_task` or evidence, defaults to and is
+capped at 24 hours, holds at most 2 open notices per task, and posts at
+most 5 times per task per day.
+
 A `read_only` plugin tool is callable by an identified agent, operator or runner.
 A `mutating` tool requires operator or runner capability unless its manifest
 sets `agent_callable: true` and the operator has granted `agent_tools`:

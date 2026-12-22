@@ -6,6 +6,7 @@
 
 use orbit_common::OrbitError;
 use orbit_engine::activity_job::{V2ActivityCatalog, load_job_asset};
+use orbit_engine::git::Integrator;
 use orbit_engine::test_support::impl_test_host;
 use orbit_engine::{
     DispatchError, JobOutcome, ReviewerInvocationRequest, execute_job_with_resume,
@@ -17,6 +18,7 @@ use serde_json::{Value, json};
 use std::sync::Mutex;
 
 use super::v2_runtime::{RECOVERY, REVIEWER, build_writer_and_sinks, job_asset, workspace_root};
+use crate::git_fixture::LocalIntegration;
 
 const RUN: &str = "complete-review-run";
 
@@ -435,6 +437,14 @@ impl_test_host! {
 
 impl_test_host! {
     impl HostEnvironment for LocalCompletionHost {
+        fn git_integrator(
+            &self,
+            _action: orbit_types::workflow::EngineDeterministicAction,
+            _run_id: Option<&str>,
+        ) -> Result<Option<&dyn Integrator>, OrbitError> {
+            Ok(Some(&LocalIntegration))
+        }
+
     }
 }
 

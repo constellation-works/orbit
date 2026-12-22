@@ -143,6 +143,62 @@ fn github_ref_checks_refusal_suggests_branch_not_repo() {
     }
 }
 
+/// `github.pr.state` takes `number`. A caller who passes `pr` or `pr_number` is
+/// pointed at `number`, and the refusal stays strict: neither field is accepted
+/// in place of `number`. An unrelated field gets no `number` suggestion.
+#[test]
+fn github_pr_state_refusal_suggests_number_for_pr_fields() {
+    let root = tempfile::tempdir().expect("fixture");
+    let home = root.path().join("home");
+    let work = root.path().join("work");
+    std::fs::create_dir_all(&home).expect("fixture home");
+    git_repo::init(&work);
+    orbit_command(&work, &home)
+        .args(["workspace", "init", "--name", "pr-state-hints"])
+        .assert()
+        .success();
+
+    for (input, message, did_you_mean) in [
+        (
+            json!({"pr": "15613"}),
+            "invalid input: unknown field 'pr' (did you mean 'number'?)",
+            Some(json!(["number"])),
+        ),
+        (
+            json!({"pr_number": "15613", "repo": "owner/name"}),
+            "invalid input: unknown field 'pr_number' (did you mean 'number'?)",
+            Some(json!(["number"])),
+        ),
+        (
+            json!({"repository": "owner/name"}),
+            "invalid input: unknown field 'repository'. Valid values: number, repo",
+            None,
+        ),
+    ] {
+        let output = orbit_command(&work, &home)
+            .args([
+                "tool",
+                "run",
+                "github.pr.state",
+                "--input",
+                &input.to_string(),
+                "--json",
+            ])
+            .assert()
+            .failure()
+            .get_output()
+            .clone();
+        assert!(output.stdout.is_empty(), "{output:?}");
+        let error: Value = serde_json::from_slice(&output.stderr).expect("JSON tool error");
+        assert_eq!(error["code"], "invalid_input", "{error}");
+        match did_you_mean {
+            Some(expected) => assert_eq!(error["did_you_mean"], expected, "{error}"),
+            None => assert!(error.get("did_you_mean").is_none(), "{error}"),
+        }
+        assert_eq!(error["error"], message, "{error}");
+    }
+}
+
 /// `orbit.task.list` refuses `all` by name and names the two routes that list
 /// every status. The CLI `--all` flag stays a deprecated no-op: the CLI strips
 /// it before the operation parses its input.
@@ -367,6 +423,96 @@ fn friction_read_actions_recommend_orbit_search() {
             "the refusal must say how to read one record and how to list: {message}"
         );
     }
+}
+
+/// Refused `orbit.auto_task` reads (`show`) keep the family action list at
+/// `list, add, update, mint` and name the `orbit.auto_task` list read route
+/// and the `orbit auto-task show` CLI. Agents retried this action when the
+/// refusal named no read route (ORB-38646).
+#[test]
+fn auto_task_show_action_recommends_list_and_cli_show() {
+    let root = tempfile::tempdir().expect("fixture");
+    let home = root.path().join("home");
+    let work = root.path().join("work");
+    std::fs::create_dir_all(&home).expect("fixture home");
+    git_repo::init(&work);
+    orbit_command(&work, &home)
+        .args(["workspace", "init", "--name", "auto-task-action-hints"])
+        .assert()
+        .success();
+
+    let input = serde_json::json!({"action": "show", "name": "nightly"}).to_string();
+    let output = orbit_command(&work, &home)
+        .args([
+            "tool",
+            "run",
+            "orbit.auto_task",
+            "--input",
+            &input,
+            "--format",
+            "json",
+        ])
+        .assert()
+        .failure()
+        .get_output()
+        .clone();
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let error: Value = serde_json::from_slice(&output.stderr).expect("JSON tool error");
+    assert_eq!(error["code"], "invalid_input", "{error}");
+    let message = error["error"].as_str().expect("error string");
+    assert!(
+        message.contains(
+            "unknown `orbit.auto_task` action `show`; expected one of list, add, update, mint;"
+        ),
+        "the unsupported action must remain refused with the valid actions listed: {message}"
+    );
+    assert!(
+        message.contains("`orbit.auto_task` with `action: \"list\"`"),
+        "the refusal must name the list action that reads definitions: {message}"
+    );
+    assert!(
+        message.contains("`orbit auto-task show <name>`"),
+        "the refusal must name the CLI that shows one definition: {message}"
+    );
+
+    let unrelated = serde_json::json!({"action": "bogus"}).to_string();
+    let unrelated_output = orbit_command(&work, &home)
+        .args([
+            "tool",
+            "run",
+            "orbit.auto_task",
+            "--input",
+            &unrelated,
+            "--format",
+            "json",
+        ])
+        .assert()
+        .failure()
+        .get_output()
+        .clone();
+    let unrelated_error: Value =
+        serde_json::from_slice(&unrelated_output.stderr).expect("JSON tool error");
+    assert_eq!(
+        unrelated_error["code"], "invalid_input",
+        "{unrelated_error}"
+    );
+    let unrelated_message = unrelated_error["error"].as_str().expect("error string");
+    assert!(
+        unrelated_message.contains(
+            "unknown `orbit.auto_task` action `bogus`; expected one of list, add, update, mint"
+        ),
+        "an unrelated unknown action must keep its existing refusal: {unrelated_message}"
+    );
+    assert!(
+        !unrelated_message.contains("orbit auto-task show"),
+        "an unrelated unknown action must not carry the show read route: {unrelated_message}"
+    );
+
+    tool_stdout_json(
+        &work,
+        &home,
+        &["orbit.auto_task", "--input", "{\"action\":\"list\"}"],
+    );
 }
 
 /// [ORB-25881] A refused friction read prescribes an `orbit.search` input that
@@ -1004,4 +1150,181 @@ fn tool_run_refuses_unknown_fields_and_names_public_tool_in_warnings() {
         }),
         "result warnings must name public tool and ignored field: {body}"
     );
+}
+
+/// [ORB-38647] `orbit.automation.explain` takes `subject`, not `task_id`.
+/// A `task_id` call stays refused under strict validation but names
+/// `subject`, while the documented `definition`/`subject` spelling succeeds.
+/// Earlier `task_id` synonyms keep priority: tools declaring `id`, `task`,
+/// or `linked_task` still suggest those first.
+#[test]
+fn automation_explain_task_id_suggests_subject() {
+    let root = tempfile::tempdir().expect("fixture");
+    let home = root.path().join("home");
+    let work = root.path().join("work");
+    std::fs::create_dir_all(&home).expect("fixture home");
+    git_repo::init(&work);
+    orbit_command(&work, &home)
+        .args([
+            "init",
+            "--non-interactive",
+            "--machine-name",
+            "automation-explain-hint",
+            "--task-prefix",
+            "AEH",
+        ])
+        .assert()
+        .success();
+    orbit_command(&work, &home)
+        .args(["workspace", "init", "--name", "automation-explain-hint"])
+        .assert()
+        .success();
+
+    // Without `definition`, the refusal stays `invalid_input` but names the
+    // accepted forms and how to discover auto-tasks [ORB-39660].
+    let output = orbit_command(&work, &home)
+        .args([
+            "tool",
+            "run",
+            "orbit.automation.explain",
+            "--input",
+            &json!({"subject": "AEH-1"}).to_string(),
+            "--json",
+        ])
+        .assert()
+        .failure()
+        .get_output()
+        .clone();
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let error: Value = serde_json::from_slice(&output.stderr).expect("JSON tool error");
+    assert_eq!(error["code"], "invalid_input", "{error}");
+    let message = error["error"].as_str().expect("error string");
+    for token in [
+        "routine:<name>",
+        "auto-task:<name>",
+        "job:<name>",
+        "orbit.auto_task",
+        "\"list\"",
+    ] {
+        assert!(
+            message.contains(token),
+            "missing-definition hint must name {token}: {message}"
+        );
+    }
+
+    // One task subject and one task-scope condition to explain.
+    let created = tool_stdout_json(
+        &work,
+        &home,
+        &[
+            "orbit.task.add",
+            "--input",
+            &json!({
+                "title": "Automation explain fixture",
+                "description": "Verify task_id suggests subject",
+                "complexity": "low",
+                "model": "codex",
+            })
+            .to_string(),
+        ],
+    );
+    let task_id = created["id"].as_str().expect("created task id").to_string();
+
+    tool_stdout_json(
+        &work,
+        &home,
+        &[
+            "orbit.auto_task",
+            "--input",
+            &json!({
+                "action": "add",
+                "name": "explain-hint",
+                "description": "condition fixture",
+                "schedule": {"condition": {"scope": "task", "when": "'explain-hint' in task.tags"}},
+                "template": {
+                    "title": "Follow up {{subject.key}}",
+                    "description": "Filed for {{subject.task.title}}",
+                },
+                "dedupe": "always",
+                "model": "codex",
+            })
+            .to_string(),
+        ],
+    );
+
+    // `task_id` is refused, naming `subject`.
+    let input = json!({"definition": "explain-hint", "task_id": task_id.clone()}).to_string();
+    let output = orbit_command(&work, &home)
+        .args([
+            "tool",
+            "run",
+            "orbit.automation.explain",
+            "--input",
+            &input,
+            "--json",
+        ])
+        .assert()
+        .failure()
+        .get_output()
+        .clone();
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let error: Value = serde_json::from_slice(&output.stderr).expect("JSON tool error");
+    assert_eq!(error["code"], "invalid_input", "{error}");
+    assert_eq!(error["did_you_mean"], json!(["subject"]), "{error}");
+    assert_eq!(
+        error["error"], "invalid input: unknown field 'task_id' (did you mean 'subject'?)",
+        "{error}"
+    );
+
+    // The documented spelling succeeds and explains the task subject.
+    let explained = tool_stdout_json(
+        &work,
+        &home,
+        &[
+            "orbit.automation.explain",
+            "--input",
+            &json!({"definition": "explain-hint", "subject": task_id.clone()}).to_string(),
+        ],
+    );
+    assert_eq!(explained["subject"]["key"], task_id, "{explained}");
+
+    // Earlier synonyms keep priority over the appended `subject`.
+    for (tool, input, suggestion) in [
+        (
+            "orbit.notice.show",
+            json!({"task_id": task_id.clone()}),
+            "id",
+        ),
+        (
+            "orbit.agents.ci_failures",
+            json!({"task_id": task_id.clone()}),
+            "task",
+        ),
+        (
+            "orbit.notice.list",
+            json!({"task_id": task_id.clone()}),
+            "linked_task",
+        ),
+    ] {
+        let output = orbit_command(&work, &home)
+            .args(["tool", "run", tool, "--input", &input.to_string(), "--json"])
+            .assert()
+            .failure()
+            .get_output()
+            .clone();
+        assert!(output.stdout.is_empty(), "{tool}: {output:?}");
+        let error: Value = serde_json::from_slice(&output.stderr).expect("JSON tool error");
+        assert_eq!(error["code"], "invalid_input", "{tool}: {error}");
+        assert_eq!(
+            error["did_you_mean"],
+            json!([suggestion]),
+            "{tool}: {error}"
+        );
+        let message = error["error"].as_str().expect("error string");
+        assert!(
+            message.contains("'task_id'")
+                && message.contains(&format!("did you mean '{suggestion}'")),
+            "{tool} must keep suggesting '{suggestion}' for `task_id`: {message}"
+        );
+    }
 }

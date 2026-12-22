@@ -103,7 +103,7 @@ use admission_write_back::{
     provider_limit_write_back_passes_candidate_resume,
     system_crew_assignment_outside_this_admission_refuses_task_meaning,
     unknown_before_crew_write_back_refuses_task_meaning,
-    unset_crew_write_back_passes_candidate_resume,
+    unreadable_system_link_refuses_task_meaning, unset_crew_write_back_passes_candidate_resume,
 };
 use completion::base_wait::{
     completion_requeues_under_base_wait_before_asking_recovery,
@@ -157,7 +157,7 @@ use crew_redraw::{
     system_crew_redraws_keep_the_preserved_publication_adoptable,
 };
 use discarded_successors::{
-    discard_across_successors_keeps_every_refusal, discard_survives_unpublished_held_successors,
+    discard_across_successors_keeps_every_refusal, discard_survives_unpublished_stopped_successors,
     unbound_published_candidate_resume_holds_the_run,
 };
 use failed_successors::{
@@ -184,6 +184,7 @@ use published_pull_hold::a_preserved_publication_is_held_from_claims_for_the_own
 use replay::lost_spawn_reply_reconciles_the_reserved_run_after_older_retries;
 use unresumable_requeue::{
     candidate_resume_identity_refusals_name_their_predicate,
+    completion_retry_cannot_requeue_under_a_different_publication_owner,
     requeue_refuses_a_publication_candidate_resume_would_refuse,
     requeue_refuses_a_push_with_no_pr_open_checkpoint,
     requeue_reports_unreadable_source_definition,
@@ -652,7 +653,7 @@ fn current_policy_is_captured_and_review_runs_at_its_scheduled_boundary() {
         std::fs::write(&f.answer, answer.to_string()).unwrap();
         let push_input = json!({"job_run_id":id,"workspace_path":checkout,"branch":f.branch,"base":"main","base_ref":setup["base_ref"]});
         let refused = execute_deterministic_action(
-            &orbit_core::test_support::EngineHost::new(&f.runtime),
+            &orbit_core::test_support::EngineHost::new(&f.runtime).with_run_id(id),
             "git_push",
             &json!({}),
             &push_input,
@@ -681,7 +682,7 @@ fn current_policy_is_captured_and_review_runs_at_its_scheduled_boundary() {
         std::fs::write(&f.answer, answer.to_string()).unwrap();
         let open_input = json!({"job_run_id":id,"completed_task_ids":[f.task],"workspace_path":checkout,"head":f.branch,"base":"main","base_ref":setup["base_ref"],"base_sha":setup["base_sha"]});
         let refused = execute_deterministic_action(
-            &orbit_core::test_support::EngineHost::new(&f.runtime),
+            &orbit_core::test_support::EngineHost::new(&f.runtime).with_run_id(id),
             "pr_open",
             &json!({}),
             &open_input,
@@ -705,7 +706,7 @@ fn current_policy_is_captured_and_review_runs_at_its_scheduled_boundary() {
             git(&checkout, &["commit", "-qm", "reviewer correction"]);
             let followup = json!({"job_run_id":id,"workspace_path":checkout,"branch":f.branch,"lease_remote_sha":repaired_head,"pr_number":"17"});
             let refused = execute_deterministic_action(
-                &orbit_core::test_support::EngineHost::new(&f.runtime),
+                &orbit_core::test_support::EngineHost::new(&f.runtime).with_run_id(id),
                 "git_push",
                 &json!({}),
                 &followup,
@@ -1069,6 +1070,7 @@ crate::scenario_table!(
     requeue_refuses_a_push_with_no_pr_open_checkpoint,
     requeue_reports_unreadable_source_definition,
     candidate_resume_identity_refusals_name_their_predicate,
+    completion_retry_cannot_requeue_under_a_different_publication_owner,
     system_crew_redraws_keep_the_preserved_publication_adoptable,
 );
 
@@ -1106,7 +1108,7 @@ crate::scenario_table!(
 crate::scenario_table!(
     cancelled_source_repair_scenarios_07,
     legacy_publication_behind_a_stopped_successor_cannot_start_fresh,
-    discard_survives_unpublished_held_successors,
+    discard_survives_unpublished_stopped_successors,
 );
 
 crate::scenario_table!(
@@ -1240,4 +1242,5 @@ crate::scenario_table!(
     acceptance_criterion_change_after_write_back_refuses_task_meaning,
     context_files_change_after_write_back_refuses_task_meaning,
     system_crew_assignment_outside_this_admission_refuses_task_meaning,
+    unreadable_system_link_refuses_task_meaning,
 );

@@ -20,110 +20,63 @@ Contents:
 
 ## Review waits
 
-`review_waiting` also lists a `review` task, checked in this order: a newest delivery run that ended `held`
-on a `delivery_*` refusal, else a current `completion.hold` rule, else a current unmet-criteria hold. Each yields
-an item even without a settled review certificate.
+`review_waiting` also lists a `review` task, checked in order: a newest delivery run ended `held` on a `delivery_*` refusal, else a current `completion.hold` rule, else a current unmet-criteria hold. Each yields an item even without a settled review certificate.
 
-A live newest delivery run (`pending`, `running` or `retrying`) suppresses the `delivery_hold` and
-`completion_hold` checks (`current_review_hold` returns no hold), but it does not suppress a current
-unmet-criteria hold, which is checked separately and can still yield an item. A `review` task with none
-of these holds and no settled certificate awaiting approval or a budget reset still produces no `review_waiting` item.
+A live newest delivery run (`pending`/`running`/`retrying`) suppresses `delivery_hold`/`completion_hold` checks (`current_review_hold` returns no hold) but not a separately checked unmet-criteria hold. A `review` task with no hold and no settled certificate awaiting approval/reset yields no `review_waiting` item.
 
 `detail.waiting_on` is `delivery_hold`, `completion_hold` or `unmet_criteria_held`.
 
-A delivery hold names the refusal code (`detail.code`), the pull request (`detail.pr_number` and `refs.pr_number`) and the run (`detail.run_id` and `refs.run_id`); for `delivery_forge_observation_unavailable` its `next` is `orbit.run` action `resume` with command `orbit --workspace '<ws>' job resume <run>`, and for any other `delivery_*` code it is `orbit.run` action `show` with command `orbit --workspace '<ws>' run show <run>`, each carrying `input` `{id: <run>, workspace: <ws>}`.
+A delivery hold names `detail.code`, the PR (`detail.pr_number`/`refs.pr_number`), and the run (`detail.run_id`/`refs.run_id`). For `delivery_forge_observation_unavailable`, `next` is `orbit.run` `resume` (`orbit --workspace '<ws>' job resume <run>`); otherwise `orbit.run` `show` (`orbit --workspace '<ws>' run show <run>`); each carries `input` `{id: <run>, workspace: <ws>}`.
 
-A completion hold names the rule (`detail.rule`), the field, the configured value and what matched (`detail.field`, `detail.pattern`, `detail.matched`); `next` is to merge the pull request and approve the task. A delivery hold is reported ahead of a completion hold, and either is reported ahead of an unmet-criteria hold, on the same task.
+A completion hold names `detail.rule`, `detail.field`, `detail.pattern`, and `detail.matched`; `next` merges the PR and approves the task. On one task, delivery holds precede completion holds, which precede unmet-criteria holds.
 
-An unmet-criteria hold with a readable report names the reporting run (`detail.run_id`) with the `partial_only`,
-`landed` and `excluded` flags and the held criteria (`detail.criteria`); `next` is to inspect the hold and approve
-the task, or accept the partial shortfall only when `partial_only` holds, the task has landed, and it is not
-excluded (`partial_only && landed && !excluded`; an excluded task keeps the inspect-and-approve prompt).
+A readable unmet-criteria report names `detail.run_id`, the `partial_only`/`landed`/`excluded` flags, and `detail.criteria`; `next` inspects the hold and approves, or accepts a partial shortfall only when `partial_only && landed && !excluded` (excluded tasks keep inspect-and-approve).
 
-When the unmet-criteria report is unreadable, the item still reports `detail.waiting_on` `unmet_criteria_held`
-with `partial_only`, `landed` and `excluded` all false, omits `detail.run_id` and `detail.criteria`, and `next`
-is to inspect the task (`orbit.task.show`).
+When the unmet-criteria report is unreadable, the item still reports `detail.waiting_on` `unmet_criteria_held` with `partial_only`, `landed`, and `excluded` all false, omits `detail.run_id` and `detail.criteria`, and `next` inspects the task (`orbit.task.show`).
 
-A completion hold and an unmet-criteria hold are low severity; a delivery hold is medium. Reading attention does not resume a run, merge a pull request or approve a task. The settled-certificate cases are unchanged: `waiting_on` `approval` (approve the review) or `review_budget` (reset the budget).
+Completion and unmet-criteria holds are low severity; a delivery hold is medium. Reading attention never resumes a run, merges a pull request, or approves a task. Settled-certificate cases are unchanged: `waiting_on` `approval` (approve the review) or `review_budget` (reset the budget).
 
-`review_delivery_stalled` lists a task in `review` with an open delivery PR and
-no active delivery or repair. An owner landing stop or a recorded base-suspect
-or base-red hold can appear immediately. A conflicting PR or a failed required
-check qualifies after 30 minutes, measured from the later of the head ref update
-and the last completed check on that head.
+`review_delivery_stalled` lists a `review` task with an open delivery PR and no active delivery/repair. An owner landing stop or recorded base-suspect/base-red hold qualifies at once; a conflicting PR or failed required check after 30 minutes from the later of head-ref update and last completed check on that head.
 
-Severity starts at medium and rises through the regular age thresholds. The item
-names the PR, head and blocker. Check the suggested action to re-dispatch
-stopped landing when the base is green or repair the PR otherwise. The same
-state supplies the task board pill and detail banner. It clears when repair
-starts, the PR closes or merges, or the task leaves review.
+Severity starts medium, rising on age thresholds. The item names PR, head, and blocker; its action re-dispatches stopped landing (green base) or repairs the PR. The same state feeds the board pill/banner. It clears when repair starts, the PR closes/merges, or the task leaves `review`.
 
-`merge_settlement_refused` lists a `review` task whose delivery PR has already
-merged, but the external-merge sweep refused to settle it (recorded once per
-distinct reason and merged head as a `merge_settlement_refused` history entry).
+`merge_settlement_refused` lists a `review` task whose delivery PR has merged but the external-merge sweep refused to settle. Within an episode, consecutive same-reason/same-head refusals dedupe; an intervening different refusal re-arms a seen one (A → B → A: three entries; an immediate repeated A: none).
+
 `refs` carries `task_id` and `pr_number`; `detail` carries `code`
 (`unmet_criteria_held`, `unverified_merged_head` or `settlement_refused`),
 `pr_number`, `head_sha` and optional `merge_commit`.
 
-Severity starts at medium and follows the regular age thresholds. For
-`unmet_criteria_held`, `next` suggests approving or accepting an eligible
-partial shortfall (`orbit task update <id> --approve`, with `orbit task
-settle-merged <id>` in `also`); for `unverified_merged_head`, `next` suggests
-reviewing the merged PR head (`gh pr view <pr_number>`, with approval and
-settlement in `also`); for other refusals, `next` suggests `orbit task
-settle-merged <id>`. It clears when the task leaves `review`.
+Severity starts at medium and follows the regular age thresholds. For `unmet_criteria_held`, `next` suggests approving or accepting an eligible partial shortfall (`orbit task update <id> --approve`, with `orbit task settle-merged <id>` in `also`).
+
+For `unverified_merged_head`, `next` suggests reconciliation on the owner (`orbit task reconcile-review inspect <id>`) for a protected stopped follower handoff, or reviewing the merged PR head (`gh pr view <pr_number>`, approval and settlement in `also`) for an unclaimed task. For other refusals, `next` suggests `orbit task settle-merged <id>`. It clears when the task leaves `review`.
 
 ## Red CI
 
-`ci_red` reads the provider behind `github.run.list` for the workspace base branch, cached per workspace for 60 seconds and bounded by a 10-second source timeout. The current base-branch head is the fetched remote-tracking branch (`origin/<base>`), not the local branch, which can lag behind it; advancing that head invalidates the cache. When no fetched head is available the source degrades as `source_unavailable` instead of treating any reported head as current.
+`ci_red` reads the provider behind `github.run.list` for the workspace base branch, cached per workspace for 60 seconds under a 10-second source timeout. The current base-branch head is the fetched remote-tracking branch (`origin/<base>`), not the lagging local branch; advancing it invalidates the cache. With no fetched head, the source degrades as `source_unavailable` rather than treating any reported head as current.
 
-Workflows are told apart by the provider's workflow id, so two workflow files that share a display name are decided separately (run numbers count per workflow); `detail.workflow` keeps the display name, and a provider that supplies no id falls back to the name. A workflow with a completed run on the current base-branch head is decided by its newest such run.
+Workflows are distinguished by provider workflow id (same-named files decided separately; run numbers count per workflow); `detail.workflow` keeps the display name, with fallback to the name when no id is supplied. A workflow with a completed current-head run is decided by its newest such run.
 
-A workflow whose runs on the current head are all still pending is decided by its newest completed run on the base branch visible in the 100-run branch listing, whatever head it ran on, so a base that keeps landing while red stays red behind its pending newest head, and a newer green completion clears it; `detail.reported_head_sha` names the run's head and `detail.base_head_sha` the current head.
+A workflow whose current-head runs are all pending is decided by its newest completed base-branch run in the 100-run listing, whatever its head: a base that keeps landing while red stays red behind its pending head, and a newer green completion clears it. `detail.reported_head_sha` names the run's head; `detail.base_head_sha` the current head.
 
-When the 100-run branch listing is full and a workflow pending on the current
-head has no completed result in that listing, Orbit issues one filtered
-follow-up per such workflow — its newest completed runs on the base branch by
-numeric workflow id — within the same 10-second source deadline, then re-decides
-candidates over the combined runs.
+When the 100-run listing is full and a workflow pending on the current head has no completed result in it, Orbit issues one filtered follow-up per such workflow — its newest completed base-branch runs by numeric workflow id — within the same 10-second deadline, then re-decides over the combined runs.
 
-A usable recovered completion clears the degradation: a newer green completion
-clears the item and a `failure`/`timed_out` reports the recovered run. Recovered
-runs join the cached 60-second listing, so a cached read reuses them without a
-provider call.
+A usable recovered completion clears the degradation: newer green clears the item, and `failure`/`timed_out` reports the recovered run. Recovered runs join the cached 60-second listing, so a cached read reuses them without a provider call.
 
-If no usable completion is recovered, the workflow gets a workflow-specific
-degraded entry with code `source_unavailable`. Its `subject` uses the same key
-as workflow grouping: `id:<workflow_id>` for any supplied workflow ID, numeric
-or nonnumeric; `name:<workflow>` when the ID is absent but the workflow name is
-present; or `run:<run_id>` when neither is present.
+If no usable completion is recovered, the workflow gets a workflow-specific `source_unavailable` degraded entry. Its `subject` reuses the grouping key: `id:<workflow_id>` for any supplied ID (numeric or not), `name:<workflow>` when only the name is present, or `run:<run_id>` when neither is.
 
-A filtered lookup is attempted only when the workflow ID is numeric. The
-degraded entry remains when no numeric ID is available, the deadline expires
-first, or the filtered read fails or returns no qualifying completed run
-(matching ID and branch, with conclusion, run ID and timestamp).
+A filtered lookup is attempted only for a numeric workflow ID. The degraded entry remains with no numeric ID, on deadline expiry, or when the filtered read fails or returns no qualifying completed run (matching ID and branch, with conclusion, run ID, and timestamp).
 
-A workflow with no run on the current head is not decided: an older head's
-result alone is not current, and pending or unknown observations are never
-green. The deciding run of a workflow that failed or timed out is high severity
-and critical after both age thresholds. Its `since` is that run's `updated_at`,
-or its `created_at` when the provider supplies no usable update time.
+A workflow with no run on the current head is not decided: an older head's result is not current, and pending/unknown is never green. A failed/timed-out deciding run is high severity, critical after both age thresholds; its `since` is `updated_at`, or `created_at` when no usable update time is supplied.
 
-`detail.since_source` names the field used (`updated_at` or `created_at`), and
-`detail.since_is_proxy: true` labels it an onset-time proxy, not an exact
-completion timestamp.
+`detail.since_source` names the field used (`updated_at`/`created_at`); `detail.since_is_proxy: true` marks it an onset-time proxy, not an exact completion timestamp.
 
 When a CI-sweep repair task already exists for the failing run, `refs.task_id` names it and `next` shows that task.
 
-A task recorded against an earlier run of the same workflow on the base branch counts too: later pushes fail under run ids it never recorded.
-Otherwise `next` is `github.run.view`.
+A task recorded against an earlier run of the same workflow on the base branch counts too: later pushes fail under run ids it never recorded. Otherwise `next` is `github.run.view`.
 
-While a task commit is pending, the repair-task lookup is skipped rather than settling the pending commit: the red item still reports the failing run with `github.run.view`, and a `source_unavailable` degraded entry for `ci_red` names the pending commit as the reason the association is unavailable.
+While a task commit is pending, repair-task lookup is skipped rather than settling it: the red item still reports the failing run with `github.run.view`, and a `source_unavailable` degraded entry for `ci_red` names the pending commit as the reason no association is available.
 
-When that repair task is still in `backlog` more than an hour after it was
-filed, carries an `os:<platform>` tag, and no live host of that OS is serving
-the workspace (this host, or a follower whose executor census row is live), no
-drain can claim it. The item then says so.
+When that repair task is still `backlog` over an hour after filing, carries an `os:<platform>` tag, and no live host of that OS serves the workspace (this host, or a follower with a live executor census row), no drain can claim it, and the item says so.
 
 - `reason` ends with `repair <id> waits for a macos host (os:macos) and none is
   serving`.
@@ -136,7 +89,23 @@ drain can claim it. The item then says so.
 - The fingerprint changes when a stranded repair appears or changes, not as its
   age grows.
 
-Missing provider authentication or a timeout yields `degraded` code `source_unavailable` without failing the call; on the workspace owner, a workspace with no recognisable remote contributes nothing and no degradation; a direct read on a replica checkout degrades with `source_unavailable` before the remote is checked, whether or not it has one; a candidate read (Orbit's own fan-out) on a replica contributes nothing and no degradation. `--exclude-kind ci_red` makes no provider call.
+Missing provider authentication or a timeout yields `degraded` code `source_unavailable` without failing the call. On the workspace owner, a workspace with no recognisable remote contributes nothing and no degradation; a direct read on a replica degrades before the remote is checked, whether or not it has one; a candidate read (Orbit's fan-out) on a replica contributes nothing and no degradation. `--exclude-kind ci_red` makes no provider call.
+
+One `ci_red` worker runs per workspace (process-wide cap 16). Each phase checks its deadline before the next call, so timed-out polls wait on the in-flight slot instead of overlapping. Host health runs first; the read is clamped in the 12-second workspace deadline (500ms reserve), so slow GitHub reads degrade only `ci_red`.
+
+Provider diagnostics redact secrets and name the stalled phase:
+
+- `phase=auth`: `github.auth.status` timed out, failed, or unauthenticated (`auth_ms`).
+- `phase=list`: the initial `github.run.list` timed out or failed (`auth_ms`, `list_ms`).
+- `phase=history`: listing succeeded; enrichment reports `attempted`/`succeeded`/`failed`/`skipped_deadline`/`timed_out` with `auth_ms`/`list_ms`/`history_ms`. Incomplete history is not cached, so the next healthy read recovers at once.
+
+Every `ci_red` item reports `detail.freshness`: `live` (fetched this read), `cached` (within the 60-second TTL, with `cached_at`/`cache_age_seconds`), or `stale_cached` (an expired same-`(base_branch, head_sha)` entry kept on failed refresh, with `cached_at`/`cache_age_seconds`, `refresh_incomplete: true`, and `source_unavailable`; resident past-TTL cache-only reads: `false`).
+
+Stale cached runs are never substituted for another branch or head, and unknown CI is never green.
+
+While `ci_red` is degraded, keep watches intact and mutate no subscriptions, credentials, or drains. Read healthy items with `orbit attention --exclude-kind ci_red --json`; isolate a slow phase with `orbit tool run github.auth.status` or `orbit tool run github.run.list --input '{"branch":"<base>","limit":100}'`.
+
+Orbit never suppresses incomplete status; a consumer failing closed on any `degraded` entry discards healthy items on its own side.
 
 ## Untriaged friction
 
@@ -144,97 +113,43 @@ Missing provider authentication or a timeout yields `degraded` code `source_unav
 
 ## Runtime kinds
 
-Runtime kinds read stored runs without reconciliation. `run_failed` reports recent failed,
-timed-out or interrupted runs, suppressing older attempts superseded by a newer submission
-of the same job/task and runs already named by a blocked item. On the workspace owner a run
-whose task is terminal is omitted.
+Runtime kinds read stored runs without reconciliation. `run_failed` reports recent failed/timed-out/interrupted runs, suppressing attempts superseded by a newer submission of the same job/task and runs named by a blocked item; on the owner, terminal-task runs are omitted.
 
-A replica cannot read the owner's task status, so a failed
-run that names a task is still listed and `run_failed` is `degraded` with code
-`source_unavailable` (task records on a replica are not authoritative; read the workspace
-owner). A failed run that names no task is not degraded for that reason.
+A replica cannot read owner task status, so a failed run naming a task is still listed and `run_failed` degrades as `source_unavailable` (replica task records are not authoritative; read the owner). A failed run naming no task is not degraded for that reason.
 
-A failed PR watcher is marked `detail.superseded` and directs the reader to the
-current task when the owner task points to a newer verified delivery for that
-task. The current attempt and unverified run IDs retain ordinary advice.
-`detail.held_claim` is true only while a claim for the run is still live.
+A superseded failed PR watcher is marked `detail.superseded` and directs the reader to the current task when the owner task points to a newer verified delivery. Current-attempt and unverified run IDs retain ordinary advice. `detail.held_claim` is true only while a claim for the run is live.
 
-`detail.claimed_leaf` is true when the run was a claimed leaf, including after
-the claim settled as `failed`, `landed` or `revoked`. A settled claim does not
-present as held. Severity is high when `held_claim` is true.
+`detail.claimed_leaf` is true for a claimed-leaf run, including after the claim settled as `failed`, `landed`, or `revoked`; a settled claim never presents as held. Severity is high when `held_claim` is true.
 
 `run_stuck` detects a gone
 owner before reconciliation or a run beyond its bound:
 
-- a run that declares a deadline (a
-  drain's stamped or extended window, or an explicit deadline/timeout in its input) is stuck
-  only past that deadline plus 120 minutes, or when its pipeline `updated_at` or step activity
-  has stalled for 120 minutes — a drain inside its window whose pipeline is still advancing is
-  not stuck, and its item names `declared_deadline` and `last_progress_at`;
-- a run that declares
-  no bound is stuck beyond 120 minutes.
+- a run declaring a deadline (a drain's stamped/extended window, or an explicit input deadline/timeout) is stuck only past that deadline plus 120 minutes, or when pipeline `updated_at`/step activity stalls for 120 minutes — a drain in-window with an advancing pipeline is not stuck, and its item names `declared_deadline` and `last_progress_at`;
+- a run declaring no bound is stuck beyond 120 minutes.
 
-Each item carries `detail.owner_liveness`: `alive`, `stopped`, or `unknown`.
-`unknown` means the owner cannot be judged here, including a foreign PID
-namespace or an unavailable platform probe; it is not evidence of either life
-or death. The cause and recovery advice remain unchanged.
+Each item carries `detail.owner_liveness`: `alive`, `stopped`, or `unknown`. `unknown` means the owner cannot be judged here (foreign PID namespace, unavailable probe); it evidences neither life nor death. Cause and recovery advice are unchanged.
 
-`detail.current_step_id` and `detail.current_step_status` name the latest
-recorded step and its state. `current_step_source` is `step_row` for a persisted
-step row, `audit` when no step row exists but the run's step-lifecycle audit
-trail records a step (with null status while still in flight), or `none` when no
-step is recorded (both fields null). No step is inferred, and no step output or
-log text is included.
+`detail.current_step_id`/`detail.current_step_status` name the latest recorded step and state. `current_step_source` is `step_row` (persisted row), `audit` (no row, but the lifecycle audit trail records a step; null status in flight), or `none` (nothing recorded; both fields null). No step is inferred; no step output/log text is included.
 
-Linux uses
-`/proc` start identity with PID-namespace fencing; macOS uses libproc with a bounded `ps`
-fallback. Unavailable identity is not proof of death; the age bound still applies. Active
-runs remain visible beyond the 48-hour failure window.
+Linux uses `/proc` start identity with PID-namespace fencing; macOS uses libproc with a bounded `ps` fallback. Unavailable identity is not proof of death; the age bound still applies. Active runs remain visible beyond the 48-hour failure window.
 
-`claim_stale` uses owner-side claim inspection and says “possibly stale”: reservation expiry,
-a missing/terminal local bound run, unresolved merge intent or invalidated landing are
-diagnostics. A remote run missing locally proves nothing.
+`claim_stale` uses owner-side claim inspection and says “possibly stale”: reservation expiry, a missing/terminal local bound run, unresolved merge intent, or invalidated landing are diagnostics. A remote run missing locally proves nothing.
 
-Its recovery advice uses `orbit.task.recover` action `recover_claim`, with
-`claim_id` and `workspace` known; `needs` declares `reason`, `request_key`,
-`expected_phase` and `status` (a status the task lifecycle allows, such as
-blocked or backlog). Read `detail.phase` and inspect the claim before supplying
-operator inputs.
+Recovery advice uses `orbit.task.recover` `recover_claim` (`claim_id`, `workspace` known); `needs` declares `reason`, `request_key`, `expected_phase`, and a lifecycle-allowed `status` (e.g. blocked/backlog). Read `detail.phase` and inspect the claim first.
 
-The advice's summary says who may call it: an operator, or a resident cycle
-holding `recover` once the reservation has expired and the claiming host reports
-no live run. Attention never executes recovery, resume or cancellation. Generic
-resume advice preserves the action's ordinary admission guards.
+The summary names who may call it: an operator, or a resident cycle holding `recover` after reservation expiry with no live run on the claiming host. Attention never executes recovery/resume/cancellation; generic resume advice keeps ordinary admission guards.
 
 Host, fleet and provider kinds are in [attention-kinds-hosts.md](attention-kinds-hosts.md).
 
 
 ## Final-recovery wait
 
-`final_recovery_wait` reports a backlog task held after final recovery. Its
-detail names the condition, why the task waits and when the wait expires.
-Admission resumes once the dependency is done, the base's required checks
-pass, or for a `provider: <name>` wait, both any provider hold or outage has
-ended and no live gating usage limit holds that provider (a limit clears when
-its reset passes or a below-limit reading replaces it). A standing wait
-contributes no decision request.
+`final_recovery_wait` reports a backlog task held after final recovery; detail names the condition, wait reason, and expiry. Admission resumes when the dependency is done or base required checks pass, or (`provider: <name>` waits) any provider hold/outage ends and no live gating usage limit holds the provider (clears at reset or on a below-limit reading). A standing wait contributes no decision request.
 
 ## Open act requests
 
-`act_open` reports one item per open `act_request` decision on every registered
-host (derived on each workspace owner like the other task-level kinds, and never
-duplicated as `decision_open`). Each item carries `refs.decision_id` (the
-request id) alongside its holder `refs.task_id`, `detail.gate` (`act_request`),
-`detail.act_count` and optional `detail.filer`.
+`act_open` reports one item per open `act_request` decision on every registered host (derived on each workspace owner like other task-level kinds, never duplicated as `decision_open`). Each carries `refs.decision_id`, holder `refs.task_id`, `detail.gate` (`act_request`), `detail.act_count`, and optional `detail.filer`.
 
-Severity is high (`authority` tier). `next` links to `orbit.decision` action
-`show` (`orbit --workspace '<ws>' decision show <id>`) so the operator inspects
-Orbit's card before answering, with allowed answers in `also`. The item clears
-as soon as the request is answered, superseded or expired.
+Severity is high (`authority` tier). `next` links to `orbit.decision` `show` (`orbit --workspace '<ws>' decision show <id>`) so the operator inspects Orbit's card before answering, with allowed answers in `also`. It clears when the request is answered, superseded, or expired.
 
-`act_failed` reports an act request a pre-approved `[[acts.allow]]` line
-settled with no press (answered by `act:allow`) whose run failed, timed out or
-ended with no outcome. It carries `refs.decision_id`, `detail.entry`,
-`detail.words`, `detail.state` (`failed` or `unknown`) and, when the run
-started, `detail.run_id` and `detail.code`. Severity is high. `next` is
-`orbit decision show <id>`. The item stays while its holder task is open.
+`act_failed` reports an act request a pre-approved `[[acts.allow]]` line settled with no press (`act:allow`) whose run failed, timed out, or ended without an outcome. It carries `refs.decision_id`, `detail.entry`, `detail.words`, `detail.state` (`failed`/`unknown`), and, when the run started, `detail.run_id` and `detail.code`. Severity is high; `next` is `orbit decision show <id>`. The item stays while its holder task is open.

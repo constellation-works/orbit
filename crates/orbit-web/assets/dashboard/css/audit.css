@@ -119,7 +119,7 @@ tr.audit-detail-row td {
   padding: var(--space-14) var(--space-16) 0;
 }
 .codebase-intro { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-6) var(--space-20); }
-.codebase-purpose { flex: 1 1 380px; margin: 0; max-width: 680px; color: var(--fg-dim); font-size: var(--text-md); line-height: 1.5; }
+.codebase-intro:has(> .codebase-meta:empty) { display: none; }
 .codebase-meta { font-family: var(--font-mono); font-size: var(--text-sm); color: var(--fg-mute); font-variant-numeric: tabular-nums; }
 .codebase-views { display: flex; gap: var(--space-4); border-bottom: 1px solid var(--hair); }
 .codebase-views[hidden] { display: none; }
@@ -233,7 +233,7 @@ td.codebase-cell-td { padding: var(--space-6) var(--space-8); }
 .codebase-hot-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-8) var(--space-12); padding: var(--space-12) var(--space-14); border-top: 1px solid var(--hair); }
 .codebase-others { display: flex; flex-direction: column; gap: var(--space-8); padding: var(--space-12) var(--space-14) var(--space-14); border-top: 1px solid var(--hair); }
 .codebase-other-paths { display: flex; flex-direction: column; gap: var(--space-6); margin: 0; padding: 0; list-style: none; }
-.codebase-notes { display: flex; flex-direction: column; gap: var(--space-6); }
+.codebase-notes { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-6) var(--space-10); }
 .codebase-notes a, .codebase-back { color: var(--accent); text-decoration: none; }
 .codebase-notes a:hover, .codebase-back:hover { color: var(--accent-hover); text-decoration: underline; }
 
@@ -379,7 +379,7 @@ td.codebase-empty { padding: var(--space-16) var(--space-14); }
 }
 
 /* Reliability > Tools summary: one column of cards. On a desktop-width screen,
-   the long tool-call failure card (By tool and By model tabs) keeps the left column
+   the tool-call failure card (By tool and By model tabs) keeps the left column
    and the shorter cards (unexpected failures by tool, categories, lifecycle
    diagnostics, durations) form a second column beside it instead of sitting
    below it. */
@@ -392,11 +392,11 @@ td.codebase-empty { padding: var(--space-16) var(--space-14); }
   background: var(--bg);
 }
 @media (min-width: 1280px) {
-  /* Rows: status note, one row per side card, then a flexible row that takes
-     the rest of the table's height. The table and last present side card
-     stretch to the shared bottom; earlier side cards keep their own heights.
-     Margins rather than row gaps space the cards, so a card that is absent
-     leaves no gap. */
+  /* Rows: status note, one row per side card, then a flexible row that absorbs
+     any extra height from the failures table so the table does not expand row 2
+     and push later side cards down. Both the table and every side card keep
+     their own content height. Margins rather than row gaps space the cards, so
+     a card that is absent leaves no gap. */
   #audit-summary-body:has(> [data-key="tool-call-failures"]) {
     display: grid;
     grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
@@ -405,22 +405,15 @@ td.codebase-empty { padding: var(--space-16) var(--space-14); }
     row-gap: 0;
     padding-bottom: 0;
     align-items: start;
+    align-content: start;
   }
   #audit-summary-body:has(> [data-key="tool-call-failures"]) > * { grid-column: 1 / -1; margin-bottom: var(--space-16); }
   #audit-summary-body:has(> [data-key="tool-call-failures"]) > [data-panel-status] { grid-row: 1; }
-  #audit-summary-body:has(> [data-key="tool-call-failures"]) > [data-key="tool-call-failures"] { grid-column: 1; grid-row: 2 / -1; align-self: stretch; }
+  #audit-summary-body:has(> [data-key="tool-call-failures"]) > [data-key="tool-call-failures"] { grid-column: 1; grid-row: 2 / -1; align-self: start; }
   #audit-summary-body:has(> [data-key="tool-call-failures"]) > [data-key="failures-by-tool"] { grid-column: 2; grid-row: 2; }
   #audit-summary-body:has(> [data-key="tool-call-failures"]) > [data-key="failure-categories"] { grid-column: 2; grid-row: 3; }
   #audit-summary-body:has(> [data-key="tool-call-failures"]) > [data-key="lifecycle-diagnostics"] { grid-column: 2; grid-row: 4; }
   #audit-summary-body:has(> [data-key="tool-call-failures"]) > [data-key="duration-by-tool"] { grid-column: 2; grid-row: 5; }
-  /* syncNodes preserves addCard order: side cards follow the table. A status
-     note has no data-key and must not prevent the last card from stretching. */
-  #audit-summary-body:has(> [data-key="tool-call-failures"]) > :is(
-    [data-key="failures-by-tool"],
-    [data-key="failure-categories"],
-    [data-key="lifecycle-diagnostics"],
-    [data-key="duration-by-tool"]
-  ):not(:has(~ [data-key])) { grid-row-end: -1; align-self: stretch; }
 }
 
 /* Audit & Diagnostics Summary Cards */

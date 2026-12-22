@@ -11,6 +11,10 @@ use crate::app::port::{
 };
 use crate::app::task;
 use crate::app::task::SYSTEM_ACTOR_LABEL;
+use crate::app::task::get_task_decision_requests;
+use crate::app::task::has_open_plugin_decision;
+use crate::app::task::list_decision_requests_with_warnings;
+use crate::app::task::task_bundle_scan_result;
 use crate::app::task::{TaskRecordUpdateParams, TaskRecords};
 use crate::runtime::Run;
 
@@ -77,7 +81,7 @@ pub fn decision_digest(
         for task in
             task::list_tasks_filtered(rt.stored(), Some(status), None, None, None, None, None)?
         {
-            if let Some(Some((request, fresh))) = crate::app::task::task_bundle_scan_result(
+            if let Some(Some((request, fresh))) = task_bundle_scan_result(
                 raise_approval_decision_request(rt, &task.id, gate),
                 &mut warnings,
             )? {
@@ -89,9 +93,10 @@ pub fn decision_digest(
         }
     }
     let horizon = chrono::Utc::now() + chrono::Duration::hours(DECISION_DIGEST_EXPIRY_WINDOW_HOURS);
-    let mut listing =
-        crate::app::task::list_decision_requests_with_warnings(rt, None, None, false)?;
-    listing.requests.retain(DecisionRequest::awaits_operator);
+    let mut listing = list_decision_requests_with_warnings(rt, None, None, false)?;
+    listing
+        .requests
+        .retain(|request| request.awaits_operator() && !request.gate.is_retired());
     for warning in listing.warnings {
         if !warnings.contains(&warning) {
             warnings.push(warning);
@@ -111,7 +116,6 @@ pub fn decision_digest(
         .filter(|request| {
             request.expires_at <= horizon
                 && request.gate != DecisionGate::ModelAnswerReview
-                && (request.consensus_route().is_none() || request.awaits_operator())
                 && !(matches!(
                     request.gate,
                     DecisionGate::ProposedApproval | DecisionGate::ReviewApproval
@@ -198,9 +202,7 @@ fn raise_approval_decision_request(
                     return Ok(());
                 }
             };
-            if task.status != expected
-                || crate::app::task::has_open_plugin_decision(rt.stored(), &task)?
-            {
+            if task.status != expected || has_open_plugin_decision(rt.stored(), &task)? {
                 return Ok(());
             }
             let candidate = if gate == DecisionGate::ReviewApproval {
@@ -209,7 +211,7 @@ fn raise_approval_decision_request(
                 None
             };
             let binding = DecisionBinding::for_task(&task, candidate);
-            let existing = crate::app::task::get_task_decision_requests(rt, task_id)?
+            let existing = get_task_decision_requests(rt, task_id)?
                 .into_iter()
                 .find(|request| {
                     request.gate == gate
@@ -237,7 +239,7 @@ fn raise_approval_decision_request(
                     ..Default::default()
                 },
             )?;
-            let stored = crate::app::task::get_task_decision_requests(rt, task_id)?
+            let stored = get_task_decision_requests(rt, task_id)?
                 .into_iter()
                 .find(|candidate| candidate.id == request.id)
                 .unwrap_or(request);

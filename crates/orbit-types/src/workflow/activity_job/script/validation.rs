@@ -5,6 +5,9 @@ use super::{SCRIPT_OUTPUT_HARD_MAX_FILE_BYTES, SCRIPT_OUTPUT_HARD_MAX_FILES, Scr
 /// A script manifest validation refusal. The message is written for the
 /// operator who can open the manifest and fix it; the catalog loader adds
 /// the manifest's file path around it.
+/// Environment variables set by the script launcher itself.
+pub const SCRIPT_FIXED_ENV: [&str; 5] = ["PATH", "HOME", "TMPDIR", "LANG", "TZ"];
+
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum ScriptValidationError {
     #[error(
@@ -28,7 +31,7 @@ pub enum ScriptValidationError {
     )]
     InvalidShebang(String),
     #[error(
-        "script request `env_pass` name `{0}` is not a usable environment variable name, or names an `ORBIT_*` variable, which is never passed"
+        "script request `env_pass` name `{0}` is not a usable environment variable name, or is reserved by the script launcher"
     )]
     InvalidEnvPass(String),
     #[error("script request `timeout_seconds` must be at least 1")]
@@ -256,21 +259,26 @@ pub fn validate_script_spec(name: &str, spec: &ScriptSpec) -> Result<(), ScriptV
         )));
     }
     for env_name in &spec.requests.env_pass {
-        let valid = !env_name.is_empty()
-            && !env_name.starts_with("ORBIT_")
-            && env_name
-                .bytes()
-                .next()
-                .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
-            && env_name
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'_');
-        if !valid {
-            return Err(ScriptValidationError::InvalidEnvPass(env_name.clone()));
-        }
+        validate_script_env_pass(env_name)?;
     }
     if spec.requests.timeout_seconds == Some(0) {
         return Err(ScriptValidationError::InvalidTimeout);
     }
     Ok(())
+}
+
+/// Validate a name requested by a script manifest or an operator grant.
+pub fn validate_script_env_pass(name: &str) -> Result<(), ScriptValidationError> {
+    let valid = !name.starts_with("ORBIT_")
+        && !SCRIPT_FIXED_ENV.contains(&name)
+        && name
+            .bytes()
+            .next()
+            .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+    if valid {
+        Ok(())
+    } else {
+        Err(ScriptValidationError::InvalidEnvPass(name.to_owned()))
+    }
 }

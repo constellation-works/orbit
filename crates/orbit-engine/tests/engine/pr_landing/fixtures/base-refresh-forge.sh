@@ -14,6 +14,39 @@ branch=$(cat "$forge/pr-head")
 base=$(cat "$forge/pr-base")
 export GIT_AUTHOR_NAME=Forge GIT_AUTHOR_EMAIL=forge@example.invalid
 export GIT_COMMITTER_NAME=Forge GIT_COMMITTER_EMAIL=forge@example.invalid
+# GitHub reports the base branch and its tip with the head-bound required-
+# checks read. A substitute answer that omits them gains the tip of the base
+# it names, so a merge can confirm that base is unchanged.
+if [ -z "${FAKE_GH_BASE_TIP:-}" ] && [ "$1 ${2:-}" = "api graphql" ]; then
+    case "$*" in *'isRequired(pullRequestNumber'*)
+        code=0
+        answer=$(FAKE_GH_BASE_TIP=1 "$0" "$@") || code=$?
+        [ "$code" = 0 ] || { printf '%s\n' "$answer"; exit "$code"; }
+        printf '%s\n' "$answer" | python3 -c '
+import json, subprocess, sys
+remote, default_base = sys.argv[1], sys.argv[2]
+text = sys.stdin.read()
+try:
+    answer = json.loads(text)
+    pull = answer["data"]["repository"]["pullRequest"]
+    assert isinstance(pull, dict)
+except Exception:
+    sys.stdout.write(text)
+    sys.exit(0)
+base = pull.get("baseRefName") or default_base
+pull["baseRefName"] = base
+ref = pull.get("baseRef")
+if ref is None and "baseRef" not in pull:
+    ref = pull["baseRef"] = {}
+if isinstance(ref, dict) and "target" not in ref:
+    tip = subprocess.run(["git", "--git-dir=" + remote, "rev-parse", "--verify", "--quiet", "refs/heads/" + base], capture_output=True, text=True).stdout.strip()
+    if tip:
+        ref["target"] = {"oid": tip}
+print(json.dumps(answer))
+' "$remote" "$base"
+        exit ;;
+    esac
+fi
 printf '%s\n' "$*" >> "$forge/calls"
 # The quota guard's free probe, answered only when a fixture names capacity.
 if [ "$*" = "api rate_limit" ] && [ -f "$forge/merge-quota-limit" ]; then
@@ -126,9 +159,9 @@ fi
 case "$1 ${2:-}" in
     'pr view')
         if [ -f "$forge/review-missing" ]; then
-            printf '{"number":42,"state":"%s","mergedAt":%s,"mergeable":"MERGEABLE","mergeStateStatus":"%s",%s"headRefName":"%s","headRefOid":"%s","baseRefName":"%s","mergeCommit":%s,"url":"https://github.com/%s/pull/42"}\n' "$state" "$merged_at" "$merge_state" "$rollup_field" "$branch" "$head" "$base" "$merge_commit" "$slug"
+            printf '{"number":42,"state":"%s","isDraft":false,"mergedAt":%s,"mergeable":"MERGEABLE","mergeStateStatus":"%s",%s"headRefName":"%s","headRefOid":"%s","baseRefName":"%s","mergeCommit":%s,"url":"https://github.com/%s/pull/42"}\n' "$state" "$merged_at" "$merge_state" "$rollup_field" "$branch" "$head" "$base" "$merge_commit" "$slug"
         else
-            printf '{"number":42,"state":"%s","mergedAt":%s,"mergeable":"MERGEABLE","mergeStateStatus":"%s","reviewDecision":%s,%s"headRefName":"%s","headRefOid":"%s","baseRefName":"%s","mergeCommit":%s,"url":"https://github.com/%s/pull/42"}\n' "$state" "$merged_at" "$merge_state" "$review_json" "$rollup_field" "$branch" "$head" "$base" "$merge_commit" "$slug"
+            printf '{"number":42,"state":"%s","isDraft":false,"mergedAt":%s,"mergeable":"MERGEABLE","mergeStateStatus":"%s","reviewDecision":%s,%s"headRefName":"%s","headRefOid":"%s","baseRefName":"%s","mergeCommit":%s,"url":"https://github.com/%s/pull/42"}\n' "$state" "$merged_at" "$merge_state" "$review_json" "$rollup_field" "$branch" "$head" "$base" "$merge_commit" "$slug"
         fi ;;
     # [ORB-23812] A check re-trigger closes and reopens the pull request;
     # `checks-on-reopen` makes the reopened head report its required check.
@@ -167,7 +200,7 @@ case "$1 ${2:-}" in
     'api repos/{owner}/{repo}/actions/workflows?per_page=100')
         if [ -f "$forge/truncated" ]; then echo '{"total_count":2,"workflows":[]}'; exit; fi
         if [ -f "$forge/website-workflow" ]; then
-            echo '{"total_count":2,"workflows":[{"id":600,"path":".github/workflows/ci.yml","state":"active"},{"id":601,"path":".github/workflows/website-check.yml","state":"active"}]}'; exit
+            echo '{"total_count":2,"workflows":[{"id":600,"path":".github/workflows/ci.yml","state":"active"},{"id":601,"path":".github/workflows/site #?%.yml","state":"active"}]}'; exit
         fi
         echo '{"total_count":1,"workflows":[{"id":600,"path":".github/workflows/ci.yml","state":"active"}]}' ;;
     'api apps/github-actions') echo '{"id":900,"slug":"github-actions"}' ;;
@@ -194,6 +227,9 @@ case "$1 ${2:-}" in
         [ -f "$forge/base-applied" ] && [ ! -f "$forge/gates-pending" ] && [ ! -f "$forge/blocked-lag" ] || { echo 'merge before checks' >&2; exit 1; }
         case "$*" in *"sha=$head"*) ;; *) echo 'merge lease' >&2; exit 1 ;; esac
         printf 'merge\n' >> "$forge/mutations"
+        # `accepted-unread`: the provider accepts the merge, yet the pull request
+        # keeps reading open and the base does not move.
+        if [ -f "$forge/accepted-unread" ]; then printf '{"sha":"%s","merged":true,"message":"merged"}\n' "$head"; exit 0; fi
         tree=$(git --git-dir="$remote" rev-parse "$head^{tree}")
         landed=$(git --git-dir="$remote" commit-tree "$tree" -p "$base_sha" -m 'Squash PR 42')
         git --git-dir="$remote" update-ref "refs/heads/$base" "$landed" "$base_sha"
@@ -274,10 +310,12 @@ case "$1 ${2:-}" in
 
             *'/contents/'*)
                 path=${2#*'/contents/'}; ref=${path#*'?ref='}; path=${path%'?ref='*}
+                if [ "$path" = '.github/workflows/site%20%23%3F%25.yml' ]; then path='.github/workflows/site #?%.yml'; fi
                 blob=$(git --git-dir="$remote" rev-parse "$ref:$path")
                 size=$(git --git-dir="$remote" cat-file -s "$blob")
                 [ ! -f "$forge/source-truncated" ] || size=$((size+1))
                 printf '{"type":"file","path":"%s","sha":"%s","size":%s}\n' "$path" "$blob" "$size" ;;
+            *'/protection'*) echo 'gh: Branch not protected (HTTP 404)' >&2; exit 1 ;;
             *) echo "unknown api $*" >&2; exit 2 ;;
         esac ;;
     *) echo "unknown provider command $*" >&2; exit 2 ;;

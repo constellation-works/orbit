@@ -128,16 +128,25 @@ pub fn resident_workspace_write_right(tool: &str) -> Option<ResidentRight> {
     match tool {
         TASK_RESUME_DELIVERY_OPERATION_ID => Some(ResidentRight::Recover),
         "orbit.pipeline.invoke" | "orbit.pipeline.cancel" => Some(ResidentRight::Jobs),
-        CONFIG_SET_OPERATION_ID => Some(ResidentRight::Config),
-        "orbit.auto_task.add" | "orbit.auto_task.update" => Some(ResidentRight::AutoTask),
         _ => None,
     }
+}
+
+/// Whether `tool` is a write a resident cycle raises as an `orbit` act
+/// instead of calling: a configuration key and an auto-task definition. A
+/// cycle's direct call still reaches its broker, so the cycle guard refuses
+/// it naming that route.
+pub fn is_resident_act_route_operation(tool: &str) -> bool {
+    matches!(
+        tool,
+        CONFIG_SET_OPERATION_ID | "orbit.auto_task.add" | "orbit.auto_task.update"
+    )
 }
 
 /// Route a cross-workspace write through the resident's home broker so it
 /// can authenticate the cycle and verify coverage before opening the target.
 pub fn route_resident_workspace_write_to_broker(env: &orbit_common::Env, tool: &str) -> bool {
-    resident_workspace_write_right(tool).is_some()
+    (resident_workspace_write_right(tool).is_some() || is_resident_act_route_operation(tool))
         && env.orbit_plugin_broker().is_some()
         && crate::base::managed_env::managed_run_context_run_id_from_env(env).is_some()
 }

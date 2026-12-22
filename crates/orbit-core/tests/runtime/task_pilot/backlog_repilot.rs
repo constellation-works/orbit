@@ -9,7 +9,7 @@ use super::freshness;
 use super::source_moves::{apply_claim, prepare_claim};
 use super::*;
 
-fn bundled_routine() -> RoutineDefinition {
+fn bundled_routine(workspace: &Workspace) -> RoutineDefinition {
     let template = std::fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/routines/task_pilot.yaml"),
     )
@@ -19,6 +19,14 @@ fn bundled_routine() -> RoutineDefinition {
     .replace("__ORBIT_BASE_BRANCH__", "main");
     let mut routine: RoutineDefinition = serde_yaml::from_str(&template).unwrap();
     routine.enabled = true;
+    // Prepare and apply reload the explicit bundled filters from the catalog.
+    let routines = workspace.runtime.base().shared_root().join("routines");
+    std::fs::create_dir_all(&routines).unwrap();
+    std::fs::write(
+        routines.join("fixture-pilot.yaml"),
+        serde_yaml::to_string(&routine).unwrap(),
+    )
+    .unwrap();
     routine
 }
 
@@ -71,7 +79,7 @@ fn edited_backlog_is_repiloted_once_by_the_bundled_routine() {
         let workspace = Workspace::new();
         workspace.install_pilot_job();
         let task = assessed_backlog(&workspace);
-        let routine = bundled_routine();
+        let routine = bundled_routine(&workspace);
         let now = Utc::now();
         let unchanged = evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
         assert!(unchanged.batch.is_empty(), "{unchanged:?}");
@@ -181,7 +189,7 @@ fn manual_backlog_starts_after_edits_without_a_routine_pilot() {
         workspace.install_pilot_job();
         let task = assessed_backlog(&workspace);
         update_as(&workspace, &task, "tags", json!(["no-drain"]));
-        let routine = bundled_routine();
+        let routine = bundled_routine(&workspace);
         let now = Utc::now();
         evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
 
@@ -354,53 +362,66 @@ fn hold_execution_claim(workspace: &Workspace, task: &Task) -> rusqlite::Connect
 }
 
 fn live_execution_claim_keeps_edited_backlog_settled() {
-    let workspace = Workspace::new();
-    let task = assessed_backlog(&workspace);
-    edit_requirements(&workspace, &task, "description");
-    let connection = hold_execution_claim(&workspace, &task);
-    let routine = bundled_routine();
-    for minutes in [3, 15] {
-        let held = evaluate_routine(
-            &workspace.runtime,
-            &routine,
-            false,
-            Utc::now() + Duration::minutes(minutes),
-        )
-        .unwrap();
-        assert!(held.batch.is_empty(), "{held:?}");
-        let members = held.state.unwrap().members.unwrap();
-        assert!(members.active.is_none());
-        assert_eq!(members.withheld[&task.id], "execution_claim_active");
+    for selector_edit in [false, true] {
+        let workspace = Workspace::new();
+        let task = assessed_backlog_with(&workspace, selector_edit);
+        if selector_edit {
+            update_as(
+                &workspace,
+                &task,
+                "context_files",
+                json!(["file:README.md", "file:Cargo.toml"]),
+            );
+        } else {
+            edit_requirements(&workspace, &task, "description");
+        }
+        let connection = hold_execution_claim(&workspace, &task);
+        let routine = bundled_routine(&workspace);
+        for minutes in [3, 15] {
+            let held = evaluate_routine(
+                &workspace.runtime,
+                &routine,
+                false,
+                Utc::now() + Duration::minutes(minutes),
+            )
+            .unwrap();
+            assert!(held.batch.is_empty(), "{held:?}");
+            let members = held.state.unwrap().members.unwrap();
+            assert!(members.active.is_none());
+            assert_eq!(members.withheld[&task.id], "execution_claim_active");
+            assert!(
+                workspace
+                    .jobs
+                    .list_job_runs("task_pilot_pipeline")
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+        if !selector_edit {
+            assert_eq!(
+                workspace.action("list_backlog_tasks", json!({}))["task_ids"],
+                json!([])
+            );
+        }
+        // Releasing execution makes the stale task observable again without an
+        // operator repilot; the old accepted receipt must not permanently retire it.
+        connection
+            .execute(
+                "DELETE FROM task_coordination_rows WHERE row_id = ?1",
+                ["backlog-repilot-claim"],
+            )
+            .unwrap();
+        let observed = evaluate_routine(&workspace.runtime, &routine, true, Utc::now()).unwrap();
         assert!(
-            workspace
-                .jobs
-                .list_job_runs("task_pilot_pipeline")
+            observed
+                .state
                 .unwrap()
-                .is_empty()
+                .members
+                .unwrap()
+                .pending
+                .contains_key(&task.id)
         );
     }
-    assert_eq!(
-        workspace.action("list_backlog_tasks", json!({}))["task_ids"],
-        json!([])
-    );
-    // Releasing execution makes the stale task observable again without an
-    // operator repilot; the old accepted receipt must not permanently retire it.
-    connection
-        .execute(
-            "DELETE FROM task_coordination_rows WHERE row_id = ?1",
-            ["backlog-repilot-claim"],
-        )
-        .unwrap();
-    let observed = evaluate_routine(&workspace.runtime, &routine, true, Utc::now()).unwrap();
-    assert!(
-        observed
-            .state
-            .unwrap()
-            .members
-            .unwrap()
-            .pending
-            .contains_key(&task.id)
-    );
 }
 
 fn failed_backlog_repilot_stops_at_the_routine_retry_bound() {
@@ -409,7 +430,7 @@ fn failed_backlog_repilot_stops_at_the_routine_retry_bound() {
     workspace.install_pilot_job();
     let task = assessed_backlog(&workspace);
     edit_requirements(&workspace, &task, "description");
-    let routine = bundled_routine();
+    let routine = bundled_routine(&workspace);
     let now = Utc::now();
     evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
     let due = evaluate_routine(
@@ -529,6 +550,62 @@ fn update_as(workspace: &Workspace, task: &Task, field: &str, value: Value) {
     input[field] = value;
     orbit_core::adapter::tool_execution::run_tool(&workspace.runtime, "orbit.task.update", input)
         .unwrap();
+}
+
+fn held_selector_edit_is_admitted_by_the_bundled_routine() {
+    orbit_core::test_support::install_substitute_pipeline_worker(["sh", "-c", "exec sleep 30"]);
+    for status in [TaskStatus::Proposed, TaskStatus::Backlog] {
+        let workspace = Workspace::new();
+        workspace.install_pilot_job();
+        let task = workspace.task("held selector edit");
+        freshness::apply_explicit_pilot_assessment(&workspace, &task, true);
+        if status == TaskStatus::Backlog {
+            task::update_task_as_human(
+                &workspace.runtime,
+                &task.id,
+                TaskUpdateParams {
+                    status: Some(status),
+                    ..Default::default()
+                },
+                "human:fixture".into(),
+            )
+            .unwrap();
+        }
+        let routine = bundled_routine(&workspace);
+        let now = Utc::now();
+        let before = evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
+        assert!(before.state.unwrap().members.unwrap().pending.is_empty());
+        update_as(
+            &workspace,
+            &task,
+            "context_files",
+            json!(["file:README.md", "file:Cargo.toml"]),
+        );
+        let observed = evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
+        assert!(
+            observed
+                .state
+                .unwrap()
+                .members
+                .unwrap()
+                .pending
+                .contains_key(&task.id)
+        );
+        let due = evaluate_routine(
+            &workspace.runtime,
+            &routine,
+            false,
+            now + Duration::minutes(3),
+        )
+        .unwrap();
+        let attempt = due.state.unwrap().members.unwrap().active.unwrap();
+        let run_id = attempt.action_id.as_ref().unwrap();
+        let run = workspace.jobs.get_job_run(run_id).unwrap().unwrap();
+        assert_eq!(run.input.unwrap()["task_ids"], json!([task.id]));
+        let prepared = prepare_claim(&workspace, &attempt);
+        assert_eq!(prepared["task_ids"], json!([task.id]));
+        orbit_core::app::run::cancel_job_run(&workspace.runtime, run_id).unwrap();
+    }
 }
 
 fn context_files_edit_repilots_a_held_backlog_task() {
@@ -663,6 +740,17 @@ fn only_non_edit_writes_leave_a_held_backlog_task_unselected() {
         ),
     );
     assert!(!selected_for_repilot(&workspace, &task));
+    let routine = bundled_routine(&workspace);
+    let observed = evaluate_routine(&workspace.runtime, &routine, false, Utc::now()).unwrap();
+    assert!(
+        !observed
+            .state
+            .unwrap()
+            .members
+            .unwrap()
+            .pending
+            .contains_key(&task.id)
+    );
     let clean = Workspace::new();
     let clean_task = assessed_backlog(&clean);
     update_as(
@@ -672,6 +760,17 @@ fn only_non_edit_writes_leave_a_held_backlog_task_unselected() {
         json!(["file:Cargo.toml"]),
     );
     assert!(!selected_for_repilot(&clean, &clean_task));
+    let routine = bundled_routine(&clean);
+    let observed = evaluate_routine(&clean.runtime, &routine, false, Utc::now()).unwrap();
+    assert!(
+        !observed
+            .state
+            .unwrap()
+            .members
+            .unwrap()
+            .pending
+            .contains_key(&clean_task.id)
+    );
 }
 
 fn pilot_hold_attention_names_the_edits_that_clear_it() {
@@ -729,6 +828,7 @@ fn pilot_hold_attention_names_the_edits_that_clear_it() {
 crate::scenario_table!(
     backlog_repilot_scenarios,
     pilot_hold_attention_names_the_edits_that_clear_it,
+    held_selector_edit_is_admitted_by_the_bundled_routine,
     context_files_edit_repilots_a_held_backlog_task,
     recorded_context_files_edit_reselects_only_the_receipt_it_names,
     only_non_edit_writes_leave_a_held_backlog_task_unselected,

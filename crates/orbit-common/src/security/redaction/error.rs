@@ -95,6 +95,7 @@ fn redact_error_with(error: OrbitError, redact: fn(&str) -> String) -> OrbitErro
         }
         OrbitError::NoJobRuns => OrbitError::NoJobRuns,
         OrbitError::GitDeadlineExhausted => OrbitError::GitDeadlineExhausted,
+        OrbitError::PrReaderStatusOnly => OrbitError::PrReaderStatusOnly,
         OrbitError::RequeueReasonRequired => OrbitError::RequeueReasonRequired,
         OrbitError::TaskDeliveryUnavailable(task_id) => {
             OrbitError::TaskDeliveryUnavailable(redact(&task_id))
@@ -202,6 +203,15 @@ fn redact_error_with(error: OrbitError, redact: fn(&str) -> String) -> OrbitErro
             code,
             message: redact(&message),
         },
+        OrbitError::CallKeyClaimed {
+            reused,
+            execution_id,
+            message,
+        } => OrbitError::CallKeyClaimed {
+            reused,
+            execution_id,
+            message: redact(&message),
+        },
         OrbitError::ClaimRefused { kind, message } => OrbitError::ClaimRefused {
             kind,
             message: redact(&message),
@@ -251,7 +261,12 @@ fn redact_error_with(error: OrbitError, redact: fn(&str) -> String) -> OrbitErro
             message: redact(&message),
             payload: redact_json_with(payload, redact),
         },
-        OrbitError::DeliveryRefused { refusal, message } => OrbitError::DeliveryRefused {
+        OrbitError::DeliveryRefused {
+            cause,
+            refusal,
+            message,
+        } => OrbitError::DeliveryRefused {
+            cause,
             refusal,
             message: redact(&message),
         },
@@ -261,6 +276,9 @@ fn redact_error_with(error: OrbitError, redact: fn(&str) -> String) -> OrbitErro
         }
         OrbitError::ProviderModelAccessHold(m) => OrbitError::ProviderModelAccessHold(redact(&m)),
         OrbitError::FootprintUnavailable(m) => OrbitError::FootprintUnavailable(redact(&m)),
+        OrbitError::SourceInspectionFetchTimeout(m) => {
+            OrbitError::SourceInspectionFetchTimeout(redact(&m))
+        }
         OrbitError::UpgradeAdmissionRefused(mut refusal) => {
             refusal.message = redact(&refusal.message);
             OrbitError::UpgradeAdmissionRefused(refusal)

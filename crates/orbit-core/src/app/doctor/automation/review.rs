@@ -2,6 +2,7 @@
 //! after-landing review in one row [ORB-20099].
 
 use crate::app::doctor::*;
+use crate::app::review::review_switches;
 use crate::runtime::Run;
 
 /// Every automatic-review switch in one row [ORB-13992] [ORB-20099]:
@@ -24,7 +25,7 @@ use crate::runtime::Run;
 /// checkout; this check does not fetch.
 pub(in crate::app::doctor) fn doctor_check_review(runtime: &Run) -> WorkspaceDoctorResult {
     const CHECK: &str = "review";
-    let switches = match crate::app::review::review_switches(runtime, chrono::Utc::now()) {
+    let switches = match review_switches(runtime, chrono::Utc::now()) {
         Ok(switches) => switches,
         Err(error) => {
             return actionable_check(

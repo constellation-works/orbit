@@ -21,8 +21,14 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 
 use super::automation_port::JobAutomationPort;
+use crate::app::port::JobAutomation;
 use crate::app::run::JobRunListParams;
+use crate::app::run::in_flight_ship_run_for_tasks;
+use crate::app::run::list_job_runs;
+use crate::app::run::show_job_catalog_entry;
+use crate::app::run::submit_catalog_job_run;
 use crate::app::task;
+use crate::app::task::pilot::no_pilot_tag;
 use crate::app::task::pilot::{
     PilotRequestMode, TaskPilotRefusal, TaskPilotSubmission, TaskPilotSubmitError,
     pilot_assessable_status,
@@ -274,7 +280,7 @@ pub(crate) fn submit_explicit_task_pilot_in_mode(
                     if mode.force {
                         input["force_no_diff"] = json!(true);
                     }
-                    crate::app::run::submit_catalog_job_run(
+                    submit_catalog_job_run(
                         rt,
                         TASK_PILOT_PIPELINE_JOB,
                         input,
@@ -339,7 +345,7 @@ fn check_task_pilot_request(
             },
         ));
     }
-    if !force && let Some(tag) = crate::app::task::pilot::pilot_exempt_tag(&task.tags) {
+    if !force && let Some(tag) = no_pilot_tag(&task.tags) {
         return Err(TaskPilotSubmitError::Refused(
             TaskPilotRefusal::NoDiffTask {
                 tag: tag.to_string(),
@@ -362,13 +368,13 @@ fn check_task_pilot_request(
         ));
     }
     if let Some(OrbitError::ShipRunInFlight { task_id, run_id }) =
-        crate::app::run::in_flight_ship_run_for_tasks(rt, std::slice::from_ref(&task.id))?
+        in_flight_ship_run_for_tasks(rt, std::slice::from_ref(&task.id))?
     {
         return Err(TaskPilotSubmitError::Refused(
             TaskPilotRefusal::DeliveryRunning { task_id, run_id },
         ));
     }
-    crate::app::run::show_job_catalog_entry(rt.host(), TASK_PILOT_PIPELINE_JOB)?;
+    show_job_catalog_entry(rt.host(), TASK_PILOT_PIPELINE_JOB)?;
     Ok(())
 }
 
@@ -379,7 +385,7 @@ pub(crate) fn live_task_pilot_run(rt: &Run, task_id: &str) -> Result<Option<Stri
 }
 
 fn live_pilot_run_for_task(rt: &Run, task_id: &str) -> Result<Option<String>, OrbitError> {
-    let named = crate::app::run::list_job_runs(
+    let named = list_job_runs(
         rt,
         JobRunListParams {
             job_id: Some(TASK_PILOT_PIPELINE_JOB.to_string()),
@@ -396,7 +402,7 @@ fn live_pilot_run_for_task(rt: &Run, task_id: &str) -> Result<Option<String>, Or
     if let Some(run) = named.into_iter().next() {
         return Ok(Some(run.run_id));
     }
-    crate::app::port::JobAutomation(rt).pilot_holder_run(task_id)
+    JobAutomation(rt).pilot_holder_run(task_id)
 }
 
 /// Reject caller-provided string `task_ids` (such as CLI `--input

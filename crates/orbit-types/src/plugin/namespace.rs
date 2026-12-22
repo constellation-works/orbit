@@ -14,12 +14,14 @@ pub const FIRST_PARTY_PUBLISHER: &str = "constellation-works";
 /// Top-level `orbit <command>` names, including hidden compatibility
 /// commands. A plugin namespace equal to one of these is refused.
 ///
-/// This list is pinned to the CLI's clap tree by a test in `orbit-cli`
-/// (`command::tests::plugin`), which is the one place that can see both.
+/// This list is pinned to the CLI's clap tree by the `orbit-cli` test
+/// `command::tests::command::reserved_names_cover_cli_commands_and_aliases`.
 pub const RESERVED_CLI_COMMANDS: &[&str] = &[
     "init",
     "workspace",
+    "host",
     "config",
+    "completions",
     "plugin",
     "migrate",
     "update",
@@ -28,18 +30,31 @@ pub const RESERVED_CLI_COMMANDS: &[&str] = &[
     "search",
     "run",
     "job",
+    "script",
+    "notice",
     "tool",
     "gc",
+    "attention",
     "audit",
     "log",
     "doctor",
+    "ps",
+    "agents",
+    "codebase",
     "clock",
     "sweep",
     "routine",
     "auto-task",
+    "automation",
     "mcp",
     "web",
+    "act",
+    "consensus",
+    "decision",
+    "experiment",
+    "resident",
     "skill",
+    // Retain the retired command and help as reserved compatibility names.
     "artifacts",
     "help",
 ];

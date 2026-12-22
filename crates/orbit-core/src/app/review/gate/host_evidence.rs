@@ -51,6 +51,7 @@ use std::collections::BTreeMap;
 use super::context::GateContext;
 use super::judgement::{Judgement, write_artifact};
 use crate::app::review::CargoOwners;
+use crate::app::review::evidence::asks_owner_question;
 use crate::app::review::evidence::{
     canonical_requirements, covers_deferral, satisfied_external_evidence,
 };
@@ -100,7 +101,7 @@ impl Judgement {
         let owners = CargoOwners::at(&context.workspace_path, &candidate.tree);
         // [ORB-29978] An open owner question blocks instead of being answered
         // by a host run. Settlement still records the Linux requirements.
-        if crate::app::review::evidence::asks_owner_question(self.escalation.as_deref())
+        if asks_owner_question(self.escalation.as_deref())
             || !self.evidence_would_complete(&requirements, scope, &owners)
         {
             return Ok(satisfied);

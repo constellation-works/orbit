@@ -53,8 +53,8 @@ pub struct MergeSettlementRefusal {
 }
 
 /// Result error for a sweep settlement attempt: either a durable refusal on a
-/// merged delivery pull request (which the sweep records once per distinct
-/// reason and head) or a transient/other error (logged only).
+/// merged delivery pull request (which the sweep records when the current
+/// reason or head changes) or a transient/other error (logged only).
 pub(super) enum SweepMergeError {
     Refused {
         refusal: Box<MergeSettlementRefusal>,
@@ -117,8 +117,8 @@ pub(crate) fn current_merge_settlement_refusal(
     })
 }
 
-/// Whether an automation-written [`MERGE_SETTLEMENT_REFUSED_EVENT`] entry in
-/// `task`'s current status episode already records `(pull_request, code, reason)`.
+/// Whether the latest automation-written refusal in the current status episode
+/// records `(pull_request, code, reason)`.
 pub(super) fn hold_refusal_already_recorded(
     history: &[TaskHistoryEntry],
     status: TaskStatus,
@@ -135,7 +135,8 @@ pub(super) fn hold_refusal_already_recorded(
         .filter_map(|entry| {
             serde_json::from_str::<MergeSettlementRefusal>(entry.note.as_deref()?).ok()
         })
-        .any(|recorded| {
+        .next()
+        .is_some_and(|recorded| {
             recorded.pull_request == pull_request
                 && recorded.code == code
                 && recorded.reason == reason

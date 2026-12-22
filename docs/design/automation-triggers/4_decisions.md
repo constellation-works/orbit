@@ -106,9 +106,9 @@ Alternative considered: a workspace setting, `exclusive` or `warn`, for unprepar
 - Cost: with the pilot off, a drain with several slots admits tasks that hold no file lock beside each other, as on 2026-10-10 when three such tasks edited one stylesheet and two runs were cancelled. The warning explains a conflict afterwards and does not prevent it.
 - Cost: disabling the pilot to save provider runs also removes the run-alone guard. A workspace that wants the pilot off and no unlocked parallel work has to run a single-slot drain or file tasks with selectors.
 
-## A task pilot skips no-diff tasks unless an operator forces one
+## A task pilot skips no-diff tasks only in the task_pilot routine
 
-**Recorded:** 2026-11-30 · [ORB-30933] · approved by Daniel (2026-11-30, "Yes, file all three")
+**Recorded:** 2026-11-30 · [ORB-30933] · superseded for `no-diff-expected` / `no-diff-needed` by [ORB-38455] (g-21: "no pilot on no-diff-expected rule should just pertain to task_pilot routine, not manual or any other means")
 
 **Code anchors:** `crates/orbit-core/src/app/run/pilot_submit.rs::check_task_pilot_request`, `crates/orbit-core/src/app/task/pilot/prepare/run.rs`
 
@@ -127,11 +127,11 @@ This changes the recorded rule for no-diff tasks only. A pilot started for one t
 
 ### Consequences
 
-- The routine's eligibility behaviour is unchanged; only explicit and claimed runs gain the check.
-- Cost: a forced pilot of a no-diff task produces an assessment whose holds and warnings are not shown, and a no-diff task with a real owner-side prerequisite no longer waits on a `host_operational` hold, so the operator must track that prerequisite themselves.
+- Under [ORB-38455], trigger provenance limits the `no-diff-expected` (and alias `no-diff-needed`) pilot exclusion strictly to the `task_pilot` routine and its downstream execution (`StateTriggerKind::PreparationEligible` / `JobRunTriggerKind::Routine`): manual CLI, dashboard, MCP, decision `re_pilot`, edit `repilot: true`, `--approve-proposed` drains and CI-failure sweep child runs still pilot `no-diff-expected` / `no-diff-needed` tasks without `--force`. `no-pilot` keeps its unforced refusal (`task_pilot_no_diff_task`) and `no-diff-expected` / `no-diff-needed` keeps clearing pilot holds and warnings.
 
 ## Task References
 
+- [ORB-38455] — limited the `no-diff-expected` (and `no-diff-needed`) pilot exclusion strictly to the `task_pilot` routine via trigger provenance, superseding the broader non-routine exclusions in [ORB-30933] and [ORB-36919].
 - [ORB-30933] — made explicit and edit-triggered pilots skip no-diff-tagged tasks unless an operator forces one.
 - [ORB-21238] — made the `no-pilot` tag an operator skip of stale pilot holds, with a Readiness "Skip pilot" button.
 - [ORB-21767] — kept a current host-operational hold when `no-pilot` is added.

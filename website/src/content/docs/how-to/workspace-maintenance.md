@@ -134,10 +134,20 @@ refuse to open it. Upgrade Orbit in both cases.
 ### Adopt a workspace that recorded no authority
 
 A workspace records the home directory or `--root` its clients run under,
-and layout migrations run only under that authority. A workspace last opened
-by an older Orbit, or a data directory used as its own `--root`, may have
-recorded none. Every pending layout migration then refuses with
+and layout migrations run only under that authority. A previously stamped
+workspace last opened by an older Orbit, or a data directory used as its own
+`--root`, may have recorded none. Every pending layout migration in that case refuses with
 `it has recorded no generation authority`.
+
+On the first write-capable open of a never-stamped workspace, Orbit instead
+tries to record the opening authority and upgrade the layout. It first fences
+other served authorities, including the workspace data directory itself if it
+has served as an authority, even when it has no ledger entry. For example, a
+live client using `--root <workspace>/.orbit` can cause a refusal saying its
+authority `has also used this workspace`. The refusal leaves the authority
+record and layout marker unwritten. Stop the named authority's clients that
+use the workspace and retry; the first open can then record its authority and
+proceed without adoption.
 
 Stop every Orbit process that uses the workspace: MCP sessions, the
 dashboard, drains and the clock. Then name the authority those clients use:
@@ -173,7 +183,9 @@ run, or a newer settlement from a pull drain. It leaves a task alone when:
 - its latest local run was cancelled before implementing, and no settlement
   is newer;
 - its stored crew already matches;
-- you assigned its crew explicitly after the delivery ran.
+- you assigned its crew explicitly after the delivery ran;
+- its next assignment was redrawn after the delivery ran, and it still has the
+  crew name and assignment source that redraw chose.
 
 ```text
 task crew backfill in workspace ws_0123456789abcdef: 2 changed of 9 tasks with a delivery crew selection
@@ -322,12 +334,25 @@ or remote aliases. To update local paths after relocating a checkout on disk,
 see [Rebind a moved checkout](#rebind-a-moved-checkout) above.
 
 :::caution[Remove a publication binding first]
-If the workspace uses [task publication](/how-to/task-publication/), the
-rebind refuses, even with `--dry-run`, while a publication binding exists.
-Save the output of `orbit workspace publication show --json`, then run
-`orbit workspace publication remove --confirm`. After the source rebind, run
-`orbit workspace publication rebind` with a new publication ID and an empty
-branch. Orbit never rewrites old snapshots.
+If the workspace uses [task publication](/how-to/task-publication/), a
+publication binding refuses repository-identity changes, including under
+`--dry-run`. Repeating the currently registered, equivalent source is allowed
+and can reconcile a stale pairing. For a changed source, save the output of
+`orbit workspace publication show --json`, then run
+`orbit workspace publication remove --confirm`. After the source rebind and
+Git-origin update, restore publication with the reviewed remote, a new
+publication ID and a branch absent from that publication repository:
+
+```bash
+orbit workspace publication bind \
+  --remote "<reviewed-publication-remote>" \
+  --publication-id "<new-publication-id>" \
+  --branch "<unused-publication-branch>"
+orbit workspace publication show --json
+```
+
+`bind` creates the missing binding; `rebind` requires an existing binding and
+replaces its lineage. Orbit never rewrites old snapshots.
 :::
 
 ```bash
@@ -345,7 +370,28 @@ git remote set-url origin git@github.com:example/new-repo.git
 orbit workspace source-remote show
 ```
 
-To roll back, rebind to the URL you saved in step 1.
+To roll back, run the same source-remote command with the URL you saved in
+step 1, then restore the checkout's `origin`. If you already recreated
+publication on the new source, remove that new binding first: rolling back is
+a changed source identity and is refused, including under `--dry-run`, while
+that binding exists. Only after the old source identity is back, recreate the
+captured publication binding if publication was configured before. Source
+rebinding never changes a publication binding automatically.
+
+```bash
+# Replace this placeholder with the source URL saved in step 1.
+saved_old_url='<saved-old-url>'
+
+# Only if publication was recreated on the new source.
+orbit workspace publication remove --confirm
+orbit workspace source-remote rebind --remote "$saved_old_url"
+git remote set-url origin "$saved_old_url"
+orbit workspace source-remote show
+```
+
+If publication was configured before, recreate it from the captured settings
+only after the old source identity is back, with `publication bind` using the
+reviewed remote, a new publication ID and an unused branch.
 
 ## Remove or tear down a workspace
 
@@ -408,6 +454,13 @@ When `remove` keeps a task partition and the checkout is gone, `orbit doctor
 reclaims the partition only when the checkout is absent beneath a populated,
 readable immediate parent that has no checkout entry. Restore any offline
 volume first.
+
+An incomplete bundle inventory overrides checkout evidence. A partition whose
+bundles cannot be read completely stays put, with its binding, even when its
+checkout is confirmed gone: `remove` reports it as `task bundle count unknown`,
+and doctor lists it as a partition that could not be read completely. Restore
+read access to the partition, then run doctor again. The checkout-parent rule below applies only to a partition
+whose inventory reads completely.
 
 If the parent is empty, missing or unreadable, or absence cannot otherwise be
 confirmed, doctor reports the partition as unreachable and preserves it and its

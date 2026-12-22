@@ -35,8 +35,10 @@ pub(crate) fn read_bundle_at(bundle_dir: &Path) -> Result<TaskBundleV2, OrbitErr
 /// canonical bundle lock used by [`read_bundle_at`].
 ///
 /// Deferred checks, performed by [`read_bundle_at`] and by import, reindex,
-/// publication restore, and artifact retrieval: containment, existence, size,
-/// and sha256 of every `artifacts/files/**` blob named by the manifest.
+/// publication restore, and bulk artifact retrieval: containment, existence,
+/// size, and sha256 of every `artifacts/files/**` blob named by the manifest.
+/// Local single-artifact reads instead parse the manifest and verify only the
+/// requested blob.
 pub(crate) fn read_bundle_lightweight_at(bundle_dir: &Path) -> Result<TaskBundleV2, OrbitError> {
     read_bundle_at_with(bundle_dir, ArtifactPayloadCheck::Defer)
 }
@@ -44,10 +46,10 @@ pub(crate) fn read_bundle_lightweight_at(bundle_dir: &Path) -> Result<TaskBundle
 /// Read only a bundle's artifact manifest: the envelope's presence (the
 /// missing-task check every bundle read makes) and `artifacts/manifest.yaml`,
 /// without parsing the envelope, bodies, events or comments the full reads
-/// assemble. The pending-write view never rewrites the manifest, so this is
-/// the same manifest a lightweight read returns; callers that need a
-/// consistent snapshot must take the same canonical bundle lock used by
-/// [`read_bundle_at`].
+/// assemble. Like them, it refuses a manifest an unsettled artifact write
+/// published, so this is the same manifest a lightweight read returns;
+/// callers that need a consistent snapshot must take the same canonical
+/// bundle lock used by [`read_bundle_at`].
 pub(crate) fn read_artifact_manifest_at(
     bundle_dir: &Path,
 ) -> Result<Option<ArtifactManifestV2>, OrbitError> {
@@ -59,6 +61,7 @@ pub(crate) fn read_artifact_manifest_at(
                 expected_task_id.clone(),
             ));
         }
+        commit::check_manifest_pending_write(bundle_dir)?;
         read_artifact_manifest(bundle_dir, ArtifactPayloadCheck::Defer).map_err(Into::into)
     })();
     manifest.map_err(|error| corrupt_unless_missing_or_io(bundle_dir, expected_task_id, error))

@@ -5,12 +5,12 @@ use orbit_common::OrbitError;
 use orbit_common::governance::authorization::governed_tool;
 use orbit_common::security::release::sha256_hex;
 use orbit_store::contract::{TaskListFilter, TaskRow};
-use orbit_types::identity::is_automation_actor;
+use orbit_types::identity::{RecordActorKind, is_automation_actor};
 use orbit_types::task::{
     DecisionBinding, DecisionGate, DecisionRequest, DecisionRequestState,
-    PILOT_ADMISSION_DECIDED_EVENT, PilotAdmissionOperatorRecord, PilotAdmissionVerdict, Task,
-    TaskArtifact, TaskComment, TaskDecision, TaskHistoryEntry, TaskStatus,
-    decision_requests_from_history,
+    PILOT_ADMISSION_DECIDED_EVENT, PilotAdmissionOperatorRecord, PilotAdmissionVerdict,
+    TAGS_CHANGED_EVENT, Task, TaskArtifact, TaskComment, TaskDecision, TaskHistoryEntry,
+    TaskStatus, decision_requests_from_history, is_human_attributed_task_actor,
 };
 use orbit_types::tool::McpCapability;
 use serde::Deserialize;
@@ -19,15 +19,19 @@ use std::collections::BTreeMap;
 
 use super::hold::{
     HOST_OPERATIONAL_RESOLVED, OPERATOR_VALIDATION_RESOLVED, OperatorToolClassification,
-    pilot_admission_hold, pilot_admission_hold_from_row,
+    STABLE_TIER_BREAKING_RESOLVED, has_stable_tier_breaking_tag, pilot_admission_hold,
+    pilot_admission_hold_from_row,
 };
 use crate::app::task;
+use crate::app::task::TaskRecordUpdateParams;
 use crate::app::task::TaskRecords;
 use crate::app::task::legacy_decision;
 use crate::app::task::pilot::admission::holds::{
     HostOperationalHold, NativeOsHold, OperatorValidationHold, OperatorValidationRequirement,
-    PilotAdmissionHold,
+    PilotAdmissionHold, StableTierBreakingHold,
 };
+use crate::app::task::pilot::latest_pilot_operation_id;
+use crate::app::task::pilot::pilot_receipts;
 use crate::app::task::{TaskUpdateParams, positive_validation_tools};
 use crate::runtime::Host;
 use crate::runtime::Run;
@@ -81,10 +85,9 @@ fn record_pilot_operator_handoff(
                 return Ok(());
             };
             let comments = task::get_task_comments(rt.stored(), task_id)?;
-            let operation_id = crate::app::task::pilot::latest_pilot_operation_id(&comments)
-                .ok_or_else(|| {
-                    OrbitError::Execution("operator handoff has no pilot receipt".into())
-                })?;
+            let operation_id = latest_pilot_operation_id(&comments).ok_or_else(|| {
+                OrbitError::Execution("operator handoff has no pilot receipt".into())
+            })?;
             let Some((mut event, header)) = hold.operator_handoff(operation_id) else {
                 return Ok(());
             };
@@ -110,7 +113,7 @@ fn record_pilot_operator_handoff(
             }];
             rt.stored().stores().task_records().update(
                 task_id,
-                crate::app::task::TaskRecordUpdateParams {
+                TaskRecordUpdateParams {
                     actor: "system".into(),
                     append_history: vec![event],
                     append_comments,
@@ -218,8 +221,7 @@ pub(crate) fn raise_pilot_decision_request(rt: &Host, task_id: &str) -> Result<(
                 return Ok(());
             };
             let comments = task::get_task_comments(rt.stored(), task_id)?;
-            let Some(operation_id) = crate::app::task::pilot::latest_pilot_operation_id(&comments)
-            else {
+            let Some(operation_id) = latest_pilot_operation_id(&comments) else {
                 return Ok(());
             };
             let history = task::get_task_history(rt.stored(), task_id)?;
@@ -250,7 +252,7 @@ pub(crate) fn raise_pilot_decision_request(rt: &Host, task_id: &str) -> Result<(
             .with_category(&rt.base().workspace_id()?);
             rt.stored().stores().task_records().update(
                 task_id,
-                crate::app::task::TaskRecordUpdateParams {
+                TaskRecordUpdateParams {
                     actor: "task-pilot".into(),
                     append_history: vec![request.history_entry("task-pilot")],
                     ..Default::default()
@@ -278,6 +280,12 @@ pub fn record_pilot_admission_as_human(
     record: &PilotAdmissionOperatorRecord,
     actor_label: String,
 ) -> Result<Task, OrbitError> {
+    if !is_human_attributed_task_actor(&actor_label) {
+        return Err(OrbitError::PolicyDenied(format!(
+            "pilot admission decisions require a human operator actor; `{}` is not permitted",
+            actor_label.trim()
+        )));
+    }
     if !has_resolvable_pilot_admission_hold(rt.host(), task_id)? {
         return Err(OrbitError::InvalidInput(format!(
             "task {task_id} has no pilot admission hold to record a decision for"
@@ -300,28 +308,44 @@ pub fn record_pilot_admission_as_human(
 pub(crate) fn pilot_hold_resolution(
     rt: &Host,
     task: &Task,
-    params: &crate::app::task::TaskUpdateParams,
+    params: &TaskUpdateParams,
     actor: &str,
 ) -> Result<Option<TaskHistoryEntry>, OrbitError> {
     let stated = params.comment.as_deref().and_then(stated_verdict);
-    let (event, hold) = match pilot_admission_hold(rt, &task.id)? {
-        Some(PilotAdmissionHold::OperatorValidation(hold)) => {
-            (OPERATOR_VALIDATION_RESOLVED, Some(json!(hold)))
-        }
-        Some(PilotAdmissionHold::NativeOs(hold)) => (NATIVE_OS_RESOLVED, Some(json!(hold))),
-        Some(PilotAdmissionHold::HostOperational(hold)) => {
-            (HOST_OPERATIONAL_RESOLVED, Some(json!(hold)))
-        }
-        Some(
-            PilotAdmissionHold::Duplicate
-            | PilotAdmissionHold::AlreadyLanded
-            | PilotAdmissionHold::FootprintUnresolved(_),
-        ) if stated.is_some_and(|(verdict, _)| verdict.overrides_findings()) => {
-            (PILOT_ADMISSION_DECIDED_EVENT, None)
-        }
-        _ => return Ok(None),
-    };
-    let rescoped = hold.is_some()
+    let (event, hold, allow_rescope, require_pilot_receipt) =
+        match pilot_admission_hold(rt, &task.id)? {
+            Some(PilotAdmissionHold::StableTierBreaking(hold))
+                if stated.is_some_and(|(verdict, _)| verdict.overrides_findings()) =>
+            {
+                if !is_human_attributed_task_actor(actor) {
+                    return Ok(None);
+                }
+                (
+                    STABLE_TIER_BREAKING_RESOLVED,
+                    Some(json!(hold)),
+                    false,
+                    false,
+                )
+            }
+            Some(PilotAdmissionHold::OperatorValidation(hold)) => {
+                (OPERATOR_VALIDATION_RESOLVED, Some(json!(hold)), true, true)
+            }
+            Some(PilotAdmissionHold::NativeOs(hold)) => {
+                (NATIVE_OS_RESOLVED, Some(json!(hold)), true, true)
+            }
+            Some(PilotAdmissionHold::HostOperational(hold)) => {
+                (HOST_OPERATIONAL_RESOLVED, Some(json!(hold)), true, true)
+            }
+            Some(
+                PilotAdmissionHold::Duplicate
+                | PilotAdmissionHold::AlreadyLanded
+                | PilotAdmissionHold::FootprintUnresolved(_),
+            ) if stated.is_some_and(|(verdict, _)| verdict.overrides_findings()) => {
+                (PILOT_ADMISSION_DECIDED_EVENT, None, false, true)
+            }
+            _ => return Ok(None),
+        };
+    let rescoped = allow_rescope
         && params
             .acceptance_criteria
             .as_ref()
@@ -359,10 +383,15 @@ pub(crate) fn pilot_hold_resolution(
         }
     }
     let comments = task::get_task_comments(rt.stored(), &task.id)?;
-    let operation_id =
-        crate::app::task::pilot::latest_pilot_operation_id(&comments).ok_or_else(|| {
-            OrbitError::Execution("task-pilot admission decision has no pilot receipt".into())
-        })?;
+    let operation_id = match latest_pilot_operation_id(&comments) {
+        Some(operation_id) => operation_id.to_string(),
+        None if !require_pilot_receipt => String::new(),
+        None => {
+            return Err(OrbitError::Execution(
+                "task-pilot admission decision has no pilot receipt".into(),
+            ));
+        }
+    };
     let verdict = match stated {
         Some((verdict, _)) if !rescoped => verdict,
         _ => PilotAdmissionVerdict::Rescope,
@@ -384,7 +413,7 @@ pub(crate) fn pilot_hold_resolution(
                 .to_string(),
             ))
             .with_decision(Some(TaskDecision::PilotAdmission {
-                operation_id: operation_id.to_string(),
+                operation_id,
                 verdict,
                 hold,
             })),
@@ -397,9 +426,7 @@ pub(crate) fn pilot_hold_resolution(
 /// prepare, so admission stops waiting for it.
 pub(crate) fn task_pilot_assessed(rt: &Stored, task_id: &str) -> Result<bool, OrbitError> {
     let comments = task::get_task_comments(rt, task_id)?;
-    Ok(crate::app::task::pilot::pilot_receipts(&comments)
-        .next()
-        .is_some())
+    Ok(pilot_receipts(&comments).next().is_some())
 }
 
 /// Typed operator requirements derived directly from positive mentions of registered tools
@@ -522,6 +549,47 @@ pub(super) fn native_os_resolved(history: &[TaskHistoryEntry], hold: &NativeOsHo
         .any(|resolved| hold.same_finding(&resolved))
 }
 
+/// Whether `history` carries a standing human-attributed typed sign-off for a
+/// `stable-tier-breaking` hold. Re-adding the `stable-tier-breaking` tag after
+/// it was absent requires a fresh sign-off; text edits and newer pilot runs do
+/// not supersede it.
+pub(super) fn stable_tier_breaking_resolved(history: &[TaskHistoryEntry]) -> bool {
+    let mut signed_off = false;
+    for entry in history {
+        if entry.event == TAGS_CHANGED_EVENT
+            && let Some(TaskDecision::TagsChanged(changed)) = &entry.decision
+            && !has_stable_tier_breaking_tag(&changed.previous)
+            && has_stable_tier_breaking_tag(&changed.tags)
+        {
+            signed_off = false;
+            continue;
+        }
+        if entry.event != STABLE_TIER_BREAKING_RESOLVED
+            || !is_human_attributed_task_actor(&entry.by)
+            || entry
+                .actor
+                .as_deref()
+                .is_some_and(|actor| actor.actor_kind != RecordActorKind::Human)
+        {
+            continue;
+        }
+        if matches!(
+            &entry.decision,
+            Some(TaskDecision::PilotAdmission { verdict, hold, .. })
+                if verdict.overrides_findings()
+                    && hold
+                        .as_ref()
+                        .and_then(|value| {
+                            serde_json::from_value::<StableTierBreakingHold>(value.clone()).ok()
+                        })
+                        .is_some()
+        ) {
+            signed_off = true;
+        }
+    }
+    signed_off
+}
+
 /// An operator's resolution `event` that decided its hold: the pilot receipt
 /// it answers and the hold it resolved.
 fn trusted_operator_resolution(entry: &TaskHistoryEntry, event: &str) -> Option<(String, Value)> {
@@ -589,7 +657,7 @@ fn handoff_recorded_in(
     history: &[TaskHistoryEntry],
     hold: &PilotAdmissionHold,
 ) -> bool {
-    let Some(operation_id) = crate::app::task::pilot::latest_pilot_operation_id(comments) else {
+    let Some(operation_id) = latest_pilot_operation_id(comments) else {
         return false;
     };
     let Some((event, _)) = hold.operator_handoff(operation_id) else {
@@ -603,8 +671,7 @@ fn handoff_recorded_in(
 /// Whether `row` already has an open decision request for its latest pilot
 /// receipt. No receipt is not open: the locked raise then reports it.
 fn pilot_decision_request_open(row: &TaskRow) -> bool {
-    let Some(operation_id) = crate::app::task::pilot::latest_pilot_operation_id(&row.comments)
-    else {
+    let Some(operation_id) = latest_pilot_operation_id(&row.comments) else {
         return false;
     };
     let binding = DecisionBinding::PilotOperation {

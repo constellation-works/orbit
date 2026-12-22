@@ -6,7 +6,6 @@ use orbit_types::task::{DecisionRequest, Task, TaskStatus};
 use super::archive::resident_task_archive_audit;
 use super::assignment::finish_resident_mandate_attachment;
 use super::comment::{ensure_resident_comment_redaction_safe, validate_resident_comment_write};
-use super::consensus_hold::ConsensusHold;
 use super::grant::apply_resident_grant_answer;
 use super::guard::{ResidentActionTicket, resident_task_update_audit};
 use super::read::check_resident_mandate;
@@ -16,6 +15,7 @@ use crate::app::task::{
 };
 use crate::runtime::Run;
 use crate::runtime::{Host, Stored};
+use crate::unit::sweep_filing::landed_task_commit;
 
 /// Binds task's resident policy to the current workspace runtime.
 pub(crate) struct TaskPort<'a>(pub(crate) &'a Run);
@@ -28,47 +28,6 @@ impl TaskResidentPort for TaskPort<'_> {
         actor_label: &str,
     ) -> Result<(), OrbitError> {
         apply_resident_grant_answer(self.0, request, answer_id, actor_label)
-    }
-
-    fn apply_consensus_call_decision_answer(
-        &self,
-        request: &DecisionRequest,
-        answer_id: &str,
-        actor_label: &str,
-    ) -> Result<(), OrbitError> {
-        ConsensusHold(self.0).apply_answer(request, answer_id, actor_label)
-    }
-
-    fn refuse_identity_in_text(&self, fields: &[(&str, &str)]) -> Result<(), OrbitError> {
-        super::blind::BlindSeats(self.0.host()).check_text(fields.iter().copied())
-    }
-
-    fn raise_consensus_as_resident(
-        &self,
-        action_key: &str,
-        params: crate::app::task::AgentDecisionRaise,
-        tags: Vec<String>,
-    ) -> Result<crate::app::task::AgentDecisionRaised, OrbitError> {
-        super::ConsensusReader(self.0).raise(action_key, params, tags)
-    }
-
-    fn answer_consensus_as_resident(
-        &self,
-        action_key: &str,
-        input: &serde_json::Value,
-    ) -> Result<Option<serde_json::Value>, OrbitError> {
-        if !super::reader::is_reader_answer(input) {
-            return Ok(None);
-        }
-        let request = super::ConsensusReader(self.0).answer(action_key, input)?;
-        Ok(Some(crate::app::task::decision_request_json(&request)))
-    }
-
-    fn refresh_consensus_call_states(
-        &self,
-        requests: &mut [DecisionRequest],
-    ) -> Result<(), OrbitError> {
-        ConsensusHold(self.0).refresh_setting_bindings(requests)
     }
 
     fn admit_locked_resident_comment(
@@ -114,7 +73,7 @@ impl TaskResidentPort for TaskPort<'_> {
     }
 
     fn landed_task_commit(&self, task_id: &str) -> Option<String> {
-        crate::unit::sweep_filing::landed_task_commit(self.0, task_id)
+        landed_task_commit(self.0, task_id)
     }
 
     fn apply_task_mandate_attachment(

@@ -160,6 +160,8 @@ impl TaskPrForge for RefreshForge {
                 .get(&number)
                 .cloned()
                 .unwrap_or_default(),
+            requires_status_checks: Some(true),
+            merge_base: Some(crate::external_merge_fixture::judged_merge_base()),
             ..PullRequestBlockers::default()
         }))
     }

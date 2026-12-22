@@ -32,6 +32,7 @@ use crate::app::task;
 use crate::app::task::TaskAddParams;
 use crate::runtime::Host;
 use crate::runtime::Stored;
+use crate::runtime::stored::friction::store_for;
 use crate::unit::sweep_filing::{digest, display};
 
 /// Tag every bundle prerequisite carries.
@@ -338,7 +339,7 @@ pub(super) fn report_bundle_drift(
         hosted = display(&hold.hosted_version),
         host = display(&hold.host),
     );
-    let frictions = crate::runtime::stored::friction::store_for(runtime.stored())?;
+    let frictions = store_for(runtime.stored())?;
     let known = frictions.tags()?;
     let tags = FRICTION_TAGS
         .iter()

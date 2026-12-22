@@ -22,15 +22,21 @@ use orbit_types::task::{
     resolves_relation_targets,
 };
 use orbit_types::workflow::RESIDENT_TAG;
-use orbit_types::workflow::handoff::{LANDING_COMPLETED_EVENT, LandingCompletedNote};
+use orbit_types::workflow::handoff::{
+    EXTERNAL_MERGE_SETTLED_EVENT, ExternalMergeSettlementEvidence, LANDING_COMPLETED_EVENT,
+    LandingCompletedNote,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{SYSTEM_ACTOR_LABEL, TaskCodebasePort, TaskNoticePort, TaskRecordUpdateParams};
+use crate::app::port::TaskCodebase;
+use crate::app::port::TaskNotice;
 use crate::app::task;
 use crate::app::task::FINAL_RECOVERY_COMPLETED_EVENT;
 use crate::app::task::TaskRecords;
 use crate::runtime::Run;
 use crate::runtime::Stored;
+use crate::runtime::stored::friction::store_for;
 
 const RESOLVES_LANDING_EVENT: &str = "friction_resolved_on_landing";
 
@@ -79,19 +85,17 @@ pub(crate) fn record_resolves_side_effects(rt: &Run, previous_status: TaskStatus
             TaskStatus::Review | TaskStatus::Done | TaskStatus::Archived | TaskStatus::Rejected
         )
     {
-        crate::app::port::TaskNotice(rt.stored())
-            .close_resident_status_line_for_ended_mandate(task.id.as_str());
+        TaskNotice(rt.stored()).close_resident_status_line_for_ended_mandate(task.id.as_str());
     }
     if task.status != TaskStatus::Done {
         return;
     }
     // Every writer of a transition into done runs these effects, so the
     // landing it names records its diff stats here too [ORB-18383].
-    crate::app::port::TaskCodebase { rt }.record_landed_diff_stats_on_done(previous_status, task);
+    TaskCodebase { rt }.record_landed_diff_stats_on_done(previous_status, task);
     // ...and closes the fleet notices linked to the task.
     if previous_status != TaskStatus::Done {
-        crate::app::port::TaskNotice(rt.stored())
-            .close_linked_notices_for_done_transition(task.id.as_str());
+        TaskNotice(rt.stored()).close_linked_notices_for_done_transition(task.id.as_str());
     }
     let task_history = match resolves_task_history(rt.stored(), &task.id) {
         Ok(history) => history,
@@ -216,7 +220,7 @@ fn apply_resolves_side_effects<'a>(
     targets: &[&'a str],
     landing: Option<&LandingResolution>,
 ) -> Vec<(&'a str, ResolvesSideEffectOutcome)> {
-    let frictions = match crate::runtime::stored::friction::store_for(rt) {
+    let frictions = match store_for(rt) {
         Ok(store) => store,
         // Without a store there is no per-relation verdict to give, so
         // report the failure once against each target.
@@ -282,6 +286,13 @@ fn landing_resolution(history: &[TaskHistoryEntry]) -> Option<LandingResolution>
         .iter()
         .rev()
         .find(|entry| entry.to_status == Some(TaskStatus::Done))?;
+    if entry.event == EXTERNAL_MERGE_SETTLED_EVENT {
+        let evidence = ExternalMergeSettlementEvidence::from_history_entry(entry)?;
+        return Some(LandingResolution {
+            commit: evidence.merge_commit,
+            pr_number: Some(evidence.pr_number),
+        });
+    }
     let note = entry.note.as_deref()?;
     if entry.event == FINAL_RECOVERY_COMPLETED_EVENT {
         return Some(LandingResolution {

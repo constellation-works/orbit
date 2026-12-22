@@ -73,7 +73,7 @@ The dashboard has no login. Anyone who can reach its port, including a forwarded
 
 Three gates apply to writes:
 
-1. **Enrolled browser.** On an `--operator` server, a write needs the token of a [browser you enrolled](/how-to/dashboard/#enrol-a-browser), or must arrive from another host's dashboard over the private forward socket. This stops a local process, such as an agent run, from pressing as you; it does not stop a process running unconfined as your OS user.
+1. **Enrolled browser.** A write needs the token of a [browser you enrolled](/how-to/dashboard/#enrol-a-browser), or must arrive from another host's dashboard over the private forward socket. This stops a local process, such as an agent run, from pressing as you; it does not stop a process running unconfined as your OS user.
 
 2. **Workspace scope.** **All workspaces** and inactive workspaces are read-only, even for an operator. Exceptions are task actions on rows naming their owner, the **Drain** tab, and registry actions on [Observe › Fleet](/how-to/dashboard/fleet/#fleet).
 3. **Operator capability.** Only `orbit web serve --operator` grants it. `orbit web connect` passes `--operator` when starting a remote server unless you pass `--no-operator`. A local terminal or `ORBIT_OPERATOR=1` does not grant it.
@@ -87,6 +87,8 @@ These actions need operator capability:
 - Task recovery actions, **Run pilot**, **Triage**, **Fix PR**, **Waive readiness**, **Skip pilot**, pilot-admission holds, post-deploy **Mark met**, and distributed-claim actions.
 - Notices, experiments, residents, and decision answers that grant script, resident, or plugin
   apply authority.
+- **Doctor** remediations, **Attention** next-step write actions, and blocked-task next-step write
+  actions.
 - Any answer to an `act_request` decision, including one whose option carries no acts. Approving
   an option that carries acts runs its calls with operator authority.
 

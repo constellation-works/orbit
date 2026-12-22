@@ -17,7 +17,7 @@ use orbit_tools::plugin::{
 };
 use orbit_types::plugin::{
     InstalledPlugin, PluginDisabledLayer, PluginMcpScope, PluginProvenance, PluginStatus,
-    parse_stored_grants,
+    RenderedShellArg, is_valid_namespace, parse_stored_grants, render_shell_arg,
 };
 use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::tool::McpToolScope;
@@ -152,12 +152,17 @@ impl PluginHostLoad {
     /// off on the host or in this workspace, or refused at load. `None` when no
     /// installed plugin ships that name, or only an active one does.
     ///
-    /// A row whose grants could not be verified is skipped: nothing is read
-    /// from a tree this host does not trust, not even to name it.
+    /// A row whose grants or install path could not be verified is skipped:
+    /// nothing is read from a tree this host does not trust, not even to name
+    /// it.
     pub fn inactive_job_owner(&self, job: &str) -> Option<InactiveJobOwner> {
         self.registered
             .iter()
-            .filter(|entry| entry.status != PluginStatus::Active && entry.grants_authorized)
+            .filter(|entry| {
+                entry.status != PluginStatus::Active
+                    && entry.grants_authorized
+                    && is_valid_namespace(&entry.name)
+            })
             .find_map(|entry| {
                 let plugin = entry.loaded.clone().or_else(|| {
                     // A host-disabled row keeps no manifest; read it here, on
@@ -313,10 +318,11 @@ pub fn load_workspace_plugins(
 /// Load plugins while deliberately avoiding refusal-audit writes.
 ///
 /// CLI and MCP discovery and workspace preflight open their store read-only
-/// before the runtime has selected its writable handle. They still report
-/// refused rows, but the writable runtime load records the refusal audit event.
+/// before the runtime has selected its writable handle, and a write-free
+/// runtime never has one. They still report refused rows, but the writable
+/// runtime load records the refusal audit event.
 /// Workspace toggles apply before contribution collisions, as in that load.
-pub(super) fn load_workspace_plugins_without_refusal_audit(
+pub(in crate::host) fn load_workspace_plugins_without_refusal_audit(
     global_root: &Path,
     orbit_dir: &Path,
     store: &Store,
@@ -376,9 +382,16 @@ fn load_host_plugins_with_audit(
         // but points them at a tree outside `plugins/<ns>/` is a tree the
         // backend could have written itself, and nothing is read from it
         // [ORB-12785].
-        if plugin.enabled
-            && let Err((check, message)) = verify_enabled_row(global_root, plugin)
-        {
+        // A host-disabled row skips the grant and build witnesses because it
+        // is not being registered, but its `install_path` (including namespace
+        // validity) is still checked before any lazy reader touches the tree.
+        let row_check = if plugin.enabled {
+            verify_enabled_row(global_root, plugin)
+        } else {
+            verify_install_path(global_root, plugin)
+                .map_err(|message| ("verify_install_path", message))
+        };
+        if let Err((check, message)) = row_check {
             if let Some(env) = audit_env {
                 audit_refused_row(env, store, plugin, check, &message);
             }
@@ -436,18 +449,28 @@ fn load_host_plugins_with_audit(
                 if installed.iter().any(|plugin| plugin.name == pin.name) {
                     continue;
                 }
-                let source = pin
-                    .source
-                    .clone()
-                    .unwrap_or_else(|| "<no source pinned>".to_string());
+                let message = match pin.source.as_deref().map(render_shell_arg) {
+                    None => format!(
+                        "plugin '{}' is pinned by this workspace but is not installed on this \
+                         host; run `orbit plugin sync` or `orbit plugin add <no source pinned>`",
+                        pin.name
+                    ),
+                    Some(RenderedShellArg::Quoted(quoted_source)) => format!(
+                        "plugin '{}' is pinned by this workspace but is not installed on this \
+                         host; run `orbit plugin sync` or `orbit plugin add {quoted_source}`",
+                        pin.name
+                    ),
+                    Some(RenderedShellArg::Separated(escaped_source)) => format!(
+                        "plugin '{}' is pinned by this workspace (source contains terminal control \
+                         characters: {escaped_source}) but is not installed on this host; run \
+                         `orbit plugin sync` or `orbit plugin add <source>`",
+                        pin.name
+                    ),
+                };
                 load.diagnostics.push(PluginDiagnostic {
                     plugin: pin.name.clone(),
                     status: PluginStatus::Missing,
-                    message: format!(
-                        "plugin '{}' is pinned by this workspace but is not installed on this \
-                         host; run `orbit plugin sync` or `orbit plugin add {source}`",
-                        pin.name
-                    ),
+                    message,
                 });
             }
         }

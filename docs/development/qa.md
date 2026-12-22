@@ -94,7 +94,7 @@ Confirm every routing check below before running previews, writes, or `--confirm
 | `qa workspace list --format json` | Only `manual-qa` under `$QA_REPO`; no live workspace identity |
 | `qa host list --format json` | Succeeds without missing `[machine]` identity |
 
-Preview any destructive command first, then confirm it with the same `qa …` wrapper. Stderr warnings such as `"no actor identity resolved"` are expected in a cleared environment.
+Preview any destructive command first, then confirm it with the same `qa …` wrapper. In a cleared environment, the `"no actor identity resolved"` warning is expected and stays out of stderr; it is kept in the JSONL tracing feed (`~/.orbit/state/logs/orbit.jsonl`) and shows on stderr with `RUST_LOG=orbit.core.actor=warn`.
 
 ### Why the setup uses `QA_CWD`, `--root` and `.orbit/tmp`
 
@@ -422,7 +422,7 @@ Shared mutable runtime fixture constructors panic in the libtest parent via `sce
 - `dispatch_admission::isolated` ([`dispatch_admission.rs`](../../crates/orbit-core/tests/runtime/dispatch_admission.rs)) sets `ORBIT_TEST_DISPATCH_ADMISSION_CHILD`.
 - `scenario_table!` sets `ORBIT_TEST_TASK_FIXTURE_CHILD` and `ORBIT_RUNTIME_SCENARIO_ROW`; a row re-executed with `ORBIT_RUNTIME_SCENARIO_ROW` alone still counts.
 - Custom children calling a covered constructor set `ORBIT_TEST_TASK_FIXTURE_CHILD` or `ORBIT_TEST_DISPATCH_ADMISSION_CHILD`.
-- Covered constructors: `resident_cycle::fixture`, `recovery_fixture` (`fixture`, `fixture_with_config`, `fixture_with_forge`), `resident_authority::runtime_at`, `human_crew_work`'s fixture, decision, script, tag-instruction, external-merge, attention, audit-commit, sandbox-off, and review-gate builders, and `dispatch_admission` (`runtime`, `configured_runtime`, `gap_fit::build`, `submission_notices::throttled_runtime`).
+- Covered constructors: `resident_cycle::fixture`, `recovery_fixture` (`fixture`, `fixture_with_config`, `fixture_with_forge`), `resident_authority::support::runtime_at`, `human_crew_work`'s fixture, decision, script, tag-instruction, external-merge, attention, audit-commit, sandbox-off, and review-gate builders, and `dispatch_admission` (`runtime`, `configured_runtime`, `gap_fit::build`, `submission_notices::throttled_runtime`).
 - New mutable setup goes through a covered constructor, or calls `require_isolated_mutable_fixture` before `composition::from_roots`.
 
 ### Temp roots, build budgets, and test-wait hooks
@@ -466,6 +466,8 @@ Ordinary lookup and the plugin's `SessionStart` hook still walk up to any ancest
 #### Never rely on `export HOME=/tmp/...` alone
 
 A managed child can inherit `ORBIT_MANAGED_RUN_CONTEXT`, `ORBIT_REGISTRY_ROOT`, and `ORBIT_WORKSPACE`, which carry durable authority and override `HOME` discovery. Never run bare mutable CLI commands in a managed worker ([`ambient_authority_isolation.rs`](../../crates/orbit-cli/tests/workspace/ambient_authority_isolation.rs)).
+
+`orbit task add --status backlog` from a managed run is refused when it would write to that run's own registry, so a hand reproduction cannot leave a task for a drain to run. The refusal covers that create only: other commands, and creates without `--status`, still write to the inherited registry. File real findings through `orbit.task.add`; reproduce under a disposable `--root`.
 
 #### A private home does not make the workspace private
 

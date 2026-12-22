@@ -45,8 +45,6 @@ use serde::{Deserialize, Serialize};
 pub enum TaskLockHolder {
     Task,
     Reservation,
-    /// A hard path lease, named by its `lease-<id>`.
-    Lease,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -144,10 +142,6 @@ pub struct TaskReservationReleaseResult {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ActiveTaskReservation {
     pub reservation_id: String,
-    /// A task reservation, or a hard path lease. Advisory leases hold no
-    /// paths, so no reader of active holders sees one.
-    #[serde(default)]
-    pub kind: TaskReservationKind,
     pub workspace_id: Option<String>,
     pub task_ids: Vec<String>,
     pub files: Vec<String>,
@@ -257,38 +251,6 @@ impl TaskReservationScope {
         match self {
             Self::Files => "files",
             Self::WorkspaceClaim => "workspace_claim",
-        }
-    }
-}
-
-/// What holds a `files`-scope `task_reservations` row: a task reservation, or
-/// a path lease held by a principal (`docs/design/path-leases`). A lease
-/// never becomes a task and a task never holds a lease.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TaskReservationKind {
-    /// Taken by `orbit.task.locks.reserve` or an admission grant. Every row
-    /// written before leases existed reads as one.
-    #[default]
-    TaskReservation,
-    /// Held by a principal rather than a task.
-    Lease,
-}
-
-impl TaskReservationKind {
-    /// The persisted discriminator, a closed set of `'static` literals safe
-    /// to inline into SQL.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::TaskReservation => "task_reservation",
-            Self::Lease => "lease",
-        }
-    }
-
-    pub(crate) fn parse(raw: &str) -> Self {
-        match raw {
-            "lease" => Self::Lease,
-            _ => Self::TaskReservation,
         }
     }
 }

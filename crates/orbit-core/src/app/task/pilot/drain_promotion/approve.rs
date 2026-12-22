@@ -12,15 +12,22 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
+use crate::app::port::TaskJob;
 use crate::app::task;
 use crate::app::task::legacy_decision;
+use crate::app::task::pilot::FINDING_INVALID;
 use crate::app::task::pilot::apply::admission::{PreparedTaskSnapshot, ValidatedTask};
+use crate::app::task::pilot::discover_pilot_dependency_graph;
 use crate::app::task::pilot::persist::{assessed_material_drift, with_task_locks};
 use crate::app::task::pilot::promotion::{
     DECISION_PENDING, FOOTPRINT_UNRESOLVED, PromotionFindings, auto_approval_hold_classification,
     auto_approval_opted_out, footprint_hold, promotion_findings, promotion_task_ids, warning_text,
 };
-use crate::app::task::pilot::{PILOT_VERIFIED_NO_DIFF, VerifiedNoDiff};
+use crate::app::task::pilot::reread_pilot_dependency_graph;
+use crate::app::task::pilot::{
+    PILOT_VERIFIED_NO_DIFF, STABLE_TIER_BREAKING_HOLD, StableTierBreakingHold, VerifiedNoDiff,
+    stable_tier_breaking_hold,
+};
 use crate::app::task::{AdmissionClosure, PromotionDecision, TaskRunReadPort};
 use crate::runtime::Run;
 use crate::runtime::Stored;
@@ -126,6 +133,22 @@ pub(in crate::app::task::pilot) struct DrainAdmissionTask<'a> {
     /// The pilot's write adds `no-diff-expected` to this task, so it is
     /// judged as the tagged task it becomes.
     pub(in crate::app::task::pilot) no_diff_expected: bool,
+    /// Unresolved deterministic `stable-tier-breaking` admission hold on the
+    /// task, if any.
+    pub(in crate::app::task::pilot) stable_tier_hold: Option<&'a StableTierBreakingHold>,
+}
+
+/// Inputs to [`classify_promotion`], shared by fresh drain apply and certified
+/// assessment reuse.
+pub(super) struct PromotionClassification<'a> {
+    pub(super) snapshot: &'a PreparedTaskSnapshot,
+    pub(super) current: &'a Task,
+    pub(super) assessment: &'a Value,
+    pub(super) findings: &'a PromotionFindings<'a>,
+    pub(super) selectors: &'a [String],
+    pub(super) complexity: Option<TaskComplexity>,
+    pub(super) policy: PromotionPolicy,
+    pub(super) stable_tier_hold: Option<&'a StableTierBreakingHold>,
 }
 
 /// The first promotion condition a task fails. Fresh apply records
@@ -218,10 +241,7 @@ pub(super) fn approve_as_drain(
     drain_run_id: &str,
     operation_id: Option<&str>,
 ) -> Result<(), OrbitError> {
-    let note = match operation_id {
-        Some(operation_id) => format!("{} (operation {operation_id})", approval_note(drain_run_id)),
-        None => approval_note(drain_run_id),
-    };
+    let note = approval_note(drain_run_id);
     task::approve_task_with_decision(
         runtime,
         task_id,
@@ -262,15 +282,17 @@ pub(crate) fn held_classification(entry: &TaskHistoryEntry) -> Option<&str> {
 /// the opt-out and status read `current`, and `selectors` and `complexity` are
 /// the assessed values. Certified reuse passes a snapshot built from the task
 /// it certifies, so its readiness and no-diff reads match the task's.
-pub(super) fn classify_promotion(
-    snapshot: &PreparedTaskSnapshot,
-    current: &Task,
-    assessment: &Value,
-    findings: &PromotionFindings<'_>,
-    selectors: &[String],
-    complexity: Option<TaskComplexity>,
-    policy: PromotionPolicy,
-) -> Option<PromotionHold> {
+pub(super) fn classify_promotion(input: &PromotionClassification<'_>) -> Option<PromotionHold> {
+    let PromotionClassification {
+        snapshot,
+        current,
+        assessment,
+        findings,
+        selectors,
+        complexity,
+        policy,
+        stable_tier_hold,
+    } = *input;
     let hold = |classification: &'static str, evidence: Value| {
         Some(PromotionHold {
             classification,
@@ -288,16 +310,24 @@ pub(super) fn classify_promotion(
     }
     // Apply rejects the task once the pilot write lands; never approve it.
     if let Some(finding) = assessment
-        .get(crate::app::task::pilot::FINDING_INVALID)
+        .get(FINDING_INVALID)
         .filter(|finding| !finding.is_null())
     {
-        return hold(crate::app::task::pilot::FINDING_INVALID, finding.clone());
+        return hold(FINDING_INVALID, finding.clone());
     }
     if policy == PromotionPolicy::Drain && auto_approval_opted_out(&current.tags) {
         return hold(
             auto_approval_hold_classification(&current.tags),
             Value::Null,
         );
+    }
+    if let Some(stable_tier) = stable_tier_hold {
+        let detail = stable_tier.detail();
+        return Some(PromotionHold {
+            classification: STABLE_TIER_BREAKING_HOLD,
+            evidence: json!(detail),
+            detail: Some(detail),
+        });
     }
     if !no_diff && let Some(finding) = VerifiedNoDiff::from_assessment(assessment) {
         return hold(PILOT_VERIFIED_NO_DIFF, finding.to_json());
@@ -365,6 +395,7 @@ pub(in crate::app::task::pilot) fn assess_drain_admission(
         dependencies,
         is_done,
         no_diff_expected,
+        stable_tier_hold,
     } = task;
     // The pilot write adds the tag in the same atomic mutation, so judge the
     // task as the tagged one it becomes: the verdict that earned the tag must
@@ -383,15 +414,16 @@ pub(in crate::app::task::pilot) fn assess_drain_admission(
             snapshot
         };
     let findings = promotion_findings(action, task_id, assessment, dependencies, is_done)?;
-    let (decision, classification, evidence) = match classify_promotion(
+    let (decision, classification, evidence) = match classify_promotion(&PromotionClassification {
         snapshot,
         current,
         assessment,
-        &findings,
+        findings: &findings,
         selectors,
-        Some(complexity),
-        PromotionPolicy::Drain,
-    ) {
+        complexity: Some(complexity),
+        policy: PromotionPolicy::Drain,
+        stable_tier_hold,
+    }) {
         Some(hold) => (
             PromotionDecision::Withhold,
             hold.classification,
@@ -463,11 +495,7 @@ pub(in crate::app::task::pilot) fn approve(
     for attempt in 0..4 {
         let discovered = task::get_task(runtime.stored(), task_id)?;
         let named = promotion_task_ids(&validated.assessment);
-        let graph = crate::app::task::pilot::discover_pilot_dependency_graph(
-            runtime.stored(),
-            &discovered,
-            &named,
-        )?;
+        let graph = discover_pilot_dependency_graph(runtime.stored(), &discovered, &named)?;
         let mut lock_ids = vec![task_id.to_string()];
         lock_ids.extend(graph.task_ids().cloned());
         // A dependency owned by another registered workspace is external:
@@ -508,12 +536,8 @@ pub(in crate::app::task::pilot) fn approve(
         let result = with_task_locks(runtime.stored(), task_id, &lock_ids, 0, &mut || {
             entered = true;
             let task = task::get_task(runtime.stored(), task_id)?;
-            let Some(locked_graph) = crate::app::task::pilot::reread_pilot_dependency_graph(
-                runtime.stored(),
-                &task,
-                &named,
-                &graph,
-            )?
+            let Some(locked_graph) =
+                reread_pilot_dependency_graph(runtime.stored(), &task, &named, &graph)?
             else {
                 graph_changed = true;
                 return Ok(());
@@ -553,6 +577,13 @@ pub(in crate::app::task::pilot) fn approve(
                 Approval::Held {
                     classification: auto_approval_hold_classification(&task.tags),
                     evidence: Value::Null,
+                }
+            } else if let Some(hold) = stable_tier_breaking_hold(runtime.host(), &task, &|| {
+                task::get_task_history(runtime.stored(), task_id)
+            })? {
+                Approval::Held {
+                    classification: STABLE_TIER_BREAKING_HOLD,
+                    evidence: json!(hold.detail()),
                 }
             } else if let Some((reason, detail)) =
                 assessed_material_drift(runtime, &task, snapshot, validated, policy)
@@ -605,7 +636,7 @@ pub(crate) fn dispatched_child_pilot(
     else {
         return Ok(false);
     };
-    Ok(crate::app::port::TaskJob(runtime)
+    Ok(TaskJob(runtime)
         .stored_run_state(pilot_run_id)?
         .and_then(|state| state.trigger)
         .is_some_and(|trigger| trigger.kind == JobRunTriggerKind::Child))

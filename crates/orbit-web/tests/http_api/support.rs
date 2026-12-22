@@ -25,9 +25,7 @@ const FIXTURE_ROOT: &str = "ORBIT_HTTP_FIXTURE_ROOT";
 /// The header an enrolled browser sends its press token in.
 pub(super) const PRESS_TOKEN_HEADER: &str = "x-orbit-press-token";
 
-/// No environment mutation in the parent: managed authority is removed only on the child command.
-/// Asks the server child to open its workspace with path leases enabled.
-const LEASES_ENABLED: &str = "ORBIT_HTTP_LEASES_ENABLED";
+// No environment mutation in the parent: managed authority is removed only on the child command.
 
 /// Holds the aggregate row hydration and projection budgets open (`"1"`), so a loaded runner
 /// cannot degrade a row a test reads full-row fields from.
@@ -48,7 +46,7 @@ struct ServerFeatures {
     operator: bool,
     resources: bool,
     replay_worker: bool,
-    /// Enrol the fixture's browser once an operator server is ready. Enrolling
+    /// Enrol the fixture's browser once the server is ready. Enrolling
     /// needs a readable press key, so a server booted without one turns it off.
     enrol_browser: bool,
 }
@@ -59,8 +57,8 @@ pub(super) struct Server {
     log: tempfile::NamedTempFile,
     client: Client,
     pub(super) origin: String,
-    /// The press token this fixture enrolled with on an operator server, so
-    /// its writes pass the press gate the way an enrolled browser's do.
+    /// The press token this fixture enrolled with, so its writes pass the press
+    /// gate the way an enrolled browser's do.
     press_token: Option<String>,
 }
 
@@ -81,8 +79,8 @@ impl Server {
         self.process.0.id()
     }
 
-    /// A request from the fixture's enrolled browser: on an operator server an
-    /// unsafe method carries the press token.
+    /// A request from the fixture's enrolled browser: an unsafe method carries
+    /// the press token.
     pub(super) fn request(&self, method: &str, path: &str) -> RequestBuilder {
         let request = self.unenrolled_request(method, path);
         match &self.press_token {
@@ -91,6 +89,11 @@ impl Server {
             }
             _ => request,
         }
+    }
+
+    /// The enrolled browser's press token, for a request written by hand.
+    pub(super) fn press_token(&self) -> &str {
+        self.press_token.as_deref().expect("an enrolled browser")
     }
 
     /// A request from a client that holds no press token.
@@ -385,12 +388,6 @@ impl Fixture {
         )
     }
 
-    /// A server whose workspace opens with path leases enabled, which no
-    /// configuration can do [ORB-22808].
-    pub(super) fn server_with_leases(&self, operator: bool) -> Server {
-        self.server_with_envs(operator, &[(LEASES_ENABLED, std::ffi::OsStr::new("1"))])
-    }
-
     /// A server with extra environment for the server child.
     pub(super) fn server_with_envs(
         &self,
@@ -628,14 +625,6 @@ impl Fixture {
     }
 }
 
-/// The fixed lease policy with path leases enabled.
-pub(super) fn leases_enabled() -> orbit_core::runtime::stored::locks::lease::LeasePolicy {
-    orbit_core::runtime::stored::locks::lease::LeasePolicy {
-        enabled: true,
-        ..orbit_core::runtime::stored::locks::lease::LeasePolicy::FIXED
-    }
-}
-
 pub(super) fn isolated(name: &str, body: impl FnOnce()) {
     if std::env::var(CHILD_TEST).ok().as_deref() == Some(name) {
         body();
@@ -818,12 +807,13 @@ fn spawn_server_from(
                 .send()
                 .is_ok_and(|response| response.status().is_success())
         {
-            if operator && enrol_browser {
-                let home = env
-                    .iter()
-                    .rev()
-                    .find(|(key, _)| *key == "HOME")
-                    .map_or(root, |(_, value)| Path::new(value));
+            let home = env
+                .iter()
+                .rev()
+                .find(|(key, _)| *key == "HOME")
+                .map_or(root, |(_, value)| Path::new(value));
+            // A server whose home does not exist holds no press key.
+            if enrol_browser && home.is_dir() {
                 server.press_token = Some(enrol(&server, home));
             }
             return server;
@@ -838,7 +828,7 @@ fn spawn_server_from(
     }
 }
 
-/// Enrol the fixture's browser on the operator server `server`, whose home is
+/// Enrol the fixture's browser on `server`, whose home is
 /// `home`: mint a ticket under the host's press key and trade it, as a browser
 /// opening a ticket URL does.
 fn enrol(server: &Server, home: &Path) -> String {
@@ -977,12 +967,6 @@ pub(super) fn serve_fixture() {
         install_selection_barrier(parties.parse().expect("selection barrier parties"));
     }
     let root = PathBuf::from(std::env::var_os(FIXTURE_ROOT).expect("fixture root"));
-    if std::env::var(LEASES_ENABLED).as_deref() == Ok("1") {
-        orbit_core::runtime::stored::locks::lease::install_test_lease_policy(
-            &root.join("repo/.orbit"),
-            leases_enabled(),
-        );
-    }
     // Ordinary fixtures launch a harmless stub; replay fixtures execute only
     // their disposable sleep job through the real worker.
     if std::env::var("ORBIT_HTTP_REPLAY_WORKER").as_deref() == Ok("1") {
@@ -1483,6 +1467,7 @@ pub(super) fn run_step(
     state: JobRunState,
 ) -> JobRunStep {
     JobRunStep {
+        held_cause: None,
         lock_wait_ms: None,
         step_index: 0,
         target_type,
@@ -1610,27 +1595,59 @@ pub(super) fn persist_admission(
     ).unwrap();
 }
 
+/// Keep executable stubs off a potentially noexec socket mount.
+///
+/// The probe launch retries Linux `ETXTBSY`
+/// (`std::io::ErrorKind::ExecutableFileBusy`): a sibling test thread that
+/// `fork()`s while `probe` is still open for writing makes `execve`
+/// transiently fail, which must not misclassify an otherwise executable
+/// `TMPDIR`.
 #[cfg(unix)]
 pub(super) fn executable_stub_dir() -> tempfile::TempDir {
     use std::os::unix::fs::PermissionsExt;
+    let mut failures = Vec::new();
     for parent in [std::env::temp_dir(), PathBuf::from("/var/tmp")] {
-        let Ok(dir) = tempfile::Builder::new()
+        let dir = match tempfile::Builder::new()
             .prefix("orbit-stub-")
-            .tempdir_in(parent)
-        else {
-            continue;
+            .tempdir_in(&parent)
+        {
+            Ok(dir) => dir,
+            Err(error) => {
+                failures.push(format!("{}: create stub dir: {error}", parent.display()));
+                continue;
+            }
         };
         let probe = dir.path().join("probe");
-        if fs::write(&probe, "#!/bin/sh\nexit 0\n").is_ok()
-            && fs::set_permissions(&probe, fs::Permissions::from_mode(0o700)).is_ok()
-            && std::process::Command::new(&probe)
-                .status()
-                .is_ok_and(|s| s.success())
-        {
-            return dir;
+        if let Err(error) = fs::write(&probe, "#!/bin/sh\nexit 0\n") {
+            failures.push(format!("{}: write probe: {error}", probe.display()));
+            continue;
+        }
+        if let Err(error) = fs::set_permissions(&probe, fs::Permissions::from_mode(0o700)) {
+            failures.push(format!("{}: chmod probe: {error}", probe.display()));
+            continue;
+        }
+        // The stub was just written; absorb the bounded parallel-fork
+        // `ETXTBSY` transient described in `orbit_common::test_process`.
+        #[cfg(target_os = "linux")]
+        let status = orbit_common::test_process::retry_executable_busy(|| {
+            std::process::Command::new(&probe).status()
+        });
+        #[cfg(not(target_os = "linux"))]
+        let status = std::process::Command::new(&probe).status();
+        match status {
+            Ok(status) if status.success() => return dir,
+            Ok(status) => {
+                failures.push(format!("{}: probe exited with {status}", probe.display()));
+            }
+            Err(error) => {
+                failures.push(format!("{}: probe exec: {error}", probe.display()));
+            }
         }
     }
-    panic!("missing capability: executable directory for fixture stubs");
+    panic!(
+        "missing capability: executable directory for fixture stubs ({})",
+        failures.join("; ")
+    );
 }
 
 /// A fixture root whose `~/.orbit/run/fw-<8 hex>/s` forward socket (with at

@@ -14,6 +14,7 @@ mod log_read;
 
 use HandoffLandingStep::{Complete, PublishIntent, ResolveIntent, Stop, StopForRequeue};
 use orbit_common::{Env, OrbitError};
+use orbit_engine::git::Integrator;
 use orbit_engine::test_support::handoff_land;
 use orbit_engine::test_support::impl_test_host;
 use orbit_engine::test_support::{with_prerequisite_clock, with_vcs_retry_wait};
@@ -43,6 +44,8 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use tempfile::{TempDir, tempdir};
+
+use crate::git_fixture::LocalIntegration;
 
 macro_rules! scenario_family {
     ($(#[$attr:meta])* $name:ident: $($row:ident),+ $(,)?) => {
@@ -109,6 +112,14 @@ impl LandingHost {
 
 impl_test_host! {
     impl HostEnvironment for LandingHost {
+        fn git_integrator(
+            &self,
+            _action: orbit_types::workflow::EngineDeterministicAction,
+            _run_id: Option<&str>,
+        ) -> Result<Option<&dyn Integrator>, OrbitError> {
+            Ok(Some(&LocalIntegration))
+        }
+
     }
 }
 
@@ -179,7 +190,7 @@ impl_test_host! {
 
         fn record_handoff_landing(&self, update: &HandoffLandingUpdate) -> Result<(), OrbitError> {
             if matches!(update.step, Complete) {
-                return Err(OrbitError::DeliveryRefused {
+                return Err(OrbitError::DeliveryRefused { cause: None,
                     refusal: DeliveryRefusal::EvidenceStale,
                     message: "already_landed_unverified: task scope changed at scope.relations; \
                               revalidate the current requirements, selectors and comments"
@@ -260,6 +271,9 @@ struct OpenPullRequestHost {
     merge_state: &'static str,
     rollup: Value,
     review_decision: &'static str,
+    /// The head's failed-run history in the head-bound read. `None` omits
+    /// it, so no skipped or neutral check can be shown never to have failed.
+    check_suites: Option<Value>,
     sent: Mutex<Vec<String>>,
 }
 
@@ -282,6 +296,7 @@ impl OpenPullRequestHost {
             merge_state,
             rollup,
             review_decision: "",
+            check_suites: None,
             sent: Mutex::default(),
         }
     }
@@ -289,21 +304,29 @@ impl OpenPullRequestHost {
 
 impl_test_host! {
     impl HostEnvironment for OpenPullRequestHost {
-        fn run_private_vcs_operation(&self, op: &str, _: Value) -> Result<Value, OrbitError> {
+        fn run_private_vcs_operation(&self, op: &str, input: Value) -> Result<Value, OrbitError> {
             let c = &self.context.candidate;
             let head = &c.candidate.commit;
             match op {
                 "ci.commit_jobs" => Ok(json!({"jobs": []})),
-                "pr.required_checks" => Ok(
-                    json!({
-                        "pull_request": {
-                            "headRefOid": head,
-                            "commits": {
-                                "nodes": [{"commit": {"oid": head, "statusCheckRollup": null}}],
-                            },
-                        },
-                    }),
-                ),
+                "pr.required_checks" if input["policy_rest_only"] == true => Ok(no_branch_policy()),
+                "pr.required_checks" => {
+                    let mut commit = json!({"oid": head, "statusCheckRollup": null});
+                    if let Some(suites) = &self.check_suites {
+                        commit["checkSuites"] = suites.clone();
+                    }
+                    Ok(report_base(
+                        mirror_rollup(
+                            json!({"pull_request": {
+                                "headRefOid": head,
+                                "commits": {"nodes": [{"commit": commit}]},
+                            }}),
+                            &self.rollup,
+                        ),
+                        &c.base_branch,
+                        None,
+                    ))
+                }
                 "pr.status" => Ok(
                     json!({
                         "pull_request": {
@@ -416,6 +439,14 @@ struct ForgeState {
     bubblewrap_calls: Vec<(u64, String)>,
     merge_errors: VecDeque<(bool, String)>,
     merge_not_sent: bool,
+    /// How the base moves while merge capabilities resolve, after the
+    /// verdict: `retarget` to another branch or `advance` its tip.
+    base_move: Option<&'static str>,
+    /// The move `base_move` made, which later head-bound reads report.
+    base_moved: Option<&'static str>,
+    /// The rollup the last mergeable `pr.status` answer reported, which the
+    /// head-bound `pr.required_checks` read of the same head also reports.
+    last_rollup: Value,
 }
 
 /// PR #42 fake forge with one `CI / clippy` check per commit and real Git updates.
@@ -683,8 +714,14 @@ impl_test_host! {
                             s.observations.pop_front();
                         }
                     }
+                    // Only a mergeable head reaches the gate that judges every check.
+                    s.last_rollup = match pr["mergeStateStatus"].as_str() {
+                        Some("CLEAN" | "HAS_HOOKS" | "UNSTABLE") => pr["statusCheckRollup"].clone(),
+                        _ => Value::Null,
+                    };
                     Ok(json!({"pull_request": pr}))
                 }
+                "pr.required_checks" if input["policy_rest_only"] == true => Ok(no_branch_policy()),
                 "pr.required_checks" => {
                     if s.required_check_transients > 0 {
                         s.required_check_transients -= 1;
@@ -699,7 +736,11 @@ impl_test_host! {
                         )));
                     }
                     if !s.policies.is_empty() {
-                        return pop_or_auth(&mut s.policies);
+                        let moved = s.base_moved;
+                        return pop_or_auth(&mut s.policies).map(|policy| {
+                            let policy = mirror_rollup(policy, &s.last_rollup);
+                            report_base(policy, &c.base_branch, moved)
+                        });
                     }
                     let st = pick(s.jobs.contains_key(&s.head), "COMPLETED", "IN_PROGRESS");
                     let mut policy = pending_policy(&s.head, st, true);
@@ -714,7 +755,11 @@ impl_test_host! {
                             "checkSuite":{"app":{"databaseId":57789},"workflowRun":null},
                         }));
                     }
-                    Ok(policy)
+                    Ok(report_base(
+                        mirror_rollup(policy, &s.last_rollup),
+                        &c.base_branch,
+                        s.base_moved,
+                    ))
                 }
                 "ci.check_annotations" => {
                     let path = s.aggregate.expect("an aggregate was scripted");
@@ -897,6 +942,9 @@ impl_test_host! {
                     Ok(json!({}))
                 }
                 "pr.merge_capabilities" => {
+                    if let Some(moved) = s.base_move.take() {
+                        s.base_moved = Some(moved);
+                    }
                     if s.merge_capabilities_transients > 0 {
                         s.merge_capabilities_transients -= 1;
                         return Err(OrbitError::PrivateVcs(Box::new(
@@ -1086,6 +1134,98 @@ impl_test_host! {
             Ok(())
         }
     }
+}
+
+/// The branch policy answer for a base that neither rulesets nor classic
+/// protection gate: both sources read, and GitHub answered protection 404.
+fn no_branch_policy() -> Value {
+    json!({"effective_rules": [], "classic_protection": {"absent": true}})
+}
+
+/// A head-bound read reports the pull request's base and its tip, as GitHub
+/// does; `moved` is how the base changed after the verdict. A `baseRef` a
+/// test set to null stays null: that answer is a deliberately unknown policy.
+fn report_base(mut answer: Value, base: &str, moved: Option<&str>) -> Value {
+    let Some(pr) = answer
+        .get_mut("pull_request")
+        .filter(|pr| pr.is_object() && !pr.get("baseRef").is_some_and(Value::is_null))
+    else {
+        return answer;
+    };
+    if moved == Some("retarget") {
+        pr["baseRefName"] = json!("other-base");
+    } else if pr.get("baseRefName").is_none() {
+        pr["baseRefName"] = json!(base);
+    }
+    if !pr["baseRef"].is_object() {
+        pr["baseRef"] = json!({});
+    }
+    if !pr["baseRef"]["target"].is_object() {
+        pr["baseRef"]["target"] = json!({});
+    }
+    let target = &mut pr["baseRef"]["target"];
+    if moved == Some("advance") {
+        target["oid"] = json!("moved-tip");
+    } else if target.get("oid").is_none() {
+        target["oid"] = json!("base-tip");
+    }
+    answer
+}
+
+/// GitHub's status and head-bound reads of one head report the same checks:
+/// add each check `rollup` reported that `policy` omits, as not required.
+fn mirror_rollup(mut policy: Value, rollup: &Value) -> Value {
+    if rollup.as_array().is_none_or(Vec::is_empty) {
+        return policy;
+    }
+    let Some(commit) = policy.pointer_mut("/pull_request/commits/nodes/0/commit") else {
+        return policy;
+    };
+    if commit["statusCheckRollup"].is_null() {
+        commit["statusCheckRollup"] = json!({"contexts": {
+            "pageInfo": {"hasNextPage": false},
+            "nodes": [],
+        }});
+    }
+    let Some(nodes) = commit
+        .pointer_mut("/statusCheckRollup/contexts/nodes")
+        .and_then(Value::as_array_mut)
+    else {
+        return policy;
+    };
+    let name = |check: &Value| {
+        check
+            .get("name")
+            .or_else(|| check.get("context"))
+            .cloned()
+            .unwrap_or_default()
+    };
+    for check in rollup.as_array().into_iter().flatten() {
+        if nodes.iter().any(|node| name(node) == name(check)) {
+            continue;
+        }
+        let mut node = check.clone();
+        node["isRequired"] = json!(false);
+        if let Some(workflow) = node
+            .as_object_mut()
+            .and_then(|fields| fields.remove("workflowName"))
+            .filter(|workflow| workflow.as_str().is_some_and(|name| !name.is_empty()))
+        {
+            // Keep any suite identity the check carries; add its workflow name.
+            if !node["checkSuite"].is_object() {
+                node["checkSuite"] = json!({});
+            }
+            if !node["checkSuite"]["workflowRun"].is_object() {
+                node["checkSuite"]["workflowRun"] = json!({});
+            }
+            if !node["checkSuite"]["workflowRun"]["workflow"].is_object() {
+                node["checkSuite"]["workflowRun"]["workflow"] = json!({});
+            }
+            node["checkSuite"]["workflowRun"]["workflow"]["name"] = workflow;
+        }
+        nodes.push(node);
+    }
+    policy
 }
 
 fn pick<T>(cond: bool, t: T, f: T) -> T {
@@ -1519,6 +1659,7 @@ fn a_task_boundary_timeout_before_any_write_holds_the_landing_and_retries_once()
             OrbitError::DeliveryRefused {
                 refusal: DeliveryRefusal::ForgeObservationUnavailable,
                 message,
+                ..
             } if message.contains("stays in review")
                 && message.contains("acquiring task commit boundary")
         ),
@@ -1570,6 +1711,7 @@ fn assert_held_then_retry_lands_once(host: &LandingHost, held: &OrbitError, base
             OrbitError::DeliveryRefused {
                 refusal: DeliveryRefusal::ForgeObservationUnavailable,
                 message,
+                ..
             } if message.contains("stays in review")
         ),
         "held, not failed: {held}"
@@ -1727,7 +1869,15 @@ fn an_already_landed_landing_holds_when_its_evidence_went_stale() {
 
     let err = land(&host).expect_err("stale evidence cannot complete the landing");
     assert!(
-        matches!(&err, OrbitError::DeliveryRefused { refusal: DeliveryRefusal::EvidenceStale, message } if message.contains("scope.relations") && message.contains("the candidate stays in review")),
+        matches!(
+            &err,
+            OrbitError::DeliveryRefused {
+                refusal: DeliveryRefusal::EvidenceStale,
+                message,
+                ..
+            } if message.contains("scope.relations")
+                && message.contains("the candidate stays in review")
+        ),
         "the landing is held, not a failed run: {err:?}"
     );
     assert_eq!(
@@ -1827,8 +1977,17 @@ fn an_owed_hosted_check_must_pass_before_the_owner_merges() {
     const OWED: &str = "CodeQL / Analyze (rust)";
     let chk = |c: Option<&str>| {
         let st = pick(c.is_some(), "COMPLETED", "IN_PROGRESS");
-        check_run("Analyze (rust)", "CodeQL", st, c.unwrap_or_default())
+        let mut run = check_run("Analyze (rust)", "CodeQL", st, c.unwrap_or_default());
+        // A suite identity, so the never-failed history below applies to it.
+        run["checkSuite"] = json!({
+            "app": {"databaseId": 1},
+            "workflowRun": {"workflow": {"databaseId": 10}},
+        });
+        run
     };
+    // A complete history with no failed run: a skip or neutral result here
+    // passes branch policy, and only the stricter owner-owed rule stops it.
+    let never_failed = json!({"pageInfo": {"hasNextPage": false}, "nodes": []});
     let ok = check_run("fast", "CI", "COMPLETED", "SUCCESS");
     let st_ok = json!({"__typename": "StatusContext", "context": OWED, "state": "SUCCESS"});
     // The fixture grants no merge method, so a row whose gate opens stops at the
@@ -1836,6 +1995,7 @@ fn an_owed_hosted_check_must_pass_before_the_owner_merges() {
     let run = |case: &str, rollup: Value, gate_opens: bool, stop_reason: Option<&str>| {
         let mut host = OpenPullRequestHost::new("CLEAN", rollup);
         host.context.owed_hosted_checks = vec![OWED.into()];
+        host.check_suites = Some(never_failed.clone());
         let msg = land_now(&host)
             .expect_err("the fixture never reports a merge")
             .to_string();
@@ -1888,6 +2048,7 @@ fn pending_policy(head: &str, status: &str, required: bool) -> Value {
 fn completed_check_policy(head: &str, conclusion: &str, failed_history: Option<&[&str]>) -> Value {
     let mut policy = pending_policy(head, "COMPLETED", true);
     policy["effective_rules"] = json!([]);
+    policy["classic_protection"] = json!({"absent": true});
     policy["pull_request"]["baseRefName"] = json!("main");
     policy["pull_request"]["baseRef"] = json!({
         "branchProtectionRule": {
@@ -2018,7 +2179,9 @@ fn owner_landing_waits_for_exact_required_checks_before_one_verified_merge() {
         "BLOCKED with conclusive exact-head required pending must wait",
     );
     assert_eq!(waits, [5, 5]);
-    forge.assert_sent("pr.required_checks", 3, "exact");
+    // Three verdict reads, then the head-bound and policy rereads of the base
+    // immediately before the merge.
+    forge.assert_sent("pr.required_checks", 6, "exact");
     forge.assert_sent("pr.status", 4, "exact");
     forge.assert_sent("pr.merge", 1, "exact");
     let ops = forge.ops.lock().unwrap();
@@ -2031,7 +2194,7 @@ fn owner_landing_waits_for_exact_required_checks_before_one_verified_merge() {
                 .expect("poll reads carry deadline")
         })
         .collect();
-    assert_eq!(dl.len(), 7);
+    assert_eq!(dl.len(), 10);
     assert!(
         dl.iter().all(|d| *d == dl[0]),
         "deadline never resets: {dl:?}"
@@ -2166,6 +2329,56 @@ fn check_pending_refusal(
     assert_eq!(ev["emission_proof"]["state"], "not_collected");
     assert_eq!(ev["workflow_prerequisites"]["state"], "not_collected");
     (stopped.evidence.clone(), ev)
+}
+
+/// [ORB-39484] The cached-Pending fast path in `checked_pr_state` applies
+/// `!owed_pending` just like the fresh path: when a reused BLOCKED poll still
+/// has an owed hosted check pending, `forge_holds_pending` stays false.
+fn cached_pending_reused_poll_applies_not_owed_pending() {
+    for owed_pending in [true, false] {
+        let pend = json!({
+            "mergeStateStatus": "BLOCKED",
+            "statusCheckRollup": [
+                {"__typename": "StatusContext", "context": "ci", "state": "PENDING"},
+                {"__typename": "StatusContext", "context": "owed-check", "state": "PENDING"}
+            ]
+        });
+        let (_sb, mut forge, _) = pending_forge(vec![pend.clone(), pend], |h| {
+            let nodes = json!([
+                {"__typename": "StatusContext", "context": "ci",
+                 "state": "PENDING", "isRequired": true},
+                {"__typename": "StatusContext", "context": "owed-check",
+                 "state": "PENDING", "isRequired": false}
+            ]);
+            vec![
+                json!({"pull_request": {"headRefOid": h, "commits": {"nodes": [{
+                    "commit": {"oid": h, "statusCheckRollup": {"contexts": {
+                        "pageInfo": {"hasNextPage": false}, "nodes": nodes
+                    }}}
+                }]}}}),
+            ]
+        });
+        if owed_pending {
+            forge.context.owed_hosted_checks = vec!["owed-check".into()];
+        }
+        let (result, _waits) = land_poll(&forge, 10, 5);
+        assert!(
+            result.is_err(),
+            "owed_pending={owed_pending}: hits deadline"
+        );
+        forge.assert_sent("pr.required_checks", 1, "second poll reuses cache");
+        let ev = evidence_of(&forge);
+        assert_eq!(
+            ev["observation"]["required_checks"]["reused"],
+            json!(true),
+            "owed_pending={owed_pending}: {ev}"
+        );
+        assert_eq!(
+            ev["observation"]["unreported_wait"]["forge_holds_pending"],
+            json!(!owed_pending),
+            "owed_pending={owed_pending}: cached-Pending must apply !owed_pending: {ev}"
+        );
+    }
 }
 
 /// Controls share the public accepted-candidate setup, without real sleeps.
@@ -2312,6 +2525,8 @@ fn owner_landing_pending_evidence_never_extends_refusal_or_merge_authority() {
                 if case == "owed" {
                     (after, exp_waits, merges) =
                         (Some(json!({"mergeStateStatus":"CLEAN"})), 1, true);
+                    // The head-bound read of the clean head sees the check finish too.
+                    next_pol = Some(pending_policy(&head, "COMPLETED", false));
                 }
             }
             _ => unreachable!(),
@@ -3127,7 +3342,10 @@ fn unreadable_retry_evidence_stops_the_landing_naming_the_read_failure() {
 }
 
 fn assert_candidate_requeue_held(error: &OrbitError, forge: &FakeForge, cand: &str, case: &str) {
-    let OrbitError::DeliveryRefused { refusal, message } = error else {
+    let OrbitError::DeliveryRefused {
+        refusal, message, ..
+    } = error
+    else {
         panic!("{case}: a candidate requeue holds the landing instead of failing: {error}");
     };
     assert_eq!(
@@ -3252,7 +3470,19 @@ fn a_transient_check_failure_respects_the_configured_retry_limit() {
 
 #[cfg(unix)]
 fn transient_non_pull_request_rerun_is_refused_without_retrying() {
-    const GH: &str = "#!/bin/sh\nset -eu\ncase \"$*\" in\n *'graphql'*) cat gh-policy.json ;;\n *'pulls/42'*) cat gh-pr.json ;;\n *'rules/branches/'*) cat gh-rules.json ;;\n *'check-runs'*) cat gh-checks.json ;;\n *'/status'*) cat gh-statuses.json ;;\n *'/actions/runs?'*) cat gh-runs.json ;;\n *'/actions/runs/1'*) cat gh-run.json ;;\n *'repos/{owner}/{repo}') cat gh-repo.json ;;\n *) exit 1 ;;\nesac\n";
+    const GH: &str = concat!(
+        "#!/bin/sh\nset -eu\ncase \"$*\" in\n",
+        " *'graphql'*) cat gh-policy.json ;;\n",
+        " *'pulls/42'*) cat gh-pr.json ;;\n",
+        " *'rules/branches/'*) cat gh-rules.json ;;\n",
+        " *'/protection'*) echo 'gh: Branch not protected (HTTP 404)' >&2; exit 1 ;;\n",
+        " *'check-runs'*) cat gh-checks.json ;;\n",
+        " *'/status'*) cat gh-statuses.json ;;\n",
+        " *'/actions/runs?'*) cat gh-runs.json ;;\n",
+        " *'/actions/runs/1'*) cat gh-run.json ;;\n",
+        " *'repos/{owner}/{repo}') cat gh-repo.json ;;\n",
+        " *) exit 1 ;;\nesac\n",
+    );
     for event in ["push", "workflow_dispatch"] {
         let (_sb, forge, cand, base) = forge_fixture(true, false);
         let mut failure = failed(1, 11, NETWORK_FLAKE);
@@ -3613,6 +3843,7 @@ scenario_family! {
         owner_landing_waits_out_pending_only_block_before_checks_pass,
         owner_landing_waits_for_required_checks_the_head_has_not_reported,
         owner_landing_pending_evidence_never_extends_refusal_or_merge_authority,
+        cached_pending_reused_poll_applies_not_owed_pending,
         landing_poll_uses_the_completion_clock_for_elapsed_provider_time,
 }
 
@@ -3629,6 +3860,44 @@ scenario_family! {
         approved_handoff_with_bubblewrap_partial_lands,
         bubblewrap_partial_lands_when_second_artifact_read_fails,
         uncertain_merge_recovery_uses_preflight_bubblewrap_only_for_verified_head,
+        a_base_that_moves_before_the_owner_merge_refuses_it,
+}
+
+/// The owner's merge rereads the base the verdict judged. A retarget or a
+/// tip advance while merge capabilities resolve refuses as stale evidence,
+/// with no merge intent and no merge request.
+fn a_base_that_moves_before_the_owner_merge_refuses_it() {
+    for moved in ["retarget", "advance"] {
+        let (_sb, forge, head, _) = forge_fixture(false, false);
+        forge.job(&head, passed(1, 11));
+        forge.with_state(|s| s.base_move = Some(moved));
+        let error = land_now(&forge).expect_err(moved);
+        let message = error.to_string();
+        assert!(
+            matches!(
+                error,
+                OrbitError::DeliveryRefused {
+                    refusal: DeliveryRefusal::EvidenceStale,
+                    ..
+                }
+            ),
+            "{moved}: {message}"
+        );
+        let why = if moved == "retarget" {
+            "now targets base 'other-base'"
+        } else {
+            "moved from base-tip to moved-tip"
+        };
+        assert_contains(&message, &[why, "no merge was sent"], moved);
+        forge.assert_none(&["pr.merge"], moved);
+        assert!(
+            !forge
+                .steps()
+                .iter()
+                .any(|step| matches!(step, PublishIntent { .. })),
+            "{moved}: no merge intent"
+        );
+    }
 }
 
 fn unsent_merge_holds_and_next_attempt_lands() {
@@ -4279,7 +4548,10 @@ fn multi_check_policy(
             "branchProtectionRule": null
         });
     }
-    let mut response = json!({ "pull_request": pr });
+    let mut response = json!({
+        "pull_request": pr,
+        "classic_protection": {"absent": true},
+    });
     if let Some(rules) = effective_rules {
         response["effective_rules"] = rules;
     }
@@ -4306,7 +4578,7 @@ fn check_node(name: &str, app_id: Option<u64>, required: bool, conclusion: &str)
 fn recovered_merge_intent_carries_post_handoff_evidence() {
     // (label, required-checks answer, whether the checks partial is met)
     type ChecksAnswer = fn(&str) -> Value;
-    let rows: [(&str, ChecksAnswer, bool); 23] = [
+    let rows: [(&str, ChecksAnswer, bool); 27] = [
         (
             "successful rerun after failure",
             |head| completed_check_policy(head, "SUCCESS", Some(&["clippy"])),
@@ -4528,6 +4800,113 @@ fn recovered_merge_intent_carries_post_handoff_evidence() {
             false,
         ),
         (
+            "REST classic protection requires an unreported check",
+            |head| {
+                let mut policy = multi_check_policy(
+                    head,
+                    vec![check_node("Build", Some(1), true, "SUCCESS")],
+                    None,
+                    Some(json!([{
+                        "type": "required_status_checks",
+                        "parameters": {
+                            "required_status_checks": [
+                                {"context": "Build", "integration_id": 1}
+                            ]
+                        }
+                    }])),
+                );
+                policy["classic_protection"] = json!({
+                    "required_status_checks": {"checks": [{"context": "Test", "app_id": 1}]}
+                });
+                policy
+            },
+            false,
+        ),
+        (
+            // Formation's shape: admins are not enforced, so GitHub flags the
+            // classic check optional to the admin token that reads it.
+            "REST classic check passes unflagged",
+            |head| {
+                let mut policy = multi_check_policy(
+                    head,
+                    vec![
+                        check_node("Build", Some(1), true, "SUCCESS"),
+                        check_node("Test", Some(1), false, "SUCCESS"),
+                    ],
+                    None,
+                    Some(json!([{
+                        "type": "required_status_checks",
+                        "parameters": {
+                            "required_status_checks": [
+                                {"context": "Build", "integration_id": 1}
+                            ]
+                        }
+                    }])),
+                );
+                policy["classic_protection"] = json!({
+                    "required_status_checks": {"checks": [{"context": "Test", "app_id": 1}]}
+                });
+                policy
+            },
+            true,
+        ),
+        (
+            // Formation's shape: admins are not enforced, so GitHub flags the
+            // classic check optional to the admin token that reads it.
+            "REST classic check fails unflagged",
+            |head| {
+                let mut policy = multi_check_policy(
+                    head,
+                    vec![
+                        check_node("Build", Some(1), true, "SUCCESS"),
+                        check_node("Test", Some(1), false, "FAILURE"),
+                    ],
+                    None,
+                    Some(json!([{
+                        "type": "required_status_checks",
+                        "parameters": {
+                            "required_status_checks": [
+                                {"context": "Build", "integration_id": 1}
+                            ]
+                        }
+                    }])),
+                );
+                policy["classic_protection"] = json!({
+                    "required_status_checks": {"checks": [{"context": "Test", "app_id": 1}]}
+                });
+                policy
+            },
+            false,
+        ),
+        (
+            // Formation's shape: admins are not enforced, so GitHub flags the
+            // classic check optional to the admin token that reads it.
+            "REST classic check passes from another app",
+            |head| {
+                let mut policy = multi_check_policy(
+                    head,
+                    vec![
+                        check_node("Build", Some(1), true, "SUCCESS"),
+                        check_node("Test", Some(2), false, "SUCCESS"),
+                    ],
+                    None,
+                    Some(json!([{
+                        "type": "required_status_checks",
+                        "parameters": {
+                            "required_status_checks": [
+                                {"context": "Build", "integration_id": 1}
+                            ]
+                        }
+                    }])),
+                );
+                policy["classic_protection"] = json!({
+                    "required_status_checks": {"checks": [{"context": "Test", "app_id": 1}]}
+                });
+                policy
+            },
+            false,
+        ),
+        (
             "empty branch policy",
             |head| {
                 multi_check_policy(
@@ -4715,6 +5094,7 @@ fn handoff_merge_in_progress_contracts() {
             OrbitError::DeliveryRefused {
                 refusal: DeliveryRefusal::MergeInProgress,
                 message,
+                ..
             } => {
                 assert!(message.contains("already in progress"), "{message}");
                 assert!(message.contains("read-only observations"), "{message}");

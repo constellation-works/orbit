@@ -62,15 +62,19 @@ impl RegistrySource {
         let entries: Vec<WsEntry> = listing
             .rows
             .into_iter()
-            .filter_map(|row| row.checkout.map(|checkout| (row.workspace, checkout)))
-            .map(|(workspace, checkout)| {
-                let binding = (workspace.status == WorkspaceStatus::Active)
+            .filter_map(|row| {
+                let projection = row.projection();
+                row.checkout
+                    .map(|checkout| (row.workspace, checkout, projection))
+            })
+            .map(|(workspace, checkout, projection)| {
+                let binding = (projection.status == WorkspaceStatus::Active)
                     .then(|| workspace_runtime_binding(&workspace, &checkout))
                     .and_then(|result| match result {
                         Ok(binding) => Some(binding),
                         Err(error) => {
                             unavailable.insert(UnavailableCheckout {
-                                workspace: workspace.id.clone(),
+                                workspace: projection.id.clone(),
                                 checkout: checkout.orbit_dir.clone(),
                                 error: error.to_string(),
                             });
@@ -79,17 +83,15 @@ impl RegistrySource {
                     });
                 let active = binding.is_some();
                 WsEntry {
-                    id: workspace.id,
-                    name: workspace.name,
+                    id: projection.id,
+                    name: projection.name,
                     repo_root: checkout.repo_root,
                     orbit_dir: checkout.orbit_dir,
                     binding,
                     active,
-                    checkout_role: checkout.role,
-                    owner_machine_id: workspace.owner_machine_id,
-                    git_remote: workspace.git_remote.filter(|remote| {
-                        orbit_types::workspace::validate_source_remote_credentials(remote).is_ok()
-                    }),
+                    checkout_role: projection.role,
+                    owner_machine_id: projection.owner_machine_id,
+                    git_remote: projection.git_remote,
                 }
             })
             .collect();

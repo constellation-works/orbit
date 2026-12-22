@@ -2,7 +2,7 @@
 title: State Compatibility — Design
 owner: claude
 created_date: 2026-09-13
-updated_date: 2026-12-08
+updated_date: 2026-12-20
 last_validated: 2026-11-03
 status: Draft
 feature: state-compatibility
@@ -45,8 +45,9 @@ Both registries carry a `compat: MigrationCompatibility` field per entry:
   (`skipped-step-checkpoints`, [ORB-21604]) applies the same rule to run
   state: a v8 writer cannot preserve skipped-step checkpoint markers, so
   the migration fences v8 clients instead of letting them drop the markers. Layout v10
-  (`resident-consensus-checkpoints`) fences clients that cannot read the new
-  field for no-approval consensus decisions in resident checkpoints.
+  (`resident-consensus-checkpoints`) is a retained historical floor for old
+  resident checkpoints that carried `consensus_decisions` (resident consensus
+  was removed in [ORB-38938], and stored records remain readable).
 
 The declaration is a claim about *readers and writers that do not have the
 migration*, not about the SQL statements it runs. When in doubt, declare the
@@ -342,20 +343,14 @@ Pre-ledger clients have no version fence, so future entries must preserve their
 table contracts throughout the support window. Root validation, permissions
 and sandbox protections are unchanged.
 
-## 11 Search index and lease token ledgers
+## 11 Search index ledger
 
-`semantic.db` and `lease-tokens.db` each record versions in their own
+`semantic.db` records versions in its own
 `schema_meta` using `orbit_common::storage::sqlite::ledger`. The search
 baseline adopts the unversioned lexical tables and indexes, including the
 older full-text layouts that the lexical index previously upgraded at open.
 Newer compatible indexes open read-only. A read-only observation can still
 use a pre-ledger index without adopting it.
-
-The lease-token baseline uses `user_version` to recognize the schema on the
-first writable open. It applies any remaining legacy steps in the same
-transaction as the baseline ledger row. Version 3 stays in `user_version`
-for pre-ledger listeners, while the ledger tracks subsequent versions.
-The listener store still requires writable storage and refuses newer schemas.
 
 ## 12 Concerns & Honest Limitations
 
@@ -407,5 +402,6 @@ The listener store still requires writable storage and refuses newer schemas.
 - [ORB-25913] aligned read-only guidance for unrecognized pre-ledger v6 registries.
 - [ORB-28384] moved the recovery authority ledger into the store driver.
 - [ORB-31927] repaired read-only listing for pre-ledger v5 registries.
+- [ORB-38938] removed resident consensus while retaining Layout v10 as a historical floor.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

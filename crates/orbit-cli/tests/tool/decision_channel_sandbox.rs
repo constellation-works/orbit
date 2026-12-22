@@ -16,7 +16,9 @@ use orbit_core::app::task::{self, DecisionSubmitCaller, DecisionSubmitParams};
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_core::test_support::EngineHost;
 use orbit_core::test_support::fixture_engine::{RunLifecycle, TaskAutomationUpdate};
-use orbit_types::task::{DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest};
+use orbit_types::task::{
+    DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest, PluginApply,
+};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::io::{self, Read};
@@ -24,6 +26,8 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Output;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
@@ -208,6 +212,95 @@ struct Callback {
     status: String,
     stdout: String,
     stderr: String,
+}
+
+type ThreadOutcome<T> = Option<std::thread::Result<T>>;
+
+struct ParkedOutcome<T> {
+    release: io::Result<()>,
+    submit: ThreadOutcome<T>,
+    other: ThreadOutcome<()>,
+    replay: ThreadOutcome<()>,
+    ready: ThreadOutcome<()>,
+}
+
+/// Panic-safe owner for a parked plugin-apply handshake.
+///
+/// Unwinding out of a checkpoint after readiness arrives would otherwise drop
+/// the join handles and temporary host while the backend waits on `release`.
+/// Releasing the FIFO first and joining every spawned worker on drop ensures
+/// the backend is terminated and reaped before the original diagnostic unwinds.
+struct ParkedBackend<T> {
+    cleaned: bool,
+    other_thread: Option<std::thread::JoinHandle<()>>,
+    ready_path: PathBuf,
+    ready_thread: Option<std::thread::JoinHandle<()>>,
+    release_path: PathBuf,
+    release_timeout: Duration,
+    released: bool,
+    replay_thread: Option<std::thread::JoinHandle<()>>,
+    submit_thread: Option<std::thread::JoinHandle<T>>,
+}
+
+impl<T> ParkedBackend<T> {
+    fn create(ready_path: PathBuf, release_path: PathBuf, release_timeout: Duration) -> Self {
+        let _ = std::fs::remove_file(&ready_path);
+        let _ = std::fs::remove_file(&release_path);
+        test_env::create_fixture_fifo(&ready_path).expect("ready FIFO");
+        if let Err(error) = test_env::create_fixture_fifo(&release_path) {
+            let _ = std::fs::remove_file(&ready_path);
+            panic!("release FIFO: {error}");
+        }
+        Self {
+            cleaned: false,
+            other_thread: None,
+            ready_path,
+            ready_thread: None,
+            release_path,
+            release_timeout,
+            released: false,
+            replay_thread: None,
+            submit_thread: None,
+        }
+    }
+
+    fn release_and_join(&mut self, always_release: bool) -> ParkedOutcome<T> {
+        let submit_running = self
+            .submit_thread
+            .as_ref()
+            .is_some_and(|handle| !handle.is_finished());
+        let release = if !self.released && (always_release || submit_running) {
+            self.released = true;
+            test_env::release_fixture_fifo(
+                &self.release_path,
+                Instant::now() + self.release_timeout,
+            )
+        } else {
+            Ok(())
+        };
+        let submit = self.submit_thread.take().map(std::thread::JoinHandle::join);
+        let other = self.other_thread.take().map(std::thread::JoinHandle::join);
+        let replay = self.replay_thread.take().map(std::thread::JoinHandle::join);
+        let ready = self.ready_thread.take().map(std::thread::JoinHandle::join);
+        if !self.cleaned {
+            self.cleaned = true;
+            let _ = std::fs::remove_file(&self.ready_path);
+            let _ = std::fs::remove_file(&self.release_path);
+        }
+        ParkedOutcome {
+            release,
+            submit,
+            other,
+            replay,
+            ready,
+        }
+    }
+}
+
+impl<T> Drop for ParkedBackend<T> {
+    fn drop(&mut self) {
+        let _ = self.release_and_join(false);
+    }
 }
 
 fn text(output: &Output) -> String {
@@ -429,288 +522,6 @@ fn a_confined_bound_plugin_runs_the_digest_and_submission_end_to_end() {
     );
 }
 
-/// A task-form plugin request retires an already-open generic approval before
-/// the callback returns, so a previously issued approval cannot still be
-/// answered alongside the plugin's decision. The raise is refused until the
-/// operator allows its apply tool, again once an upgrade suspends that
-/// consent, and after a revoke; the confined child cannot read the allowlist.
-#[test]
-fn a_plugin_request_retires_an_open_task_approval() {
-    let probe = orbit_exec::probe_landlock();
-    if !probe.available {
-        #[expect(
-            clippy::print_stdout,
-            reason = "the skip notice is reported in test output instead of passing silently"
-        )]
-        {
-            println!("skipping the native Landlock run: {}", probe.detail);
-        }
-        return;
-    }
-    let host = Host::new();
-    let source = host.root.join("sources/requester/.orbit-plugin");
-    std::fs::create_dir_all(source.join("bin")).expect("plugin source");
-    let backend = source.join("bin/backend.sh");
-    std::fs::write(
-        &backend,
-        r#"#!/bin/sh
-cat >/dev/null
-st="$ORBIT_PLUGIN_STATE"
-case "$ORBIT_TOOL_NAME" in
-  *.probe)
-    seen=readable
-    cat "$HOME/.orbit/state/decision-channels/apply-tools.json" >/dev/null 2>&1 || seen=denied
-    ls "$HOME/.orbit/state/decision-channels" >/dev/null 2>&1 && seen="$seen,listed"
-    echo "$seen" >"$st/status" ;;
-  *)
-    orbit tool run orbit.decision.plugin_raise --input-file "$st/raise.json" >"$st/out" 2>"$st/err"
-    printf '%s\n' "$?" >"$st/status" ;;
-esac
-printf '{"ok":true,"output":{}}\n'
-"#,
-    )
-    .expect("plugin backend");
-    std::fs::set_permissions(&backend, std::fs::Permissions::from_mode(0o755))
-        .expect("chmod backend");
-    let manifest = |version: &str| {
-        format!(
-            "schemaVersion: 2\nkind: Plugin\nmetadata:\n  name: requester\n  version: {version}\n  description: Plugin decision retirement fixture.\nspec:\n  permissions:\n    orbit_tools: [orbit.decision.plugin_raise]\n    fs:\n      read: [\"{{{{plugin_state}}}}\"]\n      write: [\"{{{{plugin_state}}}}\"]\n  backend:\n    type: exec\n    command: bin/backend.sh\n  tools:\n    - name: ask\n      description: Raise a fixture decision.\n      execution_kind: mutating\n      mcp_scope: none\n    - name: probe\n      description: Probe the apply-tool allowlist.\n      execution_kind: read_only\n      mcp_scope: none\n    - name: apply\n      description: Fixture apply tool.\n      execution_kind: mutating\n      agent_callable: false\n      mcp_scope: none\n"
-        )
-    };
-    std::fs::write(source.join("plugin.yaml"), manifest("0.1.0")).expect("plugin manifest");
-    let source_arg = source.to_str().expect("utf8 plugin source");
-    host.ok(&[
-        "plugin",
-        "add",
-        source_arg,
-        "--enable",
-        "--grant",
-        "fs,orbit_tools",
-    ]);
-
-    let added: Value = serde_json::from_slice(
-        &host
-            .ok(&[
-                "task",
-                "add",
-                "--title",
-                "Proposed result",
-                "--description",
-                "A plugin decision competes with the approval.",
-                "--status",
-                "proposed",
-                "--complexity",
-                "low",
-                "--acceptance-criteria",
-                "[\"result is ready\"]",
-                "--json",
-            ])
-            .stdout,
-    )
-    .expect("task JSON");
-    let task_id = added["id"].as_str().expect("task id").to_string();
-    let approval_id = {
-        let _authority = test_env::unset(test_env::INHERITED_AUTHORITY_ENV.iter().copied());
-        let workspace_root = host.ok(&["workspace", "show", "--format", "json"]).stdout;
-        let workspace: Value = serde_json::from_slice(&workspace_root).expect("workspace JSON");
-        let runtime = orbit_core::runtime::with_actor(
-            orbit_core::composition::from_roots(
-                &host.home.join(".orbit"),
-                Path::new(workspace["orbit_root"].as_str().expect("orbit root")),
-            )
-            .expect("runtime"),
-            ActorIdentity::human("fixture-operator"),
-        );
-        let task = task::get_task(runtime.stored(), &task_id).expect("proposed task");
-        let request = DecisionRequest::new(
-            task.id.clone(),
-            DecisionGate::ProposedApproval,
-            vec![
-                DecisionAnswer::plain("approve", "Approve", "Move to backlog."),
-                DecisionAnswer::plain("reject", "Reject", "Decline the task."),
-            ],
-            DecisionBinding::for_task(&task, None),
-            "fixture".into(),
-            chrono::Utc::now(),
-        );
-        let id = request.id.clone();
-        EngineHost::new(&runtime)
-            .apply_task_automation_update(
-                &task_id,
-                TaskAutomationUpdate {
-                    append_history: vec![request.history_entry("fixture")],
-                    ..Default::default()
-                },
-            )
-            .expect("seed open approval");
-        id
-    };
-    let state = host.state("requester");
-    std::fs::create_dir_all(&state).expect("plugin state");
-    std::fs::write(
-        state.join("raise.json"),
-        json!({
-            "task_id": task_id,
-            "subject": "result-1",
-            "summary": "Accept the plugin result?",
-            "answers": [
-                {"id": "accept", "label": "Accept", "consequence": "Record acceptance."},
-                {"id": "reject", "label": "Reject", "consequence": "Record rejection."}
-            ],
-            "recommended": "accept",
-            "apply": {
-                "tool": "requester.apply",
-                "revision": "rev-1",
-                "input": {"result": "result-1"}
-            }
-        })
-        .to_string(),
-    )
-    .expect("plugin input");
-    let ask = || {
-        let callback = host.run(
-            &["tool", "run", "requester.ask", "--input", "{}"],
-            &[("ORBIT_OPERATOR", "1")],
-        );
-        assert!(callback.status.success(), "{}", text(&callback));
-        let read = |file: &str| std::fs::read_to_string(state.join(file)).unwrap_or_default();
-        (read("status").trim().to_string(), read("out"), read("err"))
-    };
-    let allowlist = host
-        .home
-        .join(".orbit/state/decision-channels/apply-tools.json");
-
-    // No allowlist yet: the raise is refused and writes nothing.
-    let (status, _, err) = ask();
-    assert_ne!(
-        status, "0",
-        "an unallowed apply tool must be refused: {err}"
-    );
-    assert!(err.contains("\"code\":\"caller_not_allowed\""), "{err}");
-    let still_open: Value = serde_json::from_slice(
-        &host
-            .ok(&["decision", "show", &approval_id, "--json"])
-            .stdout,
-    )
-    .expect("approval JSON");
-    assert_eq!(
-        still_open["state"], "open",
-        "a refused raise retires nothing"
-    );
-
-    // Consent is the operator's: an agent envelope is refused and writes nothing.
-    let agent = host.run(
-        &["decision", "apply-tool", "allow", "requester.apply"],
-        &[("ORBIT_AGENT_NAME", "claude")],
-    );
-    assert!(!agent.status.success(), "{}", text(&agent));
-    assert!(!allowlist.exists(), "a refused allow writes no allowlist");
-
-    host.ok(&["decision", "apply-tool", "allow", "requester.apply"]);
-    assert_eq!(
-        std::fs::metadata(&allowlist)
-            .expect("allowlist")
-            .permissions()
-            .mode()
-            & 0o777,
-        0o600,
-        "the allowlist is owner-only"
-    );
-    let listed: Value = serde_json::from_slice(
-        &host
-            .ok(&["decision", "apply-tool", "list", "--json"])
-            .stdout,
-    )
-    .expect("allowlist JSON");
-    assert_eq!(listed[0]["tool"], "requester.apply", "{listed}");
-    assert_eq!(listed[0]["state"], "allowed", "{listed}");
-    assert!(
-        listed[0]["allowed_by"]
-            .as_str()
-            .is_some_and(|by| !by.is_empty()),
-        "{listed}"
-    );
-
-    // The confined child neither reads nor lists the allowlist beside the channel store.
-    let probe = host.run(
-        &["tool", "run", "requester.probe", "--input", "{}"],
-        &[("ORBIT_OPERATOR", "1")],
-    );
-    assert!(probe.status.success(), "{}", text(&probe));
-    assert_eq!(
-        std::fs::read_to_string(state.join("status"))
-            .expect("probe status")
-            .trim(),
-        "denied"
-    );
-
-    let (status, out, err) = ask();
-    assert_eq!(status, "0", "{out}{err}");
-
-    let retired: Value = serde_json::from_slice(
-        &host
-            .ok(&["decision", "show", &approval_id, "--json"])
-            .stdout,
-    )
-    .expect("retired approval JSON");
-    assert_eq!(retired["state"], "superseded", "{retired}");
-    let raised: Value =
-        serde_json::from_slice(&std::fs::read(state.join("out")).expect("plugin callback output"))
-            .expect("plugin decision JSON");
-    assert_eq!(raised["state"], "open", "{raised}");
-    assert_eq!(raised["gate"], "plugin_request", "{raised}");
-
-    let answer = host.run(
-        &["decision", "answer", &approval_id, "approve", "--json"],
-        &[("ORBIT_OPERATOR", "1")],
-    );
-    assert!(
-        !answer.status.success(),
-        "the retired approval was answered"
-    );
-    let refusal: Value = serde_json::from_slice(&answer.stderr).expect("refusal JSON");
-    assert_eq!(refusal["code"], "request_superseded", "{refusal}");
-    assert_eq!(host.task_status(&task_id), "proposed");
-
-    // An upgrade changes the manifest digest and suspends the entry until
-    // the operator allows the tool again.
-    std::fs::write(source.join("plugin.yaml"), manifest("0.1.1")).expect("upgraded manifest");
-    host.ok(&[
-        "plugin",
-        "upgrade",
-        "requester",
-        source_arg,
-        "--grant",
-        "fs,orbit_tools",
-    ]);
-    let listed: Value = serde_json::from_slice(
-        &host
-            .ok(&["decision", "apply-tool", "list", "--json"])
-            .stdout,
-    )
-    .expect("allowlist JSON");
-    assert_eq!(listed[0]["state"], "suspended", "{listed}");
-    let (status, _, err) = ask();
-    assert_ne!(status, "0", "a suspended apply tool must be refused: {err}");
-    assert!(err.contains("\"code\":\"plugin_unavailable\""), "{err}");
-
-    host.ok(&["decision", "apply-tool", "allow", "requester.apply"]);
-    let (status, out, err) = ask();
-    assert_eq!(status, "0", "re-allowed: {out}{err}");
-
-    host.ok(&["decision", "apply-tool", "revoke", "requester.apply"]);
-    let listed: Value = serde_json::from_slice(
-        &host
-            .ok(&["decision", "apply-tool", "list", "--json"])
-            .stdout,
-    )
-    .expect("allowlist JSON");
-    assert_eq!(listed, json!([]), "{listed}");
-    let (status, _, err) = ask();
-    assert_ne!(status, "0", "a revoked apply tool must be refused: {err}");
-    assert!(err.contains("\"code\":\"caller_not_allowed\""), "{err}");
-}
-
 /// Read one readiness line, or time out when no writer publishes one.
 ///
 /// On Linux, `O_RDWR` admits this worker without a peer. A blocking
@@ -798,14 +609,30 @@ fn readiness_timeout() -> io::Error {
     )
 }
 
-/// Answering a plugin request applies it in two phases: the answer is
-/// recorded first, then the plugin's apply tool runs once with the pinned
-/// input plus the reserved `decision` object, and the plugin's own error
-/// code is kept verbatim when it fails. A revoked apply tool refuses
-/// `plugin_unavailable` and leaves the request open, and an answered
-/// request refuses a second answer.
+fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
+    if let Some(message) = payload.downcast_ref::<&str>() {
+        (*message).to_owned()
+    } else if let Some(message) = payload.downcast_ref::<String>() {
+        message.clone()
+    } else {
+        String::new()
+    }
+}
+
+/// Answering a seeded plugin request applies it in two phases: the answer is
+/// recorded durably first with `apply_state: pending`, then the confined
+/// plugin's apply tool runs once with the pinned input plus the reserved
+/// `decision` object, and the plugin's own error code is kept verbatim when
+/// it fails. A revoked apply tool refuses `plugin_unavailable` and leaves the
+/// request open, and an answered request refuses a second answer.
 #[test]
 fn an_answered_plugin_request_runs_its_apply_tool_once() {
+    if crate::isolated_test::run_in_child(
+        "decision_channel_sandbox::an_answered_plugin_request_runs_its_apply_tool_once",
+    ) {
+        return;
+    }
+
     let probe = orbit_exec::probe_landlock();
     if !probe.available {
         #[expect(
@@ -825,28 +652,20 @@ fn an_answered_plugin_request_runs_its_apply_tool_once() {
         &backend,
         r#"#!/bin/sh
 st="$ORBIT_PLUGIN_STATE"
-case "$ORBIT_TOOL_NAME" in
-  *.apply)
-    cat >>"$st/applied"
-    printf '\n' >>"$st/applied"
-    if [ -p "$st/ready" ]; then
-      printf 'ready\n' >"$st/ready"
-      if [ -e "$st/exit-after-ready" ]; then exit 1; fi
-      read -r release <"$st/release"
-      printf '{"ok":true,"output":{"summary":"settled result-1"}}\n'
-    elif [ -e "$st/slow" ]; then
-      sleep 10
-    elif [ -e "$st/fail" ]; then
-      printf '{"ok":false,"error":{"code":"stale_revision","message":"the result moved on"}}\n'
-    else
-      printf '{"ok":true,"output":{"summary":"settled result-1"}}\n'
-    fi ;;
-  *)
-    cat >/dev/null
-    orbit tool run orbit.decision.plugin_raise --input-file "$st/raise.json" >"$st/out" 2>"$st/err"
-    printf '%s\n' "$?" >"$st/status"
-    printf '{"ok":true,"output":{}}\n' ;;
-esac
+cat >>"$st/applied"
+printf '\n' >>"$st/applied"
+if [ -p "$st/ready" ]; then
+  printf 'ready\n' >"$st/ready"
+  if [ -e "$st/exit-after-ready" ]; then exit 1; fi
+  read -r release <"$st/release"
+  printf '{"ok":true,"output":{"summary":"settled result-1"}}\n'
+elif [ -e "$st/slow" ]; then
+  sleep 10
+elif [ -e "$st/fail" ]; then
+  printf '{"ok":false,"error":{"code":"stale_revision","message":"the result moved on"}}\n'
+else
+  printf '{"ok":true,"output":{"summary":"settled result-1"}}\n'
+fi
 "#,
     )
     .expect("plugin backend");
@@ -854,7 +673,7 @@ esac
         .expect("chmod backend");
     std::fs::write(
         source.join("plugin.yaml"),
-        "schemaVersion: 2\nkind: Plugin\nmetadata:\n  name: settler\n  version: 0.1.0\n  description: Plugin decision apply fixture.\nspec:\n  permissions:\n    orbit_tools: [orbit.decision.plugin_raise]\n    fs:\n      read: [\"{{plugin_state}}\"]\n      write: [\"{{plugin_state}}\"]\n  backend:\n    type: exec\n    command: bin/backend.sh\n    timeout_ms: 5000\n  tools:\n    - name: ask\n      description: Raise a fixture decision.\n      execution_kind: mutating\n      mcp_scope: none\n    - name: apply\n      description: Fixture apply tool.\n      execution_kind: mutating\n      agent_callable: false\n      mcp_scope: none\n",
+        "schemaVersion: 2\nkind: Plugin\nmetadata:\n  name: settler\n  version: 0.1.0\n  description: Plugin decision apply fixture.\nspec:\n  permissions:\n    fs:\n      read: [\"{{plugin_state}}\"]\n      write: [\"{{plugin_state}}\"]\n  backend:\n    type: exec\n    command: bin/backend.sh\n    timeout_ms: 5000\n  tools:\n    - name: apply\n      description: Fixture apply tool.\n      execution_kind: mutating\n      agent_callable: false\n      mcp_scope: none\n",
     )
     .expect("plugin manifest");
     host.ok(&[
@@ -863,8 +682,18 @@ esac
         source.to_str().expect("utf8 plugin source"),
         "--enable",
         "--grant",
-        "fs,orbit_tools",
+        "fs",
     ]);
+    let plugin_info: Value = serde_json::from_slice(
+        &host
+            .ok(&["plugin", "show", "settler", "--format", "json"])
+            .stdout,
+    )
+    .expect("plugin show JSON");
+    let manifest_digest = plugin_info["manifest_digest"]
+        .as_str()
+        .expect("manifest digest")
+        .to_string();
     host.ok(&["decision", "apply-tool", "allow", "settler.apply"]);
     let added: Value = serde_json::from_slice(
         &host
@@ -887,39 +716,55 @@ esac
     let task_id = added["id"].as_str().expect("task id").to_string();
     let state = host.state("settler");
     std::fs::create_dir_all(&state).expect("plugin state");
-    let raise = |subject: &str| -> String {
-        std::fs::write(
-            state.join("raise.json"),
-            json!({
-                "task_id": task_id,
-                "subject": subject,
-                "summary": "Accept the plugin result?",
-                "answers": [
-                    {"id": "accept", "label": "Accept", "consequence": "Settle the result."},
-                    {"id": "reject", "label": "Reject", "consequence": "Discard the result."}
-                ],
-                "apply": {
-                    "tool": "settler.apply",
-                    "revision": "rev-1",
-                    "input": {"result": subject}
-                }
-            })
-            .to_string(),
+    let workspace: Value =
+        serde_json::from_slice(&host.ok(&["workspace", "show", "--format", "json"]).stdout)
+            .expect("workspace JSON");
+    let orbit_root = PathBuf::from(workspace["orbit_root"].as_str().expect("orbit root"));
+    let runtime = {
+        let _authority = test_env::unset(test_env::INHERITED_AUTHORITY_ENV.iter().copied());
+        orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&host.home.join(".orbit"), &orbit_root)
+                .expect("runtime"),
+            ActorIdentity::human("fixture-operator"),
         )
-        .expect("raise input");
-        let callback = host.run(
-            &["tool", "run", "settler.ask", "--input", "{}"],
-            &[("ORBIT_OPERATOR", "1")],
-        );
-        assert!(callback.status.success(), "{}", text(&callback));
-        let out = std::fs::read_to_string(state.join("out")).unwrap_or_default();
-        let raised: Value = serde_json::from_str(&out).unwrap_or_else(|_| {
-            panic!(
-                "raise: {out}{}",
-                std::fs::read_to_string(state.join("err")).unwrap_or_default()
-            )
+    };
+    let seed = |subject: &str| -> String {
+        let request = DecisionRequest::new(
+            task_id.clone(),
+            DecisionGate::PluginRequest,
+            vec![
+                DecisionAnswer::plain("accept", "Accept", "Settle the result."),
+                DecisionAnswer::plain("reject", "Reject", "Discard the result."),
+            ],
+            DecisionBinding::PluginObject {
+                plugin: "settler".into(),
+                subject: subject.into(),
+                revision: "rev-1".into(),
+                manifest_digest: manifest_digest.clone(),
+            },
+            "settler".into(),
+            chrono::Utc::now(),
+        )
+        .with_plugin_apply(PluginApply {
+            plugin: "settler".into(),
+            subject: subject.into(),
+            tool: "settler.apply".into(),
+            manifest_digest: manifest_digest.clone(),
+            input: json!({"result": subject}),
+            revision: "rev-1".into(),
+            requested_by: Some("settler".into()),
         });
-        raised["id"].as_str().expect("request id").to_string()
+        let id = request.id.clone();
+        EngineHost::new(&runtime)
+            .apply_task_automation_update(
+                &task_id,
+                TaskAutomationUpdate {
+                    append_history: vec![request.history_entry("settler")],
+                    ..Default::default()
+                },
+            )
+            .expect("seed plugin request");
+        id
     };
     let answer = |id: &str| {
         host.run(
@@ -936,7 +781,7 @@ esac
             .collect::<Vec<_>>()
     };
 
-    let first = raise("result-1");
+    let first = seed("result-1");
     // A revoked apply tool refuses before anything is written.
     host.ok(&["decision", "apply-tool", "revoke", "settler.apply"]);
     let refused = answer(&first);
@@ -952,17 +797,6 @@ esac
     host.ok(&["decision", "apply-tool", "allow", "settler.apply"]);
     // Park the real apply backend after its answer commits. A FIFO handshake
     // makes the interleaving independent of scheduler timing.
-    let workspace: Value =
-        serde_json::from_slice(&host.ok(&["workspace", "show", "--format", "json"]).stdout)
-            .expect("workspace JSON");
-    let runtime = orbit_core::runtime::with_actor(
-        orbit_core::composition::from_roots(
-            &host.home.join(".orbit"),
-            Path::new(workspace["orbit_root"].as_str().expect("orbit root")),
-        )
-        .expect("runtime"),
-        ActorIdentity::human("fixture-operator"),
-    );
     task::register_decision_channel(
         runtime.base(),
         "channel-a",
@@ -993,58 +827,74 @@ esac
     };
     let ready = state.join("ready");
     let release = state.join("release");
-    assert!(
-        std::process::Command::new("mkfifo")
-            .arg(&ready)
-            .arg(&release)
-            .status()
-            .unwrap()
-            .success()
-    );
+    let mut parked = ParkedBackend::create(ready.clone(), release.clone(), Duration::from_secs(1));
     let readiness_deadline = Instant::now() + Duration::from_secs(25);
-    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+    let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
     let ready_reader = ready.clone();
-    let ready_thread = std::thread::spawn(move || {
+    parked.ready_thread = Some(std::thread::spawn(move || {
         if let Ok(line) = read_readiness_line(&ready_reader, readiness_deadline) {
             let _ = ready_tx.send(line);
         }
-    });
+    }));
     let submit_runtime = runtime.clone();
     let submit_params = params.clone();
-    let submit = std::thread::spawn(move || {
+    parked.submit_thread = Some(std::thread::spawn(move || {
         task::submit_decision_via_channel(&submit_runtime, submit_params)
-    });
+    }));
     let reached = ready_rx.recv_timeout(Duration::from_secs(25)).is_ok();
     if !reached {
-        // The reader may open only after this wait. The read shares the same
-        // deadline and does not block in `open`, so the join reaps it and the
-        // checkpoint diagnostic still runs.
-        ready_thread.join().expect("ready thread");
-        let result = submit.join().expect("submit thread");
+        // Release the backend if it reached the gate after the wait, then reap
+        // both workers before surfacing the diagnostic.
+        let outcome = parked.release_and_join(false);
+        outcome.ready.expect("ready thread").expect("ready thread");
+        let result = outcome
+            .submit
+            .expect("submit thread")
+            .expect("submit thread");
         panic!("backend did not reach the checkpoint: {result:?}");
     }
-    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    // While the backend is parked, the answer is already durable to a fresh
+    // process and neither the task lock nor the channel store lock is held.
+    let durable_before_release: Value =
+        serde_json::from_slice(&host.ok(&["decision", "show", &first, "--json"]).stdout)
+            .expect("show JSON while apply is parked");
+    assert_eq!(
+        durable_before_release["state"], "answered",
+        "{durable_before_release}"
+    );
+    assert_eq!(
+        durable_before_release["apply_state"], "pending",
+        "{durable_before_release}"
+    );
+    let (done_tx, done_rx) = std::sync::mpsc::sync_channel(1);
     let other_runtime = runtime.clone();
-    let other = std::thread::spawn(move || {
+    parked.other_thread = Some(std::thread::spawn(move || {
         let result = task::revoke_decision_channel(other_runtime.base(), "channel-b");
         let _ = done_tx.send(result);
-    });
-    let (replay_tx, replay_rx) = std::sync::mpsc::channel();
+    }));
+    let (replay_tx, replay_rx) = std::sync::mpsc::sync_channel(1);
     let replay_runtime = runtime.clone();
-    let replay = std::thread::spawn(move || {
+    parked.replay_thread = Some(std::thread::spawn(move || {
         let _ = replay_tx.send(task::submit_decision_via_channel(&replay_runtime, params));
-    });
+    }));
     let other_before_release = done_rx.recv_timeout(Duration::from_secs(20));
     let replay_before_release = replay_rx.recv_timeout(Duration::from_secs(20));
-    let released =
-        test_env::release_fixture_fifo(&release, Instant::now() + Duration::from_secs(1));
-    let answered = submit.join().expect("submit thread");
-    other.join().expect("other channel thread");
-    replay.join().expect("replay thread");
-    ready_thread.join().expect("ready thread");
-    released.expect("release backend before deadline");
+    let outcome = parked.release_and_join(true);
+    let answered = outcome
+        .submit
+        .expect("submit thread")
+        .expect("submit thread");
+    outcome
+        .other
+        .expect("other channel thread")
+        .expect("other channel thread");
+    outcome
+        .replay
+        .expect("replay thread")
+        .expect("replay thread");
+    outcome.ready.expect("ready thread").expect("ready thread");
+    outcome.release.expect("release backend before deadline");
     let answered = answered.expect("channel answer");
-    assert!(reached, "backend did not reach the checkpoint");
     assert!(
         other_before_release
             .expect("other channel waited for backend")
@@ -1054,8 +904,6 @@ esac
         .expect("replay waited for backend")
         .expect_err("replay must be refused");
     assert_eq!(error.wire_code(), "token_consumed");
-    std::fs::remove_file(state.join("ready")).unwrap();
-    std::fs::remove_file(&release).unwrap();
     let answered = serde_json::to_value(answered).expect("answer JSON");
     assert_eq!(answered["state"], "answered", "{answered}");
     let apply = &answered["resolution"]["apply"];
@@ -1106,21 +954,10 @@ esac
     assert_eq!(applied_calls().len(), 1);
 
     // A failed apply keeps the plugin's own code; the answer stands.
-    let second = raise("result-2");
+    let second = seed("result-2");
     // Neither precedent nor automation answers a plugin request.
     {
         let _authority = test_env::unset(test_env::INHERITED_AUTHORITY_ENV.iter().copied());
-        let workspace: Value =
-            serde_json::from_slice(&host.ok(&["workspace", "show", "--format", "json"]).stdout)
-                .expect("workspace JSON");
-        let runtime = orbit_core::runtime::with_actor(
-            orbit_core::composition::from_roots(
-                &host.home.join(".orbit"),
-                Path::new(workspace["orbit_root"].as_str().expect("orbit root")),
-            )
-            .expect("runtime"),
-            ActorIdentity::human("fixture-operator"),
-        );
         for writer in ["precedent", "system", "claude"] {
             let refused = task::answer_decision_request_as_human(
                 &runtime,
@@ -1158,7 +995,7 @@ esac
 
     // A timed-out call records an `unknown` outcome: it reads `unknown` in
     // the answer and in every later read, and nothing retries it.
-    let third = raise("result-3");
+    let third = seed("result-3");
     std::fs::write(state.join("slow"), "").expect("slow flag");
     let timed_out = answer(&third);
     assert!(timed_out.status.success(), "{}", text(&timed_out));
@@ -1177,7 +1014,7 @@ esac
     // Force the reader to disappear after its readiness signal, before the
     // release attempt. The same bounded release used above must diagnose it.
     std::fs::remove_file(state.join("slow")).unwrap();
-    let fourth = raise("result-4");
+    let fourth = seed("result-4");
     std::fs::write(state.join("exit-after-ready"), "").unwrap();
     assert!(
         std::process::Command::new("mkfifo")
@@ -1230,6 +1067,79 @@ esac
         "{error}; submit: {result:?}"
     );
     assert!(error.to_string().contains("no reader"), "{error}");
+
+    // A fresh-process `decision show` failure while the real apply backend is
+    // parked must release the backend and join both fixture workers before the
+    // original diagnostic surfaces.
+    std::fs::remove_file(state.join("exit-after-ready")).unwrap();
+    let fifth = seed("result-5");
+    let calls_before = applied_calls().len();
+    let token = task::mint_decision_token(&runtime, "channel-a", &fifth).unwrap();
+    let fifth_params = DecisionSubmitParams {
+        channel: "channel-a".into(),
+        request_id: fifth.clone(),
+        answer_id: "accept".into(),
+        note: None,
+        token,
+        sender: None,
+        auth_results: None,
+        raw_message: None,
+        caller: DecisionSubmitCaller::Operator,
+    };
+    let ready_done = Arc::new(AtomicBool::new(false));
+    let submit_done = Arc::new(AtomicBool::new(false));
+    let injected = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut parked =
+            ParkedBackend::create(ready.clone(), release.clone(), Duration::from_secs(1));
+        let readiness_deadline = Instant::now() + Duration::from_secs(25);
+        let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
+        let ready_reader = ready.clone();
+        let ready_done_flag = Arc::clone(&ready_done);
+        parked.ready_thread = Some(std::thread::spawn(move || {
+            if let Ok(line) = read_readiness_line(&ready_reader, readiness_deadline) {
+                let _ = ready_tx.send(line);
+            }
+            ready_done_flag.store(true, Ordering::Release);
+        }));
+        let submit_runtime = runtime.clone();
+        let submit_done_flag = Arc::clone(&submit_done);
+        parked.submit_thread = Some(std::thread::spawn(move || {
+            let result = task::submit_decision_via_channel(&submit_runtime, fifth_params);
+            submit_done_flag.store(true, Ordering::Release);
+            result
+        }));
+        assert!(
+            ready_rx.recv_timeout(Duration::from_secs(25)).is_ok(),
+            "backend did not reach the injected failure checkpoint"
+        );
+        assert!(
+            !submit_done.load(Ordering::Acquire),
+            "backend must still be parked before the injected failure"
+        );
+        let _ = host.ok(&["decision", "show", "dr-nonexistent-checkpoint", "--json"]);
+    }));
+    let payload = injected.expect_err("injected decision show failure must surface");
+    let diagnostic = panic_message(payload.as_ref());
+    assert!(
+        diagnostic.contains("dr-nonexistent-checkpoint"),
+        "expected original diagnostic, got: {diagnostic}"
+    );
+    assert!(
+        submit_done.load(Ordering::Acquire),
+        "submit worker was not joined before the checkpoint failure surfaced"
+    );
+    assert!(
+        ready_done.load(Ordering::Acquire),
+        "readiness worker was not joined before the checkpoint failure surfaced"
+    );
+    assert!(!ready.exists(), "ready FIFO was not removed on unwind");
+    assert!(!release.exists(), "release FIFO was not removed on unwind");
+    let shown: Value =
+        serde_json::from_slice(&host.ok(&["decision", "show", &fifth, "--json"]).stdout)
+            .expect("show JSON after unwind");
+    assert_eq!(shown["state"], "answered", "{shown}");
+    assert_eq!(shown["apply_state"], "applied", "{shown}");
+    assert_eq!(applied_calls().len(), calls_before + 1);
 }
 
 /// A readiness reader admitted only after the no-reader release has returned

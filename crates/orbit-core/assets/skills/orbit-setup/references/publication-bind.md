@@ -104,10 +104,22 @@ publication show --json`, remove the binding with `orbit workspace publication
 remove --confirm`, preview the source rebind with `--dry-run --json`, then apply
 without `--dry-run`. Update Git `origin` separately.
 
-Run `orbit workspace publication rebind` with reviewed settings, a new
-publication ID and an empty publication branch, then verify with `orbit
-workspace publication show --json`. Old snapshots keep their original source
-identity; the new binding has no last-success metadata.
+If publication was configured before the move, restore it after the source
+rebind and Git-origin update with the reviewed publication remote, a new
+publication ID and a branch absent from that repository:
+
+```bash
+orbit workspace publication bind \
+  --remote "<reviewed-publication-remote>" \
+  --publication-id "<new-publication-id>" \
+  --branch "<unused-publication-branch>"
+orbit workspace publication show --json
+```
+
+`bind` creates the missing binding after removal. Use `rebind` only when an
+existing binding is present and you intend to replace its lineage. Old
+snapshots keep their original source identity; the new binding has no
+last-success metadata.
 
 For a transfer done by an older Orbit version, repeat
 `orbit workspace source-remote rebind --remote <registered-source-url>`; it

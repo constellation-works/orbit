@@ -123,7 +123,17 @@ run_golden_test "$cargo" test -p orbit-mcp -p orbit-cli --test boundary \
 run_golden_test "$cargo" test -p orbit-cli --test mcp \
   mcp_roundtrip::role_tools_list_descriptions_and_byte_budgets -- --exact
 run_golden_test "$cargo" test -p orbit-exec -p orbit-cli --test sandbox_profile_goldens
-run_golden_test "$cargo" test -p orbit-core -p orbit-cli --test sandbox_profile_goldens
+# The orbit-core target is `#![cfg(target_os = "linux")]`, so it has no tests
+# on macOS and run_golden_test would fail it as a zero-match target, stopping
+# the store schema goldens below. Skip it only on a recognised non-Linux host
+# (Darwin, the other supported goldens host); Linux and any unrecognised or
+# unreadable host OS run it, so a zero-test result there still fails.
+host_os="$(uname -s 2>/dev/null || true)"
+if [[ "$host_os" == Darwin ]]; then
+  echo "check-goldens: skipping orbit-core sandbox_profile_goldens on $host_os: Linux-only target has no tests on this host"
+else
+  run_golden_test "$cargo" test -p orbit-core -p orbit-cli --test sandbox_profile_goldens
+fi
 
 run_golden_test "$cargo" test -p orbit-store -p orbit-cli --lib \
   driver::sqlite::host::schema::tests::ledger::registry::store_schema_prefix_goldens -- --exact

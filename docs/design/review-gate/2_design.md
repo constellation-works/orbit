@@ -10,7 +10,7 @@ doc_role: design
 type: design
 summary: Shipped review contract (before_pr deprecated but honoured; off/before_landing recommended) with captured policy, exact-head enforcement, lineage budgets and delivery coverage; the selective before-landing rules that shipped default off were removed.
 tags: [review-gate, review-policy, automation, delivery, operations]
-paths: ["crates/orbit-config/src/operation/**", "crates/orbit-core/src/app/review/**", "crates/orbit-core/src/app/automation/after_landing.rs", "crates/orbit-store/src/repository/review/**", "crates/orbit-automation/src/review/**", "crates/orbit-engine/src/executor/automation/vcs/review_gate.rs", "crates/orbit-store/src/task/artifacts.rs", "crates/orbit-store/src/claim/lifecycle/**", "crates/orbit-config/src/completion_hold.rs", "crates/orbit-engine/src/executor/automation/vcs/completion_hold.rs"]
+paths: ["crates/orbit-config/src/operation/**", "crates/orbit-core/src/app/review/**", "crates/orbit-core/src/app/automation/after_landing.rs", "crates/orbit-store/src/repository/review/**", "crates/orbit-automation/src/review/**", "crates/orbit-engine/src/executor/automation/vcs/review_gate.rs", "crates/orbit-engine/src/executor/automation/vcs/review/**", "crates/orbit-store/src/task/artifacts.rs", "crates/orbit-store/src/claim/lifecycle/**", "crates/orbit-config/src/completion_hold.rs", "crates/orbit-engine/src/executor/automation/vcs/delivery/completion_hold.rs"]
 related_features: [automation-triggers, activity-job, auditability]
 related_artifacts: [ORB-11333, ORB-11528, ORB-11545, ORB-13890, ORB-13896, ORB-13989, ORB-13992, ORB-14192, ORB-14849, ORB-20087, ORB-20099, ORB-22808, ORB-23322, ORB-34688, ORB-34907]
 ---
@@ -417,7 +417,7 @@ everything the reviewer left uncommitted as one second commit on top of it:
 ```text
 <implementation commit(s)>     authored by the implementer
 <type>: <first line of the reviewer summary> [<task id>]…
-                               authored orbit[<reviewer model>] <reviewer@orbit.invalid>, Orbit committer
+                               authored orbit[<reviewer model>] <reviewer@orbit.invalid> (default address), Orbit committer
 
     Repaired findings: F1, F2.
     Changed paths: src/a.rs, docs/b.md.
@@ -872,7 +872,7 @@ only and preserves active obligations and historical evidence.
 
 Symbol-based triggers, percentages of changes in regression-prone symbols,
 new symbol-risk models and their predictive validation remain future work
-under [symbol-risk-index](../symbol-risk-index/2_design.md#ship-gates). This
+under [symbol-risk-index](../_archived/symbol-risk-index/2_design.md#ship-gates). This
 implementation must neither expose a dormant symbol-trigger key nor depend
 on the unshipped symbol-history gates.
 
@@ -1339,8 +1339,7 @@ predate the attempt are ignored, the rest merge into the most severe verdict
 with every distinct finding and validation record — (none, a wrong attempt,
 another contract version, or an unreadable report is `incomplete`), commits every
 uncommitted change as the one reviewer commit (§3.1) authored
-`orbit[<reviewer model>] <reviewer@orbit.invalid>` (`orbit <reviewer@orbit.invalid>`
-when the model is unknown; the [commit-message standard](../../config/12-delivery.md#the-commit-message-standard))
+`orbit[<reviewer model>] <reviewer@orbit.invalid>` by default (`commit.reviewer_email` overrides the address, see [workflow identities](../../config/12-delivery.md#identities); the [commit-message standard](../../config/12-delivery.md#the-commit-message-standard))
 with the Orbit committer and the `Orbit-Review-Attempt` and `Orbit-Review-Crew` trailers, widens the
 tasks' selectors with an exact `file:` entry for every repaired path they do
 not cover, declared in a finding or not, with one `context_files_widened`
@@ -1842,11 +1841,13 @@ the ordinary poll wait, completion re-reads the PR, reapplies its head, branch,
 base, check, review and merge-policy gates, and resends the same `sha`, for at
 most three requests within the unchanged wait budget. `handoff_land` applies the
 same retry and ceiling to its synchronous merge, resolving each refused intent as
-unmerged before it asks again [ORB-21765]. Runs without a pinned head retain
-ordinary `gh pr merge` and repository-enabled auto-merge. See the
+unmerged before it asks again [ORB-21765]. Merge-authorized runs
+without a pinned head wait the same way and send the same synchronous
+guarded merge once mergeable; neither pinned nor unpinned completion
+enables auto-merge or queues a deferred merge. See the
 [provider merge contract](https://docs.github.com/en/rest/pulls/pulls#merge-a-pull-request).
 
-If the host's GitHub quota guard refuses a completion merge or auto-merge
+If the host's GitHub quota guard refuses a completion merge
 before dispatch, completion records proof against that attempt's write-ahead
 record and holds as `delivery_merge_quota_unsent`. Earlier attempts retain
 their mutation provenance. A resumed completion waits for the recorded reset
@@ -1894,7 +1895,8 @@ the original merge diagnostic, mutation provenance and task review state.
 A failed response does not establish managed-merge attribution. Exact
 server diagnostics and consistent error bodies are required; policy, queue,
 protection, auth, timeout, mixed diagnostics and invalid successful responses
-retain their existing failures. Unpinned or deferred merges do not opt in.
+retain their existing failures. A merge sent without a head condition
+does not opt in.
 
 After a before-landing review (§3.2) `complete_pr` also receives
 `landing_reviewed_head_sha`. When set, that head is the reviewed head the PR
@@ -2007,7 +2009,7 @@ its `git_merge` step — the fast-forward is that route's merge, and
 worktree candidate, so a held candidate never reaches the base, the push or
 completion. An owner's landing of a claimed leaf under
 `workflow.distributed_completion = "done"` ([ORB-23365],
-`vcs/landing/record.rs::completion_hold_stop`) decides them against the
+`vcs/delivery/landing/record.rs::completion_hold_stop`) decides them against the
 accepted candidate: a pull request on its first still-unmerged observation,
 with the candidate's objects fetched from its source branch so
 `pull_request_changed_paths` can read the diff; a local candidate against
@@ -2034,11 +2036,12 @@ record projects the hold as `completion_hold` while the task is still in the
 review it was held in; `orbit task show` prints it as `Completion Hold:`, and
 the dashboard shows it under **Held for review** and in the task history.
 
-**Worked example.** Orbit's own workspace holds CI workflows, release and
-installer files, store migrations, sandbox and credential code, and `xhard`
-tasks; the rules are listed in
-[configuration reference](../../config/11-review.md#completionhold--keep-risky-completions-in-review).
-The on-call applies them to the owner's workspace config after this ships.
+**Worked example.** The [configuration reference](../../config/11-review.md#completionhold--keep-risky-completions-in-review)
+gives an example set of rules for a repository like Orbit's: CI workflows,
+release and installer files, store migrations, sandbox and credential code,
+and `xhard` tasks. It is an example to adapt, not a setting Orbit applies. The
+built-in default is no rules, and whether a workspace sets any is the
+operator's decision; `orbit config show` reports the rules a workspace has set.
 
 **Out of scope.** Approval tiers, a model-based risk classifier, and automatic
 tightening on revert rate (a possible follow-up once escaped-regression data is

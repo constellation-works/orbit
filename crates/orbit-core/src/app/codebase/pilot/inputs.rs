@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::PILOT_ACTOR;
+use crate::app::run::resolved_job_spec;
+use crate::app::task::pilot::get_task_pilot_comments;
 use crate::runtime::Host;
 use crate::runtime::Stored;
 
@@ -31,7 +33,7 @@ pub(in crate::app::codebase) struct PilotInputs {
 /// Apply step ids paired with their pilot worker ids, in pipeline order.
 /// Read the job definition so renaming a worker or apply step preserves attribution.
 pub(super) fn pilot_steps(runtime: &Host) -> Vec<(String, String)> {
-    let job = match crate::app::run::resolved_job_spec(runtime, TASK_PILOT_PIPELINE_JOB) {
+    let job = match resolved_job_spec(runtime, TASK_PILOT_PIPELINE_JOB) {
         Ok(job) => job,
         Err(error) => {
             tracing::warn!(%error, "pilot scorecard: task-pilot definition unreadable");
@@ -85,7 +87,7 @@ pub(in crate::app::codebase) fn inputs(
     runtime: &Stored,
     id: &str,
 ) -> Result<Option<PilotInputs>, OrbitError> {
-    let comments = crate::app::task::pilot::get_task_pilot_comments(runtime, id)?;
+    let comments = get_task_pilot_comments(runtime, id)?;
     // Comments are stored oldest first.
     let receipts: Vec<_> = comments
         .iter()

@@ -9,22 +9,24 @@ use orbit_types::workflow::{
     current_completion_hold, is_claimed_run, pr_auto_fix_pushes, run_completion,
 };
 use serde_json::{Value, json};
-use std::time::Instant;
 
 use super::RepairLeaf;
 use super::inherited::{InheritedRoute, RouteCandidate, inherited_route};
 use super::pass_types::{BlockerRead, CLEAN_RECHECK, Repair};
 use super::{PassReads, RepairAuthority, RepairObservation, Verdict};
+use crate::app::run::is_claimed_execution;
 use crate::app::run::pr_repair::held::{
     HELD_HANDBACK_CEILING, auto_fix_stopped, handed_back_hold, held_backoff, held_backoff_until,
     held_handbacks, held_refusal, stale_check_answer_hold, unrepaired_check_repair,
 };
 use crate::app::run::pr_repair::ledger::{budget_note, ledger_admits};
+use crate::app::run::read_run_state;
 use crate::app::run::resume_lineage_run_ids;
 use crate::app::run::shelving_run_id;
 use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
 use crate::app::task;
 use crate::app::task::SYSTEM_ACTOR_LABEL;
+use crate::app::task::audited_delivery_refreshes;
 use crate::runtime::Host;
 use crate::runtime::Stored;
 use crate::runtime::task_pr_forge::PullRequestBlockers;
@@ -331,7 +333,7 @@ fn admit_local_leaf(
             "the run's worker is still alive".to_string(),
         ));
     }
-    match crate::app::run::is_claimed_execution(rt, &run.run_id) {
+    match is_claimed_execution(rt, &run.run_id) {
         Ok(false) => {}
         Ok(true) => {
             return Err(skip(
@@ -449,53 +451,52 @@ fn observe_pull_request(
     reads: &mut PassReads,
 ) -> Result<ObservedPull, Verdict> {
     let pr_number = leaf.pr_number.as_str();
-    let (number, head, base, published_sha) =
-        match crate::app::run::read_run_state(rt.stored(), &run.run_id) {
-            Ok(Some(state)) => {
-                let opened = state.pipeline.get("pr_open").unwrap_or(&Value::Null);
-                match (
-                    opened.get("pr_number").and_then(Value::as_str),
-                    opened.get("head").and_then(Value::as_str),
-                ) {
-                    (Some(number), Some(head)) => (
-                        number.to_string(),
-                        head.to_string(),
-                        opened["base"].as_str().map(str::to_string),
-                        pipeline_published_sha(&state),
-                    ),
-                    _ => {
-                        if state.failure_handoff_published_pr(task_id, pr_number) {
-                            return Err(skip(
-                                "failure_handoff",
-                                "the run published its pull request through its failure handoff \
+    let (number, head, base, published_sha) = match read_run_state(rt.stored(), &run.run_id) {
+        Ok(Some(state)) => {
+            let opened = state.pipeline.get("pr_open").unwrap_or(&Value::Null);
+            match (
+                opened.get("pr_number").and_then(Value::as_str),
+                opened.get("head").and_then(Value::as_str),
+            ) {
+                (Some(number), Some(head)) => (
+                    number.to_string(),
+                    head.to_string(),
+                    opened["base"].as_str().map(str::to_string),
+                    pipeline_published_sha(&state),
+                ),
+                _ => {
+                    if state.failure_handoff_published_pr(task_id, pr_number) {
+                        return Err(skip(
+                            "failure_handoff",
+                            "the run published its pull request through its failure handoff \
                                  instead of pr_open, so the drain cannot resume it; when the \
                                  published candidate is sound, run `orbit task requeue <task-id> \
                                  --reason '<why this candidate can continue>'` (the requeue can \
                                  refuse when the task specification changed or no handoff receipt \
                                  binds the candidate)"
-                                    .to_string(),
-                            ));
-                        }
-                        return Err(skip(
-                            "no_pull_request",
-                            "the run did not open a pull request".to_string(),
+                                .to_string(),
                         ));
                     }
+                    return Err(skip(
+                        "no_pull_request",
+                        "the run did not open a pull request".to_string(),
+                    ));
                 }
             }
-            Ok(None) => {
-                return Err(skip(
-                    "no_pull_request",
-                    "the run kept no checkpoints".to_string(),
-                ));
-            }
-            Err(error) => {
-                return Err(skip(
-                    "store_unreadable",
-                    format!("read the run's checkpoints: {error}"),
-                ));
-            }
-        };
+        }
+        Ok(None) => {
+            return Err(skip(
+                "no_pull_request",
+                "the run kept no checkpoints".to_string(),
+            ));
+        }
+        Err(error) => {
+            return Err(skip(
+                "store_unreadable",
+                format!("read the run's checkpoints: {error}"),
+            ));
+        }
+    };
     if number != pr_number {
         return Err(skip(
             "pull_request_not_recorded",
@@ -517,12 +518,7 @@ fn observe_pull_request(
     }
     if !reads.fresh
         && leaf.held.hold_code.is_none()
-        && rt
-            .pr_repair_checks()
-            .lock()
-            .ok()
-            .and_then(|checks| checks.get(&pull_number).copied())
-            .is_some_and(|at| at.elapsed() < CLEAN_RECHECK)
+        && rt.pr_repair_checked_recently(pull_number, CLEAN_RECHECK)
     {
         return Err(skip(
             "checked_recently",
@@ -656,7 +652,7 @@ fn guard_publication_identity(
     };
     if identity_guarded && published_sha.as_deref() != Some(blockers.head_sha.as_str()) {
         let audit = match (base.as_deref(), published_sha.as_deref()) {
-            (Some(base), Some(published)) => crate::app::task::audited_delivery_refreshes(
+            (Some(base), Some(published)) => audited_delivery_refreshes(
                 rt.stored(),
                 task_id,
                 number,
@@ -852,9 +848,7 @@ fn repair_or_hand_back(
             Some(refusal)
         }
         (None, None) => {
-            if let Ok(mut checks) = rt.pr_repair_checks().lock() {
-                checks.insert(pull_number, Instant::now());
-            }
+            rt.remember_clean_pr_repair_check(pull_number, CLEAN_RECHECK);
             return skip(
                 "no_blocker",
                 format!(

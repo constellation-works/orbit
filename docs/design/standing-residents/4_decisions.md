@@ -2,14 +2,14 @@
 title: Standing Residents — Decisions
 owner: claude
 created_date: 2026-12-05
-updated_date: 2026-12-05
+updated_date: 2026-12-20
 status: Accepted
 feature: standing-residents
 doc_role: decisions
 type: design
 summary: "Decisions covering keeper wake ownership, default rights and split-read renderer coverage"
 tags: [standing-residents, resident-orchestrator]
-related_features: [resident-orchestrator, standing-drain, operator-attention, resident-consensus]
+related_features: [resident-orchestrator, standing-drain, operator-attention]
 related_artifacts: [ORB-32037]
 ---
 

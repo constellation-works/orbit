@@ -42,6 +42,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use super::template::sanitize_routine_name_part;
+use crate::app::auto_task;
 use crate::unit::managed_asset::RoutineMaterializationBinding;
 
 /// Shippable default routine assets, seeded under
@@ -186,6 +187,18 @@ pub(crate) const SUPERSEDED_ROUTINE_TEMPLATES: &[(&str, &str)] = &[
         "ship_sweep",
         include_str!("../../../assets/routines/superseded/ship_sweep.2026-07-15.yaml"),
     ),
+    (
+        "resident_cycle",
+        include_str!("../../../assets/routines/superseded/resident_cycle.2026-12-17.yaml"),
+    ),
+    (
+        "resident_cycle",
+        include_str!("../../../assets/routines/superseded/resident_cycle.2026-12-18.yaml"),
+    ),
+    (
+        "resident_cycle",
+        include_str!("../../../assets/routines/superseded/resident_cycle.2026-12-19.yaml"),
+    ),
 ];
 
 // Widened to pub(crate) for test access in sibling tests/routine.rs.
@@ -196,7 +209,7 @@ pub(crate) const OWNER_MACHINE_PLACEHOLDER: &str = "__ORBIT_OWNER_MACHINE__";
 
 /// The registered base branch a seeded state trigger observes; the same
 /// placeholder the delivery auto-task defaults use.
-pub(crate) const BASE_BRANCH_PLACEHOLDER: &str = crate::app::auto_task::BASE_BRANCH_PLACEHOLDER;
+pub(crate) const BASE_BRANCH_PLACEHOLDER: &str = auto_task::BASE_BRANCH_PLACEHOLDER;
 
 /// The identity a workspace's default routines are materialized against: the
 /// registered workspace name their names are suffixed with, plus the host

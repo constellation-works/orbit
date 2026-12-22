@@ -115,17 +115,16 @@ pub(crate) fn task_forge_gh_request(
                 assert_eq!(
                     request.args,
                     [
-                        "run",
-                        "list",
-                        "--commit",
-                        HEAD,
-                        "--limit",
-                        "100",
-                        "--json",
-                        "databaseId,workflowName,headSha,status,conclusion",
+                        "api",
+                        &format!(
+                            "repos/{{owner}}/{{repo}}/actions/runs?head_sha={HEAD}&per_page=100"
+                        )
                     ]
                 );
-                Ok(runs.to_string())
+                Ok(
+                    json!({"total_count": runs.as_array().unwrap().len(), "workflow_runs": runs})
+                        .to_string(),
+                )
             }
             Reply::Rerun(id) => {
                 assert_eq!(request.args, ["run", "rerun", &id.to_string(), "--failed"]);
@@ -155,7 +154,8 @@ pub(crate) fn workflow_rerun_sleep(duration: Duration) {
 
 fn workflow(id: u64, head: &str, status: &str, conclusion: &str) -> Value {
     json!({
-        "databaseId": id, "workflowName": "CI", "headSha": head,
+        "id": id, "workflow_id": 1, "name": "CI", "head_sha": head,
+        "created_at": "2026-01-01T12:00:00Z",
         "status": status, "conclusion": conclusion,
     })
 }
@@ -164,7 +164,7 @@ fn workflow(id: u64, head: &str, status: &str, conclusion: &str) -> Value {
 fn rerun_waits_for_running_workflow_before_requesting_failed_jobs() {
     let fixture = Fixture::install([
         Reply::List(json!([
-            workflow(12, HEAD, "in_progress", ""),
+            workflow(12, HEAD, "queued", ""),
             workflow(13, "different-head", "in_progress", ""),
         ])),
         Reply::List(json!([
@@ -192,7 +192,7 @@ fn rerun_refuses_after_bounded_wait_and_names_running_workflow() {
     let message = error.to_string();
     assert!(message.contains("no failed workflow run on head"));
     assert!(message.contains("in_progress"), "{message}");
-    assert!(message.contains("CI (run 12)"), "{message}");
+    assert!(message.contains("CI (run 12, in_progress)"), "{message}");
     fixture.assert_finished(Duration::from_secs(120));
 }
 
@@ -200,6 +200,7 @@ fn rerun_refuses_after_bounded_wait_and_names_running_workflow() {
 fn rerun_still_refuses_without_failed_or_running_workflows_on_head() {
     let fixture = Fixture::install([Reply::List(json!([
         workflow(12, HEAD, "completed", "success"),
+        workflow(11, HEAD, "completed", "failure"),
         workflow(13, "different-head", "in_progress", ""),
     ]))]);
     let error = GhTaskPrForge::new(&orbit_common::Env::capture())

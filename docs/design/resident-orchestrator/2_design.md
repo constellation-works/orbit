@@ -222,9 +222,13 @@ workspace and marks it due when:
 
 - an item its **wake digest** covers changed in a way the mandate acts on since its last
   checkpoint's observation ([§5.1](#51-slice-3-as-implemented)); or
-- its last checkpoint's **planned next wake** came, clamped between the floor and the heartbeat,
-  unless that cycle ended `incomplete` (its planned wake is then ignored, and the heartbeat stands
-  in for it); or
+- its latest started cycle's own **planned next wake** arrived and, clamped between the floor and
+  the heartbeat, is strictly before the heartbeat; a checkpoint from an earlier cycle does not
+  apply, and if the latest started cycle has no usable checkpoint of its own (missing or
+  superseded, or ended `incomplete`), its heartbeat is the planned check instead. A plan clamped
+  to the heartbeat itself adds no independent planned-wake reason: it coincides with the ordinary
+  heartbeat below, so an otherwise unchanged mandate can still take the unchanged heartbeat skip
+  when its other guards pass; or
 - its **heartbeat** has elapsed since the last published resident cycle; or
 - its **sweep** has elapsed: `cadence.sweep_minutes` is set and that much time has passed since the
   sweep clock last started. A tracked cycle (one with a `resident_model_launch_tracked` record) starts
@@ -475,9 +479,11 @@ any other size). Each tick it reads every `resident`-tagged task in `proposed`, 
   item other than such a task is gone (a notice cleared), while a task that only joined or left the
   tasks the resident acted on does not count (a grant without `wake_items`, written before
   [ORB-25105], compares the digests instead); `heartbeat` (since the last cycle *start*, or task creation);
-  `next_wake` (the last checkpoint's `next_wake.not_before`, clamped between floor and heartbeat
-  after the last cycle start, ignored when that checkpoint is not the last cycle's or ended
-  `incomplete`); `sweep` (the mandate sets `cadence.sweep_minutes` and the sweep clock is that old: a tracked cycle advances it at its model launch, not at lease publication; an untracked cycle advances it at its start; an `unchanged` heartbeat skip, including one a coincident sweep rode, does not); `deadline` (once, when the deadline passed after the last cycle started) and
+  `next_wake` only when the last checkpoint's `next_wake.not_before`, clamped between floor and
+  heartbeat after the last cycle start, is strictly before the heartbeat (ignored when that
+  checkpoint is not the last cycle's own — missing or superseded — or ended `incomplete`, in which
+  cases the heartbeat is the planned check; a plan clamped to the heartbeat adds no `next_wake`
+  reason and leaves the unchanged heartbeat skip eligible when its other guards pass); `sweep` (the mandate sets `cadence.sweep_minutes` and the sweep clock is that old: a tracked cycle advances it at its model launch, not at lease publication; an untracked cycle advances it at its start; an `unchanged` heartbeat skip, including one a coincident sweep rode, does not); `deadline` (once, when the deadline passed after the last cycle started) and
   `recovery:<cycle>` (a dead live cycle);
 - **withheld**: `cycle_live` (a live cycle that is not dead) or `cadence_floor` (the floor since the
   last cycle start has not elapsed).
@@ -568,10 +574,15 @@ left `started` is refused as `resident_action_in_doubt` for the agent to check b
   line changes every cycle and would wake the mandate at its floor.
 - Cross-workspace writes through another workspace's MCP server are limited to `orbit.friction`
   action `update` and the brokered writes of rights that name a covered workspace:
-  `orbit.task.recover` action `resume_delivery` (`recover`), `orbit.pipeline.invoke` and
-  `orbit.pipeline.cancel` (`jobs`), `orbit.config.set` (`config`) and `orbit.auto_task.add` and
-  `orbit.auto_task.update` (`auto_task`). The guard verifies the live cycle and that the target is
-  covered before the write; every other such write is refused as `resident_scope_refused`.
+  `orbit.task.recover` action `resume_delivery` (`recover`), and `orbit.pipeline.invoke` and
+  `orbit.pipeline.cancel` (`jobs`). Direct calls to `orbit.config.set`, `orbit.auto_task.add`
+  and `orbit.auto_task.update` whose input names a workspace outside the mandate are refused
+  as `resident_scope_refused`; the same calls with no workspace or a covered workspace are
+  refused as `resident_act_route`. The `config` and `auto_task` rights grant nothing. The
+  cycle raises a configuration
+  or auto-task definition write as an `orbit` act, and Orbit runs the approved call itself. For
+  brokered writes with a covered-workspace target, the guard verifies the live cycle and that the
+  target is covered before the write; an uncovered target is refused as `resident_scope_refused`.
   `orbit.friction` action `update` in a covered workspace on the same host
   records its action ledger row on the mandate's home workspace, while updates carrying `rehome_to`
   or `move` are refused as `resident_tool_refused`.

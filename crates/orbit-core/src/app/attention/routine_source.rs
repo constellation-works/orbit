@@ -13,6 +13,7 @@ use orbit_types::tool::{
 use serde_json::json;
 
 use super::source::attention_reason;
+use crate::app::routine::host_routine_breakers;
 use crate::runtime::Stored;
 
 pub(super) fn routine_tripped_items(
@@ -21,7 +22,7 @@ pub(super) fn routine_tripped_items(
     host: &AttentionHost,
     now: DateTime<Utc>,
 ) -> Result<Vec<AttentionItem>, OrbitError> {
-    let breakers = crate::app::routine::host_routine_breakers(&runtime.sqlite_store()?)?;
+    let breakers = host_routine_breakers(&runtime.sqlite_store()?)?;
     let mut items = Vec::new();
     for breaker in breakers.into_values() {
         if breaker.state != RoutineBreakerState::Open || breaker.source_workspace != workspace.name

@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use super::read::{resolve_run, resolve_step_filter};
 use super::{Command, Operation, RunRead};
 use crate::app::run::PipelineWorkerLogSnapshot;
+use crate::app::run::read_pipeline_worker_log;
 use crate::runtime::Run;
 use crate::runtime::audit::run::{RunAuditEvent, RunCliInvocationRecord};
 use crate::runtime::audit::run_events::RunEventsSelection;
@@ -38,13 +39,13 @@ impl<'a> Command<'a, (JobRun, Vec<RunAuditEvent>)> {
 }
 
 impl<'a> Command<'a, (JobRun, Vec<RunAuditEvent>)> {
-    /// Read the full audit trail of a run.
+    /// Read the full audit trail of a run as stored, without reconciling it.
     pub fn trace(run_id: Option<&'a str>) -> Self {
         Self::new(
             Operation::command("run", "trace").target(Some("job_run"), run_id.map(str::to_owned)),
             move |core| {
                 let rt = core.run()?;
-                let run = resolve_run(rt, run_id, RunRead::Reconcile)?;
+                let run = resolve_run(rt, run_id, RunRead::Observe)?;
                 let events = rt.stored().collect_run_audit_events(&run.run_id)?;
                 Ok((run, events))
             },
@@ -91,7 +92,7 @@ impl LogFollower {
     }
 
     pub fn worker_log(&self) -> Result<Option<PipelineWorkerLogSnapshot>, OrbitError> {
-        crate::app::run::read_pipeline_worker_log(self.runtime.base(), &self.run_id)
+        read_pipeline_worker_log(self.runtime.base(), &self.run_id)
     }
 }
 
@@ -111,7 +112,7 @@ impl<'a> Command<'a, LogSnapshot> {
                     &HashSet::new(),
                 )?;
                 let worker = if records.is_empty() {
-                    crate::app::run::read_pipeline_worker_log(rt.base(), &run.run_id)?
+                    read_pipeline_worker_log(rt.base(), &run.run_id)?
                 } else {
                     None
                 };

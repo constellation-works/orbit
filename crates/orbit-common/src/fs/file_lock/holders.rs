@@ -1,4 +1,3 @@
-use serde::{Deserialize, Serialize};
 use std::ffi::OsStr;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -7,6 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 #[cfg(doc)]
 use super::FileLockOptions;
+use crate::error::{FileLockHolderInfo, describe_shared_holders};
 use crate::fs::io::open_private_file;
 
 /// Infix after the lock file's name that names a shared holder's record
@@ -16,22 +16,7 @@ use crate::fs::io::open_private_file;
 /// dot-prefixed infrastructure beside it.
 const SHARED_HOLDER_INFIX: &str = ".holder-";
 
-/// Most shared holders one diagnostic line names before summarizing the rest.
-const MAX_NAMED_SHARED_HOLDERS: usize = 8;
-
 static SHARED_HOLDER_SEQUENCE: AtomicU64 = AtomicU64::new(0);
-
-/// Advisory metadata recorded by a lock holder: in the lock file by an
-/// exclusive holder, beside it by a shared one.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FileLockHolderInfo {
-    /// Process ID of the holder that wrote this metadata.
-    pub pid: u32,
-    /// RFC 3339 acquisition timestamp.
-    pub acquired_at: String,
-    /// Human-readable operation label.
-    pub label: String,
-}
 
 /// Read advisory holder metadata. Missing, empty, torn, and legacy files are
 /// intentionally reported as no metadata because the OS lock is authoritative.
@@ -277,27 +262,6 @@ pub(super) fn describe_file_lock_holders(lock_path: &Path) -> String {
         return "unknown".to_string();
     }
     format!("shared: {}", describe_shared_holders(&shared))
-}
-
-pub(super) fn describe_shared_holders(holders: &[FileLockHolderInfo]) -> String {
-    let mut described = holders
-        .iter()
-        .take(MAX_NAMED_SHARED_HOLDERS)
-        .map(|holder| {
-            format!(
-                "pid {} since {} ({})",
-                holder.pid, holder.acquired_at, holder.label
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("; ");
-    if holders.len() > MAX_NAMED_SHARED_HOLDERS {
-        described.push_str(&format!(
-            "; {} more",
-            holders.len() - MAX_NAMED_SHARED_HOLDERS
-        ));
-    }
-    described
 }
 
 pub(super) fn write_file_lock_holder(file: &File, label: &str) {

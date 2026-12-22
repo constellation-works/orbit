@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 
 use super::request::{self, ValidatedPost};
 use crate::app::notice::authority::NoticePoster;
+use crate::app::notice::linked_done_at;
 use crate::app::notice::{LinkedDone, limit as limits, notice_row, parse_notice_row, refuse};
 
 #[derive(Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -55,8 +56,7 @@ pub(super) enum NoticePostPlan {
 fn effective_open(row: &NoticeRow, now: DateTime<Utc>, linked_done: &LinkedDone) -> bool {
     row.closed_at.is_none()
         && row.expires_at > now
-        && !(row.close_on_linked_done
-            && crate::app::notice::linked_done_at(row, linked_done).is_some())
+        && !(row.close_on_linked_done && linked_done_at(row, linked_done).is_some())
 }
 
 /// The detail of the latest event on `row`, when the snapshot holds one.

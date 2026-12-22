@@ -1,7 +1,7 @@
 //! Native completion ownership when the published pull request merges.
 
 use orbit_core::runtime::task_pr_forge::{
-    LeasePullRequest, PullRequestBlockers, PullRequestMergeOutcome,
+    ForgeMergeBase, LeasePullRequest, PullRequestBlockers, PullRequestMergeOutcome,
 };
 use orbit_engine::Recovery;
 use orbit_types::workflow::MergeMessage;
@@ -14,6 +14,9 @@ use super::*;
 enum PreSendFailure {
     NotSent,
     QuotaRefused,
+    /// The base advances between the landing's blockers read and its
+    /// reread, so no merge is asked for at all.
+    BaseMoved,
 }
 
 struct CompletionForge {
@@ -25,6 +28,9 @@ struct CompletionForge {
     lose_merge_reply: bool,
     fail_before_send: Mutex<Option<PreSendFailure>>,
     before_merge: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// The judged base successive blockers reads report, in order; the
+    /// fixture's judged base once exhausted.
+    base_answers: Mutex<std::collections::VecDeque<ForgeMergeBase>>,
 }
 
 impl CompletionForge {
@@ -38,6 +44,7 @@ impl CompletionForge {
             lose_merge_reply: false,
             fail_before_send: Mutex::new(None),
             before_merge: Mutex::new(None),
+            base_answers: Mutex::new(Default::default()),
         }
     }
 
@@ -50,6 +57,7 @@ impl CompletionForge {
             pending_required_checks: if ready { vec![] } else { vec!["CI".into()] },
             passed_required_checks: if ready { vec!["CI".into()] } else { vec![] },
             requires_status_checks: Some(true),
+            merge_base: Some(crate::external_merge_fixture::judged_merge_base()),
             ..PullRequestBlockers::default()
         }
     }
@@ -92,7 +100,11 @@ impl TaskPrForge for CompletionForge {
         _: &Path,
         _: u64,
     ) -> Result<Option<PullRequestBlockers>, OrbitError> {
-        Ok(Some(self.checks()))
+        let mut blockers = self.checks();
+        if let Some(base) = self.base_answers.lock().unwrap().pop_front() {
+            blockers.merge_base = Some(base);
+        }
+        Ok(Some(blockers))
     }
 
     fn merged_pull_request_checks(
@@ -140,7 +152,7 @@ impl TaskPrForge for CompletionForge {
                     },
                 )));
             }
-            None => {}
+            Some(PreSendFailure::BaseMoved) | None => {}
         }
         assert_eq!(self.merge_calls.fetch_add(1, Ordering::SeqCst), 0);
         let before_merge = self.before_merge.lock().unwrap().take();
@@ -175,7 +187,7 @@ fn set_pr_answer(path: &Path, update: impl FnOnce(&mut Value)) {
     std::fs::write(path, answer.to_string()).unwrap();
 }
 
-fn reserve_for_completion(rt: &Run, run_id: &str) -> String {
+pub(super) fn reserve_for_completion(rt: &Run, run_id: &str) -> String {
     let result = rt
         .stored()
         .stores()
@@ -196,7 +208,7 @@ fn reserve_for_completion(rt: &Run, run_id: &str) -> String {
     result.reservation_id.unwrap()
 }
 
-fn assert_settled_once(rt: &Run, f: &Fixture, reservation: &str, state: JobRunState) {
+pub(super) fn assert_settled_once(rt: &Run, f: &Fixture, reservation: &str, state: JobRunState) {
     let run = rt
         .stored()
         .stores()
@@ -248,6 +260,10 @@ pub(super) fn a_quota_refused_operator_merge_is_unsent_and_retryable() {
     land_during_check_wait(false, Some(PreSendFailure::QuotaRefused));
 }
 
+pub(super) fn a_base_moved_before_the_operator_merge_leaves_it_retryable() {
+    land_during_check_wait(false, Some(PreSendFailure::BaseMoved));
+}
+
 fn land_during_check_wait(lose_merge_reply: bool, fail_before_send: Option<PreSendFailure>) {
     let (mut f, checkout) = completion::fixture_with_auto_fix(false);
     let orbit_common::process::identity::ProbeOutcome::Token(token) =
@@ -285,7 +301,7 @@ fn land_during_check_wait(lose_merge_reply: bool, fail_before_send: Option<PreSe
     let script = std::fs::read_to_string(&gh).unwrap().replace(
         " 'pr close')",
         &format!(
-            " 'api graphql') cat '{}';;\n 'api repos/'*) echo '[]';;\n 'pr close')",
+            " 'api graphql') cat '{}';;\n 'api repos/'*'/protection'*) echo 'gh: Branch not protected (HTTP 404)' >&2; exit 1;;\n 'api repos/'*) echo '[]';;\n 'pr close')",
             checks.display()
         ),
     );
@@ -347,6 +363,19 @@ fn land_during_check_wait(lose_merge_reply: bool, fail_before_send: Option<PreSe
             assert!(pending.to_string().contains("check"), "{pending}");
             forge.checks_ready.store(true, Ordering::SeqCst);
             if let Some(pre_send) = fail_before_send {
+                if matches!(pre_send, PreSendFailure::BaseMoved) {
+                    // The verdict's read sees the judged base; the reread
+                    // before the merge sees it advanced.
+                    let judged = crate::external_merge_fixture::judged_merge_base();
+                    *forge.base_answers.lock().unwrap() = [
+                        judged.clone(),
+                        ForgeMergeBase {
+                            base_sha: "moved-tip".into(),
+                            ..judged
+                        },
+                    ]
+                    .into();
+                }
                 let unsent =
                     task::land_task_pull_request(&wait_runtime, &id, Some("operator")).unwrap_err();
                 match pre_send {
@@ -361,6 +390,21 @@ fn land_during_check_wait(lose_merge_reply: bool, fail_before_send: Option<PreSe
                         Some(orbit_common::PrivateVcsFailureClass::LocalMergeQuotaRefused),
                         "{unsent}"
                     ),
+                    PreSendFailure::BaseMoved => {
+                        let message = unsent.to_string();
+                        assert!(
+                            message.contains("delivery_evidence_stale")
+                                && message.contains("moved from base-tip to moved-tip"),
+                            "{message}"
+                        );
+                        assert!(forge.base_answers.lock().unwrap().is_empty());
+                        let history = task::get_task_history(wait_runtime.stored(), &id).unwrap();
+                        assert!(
+                            !history.iter().any(|entry| entry.event
+                                == orbit_types::workflow::PR_COMPLETION_MUTATION_STARTED_EVENT),
+                            "no merge intent is recorded: {history:?}"
+                        );
+                    }
                 }
                 assert_eq!(forge.merge_calls.load(Ordering::SeqCst), 0);
                 let retry =

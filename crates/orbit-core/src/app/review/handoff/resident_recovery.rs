@@ -16,6 +16,8 @@ use orbit_store::contract::{ClaimInspection, ExecutionClaimPhase};
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::{JobRun, JobRunState};
 
+use crate::app::task;
+
 /// The refusal of a resident recovery whose claim may still be live.
 const RESIDENT_CLAIM_LIVE: &str = "resident_claim_live";
 
@@ -110,7 +112,7 @@ pub fn abandoned_claim_evidence(
                 format!(
                     "claim '{claim_id}' is '{}'; a resident recovers only a claimed or running \
                      attempt, and this one needs an operator",
-                    crate::app::task::execution_claim_phase_label(phase)
+                    task::execution_claim_phase_label(phase)
                 ),
             ));
         }

@@ -471,7 +471,7 @@ fn review_gate_handoff(
         pipeline["review_gate_admit"] = admission.clone();
     }
     execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+        &host.with_run_id(&run_id),
         "pr_failure_handoff",
         &json!({}),
         &json!({

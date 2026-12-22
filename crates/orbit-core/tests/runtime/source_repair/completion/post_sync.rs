@@ -87,10 +87,7 @@ pub(crate) fn rewritten_candidate_with_only_post_sync_checks_retries_completion(
     assert_eq!(git(&checkout, &["rev-parse", "HEAD"]), f.head);
     let requests = std::fs::read_to_string(calls).unwrap();
     assert_eq!(
-        requests
-            .lines()
-            .filter(|l| l.starts_with("api repos/"))
-            .count(),
+        requests.lines().filter(|l| is_merge_request(l)).count(),
         1,
         "one merge of the authenticated head"
     );
@@ -115,7 +112,7 @@ pub(crate) fn rewritten_candidate_with_both_command_kinds_validates_the_ordered_
             std::fs::read_to_string(calls)
                 .unwrap()
                 .lines()
-                .filter(|l| l.starts_with("api repos/"))
+                .filter(|l| is_merge_request(l))
                 .count(),
             1
         );

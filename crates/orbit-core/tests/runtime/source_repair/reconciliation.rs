@@ -3,9 +3,10 @@
 use orbit_core::app::task;
 use orbit_core::app::task::TaskUpdateParams;
 use orbit_engine::RunLifecycle;
-use orbit_types::task::TaskHistoryEntry;
+use orbit_types::task::{TaskDecision, TaskHistoryEntry};
 use orbit_types::workflow::{
-    SourceRepairAdmission, source_repair_authorizations, source_repair_reservations,
+    SourceRepairAdmission, SourceRepairReconciliation, source_repair_authorizations,
+    source_repair_reservations,
 };
 
 use super::*;
@@ -213,20 +214,20 @@ fn legacy_plan_correction_gets_one_fresh_same_pr_authorization() {
             before_runs.len() + 1
         );
         let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+        let reserved_entries: Vec<_> = history
+            .iter()
+            .filter(|e| e.event == "source_repair_reserved")
+            .collect();
+        assert_eq!(reserved_entries.len(), 1);
         assert_eq!(
-            history
-                .iter()
-                .filter(|e| e.event == "source_repair_reserved")
-                .count(),
-            1
+            reserved_entries[0].decision, None,
+            "seeded legacy fixture remains decisionless"
         );
-        assert_eq!(
-            history
-                .iter()
-                .filter(|e| e.event == "source_repair_reconciled")
-                .count(),
-            1
-        );
+        let reconciled_entries: Vec<_> = history
+            .iter()
+            .filter(|e| e.event == "source_repair_reconciled")
+            .collect();
+        assert_eq!(reconciled_entries.len(), 1);
         assert_eq!(
             history
                 .iter()
@@ -237,6 +238,19 @@ fn legacy_plan_correction_gets_one_fresh_same_pr_authorization() {
         let originals = source_repair_reservations(&history).unwrap();
         assert_eq!(serde_json::to_value(&originals[0]).unwrap(), original);
         let authorized = source_repair_authorizations(&history).unwrap();
+        let Some(TaskDecision::SourceRepairReconciled(reconciled_decision)) =
+            &reconciled_entries[0].decision
+        else {
+            panic!(
+                "expected typed SourceRepairReconciled decision, got {:?}",
+                reconciled_entries[0].decision
+            );
+        };
+        assert_eq!(reconciled_decision.reservation, originals[0]);
+        assert_eq!(reconciled_decision.authorization, authorized[0]);
+        let note_reconciliation: SourceRepairReconciliation =
+            serde_json::from_str(reconciled_entries[0].note.as_deref().unwrap()).unwrap();
+        assert_eq!(note_reconciliation, **reconciled_decision);
         assert_eq!(
             authorized[0].attempt, originals[0].attempt,
             "no second charge"
@@ -576,9 +590,181 @@ fn reconciliation_cannot_replace_an_already_valid_plan() {
     );
 }
 
+fn fresh_submit_and_reconcile_record_typed_source_repair_decisions() {
+    // Fresh submit records TaskDecision::SourceRepairReserved alongside its JSON note
+    // and preserves replay/digest behavior.
+    {
+        let (f, _, _) = super::inline_publication::supported_incident();
+        plan(
+            &f,
+            "Repair the observed compiler defect and validate the existing PR",
+        );
+        let worker_starts = f._root.path().join("typed-submit-worker-starts");
+        count_worker_starts(&worker_starts);
+        let request = super::inline_publication::rework(&f);
+        let submitted = orbit_core::adapter::tool_execution::run_tool_as_human(
+            &f.runtime,
+            "orbit.workflow.run.resume",
+            request.clone(),
+        )
+        .unwrap();
+        let id = submitted["run_id"].as_str().unwrap();
+        f.wait(id);
+
+        let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+        let reserved_entries: Vec<_> = history
+            .iter()
+            .filter(|e| e.event == "source_repair_reserved")
+            .collect();
+        assert_eq!(reserved_entries.len(), 1);
+        let Some(TaskDecision::SourceRepairReserved(reserved_decision)) =
+            &reserved_entries[0].decision
+        else {
+            panic!(
+                "expected typed SourceRepairReserved decision, got {:?}",
+                reserved_entries[0].decision
+            );
+        };
+        let note_admission: SourceRepairAdmission =
+            serde_json::from_str(reserved_entries[0].note.as_deref().unwrap()).unwrap();
+        assert_eq!(note_admission, **reserved_decision);
+        assert_eq!(
+            source_repair_reservations(&history).unwrap(),
+            vec![(**reserved_decision).clone()]
+        );
+        assert_eq!(
+            source_repair_authorizations(&history).unwrap(),
+            vec![(**reserved_decision).clone()]
+        );
+        let run = orbit_core::app::run::show_job_run_observed(f.runtime.stored(), id).unwrap();
+        assert_eq!(
+            run.input.as_ref().unwrap()["__source_repair"],
+            serde_json::to_value(reserved_decision.as_ref()).unwrap()
+        );
+        let replay = orbit_core::adapter::tool_execution::run_tool_as_human(
+            &f.runtime,
+            "orbit.workflow.run.resume",
+            request,
+        )
+        .unwrap();
+        assert_eq!(replay["run_id"], id);
+        assert_eq!(replay["replayed"], true);
+        assert_eq!(
+            std::fs::read_to_string(&worker_starts).unwrap(),
+            "started\n"
+        );
+    }
+
+    // Reconciling a typed source_repair_reserved entry preserves reservation_digests
+    // and records TaskDecision::SourceRepairReconciled alongside its JSON note.
+    {
+        let (f2, _, _) = super::inline_publication::supported_incident();
+        plan(&f2, "");
+        let inspection = orbit_core::adapter::tool_execution::run_tool_as_human(
+            &f2.runtime,
+            "orbit.workflow.run.resume",
+            f2.request("inspect"),
+        )
+        .unwrap();
+        let rework_req = super::inline_publication::rework(&f2);
+        let payload = &rework_req["source_repair"];
+        let typed_reservation = SourceRepairAdmission {
+            request_key: "repair-1".into(),
+            binding: serde_json::from_value(inspection["binding"].clone()).unwrap(),
+            diagnosis: format!(
+                "{}\n\nUnmet acceptance evidence:\n{}",
+                payload["diagnosis"].as_str().unwrap(),
+                payload["unmet_acceptance"].as_str().unwrap()
+            ),
+            unmet_acceptance: Some(payload["unmet_acceptance"].as_str().unwrap().into()),
+            policy_digest: Some(inspection["policy_digest"].as_str().unwrap().into()),
+            authorized_by: f2
+                .runtime
+                .base()
+                .actor()
+                .resolve_write_label(None, None)
+                .unwrap(),
+            authorizer_provenance: "operator-override".into(),
+            authorized_at: Utc::now(),
+            attempt: orbit_types::workflow::pr_auto_fix_attempts(
+                &task::get_task_history(f2.runtime.stored(), &f2.task).unwrap(),
+                "17",
+            )
+            .len() as u32
+                + 1,
+            review: serde_json::from_value(inspection["review"].clone()).unwrap(),
+        };
+        let expected_digest = orbit_common::security::release::sha256_hex(
+            serde_json::to_vec(&typed_reservation).unwrap(),
+        );
+        orbit_core::test_support::EngineHost::new(&f2.runtime)
+            .apply_task_automation_update(
+                &f2.task,
+                TaskAutomationUpdate {
+                    append_history: vec![
+                        TaskHistoryEntry::new(Utc::now(), "system", "source_repair_reserved")
+                            .with_note(Some(serde_json::to_string(&typed_reservation).unwrap()))
+                            .with_decision(Some(TaskDecision::SourceRepairReserved(Box::new(
+                                typed_reservation.clone(),
+                            )))),
+                    ],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        plan(
+            &f2,
+            "Repair the observed compiler defect and validate the existing PR",
+        );
+        let inspected_after = orbit_core::adapter::tool_execution::run_tool_as_human(
+            &f2.runtime,
+            "orbit.workflow.run.resume",
+            f2.request("inspect"),
+        )
+        .unwrap();
+        assert_eq!(
+            inspected_after["reservation_digests"]["repair-1"],
+            json!(expected_digest)
+        );
+        let mut reconcile_req = super::inline_publication::rework(&f2);
+        reconcile_req["source_repair"]["action"] = json!("reconcile");
+        reconcile_req["source_repair"]["reservation_digest"] = json!(expected_digest);
+        let worker_starts_2 = f2._root.path().join("typed-reconcile-worker-starts");
+        count_worker_starts(&worker_starts_2);
+        let reconciled_run = orbit_core::adapter::tool_execution::run_tool_as_human(
+            &f2.runtime,
+            "orbit.workflow.run.resume",
+            reconcile_req,
+        )
+        .unwrap();
+        f2.wait(reconciled_run["run_id"].as_str().unwrap());
+
+        let history2 = task::get_task_history(f2.runtime.stored(), &f2.task).unwrap();
+        let reconciled_entry = history2
+            .iter()
+            .find(|e| e.event == "source_repair_reconciled")
+            .unwrap();
+        let Some(TaskDecision::SourceRepairReconciled(reconciled_decision)) =
+            &reconciled_entry.decision
+        else {
+            panic!(
+                "expected typed SourceRepairReconciled decision, got {:?}",
+                reconciled_entry.decision
+            );
+        };
+        assert_eq!(reconciled_decision.reservation, typed_reservation);
+        let authorized2 = source_repair_authorizations(&history2).unwrap();
+        assert_eq!(authorized2, vec![reconciled_decision.authorization.clone()]);
+        let note_reconciliation: SourceRepairReconciliation =
+            serde_json::from_str(reconciled_entry.note.as_deref().unwrap()).unwrap();
+        assert_eq!(note_reconciliation, **reconciled_decision);
+    }
+}
+
 crate::scenario_table!(
     source_repair_reconciliation_scenarios,
     legacy_plan_correction_gets_one_fresh_same_pr_authorization,
+    fresh_submit_and_reconcile_record_typed_source_repair_decisions,
     reconciliation_lost_spawn_answer_does_not_admit_twice,
     reconciliation_refuses_adjacent_identity_and_meaning_drift,
     reconciliation_rechecks_live_authority_policy_and_lease,

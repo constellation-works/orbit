@@ -9,9 +9,17 @@ use super::{
     RetiredField, UnknownFields,
 };
 use crate::OrbitError;
+use crate::governance::automation::EXPLAIN_DEFINITION_MISSING_HINT;
 use crate::protocol::tool_input::{
     self, TOOL_INPUT_IDENTITY_KEYS, TOOL_INPUT_TRANSPORT_WRAPPER_KEYS,
 };
+
+/// The envelope resident consensus took on every tool call. Every operation
+/// refuses it before dispatch, one in warn mode included.
+const RETIRED_CONSENSUS_ENVELOPE: RetiredField = RetiredField::unknown_field(
+    "consensus",
+    "raise a call to approve as an `orbit` act with `orbit.decision` action `raise`",
+);
 
 /// One verb on one noun, declared once.
 ///
@@ -240,6 +248,11 @@ impl<V: 'static> OperationSpec<V> {
         {
             return Err(retired.refusal(self.tool_name));
         }
+        if object.contains_key(RETIRED_CONSENSUS_ENVELOPE.name)
+            && self.is_undeclared_field(RETIRED_CONSENSUS_ENVELOPE.name)
+        {
+            return Err(RETIRED_CONSENSUS_ENVELOPE.refusal(self.tool_name));
+        }
 
         // Warn mode: the tool entry reports these and the call proceeds.
         // Handlers read declared names only, so the fields have no effect.
@@ -334,6 +347,13 @@ impl<V: 'static> OperationSpec<V> {
                 && !TOOL_INPUT_IDENTITY_KEYS.contains(&param.name)
                 && input.get(param.name).is_none()
         }) {
+            // [ORB-39660] `orbit.automation.explain` without `definition`
+            // names the accepted forms instead of the bare field name.
+            if self.tool_name == "orbit.automation.explain" && missing.name == "definition" {
+                return Err(OrbitError::InvalidInput(
+                    EXPLAIN_DEFINITION_MISSING_HINT.to_string(),
+                ));
+            }
             return Err(tool_input::missing_tool_field(input, missing.name));
         }
         if let Value::Object(object) = input

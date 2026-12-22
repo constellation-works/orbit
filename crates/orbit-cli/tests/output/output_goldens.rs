@@ -56,10 +56,6 @@ const COMMANDS: &[Command] = &[
         name: "task_list_scheduled",
         args: &["task", "list", "--scheduled"],
     },
-    Command {
-        name: "skill_list",
-        args: &["skill", "list"],
-    },
 ];
 
 /// Deterministic seed data for `task list`. Priorities and types are chosen
@@ -97,7 +93,6 @@ const GOVERNED_TOOL_PLACEMENT: &[(&str, Placement)] = &[
     ("orbit.command.exec", Placement::Advertised),
     ("orbit.config.set", Placement::Advertised),
     ("orbit.decision.digest", Placement::Advertised),
-    ("orbit.decision.plugin_raise", Placement::Unadvertised),
     ("orbit.decision.submit", Placement::Advertised),
     ("orbit.drain.claim.bind", Placement::Unadvertised),
     ("orbit.drain.claim.effort", Placement::Unadvertised),
@@ -135,6 +130,9 @@ const GOVERNED_TOOL_PLACEMENT: &[(&str, Placement)] = &[
     ("orbit.task.delete", Placement::Unadvertised),
     // Field-level: `orbit.task.add`/`update` with `granted_tools` check it.
     ("orbit.task.grant_tools", Placement::Unadvertised),
+    // Field-level: `orbit.task.update` with `delivery_pr` or `delivery_head`
+    // checks it.
+    ("orbit.task.link_delivery", Placement::Unadvertised),
     ("orbit.task.locks.release", Placement::Unadvertised),
     ("orbit.task.locks.reserve", Placement::Unadvertised),
     ("orbit.task.pull", Placement::Unadvertised),
@@ -464,59 +462,6 @@ fn fixture_ignores_inherited_managed_routing_and_identity() {
     );
 }
 
-/// `skill list`'s `content_hash` column is a SHA-256 digest over the bundled
-/// skill's own `SKILL.md` (`crates/orbit-core/src/command/skill.rs`'s
-/// `DEFAULT_SKILL_FILES`), so it changes whenever unrelated skill prose is
-/// edited even though no rendering code did. Redact it like `<TIMESTAMP>`/
-/// `<HOME>` above — but scoped to `skill_list` only, so the other three
-/// commands (which carry no content-derived field; see sibling goldens)
-/// still pin their output byte-for-byte.
-///
-/// Extracts the true hash(es) from the `--json` form first and asserts each
-/// is a well-formed 64-char lowercase hex digest, so this redaction cannot
-/// silently swallow a malformed or missing field. It also cross-checks that
-/// the plain form's 10-char `HASH` column is a genuine prefix of that same
-/// digest before redacting it, so the truncation performed by
-/// `crates/orbit-cli/src/command/skill/list.rs`'s rendering path stays
-/// covered rather than becoming a no-op once the hash itself is redacted.
-fn redact_skill_content_hash(json_text: &str, plain_text: &str) -> (String, String) {
-    static FULL_HASH: OnceLock<Regex> = OnceLock::new();
-    let full_hash = FULL_HASH
-        .get_or_init(|| Regex::new(r#""content_hash": "([0-9a-f]{64})""#).expect("valid regex"));
-
-    let hashes: Vec<String> = full_hash
-        .captures_iter(json_text)
-        .map(|caps| caps[1].to_string())
-        .collect();
-    assert!(
-        !hashes.is_empty(),
-        "no content_hash field found in skill_list.json output:\n{json_text}"
-    );
-    for hash in &hashes {
-        assert!(
-            hash.len() == 64
-                && hash
-                    .chars()
-                    .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c)),
-            "content_hash is not a well-formed 64-char lowercase hex digest: {hash}"
-        );
-    }
-
-    let mut plain_redacted = plain_text.to_string();
-    let mut json_redacted = json_text.to_string();
-    for hash in &hashes {
-        let short = &hash[..10];
-        assert!(
-            plain_text.contains(short),
-            "plain form's truncated HASH column ({short}) is not a prefix of the json form's \
-             content_hash ({hash}); truncation rendering coverage would be lost by redaction"
-        );
-        plain_redacted = plain_redacted.replace(short, "<CONTENT_HASH>");
-        json_redacted = json_redacted.replace(hash.as_str(), "<CONTENT_HASH>");
-    }
-    (json_redacted, plain_redacted)
-}
-
 fn golden_path(file_name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/output_goldens")
@@ -642,6 +587,11 @@ spec:
             .expect("witness JSON"),
     )
     .expect("witness");
+    std::fs::set_permissions(
+        global.join("plugins/.grants/demo.build.json"),
+        std::fs::Permissions::from_mode(0o600),
+    )
+    .expect("owner-only build witness");
     let plugin = parse_json_stdout(
         &fixture.run(&["plugin", "doctor", "--format", "json"], &[]),
         "plugin doctor",
@@ -784,7 +734,7 @@ fn authorization_matrix_matches_live_registry() {
             );
             let is_callback = matches!(
                 operation.id,
-                "orbit.decision.submit" | "orbit.decision.digest" | "orbit.decision.plugin_raise"
+                "orbit.decision.submit" | "orbit.decision.digest"
             );
             let is_read = registry.execution_kind(operation.id)
                 == Some(orbit_tools::ToolExecutionKind::ReadOnly);
@@ -874,19 +824,12 @@ fn plain_and_json_forms_match_their_goldens() {
             }
         }
         let plain = fixture.run(command.args, &[]);
-        let mut plain_stdout = fixture.redact(&String::from_utf8_lossy(&plain.stdout));
+        let plain_stdout = fixture.redact(&String::from_utf8_lossy(&plain.stdout));
 
         let mut json_args = command.args.to_vec();
         json_args.push("--json");
         let json = fixture.run(&json_args, &[]);
-        let mut json_stdout = fixture.redact(&String::from_utf8_lossy(&json.stdout));
-
-        if command.name == "skill_list" {
-            let (redacted_json, redacted_plain) =
-                redact_skill_content_hash(&json_stdout, &plain_stdout);
-            json_stdout = redacted_json;
-            plain_stdout = redacted_plain;
-        }
+        let json_stdout = fixture.redact(&String::from_utf8_lossy(&json.stdout));
 
         assert_golden(&format!("{}.plain.txt", command.name), &plain_stdout);
         assert_golden(&format!("{}.json", command.name), &json_stdout);

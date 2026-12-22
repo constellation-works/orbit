@@ -59,6 +59,7 @@
 //!
 //! A leaf that ended `held` on a delivery refusal a fresh forge read can
 //! clear (`delivery_check_evidence_inconclusive`,
+//! `delivery_runner_or_network`,
 //! `delivery_completion_budget_expired`, `delivery_evidence_stale`,
 //! `delivery_requirements_unsatisfied`, `delivery_base_checks_pending`,
 //! `delivery_forge_observation_unavailable`) is handed back too [ORB-23809],

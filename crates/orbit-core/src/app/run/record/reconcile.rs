@@ -29,7 +29,6 @@ use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::audit::run::RunTrailBody;
 use crate::runtime::run::task_coupling::StaleTaskReservation;
-use crate::runtime::stored::locks::lease::{self, LeaseTokenGrant};
 use crate::runtime::stored::locks::{
     PreparedGrant, STALE_OWNER_RECONCILE_LIMIT, emit_expired_reservation_events, prepare_reserve,
     workspace_orbit_dir, workspace_task_reservation_id,
@@ -256,48 +255,6 @@ pub fn reserve_task_locks(
     grant_after_stale_owner_reconcile(rt, prepared)
 }
 
-/// Request a lease for the caller.
-pub fn request_lease(
-    rt: &Run,
-    input: Value,
-    agent: Option<String>,
-    model: Option<String>,
-) -> Result<Value, OrbitError> {
-    let prepared = lease::prepare_request(rt.stored(), input, agent, model)?;
-    grant_after_stale_owner_reconcile(rt, prepared)
-}
-
-/// Request a lease under a lease token's grant.
-pub fn request_lease_with_token(
-    rt: &Run,
-    input: Value,
-    grant: &LeaseTokenGrant,
-) -> Result<Value, OrbitError> {
-    let prepared = lease::prepare_request_with_token(rt.stored(), input, grant)?;
-    grant_after_stale_owner_reconcile(rt, prepared)
-}
-
-/// Expand a lease the caller holds.
-pub fn expand_lease(
-    rt: &Run,
-    input: Value,
-    agent: Option<String>,
-    model: Option<String>,
-) -> Result<Value, OrbitError> {
-    let prepared = lease::prepare_expand(rt.stored(), input, agent, model)?;
-    grant_after_stale_owner_reconcile(rt, prepared)
-}
-
-/// Expand a lease under a lease token's grant.
-pub(crate) fn expand_lease_with_token(
-    rt: &Run,
-    input: Value,
-    grant: &LeaseTokenGrant,
-) -> Result<Value, OrbitError> {
-    let prepared = lease::prepare_expand_with_token(rt.stored(), input, grant)?;
-    grant_after_stale_owner_reconcile(rt, prepared)
-}
-
 /// [ORB-20158] Whether `run` is live and parked on an auto-task step: its
 /// worker exited on purpose and the owner clock resumes it, so its dead
 /// owner is not worker loss. An unreadable state is not a park.
@@ -352,6 +309,55 @@ fn reconcile_candidates<'a>(
         }
     }
     Ok(reconciled)
+}
+
+/// Whether a stale-run pass would write to `run` now, read without writing:
+/// a terminal run whose timing is incomplete, or an unparked run whose owner
+/// is gone, whose outcome no cancellation owns, and whose provider evidence
+/// allows finalization. The one predicate the host's maintenance lists
+/// candidates by and checks again before it finalizes one.
+fn stale_job_run_finalizable(stored: &Stored, run: &JobRun) -> bool {
+    if stored.is_write_free() {
+        return false;
+    }
+    if terminal_run_timing_is_incomplete(run) {
+        return true;
+    }
+    #[cfg(unix)]
+    if cancellation_owns_outcome(stored, &run.run_id) {
+        return false;
+    }
+    stale_job_run_diagnostic(run).is_some()
+        && !job_run_is_parked(stored, run)
+        && provider_evidence_allows_orphan_finalization(
+            stored,
+            &run.run_id,
+            &probe_process_liveness,
+        )
+}
+
+/// The ids of the pending or running runs [`stale_job_run_finalizable`]
+/// accepts now.
+pub(crate) fn stale_job_run_candidates(stored: &Stored) -> Result<Vec<String>, OrbitError> {
+    Ok(stored
+        .stores()
+        .jobs()
+        .list_all_pending_or_running_runs()?
+        .into_iter()
+        .filter(|run| stale_job_run_finalizable(stored, run))
+        .map(|run| run.run_id)
+        .collect())
+}
+
+/// Reconcile the one run `run_id` names, rereading it first, when
+/// [`stale_job_run_finalizable`] still accepts it; whether it was changed.
+pub(crate) fn reconcile_stale_job_run_by_id(rt: &Run, run_id: &str) -> Result<bool, OrbitError> {
+    match super::query::get_job_run_backend(rt.stored(), run_id)? {
+        Some(run) if stale_job_run_finalizable(rt.stored(), &run) => {
+            reconcile_stale_job_run(rt, &run)
+        }
+        _ => Ok(false),
+    }
 }
 
 pub(crate) fn reconcile_stale_job_run(rt: &Run, run: &JobRun) -> Result<bool, OrbitError> {

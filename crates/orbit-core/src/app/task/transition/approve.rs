@@ -1,8 +1,10 @@
 use super::*;
+use crate::app::port::TaskNotice;
 use crate::app::task;
 use crate::app::task::TaskNoticePort;
 use crate::runtime::Run;
 use crate::runtime::Stored;
+use crate::runtime::stored::friction::store_for;
 
 /// What an approval or a decision-answered rejection runs on other records
 /// once its task lock is released.
@@ -34,6 +36,7 @@ struct ApprovalRequest {
     comment: Option<String>,
     agent: Option<String>,
     model: Option<String>,
+    history: Vec<orbit_types::task::TaskHistoryEntry>,
     guard_run_ownership: bool,
     guard_open_decision: bool,
 }
@@ -114,6 +117,7 @@ pub fn approve_task_with_identity(
             comment,
             agent,
             model,
+            history: Vec::new(),
             guard_run_ownership: false,
             guard_open_decision: false,
         },
@@ -139,6 +143,7 @@ pub(crate) fn approve_task_with_decision(
             comment: None,
             agent: None,
             model: None,
+            history: Vec::new(),
             guard_run_ownership: false,
             guard_open_decision: false,
         },
@@ -167,6 +172,7 @@ pub(crate) fn approve_task_guarding_run_ownership(
             comment,
             agent,
             model,
+            history: Vec::new(),
             guard_run_ownership: true,
             guard_open_decision: false,
         },
@@ -191,6 +197,7 @@ pub(crate) fn approve_task_for_dashboard(
             comment,
             agent,
             model,
+            history: Vec::new(),
             guard_run_ownership: true,
             guard_open_decision: true,
         },
@@ -239,6 +246,17 @@ pub(crate) fn approve_task_guarded_deferring_effects(
     note: Option<String>,
     comment: Option<String>,
 ) -> Result<(Task, DeferredApprovalEffects), OrbitError> {
+    approve_with_history(rt, id, note, comment, Vec::new())
+}
+
+/// Append the operator's admission and answer receipts with the proposal transition.
+pub(crate) fn approve_with_history(
+    rt: &Run,
+    id: &str,
+    note: Option<String>,
+    comment: Option<String>,
+    history: Vec<orbit_types::task::TaskHistoryEntry>,
+) -> Result<(Task, DeferredApprovalEffects), OrbitError> {
     approve_task_deferring_effects(
         rt,
         id,
@@ -248,6 +266,7 @@ pub(crate) fn approve_task_guarded_deferring_effects(
             comment,
             agent: None,
             model: None,
+            history,
             guard_run_ownership: true,
             guard_open_decision: false,
         },
@@ -269,8 +288,7 @@ pub(crate) fn run_deferred_approval_effects(rt: &Run, effects: DeferredApprovalE
             task::close_task_prs_after_transition(rt.host(), previous, &task, note.as_deref());
         }
         TaskStatus::Rejected => {
-            crate::app::port::TaskNotice(rt.stored())
-                .close_resident_status_line_for_ended_mandate(task.id.as_str());
+            TaskNotice(rt.stored()).close_resident_status_line_for_ended_mandate(task.id.as_str());
             task::close_task_prs_after_transition(rt.host(), previous, &task, note.as_deref());
         }
         _ => {}
@@ -288,6 +306,7 @@ fn approve_task_deferring_effects(
         comment,
         agent,
         model,
+        history,
         guard_run_ownership,
         guard_open_decision,
     } = request;
@@ -345,6 +364,7 @@ fn approve_task_deferring_effects(
                     status_event: Some("proposal_approved".to_string()),
                     status_note: note.clone(),
                     status_decision: decision.clone(),
+                    append_history: history.clone(),
                     append_comments: append_comments.clone(),
                     expected_status: Some(vec![task.status]),
                     ..StoreTaskUpdateParams::from(TaskUpdateParams {
@@ -392,7 +412,7 @@ pub(crate) fn ensure_resolves_are_workspace_local(
     rt: &Stored,
     task: &Task,
 ) -> Result<(), OrbitError> {
-    let Ok(frictions) = crate::runtime::stored::friction::store_for(rt) else {
+    let Ok(frictions) = store_for(rt) else {
         return Ok(());
     };
     let workspace_id = rt.base().workspace_id()?;

@@ -14,10 +14,11 @@ use orbit_core::app::task;
 use orbit_core::runtime::task_pr_forge::{ForgePullRequest, TaskPrForge};
 use orbit_engine::ReviewGate;
 use orbit_engine::RunLifecycle;
-use orbit_types::task::TaskHistoryEntry;
+use orbit_types::task::{TaskDecision, TaskHistoryEntry};
 use orbit_types::workflow::{
-    TRANSIENT_INFRA_REQUEUE_DEFERRED_EVENT, TRANSIENT_INFRA_REQUEUE_REFUSED_EVENT,
-    TRANSIENT_INFRA_REQUEUED_EVENT, TransientInfraRequeue, TransientInfrastructure,
+    TRANSIENT_INFRA_BLOCKED_EVENT, TRANSIENT_INFRA_REQUEUE_DEFERRED_EVENT,
+    TRANSIENT_INFRA_REQUEUE_REFUSED_EVENT, TRANSIENT_INFRA_REQUEUED_EVENT, TransientInfraRequeue,
+    TransientInfrastructure,
 };
 use orbit_types::workspace::{Workspace, WorkspaceStatus};
 use std::path::Path;
@@ -336,16 +337,76 @@ fn requeue_keeps_the_published_owner_refusals() {
     assert_eq!(status(&f), TaskStatus::Blocked);
 }
 
-/// A newer publication must not be silently associated with the old owner.
-fn requeue_refuses_a_newer_different_publication() {
-    for (pr, head) in [("18", "old-head"), ("17", "different-head")] {
+/// Any newer cancelled `task_pr_pipeline` execution refuses requeue, even
+/// when its host `push` reuses the source handoff's exact publication.
+fn requeue_refuses_a_newer_cancelled_run_even_with_host_reuse_receipt() {
+    for (label, pr, head) in [
+        ("different PR", "18", Some("old-head")),
+        ("different head", "17", Some("different-head")),
+        ("same publication control", "17", None),
+    ] {
         let (f, _) = escalated_handoff_fixture(None, None);
+        let original = &f.state.failure_activity_checkpoint.as_ref().unwrap().output;
+        let base_branch = f
+            .source
+            .input
+            .as_ref()
+            .and_then(|input| input.get("base_branch"))
+            .and_then(Value::as_str)
+            .unwrap();
+        assert_eq!(base_branch, "main");
+        let same_publication = head.is_none();
+        let head = head.unwrap_or(f.head.as_str());
+        let (pr_number, pr_url, branch, base_sha, push_decision, remote_sha_before) =
+            if same_publication {
+                assert_eq!(original["pr_number"], pr);
+                assert_eq!(original["branch"], f.branch);
+                assert_eq!(original["head_sha"], f.head);
+                assert_eq!(original["target_base_sha"], f.base);
+                assert_eq!(original["push"]["phase"], "push");
+                assert_eq!(original["push"]["branch"], f.branch);
+                assert_eq!(original["push"]["local_sha"], f.head);
+                assert!(matches!(
+                    original["push"]["decision"].as_str(),
+                    Some(
+                        "performed_create"
+                            | "performed_fast_forward"
+                            | "performed_force_with_lease"
+                            | "reused_current"
+                    )
+                ));
+                (
+                    original["pr_number"].as_str().unwrap().to_string(),
+                    original["pr_url"].as_str().unwrap().to_string(),
+                    original["branch"].as_str().unwrap().to_string(),
+                    original["target_base_sha"].as_str().unwrap().to_string(),
+                    "reused_current".to_string(),
+                    json!(head),
+                )
+            } else {
+                (
+                    pr.to_string(),
+                    format!("https://github.com/owner/repository/pull/{pr}"),
+                    f.branch.clone(),
+                    f.base.clone(),
+                    if pr == "17" {
+                        "performed_fast_forward".to_string()
+                    } else {
+                        "performed_create".to_string()
+                    },
+                    if pr == "17" {
+                        json!(f.head)
+                    } else {
+                        Value::Null
+                    },
+                )
+            };
         let mut newer = orbit_core::test_support::EngineHost::new(&f.runtime)
             .insert_job_run(
                 "task_pr_pipeline",
                 1,
                 Utc::now(),
-                Some(json!({"task_ids":[f.task]})),
+                Some(json!({"task_ids":[f.task],"base_branch":base_branch})),
                 None,
             )
             .unwrap();
@@ -358,15 +419,98 @@ fn requeue_refuses_a_newer_different_publication() {
             newer.input.clone().unwrap(),
         );
         orbit_core::app::run::write_run_state(f.runtime.stored(), &newer.run_id, &state).unwrap();
+        let push_index = step_index(&f, "push");
+        let pr_open_index = step_index(&f, "pr_open");
         checkpoint(
             &f,
             &newer.run_id,
-            8,
-            "pr_open",
-            json!({"pr_number": pr, "head_sha": head}),
+            push_index,
+            "push",
+            json!({
+                "phase": "push",
+                "decision": push_decision,
+                "local_sha": head,
+                "branch": branch,
+                "remote_sha_before": remote_sha_before,
+            }),
         );
-        let message = refused(&f, false, "different newer publication");
-        assert!(message.contains("newer execution"), "{message}");
+        let reused = pr_number == "17";
+        checkpoint(
+            &f,
+            &newer.run_id,
+            pr_open_index,
+            "pr_open",
+            json!({
+                "phase": "pr_open",
+                "decision": if reused { "reused" } else { "performed" },
+                "pr_created": !reused,
+                "pr_reused": reused,
+                "pr_number": pr_number,
+                "pr_url": pr_url,
+                "head": branch,
+                "base": base_branch,
+                "base_ref": "origin/main",
+                "base_sha": base_sha,
+            }),
+        );
+        if same_publication {
+            let recorded = orbit_core::app::run::read_run_state(f.runtime.stored(), &newer.run_id)
+                .unwrap()
+                .unwrap();
+            assert!(recorded.published_through_pipeline(), "{label}");
+            assert!(
+                matches!(
+                    recorded.successful_checkpoint(push_index, "push"),
+                    orbit_types::workflow::SuccessfulCheckpoint::Recorded(_)
+                ),
+                "{label}: push checkpoint must be authenticated success"
+            );
+            assert!(
+                matches!(
+                    recorded.successful_checkpoint(pr_open_index, "pr_open"),
+                    orbit_types::workflow::SuccessfulCheckpoint::Recorded(_)
+                ),
+                "{label}: pr_open checkpoint must be authenticated success"
+            );
+            let pushed = &recorded.pipeline["push"];
+            let opened = &recorded.pipeline["pr_open"];
+            assert_eq!(pushed["phase"], "push", "{label}");
+            assert_eq!(pushed["decision"], "reused_current", "{label}");
+            assert_eq!(pushed["branch"], original["branch"], "{label}");
+            assert_eq!(pushed["local_sha"], original["head_sha"], "{label}");
+            assert_eq!(
+                pushed["remote_sha_before"], original["head_sha"],
+                "{label}: host reused the already-published head"
+            );
+            assert_eq!(opened["phase"], "pr_open", "{label}");
+            assert_eq!(opened["pr_number"], original["pr_number"], "{label}");
+            assert_eq!(opened["pr_url"], original["pr_url"], "{label}");
+            assert_eq!(opened["head"], original["branch"], "{label}");
+            assert_eq!(opened["base"], base_branch, "{label}");
+            assert_eq!(opened["base_ref"], "origin/main", "{label}");
+            assert_eq!(opened["base_sha"], original["target_base_sha"], "{label}");
+            assert_eq!(
+                git(
+                    &f.repo,
+                    &["rev-parse", "--verify", &format!("{head}^{{commit}}")]
+                ),
+                head,
+                "{label}: head commit must exist"
+            );
+            assert_eq!(
+                git(
+                    &f.repo,
+                    &["rev-parse", "--verify", &format!("{base_sha}^{{commit}}")]
+                ),
+                base_sha,
+                "{label}: base commit must exist"
+            );
+        }
+        let message = refused(&f, false, label);
+        assert!(
+            message.contains("newer execution makes publication association ambiguous"),
+            "{label}: {message}"
+        );
     }
 }
 
@@ -488,6 +632,26 @@ fn a_transient_infra_block_is_requeued_onto_its_candidate_after_the_probe() {
     assert!(!blocked[0].exhausted);
     let requeued = task::requeue_cleared_transient_infra_blocks(&f.runtime).unwrap();
     assert_eq!(requeued.len(), 1);
+    let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+    for event in [
+        TRANSIENT_INFRA_BLOCKED_EVENT,
+        TRANSIENT_INFRA_REQUEUED_EVENT,
+    ] {
+        let entry = history.iter().find(|entry| entry.event == event).unwrap();
+        assert_eq!(entry.by, "system");
+        let note = match (&entry.decision, event) {
+            (Some(TaskDecision::TransientInfraBlock(block)), TRANSIENT_INFRA_BLOCKED_EVENT) => {
+                assert_eq!(block.run_id, blocked[0].run_id);
+                serde_json::to_string(block).unwrap()
+            }
+            (Some(TaskDecision::TransientInfraRequeue(retry)), TRANSIENT_INFRA_REQUEUED_EVENT) => {
+                assert_eq!(retry.pull_request, blocked[0].pull_request);
+                serde_json::to_string(retry).unwrap()
+            }
+            _ => panic!("missing decision for {event}"),
+        };
+        assert_eq!(entry.note.as_ref(), Some(&note));
+    }
     assert_eq!(status(&f), TaskStatus::Backlog);
     assert!(
         task::transient_infra_blocked_tasks(&f.runtime)
@@ -529,11 +693,23 @@ fn transient_requeues_are_bounded_per_publication() {
         surface: None,
         caller: None,
     };
+    let retry = TransientInfraRequeue::from_entry(&spent).unwrap();
+    let typed = spent
+        .clone()
+        .with_decision(Some(TaskDecision::TransientInfraRequeue(retry.clone())));
+    let unpublished = spent
+        .clone()
+        .with_decision(Some(TaskDecision::TransientInfraRequeue(
+            TransientInfraRequeue {
+                pull_request: None,
+                ..retry
+            },
+        )));
     orbit_core::test_support::EngineHost::new(&f.runtime)
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
-                append_history: vec![spent.clone(), spent],
+                append_history: vec![spent, typed, unpublished],
                 ..Default::default()
             },
         )
@@ -816,7 +992,32 @@ fn reblock(f: &Fixture) {
 fn a_repeated_operator_requeue_keeps_one_preservation_record() {
     let (f, _) = escalated_handoff_fixture(None, None);
     requeue(&f, false).unwrap();
-    assert_eq!(recorded(&f, "published_owner_requeued"), 1);
+    let preserved = task::get_task_history(f.runtime.stored(), &f.task)
+        .unwrap()
+        .into_iter()
+        .filter(|entry| {
+            entry.event == orbit_types::workflow::PUBLISHED_OWNER_REQUEUED_EVENT
+                && entry.by == "system"
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(preserved.len(), 1);
+    let Some(orbit_types::task::TaskDecision::PreservedPublication(record)) =
+        &preserved[0].decision
+    else {
+        panic!(
+            "expected typed PreservedPublication decision, got {:?}",
+            preserved[0]
+        );
+    };
+    assert_eq!(record.schema_version, 1);
+    assert_eq!(record.source_run_id, f.source.run_id);
+    assert!(record.failure_handoff);
+    assert_eq!(
+        orbit_types::workflow::PreservedPublication::from_history_entry(&preserved[0]).unwrap(),
+        record.clone()
+    );
+    let note_json: Value = serde_json::from_str(preserved[0].note.as_deref().unwrap()).unwrap();
+    assert_eq!(note_json["failure_handoff"], true);
     reblock(&f);
     let answer = requeue(&f, false).unwrap();
     assert_eq!(answer["resumes"]["pull_request"], "17");
@@ -1481,7 +1682,7 @@ crate::scenario_table!(
     a_backlog_return_that_redraws_the_crew_keeps_the_candidate_resumable,
     operator_requeue_resumes_the_failure_handoff_candidate_and_pull_request,
     requeue_keeps_the_published_owner_refusals,
-    requeue_refuses_a_newer_different_publication,
+    requeue_refuses_a_newer_cancelled_run_even_with_host_reuse_receipt,
     requeue_names_the_held_completion_resume,
     changed_or_discarded_candidates_are_refused_with_a_discard_exit,
     a_transient_infra_block_is_requeued_onto_its_candidate_after_the_probe,
@@ -1492,10 +1693,10 @@ crate::scenario_table!(
     a_refused_publication_is_recorded_once,
     a_requeue_without_a_receipt_refuses_an_unbound_pull_request,
     a_repeated_operator_requeue_keeps_one_preservation_record,
-    a_repeated_requeue_of_a_changed_task_is_refused_with_a_discard_exit
+    a_repeated_requeue_of_a_changed_task_is_refused_with_a_discard_exit,
+    advanced_sync_base_failure_handoff_requeues_exact_candidate
 );
 
-#[test]
 fn advanced_sync_base_failure_handoff_requeues_exact_candidate() {
     let (f, synchronized_head) = advanced_base_handoff_fixture();
     let prepared = &f.state.pipeline["prepare_branch"];

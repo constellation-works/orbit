@@ -30,7 +30,7 @@ use crate::context::{Recovery, ResolvedActivityTools};
 /// every registered tool. It names no tool, so an MCP server that predates
 /// deny mode refuses every call instead of reading an empty
 /// `ORBIT_ACTIVITY_TOOLS` as unrestricted.
-const NO_CALLABLE_TOOLS_ENTRY: &str = "orbit.activity-policy.none";
+pub(super) const NO_CALLABLE_TOOLS_ENTRY: &str = "orbit.activity-policy.none";
 
 /// The tools one invocation may call, with claimed mode applied.
 pub(super) struct ActivityToolGrant {

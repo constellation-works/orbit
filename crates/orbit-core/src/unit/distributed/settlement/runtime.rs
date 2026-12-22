@@ -16,10 +16,12 @@ use super::crew_window::{
 };
 use super::entries::{PullLeafClaim, RefusedPullSettlement};
 use crate::app::run::{ClaimedLeafStage, DrainClaimedLeaf};
+use crate::app::run::{PULL_DRAIN_JOB, claimed_leaf_admission, read_run_state};
 use crate::app::task;
 use crate::runtime::Base;
 use crate::runtime::Run;
 use crate::runtime::Stored;
+use crate::unit::distributed::auth::pull_auth_incident;
 
 /// The admissions a pull drain carries that still hold a slot: every one
 /// it made itself and, while it is live, those for its owner whose own
@@ -34,7 +36,7 @@ pub(crate) fn pull_drain_admissions(
     let Some(run) = jobs.get_job_run(drain_run_id)? else {
         return Ok(Vec::new());
     };
-    if run.job_id != crate::app::run::PULL_DRAIN_JOB {
+    if run.job_id != PULL_DRAIN_JOB {
         return Ok(Vec::new());
     }
     let inherits = (!run.state.is_terminal())
@@ -74,9 +76,7 @@ pub fn pull_drain_occupancy(
 ) -> Result<Option<orbit_store::contract::DrainLeafOccupancy>, OrbitError> {
     let jobs = rt.stores().jobs();
     match jobs.get_job_run(drain_run_id)? {
-        Some(run) if run.job_id == crate::app::run::PULL_DRAIN_JOB => {
-            jobs.drain_leaf_occupancy().map(Some)
-        }
+        Some(run) if run.job_id == PULL_DRAIN_JOB => jobs.drain_leaf_occupancy().map(Some),
         _ => Ok(None),
     }
 }
@@ -106,9 +106,7 @@ pub fn pull_drain_claimed_leaves(
         if run.state.is_terminal() {
             continue;
         }
-        let stage = if crate::app::run::read_run_state(rt, leaf)?
-            .is_some_and(|state| state.in_landing_review())
-        {
+        let stage = if read_run_state(rt, leaf)?.is_some_and(|state| state.in_landing_review()) {
             ClaimedLeafStage::Reviewing
         } else {
             ClaimedLeafStage::Implementing
@@ -168,9 +166,7 @@ pub fn claimed_leaf_stage_for_task(
         if run.state.is_terminal() {
             continue;
         }
-        let stage = if crate::app::run::read_run_state(rt, leaf)?
-            .is_some_and(|state| state.in_landing_review())
-        {
+        let stage = if read_run_state(rt, leaf)?.is_some_and(|state| state.in_landing_review()) {
             ClaimedLeafStage::Reviewing
         } else {
             ClaimedLeafStage::Implementing
@@ -199,10 +195,10 @@ pub fn pull_drain_crew_window(
 ) -> Result<Option<PullCrewWindow>, OrbitError> {
     let jobs = rt.stored().stores().jobs();
     match jobs.get_job_run(drain_run_id)? {
-        Some(run) if run.job_id == crate::app::run::PULL_DRAIN_JOB => {}
+        Some(run) if run.job_id == PULL_DRAIN_JOB => {}
         _ => return Ok(None),
     }
-    let preflight = crate::app::run::read_run_state(rt.stored(), drain_run_id)?
+    let preflight = read_run_state(rt.stored(), drain_run_id)?
         .and_then(|state| state.pull_drain.pull_crew_preflight);
     crew_window_from(rt, drain_run_id, preflight).map(Some)
 }
@@ -218,7 +214,7 @@ pub(crate) fn crew_window_from(
         .as_ref()
         .map(|preflight| preflight.excluded.clone())
         .unwrap_or_default();
-    let stored_recovery = crate::app::run::read_run_state(rt.stored(), drain_run_id)?
+    let stored_recovery = read_run_state(rt.stored(), drain_run_id)?
         .map(|state| state.pull_drain.pull_auth_recovery)
         .unwrap_or_default();
     let mut auth_exclusions = Vec::new();
@@ -298,12 +294,7 @@ pub(crate) fn crew_window_from(
         // crew off for a bounded time below rather than for the window.
         let authentication = evidence.provider_unavailable.is_some()
             && leaf_reported_authentication(rt.stored(), record.leaf_run_id.as_deref());
-        if authentication
-            && let Some(incident) = crate::unit::distributed::auth_recovery::pull_auth_incident(
-                rt,
-                &record,
-                &stored_recovery,
-            )?
+        if authentication && let Some(incident) = pull_auth_incident(rt, &record, &stored_recovery)?
         {
             if incident.recovered_at.is_some() {
                 continue;
@@ -626,7 +617,7 @@ pub fn pull_leaf_claim(
     rt: &Stored,
     run_id: &str,
 ) -> Result<Option<PullLeafClaim>, orbit_common::OrbitError> {
-    let Some(admission) = crate::app::run::claimed_leaf_admission(rt, run_id)? else {
+    let Some(admission) = claimed_leaf_admission(rt, run_id)? else {
         return Ok(None);
     };
     let claim = admission

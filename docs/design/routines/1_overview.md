@@ -22,8 +22,7 @@ related_artifacts: [ORB-10001, ORB-10021, ORB-10207, ORB-10270, ORB-10319, ORB-1
 Routines make Orbit the constellation's single scheduler. A **routine** is a durable
 YAML definition of recurring work — a cron, delivery or state trigger, a job target from the existing
 catalog, and a retry/overlap policy — living under `.orbit/routines/` as per-user
-checkout state. A stateless **`orbit clock tick`** pass, also available
-through the compatibility alias `orbit sweep`, is invoked on the configured OS schedule (one
+checkout state. A stateless **`orbit clock tick`** pass is invoked on the configured OS schedule (one
 minute by default, via launchd on macOS or a systemd timer on Linux). It fires due routines
 through the existing v2 run machinery and evaluates due auto-task definitions in-process.
 Definitions do not travel by git; `orbit workspace init` / `sync` seed shipped defaults
@@ -119,7 +118,7 @@ fragmentation this feature exists to end.
   removed fail-closed in [ORB-00374] (see [The v2 shell activity surface is removed, not sandboxed](../activity-job/4_decisions.md#the-v2-shell-activity-surface-is-removed-not-sandboxed)), and routines inherit that posture.
 - **Tick** — `orbit clock tick`, the stateless due-check pass the OS clock invokes on its
   configured cadence. It loads definitions, fires due routines, evaluates auto-task
-  definitions, records state, and exits. `orbit sweep` is a compatibility alias.
+  definitions, records state, and exits.
 - **Routine source** — a registered, active owner checkout on the host: registration
   is the whole opt-in [ORB-12236]. A replica checkout schedules only its host-local
   worktree-GC and store-GC routines; its other routines are owner-only ([2_design.md §2.1](./2_design.md#21-replica-checkouts-host-local-worktree-gc-and-store-gc)).
@@ -147,7 +146,7 @@ fragmentation this feature exists to end.
 | Local identity/catalog composition, workspace discovery, and runtime construction | `crates/orbit-cmd/src/registry/routines.rs`, `crates/orbit-cmd/src/registry/runtime/mod.rs`, `crates/orbit-registry/src/machine_identity.rs`, `crates/orbit-registry/src/workspace_registry/` | Done — [ORB-12236], [ORB-12725] |
 | Host-local scheduler state (fires, pauses) | `crates/orbit-store/src/repository/routine/mod.rs` | Done — [ORB-10021] |
 | Sweep advisory lock (flock, host-global) | `crates/orbit-core/src/unit/routine_sweep_lock.rs` | Done — [ORB-10021] |
-| `orbit clock tick` and compatibility `orbit sweep` CLI entrypoints | `crates/orbit-cli/src/command/clock/tick.rs`, `crates/orbit-cli/src/command/sweep.rs` | Done — [ORB-12237] |
+| `orbit clock tick` CLI entrypoint | `crates/orbit-cli/src/command/clock/tick.rs` | Done — [ORB-12237] |
 | `orbit routine` CLI (`list/show/pause/resume/init`) | `crates/orbit-cli/src/command/routine/` | Done — [ORB-10021] |
 | `orbit clock` CLI (`status/pause/enable/repair/set/tick`) | `crates/orbit-cli/src/command/clock/` | Done — [ORB-10720], [ORB-12237] |
 | launchd/systemd unit templates + installer | `crates/orbit-clock/assets/clock/` + `crates/orbit-clock/src/` (operations re-exported by `app::routine`; production settings read from `orbit_clock` directly, with a test-support-only `app::routine` compatibility re-export) | Done — [ORB-10021]; own crate since [ORB-22688] |

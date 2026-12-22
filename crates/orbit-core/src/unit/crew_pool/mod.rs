@@ -73,8 +73,8 @@ pub(crate) use filing_tags::{
 pub(crate) use host_os_wait::{task_host_os_wait, task_host_os_wait_with_admitted_crew};
 pub(crate) use host_provider_hold::{HostProviderHold, canonical_provider};
 pub(crate) use model_refusal::{
-    AdmissionModelAccessPass, MUSE_MODEL_REFUSAL_WINDOW_HOURS, is_muse_crew,
-    pass_workspace_muse_model_refusals, workspace_muse_model_refusals,
+    AdmissionModelAccessPass, MODEL_REFUSAL_WINDOW_HOURS, pass_workspace_model_refusals,
+    reports_model_access, workspace_model_refusals,
 };
 pub(crate) use pool::{CapturedCrewPools, PoolHost};
 pub(crate) use port::{CrewPoolDrainPort, CrewPoolExperimentPort};

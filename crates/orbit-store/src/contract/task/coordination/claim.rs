@@ -477,6 +477,19 @@ pub struct ClaimCandidateRef {
     /// `pull_request`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub landing_stop: Option<String>,
+    /// The claim whose settlement preserved this candidate, when known.
+    /// Absent on pre-change records; owner offer backfill supplies it when
+    /// offering the candidate to a subsequent run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_claim_id: Option<String>,
+    /// The machine that executed the claim that preserved this candidate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_machine_id: Option<String>,
+    /// The accepted handoff ID when this candidate was kept by a
+    /// candidate-check landing stop, so a proven repair resume links directly
+    /// to that requeue attempt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub landing_handoff_id: Option<String>,
 }
 
 impl ClaimCandidateRef {

@@ -22,7 +22,8 @@ pub(in crate::app::task) use fresh::{DerivedAnswer, admit_derived_answer, with_d
 pub(crate) use option::option_returns_blocked_task_to_backlog;
 pub use record::answer_decision_request_as_human;
 pub(crate) use record::{
-    answer_decision_request_as_human_with_commit_hook, answer_final_recovery_triage_as_resident,
+    answer_decision_request_as_human_admitted, answer_decision_request_as_human_with_commit_hook,
+    answer_final_recovery_triage_as_resident,
 };
 pub(crate) use resident::resident_triage_refusal;
 

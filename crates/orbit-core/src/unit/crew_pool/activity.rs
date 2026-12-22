@@ -9,15 +9,21 @@ use orbit_types::workflow::{
     RunStateUpdate,
 };
 use serde_json::Value;
+use std::collections::BTreeSet;
 
 use super::CrewPoolDrainPort;
 use super::candidate::{
     configured_complexity_pool, inspection_capable_default_crew, inspection_capable_pool,
 };
 use super::draw::{complexity_crews_key, draw_crew_pool, permitted_candidates, sole_candidate};
+use super::model_refusal::{
+    ModelRefusals, host_model_refusals, model_access_hold, reports_model_access,
+};
 use super::purpose::{activity_fallback_tier, purpose_pool_candidates};
+use crate::app::port::JobDrain;
 use crate::app::task;
 use crate::app::task::CrewCandidate;
+use crate::app::task::pilot::pilot_partition_draw;
 use crate::runtime::Host;
 use crate::runtime::Run;
 use crate::runtime::Stored;
@@ -31,7 +37,10 @@ use crate::unit::crew_pool::HostProviderHold;
 /// earlier runs froze theirs under.
 ///
 /// The first dispatch draws over the enabled members this run's
-/// `allowed_crews` permits, then skips the crews at one of this host's
+/// `allowed_crews` permits. Members whose exact model the provider refused
+/// on this host and account within the refusal window drop out, and with none
+/// left the draw fails with the typed model-access hold: such a crew cannot
+/// answer. It then skips the crews at one of this host's
 /// provider limits and the crews under a provider hold while another
 /// member is left, as [`purpose_activity_crew`] does. When every
 /// member is limited or held, the draw keeps them all and its source
@@ -46,12 +55,17 @@ pub(crate) fn final_recovery_crew(
 ) -> Result<Crew, OrbitError> {
     let source = FINAL_RECOVERY_CREWS_CONFIG_KEY;
     let now = Utc::now();
-    // Holds are read only for a draw this run has not frozen yet.
-    let holds = if frozen_activity_draw(rt.stored(), input, FINAL_RECOVERY_CREWS_KEY)?.is_some() {
-        Vec::new()
-    } else {
-        crate::app::port::JobDrain(rt).host_provider_holds(now)
-    };
+    // Holds and refusals are read only for a draw this run has not frozen
+    // yet, and before the run-state write transaction.
+    let (holds, refusals) =
+        if frozen_activity_draw(rt.stored(), input, FINAL_RECOVERY_CREWS_KEY)?.is_some() {
+            (Vec::new(), ModelRefusals::default())
+        } else {
+            (
+                JobDrain(rt).host_provider_holds(now),
+                final_recovery_model_refusals(rt.host(), now)?,
+            )
+        };
     frozen_activity_crew(
         rt.host(),
         input,
@@ -60,7 +74,9 @@ pub(crate) fn final_recovery_crew(
             let candidates = final_recovery_candidates(rt.host())?;
             let candidates = permitted_candidates(candidates, source, allowlist)?;
             let (candidates, pool_source) =
-                provider_unlimited_candidates(rt.host(), candidates, source.to_string(), now);
+                accessible_model_candidates(candidates, source.to_string(), &refusals)?;
+            let (candidates, pool_source) =
+                provider_unlimited_candidates(rt.host(), candidates, pool_source, now);
             let (candidates, pool_source) =
                 skip_held_candidates(candidates, pool_source, &holds, now);
             Ok(draw_crew_pool(rt.host(), candidates, &pool_source, random)?.into_activity_draw())
@@ -102,7 +118,7 @@ pub(crate) fn complexity_pool_activity_crew(
     let holds = if frozen_activity_draw(rt.stored(), input, &key)?.is_some() {
         Vec::new()
     } else {
-        crate::app::port::JobDrain(rt).host_provider_holds(now)
+        JobDrain(rt).host_provider_holds(now)
     };
     frozen_activity_crew(rt.host(), input, &key, &mut |allowlist| {
         let (candidates, source) =
@@ -147,7 +163,7 @@ pub(crate) fn purpose_activity_crew(
     let holds = if frozen {
         Vec::new()
     } else {
-        crate::app::port::JobDrain(rt).host_provider_holds(now)
+        JobDrain(rt).host_provider_holds(now)
     };
     let crew = frozen_activity_crew(rt.host(), input, key, &mut |allowlist| {
         let (candidates, source) =
@@ -161,8 +177,7 @@ pub(crate) fn purpose_activity_crew(
     if purpose == CrewPurpose::TaskPilot
         && let Some(family) = frozen_activity_draw(rt.stored(), input, key)?
         && let Some(choice) = family.auto_effort.clone()
-        && let Some((partition_key, draw)) =
-            crate::app::task::pilot::pilot_partition_draw(rt, input, &family, &choice)
+        && let Some((partition_key, draw)) = pilot_partition_draw(rt, input, &family, &choice)
     {
         return frozen_activity_crew(rt.host(), input, &partition_key, &mut |_| Ok(draw.clone()));
     }
@@ -361,7 +376,7 @@ fn provider_unlimited_candidates(
 /// configuration problem itself. A pool that still has a crew the hold
 /// does not cover returns `None`, and the draw skips the held crews.
 pub(crate) fn task_pilot_provider_withhold(rt: &Run, now: DateTime<Utc>) -> Option<String> {
-    let holds = crate::app::port::JobDrain(rt).host_provider_holds(now);
+    let holds = JobDrain(rt).host_provider_holds(now);
     if holds.is_empty() {
         return None;
     }
@@ -424,6 +439,58 @@ fn final_recovery_candidates(rt: &Host) -> Result<Vec<CrewCandidate>, OrbitError
         )));
     }
     Ok(candidates)
+}
+
+/// The refusals a final-recovery draw respects. The scan reads run history
+/// only when a member runs on a provider that reports refusals, and an
+/// unreadable history does not stop the recovery.
+fn final_recovery_model_refusals(
+    rt: &Host,
+    now: DateTime<Utc>,
+) -> Result<ModelRefusals, OrbitError> {
+    if !final_recovery_candidates(rt)?
+        .iter()
+        .any(|candidate| reports_model_access(&candidate.crew))
+    {
+        return Ok(ModelRefusals::default());
+    }
+    Ok(
+        host_model_refusals(rt.stored(), now).unwrap_or_else(|error| {
+            tracing::warn!(
+                "could not read this host's model-access evidence; drawing the final-recovery crew \
+             without it: {error}"
+            );
+            ModelRefusals::default()
+        }),
+    )
+}
+
+/// `candidates` without the crews whose exact model was refused, with
+/// `source` naming those models. With no crew left this is the typed
+/// model-access hold.
+fn accessible_model_candidates(
+    candidates: Vec<CrewCandidate>,
+    source: String,
+    refusals: &ModelRefusals,
+) -> Result<(Vec<CrewCandidate>, String), OrbitError> {
+    let (refused, accessible): (Vec<_>, Vec<_>) = candidates
+        .into_iter()
+        .partition(|candidate| refusals.rejects_crew_model(&candidate.crew));
+    if refused.is_empty() {
+        return Ok((accessible, source));
+    }
+    let models = refused
+        .into_iter()
+        .map(|candidate| candidate.crew.assignment.model)
+        .collect::<BTreeSet<_>>();
+    if accessible.is_empty() {
+        return Err(model_access_hold(&models));
+    }
+    let models = models.into_iter().collect::<Vec<_>>().join(", ");
+    Ok((
+        accessible,
+        format!("{source}; provider refused access to {models}"),
+    ))
 }
 
 /// The executing run a frozen activity draw belongs to. Dispatch supplies it

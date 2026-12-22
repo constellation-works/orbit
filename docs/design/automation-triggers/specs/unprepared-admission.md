@@ -172,17 +172,41 @@ Where it appears:
 2. **The write.** A task write that leaves a task in `backlog` with no footprint returns the
    `missing_context_files` message and fix as its warning, as it does today with the
    run-alone wording.
-3. **The drain.** `orbit run readiness`, `GET /api/workflows/auto/readiness` and the Drain
-   card report `pilot: off` and the unprepared backlog tasks it would admit. A drain with
-   more than one slot prints one line at start: "Task pilot is off: backlog tasks with no
-   context files run beside other work without file locks."
+3. **The drain.** The readiness payload carries
+   `task_pilot: {state: "off", unprepared: {total, tasks: [{task_id, gaps}]}}` while the
+   pilot is off, and `GET /api/workflows/auto/readiness` serves that block; `orbit run
+   readiness --json` preserves it unchanged, with `tasks` bounded by the readiness
+   limit. Plain `orbit run readiness` text instead prints a heading carrying the
+   total — tasks with no context files run beside other work without file locks, and
+   tasks with selectors keep their file locks — and one bounded line per unprepared
+   backlog task whose readiness the waiver covers — task id and its waived gaps —
+   then `and N more; use --limit N` when the limit cuts the list. The Drain card reads
+   only `state` and `unprepared.total`: it shows the compact status
+   `Task pilot off: N unprepared.` when the count is positive and `Task pilot off.`
+   when it is zero, with the waiver sentence (`The pilot-off waiver applies to N
+   unprepared backlog tasks.`) and the lock policy (`Tasks with no context files run
+   beside other work without file locks; tasks with selectors keep their file locks.`) behind its
+   **Details** disclosure — at zero the disclosure carries only the lock policy —
+   and never lists task ids or gaps. On a
+   replica checkout the readiness payload omits the `task_pilot` block — its owner
+   orders and prepares its work — so neither the CLI readiness output nor the Drain
+   card shows a pilot-off note there. A local drain with more than one slot prints one
+   line at start while the pilot is off: "Task pilot is off: backlog tasks with no
+   context files run beside other work without file locks." A pull drain never emits
+   that line.
 4. **The switch.** `orbit routine disable` on the last enabled preparation routine prints
    what changes for admission, and `orbit routine enable` prints that the footprint and
    complexity rules apply again. The dashboard toggle API and MCP `orbit.routine.control`
    toggle include `task_pilot: "off"` or `"on"` only when the edit switches that state.
 5. **The record.** When a drain admits a task under this rule, the task history gains one
-   `admitted_unprepared` entry with the drain run id and the gaps that were waived. After a
-   landing conflict, this entry shows that the task ran without a lock.
+   `admitted_unprepared` entry with the drain run id and the gaps that were waived. The
+   entry records which readiness gaps the local drain waived; it is admission history, not
+   evidence of a lock or reservation. A complexity-only entry (`waived:
+   ["unassessed_complexity"]`) therefore does not show that the task ran without a lock:
+   a task that declares `context_files` keeps its effective locks while only its complexity
+   gate is waived, and an overlapping task is deferred behind it. Only an entry whose
+   waived gaps include `missing_context_files` concerns a task that held no file lock for
+   want of selectors.
 
 ## 4. Implementation slices
 
@@ -222,8 +246,8 @@ Two slices. The second depends on the first.
 - **Each checkout reads its own definitions.** Routine definitions are per checkout and not
   synced, so two checkouts of one workspace can disagree about whether the pilot is off.
 - **The cost is not measured.** No host here runs with the pilot off. Slice 1 lands the
-  `admitted_unprepared` entry so the first workspace that does can count unlocked
-  admissions against landing conflicts.
+  `admitted_unprepared` entry so the first workspace that does can count admissions by
+  waived gap against landing conflicts.
 
 ## Task References
 

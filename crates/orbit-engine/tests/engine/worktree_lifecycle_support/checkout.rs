@@ -224,6 +224,164 @@ pub(super) fn worktree_setup_refuses_a_checkout_with_unreadable_status_and_keeps
     assert_eq!(read(&admin_head), "not a ref\n", "{message}");
 }
 
+/// A `worktree add` timeout with an over-limit registration inventory keeps
+/// the typed add timeout, reports registration as inconclusive with the
+/// capture-limit cause, and leaves the checkout in place with no
+/// owned-worktree cleanup. The same timeout with a complete inventory keeps
+/// the existing verified-cause recovery.
+#[cfg(unix)]
+pub(super) fn worktree_setup_timeout_over_limit_inventory_is_inconclusive() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (fixture, host) = Fixture::hosted();
+
+    let listing = crate::git_test_support::command()
+        .args(["worktree", "list", "--porcelain", "-z"])
+        .current_dir(&fixture.repo)
+        .output()
+        .expect("fixture worktree listing");
+    assert!(listing.status.success());
+    assert!(
+        listing.stdout.len() > 100,
+        "fixture listing unexpectedly small: {}",
+        listing.stdout.len()
+    );
+
+    // Shadow `git` with a wrapper that performs the real `worktree add` and
+    // then sleeps past the timeout, so the supervisor reports `timed_out`
+    // with the checkout already registered.
+    let old_path = std::env::var_os("PATH").expect("PATH is set");
+    let real_git = std::env::split_paths(&old_path)
+        .map(|dir| dir.join("git"))
+        .find(|candidate| {
+            candidate.is_file()
+                && std::fs::metadata(candidate)
+                    .is_ok_and(|metadata| metadata.permissions().mode() & 0o111 != 0)
+        })
+        .expect("a git executable on PATH");
+    let bin = fixture.root.path().join("git-timeout-stub");
+    fs::create_dir_all(&bin).unwrap();
+    let script = format!(
+        "#!/bin/sh\ncase \" $* \" in\n  *' worktree add '*) \"{}\" \"$@\"; exec sleep 30;;\nesac\nexec \"{}\" \"$@\"\n",
+        real_git.display(),
+        real_git.display()
+    );
+    fs::write(bin.join("git"), &script).unwrap();
+    fs::set_permissions(bin.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+    let mut paths = vec![bin];
+    paths.extend(std::env::split_paths(&old_path));
+    // SAFETY: `worktree_contracts_2` runs in an isolated `--test-threads=1`
+    // child process, so no concurrent thread reads `PATH` while updating it.
+    unsafe { std::env::set_var("PATH", std::env::join_paths(paths).unwrap()) };
+
+    let timeout_input = |task_id: &str, run_id: &str| {
+        let mut input = setup_input(&[task_id], run_id);
+        input["git_timeouts"] = json!({ "worktree_add": 1000 });
+        input
+    };
+
+    // Over-limit inventory: recovery cannot verify registration.
+    {
+        let over_limit = (listing.stdout.len() - 1).to_string();
+        let _limit = orbit_common::test_env::scoped([(
+            "ORBIT_EXEC_OUTPUT_CAPTURE_LIMIT_BYTES",
+            Some(over_limit.as_str()),
+        )]);
+        host.add_task("T-TIMEOUT-INCONCLUSIVE", TaskStatus::Backlog);
+        let before = registered_worktrees(&fixture.repo);
+        let error = action(
+            &host,
+            "worktree_setup",
+            &timeout_input("T-TIMEOUT-INCONCLUSIVE", "jrun-timeout-inconclusive"),
+        )
+        .expect_err("a timed-out add with over-limit inventory must fail");
+        let message = error.to_string();
+        assert!(
+            matches!(
+                error,
+                OrbitError::ExecutionTimeout {
+                    timeout_ms: 1000,
+                    ..
+                }
+            ),
+            "the typed add timeout survives inconclusive registration: {error:?}"
+        );
+        for fragment in [
+            "timed out",
+            "worktree add",
+            "registration is inconclusive",
+            "capture limit",
+            "inconclusive",
+            "without owned-worktree cleanup",
+        ] {
+            assert!(
+                message.contains(fragment),
+                "inconclusive recovery must name {fragment}: {message}"
+            );
+        }
+        assert!(
+            !message.contains("registered=false") && !message.contains("before registration"),
+            "inconclusive recovery must not assert an unverified outcome: {message}"
+        );
+        assert!(
+            !message.contains("removed incomplete"),
+            "inconclusive recovery must run no owned-worktree cleanup: {message}"
+        );
+        assert!(
+            host.admitted().is_empty(),
+            "a timed-out setup admits no task"
+        );
+        let after = registered_worktrees(&fixture.repo);
+        assert_eq!(
+            after.len(),
+            before.len() + 1,
+            "inconclusive registration preserves the checkout: {after:?}"
+        );
+        let added: Vec<_> = after.iter().filter(|path| !before.contains(path)).collect();
+        assert_eq!(added.len(), 1, "{after:?}");
+        assert!(added[0].exists(), "the timed-out checkout stays on disk");
+        assert_eq!(head(added[0]), head(&fixture.repo));
+    }
+
+    // Complete inventory control: the same timeout keeps verified-cause recovery.
+    host.add_task("T-TIMEOUT-COMPLETE", TaskStatus::Backlog);
+    let before = registered_worktrees(&fixture.repo);
+    let error = action(
+        &host,
+        "worktree_setup",
+        &timeout_input("T-TIMEOUT-COMPLETE", "jrun-timeout-complete"),
+    )
+    .expect_err("a timed-out add with complete inventory must fail");
+    let message = error.to_string();
+    assert!(
+        matches!(
+            error,
+            OrbitError::ExecutionTimeout {
+                timeout_ms: 1000,
+                ..
+            }
+        ),
+        "the typed add timeout survives complete registration: {error:?}"
+    );
+    assert!(
+        !message.contains("inconclusive"),
+        "complete inventory must not report inconclusive registration: {message}"
+    );
+    assert!(
+        message.contains("leaving checkout") && message.contains("usable attached branch"),
+        "complete recovery keeps its verified-cause evidence: {message}"
+    );
+    let after = registered_worktrees(&fixture.repo);
+    assert_eq!(
+        after.len(),
+        before.len() + 1,
+        "complete recovery preserves the checkout: {after:?}"
+    );
+    // SAFETY: same isolated `--test-threads=1` child process after `action`
+    // returns; no concurrent thread reads `PATH` while restoring it.
+    unsafe { std::env::set_var("PATH", old_path) };
+}
+
 /// `origin/main` and `main` name one local landing branch. Setup's pre-check
 /// and `merge_batch_worktree_into_base` both inspect the linked checkout that
 /// holds it, including when the primary checkout is a different dirty tree.

@@ -18,7 +18,10 @@ use orbit_types::workflow::{
 };
 use serde_json::Value;
 
+use crate::app::port::TagInstructionExperiment;
+use crate::app::run::current_claimed_leaf;
 use crate::app::task;
+use crate::app::task::resolve_pilot_note_at;
 use crate::runtime::Base;
 use crate::runtime::Run;
 use crate::runtime::run_input::singular_task_id_from_input;
@@ -192,8 +195,7 @@ pub(crate) fn pilot_notes_for_activity(
     let mut applied = Vec::new();
     let mut records = Vec::new();
     for (label, path) in settings.entries() {
-        match crate::app::task::resolve_pilot_note_at(&rt.paths().repo_root, &revision, label, path)
-        {
+        match resolve_pilot_note_at(&rt.paths().repo_root, &revision, label, path) {
             Ok(note) => {
                 records.push(note.audit_record());
                 applied.push(note);
@@ -240,8 +242,11 @@ pub(crate) fn tag_instructions_for_activity(
         }
     }
     .map_err(TagInstructionFailure::Refused)?;
-    let overlays = crate::app::port::TagInstructionExperiment(rt)
-        .tag_instruction_experiment_overlays(run_id, activity_name, input)?;
+    let overlays = TagInstructionExperiment(rt).tag_instruction_experiment_overlays(
+        run_id,
+        activity_name,
+        input,
+    )?;
     with_experiment_instructions(selected, &overlays, role)
 }
 
@@ -358,7 +363,7 @@ pub(crate) fn claimed_tag_instructions(rt: &Run) -> Option<CapturedTagInstructio
     if !rt.base().role().is_worker() {
         return None;
     }
-    let captured = crate::app::run::current_claimed_leaf(rt).map(|leaf| {
+    let captured = current_claimed_leaf(rt).map(|leaf| {
         leaf.admission
             .receipt
             .and_then(|receipt| receipt.tag_instructions)

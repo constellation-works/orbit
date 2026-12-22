@@ -1,5 +1,9 @@
 //! Final recovery preserves a timed-out owner publication for external settlement.
 
+#[path = "published_settlement/close_skip_evidence.rs"]
+mod close_skip_evidence;
+#[path = "published_settlement/close_skip_fixture.rs"]
+mod close_skip_fixture;
 #[path = "published_settlement/completion_wait.rs"]
 mod completion_wait;
 
@@ -16,7 +20,18 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use super::*;
+use close_skip_evidence::{
+    an_empty_policy_holds_settlement_on_every_reported_check,
+    an_empty_policy_refuses_to_settle_past_an_unnamed_or_blank_check,
+    close_skip_recovery_fails_closed_on_invalid_timelines_identities_and_reruns,
+    existing_review_candidate_decision_hold_and_owed_check_gates_stay_enforced,
+    scribe_1337_settles_once_across_authenticated_close_only_skips,
+    scribe_1343_stays_held_without_macos_proof_and_deduplicates_sweeps,
+    scribe_1359_settles_across_close_skips_stamped_completed_before_started,
+    unreported_checks_from_apply_configured_gates_are_not_overwritten,
+};
 use completion_wait::{
+    a_base_moved_before_the_operator_merge_leaves_it_retryable,
     a_lost_operator_merge_reply_reconciles_without_a_second_request,
     a_quota_refused_operator_merge_is_unsent_and_retryable,
     an_unsent_operator_merge_can_be_retried,
@@ -74,7 +89,7 @@ fn requeued_publisher() -> Fixture {
     state.completion_deadlines.insert("17".into(), 1);
     orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &state).unwrap();
     let failure = execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(&f.runtime),
+        &orbit_core::test_support::EngineHost::new(&f.runtime).with_run_id(&f.source.run_id),
         "pr_complete",
         &json!({}),
         &json!({"job_run_id":f.source.run_id,"completed_task_ids":[f.task],
@@ -519,9 +534,18 @@ crate::scenario_table!(
     a_lost_operator_merge_reply_reconciles_without_a_second_request,
     an_unsent_operator_merge_can_be_retried,
     a_quota_refused_operator_merge_is_unsent_and_retryable,
+    a_base_moved_before_the_operator_merge_leaves_it_retryable,
     the_owner_recovers_a_dead_completion_only_from_verified_landing_evidence,
+    scribe_1337_settles_once_across_authenticated_close_only_skips,
+    scribe_1343_stays_held_without_macos_proof_and_deduplicates_sweeps,
+    scribe_1359_settles_across_close_skips_stamped_completed_before_started,
+    close_skip_recovery_fails_closed_on_invalid_timelines_identities_and_reruns,
+    existing_review_candidate_decision_hold_and_owed_check_gates_stay_enforced,
     preserved_backlog_with_a_shortfall_stays_queued_with_a_usable_remedy,
     requeued_publication_requires_the_exact_forge_identity,
     requeued_publication_keeps_its_lifecycle_and_completion_guards,
-    changes_during_forge_lookup_refuse_the_settlement_write
+    changes_during_forge_lookup_refuse_the_settlement_write,
+    an_empty_policy_holds_settlement_on_every_reported_check,
+    an_empty_policy_refuses_to_settle_past_an_unnamed_or_blank_check,
+    unreported_checks_from_apply_configured_gates_are_not_overwritten
 );

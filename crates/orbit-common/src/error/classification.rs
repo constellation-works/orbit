@@ -2,12 +2,17 @@ use std::path::Path;
 
 use super::{
     ArtifactOrigin, BoundWorkspace, BoundWorkspaceRemedy, ClaimRefusalKind, DecisionRefusalCode,
-    ForceOverridableKind, ForceOverridableRefusal, ForgePushHoldFailure, FrictionNotLocal,
-    HostRegistryCode, NotFoundKind, NoticeRefusalCode, OrbitError, PrivateVcsFailure,
-    RemoteToolCode, ResidentCheckpointRefused, RunBindingRefusalCode, SourceRepairAuthorityRefusal,
-    SourceRepairRunStateRefusal, SqliteContention, StorageLayer, TaskPilotRefusalCode,
-    UnknownWorkspaceSelector, WorkflowEvidenceUnavailable, WorkspaceClaimHeld,
+    FileLockTimeout, ForceOverridableKind, ForceOverridableRefusal, ForgePushHoldFailure,
+    FrictionNotLocal, HostRegistryCode, NotFoundKind, NoticeRefusalCode, OrbitError,
+    PrivateVcsFailure, RemoteToolCode, ResidentCheckpointRefused, RunBindingRefusalCode,
+    SourceRepairAuthorityRefusal, SourceRepairRunStateRefusal, SqliteContention, StorageLayer,
+    TaskPilotRefusalCode, UnknownWorkspaceSelector, WorkflowEvidenceUnavailable,
+    WorkspaceClaimHeld, is_readonly_or_access_error, write_access_error_message,
 };
+
+/// The wire code of [`OrbitError::OutcomeUnknown`]: a call that may or may
+/// not have run, whose answer was lost.
+pub const OUTCOME_UNKNOWN_ERROR_CODE: &str = "outcome_unknown";
 
 /// The JSON-RPC invalid-params code. An owner whose internal drain
 /// registry predates an operation answers it with this code.
@@ -92,6 +97,8 @@ impl OrbitError {
             OrbitError::NoticeRefused { code, .. } => code.as_str(),
             OrbitError::TaskPilotRefused { code, .. } => code.as_str(),
             OrbitError::RunBindingRefused { code, .. } => code.as_str(),
+            OrbitError::CallKeyClaimed { reused: true, .. } => "call_key_reused",
+            OrbitError::CallKeyClaimed { reused: false, .. } => "call_key_mismatch",
             OrbitError::HostRegistry { code, .. } => code.as_str(),
             OrbitError::PluginDisabledInWorkspace { .. } => "plugin_disabled_in_workspace",
             OrbitError::PluginDisabledOnHost { .. } => "plugin_disabled_on_host",
@@ -143,7 +150,7 @@ impl OrbitError {
             OrbitError::UnsupportedAgentProvider(_) => "unsupported_provider",
             OrbitError::OwnerUnavailable(_) => "owner_unavailable",
             OrbitError::OwnerNegotiation(_) => "owner_negotiation",
-            OrbitError::OutcomeUnknown { .. } => "outcome_unknown",
+            OrbitError::OutcomeUnknown { .. } => OUTCOME_UNKNOWN_ERROR_CODE,
             OrbitError::RemoteTool { code, .. } => code.as_str(),
             OrbitError::DeliveryRefused { refusal, .. } => refusal.error_code(),
             OrbitError::ProviderModelAccessHold(_) => {
@@ -152,12 +159,14 @@ impl OrbitError {
             OrbitError::WorktreeMetadataUnavailable(_)
             | OrbitError::Execution(_)
             | OrbitError::FootprintUnavailable(_)
+            | OrbitError::SourceInspectionFetchTimeout(_)
             | OrbitError::UpgradeAdmissionRefused(_)
             | OrbitError::PrivateVcs(_)
             | OrbitError::ForgeUnavailable(_)
             | OrbitError::WorkflowEvidenceUnavailable(_)
             | OrbitError::ExecutionTimeout { .. }
-            | OrbitError::GitDeadlineExhausted => "execution_failed",
+            | OrbitError::GitDeadlineExhausted
+            | OrbitError::PrReaderStatusOnly => "execution_failed",
             OrbitError::ProcessTimeout { .. } => "process_timeout",
             OrbitError::TaskBundleCorrupt { .. } => "task_bundle_corrupt",
             OrbitError::Store(_) | OrbitError::StoreWritableOpenOwed(_) => "store_error",
@@ -345,6 +354,9 @@ impl OrbitError {
             }
             Self::FootprintUnavailable(_) => {
                 Some(orbit_types::workflow::StepFailureCode::FootprintUnavailable)
+            }
+            Self::SourceInspectionFetchTimeout(_) => {
+                Some(orbit_types::workflow::StepFailureCode::SourceInspectionFetchTimeout)
             }
             Self::InspectionCrewUnavailable(_) => {
                 Some(orbit_types::workflow::StepFailureCode::InspectionCrewUnavailable)
@@ -624,7 +636,7 @@ impl OrbitError {
     }
 
     /// Return the timed-out lock's structured evidence without parsing the diagnostic.
-    pub fn file_lock_timeout(&self) -> Option<&crate::fs::io::FileLockTimeout> {
+    pub fn file_lock_timeout(&self) -> Option<&FileLockTimeout> {
         match self {
             Self::FileLockTimeout(timeout) => Some(timeout),
             _ => None,
@@ -696,7 +708,7 @@ impl OrbitError {
     /// to `linux_bwrap_write_grant_diagnostic`. Other I/O stays a bare
     /// [`Self::Io`] so read and capacity failures keep their existing text.
     pub fn from_write_io(path: &Path, err: std::io::Error) -> Self {
-        match crate::fs::io::write_access_error_message(path, &err) {
+        match write_access_error_message(path, &err) {
             Some(message) => Self::StorageAccessDenied {
                 layer: StorageLayer::Io,
                 message,
@@ -719,11 +731,7 @@ impl OrbitError {
         err: &std::io::Error,
         message: impl Into<String>,
     ) -> Self {
-        Self::storage(
-            layer,
-            crate::fs::io::is_readonly_or_access_error(err),
-            message,
-        )
+        Self::storage(layer, is_readonly_or_access_error(err), message)
     }
 
     /// A `layer` failure described by `message`, carried as

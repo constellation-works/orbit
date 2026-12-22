@@ -3,6 +3,8 @@
 //! the audit rows and secret store read back. The client is this test
 //! process, anchored by ancestry so no agent sandbox is needed.
 
+mod call_key;
+
 use orbit_common::OrbitError;
 use orbit_common::process::ancestry::process_start_key;
 use orbit_common::test_env::ScopedEnv;
@@ -20,17 +22,26 @@ use std::time::Duration;
 use tempfile::TempDir;
 
 use crate::adapter::command::dispatch::brokered::RunDispatch;
+use crate::adapter::command::dispatch::execute::ToolDispatchOutcome;
 use crate::adapter::command::dispatch::execute::ToolEntryPoint;
+use crate::adapter::command::{
+    ToolCommandCall, execute_tool_command_dispatch,
+    execute_tool_command_dispatch_with_session_context,
+    execute_tool_command_dispatch_with_session_context_and_env,
+};
+use crate::app::audit::list_audit_events;
 use crate::app::plugin::{
     PluginAddOptions, PluginEnableOptions, enable_plugin, install_plugin, set_plugin_secret,
 };
 use crate::app::resident;
 use crate::app::task;
+use crate::app::task::TaskAddParams;
 use crate::runtime::Run;
 use crate::runtime::plugin::broker::{
     BROKERED_RESIDENT_SHIP_TOOL, BrokerDispatch, BrokerRequest, PeerAnchor, PluginBroker,
 };
 use crate::runtime::plugin::secrets::{PluginSecretStore, PluginSecretValue};
+use crate::runtime::run_input::ORBIT_MANAGED_RUN_CONTEXT_ENV;
 
 const RUN_ID: &str = "jrun-broker-run";
 
@@ -75,7 +86,7 @@ trait FamilyDispatch {
         &self,
         operation: &str,
         input: Value,
-    ) -> Result<crate::adapter::command::dispatch::execute::ToolDispatchOutcome, OrbitError>;
+    ) -> Result<ToolDispatchOutcome, OrbitError>;
 }
 
 impl FamilyDispatch for Run {
@@ -83,13 +94,13 @@ impl FamilyDispatch for Run {
         &self,
         operation: &str,
         input: Value,
-    ) -> Result<crate::adapter::command::dispatch::execute::ToolDispatchOutcome, OrbitError> {
+    ) -> Result<ToolDispatchOutcome, OrbitError> {
         let (tool, input) = orbit_types::tool::tool_family_call(operation, input);
         let env = orbit_common::Env::capture();
-        crate::adapter::command::execute_tool_command_dispatch_with_session_context_and_env(
+        execute_tool_command_dispatch_with_session_context_and_env(
             self,
             &env,
-            crate::adapter::command::ToolCommandCall {
+            ToolCommandCall {
                 name: &tool,
                 input,
                 agent_override: None,
@@ -161,10 +172,7 @@ impl Fixture {
             ("ORBIT_AGENT_MODEL", None),
             ("ORBIT_OPERATOR", None),
             ("ORBIT_TASK_ACTOR_KIND", None),
-            (
-                crate::runtime::run_input::ORBIT_MANAGED_RUN_CONTEXT_ENV,
-                None,
-            ),
+            (ORBIT_MANAGED_RUN_CONTEXT_ENV, None),
             (orbit_tools::plugin::ORBIT_PLUGIN_CALLBACK_ENV, None),
             (orbit_tools::plugin::ORBIT_PLUGIN_CALLBACK_FD_ENV, None),
             ("ORBIT_PLUGIN_BROKER", None),
@@ -191,6 +199,38 @@ impl Fixture {
     }
 
     fn plugin_kind(&self, name: &str, backend: &str, secrets: Option<&str>, kind: &str) {
+        self.plugin_with(
+            name,
+            backend,
+            secrets,
+            kind,
+            "execution_kind: read_only",
+            &[],
+        );
+    }
+
+    /// Install and enable a one-tool exec plugin `<name>.hello` whose tool
+    /// changes state and may be called by an agent.
+    fn mutating_plugin(&self, name: &str, backend: &str) {
+        self.plugin_with(
+            name,
+            backend,
+            None,
+            "exec",
+            "execution_kind: mutating\n      agent_callable: true",
+            &["agent_tools"],
+        );
+    }
+
+    fn plugin_with(
+        &self,
+        name: &str,
+        backend: &str,
+        secrets: Option<&str>,
+        kind: &str,
+        execution: &str,
+        grants: &[&str],
+    ) {
         let root = self
             .sources
             .join(name)
@@ -209,7 +249,7 @@ impl Fixture {
                 "schemaVersion: 2\nkind: Plugin\nmetadata:\n  name: {name}\n  version: 1.0.0\n  \
                  description: Fixture plugin.\nspec:\n  backend:\n    type: {kind}\n    command: \
                  bin/backend.sh\n  tools:\n    - name: hello\n      description: Say hello.\n      \
-                 execution_kind: read_only\n      mcp_scope: workspace\n      input_schema:\n        \
+                 {execution}\n      mcp_scope: workspace\n      input_schema:\n        \
                  type: object\n        properties:\n          subject: {{ type: string, \
                  description: Who to greet. }}\n{secrets}"
             ),
@@ -222,14 +262,22 @@ impl Fixture {
             &PluginAddOptions::default(),
         )
         .expect("install plugin");
-        enable_plugin(runtime.host(), name, &PluginEnableOptions::default())
-            .expect("enable plugin");
+        enable_plugin(
+            runtime.host(),
+            name,
+            &PluginEnableOptions {
+                grants: grants.iter().map(ToString::to_string).collect(),
+                ..PluginEnableOptions::default()
+            },
+        )
+        .expect("enable plugin");
     }
 
     /// The record the step runner builds for a sandboxed run whose activity
     /// allows `allowed`.
     fn run(&self, allowed: &[&str]) -> PluginBrokerRun {
         PluginBrokerRun {
+            envelope: orbit_engine::test_support::managed_run_envelope(RUN_ID, Some(RUN_TASK)),
             run_id: RUN_ID.to_string(),
             job_run_id: Some(RUN_ID.to_string()),
             task_id: Some(RUN_TASK.to_string()),
@@ -284,7 +332,7 @@ impl Serving {
     }
 
     fn rows(&self, tool: &str) -> Vec<AuditEvent> {
-        crate::app::audit::list_audit_events(
+        list_audit_events(
             self.runtime.stored(),
             None,
             Some(tool.to_string()),
@@ -349,6 +397,13 @@ impl Drop for RestoreOrbitMode {
 }
 
 fn serve(fixture: &Fixture, run: PluginBrokerRun) -> Serving {
+    // The host owns the stores: compose it without the address an earlier
+    // phase gave the nested caller, which would open it write-free.
+    // SAFETY: the fixture's scoped environment holds the process-wide env
+    // lock until it drops, and restores this variable when it does.
+    unsafe {
+        std::env::remove_var("ORBIT_PLUGIN_BROKER");
+    }
     let runtime = fixture.runtime();
     let dispatch = Arc::new(RunDispatch::new(runtime.clone(), run));
     let broker = PluginBroker::start(&fixture.global_root, RUN_ID, dispatch).expect("start broker");
@@ -642,8 +697,9 @@ fn a_brokered_rotation_is_stored_by_compare_and_swap_and_never_returned() {
 }
 
 /// The read-only `github.*` built-ins run on the host, with the host's `gh`
-/// config, under the same run authority as a plugin tool; every other
-/// built-in is still answered only by the nested `orbit`.
+/// config, under the same run authority as a plugin tool. A built-in that
+/// runs only in the caller is refused even when the activity allows it, and
+/// so is a read the activity does not allow.
 #[test]
 fn the_broker_runs_the_github_reads_and_refuses_every_other_builtin() {
     if crate::runtime::run_isolated_test(std::any::type_name_of_val(
@@ -660,8 +716,7 @@ fn the_broker_runs_the_github_reads_and_refuses_every_other_builtin() {
             "github.pr.state",
             "github.pr.delivery",
             "github.ref.checks",
-            "orbit.task.update",
-            "orbit.task.show",
+            "proc.spawn",
         ]),
     );
     let worktree = fixture.worktree.display().to_string();
@@ -697,9 +752,8 @@ fn the_broker_runs_the_github_reads_and_refuses_every_other_builtin() {
     }
 
     let refusals = [
-        // Allowlisted by the run, but not one of the brokered reads.
-        request("orbit.task.update", json!({}), &fixture.worktree),
-        request("orbit.task.show", json!({}), &fixture.worktree),
+        // Allowlisted by the run, but run only by the caller.
+        request("proc.spawn", json!({"program": "true"}), &fixture.worktree),
         // A brokered read the run's activity does not allow.
         request("github.pr.list", json!({}), &fixture.worktree),
         // A cwd outside the run's worktree.
@@ -722,7 +776,7 @@ fn the_broker_runs_the_github_reads_and_refuses_every_other_builtin() {
             .count(),
         2
     );
-    for tool in ["orbit.task.update", "orbit.task.show", "github.pr.list"] {
+    for tool in ["proc.spawn", "github.pr.list"] {
         let rows = serving.rows(tool);
         assert_eq!(rows.len(), 1, "{tool}");
         assert!(rows[0].brokered && rows[0].status == AuditEventStatus::Denied);
@@ -751,7 +805,7 @@ fn a_backend_answering_with_a_listener_code_is_audited_once_by_the_broker() {
     // lock until it drops, and restores this variable when it does.
     unsafe { std::env::set_var("ORBIT_PLUGIN_BROKER", serving.broker.socket_path()) };
 
-    let error = crate::adapter::command::execute_tool_command_dispatch(
+    let error = execute_tool_command_dispatch(
         &fixture.runtime(),
         "demo.hello",
         json!({}),
@@ -813,7 +867,7 @@ fn resident_cycle_run(fixture: &Fixture, runtime: &Run, rights: &[&str]) -> Plug
         "human:daniel".into(),
     )
     .expect("mandate");
-    crate::adapter::command::execute_tool_command_dispatch_with_session_context(
+    execute_tool_command_dispatch_with_session_context(
         runtime,
         "orbit.resident.grant",
         json!({"task_id": mandate, "add": rights, "workspaces": [workspace]}),
@@ -850,115 +904,6 @@ fn resident_cycle_run(fixture: &Fixture, runtime: &Run, rights: &[&str]) -> Plug
     run
 }
 
-#[test]
-fn brokered_resident_store_gc_holds_explicit_input_and_refuses_default_input() {
-    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
-        &brokered_resident_store_gc_holds_explicit_input_and_refuses_default_input,
-    )) {
-        return;
-    }
-    let fixture = Fixture::new();
-    std::fs::write(
-        fixture.workspace_root.join("config.toml"),
-        "[consensus]\nshadow = false\n",
-    )
-    .expect("consensus config");
-    let jobs_dir = fixture.global_root.join("resources/jobs");
-    std::fs::create_dir_all(&jobs_dir).expect("job catalog");
-    std::fs::write(
-        jobs_dir.join("store_gc_pipeline.yaml"),
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/assets/jobs/store_gc_pipeline.yaml"
-        )),
-    )
-    .expect("store gc job");
-    let runtime = fixture.runtime();
-    let workspace = runtime.base().workspace_id().expect("workspace");
-    let mut cycle = resident_cycle_run(&fixture, &runtime, &["jobs"]);
-    cycle.workspace = Some(workspace.clone());
-    cycle.allowed_tools = Vec::new();
-    cycle.tool_deny_policy = Some(orbit_types::workflow::ActivityToolDenyPolicy {
-        activity: "resident_cycle".to_string(),
-        disallow_list: vec!["orbit.command.exec".to_string()],
-    });
-    let serving = serve(&fixture, cycle);
-    let cwd = std::env::current_dir()
-        .and_then(std::fs::canonicalize)
-        .expect("cwd");
-    let consensus = json!({
-        "reason": "Reclaim store space",
-        "evidence": ["store usage"],
-        "undo": "Restore from backup"
-    });
-    let call = |input: Value| serving.call(request("orbit.pipeline.invoke", input, &cwd));
-    let refused = call(
-        json!({"job_name": "store_gc_pipeline", "workspace": workspace,
-        "default_input": true, "consensus": consensus}),
-    );
-    assert_eq!(
-        refused["error"]["code"], "plugin_broker_refused",
-        "{refused}"
-    );
-    assert!(
-        refused.to_string().contains("orbit.routine.control"),
-        "{refused}"
-    );
-    assert!(refused.to_string().contains("operator"), "{refused}");
-    let held = call(
-        json!({"job_name": "store_gc_pipeline", "workspace": workspace,
-        "input": {}, "consensus": consensus}),
-    );
-    assert!(held.to_string().contains("consensus_held"), "{held}");
-    let requests = task::list_decision_requests(
-        &serving.runtime,
-        Some(orbit_types::task::DecisionGate::ConsensusCall),
-        None,
-        false,
-    )
-    .expect("decision requests");
-    assert_eq!(requests.len(), 1, "{requests:?}");
-    let record = requests[0].consensus_call.as_deref().expect("held call");
-    assert_eq!(record.operation, "orbit.pipeline.invoke");
-    assert_eq!(record.input["input"], json!({}));
-    assert_eq!(
-        record.route.list,
-        orbit_types::workflow::ConsensusList::LeaderApproval
-    );
-
-    for job in ["resident_cycle_pipeline", "workspace_auto_pipeline"] {
-        let denied = call(json!({"job_name": job, "workspace": workspace, "input": {}}));
-        assert!(
-            denied.to_string().contains("resident_tool_refused"),
-            "{denied}"
-        );
-    }
-    let outside =
-        call(json!({"job_name": "store_gc_pipeline", "workspace": "outside-grant", "input": {}}));
-    assert_eq!(outside["ok"], false, "{outside}");
-    assert!(!outside.to_string().contains("consensus_held"), "{outside}");
-
-    let mut no_jobs = resident_cycle_run(&fixture, &runtime, &["promote"]);
-    no_jobs.workspace = Some(workspace.clone());
-    no_jobs.allowed_tools = Vec::new();
-    no_jobs.tool_deny_policy = Some(orbit_types::workflow::ActivityToolDenyPolicy {
-        activity: "resident_cycle".to_string(),
-        disallow_list: vec!["orbit.command.exec".to_string()],
-    });
-    let no_jobs = serve(&fixture, no_jobs);
-    let denied = no_jobs.call(request(
-        "orbit.pipeline.invoke",
-        json!({
-            "job_name": "store_gc_pipeline", "workspace": workspace, "input": {}
-        }),
-        &cwd,
-    ));
-    assert!(
-        denied.to_string().contains("resident_right_refused"),
-        "{denied}"
-    );
-}
-
 /// A sandboxed cycle's ship reaches the host through its broker [ORB-21968], so
 /// the leaf's worker starts beside the cycle's read-only sandbox. The broker
 /// serves a cycle's run alone, for the run it was started for, and the cycle
@@ -974,7 +919,8 @@ fn a_sandboxed_resident_ship_is_decided_by_the_cycle_guard_on_the_host() {
     let runtime = fixture.runtime();
     let ship = json!({"task_ids": ["ORB-1"], "mode": "local", "model": "codex"});
 
-    // A run that is no cycle gets no ship, whatever the request says.
+    // A run that is no cycle gets no ship, whatever the request says: its
+    // call is an ordinary one, and a ship needs operator authority.
     let serving = serve(&fixture, fixture.run(&[BROKERED_RESIDENT_SHIP_TOOL]));
     let refused = serving.call(request(
         BROKERED_RESIDENT_SHIP_TOOL,
@@ -984,7 +930,7 @@ fn a_sandboxed_resident_ship_is_decided_by_the_cycle_guard_on_the_host() {
     assert!(
         refused["error"]["message"]
             .as_str()
-            .is_some_and(|message| message.contains("only a resident cycle's run")),
+            .is_some_and(|message| message.starts_with("capability denied:")),
         "{refused}"
     );
 
@@ -997,10 +943,7 @@ fn a_sandboxed_resident_ship_is_decided_by_the_cycle_guard_on_the_host() {
     // lock until it drops, and restores these variables when it does.
     unsafe {
         std::env::set_var("ORBIT_PLUGIN_BROKER", serving.broker.socket_path());
-        std::env::set_var(
-            crate::runtime::run_input::ORBIT_MANAGED_RUN_CONTEXT_ENV,
-            "1",
-        );
+        std::env::set_var(ORBIT_MANAGED_RUN_CONTEXT_ENV, "1");
         std::env::set_var("ORBIT_RUN_ID", &cycle);
     }
     let error = runtime
@@ -1057,7 +1000,8 @@ fn a_sandboxed_resident_landing_and_completion_are_decided_on_the_host() {
     let workspace = runtime.base().workspace_id().expect("workspace id");
     let land = json!({"workspace": workspace, "task_id": "ORB-1", "model": "codex"});
 
-    // A run that is no cycle gets neither, whatever the request says.
+    // A run that is no cycle gets no landing, whatever the request says: its
+    // call is an ordinary one, and a landing needs operator authority.
     let mut not_a_cycle = fixture.run(&[BROKERED_RESIDENT_LAND_TOOL, UPDATE]);
     not_a_cycle.workspace = Some(workspace.clone());
     let refused = serve(&fixture, not_a_cycle).call(request(
@@ -1068,7 +1012,7 @@ fn a_sandboxed_resident_landing_and_completion_are_decided_on_the_host() {
     assert!(
         refused["error"]["message"]
             .as_str()
-            .is_some_and(|message| message.contains("only a resident cycle's run")),
+            .is_some_and(|message| message.starts_with("capability denied:")),
         "{refused}"
     );
 
@@ -1089,7 +1033,7 @@ fn a_sandboxed_resident_landing_and_completion_are_decided_on_the_host() {
     let merging_run = merging.job_run_id.clone().expect("cycle run");
     let delivered = task::add_task(
         &runtime,
-        crate::app::task::TaskAddParams {
+        TaskAddParams {
             title: "Delivered".into(),
             status: Some(orbit_types::task::TaskStatus::Review),
             ..Default::default()
@@ -1104,10 +1048,7 @@ fn a_sandboxed_resident_landing_and_completion_are_decided_on_the_host() {
     // until it drops, and restores these variables when it does.
     unsafe {
         std::env::set_var("ORBIT_PLUGIN_BROKER", serving.broker.socket_path());
-        std::env::set_var(
-            crate::runtime::run_input::ORBIT_MANAGED_RUN_CONTEXT_ENV,
-            "1",
-        );
+        std::env::set_var(ORBIT_MANAGED_RUN_CONTEXT_ENV, "1");
         std::env::set_var("ORBIT_RUN_ID", &run_id);
     }
 
@@ -1127,7 +1068,8 @@ fn a_sandboxed_resident_landing_and_completion_are_decided_on_the_host() {
         assert!(rows[0].brokered, "the broker carried {tool}: {rows:?}");
     }
 
-    // The broker carries no other task update.
+    // Any other task update is an ordinary call, which the host decides as
+    // the cycle would in process: a cycle hands work off by checkpoint.
     let refused = serving.call(request(
         UPDATE,
         json!({"id": "ORB-1", "status": "review", "model": "codex"}),
@@ -1138,7 +1080,7 @@ fn a_sandboxed_resident_landing_and_completion_are_decided_on_the_host() {
     assert!(
         refused["error"]["message"]
             .as_str()
-            .is_some_and(|message| message.contains("none of these")),
+            .is_some_and(|message| message.contains("resident_handoff_by_checkpoint")),
         "{refused}"
     );
 
@@ -1161,22 +1103,21 @@ fn a_sandboxed_resident_landing_and_completion_are_decided_on_the_host() {
         .to_string();
     assert!(error.contains("task_landing_refused"), "{error}");
     let env = orbit_common::Env::capture();
-    let completed =
-        crate::adapter::command::execute_tool_command_dispatch_with_session_context_and_env(
-            &runtime,
-            &env,
-            crate::adapter::command::ToolCommandCall {
-                name: UPDATE,
-                input: json!({"id": delivered, "status": "done", "execution_summary": "Delivered.",
+    let completed = execute_tool_command_dispatch_with_session_context_and_env(
+        &runtime,
+        &env,
+        ToolCommandCall {
+            name: UPDATE,
+            input: json!({"id": delivered, "status": "done", "execution_summary": "Delivered.",
                    "model": "codex"}),
-                agent_override: None,
-                model_override: None,
-                entry_point: ToolEntryPoint::Mcp,
-                session_context: orbit_types::tool::ToolSessionContext::default(),
-            },
-        )
-        .expect("the host completes the task")
-        .value;
+            agent_override: None,
+            model_override: None,
+            entry_point: ToolEntryPoint::Mcp,
+            session_context: orbit_types::tool::ToolSessionContext::default(),
+        },
+    )
+    .expect("the host completes the task")
+    .value;
     assert!(completed["resident_action_key"].is_string(), "{completed}");
     assert_eq!(
         task::get_task(runtime.stored(), &delivered)
@@ -1267,10 +1208,7 @@ fn a_sandboxed_resident_raise_creates_the_request_through_its_broker() {
     // until it drops, and restores these variables when it does.
     unsafe {
         std::env::set_var("ORBIT_PLUGIN_BROKER", serving.broker.socket_path());
-        std::env::set_var(
-            crate::runtime::run_input::ORBIT_MANAGED_RUN_CONTEXT_ENV,
-            "1",
-        );
+        std::env::set_var(ORBIT_MANAGED_RUN_CONTEXT_ENV, "1");
         std::env::set_var("ORBIT_RUN_ID", &run_id);
     }
     let restore = RestoreOrbitMode(fixture.workspace_root.clone());
@@ -1318,17 +1256,17 @@ fn a_sandboxed_resident_raise_creates_the_request_through_its_broker() {
         "nothing was written"
     );
 
-    // A run that is no cycle cannot raise through a broker.
+    // A run that is no cycle raises through its broker as an ordinary call,
+    // as it would in process: off the cycle's ledger.
     drop(restore);
     let mut not_a_cycle = fixture.run(&[RAISE]);
     not_a_cycle.workspace = Some(workspace.clone());
     let serving = serve(&fixture, not_a_cycle);
-    let refused = serving.call(request(RAISE, raise(&human_task), &fixture.worktree));
+    let raised = serving.call(request(RAISE, raise(&human_task), &fixture.worktree));
+    assert_eq!(raised["ok"], true, "{raised}");
     assert!(
-        refused["error"]["message"]
-            .as_str()
-            .is_some_and(|message| message.contains("only a resident cycle's run")),
-        "{refused}"
+        raised["output"].get("resident_action_key").is_none(),
+        "{raised}"
     );
 }
 

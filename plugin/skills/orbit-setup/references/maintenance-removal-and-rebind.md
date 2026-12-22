@@ -46,10 +46,17 @@ Choose by intent:
     pairing left stale by an older Orbit, even when the source reports
     `unchanged`.
   - It refuses to rewrite an existing publication binding or its lineage and
-    snapshots: record and remove that binding before the move, then use `orbit
-    workspace publication rebind` with a new publication ID and an empty
-    publication branch, and verify with `orbit workspace publication show
-    --json`.
+    snapshots: record and remove that binding before the move. If publication
+    was configured, after the source rebind recreate it with:
+    ```sh
+    orbit workspace publication bind \
+      --remote "<reviewed-publication-remote>" \
+      --publication-id "<new-publication-id>" \
+      --branch "<unused-publication-branch>"
+    orbit workspace publication show --json
+    ```
+    Choose a fresh ID and a branch absent from the publication repository.
+    `publication rebind` requires an existing binding and replaces its lineage.
   - Read [Publication](publication-bind.md) and [Multi-host](multi-host.md)
     before moving state between hosts.
 - **Checkout directory moved, repository unchanged:**

@@ -44,6 +44,31 @@ const TASK_PILOT_REFUSAL_CODES: &[&str] = &[
     "task_pilot_no_diff_task",
 ];
 
+/// Wire names of decision-lookup refusals in `orbit-common`, which render a
+/// refusal as the message prefix `{code}: {message}`. Unlike the markers above
+/// these match only at the start of the failure text (past the dispatch and
+/// execution wrappers the job dispatcher adds): a code quoted inside another
+/// failure's text, such as a plugin's stderr, does not make that failure a
+/// documented lookup miss.
+const DECISION_LOOKUP_NOT_FOUND_CODES: &[&str] = &["request_not_found"];
+
+/// Wire name of `DecisionRefusalCode::RequestSuperseded` in `orbit-common`,
+/// which renders a refusal as the message prefix `{code}: {message}` when a
+/// decision request was already answered or superseded. Like the
+/// decision-lookup codes it matches only at the start of the failure text
+/// (past the dispatch wrappers): a code quoted inside another failure's
+/// text, such as a plugin's stderr, does not make that failure a documented
+/// superseded-answer refusal.
+const DECISION_SUPERSEDED_CODES: &[&str] = &["request_superseded"];
+
+/// Wire name of `NoticeRefusalCode::InvalidField` in `orbit-common`, which
+/// renders a refusal as the message prefix `{code}: {message}`. Like the
+/// decision-lookup codes it matches only at the start of the failure text
+/// (past the dispatch wrappers): a code quoted inside another failure's
+/// text, such as a plugin's stderr, does not make that failure a documented
+/// notice-validation refusal.
+const NOTICE_INVALID_FIELD_CODES: &[&str] = &["notice_invalid_field"];
+
 /// Reporting surface of a bare `orbit doctor` audit row (no tool name).
 const DOCTOR_SURFACE: &str = "doctor";
 
@@ -51,6 +76,13 @@ const DOCTOR_SURFACE: &str = "doctor";
 /// recorded with `status = failure` (some surfaces translate late) still
 /// classifies as a denial so the two populations do not blur.
 const DENIAL_MARKERS: &[&str] = &["policy denied", "capability denied", "permission denied"];
+
+/// Wire prefix of `OrbitError::CapabilityRefused` in `orbit-common`, which
+/// renders as `destination capability refused: {message}`. Unlike
+/// `DENIAL_MARKERS`, match only at the start of the failure text (past the
+/// dispatch and refusal wrappers): the phrase quoted inside a validation
+/// diagnostic or another failure's text does not make that failure a denial.
+const DESTINATION_CAPABILITY_REFUSED_PREFIX: &str = "destination capability refused:";
 
 /// Reason the engine renders when a read runs past the completion deadline: the
 /// typed `CompletionBudgetExpired` hold, whose text the audit row keeps.
@@ -119,17 +151,54 @@ pub fn classify_failure(
     if is_baseline_red_hold(&message) {
         return FailureClass::Expected;
     }
-    if DENIAL_MARKERS.iter().any(|marker| message.contains(marker)) {
+    if DENIAL_MARKERS.iter().any(|marker| message.contains(marker))
+        || is_destination_capability_refusal(&message)
+    {
         return FailureClass::Denied;
     }
     if EXPECTED_FAILURE_MARKERS
         .iter()
         .any(|marker| message.contains(marker))
         || is_task_pilot_refusal(&message)
+        || is_decision_lookup_miss(&message)
+        || is_decision_superseded_refusal(&message)
+        || is_notice_invalid_field_refusal(&message)
     {
         return FailureClass::Expected;
     }
     FailureClass::Unexpected
+}
+
+/// True when the failure is a typed `OrbitError::CapabilityRefused` as the
+/// primary error: it begins with `destination capability refused:` after
+/// stripping dispatch and action-refusal wrappers (`execution failed: `,
+/// `v2 job dispatch: `, `deterministic action <name> failed: `, and
+/// `deterministic action <name> refused: `), so the phrase quoted inside a
+/// path or another failure's text does not match.
+fn is_destination_capability_refusal(message: &str) -> bool {
+    let mut rest = message.trim_start();
+    loop {
+        if rest.starts_with(DESTINATION_CAPABILITY_REFUSED_PREFIX) {
+            return true;
+        }
+        let Some(tail) =
+            strip_dispatch_wrapper(rest).or_else(|| strip_action_refusal_wrapper(rest))
+        else {
+            return false;
+        };
+        rest = tail.trim_start();
+    }
+}
+
+/// The text after a `deterministic action <name> refused: ` wrapper (with or
+/// without backticks around `<name>`), or `None` when the text does not lead
+/// with one.
+fn strip_action_refusal_wrapper(message: &str) -> Option<&str> {
+    let rest = message.strip_prefix("deterministic action ")?;
+    let (action, after_action) = rest.split_once(' ')?;
+    is_action_name(action.trim_matches('`'))
+        .then(|| after_action.strip_prefix("refused: "))
+        .flatten()
 }
 
 /// True when the message is a typed task-pilot refusal as the primary error:
@@ -141,6 +210,70 @@ fn is_task_pilot_refusal(message: &str) -> bool {
             .strip_prefix(code)
             .is_some_and(|rest| rest.starts_with(':'))
     })
+}
+
+/// True when the failure is a documented decision-lookup miss as the primary
+/// error: it begins with a lookup-miss refusal code and the `:` separator the
+/// error renders. The match is anchored at the refusal's start (past the
+/// `execution failed: `, `v2 job dispatch: ` and `deterministic action <name>
+/// failed: ` wrappers the dispatcher adds around an action's error), so a code
+/// quoted inside another failure's text does not match.
+fn is_decision_lookup_miss(message: &str) -> bool {
+    let mut rest = message.trim_start();
+    loop {
+        if DECISION_LOOKUP_NOT_FOUND_CODES.iter().any(|code| {
+            rest.strip_prefix(code)
+                .is_some_and(|tail| tail.starts_with(':'))
+        }) {
+            return true;
+        }
+        let Some(tail) = strip_dispatch_wrapper(rest) else {
+            return false;
+        };
+        rest = tail.trim_start();
+    }
+}
+
+/// True when the failure is a documented superseded-answer refusal as the
+/// primary error: it begins with the `request_superseded` code and the `:`
+/// separator the error renders. The match is anchored at the refusal's start
+/// (past the dispatch wrappers the dispatcher adds around an action's error),
+/// so a code quoted inside another failure's text does not match.
+fn is_decision_superseded_refusal(message: &str) -> bool {
+    let mut rest = message.trim_start();
+    loop {
+        if DECISION_SUPERSEDED_CODES.iter().any(|code| {
+            rest.strip_prefix(code)
+                .is_some_and(|tail| tail.starts_with(':'))
+        }) {
+            return true;
+        }
+        let Some(tail) = strip_dispatch_wrapper(rest) else {
+            return false;
+        };
+        rest = tail.trim_start();
+    }
+}
+
+/// True when the failure is a documented notice-validation refusal as the
+/// primary error: it begins with the `notice_invalid_field` code and the `:`
+/// separator the error renders. The match is anchored at the refusal's start
+/// (past the dispatch wrappers the dispatcher adds around an action's error),
+/// so a code quoted inside another failure's text does not match.
+fn is_notice_invalid_field_refusal(message: &str) -> bool {
+    let mut rest = message.trim_start();
+    loop {
+        if NOTICE_INVALID_FIELD_CODES.iter().any(|code| {
+            rest.strip_prefix(code)
+                .is_some_and(|tail| tail.starts_with(':'))
+        }) {
+            return true;
+        }
+        let Some(tail) = strip_dispatch_wrapper(rest) else {
+            return false;
+        };
+        rest = tail.trim_start();
+    }
 }
 
 // Audit rows retain the action and message, but not the typed refusal. Match
@@ -159,12 +292,99 @@ fn is_delivery_outcome(message: &str) -> bool {
         .find_map(|prefix| message.split_once(prefix).map(|(_, reason)| reason))
     }
 
-    if let Some(reason) = refusal(message, "review_gate_settle") {
+    // The reason after an `action` refusal wrapper that leads the failure
+    // text, past dispatch wrappers only (`execution failed: `,
+    // `v2 job dispatch: `, `deterministic action <name> failed: `): a
+    // wrapper quoted after another failure's own prefix, such as captured
+    // stderr in a plugin tool's diagnostic, does not lead and never matches.
+    fn anchored_refusal<'a>(message: &'a str, action: &str) -> Option<&'a str> {
+        let mut rest = message.trim_start();
+        loop {
+            if let Some(reason) = [
+                format!("deterministic action `{action}` refused: "),
+                format!("deterministic action {action} refused: "),
+            ]
+            .iter()
+            .find_map(|prefix| rest.strip_prefix(prefix.as_str()))
+            {
+                return Some(reason);
+            }
+            rest = strip_dispatch_wrapper(rest)?.trim_start();
+        }
+    }
+
+    // [ORB-39884] The review-gate wrapper must lead like the landing one
+    // below: a failed check's log excerpt inside a recorded `handoff_land`
+    // requeue can quote a non-verdict review refusal, and an unanchored
+    // lookup would return false before the anchored requeue is considered;
+    // a quoted verdict inside an unrelated failure is not primary evidence
+    // either.
+    if let Some(reason) = anchored_refusal(message, "review_gate_settle") {
         return ["reject", "incomplete"].iter().any(|verdict| {
             reason
                 .strip_prefix(&format!("review_gate_blocked: verdict {verdict}"))
                 .is_some_and(|tail| tail.is_empty() || tail.starts_with([' ', ';', '(']))
         });
+    }
+    // [ORB-39661] `handoff_land` refuses a pull request whose status check
+    // failed and, having classified the failure as the candidate's own (or
+    // the automatic repair as already spent), ends the claim so the task
+    // requeues for repair. The audit row keeps this refusal text, not a
+    // typed code. The outcome must follow the anchored refusal reason: a
+    // forge/transport fault that merely quotes the outcome stays unexpected.
+    // [ORB-39800] The refusal wrapper itself must also lead (past dispatch
+    // wrappers), so a complete refusal quoted after another failure's own
+    // prefix — a plugin tool replaying captured landing output — stays
+    // unexpected.
+    // [ORB-39801] When an owed hosted check fails before branch protection
+    // refuses the merge, `handoff_land` renders `pull request #<N>: hosted
+    // check '<name>' (failed|reports an unreadable state); the review owed it
+    // to that check` and still routes a candidate failure through
+    // `StopForRequeue`. Accept that branch only when the refusal ends with a
+    // requeue outcome so non-requeue stops and quoted outcomes in log excerpts
+    // keep their existing classification.
+    if let Some(reason) = anchored_refusal(message, "handoff_land") {
+        const CANDIDATE_OUTCOME: &str = "the owner ends the claim and returns the task to \
+             the backlog, where its next run repairs this candidate";
+        const REQUEUE_OUTCOME: &str = "the automatic repair is already spent, so the owner \
+             ends the claim and returns the task to the backlog, where its next run repairs \
+             this candidate";
+        fn is_owed_hosted_check_requeue(
+            reason: &str,
+            candidate_outcome: &str,
+            requeue_outcome: &str,
+        ) -> bool {
+            let reason = reason.trim_end();
+            let ends_with_requeue_outcome =
+                [requeue_outcome, candidate_outcome].iter().any(|outcome| {
+                    reason
+                        .strip_suffix(outcome)
+                        .is_some_and(|prefix| prefix.ends_with("; "))
+                });
+            if !ends_with_requeue_outcome {
+                return false;
+            }
+            let Some(rest) = reason.strip_prefix("handoff_land: pull request #") else {
+                return false;
+            };
+            let Some((pr_number, tail)) = rest.split_once(": hosted check '") else {
+                return false;
+            };
+            if pr_number.is_empty() || !pr_number.bytes().all(|byte| byte.is_ascii_digit()) {
+                return false;
+            }
+            [
+                "' failed; the review owed it to that check; ",
+                "' reports an unreadable state; the review owed it to that check; ",
+            ]
+            .iter()
+            .any(|marker| tail.contains(marker))
+        }
+        let is_required_check = reason.starts_with("handoff_land: pull request #")
+            && reason.contains("cannot be merged (status check")
+            && (reason.contains(CANDIDATE_OUTCOME) || reason.contains(REQUEUE_OUTCOME));
+        return is_required_check
+            || is_owed_hosted_check_requeue(reason, CANDIDATE_OUTCOME, REQUEUE_OUTCOME);
     }
     let Some(reason) = refusal(message, "pr_complete") else {
         return false;
@@ -198,7 +418,8 @@ fn is_delivery_outcome(message: &str) -> bool {
         || (reason.starts_with("pr_complete: pull request #")
             && (reason.contains("no authorized conflict repair is admitted")
                 || reason.contains("was closed without being merged")
-                || reason.contains("has no workflow run and no run of any required check")))
+                || reason.contains("has no workflow run and no run of any required check")
+                || reason.contains("cannot be merged (the pull request is still a draft)")))
 }
 
 /// True when a deterministic action's refusal is the completion-deadline hold.

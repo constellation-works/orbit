@@ -1,3 +1,7 @@
+use orbit_registry::workspace_registry::{
+    WorkspaceSelectorMatch, match_workspace_selector, workspace_forward_warning,
+};
+
 use super::{
     DecisionOwnerError, Destination, FederatedMcpHost, FromStr, HostEntry, HostRegistryCode,
     MachineQualifiedSelector, OrbitError, RoutedSession, TaskPrefixRoute, ToolSessionContext,
@@ -8,13 +12,27 @@ use super::{
     rewrite_decision_raise_host, unknown_task_prefix, workspace_selector,
 };
 
+/// The selector a host lists for a `--host <host> --workspace <selector>`
+/// lookup.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostWorkspaceSelector {
+    /// The host-qualified selector copied from the host's own descriptor.
+    pub selector: String,
+    /// The standard retired-name forwarding warning, naming the host, when
+    /// the selector matched a retired workspace name.
+    pub forward_warning: Option<String>,
+}
+
 impl FederatedMcpHost {
     /// The selector `machine_id` itself lists for `workspace`, matched by
-    /// name or `ws_*` id against its live answer.
+    /// `ws_*` id, name or retired name against its live answer with the
+    /// catalog's own selector grammar.
     ///
     /// The selector is copied from the destination's descriptor and never
     /// built by concatenation, so a workspace the host does not list cannot be
-    /// addressed. Errors: a host that does not answer is
+    /// addressed. A retired name forwards to the renamed workspace and the
+    /// result carries the standard forwarding warning, naming the host, for
+    /// the caller to show. Errors: a host that does not answer is
     /// `unreachable_destination`; one that answers without the workspace is
     /// `stale_route`, naming the workspaces it does list; a name that matches
     /// more than one of them is `unknown_selector`.
@@ -22,7 +40,7 @@ impl FederatedMcpHost {
         &self,
         machine_id: &str,
         workspace: &str,
-    ) -> Result<String, OrbitError> {
+    ) -> Result<HostWorkspaceSelector, OrbitError> {
         let destination = self
             .destinations
             .iter()
@@ -39,66 +57,42 @@ impl FederatedMcpHost {
             .map_err(|error| delivery_unreachable(destination, error))?;
         confirm_pinned_identity(destination, &snapshot)?;
         let wanted = workspace.trim();
-        let listed = listed_workspaces(&snapshot);
-        let mut live_matches = Vec::new();
-        let mut retired_matches = Vec::new();
-        for observed in snapshot.workspaces {
-            if observed.id == wanted || observed.name == wanted {
-                live_matches.push(observed);
-            } else if observed
-                .retired_names
-                .iter()
-                .any(|retired| retired == wanted)
-            {
-                retired_matches.push(observed);
-            }
-        }
-        let (mut matches, forwarded) = if !live_matches.is_empty() {
-            (live_matches, false)
-        } else {
-            (retired_matches, true)
-        };
-        let candidate = match matches.len() {
-            0 => {
+        let host = destination.machine_name_display();
+        let resolved = match match_workspace_selector(&snapshot.workspaces, wanted) {
+            WorkspaceSelectorMatch::Found(resolved) => resolved,
+            WorkspaceSelectorMatch::NotFound => {
                 return Err(OrbitError::StaleRoute(format!(
-                    "host '{}' does not list workspace '{wanted}'; it lists: {listed}",
-                    destination.machine_name_display()
+                    "host '{host}' does not list workspace '{wanted}'; it lists: {}",
+                    listed_workspaces(&snapshot)
                 )));
             }
-            1 => matches.remove(0),
-            _ => {
+            WorkspaceSelectorMatch::Ambiguous(matches) => {
                 let ids = matches
                     .iter()
                     .map(|workspace| workspace.id.as_str())
                     .collect::<Vec<_>>()
                     .join(", ");
                 return Err(OrbitError::UnknownSelector(format!(
-                    "'{wanted}' names more than one workspace on host '{}' ({ids}); pass the \
-                     `ws_*` id instead",
-                    destination.machine_name_display()
+                    "'{wanted}' names more than one workspace on host '{host}' ({ids}); pass the \
+                     `ws_*` id instead"
                 )));
             }
         };
-        if forwarded {
-            tracing::warn!(
-                host = %destination.machine_name_display(),
-                retired_name = wanted,
-                workspace_id = %candidate.id,
-                workspace_name = %candidate.name,
-                "workspace '{}' on host '{}' was renamed to '{}' ({}); forwarding to '{}'",
-                wanted,
-                destination.machine_name_display(),
-                candidate.name,
-                candidate.id,
-                candidate.name,
-            );
-        }
-        let descriptor = WorkspaceDescriptor::reachable(destination, candidate);
-        descriptor.selector().map(str::to_string).ok_or_else(|| {
+        let forward_warning = resolved.forwarded_from.map(|retired| {
+            format!(
+                "host '{host}': {}",
+                workspace_forward_warning(retired, resolved.workspace)
+            )
+        });
+        let descriptor = WorkspaceDescriptor::reachable(destination, resolved.workspace.clone());
+        let selector = descriptor.selector().map(str::to_string).ok_or_else(|| {
             OrbitError::UnknownSelector(format!(
-                "workspace '{wanted}' on host '{}' has no host-qualified selector",
-                destination.machine_name_display()
+                "workspace '{wanted}' on host '{host}' has no host-qualified selector"
             ))
+        })?;
+        Ok(HostWorkspaceSelector {
+            selector,
+            forward_warning,
         })
     }
 

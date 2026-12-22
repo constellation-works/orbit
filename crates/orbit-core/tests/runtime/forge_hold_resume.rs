@@ -1,6 +1,3 @@
-#![allow(clippy::expect_used, clippy::unwrap_used)]
-#![allow(missing_docs)]
-
 //! [ORB-14617] The clock retries a run held because the forge refused its
 //! push: each tick inside the retry window resumes it once, a run held for
 //! another reason is left alone, and past the window the clock stops and
@@ -18,7 +15,9 @@ use orbit_core::runtime::Run;
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
 use orbit_store::contract::JobRunStepParams;
-use orbit_types::task::{TaskComplexity, TaskStatus, TaskType};
+use orbit_types::task::{
+    TASK_ARTIFACT_SCHEMA_VERSION, TaskComplexity, TaskDecision, TaskStatus, TaskType,
+};
 use orbit_types::workflow::activity_job::{V2AuditEvent, V2AuditEventKind};
 use orbit_types::workflow::{
     DeliveryRefusal, FORGE_UNAVAILABLE_ERROR_CODE, FORGE_UNAVAILABLE_EXPIRED_EVENT,
@@ -32,6 +31,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tempfile::TempDir;
 use tracing_subscriber::prelude::*;
+
+/// The one rulesets read the completion gate may send for the `main` base.
+const RULES_READ: &str = "api repos/{owner}/{repo}/rules/branches/main?per_page=100";
+
+/// The one classic-protection read the completion gate may send for `main`.
+const PROTECTION_READ: &str = "api repos/{owner}/{repo}/branches/main/protection";
 
 struct RunEvents {
     run_id: String,
@@ -403,6 +408,14 @@ fn past_the_window_the_clock_blocks_the_task_and_a_manual_resume_readmits_it() {
     let readmitted = task::get_task_history(fx.runtime.stored(), &task).unwrap();
     let entry = readmitted.last().unwrap();
     assert_eq!(entry.event, "resume_readmitted", "{entry:?}");
+    assert_eq!(
+        entry.decision,
+        Some(TaskDecision::ResumeCoupling {
+            owner_run_id: run.clone(),
+            resumed_run_id: invoke.run_id.clone(),
+        }),
+        "{entry:?}"
+    );
     assert!(
         entry.note.as_deref().unwrap().contains(&invoke.run_id),
         "{entry:?}"
@@ -726,9 +739,22 @@ fn completion_with_inconclusive_check_evidence_can_be_resumed() {
     std::fs::write(
         &gh,
         format!(
-            "#!/bin/sh\nset -eu\nprintf '%s\\n' \"$*\" >> '{}'\ncase \"$1 $2\" in\n'pr view') cat '{}' ;;\n'api graphql') echo '{required_checks}' ;;\n*) exit 1 ;;\nesac\n",
-            calls.display(),
-            status.display(),
+            concat!(
+                "#!/bin/sh\nset -eu\nprintf '%s\\n' \"$*\" >> '{calls}'\n",
+                "case \"$*\" in\n",
+                "'{rules}') echo '[]'; exit ;;\n",
+                "'{protection}')\n",
+                "  echo '{{\"message\":\"Branch not protected\",\"status\":\"404\"}}'\n",
+                "  echo 'gh: Branch not protected (HTTP 404)' >&2; exit 1 ;;\n",
+                "esac\n",
+                "case \"$1 $2\" in\n'pr view') cat '{status}' ;;\n",
+                "'api graphql') echo '{required_checks}' ;;\n*) exit 1 ;;\nesac\n",
+            ),
+            calls = calls.display(),
+            status = status.display(),
+            rules = RULES_READ,
+            protection = PROTECTION_READ,
+            required_checks = required_checks,
         ),
     )
     .unwrap();
@@ -827,12 +853,198 @@ fn completion_with_inconclusive_check_evidence_can_be_resumed() {
         assert_eq!(resumed_state.final_recovery.as_ref(), Some(&recovery));
         let observed = std::fs::read_to_string(&calls).unwrap();
         assert!(observed.starts_with("pr view 17 "), "{observed}");
+        // Completion re-observes read-only: the pull request, its checks, and the base
+        // branch's rulesets and classic protection that the required-check gate reads.
         assert!(
-            observed
-                .lines()
-                .all(|line| line.starts_with("pr view 17 ") || line.starts_with("api graphql ")),
+            observed.lines().all(|line| {
+                line.starts_with("pr view 17 ")
+                    || line.starts_with("api graphql ")
+                    || line == RULES_READ
+                    || line == PROTECTION_READ
+            }),
             "{observed}"
         );
     }
     assert_eq!(fx.retries(&run), 2);
+}
+
+fn find_task_events_log(root: &Path, task_id: &str) -> PathBuf {
+    fn walk(dir: &Path, task_id: &str) -> Option<PathBuf> {
+        for entry in std::fs::read_dir(dir).ok()?.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                if path.file_name().and_then(|name| name.to_str()) == Some(task_id) {
+                    let candidate = path.join("events.jsonl");
+                    if candidate.is_file() {
+                        return Some(candidate);
+                    }
+                }
+                if let Some(found) = walk(&path, task_id) {
+                    return Some(found);
+                }
+            }
+        }
+        None
+    }
+    walk(root, task_id).unwrap_or_else(|| panic!("events.jsonl for {task_id} under {root:?}"))
+}
+
+#[test]
+fn forge_expiry_honors_typed_and_legacy_auto_fix_resume_coupling_and_leaves_review_untouched() {
+    if run_isolated_test(
+        "forge_hold_resume::forge_expiry_honors_typed_and_legacy_auto_fix_resume_coupling_and_leaves_review_untouched",
+    ) {
+        return;
+    }
+    use std::io::Write;
+
+    let fx = Fixture::new();
+    let expired_at = Utc::now() - Duration::hours(3);
+
+    // 1. Typed ResumeCoupling takes precedence over a conflicting note:
+    // expiring the old batch leaves the task alone, expiring the retry blocks it.
+    let (typed_task, typed_batch) = fx.held_delivery(Some(expired_at));
+    let typed_retry = fx
+        .jobs
+        .insert_job_run(
+            "test_pipeline",
+            2,
+            Utc::now(),
+            Some(json!({
+                "task_ids": [typed_task],
+                "workspace_path": fx._root.path().join("repo"),
+            })),
+            Some(typed_batch.clone()),
+        )
+        .unwrap()
+        .run_id;
+    orbit_core::test_support::EngineHost::new(&fx.runtime)
+        .apply_task_automation_update(
+            &typed_task,
+            TaskAutomationUpdate {
+                status_event: Some("resume_readmitted".into()),
+                status_note: Some(
+                    "resume lineage reconciliation: run 'wrong-run' resumes 'wrong-batch'; \
+                     stage=in-progress; blocking_run=wrong-batch; reused_promotion=false; \
+                     owner_run_id=wrong-batch"
+                        .into(),
+                ),
+                status_decision: Some(TaskDecision::ResumeCoupling {
+                    owner_run_id: typed_batch.clone(),
+                    resumed_run_id: typed_retry.clone(),
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    fx.tick();
+    assert_eq!(
+        fx.status(&typed_task),
+        TaskStatus::InProgress,
+        "expired batch cannot block a task whose typed ResumeCoupling names retry"
+    );
+    fx.hold_run(&typed_retry, Some(expired_at));
+    fx.tick();
+    assert_eq!(fx.status(&typed_task), TaskStatus::Blocked);
+    let typed_history = task::get_task_history(fx.runtime.stored(), &typed_task).unwrap();
+    let typed_last = typed_history.last().unwrap();
+    assert_eq!(typed_last.event, FORGE_UNAVAILABLE_EXPIRED_EVENT);
+    assert_eq!(
+        typed_last.transition_run_id(),
+        Some(typed_retry.as_str()),
+        "{typed_last:?}"
+    );
+
+    // 2. Actual old decisionless events.jsonl row with the exact auto-fix suffix.
+    let (legacy_task, legacy_batch) = fx.held_delivery(Some(expired_at));
+    let legacy_retry = fx
+        .jobs
+        .insert_job_run(
+            "test_pipeline",
+            2,
+            Utc::now(),
+            Some(json!({
+                "task_ids": [legacy_task],
+                "workspace_path": fx._root.path().join("repo"),
+            })),
+            Some(legacy_batch.clone()),
+        )
+        .unwrap()
+        .run_id;
+    let events_path = find_task_events_log(fx._root.path(), &legacy_task);
+    let legacy_row = json!({
+        "schema_version": TASK_ARTIFACT_SCHEMA_VERSION,
+        "event_id": "E-9010",
+        "at": "2026-12-17T00:00:00Z",
+        "by": "system",
+        "type": "resume_readmitted",
+        "note": format!(
+            "resume lineage reconciliation: run '{legacy_retry}' resumes '{legacy_batch}'; \
+             stage=in-progress; blocking_run={legacy_batch}; reused_promotion=false; \
+             owner_run_id={legacy_batch}; out_of_run_auto_fix=true"
+        ),
+    });
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&events_path)
+        .unwrap();
+    writeln!(file, "{}", serde_json::to_string(&legacy_row).unwrap()).unwrap();
+    drop(file);
+    fx.tick();
+    assert_eq!(
+        fx.status(&legacy_task),
+        TaskStatus::InProgress,
+        "legacy auto-fix suffix couples cleanup to retry rather than batch"
+    );
+    fx.hold_run(&legacy_retry, Some(expired_at));
+    fx.tick();
+    assert_eq!(fx.status(&legacy_task), TaskStatus::Blocked);
+    let legacy_history = task::get_task_history(fx.runtime.stored(), &legacy_task).unwrap();
+    assert_eq!(
+        legacy_history.last().unwrap().transition_run_id(),
+        Some(legacy_retry.as_str())
+    );
+
+    // 3. Review task with typed ResumeCoupling remains untouched on forge expiry.
+    let (review_task, review_batch) = fx.held_delivery(Some(expired_at));
+    let review_retry = fx
+        .jobs
+        .insert_job_run(
+            "test_pipeline",
+            2,
+            Utc::now(),
+            Some(json!({
+                "task_ids": [review_task],
+                "workspace_path": fx._root.path().join("repo"),
+            })),
+            Some(review_batch.clone()),
+        )
+        .unwrap()
+        .run_id;
+    orbit_core::test_support::EngineHost::new(&fx.runtime)
+        .apply_task_automation_update(
+            &review_task,
+            TaskAutomationUpdate {
+                status: Some(TaskStatus::Review),
+                status_event: Some("resume_review_restored".into()),
+                status_note: Some(format!(
+                    "resume lineage reconciliation: run '{review_retry}' resumes '{review_batch}'; \
+                     stage=review; blocking_run={review_batch}; reused_promotion=true; \
+                     owner_run_id={review_batch}; out_of_run_auto_fix=true"
+                )),
+                status_decision: Some(TaskDecision::ResumeCoupling {
+                    owner_run_id: review_batch.clone(),
+                    resumed_run_id: review_retry.clone(),
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    fx.hold_run(&review_retry, Some(expired_at));
+    fx.tick();
+    assert_eq!(
+        fx.status(&review_task),
+        TaskStatus::Review,
+        "forge expiry leaves review tasks untouched"
+    );
 }

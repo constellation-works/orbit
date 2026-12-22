@@ -185,6 +185,7 @@ pub(super) fn command(
     command
         .arg("-p")
         .arg(compile_macos_build_profile(env, &request.sandbox))
+        .arg("--")
         .args(request.argv)
         .current_dir(request.cwd);
     Ok(command)

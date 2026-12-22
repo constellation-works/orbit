@@ -108,6 +108,39 @@ impl V2ActivityCatalog {
         )
     }
 
+    /// Load a plugin activity layer, filtering reserved names and isolating
+    /// unreadable files, parse errors and duplicate declarations.
+    pub fn load_plugin_files(
+        &mut self,
+        files: &[PathBuf],
+        mut include_name: impl FnMut(&str) -> bool,
+    ) -> (Vec<PathBuf>, Vec<CatalogError>) {
+        let (skipped, errors) = self.inner.load_files_best_effort(
+            files,
+            &ActivityCatalogAdapter { skip_retired: true },
+            &mut include_name,
+            &self.unavailable.keys().cloned().collect(),
+        );
+        for error in &errors {
+            let name = match error {
+                CatalogError::ReadFile { path, .. } => path
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .unwrap_or_default()
+                    .to_owned(),
+                CatalogError::Parse { path, source } => withdrawn_activity_name(path, source),
+                CatalogError::DuplicateName { name, .. } => name.clone(),
+                _ => continue,
+            };
+            if !name.is_empty() && include_name(&name) && self.get(&name).is_none() {
+                self.unavailable
+                    .entry(name)
+                    .or_insert_with(|| error.to_string());
+            }
+        }
+        (skipped, errors)
+    }
+
     /// The file one catalog name resolved from, for layer attribution.
     pub fn source(&self, name: &str) -> Option<&Path> {
         self.inner.sources.get(name).map(PathBuf::as_path)

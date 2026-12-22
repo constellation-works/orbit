@@ -236,7 +236,7 @@ fn escalated_publication_requeue_refuses_unreadable_required_flags() {
     std::fs::write(
         f._root.path().join("bin/gh"),
         format!(
-            "#!/bin/sh\ncase \"$1 $2 $3\" in\n'pr view 17') cat '{}' ;;\n'api graphql '*) cat '{}' ;;\n'api user '*) echo orbit-bot ;;\n'api repos/'*) echo '[]' ;;\n*) exit 99 ;;\nesac\n",
+            "#!/bin/sh\ncase \"$1 $2 $3\" in\n'pr view 17') cat '{}' ;;\n'api graphql '*) cat '{}' ;;\n'api user '*) echo orbit-bot ;;\n'api repos/'*'/protection'*) echo 'gh: Branch not protected (HTTP 404)' >&2; exit 1 ;;\n'api repos/'*) echo '[]' ;;\n*) exit 99 ;;\nesac\n",
             f.answer.display(),
             rollup.display()
         ),
@@ -604,8 +604,9 @@ fn cancelled_publication_with_green_checks_is_requeued_preserving_repair_budget(
     );
 }
 
-/// While a run is still live, `blocked_next_step` never points at a failing
-/// plain backlog move and instead names `orbit run cancel`.
+/// While a run is still live, `requeue` refuses because the run has not
+/// stopped yet and `blocked_next_step` never points at a failing plain backlog
+/// move and instead names `orbit run cancel`.
 fn live_run_refusal_and_next_step_name_cancel() {
     let (mut f, _, _) = escalated_completion_fixture();
     f.source.state = JobRunState::Running;
@@ -613,7 +614,21 @@ fn live_run_refusal_and_next_step_name_cancel() {
     published_owner::save_run(&f, &f.source);
 
     let error = refused(&f, false, "live run");
-    assert!(!error.is_empty());
+    assert!(
+        error.contains(&format!(
+            "cannot be requeued yet: its run {} is still running, so a failure handoff may still publish a candidate",
+            f.source.run_id
+        )),
+        "the requeue refusal says the live run may still publish: {error}"
+    );
+    assert!(
+        error.contains("Nothing was changed; requeue it once the run has stopped"),
+        "the requeue refusal says nothing changed: {error}"
+    );
+    assert!(
+        !error.contains("requeue again when they pass"),
+        "the refusal does not tell the operator to requeue a live run: {error}"
+    );
     let task = task::get_task(f.runtime.stored(), &f.task).unwrap();
     let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
     let next = task::blocked_next_step(&f.runtime, &task, &history).expect("blocked next step");
@@ -831,7 +846,7 @@ fn repository_with_no_required_checks_allows_requeue_and_distinguishes_absent_ch
     std::fs::write(
         f._root.path().join("bin/gh"),
         format!(
-            "#!/bin/sh\ncase \"$1 $2\" in\n'pr view') cat '{}' ;;\n'api graphql') cat '{}' ;;\n'api repos/'*) cat '{}' ;;\n'api user') echo orbit-bot ;;\n*) exit 99 ;;\nesac\n",
+            "#!/bin/sh\ncase \"$1 $2\" in\n'pr view') cat '{}' ;;\n'api graphql') cat '{}' ;;\n'api repos/'*'/protection'*) echo 'gh: Branch not protected (HTTP 404)' >&2; exit 1 ;;\n'api repos/'*) cat '{}' ;;\n'api user') echo orbit-bot ;;\n*) exit 99 ;;\nesac\n",
             f.answer.display(),
             graphql.display(),
             rules.display(),
@@ -916,7 +931,7 @@ fn partially_reported_required_checks_refuse_requeue_until_every_check_passes() 
     std::fs::write(
         f._root.path().join("bin/gh"),
         format!(
-            "#!/bin/sh\ncase \"$1 $2\" in\n'pr view') cat '{}' ;;\n'api graphql') cat '{}' ;;\n'api repos/'*) cat '{}' ;;\n'api user') echo orbit-bot ;;\n*) exit 99 ;;\nesac\n",
+            "#!/bin/sh\ncase \"$1 $2\" in\n'pr view') cat '{}' ;;\n'api graphql') cat '{}' ;;\n'api repos/'*'/protection'*) echo 'gh: Branch not protected (HTTP 404)' >&2; exit 1 ;;\n'api repos/'*) cat '{}' ;;\n'api user') echo orbit-bot ;;\n*) exit 99 ;;\nesac\n",
             f.answer.display(),
             graphql.display(),
             rules.display(),
@@ -1011,7 +1026,7 @@ fn layered_classic_and_ruleset_checks_refuse_requeue_until_every_check_passes() 
     std::fs::write(
         f._root.path().join("bin/gh"),
         format!(
-            "#!/bin/sh\ncase \"$1 $2\" in\n'pr view') cat '{}' ;;\n'api graphql') cat '{}' ;;\n'api repos/'*) cat '{}' ;;\n'api user') echo orbit-bot ;;\n*) exit 99 ;;\nesac\n",
+            "#!/bin/sh\ncase \"$1 $2\" in\n'pr view') cat '{}' ;;\n'api graphql') cat '{}' ;;\n'api repos/'*'/protection'*) echo 'gh: Branch not protected (HTTP 404)' >&2; exit 1 ;;\n'api repos/'*) cat '{}' ;;\n'api user') echo orbit-bot ;;\n*) exit 99 ;;\nesac\n",
             f.answer.display(),
             graphql.display(),
             rules.display(),

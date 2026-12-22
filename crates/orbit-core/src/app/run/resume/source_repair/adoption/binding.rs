@@ -3,6 +3,8 @@
 use orbit_common::SourceRepairAuthorityRefusal;
 use orbit_types::workflow::{RunCompletion, run_completion};
 
+use crate::app::run::get_job_run_backend;
+use crate::app::run::read_run_state;
 use crate::app::run::resume::source_repair::admission::refuse_authority;
 use crate::app::run::resume::source_repair::*;
 use crate::app::task;
@@ -60,8 +62,7 @@ pub(in crate::app::run::resume::source_repair) fn source_repair_adopted_binding_
         .iter()
         .filter(|entry| entry.event == SOURCE_REPAIR_LINKED)
         .map(|entry| {
-            serde_json::from_str::<RepairLink>(entry.note.as_deref().unwrap_or_default())
-                .map(|link| (entry.by.as_str(), link))
+            SourceRepairLink::from_history_entry(entry).map(|link| (entry.by.as_str(), link))
         })
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| refuse(format!("unreadable prior repair link: {error}")))?;
@@ -107,9 +108,9 @@ pub(in crate::app::run::resume::source_repair) fn source_repair_adopted_binding_
             "task meaning or scope changed since original repair admission",
         ));
     }
-    let predecessor = crate::app::run::get_job_run_backend(rt.stored(), &binding.source_run_id)?
+    let predecessor = get_job_run_backend(rt.stored(), &binding.source_run_id)?
         .ok_or_else(|| refuse("prior repair source missing"))?;
-    let prior_state = crate::app::run::read_run_state(rt.stored(), &binding.source_run_id)?
+    let prior_state = read_run_state(rt.stored(), &binding.source_run_id)?
         .ok_or_else(|| refuse("prior repair source checkpoints missing"))?;
     let definition = source_repair_definition(rt, &predecessor)?;
     if run_evidence_digest(&predecessor, &prior_state, &definition)? != binding.source_digest {
@@ -323,11 +324,8 @@ fn admission_write_back_window<'a>(
         if entry.by != "system" || entry.event != SOURCE_REPAIR_LINKED {
             continue;
         }
-        let Some(note) = entry.note.as_deref() else {
-            continue;
-        };
-        let Ok(link) = serde_json::from_str::<RepairLink>(note) else {
-            continue;
+        let Ok(link) = SourceRepairLink::from_history_entry(entry) else {
+            return None;
         };
         if link.run_id != run_id {
             continue;

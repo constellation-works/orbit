@@ -61,24 +61,24 @@ Several differ from the built-in defaults listed under
   | Claude only | `haiku` | `sonnet` | `opus` | `fable` |
 
   Other providers add to these pools. Grok appends `grok` to `medium`.
-  Antigravity (`agy`) appends `hydrogen` to `medium`, `neon` to `hard`, and
+  Antigravity (`agy`) appends `helium` to `medium`, `neon` to `hard`, and
   `carbon` to `xhard` (nothing to `low`).
-  Muse appends `muse-spark` to `low`, `muse-wonder` to `medium` and
+  Muse appends `muse-ember` to `low`, `muse-wonder` to `medium` and
   `muse-wonder-full` to `hard`. Copilot adds nothing.
 - **Purpose pools.** Init keeps only the members whose crew it seeds enabled
-  and omits a pool left empty, except `final_recovery`, which it writes as
-  `[]` (final recovery off). It does not write `sweep_tasks` or
+  and omits a pool left empty, except `final_recovery`, which it writes as `[]`
+  (final recovery off) when empty. It does not write `sweep_tasks` or
   `pilot_warning_triage`.
 
   | Purpose | Members |
   |---|---|
   | `review` | `sol`, `sonnet`, `muse-wonder`, `grok`, `opus@medium` |
-  | `task_pilot` | `luna@high`, `haiku@high`, `muse-spark@high` |
-  | `failure_recovery` | `luna`, `haiku`, `muse-spark`, `grok` |
-  | `auto_fix` | `luna`, `haiku`, `muse-spark` |
+  | `task_pilot` | `luna@high`, `haiku@high`, `muse-ember@high` |
+  | `failure_recovery` | `luna`, `haiku`, `muse-ember`, `grok` |
+  | `auto_fix` | `luna`, `haiku`, `muse-ember` |
   | `final_recovery` | `sol`, `muse-wonder`, `opus@medium` |
   | `baseline_red_repair` | `terra`, `sonnet`, `muse-wonder`, `grok` |
-  | `pre_landing_review` | `luna`, `haiku`, `muse-spark` |
+  | `pre_landing_review` | `luna`, `haiku`, `muse-ember` |
 
 - **Other keys.**
 
@@ -386,13 +386,18 @@ The rules and template placeholders are in
 | `pr.body_template` | **Advanced.** string · **Default:** Unset<br>Pull request body template: `"repo"` (the repository's `pull_request_template.md`) or a repository-relative path. |
 | `pr.agent_sections` | **Advanced.** array&lt;string&gt; · **Default:** `[]`<br>Body headings the implementer may fill through the `pr-sections.json` task artifact. |
 | `pr.required_sections` | **Advanced.** array&lt;string&gt; · **Default:** `[]`<br>Body headings the implementer must fill. |
-| `pr.missing_required_section` | **Advanced.** string · **Default:** `draft`<br>When a required section is unfilled: `draft` opens the pull request as a draft; `refuse` opens none. |
+| `pr.missing_required_section` | **Advanced.** string · **Default:** `draft`<br>When a required section or field is unfilled: `draft` opens the pull request as a draft; `refuse` opens none. |
+| `pr.required_fields` | **Advanced.** array&lt;string&gt; · **Default:** `[]`<br>Line-oriented `Key: value` fields that must be non-empty and non-placeholder in the rendered pull request body before ready publication. |
 | `pr.labels` | **Advanced.** array&lt;string&gt; · **Default:** `[]`<br>Labels applied to each pull request Orbit opens. |
 | `pr.task_tag_labels` | **Advanced.** array&lt;string&gt; · **Default:** `[]`<br>Exact, case-sensitive allowlist of task tags mirrored as pull request labels. |
 | `pr.task_type_labels` | **Advanced.** table&lt;string,string&gt; · **Default:** `{}`<br>Map `feature`, `bug`, `refactor` or `chore` to a label name, such as `{ bug = "bug" }`. |
 | `pr.reviewers` | **Advanced.** array&lt;string&gt; · **Default:** `[]`<br>Reviewers (logins or `org/team`) requested on each pull request Orbit opens. |
 | `commit.subject_template` | **Advanced.** string · **Default:** Unset<br>Template for single-task commit subjects; it must contain `[{{task_id}}]`. |
 | `commit.body_template` | **Advanced.** string · **Default:** Unset<br>Template for single-task commit bodies, before the trailers. |
+| `commit.implementer_email` | **Advanced.** string · **Default:** Unset<br>Bare Git email address for implementer commits and co-author trailers. Unset uses `implementer@orbit.invalid`. |
+| `commit.reviewer_email` | **Advanced.** string · **Default:** Unset<br>Bare Git email address for reviewer repair commits. Unset uses `reviewer@orbit.invalid`. |
+| `commit.recovery_email` | **Advanced.** string · **Default:** Unset<br>Bare Git email address for step-recovery commits. Unset uses `recovery@orbit.invalid`. |
+| `commit.committer_email` | **Advanced.** string · **Default:** Unset<br>Bare Git email address for Orbit's committer role, including Orbit-authored fallback commits. Unset uses `orbit@orbit.invalid`. |
 | `branch.name_template` | **Advanced.** string · **Default:** `{{prefix}}/{{task_id}}-{{hash}}`<br>Template for single-task delivery branch names; it must contain `{{task_id}}` and `{{hash}}`. |
 | `pr.task_url_template` | **Advanced.** string · **Default:** Unset<br>URL template that links a task ID in pull request descriptions. |
 
@@ -403,7 +408,7 @@ The rules for these keys are in
 
 | Key | Type, default and purpose |
 |---|---|
-| `execution.env.pass` | array&lt;string&gt; · **Default:** `HOME`, `PATH`, `CODEX_HOME`, `TMPDIR`, `USER`<br>Environment variables passed to agent subprocesses; your list replaces the default. See [Provider credentials](#provider-credentials). |
+| `execution.env.pass` | array&lt;string&gt; · **Default:** `HOME`, `PATH`, `CODEX_HOME`, `TMPDIR`, `USER` (plus `__CF_USER_TEXT_ENCODING` on macOS)<br>Environment variables passed to agent subprocesses; your list replaces the default. See [Provider credentials](#provider-credentials). |
 | `execution.env.login_auth` | **Advanced.** array&lt;string&gt; · **Default:** `[]`<br>Providers (`claude`, `codex`) whose agents sign in through the CLI's own login, so their unset credential variables are not reported. |
 | `execution.codex.sandbox` | string · **Default:** `workspace-write`<br>Codex sandbox mode: `read-only`, `workspace-write` or `danger-full-access`. |
 | `execution.codex.approval_policy` | **Advanced.** string · **Default:** Unset<br>Codex approval policy: `untrusted`, `on-request` or `never`. |
@@ -641,7 +646,7 @@ paths = ["website/**"]
 [[workflow.task_types]]
 name = "security"
 tags = ["security"]
-paths = ["crates/orbit-auth/**"]
+paths = ["crates/orbit-policy/**"]
 
 [workflow.type_complexity_crews.security]
 hard = ["opus"]
@@ -759,6 +764,11 @@ body_template = "repo"
 [commit]
 subject_template = "{{type}}: {{title}} [{{task_id}}]"
 body_template = "{{description}}\n\n{{acceptance_criteria}}"
+# Optional per-role Git email overrides (unset roles use <role>@orbit.invalid; roles may share an address):
+# implementer_email = "270255973+orbit-agent-01@users.noreply.github.com"
+# reviewer_email = "reviewer@example.org"
+# recovery_email = "recovery@example.org"
+# committer_email = "committer@example.org"
 
 [branch]
 name_template = "{{prefix}}/{{task_id}}-{{hash}}"

@@ -6,10 +6,18 @@
 //! record (who sat, each ballot, the tally) and every field that names a
 //! crew, model, provider or writer, on the record and in JSON a record
 //! carries as text. Free text a person or agent wrote is left as it is.
+//!
+//! A member's own words stay blind the other way: a ballot whose note or
+//! checks name a crew, model or provider is refused before it is recorded.
 
 use orbit_common::protocol::tool_input::optional_csv_or_string_list_alias;
+use orbit_common::{DecisionRefusalCode, OrbitError};
 use orbit_types::task::{ACT_COUNCIL_BALLOT_EVENT, ACT_COUNCIL_SEATED_EVENT};
+use orbit_types::workflow::Provider;
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
+
+use crate::runtime::Host;
 
 const HIDDEN: &str = "hidden";
 
@@ -114,4 +122,56 @@ fn names_identity(field: &str) -> bool {
             | "resolved_crew"
             | "same_family"
     )
+}
+
+/// Refuse `seat_identity_in_text` when any `(field, text)` a member wrote
+/// names a configured crew, its model or provider, or a known provider. The
+/// diagnostic names the field.
+pub(super) fn refuse_identity_in_text(
+    rt: &Host,
+    fields: &[(&str, &str)],
+) -> Result<(), OrbitError> {
+    let config = rt.admission_crew_settings();
+    let normalize = |name: &str| name.trim().to_lowercase();
+    let configured = config
+        .crews
+        .iter()
+        .flat_map(|(name, crew)| {
+            [
+                name.as_str(),
+                &crew.assignment.model,
+                &crew.assignment.provider,
+            ]
+        })
+        .chain(config.human_crews.keys().map(String::as_str));
+    let providers = Provider::ALL
+        .into_iter()
+        .map(Provider::as_str)
+        .chain(Provider::ALIASES.iter().map(|alias| alias.alias));
+    let names = configured
+        .map(normalize)
+        .chain(providers.map(normalize))
+        .filter(|name| !name.is_empty())
+        .collect::<BTreeSet<_>>();
+    for (field, text) in fields {
+        let text = text.to_lowercase();
+        if names.iter().any(|name| contains_word(&text, name)) {
+            return Err(OrbitError::decision_refused(
+                DecisionRefusalCode::SeatIdentityInText,
+                format!("`{field}` names a crew, model or provider; use a seat name or reword it"),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Whether `name` occurs in `text` as a whole word.
+fn contains_word(text: &str, name: &str) -> bool {
+    let is_word = |ch: char| ch.is_alphanumeric() || ch == '_';
+    text.char_indices().any(|(start, _)| {
+        !text[..start].chars().next_back().is_some_and(is_word)
+            && text[start..]
+                .strip_prefix(name)
+                .is_some_and(|rest| !rest.chars().next().is_some_and(is_word))
+    })
 }

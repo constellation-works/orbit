@@ -48,7 +48,7 @@ pub(super) fn merge_conflict_recovery_scenarios(sandbox: &Path) {
     input.as_object_mut().unwrap().remove("completion");
     let held = action_err(&host, "pr_complete", &input);
     assert!(
-        matches!(&held, OrbitError::DeliveryRefused { refusal, message }
+        matches!(&held, OrbitError::DeliveryRefused { refusal, message, .. }
             if *refusal == orbit_types::workflow::DeliveryRefusal::CompletionConflict
                 && message.contains("merge conflicts")),
         "an unrepairable conflict is a typed hold: {held:?}"

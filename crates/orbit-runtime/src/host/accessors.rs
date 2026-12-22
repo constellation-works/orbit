@@ -17,10 +17,28 @@ impl Host {
         &self.validated_trees
     }
 
-    /// When each pull request was last checked for an out-of-run repair, by
-    /// pull request number. Held in this process and shared by clones.
-    pub fn pr_repair_checks(&self) -> &Arc<Mutex<BTreeMap<u64, std::time::Instant>>> {
-        &self.pr_repair_checks
+    /// Whether the pull request was checked within the caller's recheck window.
+    pub fn pr_repair_checked_recently(&self, number: u64, window: std::time::Duration) -> bool {
+        self.clean_pr_repair_checks
+            .lock()
+            .ok()
+            .and_then(|checks| checks.get(&number).copied())
+            .is_some_and(|checked| checked.elapsed() < window)
+    }
+
+    /// Remember a clean pull request observation for the recheck window.
+    pub fn remember_clean_pr_repair_check(&self, number: u64, window: std::time::Duration) {
+        const MAX_CHECKS: usize = 1_024;
+        if let Ok(mut checks) = self.clean_pr_repair_checks.lock() {
+            checks.retain(|_, checked| checked.elapsed() < window);
+            if checks.len() >= MAX_CHECKS
+                && !checks.contains_key(&number)
+                && let Some((&oldest, _)) = checks.iter().min_by_key(|(_, checked)| *checked)
+            {
+                checks.remove(&oldest);
+            }
+            checks.insert(number, std::time::Instant::now());
+        }
     }
 
     pub fn tool_registry(&self) -> &orbit_tools::ToolRegistry {

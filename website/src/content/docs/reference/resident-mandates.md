@@ -121,10 +121,14 @@ These also wake the resident:
 
 Info notices do not wake it. Notices under a `resident:` key (such as status lines) and notices authored by the mandate's own assignment task are excluded from wake evaluation, so a cycle's own reports do not trigger immediate re-wakes.
 
-Each checkpoint plans the next check in `next_wake.not_before`, clamped between
-the cadence floor and heartbeat after the last cycle started. A cycle that
-ended `incomplete` has its planned next wake ignored, so the heartbeat is its
-planned check.
+Only a usable checkpoint belonging to the latest started cycle can plan the
+next check. Its `next_wake.not_before` is clamped between the cadence floor and
+the heartbeat measured from that cycle's start. It contributes an independent
+planned-wake reason only when that clamped time is strictly earlier than the
+heartbeat. A missing or superseded checkpoint, or one with an `incomplete`
+outcome, falls back to that cycle's heartbeat; a plan from an earlier cycle no
+longer applies. Other wake reasons remain independent and can still wake the
+resident sooner, subject to the cadence floor and the live-cycle guard.
 
 Ignoring that planned wake does not suppress the other wake
 reasons: a change, a sweep, a deadline or a control action still wakes the
@@ -195,106 +199,6 @@ that seat has no live mandate.
 `task_id` and null `mandate`. Its `state` is the empty-seat state, and
 `state_reason` says why.
 
-## Resident consensus
-
-Consensus controls whether a resident's write or tagged decision proceeds
-without a peer, waits for a leader or quorum, or goes to the operator. Orbit
-checks the mandate's rights first; consensus does not grant authority.
-
-### Configure and inspect
-
-An operator edits `[consensus]` directly in `config.toml`; `orbit config set`
-does not write these keys. For example:
-
-```toml
-[consensus]
-quorum = "majority" # or "all"
-leader = []         # preferred seat names, in order
-shadow = true
-
-[consensus.tools]
-quorum_approval = ["orbit.task.update status=done"]
-
-[consensus.decisions]
-quorum_approval = ["irreversible", "spend"]
-operator_only = ["authority"]
-```
-
-`quorum` defaults to `majority` (more than half); `all` requires every
-voter. The choice is recorded when a panel opens. `shadow` defaults to
-`true`: peers record verdicts or ballots, but the operator decides. With
-`shadow = false`, the leader verdict or quorum settles the request. The
-shadow setting is recorded when the request opens, so changing it affects
-new requests. `leader` defaults to an empty list. At cycle start a preferred
-seat may take the lease from a lower-ranked holder, but not an elected holder.
-
-```bash
-orbit consensus show
-orbit consensus explain orbit.task.update status=done
-orbit consensus stats
-orbit resident digest
-```
-
-`show` prints the effective lists, defaults, overrides and floor warnings;
-`explain` reports the list and deciding selector for a call. Reads are never
-classified. `stats` reports agreement with operator answers in shadow mode.
-Each shadow verdict and ballot is grouped as `Same` when the peer's model
-family matches the requester's, `Different` when it does not, and `Unknown`
-when either family cannot be determined. The resident digest includes
-consensus settlements and disputes.
-
-### Approval lists
-
-Both tool selectors and decision tags use these lists, in increasing order of
-strictness:
-
-| List | Effect |
-|---|---|
-| `no_approval` | Proceeds without a consensus hold. Checkpoints always proceed without one. |
-| `leader_approval` | Holds the call and requests a peer leader verdict for a seated resident. |
-| `quorum_approval` | Holds the call and requests ballots from every other seat in a group of at least three seats. |
-| `operator_only` | Holds the call and sends the request directly to the operator. |
-
-Held writes return `consensus_held` and open a decision request. Unseated
-requests go directly to the operator. Some sensitive actions, including
-widening resident rights and changing consensus settings, always require the
-operator regardless of the configured list. A resident cannot write protected
-configuration keys, including consensus and resident seat settings.
-
-A tool selector names a catalogued write and optionally its named inputs as
-`name=value`; `*` matches any value that the call sets. `show` lists the
-catalogue. The most specific matching selector wins: more input pairs take
-precedence, then exact values over `*`, then the stricter list. Uncatalogued
-writes require leader approval. Each selector or tag may appear in only one
-list per file. Global and workspace lists combine by entry, with the workspace
-entry winning when both specify the same selector or tag. Invalid operations,
-input names and duplicate entries are refused when configuration loads.
-
-Decision tags use the same lists. Unknown tags are refused, an empty tag list
-uses leader approval, and multiple tags use the strictest list. The `election`
-tag is built in and cannot be put in a consensus list.
-
-### Disputes and elections
-
-A leader has one hour to record a verdict; a quorum panel has two hours. A
-split vote, dissent under `all`, or a panel with no result after two hours goes
-to the operator with its tally. A seat can dispute a peer settlement. Before
-the call runs, a dispute moves the request up one list and extends its expiry
-to at least 72 hours after the latest dispute; moving to leader approval also
-starts a new hour. After the call runs, the dispute appears in the resident
-digest instead.
-
-A seat can call a leader election on a disputed request with `answer = "elect"`.
-The winner holds the lease through the end of its shift, including against a
-preferred seat. An operator can instead name the leader for an active shift:
-
-```bash
-orbit consensus lead <seat>
-```
-
-This ends any open election. A stopped, paused, taken-over or expired shift is
-refused without changing the election or lease.
-
 ## Standing seats
 
 A standing seat is a workspace name in
@@ -360,6 +264,11 @@ mandate you file yourself does not inherit them: its authority stays empty
 until a human grants rights on that assignment. You can still narrow or widen
 a keeper-opened shift the same way as any other mandate. See
 [Where authority starts](/reference/resident-authority/#where-authority-starts).
+
+`config` and `auto_task` in `resident.default_rights` still parse but grant
+nothing. A resident raises a config change, an auto-task definition or store
+GC as an act instead; see
+[Raise a config, auto-task or store GC act](/reference/resident-authority/#raise-a-config-auto-task-or-store-gc-act).
 
 ## Who may call control
 

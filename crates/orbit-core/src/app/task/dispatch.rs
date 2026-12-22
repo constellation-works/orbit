@@ -15,6 +15,9 @@ use crate::Core;
 use crate::app::exec::{
     self, App, DashboardOrigin, DashboardRow, Operation, Session, SessionAudit,
 };
+use crate::migrate::task_bundle::export_tasks;
+use crate::migrate::task_bundle::import_tasks;
+use crate::migrate::task_bundle::reindex_tasks;
 
 struct TaskApp<'a>(PhantomData<&'a ()>);
 
@@ -56,18 +59,13 @@ impl<'a> App for TaskApp<'a> {
                 task_workspace,
                 selection,
                 output,
-            } => crate::migrate::task_bundle::export_tasks(
-                core.base(),
-                task_workspace.as_deref(),
-                selection,
-                &output,
-            )
-            .map(Outcome::Exported),
+            } => export_tasks(core.base(), task_workspace.as_deref(), selection, &output)
+                .map(Outcome::Exported),
             Command::Import {
                 archive,
                 task_workspace,
                 on_conflict,
-            } => crate::migrate::task_bundle::import_tasks(
+            } => import_tasks(
                 core.base(),
                 &archive,
                 task_workspace.as_deref(),
@@ -75,8 +73,7 @@ impl<'a> App for TaskApp<'a> {
             )
             .map(Outcome::Imported),
             Command::Reindex { task_workspace } => {
-                crate::migrate::task_bundle::reindex_tasks(core.base(), task_workspace.as_deref())
-                    .map(Outcome::Reindexed)
+                reindex_tasks(core.base(), task_workspace.as_deref()).map(Outcome::Reindexed)
             }
             Command::Publication(command) => publication::run(core.base(), command),
             Command::Record(write) => web::write(core.run()?, *write, core.caller()),

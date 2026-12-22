@@ -19,6 +19,7 @@ use orbit_engine::TaskAutomationUpdate;
 use orbit_engine::review_gate::{
     INTERRUPTED_REVIEW_KEY, carry_interrupted_review, preserve_interrupted_review, review_in_flight,
 };
+use orbit_store::contract::{AuditEffect, AuditEffectReceipt};
 use orbit_types::task::TaskComment;
 use orbit_types::workflow::{self, JobRun};
 use serde_json::{Value, json};
@@ -95,15 +96,28 @@ fn try_keep_interrupted_review(rt: &Run, run: &JobRun, carry: bool) -> Result<()
         commit_type,
         &run.run_id,
         &review,
+        &rt.base().pr_config().conventions.commit_emails,
     ) {
         Ok(kept) => {
             if let Some(commit) = &kept.commit {
                 record["repair_ref"] = json!(kept.repair_ref);
                 record["repair_commit"] = json!(commit);
                 if carry {
-                    match carry_interrupted_review(&rt.engine_host(), workspace, &kept) {
-                        Ok(()) => record["carried"] = json!(true),
-                        Err(why) => record["carry_failure"] = json!(why),
+                    // The push is an effect of the call cancelling, recorded
+                    // before it is attempted; git's success is its receipt.
+                    let pushed = rt.stored().stores().host_store().run_audit_effect(
+                        AuditEffect::BranchPush,
+                        &format!("{} at {commit} to origin", kept.repair_ref),
+                        || carry_interrupted_review(&rt.engine_host(), workspace, &kept),
+                        |pushed| match pushed {
+                            Ok(()) => AuditEffectReceipt::Made(format!("pushed {commit}")),
+                            Err(_) => AuditEffectReceipt::Unknown,
+                        },
+                    );
+                    match pushed {
+                        Ok(Ok(())) => record["carried"] = json!(true),
+                        Ok(Err(why)) => record["carry_failure"] = json!(why),
+                        Err(error) => record["carry_failure"] = json!(error.to_string()),
                     }
                 }
             }

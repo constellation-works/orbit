@@ -6,7 +6,7 @@ pub use orbit_common::env_vars::ORBIT_PLUGIN as ORBIT_PLUGIN_ENV;
 /// host-issued descriptor. Older hosts stamped their retired token here;
 /// current hosts stamp a non-secret marker that never authorizes a callback.
 pub use orbit_common::env_vars::ORBIT_PLUGIN_CALLBACK as ORBIT_PLUGIN_CALLBACK_ENV;
-/// Names the callback descriptor when it is not [`PLUGIN_CALLBACK_FD`].
+/// Names the callback descriptor when it is not `PLUGIN_CALLBACK_FD`.
 ///
 /// Stamped by the host as information and as the seam a test uses; it is not
 /// the gate. A child that rewrites or drops it only changes which number is
@@ -20,13 +20,17 @@ pub use orbit_common::env_vars::ORBIT_PLUGIN_CALLBACK_FD as ORBIT_PLUGIN_CALLBAC
 /// way and a descendant inherits it without being told. A shell backend must
 /// therefore leave it alone: `exec 3<&-` throws the plugin's identity away
 /// and every callback the child or its descendants make is refused.
-pub const PLUGIN_CALLBACK_FD: i32 = 3;
+pub(crate) const PLUGIN_CALLBACK_FD: i32 = 3;
 
 pub(super) const SESSION_DIR: &str = "state/plugin-callbacks";
 
 pub(super) const TOKEN_BYTES: usize = 32;
 
 pub(super) const TOKEN_HEX_LEN: usize = TOKEN_BYTES * 2;
+
+/// Random bytes in a session's report scope: enough that two sessions never
+/// share one.
+pub(super) const REPORT_SCOPE_BYTES: usize = 8;
 
 /// Most a session record may occupy. Records are a few hundred bytes of JSON;
 /// the cap bounds what an arbitrary descriptor on the callback number can make
@@ -73,17 +77,13 @@ pub struct PluginCallbackSession {
     /// live server, and the `exec` backend one per call.
     #[cfg_attr(not(unix), allow(dead_code))]
     credential: File,
-    /// The route the child's decision-channel callbacks and pre-commit
-    /// run-binding rechecks reach the host by ([`Self::open_host_route`]).
+    /// The route the child's host-run tool calls and pre-commit run-binding
+    /// rechecks reach the host by ([`Self::open_host_route`]).
     #[cfg(unix)]
     host_route: Option<super::host_route::HostRoute>,
     /// Per-route bound invocation slot for pre-commit authorization rechecks
     /// (`Some` when this session serves a bound plugin call).
     bound_invocation: Option<std::sync::Arc<std::sync::Mutex<super::recheck::BoundInvocationSlot>>>,
-    /// WAL file sets for the store files this sandbox grants. Held for the
-    /// session's life, which is the child's life, so last-close cleanup cannot
-    /// replace the inodes the sandbox bound.
-    wal_leases: Vec<orbit_common::storage::SqliteWalPin>,
 }
 
 impl PluginCallbackSession {
@@ -114,6 +114,26 @@ impl PluginCallbackSession {
         ))
     }
 
+    /// The host descriptor the child must receive as [`PLUGIN_CALLBACK_FD`].
+    ///
+    /// Borrowed, not transferred: this session owns it and has to outlive the
+    /// spawn that maps it. Unix-only: no session is minted elsewhere.
+    #[cfg(unix)]
+    pub(crate) fn credential_fd(&self) -> i32 {
+        use std::os::fd::AsRawFd;
+
+        self.credential.as_raw_fd()
+    }
+
+    /// Run `call` as this session's host does while it answers one call the
+    /// child routed to it: a dispatch `call` makes resolves this session as
+    /// its caller, whatever descriptors the process holds. A test stands in
+    /// for the host route with this.
+    #[cfg(all(unix, feature = "test-support"))]
+    pub fn answer_routed_call<T>(&self, call: impl FnOnce() -> T) -> T {
+        super::host_route::answer_as(&self.record, call)
+    }
+
     /// Bind the spawning caller and the sandbox workspace before opening the host route.
     pub(crate) fn bind_spawn_context(
         &mut self,
@@ -131,21 +151,6 @@ impl PluginCallbackSession {
             }));
         }
         self.bind_workspace_root(ctx.workspace_root.as_deref(), unconfined)
-    }
-
-    /// Record the workspace used to render this backend's sandbox before spawn.
-    /// Older records omit this binding and cannot preflight explicit selectors.
-    pub fn bind_workspace_root(
-        &mut self,
-        root: Option<&Path>,
-        unconfined: bool,
-    ) -> Result<(), OrbitError> {
-        self.record.unconfined = unconfined;
-        self.record.workspace_root =
-            root.map(|root| std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf()));
-        // Refuses, before any write, a binding whose record could outgrow the
-        // readers' bound once the child's identity is bound.
-        rewrite_session_in_place(&self.path, &self.record)
     }
 
     /// Create the session file and return a guard that unlinks it on drop.
@@ -185,6 +190,7 @@ impl PluginCallbackSession {
                 workspace_root: None,
                 spawning_caller: None,
                 unconfined: false,
+                report_scope: random_report_scope()?,
                 schema_version: SESSION_SCHEMA_VERSION,
                 plugin: provenance.name.clone(),
                 version: provenance.version.clone(),
@@ -215,7 +221,6 @@ impl PluginCallbackSession {
                         #[cfg(unix)]
                         host_route: None,
                         bound_invocation: None,
-                        wal_leases: Vec::new(),
                     });
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
@@ -251,17 +256,6 @@ impl PluginCallbackSession {
         );
     }
 
-    /// The host descriptor the child must receive as [`PLUGIN_CALLBACK_FD`].
-    ///
-    /// Borrowed, not transferred: this session owns it and has to outlive the
-    /// spawn that maps it. Unix-only: no session is minted elsewhere.
-    #[cfg(unix)]
-    pub fn credential_fd(&self) -> i32 {
-        use std::os::fd::AsRawFd;
-
-        self.credential.as_raw_fd()
-    }
-
     /// Enable the pre-commit run-binding recheck callback on this session's
     /// host route, requiring no `orbit_tools` grant.
     ///
@@ -277,15 +271,20 @@ impl PluginCallbackSession {
         )));
     }
 
-    /// Give the child a route back to `host` for the callbacks only the host
-    /// can answer (`super::host_route::routes_on_host` when this session's
-    /// ceiling admits one, or the pre-commit run-binding recheck when a bound
-    /// invocation enabled it) and the caller supplied a host. Calls on the
-    /// route are answered under this session for as long as it lives.
+    /// Give the child a route back to `host` whenever this session has a
+    /// call for it: a bound invocation enabled the pre-commit run-binding
+    /// recheck, or its ceiling names a tool the host runs for the child.
+    /// For a confined backend that is every host-run tool; for an unconfined
+    /// one, which runs its tools itself, only a decision-channel callback.
+    /// Calls on the route are answered under this session for as long as it
+    /// lives.
+    ///
+    /// A caller that supplies no host opens no route, and a confined child's
+    /// host-run calls are then refused, never run in the child.
     ///
     /// Opened before the profile is built, so the spawn maps the route at
     /// [`super::PLUGIN_HOST_ROUTE_FD`] beside the credential.
-    pub fn open_host_route(
+    pub(crate) fn open_host_route(
         &mut self,
         host: Option<&std::sync::Arc<dyn crate::OrbitToolHost>>,
     ) -> Result<(), OrbitError> {
@@ -293,11 +292,10 @@ impl PluginCallbackSession {
         if let Some(host) = host
             && self.host_route.is_none()
             && (self.bound_invocation.is_some()
-                || self
-                    .record
-                    .effective_tools
-                    .iter()
-                    .any(|tool| super::host_route::routes_on_host(tool)))
+                || super::host_route::ceiling_reaches_host(
+                    &self.record.effective_tools,
+                    self.record.unconfined,
+                ))
         {
             let bound_invocation = self.bound_invocation.clone().unwrap_or_else(|| {
                 std::sync::Arc::new(std::sync::Mutex::new(
@@ -316,8 +314,8 @@ impl PluginCallbackSession {
     }
 
     /// The host descriptor the child must receive as
-    /// [`super::PLUGIN_HOST_ROUTE_FD`], when [`Self::open_host_route`] opened
-    /// one. Borrowed like [`Self::credential_fd`].
+    /// `super::PLUGIN_HOST_ROUTE_FD`, when `Self::open_host_route` opened
+    /// one. Borrowed like `Self::credential_fd`.
     #[cfg(unix)]
     pub fn host_route_fd(&self) -> Option<i32> {
         self.host_route
@@ -337,28 +335,6 @@ impl PluginCallbackSession {
         &self.path
     }
 
-    /// Hold WAL file sets for the store files `write_files` grants, until this
-    /// session drops.
-    ///
-    /// Only an existing `orbit.db` or `semantic.db` is pinned, and never a
-    /// database under a `plugins` path. Sidecars and lock files are left to
-    /// that open. A store that cannot enter WAL mode is skipped so the
-    /// sandbox is not widened to create one.
-    pub(crate) fn pin_granted_sqlite_stores(
-        &mut self,
-        write_files: &[PathBuf],
-    ) -> Result<(), OrbitError> {
-        for path in write_files {
-            if !is_runtime_sqlite_store(path) {
-                continue;
-            }
-            if let Some(pin) = orbit_common::storage::SqliteWalPin::pin(path)? {
-                self.wal_leases.push(pin);
-            }
-        }
-        Ok(())
-    }
-
     /// Record the spawned child's pid and start time for stale-session cleanup
     /// and refusal of descendants that drop the callback descriptor.
     pub fn bind_pid(&mut self, pid: u32) -> Result<(), OrbitError> {
@@ -369,6 +345,21 @@ impl PluginCallbackSession {
         })?;
         self.record.pid = key.pid;
         self.record.starttime = key.starttime;
+        rewrite_session_in_place(&self.path, &self.record)
+    }
+
+    /// Record the workspace used to render this backend's sandbox before spawn.
+    /// Older records omit this binding and cannot preflight explicit selectors.
+    fn bind_workspace_root(
+        &mut self,
+        root: Option<&Path>,
+        unconfined: bool,
+    ) -> Result<(), OrbitError> {
+        self.record.unconfined = unconfined;
+        self.record.workspace_root =
+            root.map(|root| std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf()));
+        // Refuses, before any write, a binding whose record could outgrow the
+        // readers' bound once the child's identity is bound.
         rewrite_session_in_place(&self.path, &self.record)
     }
 }
@@ -406,6 +397,9 @@ pub struct PluginCallbackIdentity {
     pub decision: Option<orbit_types::task::DecisionApplyProvenance>,
     /// The host actually spawned this backend without filesystem confinement.
     pub unconfined: bool,
+    /// The scope the host files this session's invocation reports under. Not
+    /// a secret and not the credential: it names no file and admits nothing.
+    pub report_scope: String,
     /// This session's plugin identity, exactly like the identity behind a
     /// call the plugin made directly — except `grants` is always empty: a
     /// callback's authority is `effective_tools`, minted from the spawning
@@ -448,6 +442,11 @@ pub(super) struct SessionRecord {
     pub(super) spawning_caller: Option<Box<SpawningCaller>>,
     #[serde(default)]
     pub(super) unconfined: bool,
+    /// The scope the host files this session's invocation reports under: an
+    /// id the host mints for that alone. It names no file and admits nothing,
+    /// unlike `token`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub(super) report_scope: String,
     pub(super) schema_version: u32,
     pub(super) plugin: String,
     pub(super) version: String,
@@ -462,20 +461,6 @@ pub(super) struct SessionRecord {
     pub(super) token: String,
     pub(super) pid: u32,
     pub(super) starttime: u64,
-}
-
-/// Whether `path` is a host or workspace store the plugin sandbox grants by
-/// file name. Plugin-state databases are not runtime stores.
-fn is_runtime_sqlite_store(path: &Path) -> bool {
-    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
-        return false;
-    };
-    if name != "orbit.db" && name != "semantic.db" {
-        return false;
-    }
-    !path
-        .components()
-        .any(|component| component.as_os_str() == "plugins")
 }
 
 /// Create the session directory owner-only and make an existing one so.

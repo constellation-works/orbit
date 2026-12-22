@@ -3,15 +3,17 @@ use orbit_common::OrbitError;
 use orbit_types::task::{Task, TaskComment, TaskStatus};
 use orbit_types::workflow::DeliveryRefusal;
 use serde_json::Value;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use super::claim::{carries_implementer_output, implementer_summary};
+use super::candidate::claim::{carries_implementer_output, implementer_summary};
 use super::conventions::meaningful_execution_summary;
 use crate::context::RuntimeHostRunSettings;
-use crate::context::{RunLifecycle, TaskAutomationUpdate, VcsEnvironment};
+use crate::context::{RunLifecycle, TaskAutomationUpdate};
 use crate::executor::automation::input::{
     canonicalize_existing_dir, input_string_field, required_input_string, required_job_run_id,
 };
+
+pub(super) use super::git::rebase_in_progress;
 
 pub(super) const FAILED_HANDOFF_ACTOR: &str = "system";
 
@@ -152,7 +154,7 @@ pub(super) fn reports_failure(summary: &str) -> bool {
 ///
 /// So under the trusted worker binding, for the claim's own task, a step the
 /// pipeline handed this run's implementer output judges that output instead:
-/// the source [`claim_handoff`](super::claim::claim_handoff) composes the
+/// the source [`claim_handoff`](super::candidate::claim::claim_handoff) composes the
 /// owner's summary from and refuses on. A current summary reporting
 /// `Outcome: failed` is still refused here, before the caller touches Git.
 /// A claimed implementer that reported no summary is not refused; its handoff
@@ -210,6 +212,24 @@ pub(super) fn ensure_executing_run_not_terminal<H: RunLifecycle + ?Sized>(
     Ok(())
 }
 
+/// The dispatcher normally injects the executing run into `run_id`. When
+/// that field already names a worktree token, it supplies `job_run_id`
+/// instead. An existing run must never be mistaken for a token.
+pub(super) fn executing_git_run<H: RunLifecycle + ?Sized>(
+    host: &H,
+    input: &Value,
+) -> Result<Option<String>, OrbitError> {
+    let requested = input_string_field(input, "run_id");
+    if let Some(id) = requested.as_deref()
+        && let Some(job) = input_string_field(input, "job_run_id")
+        && job != id
+        && host.job_run_state(id)?.is_none()
+    {
+        return Ok(Some(job));
+    }
+    Ok(requested)
+}
+
 pub(super) fn load_handoff_context<H: RunLifecycle + ?Sized>(
     host: &H,
     input: &Value,
@@ -250,6 +270,7 @@ pub(super) fn load_handoff_context<H: RunLifecycle + ?Sized>(
             );
             return Err(if action == "pr_complete" {
                 OrbitError::DeliveryRefused {
+                    cause: None,
                     refusal: DeliveryRefusal::TaskNotPromotable,
                     message,
                 }
@@ -376,17 +397,4 @@ fn review_repair_prefix(body: &str) -> Option<&str> {
     let rest = line.strip_prefix(MARKER)?;
     let digits = rest.chars().take_while(|c| c.is_ascii_digit()).count();
     (digits > 0).then_some(&line[..MARKER.len() + digits])
-}
-
-pub(super) fn rebase_in_progress(
-    process_env: &dyn VcsEnvironment,
-    workspace_path: &Path,
-) -> Result<bool, OrbitError> {
-    for state_dir in ["rebase-merge", "rebase-apply"] {
-        let path = super::git::git_path(process_env, workspace_path, state_dir)?;
-        if path.is_dir() {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }

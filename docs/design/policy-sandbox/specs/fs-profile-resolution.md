@@ -31,7 +31,7 @@ The resolution algorithm has multiple layered transformations (lookup, normaliza
 
 ## Evaluation Invariants
 
-- **Path normalization.** Caller-supplied paths are normalized via `normalize_glob_path`: trim, slash-flip, strip leading `./`, and canonicalize redundant separators and `.` components. Absolute paths, `~`-anchored paths, and parent-directory components are rejected after backslash normalization.
+- **Path normalization.** Caller-supplied paths are normalized via `normalize_glob_path`: strip leading `./`, and canonicalize redundant separators and `.` components. The rest of the name stays as it is. On Linux and macOS a backslash and a leading or trailing space are part of it; on Windows a backslash is a separator. Absolute paths, `~`-anchored paths, and parent-directory components are rejected in both slash spellings on every platform. A policy result reports the same name.
 - **Empty rule list.** If the operation's rule list is empty after deny injection, the decision is `allowed = false` with `matched_rule = "[]"`.
 - **Rule walk.** The evaluator walks the rule list in order and tracks the most recent match. The decision uses the *last* match's negation flag: positive match → allow, negated match → deny.
 - **Empty positive set.** If the rule list contains no positive rules (only negated rules) and no rule matches the path, the decision is `allowed = false` with `matched_rule = "[]"`. A path that matches one of those negated rules reports that rule's pattern, as in Matched-rule reporting.
@@ -43,6 +43,7 @@ The resolution algorithm has multiple layered transformations (lookup, normaliza
 - **Supported syntax:** `*` (single-segment wildcard, anchored to `[^/]*`), `**` (cross-segment wildcard, anchored to `.*`), `**/` segment (anchored to `(?:.*/)?`), `?` (single character within a segment, anchored to `[^/]`), `<prefix>/**` directory-subtree match (anchored to `^<prefix>(?:/.*)?$`).
 - **Unsupported syntax:** character classes (`[abc]`), brace expansion (`{a,b}`), and POSIX bracket expressions are matched literally. Backslash is normalized as a path separator, not a glob escape. `**` may still be combined with other supported operators, including a `**/` segment followed by another `**`.
 - **Anchoring.** Compiled regexes are anchored at both ends (`^…$`). Partial matches do not satisfy a rule. `.` matches a newline, so `**`, `**/`, and trailing `/**` include a newline inside a path segment. `*` and `?` already do, because `[^/]` matches `\n`; `/` is still the only character that bounds them.
+- **NUL and non-UTF-8 names.** A NUL in a rule translates to a class that matches nothing (`[^\s\S]`). `render_glob_path` turns a host path into the text a rule is matched against, for the Linux sandbox, `PolicyEngine::check_resolved` and the rules a brokered plugin backend inherits. It renders each byte that is not part of UTF-8 text as one NUL, so only `*`, `?` and `**` cover such a byte, and no literal does, U+FFFD included. On Linux and macOS it keeps a backslash in a name as an ordinary character; only Windows reads it as `/`. Rule normalization still converts backslashes in rules. A policy result shows such a byte as U+FFFD. A brokered call from a worktree whose own path is not UTF-8 text is refused, because no rule could be anchored there.
 
 ## Failure Modes
 

@@ -42,10 +42,14 @@ orbit run task-pilot <id> --json                # machine-readable dispatch outp
 
 The first pilot runs automatically once per eligible task. Creators may add
 `no-pilot` when footprint, complexity, testable criteria and deduplication are
-settled; readiness still applies. An explicit pilot of a task tagged
-`no-diff-expected`, `no-diff-needed` or `no-pilot` is refused unless forced with
-`orbit task repilot <id> --force`, or `orbit.task.recover` action `repilot` with
-`force: true`.
+settled; readiness still applies. An explicit pilot of a task tagged `no-pilot`
+is refused unless forced with `orbit task repilot <id> --force`, or
+`orbit.task.recover` action `repilot` with `force: true`.
+
+Tasks tagged `no-diff-expected` or its alias `no-diff-needed` are skipped
+automatically only by the `task_pilot` routine; explicit CLI, dashboard, MCP,
+decision `re_pilot`, edit `repilot: true` and `--approve-proposed` drain
+requests still pilot them without `--force`.
 
 The routine queues a later pilot only when a certified description or
 acceptance-criteria edit stales the applied assessment of a proposed or backlog
@@ -68,7 +72,8 @@ An `--approve-proposed` drain queues a fresh pilot when a stale explicit/routine
 assessment's certified description/criteria or other material drifted; scheduled
 discovery, only on certified description/criteria drift. Both require no live
 execution claim. A failed repilot holds the task until its meaning changes again or
-an operator acts.
+an operator acts. A standalone selector-only repilot that fails on a task-dependent
+outcome records no hold.
 
 Operator requests submit one pending pilot and refuse a second while a pilot is
 pending or running, while delivery holds the task, or on a replica, with one stable

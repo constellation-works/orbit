@@ -190,6 +190,11 @@ fn one_tasks_repair_starts_without_a_drain_and_refusals_are_typed() {
 
     // A dashboard start spends the same ledger a drain pass reads.
     fx.finish(&retries[0].run_id, JobRunState::Failed);
+    assert_eq!(
+        fx.status(&leaf.task),
+        TaskStatus::Review,
+        "a failed auto-fix resume leaves a review task untouched"
+    );
     let drain = fx.drain();
     let pass = fx.pass(&drain, "review", true);
     assert_skip(&pass, &leaf.task, "already_started");
@@ -369,11 +374,30 @@ fn a_conflicting_pull_request_its_delivery_blocked_is_handed_back_for_an_auto_fi
         "the task returns to delivery"
     );
     let history = task::get_task_history(fx.runtime.stored(), &leaf.task).unwrap();
+    let restored = history
+        .iter()
+        .rev()
+        .find(|entry| entry.event == "resume_review_restored")
+        .unwrap_or_else(|| panic!("expected resume_review_restored in {history:?}"));
+    assert_eq!(
+        restored.decision,
+        Some(orbit_types::task::TaskDecision::ResumeCoupling {
+            owner_run_id: leaf.run.clone(),
+            resumed_run_id: resumed.run_id.clone(),
+        }),
+        "{restored:?}"
+    );
     assert!(
-        history
-            .iter()
-            .any(|entry| entry.event == "resume_review_restored"),
-        "{history:?}"
+        restored
+            .note
+            .as_deref()
+            .is_some_and(|note| note.ends_with("; out_of_run_auto_fix=true")),
+        "{restored:?}"
+    );
+    assert_eq!(
+        orbit_core::runtime::run::task_coupling::resumed_task_run_id(&history, &leaf.run),
+        Some(resumed.run_id.as_str()),
+        "auto-fix restoration binds cleanup lookup to the resumed run"
     );
 
     // Readiness names the repair while it runs.
@@ -1525,7 +1549,32 @@ crate::scenario_table!(
 crate::scenario_table!(
     unknown_mergeability_scenarios,
     unknown_mergeability_on_the_newest_pull_request_does_not_defer_older_repairs,
+    an_empty_policy_holds_an_auto_fix_stop_on_every_reported_check,
 );
+
+/// A base whose rulesets and classic protection require no check holds every
+/// check the head reports, as landing judges it. An unflagged failed run keeps
+/// an auto-fix stop held; the same run passing hands it back.
+#[cfg(unix)]
+fn an_empty_policy_holds_an_auto_fix_stop_on_every_reported_check() {
+    for (conclusion, green) in [("FAILURE", false), ("SUCCESS", true)] {
+        let fx = fixture();
+        let drain = fx.drain();
+        let stopped = fx.delivered_leaf(153, "done", Shelf::Review, LeafEnd::HeldAutoFixStop);
+        fx.report_no_required_checks(&stopped, PUBLISHED, BOT);
+        fx.empty_policy_with_check(&stopped, PUBLISHED, conclusion);
+
+        let pass = fx.pass(&drain, "done", true);
+
+        if green {
+            assert_started_with(&pass, &stopped.task, "reason", "checks_green_after_hold");
+            fx.assert_resumed(&stopped, 1);
+        } else {
+            assert_skip(&pass, &stopped.task, "auto_fix_stopped");
+            fx.assert_not_resumed(&stopped);
+        }
+    }
+}
 
 #[cfg(unix)]
 fn unknown_mergeability_on_the_newest_pull_request_does_not_defer_older_repairs() {

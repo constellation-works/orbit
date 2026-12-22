@@ -9,11 +9,8 @@
 - [orbit gc runs](#orbit-gc-runs)
 - [orbit gc journal](#orbit-gc-journal)
 - [orbit ps](#orbit-ps)
-- [orbit agents rank](#orbit-agents-rank)
-- [orbit agents vision-probe](#orbit-agents-vision-probe)
 - [orbit mcp init](#orbit-mcp-init)
 - [orbit mcp listen](#orbit-mcp-listen)
-- [orbit consensus](#orbit-consensus)
 - [orbit run concurrency](#orbit-run-concurrency)
 - [orbit task settle-merged](#orbit-task-settle-merged)
 - [orbit workspace readiness](#orbit-workspace-readiness)
@@ -83,31 +80,6 @@ as the whole: when something could not be read, or when this command runs inside
 Orbit-managed activity, where pids are not host pids, the result says it is incomplete and why
 (`complete` and `reasons` with --json).
 
-### `orbit agents rank`
-
-One row per model, its crews and effort levels pooled. Each measure (escaped regressions, review
-outcome, implementer CI failures, implementer-fault final recoveries, crew-caused rework,
-tool-call errors) is compared with what the fleet achieves on the same task tiers, divided by
-the season's noise scale, weighted, and shrunk toward the other eligible models. Measures Orbit
-does not record yet are shown as unmeasured and leave the weights.
-
-The ranked window (--window, 30 days) ends --settle-lag (14 days) before --until, so late
-escaped regressions have arrived; --live ends it at --until instead and is provisional. A model
-needs at least 30 implemented tasks and at least one assessed tier with at least 5 tasks to be
-ranked, and the board needs three such models. A ranked model spanning exactly one assessed tier
-is flagged 'single tier: <tier>'.
-
-Models whose scores are not distinguishable share a band. Within each band, models are ordered
-by descending score; exact score ties are ordered by lowest tier-adjusted cost, then model name.
-
-### `orbit agents vision-probe`
-
-Runs one canary per crew outside any delivery: a generated PNG of a random six-character code is
-staged for the crew's executor through its spec.image_input declaration, and the agent must
-return the code. Prints one row per crew: its executor, the declared mode, and the result (seen,
-image_not_seen, no_image_input, vision_off, no_cli_runtime, failed or timeout), plus any visual
-hold two consecutive misses placed on it.
-
 ### `orbit mcp init`
 
 New entries register agent-only authority, as bare `orbit mcp serve` does. Existing operator
@@ -127,15 +99,6 @@ A remote TCP peer has no local user id and is refused; reach the listener throug
 as this user. HTTP requests, including those sent by browser pages, are closed before their
 bodies can be dispatched as MCP messages.
 
-### `orbit consensus`
-
-Orbit checks the mandate's rights before classifying a write. A write in leader_approval,
-quorum_approval or operator_only returns consensus_held and opens a decision request. Leader
-readers record a verdict. Quorum seats cast sealed ballots. The operator settles requests while
-shadow is on. no_approval calls and orbit.resident.checkpoint proceed without a consensus hold.
-In config.toml, [consensus.tools] overrides the shipped lists and [consensus.decisions] assigns
-decision tags.
-
 ### `orbit run concurrency`
 
 Adjusts the worker ceiling of a live `orbit run auto` window, or of a replica's `orbit run auto
@@ -154,6 +117,11 @@ into its target branch and no run or claim of its own is live. The task records 
 naming the pull request and merge commit. No work starts, so another task's claim on the same
 files does not refuse it. Each `orbit run auto` pass does the ordinary settlement from the
 recently merged pull requests.
+
+A pull request opened by hand is not a delivery pull request. It settles its task only after an
+operator links it with `orbit task update <task-id> --delivery-pr <number> --delivery-head
+<commit>`, and then only from a merge of exactly that head with passing required checks and any
+review Orbit requires of that head.
 
 ### `orbit workspace readiness`
 
@@ -194,6 +162,15 @@ settings. Existing publication bindings must be removed explicitly before moving
    to verify. Rebind also reconciles the task-registry source pairing; repeat it to repair a
    transfer made with an older Orbit version. Equivalent SSH and HTTPS URLs identify the same
    repository.
-4. Use `workspace publication rebind` with a new publication ID and an empty publication branch,
-   then verify with `workspace publication show --json`. Orbit never rewrites old snapshots.
+4. If publication was configured, after the source rebind run `workspace publication bind` with
+   the reviewed publication remote, a new publication ID and an unused publication branch:
+   ```sh
+   orbit workspace publication bind \
+     --remote "<reviewed-publication-remote>" \
+     --publication-id "<new-publication-id>" \
+     --branch "<unused-publication-branch>"
+   orbit workspace publication show --json
+   ```
+   `bind` creates the missing binding; `rebind` requires an existing binding and replaces its
+   lineage. Orbit never rewrites old snapshots.
 5. To roll back, remove any new publication binding and rebind to the saved old source remote.

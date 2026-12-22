@@ -12,10 +12,10 @@
 //! standalone repositories: no shared index, alternates, registered worktree,
 //! branch, or global worktree-prune operation is involved.
 //!
-//! A bad pin, profile, slot owner, missing commit, or a checkout that changed
-//! during the read-only run is a permanent CLI failure: repeating the provider
-//! call fails the same way. A leased-out pool and git or filesystem IO stay
-//! retryable.
+//! A bad pin, profile, slot owner, missing commit, incomplete ancestry, or a
+//! checkout that changed during the read-only run is a permanent CLI failure:
+//! repeating the provider call fails the same way. A leased-out pool and git
+//! or filesystem IO stay retryable.
 
 use orbit_common::fs::git::{
     GIT_BULK_COPY_TIMEOUT, GIT_CHECKOUT_TIMEOUT, GIT_LOCAL_TIMEOUT, GitCommandOutput,
@@ -25,6 +25,8 @@ use serde_json::Value;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
+#[cfg(feature = "test-support")]
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use crate::activity_job::dispatcher::DispatchError;
@@ -35,6 +37,9 @@ const SLOT_COUNT: usize = 16;
 const POOL_DIR: &str = "source-inspections-v1";
 
 const OWNER: &str = "orbit-source-inspection-v1\n";
+
+#[cfg(feature = "test-support")]
+static TEST_FETCH_DEADLINE_MS: AtomicU64 = AtomicU64::new(0);
 
 pub(in crate::activity_job::cli_runner) struct SourceInspection {
     root: PathBuf,
@@ -89,12 +94,13 @@ impl SourceInspection {
             ));
         }
         let source = source.ok_or_else(|| permanent("source inspection requires a workspace"))?;
-        Self::create(process_env, source, revision, GIT_BULK_COPY_TIMEOUT).map(Some)
+        Self::create(process_env, source, revision, bulk_copy_deadline()).map(Some)
     }
 
     /// Lease a slot and materialize `revision` in it. `copy_deadline` bounds
-    /// the full-ancestry fetch; a copy that overruns it fails the lease and
-    /// drops the half-built checkout, leaving the slot free for the next lease.
+    /// the full-ancestry fetch; a copy that overruns it holds the dispatch as a
+    /// fetch-timeout hold and drops the half-built checkout, leaving the slot
+    /// free for the next lease.
     pub(in crate::activity_job::cli_runner) fn create(
         process_env: &dyn VcsEnvironment,
         source: &Path,
@@ -170,12 +176,15 @@ impl SourceInspection {
             // Fetch this revision with its full ancestry into a private object
             // set: the task-pilot contract inspects history from this checkout
             // (merge-base, log, show at an older commit), so the slot needs
-            // more than the pinned commit itself. The fetch still copies
-            // objects into this repository's own store rather than linking
-            // alternates, so sandboxed Git stays independent from the primary
-            // object database. The copy is bulk work, so it runs under its
-            // own deadline rather than the local one.
-            git_within(
+            // more than the pinned commit itself. A zero exit is not proof
+            // that ancestry arrived. Git can reject a shallow root, exit 0,
+            // and still leave a tip whose parents cannot be read; the check
+            // after detach refuses that checkout before the provider starts.
+            // The fetch still copies objects into this repository's own store
+            // rather than linking alternates, so sandboxed Git stays
+            // independent from the primary object database. The copy is bulk
+            // work, so it runs under its own deadline rather than the local one.
+            fetch_within(
                 process_env,
                 &inspection.root,
                 copy_deadline,
@@ -195,6 +204,10 @@ impl SourceInspection {
                 GIT_CHECKOUT_TIMEOUT,
                 &["checkout", "--quiet", "--detach", revision],
             )?;
+            // Refuse before the slot is handed to the provider. `verify` only
+            // checks the pin and a clean tree, both of which succeed when the
+            // fetch accepted a shallow root and left its parent unreadable.
+            ensure_readable_ancestry(process_env, &inspection.root, revision)?;
             inspection.verify(process_env)?;
             return Ok(inspection);
         }
@@ -242,6 +255,30 @@ impl Drop for SourceInspection {
             tracing::warn!(path = %self.root.display(), %error, "inspection cleanup deferred to next lease holder");
         }
     }
+}
+
+#[cfg(feature = "test-support")]
+struct FetchDeadlineGuard(u64);
+
+#[cfg(feature = "test-support")]
+impl Drop for FetchDeadlineGuard {
+    fn drop(&mut self) {
+        TEST_FETCH_DEADLINE_MS.store(self.0, Ordering::SeqCst);
+    }
+}
+
+/// Overrides the source-inspection bulk-copy fetch deadline within the current process.
+#[cfg(feature = "test-support")]
+pub fn with_source_inspection_fetch_deadline<T>(
+    deadline: Duration,
+    operation: impl FnOnce() -> T,
+) -> T {
+    let ms = u64::try_from(deadline.as_millis())
+        .unwrap_or(u64::MAX)
+        .max(1);
+    let previous = TEST_FETCH_DEADLINE_MS.swap(ms, Ordering::SeqCst);
+    let _guard = FetchDeadlineGuard(previous);
+    operation()
 }
 
 /// Whether `checkout` is a slot checkout materialized for the repository whose
@@ -311,6 +348,17 @@ pub fn is_source_inspection_checkout(
         ],
     )
     .is_ok()
+}
+
+fn bulk_copy_deadline() -> Duration {
+    #[cfg(feature = "test-support")]
+    {
+        let override_ms = TEST_FETCH_DEADLINE_MS.load(Ordering::SeqCst);
+        if override_ms > 0 {
+            return Duration::from_millis(override_ms);
+        }
+    }
+    GIT_BULK_COPY_TIMEOUT
 }
 
 /// Create or adopt this repository's inspection pool and return its path.
@@ -398,6 +446,29 @@ fn git_within(
     args: &[&str],
 ) -> Result<String, DispatchError> {
     let output = git_output(process_env, root, deadline, args)?;
+    check_git_output(output, args)
+}
+
+/// Run the bounded full-ancestry fetch under `deadline`. A process timeout is
+/// classified as a typed hold so pilot admission retries later without losing
+/// the slot or spending step retries; other failures stay retryable.
+fn fetch_within(
+    process_env: &dyn VcsEnvironment,
+    root: &Path,
+    deadline: Duration,
+    args: &[&str],
+) -> Result<String, DispatchError> {
+    let output =
+        raw_git_output(process_env, root, deadline, args).map_err(|error| match error {
+            orbit_common::OrbitError::ProcessTimeout { .. } => {
+                DispatchError::SourceInspectionFetchTimeout(format!("source inspection: {error}"))
+            }
+            other => retryable(other),
+        })?;
+    check_git_output(output, args)
+}
+
+fn check_git_output(output: GitCommandOutput, args: &[&str]) -> Result<String, DispatchError> {
     if !output.success {
         return Err(retryable(format!(
             "git {}: {}",
@@ -406,6 +477,129 @@ fn git_within(
         )));
     }
     Ok(output.stdout)
+}
+
+/// Confirm `revision`'s commit history can be walked.
+///
+/// The fetch above exits 0 when Git rejects a shallow root, and the tip can
+/// still be detached with a clean status. History commands (`log`, `show`,
+/// `merge-base`) then fail because a parent object is absent and the checkout
+/// is not marked shallow. A shallow checkout is the same gap: traversal stops
+/// at the boundary instead of reaching the root. Either case is permanent. The
+/// source does not contain the objects, so repeating the provider call fails
+/// the same way. Other Git failures stay retryable.
+fn ensure_readable_ancestry(
+    process_env: &dyn VcsEnvironment,
+    root: &Path,
+    revision: &str,
+) -> Result<(), DispatchError> {
+    let shallow = git(process_env, root, &["rev-parse", "--is-shallow-repository"])?;
+    if shallow.trim() == "true" {
+        return Err(permanent(format!(
+            "pinned revision {revision} is missing history (the inspection checkout is shallow, so traversal stops before the root). Retry from a complete source that contains the full history of {revision}"
+        )));
+    }
+    // `log` is the admitted walk. `rev-list --quiet` would say the same thing
+    // and print nothing, but that subcommand is not admitted. An empty format
+    // still reads every parent, which is what fails when a shallow root was
+    // rejected, and it writes only a newline per commit.
+    let output = git_output(
+        process_env,
+        root,
+        GIT_LOCAL_TIMEOUT,
+        &["log", "-s", "--pretty=format:", revision],
+    )?;
+    if output.success {
+        return Ok(());
+    }
+    if incomplete_history(&output) {
+        return Err(permanent(ancestry_refusal(revision, &output.stderr)));
+    }
+    Err(retryable(format!(
+        "git log -s --pretty=format: {revision}: {}",
+        output.stderr.trim()
+    )))
+}
+
+/// `log` exits non-zero with one of these lines when a parent object is
+/// absent. Repository-level, permission, IO and lock failures use other wording
+/// and stay retryable, and so does a Git that a signal ended (`code` is `None`)
+/// before it could answer.
+fn incomplete_history(output: &GitCommandOutput) -> bool {
+    if output.success || output.code.is_none() {
+        return false;
+    }
+    let stderr = output.stderr.to_ascii_lowercase();
+    if is_repository_or_io_failure(&stderr) {
+        return false;
+    }
+    stderr.contains("could not read")
+        || stderr.contains("failed to traverse parents")
+        || stderr.contains("bad object")
+}
+
+/// Whether lowercased `stderr` reports a repository, permission, IO, access or
+/// lock failure. Git prints one of these instead of answering a question about
+/// an object, so it never proves an object is absent.
+fn is_repository_or_io_failure(stderr: &str) -> bool {
+    stderr.contains("not a git repository")
+        || stderr.contains("permission denied")
+        || stderr.contains("resource temporarily unavailable")
+        || stderr.contains("input/output error")
+        || stderr.contains("unable to access")
+        || stderr.contains(".lock")
+}
+
+fn ancestry_refusal(revision: &str, stderr: &str) -> String {
+    let detail = if let Some(missing) = missing_history_id(stderr) {
+        format!("{missing} could not be read while traversing its parents")
+    } else {
+        bounded_git_detail(stderr)
+    };
+    format!(
+        "pinned revision {revision} is missing history ({detail}). Retry from a complete source that contains the full history of {revision}"
+    )
+}
+
+/// The object Git named in `Could not read <id>` or `bad object <id>`.
+fn missing_history_id(stderr: &str) -> Option<&str> {
+    for line in stderr.lines() {
+        let Some(rest) = history_id_rest(line) else {
+            continue;
+        };
+        let Some(token) = rest.split_whitespace().next() else {
+            continue;
+        };
+        let id = token.trim_end_matches(|c: char| !c.is_ascii_hexdigit());
+        if matches!(id.len(), 40 | 64) && id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Some(id);
+        }
+    }
+    None
+}
+
+fn history_id_rest(line: &str) -> Option<&str> {
+    let lower = line.to_ascii_lowercase();
+    if let Some(index) = lower.find("could not read ") {
+        return Some(&line[index + "could not read ".len()..]);
+    }
+    lower
+        .find("bad object ")
+        .map(|index| &line[index + "bad object ".len()..])
+}
+
+fn bounded_git_detail(stderr: &str) -> String {
+    let trimmed = stderr.trim().replace('\n', "; ");
+    let trimmed = trimmed.trim();
+    if trimmed.is_empty() {
+        return "its parents could not be read".to_string();
+    }
+    if trimmed.chars().count() <= 240 {
+        return trimmed.to_string();
+    }
+    let mut bounded: String = trimmed.chars().take(240).collect();
+    bounded.push_str("...");
+    bounded
 }
 
 /// Confirm `revision` names a commit. A name that does not resolve is
@@ -453,24 +647,18 @@ fn missing_commit(output: &GitCommandOutput) -> bool {
         return true;
     }
     let stderr = stderr.to_ascii_lowercase();
-    if stderr.contains("not a git repository")
-        || stderr.contains("permission denied")
-        || stderr.contains("resource temporarily unavailable")
-        || stderr.contains("input/output error")
-        || stderr.contains("unable to access")
-        || stderr.contains(".lock")
-    {
+    if is_repository_or_io_failure(&stderr) {
         return false;
     }
     stderr.contains("expected commit type") || stderr.contains("not a valid object name")
 }
 
-fn git_output(
+fn raw_git_output(
     process_env: &dyn VcsEnvironment,
     root: &Path,
     deadline: Duration,
     args: &[&str],
-) -> Result<GitCommandOutput, DispatchError> {
+) -> Result<GitCommandOutput, orbit_common::OrbitError> {
     let mut argv = vec![
         "-c",
         "core.hooksPath=/dev/null",
@@ -480,9 +668,16 @@ fn git_output(
         "gc.auto=0",
     ];
     argv.extend_from_slice(args);
-    process_env
-        .native_git_within(root, &argv, deadline)
-        .map_err(|error| retryable(error.to_string()))
+    process_env.native_git_within(root, &argv, deadline)
+}
+
+fn git_output(
+    process_env: &dyn VcsEnvironment,
+    root: &Path,
+    deadline: Duration,
+    args: &[&str],
+) -> Result<GitCommandOutput, DispatchError> {
+    raw_git_output(process_env, root, deadline, args).map_err(|error| retryable(error.to_string()))
 }
 
 fn permanent(message: impl std::fmt::Display) -> DispatchError {

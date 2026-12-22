@@ -7,7 +7,12 @@ spec:
   description: >
     Terminal task-PR recovery hook. Before publication it commits any dirty
     candidate, restores and pushes the pre-rebase branch, and opens or reuses a
-    blocked PR after bounded conflict recovery is exhausted. After publication
+    blocked PR after bounded conflict recovery is exhausted. Creating a new
+    blocked PR honors configured draft and `pr.required_fields` /
+    `pr.missing_required_section` policy on the final bounded body (`draft`
+    opens it as a draft; `refuse` opens no PR, returns `blocked_pr_refused`,
+    keeps the candidate pushed, and blocks the task). Matching open PRs are
+    reused untouched. After publication
     it preserves the existing PR and review state with truthful merge
     diagnostics for a safe completion retry. A `validation_environment`
     failure (required validation lacked a tool) blocks the task and keeps the

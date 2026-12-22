@@ -109,7 +109,9 @@ history. A crew with no assignment evidence at all counts as named.
 
 ### The write-back after admission
 
-`task.crew` names the crew of the task's latest delivery. When admission runs a task on a
+`task.crew` normally names the latest delivery crew. After a released task changes
+complexity, it can show the new automatic assignment for future work. The prior
+run retains its actual crew and selection evidence. When admission runs a task on a
 different crew, it writes that crew back. It records a `crew_source` naming why, and a
 `crew_assigned` entry, such as
 ``crew changed from `muse-wonder` to `luna` by experiment exp-4e3e0399 arm cheap-pool``.
@@ -133,7 +135,8 @@ including one that overlapped the first, returns the original receipt and leaves
 crew alone.
 
 `orbit migrate --backfill-task-crews` repairs tasks admitted before the write-back
-existed. It records them as `crew_source: backfill:admission`.
+existed. It records them as `crew_source: backfill:admission`. It preserves a
+newer explicit assignment or recorded redraw for future work.
 
 ### Allowlists
 
@@ -145,7 +148,8 @@ are kept.
 - Without `--allow-crew`, readiness and the dashboard's Drain card apply the live drain's
   own set, and report it as `capacity.allowed_crews`.
 - When a crew drawn earlier from a purpose, type or complexity pool is now excluded,
-  admission draws again from the permitted members of the same pool. It records the crew
+  admission draws again from permitted members of the current pool. An allowlist
+  cannot reopen a previous complexity tier. Orbit records the crew
   that ran on the task and the run.
 - A crew you named, or an older pin, waits. So does a task whose pool has no permitted
   member.
@@ -210,6 +214,13 @@ complexity-pool members.
 A type pool is drawn from at creation, on `task update --crew ""`, on a complexity change
 before admission, and at a fresh admission.
 
+A pilot assessment or direct update that changes the assessed tier can redraw a
+pool, type or default assignment on proposed, backlog or someday work after
+delivery ends. Orbit checks for live reservations, claims and retained candidates.
+A linked run must be local and have a matching terminal selection. Held or
+interrupted runs keep their assignment. A redraw records the new source even if
+the same crew wins both tiers. It does not release holds or start another run.
+
 Editing a task's tags or context files can move it to another type. If the task is
 proposed, backlog or someday work that no run has reserved, and its source is a pool,
 type or default, it is drawn again in the same update, as a complexity change does.
@@ -246,8 +257,9 @@ never falls through to `workflow.default_crew`, which is usually the most expens
 and often on the same provider.
 
 A claimed leaf on a follower keeps the owner's type-pool crew. The exception is a
-verified Muse model refusal for that crew on the follower. The follower then draws from
-the type and tier named in the snapshot's crew source.
+verified [model refusal](07-crew-recovery.md#when-an-account-cannot-use-a-model) for that
+crew on the follower. The follower then draws from the type and tier named in the
+snapshot's crew source.
 
 ## Effort
 
@@ -468,7 +480,7 @@ not covering the limited model, or older than the failure leaves it.
 | A ledger budget reading | Its calculated spend expiry, even when not exhausted. It is recomputed on each read, and the six-hour cap does not apply |
 | Stored and not exhausted, even at or above the threshold | The earlier of its lifetime and six hours after `observed_at` |
 
-The sweep clock reads Antigravity (`agy usage --json`) and Grok (its billing API) directly at most
+The sweep clock reads Antigravity (`agy usage --json`) directly at most
 once every five minutes while the host has an enabled crew on that provider, without
 waiting for a run. A failed, timed-out or unreadable direct read leaves stored rows
 unchanged and does not fail the sweep. Claude, Codex and Muse report usage only inside a
@@ -586,17 +598,34 @@ login.
 `pressure_window` names the binding `window`, the model `scope`, `used_percent` and
 `resets_at`. It is `null` for neutral, unknown usage.
 
-`provider_auth_failures` lists each host and provider with an uncleared authentication
-failure (`provider_unavailable`) in the last 7 days. A failure clears when a run of that
-provider on that host, started after the failure, succeeds. The scan covers at most 200
-recent failures and 200 recent successes. Each item has these fields:
+`provider_auth_failures` lists each host and provider account with an uncleared
+authentication failure (`provider_unavailable`) in the last 7 days (by run recency: finish
+time, else start time, else creation time). A failure clears when a matching run or
+invocation of that provider account on that host (matched by machine ID when recorded),
+started strictly after the failure, succeeds. When a failure remains open behind a busy
+`provider.invocation.observed` stream, readiness checks the crew-indexed observations
+first and then scans up to 20 additional 200-event pages backward so unrelated activity
+does not keep a recovered warning standing. For candidate successful runs on still-open
+host and provider pairs, it also checks up to 200 `provider.invocation.observed` events
+per run so a crowded workspace or per-crew scan cannot fall back to owner configuration
+or the crew-name account. A run that reaches that per-run cap is treated as potentially
+observed and skipped for fallback inference. The run scan covers at most 200 recent
+failures, 200 recent held runs and 200 recent successes. Each item has these fields:
 
 - `host` and `provider`;
 - `account`, present only for a crew that sets `env`, which is grouped and cleared on
-  its own;
+  its own. A successful run with no trusted `provider.invocation.observed` event for
+  that provider still clears the account the owner configures for its crew. When the
+  owner defines that crew without `env`, such a run can also clear the crew's own
+  account name. Once the run has an observation for that provider, neither inference
+  applies: only a matching successful observation of the same account clears it. A
+  successful observation of a different account, or a failed observation, leaves the
+  standing failure in place;
 - `runs`, as `run_id` and `at`, oldest first;
 - `fix_command`: the executor's auth-probe hint, else the provider's re-login command.
-  For a crew account, it names the variables its `env` passes.
+  For a crew account, it names only the variable names its `env` passes (never secret
+  values or local file paths) and omits the variable list when none are configured on
+  this host.
 
 Crew attribution uses the same recorded draws and verifier partitions as the routine's
 [provider failure hold](28-crew-recovery-details.md#which-crew-a-pipelines-failure-counts-against). So a successful
@@ -643,7 +672,7 @@ row.
 
 | The account | Its row |
 |---|---|
-| Its provider reports no usage windows and it has no budget | `info`. Every provider except Codex, Claude, Muse, Grok and Antigravity reports no windows |
+| Its provider reports no usage windows and it has no budget | `info`. Every provider except Codex, Claude, Muse and Antigravity reports no windows |
 | It has a budget | Its `ledger` reading, such as `grok 5h budget 67%` |
 | Its effective account threshold is `off` | Says gating is off, and lists its readings |
 
@@ -667,6 +696,12 @@ credential is its own chip.
   provider's crews uses the default login. They merge into the provider's chip.
 - That chip's pressure is the default login's weekly pressure. It includes weekly
   readings stored on those crews, never another login's.
+- Antigravity omits its Claude and GPT (`3p-*`) windows from the top-bar chip,
+  dialog windows, severity, reset and bar pressure selection (including cached
+  readings and both weekly and short windows), so Gemini windows determine the
+  display and a login with only those third-party windows reads `no usage reported`
+  with neutral `×1` pressure. Raw observations, standalone Claude and Codex,
+  readiness, doctor, gates and scheduling keep every window.
 - A login with no reading stays its own chip, reading `no usage reported`.
 - The strip shows the pressure beside the readings.
 
@@ -684,8 +719,10 @@ The Drain card shows:
 - every live reading, with its age: `today` for a reading that is not stale, otherwise
   how long ago;
 - a stale marker when `stale` is set, and `gating off` for a reading whose gate is off;
-- each standing `provider_auth_failures` item, with its host, provider, run links and
-  fix command;
+- each standing `provider_auth_failures` item, with its host, provider, run links,
+  fix command and a per-group dismiss button (browser-local per workspace, host,
+  provider, account and failing runs; a fresh failure reappears, and dismissing does
+  not mutate drains, credentials, audit history or Fleet holds);
 - tasks waiting with `provider_limit`.
 
 ## Usage pressure

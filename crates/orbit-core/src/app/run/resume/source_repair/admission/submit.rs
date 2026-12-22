@@ -1,5 +1,12 @@
 use super::*;
+use crate::app::port::JobReview;
+use crate::app::run::read_run_state;
+use crate::app::run::resume::source_repair::task_crew::TaskCrew;
 use crate::app::run::resume::source_repair::{inline_publication, reconciliation};
+use crate::app::run::submit_persisted_pipeline_run;
+use crate::app::task::ensure_task_has_execution_plan;
+use crate::app::task::in_progress_transition_requires_plan;
+use crate::app::task::task_status_transition_allowed;
 
 /// Longest `unmet_acceptance` evidence a submit accepts, in bytes.
 pub(in crate::app::run::resume::source_repair) const MAX_UNMET_ACCEPTANCE_BYTES: usize = 32768;
@@ -19,13 +26,6 @@ pub(in crate::app::run::resume::source_repair) struct Request {
     /// recovery left in its retained checkout. Submit reads the choice from
     /// the binding's `retained_patch`.
     pub(in crate::app::run::resume::source_repair) adopt_retained_edits: Option<bool>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(in crate::app::run::resume::source_repair) struct RepairLink {
-    pub(in crate::app::run::resume::source_repair) request_key: String,
-    pub(in crate::app::run::resume::source_repair) run_id: String,
 }
 
 struct NormalizedSubmitRequest<'a> {
@@ -199,18 +199,16 @@ impl SourceRepairSubmission<'_> {
             .iter()
             .any(|entry| {
                 entry.event == SOURCE_REPAIR_LINKED
-                    && entry
-                        .note
-                        .as_deref()
-                        .and_then(|note| serde_json::from_str::<RepairLink>(note).ok())
-                        .is_some_and(|link| link.request_key == self.request.request_key)
+                    && entry.by == "system"
+                    && SourceRepairLink::from_history_entry(entry)
+                        .is_ok_and(|link| link.request_key == self.request.request_key)
             })
         {
-            source_repair_event(
+            append_source_repair_link(
                 self.rt,
                 self.request.task_id,
-                SOURCE_REPAIR_LINKED,
-                json!({"request_key": self.request.request_key, "run_id": run.run_id}),
+                self.request.request_key,
+                &run.run_id,
             )?;
         }
         Ok(Some(json!({
@@ -247,9 +245,8 @@ impl SourceRepairSubmission<'_> {
         if let Some(hold) = task::schedule_hold(self.rt.stored(), &task)? {
             return Err(hold.refusal(&task.id));
         }
-        let source_state =
-            crate::app::run::read_run_state(self.rt.stored(), self.request.source_id)?
-                .ok_or_else(|| refuse("source checkpoints missing"))?;
+        let source_state = read_run_state(self.rt.stored(), self.request.source_id)?
+            .ok_or_else(|| refuse("source checkpoints missing"))?;
         if inline_publication::requires_fresh_rework_authority(&source, &source_state) {
             if self.request.unmet_acceptance.is_none()
                 || self.request.policy_digest.as_deref()
@@ -271,10 +268,10 @@ impl SourceRepairSubmission<'_> {
         }
         // The same lifecycle predicate as automation readmission, under the
         // same owning task lock, before any reservation, charge or task effect.
-        if crate::app::task::in_progress_transition_requires_plan(task.status) {
-            crate::app::task::ensure_task_has_execution_plan(&task.id, &task.plan)?;
+        if in_progress_transition_requires_plan(task.status) {
+            ensure_task_has_execution_plan(&task.id, &task.plan)?;
         }
-        if !crate::app::task::task_status_transition_allowed(task.status, TaskStatus::InProgress) {
+        if !task_status_transition_allowed(task.status, TaskStatus::InProgress) {
             return Err(refuse("task lifecycle refuses source repair readmission"));
         }
         if let ReservationDecision::FreshAuthorization { original, .. } = &decision {
@@ -288,7 +285,7 @@ impl SourceRepairSubmission<'_> {
         // before appending either reservation or fresh consent.
         let (ancestors, lineage) = resume_lineage_run_ids(self.rt.stored(), &source)?;
         let mut fresh = json!({"task_ids":[task.id]});
-        crate::app::port::JobReview(self.rt.stored()).install_review_admission(
+        JobReview(self.rt.stored()).install_review_admission(
             workflow::TASK_PR_PIPELINE_JOB,
             &mut fresh,
             None,
@@ -316,7 +313,7 @@ impl SourceRepairSubmission<'_> {
         // The crew the repair run will draw must be able to start here. Checked
         // before the reservation, repair-budget charge or task readmission, so
         // a missing credential source costs nothing.
-        crate::app::run::resume::source_repair::task_crew::TaskCrew {
+        TaskCrew {
             rt: self.rt,
             task: &task,
             fresh_input: &fresh,
@@ -408,11 +405,13 @@ impl SourceRepairSubmission<'_> {
                     attempt,
                     review: current_review,
                 };
-                source_repair_event(
+                let note = serde_json::to_string(&record).map_err(|err| refuse(err.to_string()))?;
+                super::observe::source_repair_decision_event(
                     self.rt,
                     &task.id,
                     SOURCE_REPAIR_RESERVED,
-                    serde_json::to_value(&record).map_err(|err| refuse(err.to_string()))?,
+                    note,
+                    orbit_types::task::TaskDecision::SourceRepairReserved(Box::new(record.clone())),
                 )?;
                 record
             }
@@ -424,15 +423,20 @@ impl SourceRepairSubmission<'_> {
                 authorization.authorized_at = Utc::now();
                 current_review.captured_at = authorization.authorized_at;
                 authorization.review = current_review;
-                source_repair_event(
+                let reconciliation = orbit_types::workflow::SourceRepairReconciliation {
+                    reservation,
+                    authorization: authorization.clone(),
+                };
+                let note = serde_json::to_string(&reconciliation)
+                    .map_err(|err| refuse(err.to_string()))?;
+                super::observe::source_repair_decision_event(
                     self.rt,
                     &task.id,
                     orbit_types::workflow::SOURCE_REPAIR_RECONCILED,
-                    serde_json::to_value(orbit_types::workflow::SourceRepairReconciliation {
-                        reservation,
-                        authorization: authorization.clone(),
-                    })
-                    .map_err(|err| refuse(err.to_string()))?,
+                    note,
+                    orbit_types::task::TaskDecision::SourceRepairReconciled(Box::new(
+                        reconciliation,
+                    )),
                 )?;
                 authorization
             }
@@ -487,7 +491,7 @@ impl SourceRepairSubmission<'_> {
                 },
             )?;
         }
-        let submitted = crate::app::run::submit_persisted_pipeline_run(
+        let submitted = submit_persisted_pipeline_run(
             self.rt,
             PipelineSubmission {
                 resume: Some(&plan),
@@ -498,11 +502,11 @@ impl SourceRepairSubmission<'_> {
                 )
             },
         )?;
-        source_repair_event(
+        append_source_repair_link(
             self.rt,
             &task.id,
-            SOURCE_REPAIR_LINKED,
-            json!({"request_key": self.request.request_key, "run_id": submitted.run_id}),
+            self.request.request_key,
+            &submitted.run_id,
         )?;
         Ok(json!({
             "run_id": submitted.run_id,
@@ -548,13 +552,13 @@ pub(crate) fn source_repair_request(
                 None
             };
             let mut fresh = json!({"task_ids":[request.task_id]});
-            crate::app::port::JobReview(rt.stored()).install_review_admission(
+            JobReview(rt.stored()).install_review_admission(
                 workflow::TASK_PR_PIPELINE_JOB,
                 &mut fresh,
                 None,
                 false,
             )?;
-            let source_state = crate::app::run::read_run_state(rt.stored(), &source_id)?
+            let source_state = read_run_state(rt.stored(), &source_id)?
                 .ok_or_else(|| refuse("source checkpoints missing"))?;
             let policy_digest =
                 if inline_publication::requires_fresh_rework_authority(&source, &source_state) {
@@ -710,4 +714,24 @@ fn validate_submit_request<'a>(
         provenance,
         allow_base_only_merge,
     })
+}
+
+fn append_source_repair_link(
+    rt: &Run,
+    task_id: &str,
+    request_key: &str,
+    run_id: &str,
+) -> Result<(), OrbitError> {
+    let link = SourceRepairLink {
+        request_key: request_key.into(),
+        run_id: run_id.into(),
+    };
+    let note = serde_json::to_string(&link).map_err(|err| refuse(err.to_string()))?;
+    super::observe::source_repair_decision_event(
+        rt,
+        task_id,
+        SOURCE_REPAIR_LINKED,
+        note,
+        orbit_types::task::TaskDecision::SourceRepairLinked(link),
+    )
 }

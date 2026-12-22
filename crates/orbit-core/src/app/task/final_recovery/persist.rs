@@ -13,11 +13,12 @@ use orbit_types::workflow::{
 
 use super::plan::{Plan, RaisedDecision};
 use super::request::{FinalRecoveryOutcome, FinalRecoveryRequest};
+use crate::app::port::TaskJob;
 use crate::app::task;
 use crate::app::task::TaskRecordUpdateParams as StoreTaskUpdateParams;
 use crate::app::task::requeue::{
     guard_uncommitted_requeue, handoff_receipt, held_candidate_requeue, kept_claim_requeue,
-    run_published_through_pipeline,
+    refused_pr_candidate_requeue, run_published_through_pipeline,
 };
 use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskPublicationPort, TaskRecords};
 use crate::runtime::Run;
@@ -52,7 +53,7 @@ pub(super) fn write_plan(
             }))
     });
     let published = if matches!(plan.outcome, FinalRecoveryOutcome::Requeued) && !plan.readmitted {
-        crate::app::port::TaskJob(rt).published_owner_preservation(task, &request.run_id)?
+        TaskJob(rt).published_owner_preservation(task, &request.run_id)?
     } else {
         None
     };
@@ -67,6 +68,7 @@ pub(super) fn write_plan(
                     TRANSIENT_INFRA_BLOCKED_EVENT,
                 )
                 .with_note(Some(note))
+                .with_decision(Some(TaskDecision::TransientInfraBlock(infra.clone())))
             })
         })
         .transpose()
@@ -146,6 +148,7 @@ pub(super) fn prepare_decision_request(
     let mut answers = raise.answers.clone();
     if handoff_receipt(rt, task)?.is_none()
         && !run_published_through_pipeline(rt, task)?
+        && refused_pr_candidate_requeue(rt, task).is_ok_and(|candidate| candidate.is_none())
         && held_candidate_requeue(rt.stored(), task)?.is_none()
         && kept_claim_requeue(rt.stored(), task).is_ok_and(|kept| kept.is_none())
         && let Err(error) = guard_uncommitted_requeue(rt, task)
@@ -158,7 +161,8 @@ pub(super) fn prepare_decision_request(
                 )
             }) {
                 answer.consequence = format!(
-                    "This answer's backlog return is refused while the retained worktree needs attention. {error}"
+                    "At {} (UTC), this answer's backlog return was refused while the retained worktree needed attention: {error}. The worktree state may have changed since handoff.",
+                    raised_at.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true)
                 );
             }
         }

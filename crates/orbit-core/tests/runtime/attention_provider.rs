@@ -179,6 +179,36 @@ impl Fixture {
         advanced
     }
 
+    fn write_gh_script(&self, body: &str) {
+        let gh = self.repo.parent().unwrap().join("bin/gh");
+        let script = format!("#!/bin/sh\nstate='{}'\n{body}\n", self.state.display());
+        std::fs::write(&gh, script).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+
+    fn wait_for_marker(&self, name: &str) {
+        let path = self.state.join(name);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while !path.exists() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for marker {name}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    fn count_calls(&self, needle: &str) -> usize {
+        self.calls()
+            .lines()
+            .filter(|line| line.contains(needle))
+            .count()
+    }
+
     fn delete_remote_head(&self) {
         git(
             &self.repo,
@@ -1729,6 +1759,772 @@ fn ci_red_wait_wakes_when_same_named_degraded_workflows_swap() {
     assert_eq!(degraded[0]["subject"], "id:2", "{response}");
 }
 
+fn call_with_timeouts(
+    runtime: &Run,
+    input: Value,
+    workspace_read_timeout: std::time::Duration,
+    ci_source_timeout: std::time::Duration,
+) -> Value {
+    orbit_core::app::attention::query_with_timeouts_for_test(
+        runtime.clone(),
+        input,
+        &session(),
+        workspace_read_timeout,
+        ci_source_timeout,
+    )
+    .unwrap_or_else(|error| panic!("attention call failed: {error}"))
+}
+
+fn wait_for_ci_waiters(ws_id: &str, expected: usize) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while orbit_core::app::attention::ci_in_flight_waiter_count_for_test(ws_id) != expected {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "timed out waiting for {expected} in-flight ci_red waiter(s) on {ws_id}, saw {}",
+            orbit_core::app::attention::ci_in_flight_waiter_count_for_test(ws_id)
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+fn fixture_workspace_id(fixture: &Fixture) -> String {
+    call(&fixture.runtime, json!({"kind": "friction_untriaged"}))["filters"]["workspace"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+fn setup_history_fixture(fixture: &Fixture) {
+    let now = chrono::Utc::now().to_rfc3339();
+    let mut failing = fixture.run(90, "failure", &now, &fixture.head);
+    failing["workflowDatabaseId"] = json!(9);
+    failing["workflowName"] = json!("FastCI");
+    let mut pending = fixture.run(101, "", &now, &fixture.head);
+    pending["status"] = json!("queued");
+    pending["workflowDatabaseId"] = json!(7);
+    pending["workflowName"] = json!("SlowHistoryCI");
+    let mut runs = vec![failing, pending];
+    for id in 1..99 {
+        let mut other = fixture.run(id, "success", &now, &fixture.head);
+        other["workflowDatabaseId"] = json!(8);
+        other["workflowName"] = json!("Other");
+        runs.push(other);
+    }
+    fixture.set_runs(json!(runs));
+    let mut green_history = fixture.run(77, "success", &now, &fixture.head);
+    green_history["workflowDatabaseId"] = json!(7);
+    green_history["workflowName"] = json!("SlowHistoryCI");
+    std::fs::write(
+        fixture.state.join("history.json"),
+        serde_json::to_string(&json!([green_history])).unwrap(),
+    )
+    .unwrap();
+}
+
+fn ci_red_longer_budget_waiter_crosses_auth_to_list_boundary() {
+    use std::time::{Duration, Instant};
+    let fixture = Fixture::new(true);
+    let ws_id = fixture_workspace_id(&fixture);
+    let release_auth = fixture.state.join("release-auth");
+    orbit_common::test_env::create_fixture_fifo(&release_auth).expect("create release-auth FIFO");
+    let now = chrono::Utc::now().to_rfc3339();
+    fixture.set_runs(json!([fixture.run(42, "failure", &now, &fixture.head)]));
+    fixture.write_gh_script(
+        "printf '%s\\n' \"$*\" >> \"$state/calls\"\ncase \"$1 ${2:-}\" in\n  \"auth status\") touch \"$state/auth-started\"; read -r _ < \"$state/release-auth\"; touch \"$state/auth-done\"; exit 0 ;;\n  \"run list\") cat \"$state/runs.json\" ;;\n  *) exit 2 ;;\nesac",
+    );
+
+    let short_runtime = fixture.runtime.clone();
+    let short_handle = std::thread::spawn(move || {
+        call_with_timeouts(
+            &short_runtime,
+            json!({"kind": "ci_red"}),
+            Duration::from_secs(2),
+            Duration::from_millis(200),
+        )
+    });
+    fixture.wait_for_marker("auth-started");
+    let first = short_handle.join().unwrap();
+    let first_msg = first["degraded"][0]["message"].as_str().unwrap();
+    assert!(first_msg.contains("phase=auth"), "{first_msg}");
+    assert!(!first_msg.contains("in_flight=true"), "{first_msg}");
+    wait_for_ci_waiters(&ws_id, 0);
+
+    // A longer-budget caller joining before auth completes must keep the
+    // single-flight worker alive past the auth-to-list boundary.
+    let long_runtime = fixture.runtime.clone();
+    let long_handle = std::thread::spawn(move || {
+        call_with_timeouts(
+            &long_runtime,
+            json!({"kind": "ci_red"}),
+            Duration::from_secs(5),
+            Duration::from_secs(5),
+        )
+    });
+    wait_for_ci_waiters(&ws_id, 1);
+    orbit_common::test_env::release_fixture_fifo(
+        &release_auth,
+        Instant::now() + Duration::from_secs(3),
+    )
+    .expect("release release-auth FIFO");
+
+    let second = long_handle.join().unwrap();
+    assert!(
+        second["degraded"].as_array().unwrap().is_empty(),
+        "longer-budget waiter must not inherit starter's auth timeout: {second}"
+    );
+    let items = second["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{second}");
+    assert_eq!(items[0]["refs"]["run_id"], "42", "{second}");
+    assert_eq!(items[0]["detail"]["freshness"], "live", "{second}");
+    assert_eq!(
+        fixture.count_calls("auth status"),
+        1,
+        "longer-budget waiter must reuse the in-flight auth call: {}",
+        fixture.calls()
+    );
+    assert_eq!(
+        fixture.count_calls("run list"),
+        1,
+        "worker must advance to run list for the live waiter: {}",
+        fixture.calls()
+    );
+}
+
+fn ci_red_longer_budget_waiter_crosses_list_to_history_boundary() {
+    use std::time::{Duration, Instant};
+    let fixture = Fixture::new(true);
+    let ws_id = fixture_workspace_id(&fixture);
+    let release_list = fixture.state.join("release-list");
+    orbit_common::test_env::create_fixture_fifo(&release_list).expect("create release-list FIFO");
+    setup_history_fixture(&fixture);
+    fixture.write_gh_script(
+        "printf '%s\\n' \"$*\" >> \"$state/calls\"\ncase \"$1 ${2:-}\" in\n  \"auth status\") exit 0 ;;\n  \"run list\") case \"$*\" in *--workflow*) touch \"$state/history-started\"; cat \"$state/history.json\" ;; *) touch \"$state/list-started\"; read -r _ < \"$state/release-list\"; touch \"$state/list-done\"; cat \"$state/runs.json\" ;; esac ;;\n  *) exit 2 ;;\nesac",
+    );
+
+    let short_runtime = fixture.runtime.clone();
+    let short_handle = std::thread::spawn(move || {
+        call_with_timeouts(
+            &short_runtime,
+            json!({"kind": "ci_red"}),
+            Duration::from_secs(2),
+            Duration::from_millis(200),
+        )
+    });
+    fixture.wait_for_marker("list-started");
+    let first = short_handle.join().unwrap();
+    let first_msg = first["degraded"][0]["message"].as_str().unwrap();
+    assert!(first_msg.contains("phase=list"), "{first_msg}");
+    wait_for_ci_waiters(&ws_id, 0);
+
+    // A longer-budget caller joining before initial listing finishes must
+    // keep the worker alive through workflow history enrichment.
+    let long_runtime = fixture.runtime.clone();
+    let long_handle = std::thread::spawn(move || {
+        call_with_timeouts(
+            &long_runtime,
+            json!({"kind": "ci_red"}),
+            Duration::from_secs(5),
+            Duration::from_secs(5),
+        )
+    });
+    wait_for_ci_waiters(&ws_id, 1);
+    orbit_common::test_env::release_fixture_fifo(
+        &release_list,
+        Instant::now() + Duration::from_secs(3),
+    )
+    .expect("release release-list FIFO");
+
+    let second = long_handle.join().unwrap();
+    assert!(
+        second["degraded"].as_array().unwrap().is_empty(),
+        "longer-budget waiter must receive complete history enrichment: {second}"
+    );
+    let items = second["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{second}");
+    assert_eq!(items[0]["refs"]["run_id"], "90", "{second}");
+    assert_eq!(items[0]["detail"]["freshness"], "live", "{second}");
+    assert_eq!(
+        fixture.count_calls("auth status"),
+        1,
+        "longer-budget waiter must reuse the in-flight worker: {}",
+        fixture.calls()
+    );
+    assert_eq!(
+        fixture.count_calls("--workflow"),
+        1,
+        "worker must run history enrichment for the live waiter: {}",
+        fixture.calls()
+    );
+
+    // Complete history result must be cached.
+    let cached = call_with_timeouts(
+        &fixture.runtime,
+        json!({"kind": "ci_red"}),
+        Duration::from_secs(2),
+        Duration::from_secs(2),
+    );
+    assert!(
+        cached["degraded"].as_array().unwrap().is_empty(),
+        "{cached}"
+    );
+    assert_eq!(
+        cached["items"][0]["detail"]["freshness"], "cached",
+        "{cached}"
+    );
+    assert_eq!(fixture.count_calls("auth status"), 1, "{}", fixture.calls());
+}
+
+fn ci_red_worker_stops_before_history_when_all_waiters_expired() {
+    use std::time::{Duration, Instant};
+    let fixture = Fixture::new(true);
+    let ws_id = fixture_workspace_id(&fixture);
+    let release_list = fixture.state.join("release-list");
+    orbit_common::test_env::create_fixture_fifo(&release_list).expect("create release-list FIFO");
+    setup_history_fixture(&fixture);
+    fixture.write_gh_script(
+        "printf '%s\\n' \"$*\" >> \"$state/calls\"\ncase \"$1 ${2:-}\" in\n  \"auth status\") exit 0 ;;\n  \"run list\") case \"$*\" in *--workflow*) touch \"$state/history-started\"; cat \"$state/history.json\" ;; *) touch \"$state/list-started\"; read -r _ < \"$state/release-list\"; touch \"$state/list-done\"; cat \"$state/runs.json\" ;; esac ;;\n  *) exit 2 ;;\nesac",
+    );
+
+    let first_runtime = fixture.runtime.clone();
+    let first_handle = std::thread::spawn(move || {
+        call_with_timeouts(
+            &first_runtime,
+            json!({"kind": "ci_red"}),
+            Duration::from_secs(2),
+            Duration::from_millis(200),
+        )
+    });
+    fixture.wait_for_marker("list-started");
+    let first = first_handle.join().unwrap();
+    let first_msg = first["degraded"][0]["message"].as_str().unwrap();
+    assert!(first_msg.contains("phase=list"), "{first_msg}");
+
+    let second = call_with_timeouts(
+        &fixture.runtime,
+        json!({"kind": "ci_red"}),
+        Duration::from_secs(2),
+        Duration::from_millis(100),
+    );
+    let second_msg = second["degraded"][0]["message"].as_str().unwrap();
+    assert!(second_msg.contains("phase=list"), "{second_msg}");
+    assert!(second_msg.contains("in_flight=true"), "{second_msg}");
+    wait_for_ci_waiters(&ws_id, 0);
+
+    orbit_common::test_env::release_fixture_fifo(
+        &release_list,
+        Instant::now() + Duration::from_secs(3),
+    )
+    .expect("release release-list FIFO");
+    fixture.wait_for_marker("list-done");
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(
+        fixture.count_calls("auth status"),
+        1,
+        "must not spawn overlapping auth calls: {}",
+        fixture.calls()
+    );
+    assert_eq!(
+        fixture.count_calls("--workflow"),
+        0,
+        "worker must skip history enrichment once every waiter expired: {}",
+        fixture.calls()
+    );
+}
+
+fn ci_red_timeout_distinguishes_delayed_auth_and_prevents_overlap() {
+    use std::time::Duration;
+    let fixture = Fixture::new(true);
+    let now = chrono::Utc::now().to_rfc3339();
+    fixture.set_runs(json!([fixture.run(42, "failure", &now, &fixture.head)]));
+    fixture.write_gh_script(
+        "printf '%s\\n' \"$*\" >> \"$state/calls\"\ncase \"$1 ${2:-}\" in\n  \"auth status\") sleep 0.7; echo done > \"$state/auth-done\"; exit 0 ;;\n  \"run list\") cat \"$state/runs.json\" ;;\n  *) exit 2 ;;\nesac",
+    );
+
+    let first = call_with_timeouts(
+        &fixture.runtime,
+        json!({"kind": "ci_red"}),
+        Duration::from_secs(2),
+        Duration::from_millis(200),
+    );
+    assert!(first["items"].as_array().unwrap().is_empty(), "{first}");
+    let degraded = first["degraded"].as_array().unwrap();
+    assert_eq!(degraded.len(), 1, "{first}");
+    let msg = degraded[0]["message"].as_str().unwrap();
+    assert_eq!(degraded[0]["kind"], "ci_red", "{first}");
+    assert_eq!(degraded[0]["code"], "source_unavailable", "{first}");
+    assert!(msg.contains("phase=auth"), "{msg}");
+    assert!(!msg.contains("phase=list"), "{msg}");
+
+    // A second read while the first auth call is still running must wait on
+    // the in-flight slot instead of spawning an overlapping provider call.
+    let second = call_with_timeouts(
+        &fixture.runtime,
+        json!({"kind": "ci_red"}),
+        Duration::from_secs(2),
+        Duration::from_millis(100),
+    );
+    let second_msg = second["degraded"][0]["message"].as_str().unwrap();
+    assert!(second_msg.contains("phase=auth"), "{second_msg}");
+    assert!(second_msg.contains("in_flight=true"), "{second_msg}");
+    assert_eq!(
+        fixture.count_calls("auth status"),
+        1,
+        "must not spawn overlapping auth calls: {}",
+        fixture.calls()
+    );
+
+    fixture.wait_for_marker("auth-done");
+    std::thread::sleep(Duration::from_millis(80));
+    assert_eq!(
+        fixture.count_calls("run list"),
+        0,
+        "worker must stop before run list once auth exceeded deadline: {}",
+        fixture.calls()
+    );
+
+    // Next healthy read clears degradation and surfaces current failure.
+    fixture.write_gh_script(
+        "printf '%s\\n' \"$*\" >> \"$state/calls\"\ncase \"$1 ${2:-}\" in\n  \"auth status\") exit 0 ;;\n  \"run list\") cat \"$state/runs.json\" ;;\n  *) exit 2 ;;\nesac",
+    );
+    let recovered = call_with_timeouts(
+        &fixture.runtime,
+        json!({"kind": "ci_red"}),
+        Duration::from_secs(2),
+        Duration::from_secs(2),
+    );
+    assert!(
+        recovered["degraded"].as_array().unwrap().is_empty(),
+        "healthy read must clear degradation: {recovered}"
+    );
+    let items = recovered["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{recovered}");
+    assert_eq!(items[0]["refs"]["run_id"], "42", "{recovered}");
+    assert_eq!(items[0]["detail"]["freshness"], "live", "{recovered}");
+}
+
+fn ci_red_timeout_distinguishes_delayed_initial_listing() {
+    use std::time::Duration;
+    let fixture = Fixture::new(true);
+    let now = chrono::Utc::now().to_rfc3339();
+    fixture.set_runs(json!([fixture.run(42, "failure", &now, &fixture.head)]));
+    fixture.write_gh_script(
+        "printf '%s\\n' \"$*\" >> \"$state/calls\"\ncase \"$1 ${2:-}\" in\n  \"auth status\") exit 0 ;;\n  \"run list\") sleep 0.7; echo done > \"$state/list-done\"; cat \"$state/runs.json\" ;;\n  *) exit 2 ;;\nesac",
+    );
+
+    let first = call_with_timeouts(
+        &fixture.runtime,
+        json!({"kind": "ci_red"}),
+        Duration::from_secs(2),
+        Duration::from_millis(250),
+    );
+    assert!(first["items"].as_array().unwrap().is_empty(), "{first}");
+    let degraded = first["degraded"].as_array().unwrap();
+    assert_eq!(degraded.len(), 1, "{first}");
+    let msg = degraded[0]["message"].as_str().unwrap();
+    assert!(msg.contains("phase=list"), "{msg}");
+    assert!(msg.contains("auth_ms="), "{msg}");
+    assert!(
+        first["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("No items found; 1 sources could not be read"),
+        "unknown CI must not look green: {first}"
+    );
+
+    fixture.wait_for_marker("list-done");
+    std::thread::sleep(Duration::from_millis(80));
+    fixture.write_gh_script(
+        "printf '%s\\n' \"$*\" >> \"$state/calls\"\ncase \"$1 ${2:-}\" in\n  \"auth status\") exit 0 ;;\n  \"run list\") cat \"$state/runs.json\" ;;\n  *) exit 2 ;;\nesac",
+    );
+    let recovered = call_with_timeouts(
+        &fixture.runtime,
+        json!({"kind": "ci_red"}),
+        Duration::from_secs(2),
+        Duration::from_secs(2),
+    );
+    assert!(
+        recovered["degraded"].as_array().unwrap().is_empty(),
+        "{recovered}"
+    );
+    assert_eq!(recovered["items"][0]["refs"]["run_id"], "42", "{recovered}");
+}
+
+fn ci_red_timeout_distinguishes_slow_history_and_keeps_initial_items() {
+    use std::time::Duration;
+    let fixture = Fixture::new(true);
+    let now = chrono::Utc::now().to_rfc3339();
+    let mut failing = fixture.run(90, "failure", &now, &fixture.head);
+    failing["workflowDatabaseId"] = json!(9);
+    failing["workflowName"] = json!("FastCI");
+    let mut pending = fixture.run(101, "", &now, &fixture.head);
+    pending["status"] = json!("queued");
+    pending["workflowDatabaseId"] = json!(7);
+    pending["workflowName"] = json!("SlowHistoryCI");
+    let mut runs = vec![failing, pending];
+    for id in 1..99 {
+        let mut other = fixture.run(id, "success", &now, &fixture.head);
+        other["workflowDatabaseId"] = json!(8);
+        other["workflowName"] = json!("Other");
+        runs.push(other);
+    }
+    fixture.set_runs(json!(runs));
+    let mut green_history = fixture.run(77, "success", &now, &fixture.head);
+    green_history["workflowDatabaseId"] = json!(7);
+    green_history["workflowName"] = json!("SlowHistoryCI");
+    std::fs::write(
+        fixture.state.join("history.json"),
+        serde_json::to_string(&json!([green_history])).unwrap(),
+    )
+    .unwrap();
+    fixture.write_gh_script(
+        "printf '%s\\n' \"$*\" >> \"$state/calls\"\ncase \"$1 ${2:-}\" in\n  \"auth status\") exit 0 ;;\n  \"run list\") case \"$*\" in *--workflow*) sleep 0.7; echo done > \"$state/history-done\"; cat \"$state/history.json\" ;; *) cat \"$state/runs.json\" ;; esac ;;\n  *) exit 2 ;;\nesac",
+    );
+
+    let first = call_with_timeouts(
+        &fixture.runtime,
+        json!({"kind": "ci_red"}),
+        Duration::from_secs(2),
+        Duration::from_millis(250),
+    );
+    let items = first["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "initial failing run must remain: {first}");
+    assert_eq!(items[0]["refs"]["run_id"], "90", "{first}");
+    let degraded = first["degraded"].as_array().unwrap();
+    assert_eq!(degraded.len(), 1, "{first}");
+    assert_eq!(degraded[0]["subject"], "id:7", "{first}");
+    let msg = degraded[0]["message"].as_str().unwrap();
+    assert!(msg.contains("phase=history"), "{msg}");
+    assert!(msg.contains("auth_ms="), "{msg}");
+    assert!(msg.contains("list_ms="), "{msg}");
+    assert!(msg.contains("history_ms="), "{msg}");
+    assert!(msg.contains("timed_out=true"), "{msg}");
+
+    // Wait for the slow history call to exit and verify the next healthy read
+    // was not poisoned by caching the incomplete history result.
+    fixture.wait_for_marker("history-done");
+    std::thread::sleep(Duration::from_millis(80));
+    fixture.write_gh_script(
+        "printf '%s\\n' \"$*\" >> \"$state/calls\"\ncase \"$1 ${2:-}\" in\n  \"auth status\") exit 0 ;;\n  \"run list\") case \"$*\" in *--workflow*) cat \"$state/history.json\" ;; *) cat \"$state/runs.json\" ;; esac ;;\n  *) exit 2 ;;\nesac",
+    );
+    let recovered = call_with_timeouts(
+        &fixture.runtime,
+        json!({"kind": "ci_red"}),
+        Duration::from_secs(2),
+        Duration::from_secs(2),
+    );
+    assert!(
+        recovered["degraded"].as_array().unwrap().is_empty(),
+        "incomplete history timeout must not poison cache: {recovered}"
+    );
+    let recovered_items = recovered["items"].as_array().unwrap();
+    assert_eq!(recovered_items.len(), 1, "{recovered}");
+    assert_eq!(recovered_items[0]["refs"]["run_id"], "90", "{recovered}");
+}
+
+fn ci_red_partial_and_full_failure_contract_preserves_healthy_items_and_cursor() {
+    use std::time::Duration;
+    let fixture = Fixture::new(true);
+    let blocked_task = task::add_task(
+        &fixture.runtime,
+        orbit_core::app::task::TaskAddParams {
+            title: "Blocked task".into(),
+            description: "Waiting on operator decision.".into(),
+            acceptance_criteria: vec!["Unblock.".into()],
+            status: Some(orbit_types::task::TaskStatus::InProgress),
+            plan: "Resolve the block.".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let observed = task::final_recovery_revision(fixture.runtime.stored(), &blocked_task).unwrap();
+    task::apply_final_recovery(
+        &fixture.runtime,
+        &task::FinalRecoveryRequest {
+            task_id: blocked_task.id.clone(),
+            run_id: "jrun-attention-partial-1".into(),
+            observed,
+            repo_root: fixture.repo.clone(),
+            base_ref: "main".into(),
+            completion: task::FinalRecoveryCompletion::Review,
+            requeue_bound: Default::default(),
+        },
+        Some(&json!({
+            "decision": "escalate",
+            "summary": "Blocked with no automatic recovery option."
+        })),
+    )
+    .unwrap();
+    let now = chrono::Utc::now().to_rfc3339();
+    fixture.set_runs(json!([fixture.run(42, "failure", &now, &fixture.head)]));
+    fixture.write_gh_script(
+        "printf '%s\\n' \"$*\" >> \"$state/calls\"\ncase \"$1 ${2:-}\" in\n  \"auth status\") exit 0 ;;\n  \"run list\") sleep 0.7; echo done > \"$state/list-done\"; cat \"$state/runs.json\" ;;\n  *) exit 2 ;;\nesac",
+    );
+
+    // Partial failure contract: mirrors the supplied Formation 0.6.0 consumer
+    // evidence where Orbit returns a healthy blocked item alongside explicit
+    // ci_red source_unavailable degradation. Formation fails closed on any
+    // degradation; Orbit must preserve both the healthy item and degradation.
+    let partial = call_with_timeouts(
+        &fixture.runtime,
+        json!({"kind": ["blocked", "ci_red"]}),
+        Duration::from_secs(2),
+        Duration::from_millis(250),
+    );
+    let partial_items = partial["items"].as_array().unwrap();
+    assert_eq!(partial_items.len(), 1, "{partial}");
+    assert_eq!(partial_items[0]["kind"], "blocked", "{partial}");
+    assert_eq!(
+        partial_items[0]["refs"]["task_id"], blocked_task.id,
+        "{partial}"
+    );
+    let blocked_fp = partial_items[0]["fingerprint"].as_str().unwrap().to_owned();
+    let degraded = partial["degraded"].as_array().unwrap();
+    assert_eq!(degraded.len(), 1, "only ci_red should degrade: {partial}");
+    assert_eq!(degraded[0]["kind"], "ci_red", "{partial}");
+    assert_eq!(degraded[0]["code"], "source_unavailable", "{partial}");
+    assert!(
+        degraded[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("phase=list"),
+        "{partial}"
+    );
+    assert!(
+        degraded.iter().all(|d| d["code"] != "source_timeout"),
+        "slow CI must not collapse healthy workspace into source_timeout rows: {partial}"
+    );
+    let cursor_after_partial = partial["cursor"]["next"].as_str().unwrap().to_owned();
+
+    // Recovery read using cursor from the partial failure response:
+    // degradation clears, already-seen blocked item stays silent, and the
+    // previously unseen ci_red failure surfaces without watch restart.
+    fixture.wait_for_marker("list-done");
+    std::thread::sleep(Duration::from_millis(80));
+    fixture.write_gh_script(
+        "printf '%s\\n' \"$*\" >> \"$state/calls\"\ncase \"$1 ${2:-}\" in\n  \"auth status\") exit 0 ;;\n  \"run list\") cat \"$state/runs.json\" ;;\n  *) exit 2 ;;\nesac",
+    );
+    let recovered = call_with_timeouts(
+        &fixture.runtime,
+        json!({"kind": ["blocked", "ci_red"], "since": cursor_after_partial}),
+        Duration::from_secs(2),
+        Duration::from_secs(2),
+    );
+    assert!(
+        recovered["degraded"].as_array().unwrap().is_empty(),
+        "{recovered}"
+    );
+    let recovered_items = recovered["items"].as_array().unwrap();
+    assert_eq!(
+        recovered_items.len(),
+        1,
+        "only unseen ci_red failure should appear: {recovered}"
+    );
+    assert_eq!(recovered_items[0]["kind"], "ci_red", "{recovered}");
+    assert_eq!(recovered_items[0]["refs"]["run_id"], "42", "{recovered}");
+    let cursor_after_recovery = recovered["cursor"]["next"].as_str().unwrap().to_owned();
+
+    // Repeating the healthy read produces no duplicate incidents.
+    let quiet = call_with_timeouts(
+        &fixture.runtime,
+        json!({"kind": ["blocked", "ci_red"], "since": cursor_after_recovery}),
+        Duration::from_secs(2),
+        Duration::from_secs(2),
+    );
+    assert!(quiet["degraded"].as_array().unwrap().is_empty(), "{quiet}");
+    assert!(quiet["items"].as_array().unwrap().is_empty(), "{quiet}");
+    assert_eq!(quiet["counts"]["unchanged"], 2, "{quiet}");
+
+    // Full healthy contract: same blocked item fingerprint as in partial read.
+    let full_healthy = call_with_timeouts(
+        &fixture.runtime,
+        json!({"kind": "blocked"}),
+        Duration::from_secs(2),
+        Duration::from_secs(2),
+    );
+    assert!(
+        full_healthy["degraded"].as_array().unwrap().is_empty(),
+        "{full_healthy}"
+    );
+    assert_eq!(
+        full_healthy["items"][0]["fingerprint"], blocked_fp,
+        "{full_healthy}"
+    );
+
+    // Full failure contract: no healthy items, explicit incomplete status.
+    fixture.advance_remote_head();
+    fixture.write_gh_script(
+        "printf '%s\\n' \"$*\" >> \"$state/calls\"\ncase \"$1 ${2:-}\" in\n  \"auth status\") sleep 0.7; echo done > \"$state/auth-done\"; exit 0 ;;\n  *) exit 2 ;;\nesac",
+    );
+    let full_failure = call_with_timeouts(
+        &fixture.runtime,
+        json!({"kind": "ci_red"}),
+        Duration::from_secs(2),
+        Duration::from_millis(200),
+    );
+    assert!(
+        full_failure["items"].as_array().unwrap().is_empty(),
+        "{full_failure}"
+    );
+    assert_eq!(
+        full_failure["degraded"][0]["code"], "source_unavailable",
+        "{full_failure}"
+    );
+    assert!(
+        full_failure["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("No items found; 1 sources could not be read"),
+        "{full_failure}"
+    );
+    fixture.wait_for_marker("auth-done");
+}
+
+fn ci_red_preserves_stale_same_head_with_explicit_freshness_and_never_substitutes_other_head() {
+    use std::time::Duration;
+    let fixture = Fixture::new(true);
+    let now = chrono::Utc::now().to_rfc3339();
+    fixture.set_runs(json!([fixture.run(42, "failure", &now, &fixture.head)]));
+
+    let initial = call_with_timeouts(
+        &fixture.runtime,
+        json!({"kind": "ci_red"}),
+        Duration::from_secs(2),
+        Duration::from_secs(2),
+    );
+    assert!(
+        initial["degraded"].as_array().unwrap().is_empty(),
+        "{initial}"
+    );
+    assert_eq!(initial["items"].as_array().unwrap().len(), 1, "{initial}");
+    assert_eq!(
+        initial["items"][0]["detail"]["freshness"], "live",
+        "{initial}"
+    );
+    let fp = initial["items"][0]["fingerprint"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let cursor = initial["cursor"]["next"].as_str().unwrap().to_owned();
+    let ws_id = initial["filters"]["workspace"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // Expire cache and inject a provider error carrying a fake GitHub token.
+    orbit_core::app::attention::expire_ci_cache_for_test(&ws_id);
+    let secret = format!("{}{}", "ghp_", "abcdefghijklmnopqrstuvwxyz1234567890");
+    fixture.write_gh_script(&format!(
+        "printf '%s\\n' \"$*\" >> \"$state/calls\"\ncase \"$1 ${{2:-}}\" in\n  \"auth status\") exit 0 ;;\n  \"run list\") echo \"HTTP 503 failed bearer={secret}\" >&2; exit 1 ;;\n  *) exit 2 ;;\nesac"
+    ));
+
+    let degraded_stale = call_with_timeouts(
+        &fixture.runtime,
+        json!({"kind": "ci_red"}),
+        Duration::from_secs(2),
+        Duration::from_secs(2),
+    );
+    let degraded = degraded_stale["degraded"].as_array().unwrap();
+    assert_eq!(degraded.len(), 1, "{degraded_stale}");
+    let msg = degraded[0]["message"].as_str().unwrap();
+    assert!(
+        !msg.contains(&secret),
+        "secret must be redacted from diagnostic: {msg}"
+    );
+    assert!(msg.contains("phase=list"), "{msg}");
+    assert!(
+        msg.contains("preserved stale cached evidence for current head"),
+        "{msg}"
+    );
+    let items = degraded_stale["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{degraded_stale}");
+    assert_eq!(
+        items[0]["fingerprint"], fp,
+        "stale same-head evidence must keep fingerprint stable: {degraded_stale}"
+    );
+    assert_eq!(
+        items[0]["detail"]["freshness"], "stale_cached",
+        "{degraded_stale}"
+    );
+    assert_eq!(
+        items[0]["detail"]["refresh_incomplete"], true,
+        "{degraded_stale}"
+    );
+    assert!(
+        items[0]["detail"]["cached_at"].as_str().is_some(),
+        "{degraded_stale}"
+    );
+    assert!(
+        items[0]["detail"]["cache_age_seconds"].as_u64().unwrap() >= 60,
+        "{degraded_stale}"
+    );
+
+    // Next healthy read clears degradation without duplicating the item.
+    fixture.write_gh_script(
+        "printf '%s\\n' \"$*\" >> \"$state/calls\"\ncase \"$1 ${2:-}\" in\n  \"auth status\") exit 0 ;;\n  \"run list\") cat \"$state/runs.json\" ;;\n  *) exit 2 ;;\nesac",
+    );
+    let recovered_delta = call_with_timeouts(
+        &fixture.runtime,
+        json!({"kind": "ci_red", "since": cursor}),
+        Duration::from_secs(2),
+        Duration::from_secs(2),
+    );
+    assert!(
+        recovered_delta["degraded"].as_array().unwrap().is_empty(),
+        "{recovered_delta}"
+    );
+    assert!(
+        recovered_delta["items"].as_array().unwrap().is_empty(),
+        "already-seen failure must not duplicate on recovery: {recovered_delta}"
+    );
+    let recovered_full = call_with_timeouts(
+        &fixture.runtime,
+        json!({"kind": "ci_red"}),
+        Duration::from_secs(2),
+        Duration::from_secs(2),
+    );
+    assert!(
+        recovered_full["degraded"].as_array().unwrap().is_empty(),
+        "{recovered_full}"
+    );
+    assert_eq!(
+        recovered_full["items"][0]["detail"]["freshness"], "cached",
+        "immediate follow-up reads from the refreshed cache: {recovered_full}"
+    );
+    assert!(
+        recovered_full["items"][0]["detail"]["cached_at"]
+            .as_str()
+            .is_some(),
+        "{recovered_full}"
+    );
+    assert!(
+        recovered_full["items"][0]["detail"]["cache_age_seconds"]
+            .as_u64()
+            .is_some(),
+        "{recovered_full}"
+    );
+
+    // Advancing the remote head invalidates prior-head evidence: on failure,
+    // no stale run from the old head may be substituted as current.
+    fixture.advance_remote_head();
+    fixture.write_gh_script(
+        "printf '%s\\n' \"$*\" >> \"$state/calls\"\ncase \"$1 ${2:-}\" in\n  \"auth status\") exit 0 ;;\n  \"run list\") echo \"HTTP 503 unavailable\" >&2; exit 1 ;;\n  *) exit 2 ;;\nesac",
+    );
+    let other_head = call_with_timeouts(
+        &fixture.runtime,
+        json!({"kind": "ci_red"}),
+        Duration::from_secs(2),
+        Duration::from_secs(2),
+    );
+    assert!(
+        other_head["items"].as_array().unwrap().is_empty(),
+        "old-head CI must never substitute for a newer head: {other_head}"
+    );
+    assert_eq!(
+        other_head["degraded"][0]["code"], "source_unavailable",
+        "{other_head}"
+    );
+}
+
 crate::scenario_table!(
     attention_provider,
     replica_owner_only_candidate_reads_are_silent_and_make_no_provider_call,
@@ -1753,6 +2549,14 @@ crate::scenario_table!(
     ci_red_wait_wakes_when_degraded_workflow_membership_changes,
     ci_red_wait_keeps_polling_when_provider_diagnostic_changes,
     ci_red_wait_wakes_when_same_named_degraded_workflows_swap,
+    ci_red_longer_budget_waiter_crosses_auth_to_list_boundary,
+    ci_red_longer_budget_waiter_crosses_list_to_history_boundary,
+    ci_red_worker_stops_before_history_when_all_waiters_expired,
+    ci_red_timeout_distinguishes_delayed_auth_and_prevents_overlap,
+    ci_red_timeout_distinguishes_delayed_initial_listing,
+    ci_red_timeout_distinguishes_slow_history_and_keeps_initial_items,
+    ci_red_partial_and_full_failure_contract_preserves_healthy_items_and_cursor,
+    ci_red_preserves_stale_same_head_with_explicit_freshness_and_never_substitutes_other_head,
     ci_red_keeps_stranded_repair_visible_on_a_newer_run,
     ci_red_omits_stranded_repair_when_matching_host_is_live_or_task_is_young,
     ci_red_does_not_attach_a_repair_for_another_workflow,

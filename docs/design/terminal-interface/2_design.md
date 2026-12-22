@@ -2,8 +2,8 @@
 title: Terminal Interface — Design
 owner: claude
 created_date: 2026-08-01
-updated_date: 2026-11-27
-last_validated: 2026-11-27
+updated_date: 2026-12-21
+last_validated: 2026-12-19
 status: Accepted
 feature: terminal-interface
 doc_role: design
@@ -21,7 +21,7 @@ This document describes what `orbit-cli` renders today. It is deliberately a rec
 
 ## 1. The Output Module
 
-`crates/orbit-cli/src/output/` holds one file per top-level command whose output has its own rendering (`attention.rs`, `config.rs`, `doctor.rs`, `notice.rs`) and `common/` for the modules every command shares. `common/table.rs` owns list rendering, `common/color.rs` maps domain values to roles, `common/payload.rs` carries records and their human view, `common/render.rs` projects that view into bytes, `common/json.rs` serializes payloads and error envelopes, `common/sink.rs` resolves the invocation's rendering answers, `common/wrap.rs` is the one display-width word-wrapping engine behind prose, `doctor`, `config show` and help wrapping, and `common/pipe.rs` turns a closed stdout into a silent exit. Command bodies return payloads; `common/render.rs` is the shared renderer, while `common/table.rs` retains the layout policy (§2).
+`crates/orbit-cli/src/output/` holds one file per top-level command whose output has its own rendering (`attention.rs`, `doctor.rs`, `inventory.rs` for `orbit ps`, `notice.rs`), the `config/` directory (`mod.rs`, `crew.rs`, `json.rs`, `payload.rs`, `text.rs`) for `config show`, and `common/` for the modules every command shares. `common/table.rs` owns list rendering, `common/color.rs` maps domain values to roles, `common/payload.rs` carries records and their human view, `common/render.rs` projects that view into bytes, `common/json.rs` serializes payloads and error envelopes, `common/sink.rs` resolves the invocation's rendering answers, `common/wrap.rs` is the one display-width word-wrapping engine behind prose, `doctor`, `config show` and help wrapping, `common/record_actor.rs` reads a record's structured actor attribution, `common/timestamp.rs` formats the short UTC stamp human views print, and `common/pipe.rs` turns a closed stdout into a silent exit. Command bodies return payloads; `common/render.rs` is the shared renderer, while `common/table.rs` retains the layout policy (§2).
 
 `common/payload.rs` is the normal-output contract and `common/render.rs` owns its projection. `common/json.rs` still owns `error_payload`, which projects an `OrbitError` into `{error, code}` plus optional `did_you_mean`, `artifact_origin`, and task-bundle corruption fields. Two caveats remain: `error_code` maps recognized variants explicitly and falls back to `OrbitError::wire_code()` for the rest, rather than using a literal `internal_error` catch-all; and a `RemoteTool` error starts from its remote payload. When a failed resident action key is available and that payload is an object, `error_payload` adds or replaces `action_key`; otherwise the remote payload is unchanged. Locally built error objects also include `action_key` when available. Consumers still cannot assume a remote payload has a `code` field.
 
@@ -79,7 +79,7 @@ A closed stdout is not an error. During rendering, `output/common/pipe.rs` suppr
 
 Clap-rendered help (flag descriptions, about text, command lists, footers) wraps to the sink width with a hanging indent: the workspace enables Clap's `wrap_help`, `cli_command` hands Clap the sink width, and `help::hang_wrap_footers` wraps footer lines first so a continuation stays under its example. A block of contiguous indented lines whose rows all fit the sink width keeps its original layout, aligned columns included [ORB-24289]. Once any row in the block overflows, a footer's aligned example column holds while it leaves at least 24 columns for the explanation; below that, every aligned explanation in the block stacks under its command, so no explanation wraps a word per line [ORB-24274]. The hand-built grouped rows are template text Clap never re-wraps. Piped help has width 0, which keeps source formatting and so stays unwrapped; the goldens pin that form. The PTY test `clap_help_wraps_to_the_terminal_width_with_a_hanging_indent` covers the terminal layout at 60, 80 and 120 columns [ORB-20753].
 
-Checked-in output goldens under `crates/orbit-cli/tests/output_goldens/` cover the plain and JSON forms of tool, task, and skill lists; they also cover a plain task detail view and the layer provenance of `config show --json`. CLI long-help goldens live under `crates/orbit-cli/tests/help_goldens/` and are compared against the binary's `--help`. `tests/snapshots/` holds the MCP tool listing. The list-command integration goldens capture piped output; ordinary terminal table layout and doctor findings are exercised by the boundary fixtures in `crates/orbit-cli/tests/output/table_rendering.rs` and `crates/orbit-cli/tests/output/doctor.rs`. The full findings behavior landed in [ORB-14829].
+Checked-in output goldens under `crates/orbit-cli/tests/output_goldens/` cover the plain and JSON forms of tool and task lists; they also cover a plain task detail view and the layer provenance of `config show --json`. CLI long-help goldens live under `crates/orbit-cli/tests/help_goldens/` and are compared against the binary's `--help`. `tests/snapshots/` holds the MCP tool listing. The list-command integration goldens capture piped output; ordinary terminal table layout and doctor findings are exercised by the boundary fixtures in `crates/orbit-cli/tests/output/table_rendering.rs` and `crates/orbit-cli/tests/output/doctor.rs`. The full findings behavior landed in [ORB-14829].
 
 The first rendering assertions arrived with the borderless migration [ORB-10567]. `crates/orbit-cli/tests/output/table_rendering.rs` runs the binary and asserts that an *N*-record `orbit task list` is *N* body lines under one header with no box glyphs, and that a zero-result list leaves stdout empty. A PTY regression also confirms filtered task status and priority values render neutrally while unfiltered semantic values retain their roles.
 
@@ -89,7 +89,7 @@ Built-binary tests cover the global JSON shorthand at every command level, confl
 
 ## 9. Concerns & Honest Limitations
 
-**The specs and implementation share the main rendering path.** Full detail recovery for the audited truncated views is complete [ORB-21575]. Doctor, tool/skill doctor, and migration inspection send non-record health/status trailers to stderr in every mode [ORB-21576]. The explicit `Silent` compatibility cases and differing basic-palette shades remain as described above. The shared fitter warns on all-fixed overflow without cutting identifiers [ORB-20485].
+**The specs and implementation share the main rendering path.** Full detail recovery for the audited truncated views is complete [ORB-21575]. Tool doctor and migration inspection send their non-record health/status notices to stderr in every mode [ORB-21576]. Workspace doctor's summary notices are scoped to the aggregate report: its count and healthy lines stay on stderr in table and plain modes, a failing aggregate run also sends the count to stderr in JSON and NDJSON, and a healthy or warning-only aggregate run adds no summary output to JSON/NDJSON stderr. Only that aggregate report's JSON is the check-row array, with NDJSON appending the structured summary record after the rows. A named check (`--check <name>`) instead returns one check object in JSON or one record in NDJSON, with no summary record or count notice in any mode; exit 1 when that check failed carries the verdict. The aggregate summary silence covers those notices only: each completed repair still writes its prose line to stderr in every mode [ORB-11597], and logged diagnostics can appear on stderr regardless of mode. The explicit `Silent` compatibility cases and differing basic-palette shades remain as described above. The shared fitter warns on all-fixed overflow without cutting identifiers [ORB-20485].
 
 **The payload refactor was broad.** `ExecuteCore::execute` now returns `CommandOut` (`Result<CommandOutput, OrbitError>`), and `entry/finish.rs` hands the result to `output::common::render`. `CommandOutput::Silent` remains for no-record operations such as MCP and web servers, host-prerequisites-only init, and pipeline-worker execution; the renderer emits nothing for that variant. Task update and workspace init return `Payload::detail`, so their human confirmation text and JSON document are projections of the same payload rather than a separate printing path.
 
@@ -116,6 +116,7 @@ Built-binary tests cover the global JSON shorthand at every command level, confl
 - [ORB-10569] — Introduce the output sink and global format selection.
 - [ORB-10570] — Gate color and width at the sink, convert audit tables, and move errors to stderr.
 - [ORB-10586] — Convert command bodies to payload returns and give the shared renderer stdout ownership.
+- [ORB-11597] — Move doctor repair notices to stderr and include repair counts in structured result rows.
 - [ORB-13140] — Translate table role colors to basic 16-color ANSI after layout.
 - [ORB-14829] — Show full workspace-doctor findings and remediation below its terminal table.
 - [ORB-20485] — Warn when fixed table columns exceed terminal width without cutting identifiers.
@@ -126,6 +127,7 @@ Built-binary tests cover the global JSON shorthand at every command level, confl
 - [ORB-21940] — Wrap diagnostic summary prose to the terminal width.
 - [ORB-24274] — Stack narrow help-footer explanations under their command when the shared column leaves fewer than 24 columns.
 - [ORB-24289] — Qualify the help-footer stacking rule with its all-rows-fit exception.
+- [ORB-40002] — Correct §1's output-module file list (`config/` directory, `inventory.rs`, `common/record_actor.rs`, `common/timestamp.rs`).
 - [T20260427-43] — Extend the earlier duplicated color vocabulary for friction status.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

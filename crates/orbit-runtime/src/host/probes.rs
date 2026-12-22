@@ -131,6 +131,12 @@ impl Host {
     }
 
     #[cfg(any(test, feature = "test-support"))]
+    pub fn with_fixture_confinement(mut self, confined: bool) -> Self {
+        self.stored_mut().base_mut().fixture_confinement = Some(confined);
+        self
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
     pub fn with_test_env(mut self, env: orbit_common::Env) -> Self {
         let base = self.stored_mut().base_mut();
         base.policy.execution_env_policy = base
@@ -163,10 +169,12 @@ impl Host {
     }
 
     /// Replace the forge a terminal task decision closes PRs through, so a
-    /// fixture can observe closures without a real repository.
+    /// fixture can observe closures without a real repository. Its changes
+    /// are recorded as the real forge's are.
     #[cfg(any(test, feature = "test-support"))]
     pub fn with_task_pr_forge(mut self, forge: Arc<dyn TaskPrForge>) -> Self {
-        self.task_pr_forge = Arc::new(forge.into());
+        let store = self.stored().stores().host_store().clone();
+        self.task_pr_forge = Arc::new(super::forge::AuditedTaskPrForge::wrap(forge, store).into());
         self
     }
 
@@ -206,13 +214,18 @@ impl Host {
 }
 
 impl Host {
+    /// The forge. Every change it makes is recorded as an effect of the
+    /// reserved call making it; an in-memory runtime's forge sends nothing.
     pub fn task_pr_forge(&self) -> &dyn TaskPrForge {
         self.task_pr_forge
             .get_or_init(|| {
                 if self.base().is_in_memory() {
                     Arc::new(super::forge::NoTaskPrForge)
                 } else {
-                    super::forge::default_task_pr_forge(self.base().env())
+                    super::forge::AuditedTaskPrForge::wrap(
+                        super::forge::default_task_pr_forge(self.base().env()),
+                        self.stored().stores().host_store().clone(),
+                    )
                 }
             })
             .as_ref()
@@ -268,7 +281,7 @@ impl Host {
         self.resource_profiles.profiles(
             &store,
             &|task_ids| tasks.observe_task_ids_with_tag(NO_DIFF_EXPECTED_TAG, task_ids),
-            self.base().crew_models(),
+            self.crew_models(),
             ProfileBounds::from(&self.auto_concurrency_settings()),
             Utc::now(),
         )
@@ -407,10 +420,20 @@ impl Host {
         Ok(Arc::new(build_uncached(
             &store,
             &|task_ids| tasks.observe_task_ids_with_tag(NO_DIFF_EXPECTED_TAG, task_ids),
-            self.base().crew_models(),
+            self.crew_models(),
             bounds,
             Utc::now(),
         )?))
+    }
+
+    /// Each configured crew's model by crew name: what a task's assigned
+    /// crew looks its crew profile up by.
+    fn crew_models(&self) -> std::collections::BTreeMap<String, String> {
+        self.admission_crew_settings()
+            .crews
+            .iter()
+            .map(|(name, crew)| (name.clone(), crew.assignment.model.clone()))
+            .collect()
     }
 }
 
@@ -657,16 +680,6 @@ impl Base {
     /// The starvation guard's `(max wait minutes, stuck passes)`.
     pub fn auto_concurrency_head_guard(&self) -> (u32, u32) {
         self.settings().auto_concurrency_head_guard()
-    }
-
-    /// Each configured crew's model by crew name: what a task's assigned
-    /// crew looks its crew profile up by.
-    fn crew_models(&self) -> std::collections::BTreeMap<String, String> {
-        self.settings()
-            .crews()
-            .iter()
-            .map(|(name, crew)| (name.clone(), crew.assignment.model.clone()))
-            .collect()
     }
 
     fn host_resource_paths(&self) -> Vec<PathBuf> {

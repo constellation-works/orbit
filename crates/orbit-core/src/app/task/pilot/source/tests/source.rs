@@ -4,6 +4,7 @@
 //! single transient timeout retries once before failing.
 #![cfg(unix)]
 
+use orbit_common::fs::git::GIT_FETCH_CAS_ATTEMPTS;
 use orbit_common::process::shell::quote_posix_arg;
 use orbit_common::test_env::{assert_child_test_passed, run_child_test};
 use orbit_engine::{Dispatch, DispatchError};
@@ -14,6 +15,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Barrier;
 use std::thread;
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
@@ -38,6 +40,13 @@ const TEST_FETCH_DEADLINE: Duration = Duration::from_millis(300);
 // attempt's stub hangs until killed, which always trips the short deadline,
 // while the retry must not race host speed.
 const TEST_FETCH_RETRY_DEADLINE: Duration = Duration::from_secs(30);
+
+const CONCURRENT_FETCHES: usize = 4;
+
+const DIRECTORY_LOCK_ERROR: &str = concat!(
+    "error: cannot lock ref 'refs/orbit/pilot-source/stub': ",
+    "unable to create directory for .git/refs/orbit/pilot-source/stub"
+);
 
 struct PreparedOriginFixture {
     _root: TempDir,
@@ -149,6 +158,43 @@ impl PreparedOriginFixture {
             }),
             ToolContext::default(),
         )
+    }
+}
+
+struct LocalBareOrigin {
+    _root: TempDir,
+    repo: PathBuf,
+    origin_commit: String,
+}
+
+impl LocalBareOrigin {
+    fn new() -> Self {
+        let root = TempDir::new().expect("root");
+        let repo = root.path().join("repo");
+        fs::create_dir(&repo).expect("repo dir");
+        for args in [
+            &["init", "-q", "--template=", "-b", "main"][..],
+            &["config", "user.name", "Orbit Test"],
+            &["config", "user.email", "orbit-test@example.com"],
+            &["config", "commit.gpgsign", "false"],
+        ] {
+            assert_git(&repo, args);
+        }
+        fs::write(repo.join("README.md"), "origin\n").expect("readme");
+        assert_git(&repo, &["add", "README.md"]);
+        assert_git(&repo, &["commit", "-m", "origin"]);
+        let origin_commit = git_stdout(&repo, &["rev-parse", "HEAD"]);
+        let remote = root.path().join("origin.git");
+        assert_git(&repo, &["clone", "--bare", ".", remote.to_str().unwrap()]);
+        assert_git(
+            &repo,
+            &["remote", "add", "origin", remote.to_str().unwrap()],
+        );
+        Self {
+            _root: root,
+            repo,
+            origin_commit,
+        }
     }
 }
 
@@ -368,6 +414,327 @@ fn hung_fetch_child(stub_dir: &Path) {
             .expect("pid");
         assert_gone(pid, marker.as_bytes());
     }
+}
+
+fn assert_git(repo: &Path, args: &[&str]) {
+    let output = run_git(repo, args).expect("git");
+    assert!(output.success, "git {args:?}: {}", output.stderr);
+}
+
+fn git_stdout(repo: &Path, args: &[&str]) -> String {
+    let output = run_git(repo, args).expect("git");
+    assert!(output.success, "git {args:?}: {}", output.stderr);
+    output.stdout.trim().to_string()
+}
+
+fn pilot_source_dir(repo: &Path) -> PathBuf {
+    PathBuf::from(git_stdout(
+        repo,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    ))
+    .join("refs")
+    .join("orbit")
+    .join("pilot-source")
+}
+
+fn assert_no_private_source_refs(repo: &Path) {
+    let leftover = run_git(repo, &["for-each-ref", "refs/orbit/pilot-source/"]).expect("refs");
+    assert!(leftover.success, "{}", leftover.stderr);
+    assert_eq!(
+        leftover.stdout.trim(),
+        "",
+        "private source refs must be removed: {}",
+        leftover.stdout
+    );
+    assert!(
+        !leftover.stderr.contains("broken ref"),
+        "the namespace pin must not look like a ref: {}",
+        leftover.stderr
+    );
+}
+
+fn is_empty_dir(path: &Path) -> bool {
+    path.is_dir() && fs::read_dir(path).expect("read dir").next().is_none()
+}
+
+fn assert_ref_db_valid(repo: &Path) {
+    let fsck = run_git(repo, &["fsck"]).expect("git fsck");
+    assert!(
+        fsck.success,
+        "git fsck failed:\nstdout: {}\nstderr: {}",
+        fsck.stdout, fsck.stderr
+    );
+    assert!(
+        !fsck.stderr.contains("badRefName") && !fsck.stderr.contains("badRefContent"),
+        "git fsck reported ref errors:\n{}",
+        fsck.stderr
+    );
+
+    let verify = run_git(repo, &["refs", "verify"]).expect("git refs verify");
+    if !verify.success
+        && (verify.stderr.contains("is not a git command")
+            || verify.stderr.contains("unknown subcommand")
+            || verify.stderr.contains("unknown option"))
+    {
+        return;
+    }
+    assert!(
+        verify.success,
+        "git refs verify failed:\nstdout: {}\nstderr: {}",
+        verify.stdout, verify.stderr
+    );
+    assert!(
+        !verify.stderr.contains("badRefName") && !verify.stderr.contains("badRefContent"),
+        "git refs verify reported ref errors:\n{}",
+        verify.stderr
+    );
+}
+
+fn fetch_local_origin(repo: &Path) -> Result<String, DispatchError> {
+    fetch_origin_branch(
+        "task_pilot.prepare",
+        repo,
+        "main",
+        TEST_FETCH_RETRY_DEADLINE,
+        TEST_FETCH_RETRY_DEADLINE,
+    )
+}
+
+/// Files-backend reproduction: deleting the last loose ref removes the
+/// namespace directory. After the pin, overlapping fetches still succeed and
+/// a later deletion leaves the directory in place.
+#[test]
+fn concurrent_private_source_fetches_keep_the_namespace() {
+    let fixture = LocalBareOrigin::new();
+    let namespace = pilot_source_dir(&fixture.repo);
+    assert_git(
+        &fixture.repo,
+        &[
+            "update-ref",
+            "refs/orbit/pilot-source/probe",
+            &fixture.origin_commit,
+        ],
+    );
+    assert!(
+        namespace.join("probe").is_file(),
+        "the files backend stores the probe as a loose ref"
+    );
+    assert_git(
+        &fixture.repo,
+        &["update-ref", "-d", "refs/orbit/pilot-source/probe"],
+    );
+    assert!(
+        !namespace.exists(),
+        "deleting the last loose ref removes the namespace directory"
+    );
+
+    let barrier = Barrier::new(CONCURRENT_FETCHES);
+    let barrier = &barrier;
+    thread::scope(|scope| {
+        for _ in 0..CONCURRENT_FETCHES {
+            let repo = fixture.repo.clone();
+            let commit = fixture.origin_commit.clone();
+            scope.spawn(move || {
+                barrier.wait();
+                let fetched = fetch_local_origin(&repo).unwrap_or_else(|error| {
+                    panic!("concurrent fetch failed: {error}");
+                });
+                assert_eq!(fetched, commit);
+            });
+        }
+    });
+
+    let keep = namespace.join(".orbit-keep");
+    assert!(
+        is_empty_dir(&keep),
+        "the empty namespace keep subdirectory survives the fetches"
+    );
+    assert_no_private_source_refs(&fixture.repo);
+    assert_ref_db_valid(&fixture.repo);
+
+    assert_git(
+        &fixture.repo,
+        &[
+            "update-ref",
+            "refs/orbit/pilot-source/probe",
+            &fixture.origin_commit,
+        ],
+    );
+    assert_git(
+        &fixture.repo,
+        &["update-ref", "-d", "refs/orbit/pilot-source/probe"],
+    );
+    assert!(
+        namespace.is_dir() && is_empty_dir(&keep),
+        "deleting another ref must not remove the pinned namespace"
+    );
+    assert_no_private_source_refs(&fixture.repo);
+    assert_ref_db_valid(&fixture.repo);
+}
+
+#[test]
+fn legacy_dotfile_keep_is_replaced_with_directory_and_passes_ref_checks() {
+    const LEGACY_NOTE: &str = "\
+Orbit keeps this directory so deleting a pilot source ref cannot remove it
+while another fetch is creating one.
+";
+    let fixture = LocalBareOrigin::new();
+    let namespace = pilot_source_dir(&fixture.repo);
+    fs::create_dir_all(&namespace).expect("create namespace");
+    let keep = namespace.join(".orbit-keep");
+    fs::write(&keep, LEGACY_NOTE).expect("write legacy keep file");
+
+    let before = run_git(&fixture.repo, &["fsck"]).expect("git fsck before");
+    assert!(
+        !before.success && before.stderr.contains("badRefName"),
+        "expected legacy dotfile to fail git fsck: stdout={} stderr={}",
+        before.stdout,
+        before.stderr
+    );
+
+    let fetched = fetch_local_origin(&fixture.repo).expect("fetch replaces legacy keep file");
+    assert_eq!(fetched, fixture.origin_commit);
+    assert!(
+        is_empty_dir(&keep),
+        "legacy keep file must be replaced with an empty subdirectory"
+    );
+    assert_no_private_source_refs(&fixture.repo);
+    assert_ref_db_valid(&fixture.repo);
+}
+
+#[test]
+fn missing_directory_ref_lock_is_retried_then_fetches() {
+    const TEST: &str = concat!(
+        "app::task::pilot::source::tests::source::",
+        "missing_directory_ref_lock_is_retried_then_fetches"
+    );
+    run_with_stub_git(
+        TEST,
+        "ORBIT_TEST_DIRECTORY_LOCK_ONCE_DIR",
+        |stub_dir, real_git| directory_lock_stub(stub_dir, real_git, true),
+        |stub_dir| {
+            let fixture = LocalBareOrigin::new();
+            let fetched = fetch_local_origin(&fixture.repo)
+                .expect("the missing-directory lock error is retried");
+            assert_eq!(fetched, fixture.origin_commit);
+            assert_eq!(fetch_count(stub_dir), 2);
+            assert_no_private_source_refs(&fixture.repo);
+            assert!(
+                is_empty_dir(&pilot_source_dir(&fixture.repo).join(".orbit-keep")),
+                "the empty namespace keep subdirectory is in place"
+            );
+            assert_ref_db_valid(&fixture.repo);
+        },
+    );
+}
+
+#[test]
+fn ref_lock_contention_stops_at_three_fetches() {
+    const TEST: &str = concat!(
+        "app::task::pilot::source::tests::source::",
+        "ref_lock_contention_stops_at_three_fetches"
+    );
+    run_with_stub_git(
+        TEST,
+        "ORBIT_TEST_DIRECTORY_LOCK_ALWAYS_DIR",
+        |stub_dir, real_git| directory_lock_stub(stub_dir, real_git, false),
+        |stub_dir| {
+            assert_eq!(
+                GIT_FETCH_CAS_ATTEMPTS, 3,
+                "ref-lock retries stay capped at three attempts, including the first"
+            );
+            let fixture = LocalBareOrigin::new();
+            let error = fetch_local_origin(&fixture.repo)
+                .expect_err("exhausted ref-lock retries must fail");
+            let message = error.to_string();
+            assert!(
+                message.contains("unable to create directory"),
+                "unexpected error: {message}"
+            );
+            assert!(
+                message.contains("could not fetch origin/main"),
+                "unexpected error: {message}"
+            );
+            assert_eq!(fetch_count(stub_dir), GIT_FETCH_CAS_ATTEMPTS as usize);
+        },
+    );
+}
+
+#[test]
+fn authentication_and_network_fetch_failures_do_not_retry() {
+    const TEST: &str = concat!(
+        "app::task::pilot::source::tests::source::",
+        "authentication_and_network_fetch_failures_do_not_retry"
+    );
+    run_with_stub_git(
+        TEST,
+        "ORBIT_TEST_AUTH_NETWORK_FETCH_DIR",
+        |stub_dir, real_git| {
+            let count_file =
+                quote_posix_arg(&stub_dir.join(FETCH_COUNT_FILE).display().to_string());
+            let real_git = quote_posix_arg(real_git);
+            format!(
+                "#!/bin/sh\n\
+if [ \"$1\" = fetch ]; then\n\
+  printf 'x\\n' >> {count_file}\n\
+  count=0\n\
+  while IFS= read -r _; do\n\
+    count=$((count + 1))\n\
+  done < {count_file}\n\
+  if [ \"$count\" -eq 1 ]; then\n\
+    echo \"fatal: Authentication failed for 'https://example.invalid/repo.git/'\" >&2\n\
+    exit 1\n\
+  fi\n\
+  echo \"fatal: unable to access 'https://example.invalid/repo.git/': \
+Could not resolve host: example.invalid\" >&2\n\
+  exit 1\n\
+fi\n\
+exec {real_git} \"$@\"\n"
+            )
+        },
+        |stub_dir| {
+            let fixture = LocalBareOrigin::new();
+            let auth = fetch_local_origin(&fixture.repo)
+                .expect_err("authentication failure must not succeed");
+            assert!(
+                auth.to_string().contains("Authentication failed"),
+                "unexpected error: {auth}"
+            );
+            assert_eq!(fetch_count(stub_dir), 1, "authentication is not retried");
+
+            let network =
+                fetch_local_origin(&fixture.repo).expect_err("network failure must not succeed");
+            assert!(
+                network.to_string().contains("Could not resolve host"),
+                "unexpected error: {network}"
+            );
+            assert_eq!(fetch_count(stub_dir), 2, "a network failure is not retried");
+        },
+    );
+}
+
+fn directory_lock_stub(stub_dir: &Path, real_git: &str, fail_once: bool) -> String {
+    let count_file = quote_posix_arg(&stub_dir.join(FETCH_COUNT_FILE).display().to_string());
+    let real_git = quote_posix_arg(real_git);
+    let guard = if fail_once {
+        "if [ \"$count\" -le 1 ]; then\n"
+    } else {
+        "if [ \"$count\" -ge 1 ]; then\n"
+    };
+    format!(
+        "#!/bin/sh\n\
+if [ \"$1\" = fetch ]; then\n\
+  printf 'x\\n' >> {count_file}\n\
+  count=0\n\
+  while IFS= read -r _; do\n\
+    count=$((count + 1))\n\
+  done < {count_file}\n\
+  {guard}    echo \"{DIRECTORY_LOCK_ERROR}\" >&2\n\
+    exit 1\n\
+  fi\n\
+fi\n\
+exec {real_git} \"$@\"\n"
+    )
 }
 
 /// The process is gone or a zombie, or its pid now belongs to something else.

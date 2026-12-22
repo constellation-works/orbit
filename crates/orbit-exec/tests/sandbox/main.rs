@@ -24,10 +24,12 @@ mod macos_audit;
 mod macos_audit_support;
 mod macos_compile;
 mod macos_provider;
+mod macos_read_deny;
 mod macos_sandbox;
 mod macos_spawn;
 mod path_identity;
 mod script_sandbox;
+mod supervised_capture;
 
 // Streaming stdout and validation-environment cases share this area.
 // `signal_fanout` stays separate: it installs a process-wide SIGINT handler.

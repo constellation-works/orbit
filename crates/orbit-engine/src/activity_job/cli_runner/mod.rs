@@ -27,6 +27,8 @@ pub use orchestrator::{
 pub(crate) use orchestrator::{CliDispatchContext, run_cli_backend_for_step};
 
 #[cfg(feature = "test-support")]
+pub use inspection::with_source_inspection_fetch_deadline;
+#[cfg(feature = "test-support")]
 pub use orchestrator::{ComposedActivityToolPolicy, composed_activity_tool_policy};
 #[cfg(feature = "test-support")]
 pub use spawn::with_bwrap_probe_unavailable;

@@ -34,11 +34,13 @@ use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::app::review::ReviewCandidateSizePort;
+use crate::app::run::show_job_run;
 use crate::app::task;
 use crate::app::task::TaskCodebasePort;
 use crate::runtime::Base;
 use crate::runtime::Run;
 use crate::runtime::Stored;
+use crate::runtime::run_input::recorded_task_ids;
 
 /// Done tasks one backfill diffs and records at most.
 pub const DIFF_STATS_BACKFILL_DEFAULT_LIMIT: usize = 500;
@@ -262,10 +264,10 @@ pub(crate) fn record_direct_landing_diff_stats(rt: &Run, request: &DirectLanding
 
 fn try_record_direct_landing(rt: &Run, request: &DirectLandingRequest) -> Result<(), OrbitError> {
     let task_ids: Vec<String> = if request.task_ids.is_empty() {
-        crate::app::run::show_job_run(rt, &request.run_id)?
+        show_job_run(rt, &request.run_id)?
             .input
             .as_ref()
-            .map(crate::runtime::run_input::recorded_task_ids)
+            .map(recorded_task_ids)
             .unwrap_or_default()
             .into_iter()
             .map(str::to_owned)
@@ -440,7 +442,7 @@ fn write_row(
     // the task's own crew when that run is not on this host.
     let run = landing
         .job_run_id
-        .and_then(|run_id| crate::app::run::show_job_run(rt, run_id).ok());
+        .and_then(|run_id| show_job_run(rt, run_id).ok());
     let crew = run
         .as_ref()
         .and_then(|run| run.resolved_crew.clone())

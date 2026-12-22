@@ -11,6 +11,8 @@ use serde_json::Value;
 use std::path::Path;
 
 use crate::app::notice::{BRIEF_BODY_CHARS, BRIEF_MAX_ITEMS, BRIEF_READ_TIMEOUT_MS};
+use crate::app::notice::{NoticeListFilter, list_notices};
+use crate::app::run::{captured_final_validation_commands, host_validation_gates};
 use crate::app::task;
 use crate::app::task::{context_workspace_root, finding_fingerprint, is_review_finding};
 use crate::runtime::Run;
@@ -156,7 +158,7 @@ pub(crate) fn task_context_for_agent_input(
             "light_delivery".to_string(),
             serde_json::json!({
                 "tags": light_tags,
-                "paths": crate::app::run::host_validation_gates(runtime).light_delivery_paths(),
+                "paths": host_validation_gates(runtime).light_delivery_paths(),
             }),
         );
     }
@@ -240,9 +242,9 @@ fn read_open_notices_for_brief(runtime: &Run) -> Result<Vec<Notice>, orbit_commo
             orbit_common::OrbitError::Store(format!("owner notice read response: {error}"))
         });
     }
-    Ok(crate::app::notice::list_notices(
+    Ok(list_notices(
         runtime.stored(),
-        &crate::app::notice::NoticeListFilter {
+        &NoticeListFilter {
             limit: Some(200),
             ..Default::default()
         },
@@ -349,7 +351,7 @@ fn final_validation_commands(runtime: &Run, input: &Value) -> Option<Vec<String>
     if input.get("final_validation").and_then(Value::as_bool) != Some(true) {
         return None;
     }
-    let commands = crate::app::run::captured_final_validation_commands(runtime);
+    let commands = captured_final_validation_commands(runtime);
     (!commands.is_empty()).then_some(commands)
 }
 

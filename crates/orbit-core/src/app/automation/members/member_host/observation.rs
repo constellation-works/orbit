@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::host::{already_preparing, incident_crew};
 use crate::app::automation::SourceCache;
+use crate::app::automation::incidents::observe;
 use crate::app::automation::members::Host;
 use crate::app::automation::preparation;
 use crate::app::task;
@@ -37,6 +38,9 @@ impl Host<'_> {
         }
         if self.trigger.kind == StateTriggerKind::NoticeStanding {
             return self.observe_notice_page(after, now);
+        }
+        if self.trigger.kind == StateTriggerKind::DecisionRequested {
+            return self.observe_decision_page(after, now);
         }
         let scan_before = after
             .map(serde_json::from_str)
@@ -139,9 +143,11 @@ impl Host<'_> {
                         withheld.insert(task.id, "human_crew".into());
                         continue;
                     }
-                    if let Some(reason) =
-                        preparation::routine_pilot_exclusion(&task, self.eligibility())
-                    {
+                    if let Some(reason) = preparation::routine_pilot_exclusion(
+                        &task,
+                        self.task_pilot_routine,
+                        self.eligibility(),
+                    ) {
                         withheld.insert(task.id, reason);
                         continue;
                     }
@@ -185,39 +191,8 @@ impl Host<'_> {
                 StateTriggerKind::ResidentDue => continue,
                 // Observed by `observe_notice_page`, never per task here.
                 StateTriggerKind::NoticeStanding => continue,
-                StateTriggerKind::DecisionRequested => {
-                    // One member per open request, keyed by the task and
-                    // fingerprinted by the request id: the id is raised
-                    // from the task, its binding and its raise time, so
-                    // the same binding notified once never refires, and a
-                    // fresh request for a later binding is a new member.
-                    // With the channel off the trigger is inert, as raising is.
-                    let requests = if self.runtime.base().decision_channel_enabled() {
-                        task::get_task_decision_requests(self.runtime, &task.id)?
-                    } else {
-                        Vec::new()
-                    };
-                    for request in requests {
-                        if request.state != orbit_types::task::DecisionRequestState::Open {
-                            continue;
-                        }
-                        candidates.push(StateMember {
-                            key: task.id.clone(),
-                            task_ids: vec![task.id.clone()],
-                            evidence: json!({
-                                "task_id": task.id,
-                                "request_id": request.id,
-                                "gate": request.gate.as_str(),
-                                "binding": request.binding.key(),
-                            }),
-                            fingerprint: request.id.clone(),
-                            source: source.clone(),
-                            first_seen: now,
-                            changed_at: now,
-                            crew: bundle_crew(task.crew.as_deref()),
-                        });
-                    }
-                }
+                // Observed by `observe_decision_page`, never per task here.
+                StateTriggerKind::DecisionRequested => continue,
                 StateTriggerKind::ActRequested => {
                     // One member per open act request a council may sit on,
                     // keyed by the task that holds it and fingerprinted by
@@ -256,7 +231,7 @@ impl Host<'_> {
                     }
                 }
                 StateTriggerKind::ExecutionFailed => {
-                    match crate::app::automation::incidents::observe(self.runtime, &task) {
+                    match observe(self.runtime, &task) {
                         Ok((key, evidence)) => {
                             if candidates
                                 .iter()

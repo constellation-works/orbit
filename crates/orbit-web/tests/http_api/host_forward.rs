@@ -66,7 +66,17 @@ impl StubSsh {
     }
 
     pub(super) fn calls(&self) -> Vec<Value> {
-        fs::read_to_string(self.dir.path().join("calls.jsonl"))
+        self.records("calls.jsonl")
+    }
+
+    /// One record per ssh child's bind syscall: `errno` is null for the child
+    /// that bound its `-L` port.
+    fn bind_events(&self) -> Vec<Value> {
+        self.records("bind-events.jsonl")
+    }
+
+    fn records(&self, file: &str) -> Vec<Value> {
+        fs::read_to_string(self.dir.path().join(file))
             .unwrap_or_default()
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
@@ -282,6 +292,56 @@ fn forwarded_port(call: &Value) -> u16 {
         .collect();
     let spec = argv[argv.iter().position(|arg| *arg == "-L").unwrap() + 1];
     spec.split(':').nth(1).unwrap().parse().unwrap()
+}
+
+/// Take `port` before the held `ssh` binds it. A parallel process can hold a
+/// just-released port briefly, so wait for it to let go; one that keeps the
+/// port makes `ssh` lose it just the same, and there is nothing to hold.
+fn hold_port(port: u16) -> Option<TcpListener> {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        match TcpListener::bind((Ipv4Addr::LOCALHOST, port)) {
+            Ok(listener) => return Some(listener),
+            Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
+                if Instant::now() >= deadline {
+                    return None;
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+            Err(error) => panic!("hold reserved port {port}: {error}"),
+        }
+    }
+}
+
+/// The `ssh` call that holds the one open forward, proven from the stub's bind
+/// records. A local port collision makes the product start `ssh` again on a
+/// fresh port, so one tunnel may take several starts: every start reports its
+/// bind, each earlier one lost its port (EADDRINUSE) and only the last bound.
+fn bound_call(stub: &StubSsh) -> Value {
+    let calls = stub.calls();
+    let events = stub.bind_events();
+    assert_eq!(
+        events.len(),
+        calls.len(),
+        "every ssh start reports its bind: {calls:?} {events:?}"
+    );
+    let (bound, earlier) = calls.split_last().expect("an ssh start");
+    let errno = |call: &Value| {
+        let event = events.iter().find(|event| event["pid"] == call["pid"]);
+        event.expect("a bind record for every ssh start")["errno"].clone()
+    };
+    assert!(
+        errno(bound).is_null(),
+        "the last ssh start holds the forward: {events:?}"
+    );
+    for call in earlier {
+        assert_eq!(
+            errno(call),
+            json!(libc::EADDRINUSE),
+            "an earlier ssh start only lost its port to another listener: {events:?}"
+        );
+    }
+    bound.clone()
 }
 
 /// B's task with an HTML artifact, which the dashboard serves as a sandboxed download.
@@ -752,7 +812,7 @@ fn fetch_metadata_blocks_cross_site_gets_before_host_side_effects() {
                 .unwrap();
             assert_eq!(dashboard.status(), 200);
             let _: Value = dashboard.json().unwrap();
-            assert_eq!(stub.calls().len(), 1, "same-origin dashboard GET works");
+            bound_call(&stub); // The same-origin dashboard GET opened one tunnel.
 
             let cli = json_ok(server.get("/api/hosts?probe=false"));
             assert!(
@@ -886,11 +946,16 @@ fn read_only_forward_refuses_each_friction_edit() {
 }
 
 /// A reused forward must refuse a write when its identity can no longer be verified.
-#[test]
-fn reused_tunnel_refuses_write_when_identity_loses_machine_id() {
+/// With `collide`, the first `ssh` loses its local port, so opening the tunnel
+/// takes a second start.
+fn reused_tunnel_scenario(collide: bool) {
     isolated(
-        "host_forward::reused_tunnel_refuses_write_when_identity_loses_machine_id",
-        || {
+        if collide {
+            "host_forward::reused_tunnel_after_a_port_collision_refuses_write_without_machine_id"
+        } else {
+            "host_forward::reused_tunnel_refuses_write_when_identity_loses_machine_id"
+        },
+        move || {
             let a = Fixture::new();
             let b = Fixture::host("hostb", "HB");
             let machine_id = b.machine_id();
@@ -928,10 +993,32 @@ fn reused_tunnel_refuses_write_when_identity_loses_machine_id() {
                 }
             });
             write_hosts(&a, &[("hostb", &b.machine_id(), "hostb-ssh", "HB")]);
-            let stub = StubSsh::new(json!({"hostb-ssh": {"attach": remote_port}}));
+            let stub = StubSsh::new(json!({"hostb-ssh": {
+                "attach": remote_port, "bind_gate": collide.then_some("first"),
+            }}));
             let server = a.server_with_path(true, stub.bin());
-            json_ok(server.get(&format!("/api/on/hostb/tasks{WS}")));
-            assert_eq!(stub.calls().len(), 1);
+            // The listener that takes the reserved port lives until the test ends.
+            let _occupant = thread::scope(|scope| {
+                let read = scope.spawn(|| server.get(&format!("/api/on/hostb/tasks{WS}")));
+                let occupant = collide.then(|| {
+                    wait_until("the held first ssh", SLOW_REQUEST, || {
+                        !stub.calls().is_empty()
+                    });
+                    let first = stub.calls()[0].clone();
+                    let reserved = forwarded_port(&first);
+                    let listener = hold_port(reserved);
+                    let release = format!("release-{}", first["pid"].as_i64().unwrap());
+                    fs::write(stub.bin().join(release), "").unwrap();
+                    listener
+                });
+                json_ok(read.join().unwrap());
+                occupant
+            });
+            let tunnel = bound_call(&stub);
+            let opened = stub.calls().len();
+            if collide {
+                assert!(opened > 1, "the held port forced another ssh start");
+            }
             invalid.store(true, Ordering::SeqCst);
             let response = error_code(
                 server.send(
@@ -945,12 +1032,28 @@ fn reused_tunnel_refuses_write_when_identity_loses_machine_id() {
             let message = response["error"].as_str().unwrap();
             assert!(message.contains("did not close the tunnel"), "{message}");
             assert_eq!(mutations.load(Ordering::SeqCst), 0);
-            assert_eq!(stub.calls().len(), 1, "no second transport was started");
+            assert_eq!(
+                stub.calls().len(),
+                opened,
+                "no second transport was started"
+            );
             json_ok(server.get(&format!("/api/on/hostb/tasks{WS}")));
-            assert_eq!(stub.calls().len(), 1, "the existing tunnel was reused");
-            assert!(alive(&stub.calls()[0]));
+            assert_eq!(stub.calls().len(), opened, "the existing tunnel was reused");
+            assert!(alive(&tunnel));
         },
     );
+}
+
+#[test]
+fn reused_tunnel_refuses_write_when_identity_loses_machine_id() {
+    reused_tunnel_scenario(false);
+}
+
+/// Deterministic form of the port race: the test holds the reserved port
+/// before the first `ssh` binds it.
+#[test]
+fn reused_tunnel_after_a_port_collision_refuses_write_without_machine_id() {
+    reused_tunnel_scenario(true);
 }
 
 /// Models a rolling upgrade while preserving the attached TCP endpoint.
@@ -1577,185 +1680,290 @@ fn a_preoccupied_reserved_port_is_never_the_tunnel() {
 
 #[test]
 fn a_spawned_remote_is_operator_matched_and_stopped_on_shutdown() {
-    isolated(
+    spawned_remote_scenario(
         "host_forward::a_spawned_remote_is_operator_matched_and_stopped_on_shutdown",
-        || {
-            let b = Fixture::host("hostb", "HB");
-            let b_server = b.server(true);
-            let a = local_for(&b);
-            for operator in [false, true] {
-                // F363: hold the initial child after allocation, take its port,
-                // then let its real bind fail. A fresh allocation must still
-                // spawn with exactly this session's authority.
-                let stub = StubSsh::new(json!({"hostb-ssh": {
-                    "attach": null, "spawn": port(&b_server), "bind_gate": "first",
-                }}));
-                let mut a_server = a.server_with_path_envs(
-                    operator,
-                    stub.bin(),
-                    &[(
-                        "ORBIT_TEST_HOST_FORWARD_ATTACH_TIMEOUT_MS",
-                        std::ffi::OsStr::new("300"),
-                    )],
-                );
-                let origin = a_server.origin.clone();
-                let request = thread::spawn(move || {
-                    reqwest::blocking::Client::builder()
-                        .no_proxy()
-                        .timeout(SLOW_REQUEST)
-                        .build()
-                        .unwrap()
-                        .get(format!("{origin}/api/hosts/hostb/connection"))
-                        .send()
-                        .unwrap()
-                });
-                wait_until("the held initial ssh", SLOW_REQUEST, || {
-                    !stub.calls().is_empty()
-                });
-                let first = stub.calls()[0].clone();
-                let reserved = forwarded_port(&first);
-                let foreign = TcpListener::bind((Ipv4Addr::LOCALHOST, reserved)).unwrap();
-                let probes = serve_dashboard(
-                    foreign,
-                    Some(json!({"hosts": [{
-                        "local": true, "machine_id": b.machine_id(),
-                    }]})),
-                );
-                fs::write(
-                    stub.bin()
-                        .join(format!("release-{}", first["pid"].as_i64().unwrap())),
-                    "",
-                )
-                .unwrap();
-                let state = json_ok(request.join().unwrap());
-                let calls = stub.calls();
-                let bind_events = fs::read_to_string(stub.bin().join("bind-events.jsonl")).unwrap();
-                let events: Vec<Value> = bind_events
-                    .lines()
-                    .map(|line| serde_json::from_str(line).unwrap())
-                    .collect();
-                assert_eq!(
-                    state["reachable"], true,
-                    "a proven local collision must reallocate: {state}"
-                );
-                assert_eq!(state["origin"], "spawned", "{state}");
-                assert_eq!(state["machine_id"], b.machine_id());
-                json_ok(a_server.get("/api/on/hostb/workspaces"));
-                assert!(
-                    calls.len() >= 3,
-                    "failed allocation, successful attach probe, then spawn: {calls:?}"
-                );
-                assert_eq!(calls[0]["pid"], first["pid"]);
-                assert_eq!(calls[0]["mode"], "attach");
-                assert_eq!(forwarded_port(&calls[0]), reserved);
-                assert_eq!(events.len(), calls.len(), "one bind event per ssh call");
-                let spawn_indices: Vec<usize> = calls
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(index, call)| (call["mode"] == "spawn").then_some(index))
-                    .collect();
-                let spawn_index = calls.len() - 1;
-                assert_eq!(
-                    *spawn_indices.last().unwrap(),
-                    spawn_index,
-                    "spawn is the final ssh call: {calls:?}"
-                );
-                // A spawn whose local bind lost the port race is reallocated
-                // like a failed attach (ORB-25377); only the final spawn may
-                // have bound, which the spawn event check below proves.
-                assert!(
-                    !spawn_indices.is_empty(),
-                    "at least one spawn call: {calls:?}"
-                );
-                let successful_attach_index = spawn_index - 1;
-                assert_eq!(
-                    calls[successful_attach_index]["mode"], "attach",
-                    "spawn follows a successful attach: {calls:?}"
-                );
+        false,
+        false,
+    );
+}
 
-                for (index, call) in calls[..successful_attach_index].iter().enumerate() {
-                    assert!(
-                        call["mode"] == "attach" || call["mode"] == "spawn",
-                        "only attach probes and reallocated spawns precede the successful attach: {call:?}"
-                    );
-                    let event = events
-                        .iter()
-                        .find(|event| event["pid"] == call["pid"])
-                        .unwrap_or_else(|| panic!("missing bind event for failed call: {call:?}"));
-                    assert_eq!(event["mode"], call["mode"]);
-                    assert_eq!(event["port"], forwarded_port(call));
-                    assert_eq!(
-                        event["errno"],
-                        libc::EADDRINUSE,
-                        "every failed call before the successful attach must be a recorded EADDRINUSE collision: {call:?}, {event:?}"
-                    );
-                    if index > 0 {
-                        assert_ne!(
-                            forwarded_port(call),
-                            reserved,
-                            "only the first attach may use the deliberately reserved port"
-                        );
+/// Deterministic regression for the parallel-runner port race: an unrelated
+/// listener occupies the first ssh allocation before the fixture tries to
+/// bind it as the foreign listener.
+#[test]
+fn a_preoccupied_reserved_port_still_spawns_operator_matched_remote() {
+    spawned_remote_scenario(
+        "host_forward::a_preoccupied_reserved_port_still_spawns_operator_matched_remote",
+        true,
+        false,
+    );
+}
+
+/// Deterministic regression for a spawn losing the local bind race after an
+/// earlier attach probe succeeded: the scenario must accept the reallocated
+/// (attach ok, spawn EADDRINUSE) pair before the final (attach ok, spawn ok).
+#[test]
+fn a_spawn_bind_collision_after_reserved_port_still_spawns_operator_matched_remote() {
+    spawned_remote_scenario(
+        "host_forward::a_spawn_bind_collision_after_reserved_port_still_spawns_operator_matched_remote",
+        true,
+        true,
+    );
+}
+
+fn spawned_remote_scenario(test_name: &str, preoccupied: bool, fail_first_spawn_bind: bool) {
+    isolated(test_name, || {
+        let b = Fixture::host("hostb", "HB");
+        let b_server = b.server(true);
+        let a = local_for(&b);
+        for operator in [false, true] {
+            // F363: hold the initial child after allocation, take its port,
+            // then let its real bind fail. A fresh allocation must still
+            // spawn with exactly this session's authority.
+            let stub = StubSsh::new(json!({"hostb-ssh": {
+                "attach": null,
+                "spawn": port(&b_server),
+                "bind_gate": "first",
+                "fail_first_spawn_bind": fail_first_spawn_bind,
+            }}));
+            let mut a_server = a.server_with_path_envs(
+                operator,
+                stub.bin(),
+                &[(
+                    "ORBIT_TEST_HOST_FORWARD_ATTACH_TIMEOUT_MS",
+                    std::ffi::OsStr::new("300"),
+                )],
+            );
+            let origin = a_server.origin.clone();
+            let request = thread::spawn(move || {
+                reqwest::blocking::Client::builder()
+                    .no_proxy()
+                    .timeout(SLOW_REQUEST)
+                    .build()
+                    .unwrap()
+                    .get(format!("{origin}/api/hosts/hostb/connection"))
+                    .send()
+                    .unwrap()
+            });
+            wait_until("the held initial ssh", SLOW_REQUEST, || {
+                !stub.calls().is_empty()
+            });
+            let first = stub.calls()[0].clone();
+            let reserved = forwarded_port(&first);
+            let foreign_identity = Some(json!({"hosts": [{
+                "local": true, "machine_id": b.machine_id(),
+            }]}));
+            let preoccupying_probes = if preoccupied {
+                match TcpListener::bind((Ipv4Addr::LOCALHOST, reserved)) {
+                    Ok(unrelated) => Some(serve_dashboard(unrelated, foreign_identity.clone())),
+                    Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => None,
+                    Err(error) => {
+                        panic!("preoccupying listener on reserved port {reserved}: {error}")
                     }
                 }
-                let successful_attach = &calls[successful_attach_index];
-                let successful_attach_event = events
-                    .iter()
-                    .find(|event| event["pid"] == successful_attach["pid"])
-                    .unwrap_or_else(|| {
-                        panic!("missing bind event for successful attach: {successful_attach:?}")
-                    });
-                assert_eq!(successful_attach_event["mode"], "attach");
-                assert_eq!(
-                    successful_attach_event["port"],
-                    forwarded_port(successful_attach)
-                );
+            } else {
+                None
+            };
+            let mut foreign_probes = Vec::new();
+            match TcpListener::bind((Ipv4Addr::LOCALHOST, reserved)) {
+                Ok(foreign) => {
+                    foreign_probes.push(serve_dashboard(foreign, foreign_identity));
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
+                    // An unrelated process or the deterministic
+                    // preoccupier already holds this allocation. ssh's
+                    // bind event below proves it failed and reallocated.
+                }
+                Err(error) => {
+                    panic!("bind foreign listener on reserved port {reserved}: {error}")
+                }
+            }
+            if let Some(probes) = preoccupying_probes {
+                foreign_probes.push(probes);
+            }
+            fs::write(
+                stub.bin()
+                    .join(format!("release-{}", first["pid"].as_i64().unwrap())),
+                "",
+            )
+            .unwrap();
+            let state = json_ok(request.join().unwrap());
+            let calls = stub.calls();
+            let events = stub.bind_events();
+            assert_eq!(
+                state["reachable"], true,
+                "a proven local collision must reallocate: {state}"
+            );
+            assert_eq!(state["origin"], "spawned", "{state}");
+            assert_eq!(state["machine_id"], b.machine_id());
+            json_ok(a_server.get("/api/on/hostb/workspaces"));
+            let expected = if operator {
+                "orbit web serve --no-open --operator --port 7878"
+            } else {
+                "orbit web serve --no-open --port 7878"
+            };
+            let (successful_attach_index, spawn_index, retried_spawns) =
+                assert_spawned_remote_calls(&calls, &events, &first["pid"], reserved, expected);
+            if fail_first_spawn_bind {
                 assert!(
-                    successful_attach_event["errno"].is_null(),
-                    "the attach before spawn must have bound successfully: {successful_attach_event:?}"
+                    retried_spawns >= 1,
+                    "expected at least one (attach ok, spawn EADDRINUSE) retry pair: {calls:?}, {events:?}"
                 );
-                assert_ne!(forwarded_port(successful_attach), reserved);
-                let spawn = &calls[spawn_index];
-                let spawn_event = events
-                    .iter()
-                    .find(|event| event["pid"] == spawn["pid"])
-                    .unwrap_or_else(|| panic!("missing bind event for spawn: {spawn:?}"));
-                assert_eq!(spawn_event["mode"], "spawn");
-                assert_eq!(spawn_event["port"], forwarded_port(spawn));
-                assert!(
-                    spawn_event["errno"].is_null(),
-                    "the spawn must bind successfully: {spawn_event:?}"
-                );
-                assert_eq!(forwarded_port(successful_attach), forwarded_port(spawn));
-                let expected = if operator {
-                    "orbit web serve --no-open --operator --port 7878"
-                } else {
-                    "orbit web serve --no-open --port 7878"
-                };
-                assert_eq!(spawn["command"], expected);
+            }
+            for probes in foreign_probes {
                 assert_eq!(
                     probes.load(Ordering::SeqCst),
                     0,
-                    "even a matching identity on the foreign listener is never read"
+                    "even a matching identity on a foreign listener is never read"
                 );
-                for call in &calls[..successful_attach_index] {
-                    assert!(
-                        !alive(call),
-                        "each failed allocation's child is reaped before handoff"
-                    );
-                }
-                let pids = stub.calls();
-                assert!(
-                    !alive(&pids[successful_attach_index]),
-                    "the successful attach probe is reaped before spawn handoff"
-                );
-                assert!(
-                    alive(&pids[spawn_index]),
-                    "only the owned spawn child serves the verified tunnel"
-                );
-                assert_shutdown(&mut a_server, &pids);
             }
-        },
+            for call in &calls[..successful_attach_index] {
+                assert!(!alive(call), "each earlier child is reaped before handoff");
+            }
+            let pids = stub.calls();
+            assert!(
+                !alive(&pids[successful_attach_index]),
+                "the successful attach probe is reaped before spawn handoff"
+            );
+            assert!(
+                alive(&pids[spawn_index]),
+                "only the owned spawn child serves the verified tunnel"
+            );
+            assert_shutdown(&mut a_server, &pids);
+        }
+    });
+}
+
+fn assert_spawned_remote_calls(
+    calls: &[Value],
+    events: &[Value],
+    first_pid: &Value,
+    reserved: u16,
+    expected_command: &str,
+) -> (usize, usize, usize) {
+    assert!(
+        calls.len() >= 3,
+        "failed allocation, successful attach probe, then spawn: {calls:?}"
     );
+    assert_eq!(events.len(), calls.len(), "one bind event per ssh call");
+    let event_for_call = |call: &Value| {
+        let event = events
+            .iter()
+            .find(|event| event["pid"] == call["pid"])
+            .unwrap_or_else(|| panic!("missing bind event for call: {call:?}"));
+        assert_eq!(event["mode"], call["mode"]);
+        assert_eq!(event["port"], forwarded_port(call));
+        event
+    };
+
+    assert_eq!(calls[0]["pid"], *first_pid);
+    assert_eq!(calls[0]["mode"], "attach");
+    assert_eq!(forwarded_port(&calls[0]), reserved);
+    let first_event = event_for_call(&calls[0]);
+    assert_eq!(
+        first_event["errno"],
+        libc::EADDRINUSE,
+        "every failed call before the successful attach must be a recorded EADDRINUSE collision: {:?}, {first_event:?}",
+        calls[0]
+    );
+
+    let spawn_index = calls.len() - 1;
+    assert_eq!(
+        calls[spawn_index]["mode"], "spawn",
+        "spawn is the final ssh call: {calls:?}"
+    );
+    let successful_attach_index = spawn_index - 1;
+    assert_eq!(
+        calls[successful_attach_index]["mode"], "attach",
+        "spawn follows a successful attach: {calls:?}"
+    );
+
+    // Before the final (successful attach, spawn) pair, allow failed attach
+    // probes and (successful attach, spawn EADDRINUSE) retry pairs (ORB-25377).
+    let mut retried_spawns = 0;
+    let mut index = 1;
+    while index < successful_attach_index {
+        let call = &calls[index];
+        assert_ne!(
+            forwarded_port(call),
+            reserved,
+            "only the first attach may use the deliberately reserved port"
+        );
+        let event = event_for_call(call);
+        if call["mode"] == "spawn" && event["errno"].is_null() {
+            panic!("only the final spawn may bind successfully: {call:?}, {event:?}");
+        }
+        if call["mode"] == "attach" && event["errno"].is_null() {
+            assert!(
+                index + 1 < successful_attach_index,
+                "a successful attach before the final attach must be followed by a failed spawn: {call:?}"
+            );
+            let spawn_attempt = &calls[index + 1];
+            assert_eq!(
+                spawn_attempt["mode"], "spawn",
+                "a successful attach before the final attach must be followed by a failed spawn: {call:?}, {spawn_attempt:?}"
+            );
+            assert_ne!(
+                forwarded_port(spawn_attempt),
+                reserved,
+                "only the first attach may use the deliberately reserved port"
+            );
+            assert_eq!(
+                forwarded_port(spawn_attempt),
+                forwarded_port(call),
+                "spawn retries the same port as its preceding attach probe: {call:?}, {spawn_attempt:?}"
+            );
+            let spawn_event = event_for_call(spawn_attempt);
+            assert!(
+                !spawn_event["errno"].is_null(),
+                "only the final spawn may bind successfully: {spawn_attempt:?}, {spawn_event:?}"
+            );
+            assert_eq!(
+                spawn_event["errno"],
+                libc::EADDRINUSE,
+                "every failed call before the successful attach must be a recorded EADDRINUSE collision: {spawn_attempt:?}, {spawn_event:?}"
+            );
+            retried_spawns += 1;
+            index += 2;
+        } else {
+            assert_eq!(
+                event["errno"],
+                libc::EADDRINUSE,
+                "every failed call before the successful attach must be a recorded EADDRINUSE collision: {call:?}, {event:?}"
+            );
+            assert_eq!(
+                call["mode"], "attach",
+                "a failed spawn before the final attach must follow a successful attach probe: {call:?}, {event:?}"
+            );
+            index += 1;
+        }
+    }
+
+    let successful_attach = &calls[successful_attach_index];
+    let successful_attach_event = event_for_call(successful_attach);
+    assert!(
+        successful_attach_event["errno"].is_null(),
+        "the attach before spawn must have bound successfully: {successful_attach_event:?}"
+    );
+    assert_ne!(
+        forwarded_port(successful_attach),
+        reserved,
+        "only the first attach may use the deliberately reserved port"
+    );
+    let spawn = &calls[spawn_index];
+    let spawn_event = event_for_call(spawn);
+    assert!(
+        spawn_event["errno"].is_null(),
+        "the spawn must bind successfully: {spawn_event:?}"
+    );
+    assert_ne!(
+        forwarded_port(spawn),
+        reserved,
+        "only the first attach may use the deliberately reserved port"
+    );
+    assert_eq!(forwarded_port(successful_attach), forwarded_port(spawn));
+    assert_eq!(spawn["command"], expected_command);
+    (successful_attach_index, spawn_index, retried_spawns)
 }
 
 /// ORB-25377: the spawn child reuses the attach child's port, so it can lose
@@ -1790,11 +1998,7 @@ fn a_spawn_bind_collision_reallocates_on_a_fresh_port() {
             assert_eq!(state["origin"], "spawned", "{state}");
             assert_eq!(state["machine_id"], b.machine_id());
             let calls = stub.calls();
-            let bind_events = fs::read_to_string(stub.bin().join("bind-events.jsonl")).unwrap();
-            let events: Vec<Value> = bind_events
-                .lines()
-                .map(|line| serde_json::from_str(line).unwrap())
-                .collect();
+            let events = stub.bind_events();
             assert_eq!(events.len(), calls.len(), "one bind event per ssh call");
             let event_for_call = |call: &Value| {
                 events

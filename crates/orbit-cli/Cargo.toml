@@ -18,6 +18,7 @@ path = "src/main.rs"
 [dependencies]
 chrono.workspace = true
 clap.workspace = true
+clap_complete.workspace = true
 colored = "2"
 comfy-table = { version = "8", features = ["custom_styling"] }
 unicode-width = "0.2"

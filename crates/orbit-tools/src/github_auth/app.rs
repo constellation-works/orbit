@@ -2,10 +2,12 @@
 
 #[cfg(any(test, feature = "test-support"))]
 mod test_api {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
+    use std::time::Duration;
 
     thread_local! {
         static API_BASE: RefCell<Option<String>> = const { RefCell::new(None) };
+        static ADVANCE_AFTER_IDENTITY: Cell<Option<Duration>> = const { Cell::new(None) };
     }
 
     /// Route GitHub App mint requests to a local loopback test server on this thread.
@@ -27,8 +29,32 @@ mod test_api {
         body()
     }
 
+    /// Advance this thread's deadline clock by `by` right after `GET /app`
+    /// succeeds and before `POST /app/installations/{id}/access_tokens` starts.
+    /// Pair with `github_quota::with_fixed_clock` so the budget check is
+    /// independent of runner scheduling. Test fixtures only.
+    pub fn with_clock_advance_after_identity<T>(by: Duration, body: impl FnOnce() -> T) -> T {
+        struct Reset(Option<Duration>);
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                ADVANCE_AFTER_IDENTITY.set(self.0);
+            }
+        }
+        let previous = ADVANCE_AFTER_IDENTITY.replace(Some(by));
+        let _reset = Reset(previous);
+        body()
+    }
+
     pub(super) fn override_url() -> Option<String> {
         API_BASE.with(|slot| slot.borrow().clone())
+    }
+
+    pub(super) fn after_identity_response() {
+        if let Some(by) = ADVANCE_AFTER_IDENTITY.get()
+            && let Some(target) = crate::gh_budget::monotonic_now().checked_add(by)
+        {
+            crate::gh_budget::reach(target);
+        }
     }
 }
 
@@ -58,7 +84,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 #[cfg(any(test, feature = "test-support"))]
-pub use test_api::with_api_base;
+pub use test_api::{with_api_base, with_clock_advance_after_identity};
 
 const SCHEMA: &str = "github.app_token/v1";
 
@@ -164,7 +190,7 @@ fn deadline_expired() -> OrbitError {
 }
 
 fn remaining_budget(deadline: Instant) -> Option<Duration> {
-    let left = deadline.saturating_duration_since(crate::github_quota::store::monotonic_now());
+    let left = deadline.saturating_duration_since(crate::gh_budget::monotonic_now());
     (left >= Duration::from_millis(1)).then_some(left)
 }
 
@@ -219,7 +245,7 @@ fn response<T: serde::de::DeserializeOwned>(
         .bearer_auth(jwt)
         .send()
         .map_err(|error| {
-            if deadline.is_some_and(crate::github_quota::store::budget_spent)
+            if deadline.is_some_and(crate::gh_budget::budget_spent)
                 || (clipped && error.is_timeout())
             {
                 Failure::Timeout
@@ -234,7 +260,7 @@ fn response<T: serde::de::DeserializeOwned>(
         401 => return Err(rejected("check the client ID, key and host clock")),
         404 => return Err(rejected("installation not found or uninstalled")),
         500..=599 => {
-            if deadline.is_some_and(crate::github_quota::store::budget_spent) {
+            if deadline.is_some_and(crate::gh_budget::budget_spent) {
                 return Err(Failure::Timeout);
             }
             return Err(Failure::Network);
@@ -253,7 +279,7 @@ fn response<T: serde::de::DeserializeOwned>(
         .map(|date| date.with_timezone(&Utc))
         .ok_or_else(|| rejected("missing or invalid server time"))?;
     let data = serde_json::from_reader(response.take(1024 * 1024)).map_err(|error| {
-        if deadline.is_some_and(crate::github_quota::store::budget_spent)
+        if deadline.is_some_and(crate::gh_budget::budget_spent)
             || (clipped && is_json_io_timeout(&error))
         {
             Failure::Timeout
@@ -303,6 +329,8 @@ fn mint(env: &Env, app: &GithubApp, deadline: Option<Instant>) -> Result<Install
     {
         return Err(Failure::Rejected(credential("invalid App identity")));
     }
+    #[cfg(any(test, feature = "test-support"))]
+    test_api::after_identity_response();
     let (data, date) = response::<Minted>(
         client.post(format!("{api}/app/installations/{id}/access_tokens")),
         &jwt,
@@ -406,7 +434,7 @@ fn acquire(
     deadline: Option<Instant>,
     issue: impl FnOnce(Option<Instant>) -> Result<Installation, Failure>,
 ) -> Result<Installation, OrbitError> {
-    if deadline.is_some_and(crate::github_quota::store::budget_spent) {
+    if deadline.is_some_and(crate::gh_budget::budget_spent) {
         return Err(deadline_expired());
     }
     let dir = create_private_dir_chain(&app.global_dir, Path::new("state/github-app"))
@@ -453,7 +481,7 @@ fn acquire(
             if let Some(entry) = previous.as_ref().filter(|entry| fresh(entry)) {
                 return Ok(entry.clone());
             }
-            if deadline.is_some_and(crate::github_quota::store::budget_spent) {
+            if deadline.is_some_and(crate::gh_budget::budget_spent) {
                 return Err(LockOpError::Inner(deadline_expired()));
             }
             let entry = match issue(deadline) {
@@ -491,7 +519,7 @@ fn acquire(
         Err(LockOpError::LockIo(error))
             if error.kind() == std::io::ErrorKind::TimedOut
                 && deadline.is_some_and(|end| {
-                    crate::github_quota::store::budget_spent(end)
+                    crate::gh_budget::budget_spent(end)
                         || lock_options.timeout < DEFAULT_FILE_LOCK_TIMEOUT
                 }) =>
         {

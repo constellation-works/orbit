@@ -9,6 +9,9 @@ use std::sync::Arc;
 
 use super::{Host, OrbitExecutionAssets};
 use crate::Stored;
+use crate::host::plugin::host::{
+    load_workspace_plugins, load_workspace_plugins_without_refusal_audit,
+};
 
 impl Host {
     pub fn open(stored: Stored) -> Result<Self, OrbitError> {
@@ -43,15 +46,28 @@ impl Host {
         // against the real surface, and each plugin fails closed on its own.
         // The workspace `[plugin_enablement]` toggles narrow the host state for
         // this runtime only; every surface below reads the narrowed load.
-        let plugin_load = crate::host::plugin::host::load_workspace_plugins(
-            env,
-            global_root,
-            &paths.orbit_dir,
-            store,
-            &mut registry,
-            &base.plugins,
-            &base.plugin_enablement,
-        );
+        // A write-free runtime cannot record a refused row, and need not:
+        // the process that owns the stores records it in its own load.
+        let plugin_load = if write_free {
+            load_workspace_plugins_without_refusal_audit(
+                global_root,
+                &paths.orbit_dir,
+                store,
+                &mut registry,
+                &base.plugins,
+                &base.plugin_enablement,
+            )
+        } else {
+            load_workspace_plugins(
+                env,
+                global_root,
+                &paths.orbit_dir,
+                store,
+                &mut registry,
+                &base.plugins,
+                &base.plugin_enablement,
+            )
+        };
         for namespace in base.plugin_enablement.keys() {
             if !plugin_load
                 .registered
@@ -106,7 +122,7 @@ fn load_external_tools(store: &Store, registry: &mut ToolRegistry) -> Result<(),
     let stored_tools = store.read().and_then(|snapshot| snapshot.tool().list())?;
     for tool in stored_tools {
         if !tool.builtin && tool.enabled && !registry.has(&tool.name) {
-            registry.register(ExternalTool {
+            registry.register_external(ExternalTool {
                 name: tool.name,
                 path: tool.path,
                 description: tool.description,

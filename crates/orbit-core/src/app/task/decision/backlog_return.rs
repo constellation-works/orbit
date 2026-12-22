@@ -13,6 +13,7 @@ use orbit_common::{NotFoundKind, OrbitError};
 use orbit_types::task::{DecisionAct, Task, TaskStatus};
 use serde_json::Value;
 
+use crate::app::port::TaskJob;
 use crate::app::task;
 use crate::app::task::TaskPublicationPort;
 use crate::runtime::Run;
@@ -71,7 +72,7 @@ pub(super) fn backlog_return_refusal(
     // A run held on a read-only forge observation is not a requeue source:
     // the update refuses it whatever it records, and its resume is the route.
     // It is read first, so a held run never authenticates a candidate.
-    if let Some(run_id) = crate::app::port::TaskJob(rt).held_forge_observation_resume(&target)? {
+    if let Some(run_id) = TaskJob(rt).held_forge_observation_resume(&target)? {
         return Ok(Some(format!(
             "run `{run_id}` is held because completion could not read the forge \
              (delivery_forge_observation_unavailable), and a backlog return cannot adopt a held \

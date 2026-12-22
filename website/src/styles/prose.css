@@ -289,10 +289,26 @@ starlight-toc h2 {
   white-space: nowrap;
 }
 
+/* Table code permits wrapping, but individual flags and identifiers must not
+   break at the browser's implicit hyphen opportunities. */
+.sl-markdown-content .orbit-inline-token {
+  white-space: nowrap;
+}
+
 .sl-markdown-content a code:not(pre code) {
   text-decoration: underline;
   text-decoration-color: color-mix(in srgb, var(--sl-color-text-accent) 45%, transparent);
   text-underline-offset: 0.2em;
+}
+
+/* Dark theme: an aside's code sits on a 12% tint of its accent, which lifts
+   the background. Under the caution aside that background is rgb(98,84,53),
+   where the secondary text grey measures 4.4:1, below WCAG 1.4.3's 4.5:1 for
+   text this size. Code inside an aside takes the Text role instead, which
+   clears 4.5:1 on every aside type. Light theme and code outside asides keep
+   the secondary grey. */
+:root[data-theme='dark'] .sl-markdown-content .starlight-aside code:not(pre code) {
+  color: var(--orbit-text);
 }
 
 .sl-markdown-content table {
@@ -429,6 +445,7 @@ starlight-toc h2 {
 }
 
 .sl-markdown-content table.orbit-cli-commands code:not(pre code) {
+  max-width: 100%;
   overflow-x: visible;
   white-space: normal;
 }
@@ -490,6 +507,10 @@ starlight-toc h2 {
 }
 
 .sl-markdown-content table code:not(pre code) {
+  vertical-align: baseline;
+}
+
+.sl-markdown-content table.orbit-cli-commands td:first-child code:not(pre code) {
   vertical-align: top;
 }
 

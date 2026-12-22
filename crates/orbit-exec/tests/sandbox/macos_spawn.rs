@@ -71,6 +71,51 @@ fn spawn_under_macos_sandbox_ignores_fake_sandbox_exec_on_path() {
     );
 }
 
+/// `sandbox-exec` reads its own options up to the program. A program whose
+/// name looks like an option (`-D<key>=<value>`) must still run as the
+/// program, not set a parameter and hand the run to the first argument.
+#[cfg(target_os = "macos")]
+#[test]
+fn spawn_under_macos_sandbox_runs_an_option_shaped_program_as_the_program() {
+    use std::os::unix::fs::PermissionsExt;
+
+    if !orbit_exec::macos_sandbox_test_guard(
+        &orbit_common::Env::capture(),
+        "spawn_under_macos_sandbox_runs_an_option_shaped_program_as_the_program",
+    ) {
+        return;
+    }
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let program = "-Dorbit_probe=1";
+    let path = temp.path().join(program);
+    std::fs::write(&path, "#!/bin/sh\necho ran-as-program\n").expect("write program");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("program perms");
+
+    let args = ["/bin/echo".to_string(), "ran-as-option".to_string()];
+    let env = [(
+        "PATH".to_string(),
+        format!("{}:/usr/bin:/bin", temp.path().display()),
+    )];
+    let child = spawn_under_macos_sandbox(MacosSandboxSpawnRequest {
+        profile_text: "(version 1)\n(allow default)\n",
+        program,
+        args: &args,
+        env: &env,
+        cwd: None,
+        stdin: Stdio::null(),
+        stdout: Stdio::piped(),
+        stderr: Stdio::piped(),
+        inherited_fds: &[],
+    })
+    .expect("spawn sandboxed child");
+    let (stdout, stderr) = super::macos_sandbox::wait_bounded(child);
+    assert_eq!(
+        stdout, "ran-as-program\n",
+        "an option-shaped program must run as the program; stderr={stderr}"
+    );
+}
+
 /// [ORB-10917] `sandbox-exec` hands its own environment to the confined
 /// program, so the launcher must apply exactly the environment the dispatcher
 /// composed. The ambient variables are set here rather than read from the

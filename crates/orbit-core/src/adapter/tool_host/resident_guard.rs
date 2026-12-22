@@ -6,12 +6,14 @@
 //! task to `backlog`, `merge` lands reviewed work, `recover` resumes a held
 //! delivery or recovers an expired claim with no live run, `answer_triage`
 //! answers a qualifying final-recovery triage request, and `jobs` invokes
-//! catalog jobs or cancels runs, `config` sets one configuration key, and
-//! `accept_shortfall` moves a landed task held on partly met criteria to
-//! `done` (`merge` moves any other), and `archive_superseded` archives a
-//! queued task the base branch already resolved. Filing a `proposed` task,
-//! comments, artifacts, friction, decision requests, notices and the
-//! checkpoint need no right; everything else that writes is refused.
+//! catalog jobs or cancels runs, `accept_shortfall` moves a landed task held
+//! on partly met criteria to `done` (`merge` moves any other), and
+//! `archive_superseded` archives a queued task the base branch already
+//! resolved. Filing a `proposed` task, comments, artifacts, friction,
+//! decision requests, notices and the checkpoint need no right. A
+//! configuration key and an auto-task definition are raised as `orbit` acts,
+//! so a direct call is refused naming that route; everything else that
+//! writes is refused.
 
 use orbit_common::governance::auto_task::AutoTaskVerb;
 use orbit_common::governance::decision::DecisionVerb;
@@ -72,7 +74,7 @@ pub(super) fn resident_guard_class(action: OrbitBuiltinAction, input: &Value) ->
     use ResidentRight::{AnswerTriage, Dispatch, Jobs, Merge, Promote, Recover, Refresh};
     match action {
         OrbitBuiltinAction::PipelineInvoke | OrbitBuiltinAction::PipelineCancel => Gated(Jobs),
-        OrbitBuiltinAction::ConfigSet => Gated(ResidentRight::Config),
+        OrbitBuiltinAction::ConfigSet => ResidentCallClass::ActRoute,
         OrbitBuiltinAction::PipelineWait
         | OrbitBuiltinAction::DesktopRead
         | OrbitBuiltinAction::DesktopTaskSnapshot => Read,
@@ -147,7 +149,6 @@ pub(super) fn resident_guard_class(action: OrbitBuiltinAction, input: &Value) ->
             DecisionVerb::Reverse
             | DecisionVerb::RuleAuto
             | DecisionVerb::Submit
-            | DecisionVerb::PluginRaise
             | DecisionVerb::CouncilReport
             | DecisionVerb::ChannelRegister
             | DecisionVerb::ChannelRevoke
@@ -191,7 +192,7 @@ pub(super) fn resident_guard_class(action: OrbitBuiltinAction, input: &Value) ->
             FrictionVerb::Resolve | FrictionVerb::Rehome => Refused,
         },
         OrbitBuiltinAction::AutoTask(verb) => match verb {
-            AutoTaskVerb::Add | AutoTaskVerb::Update => Gated(ResidentRight::AutoTask),
+            AutoTaskVerb::Add | AutoTaskVerb::Update => ResidentCallClass::ActRoute,
             _ => read_only(verb),
         },
         OrbitBuiltinAction::Agents(verb) => read_only(verb),

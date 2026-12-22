@@ -26,8 +26,8 @@ use orbit_exec::{
     EnvironmentMode, ExecRequest, NoSandbox, StdinMode, run_process, run_process_streaming_stdout,
 };
 use orbit_types::plugin::{
-    MANIFEST_FILE_NAME, PLUGIN_DIR_NAME, is_full_commit_id, parse_archive_digest, plugin_root_in,
-    remote_archive_source,
+    MANIFEST_FILE_NAME, PLUGIN_DIR_NAME, escape_terminal_control, has_terminal_control,
+    is_full_commit_id, parse_archive_digest, plugin_root_in, remote_archive_source,
 };
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -145,6 +145,12 @@ fn resolve_plugin_source_unverified(
     request: &PluginSourceRequest<'_>,
 ) -> Result<ResolvedSource, OrbitError> {
     let source = request.source;
+    if has_terminal_control(source) {
+        return Err(OrbitError::InvalidInput(format!(
+            "plugin source '{}' contains control or terminal formatting characters",
+            escape_terminal_control(source)
+        )));
+    }
     // Before anything looks at the shape: a `-`-prefixed value is read as an
     // option by every fetcher this module can reach, and no legitimate
     // source begins with one.

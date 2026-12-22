@@ -2,7 +2,7 @@
 title: Operator Attention — Design
 owner: claude
 created_date: 2026-11-01
-updated_date: 2026-12-07
+updated_date: 2026-12-20
 last_validated: 2026-12-05
 status: Draft
 feature: operator-attention
@@ -23,11 +23,15 @@ The task-level feed, local scopes, filters, cursor and shared configuration are 
 [attention-filters](./specs/attention-filters.md),
 [attention-cursor](./specs/attention-cursor.md) and
 [attention-federation](./specs/attention-federation.md). Later sources added
+`review_delivery_stalled`, `merge_settlement_refused`, `delivery_stale_base`,
 `notice_open`, `resident_stalled`, `routine_tripped`, `drain_paused`,
-`drain_breaker_open`, `held_ready` and `provider_limit_wait`; §3 maps their modules. Acknowledge and snooze now have an
-accepted follow-up scope in [signal-acknowledgement](../signal-acknowledgement/1_overview.md),
-but its implementation is parked in `someday`; the dashboard reading the same
-feed, notifications and plugin-contributed kinds remain in [3_vision.md](./3_vision.md).
+`drain_breaker_open`, `held_ready`, `provider_limit_wait`, `final_recovery_wait`,
+`parked_lock`, `act_open` and `act_failed`; §3 maps their modules. Acknowledge and snooze now have an
+accepted follow-up scope in [signal-acknowledgement](../_archived/signal-acknowledgement/1_overview.md),
+but its implementation is parked in `someday`; the dashboard now reads the same
+feed (`GET /api/attention`, `GET /api/attention/items/{id}/next`, `POST /api/attention/items/{id}/next/run`,
+`crates/orbit-web/assets/dashboard/js/attention.js`; see [user-interface 2_design.md §9d](../user-interface/2_design.md#9d-attention)),
+while notifications and plugin-contributed kinds remain in [3_vision.md](./3_vision.md).
 
 ## 1. A derived view over existing state
 
@@ -101,17 +105,18 @@ needed, which the slice verifies before it merges.
 |---|---|
 | `AttentionItem`, `AttentionKind`, `AttentionSeverity`, `AttentionNext`, `AttentionEnvelope`, `AttentionCursorStatus` types | `crates/orbit-types/src/tool/attention.rs`, re-exported by the existing `tool` domain |
 | The operation spec: tool `orbit.attention`, CLI `orbit attention`, filter params, description | `crates/orbit-common/src/governance/attention/registry.rs` (operations-as-data; no clap or runtime types) |
-| Derivation, folding, severity, local multi-workspace aggregation and the candidate read | `crates/orbit-core/src/app/attention/` (`source/` for task and shared item/subject reads, with `source/held_ready.rs` for `held_ready` and `source/provider_limit_wait.rs` for `provider_limit_wait`; `runtime_source.rs` for runs and claims; `provider_source.rs` for CI; `notice_source.rs` for notices, friction and residents; `routine_source.rs` for breakers; `drain_keeper_source.rs` for standing drain; `host.rs` for host health) |
+| Derivation, folding, severity, local multi-workspace aggregation and the candidate read | `crates/orbit-core/src/app/attention/` (`source/` for task and shared item/subject reads, with `source/stalled_review.rs` for `review_delivery_stalled`, `source/merge_settlement.rs` for `merge_settlement_refused`, `source/held_ready.rs` for `held_ready`, `source/provider_limit_wait.rs` for `provider_limit_wait` and `source/parked_lock.rs` for `parked_lock`; `runtime_source.rs` for runs and claims; `stale_base_source.rs` for `delivery_stale_base`; `provider/` for CI; `notice_source.rs` for notices, friction and residents; `routine_source.rs` for breakers; `drain_keeper_source.rs` for standing drain; `host.rs` for host health; `next_run.rs` for dashboard next-step cards and presses) |
 | Filters, cursor codec and fingerprint, and the public page (ordering, delta, limit, cursor minting) | `crates/orbit-common/src/governance/attention/` (`filter.rs`, `cursor.rs`, `page.rs`), beside the operation spec, so the local derivation and the federated aggregator apply one implementation |
 | `orbit doctor` workspace checks for `host_unhealthy`, the slow ones left out | `WorkspaceCatalog::attention_doctor_checks` in `orbit-cmd` calls Core's `app::doctor::attention_workspace_doctor`. The registry catalog supplies the `DoctorHost` adapter and the environment. |
 | Tool registration, MCP read-only annotation, scope | the operation spec's `mcp_scope: WorkspaceRequired` for a bound session; `crates/orbit-tools/src/mcp/annotations.rs` lists `orbit.attention` as `READ_ONLY` |
 | Authorization | a catalog entry allowing `Agent` and `Operator`; the runtime kinds check capability themselves and degrade ([attention-item](./specs/attention-item.md#kinds-and-sources-of-truth)) |
 | Cross-host fan-out and merge | `crates/orbit-mcp/src/federated/attention_aggregate.rs` (the same federated client the CLI's routed calls use; `orbit attention` reaches it from `host_route/preflight.rs`) |
-| `[attention]` configuration | `crates/orbit-config` |
 
 The core derivation function is a pure function of a runtime handle and a filter. The CLI,
-the MCP tool and, later, the dashboard are thin callers of it, which is what keeps the web
-dashboard reading "the same feed" a later, small step.
+the MCP tool and the dashboard (`GET /api/attention`, `GET /api/attention/items/{id}/next`,
+`POST /api/attention/items/{id}/next/run` in `crates/orbit-web/src/api/attention.rs`, rendered by
+`crates/orbit-web/assets/dashboard/js/attention.js`) are thin callers of it, so every surface
+reads the same feed.
 
 ## 4. Surfaces
 
@@ -295,6 +300,6 @@ unmeasured.
 - [ORB-29656] — slice 5, phase 1: the hold record and the optional `hold` input
 - [ORB-29657] — slice 5, phase 2: the `held_ready` kind
 - [ORB-29658] — slice 5, phase 3: the hold on the dashboard
-- [ORB-29662] — slice 5, phase 4: rejected; Daniel said, “I don't think we need this feature ORB-29662”
+- [ORB-29662] — slice 5, phase 4: rejected by the owner on 2026-11-28 as unnecessary
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

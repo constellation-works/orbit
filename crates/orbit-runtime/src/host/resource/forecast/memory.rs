@@ -1,32 +1,36 @@
-//! The forecast's memory at one minute: a high quantile of the deliveries'
-//! summed memory, not the sum of their 90th percentiles.
+//! A normal-model estimate of the profiled deliveries' summed memory, clamped
+//! between the maximum and sum of their survival-weighted profile p90s.
 //!
 //! Each profiled delivery `i` alive with chance `s_i` contributes its
 //! 90th-percentile memory `p_i · s_i`, its mean `μ_i · s_i` and the variance
 //! of "alive with chance `s_i`, then drawn from that minute's deliveries",
 //! `s_i · σ_i² + s_i · (1 − s_i) · μ_i²`. The deliveries' memory is
-//! treated as independent, so their sum is about normal:
+//! treated as independent, so their sum is approximated as normal:
 //!
 //! ```text
 //! M(t) = flat + clamp(Σ μ_i·s_i + z · sqrt(Σ var_i), max p_i·s_i, Σ p_i·s_i)
 //! ```
 //!
-//! The clamp keeps one delivery at exactly its 90th percentile and never
-//! forecasts more than the sum of percentiles did. `flat` is what is counted
-//! as measured: the baseline and deliveries held at their current use.
+//! With one profiled delivery, the clamp returns its profile p90 multiplied by
+//! survival, which is below the unweighted profile p90 when survival is below
+//! one. `flat` is measured baseline and deliveries held at current use, added
+//! after the clamp.
 
 use crate::host::resource::profile::ProfileMinute;
 
-/// The normal quantile of the summed memory: its 95th percentile, above the
-/// 90th each delivery is read at.
+/// Before the clamp, `mean_sum + 1.645 * sqrt(variance_sum)` is a normal-model
+/// p95 estimate of summed memory. `bytes()` adds `flat` to that estimate
+/// clamped between the maximum and sum of survival-weighted profile p90s; the
+/// final saved value is a clamped estimate, not a measured or guaranteed p95.
 ///
-/// The target is that the covered cohort's measured memory exceeds the
-/// forecast in at most 5% of minutes, as a 95th-percentile bound promises (the
-/// dashboard marks an under-rate above 10%). It is not met today: over the newest
-/// 5,000 recorded forecasts the covered cohort measured above the forecast
-/// 13.5% of minutes at +5m, 15.5% at +10m, 18.0% at +20m and 22.2% at +30m,
-/// because concurrent deliveries share build and test phases and are not
-/// independent. Recorded forecasts keep only their summed bytes, not these
+/// The covered-cohort target is that measured memory exceeds the saved forecast
+/// in at most 5% of paired minutes (the dashboard marks rates above 10%). In a
+/// historical `dk-server-2` enforce cohort of 5,000 forecasts since
+/// 2026-12-05T18:32:01Z, with a 75% memory admission threshold, under-rates were
+/// 13.5% (+5m, n=4,962), 15.5% (+10m, n=4,949), 18.0% (+20m, n=4,934) and 22.2%
+/// (+30m, n=4,892). These dated measurements do not establish a cause. Shared
+/// build and test phases may contribute, but that explanation has not been
+/// isolated or replayed. Recorded forecasts keep only summed bytes, not these
 /// terms, so a different `z` or aggregation cannot be replayed against that
 /// history; change it only with a replay that meets the target at every offset.
 pub(crate) const MEMORY_SUM_Z: f64 = 1.645;

@@ -4,6 +4,7 @@ use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_types::workflow::{JobRunState, ResourceThrottle};
 
+use crate::app::run::{AUTO_WORKFLOW_ALIAS, find_workflow, read_run_state};
 use crate::app::run::{DrainEntryPoint, PULL_DRAIN_JOB};
 use crate::app::task;
 use crate::runtime::Host;
@@ -225,7 +226,7 @@ pub fn admission_resource_throttle(rt: &Host) -> ResourceAdmission {
 }
 
 fn live_drain_resource_throttle(rt: &Stored) -> Option<ResourceThrottle> {
-    let auto = crate::app::run::find_workflow(crate::app::run::AUTO_WORKFLOW_ALIAS)?;
+    let auto = find_workflow(AUTO_WORKFLOW_ALIAS)?;
     let cutoff = Utc::now() - chrono::Duration::seconds(RECORDED_THROTTLE_MAX_AGE_SECONDS);
     [auto.job_id, PULL_DRAIN_JOB]
         .into_iter()
@@ -238,7 +239,7 @@ fn live_drain_resource_throttle(rt: &Stored) -> Option<ResourceThrottle> {
         .flatten()
         .filter(|run| run.state == JobRunState::Running)
         .filter_map(|run| {
-            crate::app::run::read_run_state(rt, &run.run_id)
+            read_run_state(rt, &run.run_id)
                 .ok()
                 .flatten()?
                 .pull_drain

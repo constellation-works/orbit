@@ -29,6 +29,27 @@ orbit init
 CLIs, links Orbit's skills into your agents, and on Linux prepares the
 sandbox.
 
+## Shell completions
+
+To install Orbit's zsh completions, save the generated script in a completion
+directory:
+
+```zsh
+mkdir -p ~/.zsh/completions
+orbit completions zsh > ~/.zsh/completions/_orbit
+```
+
+Add these lines to `~/.zshrc` so zsh can load it:
+
+```zsh
+fpath=(~/.zsh/completions $fpath)
+autoload -Uz compinit
+compinit
+```
+
+Run `source ~/.zshrc` or start a new zsh session to enable completions.
+Regenerate `_orbit` after upgrading Orbit.
+
 [GitHub releases](https://github.com/constellation-works/orbit/releases) may
 also attach a desktop app, a native window for the dashboard, as `.deb` and
 `.AppImage` bundles for Linux. macOS bundles require signing and notarization

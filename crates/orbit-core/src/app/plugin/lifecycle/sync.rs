@@ -2,8 +2,9 @@
 
 use orbit_common::OrbitError;
 use orbit_types::plugin::{
-    InstalledPlugin, PluginGrantEntry, PluginGrantSet, PluginPin, PluginStatus, git_commit_source,
-    parse_archive_digest, parse_grants,
+    InstalledPlugin, PluginGrantEntry, PluginGrantSet, PluginPin, PluginStatus, RenderedShellArg,
+    escape_terminal_control, git_commit_source, parse_archive_digest, parse_grants,
+    render_shell_arg,
 };
 
 use super::enable::{
@@ -15,6 +16,8 @@ use super::workspace::{
     write_workspace_toggle,
 };
 use crate::app::plugin::inspect::show_plugin;
+use crate::app::plugin::install::PluginAddOptions;
+use crate::app::plugin::install::install_pinned_plugin;
 use crate::app::plugin::seed::PluginSeedOutcome;
 use crate::runtime::Base;
 use crate::runtime::Host;
@@ -53,16 +56,26 @@ pub(crate) fn build_pin_drift(pin: &PluginPin, installed: &InstalledPlugin) -> O
         .as_deref()
         .and_then(|digest| parse_archive_digest(digest).ok())
         .map(|hex| format!("sha256:{hex}"));
-    let upgrade = format!(
-        "`orbit plugin upgrade {name} {} --allow-build`",
-        pin.source.as_deref().unwrap_or("<source>")
-    );
+    let (upgrade, control_note) = match pin.source.as_deref().map(render_shell_arg) {
+        None => (
+            format!("`orbit plugin upgrade {name} <source> --allow-build`"),
+            String::new(),
+        ),
+        Some(RenderedShellArg::Quoted(quoted_source)) => (
+            format!("`orbit plugin upgrade {name} {quoted_source} --allow-build`"),
+            String::new(),
+        ),
+        Some(RenderedShellArg::Separated(escaped_source)) => (
+            format!("`orbit plugin upgrade {name} <source> --allow-build`"),
+            format!(" (pinned source contains terminal control characters: {escaped_source})"),
+        ),
+    };
     match &installed.build {
         Some(build) => {
             if let Some(commit) = pinned_commit.filter(|commit| *commit != build.commit) {
                 return Some(format!(
                     "installed build of commit {} does not match the pinned commit {commit}; \
-                     rebuild it with {upgrade}",
+                     rebuild it with {upgrade}{control_note}",
                     build.commit
                 ));
             }
@@ -71,7 +84,7 @@ pub(crate) fn build_pin_drift(pin: &PluginPin, installed: &InstalledPlugin) -> O
                 .map(|digest| {
                     format!(
                         "installed build has artifact digest {}, but the pin names {digest}; \
-                         rebuild it with {upgrade}",
+                         rebuild it with {upgrade}{control_note}",
                         build.artifact_digest
                     )
                 })
@@ -79,7 +92,7 @@ pub(crate) fn build_pin_drift(pin: &PluginPin, installed: &InstalledPlugin) -> O
         None => pinned_digest.map(|digest| {
             format!(
                 "the pin names artifact digest {digest}, but this install records no build; \
-                 rebuild it with {upgrade}"
+                 rebuild it with {upgrade}{control_note}"
             )
         }),
     }
@@ -157,13 +170,27 @@ pub fn sync_plugins(
                     .as_deref()
                     .is_none_or(|requirement| version_satisfies(requirement, &installed.version));
                 let version_message = (!satisfied).then(|| {
-                    format!(
-                        "installed v{} does not satisfy the pinned '{}'; reinstall with `orbit \
-                         plugin add {}`",
-                        installed.version,
-                        pin.version.clone().unwrap_or_default(),
-                        pin.source.clone().unwrap_or_else(|| "<source>".to_string())
-                    )
+                    let expected_version =
+                        escape_terminal_control(pin.version.as_deref().unwrap_or_default());
+                    match pin.source.as_deref().map(render_shell_arg) {
+                        None => format!(
+                            "installed v{} does not satisfy the pinned '{expected_version}'; \
+                             reinstall with `orbit plugin add <source>`",
+                            installed.version,
+                        ),
+                        Some(RenderedShellArg::Quoted(quoted_source)) => format!(
+                            "installed v{} does not satisfy the pinned '{expected_version}'; \
+                             reinstall with `orbit plugin add {quoted_source}`",
+                            installed.version,
+                        ),
+                        Some(RenderedShellArg::Separated(escaped_source)) => format!(
+                            "installed v{} does not satisfy the pinned '{expected_version}'; \
+                             pinned source contains terminal control characters \
+                             ({escaped_source}); inspect `.orbit/plugins.yaml` and reinstall with \
+                             `orbit plugin add <source>`",
+                            installed.version,
+                        ),
+                    }
                 });
                 let toggle = toggles.get(&pin.name).copied();
                 let (status, action_message) = if dry_run {
@@ -307,15 +334,16 @@ pub fn sync_plugins(
                     });
                     continue;
                 };
+                let safe_source = escape_terminal_control(&source).into_owned();
                 if dry_run {
                     outcomes.push(PluginSyncOutcome {
                         name: pin.name.clone(),
                         status: PluginStatus::Missing,
-                        message: format!("would install from {source}"),
+                        message: format!("would install from {safe_source}"),
                     });
                     continue;
                 }
-                let options = crate::app::plugin::install::PluginAddOptions {
+                let options = PluginAddOptions {
                     force: false,
                     // The pin file is the only place an archive's digest is
                     // declared, and the resolver refuses a fetched archive
@@ -330,7 +358,7 @@ pub fn sync_plugins(
                     allow_build: false,
                     show_build_plan: None,
                 };
-                match crate::app::plugin::install::install_pinned_plugin(
+                match install_pinned_plugin(
                     runtime,
                     &pin.name,
                     pin.version.as_deref(),
@@ -353,7 +381,7 @@ pub fn sync_plugins(
                                 name: pin.name.clone(),
                                 status: PluginStatus::Inactive,
                                 message: format!(
-                                    "installed v{} from {source}, but left disabled; {drift}",
+                                    "installed v{} from {safe_source}, but left disabled; {drift}",
                                     summary.version
                                 ),
                             });
@@ -371,7 +399,7 @@ pub fn sync_plugins(
                                     status,
                                     describe_seeded(
                                         format!(
-                                            "installed v{} from {source}{reopened}",
+                                            "installed v{} from {safe_source}{reopened}",
                                             summary.version
                                         ),
                                         &result.seeded,
@@ -381,7 +409,7 @@ pub fn sync_plugins(
                             Ok(SyncEnable::NeedsGrant(names)) => (
                                 PluginStatus::Disabled,
                                 format!(
-                                    "installed v{} from {source}, but left disabled; {}",
+                                    "installed v{} from {safe_source}, but left disabled; {}",
                                     summary.version,
                                     grant_review_message(&pin.name, &names)
                                 ),
@@ -389,7 +417,7 @@ pub fn sync_plugins(
                             Err(error) => (
                                 PluginStatus::Disabled,
                                 format!(
-                                    "installed v{} from {source}, but could not be enabled: \
+                                    "installed v{} from {safe_source}, but could not be enabled: \
                                      {error}",
                                     summary.version
                                 ),
@@ -408,13 +436,13 @@ pub fn sync_plugins(
                         let message = match disable_plugin_in_workspace(runtime.stored(), &pin.name)
                         {
                             Ok(_) => format!(
-                                "installed v{} from {source} (switched off in this workspace by \
-                                 the pin)",
+                                "installed v{} from {safe_source} (switched off in this workspace \
+                                 by the pin)",
                                 summary.version
                             ),
                             Err(error) => format!(
-                                "installed v{} from {source} (disabled), but the pin could not \
-                                 switch it off in this workspace: {error}",
+                                "installed v{} from {safe_source} (disabled), but the pin could \
+                                 not switch it off in this workspace: {error}",
                                 summary.version
                             ),
                         };
@@ -425,14 +453,24 @@ pub fn sync_plugins(
                         });
                     }
                     Err(OrbitError::PluginBuildConsentRequired(_)) => {
+                        let message = match render_shell_arg(&source) {
+                            RenderedShellArg::Quoted(quoted_source) => format!(
+                                "not installed: {safe_source} builds at install time, and a pin \
+                                 never starts a build; review the plan and consent with `orbit \
+                                 plugin add {quoted_source} --allow-build`"
+                            ),
+                            RenderedShellArg::Separated(escaped_source) => format!(
+                                "not installed: pinned source ({escaped_source}) contains \
+                                 terminal control characters and builds at install time, and a \
+                                 pin never starts a build; inspect `.orbit/plugins.yaml`, review \
+                                 the plan, and consent with `orbit plugin add <source> \
+                                 --allow-build`"
+                            ),
+                        };
                         outcomes.push(PluginSyncOutcome {
                             name: pin.name.clone(),
                             status: PluginStatus::Missing,
-                            message: format!(
-                                "not installed: {source} builds at install time, and a pin never \
-                                 starts a build; review the plan and consent with `orbit plugin \
-                                 add {source} --allow-build`"
-                            ),
+                            message,
                         });
                     }
                     // One pin's failure must not stop the rest: a host that
@@ -440,7 +478,7 @@ pub fn sync_plugins(
                     Err(error) => outcomes.push(PluginSyncOutcome {
                         name: pin.name.clone(),
                         status: PluginStatus::Missing,
-                        message: format!("cannot install from {source}: {error}"),
+                        message: format!("cannot install from {safe_source}: {error}"),
                     }),
                 }
             }
@@ -482,15 +520,20 @@ pub fn sync_plugins(
 
 /// Read the final state as the next workspace load will see it. The loader
 /// verifies an enabled row before applying the workspace toggle, then checks
-/// the loaded manifest against the effective plugin config.
+/// the loaded manifest against the effective plugin config. A host-disabled
+/// row skips the grant and build witnesses there, but its install path is
+/// still verified before any lazy reader touches the tree.
 fn sync_effective_status(
     runtime: &Base,
     installed: &InstalledPlugin,
 ) -> Result<(PluginStatus, Option<String>), OrbitError> {
+    let global_root = runtime.global_root();
     if !installed.enabled {
+        if let Err(diagnostic) = verify_install_path(&global_root, installed) {
+            return Ok((PluginStatus::Inactive, Some(diagnostic)));
+        }
         return Ok((PluginStatus::Disabled, None));
     }
-    let global_root = runtime.global_root();
     if let Err(diagnostic) = verify_recorded_grants(&global_root, installed) {
         return Ok((PluginStatus::Inactive, Some(diagnostic)));
     }

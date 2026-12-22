@@ -2,11 +2,8 @@
 
 use std::io;
 use std::process::{Child, ExitStatus};
-#[cfg(unix)]
 use std::thread;
-use std::time::Duration;
-#[cfg(unix)]
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 #[cfg(unix)]
 use super::identity::{KernelLiveness, probe_process_group_liveness};
@@ -75,6 +72,23 @@ impl OwnedChild {
     /// Returns an OS wait error from `Child::try_wait`.
     pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
         let status = self.child.try_wait()?;
+        if status.is_some() {
+            self.mark_reaped();
+        }
+        Ok(status)
+    }
+
+    /// Poll until the child exits or `timeout` passes, marking this handle
+    /// reaped when an exit status is observed. See [`wait_child_exit`].
+    ///
+    /// # Errors
+    /// Returns an OS wait error from `Child::try_wait`.
+    pub fn wait_exit(
+        &mut self,
+        timeout: Duration,
+        poll_interval: Duration,
+    ) -> io::Result<Option<ExitStatus>> {
+        let status = wait_child_exit(&mut self.child, timeout, poll_interval)?;
         if status.is_some() {
             self.mark_reaped();
         }
@@ -168,6 +182,34 @@ impl From<Child> for OwnedChild {
 impl Drop for OwnedChild {
     fn drop(&mut self) {
         self.kill_and_reap();
+    }
+}
+
+/// Poll `child` for an exit status without sending any signal. Each round makes
+/// a nonblocking `try_wait` check, then sleeps for `poll_interval` clamped to
+/// the time left in `timeout`. A check always runs first, so a zero `timeout`
+/// still reports an exit that has already happened. Returns `Ok(Some(status))`
+/// once the child has exited and `Ok(None)` when `timeout` expires with no
+/// observed exit. On `Ok(None)` the child keeps running; the caller owns any
+/// teardown (kill, reap and group drain) its policy requires.
+///
+/// # Errors
+/// Returns an OS wait error from `Child::try_wait`.
+pub fn wait_child_exit(
+    child: &mut Child,
+    timeout: Duration,
+    poll_interval: Duration,
+) -> io::Result<Option<ExitStatus>> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(Some(status));
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Ok(None);
+        }
+        thread::sleep(poll_interval.min(remaining));
     }
 }
 

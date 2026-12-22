@@ -26,6 +26,9 @@ Each rule sets at least one of:
 plus an optional `name` label. A rule holds when any field matches; the first
 matching rule in order is recorded. Put rules in the workspace config
 (`<workspace>/.orbit/config.toml`) of the owner that runs `--complete`.
+`completion.hold` is an array, so a workspace list replaces the global list:
+restate any global rules you want to keep, or a workspace with no rules of its
+own inherits the global list.
 
 Example (replace the paths with your repository's):
 

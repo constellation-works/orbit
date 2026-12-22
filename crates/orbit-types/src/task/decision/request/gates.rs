@@ -22,10 +22,10 @@ pub const MODEL_ANSWER_CONFIRM: &str = "confirm";
 /// Answer id that vetoes a model answer.
 pub const MODEL_ANSWER_VETO: &str = "veto";
 
-/// Answer id that approves a held `consensus_call` request for one identical run.
+/// Retired answer id that approved a historical `consensus_call` request.
 pub const CONSENSUS_CALL_APPROVE: &str = "approve";
 
-/// Answer id that declines a held `consensus_call` request.
+/// Retired answer id that declined a historical `consensus_call` request.
 pub const CONSENSUS_CALL_DECLINE: &str = "decline";
 
 /// The gate a [`DecisionRequest`](super::model::DecisionRequest) waits on.
@@ -61,11 +61,14 @@ pub enum DecisionGate {
     ScriptGrant,
     /// A plugin asks a human to decide what should happen to its object.
     PluginRequest,
-    /// A resident cycle write held by a consensus list: `approve` lets the
-    /// requester repeat the identical call once while its bindings hold,
-    /// `decline` refuses it.
+    /// Retired: resident cycle write held by a consensus list. Resident
+    /// consensus has been removed: nothing raises or answers this gate any
+    /// more, and it stays read-only so historical records still decode.
     ConsensusCall,
-    /// A tagged resident decision without an attached operation.
+    /// Retired: tagged resident decision without an attached operation.
+    /// Resident consensus has been removed: nothing raises or answers this
+    /// gate any more, and it stays read-only so historical records still
+    /// decode.
     ConsensusDecision,
     /// A request with at least one option that carries acts: approving that
     /// option makes its calls, in order, as the operator. Only an operator
@@ -91,24 +94,6 @@ impl DecisionGate {
             "act_request" => Some(Self::ActRequest),
             _ => None,
         }
-    }
-
-    /// The two answers of a [`Self::ConsensusCall`] request, in presentation
-    /// order. [`DecisionRequest::new`](super::model::DecisionRequest::new)
-    /// marks both as authority-tier.
-    pub fn consensus_call_answers() -> Vec<DecisionAnswer> {
-        vec![
-            DecisionAnswer::plain(
-                CONSENSUS_CALL_APPROVE,
-                "Approve",
-                "Allow the requesting mandate to repeat this exact call once within 6 hours while its bindings hold.",
-            ),
-            DecisionAnswer::plain(
-                CONSENSUS_CALL_DECLINE,
-                "Decline",
-                "Decline this call; the resident may not execute it under this request.",
-            ),
-        ]
     }
 
     /// Stable gate name.
@@ -189,5 +174,11 @@ impl DecisionGate {
                 "Grant nothing; the step keeps refusing until the script changes or an operator grants it.",
             ),
         ]
+    }
+
+    /// Whether the gate is retired: resident consensus requests stay
+    /// readable, but nothing answers them, so no queue offers them as work.
+    pub fn is_retired(&self) -> bool {
+        matches!(self, Self::ConsensusCall | Self::ConsensusDecision)
     }
 }

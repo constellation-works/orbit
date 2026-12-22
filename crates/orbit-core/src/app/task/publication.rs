@@ -3,10 +3,14 @@
 
 use orbit_common::OrbitError;
 use orbit_registry::{load_machine_identity, workspace_registry};
-use orbit_types::workspace::WorkspaceCheckoutRole;
+use orbit_types::workspace::{WorkspaceCheckoutRole, WorkspaceRegistry};
 use std::path::PathBuf;
 
 use super::{Outcome, Publication, PublicationSource};
+use crate::app::task::inspect_task_publication;
+use crate::app::task::publish_bound_task_publication;
+use crate::app::task::record_task_publication_source;
+use crate::app::task::restore_task_publication;
 use crate::app::task::{
     PublicationInspectRequest, PublicationRestoreMode, PublicationRestoreRequest,
 };
@@ -16,20 +20,19 @@ pub(super) fn run(runtime: &Base, command: Publication) -> Result<Outcome, Orbit
     match command {
         Publication::Publish { policy } => {
             let workspace_id = selected_workspace_id(runtime)?;
-            crate::app::task::publish_bound_task_publication(runtime, &policy)?
-                .map(|published| Outcome::Published(Box::new(published)))
-                .ok_or_else(|| {
-                    OrbitError::WorkspaceError(format!(
-                        "workspace '{workspace_id}' has no publication binding; run `orbit workspace publication bind` first"
-                    ))
-                })
+            let Some(published) = publish_bound_task_publication(runtime, &policy)? else {
+                return Err(no_publication_binding_error(
+                    &local_registry(runtime)?,
+                    &workspace_id,
+                ));
+            };
+            Ok(Outcome::Published(Box::new(published)))
         }
         Publication::Status => status(runtime),
-        Publication::Inspect(source) => crate::app::task::inspect_task_publication(
-            runtime,
-            inspect_request(runtime, &source, "inspect"),
-        )
-        .map(|inspection| Outcome::Inspected(Box::new(inspection))),
+        Publication::Inspect(source) => {
+            inspect_task_publication(runtime, inspect_request(runtime, &source, "inspect"))
+                .map(|inspection| Outcome::Inspected(Box::new(inspection)))
+        }
         Publication::Restore {
             source,
             allow_identical_retry,
@@ -39,12 +42,12 @@ pub(super) fn run(runtime: &Base, command: Publication) -> Result<Outcome, Orbit
                 .workspace_runtime_binding()
                 .map(|binding| binding.task_partition_id.clone())
                 .map_or_else(|| runtime.workspace_id(), Ok)?;
-            crate::app::task::record_task_publication_source(
+            record_task_publication_source(
                 runtime,
                 &task_workspace_id,
                 &source.source_repository_fingerprint,
             )?;
-            crate::app::task::restore_task_publication(
+            restore_task_publication(
                 runtime,
                 PublicationRestoreRequest {
                     task_workspace_id,
@@ -65,18 +68,12 @@ pub(super) fn run(runtime: &Base, command: Publication) -> Result<Outcome, Orbit
 /// published.
 fn status(runtime: &Base) -> Result<Outcome, OrbitError> {
     let workspace_id = selected_workspace_id(runtime)?;
-    let registry = workspace_registry::load_registry_from(&workspace_registry::registry_path_for(
-        &runtime.global_root(),
-    ))?;
+    let registry = local_registry(runtime)?;
     let binding = workspace_registry::find_publication_binding_by_id(&registry, &workspace_id)
-        .ok_or_else(|| {
-            OrbitError::WorkspaceError(format!(
-                "workspace '{workspace_id}' has no publication binding"
-            ))
-        })?;
+        .ok_or_else(|| no_publication_binding_error(&registry, &workspace_id))?;
     let inspection = match binding.last_success_commit {
         None => None,
-        Some(_) => Some(crate::app::task::inspect_task_publication(
+        Some(_) => Some(inspect_task_publication(
             runtime,
             PublicationInspectRequest {
                 workspace_id: binding.workspace_id.clone(),
@@ -94,6 +91,30 @@ fn status(runtime: &Base) -> Result<Outcome, OrbitError> {
         binding.clone(),
         inspection,
     ))))
+}
+
+fn local_registry(runtime: &Base) -> Result<WorkspaceRegistry, OrbitError> {
+    workspace_registry::load_registry_from(&workspace_registry::registry_path_for(
+        &runtime.global_root(),
+    ))
+}
+
+/// A replica never holds a publication binding: bindings are owner-local and
+/// the registry refuses them on a replica. Its remedy therefore names the
+/// owner checkout, where the binding is read or configured.
+fn no_publication_binding_error(registry: &WorkspaceRegistry, workspace_id: &str) -> OrbitError {
+    let checkout = workspace_registry::find_checkout_by_id(registry, workspace_id);
+    match checkout {
+        Some(checkout) if checkout.role == Some(WorkspaceCheckoutRole::Replica) => {
+            let owner = checkout.owner_machine_id.as_deref().unwrap_or("(unknown)");
+            OrbitError::WorkspaceError(format!(
+                "workspace '{workspace_id}' has no publication binding on this replica checkout; publication bindings are owner-local: run `orbit task publication status` or `orbit workspace publication bind` on the owner checkout (owner machine '{owner}')"
+            ))
+        }
+        _ => OrbitError::WorkspaceError(format!(
+            "workspace '{workspace_id}' has no publication binding; run `orbit workspace publication bind` first"
+        )),
+    }
 }
 
 fn selected_workspace_id(runtime: &Base) -> Result<String, OrbitError> {

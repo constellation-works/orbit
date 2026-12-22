@@ -152,6 +152,10 @@ fn raise_line_as_resident(fx: &Fixture, title: &str, command: &str, cwd: &Path) 
     let broker = start_test_run_broker(
         &fx.runtime,
         PluginBrokerRun {
+            envelope: orbit_engine::test_support::managed_run_envelope(
+                &cycle,
+                Some(mandate.as_str()),
+            ),
             run_id: cycle.clone(),
             job_run_id: Some(cycle.clone()),
             task_id: Some(mandate),
@@ -575,6 +579,228 @@ fn only_the_caller_and_approval_the_entry_names_settle() {
     assert!(cwd.join("on-main").is_dir());
 }
 
+fn a_checkout_naming_another_repositorys_git_dir_waits() {
+    let fx = Fixture::new();
+    install_worker(&fx);
+    // An empty repository outside the registered one, on `main` and clean.
+    let outside = fx.global.parent().unwrap().join("outside-repo");
+    let init = std::process::Command::new("git")
+        .args(["init", "-q", "-b", "main"])
+        .arg(&outside)
+        .output()
+        .unwrap();
+    assert!(init.status.success(), "{init:?}");
+    let cwd = src(&fx).join("elsewhere");
+    std::fs::create_dir_all(&cwd).unwrap();
+    std::fs::write(
+        cwd.join(".git"),
+        format!("gitdir: {}\n", outside.join(".git").display()),
+    )
+    .unwrap();
+    allow(
+        &fx,
+        &[&format!(
+            "line = \"mkdir *\"\ncwd = {:?}\nby = \"any\"\nbranch = \"main\"",
+            cwd.display().to_string()
+        )],
+    );
+
+    let (holder, raised) = raise_line(&fx, "Elsewhere", "mkdir from-elsewhere", &cwd);
+
+    assert_waits(&fx, &holder, &raised);
+    assert!(!cwd.join("from-elsewhere").exists(), "the line ran");
+}
+
+/// Run `git args` in the fixture's checkout, or in `dir`.
+fn fixture_git(dir: &Path, args: &[&str]) {
+    let status = crate::git_test_support::command()
+        .args(args)
+        .current_dir(dir)
+        .status()
+        .unwrap();
+    assert!(status.success(), "git {args:?}");
+}
+
+/// An entry on `main` for `mkdir *`, any caller.
+fn on_main(fx: &Fixture) -> String {
+    format!("{}\nbranch = \"main\"", entry(fx, "mkdir *", "any"))
+}
+
+/// Commit `data.dat` under a `filter=mark` attribute with no driver yet, so
+/// committing runs nothing; return the marker a configured driver would
+/// write.
+fn commit_filtered_file(fx: &Fixture) -> PathBuf {
+    std::fs::write(fx.repo.join(".gitattributes"), "*.dat filter=mark\n").unwrap();
+    std::fs::write(fx.repo.join("src/data.dat"), "one\n").unwrap();
+    fixture_git(&fx.repo, &["add", "-A"]);
+    fixture_git(&fx.repo, &["commit", "-q", "-m", "filtered"]);
+    fx.global.parent().unwrap().join("filter-ran")
+}
+
+/// Configure `filter=mark`'s clean driver to write `marker`, then change
+/// `data.dat` at the same size, so Git would have to read it through the
+/// driver to compare it.
+fn configure_marking_filter(fx: &Fixture, marker: &Path) {
+    let driver = format!("sh -c 'touch {}; cat'", marker.display());
+    fixture_git(&fx.repo, &["config", "filter.mark.clean", &driver]);
+    std::fs::write(fx.repo.join("src/data.dat"), "two\n").unwrap();
+}
+
+/// A dirty submodule is a change `git status --ignore-submodules=dirty`
+/// would not report; a checkout with any submodule waits.
+fn a_checkout_with_a_dirty_submodule_waits() {
+    let fx = Fixture::new();
+    install_worker(&fx);
+    let cwd = src(&fx);
+    let origin = fx.global.parent().unwrap().join("sub-origin");
+    std::fs::create_dir_all(&origin).unwrap();
+    std::fs::write(origin.join("README"), "sub\n").unwrap();
+    for args in [
+        &["init", "-q", "-b", "main"][..],
+        &["config", "user.email", "fixture@example.com"],
+        &["config", "user.name", "Fixture"],
+        &["config", "commit.gpgsign", "false"],
+        &["add", "-A"],
+        &["commit", "-q", "-m", "sub"],
+    ] {
+        fixture_git(&origin, args);
+    }
+    let origin = origin.display().to_string();
+    fixture_git(
+        &fx.repo,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            &origin,
+            "vendor/sub",
+        ],
+    );
+    fixture_git(&fx.repo, &["commit", "-q", "-m", "submodule"]);
+    std::fs::write(fx.repo.join("vendor/sub/dirty.txt"), "uncommitted\n").unwrap();
+    allow(&fx, &[&on_main(&fx)]);
+
+    let (holder, raised) = raise_line(&fx, "Dirty submodule", "mkdir with-submodule", &cwd);
+
+    assert_waits(&fx, &holder, &raised);
+    assert!(!cwd.join("with-submodule").exists(), "the line ran");
+}
+
+/// A file Git is told not to look at (assume-unchanged) cannot show whether
+/// the checkout is clean, so the line waits; without the flag and the change,
+/// the same line settles.
+fn an_assume_unchanged_file_waits_until_the_flag_is_cleared() {
+    let fx = Fixture::new();
+    install_worker(&fx);
+    let cwd = src(&fx);
+    std::fs::write(fx.repo.join("src/kept.txt"), "one\n").unwrap();
+    fixture_git(&fx.repo, &["add", "-A"]);
+    fixture_git(&fx.repo, &["commit", "-q", "-m", "kept"]);
+    fixture_git(
+        &fx.repo,
+        &["update-index", "--assume-unchanged", "src/kept.txt"],
+    );
+    std::fs::write(fx.repo.join("src/kept.txt"), "changed\n").unwrap();
+    allow(&fx, &[&on_main(&fx)]);
+
+    let (holder, raised) = raise_line(&fx, "Assume unchanged", "mkdir with-flag", &cwd);
+    assert_waits(&fx, &holder, &raised);
+    assert!(!cwd.join("with-flag").exists(), "the line ran");
+
+    fixture_git(
+        &fx.repo,
+        &["update-index", "--no-assume-unchanged", "src/kept.txt"],
+    );
+    fixture_git(&fx.repo, &["checkout", "--", "src/kept.txt"]);
+    let (holder, raised) = raise_line(&fx, "Flag cleared", "mkdir without-flag", &cwd);
+    assert_eq!(raised["state"], "answered", "{raised}");
+    let run_id = raised["resolution"]["act_apply"]["rows"][0]["run_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let row = only_row(&settled(&fx, &holder, &run_id));
+    assert_eq!(row.state, DecisionActState::Applied, "{row:?}");
+    assert!(cwd.join("without-flag").is_dir());
+}
+
+/// The raise reads the checkout in process: a configured clean filter on a
+/// changed file is never run, and the line waits.
+fn an_external_filter_is_never_run_at_the_raise() {
+    let fx = Fixture::new();
+    install_worker(&fx);
+    let cwd = src(&fx);
+    let marker = commit_filtered_file(&fx);
+    configure_marking_filter(&fx, &marker);
+    allow(&fx, &[&on_main(&fx)]);
+
+    let (holder, raised) = raise_line(&fx, "Filtered", "mkdir filtered", &cwd);
+
+    assert_waits(&fx, &holder, &raised);
+    assert!(!marker.exists(), "the clean filter ran at the raise");
+    assert!(!cwd.join("filtered").exists(), "the line ran");
+}
+
+/// A file as new as the index cannot be judged from its recorded time, so
+/// with an external filter the line waits. Reading the state must not write
+/// the index, whose newer time would then make the file look settled.
+fn an_externally_filtered_file_as_new_as_the_index_waits() {
+    let fx = Fixture::new();
+    install_worker(&fx);
+    let cwd = src(&fx);
+    commit_filtered_file(&fx);
+    fixture_git(&fx.repo, &["config", "filter.mark.clean", "cat"]);
+    let index = fx.repo.join(".git/index");
+    std::fs::File::options()
+        .write(true)
+        .open(&index)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600))
+        .unwrap();
+    let before = std::fs::read(&index).unwrap();
+    allow(&fx, &[&on_main(&fx)]);
+
+    let (holder, raised) = raise_line(&fx, "New as the index", "mkdir unsettled", &cwd);
+
+    assert_waits(&fx, &holder, &raised);
+    assert!(
+        std::fs::read(&index).unwrap() == before,
+        "the check wrote the index"
+    );
+    assert!(!cwd.join("unsettled").exists(), "the line ran");
+}
+
+/// The step's re-check reads the checkout the same way: a filter configured
+/// after the raise settled is never run, and the step runs nothing.
+fn an_external_filter_is_never_run_at_the_recheck() {
+    let fx = Fixture::new();
+    let gate = fx.global.join("act-worker-gate");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&gate)
+        .status()
+        .unwrap();
+    assert!(made.success(), "mkfifo {}", gate.display());
+    install_gated_worker(&fx, &gate);
+    let cwd = src(&fx);
+    let marker = commit_filtered_file(&fx);
+    allow(&fx, &[&on_main(&fx)]);
+    let (holder, raised) = raise_line(&fx, "Rechecked", "mkdir rechecked", &cwd);
+    assert_eq!(raised["state"], "answered", "{raised}");
+    let run_id = raised["resolution"]["act_apply"]["rows"][0]["run_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    configure_marking_filter(&fx, &marker);
+    drop(std::fs::OpenOptions::new().write(true).open(&gate).unwrap());
+    let row = only_row(&settled(&fx, &holder, &run_id));
+
+    assert_eq!(row.state, DecisionActState::Failed, "{row:?}");
+    assert!(!marker.exists(), "the clean filter ran at the re-check");
+    assert!(!cwd.join("rechecked").exists(), "the line ran");
+}
+
 fn a_failed_run_of_a_settled_line_is_an_attention_item() {
     let fx = Fixture::new();
     install_worker(&fx);
@@ -611,6 +837,10 @@ fn a_failed_run_of_a_settled_line_is_an_attention_item() {
             .contains(&format!("decision show {request_id}")),
         "{item}"
     );
+    let also = item["next"]["also"].as_array().unwrap();
+    assert_eq!(also.len(), 1, "{item}");
+    assert_eq!(also[0]["tool"], "orbit.task.show", "{item}");
+    assert_eq!(also[0]["input"]["id"], holder.as_str(), "{item}");
     // An open act request is not a failure, and a settled one is not open.
     let open = attention(&fx, "act_open");
     assert!(open["items"].as_array().unwrap().is_empty(), "{open}");
@@ -911,6 +1141,12 @@ crate::scenario_table!(
     quoted_or_escaped_orbit_words_wait_and_run_nothing,
     star_entry_with_orbit_words_waits_and_runs_nothing,
     only_the_caller_and_approval_the_entry_names_settle,
+    a_checkout_naming_another_repositorys_git_dir_waits,
+    a_checkout_with_a_dirty_submodule_waits,
+    an_assume_unchanged_file_waits_until_the_flag_is_cleared,
+    an_external_filter_is_never_run_at_the_raise,
+    an_externally_filtered_file_as_new_as_the_index_waits,
+    an_external_filter_is_never_run_at_the_recheck,
     a_failed_run_of_a_settled_line_is_an_attention_item,
     an_entry_edited_between_the_raise_and_the_spawn_runs_nothing,
     a_loosened_entry_between_the_raise_and_the_spawn_still_runs,

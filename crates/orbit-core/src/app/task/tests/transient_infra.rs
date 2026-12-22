@@ -7,11 +7,13 @@ use orbit_store::TaskReservationReleaseReason;
 use orbit_types::task::{RecordedFinalRecovery, TaskDecision, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::{
     FailureActivityCheckpoint, JobRunState, TRANSIENT_INFRA_BLOCKED_EVENT,
-    TRANSIENT_INFRA_REQUEUE_DEFERRED_EVENT, TransientInfraBlock, TransientInfrastructure,
+    TRANSIENT_INFRA_REQUEUE_DEFERRED_EVENT, TRANSIENT_INFRA_REQUEUED_EVENT, TransientInfraBlock,
+    TransientInfraRequeue, TransientInfrastructure,
 };
 use serde_json::json;
 
 use super::task::{enter_isolated_child, test_runtime};
+use crate::app::run::finalize_job_run_with_reservation_cleanup;
 use crate::app::task;
 use crate::app::task::EngineHostPort;
 use crate::app::task::TaskAddParams;
@@ -48,7 +50,7 @@ fn transient_infra_deferral_redacts_the_authentication_error() {
         .jobs()
         .insert_job_run("task_pr_pipeline", 1, Utc::now(), None, None)
         .expect("insert run");
-    crate::app::run::finalize_job_run_with_reservation_cleanup(
+    finalize_job_run_with_reservation_cleanup(
         &runtime,
         &run.run_id,
         JobRunState::Interrupted,
@@ -95,6 +97,28 @@ fn transient_infra_deferral_redacts_the_authentication_error() {
         failed_step_id: "git_push".into(),
         class: TransientInfrastructure::StoreLocked,
     };
+    let legacy = TaskHistoryEntry::new(Utc::now(), "system", TRANSIENT_INFRA_BLOCKED_EVENT)
+        .with_note(Some(serde_json::to_string(&blocked).expect("block note")));
+    let foreign_retry =
+        TaskHistoryEntry::new(Utc::now(), "operator", TRANSIENT_INFRA_REQUEUED_EVENT)
+            .with_decision(Some(TaskDecision::TransientInfraRequeue(
+                TransientInfraRequeue {
+                    schema_version: 1,
+                    run_id: run.run_id.clone(),
+                    class: blocked.class,
+                    pull_request: Some("17".into()),
+                },
+            )));
+    let wrong_run = TransientInfraBlock {
+        run_id: "another-run".into(),
+        failed_step_id: "other".into(),
+        ..blocked.clone()
+    };
+    let unsupported = TransientInfraBlock {
+        schema_version: 2,
+        failed_step_id: "unsupported".into(),
+        ..blocked.clone()
+    };
     runtime
         .stored()
         .stores()
@@ -104,19 +128,12 @@ fn transient_infra_deferral_redacts_the_authentication_error() {
             TaskRecordUpdateParams {
                 actor: "system".into(),
                 append_history: vec![
-                    TaskHistoryEntry {
-                        actor: None,
-                        at: Utc::now(),
-                        by: "system".into(),
-                        event: TRANSIENT_INFRA_BLOCKED_EVENT.into(),
-                        note: Some(serde_json::to_string(&blocked).expect("block note")),
-                        from_status: None,
-                        to_status: None,
-                        operation_id: None,
-                        decision: None,
-                        surface: None,
-                        caller: None,
-                    },
+                    foreign_retry,
+                    legacy.clone(),
+                    legacy
+                        .clone()
+                        .with_decision(Some(TaskDecision::TransientInfraBlock(wrong_run))),
+                    legacy.with_decision(Some(TaskDecision::TransientInfraBlock(unsupported))),
                     TaskHistoryEntry {
                         actor: None,
                         at: Utc::now(),
@@ -149,6 +166,8 @@ fn transient_infra_deferral_redacts_the_authentication_error() {
         .into_iter()
         .find(|block| block.task_id == task.id)
         .expect("the task is transient-infra blocked");
+    assert_eq!(scanned.failed_step_id, blocked.failed_step_id);
+    assert_eq!(scanned.requeues, 0);
     assert!(scanned.cleared, "{scanned:?}");
     assert!(scanned.held.is_none(), "{scanned:?}");
     assert!(scanned.pull_request.is_some(), "{scanned:?}");

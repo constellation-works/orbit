@@ -369,7 +369,7 @@ fn comment_hygiene_prepare_and_apply_deterministically_verify_oldest_first_batch
     let escalation = task::add_task(
         &workspace.runtime,
         TaskAddParams {
-            title: "Check comments in src/repeat_skip.rs range by range".into(),
+            title: "Check comments in src/deleted.rs range by range".into(),
             description: "Dedicated escalation task.".into(),
             acceptance_criteria: vec!["Check ranges.".into()],
             status: Some(TaskStatus::Backlog),
@@ -378,7 +378,7 @@ fn comment_hygiene_prepare_and_apply_deterministically_verify_oldest_first_batch
                 "comment-hygiene".into(),
                 "comment-hygiene-escalation".into(),
             ],
-            context_files: vec!["file:src/repeat_skip.rs".into()],
+            context_files: vec!["file:src/deleted.rs".into()],
             ..Default::default()
         },
     )
@@ -914,10 +914,117 @@ fn comment_hygiene_skips_ledgerless_predecessor_ahead_of_readable_v2_ledger() {
     );
 }
 
+fn comment_hygiene_completed_escalation_releases_only_the_rows_it_was_filed_for() {
+    let workspace = Workspace::new();
+    const PATHS: [&str; 5] = [
+        "src/answered.rs",
+        "src/newer_rows.rs",
+        "src/same_day_answered.rs",
+        "src/same_day_newer.rs",
+        "src/unanswered.rs",
+    ];
+    for path in PATHS {
+        commit_dated(&workspace, path, "fn f() {}\n", "2026-01-01", path);
+    }
+
+    // File the escalations first, so the same-day rows can be placed on either
+    // side of each recorded creation time.
+    let mut filed_at = std::collections::BTreeMap::new();
+    for path in PATHS
+        .into_iter()
+        .filter(|path| *path != "src/unanswered.rs")
+    {
+        let escalation = task::add_task(
+            &workspace.runtime,
+            TaskAddParams {
+                title: format!("Check comments in {path} range by range"),
+                description: "Dedicated escalation task.".into(),
+                acceptance_criteria: vec!["Check ranges.".into()],
+                status: Some(TaskStatus::Backlog),
+                task_type: Some(TaskType::Chore),
+                tags: vec![
+                    "comment-hygiene".into(),
+                    "comment-hygiene-escalation".into(),
+                ],
+                context_files: vec![format!("file:{path}")],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        mark_done(&workspace, &escalation.id);
+        filed_at.insert(path, escalation.created_at);
+    }
+
+    // Fixed past and future dates cover date-only rows on other days.
+    let rows = |latest: &str| {
+        json!([
+            { "attempted_on": latest, "outcome": "partial", "reason": "too large" },
+            { "attempted_on": "2000-01-01", "outcome": "skipped", "reason": "too large" },
+        ])
+    };
+    let same_day_rows = |path: &str, offset_seconds: i64| {
+        let filed = filed_at[path];
+        let attempted = filed + chrono::Duration::seconds(offset_seconds);
+        // Both rows share the escalation's date, whatever the wall clock says.
+        let day = filed.format("%Y-%m-%d").to_string();
+        json!([
+            {
+                "attempted_on": day,
+                "attempted_at": attempted.to_rfc3339(),
+                "outcome": "partial",
+                "reason": "too large",
+            },
+            { "attempted_on": day, "outcome": "partial", "reason": "too large" },
+        ])
+    };
+    // A date-only row on the escalation's own day stays answered.
+    let date_only_today = filed_at["src/answered.rs"].format("%Y-%m-%d").to_string();
+    let pred = add_comment_hygiene_task(&workspace, "comment-hygiene v2", TaskStatus::Backlog);
+    let ledger = json!({
+        "schema_version": 2,
+        "files": [],
+        "state": {
+            "src/answered.rs": rows(&date_only_today),
+            "src/newer_rows.rs": rows("2999-01-01"),
+            "src/same_day_answered.rs": same_day_rows("src/same_day_answered.rs", -3600),
+            "src/same_day_newer.rs": same_day_rows("src/same_day_newer.rs", 3600),
+            "src/unanswered.rs": rows("2000-01-02"),
+        }
+    });
+    attach_ledger(&workspace, &pred.id, &ledger.to_string());
+    mark_done(&workspace, &pred.id);
+
+    let current = add_comment_hygiene_task(&workspace, "current run", TaskStatus::Proposed);
+    let prepared = prepare(&workspace, &current.id);
+    let batch = &prepared["tasks"][0]["comment_hygiene_batch"];
+
+    assert_eq!(batch["status"], "ready", "{batch}");
+    let selectors = batch["selectors"].as_array().unwrap();
+    for released in ["file:src/answered.rs", "file:src/same_day_answered.rs"] {
+        assert!(selectors.contains(&json!(released)), "{released}: {batch}");
+    }
+    let held: Vec<&str> = batch["inventory"]["repeat_skip_held"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        held,
+        [
+            "src/newer_rows.rs",
+            "src/same_day_newer.rs",
+            "src/unanswered.rs",
+        ],
+        "{batch}"
+    );
+}
+
 crate::scenario_table!(
     comment_hygiene_pilot_batch_preparation_scenarios,
     comment_hygiene_prepare_and_apply_deterministically_verify_oldest_first_batch,
     comment_hygiene_enforces_line_budget_and_oversized_file_solo_rule,
     comment_hygiene_skips_ledgerless_predecessor_ahead_of_readable_v2_ledger,
+    comment_hygiene_completed_escalation_releases_only_the_rows_it_was_filed_for,
     comment_hygiene_missing_ledger_or_footprint_produces_honest_hold_without_provisional_selectors
 );

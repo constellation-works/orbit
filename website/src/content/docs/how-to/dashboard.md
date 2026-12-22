@@ -84,7 +84,6 @@ When the host owns one active workspace, it opens automatically. If a sole owned
 | **[Tasks](/how-to/dashboard/tasks/#tasks)** | Tasks, with the ones waiting on you first. The right dock holds **Drain**, **[Notices](#notices)**, **[Residents](/how-to/dashboard/runs/#residents)**, and a live **Log**. |
 | **Drain** | Only in windows 1315px wide or narrower, where it opens the dock's Drain tab in place of the task list. |
 | **[Jobs](/how-to/dashboard/runs/#runs-and-errors)** | **History** (runs, opening on the ones pending or running now, with run detail) and **Catalogue** (jobs you can run by hand). |
-| **Leases** | Active and queued path leases by path: who holds each one, who waits, and recent landings that changed a leased path. Read-only. Hidden when path leases are off. |
 | **Health** | What is broken now: **Incidents** (grouped failures, with **Events** and **Errors** tabs) and **Doctor**. |
 | **[Analytics](/how-to/dashboard/analytics/#analytics)** | How delivery is trending: **Metrics**, **Reliability**, **Codebase**, **Resources**, **Forecast**, **Cost**, **[Agents](/how-to/dashboard/analytics/#agents)**, and **Experiments**. |
 | **[Automation](/how-to/dashboard/automation/#automation)** | **Routines** (with the host scheduler clock), **Auto-tasks**, and **Scripts**. |
@@ -102,6 +101,8 @@ The rail foot shows live load, memory, and disk readings for the host. The top b
 **Notices** is the second tab on the Tasks dock, after **Drain**. It lists open fleet notices in the selected workspaces, then those closed or expired in the last 24 hours. The tab shows the open count above zero, and `#notices` opens Tasks on this tab.
 
 A banner shows open warn, incident, and maintenance notices and links to the same tab. When a workspace cannot be read, the dock, tab count, and banner keep the notices that were read and note incomplete coverage instead of showing an empty fleet.
+
+In a narrow dock the tab badges shorten in stages. First a count keeps only its number (`24` on **Log**, `3` on **Notices**), and **Notices** reads `partial` when coverage is incomplete and no open notices were read. Narrower still, each badge becomes a dot: a filled dot means there is something to count, and a hollow ring on **Notices** means `partial`, not a confirmed open notice. Hover, keyboard focus or tap a shortened tab to read it in full, such as **Log: 24 errors** or **Notices: partial coverage**.
 
 With an [operator session](/how-to/dashboard/access/#authorization) and one workspace selected, **Post** opens a form for a new notice and **Close** on a row asks for a reason. See [Post and retire fleet notices](/how-to/fleet-notices/).
 
@@ -162,7 +163,7 @@ With an [operator session](/how-to/dashboard/access/#authorization) and one work
 
 ### Enrol a browser
 
-A server started with `--operator` keeps a press key for its host. A browser enrols by opening a ticket URL: it trades the single-use ticket for a token, stores it, and sends it with every write. `orbit web serve` enrols its opened browser automatically, and the desktop app enrols its window the same way. `orbit web connect` does the same only when its separate ticket request succeeds.
+Every dashboard server keeps a press key for its host. A browser enrols by opening a ticket URL: it trades the single-use ticket for a token, stores it, and sends it with every write. `orbit web serve` enrols its opened browser automatically, and the desktop app enrols its window the same way. `orbit web connect` does the same only when its separate ticket request succeeds.
 
 A browser stays enrolled for eight hours, including across page reloads. After expiry, use `orbit web open` or a fresh **Add a browser** ticket to enrol again. You can still read the dashboard while unenrolled. Use a standard browser profile because the sandbox may allow reads of custom profile directories.
 
@@ -198,7 +199,7 @@ orbit web open
 
 To enrol a phone or another device, open **Observe › Fleet › Remote access** in an enrolled browser and choose **Add a browser**. It shows a ticket URL as text and as a code to scan, good once within five minutes. The URL uses the host's [trusted Tailscale Serve name](/how-to/dashboard/access/#open-it-over-tailscale-serve); with none set, it opens only on that host. With another host selected, the ticket comes from that host.
 
-On an `--operator` server, a write from a browser that is not enrolled is refused with `press_token_required`, naming these remedies. Reads need no enrolment. If the server cannot read its press key, it refuses writes with `press_verification_unavailable` (HTTP 503) and the browser keeps its enrolment. A running server admits the same token again once its key is readable. A server that started without a readable key never re-reads it, so repair the key and restart the server: the same token works after the restart if the key is unchanged. A write forwarded from another host's dashboard arrives on that host's private forward socket and needs no token.
+A write from a browser that is not enrolled is refused, with or without `--operator`, with `press_token_required`, naming these remedies. Reads need no enrolment. A script enrols the same way: it trades the ticket from `orbit web open --no-open` at `POST /api/session` for a token, and sends that token as `X-Orbit-Press-Token` with each write. If the server cannot read its press key, it refuses writes with `press_verification_unavailable` (HTTP 503) and the browser keeps its enrolment. A running server admits the same token again once its key is readable. A server that started without a readable key never re-reads it, so repair the key and restart the server: the same token works after the restart if the key is unchanged. A write forwarded from another host's dashboard arrives on that host's private forward socket and needs no token.
 
 ## Troubleshooting
 

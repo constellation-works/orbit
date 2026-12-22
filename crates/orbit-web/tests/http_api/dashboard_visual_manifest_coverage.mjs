@@ -12,9 +12,7 @@ import { parseManifest } from '../../../../scripts/ux-rules/lib/manifest.mjs';
 // Top-level views the manifest does not render, each with its reason. An
 // exemption that is no longer needed (the view gained an entry or was removed)
 // fails, so the list cannot go stale.
-const EXEMPTIONS = {
-  leases: 'Fixture workspaces run with path leases off, so the view only shows its neutral off state over by-design 400 lease reads; it needs a leases-enabled fixture before the rules can measure it.',
-};
+const EXEMPTIONS = {};
 
 const ROUTE_PANES = { runs: 'run-detail' };
 

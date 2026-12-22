@@ -286,7 +286,7 @@ fn compiled_codex_profile_reads_public_ca_material_but_not_private_credentials()
 fn compiled_profile_with_mid_path_glob_rule_is_accepted_by_sandbox_exec() {
     // Regression for ORB-00372. A modify rule with a mid-path glob — like the
     // default `orbit.db*` / `semantic.db*` SQLite-sidecar rules emitted on
-    // every run — takes the glob->regex path in `glob_rule_to_regex`. The
+    // every run — takes the glob->regex path in `SplitRule::regex`. The
     // emitted regex must compile under real `sandbox-exec`. Prefixing it with
     // the Perl `(?i)` inline flag made sandbox-exec reject the whole profile
     // with "unexpected ^ operator in middle of expression" (exit 65,
@@ -504,13 +504,18 @@ fn read_boundary_keeps_a_sibling_state_namespace_unreadable_under_sandbox_exec()
         std::fs::write(plugins.join(name).join("secret"), name).expect("secret");
     }
     let resolved = profile("plugin", &[], &[]);
-    let mut text = compile_with_env(&resolved, NEUTRAL_PROVIDER, EnvOverrides::default());
+    let env = orbit_common::Env::default();
+    let mut text =
+        compile_macos_sandbox_profile(&env, &resolved, NEUTRAL_PROVIDER).expect("compile SBPL");
     orbit_exec::append_macos_read_boundary(
         &mut text,
+        &env,
+        &resolved,
         std::slice::from_ref(&plugins),
         &[plugins.join("demo")],
         &[],
-    );
+    )
+    .expect("append SBPL read boundary");
     let lists = |path: &std::path::Path| {
         use std::io::Write;
         let mut profile_file = tempfile::Builder::new()

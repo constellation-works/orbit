@@ -15,13 +15,15 @@ does not authorize an operator action; follow the user's instructions.
   from an explicit request or a routine pilot is approved on that pass
   without another pilot.
 
-  - A proposal already carrying `no-diff-expected` or `no-diff-needed` does
-    not qualify: it stays `proposed` with no pilot, no pilot hold, and no
-    warning. An open plugin decision (`decision_pending`), assignment to a
-    human crew (`human_crew`), and the `no-auto-approve`/`no-drain`
-    opt-outs are independent holds and still apply. Only a task the
-    approving pilot itself tags `no-diff-expected` during its assessment
-    completes approval in that pass.
+  - A proposal carrying `no-diff-expected` may omit `context_files` and assessed
+    complexity (`no-diff-needed` is treated as its alias for `task_pilot`
+    routine exclusion only), and an `--approve-proposed` drain can still pilot
+    and approve it via child runs unless it carries `no-pilot` (held as
+    `no_pilot`), `no-auto-approve`, or `no-drain`.
+
+  - An open plugin decision (`decision_pending`), assignment to a human crew
+    (`human_crew`), and the `no-auto-approve`/`no-drain` opt-outs are
+    independent holds and still apply.
 
   - A stale assessment whose certified description/criteria or other material drifted is reselected for a fresh pilot like a new proposal when no live execution claim holds it; a holding warning keeps the task proposed and unselected. A task another pilot is assessing is held as
     `pilot_running` until it finishes. A new explicit request still starts one

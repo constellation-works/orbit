@@ -57,12 +57,48 @@ fn unmeetable_before_handoff_criteria_warn_with_a_rewrite() {
         .collect::<Vec<_>>()
         .join(" ");
 
-    assert!(rule.contains("agent-main CI is green after it lands"));
+    assert!(rule.contains("integration branch CI is green after it lands"));
     assert!(rule.contains("required PR checks pass on the repair PR"));
     assert!(rule.contains("operator act"));
     assert!(rule.contains("manual QA under repository UI rules"));
     assert!(rule.contains("`utility_warnings`"));
-    assert!(rule.contains("`make ci-guards`"));
+    assert!(rule.contains("pre-handoff proxy"));
+    assert!(rule.contains("the guide's pre-handoff guard or checks"));
+    assert!(!rule.contains("agent-main"));
+    assert!(!rule.contains("`make ci-guards`"));
+}
+
+#[test]
+fn stable_tier_hold_defers_to_the_workspace_guide() {
+    let activity: Value = match serde_yaml::from_str(TASK_PILOT) {
+        Ok(activity) => activity,
+        Err(error) => panic!("valid task-pilot YAML: {error}"),
+    };
+    let Some(instruction) = activity["spec"]["instruction"].as_str() else {
+        panic!("task-pilot instruction");
+    };
+    let Some(start) = instruction.find("Also hold promotion for a breaking change") else {
+        panic!("stable-tier hold rule");
+    };
+    let Some(offset) = instruction[start..].find("- **Unmeetable before handoff.**") else {
+        panic!("next acceptance-criteria rule");
+    };
+    let rule = instruction[start..start + offset]
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+
+    // The hold applies only where the target workspace's guide defines the
+    // rule; Orbit's ARCHITECTURE.md is never named unconditionally.
+    assert!(rule.contains("only where the workspace guide defines a stable-tier sign-off rule"));
+    assert!(rule.contains(
+        "`stable-tier-breaking` tag is held deterministically at admission, not by the pilot"
+    ));
+    assert!(rule.contains("untagged tasks only"));
+    assert!(rule.contains("additive as an exclusion"));
+    assert!(rule.contains("naming the guide's stable-tier sign-off rule"));
+    assert!(rule.contains("`holds_promotion: true`"));
+    assert!(!rule.contains("ARCHITECTURE.md"));
 }
 
 #[test]

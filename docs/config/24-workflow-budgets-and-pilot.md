@@ -82,7 +82,7 @@ An `--approve-proposed` drain queues a fresh pilot automatically when no live ex
 
 Scheduled discovery does so when the certified description, criteria or shipped feasibility rules changed, and no live execution claim holds the task.
 
-A failed repilot holds the task until its meaning changes again or an operator acts.
+A failed repilot holds the task until its meaning changes again or an operator acts. A standalone selector-only repilot that fails on a task-dependent outcome records no hold, so scheduled discovery selects the task again while its warning or admission hold stands.
 
 #### Edits to `context_files`
 
@@ -106,7 +106,7 @@ An operator can request a pilot with any of these:
 - task update `repilot: true`;
 - a decision option action `re_pilot`.
 
-A request naming a task tagged `no-diff-expected`, `no-diff-needed` or `no-pilot` is refused unless forced with `orbit task repilot <id> --force`.
+A request naming a task tagged `no-pilot` is refused unless forced with `orbit task repilot <id> --force`. Tasks tagged `no-diff-expected` or its alias `no-diff-needed` are skipped only by the `task_pilot` routine; manual CLI, dashboard, MCP, decision `re_pilot`, edit `repilot: true` and drain/sweep child requests still pilot them without `--force`.
 
 ### What holds dispatch after an edit
 
@@ -124,7 +124,7 @@ The drain checks freshness under the approval lock. It compares against the exac
 - The pilot's OS routing tag, selectors, complexity and automatic crew redraw permit approval.
 - Later tag, crew, assignment provenance, relation or configured material edits withhold it.
 - The `no-auto-approve` and `no-drain` opt-outs always win.
-- A proposal already carrying `no-diff-expected` or `no-diff-needed` is not selected: the drain starts no pilot for it, and records no pilot hold or warning for that skip. An open plugin decision (`decision_pending`), assignment to a human crew (`human_crew`), and the `no-auto-approve`/`no-drain` opt-outs are independent holds and still apply. A pilot of a sibling that adds the tag after selection still completes that approval. The CI failure sweep likewise submits no pilot for a reused owner carrying either tag.
+- A proposal carrying `no-diff-expected` may omit `context_files` and assessed complexity (its alias `no-diff-needed` waives neither unless assessed), and non-routine callers (`--approve-proposed` drains and reused CI failure sweep owners) still pilot it unless `no-pilot`, `no-auto-approve` or `no-drain` holds it. An open plugin decision (`decision_pending`), assignment to a human crew (`human_crew`), `no-pilot`, and the `no-auto-approve`/`no-drain` opt-outs are independent holds and still apply.
 - Replayed writes use their recorded audit, not the task's current values. A pending approval from an older audit without that record needs a new assessment.
 - Approval preserves routing and native-host admission holds.
 
@@ -160,7 +160,7 @@ A checkout with no enabled `preparation_eligible` routine waives both backlog re
 - A host-local pause, another machine's ownership and an eligibility filter leave an enabled pilot in effect.
 - Proposed approval and host, dependency and lock checks still apply.
 
-Task readiness and backlog write warnings explain the waived gaps. `orbit run readiness` and the dashboard Drain card report the pilot as off and list the unprepared backlog tasks. A drain with more than one slot prints one line at start.
+Task readiness and backlog write warnings explain the waived gaps. The readiness payload carries `task_pilot: {state: "off", unprepared: {total, tasks: [{task_id, gaps}]}}` while the pilot is off: `GET /api/workflows/auto/readiness` serves it and `orbit run readiness --json` preserves it, with `tasks` bounded by the readiness limit. Plain `orbit run readiness` text instead prints a heading carrying the total — tasks with no context files run beside other work without file locks, and tasks with selectors keep their file locks — and one bounded line per unprepared backlog task — task id and its waived gaps — ending with `and N more; use --limit N` when the limit cuts the list. The dashboard Drain card reads only the state and `unprepared.total`: it shows the compact status `Task pilot off: N unprepared.` when the count is positive and `Task pilot off.` when it is zero, with the waiver sentence (`The pilot-off waiver applies to N unprepared backlog tasks.`) and the lock policy (`Tasks with no context files run beside other work without file locks; tasks with selectors keep their file locks.`) behind its **Details** disclosure — at zero the disclosure carries only the lock policy — and it never lists task ids or gaps. A local drain with more than one slot prints one line at start while the pilot is off; a pull drain never emits that line. On a replica checkout the readiness payload omits the `task_pilot` block — its owner orders and prepares its work — so neither `orbit run readiness` nor the Drain card reports the pilot as off there.
 
 `orbit routine disable` and `orbit routine enable` print the switch when they turn the pilot off or on. The dashboard toggle API (`POST /api/routines/toggle`) and MCP `orbit.routine.control` include `task_pilot: "off"` or `"on"` only when the edit switches that state.
 
@@ -191,6 +191,8 @@ Task rows, including the grouped status cards, carry an amber **⚠ pilot warnin
 These come from the task's latest durable pilot verification, so they remain visible without a live drain. Advisory findings do not count.
 
 Approval, leaving proposed, or a clean pilot verification clears them. An ordinary comment or edit alone does not.
+
+When a triage option says approval accepts an unresolved footprint, a human can approve the proposal and record the admission decision in one step. This applies only to the single finding shown on that assessment. Dependencies and `no-drain` remain in force. A new assessment invalidates that choice. If another admission check blocks approval, resolve it or revise the task and request a new pilot.
 
 #### Where the warnings are exposed
 

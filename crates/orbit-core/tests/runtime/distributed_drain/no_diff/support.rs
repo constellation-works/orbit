@@ -807,7 +807,7 @@ impl CleanLeaf {
             input,
             &self.leaf,
             audit,
-            &orbit_core::test_support::EngineHost::new(&self.bound),
+            &orbit_core::test_support::EngineHost::new(&self.bound).with_run_id(&self.leaf),
             Some(&resume),
         )
     }
@@ -1013,7 +1013,7 @@ impl CleanLeaf {
 
 pub(crate) fn engine_action(host: &Run, action: &str, input: &Value) -> Result<Value, OrbitError> {
     orbit_engine::execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(host),
+        &action_host(host),
         action,
         &json!({}),
         input,
@@ -1123,7 +1123,9 @@ pub(crate) fn prepare_clean_owner(pair: &Pair, task: &str) -> String {
     std::fs::write(repo.join(".gitignore"), "/.orbit/\n").unwrap();
     let owner = git2::Repository::init_opts(
         repo,
-        git2::RepositoryInitOptions::new().initial_head("main"),
+        git2::RepositoryInitOptions::new()
+            .initial_head("main")
+            .unwrap(),
     )
     .unwrap();
     let mut index = owner.index().unwrap();
@@ -1148,7 +1150,8 @@ pub(crate) fn prepare_clean_owner(pair: &Pair, task: &str) -> String {
         &origin,
         git2::RepositoryInitOptions::new()
             .bare(true)
-            .initial_head("main"),
+            .initial_head("main")
+            .unwrap(),
     )
     .unwrap();
     let redirect = format!("url.{}.insteadOf", origin.display());
@@ -1170,7 +1173,9 @@ pub(crate) fn prepare_clean_follower(pair: &Pair, task: &str, base: &str) {
     );
     let follower = git2::Repository::init_opts(
         &pair.follower_repo,
-        git2::RepositoryInitOptions::new().initial_head("main"),
+        git2::RepositoryInitOptions::new()
+            .initial_head("main")
+            .unwrap(),
     )
     .unwrap();
     follower.config().unwrap().set_str(&redirect, url).unwrap();

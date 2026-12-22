@@ -15,8 +15,20 @@ pub(super) const HOST_OPERATIONAL_HELD: &str = "host_operational_held";
 
 pub(super) const OPERATOR_VALIDATION_HELD: &str = "operator_validation_held";
 
-/// A finding in the latest applied assessment that requires an operator decision.
+/// Task tag declaring a breaking change to a stable-tier crate.
+pub(crate) const STABLE_TIER_BREAKING_TAG: &str = "stable-tier-breaking";
+
+/// Hold classification and exclusion reason for an unsigned
+/// `stable-tier-breaking` proposal.
+pub(crate) const STABLE_TIER_BREAKING_HOLD: &str = "stable_tier_breaking";
+
+/// A finding in the latest applied assessment (or a deterministic admission
+/// policy on the task) that requires an operator decision.
 pub(crate) enum PilotAdmissionHold {
+    /// Deterministic hold on a `proposed` task tagged `stable-tier-breaking`
+    /// in a workspace whose guide defines a stable-tier sign-off rule, until
+    /// an operator signs off or removes the tag.
+    StableTierBreaking(StableTierBreakingHold),
     /// Changed task requirements or pilot rules require a new assessment.
     StaleAssessment(String),
     Duplicate,
@@ -39,7 +51,8 @@ impl PilotAdmissionHold {
     pub(crate) fn is_resolvable(&self) -> bool {
         matches!(
             self,
-            Self::OperatorValidation(_)
+            Self::StableTierBreaking(_)
+                | Self::OperatorValidation(_)
                 | Self::NativeOs(_)
                 | Self::HostOperational(_)
                 | Self::FootprintUnresolved(_)
@@ -50,13 +63,16 @@ impl PilotAdmissionHold {
 
     /// Answers a decision request for this hold may offer.
     ///
-    /// Duplicate, already-landed and unresolved-footprint findings resolve
-    /// only through a verdict that overrides the finding. `evaluated` does
-    /// not, so it is not offered: an operator who chose it would spend the
-    /// request and leave the hold.
+    /// Duplicate, already-landed, unresolved-footprint and stable-tier-breaking
+    /// holds resolve only through a verdict that overrides the finding.
+    /// `evaluated` does not, so it is not offered: an operator who chose it
+    /// would spend the request and leave the hold.
     pub(crate) fn decision_request_answers(&self) -> Vec<DecisionAnswer> {
         match self {
-            Self::Duplicate | Self::AlreadyLanded | Self::FootprintUnresolved(_) => {
+            Self::StableTierBreaking(_)
+            | Self::Duplicate
+            | Self::AlreadyLanded
+            | Self::FootprintUnresolved(_) => {
                 PilotAdmissionVerdict::finding_override_decision_answers()
             }
             _ => PilotAdmissionVerdict::decision_answers(),
@@ -65,16 +81,18 @@ impl PilotAdmissionHold {
 
     /// Whether `verdict` records a resolution for this hold.
     ///
-    /// A duplicate, already-landed or unresolved-footprint finding accepts
-    /// only an overriding verdict, and a stale assessment accepts none: only a new pilot
-    /// resolves it. Every other hold keeps the answers it already accepted;
-    /// evidence rules for `evaluated` still run when that comment is applied.
+    /// A duplicate, already-landed, unresolved-footprint or
+    /// stable-tier-breaking hold accepts only an overriding verdict, and a
+    /// stale assessment accepts none: only a new pilot resolves it. Every
+    /// other hold keeps the answers it already accepted; evidence rules for
+    /// `evaluated` still run when that comment is applied.
     pub(crate) fn accepts_decision_answer(&self, verdict: PilotAdmissionVerdict) -> bool {
         match self {
             Self::StaleAssessment(_) => false,
-            Self::Duplicate | Self::AlreadyLanded | Self::FootprintUnresolved(_) => {
-                verdict.overrides_findings()
-            }
+            Self::StableTierBreaking(_)
+            | Self::Duplicate
+            | Self::AlreadyLanded
+            | Self::FootprintUnresolved(_) => verdict.overrides_findings(),
             _ => true,
         }
     }
@@ -92,6 +110,40 @@ impl PilotAdmissionHold {
             }
             _ => None,
         }
+    }
+}
+
+/// Deterministic admission hold for a `proposed` task tagged
+/// `stable-tier-breaking` in a workspace whose guide requires owner sign-off
+/// for breaking changes to stable-tier crates.
+///
+/// The pilot's assessment can neither add nor remove this hold. Only an
+/// operator-attributed typed sign-off or removing the `stable-tier-breaking`
+/// tag releases it; editing the task text does not.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct StableTierBreakingHold {
+    /// Workspace guide file declaring the stable-tier sign-off rule (for
+    /// example `ARCHITECTURE.md`).
+    pub(crate) guide_file: String,
+}
+
+impl StableTierBreakingHold {
+    pub(crate) fn new(guide_file: impl Into<String>) -> Self {
+        Self {
+            guide_file: guide_file.into(),
+        }
+    }
+
+    pub(crate) fn detail(&self) -> String {
+        let rule = if self.guide_file == "ARCHITECTURE.md" {
+            "ARCHITECTURE.md (\"Stability tiers\")".to_string()
+        } else {
+            format!("{} (stable-tier sign-off rule)", self.guide_file)
+        };
+        format!(
+            "Stable-tier breaking change sign-off required: this task is tagged `{STABLE_TIER_BREAKING_TAG}`, and {rule} requires owner sign-off for breaking changes to stable-tier crates. Remove the `{STABLE_TIER_BREAKING_TAG}` tag if not applicable, or record an operator sign-off with evidence using `task-pilot-admission: clear` or `task-pilot-admission: approve-anyway` as the comment's first line (or via the operator pilot-admission decision path)."
+        )
     }
 }
 

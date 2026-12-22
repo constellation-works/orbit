@@ -12,7 +12,7 @@ use orbit_core::app::auto_task::{cursor_state_path, cursor_store};
 use orbit_core::app::task;
 use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::Run;
-use orbit_types::task::{TaskArtifact, TaskStatus, TaskType};
+use orbit_types::task::{TaskArtifact, TaskComplexity, TaskStatus, TaskType};
 use orbit_types::workflow::{AutoTaskDefinition, AutoTaskSchedule, SWEEP_CURSOR_ARTIFACT};
 use serde_json::Value;
 use std::path::Path;
@@ -146,6 +146,11 @@ fn qa_full_sweep_tool_contracts_and_symbolic_cursor_mints_next_sweep() {
         .find_map(|(name, source)| (*name == "qa-full-sweep").then_some(*source))
         .unwrap_or_else(|| panic!("qa-full-sweep is a bundled auto-task"));
     let definition = parse_template("qa-full-sweep", source);
+    // The area contract is enforced on the parsed `orbit.task.add` payload
+    // below (no explicit `crew`, a context selector present) and on the
+    // runtime crew-persistence check at the end of this test, so no
+    // assertion here pins the prose wording of the acceptance criterion
+    // (STD-04 §R5).
     for tool in [
         "orbit.task.add",
         "orbit.task.list",
@@ -186,6 +191,24 @@ fn qa_full_sweep_tool_contracts_and_symbolic_cursor_mints_next_sweep() {
     let [area] = areas.as_slice() else {
         panic!("the coordinator files one kind of area chore: {areas:?}");
     };
+    assert!(
+        area.get("crew").is_none(),
+        "the coordinator leaves crew selection to task creation: {area}"
+    );
+    assert!(
+        area["context_files"].as_array().is_some_and(|selectors| {
+            selectors.iter().any(|selector| {
+                selector.as_str().is_some_and(|selector| {
+                    ["dir:", "file:", "symbol:"].iter().any(|prefix| {
+                        selector
+                            .strip_prefix(prefix)
+                            .is_some_and(|remainder| !remainder.trim().is_empty())
+                    })
+                })
+            })
+        }),
+        "the area filing payload supplies a context selector: {area}"
+    );
     assert!(spawned_from_coordinator(area), "{area}");
     assert!(
         declares_tools(
@@ -222,7 +245,21 @@ fn qa_full_sweep_tool_contracts_and_symbolic_cursor_mints_next_sweep() {
     let workspace = repo.join(".orbit");
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(workspace.join("auto_tasks")).unwrap();
+    std::fs::write(
+        workspace.join("config.toml"),
+        r#"[workflow]
+default_crew = "qa"
+medium_complexity_crews = ["qa"]
+
+[crews.qa]
+provider = "codex"
+model = "fixture"
+"#,
+    )
+    .unwrap();
     git(&repo, &["init", "-b", "sweep-fixture"]);
+    std::fs::write(repo.join("README.md"), "# Sweep fixture\n").unwrap();
+    git(&repo, &["add", "README.md"]);
     git(
         &repo,
         &[
@@ -233,7 +270,6 @@ fn qa_full_sweep_tool_contracts_and_symbolic_cursor_mints_next_sweep() {
             "-c",
             "commit.gpgsign=false",
             "commit",
-            "--allow-empty",
             "-m",
             "seed",
         ],
@@ -316,10 +352,20 @@ fn qa_full_sweep_tool_contracts_and_symbolic_cursor_mints_next_sweep() {
             title: "Synthetic QA area".into(),
             task_type: Some(TaskType::Chore),
             tags: tags_of(area).into_iter().map(str::to_string).collect(),
+            complexity: TaskComplexity::Medium,
+            context_files: vec!["file:README.md".into()],
             ..Default::default()
         },
     )
     .unwrap();
+    assert_eq!(
+        area.crew_source
+            .as_ref()
+            .and_then(|source| source.pool_tier()),
+        Some(TaskComplexity::Medium),
+        "the normal policy stores its compatible automatically assigned crew"
+    );
+    assert!(area.crew.is_some());
     complete(&runtime, &area.id);
     assert!(
         area.created_at > task.created_at,

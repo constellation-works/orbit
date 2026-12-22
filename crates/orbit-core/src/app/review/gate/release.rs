@@ -18,7 +18,12 @@ use orbit_types::workflow::{
 };
 use serde_json::json;
 
+use crate::app::review;
 use crate::app::review::REVIEW_AUDIT;
+use crate::app::review::ledger::record_invocation;
+use crate::app::review::ledger::release_run;
+use crate::app::run::get_job_run_backend;
+use crate::app::run::record_pipeline_audit;
 use crate::runtime::Stored;
 
 /// Release every review attempt a terminating run still holds, so no
@@ -32,9 +37,7 @@ pub(crate) fn best_effort_release_run_review_attempts(
 ) {
     let released = rt.sqlite_store().and_then(|store| {
         let workspace_id = rt.base().workspace_id()?;
-        store.write(|tx| {
-            crate::app::review::ledger::release_run(tx, &workspace_id, run_id, finished_at)
-        })
+        store.write(|tx| release_run(tx, &workspace_id, run_id, finished_at))
     });
     match released {
         Ok(ledgers) => {
@@ -106,9 +109,7 @@ pub(super) fn release_abandoned(
     };
     let now = Utc::now();
     let holder_end = match attempt.holder_run_id() {
-        Some(holder) => {
-            crate::app::run::get_job_run_backend(runtime, holder)?.and_then(|run| run.finished_at)
-        }
+        Some(holder) => get_job_run_backend(runtime, holder)?.and_then(|run| run.finished_at),
         None => None,
     };
     let bound = holder_end.unwrap_or(now).min(now);
@@ -124,7 +125,7 @@ pub(crate) fn record_reviewer_invocation(
 ) -> Result<Option<u64>, OrbitError> {
     let now = Utc::now();
     let ledger = runtime.sqlite_store()?.write(|tx| {
-        crate::app::review::ledger::record_invocation(
+        record_invocation(
             tx,
             &runtime.base().workspace_id()?,
             &ReviewInvocationRecord {
@@ -157,7 +158,7 @@ fn release(
     now: DateTime<Utc>,
 ) -> Result<(), OrbitError> {
     let released = runtime.sqlite_store()?.write(|tx| {
-        crate::app::review::ledger::release(
+        review::ledger::release(
             tx,
             workspace_id,
             &ReviewRelease {
@@ -179,7 +180,7 @@ fn audit_release(runtime: &Stored, run_id: &str, ledger: &ReviewLedger, now: Dat
         .filter(|attempt| attempt.released_at == Some(now))
         .map(|attempt| json!({ "attempt_id": attempt.attempt_id, "charged_seconds": attempt.elapsed_seconds }))
         .collect::<Vec<_>>();
-    if let Err(error) = crate::app::run::record_pipeline_audit(
+    if let Err(error) = record_pipeline_audit(
         runtime,
         REVIEW_AUDIT,
         Some(run_id),

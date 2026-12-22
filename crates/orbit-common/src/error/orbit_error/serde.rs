@@ -1,5 +1,6 @@
 use serde::Serialize;
 
+use super::definition::PR_READER_STATUS_ONLY_MESSAGE;
 use super::{OrbitError, REQUEUE_REASON_REQUIRED_MESSAGE};
 use crate::error::*;
 use crate::governance::authorization::AuthorizationDenial;
@@ -99,6 +100,12 @@ pub(super) fn serialize_requeue_reason_required<S: serde::Serializer>(
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
     OrbitError::InvalidInput(REQUEUE_REASON_REQUIRED_MESSAGE.to_string()).serialize(serializer)
+}
+
+pub(super) fn serialize_pr_reader_status_only<S: serde::Serializer>(
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    OrbitError::Execution(PR_READER_STATUS_ONLY_MESSAGE.to_string()).serialize(serializer)
 }
 
 pub(super) fn serialize_footprint_unavailable<S: serde::Serializer>(

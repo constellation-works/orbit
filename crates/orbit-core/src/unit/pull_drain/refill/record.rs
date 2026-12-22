@@ -10,6 +10,7 @@ use orbit_types::workflow::{
 };
 
 use crate::runtime::Stored;
+use crate::unit::distributed::record_pull_pass;
 use crate::unit::distributed::{OwnerAnswer, PullPassRecord, RefusedPullSettlement};
 use crate::unit::pull_drain::drain::{BreakerGate, PullDrain};
 
@@ -89,7 +90,7 @@ pub(super) fn protocol_skew_failure(
     throttle: Option<orbit_types::workflow::ResourceThrottle>,
     message: String,
 ) -> DispatchError {
-    match crate::unit::distributed::record_pull_pass(
+    match record_pull_pass(
         runtime,
         run_id,
         PullPassRecord {

@@ -335,9 +335,11 @@ ORBIT_OPERATOR=1 orbit tool run orbit.drain.probe --input '{
   "caller_schema": 10,
   "caller_before_pr": false
 }'
-ORBIT_OPERATOR=1 orbit tool run orbit.drain.claims --input '{}'
+ORBIT_OPERATOR=1 orbit tool run orbit.drain.claims --input '{"state":"active"}'
 curl -s -H 'Host: localhost:7878' http://localhost:7878/api/distributed/claims?workspace=<workspace-id>
 ```
+
+The claim listing filters to active claims with `state: "active"` (or to one task with `task_id`); an unfiltered listing also includes settled history and may be large.
 
 From a follower session aimed at the owner selector, repeat the probe with that follower's `orbit --version`. Confirm:
 

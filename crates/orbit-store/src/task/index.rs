@@ -255,12 +255,11 @@ impl TaskV2Store {
         self.index_selector().scan_and_repair_index(reason)
     }
 
-    pub(super) fn publish_task_index_and_lease_notices(
+    pub(super) fn publish_task_index(
         &self,
         envelope: &TaskEnvelopeV2,
         operation: &str,
     ) -> Result<(), OrbitError> {
-        self.coordination.record_task_lease_overlaps(envelope)?;
         if let Err(err) = self
             .registry
             .replace_task_index(&self.workspace_id, envelope)

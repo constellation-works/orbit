@@ -66,13 +66,15 @@
   instructions get deduplicated retirement proposals, at most 3 separately per
   run, with a higher-reliability replacement where possible.
 
-  Each run that starts classification (including a capped partial pass, which is
-  a successful partial pass) or finds zero regression links attaches
+  Each run that starts classification (including a capped run, which is a
+  successful partial pass that continues through the remaining sections) or
+  finds zero regression links writes and attaches
   schema-version-3 `escape-to-guard.json` (`pending_classification`, cluster
   partial status, rungs and higher-rung rejections, classification counts,
-  landing dates, filing/post-landing counts, verdicts, retirement IDs);
-  version-1 and version-2 artifacts remain comparable (marking missing fields
-  unavailable, never zero).
+  landing dates, filing/post-landing counts, verdicts, retirement IDs).
+
+  The version-1 and version-2 artifacts remain comparable (marking missing
+  fields unavailable, never zero).
 
   Legacy review-instruction remedies are included. A workspace with no
   regression links is a successful no-op.
@@ -97,8 +99,15 @@
   dependencies in every detected ecosystem (e.g. `Cargo.toml`/`Cargo.lock`,
   `package.json` with a lockfile, `pyproject.toml`/`uv.lock`, `go.mod`) with
   each ecosystem's outdated, unused and duplicate tooling, recording missing
-  tooling as a gap. Dependencies under a security advisory or an open advisory
-  task are excluded (security sweeps own them).
+  tooling as a gap.
+
+  It reports declared and locked versions wherever
+  observable, newest versions and behind classifications when tooling reports
+  them, measurable usage counts, and reasons for unavailable values or
+  unused/duplicate results instead of guessing.
+
+  Dependencies under a security advisory or an open advisory task are
+  excluded (security sweeps own them).
 
   Each run attaches `dependency-freshness.json` diffed against the previous run
   and files at most 3 `proposed` upgrade or removal tasks ranked by how far

@@ -26,7 +26,7 @@ pub(crate) struct Dashboard {
     _server: ChildGuard,
     client: Client,
     origin: String,
-    /// The press token this client enrolled with on an operator dashboard.
+    /// The press token this client enrolled with.
     press_token: Option<String>,
 }
 
@@ -70,9 +70,7 @@ impl Dashboard {
             origin: format!("http://{authority}"),
             press_token: None,
         };
-        if operator {
-            dashboard.press_token = Some(dashboard.enrol(fleet, &authority));
-        }
+        dashboard.press_token = Some(dashboard.enrol(fleet, &authority));
         dashboard
     }
 

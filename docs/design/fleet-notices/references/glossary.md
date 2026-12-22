@@ -1,7 +1,7 @@
 ---
 type: design
 summary: "Glossary: fleet notices"
-last_validated: 2026-11-14
+last_validated: 2026-12-17
 created_date: 2026-11-01
 ---
 
@@ -21,7 +21,7 @@ them a narrower sense.
 | **Effective state** | `open`, `closed` or `expired`, computed on read from the row, the clock and the linked task. [notice-record](../specs/notice-record.md#effective-state). |
 | **Fleet notice** | The record this feature adds, also just "notice". Not a lease notice. [1_overview.md](../1_overview.md). |
 | **Home workspace** | The workspace whose owner store holds a notice, global or not. [notice-federation](../specs/notice-federation.md#scope). |
-| **Lease notice** | An event in one path lease's notice stream (`orbit.lease.notices`); unrelated to fleet notices. [path-leases 2_design.md §5](../../path-leases/2_design.md#5-notices). |
+| **Lease notice** | An event in one path lease's notice stream (`orbit.lease.notices`) in the since-removed path-leases feature; unrelated to fleet notices. [path-leases 2_design.md §5](../../_archived/path-leases/2_design.md#5-notices). |
 | **Materializer** | The writers that persist a linked-task closure already visible on read. [notice-record](../specs/notice-record.md#materializing-closure). |
 | **`notice` toolset** | The opt-in MCP toolset that advertises the notice tools. [notice-tools](../specs/notice-tools.md#the-notice-toolset). |
 | **`notice_open`** | The `orbit attention` kind listing effective-open notices. [notice-delivery](../specs/notice-delivery.md#attention-kind). |

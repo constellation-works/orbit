@@ -15,18 +15,24 @@ Test-only code is left out. Each listed site was opened and confirmed, except th
 The tables below preserve the baseline for the design in [ORB-33794], before slice 1. [ORB-33862] moved the `gh` lanes
 to a cleared environment. [ORB-37543] routes delivery through `gh_exec_request` and binds the installation through `github_auth` in App mode. Network Git remains blocked in that mode pending slice 3.
 
+The G1 lane now builds supervised Git requests in [orbit-exec](../../../../crates/orbit-exec/src/git/mod.rs). The [core Git adapter](../../../../crates/orbit-core/src/adapter/engine_host/automation/version_control/git/mod.rs) runs authorized branch pushes. Candidate and evidence pushes use the same request builder through the private dispatcher. The baseline locations below refer to the earlier implementation.
+
+For current L1 PR calls, the [core forge adapter](../../../../crates/orbit-core/src/adapter/engine_host/automation/version_control/forge/mod.rs) binds separate `pr::Reader`, `pr::Publisher` and `pr::Merger` capabilities. Reads and publication use the private VCS driver. Owner merges enter that driver through [the merge audit](../../../../crates/orbit-core/src/app/task/external_merge/merge_audit.rs). The [provider commands](../../../../crates/orbit-engine/src/executor/automation/vcs/operations/pr/) still use the delivery lane's authentication and quota handling.
+
+The G1 call sites recorded below under `vcs/pr/` now live in [`vcs/delivery/`](../../../../crates/orbit-engine/src/executor/automation/vcs/delivery/). Batch branch cleanup is in `merge.rs`. The remote head checks are in `source_identity.rs`, `infrastructure.rs` and `head_lag.rs`.
+
 ## Lanes and routes
 
 | Lane | Built by at baseline | Environment at baseline | Route under the design |
 |---|---|---|---|
 | L1 engine delivery (`vcs/operations/*`) | `build_vcs_request`, `crates/orbit-engine/src/executor/automation/vcs/operations/process.rs:212` | cleared to `gh_environment` | `GH_TOKEN` from the provider |
 | L2 engine sweeps (CI failure, security) | `github_host::run_gh_process`, `crates/orbit-engine/src/executor/automation/github_host.rs:64` | cleared to `gh_environment` | `GH_TOKEN` from the provider |
-| L3 host forge (`GhTaskPrForge`) | `gh_exec_request`, `crates/orbit-tools/src/gh_request.rs:18` | inherits the whole parent environment | cleared; `GH_TOKEN` from the provider |
+| L3 host forge (`GhTaskPrForge`) | `gh_exec_request`, `crates/orbit-tools/src/gh_request.rs:21` | inherits the whole parent environment | cleared; `GH_TOKEN` from the provider |
 | L4 `github.*` tools, brokered to the host | `gh_exec_request` | inherits | cleared; `GH_TOKEN` from the provider |
 | L5 auto-task sources | `Command::new`, `crates/orbit-core/src/app/automation/source/command.rs:282` | inherits, no `env_clear` | moves to `gh_exec_request`; `GH_TOKEN` from the provider |
 | Quota probes | `crates/orbit-tools/src/github_quota/request.rs:178-265` | the guarded request's environment; pins `gh auth token` | keyed by installation id in `app` mode; no `gh auth token` |
 | G1 engine `git` | `git_request`, `crates/orbit-engine/src/executor/automation/vcs/git/command.rs:327` | baseline plus `SSH_AUTH_SOCK`; no GitHub variable | git credential configuration from the provider |
-| G2 `orbit-common` `git` | `git_command`, `crates/orbit-common/src/fs/git.rs:486` | inherits minus `GIT_DIR` and `GIT_CONFIG*`; no `push` | git credential configuration from the provider |
+| G2 `orbit-common` `git` | `git_command`, `crates/orbit-common/src/fs/git/command.rs:297` | inherits minus `GIT_DIR` and `GIT_CONFIG*`; no `push` | git credential configuration from the provider |
 | G3 forge refresh `git` | `crates/orbit-runtime/src/host/forge/refresh.rs:296` | inherits | git credential configuration from the provider |
 | G4 task publication `git` | `GitRunner`, `crates/orbit-store/src/migrate/task/git.rs:95` | inherits; global and system config nulled; `GIT_ASKPASS` or SSH only | git credential configuration from the provider, passed in by the caller |
 | G5 auto-task source `git` | `crates/orbit-core/src/app/automation/source/revision.rs:189` | inherits | git credential configuration from the provider |
@@ -34,8 +40,15 @@ to a cleared environment. [ORB-37543] routes delivery through `gh_exec_request` 
 | Direct HTTP | `crates/orbit-cmd/src/update/source/http.rs:70` | unauthenticated | unchanged: out of scope |
 
 The quota chokepoint is `orbit_tools::github_quota::run_gh_request`
-(`crates/orbit-tools/src/github_quota/admission.rs:254`). It admits a request and runs it; it
-does not build the environment. Spawns that admit first and then spawn themselves:
+(`crates/orbit-tools/src/github_quota/admission.rs:308`). At the baseline it admitted a request
+and ran it; it did not build the environment. Today it is also the shared binding route: before
+spawning it calls `bind_gh_environment_by_deadline` (`admission.rs:318`;
+`crates/orbit-tools/src/github_auth/mod.rs:115`), which replaces the request template with the
+bound `gh_env` when the template is unbound (`Inherit`, or an empty `ClearAndSet`), and always
+in App mode, where the allowlist is dropped and `GH_HOST` plus the installation's `GH_TOKEN`
+are set (see the forge note below). The admit-first helper that returns a bound request for a
+caller-spawned child, `admit_gh_request_within_budget` (`admission.rs:164`), uses the same
+binder. Spawns that admit first and then spawn themselves:
 `run_vcs_process_within` (`vcs/operations/process.rs:293`), the run-log readers
 (`crates/orbit-tools/src/builtin/github/logs/stream.rs:87`, `:262`, `logs/fallback.rs:240`) and
 L5. `github.auth.status` (`crates/orbit-tools/src/builtin/github/auth.rs:17`) spawns with no
@@ -47,7 +60,7 @@ In the tables, `gh_env` is the cleared `gh_environment` and `Inherit` is the who
 environment. A quota class is in brackets. Paths starting `...` continue the directory of the row
 above.
 
-### orbit-engine (L1: private VCS operations, `vcs::operations::run`, entered via `HostEnvironment::run_private_vcs_operation`, Core impl `crates/orbit-core/src/adapter/engine_host/runtime_host/host/private_vcs.rs:10`)
+### orbit-engine (L1: private VCS operations, `vcs::operations::run`, entered via `HostEnvironment::run_private_vcs_operation`, Core dispatch `private_vcs::run_private_vcs_operation` at `crates/orbit-core/src/adapter/engine_host/runtime_host/host/private_vcs.rs:18`)
 
 | file:line | what runs | helper | token path | feature |
 |---|---|---|---|---|
@@ -117,7 +130,7 @@ above.
 | crates/orbit-engine/src/executor/automation/vcs/push.rs:603 / :817 | `git fetch <direct url> refs/heads/<b>`; `git push --quiet origin +sha:orbit-evidence/...` | `git_success` | same | push divergence / review repair preservation |
 | .../vcs/review_gate.rs:492, :589 | `git push ... orbit-evidence`; `git fetch` | git_success | same | review gate |
 | .../vcs/pr/merge.rs:335 | `git push origin --delete <head>` | `git_command_success` | same | legacy batch merge branch cleanup |
-| .../vcs/remote_probe.rs:128 | `git ls-remote --heads <direct url>` | `remote_ref_output` -> git_request | same | pre-push probe |
+| .../vcs/git/remote_probe.rs:136 | `git ls-remote --heads <direct url>` | `remote_ref_output` -> git_request | same | pre-push probe |
 | .../vcs/git/fetch.rs:192, :201, :208, :435 | `git fetch origin <spec>`, `git ls-remote --heads origin` | `git_run` | same | base sync (worktree setup, freshness) |
 | .../vcs/git/command.rs:614 | `git ls-remote --get-url` (local resolution only) | git_request | n/a | insteadOf target check |
 | .../vcs/checks/base_update.rs:128,138,150,158,291,320,329 | `git fetch origin ...`, `git ls-remote` | git_success / git_output | same | base update checks |
@@ -125,7 +138,7 @@ above.
 | crates/orbit-engine/src/executor/automation/ci/query.rs:376, :407 | `git ls-remote --heads origin`, `git fetch --no-tags --quiet origin <shas>` | git_output / git_success | same | CI sweep ref proof |
 | crates/orbit-engine/src/activity_job/cli_runner/inspection/checkout.rs:180 | `git fetch` from the local common dir (file protocol) - **not network** | orbit-common git | n/a | inspection checkout |
 
-### orbit-runtime (L3 forge, `crates/orbit-runtime/src/host/forge/`) - all `gh_exec_request` => **Inherit**
+### orbit-runtime (L3 forge, `crates/orbit-runtime/src/host/forge/`) - all `gh_exec_request`: baseline **Inherit**; now a cleared template bound to `gh_env` at spawn (note below the table)
 
 | file:line | what runs | helper | token path | feature |
 |---|---|---|---|---|
@@ -137,27 +150,30 @@ above.
 | .../forge/mod.rs:965 | `gh api repos/{owner}/{repo}/rules/branches/{base}?per_page=100` | task_forge_gh_request | Inherit | required-checks population |
 | .../forge/mod.rs:589 | `gh repo view --json squashMergeAllowed,...` | task_forge_gh_request | Inherit | resident merge |
 | .../forge/mod.rs:609-614 | `gh api repos/{owner}/{repo}/pulls/{n}/merge --method PUT -f sha=...` | `run_gh_request` direct | Inherit | resident/external merge landing (merge right) |
-| .../forge/mod.rs:658 | `gh api user --jq .login` | task_forge_gh_request | Inherit | **identity**: `authenticated_login` |
+| crates/orbit-runtime/src/host/forge/gh.rs:353 (`GhTaskPrForge::authenticated_login`; request builder `task_prs.rs:324`) | `gh api user --jq .login` | task_forge_gh_request (`gh.rs:354`) -> `run_gh_request` | Inherit (baseline); bound `gh_env` at spawn | **identity**: `authenticated_login` |
 | .../forge/mod.rs:679 | `gh pr close <n> --comment` | task_forge_gh_request | Inherit | PR closure |
-| .../forge/rerun.rs:46-49 | `gh run list --commit <sha> --limit 100 --json ...` | task_forge_gh_request | Inherit | blocked-task check rerun |
-| .../forge/rerun.rs:113-115 | `gh run rerun <id> --failed` | task_forge_gh_request | Inherit | blocked-task check rerun |
-| .../forge/refresh.rs:252-255 | `gh api repos/{owner}/{repo}/pulls/{n}/update-branch --method PUT` | `run_gh_request` direct | Inherit | resident refresh |
-| .../forge/review_delivery.rs:145, :182 (spawn :291) | `gh api graphql` review delivery (statusCheckRollup head+base); `gh api repos/{repo}/activity?ref=...` | `run_gh_request` [**Agent**] | Inherit | delivery attention (`app/run/delivery_attention/query.rs:190`) |
-| .../forge/refresh.rs:158, :180, :216 (runner :296) | `git ls-remote --heads origin`, `git fetch origin base`, `git fetch origin head` | local `run_git` = `ExecRequest{program:"git", environment_mode: Inherit}` + `run_process` | Inherit (full env incl. GH_TOKEN for helpers; no GIT_TERMINAL_PROMPT) | resident PR refresh |
+| .../forge/rerun.rs:138-149 (`latest_workflows`, pages 1..=5) | `gh api repos/{owner}/{repo}/actions/runs?head_sha=<sha>&per_page=100[&page=N]` (paginated Actions REST lookup via `commit_workflow_runs_api_request`, `task_prs.rs:174-192`) | `task_forge_gh_request_as` with `FORGE_MUTATION_QUOTA_CALLER` -> `run_gh_request` [DeliveryMutation] | Inherit | blocked-task check rerun (latest run per workflow) |
+| .../forge/rerun.rs:102-109 | `gh run rerun <id> --failed` | `task_forge_gh_request_as` with `FORGE_MUTATION_QUOTA_CALLER` -> `run_gh_request` [DeliveryMutation] | Inherit | blocked-task check rerun |
+| .../forge/refresh.rs:280-283 | `gh api repos/{owner}/{repo}/pulls/{n}/update-branch --method PUT` | `run_gh_request` direct with `FORGE_QUOTA_CALLER` [Delivery] | Inherit | resident refresh |
+| .../forge/review_delivery.rs:159-165, :174-180 (`read_delivery`; `query` :388-408) | `gh api graphql` review delivery (statusCheckRollup head+base); `gh api repos/{repo}/activity?ref=...` | `run_gh_request` [**Agent**] | Inherit | delivery attention (`app/run/delivery_attention/query.rs:190`) |
+| .../forge/review_delivery.rs:316-362 (`read_base_branch_checks`) | `gh api graphql` base check rollup (`base_check_rollup_request`); `gh api repos/{owner}/{repo}/rules/branches/{base}?per_page=100` (`branch_protection_rules_request`) | `run_gh_request` via `query` with `FORGE_QUOTA_CALLER` [Delivery] | Inherit | base-branch checks read |
+| .../forge/refresh.rs:170-174, :191-205, :241-246 (runner :380-397) | `git ls-remote --heads -- origin <ref>`, `git fetch --no-tags --quiet -- origin +<ref>:<tracking>`, `git fetch --no-tags --quiet -- origin <ref>` | local `run_git` -> `orbit_common::fs::git::run_git_within` with `refresh_git_env(env, network)`; both fetches under `with_git_fetch_lock` (local `merge-base`/`merge-tree`/`rev-parse` via the same runner use `--end-of-options`) | allowlisted by `refresh_git_env`: baseline + `GH_ALLOWLIST` (incl. `GH_TOKEN`/`GITHUB_TOKEN`) + `SSH_AUTH_SOCK`/`GIT_SSH*`/`GIT_ASKPASS`; `GIT_TERMINAL_PROMPT=0` at spawn | resident PR refresh |
+
+**Template and bound environment.** The `Inherit` column is the baseline at `397e90c18d`; it no longer describes the code. `gh_exec_request` (`crates/orbit-tools/src/gh_request.rs:21-35`) builds a request template whose environment is `ClearAndSet(Vec::new())` (`gh_request.rs:32`): cleared and empty, never the parent environment. At spawn, `run_gh_request` (`crates/orbit-tools/src/github_quota/admission.rs:308`) calls `bind_gh_environment_by_deadline` (`admission.rs:318`; `crates/orbit-tools/src/github_auth/mod.rs:115`), which replaces the template with the bound `gh_env` (`gh_environment_by_deadline`, `github_auth/mod.rs:85`): the baseline plus the `gh` allowlist outside App mode; in App mode the allowlist is dropped and `GH_HOST` and the installation's `GH_TOKEN` are set. An empty `ClearAndSet` template counts as unbound (`needs_gh_environment`, `github_auth/mod.rs:268-273`), so the forge calls in this table bind the same way whether they reach `run_gh_request` through `task_forge_gh_request` (`crates/orbit-runtime/src/host/forge/gh.rs:449-469`) or directly.
 
 ### orbit-tools (L4 `github.*` tools; registered `crates/orbit-tools/src/builtin/github/common.rs:145-151`; brokered from sandboxes `crates/orbit-runtime/src/host/plugin/broker/mod.rs:41-47`)
 
 | file:line | what runs | helper | token path | feature |
 |---|---|---|---|---|
-| crates/orbit-tools/src/builtin/github/auth.rs:17 (req :40) | `gh auth status` | **`orbit_exec::run_process` direct (bypasses run_gh_request)** | Inherit | `github.auth.status` tool; also called by Core attention `app/attention/provider_source.rs:111` |
+| crates/orbit-tools/src/builtin/github/auth.rs:17 (req :40) | `gh auth status` | **`orbit_exec::run_process` direct (bypasses run_gh_request)** | Inherit | `github.auth.status` tool; also called by Core attention `app/attention/provider/read.rs:541` |
 | crates/orbit-tools/src/builtin/github/pr_list.rs:41 | `gh pr list ...` | gh_tool! -> run_gh_request [Agent or Background] | Inherit | `github.pr.list` |
-| crates/orbit-tools/src/builtin/github/run/list.rs:132 | `gh run list ...` | gh_tool! -> run_gh_request | Inherit | `github.run.list` (attention provider_source.rs:123,141) |
+| crates/orbit-tools/src/builtin/github/run/list.rs:132 | `gh run list ...` | gh_tool! -> run_gh_request | Inherit | `github.run.list` (attention provider/read.rs:592,673) |
 | crates/orbit-tools/src/builtin/github/run/view.rs:30 | `gh run view <id> --json ...` | gh_tool! -> run_gh_request | Inherit | `github.run.view` |
 | crates/orbit-tools/src/builtin/github/run/logs.rs:115; logs/selection.rs:285-296 (run log), :161-185 (job log / api); spawns logs/stream.rs:87, :262; logs/fallback.rs:240 | `gh run view --log*`, `gh api --method GET repos/{r}/actions/jobs/{id}/logs`, `.../actions/jobs/{id}`, `.../actions/runs/{id}` | `read_run_log_guarded` + `quota_admission` (common.rs:45) -> `admit_gh_request_within_budget`; spawn by `run_process_streaming_stdout` / `run_process_kill_at_once` | Inherit | `github.run.logs` |
 | crates/orbit-tools/src/github_quota/request.rs:178-185 | **`gh auth token --hostname github.com`** | `authenticated_core_request` -> `run_process` | env of the guarded request (gh_env for L1) | quota record keying (pins token into probe env, :190-194) |
 | crates/orbit-tools/src/github_quota/request.rs:203-265 | `gh api rate_limit` | `read_rate_limit` -> `run_process` | same env as guarded request | quota guard refresh (all lanes) |
 
-Request builders only (no spawn) used by L2/L3/L5: `builtin/github/task_prs.rs` (:32 open PRs, :51 merged, :70 view, :86 branch PR, :110 blockers graphql, :138 review_delivery graphql, :168 repo activity, :196 rules/branches, :218 `api user`, :228 close, :244 run list, :262 rerun), `landing.rs` (:11 repo view merge methods, :30 `pulls/{n}/merge`, :62 `update-branch`, :78 `repos/{r}/commits/{sha}/pulls`), `dependabot_alerts.rs` (:13-92), `repo.rs:7`, `run/jobs.rs:19`, `run/annotations.rs:23` (`check-runs/{job}/annotations`). All call `gh_exec_request` (Inherit) and the L2 caller overwrites env with gh_env.
+Request builders only (no spawn) used by L2/L3/L5: `builtin/github/task_prs.rs` (:29 open PRs, :48 merged, :67 view, :83 branch PR, :107 blockers graphql, :137 merged PR checks graphql, :174 `commit_workflow_runs_api`, :198 review_delivery graphql, :228 base check rollup, :254 repo activity, :295 rules/branches, :311 classic protection, :324 `api user`, :334 close, :349 rerun), `landing.rs` (:11 repo view merge methods, :30 `pulls/{n}/merge`, :62 `update-branch`, :78 `repos/{r}/commits/{sha}/pulls`), `dependabot_alerts.rs` (:13-92), `repo.rs:7`, `run/jobs.rs:19`, `run/annotations.rs:23` (`check-runs/{job}/annotations`). All call `gh_exec_request` (baseline Inherit; the template is cleared and bound to `gh_env` at spawn, see the forge note). For L2 today the caller does not overwrite the environment with `gh_env`: `run_gh_process` (`crates/orbit-engine/src/executor/automation/github_host.rs:63-74`) installs the empty cleared template, `ClearAndSet(Vec::new())`, and sends it to `run_gh_request`, so the shared binder installs `gh_env` at spawn; `clear_gh_environment` (`github_host.rs:82-90`) likewise installs the empty template before admitting within budget.
 
 Plugin source git (not GitHub-specific): `crates/orbit-tools/src/plugin/source.rs:214` `git clone --depth 1`, :259 `git fetch --depth 1 -- <url> <commit>`; runner :355-395 uses `allowlisted_child_env(env,&[],&[])` (baseline only) + `GIT_TERMINAL_PROMPT=0`, `GIT_PROTOCOL_FROM_USER=0`, `-c protocol.allow=never -c protocol.https.allow=always -c protocol.ssh.allow=always`. Token: none; only global credential.helper via HOME, no SSH_AUTH_SOCK. Feature: `orbit plugin install git+...`.
 
@@ -198,15 +214,28 @@ No other direct HTTP to GitHub exists in crates/: `api.github.com` appears only 
 
 ## Identity and commit authorship today
 
-- The only identity lookup is `gh api user --jq .login`
-  (`crates/orbit-tools/src/builtin/github/task_prs.rs:218`), run by
-  `GhTaskPrForge::authenticated_login` (`crates/orbit-runtime/src/host/forge/mod.rs:657`).
-- It feeds `delivery_authors` (`crates/orbit-core/src/app/task/pr_closure.rs:409`; the config key
+- Forge author lookup (current): `GhTaskPrForge::authenticated_login`
+  (`crates/orbit-runtime/src/host/forge/gh.rs:353-366`) still sends the unmodified
+  `gh api user --jq .login` request (`crates/orbit-tools/src/builtin/github/task_prs.rs:324`)
+  through `task_forge_gh_request` (`gh.rs:449-469`) into `run_gh_request`, so its request runs
+  as the bound `gh_env` (see the forge note above).
+- Doctor identity probes (independent, mode-specific): `orbit doctor`'s `github-auth` row
+  (`crates/orbit-core/src/app/doctor/github_auth.rs:131-151, 193-203`) dispatches on mode. In
+  personal mode `probe_github` independently calls the same `gh api user --jq .login` endpoint
+  (`:199`) through its own `gh()` helper into `run_gh_request` (`:306-312`). In App mode
+  `probe_app` makes no `gh api user` call; it reports the verified installation's bot login,
+  `record.bot_login` from `github_auth::app::verify(env)` (`:138-151`).
+- Planned forge App identity (not current code): the design records taking the acting identity
+  from the provider — the login in `gh` mode, the bot login in App mode — as planned, because
+  `gh api user` is refused for an installation token
+  (`docs/design/github-app-auth/2_design.md:19, 262-277, 403-405`). The forge does not do this
+  today; the lookup above is still the unmodified user endpoint, now bound.
+- The forge lookup feeds `delivery_authors` (`crates/orbit-core/src/app/task/pr_closure.rs:417`, called at `:425`; the config key
   `pr.delivery_authors` overrides it), which drives pull-request closure, external-merge
   settlement and repair adoption.
 - No code runs `gh pr review`. GitHub's `reviewDecision` is read and gates landing
-  (`crates/orbit-engine/src/executor/automation/vcs/landing/wait_gate.rs:73`).
-- Commit identity is fixed: `orbit[<model>] <<role>@orbit.invalid>`
+  (`crates/orbit-engine/src/executor/automation/vcs/delivery/landing/wait_gate.rs:73`).
+- Commit identity is `orbit[<model>] <<role>@orbit.invalid>` by default; the `commit.*_email` settings change the address and keep the `orbit[<model>]` name ([workflow identities](../../../config/12-delivery.md#identities))
   (`crates/orbit-engine/src/executor/automation/vcs/commit/author.rs`), set through
   `GIT_AUTHOR_*` and `GIT_COMMITTER_*`. There is no sign-off and no commit signing.
 
@@ -219,8 +248,8 @@ No other direct HTTP to GitHub exists in crates/: `api.github.com` appears only 
 - The shared `classify_github_refusal` maps integration and personal-access-token permission
   refusals to `Permission` (`crates/orbit-tools/src/github_auth/refusal.rs`).
 - The readers that need Checks read: the GraphQL status rollup and required-check queries
-  (`vcs/operations/pr/status_rollup.rs`, `pr/queries.rs:401`, `builtin/github/task_prs.rs:110`,
-  `:138`, `prerequisite/snapshot.rs:224`) and the REST check-run, check-suite, status and
+  (`vcs/operations/pr/status_rollup.rs`, `pr/queries.rs:401`, `builtin/github/task_prs.rs:107`,
+  `:137`, `prerequisite/snapshot.rs:224`) and the REST check-run, check-suite, status and
   annotation reads (`check_annotations.rs:182`, `prerequisite/snapshot.rs:351`, `:365`,
   `prerequisite/evidence.rs:208`, `failed_workflow.rs:213`, `emission.rs:411`,
   `ci/query.rs:362`, `builtin/github/run/annotations.rs:23`).

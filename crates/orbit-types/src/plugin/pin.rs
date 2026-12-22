@@ -34,7 +34,7 @@ impl PluginPinFile {
             if !super::is_valid_namespace(&pin.name) {
                 return Err(PluginPinError::InvalidName {
                     index,
-                    name: pin.name.clone(),
+                    name: super::escape_terminal_control(&pin.name).into_owned(),
                 });
             }
             if !seen.insert(pin.name.as_str()) {
@@ -46,6 +46,14 @@ impl PluginPinFile {
             if let Some(version) = &pin.version {
                 super::SemverRange::parse(version)
                     .map_err(|reason| PluginPinError::InvalidVersion { index, reason })?;
+            }
+            if let Some(source) = &pin.source
+                && super::has_terminal_control(source)
+            {
+                return Err(PluginPinError::InvalidSource {
+                    index,
+                    value: super::escape_terminal_control(source).into_owned(),
+                });
             }
             validate_pin_digest(index, pin)?;
             validate_pin_artifact_digest(index, pin)?;
@@ -97,7 +105,7 @@ pub struct PluginPin {
 /// such an archive's digest can be declared, and it is what decides which
 /// entries [`PluginPinFile::validate`] requires a `digest` on.
 pub fn remote_archive_source(source: &str) -> Option<&str> {
-    if !source.starts_with("https://") {
+    if !source.starts_with("https://") || super::has_terminal_control(source) {
         return None;
     }
     let path = source.split(['?', '#']).next().unwrap_or(source);

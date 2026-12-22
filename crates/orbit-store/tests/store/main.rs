@@ -48,8 +48,6 @@ mod ledger;
 mod mutation_receipts;
 #[path = "allocation_admission/ordering.rs"]
 mod ordering;
-#[path = "allocation_admission/path_leases.rs"]
-mod path_leases;
 #[path = "publication/pending.rs"]
 mod pending;
 #[path = "plugin_page_digest.rs"]
@@ -231,6 +229,12 @@ use tempfile::TempDir;
 use support::create_params;
 
 include!("allocation_admission.rs");
+
+include!("audit_call_key.rs");
+
+include!("audit_reservation_append.rs");
+
+include!("audit_step.rs");
 
 include!("audit_tool_call_index.rs");
 

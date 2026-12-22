@@ -1,7 +1,10 @@
 use orbit_common::OrbitError;
 
 use super::task::{enter_isolated_child, test_runtime};
+use crate::adapter::tool_execution::run_tool;
+use crate::app::run::set_grant_classification_override;
 use crate::app::task;
+use crate::app::task::records::FAIL_NEXT_UPDATE;
 use crate::app::task::{TaskAddParams, TaskUpdateParams};
 
 /// Fault injection: the crew provenance write after the insert fails once.
@@ -20,8 +23,7 @@ fn creation_provenance_failure_keeps_one_task() {
             .filter(|entry| entry.event == "crew_assigned")
             .count()
     };
-    let fail_next_update =
-        || crate::app::task::records::FAIL_NEXT_UPDATE.with(|fail| fail.set(true));
+    let fail_next_update = || FAIL_NEXT_UPDATE.with(|fail| fail.set(true));
 
     for (key, digest) in [
         (None, None),
@@ -268,7 +270,7 @@ fn filing_accepts_a_disallowed_read_only_tool_a_grant_can_lift() {
     .expect_err("the default classification of an unclassified tool is mutating");
     assert_unliftable_refusal(&refused.to_string(), "orbit.task.show");
 
-    let _classification = crate::app::run::set_grant_classification_override(
+    let _classification = set_grant_classification_override(
         "orbit.task.show",
         orbit_common::governance::authorization::ToolGrantClassification {
             grantability: orbit_common::governance::authorization::ToolGrantability::Grantable,
@@ -341,4 +343,102 @@ fn filing_without_required_tools_survives_a_malformed_global_activity() {
         before,
         "a refused requirement is not stored"
     );
+}
+
+#[test]
+fn parent_warning_distinguishes_missing_from_unreadable() {
+    if !enter_isolated_child(
+        module_path!(),
+        "parent_warning_distinguishes_missing_from_unreadable",
+    ) {
+        return;
+    }
+    let (_root, runtime) = test_runtime();
+    let parent = task::add_task(
+        &runtime,
+        TaskAddParams {
+            title: "Parent".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let add_child = |parent_id: &str| {
+        task::add_task_screened(
+            &runtime,
+            TaskAddParams {
+                parent_id: Some(parent_id.into()),
+                title: "Child".into(),
+                ..Default::default()
+            },
+            &task::TaskWriteScreen::unbound(true),
+            None,
+            None,
+        )
+        .expect("child creation")
+        .warnings
+    };
+    let missing = add_child("ZZZZZ-99999");
+    assert!(
+        missing
+            .iter()
+            .any(|warning| warning.contains("was not found")),
+        "{missing:?}"
+    );
+    let path = runtime
+        .base()
+        .global_root()
+        .join("tasks/workspaces")
+        .join(runtime.base().workspace_id().unwrap())
+        .join(parent.id.as_str())
+        .join("task.yaml");
+    std::fs::write(path, ": [invalid parent envelope").unwrap();
+    let error = task::get_task(runtime.stored(), &parent.id)
+        .unwrap_err()
+        .to_string();
+    let unreadable = add_child(&parent.id);
+    assert!(
+        unreadable
+            .iter()
+            .any(|warning| warning.contains("could not be read") && warning.contains(&error)),
+        "{unreadable:?}"
+    );
+    assert!(
+        !unreadable
+            .iter()
+            .any(|warning| warning.contains("was not found")),
+        "{unreadable:?}"
+    );
+}
+
+#[test]
+fn canonical_complexity_names_are_case_insensitive() {
+    if !enter_isolated_child(
+        module_path!(),
+        "canonical_complexity_names_are_case_insensitive",
+    ) {
+        return;
+    }
+    let (_root, runtime) = test_runtime();
+    for (raw, expected) in [
+        (" LOW ", "low"),
+        ("Medium", "medium"),
+        ("HARD", "hard"),
+        ("XHard", "xhard"),
+        ("EaSy", "low"),
+    ] {
+        let result = run_tool(
+            &runtime,
+            "orbit.task.add",
+            serde_json::json!({
+                "title": format!("Complexity {raw}"),
+                "description": "Assess the work",
+                "complexity": raw,
+                "acceptance_criteria": ["Done"],
+                "workspace": runtime.base().paths().repo_root.to_string_lossy(),
+                "model": "codex"
+            }),
+        )
+        .unwrap();
+        assert_eq!(result["complexity"], expected, "{result}");
+    }
 }

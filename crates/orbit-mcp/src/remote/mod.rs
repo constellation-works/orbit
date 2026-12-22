@@ -6,7 +6,6 @@ mod proxy;
 mod ssh;
 mod surface;
 
-pub(crate) use self::discovery::workspace_for_discovery;
 pub use self::discovery::{
     FEDERATED_DESTINATION_WORKSPACE_LIST_TOOL, HostFacts, WORKSPACE_LIST_INCLUDE_CREWS,
     execute_discovery_tool, execute_federated_workspace_discovery, workspace_list_include_param,

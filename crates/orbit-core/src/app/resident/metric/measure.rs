@@ -13,6 +13,8 @@ use super::intervention::{self, Interventions};
 use super::report::MetricsReportKind;
 use super::{report, window};
 use crate::app::resident::due;
+use crate::app::resident::read::resident_view;
+use crate::app::run::activity_invocation_evidence;
 use crate::app::task;
 use crate::runtime::Run;
 use crate::runtime::Stored;
@@ -157,6 +159,7 @@ pub fn resident_metrics(
             &inputs,
             MetricsReportKind::Mandate,
         ));
+        totals.reversed_subjects.extend(inputs.reversed_subjects);
         totals.warning_actions += inputs.warning_actions;
         totals.warning_keys.extend(inputs.warning_keys);
         totals.cycles.extend(inputs.cycles);
@@ -296,8 +299,7 @@ fn measure_task(
             warning_actions += 1;
             warning_keys.insert(action.subject.clone());
         }
-        let evidence =
-            crate::app::run::activity_invocation_evidence(rt.stored(), &checkpoint.run_id)?;
+        let evidence = activity_invocation_evidence(rt.stored(), &checkpoint.run_id)?;
         let invocations: Vec<_> = evidence
             .iter()
             .filter(|row| matches!(row.activity_id.as_str(), "cycle" | "cycle_fallback"))
@@ -369,7 +371,7 @@ fn metrics_watched_tasks(
 ) -> Result<BTreeSet<String>, OrbitError> {
     // Watched tasks: the mandate's watch plus checkpoint action subjects.
     let mut watched: BTreeSet<String> = [task_id.to_string()].into_iter().collect();
-    if let Ok(view) = crate::app::resident::read::resident_view(rt, task.clone(), history)
+    if let Ok(view) = resident_view(rt, task.clone(), history)
         && let Ok(mandate) = &view.mandate
     {
         watched.extend(mandate.watch.tasks.iter().cloned());
@@ -442,19 +444,18 @@ fn measure_escalations(
     let (comments, timed_checkpoints) = records;
     let (span_start, span_end) = span;
     // --- Escalation load ------------------------------------------
-    let mut resident_request_ids: BTreeSet<String> = BTreeSet::new();
+    let mut resident_requests = BTreeSet::new();
     for (_, checkpoint) in timed_checkpoints {
         for request in &checkpoint.requests {
-            resident_request_ids.insert(request.decision_request.clone());
+            resident_requests.insert((request.task.clone(), request.decision_request.clone()));
         }
     }
     for comment in comments {
         if let Ok(ResidentComment::Request(request)) = ResidentComment::parse(&comment.message) {
-            resident_request_ids.insert(request.decision_request.clone());
+            resident_requests.insert((request.task, request.decision_request));
         }
     }
-    // Escalation tasks: tasks related to the assignment, plus every task
-    // a checkpoint or request record names.
+    // Agent requests on watched and related tasks count implicitly.
     let mut escalation_task_ids: BTreeSet<String> = watched.clone();
     for other in task::list_task_metadata(rt.stored())? {
         if other
@@ -465,19 +466,21 @@ fn measure_escalations(
             escalation_task_ids.insert(other.id.to_string());
         }
     }
-    for (_, checkpoint) in timed_checkpoints {
-        for request in &checkpoint.requests {
-            escalation_task_ids.insert(request.task.clone());
-        }
-    }
-    for id in &escalation_task_ids {
+    // Explicitly named holders are read for the named request only; their
+    // other agent requests do not become associated with this mandate.
+    let holder_ids: BTreeSet<_> = escalation_task_ids
+        .iter()
+        .cloned()
+        .chain(resident_requests.iter().map(|(task, _)| task.clone()))
+        .collect();
+    for id in &holder_ids {
         if id != task_id && !references.contains_key(id) {
             references.insert(id.clone(), metrics_reference(rt.stored(), id)?);
         }
     }
     let mut escalations: Vec<orbit_types::task::DecisionRequest> = Vec::new();
     let mut seen_requests: BTreeSet<String> = BTreeSet::new();
-    for id in &escalation_task_ids {
+    for id in &holder_ids {
         let requests = match references.get(id) {
             None | Some(MetricsReference::Local) => task::get_task_decision_requests(rt, id)?,
             // A foreign task's requests come from its owner-read record
@@ -488,7 +491,7 @@ fn measure_escalations(
             Some(MetricsReference::Unreachable { .. }) => continue,
         };
         for request in requests {
-            let resident_raised = resident_request_ids.contains(&request.id)
+            let resident_raised = resident_requests.contains(&(id.clone(), request.id.clone()))
                 || request.gate == orbit_types::task::DecisionGate::AgentRequest
                     && escalation_task_ids.contains(&request.task_id)
                     && request.task_id != task_id;
@@ -551,14 +554,18 @@ fn measure_reversals(
             continue;
         }
         let window_end = at + Duration::days(window::REVERSAL_WINDOW_DAYS);
-        for decision in &checkpoint.decisions {
+        let mut counted_decisions = BTreeSet::new();
+        for id in checkpoint.decisions.iter().map(|decision| &decision.id) {
+            if !counted_decisions.insert(id) {
+                continue;
+            }
             reversal_total += 1;
             let undone = answers.iter().any(|(answer_at, reverses)| {
-                reverses == &decision.id && *answer_at > at && *answer_at <= window_end
+                reverses == id && *answer_at > at && *answer_at <= window_end
             });
             if undone {
                 reversed += 1;
-                reversed_subjects.push(decision.id.clone());
+                reversed_subjects.push(id.clone());
             }
         }
         for action in &checkpoint.actions {
@@ -633,26 +640,29 @@ fn measure_recovery(
     let mut repeated_actions = 0usize;
     let mut ok_keys: BTreeSet<String> = BTreeSet::new();
     for (at, checkpoint) in timed_checkpoints {
+        let in_span = *at >= span_start && *at <= span_end;
+        let dead_prefix = checkpoint
+            .recovery_of
+            .as_ref()
+            .map(|dead| format!("resident:{task_id}:{dead}:"));
         for action in &checkpoint.actions {
-            if action.result == "ok" && !ok_keys.insert(action.key.clone()) {
-                repeated_actions += 1;
+            if action.result == "ok" {
+                let seen_before = !ok_keys.insert(action.key.clone());
+                // Recovery keys also carry ledger evidence when the dead
+                // checkpoint omitted the completed action.
+                let recovered = dead_prefix
+                    .as_ref()
+                    .is_some_and(|prefix| action.key.starts_with(prefix));
+                if in_span && (seen_before || recovered) {
+                    repeated_actions += 1;
+                }
             }
         }
-        if *at < span_start || *at > span_end {
-            continue;
-        }
-        if let Some(dead) = &checkpoint.recovery_of {
-            if let Some(recovery_start) = cycle_start.get(&checkpoint.cycle) {
-                recovery_slot_minutes += (*at - *recovery_start).num_seconds().max(0) as f64 / 60.0;
-            }
-            // A completed dead-cycle action run again (instead of the
-            // ledger's `already_done`) is a repeat.
-            let dead_prefix = format!("resident:{task_id}:{dead}:");
-            repeated_actions += checkpoint
-                .actions
-                .iter()
-                .filter(|action| action.result == "ok" && action.key.starts_with(&dead_prefix))
-                .count();
+        if in_span
+            && checkpoint.recovery_of.is_some()
+            && let Some(recovery_start) = cycle_start.get(&checkpoint.cycle)
+        {
+            recovery_slot_minutes += (*at - *recovery_start).num_seconds().max(0) as f64 / 60.0;
         }
     }
 

@@ -20,6 +20,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::task::{TaskDecision, TaskHistoryEntry};
+
 /// History event final recovery records, by `system`, beside the block it
 /// applies for a [`TransientInfrastructure`] failure. Its note is a
 /// [`TransientInfraBlock`].
@@ -155,7 +157,7 @@ impl TransientInfrastructure {
     }
 }
 
-/// The note of a [`TRANSIENT_INFRA_BLOCKED_EVENT`].
+/// The decision and legacy note of a [`TRANSIENT_INFRA_BLOCKED_EVENT`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TransientInfraBlock {
@@ -166,7 +168,22 @@ pub struct TransientInfraBlock {
     pub class: TransientInfrastructure,
 }
 
-/// The note of a [`TRANSIENT_INFRA_REQUEUED_EVENT`].
+impl TransientInfraBlock {
+    /// Read the decision, falling back to the note only for decisionless history.
+    #[must_use]
+    pub fn from_entry(entry: &TaskHistoryEntry) -> Option<Self> {
+        if entry.event != TRANSIENT_INFRA_BLOCKED_EVENT {
+            return None;
+        }
+        match &entry.decision {
+            Some(TaskDecision::TransientInfraBlock(record)) => Some(record.clone()),
+            Some(_) => None,
+            None => serde_json::from_str(entry.note.as_deref()?).ok(),
+        }
+    }
+}
+
+/// The decision and legacy note of a [`TRANSIENT_INFRA_REQUEUED_EVENT`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TransientInfraRequeue {
@@ -178,6 +195,21 @@ pub struct TransientInfraRequeue {
     /// bound counts requeues per publication.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pull_request: Option<String>,
+}
+
+impl TransientInfraRequeue {
+    /// Read the decision, falling back to the note only for decisionless history.
+    #[must_use]
+    pub fn from_entry(entry: &TaskHistoryEntry) -> Option<Self> {
+        if entry.event != TRANSIENT_INFRA_REQUEUED_EVENT {
+            return None;
+        }
+        match &entry.decision {
+            Some(TaskDecision::TransientInfraRequeue(record)) => Some(record.clone()),
+            Some(_) => None,
+            None => serde_json::from_str(entry.note.as_deref()?).ok(),
+        }
+    }
 }
 
 /// Whether deterministic delivery action `action` failed only because GitHub

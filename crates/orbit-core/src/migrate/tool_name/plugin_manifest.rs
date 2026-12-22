@@ -14,6 +14,7 @@ use super::plugin_manifest_publish_hook;
 use super::plugin_recovery;
 use super::{PLUGIN_TOOL_NAME_MIGRATION_MARKER, TOOL_NAME_MIGRATION_MARKER, ToolNameRewrite};
 use crate::runtime::Stored;
+use crate::runtime::plugin::grants::verify_install_path;
 
 /// The file and the row a failed plugin-manifest digest record has to reconcile.
 struct FailedPluginDigestRecord<'a> {
@@ -53,7 +54,7 @@ pub(crate) fn migrate_plugin_manifest_tool_names(
         .read()
         .and_then(|snapshot| snapshot.plugin().list())?
     {
-        if crate::runtime::plugin::grants::verify_install_path(&global_root, &installed).is_err() {
+        if verify_install_path(&global_root, &installed).is_err() {
             continue;
         }
         let path = Path::new(&installed.install_path).join(orbit_types::plugin::MANIFEST_FILE_NAME);

@@ -8,11 +8,15 @@ use orbit_types::workflow::{JobRunTrigger, RoutineTrigger};
 use serde_json::{Value, json};
 
 use crate::app::auto_task::AutoTaskToggleProfile;
+use crate::app::auto_task::{
+    auto_task_listing_state, auto_task_toggle_command, project_auto_task_listing_row,
+};
 use crate::app::routine::{
     FireField, RoutineField, checkout_routine_statuses, edit_checkout_routine_trigger,
     toggle_checkout_routine,
 };
 use crate::app::run::{JobCatalogFilter, PipelineSubmissionProfile};
+use crate::app::run::{list_job_catalog_with_last_run, submit_no_input_catalog_job_run};
 use crate::runtime::Run;
 use crate::runtime::audit::run_logs::bounded_redacted_text;
 
@@ -99,7 +103,7 @@ pub(super) fn read(
             load_errors=Some((listing.errors,listing.error_total));
             listing.rows
         }
-        "jobs"=>crate::app::run::list_job_catalog_with_last_run(
+        "jobs"=>list_job_catalog_with_last_run(
             runtime.host(),true,JobCatalogFilter::All)?
             .iter().map(|(j,last)|{
             let runnable=j.supports_no_input_submission();
@@ -144,12 +148,12 @@ fn auto_task_rows(
     coordination_refusal: Option<&str>,
 ) -> Result<AutoTaskProjection, OrbitError> {
     use crate::app::auto_task::AutoTaskListingProfile;
-    let listing = crate::app::auto_task::auto_task_listing_state(runtime.host(), true, Utc::now())?;
+    let listing = auto_task_listing_state(runtime.host(), true, Utc::now())?;
     let rows = listing
         .rows
         .iter()
         .map(|row| {
-            crate::app::auto_task::project_auto_task_listing_row(
+            project_auto_task_listing_row(
                 runtime,
                 row,
                 AutoTaskListingProfile::BoundedMcp {
@@ -251,23 +255,13 @@ pub(in crate::adapter::tool_host) fn control(
             let profile = AutoTaskToggleProfile::Checked {
                 expected_enabled: boolean(&input, "expected_enabled")?,
             };
-            let d = crate::app::auto_task::auto_task_toggle_command(
-                runtime,
-                &name,
-                boolean(&input, "enabled")?,
-                profile,
-            )?
-            .into_definition(&name)?;
+            let d = auto_task_toggle_command(runtime, &name, boolean(&input, "enabled")?, profile)?
+                .into_definition(&name)?;
             json!({"enabled":d.enabled,
                 "effective_enabled":crate::app::automation::auto_task_enabled(runtime.base(), &d)})
         }
         ("job", "run") => {
-            let r = crate::app::run::submit_no_input_catalog_job_run(
-                runtime,
-                &name,
-                Some("desktop"),
-                trigger,
-            )?;
+            let r = submit_no_input_catalog_job_run(runtime, &name, Some("desktop"), trigger)?;
             Value::Object(r.receipt(PipelineSubmissionProfile::Compact).fields())
         }
         _ => unreachable!(),

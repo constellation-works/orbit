@@ -236,7 +236,7 @@ macro_rules! assemble_config_settings {
     },
     pr_missing_required_section: MissingSectionPolicy => String {
         key: "pr.missing_required_section", value_type: "string",
-        description: "What happens when a required pull request section is unfilled.",
+        description: "What happens when a required pull request section or field is unfilled.",
         section: ConfigSection::Delivery, order: 174,
         tier: ConfigKeyTier::Advanced,
         allowed: one_of(MissingSectionPolicy::VALUES),
@@ -245,6 +245,14 @@ macro_rules! assemble_config_settings {
             resolve_choice(raw, "draft", "pr.missing_required_section")
                 .map(|value| MissingSectionPolicy::parse(&value).unwrap_or_default())
         },
+    },
+    pr_required_fields: Vec<String> => Vec<String> {
+        key: "pr.required_fields", value_type: "array<string>",
+        description: "Line-oriented pull request body field keys (`Key: value`) required before \
+            ready publication.",
+        section: ConfigSection::Delivery, order: 175,
+        tier: ConfigKeyTier::Advanced,
+        resolve: |raw: Option<Vec<String>>| resolve_required_fields(raw, "pr.required_fields"),
     },
     pr_labels: Vec<String> => Vec<String> {
         key: "pr.labels", value_type: "array<string>",
@@ -289,6 +297,42 @@ macro_rules! assemble_config_settings {
         section: ConfigSection::Delivery, order: 182,
         tier: ConfigKeyTier::Advanced,
         resolve: |raw: Option<String>| resolve_text_template(raw, "commit.body_template"),
+    },
+    commit_implementer_email: Option<String> => String {
+        key: "commit.implementer_email", value_type: "string",
+        description: "Git email address for implementer commits and co-author trailers. \
+            Unset uses implementer@orbit.invalid.",
+        section: ConfigSection::Delivery, order: 183,
+        tier: ConfigKeyTier::Advanced,
+        allowed: format("a bare email address"),
+        resolve: |raw: Option<String>| resolve_commit_email(raw, "commit.implementer_email"),
+    },
+    commit_reviewer_email: Option<String> => String {
+        key: "commit.reviewer_email", value_type: "string",
+        description: "Git email address for reviewer repair commits. \
+            Unset uses reviewer@orbit.invalid.",
+        section: ConfigSection::Delivery, order: 184,
+        tier: ConfigKeyTier::Advanced,
+        allowed: format("a bare email address"),
+        resolve: |raw: Option<String>| resolve_commit_email(raw, "commit.reviewer_email"),
+    },
+    commit_recovery_email: Option<String> => String {
+        key: "commit.recovery_email", value_type: "string",
+        description: "Git email address for step-recovery commits. \
+            Unset uses recovery@orbit.invalid.",
+        section: ConfigSection::Delivery, order: 185,
+        tier: ConfigKeyTier::Advanced,
+        allowed: format("a bare email address"),
+        resolve: |raw: Option<String>| resolve_commit_email(raw, "commit.recovery_email"),
+    },
+    commit_committer_email: Option<String> => String {
+        key: "commit.committer_email", value_type: "string",
+        description: "Git email address for Orbit's committer role, including Orbit-authored \
+            fallback commits. Unset uses orbit@orbit.invalid.",
+        section: ConfigSection::Delivery, order: 186,
+        tier: ConfigKeyTier::Advanced,
+        allowed: format("a bare email address"),
+        resolve: |raw: Option<String>| resolve_commit_email(raw, "commit.committer_email"),
     },
     branch_name_template: Option<String> => String {
         key: "branch.name_template", value_type: "string",

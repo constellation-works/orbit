@@ -4,7 +4,6 @@ use orbit_common::governance::agents::AgentsVerb;
 use orbit_common::governance::auto_task::AutoTaskVerb;
 use orbit_common::governance::automation::AutomationVerb;
 use orbit_common::governance::codebase::CodebaseVerb;
-use orbit_common::governance::decision::DecisionVerb;
 use orbit_common::governance::drain::DrainVerb;
 use orbit_common::governance::friction::FrictionVerb;
 use orbit_common::governance::operation::OperationVerb;
@@ -12,18 +11,25 @@ use orbit_common::governance::search::SearchVerb;
 use orbit_common::governance::task::{TASK_CLI_OPTIONS_PARAM, TaskVerb};
 use orbit_common::governance::workflow::WorkflowVerb;
 use orbit_common::governance::workspace_claim::WorkspaceClaimVerb;
-use orbit_common::{ClaimRefusalKind, DecisionRefusalCode, OrbitError};
+use orbit_common::{ClaimRefusalKind, OrbitError};
 use orbit_store::contract::{
-    ClaimEvidence, ClaimInvocation, ClaimMutation, ClaimRun, ClaimSteeringRecord, ClaimWorkerUpdate,
+    AUDIT_CALL_KEY_ORIGIN_CLAIM, AuditCallScope, ClaimEvidence, ClaimInvocation, ClaimMutation,
+    ClaimRun, ClaimSteeringRecord, ClaimWorkerUpdate,
 };
 use orbit_tools::OrbitBuiltinAction;
 use orbit_types::tool::{ToolSessionContext, WorkerInvocation};
 use serde_json::Value;
 
+use crate::adapter::command::call_claim_answer;
+use crate::app::friction::{add_params, resolve_applicability, submitted_record_json};
+use crate::app::run::get_job_run_backend;
 use crate::app::task;
+use crate::app::task::pilot::get_task_pilot_comments;
+use crate::app::task::{admit_agent_artifact, parse_artifacts, serialize_task};
 use crate::runtime::Host;
 use crate::runtime::Run;
 use crate::runtime::Stored;
+use crate::runtime::stored::friction::store_for;
 
 /// How a claimed worker's call crosses the owner boundary. One exhaustive
 /// classification, so a new tool family or verb must be placed here before the
@@ -165,16 +171,6 @@ pub(crate) fn execute(
     action: OrbitBuiltinAction,
     input: &Value,
 ) -> Result<Option<Value>, OrbitError> {
-    if matches!(
-        action,
-        OrbitBuiltinAction::Decision(DecisionVerb::PluginRaise)
-    ) && session.worker_invocation.is_some()
-    {
-        return Err(OrbitError::decision_refused(
-            DecisionRefusalCode::HostNotOwner,
-            "a claimed worker cannot raise a plugin decision request",
-        ));
-    }
     let Some(route) = worker_route(action) else {
         return Ok(None);
     };
@@ -237,11 +233,11 @@ fn worker_friction_add(
     binding.validate_arguments(input)?;
     let parsed = FrictionVerb::Add.spec().parse_input(input.clone())?;
     let model = claimed_friction_model(runtime.host(), binding);
-    let (mut params, substitutions) = crate::app::friction::add_params(&parsed, Some(model))?;
+    let (mut params, substitutions) = add_params(&parsed, Some(model))?;
     params.actor = task::record_actor::write_provenance(runtime.base().actor_label()).actor;
     params.during_task = Some(binding.task_id.clone());
-    let taxonomy = crate::runtime::stored::friction::store_for(runtime.stored())?.tags()?;
-    crate::app::friction::resolve_applicability(runtime.stored(), &mut params, &taxonomy)?;
+    let taxonomy = store_for(runtime.stored())?.tags()?;
+    resolve_applicability(runtime.stored(), &mut params, &taxonomy)?;
     params.tags = orbit_common::governance::friction::normalize_friction_tags(
         params.tags,
         &taxonomy.into_iter().collect(),
@@ -276,8 +272,7 @@ fn claimed_friction_model(runtime: &Host, binding: &WorkerInvocation) -> String 
     let bound_run_is_local = runtime.stored().automation_machine_identity()
         == Some(binding.execution.machine_id.as_str());
     if bound_run_is_local
-        && let Ok(Some(run)) =
-            crate::app::run::get_job_run_backend(runtime.stored(), &binding.bound_run_id)
+        && let Ok(Some(run)) = get_job_run_backend(runtime.stored(), &binding.bound_run_id)
         && let Some(model) = run.crew_model.as_deref().and_then(trimmed)
     {
         return model;
@@ -407,7 +402,7 @@ fn worker_read(
             if input["pilot_artifacts"] == true && id == binding.task_id {
                 task::get_task_comments(runtime, id)?
             } else {
-                crate::app::task::pilot::get_task_pilot_comments(runtime, id)?
+                get_task_pilot_comments(runtime, id)?
             },
         ),
         "history" => serde_json::to_value(task::get_task_history(runtime, id)?),
@@ -422,6 +417,30 @@ fn worker_read(
                 ));
             }
             serde_json::to_value(task::worker_claim_steering(runtime, &worker_auth(binding))?)
+        }
+        // What became of a call this worker's host delivered with a key: the
+        // owner's claim of it under this binding's run and workspace, `null`
+        // when it holds none.
+        "call_state" => {
+            let key = input
+                .get("key")
+                .and_then(Value::as_str)
+                .filter(|key| orbit_types::tool::is_call_key(key))
+                .ok_or_else(|| {
+                    OrbitError::InvalidInput("a call state read needs a well-formed key".into())
+                })?;
+            let scope = AuditCallScope {
+                origin: AUDIT_CALL_KEY_ORIGIN_CLAIM.to_string(),
+                run_id: binding.bound_run_id.clone(),
+                workspace_id: binding.owner_workspace_id.clone(),
+            };
+            let claim = runtime
+                .stores()
+                .host_store()
+                .read()?
+                .audit_call_key()
+                .get(&scope, key)?;
+            return Ok(claim.as_ref().map_or(Value::Null, call_claim_answer));
         }
         "dependency" => match task::resolve_dependency_task(runtime, id)? {
             orbit_store::RegisteredTaskResolution::Resolved(task) => {
@@ -545,14 +564,14 @@ fn worker_update(
             "fields",
         ],
     )?;
-    let mut artifacts = crate::app::task::parse_artifacts(input)?;
+    let mut artifacts = parse_artifacts(input)?;
     // A worker on its owner's machine reaches this boundary in
     // process, past any broker, so the reserved review namespace is
     // enforced here for every route. Only the host's own channel —
     // the review gate writing its records — is the system writer.
     if !session.worker_host_call {
         for artifact in &mut artifacts {
-            crate::app::task::admit_agent_artifact(artifact)?;
+            admit_agent_artifact(artifact)?;
         }
     }
     // The claim receipt can replay after another write to the same path.
@@ -674,17 +693,12 @@ fn apply(
     let result =
         task::mutate_execution_claim(runtime.host(), Some(&auth), &mutation_id, &mutation)?;
     if let Some(record) = result.friction {
-        let store = crate::runtime::stored::friction::store_for(runtime.stored())?;
+        let store = store_for(runtime.stored())?;
         let stored = store.show(&record.id)?.ok_or_else(|| {
             OrbitError::not_found(orbit_common::NotFoundKind::Friction, &record.id)
         })?;
-        return crate::app::friction::submitted_record_json(
-            runtime.stored(),
-            &store,
-            stored,
-            friction_tag_substitutions,
-        );
+        return submitted_record_json(runtime.stored(), &store, stored, friction_tag_substitutions);
     }
     let task = task::get_task(runtime.stored(), &binding.task_id)?;
-    crate::app::task::serialize_task(runtime, &task)
+    serialize_task(runtime, &task)
 }

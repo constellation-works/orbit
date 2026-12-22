@@ -10,12 +10,17 @@ use std::cell::OnceCell;
 use std::collections::BTreeSet;
 
 use super::refresh::{
-    BlockedRecoveryContext, Candidate, DeliveryLanding, RevokedHandoff, delivery_target_branch,
-    released_claim_pull_requests_with_claims,
+    BlockedRecoveryContext, Candidate, DeliveryLanding, Replacement, RevokedHandoff,
+    delivery_target_branch, released_claim_pull_requests_with_claims,
 };
+use crate::app::port;
+use crate::app::port::TaskReview;
 use crate::app::task;
+use crate::app::task::ensure_post_deploy_criteria_met;
+use crate::app::task::external_merge::manual_link;
 use crate::app::task::external_merge::model::BacklogDelivery;
 use crate::app::task::external_merge::persistence::owner_publication_revision;
+use crate::app::task::external_merge::refusal::refused;
 use crate::app::task::external_merge::refusal::{
     MergeSettlementRefusal, MergeSettlementRefusalCode, SweepMergeError,
 };
@@ -119,7 +124,7 @@ pub(in crate::app::task::external_merge) fn delivery_merge_checked(
     authors: &OnceCell<Vec<String>>,
 ) -> Result<Option<DeliveryLanding>, SweepMergeError> {
     let task = &candidate.task;
-    let recorded = candidate.pr_numbers();
+    let recorded = candidate.settlement_pr_numbers();
     let mut matching = merged
         .iter()
         .filter(|merged| recorded.contains(&merged.pull.number))
@@ -127,37 +132,41 @@ pub(in crate::app::task::external_merge) fn delivery_merge_checked(
     if matching.peek().is_none() {
         return Ok(None);
     }
+    if let Some(linked) = &candidate.manual_link {
+        // The operator's link is the only proof a hand-opened pull request
+        // has: it never falls through to the delivery-identity match.
+        return manual_link::linked_delivery_merge(&task.id, linked, matching);
+    }
     if matches!(
         candidate.backlog_delivery,
         Some(BacklogDelivery::OwnerPublication(_))
     ) {
         let task = task::get_task(rt.stored(), &task.id)?;
-        let Some(owner_revision) = owner_publication_revision(rt, &task)? else {
+        let Some(owner_revision) = owner_publication_revision(rt, &task, None)? else {
             return Ok(None);
         };
-        let proof = crate::app::port::TaskJob(rt).stopped_publication_identity(&task)?;
+        let Some(proof) = port::TaskJob(rt).stopped_publication_identity(&task)? else {
+            return Ok(None);
+        };
         return Ok(matching
-            .find(|merged| {
-                proof
-                    .as_ref()
-                    .is_some_and(|proof| proof.matches_exact_merge(merged))
-            })
-            .cloned()
+            .find(|merged| proof.matches_exact_merge(merged))
             .map(|merged| DeliveryLanding {
-                merged,
                 owner_revision: Some(owner_revision),
-                refreshed_from: None,
+                replacement: proof.replaced_head.map(|recorded| Replacement {
+                    recorded,
+                    publisher: proof.publisher,
+                    base_sha: proof.base_sha,
+                    review: None,
+                }),
+                ..DeliveryLanding::exact(merged.clone())
             }));
     }
     if candidate.revoked.is_none()
         && candidate.backlog_delivery.is_none()
-        && let Some(proof) = crate::app::port::TaskJob(rt).stopped_publication_identity(task)?
+        && let Some(proof) = port::TaskJob(rt).stopped_publication_identity(task)?
     {
         let number = proof.number.parse::<u64>().map_err(|_| {
-            SweepMergeError::other(crate::app::task::external_merge::refusal::refused(
-                &task.id,
-                "publication PR number is invalid",
-            ))
+            SweepMergeError::other(refused(&task.id, "publication PR number is invalid"))
         })?;
         let Some(merged) = matching.find(|merged| {
             merged.pull.number == number
@@ -169,19 +178,11 @@ pub(in crate::app::task::external_merge) fn delivery_merge_checked(
         if merged.base_branch != proof.base_branch {
             return Err(wrong_target_refusal(&task.id, merged, &proof.base_branch));
         }
-        if merged.head_sha == proof.head {
-            return Ok(Some(DeliveryLanding::exact(merged.clone())));
+        let mut landing = DeliveryLanding::exact(merged.clone());
+        if merged.head_sha == proof.head && proof.replaced_head.is_none() {
+            return Ok(Some(landing));
         }
-        let reviewed = crate::app::port::TaskReview(rt).accepted_review_candidate(task)?;
-        if reviewed.as_deref() == Some(&merged.head_sha) {
-            return Ok(Some(DeliveryLanding::exact(merged.clone())));
-        }
-        // A base refresh (such as the forge's branch update) is measured
-        // from the review's authenticated final candidate when one exists,
-        // else from the published head. It settles only when every added
-        // commit is a clean merge of target-branch commits. When that
-        // candidate does not verify, the published head is tried alone.
-        let refresh_from = reviewed.as_deref().unwrap_or(&proof.head);
+        let revision = owner_publication_revision(rt, task, Some(&proof.publisher))?;
         let verify = |head: &str| {
             orbit_engine::verify_merged_base_refresh(
                 rt.base().env(),
@@ -196,36 +197,51 @@ pub(in crate::app::task::external_merge) fn delivery_merge_checked(
                 },
             )
         };
-        return match verify(refresh_from)
-            .map(|()| refresh_from)
-            .or_else(|error| {
-                if refresh_from != proof.head {
-                    verify(&proof.head).map(|()| proof.head.as_str())
-                } else {
-                    Err(error)
-                }
-            }) {
-            Ok(verified_from) => Ok(Some(DeliveryLanding {
-                merged: merged.clone(),
-                owner_revision: None,
-                refreshed_from: Some(verified_from.to_string()),
-            })),
-            Err(error) => {
-                let reason = format!(
-                    "pull request #{number} merged, but its refreshed head could not be verified: {error}"
-                );
-                Err(SweepMergeError::refused(
-                    &task.id,
-                    MergeSettlementRefusal {
-                        code: MergeSettlementRefusalCode::UnverifiedMergedHead,
-                        pull_request: number,
-                        head_sha: merged.head_sha.clone(),
-                        merge_commit: Some(merged.merge_commit.clone()),
-                        reason,
-                    },
-                ))
+        // Prefer the authenticated publication. A clean refresh needs no
+        // review exception, even when an unrelated certificate exists.
+        let mut review = None;
+        if merged.head_sha != proof.head {
+            let mut from = proof.head.as_str();
+            if let Err(error) = verify(from) {
+                review = TaskReview(rt)
+                    .accepted_review_candidate(task, &proof)?
+                    .map(Box::new);
+                let Some(cert) = review.as_ref().filter(|cert| {
+                    // An older verdict cannot roll back a later push.
+                    (proof.replaced_head.is_none() || cert.reviewed_candidate.commit == proof.head)
+                        && (cert.final_candidate.commit == merged.head_sha
+                            || verify(&cert.final_candidate.commit).is_ok())
+                }) else {
+                    return Err(unverified_head(task, merged, &proof.head, error));
+                };
+                from = &cert.final_candidate.commit;
             }
-        };
+            if from != merged.head_sha {
+                landing.refreshed_from = Some(from.to_owned());
+            }
+        }
+        if review.is_some() || proof.replaced_head.is_some() {
+            let Some(revision) = revision else {
+                return Err(unverified_head(
+                    task,
+                    merged,
+                    &proof.head,
+                    "the publication run is no longer current",
+                ));
+            };
+            landing.owner_revision = Some(revision);
+            landing.replacement = Some(Replacement {
+                recorded: if review.is_some() {
+                    proof.head
+                } else {
+                    proof.replaced_head.unwrap_or(proof.head)
+                },
+                publisher: proof.publisher,
+                base_sha: proof.base_sha,
+                review,
+            });
+        }
+        return Ok(Some(landing));
     }
     if candidate.interrupted_completion {
         let reason = "the interrupted run's publication could not be authenticated".to_string();
@@ -240,9 +256,7 @@ pub(in crate::app::task::external_merge) fn delivery_merge_checked(
                     reason,
                 },
             ),
-            None => SweepMergeError::other(crate::app::task::external_merge::refusal::refused(
-                &task.id, &reason,
-            )),
+            None => SweepMergeError::other(refused(&task.id, &reason)),
         });
     }
     let identified: Vec<_> = matching
@@ -298,6 +312,31 @@ pub(in crate::app::task::external_merge) fn delivery_merge_checked(
     Ok(None)
 }
 
+fn unverified_head(
+    task: &Task,
+    merged: &MergedPullRequest,
+    recorded: &str,
+    error: impl std::fmt::Display,
+) -> SweepMergeError {
+    let number = merged.pull.number;
+    SweepMergeError::refused(
+        &task.id,
+        MergeSettlementRefusal {
+            code: MergeSettlementRefusalCode::UnverifiedMergedHead,
+            pull_request: number,
+            head_sha: merged.head_sha.clone(),
+            merge_commit: Some(merged.merge_commit.clone()),
+            reason: format!(
+                "pull request #{number} merged, but its refreshed head could not be verified (published {recorded}, observed {}). {error}. \
+                 Verify an authenticated successor publication or an accepted final review for this run and exact head, \
+                 then confirm passing required checks on that head before retrying `orbit task settle-merged {}`. \
+                 If proof is missing, keep the task open for operator review.",
+                merged.head_sha, task.id
+            ),
+        },
+    )
+}
+
 fn wrong_target_refusal(
     task_id: &str,
     merged: &MergedPullRequest,
@@ -328,19 +367,11 @@ fn wrong_target_refusal(
 /// refresh of either that candidate or the published head.
 pub(in crate::app::task::external_merge) fn stopped_publication_mismatch(
     rt: &Run,
-    candidate: &Candidate,
+    proof: &task::NativePublicationIdentity,
     pull: &ForgePullRequest,
     base_branch: Option<&str>,
     head_sha: &str,
-) -> Result<Option<String>, OrbitError> {
-    if candidate.revoked.is_some() || candidate.backlog_delivery.is_some() {
-        return Ok(None);
-    }
-    let Some(proof) =
-        crate::app::port::TaskJob(rt).stopped_publication_identity(&candidate.task)?
-    else {
-        return Ok(None);
-    };
+) -> Option<String> {
     let mut differs = Vec::new();
     if proof.number != pull.number.to_string() {
         differs.push(format!(
@@ -366,7 +397,11 @@ pub(in crate::app::task::external_merge) fn stopped_publication_mismatch(
         )
         .is_err()
     {
-        differs.push(format!("head {head_sha} (published {})", proof.head));
+        differs.push(format!(
+            "head {head_sha} (published {}). Keep the PR open. Have Orbit review and \
+             publish the resolved head and wait for its required checks to pass before merging",
+            proof.head
+        ));
     }
     if base_branch != Some(proof.base_branch.as_str()) {
         differs.push(format!(
@@ -375,7 +410,7 @@ pub(in crate::app::task::external_merge) fn stopped_publication_mismatch(
             proof.base_branch
         ));
     }
-    Ok((!differs.is_empty()).then(|| differs.join(", ")))
+    (!differs.is_empty()).then(|| differs.join(", "))
 }
 
 /// Why a delivered task stays in its status though its pull request merged,
@@ -417,7 +452,7 @@ pub(in crate::app::task::external_merge) fn settlement_hold_detail(
             });
         }
     };
-    if let Err(error) = crate::app::task::ensure_post_deploy_criteria_met(rt.stored(), &task) {
+    if let Err(error) = ensure_post_deploy_criteria_met(rt.stored(), &task) {
         return Some(SettlementHold {
             code: MergeSettlementRefusalCode::SettlementRefused,
             message: error.to_string(),
@@ -468,7 +503,7 @@ pub(in crate::app::task::external_merge) fn settlement_hold_detail(
         && revoked.is_none()
         && !UnmetCriteriaReport::has_completion_hold(&history)
         && matches!(
-            crate::app::port::TaskJob(rt).delivery_run_authorized_completion(task_id),
+            port::TaskJob(rt).delivery_run_authorized_completion(task_id),
             Ok(false)
         );
     (!operator_merged).then_some(SettlementHold {
@@ -517,6 +552,16 @@ fn blocked_unmet_criteria_remedy(task_id: &str, context: &BlockedRecoveryContext
         ),
     };
     format!("{in_progress_remedy} or {backlog_remedy}")
+}
+
+/// [`unmet_criteria_hold`] for `task`, whose stopped or revoked `handoff` still
+/// holds its claim, before any landing evidence is observed.
+pub(in crate::app::task::external_merge) fn handed_off_criteria_hold(
+    history: &[TaskHistoryEntry],
+    task: &Task,
+    handoff: &RevokedHandoff,
+) -> Option<String> {
+    unmet_criteria_hold(history, &task.id, task.status, Some(handoff), None, &[])
 }
 
 /// Why the newest unmet-criteria report holds settlement, or `None` when it

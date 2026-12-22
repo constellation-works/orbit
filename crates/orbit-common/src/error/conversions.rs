@@ -12,12 +12,13 @@ use orbit_types::workflow::{
 };
 
 use super::OrbitError;
+use crate::error::FileLockTimeout;
 
 impl From<std::io::Error> for OrbitError {
     fn from(err: std::io::Error) -> Self {
         if let Some(timeout) = err
             .get_ref()
-            .and_then(|source| source.downcast_ref::<crate::fs::io::FileLockTimeout>())
+            .and_then(|source| source.downcast_ref::<FileLockTimeout>())
         {
             return OrbitError::FileLockTimeout(Box::new(timeout.clone()));
         }

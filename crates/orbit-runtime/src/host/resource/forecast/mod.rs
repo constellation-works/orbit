@@ -1,15 +1,17 @@
 //! The host load forecast every admitter on the host decides against, and the
 //! host admission lock that serializes those decisions.
 //!
-//! For CPU and memory separately, over minutes `t = 0 … H` from now:
+//! For CPU, over minutes `t = 0 … H` from now:
 //!
 //! ```text
 //! F(t) = B + Σ running i: P_i(a_i + t) · alive_i(a_i + t) / alive_i(a_i)
 //!          + Σ reservations r: P_r(a_r + t) · alive_r(a_r + t) / alive_r(a_r)
 //! ```
 //!
-//! For memory the sum over profiled deliveries is not a sum of their 90th
-//! percentiles but a high quantile of their summed memory (`memory.rs`).
+//! The linear sum above is the CPU forecast only. For memory the forecast is
+//! a normal-model estimate of the profiled deliveries' summed memory,
+//! clamped between the maximum and sum of their survival-weighted profile
+//! p90s, with flat memory added afterward (`memory.rs`).
 //!
 //! - **Running deliveries** are every workspace's live delivery runs, grouped
 //!   per task. `a_i` is the whole minutes since the delivery was admitted. A
@@ -201,3 +203,6 @@ pub struct ForecastDecision<T> {
 pub fn pending_pull_reservation_id(request_id: &str) -> String {
     format!("{PENDING_PULL_PREFIX}{request_id}")
 }
+
+#[cfg(test)]
+mod tests;

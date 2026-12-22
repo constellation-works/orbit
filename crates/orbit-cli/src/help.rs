@@ -169,19 +169,20 @@ const TASK_BUNDLES: &[GroupedRow] = &[
 ];
 
 const ROOT_SETUP: &[GroupedRow] = &[
-    ("init", "Initialize the global Orbit root (~/.orbit)"),
-    ("workspace", "Manage workspaces"),
+    ("init", "Set up Orbit: create its root directory (~/.orbit)"),
+    (
+        "update",
+        "Install an Orbit release and bring its files up to date",
+    ),
     ("config", "Show or update Orbit configuration"),
+    ("workspace", "Manage workspaces"),
     ("host", "Register and inspect remote Orbit hosts"),
     ("plugin", "Install and manage Orbit plugins"),
     (
         "migrate",
         "Apply or inspect pending .orbit layout/schema migrations",
     ),
-    (
-        "update",
-        "Install a published Orbit release and converge to it",
-    ),
+    ("completions", "Print shell completions"),
 ];
 
 const ROOT_WORK: &[GroupedRow] = &[
@@ -253,7 +254,6 @@ const ROOT_ADVANCED: &[GroupedRow] = &[
         "act",
         "Check command lines against the pre-approved act entries",
     ),
-    ("consensus", "Inspect resident consensus and name a leader"),
     (
         "decision",
         "List, show and answer human decision requests on held work",

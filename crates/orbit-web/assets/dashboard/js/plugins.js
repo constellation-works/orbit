@@ -8,11 +8,21 @@
 // script or event handlers. Declared pages render in their own sandboxed frame
 // via `plugin-page.js`.
 
-import { el, fetchJson, getWorkspace, getWorkspaceRevision, hostWriteRefusal, isAggregateView, isHttpUrl, onWorkspaceChange, postJson, renderPanelPlaceholder, requestPanel, syncNodes } from './common.js';
+import { el, fetchJson, getWorkspace, getWorkspaceRevision, hostWriteRefusal, isAggregateView, isHttpUrl, onWorkspaceChange, pinnedInfoHint, postJson, renderPanelPlaceholder, requestPanel, syncNodes } from './common.js';
 import { renderMarkdown } from './markdown.js';
 import { buildPluginPageHash, getActivePluginPage, updatePluginPageCatalog } from './plugin-page.js';
 
 const $ = (id) => document.getElementById(id);
+
+const PLUGINS_EXPLAINER = "Installed on this machine, with the panels and pages each plugin's manifest declares. Operator sessions can enable or disable a plugin for this host or workspace. Installing, upgrading and editing grants stay on the CLI (orbit plugin).";
+
+function ensurePluginsHint() {
+  const title = $('plugins-title');
+  if (!title || document.getElementById('plugins-explainer-hint')) return;
+  const hint = pinnedInfoHint(PLUGINS_EXPLAINER, { id: 'plugins-explainer-text', label: 'About plugins' });
+  hint.id = 'plugins-explainer-hint';
+  title.appendChild(hint);
+}
 
 // Last good panel read for this workspace visit, keyed
 // `<revision>\0<ns>/<id>`. A 30 s refresh repaints that read instead of
@@ -524,6 +534,7 @@ onWorkspaceChange(() => {
 });
 
 export async function fetchAndRenderPlugins() {
+  ensurePluginsHint();
   const revision = getWorkspaceRevision();
   if (isAggregateView()) {
     renderPanelPlaceholder('plugins-body');

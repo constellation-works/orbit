@@ -7,12 +7,13 @@
 //! human-crew task. Answering is
 //! the operator's: its operation carries no MCP scope and the noun registers
 //! tool-only operations inactive, so no agent session can answer a request
-//! through the public tool surface. Resident cycles reach triage and peer
-//! answers through their broker. The bare CLI applies the answer in core as the
-//! human writer. Submitting is a registered channel's: `orbit.decision.submit`
-//! is a governed operation whose handler verifies the channel binding and
-//! the per-request token in core before applying through the same human
-//! funnel; agent sessions and unregistered callers are refused. The digest
+//! through the public tool surface. Resident cycles reach triage answers, and
+//! act council members their ballots, through their broker. The bare CLI
+//! applies the answer in core as the human writer. Submitting is a
+//! registered channel's: `orbit.decision.submit` is a governed operation
+//! whose handler verifies the channel binding and the per-request token in
+//! core before applying through the same human funnel; agent sessions and
+//! unregistered callers are refused. The digest
 //! is the same channel's raising call: `orbit.decision.digest` is governed
 //! the same way, raises the approval requests proposed and review tasks
 //! are missing, and returns them beside the requests nearing expiry.
@@ -24,8 +25,8 @@ use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
 
 use crate::governance::operation::{
     CliArgKind, CliGroup, CliHelp, Effect, EnumValue, NounSpec, OperationSpec, ParamSpec,
-    ParamType, ToolOnlyRegistration, UnknownFields, both, free_text, mcp_only, operation_registry,
-    required,
+    ParamType, RetiredField, ToolOnlyRegistration, UnknownFields, both, free_text, mcp_only,
+    operation_registry, required,
 };
 
 /// The decision noun's shared declaration.
@@ -55,8 +56,8 @@ const GATES: &[EnumValue] = &[
     EnumValue::plain("act_request"),
     EnumValue::plain("agent_request"),
     EnumValue::plain("block_triage"),
-    EnumValue::plain("consensus_call"),
-    EnumValue::plain("consensus_decision"),
+    EnumValue::helped("consensus_call", "Retired (history only)"),
+    EnumValue::helped("consensus_decision", "Retired (history only)"),
     EnumValue::plain("model_answer_review"),
     EnumValue::plain("pilot_admission"),
     EnumValue::plain("plugin_request"),
@@ -189,17 +190,22 @@ const SHOW: OperationSpec<DecisionVerb> = OperationSpec {
     ),
 };
 
-const RAISE_PARAMS: &[ParamSpec] = &[
-    mcp_only(
+/// What a raise sends instead of the fields resident consensus took.
+const RAISE_RETIRED: &[RetiredField] = &[
+    RetiredField::no_longer_accepts(
         "gate",
-        ParamType::EnumList(GATES),
-        "Gate (consensus_decision for a seated cycle).",
+        "a raise is an agent request; put a call to approve in the recommended option's `acts`",
     ),
-    mcp_only(
-        "tags",
-        ParamType::StringList,
-        "Decision tags ([] = leader).",
-    ),
+    RetiredField::no_longer_accepts("tags", "raise the request without decision tags"),
+];
+
+/// What an answer sends instead of the fields resident consensus took.
+const ANSWER_RETIRED: &[RetiredField] = &[
+    RetiredField::no_longer_accepts("term", "answer the request without a leader term"),
+    RetiredField::no_longer_accepts("add_tag", "answer the request without decision tags"),
+];
+
+const RAISE_PARAMS: &[ParamSpec] = &[
     both(
         "task_id",
         ParamType::String,
@@ -241,16 +247,15 @@ const RAISE: OperationSpec<DecisionVerb> = OperationSpec {
     verb: DecisionVerb::Raise,
     cli_path: &["raise"],
     tool_name: "orbit.decision.raise",
-    tool_description: "Raise a multiple-choice request on a human-crew task. \
-        Use gate=consensus_decision \
-        with a seated cycle's own task and optional decision tags. \
+    tool_description: "Raise a multiple-choice request on a human-crew task, or a call \
+        to approve as an act on the recommended option. \
         See the installed Orbit skill for limits.",
     cli_about: "Raise a multiple-choice decision request on a human-crew task",
     cli_help: CliHelp::NONE,
     effect: Effect::Write,
     params: &[RAISE_PARAMS],
     at_least_one_of: &[],
-    retired_fields: &[],
+    retired_fields: RAISE_RETIRED,
     unknown_fields: UnknownFields::Refuse,
     additional_properties: true,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
@@ -259,19 +264,9 @@ const RAISE: OperationSpec<DecisionVerb> = OperationSpec {
 
 const ANSWER_PARAMS: &[ParamSpec] = &[
     mcp_only(
-        "term",
-        ParamType::UnsignedInteger,
-        "Current leader term shown on the addressed request.",
-    ),
-    mcp_only(
         "checked",
         ParamType::Array,
-        "Records opened by a peer reader as {id, confirmed} objects.",
-    ),
-    mcp_only(
-        "add_tag",
-        ParamType::String,
-        "Configured tag to add to a consensus_decision with answer=add_tag. Elections take no tags; add_tag on an election is refused with consensus_tag_refused. Include term for a leader request.",
+        "Records a council member opened, as {id, confirmed} objects.",
     ),
     required(both(
         "answer",
@@ -293,14 +288,14 @@ const ANSWER: OperationSpec<DecisionVerb> = OperationSpec {
     verb: DecisionVerb::Answer,
     cli_path: &["answer"],
     tool_name: "orbit.decision.answer",
-    tool_description: "Answer as an operator or authenticated resident. \
-        See the installed Orbit skill for leader, panel, tag and appeal rules.",
+    tool_description: "Answer as an operator, an authenticated resident's qualifying triage \
+        answer, or an act council member's ballot. See the installed Orbit skill.",
     cli_about: "Answer one open decision request as the operator",
     cli_help: CliHelp::NONE,
     effect: Effect::Write,
     params: &[REQUEST_ID, ANSWER_PARAMS],
     at_least_one_of: &[],
-    retired_fields: &[],
+    retired_fields: ANSWER_RETIRED,
     unknown_fields: UnknownFields::Warn,
     additional_properties: true,
     mcp_scope: None,
@@ -313,9 +308,9 @@ const REVERSE: OperationSpec<DecisionVerb> = OperationSpec {
     verb: DecisionVerb::Reverse,
     cli_path: &["reverse"],
     tool_name: "orbit.decision.reverse",
-    tool_description: "Re-open a precedent, model or peer answer as the operator (CLI only; \
+    tool_description: "Re-open a precedent or model answer as the operator (CLI only; \
         inactive as an agent tool). See the installed Orbit skill for decision requests.",
-    cli_about: "Re-open a precedent, model or peer answer",
+    cli_about: "Re-open a precedent or model answer",
     cli_help: CliHelp::NONE,
     effect: Effect::Write,
     params: &[REQUEST_ID],
@@ -458,67 +453,6 @@ const DIGEST: OperationSpec<DecisionVerb> = OperationSpec {
     unknown_fields: UnknownFields::Refuse,
     additional_properties: true,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
-    id_route: McpIdRouteDeclaration::Unspecified,
-};
-
-/// Canonical name of the authenticated plugin callback that raises or withdraws a request.
-pub const PLUGIN_RAISE_TOOL: &str = "orbit.decision.plugin_raise";
-
-const PLUGIN_RAISE_PARAMS: &[ParamSpec] = &[
-    mcp_only(
-        "task_id",
-        ParamType::String,
-        "The task to attach the request to. Omit for a plugin holder task.",
-    ),
-    required(mcp_only(
-        "subject",
-        ParamType::RawString,
-        "The plugin's stable object identifier.",
-    )),
-    free_text(mcp_only(
-        "summary",
-        ParamType::RawString,
-        "The question the operator should answer.",
-    )),
-    mcp_only(
-        "answers",
-        ParamType::Array,
-        "Two to four answer objects with id, label and consequence.",
-    ),
-    mcp_only(
-        "recommended",
-        ParamType::RawString,
-        "The id of the recommended answer.",
-    ),
-    mcp_only(
-        "apply",
-        ParamType::Object,
-        "The plugin's tool, pinned input and object revision.",
-    ),
-    mcp_only(
-        "withdraw",
-        ParamType::Boolean,
-        "Supersede the open request for the subject.",
-    ),
-];
-
-const PLUGIN_RAISE: OperationSpec<DecisionVerb> = OperationSpec {
-    verb: DecisionVerb::PluginRaise,
-    cli_path: &[],
-    tool_name: PLUGIN_RAISE_TOOL,
-    tool_description: concat!(
-        "Raise or withdraw a human decision request for a plugin object. ",
-        "Requires an authenticated callback from the owning plugin."
-    ),
-    cli_about: "",
-    cli_help: CliHelp::NONE,
-    effect: Effect::Write,
-    params: &[PLUGIN_RAISE_PARAMS],
-    at_least_one_of: &[],
-    retired_fields: &[],
-    unknown_fields: UnknownFields::Refuse,
-    additional_properties: true,
-    mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
 };
 
@@ -735,7 +669,7 @@ operation_registry! {
         Raise => RAISE,
         /// Answer one open decision request (operator CLI only).
         Answer => ANSWER,
-        /// Re-open a precedent, model or peer answer (operator CLI only).
+        /// Re-open a precedent or model answer (operator CLI only).
         Reverse => REVERSE,
         /// Set auto on one current corpus rule (operator CLI only).
         RuleAuto => RULE_AUTO,
@@ -743,8 +677,6 @@ operation_registry! {
         Submit => SUBMIT,
         /// Raise missing approval requests and return the decision digest.
         Digest => DIGEST,
-        /// Raise or withdraw a request from an authenticated plugin callback.
-        PluginRaise => PLUGIN_RAISE,
         /// Register a decision channel on this host (operator CLI only).
         ChannelRegister => CHANNEL_REGISTER,
         /// List this host's decision channels (operator CLI only).

@@ -2,13 +2,14 @@
 //! helper grouped by concern, or adapts a type on the way through.
 
 use orbit_common::OrbitError;
-use orbit_engine::{HostEnvironment, RunSettings, RuntimeHostRunSettings};
+use orbit_engine::pr;
+use orbit_engine::{HostEnvironment, RunSettings, RuntimeHostRunSettings, git};
 use orbit_store::contract::{InvocationQuery, InvocationRecord};
 use orbit_tools::ToolContext;
 use orbit_types::identity::AgentModelPair;
 use orbit_types::record::OrbitEvent;
 use orbit_types::telemetry::ProviderLimitObservation;
-use orbit_types::workflow::JobRun;
+use orbit_types::workflow::{EngineDeterministicAction, JobRun};
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -16,7 +17,9 @@ use super::{EngineHost, private_vcs};
 use crate::adapter::engine_host::runtime_host::{
     agent, crew, host_metadata, invocation, validation,
 };
+use crate::adapter::tool_execution::run_tool_with_context;
 use crate::app::gc;
+use crate::app::run::{cancel_job_run, host_validation_gates};
 
 impl RuntimeHostRunSettings for EngineHost<'_> {
     fn run_settings(&self) -> Arc<RunSettings> {
@@ -57,19 +60,17 @@ impl HostEnvironment for EngineHost<'_> {
     }
 
     fn required_validation_commands(&self) -> Vec<String> {
-        crate::app::run::host_validation_gates(self.runtime)
+        host_validation_gates(self.runtime)
             .gates
             .required_validation_commands
     }
 
     fn review_baseline_commands(&self) -> Vec<String> {
-        crate::app::run::host_validation_gates(self.runtime)
-            .gates
-            .baseline_commands
+        host_validation_gates(self.runtime).gates.baseline_commands
     }
 
     fn validation_gates(&self) -> orbit_types::workflow::HostValidationGates {
-        crate::app::run::host_validation_gates(self.runtime)
+        host_validation_gates(self.runtime)
     }
 
     fn record_validated_tree(&self, tree: &orbit_engine::ValidatedTree) -> Result<(), OrbitError> {
@@ -101,6 +102,10 @@ impl HostEnvironment for EngineHost<'_> {
         self.runtime
             .base()
             .crew_agent_session_environment(crew_env, required_env_vars)
+    }
+
+    fn validation_command(&self) -> &dyn orbit_engine::validation::CommandPort {
+        self
     }
 
     fn validation_subprocess_environment(&self) -> orbit_exec::ValidationEnvironment {
@@ -147,7 +152,7 @@ impl HostEnvironment for EngineHost<'_> {
     }
 
     fn cancel_job_run(&self, run_id: &str) -> Result<(), OrbitError> {
-        crate::app::run::cancel_job_run(self.runtime, run_id).map(|_| ())
+        cancel_job_run(self.runtime, run_id).map(|_| ())
     }
 
     fn resolved_agent_model_pair(&self, agent_cli: &str) -> Option<AgentModelPair> {
@@ -192,12 +197,54 @@ impl HostEnvironment for EngineHost<'_> {
         input: Value,
         tool_context: ToolContext,
     ) -> Result<Value, OrbitError> {
-        crate::adapter::tool_execution::run_tool_with_context(
-            self.runtime,
-            name,
-            input,
-            tool_context,
-        )
+        run_tool_with_context(self.runtime, name, input, tool_context)
+    }
+
+    fn git_reader(&self) -> Option<&dyn git::Reader> {
+        Some(self)
+    }
+
+    fn git_writer(&self, run_id: Option<&str>) -> Result<Option<&dyn git::Writer>, OrbitError> {
+        self.authorize_git_push(run_id)?;
+        Ok(Some(self))
+    }
+
+    fn git_index_writer(
+        &self,
+        run_id: Option<&str>,
+    ) -> Result<Option<&dyn git::IndexWriter>, OrbitError> {
+        self.authorize_vcs_write("git_commit", run_id)?;
+        Ok(Some(self))
+    }
+
+    fn git_rewriter(&self, run_id: Option<&str>) -> Result<Option<&dyn git::Rewriter>, OrbitError> {
+        self.authorize_vcs_write("git_rebase", run_id)?;
+        Ok(Some(self))
+    }
+
+    fn git_integrator(
+        &self,
+        action: EngineDeterministicAction,
+        run_id: Option<&str>,
+    ) -> Result<Option<&dyn git::Integrator>, OrbitError> {
+        self.authorize_integration(action, run_id)?;
+        Ok(Some(self))
+    }
+
+    fn pr_reader(&self) -> Option<&dyn orbit_engine::pr::Reader> {
+        Some(self)
+    }
+
+    fn pr_publisher(&self) -> pr::Binding<'_, dyn pr::Publisher + '_> {
+        pr::Binding::Bound(self)
+    }
+
+    fn pr_merger(&self) -> pr::Binding<'_, dyn pr::Merger + '_> {
+        if self.has_owner_checkout() {
+            pr::Binding::Bound(self)
+        } else {
+            pr::Binding::Unavailable
+        }
     }
 
     fn run_private_vcs_operation(

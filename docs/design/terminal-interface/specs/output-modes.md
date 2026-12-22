@@ -1,7 +1,7 @@
 ---
 type: design
 summary: "Spec: Output Modes and Sink Resolution"
-last_validated: 2026-11-27
+last_validated: 2026-12-19
 created_date: 2026-08-01
 ---
 
@@ -61,7 +61,25 @@ Precedence, first match wins:
 
 - `json` for a list command emits a single array or its documented envelope; for a detail command, a single object. For example, `orbit run history --json` retains `{"runs":[...]}` (including with `--incidents`), and `--failures --json` uses `{"failures":[...]}`. `--format json` is pretty-printed only when `is_tty`; `--json` keeps its historical pretty form (see Migration). Commands with no table or plain view preserve pretty JSON in those human modes.
 - `ndjson` emits one complete JSON value per line and flushes per record. List commands emit their rows in listing order without a document envelope; an empty list emits no records. This includes ordinary, incident and failure rows from `orbit run history`. `orbit notice list` and `orbit ps` follow this rule [ORB-33463]: before it, `--format ndjson` printed one `{notices, degraded}` or `{complete, processes, reasons}` envelope line, which is a **breaking change** for a script that indexed `.notices` or `.processes`. `--json` still prints the envelope: for `orbit notice list` it is `{notices, degraded, total, truncated}`, where `total` is `null` while a home is degraded. The NDJSON form of `orbit notice list` carries only the notice objects, so `degraded`, `total` and `truncated` appear only in the envelope. Each of them that applies is also written to stderr in every mode as a trailing line: `not read: <homes>` for `degraded`, and for `truncated` `notices truncated (showing N of M); raise --limit (max 200) or filter with --status, --kind, --scope, --link, --author-class or --host` below the 200-notice cap, or `notices truncated (showing 200 of M, max 200); filter with --status, --kind, --scope, --link, --author-class or --host` at the cap with no `--limit` hint (`showing N` omits `of M` when `total` is null) [ORB-33479]. List commands assemble their record payload before rendering, so records flush incrementally only after collection. Command-specific stream payloads such as `orbit log tail` emit as data arrives using their selected line format.
-- Workspace `orbit doctor` keeps its JSON list as a bare array, where `status: "error"` and `status: "warning"` rows give the failure and warning counts. Its NDJSON output appends one summary record after the check rows: `{"summary":{"failures":N,"warnings":N,"text":"..."}}`.
+- The lists below also print records in NDJSON, and nothing when there are none [ORB-40408]. Each printed its whole document as one line before, which is a **breaking change** for a script that indexed that envelope; `--json` still prints it.
+
+  | Command | NDJSON records, in order | Also on stderr |
+  |---------|--------------------------|----------------|
+  | `orbit routine list` | `routines`, `retired`, `owner_only` | load errors; why a row is retired, inactive or owner-only |
+  | `orbit task eligible` | `tasks`, then `conflicting` with `--explain` (those carry `conflicts`) | truncation |
+  | `orbit search` | `results` | `notes`, including friction truncation and skipped workspaces |
+  | `orbit run settlements` | `settlements` | |
+  | `orbit run profiles` (without `--accuracy`) | `profiles` | |
+  | `orbit run events` | `events` | |
+  | `orbit decision list` | `requests` | truncation; `warnings` for unreadable requests |
+  | `orbit experiment list` | `experiments` | |
+  | `orbit agents ci-failures` | `records` | the window and class counts; `unreadable_tasks` |
+  | `orbit resident list` | `mandates`, then each seat no mandate record covers, including every `fill_failed` seat | |
+  | `orbit task locks list` | `by_task`, then `by_reservation` (those carry `reservation_id`) | |
+  | `orbit tool list --role` | `tools` | |
+
+  The other envelope fields (counts, totals, `built_at`, the role's surface size) appear only in `--json`. For `orbit decision list`, the truncation and warning lines are on stderr in every mode, `table` and plain included.
+- The aggregate workspace `orbit doctor` report (no `--check`) keeps its JSON list as a bare array, where `status: "error"` and `status: "warning"` rows give the failure and warning counts. Its NDJSON output appends one summary record after the check rows: `{"summary":{"failures":N,"warnings":N,"text":"..."}}`. A named check (`--check <name>`) instead returns one check object in JSON or one record in NDJSON, with no summary record and no count notice in any mode; exit 1 when that check failed (0 otherwise) carries the verdict. Stderr placement of the aggregate report's summary notices and per-repair lines follows [table-rendering.md §1](./table-rendering.md).
 - `table` and `json` for the same invocation describe the same records. The table may omit fields and reformat values; it may not contain a value absent from the payload, and it may not omit a record the payload includes.
 
 ## 4. Payload Rules
@@ -74,7 +92,7 @@ Precedence, first match wins:
 
 ## 5. Streams
 
-- **stdout carries the payload and nothing else.** Warnings, counts, empty-state prose, and diagnostics go to stderr in every mode. Progress follows §6. A terminal-only notice whose text is already in the `json`/`ndjson` document is written to stderr only in `table` and `plain` modes; `json` and `ndjson` keep that text in the document without duplicating it on stderr [ORB-26684]. The notes on `orbit search` use this exception.
+- **stdout carries the payload and nothing else.** Warnings, counts, empty-state prose, and diagnostics go to stderr in every mode. Progress follows §6. A notice whose text is already in the structured document is written to stderr in `table` and `plain` modes; a mode that emits that document does not duplicate it on stderr [ORB-26684]. `ndjson` for a list emits records instead of the document, so it writes the notice to stderr too [ORB-40408]. The notes on `orbit search` use this exception.
 - **Errors go to stderr.** In `json`/`ndjson` modes an error is a single JSON object on stderr using the existing `error_payload` shape (`error`, `code`, and the optional `did_you_mean` / `artifact_origin` / task-bundle fields); in other modes it is a plain message. Implemented in [ORB-10570]; the payload previously went to stdout, which is a **breaking change** for a script that parsed it there.
 - **Missing values name a recovery listing.** Missing tasks, runs, jobs, tools and workspace selectors point to their listing command. Omitting the run ID on an empty workspace reports that no runs exist. Only the `request_not_found` decision refusal omits the machine-code prefix from its plain message; other decision refusals include the prefix. JSON errors keep the stable `code` field. Explicit, more specific guidance takes precedence over a generic listing. Task and run recovery uses the caller's syntax: the CLI names `orbit task list` and `orbit run history` (or `orbit task show <id> --fields delivery` when a task ID was passed); MCP names `orbit_task_list` and `orbit_run {"action":"list"}` (or `orbit_task_show {"id":"<id>","field":"delivery"}`). When a task has no delivery run, the remedy reads the task without a projection: `orbit task show <id>` on the CLI or `orbit_task_show {"id":"<id>"}` over MCP [ORB-25809].
 - **Usage errors follow the same rule.** An argv clap rejects is reported before any matches exist, so the mode is resolved from argv lexically: the last `--format <mode>` / `--format=<mode>` whose value is a mode (rung 1), any `--json`/`--ops` token (rung 2), then `ORBIT_FORMAT` and the sink as usual; nothing after a bare `--` counts. In `json`/`ndjson` the error is `{"error": <clap's message>, "code": "usage_error"}` on stderr. A `--format` value that is not a mode — the invalid value being reported, or `audit export`'s own `--format csv` — is not a request, so it falls through to `ORBIT_FORMAT`. Help and version output, including the help clap prints in place of a missing subcommand, are never rewritten.
@@ -91,7 +109,7 @@ Precedence, first match wins:
 
 1. ~~Introduce the sink and the global `--format`; leave every command body untouched.~~ Done [ORB-10569].
 2. ~~Route the existing per-command `--json` branches through the resolver so precedence is centralized.~~ Done [ORB-10586]. That routing now reads the global `--json` and command-local `--ops` booleans from parsed matches at any level — the same walk `--format` uses — and passes them as `OutputSink::resolve`'s `legacy_json` rung. The individual output-only `json` fields are removed.
-3. ~~Convert command bodies to return payloads.~~ Done [ORB-10586] for the command execution (`ExecuteCore`) signature; follow-up [ORB-11596] converted remaining record-output bodies that still forked on a command-local `--json` and wrote with `println!` / `CommandOutput::Silent`, so `--format json|ndjson` now projects those records through `output::common::render::emit`. Streams (`orbit log tail`) keep writing as they arrive and select JSONL vs the four-column view from `sink.mode()`, not from the local flag. [ORB-11622] converted `orbit workspace init` onto the same payload path. Doctor repair counts are also complete: [ORB-11597] moved the notices to stderr and added structured result rows. Non-record health/status trailers are also complete: [ORB-21576] moved them to stderr in every mode. `workspace remove` returns a detail payload containing `workspace`, `id`, `removed: true`, and `left_task_store` (null when none remains, otherwise the leftover partition's `path` and `task_bundles`); its human view confirms removal and describes the retained partition when present.
+3. ~~Convert command bodies to return payloads.~~ Done [ORB-10586] for the command execution (`ExecuteCore`) signature; follow-up [ORB-11596] converted remaining record-output bodies that still forked on a command-local `--json` and wrote with `println!` / `CommandOutput::Silent`, so `--format json|ndjson` now projects those records through `output::common::render::emit`. Streams (`orbit log tail`) keep writing as they arrive and select JSONL vs the four-column view from `sink.mode()`, not from the local flag. [ORB-11622] converted `orbit workspace init` onto the same payload path. Doctor repair counts are also complete: [ORB-11597] moved the notices to stderr and added structured result rows. Non-record health/status trailers are also complete: [ORB-21576] moved the tool-doctor and migration notices to stderr in every mode. The workspace doctor aggregate report's summary notices are the scoped case (§3): shown on stderr in human modes, in JSON/NDJSON only as the failure count when a check fails, with each completed repair's own stderr line in every mode; a named `--check` has no summary notice at all. `workspace remove` returns a detail payload containing `workspace`, `id`, `removed: true`, and `left_task_store` (null when none remains, otherwise the leftover partition's `path` and `task_bundles`, which is null when the partition cannot be read completely); its human view confirms removal and describes the retained partition when present.
 4. ~~Once a command returns a payload, delete its inline table construction and let the renderer own it.~~ Done for every list and detail command [ORB-10586]. A command builds a `Table` and hands it back inside the payload; `Table::print` is gone, and `Table::emit` is called only by the renderer.
 5. ~~Move error output to stderr and audit exit codes.~~ Done [ORB-10570].
 
@@ -121,5 +139,6 @@ The global shorthand replaces the redundant per-command fields and the registry-
 - [ORB-23503] — Fit `orbit config show` text output to the terminal width while keeping padded cells.
 - [ORB-25809] — Keep run-not-found recovery remedies from passing a missing run ID as a task ID.
 - [ORB-26684] — Restrict terminal-only notices already present in the JSON/NDJSON document to `table` and `plain` stderr.
+- [ORB-40408] — Emit one NDJSON record per row for the remaining enveloped lists.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

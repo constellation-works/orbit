@@ -482,7 +482,7 @@ enablement, provider work and release timing remain operator decisions.
   rejected or missing tasks are not, and nothing remints them. A receipt
   settled after the deadline is not accepted, and the step times out. A
   checkpoint error stops the step before any effect.
-- **Admission.** Core (`auto_tasks/job_step.rs`) admits under the auto-task
+- **Admission.** Core (`auto_task/job/step.rs`) admits under the auto-task
   cursor sidecar lock, the fence scheduled and manual mints already hold.
   A step's action key is `<run>:<step>`. Its mint records a
   `job_step_invocation` creation receipt on the task, so a lost reply

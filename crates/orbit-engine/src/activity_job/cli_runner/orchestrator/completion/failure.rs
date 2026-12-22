@@ -48,7 +48,8 @@ pub(super) struct CompletionFailureInput<'a> {
     pub(super) timeout_seconds: u64,
     pub(super) duration: Duration,
     pub(super) terminal: &'a ProviderTerminal,
-    pub(super) muse_model_refused: bool,
+    /// The provider's own terminal error, when it refused the invoked model.
+    pub(super) model_refusal: Option<&'a str>,
     pub(super) sandbox_write_diagnostic: &'a Option<String>,
     pub(super) print_timeout: Option<Duration>,
     pub(super) envelope: &'a EnvelopeFacts,
@@ -81,7 +82,7 @@ pub(super) fn completion_failure(input: CompletionFailureInput<'_>) -> Completio
         timeout_seconds,
         duration,
         terminal,
-        muse_model_refused,
+        model_refusal,
         sandbox_write_diagnostic,
         print_timeout,
         envelope,
@@ -119,6 +120,7 @@ pub(super) fn completion_failure(input: CompletionFailureInput<'_>) -> Completio
             provider.as_str(),
             text,
             stdout.protocol_bytes(),
+            spec.model.as_deref(),
             chrono::Utc::now(),
         );
         let message = limit.text(
@@ -155,7 +157,7 @@ pub(super) fn completion_failure(input: CompletionFailureInput<'_>) -> Completio
             "cli subprocess exceeded {}s wall-clock timeout",
             timeout_seconds
         ))
-    } else if muse_model_refused && let Some(diagnostic) = &muse_terminal_failure {
+    } else if let Some(diagnostic) = model_refusal {
         // Muse can report HTTP 403 for model access. The failed terminal
         // identifies this model's refusal even when the shared auth reader
         // sees that status.
@@ -538,13 +540,18 @@ pub(super) fn completion_failure(input: CompletionFailureInput<'_>) -> Completio
     CompletionFailure {
         message,
         failure_class,
-        failure_code: if muse_model_refused {
-            Some(StepFailureCode::MuseModelAccessRefused)
+        failure_code: if model_refusal.is_some() {
+            Some(if provider == Provider::Antigravity {
+                StepFailureCode::AntigravityModelAccessRefused
+            } else {
+                StepFailureCode::MuseModelAccessRefused
+            })
         } else {
             declared_failure_code(declared_failure.as_ref()).filter(|code| {
                 !matches!(
                     code,
                     StepFailureCode::MuseModelAccessRefused
+                        | StepFailureCode::AntigravityModelAccessRefused
                         | StepFailureCode::ClaimedPrimaryCheckoutMoved
                         | StepFailureCode::ImageNotSeen
                 )

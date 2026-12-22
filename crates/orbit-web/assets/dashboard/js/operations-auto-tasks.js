@@ -1,6 +1,6 @@
 // Auto-task operations [ORB-10876].
 
-import { el, fetchJson, getHost, getWorkspace, postJson, requestPanel, statusPill, relativeTime } from './common.js';
+import { el, fetchJson, getHost, getWorkspace, pinnedInfoHint, postJson, requestPanel, statusPill, relativeTime } from './common.js';
 import { conditionStateLabel, renderAutomation, renderCondition } from './automation.js';
 import { openAutoTaskCreate } from './auto-task-create.js';
 import { autoTaskDraft, autoTaskScheduleEditor, closeEditors, editingIn, editorObserved, isOpen, openEditor, scheduleEditButton } from './schedule-editor.js';
@@ -590,10 +590,22 @@ function autoTaskRow(payload, definition, workspaceId) {
   return card;
 }
 
+const AUTO_TASKS_INFO = "Enabled definitions create tasks automatically when their trigger is due. Definitions are stored in .orbit/auto_tasks/ and evaluated on the host sweep clock. Toggle enables or disables a definition; Mint now bypasses its schedule, enabled flag and duplicate checks.";
+
+function ensureAutoTasksHint() {
+  const title = document.querySelector("#auto-tasks-panel > header > span:first-child");
+  if (!title || document.getElementById("auto-tasks-info-hint")) return;
+  const hint = pinnedInfoHint(AUTO_TASKS_INFO, { id: "auto-tasks-info-text", label: "About auto-tasks" });
+  hint.id = "auto-tasks-info-hint";
+  title.appendChild(hint);
+}
+
 // Where the workspace defines an auto_task_scheduler routine, a paused one
 // silently stops every scheduled definition, so the pane says so instead of
-// leaving "next mint" looking live.
+// leaving "next mint" looking live. Standing prose sits behind the panel's
+// header info icon.
 export function syncAutoTaskSchedulerNote() {
+  ensureAutoTasksHint();
   const note = $("auto-tasks-scheduler-note");
   if (!note) return;
   const workspace = selectedWorkspaceName();
@@ -602,20 +614,21 @@ export function syncAutoTaskSchedulerNote() {
     : null;
   note.textContent = "";
   note.className = "operation-control-note auto-tasks-scheduler-note";
-  note.title = "Definitions are stored in .orbit/auto_tasks/ and evaluated on the host sweep clock. Toggle enables or disables a definition; Mint now bypasses its schedule, enabled flag and duplicate checks.";
+  note.removeAttribute("title");
   if (!scheduler) {
-    note.appendChild(el("span", { text: "Enabled definitions create tasks automatically when their trigger is due." }));
+    note.hidden = true;
     return;
   }
   const link = el("a", { class: "operation-run-link operation-routine-link operation-link", text: scheduler.name });
   link.href = "#operations/routines";
+  note.hidden = false;
   if (!scheduler.enabled) {
     note.className += " warn";
     note.appendChild(el("span", { text: "The " }));
     note.append(link, el("span", { text: " routine is paused, so scheduled tasks will wait until it resumes." }));
     return;
   }
-  note.appendChild(el("span", { text: "Scheduled tasks are created by " }));
+  note.appendChild(el("span", { text: "Scheduled by " }));
   note.append(link, el("span", { text: ` (${cronText(scheduler.cron, scheduler.next_evaluation?.at || scheduler.next_due)}).` }));
 }
 

@@ -31,6 +31,19 @@ pub(crate) struct ProfileBounds {
     pub(crate) horizon_cap_minutes: u32,
 }
 
+impl ProfileBounds {
+    /// Maximum length of per-delivery minute arrays and `profile.series`:
+    /// `horizon_cap_minutes + 1` so minute `horizon_cap_minutes` is present
+    /// when a delivery reaches or exceeds the cap (for example, so the
+    /// dashboard can tell a capped curve still alive at the horizon from one
+    /// that fell below `HORIZON_ALIVE`).
+    pub(crate) fn max_series_minutes(self) -> usize {
+        usize::try_from(self.horizon_cap_minutes)
+            .unwrap_or(usize::MAX)
+            .saturating_add(1)
+    }
+}
+
 impl From<&AutoConcurrencySettings> for ProfileBounds {
     fn from(settings: &AutoConcurrencySettings) -> Self {
         Self {
@@ -95,7 +108,7 @@ pub(crate) fn build_profiles(
     now: DateTime<Utc>,
 ) -> ProfileSet {
     let mut by_key: BTreeMap<ProfileKey, Vec<Delivery>> = BTreeMap::new();
-    for delivery in deliveries(runs)
+    for delivery in deliveries(runs, bounds.max_series_minutes())
         .into_iter()
         .filter(|delivery| !delivery.live && !delivery.resumed && !delivery.untrusted_cpu)
     {
@@ -217,7 +230,13 @@ fn base_of(work_class: &str) -> BaseClass {
 }
 
 /// Group runs into deliveries and sum their minutes on the admission clock.
-fn deliveries(runs: &[DeliveryRunResources]) -> Vec<Delivery> {
+///
+/// Minute offsets and durations are bounded by `max_minutes` (derived from
+/// `ProfileBounds::max_series_minutes`) so skewed timestamps cannot trigger
+/// unbounded allocations. Out-of-range sample minutes are discarded rather than
+/// clamped into the last bucket; `ran` is clamped so `alive` stays accurate
+/// through the capped horizon.
+fn deliveries(runs: &[DeliveryRunResources], max_minutes: usize) -> Vec<Delivery> {
     let mut grouped: BTreeMap<(String, String, DateTime<Utc>), Delivery> = BTreeMap::new();
     for run in runs {
         let delivery = grouped
@@ -277,6 +296,7 @@ fn deliveries(runs: &[DeliveryRunResources]) -> Vec<Delivery> {
         delivery.run_ids.push(run.run_id.clone());
         for minute in &run.minutes {
             let Some(offset) = minutes_between(delivery.admitted_at, minute.minute_started_at)
+                .filter(|offset| *offset < max_minutes)
             else {
                 continue;
             };
@@ -291,17 +311,19 @@ fn deliveries(runs: &[DeliveryRunResources]) -> Vec<Delivery> {
     grouped
         .into_values()
         .map(|mut delivery| {
-            // Alive until the last run ended, sampled or not.
+            // Alive until the last run ended, sampled or not, capped at
+            // `max_minutes` so a skewed duration cannot trigger an unbounded
+            // allocation.
             let ran = delivery
                 .finished_at
                 .and_then(|finished| {
                     let seconds = (finished - delivery.admitted_at).num_seconds();
-                    u64::try_from(seconds)
-                        .ok()
-                        .and_then(|seconds| usize::try_from(seconds.div_ceil(60)).ok())
+                    u64::try_from(seconds).ok()
                 })
-                .unwrap_or(0);
-            let minutes = delivery.cpu.len().max(ran);
+                .map(|seconds| usize::try_from(seconds.div_ceil(60)).unwrap_or(max_minutes))
+                .unwrap_or(0)
+                .min(max_minutes);
+            let minutes = delivery.cpu.len().max(ran).min(max_minutes);
             delivery.cpu.resize(minutes, 0.0);
             delivery.memory.resize(minutes, 0);
             delivery.run_ids.sort();
@@ -326,7 +348,13 @@ fn profile(
     crew_sizes: &BTreeMap<&str, usize>,
     bounds: ProfileBounds,
 ) -> ResourceProfile {
-    let longest = window.iter().map(|d| d.minutes()).max().unwrap_or(0);
+    let max_minutes = bounds.max_series_minutes();
+    let longest = window
+        .iter()
+        .map(|d| d.minutes())
+        .max()
+        .unwrap_or(0)
+        .min(max_minutes);
     let count = window.len();
     let series: Vec<ProfileMinute> = (0..longest)
         .map(|minute| {

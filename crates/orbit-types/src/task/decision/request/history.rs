@@ -3,11 +3,12 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::act_council::{
+use super::act::{
     ACT_COUNCIL_ACTOR, ACT_COUNCIL_BALLOT_EVENT, ACT_COUNCIL_SEATED_EVENT, ActCouncil,
     ActCouncilBallot,
 };
 use super::binding::{self, DecisionBinding};
+use super::council_ballot::CouncilBallot;
 use super::gates::{CONSENSUS_CALL_APPROVE, CONSENSUS_CALL_DECLINE, DecisionGate};
 use super::model::{
     ConsensusResolutionSource, DECISION_ANSWERED_EVENT, DECISION_APPLIED_EVENT,
@@ -20,10 +21,10 @@ use crate::task::{Task, TaskHistoryEntry, TaskStatus};
 use crate::workflow::{
     CONSENSUS_BALLOT_EVENT, CONSENSUS_CALL_APPROVAL_TTL_HOURS, CONSENSUS_DISPUTE_EVENT,
     CONSENSUS_PEER_ACTOR, CONSENSUS_READER_TIMEOUT_HOURS, CONSENSUS_TAG_ADDED_EVENT,
-    CONSENSUS_VERDICT_EVENT, ConsensusBallot, ConsensusCallRoute, ConsensusCallState,
-    ConsensusDispute, ConsensusList, ConsensusTagAddition, ConsensusVerdict,
-    ELECTION_KEPT_PROVENANCE, RESIDENT_ACTION_EVENT, ResidentActionPhase, ResidentActionRow,
-    resident_authority_revision, resident_control_ended,
+    CONSENSUS_VERDICT_EVENT, ConsensusCallRoute, ConsensusCallState, ConsensusDispute,
+    ConsensusList, ConsensusTagAddition, ConsensusVerdict, ELECTION_KEPT_PROVENANCE,
+    RESIDENT_ACTION_EVENT, ResidentActionPhase, ResidentActionRow, resident_authority_revision,
+    resident_control_ended,
 };
 
 /// Note body of a [`DECISION_REOPENED_EVENT`].
@@ -74,7 +75,7 @@ pub fn decision_requests_from_history(
     let mut folded: std::collections::BTreeMap<String, (DecisionResolution, bool)> =
         std::collections::BTreeMap::new();
     let mut verdicts: BTreeMap<String, Vec<ConsensusVerdict>> = BTreeMap::new();
-    let mut ballots: BTreeMap<String, Vec<ConsensusBallot>> = BTreeMap::new();
+    let mut ballots: BTreeMap<String, Vec<CouncilBallot>> = BTreeMap::new();
     let mut route_changes: BTreeMap<String, Vec<RouteChange>> = BTreeMap::new();
     let mut disputes: BTreeMap<String, Vec<ConsensusDispute>> = BTreeMap::new();
     // Settlements a dispute withdrew, until the request is answered again.
@@ -132,7 +133,7 @@ pub fn decision_requests_from_history(
         {
             match entry.event.as_str() {
                 CONSENSUS_BALLOT_EVENT => {
-                    if let Ok(ballot) = serde_json::from_str::<ConsensusBallot>(note) {
+                    if let Ok(ballot) = serde_json::from_str::<CouncilBallot>(note) {
                         ballots
                             .entry(ballot.request_id.clone())
                             .or_default()
@@ -602,7 +603,7 @@ pub fn decision_requests_from_history(
 
 fn fold_consensus_route(
     route: &mut ConsensusCallRoute,
-    ballots: &mut BTreeMap<String, Vec<ConsensusBallot>>,
+    ballots: &mut BTreeMap<String, Vec<CouncilBallot>>,
     id: &str,
     reader_since: chrono::DateTime<chrono::Utc>,
     now: chrono::DateTime<chrono::Utc>,

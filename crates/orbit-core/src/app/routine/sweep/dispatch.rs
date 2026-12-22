@@ -9,9 +9,16 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use super::{RoutineDispatch, RunOwnerLiveness};
+use crate::app;
 use crate::app::automation::SourceCache;
+use crate::app::automation::condition::evaluate_guard;
+use crate::app::automation::condition::evaluate_routine_condition;
+use crate::app::automation::evaluate_routine_with_cache;
 use crate::app::routine::loader;
+use crate::app::run::ROUTINE_DISPATCH_ORBIT_DIR_FIELD;
 use crate::app::run::run_owner_liveness;
+use crate::app::run::show_job_run;
+use crate::app::run::submit_pipeline_run_with_trigger;
 use crate::runtime::Run;
 
 /// Production dispatch over the per-workspace runtimes discovered this pass.
@@ -30,7 +37,7 @@ impl RuntimeDispatch<'_> {
         let run = self
             .runtimes
             .get(source_orbit_dir)
-            .and_then(|runtime| crate::app::run::show_job_run(runtime, run_id).ok())?;
+            .and_then(|runtime| show_job_run(runtime, run_id).ok())?;
         self.shown_runs.borrow_mut().insert(key, run.clone());
         Some(run)
     }
@@ -57,13 +64,12 @@ impl RuntimeDispatch<'_> {
         // verify its own resolved workspace matches this one — instead of the
         // run silently trusting whatever the worker's cwd/env resolved to.
         let mut input = json!({});
-        input[crate::app::run::ROUTINE_DISPATCH_ORBIT_DIR_FIELD] =
-            json!(source_orbit_dir.to_string_lossy());
+        input[ROUTINE_DISPATCH_ORBIT_DIR_FIELD] = json!(source_orbit_dir.to_string_lossy());
         if let Some(binding) = binding {
             input[orbit_types::workflow::RUN_BINDING_INPUT_KEY] = json!(binding);
         }
         let routine = actor.strip_prefix("routine/").unwrap_or(actor);
-        crate::app::run::submit_pipeline_run_with_trigger(
+        submit_pipeline_run_with_trigger(
             runtime,
             job_name,
             input,
@@ -86,7 +92,7 @@ impl RoutineDispatch for RuntimeDispatch<'_> {
             .runtimes
             .get(&routine.source_orbit_dir)
             .ok_or_else(|| OrbitError::Execution("routine source missing".into()))?;
-        crate::app::automation::evaluate_routine_with_cache(
+        evaluate_routine_with_cache(
             runtime,
             &routine.definition,
             dry_run,
@@ -105,12 +111,7 @@ impl RoutineDispatch for RuntimeDispatch<'_> {
             .runtimes
             .get(&routine.source_orbit_dir)
             .ok_or_else(|| OrbitError::Execution("routine source missing".into()))?;
-        crate::app::automation::condition::evaluate_routine_condition(
-            runtime,
-            &routine.definition,
-            dry_run,
-            now,
-        )
+        evaluate_routine_condition(runtime, &routine.definition, dry_run, now)
     }
 
     fn evaluate_guard(
@@ -122,7 +123,7 @@ impl RoutineDispatch for RuntimeDispatch<'_> {
             return orbit_automation::condition::GuardVerdict::Open;
         };
         match self.runtimes.get(&routine.source_orbit_dir) {
-            Some(runtime) => crate::app::automation::condition::evaluate_guard(
+            Some(runtime) => evaluate_guard(
                 runtime,
                 when,
                 "trigger.when",
@@ -164,9 +165,9 @@ impl RoutineDispatch for RuntimeDispatch<'_> {
             // An unreadable run is not evidence that its worker stopped.
             .map_or(RunOwnerLiveness::Unknown, |run| {
                 match run_owner_liveness(&run) {
-                    crate::app::run::RunOwnerLiveness::Alive => RunOwnerLiveness::Alive,
-                    crate::app::run::RunOwnerLiveness::Stopped => RunOwnerLiveness::Stopped,
-                    crate::app::run::RunOwnerLiveness::Unknown => RunOwnerLiveness::Unknown,
+                    app::run::RunOwnerLiveness::Alive => RunOwnerLiveness::Alive,
+                    app::run::RunOwnerLiveness::Stopped => RunOwnerLiveness::Stopped,
+                    app::run::RunOwnerLiveness::Unknown => RunOwnerLiveness::Unknown,
                 }
             })
     }

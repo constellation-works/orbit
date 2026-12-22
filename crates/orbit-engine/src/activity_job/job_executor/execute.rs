@@ -115,6 +115,7 @@ pub fn execute_job_with_resume(
         host,
         input: base_input.clone(),
         pipeline: Arc::new(Mutex::new(pipeline_steps_from_raw(pipeline, output_sets))),
+        implementer: Default::default(),
         resumed_diagnostics: Arc::new(Mutex::new(seed_diagnostics_from_resume(job, resume))),
         recovery_activity,
         failure_activity,
@@ -351,6 +352,12 @@ pub fn execute_job_with_resume(
             // The host refused sandbox setup before the agent could start.
             // Retry and recovery cannot repair the host checkout.
             Err((error @ DispatchError::GitObjectLinkEscape(_), _, _)) => return Err(error),
+            // A bounded full-ancestry source-inspection fetch timed out before
+            // the provider started. Drop the slot and hold the run for later
+            // admission without spending final recovery or failure handoff.
+            Err((error @ DispatchError::SourceInspectionFetchTimeout(_), _, _)) => {
+                return Err(error);
+            }
             // A fresh claim can retry against the new primary baseline.
             // There is no checkout repair or failure handoff to run.
             Err((error @ DispatchError::ClaimedPrimaryCheckoutMoved { .. }, _, code)) => {
@@ -391,6 +398,7 @@ pub fn execute_job_with_resume(
                 ) = (&verdict, &error)
                 {
                     return Err(DispatchError::DeliveryRefused {
+                        cause: None,
                         action: action.clone(),
                         refusal:
                             orbit_types::workflow::DeliveryRefusal::ForgeObservationUnavailable,
@@ -471,6 +479,7 @@ fn completion_quota_refusal(
     {
         Ok(true) => {
             return DispatchError::DeliveryRefused {
+                cause: None,
                 action: "pr_complete".into(),
                 refusal: match hold.fallback {
                     Some(orbit_types::workflow::DeliveryRefusal::MergeQuotaUnsent) => {
@@ -498,6 +507,7 @@ fn unadmitted_completion_quota(
 ) -> DispatchError {
     match hold.fallback {
         Some(refusal) => DispatchError::DeliveryRefused {
+            cause: None,
             action: "pr_complete".into(),
             refusal,
             message,

@@ -8,20 +8,17 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use super::author::commit_author_for_tasks;
+use super::author::{GitAuthor, commit_author_for_tasks};
 use super::checkpoint::{
     PinnedHead, head_descends_from_pin, head_matches_final_recovery, head_matches_settled_review,
     validate_pinned_head, verify_clean_tree,
 };
 use super::diagnostics::{changed_head_error, empty_stage_error};
 use super::finding_invalid;
-use super::git_ops::{
-    ensure_named_branch, ensure_no_unmerged_changes, git_commit_paths_with_identity,
-    git_commit_with_identity, stage_paths, staged_changed_files,
-};
+use super::git_ops::{Index, ensure_named_branch, staged_changed_files};
 use super::message::delivery_commit_message;
 use super::published_replay::final_recovery_published_candidate;
-use super::recovery::{RecoveryCommit, RecoveryCommitRequest, commit_recovery_repair};
+use super::recovery::{RecoveryCommit, RecoveryCommitRequest, commit_recovery_repair_with_writer};
 use super::regression::resolve_regression_landed_commits;
 use super::scope::{
     NewPathPolicy, WideningProvenance, attribute_candidate_paths, task_candidate_paths,
@@ -32,10 +29,12 @@ use crate::context::{HostEnvironment, Recovery, ReviewGate, RunLifecycle};
 use crate::executor::automation::input::{
     canonicalize_existing_dir, input_string_field, required_job_run_id,
 };
+use crate::executor::automation::vcs::candidate::claim::carries_no_diff_artifacts;
+use crate::executor::automation::vcs::candidate::claim::import_implementation_evidence;
 use crate::executor::automation::vcs::conventions::meaningful_execution_summary;
-use crate::executor::automation::vcs::git::git_output;
+use crate::executor::automation::vcs::git::{LocalReader, ReadView, git_output};
 use crate::executor::automation::vcs::handoff::{
-    claimed_attempt_summary, reject_failed_attempt, reject_failed_delivery,
+    claimed_attempt_summary, executing_git_run, reject_failed_attempt, reject_failed_delivery,
 };
 use crate::executor::automation::vcs::resume::commit_head_matches_failure_handoff;
 
@@ -86,9 +85,11 @@ pub(super) fn commit_task_artifact_changes<H: RunLifecycle + HostEnvironment + ?
         }));
     }
 
+    let executing = executing_git_run(host, input)?;
+    let writer = host.git_index_writer(executing.as_deref())?;
     let workspace_path = resolve_workspace_path(host, input, batch_id)?;
     ensure_named_branch(&host.run_settings().execution.delivery, &workspace_path)?;
-    ensure_no_unmerged_changes(&host.run_settings().execution.delivery, &workspace_path)?;
+    ensure_resolved_index(host, &workspace_path)?;
     let task_ids = match explicit_completed_task_ids {
         Some(task_ids) => task_ids,
         None => fallback_batch_tasks
@@ -125,7 +126,8 @@ pub(super) fn commit_task_artifact_changes<H: RunLifecycle + HostEnvironment + ?
 
     let mut committed_task_ids = Vec::new();
     let mut skipped_task_ids = Vec::new();
-    let pr_config = &host.run_settings().pr_config;
+    let settings = host.run_settings();
+    let pr_config = &settings.pr_config;
     let landed = resolve_regression_landed_commits(host, &workspace_path, &tasks, pr_config);
 
     for task in tasks {
@@ -139,19 +141,15 @@ pub(super) fn commit_task_artifact_changes<H: RunLifecycle + HostEnvironment + ?
             continue;
         }
 
-        stage_paths(
-            &host.run_settings().execution.delivery,
+        let index = Index::new(
+            writer,
+            &settings.execution.delivery,
             &workspace_path,
-            &changed_files,
-        )?;
+            &pr_config.conventions.commit_emails,
+        );
+        index.stage_paths(&changed_files)?;
         let message = delivery_commit_message(std::slice::from_ref(&task), pr_config, &landed, &[]);
-        git_commit_paths_with_identity(
-            &host.run_settings().execution.delivery,
-            &workspace_path,
-            &message,
-            resolved_model.as_deref(),
-            &changed_files,
-        )?;
+        index.commit(&message, resolved_model.as_deref(), Some(&changed_files))?;
         committed_task_ids.push(task.id);
     }
 
@@ -172,9 +170,11 @@ pub(super) fn commit_finalize_artifact_changes<H: RunLifecycle + HostEnvironment
         return Ok(json!({}));
     }
 
+    let executing = executing_git_run(host, input)?;
+    let writer = host.git_index_writer(executing.as_deref())?;
     let workspace_path = resolve_workspace_path(host, input, batch_id)?;
     ensure_named_branch(&host.run_settings().execution.delivery, &workspace_path)?;
-    ensure_no_unmerged_changes(&host.run_settings().execution.delivery, &workspace_path)?;
+    ensure_resolved_index(host, &workspace_path)?;
 
     let changed_files = task_candidate_paths(
         &host.run_settings().execution.delivery,
@@ -212,24 +212,27 @@ pub(super) fn commit_finalize_artifact_changes<H: RunLifecycle + HostEnvironment
     }
 
     let files_to_commit: Vec<String> = files_to_commit.into_iter().collect();
-    stage_paths(
-        &host.run_settings().execution.delivery,
+    let settings = host.run_settings();
+    let pr_config = &settings.pr_config;
+    let commit_emails = &pr_config.conventions.commit_emails;
+    let index = Index::new(
+        writer,
+        &settings.execution.delivery,
         &workspace_path,
-        &files_to_commit,
-    )?;
-    let pr_config = &host.run_settings().pr_config;
+        commit_emails,
+    );
+    index.stage_paths(&files_to_commit)?;
     let landed =
         resolve_regression_landed_commits(host, &workspace_path, &affected_tasks, pr_config);
-    let (_, coauthors) = commit_author_for_tasks(&affected_tasks);
+    let (batch_author, coauthors) = commit_author_for_tasks(&affected_tasks, commit_emails);
     let message = delivery_commit_message(&affected_tasks, pr_config, &landed, &coauthors);
-    let resolved_model = host.resolved_crew_model(batch_id)?;
-    git_commit_paths_with_identity(
-        &host.run_settings().execution.delivery,
-        &workspace_path,
-        &message,
-        resolved_model.as_deref(),
-        &files_to_commit,
-    )?;
+    if !coauthors.is_empty() {
+        let author = batch_author.unwrap_or_else(|| GitAuthor::orbit(commit_emails));
+        index.commit_as(&message, &author, Some(&files_to_commit))?;
+    } else {
+        let resolved_model = host.resolved_crew_model(batch_id)?;
+        index.commit(&message, resolved_model.as_deref(), Some(&files_to_commit))?;
+    }
 
     Ok(json!({
         "workspace_path": workspace_path.to_string_lossy().to_string(),
@@ -251,10 +254,12 @@ where
         )));
     };
 
+    let executing = executing_git_run(host, input)?;
+    let writer = host.git_index_writer(executing.as_deref())?;
     let workspace_path = resolve_workspace_path(host, input, batch_id)?;
     ensure_named_branch(&host.run_settings().execution.delivery, &workspace_path)?;
 
-    ensure_no_unmerged_changes(&host.run_settings().execution.delivery, &workspace_path)?;
+    ensure_resolved_index(host, &workspace_path)?;
 
     // ORB-13756: the claim's worker binding, not step input, marks a claimed
     // leaf, whose new paths the owner must be able to accept as widening.
@@ -402,19 +407,16 @@ where
         ));
     }
     if claimed {
-        crate::executor::automation::vcs::claim::import_implementation_evidence(
-            host,
-            &task.id,
-            &workspace_path,
-            input,
-        )?;
+        import_implementation_evidence(host, &task.id, &workspace_path, input)?;
     }
     if published_replay.is_some() {
         // Metadata-only replay preserves the host candidate without staging
         // or creating a commit. File edits use the existing host repair guard;
         // the replay reruns all candidate validation and review afterward.
-        let repaired = commit_recovery_repair(
-            &host.run_settings().execution.delivery,
+        let settings = host.run_settings();
+        let repaired = commit_recovery_repair_with_writer(
+            writer,
+            &settings.execution.delivery,
             &RecoveryCommitRequest {
                 workspace_path: &workspace_path,
                 run_id: batch_id,
@@ -424,6 +426,7 @@ where
                 task_ids: std::slice::from_ref(&task.id),
                 commit_type: CommitType::for_task_type(task.task_type),
                 recovery_model: host.resolved_crew_model(batch_id)?,
+                commit_emails: &settings.pr_config.conventions.commit_emails,
                 no_diff_route: no_diff_expected,
                 reviewed_heads: &[],
             },
@@ -466,14 +469,16 @@ where
             "candidate_branch": candidate_branch,
         }));
     }
-    stage_paths(
-        &host.run_settings().execution.delivery,
+    let settings = host.run_settings();
+    let index = Index::new(
+        writer,
+        &settings.execution.delivery,
         &workspace_path,
-        &candidate_paths,
-    )?;
+        &settings.pr_config.conventions.commit_emails,
+    );
+    index.stage_paths(&candidate_paths)?;
 
-    let changed_files =
-        staged_changed_files(&host.run_settings().execution.delivery, &workspace_path)?;
+    let changed_files = staged_changed_files(&settings.execution.delivery, &workspace_path)?;
     if changed_files.is_empty() {
         // ORB-10380: no failure path mutates worktree state on its way out.
         // `git add --all` staged nothing here, so the index already matches
@@ -512,7 +517,7 @@ where
         // on the owner, pinned to this run and base for the NoDiff handoff.
         if claimed
             && no_diff_expected
-            && !crate::executor::automation::vcs::claim::carries_no_diff_artifacts(input)
+            && !carries_no_diff_artifacts(input)
             && let Some(base_sha) = base_sha.as_deref()
         {
             return Ok(tagged_no_diff::checkpoint(&task.id, run_id, base_sha));
@@ -567,7 +572,7 @@ where
         std::slice::from_ref(&task),
         true,
     );
-    let pr_config = &host.run_settings().pr_config;
+    let pr_config = &settings.pr_config;
     let landed = resolve_regression_landed_commits(
         host,
         &workspace_path,
@@ -577,14 +582,9 @@ where
     let message = delivery_commit_message(std::slice::from_ref(&task), pr_config, &landed, &[]);
     let resolved_model = host.resolved_crew_model(batch_id)?;
 
-    git_commit_with_identity(
-        &host.run_settings().execution.delivery,
-        &workspace_path,
-        &message,
-        resolved_model.as_deref(),
-    )?;
+    index.commit(&message, resolved_model.as_deref(), None)?;
     let commit_sha = git_output(
-        &host.run_settings().execution.delivery,
+        &settings.execution.delivery,
         &workspace_path,
         &["rev-parse", "HEAD"],
     )?;
@@ -615,20 +615,22 @@ pub(in crate::executor::automation::vcs) fn commit_failure_candidate<
     task: &orbit_types::task::Task,
 ) -> Result<(String, Vec<String>), OrbitError> {
     ensure_named_branch(&host.run_settings().execution.delivery, workspace_path)?;
-    ensure_no_unmerged_changes(&host.run_settings().execution.delivery, workspace_path)?;
+    ensure_resolved_index(host, workspace_path)?;
     // Only `pr_failure_handoff` reaches this, and no claimed pipeline runs it.
     let candidate_paths = task_candidate_paths(
         &host.run_settings().execution.delivery,
         workspace_path,
         NewPathPolicy::Owner,
     )?;
-    stage_paths(
-        &host.run_settings().execution.delivery,
+    let settings = host.run_settings();
+    let index = Index::new(
+        host.git_index_writer(Some(run_id))?,
+        &settings.execution.delivery,
         workspace_path,
-        &candidate_paths.into_iter().collect::<Vec<_>>(),
-    )?;
-    let changed_files =
-        staged_changed_files(&host.run_settings().execution.delivery, workspace_path)?;
+        &settings.pr_config.conventions.commit_emails,
+    );
+    index.stage_paths(&candidate_paths.into_iter().collect::<Vec<_>>())?;
+    let changed_files = staged_changed_files(&settings.execution.delivery, workspace_path)?;
     if !changed_files.is_empty() {
         attribute_candidate_paths(
             host,
@@ -642,7 +644,7 @@ pub(in crate::executor::automation::vcs) fn commit_failure_candidate<
             std::slice::from_ref(task),
             true,
         );
-        let pr_config = &host.run_settings().pr_config;
+        let pr_config = &settings.pr_config;
         let landed = resolve_regression_landed_commits(
             host,
             workspace_path,
@@ -651,19 +653,24 @@ pub(in crate::executor::automation::vcs) fn commit_failure_candidate<
         );
         let message = delivery_commit_message(std::slice::from_ref(task), pr_config, &landed, &[]);
         let resolved_model = host.resolved_crew_model(run_id)?;
-        git_commit_with_identity(
-            &host.run_settings().execution.delivery,
-            workspace_path,
-            &message,
-            resolved_model.as_deref(),
-        )?;
+        index.commit(&message, resolved_model.as_deref(), None)?;
     }
     let head_sha = git_output(
-        &host.run_settings().execution.delivery,
+        &settings.execution.delivery,
         workspace_path,
         &["rev-parse", "--verify", "HEAD^{commit}"],
     )?;
     Ok((head_sha.trim().to_string(), changed_files))
+}
+
+fn ensure_resolved_index<H: HostEnvironment + ?Sized>(
+    host: &H,
+    workspace: &Path,
+) -> Result<(), OrbitError> {
+    let settings = host.run_settings();
+    let fallback = LocalReader::for_run(&settings);
+    let view = ReadView::new(host.git_reader().unwrap_or(&fallback));
+    super::git_ops::check_conflicts(&view, workspace)
 }
 
 fn skipped_no_diff_expected_result(task_id: &str) -> Value {

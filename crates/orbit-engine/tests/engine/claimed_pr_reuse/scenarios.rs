@@ -74,13 +74,28 @@ url() { printf 'https://github.com/orbit/test/pull/%s' "$1"; }
 case "$1 ${2:-}" in
     "pr list")
         # With `--head`, the open pull requests on that branch; without it,
-        # every open one with its body.
+        # open ones with their bodies, capped by `--limit` when passed.
         head=$(flag --head "$@")
+        limit=$(flag --limit "$@")
+        if [ -z "$head" ] && [ -n "$limit" ]; then
+            printf '%s\n' "$limit" > "$forge/last_list_open_limit"
+        fi
+        count=0
         printf '['
         sep=
+        if [ -z "$head" ] && [ -f "$forge/extra_open_prs" ]; then
+            while IFS= read -r entry; do
+                [ -n "$entry" ] || continue
+                if [ -n "$limit" ] && [ "$count" -ge "$limit" ]; then break; fi
+                printf '%s%s' "$sep" "$entry"
+                sep=,
+                count=$((count + 1))
+            done < "$forge/extra_open_prs"
+        fi
         for dir in "$forge"/prs/*; do
             [ "$(cat "$dir/state")" = OPEN ] || continue
             [ -z "$head" ] || [ "$(cat "$dir/head")" = "$head" ] || continue
+            if [ -n "$limit" ] && [ "$count" -ge "$limit" ]; then break; fi
             author=orbit
             [ ! -f "$dir/author" ] || author=$(cat "$dir/author")
             body=
@@ -88,6 +103,7 @@ case "$1 ${2:-}" in
             printf '%s{"number":%s,"title":"Delivery","headRefName":"%s","author":{"login":"%s"},"body":"%s"}' \
                 "$sep" "${dir##*/}" "$(cat "$dir/head")" "$author" "$body"
             sep=,
+            count=$((count + 1))
         done
         printf ']\n' ;;
     "pr create")
@@ -492,6 +508,20 @@ impl Fixture {
         self.describe_pr(number, author, &format!("Delivery of {names}."));
     }
 
+    /// Seeds unrelated open pull requests returned ahead of `forge/prs/*`
+    /// so a capped `pr list --limit 500` fills up deterministically.
+    fn seed_filler_open_prs(&self, count: usize) {
+        let mut lines = String::with_capacity(count * 96);
+        for index in 0..count {
+            let number = 1000 + index;
+            lines.push_str(&format!(
+                r#"{{"number":{number},"title":"Other","headRefName":"other/{number}","author":{{"login":"other"}},"body":""}}"#
+            ));
+            lines.push('\n');
+        }
+        fs::write(self.forge.join("extra_open_prs"), lines).unwrap();
+    }
+
     fn remote_tip(&self, branch: &str) -> String {
         git(
             &self.forge.join("remote.git"),
@@ -528,6 +558,7 @@ struct Host {
     /// The PR-closure convention, which also closes a task's earlier delivery
     /// pull requests when a run publishes its own.
     close_superseded: bool,
+    delivery_authors: Vec<String>,
 }
 
 impl Host {
@@ -535,12 +566,21 @@ impl Host {
         Self {
             repo: repo.to_path_buf(),
             close_superseded: false,
+            delivery_authors: Vec::new(),
         }
     }
 
     fn closing_superseded(repo: &Path) -> Self {
         Self {
             close_superseded: true,
+            ..Self::new(repo)
+        }
+    }
+
+    fn closing_superseded_with_authors(repo: &Path, authors: &[&str]) -> Self {
+        Self {
+            close_superseded: true,
+            delivery_authors: authors.iter().map(|author| (*author).to_string()).collect(),
             ..Self::new(repo)
         }
     }
@@ -561,6 +601,7 @@ impl_test_host! {
                 repo_root: Some(self.repo.to_string_lossy().into_owned()),
                 pr_config: PrConfig {
                     close_superseded: self.close_superseded,
+                    delivery_authors: self.delivery_authors.clone(),
                     ..PrConfig::default()
                 },
                 ..orbit_engine::RunSettings::default()
@@ -698,6 +739,108 @@ fn a_fresh_attempt_closes_the_tasks_earlier_open_pull_request() {
     );
 }
 
+/// When the open-PR listing reaches its 500-result cap, cleanup still closes
+/// qualifying PRs that were returned and appends a `lookup_incomplete` entry.
+/// When the cap omits the earlier qualifying PR (even with explicit
+/// `delivery_authors`), cleanup leaves it open and still reports
+/// `lookup_incomplete` instead of returning an empty list.
+fn a_fresh_attempt_reports_when_the_open_pr_scan_reaches_its_limit() {
+    isolated(
+        "a_fresh_attempt_reports_when_the_open_pr_scan_reaches_its_limit",
+        |sandbox| {
+            // 1. 498 filler PRs + #41 + newly created #42 = 500 returned.
+            let fx = Fixture::new(sandbox);
+            fx.describe_pr(PRIOR_PR, None, &format!("Blocked delivery of {TASK_ID}."));
+            fx.seed_filler_open_prs(498);
+            let host = Host::closing_superseded(&fx.repo);
+
+            fs::write(fx.claim.join("fresh.txt"), "fresh attempt\n").unwrap();
+            git(&fx.claim, &["add", "fresh.txt"]);
+            git(&fx.claim, &["commit", "-q", "-m", "fresh attempt"]);
+            let pushed = action(&host, "git_push", &fx.push_input(OURS, &Value::Null)).unwrap();
+            assert_eq!(pushed["decision"], "performed_create", "{pushed}");
+
+            let opened = action(&host, "pr_open", &fx.open_input(OURS, &Value::Null)).unwrap();
+            assert_eq!(opened["decision"], "performed", "{opened}");
+            assert_eq!(
+                fs::read_to_string(fx.forge.join("last_list_open_limit"))
+                    .unwrap()
+                    .trim(),
+                "500"
+            );
+            let closed = opened["closed_stale_pull_requests"].as_array().unwrap();
+            assert_eq!(closed.len(), 2, "{opened}");
+            assert_eq!(closed[0]["number"], PRIOR_PR, "{opened}");
+            assert_eq!(closed[0]["decision"], "closed", "{opened}");
+            assert_eq!(closed[1]["decision"], "lookup_incomplete", "{opened}");
+            assert_eq!(closed[1]["limit"], 500, "{opened}");
+            assert_eq!(closed[1]["returned"], 500, "{opened}");
+            assert!(
+                closed[1]["detail"]
+                    .as_str()
+                    .is_some_and(|detail| detail.contains("500") && detail.contains("incomplete")),
+                "{opened}"
+            );
+            assert_eq!(fx.pr_file(PRIOR_PR, "state"), "CLOSED");
+            assert!(!fx.pr_file(PRIOR_PR, "comment").is_empty());
+
+            // 2. 500 unrelated filler PRs omit #41 past the cap even with
+            // explicit delivery_authors.
+            let fx_omitted = Fixture::new(sandbox);
+            fx_omitted.describe_pr(PRIOR_PR, None, &format!("Blocked delivery of {TASK_ID}."));
+            fx_omitted.seed_filler_open_prs(500);
+            let host_omitted = Host::closing_superseded_with_authors(&fx_omitted.repo, &["orbit"]);
+
+            fs::write(fx_omitted.claim.join("fresh.txt"), "fresh attempt\n").unwrap();
+            git(&fx_omitted.claim, &["add", "fresh.txt"]);
+            git(&fx_omitted.claim, &["commit", "-q", "-m", "fresh attempt"]);
+            let pushed = action(
+                &host_omitted,
+                "git_push",
+                &fx_omitted.push_input(OURS, &Value::Null),
+            )
+            .unwrap();
+            assert_eq!(pushed["decision"], "performed_create", "{pushed}");
+
+            let opened = action(
+                &host_omitted,
+                "pr_open",
+                &fx_omitted.open_input(OURS, &Value::Null),
+            )
+            .unwrap();
+            assert_eq!(opened["decision"], "performed", "{opened}");
+            assert_eq!(
+                fs::read_to_string(fx_omitted.forge.join("last_list_open_limit"))
+                    .unwrap()
+                    .trim(),
+                "500"
+            );
+            let closed = opened["closed_stale_pull_requests"].as_array().unwrap();
+            assert_eq!(closed.len(), 1, "{opened}");
+            assert_eq!(closed[0]["decision"], "lookup_incomplete", "{opened}");
+            assert_eq!(closed[0]["limit"], 500, "{opened}");
+            assert_eq!(closed[0]["returned"], 500, "{opened}");
+            assert!(
+                closed[0]["detail"]
+                    .as_str()
+                    .is_some_and(|detail| detail.contains("500") && detail.contains("incomplete")),
+                "{opened}"
+            );
+            assert_eq!(fx_omitted.pr_file(PRIOR_PR, "state"), "OPEN");
+            assert_eq!(
+                fx_omitted
+                    .calls()
+                    .iter()
+                    .filter(|call| *call == "pr close")
+                    .count(),
+                0,
+                "{:?}",
+                fx_omitted.calls()
+            );
+        },
+    );
+}
+
 /// The earlier claim pushed its candidate and opened #41, then failed in its
 /// before-landing review. The re-claim resumes it on a moved base: its
 /// branch becomes the candidate's, the push replaces the published head
@@ -709,9 +852,22 @@ fn a_resumed_published_candidate_republishes_through_its_open_pull_request() {
         "a_resumed_published_candidate_republishes_through_its_open_pull_request",
         |sandbox| {
             let fx = Fixture::new(sandbox);
+            let shim = sandbox.join("bin/git");
+            let original = fs::read_to_string(&shim).unwrap();
+            let rejected = sandbox.join("legacy-git-rejected");
+            let legacy = format!(
+                concat!(
+                    "#!/bin/sh\ncase \"$*\" in ",
+                    "*'worktree list --porcelain -z'*) echo rejected >> '{}'; ",
+                    "echo \"error: unknown switch \\`z'\" >&2; exit 129;; esac\n",
+                ),
+                rejected.display()
+            );
+            fs::write(&shim, original.replacen("#!/bin/sh\n", &legacy, 1)).unwrap();
             let host = Host::new(&fx.repo);
 
             let resumed = action(&host, "candidate_resume", &fx.resume_input()).unwrap();
+            assert!(rejected.exists(), "candidate lookup must try legacy Git");
             assert_eq!(resumed["outcome"], "resumed_repaired", "{resumed}");
             assert_eq!(resumed["repair"]["trigger"], "continuation", "{resumed}");
             assert_eq!(resumed["prior_pull_request"], PRIOR_PR, "{resumed}");
@@ -1098,6 +1254,252 @@ fn isolated(test: &str, body: impl FnOnce(&Path)) {
     test_env::assert_child_test_passed(&qualified, output.status, output.stdout, output.stderr);
 }
 
+/// Over-limit worktree inventory stops published-branch adoption with an
+/// explicit inconclusive error before any branch rename occurs, while a
+/// complete listing within a small capture limit keeps exact path bytes.
+fn an_over_limit_worktree_listing_refuses_branch_adoption_without_renaming() {
+    isolated(
+        "an_over_limit_worktree_listing_refuses_branch_adoption_without_renaming",
+        |sandbox| {
+            use std::ffi::OsStr;
+            use std::os::unix::ffi::OsStrExt;
+
+            let fx = Fixture::new(sandbox);
+            let listing = crate::git_test_support::command()
+                .args(["worktree", "list", "--porcelain", "-z"])
+                .current_dir(&fx.repo)
+                .output()
+                .unwrap();
+            assert!(listing.status.success());
+            assert!(
+                listing.stdout.len() > 100,
+                "fixture listing unexpectedly small: {}",
+                listing.stdout.len()
+            );
+
+            let host = Host::new(&fx.repo);
+            let over_limit = (listing.stdout.len() - 1).to_string();
+            {
+                let _limit = test_env::scoped([(
+                    "ORBIT_EXEC_OUTPUT_CAPTURE_LIMIT_BYTES",
+                    Some(over_limit.as_str()),
+                )]);
+                let error = action(&host, "candidate_resume", &fx.resume_input())
+                    .expect_err("over-limit worktree listing must abort candidate adoption");
+                let message = error.to_string();
+                assert!(
+                    message.contains("worktree list")
+                        && message.contains("capture limit")
+                        && message.contains("inconclusive"),
+                    "expected explicit inconclusive capture-limit error, got: {message}"
+                );
+                assert_eq!(
+                    git(&fx.claim, &["symbolic-ref", "--short", "HEAD"]),
+                    OURS,
+                    "claim checkout must not rename its branch on over-limit failure"
+                );
+                assert_eq!(
+                    git(&fx.earlier, &["symbolic-ref", "--short", "HEAD"]),
+                    EARLIER,
+                    "held worktree must not rename its branch aside on over-limit failure"
+                );
+            }
+
+            let fx_ok = Fixture::new(sandbox);
+            let non_utf8_earlier = fx_ok._root.path().join(OsStr::from_bytes(b"earlier-\xff"));
+            let move_output = crate::git_test_support::command()
+                .arg("worktree")
+                .arg("move")
+                .arg(&fx_ok.earlier)
+                .arg(&non_utf8_earlier)
+                .current_dir(&fx_ok.repo)
+                .output()
+                .unwrap();
+            assert!(
+                move_output.status.success(),
+                "git worktree move failed: {}",
+                String::from_utf8_lossy(&move_output.stderr)
+            );
+            let listing = crate::git_test_support::command()
+                .args(["worktree", "list", "--porcelain", "-z"])
+                .current_dir(&fx_ok.repo)
+                .output()
+                .unwrap();
+            assert!(listing.status.success());
+            assert!(
+                listing.stdout.windows(1).any(|b| b == [0xff]),
+                "fixture listing must contain raw non-UTF-8 bytes"
+            );
+
+            let host_ok = Host::new(&fx_ok.repo);
+            let exact_limit = listing.stdout.len().to_string();
+            let _limit = test_env::scoped([(
+                "ORBIT_EXEC_OUTPUT_CAPTURE_LIMIT_BYTES",
+                Some(exact_limit.as_str()),
+            )]);
+            let resumed = action(&host_ok, "candidate_resume", &fx_ok.resume_input())
+                .expect("complete listing within small capture limit must adopt branch");
+            assert_eq!(resumed["reused_branch"], EARLIER, "{resumed}");
+            assert_eq!(
+                git(&fx_ok.claim, &["symbolic-ref", "--short", "HEAD"]),
+                EARLIER
+            );
+            let aside = format!("{EARLIER}-superseded-bbbbbbbb");
+            let head_out = crate::git_test_support::command()
+                .args(["symbolic-ref", "--short", "HEAD"])
+                .current_dir(&non_utf8_earlier)
+                .output()
+                .unwrap();
+            assert!(head_out.status.success());
+            assert_eq!(String::from_utf8_lossy(&head_out.stdout).trim(), aside);
+        },
+    );
+}
+
+/// A complete worktree listing within capture limits is accepted when Git's
+/// stderr quotes the capture-limit diagnostic, while a supervisor-observed
+/// capture stop with a different primary stop still aborts branch adoption
+/// before either rename.
+fn worktree_listing_classifies_capture_stop_from_supervisor_metadata() {
+    isolated(
+        "worktree_listing_classifies_capture_stop_from_supervisor_metadata",
+        |sandbox| {
+            use std::io::Write;
+            use std::os::unix::fs::OpenOptionsExt;
+            use std::sync::Arc;
+            use std::sync::atomic::{AtomicBool, Ordering};
+
+            let fx = Fixture::new(sandbox);
+            let listing = crate::git_test_support::command()
+                .args(["worktree", "list", "--porcelain", "-z"])
+                .current_dir(&fx.repo)
+                .output()
+                .unwrap();
+            assert!(listing.status.success());
+            assert!(
+                listing.stdout.len() > 100 && listing.stdout.len() < 1024,
+                "unexpected fixture listing length: {}",
+                listing.stdout.len()
+            );
+            let over_limit = (listing.stdout.len() - 1).to_string();
+
+            let host = Host::new(&fx.repo);
+            let real_git =
+                PathBuf::from(std::env::var_os("ORBIT_CLAIMED_PR_REUSE_REAL_GIT").unwrap());
+            let secondary_stop = sandbox.join("secondary_stop");
+            let fifo = sandbox.join("gate.fifo");
+            let mkfifo = Command::new("mkfifo").arg(&fifo).status().unwrap();
+            assert!(mkfifo.success());
+
+            let git_shim = sandbox.join("bin").join("git");
+            let script = format!(
+                concat!(
+                    "#!/bin/sh\n",
+                    "case \"$*\" in\n",
+                    "  *'worktree list --porcelain -z'*)\n",
+                    "    if [ -f '{secondary_stop}' ]; then\n",
+                    "      read dummy < '{fifo}'\n",
+                    "      printf '%01024d' 0\n",
+                    "      kill -KILL $$\n",
+                    "    fi\n",
+                    "    printf 'warning: {note}stdout\\n' >&2\n",
+                    "    ;;\n",
+                    "esac\n",
+                    "exec '{real_git}' \"$@\"\n",
+                ),
+                secondary_stop = secondary_stop.display(),
+                fifo = fifo.display(),
+                note = orbit_exec::OUTPUT_CAPTURE_LIMIT_NOTE,
+                real_git = real_git.display(),
+            );
+            fs::write(&git_shim, &script).unwrap();
+            fs::set_permissions(&git_shim, fs::Permissions::from_mode(0o755)).unwrap();
+
+            // 1. Capture stop with SIGKILL primary aborts before either branch rename.
+            fs::write(&secondary_stop, "").unwrap();
+            let released = Arc::new(AtomicBool::new(false));
+            let fifo_for_wait = fifo.clone();
+            let released_for_wait = Arc::clone(&released);
+            let seam = test_env::SupervisorSeam {
+                wait: Some(Box::new(move |child| {
+                    if !released_for_wait.load(Ordering::Acquire) {
+                        match fs::OpenOptions::new()
+                            .write(true)
+                            .custom_flags(libc::O_NONBLOCK)
+                            .open(&fifo_for_wait)
+                        {
+                            Ok(mut pipe) => {
+                                released_for_wait.store(true, Ordering::Release);
+                                pipe.write_all(b"\n")?;
+                                drop(pipe);
+                                return child.wait().map(Some);
+                            }
+                            Err(err)
+                                if matches!(
+                                    err.raw_os_error(),
+                                    Some(libc::ENXIO | libc::ENOENT)
+                                ) => {}
+                            Err(err) => return Err(err),
+                        }
+                    }
+                    child.try_wait()
+                })),
+                ..Default::default()
+            };
+            {
+                let _limit = test_env::scoped([(
+                    "ORBIT_EXEC_OUTPUT_CAPTURE_LIMIT_BYTES",
+                    Some(over_limit.as_str()),
+                )]);
+                let error = test_env::with_supervisor_seam(seam, || {
+                    action(&host, "candidate_resume", &fx.resume_input())
+                })
+                .expect_err("secondary capture stop must abort candidate adoption");
+                assert!(released.load(Ordering::Acquire));
+                let message = error.to_string();
+                assert!(
+                    message.contains("worktree list")
+                        && message.contains("capture limit")
+                        && message.contains("inconclusive")
+                        && message.contains(orbit_exec::TERMINATION_STATUS_NOTE),
+                    "expected inconclusive capture-limit error with primary termination note, got: {message}"
+                );
+                assert_eq!(
+                    git(&fx.claim, &["symbolic-ref", "--short", "HEAD"]),
+                    OURS,
+                    "claim checkout must not rename its branch on secondary capture stop"
+                );
+                assert_eq!(
+                    git(&fx.earlier, &["symbolic-ref", "--short", "HEAD"]),
+                    EARLIER,
+                    "held worktree must not rename its branch aside on secondary capture stop"
+                );
+            }
+
+            // 2. Complete listing within limits quoting the capture-limit phrase adopts the branch.
+            let fx_ok = Fixture::new(sandbox);
+            fs::remove_file(&secondary_stop).unwrap();
+            fs::write(&git_shim, &script).unwrap();
+            fs::set_permissions(&git_shim, fs::Permissions::from_mode(0o755)).unwrap();
+            let host_ok = Host::new(&fx_ok.repo);
+            let _limit =
+                test_env::scoped([("ORBIT_EXEC_OUTPUT_CAPTURE_LIMIT_BYTES", Some("16384"))]);
+            let resumed = action(&host_ok, "candidate_resume", &fx_ok.resume_input())
+                .expect("complete listing quoting capture-limit phrase must adopt branch");
+            assert_eq!(resumed["reused_branch"], EARLIER, "{resumed}");
+            assert_eq!(
+                git(&fx_ok.claim, &["symbolic-ref", "--short", "HEAD"]),
+                EARLIER
+            );
+            let aside = format!("{EARLIER}-superseded-bbbbbbbb");
+            assert_eq!(
+                git(&fx_ok.earlier, &["symbolic-ref", "--short", "HEAD"]),
+                aside
+            );
+        },
+    );
+}
+
 /// Behavior-distinct rows share one bounded family process.
 #[test]
 fn published_lease_contracts_1() {
@@ -1118,6 +1520,14 @@ fn published_lease_contracts_1() {
             (
                 "a_deleted_adopted_branch_is_not_recreated",
                 a_deleted_adopted_branch_is_not_recreated,
+            ),
+            (
+                "an_over_limit_worktree_listing_refuses_branch_adoption_without_renaming",
+                an_over_limit_worktree_listing_refuses_branch_adoption_without_renaming,
+            ),
+            (
+                "worktree_listing_classifies_capture_stop_from_supervisor_metadata",
+                worktree_listing_classifies_capture_stop_from_supervisor_metadata,
             ),
         ]);
     });
@@ -1147,6 +1557,10 @@ fn published_lease_contracts_2() {
             (
                 "a_fresh_attempt_closes_the_tasks_earlier_open_pull_request",
                 a_fresh_attempt_closes_the_tasks_earlier_open_pull_request,
+            ),
+            (
+                "a_fresh_attempt_reports_when_the_open_pr_scan_reaches_its_limit",
+                a_fresh_attempt_reports_when_the_open_pr_scan_reaches_its_limit,
             ),
         ]);
     });

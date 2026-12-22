@@ -4,6 +4,7 @@ use orbit_types::tool::{AttentionItem, AttentionKind, AttentionNext};
 use serde_json::json;
 
 use super::{Subject, item};
+use crate::app::resident::ShortfallHolds;
 use crate::app::task::{self, MergeSettlementRefusal, MergeSettlementRefusalCode};
 
 const KIND: AttentionKind = AttentionKind::MergeSettlementRefused;
@@ -102,8 +103,7 @@ fn next_action(
                 ));
                 return next;
             }
-            let assessed =
-                crate::app::resident::ShortfallHolds(subject.runtime).assess(subject.task, history);
+            let assessed = ShortfallHolds(subject.runtime).assess(subject.task, history);
             let mut next = match assessed {
                 Some(Ok(status)) if status.is_eligible() => approve_without_also(
                     subject,
@@ -132,6 +132,25 @@ fn next_action(
             }
             next
         }
+        MergeSettlementRefusalCode::UnverifiedMergedHead
+            if refusal.reason.contains("reconcile_review is required") =>
+        {
+            AttentionNext {
+                summary: concat!(
+                    "Inspect and reconcile the merged head on the owner ",
+                    "before completing the protected handoff",
+                )
+                .into(),
+                tool: None,
+                input: None,
+                command: format!(
+                    "orbit --workspace '{}' task reconcile-review inspect {}",
+                    subject.workspace.id, subject.task.id
+                ),
+                needs: Vec::new(),
+                also: vec![subject.show_next()],
+            }
+        }
         MergeSettlementRefusalCode::UnverifiedMergedHead => AttentionNext {
             summary: format!(
                 "Review merged PR #{} at head {} before approving or settling",
@@ -148,6 +167,35 @@ fn next_action(
                 subject.show_next(),
             ],
         },
+        MergeSettlementRefusalCode::SettlementRefused
+            if refusal
+                .reason
+                .contains("required checks lack passing proof")
+                || refusal.reason.contains("lacks passing hosted checks") =>
+        {
+            AttentionNext {
+                summary: format!(
+                    "Inspect merged PR #{} checks on {} before approving or retrying settlement",
+                    refusal.pull_request,
+                    short_sha(&refusal.head_sha),
+                ),
+                tool: None,
+                input: None,
+                command: format!("gh pr view {}", refusal.pull_request),
+                needs: Vec::new(),
+                also: vec![
+                    approve_without_also(
+                        subject,
+                        "Approve the task after verifying the merged PR checks",
+                    ),
+                    settle_merged_next(
+                        subject,
+                        "Retry settlement once verified check evidence is available",
+                    ),
+                    subject.show_next(),
+                ],
+            }
+        }
         MergeSettlementRefusalCode::SettlementRefused => {
             let mut next = settle_merged_next(
                 subject,

@@ -73,7 +73,7 @@ impl Tool for OrbitPipelineInvokeTool {
             },
             "then": {
                 "required": ["workspace"],
-                "propertyNames": {"enum": ["workspace", "job_name", "default_input", "consensus"]}
+                "propertyNames": {"enum": ["workspace", "job_name", "default_input"]}
             },
             "else": {"required": ["input"]}
         }]);

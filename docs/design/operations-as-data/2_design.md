@@ -2,7 +2,7 @@
 title: Operations as Data — Design
 owner: claude
 created_date: 2026-07-26
-updated_date: 2026-12-10
+updated_date: 2026-12-20
 last_validated: 2026-12-10
 status: Accepted
 feature: operations-as-data
@@ -248,7 +248,7 @@ What each addition is for:
   out, so `parse_input` treats it as undeclared, and the noun's CLI `prepare`
   table consumes it before the call. Auto-task's `--cron`, `--every-minutes`
   and `--deliveries-landed` compose `schedule`; `--title`, `--body`,
-  `--criterion` and the other template flags compose `template` (`add`) or
+  `--acceptance-criteria` and the other template flags compose `template` (`add`) or
   `template_patch` (`update`); `--waive-batch` and `--waiver-reason` compose
   `waive_batch`; `list`'s `--enabled` and `--disabled` filter the response.
   A parameter with neither binding is a hidden wire field: `update`'s
@@ -351,8 +351,8 @@ In order, it:
 3. refuses retired fields with their hint;
 4. collects unknown fields — anything that is not a parameter, an alias, a
    retired field, a transport wrapper key from `TOOL_INPUT_TRANSPORT_WRAPPER_KEYS`
-   in [tool_input.rs](../../../crates/orbit-common/src/protocol/tool_input.rs)
-   (including `consensus`), or the unadvertised `model` attribution key.
+   in [tool_input.rs](../../../crates/orbit-common/src/protocol/tool_input.rs),
+   or the unadvertised `model` attribution key.
    This transport envelope is distinct from advertised parameters and accepted
    operational fields;
 5. checks each present value against its `ParamType` (`StringList` keeps
@@ -446,11 +446,11 @@ under both runtimes, because the read-only open still binds the checkout's
 replica owner.
 
 `effect` gives the default, not the whole answer. The task arm shows what else
-the CLI's runtime choice depends on: `task artifact get` binds the workspace
-that owns the task ID (`RuntimeNeed::TaskOwner`), `task show` stays read-only
-and resolves that owner through `task_owner_id`, and `task lint` needs the full
-runtime only with `--restore-pruned`. For the migrated task
-verbs both overrides live in `task_operation`
+the CLI's runtime choice depends on: `task show` and `task artifact get` stay
+read-only and resolve the workspace that owns the task ID through
+`task_owner_id`, and `task lint` needs the full runtime only with
+`--restore-pruned`. For the migrated task verbs both facts live in
+`task_operation`
 ([spec.rs](../../../crates/orbit-cli/src/command/operation/spec.rs)), the task
 noun's CLI table around `registry_operation`. `lint` declares `Write`, because
 `--restore-pruned` writes, and the table opens the read-only runtime without

@@ -23,6 +23,8 @@ an `ended` or `invalid` mandate.
 
 ## Rights
 
+`config` and `auto_task` still parse so older authority records load, but they grant nothing, and `orbit resident show` warns for each. A config change, an auto-task definition and store GC go through [an act](#raise-a-config-auto-task-or-store-gc-act) instead.
+
 Each right is one name. Add it with `--add` as [Widen the authority](#widen-the-authority) shows. Rights with a longer rule link to their own section under [What each right allows](#what-each-right-allows).
 
 | Right | Lets the resident |
@@ -36,10 +38,8 @@ Each right is one name. Add it with `--add` as [Widen the authority](#widen-the-
 | `promote_held` | Move eligible `no-auto-approve` proposals to `backlog` after a current pilot with no holds or warnings. See [Approve held proposals](#approve-held-proposals). |
 | `answer_triage` | Choose the recommended answer to an eligible final-recovery block-triage request with only routine or reversible options. |
 | `jobs` | Invoke a catalog job with `orbit.pipeline.invoke`, or cancel a run with `orbit.pipeline.cancel`, in a covered workspace. Resident cycle and drain jobs stay out of reach. See [Invoke or cancel a job](#invoke-or-cancel-a-job). |
-| `config` | Set one configuration key in a covered workspace's `config.toml` with `orbit.config.set`. See [Set a configuration key](#set-a-configuration-key). |
 | `accept_shortfall` | Complete a landed task held in review on partly met acceptance criteria, recording a reason and a follow-up for each. See [Complete a task on partly met criteria](#complete-a-task-on-partly-met-criteria). |
 | `archive_superseded` | Archive a queued task the base branch already resolved, recording the superseding commit or `done` task and a reason. See [Archive a superseded task](#archive-a-superseded-task). |
-| `auto_task` | Authorize the `orbit.auto_task` actions `add` and `update` in a covered workspace. See [Authorize an auto-task change](#authorize-an-auto-task-change). |
 
 ## Who may widen or narrow
 
@@ -71,7 +71,9 @@ orbit resident grant <task id> --add merge --quote "Merge reviewed release pull 
 
 This changes nothing yet. Orbit raises one `resident_authority` decision
 request with the rights and workspaces asked for, the quote and the relaying
-session, and the outcome is `requested`. An identical open request is reused.
+session, and the outcome is `requested`. An open request for the same addition,
+current authority revision, and full stored-scope disclosure is reused, not
+duplicated.
 
 Without `--quote` the call is refused. Do not set `ORBIT_OPERATOR` here: it
 applies the widening at once as the operator.
@@ -87,7 +89,10 @@ orbit decision answer <request id> grant
 
 `grant` adds exactly what was requested; `reject` changes nothing. Any authority
 change, even a narrowing, supersedes an open request, which then cannot be
-answered: raise a new one. See [Decision channels](/how-to/decision-channels/).
+answered: raise a new one. A request left over from an older version may name
+only part of the stored scope: answering `grant` is refused and the request
+stays open, so answer `reject` and run the same grant again for a fresh request
+that discloses the full scope. See [Decision channels](/how-to/decision-channels/).
 
 The dashboard's Residents view widens only when the server runs with
 `--operator`, and only with a quote: it raises the same request and answers it
@@ -337,7 +342,8 @@ request; other decision answers stay with the operator.
 #### Recover an abandoned drain claim
 
 `recover` also frees a task whose drain claim was abandoned. The cycle reads
-`orbit.drain.claims` for the mandate's own workspace, then calls
+`orbit.drain.claims` for the mandate's own workspace with
+`state: "active"` (or `task_id` to inspect one task), then calls
 `orbit.task.recover` with action `recover_claim`, `claim_id`, the
 `expected_phase` it read, `status` `blocked` or `backlog`, a `reason` and a
 `request_key`.
@@ -368,20 +374,17 @@ form requires operator capability and is not available to resident cycles.
 
 A cycle cannot invoke a resident cycle or drain job, or cancel a run of one.
 Resident `orbit.pipeline.invoke` calls also refuse subroutines, disabled jobs,
-task-delivery jobs, and `workspace_`, `epic_` or `task_` jobs other than the
-task pilot, even when the call passes explicit input.
+task-delivery jobs, `act_council_pipeline`, and `workspace_`, `epic_` or `task_`
+jobs other than the task pilot, even when the call passes explicit input.
 
-Under the shipped consensus, a `store_gc_pipeline` invocation needs approval first;
-see [Decision channels](/how-to/decision-channels/).
+A direct `store_gc_pipeline` invocation from a live cycle that lacks `jobs` is refused as `capability_denied` by the pipeline capability, because dispatch does not forward that call to the home broker. When the call is forwarded, it is refused as `resident_act_route` only after the earlier live home-broker checks pass: the `default_input: true` input floor (`capability_denied`), and an uncovered, unknown or ambiguous `workspace` or `workspaces` selector, refused as `resident_scope_refused`; with `workspace` omitted, the mandate deadline also refuses it as `resident_right_refused` before the act route. See [Raise a config, auto-task or store GC act](#raise-a-config-auto-task-or-store-gc-act).
 
-### Set a configuration key
+### Raise a config, auto-task or store GC act
 
-With `config`, a cycle sets one configuration key in a covered workspace's `config.toml` with `orbit.config.set`. `key` is a plain dotted string. `value` and `old_value` are each JSON text, and `old_value` is `null` when the key is unset.
+A resident cannot call `orbit.config.set` or `orbit.auto_task` actions `add` or `update` itself. On the live home-broker route, an explicit workspace outside the mandate is refused as `resident_scope_refused`; a covered or omitted workspace selector reaches the act route and is refused as `resident_act_route`. Store GC is separate: a direct `orbit.pipeline.invoke` of `store_gc_pipeline` from a live cycle that lacks `jobs` is refused as `capability_denied` by the pipeline capability, because dispatch does not forward that call to the home broker. When the call is forwarded, it is refused as `resident_act_route` only after the earlier checks pass: the `default_input: true` input floor (`capability_denied`), and an uncovered, unknown or ambiguous `workspace` or `workspaces` selector, refused as `resident_scope_refused`; with `workspace` omitted, the mandate deadline also refuses it as `resident_right_refused` before the act route. No right is needed to raise these requests as acts.
 
-Keys under `consensus`, `acts`, `resident.seats`, `resident.default_rights`, `resident.keeper` and credentials are refused as `resident_config_floor`.
+The cycle raises the call with `orbit.decision` action `raise`, as an `orbit` act in the recommended option's `acts`. For `orbit.config.set`, `key` is a plain dotted string, and `value` and `old_value` are each JSON text; `old_value` is `null` when the key is unset. If the key no longer holds `old_value` when the act runs, the write is refused. Orbit files a holder task when `task_id` is omitted.
 
-### Authorize an auto-task change
+Under `[acts] machine_approval = "on"`, the act council releases a config change or an auto-task definition at the `acts.orbit` threshold (default `single`). Under `shadow` or `off`, the operator approves it. Store GC always runs on the operator's approval. Orbit runs the approved call itself, as `act:council` or the operator, so the resident never repeats it.
 
-With `auto_task`, a cycle may authorize the `orbit.auto_task` actions `add` to create an auto-task definition or `update` to update one in a covered workspace. The cycle activity's tool policy must also admit the call. Both operations default to leader approval.
-
-Approval only records the authorization. The resident must then repeat the same call with the same input while the approval is valid (six hours, or less if the requesting shift ends), and that repeat writes the definition. Neither operation mints a task.
+The operator keeps config keys under `acts.*` and `resident.*`, credentials, resident grants, script grants, and any act carrying `granted_tools`, `expected_enabled`, `delivery_pr` or `delivery_head`, whatever `[acts]` says. `irreversible` and `spend` decisions also go to the operator.

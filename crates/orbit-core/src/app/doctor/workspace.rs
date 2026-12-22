@@ -4,6 +4,10 @@ use std::fs;
 use super::system::human_bytes;
 use super::*;
 use crate::app::gc;
+use crate::app::plugin::plugin_build_doctor;
+use crate::app::run::list_stale_task_reservations;
+use crate::app::run::pr_forge_refusal;
+use crate::app::search::search_index_coverage;
 use crate::runtime::Base;
 use crate::runtime::Host;
 use crate::runtime::Run;
@@ -47,7 +51,7 @@ pub(super) fn doctor_check_worktree_reclaim(runtime: &Run) -> WorkspaceDoctorRes
 /// source at install time, with its command, consent, profile and artifact
 /// digest, and any drift `orbit plugin doctor` finds in those builds.
 pub(super) fn doctor_check_plugin_builds(runtime: &Host) -> WorkspaceDoctorResult {
-    let rows = match crate::app::plugin::plugin_build_doctor(runtime) {
+    let rows = match plugin_build_doctor(runtime) {
         Ok(rows) => rows,
         Err(error) => {
             return check(
@@ -94,7 +98,7 @@ pub(super) fn doctor_check_forge_remote(runtime: &Base) -> WorkspaceDoctorResult
             "workspace is not registered for PR delivery; no forge remote needed".to_string(),
         );
     }
-    match crate::app::run::pr_forge_refusal(runtime) {
+    match pr_forge_refusal(runtime) {
         None => check(
             CHECK,
             WorkspaceDoctorStatus::Ok,
@@ -226,6 +230,14 @@ pub(super) fn doctor_check_config(runtime: &Base) -> Vec<WorkspaceDoctorResult> 
                     ignored.remediation(),
                 )
             });
+            let invalid_models = config.invalid_crew_models.iter().map(|invalid| {
+                actionable_check(
+                    "config",
+                    WorkspaceDoctorStatus::Warning,
+                    invalid.warning_message(),
+                    invalid.remediation(),
+                )
+            });
             // A lane pointed at a disabled crew loads fine but refuses every
             // dispatch on that lane; say so before a run finds out.
             let disabled_lanes = config.disabled_lane_crews().into_iter().map(|lane| {
@@ -236,7 +248,10 @@ pub(super) fn doctor_check_config(runtime: &Base) -> Vec<WorkspaceDoctorResult> 
                     lane.remediation(),
                 )
             });
-            let warnings = ignored.chain(disabled_lanes).collect::<Vec<_>>();
+            let warnings = ignored
+                .chain(invalid_models)
+                .chain(disabled_lanes)
+                .collect::<Vec<_>>();
             if warnings.is_empty() {
                 vec![check(
                     "config",
@@ -260,18 +275,24 @@ pub(super) fn doctor_check_config(runtime: &Base) -> Vec<WorkspaceDoctorResult> 
 /// Probes the configured database path with a fresh read-only handle, not the
 /// runtime's cached one: diagnostics must observe a missing or replaced file
 /// and must not repair or migrate it as a side effect.
-pub(super) fn doctor_check_database(runtime: &Base, deep: bool) -> WorkspaceDoctorResult {
-    let store =
-        match crate::composition::store_opener().open_read_only(&runtime.persistence().audit_db) {
-            Ok(store) => store,
-            Err(error) => {
-                return check(
-                    "database",
-                    WorkspaceDoctorStatus::Error,
-                    format!("cannot open store database: {error}"),
-                );
-            }
-        };
+pub(super) fn doctor_check_database(
+    runtime: &Base,
+    deep: bool,
+    host: &dyn super::Host,
+) -> WorkspaceDoctorResult {
+    let store = match host
+        .store_opener()
+        .open_read_only(&runtime.persistence().audit_db)
+    {
+        Ok(store) => store,
+        Err(error) => {
+            return check(
+                "database",
+                WorkspaceDoctorStatus::Error,
+                format!("cannot open store database: {error}"),
+            );
+        }
+    };
     if deep && let Err(error) = store.quick_check() {
         return check(
             "database",
@@ -322,7 +343,7 @@ pub(super) fn doctor_check_disk_space(runtime: &Base) -> WorkspaceDoctorResult {
 
 /// Compare lexical index coverage with the workspace's local search corpus.
 pub(super) fn doctor_check_search_index(runtime: &Stored) -> WorkspaceDoctorResult {
-    match crate::app::search::search_index_coverage(runtime) {
+    match search_index_coverage(runtime) {
         Err(error) => check(
             "search-index",
             WorkspaceDoctorStatus::Warning,
@@ -388,7 +409,7 @@ pub(super) fn doctor_check_stale_locks(runtime: &Base) -> WorkspaceDoctorResult 
 /// files. The runtime classifier deliberately ignores fresh/live/ambiguous
 /// reservations and reports only owner/task states that prove inactivity.
 pub(super) fn doctor_check_task_reservations(runtime: &Stored) -> WorkspaceDoctorResult {
-    let stale = match crate::app::run::list_stale_task_reservations(runtime) {
+    let stale = match list_stale_task_reservations(runtime) {
         Ok(stale) => stale,
         Err(error) => {
             return actionable_check(

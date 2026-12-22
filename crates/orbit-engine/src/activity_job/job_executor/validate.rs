@@ -215,22 +215,49 @@ fn refuse_auto_task_steps(job: &JobV2) -> Result<(), DispatchError> {
 }
 
 /// [ORB-11325] Reject a job whose `when:` / `break_when:` reads
-/// `steps.<id>.output` for a step that may be skipped.
+/// `steps.<id>.output` for a producer that may be skipped independently of the
+/// reader. A guard the reader itself sits under does not count (see ORB-11346).
 ///
-/// `condition::evaluate_bool_expr` renders the whole expression before it
-/// parses it, so both sides of `&&` / `||` render unconditionally; a step
-/// skipped by `when:` records no output at all, so a reference to it fails
-/// with `template.rs`'s "no data recorded for step" error — and fails on
-/// exactly the branch where the referenced step would have been skipped,
-/// which is the branch an author is least likely to exercise first. See
-/// design doc §8.2 for the working alternative and the workarounds that do
-/// not help.
+/// `condition::evaluate_bool_expr` splits the expression on `||` up
+/// front, then splits each group on `&&` and identifies each atom's
+/// comparison operator only as it evaluates it, rendering each visited
+/// operand on its own. Splitting is not rendering: `&&` short-circuits
+/// within every group — after a false atom, later atoms in that group
+/// never render, including in a group visited after an earlier true
+/// `||` group (`true || false && <missing>` is true) — while `||` does
+/// not short-circuit across groups: an earlier true group does not stop
+/// later groups from being visited, so a lone later atom renders even
+/// after a true group (`true || <missing>` errors). The first evaluation
+/// error stops all remaining evaluation, including later operands in the
+/// same group and later `||` groups, so an earlier missing reference
+/// hides a later one (`true || <first_missing> || <second_missing>`
+/// fails on the first and never renders the second). A reference
+/// therefore renders when every preceding atom in its group is true and
+/// no earlier operand has already failed, which can be a branch where a
+/// referenced producer that may be skipped independently of the reader was
+/// skipped. This check stays deliberately conservative and does not try to
+/// prove a reference unreachable behind a false `&&` atom: `validate_job`
+/// scans every
+/// `steps.<id>.output` reference in every `when:` / `break_when:`
+/// syntactically, up front, so `&&` short-circuiting cannot bypass the
+/// guard on the branches where the preceding atoms are true. A step
+/// skipped by `when:` records no output at all, so a reference to it
+/// fails with `template.rs`'s "no data recorded for step" error — and
+/// fails on exactly the branch where the referenced step would have
+/// been skipped, which is the branch an author is least likely to
+/// exercise first. See design doc §8.2 for the working alternative and
+/// the workarounds that do not help.
 ///
 /// [ORB-11346] "May be skipped" is inherited, not local: `step::run_step`
 /// returns before running any body when a guard is false, so every step
 /// nested in a `parallel:`, `fan_out:`, or `loop:` block under a
 /// `when:`-carrying ancestor is skipped with it and records nothing, however
 /// unguarded the nested step looks on its own.
+///
+/// The judgement is also relative to the reader: a guard the reader itself
+/// sits under skips both steps together and never strands the reader, so only
+/// a guard outside the reader's own chain makes a producer skippable
+/// independently of it.
 ///
 /// [ORB-11361] Shared-guard membership is not enough: `when:` is evaluated
 /// before the body, so a step does not yet sit under its own id. A container
@@ -388,9 +415,9 @@ fn check_expr_output_refs(
             )
         };
         return Err(DispatchError::JobValidation(format!(
-            "step `{referencing_step}` reads `steps.{referenced_step}.output`, but {cause} — a \
-             `when:` or `break_when:` condition may only read the output of a step that always \
-             runs"
+            "step `{referencing_step}` reads `steps.{referenced_step}.output`, but {cause} — \
+             the referenced step must not be skippable independently of the reader: it must \
+             always run, or every skip guard on it must also guard the reader"
         )));
     }
     Ok(())

@@ -4,7 +4,7 @@
 //! Uses `GET repos/{owner}/{repo}/commits/{commit}/check-runs?filter=latest&per_page=100`
 //! instead of `actions/runs` + `/jobs` listings, paginating only when
 //! `total_count` exceeds the returned page. Every check run keeps its provider
-//! `head_sha` so `pr_answers::check_run` rejects stale or mismatched answers.
+//! `head_sha` so `pr::check_run` rejects stale or mismatched answers.
 
 use orbit_common::OrbitError;
 use serde_json::{Value, json};
@@ -12,6 +12,7 @@ use std::path::Path;
 
 use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::operations::DEFAULT_TIMEOUT_MS;
+use crate::executor::automation::vcs::operations::completion_deadline::Deadline;
 use crate::executor::automation::vcs::operations::input::{
     required_string, valid_expected_remote_sha,
 };
@@ -120,7 +121,7 @@ fn run_gh(
     args: Vec<String>,
 ) -> Result<orbit_exec::ExecutionResult, OrbitError> {
     if input.get("deadline_ms").is_some() {
-        crate::executor::automation::vcs::completion_deadline::Deadline::from_input(input)?.execute(
+        Deadline::from_input(input)?.execute(
             process_env,
             "gh",
             args,

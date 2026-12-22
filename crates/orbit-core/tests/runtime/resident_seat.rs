@@ -16,6 +16,7 @@ use orbit_core::app::config::{self, ConfigScope, ConfigWriteInit};
 use orbit_core::app::resident::{
     self, ResidentShiftKeeperDecision as Decision, create_resident_mandate_for_test,
     resident_seat_status_in_tz_for_test, run_resident_shift_keeper_tick_in_tz_for_test,
+    unfilled_seat_stall_for_test, with_next_keeper_mandate_attachment_failure,
     with_next_keeper_opening_audit_interrupt, with_next_keeper_rights_grant_failure,
     with_next_seat_mandate_control_failure, with_resident_activation_signal_for_test,
     with_seat_admission_arrival_hook_for_test, with_seat_admission_arrival_signal_for_test,
@@ -27,6 +28,7 @@ use orbit_core::runtime::Run;
 use orbit_engine::{RunLifecycle, TaskAutomationUpdate};
 use orbit_registry::workspace_registry::{registry_path_for, save_registry_to};
 use orbit_store::contract::{AuditEventFilter, KeyedJobRunAdmission};
+use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
 use orbit_types::task::{TaskArtifact, TaskHistoryEntry};
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use orbit_types::workflow::{
@@ -1608,6 +1610,80 @@ fn read_only_seat_recovery_and_control() {
     }
 }
 
+fn stall_reads_recover_pending_seat_control() {
+    for attention in [false, true] {
+        let (_temp, runtime) = keeper_shift_fixture();
+        interrupted_shift(&runtime);
+        assert!(unfilled_seat_stall_for_test(&runtime).unwrap());
+        for (action, expected) in [("pause", false), ("resume", true)] {
+            arm_seat_publication_failure(&runtime);
+            assert!(
+                seat_control(&runtime, action)
+                    .unwrap_err()
+                    .contains("injected staged publication failure")
+            );
+            assert!(seat_control_decision_exists(&runtime));
+            if attention {
+                assert_eq!(!unfilled_stalls(&runtime).is_empty(), expected);
+            } else {
+                assert_eq!(unfilled_seat_stall_for_test(&runtime).unwrap(), expected);
+            }
+            assert!(!seat_control_decision_exists(&runtime));
+            assert_eq!(persisted_seat_paused(&runtime), !expected);
+        }
+    }
+
+    // Attention must recover before scanning active mandates, too.
+    let (_temp, runtime) = keeper_shift_fixture();
+    interrupted_shift(&runtime);
+    strand_seat_control(&runtime, "pause");
+    let response = call(
+        &runtime,
+        "orbit.attention",
+        json!({"kind": ["resident_stalled"]}),
+    )
+    .unwrap();
+    assert!(
+        response["items"].as_array().unwrap().is_empty(),
+        "{response}"
+    );
+    assert!(!seat_control_decision_exists(&runtime));
+}
+
+fn observational_owner_refuses_pending_seat_control() {
+    let (temp, runtime) = keeper_shift_fixture();
+    interrupted_shift(&runtime);
+    let roots = orbit_core::runtime::OrbitRuntimeRoots {
+        global_root: temp.path().join("home/.orbit"),
+        shared_root: temp.path().join("alpha/.orbit"),
+        local_root: temp.path().join("alpha/.orbit"),
+    };
+    let observed = orbit_core::composition::Opening::initialize_observational(
+        &orbit_common::Env::capture(),
+        roots,
+        None,
+    )
+    .unwrap()
+    .into_run()
+    .unwrap();
+    assert!(observed.stored().is_write_free());
+    let lock = runtime
+        .base()
+        .shared_root()
+        .join("state/.resident-seats.json.lock");
+    std::fs::remove_file(&lock).unwrap();
+    assert!(unfilled_seat_stall_for_test(&observed).unwrap());
+    assert!(!lock.exists());
+    strand_seat_control(&runtime, "pause");
+    std::fs::remove_file(&lock).unwrap();
+    let error = unfilled_seat_stall_for_test(&observed)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("resident-seat-control.json"), "{error}");
+    assert!(seat_control_decision_exists(&runtime));
+    assert!(!lock.exists());
+}
+
 /// Failing `resident-seats.json` after the mandate stage must not leave a
 /// readable split. Pause completes on retry. Resume stays paused for a due
 /// cycle until a read finishes the same decision once.
@@ -1705,6 +1781,105 @@ fn failed_seat_publication_keeps_seat_and_mandate_together() {
     let started = resident::begin_resident_cycle(&runtime, &run_id, Utc::now()).unwrap();
     assert_eq!(started["cycle_count"], 1, "{started}");
     assert_eq!(granted_cycles(&runtime, &task_id), 1);
+}
+
+/// Failing seat publication after the seat pause or resume has already reached
+/// mandate history, followed by a newer direct control by task ID, must settle
+/// the seat to the latest control without duplicate history and admit or block
+/// cycles accordingly.
+fn failed_seat_publication_respects_newer_direct_controls() {
+    let publication_failure = "injected staged publication failure";
+
+    // 1. Seat pause reaches history, seat publication fails, then direct resume
+    //    by task ID lands before any read. Recovery through cycle admission
+    //    must keep the seat active, admit the cycle and append no duplicate.
+    let (_temp, runtime) = keeper_shift_fixture();
+    let now = Utc::now();
+    set_shift_start(&runtime, &now.format("%H:%M").to_string());
+    let (_, task_id, _) = opened(shift_tick_at(&runtime, now), "expected an opened shift");
+    assert!(!assert_seat_and_mandate_agree(&runtime, &task_id));
+
+    arm_seat_publication_failure(&runtime);
+    let refused = seat_control(&runtime, "pause").unwrap_err();
+    assert!(refused.contains(publication_failure), "{refused}");
+    assert!(seat_control_decision_exists(&runtime));
+    assert!(!persisted_seat_paused(&runtime));
+    assert_eq!(
+        control_actions(&control_notes(&runtime, &task_id), "pause").len(),
+        1
+    );
+
+    control(&runtime, &task_id, "resume", "direct resume").unwrap();
+    assert_eq!(control_notes(&runtime, &task_id).len(), 2);
+
+    let run_id = cycle_run(&runtime, &task_id, "admit-after-direct-resume");
+    let started = resident::begin_resident_cycle(&runtime, &run_id, Utc::now()).unwrap();
+    assert_eq!(started["cycle_count"], 1, "{started}");
+    assert_eq!(granted_cycles(&runtime, &task_id), 1);
+    assert!(!seat_control_decision_exists(&runtime));
+    assert!(!persisted_seat_paused(&runtime));
+    assert!(!assert_seat_and_mandate_agree(&runtime, &task_id));
+    let notes = control_notes(&runtime, &task_id);
+    assert_eq!(notes.len(), 2, "no duplicate control history: {notes:?}");
+    assert_eq!(notes[0]["action"], "pause");
+    assert_eq!(notes[1]["action"], "resume");
+
+    // 2. Seat resume reaches history, seat publication fails, then direct pause
+    //    by task ID lands before any read. Recovery must keep the seat paused,
+    //    refuse cycle admission and append no duplicate.
+    let (_temp, runtime) = keeper_shift_fixture();
+    let now = Utc::now();
+    set_shift_start(&runtime, &now.format("%H:%M").to_string());
+    let (_, task_id, _) = opened(shift_tick_at(&runtime, now), "expected an opened shift");
+    seat_control(&runtime, "pause").unwrap();
+    assert!(assert_seat_and_mandate_agree(&runtime, &task_id));
+
+    arm_seat_publication_failure(&runtime);
+    let refused = seat_control(&runtime, "resume").unwrap_err();
+    assert!(refused.contains(publication_failure), "{refused}");
+    assert!(seat_control_decision_exists(&runtime));
+    assert!(persisted_seat_paused(&runtime));
+    assert_eq!(
+        control_actions(&control_notes(&runtime, &task_id), "resume").len(),
+        1
+    );
+
+    control(&runtime, &task_id, "pause", "direct pause").unwrap();
+    assert_eq!(control_notes(&runtime, &task_id).len(), 3);
+
+    let run_id = cycle_run(&runtime, &task_id, "skip-after-direct-pause");
+    let skipped = resident::begin_resident_cycle(&runtime, &run_id, Utc::now()).unwrap();
+    assert_eq!(skipped["cycle_count"], 0, "{skipped}");
+    assert_eq!(skipped["skip_reason"], "mandate_not_active", "{skipped}");
+    assert_eq!(granted_cycles(&runtime, &task_id), 0);
+    assert!(!seat_control_decision_exists(&runtime));
+    assert!(persisted_seat_paused(&runtime));
+    assert!(assert_seat_and_mandate_agree(&runtime, &task_id));
+    let notes = control_notes(&runtime, &task_id);
+    assert_eq!(notes.len(), 3, "no duplicate control history: {notes:?}");
+    assert_eq!(notes[0]["action"], "pause");
+    assert_eq!(notes[1]["action"], "resume");
+    assert_eq!(notes[2]["action"], "pause");
+
+    // 3. Recovery triggered by a status read before cycle admission also
+    //    honours the newer direct resume and admits the subsequent cycle.
+    let (_temp, runtime) = keeper_shift_fixture();
+    let now = Utc::now();
+    set_shift_start(&runtime, &now.format("%H:%M").to_string());
+    let (_, task_id, _) = opened(shift_tick_at(&runtime, now), "expected an opened shift");
+
+    arm_seat_publication_failure(&runtime);
+    let refused = seat_control(&runtime, "pause").unwrap_err();
+    assert!(refused.contains(publication_failure), "{refused}");
+    control(&runtime, &task_id, "resume", "direct resume").unwrap();
+
+    assert!(!assert_seat_and_mandate_agree(&runtime, &task_id));
+    assert!(!seat_control_decision_exists(&runtime));
+    assert!(!persisted_seat_paused(&runtime));
+    let run_id = cycle_run(&runtime, &task_id, "admit-after-read-recovery");
+    let started = resident::begin_resident_cycle(&runtime, &run_id, Utc::now()).unwrap();
+    assert_eq!(started["cycle_count"], 1, "{started}");
+    assert_eq!(control_notes(&runtime, &task_id).len(), 2);
 }
 
 fn superseded_seat_decisions_do_not_block_recovery() {
@@ -2093,6 +2268,192 @@ fn deadline_stop_cause_and_legacy_fixture_classification() {
     assert_eq!(show(&runtime, "alpha")["state"], "stopped");
 }
 
+// Replace the blob with a directory so its read fails even when tests run as root.
+fn make_artifact_unreadable(runtime: &Run, id: &str, path: &str) {
+    let registry =
+        TaskRegistryStore::open(&task_registry_path(&runtime.base().global_root())).unwrap();
+    let bundle = registry
+        .canonical_task_bundle_path(&runtime.base().workspace_id().unwrap(), id)
+        .unwrap();
+    let entry = task::get_task_artifact_manifest(runtime.stored(), id)
+        .unwrap()
+        .into_iter()
+        .find(|entry| entry.path == path)
+        .unwrap();
+    let blob = bundle.join("artifacts").join(entry.blob);
+    std::fs::rename(&blob, blob.with_extension("saved")).unwrap();
+    std::fs::create_dir(&blob).unwrap();
+    assert!(task::get_task_artifact(runtime.stored(), id, path).is_err());
+}
+
+fn missing_and_unreadable_mandates_fail_closed() {
+    let (_temp, runtime) = keeper_shift_fixture();
+    let core = core_of(&runtime);
+    let missing = task::add_task(
+        &runtime,
+        TaskAddParams {
+            title: "No mandate".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    call(
+        &runtime,
+        "orbit.task.update",
+        json!({"id": missing.id, "tags": [RESIDENT_TAG]}),
+    )
+    .expect("tagging a task with no mandate succeeds");
+    assert!(
+        task::get_task_artifact(runtime.stored(), &missing.id, RESIDENT_MANDATE_ARTIFACT)
+            .unwrap()
+            .is_none()
+    );
+    let live = attach_mandate(&runtime, Some("alpha"), &["alpha"], "2030-01-02T07:30:00Z")
+        .expect("the missing mandate is skipped by the seat scan");
+
+    // Prepare an untagged task so its tag admission reads the stored artifact.
+    let candidate = task::add_task(
+        &runtime,
+        TaskAddParams {
+            title: "Unreadable stored mandate".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    task::update_task_as_human(
+        &runtime,
+        &candidate.id,
+        TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact::from_text(
+                RESIDENT_MANDATE_ARTIFACT,
+                mandate_draft(Some("alpha"), &["alpha"], "2030-01-03T07:30:00Z").to_string(),
+            )],
+            ..Default::default()
+        },
+        "human:daniel".into(),
+    )
+    .unwrap();
+    make_artifact_unreadable(&runtime, &candidate.id, RESIDENT_MANDATE_ARTIFACT);
+    assert!(
+        call(
+            &runtime,
+            "orbit.task.update",
+            json!({"id": candidate.id, "tags": [RESIDENT_TAG]})
+        )
+        .is_err()
+    );
+
+    make_artifact_unreadable(&runtime, &live, RESIDENT_MANDATE_ARTIFACT);
+    assert!(attach_mandate(&runtime, Some("alpha"), &["alpha"], "2030-01-03T07:30:00Z").is_err());
+    assert!(run_resident_shift_keeper_tick_in_tz_for_test(&core, at(5, 7, 5), &utc()).is_err());
+}
+
+fn unreadable_keeper_opening_fails_closed() {
+    let (_temp, runtime) = keeper_shift_fixture();
+    let core = core_of(&runtime);
+    let live = attach_mandate(&runtime, Some("alpha"), &["alpha"], "2030-01-02T07:30:00Z").unwrap();
+    let opening = "resident/keeper-opening.json";
+    task::update_task_as_human(
+        &runtime,
+        &live,
+        TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact::from_text(opening, "{}")],
+            ..Default::default()
+        },
+        "human:daniel".into(),
+    )
+    .unwrap();
+    make_artifact_unreadable(&runtime, &live, opening);
+    assert!(run_resident_shift_keeper_tick_in_tz_for_test(&core, at(5, 7, 5), &utc()).is_err());
+    assert!(attach_mandate(&runtime, Some("alpha"), &["alpha"], "2030-01-03T07:30:00Z").is_err());
+}
+
+fn settled_shift_ignores_unrelated_artifacts() {
+    for path in ["notes/attachment.txt", "resident/keeper-opening.json"] {
+        let (_temp, runtime) = keeper_shift_fixture();
+        let core = core_of(&runtime);
+        let outgoing = open_shift(&runtime);
+        if path == "notes/attachment.txt" {
+            task::update_task_as_human(
+                &runtime,
+                &outgoing,
+                TaskUpdateParams {
+                    upsert_artifacts: vec![TaskArtifact::from_text(path, "attachment")],
+                    ..Default::default()
+                },
+                "human:daniel".into(),
+            )
+            .unwrap();
+        }
+        let next_day = at(6, 7, 5);
+        resident::expire_resident_mandates_past_deadline(&runtime, next_day).unwrap();
+        make_artifact_unreadable(&runtime, &outgoing, path);
+        let (_, successor, _) = opened(tick(&core, next_day).unwrap(), path);
+        assert_ne!(successor, outgoing);
+        assert!(
+            attach_mandate(&runtime, Some("alpha"), &["alpha"], "2030-01-08T07:30:00Z").is_err()
+        );
+    }
+}
+
+fn manual_admission_ignores_settled_opening() {
+    let (_temp, runtime) = keeper_shift_fixture();
+    let outgoing = open_shift(&runtime);
+    resident::expire_resident_mandates_past_deadline(&runtime, at(6, 7, 5)).unwrap();
+    make_artifact_unreadable(&runtime, &outgoing, "resident/keeper-opening.json");
+    let successor = attach_mandate(&runtime, Some("alpha"), &["alpha"], "2030-01-08T07:30:00Z")
+        .expect("settled opening must not block manual admission");
+    assert_ne!(successor, outgoing);
+}
+
+/// Failing `resident/mandate.json` attachment during the atomic opening write
+/// leaves no stray `resident` task behind, and the next tick opens exactly one
+/// shift task carrying both mandate and keeper-opening artifacts.
+fn mandate_attachment_failure_leaves_one_shift_task() {
+    let (_temp, runtime) = keeper_shift_fixture();
+    let error = failed(
+        with_next_keeper_mandate_attachment_failure(|| shift_tick(&runtime)),
+        "expected mandate attachment failure",
+    );
+    assert!(
+        error.contains("injected initial artifact write failure"),
+        "{error}"
+    );
+    assert!(
+        resident_ids(&runtime).is_empty(),
+        "atomic opening failure must leave no stray resident task: {:?}",
+        resident_ids(&runtime)
+    );
+    assert_fill_failed(&runtime, "injected initial artifact write failure");
+
+    let (seat, task_id, rights) = opened(
+        shift_tick(&runtime),
+        "expected the retry tick to open one shift task",
+    );
+    assert_eq!(seat, "alpha");
+    assert_eq!(rights, dispatch_recover());
+    assert_eq!(resident_ids(&runtime), vec![task_id.clone()]);
+    for path in [RESIDENT_MANDATE_ARTIFACT, "resident/keeper-opening.json"] {
+        let artifact = task::get_task_artifact(runtime.stored(), &task_id, path)
+            .unwrap()
+            .unwrap_or_else(|| panic!("expected {path} on {task_id}"));
+        assert_eq!(
+            artifact.created_by.as_deref(),
+            Some("resident-shift-keeper"),
+            "{path}"
+        );
+    }
+    assert_granted_default_rights(&runtime, &task_id);
+    assert_eq!(one_open_audit(&runtime, &task_id)["mandate"], task_id);
+    assert_eq!(shift_tick(&runtime), skip("seat_filled"));
+    assert_eq!(resident_ids(&runtime), vec![task_id.clone()]);
+    assert_eq!(successful_open_audits(&runtime, &task_id).len(), 1);
+    assert!(unfilled_stalls(&runtime).is_empty());
+    let filled = seat_list_row(&runtime);
+    assert_eq!(filled["status"], "filled");
+    assert_eq!(filled["stalled"], json!(false));
+}
+
 crate::scenario_table!(
     resident_seat,
     one_mandate_per_seat_and_hand_opened_mandate_unchanged,
@@ -2100,6 +2461,7 @@ crate::scenario_table!(
     stopped_seat_stays_stopped_and_keeper_shift_lifecycle,
     due_empty_seat_reports_keeper_tick_and_future_start,
     unsettled_outgoing_shift_is_reported_as_the_wait_before_the_next_tick,
+    mandate_attachment_failure_leaves_one_shift_task,
     interrupted_opening_is_finished_on_the_next_tick,
     status_is_stable_around_local_midnight,
     interrupted_opening_waits_when_the_witness_is_gone,
@@ -2110,7 +2472,10 @@ crate::scenario_table!(
     narrowed_hand_opened_mandate_is_not_a_keeper_opening,
     seat_pause_and_resume_keep_the_live_mandate_consistent,
     read_only_seat_recovery_and_control,
+    stall_reads_recover_pending_seat_control,
+    observational_owner_refuses_pending_seat_control,
     failed_seat_publication_keeps_seat_and_mandate_together,
+    failed_seat_publication_respects_newer_direct_controls,
     superseded_seat_decisions_do_not_block_recovery,
     same_action_retry_after_direct_controls_applies_fresh_action,
     seat_control_records_the_session_that_acted,
@@ -2118,4 +2483,8 @@ crate::scenario_table!(
     guarded_start_checks_the_seat_before_publishing_a_mandate,
     seated_mandate_is_refused_outside_its_workspace,
     deadline_stop_cause_and_legacy_fixture_classification,
+    missing_and_unreadable_mandates_fail_closed,
+    unreadable_keeper_opening_fails_closed,
+    settled_shift_ignores_unrelated_artifacts,
+    manual_admission_ignores_settled_opening,
 );

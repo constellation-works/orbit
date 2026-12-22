@@ -26,10 +26,15 @@ use server::{AnchorSlot, BrokerServer};
 use socket::RunSocketDir;
 
 pub use client::{
-    ForwardCallError, forward_call_with_status, refuse_unbrokered_call, refuse_unbrokered_host_read,
+    ForwardCallError, PipelineWaitCheck, call_state, forward_call_with_status, pipeline_wait_check,
+    refuse_unbrokered_call, refuse_unbrokered_host_read, report_invocation,
 };
+pub use orbit_tools::runs_in_caller;
 pub use peer::PeerAnchor;
-pub use protocol::{BrokerRequest, EntryPoint};
+pub use protocol::{
+    BrokerRequest, CALL_STATE_TOOL, EntryPoint, INVOCATION_REPORT_TOOL, InvocationReport,
+    RequestKind,
+};
 pub use socket::sweep_orphaned;
 
 /// One set of built-in tools a broker runs besides plugin tools (design §3):
@@ -129,6 +134,45 @@ pub trait BrokerDispatch: Send + Sync {
         cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
     ) -> (Result<Value, OrbitError>, Option<String>) {
         (self.call(request, peer_pid, cancelled), None)
+    }
+
+    /// Answer one status check of a wait whose loop runs in the caller. The
+    /// default refuses; only the host dispatch that serves a run answers.
+    fn pipeline_wait_check(
+        &self,
+        request: BrokerRequest,
+        peer_pid: u32,
+    ) -> Result<Value, OrbitError> {
+        let _ = peer_pid;
+        Err(OrbitError::PolicyDenied(format!(
+            "this broker does not answer status checks of '{}'",
+            request.tool
+        )))
+    }
+
+    /// Answer what is known of the run's keyed calls: the one `request`'s
+    /// input names by `key`, or the newest. Only the run's own claims are
+    /// read. The default refuses; only the host dispatch that serves a run
+    /// answers.
+    fn call_state(&self, request: BrokerRequest, peer_pid: u32) -> Result<Value, OrbitError> {
+        let _ = (request, peer_pid);
+        Err(OrbitError::PolicyDenied(
+            "this broker does not answer call state reads".to_string(),
+        ))
+    }
+
+    /// Store the caller's report of one invocation that ran in the caller,
+    /// apart from the audit rows, once per run and key. The default refuses;
+    /// only the host dispatch that serves a run stores one.
+    fn invocation_report(
+        &self,
+        request: BrokerRequest,
+        peer_pid: u32,
+    ) -> Result<Value, OrbitError> {
+        let _ = (request, peer_pid);
+        Err(OrbitError::PolicyDenied(
+            "this broker does not store invocation reports".to_string(),
+        ))
     }
 }
 
@@ -246,6 +290,7 @@ pub fn is_brokered_resident_tool(tool: &str) -> bool {
         || tool == BROKERED_RESIDENT_REPILOT_TOOL
         || tool == BROKERED_RESIDENT_REQUEUE_TOOL
         || crate::base::policy::resident_workspace_write_right(tool).is_some()
+        || crate::base::policy::is_resident_act_route_operation(tool)
         || tool == BROKERED_RESIDENT_RECOVER_CLAIM_TOOL
         || tool == BROKERED_RESIDENT_ANSWER_TOOL
 }

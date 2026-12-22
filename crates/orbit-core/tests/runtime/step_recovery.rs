@@ -134,26 +134,7 @@ fn git_stdout(dir: &Path, args: &[&str]) -> String {
 /// A registered primary checkout; each case runs in its own linked worktree,
 /// as a managed recovery does.
 fn fixture() -> Fixture {
-    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-    let global = root.path().join("global");
-    let repo = root.path().join("repo");
-    std::fs::create_dir_all(&global).unwrap();
-    std::fs::create_dir_all(repo.join(".orbit")).unwrap();
-    git(&repo, &["init", "-q", "-b", "main"]);
-    git(&repo, &["config", "user.name", "Orbit Test"]);
-    git(&repo, &["config", "user.email", "orbit-test@example.com"]);
-    git(&repo, &["config", "commit.gpgsign", "false"]);
-    std::fs::write(repo.join(".gitignore"), ".orbit/\n").unwrap();
-    git(&repo, &["add", "."]);
-    git(&repo, &["commit", "-q", "-m", "seed"]);
-    let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
-    let root_path = root.path().to_path_buf();
-    Fixture {
-        _root: root,
-        root: root_path,
-        repo,
-        runtime,
-    }
+    fixture_with_workspace_config("")
 }
 
 /// One scripted recovery: what the provider writes and answers, and whether
@@ -270,7 +251,7 @@ impl_test_host! {
             ));
             let call = self.deliveries.fetch_add(1, Ordering::SeqCst);
             if call > 0 && self.retry_refusal {
-                return Err(DispatchError::DeliveryRefused {
+                return Err(DispatchError::DeliveryRefused { cause: None,
                     action: action.to_string(),
                     refusal: orbit_types::workflow::DeliveryRefusal::HeadChanged,
                     message: "delivery_evidence_stale: pull request reports head other".to_string(),
@@ -326,7 +307,15 @@ impl_test_host! {
     }
 }
 
-impl_test_host! { impl RuntimeHostRunSettings for RecoveryHost<'_> {} }
+impl_test_host! {
+    impl RuntimeHostRunSettings for RecoveryHost<'_> {
+        fn run_settings(&self) -> std::sync::Arc<orbit_engine::RunSettings> {
+            orbit_engine::RuntimeHostRunSettings::run_settings(
+                &orbit_core::test_support::EngineHost::new(self.runtime),
+            )
+        }
+    }
+}
 
 impl_test_host! {
     impl RunLifecycle for RecoveryHost<'_> {
@@ -468,6 +457,32 @@ impl_test_host! {
             orbit_core::test_support::EngineHost::new(self.runtime)
                 .read_step_recovery_decision(slot)
         }
+    }
+}
+
+fn fixture_with_workspace_config(workspace_config_toml: &str) -> Fixture {
+    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let global = root.path().join("global");
+    let repo = root.path().join("repo");
+    std::fs::create_dir_all(&global).unwrap();
+    std::fs::create_dir_all(repo.join(".orbit")).unwrap();
+    if !workspace_config_toml.is_empty() {
+        std::fs::write(repo.join(".orbit/config.toml"), workspace_config_toml).unwrap();
+    }
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["config", "user.name", "Orbit Test"]);
+    git(&repo, &["config", "user.email", "orbit-test@example.com"]);
+    git(&repo, &["config", "commit.gpgsign", "false"]);
+    std::fs::write(repo.join(".gitignore"), ".orbit/\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "seed"]);
+    let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
+    let root_path = root.path().to_path_buf();
+    Fixture {
+        _root: root,
+        root: root_path,
+        repo,
+        runtime,
     }
 }
 

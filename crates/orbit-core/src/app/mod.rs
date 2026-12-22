@@ -8,8 +8,8 @@
 //! `invocation.rs`; `exec/audit/scope.rs` settles that row after rendering
 //! and writes the row of an invocation that never reached an `exec`.
 //! `agent`, `attention`, `audit`, `auto_task`, `automation`, `codebase`,
-//! `config`, `consensus_policy`, `doctor`, `drain`,
-//! `experiment`, `friction`, `gc`, `host`, `inventory`, `lease`, `notice`, `plugin`,
+//! `config`, `doctor`, `drain`,
+//! `experiment`, `friction`, `gc`, `host`, `inventory`, `notice`, `plugin`,
 //! `remote_command`, `resident`, `review`, `routine`, `run`, `search`, `skill`,
 //! `task`, `tool`, `update` and `workspace` are apps; `host`, `inventory` and
 //! `update` open no workspace, so they have no `exec` and their surfaces call
@@ -25,7 +25,6 @@ pub mod auto_task;
 pub mod automation;
 pub mod codebase;
 pub mod config;
-pub mod consensus_policy;
 pub mod doctor;
 pub mod drain;
 pub(crate) mod exec;
@@ -35,7 +34,6 @@ pub mod gc;
 pub mod host;
 pub mod inventory;
 mod invocation;
-pub mod lease;
 pub mod notice;
 pub mod plugin;
 pub(crate) mod port;
@@ -54,7 +52,10 @@ pub mod update;
 pub mod workspace;
 
 pub use exec::{DashboardOrigin, Session, dashboard_access};
-pub use invocation::{AuditWriteFailure, CommandMeta, InvocationAuditScope};
+pub use invocation::{
+    AuditWriteFailure, CommandMeta, InvocationAuditScope, record_bootstrap_failure_audit,
+    report_refused_invocation, take_owed_audit_warning,
+};
 
 #[cfg(feature = "test-support")]
 #[doc(hidden)]

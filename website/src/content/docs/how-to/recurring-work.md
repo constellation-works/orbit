@@ -23,8 +23,9 @@ orbit routine init --install-clock
 ```
 
 This installs a per-user unit (launchd on macOS, a systemd user timer on
-Linux) that runs `orbit clock tick` every minute. Each tick reads the routines
-and auto-tasks of every registered owner checkout on this machine. Nothing is
+Linux) that runs `orbit clock tick` at the configured cadence, one minute by
+default. Each tick reads the routines and auto-tasks of every registered owner
+checkout on this machine. Nothing is
 scheduled until the clock runs.
 
 ```bash
@@ -196,8 +197,8 @@ orbit auto-task add \
   --cron "0 9 * * 1" \
   --title "Audit outdated dependencies" \
   --body "Audit the lockfile and file follow-up tasks." \
-  --criterion "List outdated packages and their latest versions." \
-  --criterion "File follow-up tasks for known advisories." \
+  --acceptance-criteria "List outdated packages and their latest versions." \
+  --acceptance-criteria "File follow-up tasks for known advisories." \
   --tag maintenance
 ```
 
@@ -683,8 +684,10 @@ filing a copy, and does not refile a finding you rejected.
 
 | Finding | Filed as |
 |---|---|
-| A verified Orbit defect | A bug for an agent crew, with file and function evidence. |
-| A host, credential, service or operator-only finding | A task for a [human crew](/reference/config/#human-crews). |
+| An Orbit code or default defect with a verified mechanism in an Orbit source checkout | A bug for an agent crew, with file and function evidence quoted at the inspected commit. This needs this workspace to be an Orbit source checkout itself, with the mechanism verified there. |
+| The same defect outside an Orbit source checkout | No agent task. Redacted evidence in the pass report, with disposition `upstream`, naming the Orbit issue tracker, [https://github.com/constellation-works/orbit/issues](https://github.com/constellation-works/orbit/issues). |
+| An actual defect in `orbit update` or `orbit migrate` (JSON that contradicts the text output, or a refusal with no remediation) | The same split: a verified-mechanism bug only in an Orbit source checkout, otherwise a redacted `upstream` report entry and no agent task. A network failure, a missing checkout or a preflight naming a blocking process is not that defect. |
+| A host, credential, service or operator-only finding | A task for a [human crew](/reference/config/#human-crews). Pending migrations, authority gaps, available updates and lagging source commits stay on this human route; they are standing host work, not code defects. |
 | The same, when no human crew can be chosen | A `proposed` chore tagged `needs-operator` and `no-auto-approve`. |
 
 :::caution

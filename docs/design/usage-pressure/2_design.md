@@ -46,9 +46,8 @@ it assumes every account's window is worth what its pool weight says it is.
 ### Pressure of a crew
 
 Only **weekly** windows count: eligible gating readings with `window_minutes = 10080`, including
-Claude `seven_day` and model-scoped windows, Codex `secondary`, and Muse `weekly`. Grok
-and Antigravity usage collection was added by [ORB-17774] and [ORB-17775]; their eligible
-weekly readings also count. Every other window is ignored for pressure, the 5-hour ones (`five_hour`, Codex
+Claude `seven_day` and model-scoped windows, Codex `secondary`, Muse `weekly` and
+Antigravity weekly readings. Every other window is ignored for pressure, the 5-hour ones (`five_hour`, Codex
 `primary`, Muse `window`) included.
 
 1. **The scarcest weekly window binds.** A crew's pressure is the **minimum** over the weekly
@@ -117,7 +116,7 @@ spend**, from the same provider-limit observations that gating reads.
 
 ```toml
 [workflow]
-crew_selection = "usage_pressure"   # "static" (default until rollout) | "usage_pressure"
+crew_selection = "usage_pressure"   # "static" (default) | "usage_pressure"
 ```
 
 [ORB-22808] fixed `cap` at 8 and `strength` at 1 and removed their keys
@@ -139,8 +138,8 @@ Readings stay per host.
 ## Concerns and honest limitations
 
 - **Readings lag.** Claude, Codex and Muse report usage only after a run of that account;
-  Antigravity (`/usage`) and Grok (its billing API) are also read directly by the sweep clock
-  at most once every five minutes while the host has an enabled crew on them. A drain that
+  the sweep clock also reads Antigravity (`agy usage --json`) directly
+  at most once every five minutes while the host has an enabled Antigravity crew. A drain that
   admits 15 Claude tasks in one pass still draws all of them against the same reading. The
   existing limit gate bounds the overshoot, and the next reading corrects it.
 - **Herding is intended but blunt.** A high-pressure account takes most draws until the limit
@@ -202,7 +201,7 @@ as neutral 1.0 — so an older or `static` follower orders exactly as before.
 - [ORB-17770] — weights task draws and redraws automatic crews at admission
 - [ORB-17771] — applies pressure to shared pool draws
 - [ORB-17773] — applies follower pressure to pull-drain draws and offers
-- [ORB-17774] — records Grok usage windows
+- [ORB-17774] — added Grok billing reads, retired by [ORB-39542]
 - [ORB-17775] — records Antigravity usage windows
 - [ORB-20383] — removes the explorer agent and its explore job
 - [ORB-22808] — removes the `usage_pressure_cap` and `usage_pressure_strength` keys and fixes both at 8 and 1.

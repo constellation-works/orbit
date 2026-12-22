@@ -149,7 +149,6 @@ impl Base {
         let crews = runtime_config.crews.clone();
         let default_crew = runtime_config.default_crew.clone();
         let operation = runtime_config.operation.clone();
-        let lease_policy = crate::base::config::lease_policy::LeasePolicy::admit(&paths.orbit_dir);
 
         let policy = OrbitPolicyContext::new(
             PolicyEngine::from_def(&active_policy)?,
@@ -202,7 +201,6 @@ impl Base {
                 legacy_pilot_corpus_mapping: runtime_config.legacy_pilot_corpus_mapping.clone(),
                 pilot_notes: runtime_config.pilot_notes.clone(),
                 review_skip_tags: runtime_config.review_skip_tags.clone(),
-                consensus: runtime_config.consensus.clone(),
                 tag_label_requirements: runtime_config
                     .snapshot
                     .workflow_tag_requires_labels
@@ -254,16 +252,17 @@ impl Base {
                     "workflow.non_reviewable_paths",
                     &runtime_config.snapshot.workflow_non_reviewable_paths,
                 )?,
-                lease_policy,
             },
         );
         let role = super::role::Role::resolve(binding.as_ref(), worker_invocation.map(Arc::new));
+        let store_host = super::StoreHost::of(env, &paths.global_dir);
         Ok(Self {
             paths,
             policy,
             settings,
             env: env.clone(),
             environment: Arc::new(super::BaseEnvironment::resolve(env)),
+            store_host,
             plugins: Arc::new(runtime_config.plugins.clone()),
             plugin_enablement: Arc::new(runtime_config.plugin_enablement.clone()),
             config_loader,
@@ -277,8 +276,12 @@ impl Base {
             unregistered_write_owner: None,
             native_record_session: None,
             workspace_forward_warning: None,
+            pending_migration_warning: None,
             composition_snapshot: None,
             ci_failure_time: None,
+            caller_working_directory: None,
+            #[cfg(any(test, feature = "test-support"))]
+            fixture_confinement: None,
             delivery_repository: Arc::default(),
             _temp_dir: temp_dir.map(Arc::new),
         })

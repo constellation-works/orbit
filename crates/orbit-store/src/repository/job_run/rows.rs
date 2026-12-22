@@ -113,7 +113,7 @@ pub(super) fn read_steps_for_runs(
             .prepare(&format!(
                 "SELECT run_id, step_index, target_type, target_id, state, started_at, \
                  finished_at, duration_ms, exit_code, error_code, error_message, \
-                 agent_response_json, lock_wait_ms FROM job_run_steps \
+                 agent_response_json, lock_wait_ms, held_cause FROM job_run_steps \
                  WHERE workspace_id = ?1 AND run_id IN ({placeholders}) \
                  ORDER BY run_id ASC, step_index ASC"
             ))
@@ -143,7 +143,7 @@ fn read_steps(
     let mut stmt = conn
         .prepare(
             "SELECT step_index, target_type, target_id, state, started_at, finished_at, \
-             duration_ms, exit_code, error_code, error_message, agent_response_json, lock_wait_ms \
+             duration_ms, exit_code, error_code, error_message, agent_response_json, lock_wait_ms, held_cause \
              FROM job_run_steps WHERE workspace_id = ?1 AND run_id = ?2 ORDER BY step_index ASC",
         )
         .map_err(sqlite_store_error)?;
@@ -174,6 +174,7 @@ pub(super) fn row_to_job_run_step_at(
     let agent_response_json: Option<String> = row.get(offset + 10)?;
     let error_code: Option<String> = row.get(offset + 8)?;
     Ok(JobRunStep {
+        held_cause: parse_optional_json(row.get(offset + 12)?, "held_cause", offset + 12)?,
         lock_wait_ms: row
             .get::<_, Option<i64>>(offset + 11)?
             .map(|value| value as u64),

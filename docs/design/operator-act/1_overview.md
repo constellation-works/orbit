@@ -2,7 +2,7 @@
 title: Operator Acts — Overview
 owner: claude
 created_date: 2026-12-10
-updated_date: 2026-12-12
+updated_date: 2026-12-20
 last_validated: 2026-12-11
 status: Accepted
 stage: building
@@ -12,7 +12,7 @@ doc_role: overview
 type: design
 summary: "A decision option carries an act, a typed Orbit call, a granted script or a free-form command, that one press by the operator executes on the host that owns the request; which approval each kind needs is one table, with machine approval by a council off by default."
 tags: [operator-act, human-decision-channel, operator-attention]
-related_features: [human-decision-channel, operator-attention, resident-consensus, script-steps, operations-as-data, operator-command-form]
+related_features: [human-decision-channel, operator-attention, script-steps, operations-as-data, operator-command-form]
 related_artifacts: [ORB-34865, ORB-34709, ORB-34447, ORB-33998, ORB-34789, ORB-34921, ORB-34926, ORB-34927, ORB-34929, ORB-34930, ORB-34937, ORB-34939, ORB-34940]
 ---
 
@@ -26,7 +26,7 @@ request. Nothing is copied into a terminal. Which approval each kind of act need
 table. It ships with every kind set to the operator's own press, and the operator may hand
 approval to a council of models for the hours nobody is there.
 
-Daniel approved this design on 2026-12-10, recorded in the task record ([ORB-34865]). Stage 1 is built: `orbit` acts in core and on the command line ([ORB-34921]) and on the dashboard ([ORB-34926]); [ORB-35478] fixed the remaining raise-time input-validation gap. Stage 2 is built: raising acts with no task, single-option `"Leave it"`, `host` routing and `acts.host_workspace` ([ORB-34927]). Stage 3 is built: `script` acts and "Grant and run" ([ORB-34929]). Stage 4 is built: `free_form` acts and `acts.env_pass` in core and on the command line ([ORB-34930]), and the dashboard card, with the human-task copy panel removed ([ORB-34931]). Stage 7's approval table and its floor are built: the `[acts]` keys, read only while `machine_approval` is `shadow` or `on`, and each act's approval on its card ([ORB-34937]); the council that reads them is built, off until its routine is enabled and `machine_approval` is set ([ORB-34938]). Stage 6's "why stuck" buttons ([ORB-34939]) and stage 8's Doctor page buttons ([ORB-34940]) are also built. [2_design.md §9](./2_design.md#9-delivery) says what stands. Two questions §9 left open are decided: an approved act passes its input exactly as approved and nothing as `request_id` ([ORB-35161]), and the council's twelve points all stand as built ([ORB-35808]).
+Daniel approved this design on 2026-12-10, recorded in the task record ([ORB-34865]). After resident consensus was removed at Orbit 1.0.0 ([ORB-38938]), residents also reach eligible `config set` and `auto-task add`/`update` changes by raising `orbit` act requests approved by the act council or the operator, and store GC (`store_gc_pipeline`) by raising an `orbit` act request — currently only operator approval runs store GC; a council-approved store GC act does not apply. Stage 1 is built: `orbit` acts in core and on the command line ([ORB-34921]) and on the dashboard ([ORB-34926]); [ORB-35478] fixed the remaining raise-time input-validation gap. Stage 2 is built: raising acts with no task, single-option `"Leave it"`, `host` routing and `acts.host_workspace` ([ORB-34927]). Stage 3 is built: `script` acts and "Grant and run" ([ORB-34929]). Stage 4 is built: `free_form` acts and `acts.env_pass` in core and on the command line ([ORB-34930]), and the dashboard card, with the human-task copy panel removed ([ORB-34931]). Stage 7's approval table and its floor are built: the `[acts]` keys, read only while `machine_approval` is `shadow` or `on`, and each act's approval on its card ([ORB-34937]); the council that reads them is built, off until its routine is enabled and `machine_approval` is set ([ORB-34938]). Stage 6's "why stuck" buttons ([ORB-34939]) and stage 8's Doctor page buttons ([ORB-34940]) are also built. [2_design.md §9](./2_design.md#9-delivery) says what stands. Two questions §9 left open are decided: an approved act passes its input exactly as approved and nothing as `request_id` ([ORB-35161]), and the council's twelve points all stand as built ([ORB-35808]).
 
 [Design](./2_design.md) · [Decisions](./4_decisions.md)
 
@@ -57,7 +57,7 @@ places today. Each binds what was approved to its exact bytes and records what r
 | Record | Holds | Built for |
 |---|---|---|
 | `plugin_apply` on a `plugin_request` ([human-decision-channel §12.4](../human-decision-channel/2_design.md#124-the-apply-step)) | One plugin tool and its pinned input | A plugin's own effect |
-| `consensus_call` ([resident-consensus §4](../resident-consensus/2_design.md#4-holds-and-requests)) | One operation, its exact input and a digest | A resident's own write, inside its rights |
+| `consensus_call` (retired in [ORB-38938]; formerly [resident-consensus §4](../_archived/resident-consensus/2_design.md#4-holds-and-requests)) | One operation, its exact input and a digest | Former resident write hold; old records remain readable read-only |
 | A plugin page action ([plugin-pages](../plugin-pages/2_design.md)) | One tool and input, confirmed once | A button on a plugin page |
 | A script grant ([script-steps](../script-steps/2_design.md)) | One script's bytes and capabilities, by digest | A script step in a job |
 
@@ -87,7 +87,7 @@ operator as something to press. This design adds that, as one more use of the sa
 | `script` and `free_form` acts: the grant, host, user, directory, environment, run | [2_design.md §4](./2_design.md#4-script-and-free_form-acts) | [ORB-34865] |
 | Pre-approved lines: the list, matching, two worked cases | [2_design.md §5.1](./2_design.md#51-pre-approved-lines) | [ORB-34865] |
 | The approval table and the floor under it | [2_design.md §5](./2_design.md#5-the-approval-table) | [ORB-34865] |
-| The council, and seat consensus beside it | [2_design.md §6](./2_design.md#6-machine-approval) | [ORB-34865] |
+| The act council | [2_design.md §6](./2_design.md#6-machine-approval) | [ORB-34865] |
 | Who may raise, and from an interactive session | [2_design.md §7](./2_design.md#7-raising-an-act) | [ORB-34865] |
 | Existing typed options and landing stops | [2_design.md §8](./2_design.md#8-what-happens-to-the-typed-options-orbit-has) | [ORB-34865] |
 | Build stages and how it is judged | [2_design.md §9](./2_design.md#9-delivery) | [ORB-34865] |
@@ -112,5 +112,6 @@ operator as something to press. This design adds that, as one more use of the sa
 - [ORB-35478] — fixed stage 1 act input validation.
 - [ORB-35161] — answered what an approved act passes as `request_id`: nothing extra.
 - [ORB-35808] — confirmed the council's twelve points stand as built.
+- [ORB-38938] — removed resident consensus and routed resident `config set`, `auto-task add`/`update` and `store_gc_pipeline` writes through act requests.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

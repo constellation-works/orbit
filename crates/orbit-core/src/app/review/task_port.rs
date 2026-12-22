@@ -17,6 +17,7 @@ use super::{
     recover_claim_as_operator, resident_recovery_target, revoke_handoff_as_operator,
     task_review_projection,
 };
+use crate::app::automation::source::Source;
 use crate::app::port::ReviewLandingDispatch;
 use crate::app::task;
 use crate::app::task::{
@@ -305,26 +306,97 @@ impl TaskReviewPort for TaskPort<'_> {
         )
     }
 
-    fn accepted_review_candidate(&self, task: &Task) -> Result<Option<String>, OrbitError> {
-        use orbit_types::workflow::{REVIEW_GATE_ARTIFACT, ReviewCertificate};
+    fn accepted_review_candidate(
+        &self,
+        task: &Task,
+        publication: &task::NativePublicationIdentity,
+    ) -> Result<Option<ReviewCertificate>, OrbitError> {
         let Some(artifact) =
             task::get_task_artifact(self.0.stored(), &task.id, REVIEW_GATE_ARTIFACT)?
         else {
             return Ok(None);
         };
-        let Ok(certificate) = serde_json::from_slice::<ReviewCertificate>(&artifact.content) else {
+        let Ok(cert) = serde_json::from_slice::<ReviewCertificate>(&artifact.content) else {
             return Ok(None);
         };
-        let head = certificate.final_candidate.commit;
-        Ok(super::admission::handoff_landing_review_ready_with(
-            self.0.stored(),
-            task,
-            Some(&head),
-            None,
-            true,
-            super::admission::HeadRefresh::Remote,
-        )?
-        .then_some(head))
+        if cert.base.commit != publication.base_sha
+            || task.job_run_id.as_deref() != Some(&publication.publisher)
+            || !self.confirm_replacement_review(task, &cert)?
+        {
+            return Ok(None);
+        }
+        let root = super::gate::lineage_root(self.0.host(), &publication.publisher)?;
+        let base = self.0.base();
+        let paths = base.paths();
+        let source = Source::new(&paths.repo_root, base.environment().delivery_environment());
+        let head = &cert.final_candidate.commit;
+        let matches = cert.lineage_key
+            == super::lineage_key(
+                &base.workspace_id()?,
+                &cert.task_ids,
+                &publication.base_branch,
+                &root,
+            )
+            && source
+                .repository()
+                .is_ok_and(|repo| repo == cert.repository)
+            && source
+                .revision(&publication.base_sha)
+                .is_ok_and(|base| base == cert.base)
+            && source
+                .revision(head)
+                .is_ok_and(|revision| revision == cert.final_candidate)
+            && source
+                .is_ancestor(&publication.base_sha, head)
+                .unwrap_or(false);
+        Ok(matches.then_some(cert))
+    }
+
+    fn confirm_replacement_review(
+        &self,
+        task: &Task,
+        cert: &ReviewCertificate,
+    ) -> Result<bool, OrbitError> {
+        use orbit_types::workflow::ReviewAttemptState;
+        if cert.task_ids.len() != 1
+            || !super::admission::handoff_landing_review_ready_with(
+                self.0.stored(),
+                task,
+                Some(&cert.final_candidate.commit),
+                None,
+                true,
+                super::admission::HeadRefresh::Exact(cert),
+            )?
+        {
+            return Ok(false);
+        }
+        let ws = self.0.base().workspace_id()?;
+        let Some(ledger) = self
+            .0
+            .stored()
+            .sqlite_store()?
+            .read()?
+            .review()
+            .ledger(&ws, &cert.lineage_key)?
+        else {
+            return Ok(false);
+        };
+        Ok(ledger.task_ids == cert.task_ids
+            && ledger.attempts.last().is_some_and(|attempt| {
+                attempt.index > ledger.reset_through()
+                    && attempt.attempt_id == cert.attempt_id
+                    && Some(attempt.run_id.as_str()) == task.job_run_id.as_deref()
+                    && attempt.candidate == cert.reviewed_candidate
+                    // The immutable certificate carries the post-widening digest.
+                // The attempt still carries its admission digest.
+                && (attempt.task_meaning_digest == cert.task_meaning_digest
+                    || !cert.selectors_widened.is_empty())
+                    && attempt.released_at.is_none()
+                    && matches!(
+                        &attempt.state,
+                        ReviewAttemptState::Settled { verdict } if verdict == &cert.verdict
+                    )
+            }))
     }
 
     fn landing_owed_hosted_checks(&self, task: &Task) -> Result<Vec<String>, OrbitError> {

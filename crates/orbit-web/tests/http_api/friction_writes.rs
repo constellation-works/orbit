@@ -475,9 +475,12 @@ fn shared_reads_over_an_unimported_partition_report_incomplete_coverage() {
                 "Local legacy",
             );
             let db = fixture.global.join("orbit.db");
-            std::fs::set_permissions(&db, std::fs::Permissions::from_mode(0o444)).unwrap();
+            // Owner-only read-only: already private, so opening it needs no
+            // permission repair (which is unavailable off Linux x86_64).
+            std::fs::set_permissions(&db, std::fs::Permissions::from_mode(0o400)).unwrap();
             if std::fs::OpenOptions::new().write(true).open(&db).is_ok() {
                 // Permissions are not enforced here (for example, as root).
+                std::fs::set_permissions(&db, std::fs::Permissions::from_mode(0o644)).unwrap();
                 return;
             }
 

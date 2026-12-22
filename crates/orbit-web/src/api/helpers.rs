@@ -3,6 +3,7 @@ use axum::extract::{FromRequest, Request};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Json, Response};
 use chrono::{DateTime, Duration, TimeZone, Timelike, Utc};
+use orbit_common::governance::authorization::AuthorizationDenial;
 use orbit_common::security::redaction::redact_all;
 use orbit_common::text::floor_char_boundary;
 use serde::Deserialize;
@@ -292,10 +293,23 @@ pub(super) fn non_empty_string(raw: &str) -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.to_string())
 }
 
+pub(super) fn authorization_denied(denial: AuthorizationDenial) -> Response {
+    (
+        StatusCode::FORBIDDEN,
+        Json(json!({
+            "error": denial.to_string(),
+            "code": "authorization_denied",
+            "operation": denial.operation.id,
+            "provenance": denial.provenance.to_string(),
+        })),
+    )
+        .into_response()
+}
+
 pub(super) fn map_runtime_error(e: orbit_common::OrbitError) -> Response {
     match e {
         orbit_common::OrbitError::AuthorizationDenied(denial) => {
-            super::routines::authorization_denied(*denial)
+            authorization_denied(*denial)
         }
         orbit_common::OrbitError::DecisionRefused { code, message } => {
             let status = if code == orbit_common::DecisionRefusalCode::RequestNotFound {

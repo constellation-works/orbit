@@ -54,6 +54,54 @@ def native_nice_ceiling():
                               text=True, capture_output=True).stdout)
 
 
+# Replaces the script's `read` with Bash 3.2 timed-read semantics, on any Bash.
+# Bash 3.2 returns 1 on timeout and keeps no partial input: the bytes are
+# consumed from the fifo and the variable keeps its prior value. Bash 4.0+
+# returns >128 and assigns the partial input. The shim consumes the bytes as
+# the real read did, then restores the prior value, so a multi-byte timed read
+# loses a split signal's prefix exactly as Bash 3.2 does.
+BASH32_READ_SHIM = r'''
+read() {
+  local result=0 index timeout_at=-1 variable prior
+  local args=("$@")
+  for ((index = 0; index < ${#args[@]}; index++)); do
+    if [[ "${args[index]}" == -t ]]; then timeout_at=$((index + 1)); fi
+  done
+  if ((timeout_at < 0)); then
+    builtin read "$@"
+    return
+  fi
+  variable="${args[${#args[@]} - 1]}"
+  prior="${!variable}"
+  # The first grace read follows the first wait timeout, so the log holds just
+  # that line. `grace` fixes how it ends, with no dependence on the 1 s clock:
+  # "completes" lets the read outlast a peer released by the wait timeout, which
+  # signals inside it; "expires" ends it at once as a timeout, as when a peer
+  # resumes only after grace, and the test then releases that peer.
+  if [[ -n "${GUARD_TEST_GRACE:-}" && "${args[timeout_at]}" == 1 && -f "$GUARD_TEST_TIMEOUTS" &&
+        "$(<"$GUARD_TEST_TIMEOUTS")" == "timeout 2" ]]; then
+    if [[ "$GUARD_TEST_GRACE" == expires ]]; then
+      printf 'timeout 1\n' >> "$GUARD_TEST_TIMEOUTS"
+      return 1
+    fi
+    args[timeout_at]=30
+  fi
+  builtin read "${args[@]}" || result=$?
+  if ((result > 128 || result == 1)); then
+    printf 'timeout %s\n' "${args[timeout_at]}" >> "$GUARD_TEST_TIMEOUTS"
+    printf -v "$variable" '%s' "$prior"
+    return 1
+  fi
+  return "$result"
+}
+'''
+
+
+def bash32_reads(source):
+    """Return a guard script whose timed reads follow Bash 3.2 semantics."""
+    return source.replace('set -euo pipefail\n', 'set -euo pipefail\n' + BASH32_READ_SHIM, 1)
+
+
 class GuardrailTests(unittest.TestCase):
     def setUp(self):
         scratch = SCRIPTS.parents[1] / ".orbit/tmp"
@@ -226,37 +274,7 @@ else:
         shutil.copy2(SCRIPTS_ROOT / script_path(name), self.scripts / script_path(name))
         if bash32_timeouts:
             script = self.scripts / script_path(name)
-            source = script.read_text()
-            shim = '''
-read() {
-  local result=0
-  # bash 3.2 sets no alarm for a zero timeout: it is an ordinary blocking read.
-  if [[ "${2:-}" == -t && "${3:-}" == 0 ]]; then
-    builtin read -r "${@:4}"
-    return
-  fi
-  # The first grace read follows the first wait timeout, so the log holds just
-  # that line. `grace` fixes how it ends, with no dependence on the 1 s clock:
-  # "completes" lets the read outlast a peer released by the wait timeout, which
-  # signals inside it; "expires" ends it at once as a timeout, as when a peer
-  # resumes only after grace, and the test then releases that peer.
-  if [[ -n "${GUARD_TEST_GRACE:-}" && "${2:-}" == -t && "${3:-}" == 1 && -f "$GUARD_TEST_TIMEOUTS" &&
-        "$(<"$GUARD_TEST_TIMEOUTS")" == "timeout 2" ]]; then
-    if [[ "$GUARD_TEST_GRACE" == expires ]]; then
-      printf 'timeout 1\n' >> "$GUARD_TEST_TIMEOUTS"
-      return 1
-    fi
-    set -- "$1" "$2" 30 "${@:4}"
-  fi
-  builtin read "$@" || result=$?
-  if [[ "${2:-}" == -t ]] && ((result > 128 || result == 1)); then
-    printf 'timeout %s\\n' "${3:-}" >> "$GUARD_TEST_TIMEOUTS"
-    return 1
-  fi
-  return "$result"
-}
-'''
-            script.write_text(source.replace('set -euo pipefail\n', 'set -euo pipefail\n' + shim, 1))
+            script.write_text(bash32_reads(script.read_text()))
         interpreter = "python3" if name.endswith(".py") else "/bin/bash"
         overrides = dict(env_overrides or {})
         if bash32_timeouts:
@@ -499,7 +517,7 @@ exec {shlex.quote(sys.executable)} "$@"
             "rust-toolchain.toml", "rustfmt.toml", "desktop/rustfmt.toml", "clippy.toml",
             ".config/nextest.toml",
             "crates/orbit-engine/tests/engine/pr_landing/infrastructure/fixtures/legacy-codeql.yml",
-            "install.sh", "RELEASING.md", "docs/agents/records/qa/path-leases-listener-sudo.md",
+            "install.sh", "RELEASING.md",
             "plugin/new.json", ".cargo/config.toml", "scripts/pilot-fixtures/cases.yaml",
             "crates/orbit-core/assets/activities/task_pilot.yaml",
             "docs/design/task-pilot/specs/instruction-core.md",
@@ -636,6 +654,45 @@ done
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assert_self_tests(True, "--guards-core")
 
+    def test_unit_test_baseline_alone_selects_no_self_test_and_keeps_its_guard(self):
+        """On the hosted core and QA routes, a change to the unit-test baseline
+        (with Rust files) runs the always-run inventory check and no self-test;
+        the QA fixture runs its inventory check only. Any other self-test input
+        in the same change restores the full selection, and unsplit --guards
+        keeps the conservative route for the baseline alone."""
+        self.prepare_ci()
+        self.init_ci_git()
+        (self.scripts / "test-guards/unit-test-baseline.json").write_text("{}\n")
+        crate = self.root / "crates/example/src/lib.rs"
+        crate.parent.mkdir(parents=True, exist_ok=True)
+        crate.write_text("// crate-only change\n")
+        result = self.run_guard("ci-guardrails.sh", "--guards-core", env_overrides={"CI_SELF_TESTS": "changed"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_self_tests(False, "--guards-core")
+        inventory = (self.guard_calls / "unit-test-inventory.py").read_text().split()
+        self.assertEqual(inventory[0], "--check")
+        self.assertTrue(inventory[1].endswith("scripts/test-guards/unit-test-baseline.json"), inventory)
+        result = self.run_guard("ci-guardrails.sh", "--guards-qa", env_overrides={"CI_SELF_TESTS": "changed"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_self_tests(False, "--guards-qa")
+        result = self.run_guard("ci-guardrails.sh", "--guards", env_overrides={"CI_SELF_TESTS": "changed"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_self_tests(True, "--guards")
+        self.assertEqual((self.guard_calls / "test-qa-full-sweep.py").read_text().split(), ["--check"])
+        result = self.run_guard("ci-guardrails.sh", "--fast")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_self_tests(True, "--fast")
+        result = self.run_guard("ci-guardrails.sh", "--guards-core", env_overrides={"CI_SELF_TESTS": "all"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_self_tests(True, "--guards-core")
+        # Another self-test input in the same change keeps the full selection.
+        (self.scripts / "other-input").touch()
+        for mode in ("--guards-core", "--guards-qa"):
+            with self.subTest(mode=mode, mixed=True):
+                result = self.run_guard("ci-guardrails.sh", mode, env_overrides={"CI_SELF_TESTS": "changed"})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assert_self_tests(True, mode)
+
     def test_server_json_and_release_readiness_manifest_select_self_tests(self):
         """PR-mode runs the self-tests that read these two inputs.
 
@@ -662,32 +719,6 @@ done
                         self.assertTrue(
                             (self.guard_calls / "test-release-readiness-adapter.py").exists())
             target.unlink()
-
-    def test_listener_sudo_recipe_selects_self_tests_and_ordinary_docs_do_not(self):
-        """A recipe-only edit runs the executable fixture. Ordinary Markdown does not."""
-        self.prepare_ci()
-        self.init_ci_git()
-        # The crate commit is the base, so the only candidate input is the file below.
-        self.env["CI_TEST_BASE"] = self.git("rev-parse", "HEAD").stdout.strip()
-        ordinary = self.root / "docs/guide.md"
-        ordinary.parent.mkdir(parents=True, exist_ok=True)
-        ordinary.write_text("# guide\n")
-        for flag, env in (("--fast", None), ("--guards", {"CI_SELF_TESTS": "changed"})):
-            with self.subTest(path="docs/guide.md", flag=flag):
-                result = self.run_guard("ci-guardrails.sh", flag, env_overrides=env)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assert_self_tests(False)
-                self.assertFalse((self.guard_calls / "test-path-leases-listener-sudo.py").exists())
-        ordinary.unlink()
-        recipe = self.root / "docs/agents/records/qa/path-leases-listener-sudo.md"
-        recipe.parent.mkdir(parents=True, exist_ok=True)
-        recipe.write_text("# recipe\n")
-        for flag, env in (("--fast", None), ("--guards", {"CI_SELF_TESTS": "changed"})):
-            with self.subTest(path=recipe.name, flag=flag):
-                result = self.run_guard("ci-guardrails.sh", flag, env_overrides=env)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assert_self_tests(True)
-                self.assertTrue((self.guard_calls / "test-path-leases-listener-sudo.py").exists())
 
     def test_vendored_standards_inputs_select_self_tests_and_ordinary_docs_do_not(self):
         """A docs/standards, AGENTS.md or CLAUDE.md-only edit runs the self-tests."""
@@ -1141,6 +1172,49 @@ sys.exit(3)
                 self.assertNotIn("completion signal is invalid", result.stderr)
                 if status:
                     self.assertIn("FAILED test-check-dependency-direction.py (exit 23)", result.stderr)
+
+    def test_split_completion_signal_is_reassembled_across_timed_reads(self):
+        """A completion signal split across a timed read is reassembled.
+
+        Launch-index 0 writes its prefix without the newline, holds past the
+        pool wait, then writes the newline. The pool must take the remainder as
+        the whole index instead of rejecting it as an invalid signal. Bash 4.0+
+        keeps the prefix a timed read consumed; Bash 3.2 consumes it and drops
+        it, so the bash32 case models that drop with the shared shim. Width 1
+        keeps the fifo free of interleaved signals so the split is deterministic.
+        """
+        self.prepare_ci()
+        runner = self.scripts / "ci/ci-guardrails.sh"
+        original = runner.read_text()
+        marker = '    if [[ "$notify" == true ]]; then\n      printf \'%s\\n\' "$index" >&3\n    fi'
+        self.assertEqual(original.count(marker), 1)
+        split = ('    if [[ "$notify" == true ]]; then\n'
+                 '      if [[ "$index" == 0 ]]; then\n'
+                 '        printf \'%s\' "$index" >&3\n'
+                 '        sleep 2\n'
+                 '        printf \'\\n\' >&3\n'
+                 '      else\n'
+                 '        printf \'%s\\n\' "$index" >&3\n'
+                 '      fi\n'
+                 '    fi')
+        for bash32 in (False, True):
+            with self.subTest(bash32=bash32):
+                source = original.replace(marker, split, 1)
+                if bash32:
+                    source = bash32_reads(source)
+                runner.write_text(source)
+                result = subprocess.run(
+                    ["/bin/bash", str(runner), "--fast"],
+                    env=dict(self.env, CI_TEST_BASE="missing-delivery-base",
+                             ORBIT_GUARD_POOL_WAIT_SECONDS="1", ORBIT_CARGO_JOBS="1",
+                             GUARD_TEST_TIMEOUTS=str(self.root / f"timeouts-{bash32}")),
+                    text=True, capture_output=True, timeout=120,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertNotIn("completion signal is invalid", result.stderr)
+                self.assertNotIn("lost a completion signal", result.stderr)
+                self.assertNotIn("exited without signaling completion", result.stderr)
+                self.assertNotIn("FAILED", result.stderr)
 
     def test_failed_stdout_is_mirrored_before_guard_boundary(self):
         self.prepare_ci()
@@ -2472,7 +2546,43 @@ with open(os.environ["GUARD_TEST_LOG"], "a") as log:
         result = self.run_guard("check-dependency-direction.sh")
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def stub_host_os(self, host_os):
+        """Stub `uname -s` for check-goldens.sh. None makes uname fail."""
+        if host_os is None:
+            self.write_executable(self.bin / "uname", "#!/bin/sh\nexit 1\n")
+        else:
+            self.write_executable(
+                self.bin / "uname",
+                f"#!/bin/sh\nprintf '%s\\n' {shlex.quote(host_os)}\n")
+
+    def stub_goldens_cargo(self):
+        """Install a cargo stub whose leg outcome env vars select.
+
+        GUARD_TEST_ZERO_LEGS / GUARD_TEST_FAIL_LEGS hold one leg per line as
+        comma-separated argv tokens that must all appear for the leg to match;
+        GUARD_TEST_NO_SUMMARY=1 prints no harness summary."""
+        self.write_executable(self.bin / "cargo", '''#!/usr/bin/env python3
+import json, os, sys
+with open(os.environ["GUARD_TEST_LOG"], "a") as log:
+    log.write(json.dumps(sys.argv[1:]) + "\\n")
+def legs(name):
+    return [line.split(",") for line in os.environ.get(name, "").splitlines() if line]
+def matches(spec):
+    return any(all(token in sys.argv for token in leg) for leg in legs(spec))
+if matches("GUARD_TEST_FAIL_LEGS"):
+    print("test golden_case ... FAILED")
+    print("test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; "
+          "0 filtered out; finished in 0.00s")
+    raise SystemExit(101)
+if os.environ.get("GUARD_TEST_NO_SUMMARY") == "1":
+    raise SystemExit(0)
+passed = 0 if matches("GUARD_TEST_ZERO_LEGS") else 1
+print(f"test result: ok. {passed} passed; 0 failed; 0 ignored; "
+      "0 measured; 0 filtered out; finished in 0.00s")
+''')
+
     def test_goldens_runs_mcp_conformance_and_cli_snapshot_tests(self):
+        self.stub_host_os("Linux")
         result = self.run_guard("check-goldens.sh")
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = [json.loads(line) for line in self.log.read_text().splitlines()]
@@ -2599,6 +2709,7 @@ with open(os.environ["GUARD_TEST_LOG"], "a") as log:
         )
 
     def test_goldens_update_sets_regeneration_env_vars(self):
+        self.stub_host_os("Linux")
         self.write_executable(
             self.bin / "cargo",
             '''#!/usr/bin/env python3
@@ -2788,6 +2899,7 @@ print(f"test result: ok. {len(matched)} passed; 0 failed; 0 ignored; "
         invocation still reports a pass, and an invocation whose only non-anchor
         package is the missing one exits the way Cargo does.
         """
+        self.stub_host_os("Linux")
         self.write_executable(
             self.bin / "cargo",
             '''#!/usr/bin/env python3
@@ -2824,6 +2936,114 @@ print("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered ou
                     "no test target named `sandbox_profile_goldens`",
                     result.stdout + result.stderr,
                 )
+
+    def test_goldens_skips_linux_only_sandbox_target_on_darwin(self):
+        """On Darwin the orbit-core sandbox golden has no tests (F2026-12-477).
+
+        The script must say it skips that one target, still run the same-named
+        orbit-exec target and both store schema goldens after it, and exit 0."""
+        self.stub_host_os("Darwin")
+        result = self.run_guard("check-goldens.sh")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(
+            "skipping orbit-core sandbox_profile_goldens on Darwin",
+            result.stdout)
+        calls = [json.loads(line) for line in self.log.read_text().splitlines()]
+        self.assertEqual(len(calls), 13)
+        self.assertNotIn(
+            ["test", "-p", "orbit-core", "-p", "orbit-cli",
+             "--test", "sandbox_profile_goldens"],
+            calls)
+        self.assertIn(
+            ["test", "-p", "orbit-exec", "-p", "orbit-cli",
+             "--test", "sandbox_profile_goldens"],
+            calls)
+        for store_filter in (
+                "driver::sqlite::host::schema::tests::ledger::registry::"
+                "store_schema_prefix_goldens",
+                "driver::sqlite::host::schema::tests::ledger::registry::"
+                "task_registry_schema_prefix_goldens"):
+            self.assertIn(
+                ["test", "-p", "orbit-store", "-p", "orbit-cli", "--lib",
+                 store_filter, "--", "--exact"],
+                calls)
+
+    def test_goldens_linux_only_sandbox_target_zero_tests_fails_on_linux(self):
+        """On Linux a zero-test orbit-core sandbox golden still fails."""
+        self.stub_host_os("Linux")
+        self.stub_goldens_cargo()
+        result = self.run_guard(
+            "check-goldens.sh",
+            env_overrides={
+                "GUARD_TEST_ZERO_LEGS": "orbit-core,sandbox_profile_goldens"})
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("matched zero tests", result.stderr)
+        calls = [json.loads(line) for line in self.log.read_text().splitlines()]
+        self.assertIn(
+            ["test", "-p", "orbit-core", "-p", "orbit-cli",
+             "--test", "sandbox_profile_goldens"],
+            calls)
+        self.assertNotIn(
+            ["test", "-p", "orbit-store", "-p", "orbit-cli", "--lib",
+             "driver::sqlite::host::schema::tests::ledger::registry::"
+             "store_schema_prefix_goldens", "--", "--exact"],
+            calls)
+
+    def test_goldens_other_target_zero_tests_fails_on_darwin(self):
+        """The Darwin skip covers only orbit-core: a zero-test orbit-exec
+        sandbox golden (same target name, with macOS cases) still fails."""
+        self.stub_host_os("Darwin")
+        self.stub_goldens_cargo()
+        result = self.run_guard(
+            "check-goldens.sh",
+            env_overrides={
+                "GUARD_TEST_ZERO_LEGS": "orbit-exec,sandbox_profile_goldens"})
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("matched zero tests", result.stderr)
+        self.assertNotIn("skipping orbit-core", result.stdout)
+
+    def test_goldens_without_summary_fails_on_darwin(self):
+        """A run with no test-result summary still fails on a non-Linux host."""
+        self.stub_host_os("Darwin")
+        self.stub_goldens_cargo()
+        result = self.run_guard(
+            "check-goldens.sh", env_overrides={"GUARD_TEST_NO_SUMMARY": "1"})
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("no test-result summary", result.stderr)
+
+    def test_goldens_failing_golden_fails_on_darwin(self):
+        """A failing golden still fails the script on a non-Linux host."""
+        self.stub_host_os("Darwin")
+        self.stub_goldens_cargo()
+        result = self.run_guard(
+            "check-goldens.sh",
+            env_overrides={"GUARD_TEST_FAIL_LEGS": "ci_failure_goldens"})
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("FAILED", result.stdout)
+
+    def test_goldens_unknown_host_os_runs_linux_only_target(self):
+        """An unrecognised or unreadable host OS runs the target (fail closed):
+        its zero-test result fails instead of being skipped."""
+        self.stub_goldens_cargo()
+        core_call = ["test", "-p", "orbit-core", "-p", "orbit-cli",
+                     "--test", "sandbox_profile_goldens"]
+        for host_os in ("BogusOS", None):
+            with self.subTest(host_os=host_os):
+                self.stub_host_os(host_os)
+                self.log.write_text("")
+                result = self.run_guard(
+                    "check-goldens.sh",
+                    env_overrides={
+                        "GUARD_TEST_ZERO_LEGS":
+                            "orbit-core,sandbox_profile_goldens"})
+                self.assertNotEqual(result.returncode, 0,
+                                    result.stdout + result.stderr)
+                self.assertIn("matched zero tests", result.stderr)
+                self.assertNotIn("skipping orbit-core",
+                                 result.stdout + result.stderr)
+                calls = [json.loads(line)
+                         for line in self.log.read_text().splitlines()]
+                self.assertIn(core_call, calls)
 
     def use_real_ripgrep(self):
         real_rg = shutil.which("rg")
@@ -3009,8 +3229,6 @@ class SelfTestSelectionTests(unittest.TestCase):
         ("install.sh", {"release/test-installer-security.sh"}, ()),
         ("RELEASING.md", {"release/test-release-promotion.py"}, ()),
         ("docs/runbooks/RB-15-release.md", {"release/test-release-promotion.py"}, ()),
-        ("docs/agents/records/qa/path-leases-listener-sudo.md",
-         {"qa/test-path-leases-listener-sudo.py"}, ()),
         ("crates/orbit-core/assets/activities/task_pilot.yaml",
          {"pilot-fixtures/test-pilot-fixtures.py"}, ()),
         ("docs/design/task-pilot/specs/instruction-core.md",

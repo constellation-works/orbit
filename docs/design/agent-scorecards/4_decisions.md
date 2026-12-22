@@ -2,7 +2,7 @@
 title: Agent Scorecards — Decisions
 owner: claude
 created_date: 2026-10-18
-updated_date: 2026-11-15
+updated_date: 2026-12-22
 last_validated: 2026-11-08
 status: Draft
 feature: agent-scorecards
@@ -10,7 +10,7 @@ doc_role: decisions
 type: design
 summary: Standing rules for agent scorecards; one owner per problem, cost shown but never scored, reviewers scored on accuracy, escaped regressions scored against expected size.
 tags: [agent-scorecards, dashboard, analytics]
-paths: ["crates/orbit-core/src/application/agents/**", "crates/orbit-core/src/app/codebase/pilot/**"]
+paths: ["crates/orbit-core/src/app/agent/**", "crates/orbit-core/src/app/codebase/pilot/**"]
 related_features: [user-interface, review-gate]
 related_artifacts: []
 ---
@@ -77,7 +77,7 @@ A gatekeeping role (reviewers today, and any future verifier) earns only for obj
 
 **Recorded:** 2026-10-24 · [ORB-17779] removed implementer complexity weighting and centred every term on same-tier fleet expectations, extending [ORB-17118]'s unit-landed orchestrator principle.
 
-**Code anchors:** `crates/orbit-core/src/application/agents/roles/implementers/performance.rs::implementer_rows`, `crates/orbit-core/src/application/agents/roles/implementers/tier_reference.rs::tier_references`, `crates/orbit-core/src/application/agents/score.rs::score`
+**Code anchors:** `crates/orbit-core/src/app/agent/role/implementer/performance.rs::implementer_rows`, `crates/orbit-core/src/app/agent/role/implementer/tier_reference.rs::tier_references`, `crates/orbit-core/src/app/agent/score.rs::score`
 
 ### Context
 
@@ -126,7 +126,7 @@ support rules.
 
 **Recorded:** 2026-11-03 · [ORB-21789] revisited [ORB-19629], which left escaped regressions unscored until roughly 100 linked regressions with sites and another backtest.
 
-**Code anchors:** `crates/orbit-core/src/application/agents/roles/implementers/performance.rs::TERMS`, `performance.rs::charged_by_pre_landing_review`, `crates/orbit-core/src/application/agents/roles/implementers/context.rs::append_diff_context`
+**Code anchors:** `crates/orbit-core/src/app/agent/role/implementer/performance.rs::TERMS`, `performance.rs::charged_by_pre_landing_review`, `crates/orbit-core/src/app/agent/role/implementer/context.rs::append_diff_context`
 
 ### Context
 
@@ -196,7 +196,7 @@ their owners.
 - `escaped_regressions` moves from the row's stats into its scored counts and expectations. The `regression_residual` stat is removed: the term's actual, expected count and contribution replace it. Diff economy stays shown, not scored.
 - By-type cells score the term against their (tier, type) cell rates, so crew-performance draws now respond to escaped regressions.
 - The `no_test` charge stays in the attribution strip's Implementers count even when a pre-landing verdict absorbed it.
-- Cost: crew differences in regression rate beyond size were not significant (p ≈ 0.1), so much of the term's spread is noise; shrinkage toward the fleet average and the −0.5 weight limit it. The expectation excludes the row's own escapes, falling back to other rows in the same tier, then the fleet, and finally a zero prior when no peers exist; sparse references can be noisy. Site matching depends on filers naming sites: a link without sites always counts, even when it repeats a pre-landing finding. The filer's severity stands until verification confirms or replaces it, and 95% of delivery-review findings arrived within 31 hours of landing, so the newest tasks can still pick up findings after they are first scored.
+- Cost: crew differences in regression rate beyond size were not significant (p ≈ 0.1), so much of the term's spread is noise; shrinkage toward the fleet average and the −0.5 weight limit it. The expectation excludes the row's own escapes. A bucket with fewer than 30 peer observations borrows the shortfall from other rows in the same tier, itself filled from all tiers when that thin [ORB-40492], with a zero prior when no peers exist; a tier above the floor can still move between windows ([design §5.2](./2_design.md)). Site matching depends on filers naming sites: a link without sites always counts, even when it repeats a pre-landing finding. The filer's severity stands until verification confirms or replaces it, and 95% of delivery-review findings arrived within 31 hours of landing, so the newest tasks can still pick up findings after they are first scored.
 
 ## A scorecard window can end in the past
 
@@ -204,11 +204,11 @@ their owners.
 
 ### Context
 
-Every scorecard window ended at the scan's now. `--window 7d` meant the last 7 days, and a count window (`last50` and the other lastN values) meant the newest N attempts in the scan. Reviewer scores stay provisional for 30 days, because a review's missed regressions can surface that long after the review. A window that ends now is therefore mostly unsettled. The weekly crew-rankings note needs reviewer scores on a window of the same length that ends 30 days back.
+Every scorecard window ended at the scan's now. `--window 7d` meant the last 7 days, and a count window (`last50` and the other lastN values) meant the newest N attempts in the scan. Reviewer scores stay provisional for 14 days, because a review's missed regressions can surface that long after the review. A window that ends now is therefore mostly unsettled. The weekly crew-rankings note needs reviewer scores on a window of the same length that ends 14 days back.
 
 ### Decision
 
-`orbit agents scorecard`, `orbit agents show`, the matching MCP tools and `GET /api/agents/{role}/scorecard` and `/detail` take an optional `until`: an RFC 3339 instant, or a duration ago such as `30d` (units `m`/`min`/`minute`, `h`/`hour`, `d`/`day`, `w`/`week`). The window is then `[until - window, until)` for a calendar window, and the newest N attempts with `start < until` for a count window. A bare date is not accepted. A future instant is refused. Omitted, selection is unchanged: a calendar window still starts `window` before now and does not drop work at or after that instant. The JSON payload always reports the served `since` and `until` (RFC 3339 UTC). When `until` was omitted, `until` is the instant used as now. Reviewer provisional counts and the other lookbacks stay measured against now, so a window ending 30 or more days before now reports `provisional: 0` for reviewers.
+`orbit agents scorecard`, `orbit agents show`, the matching MCP tools and `GET /api/agents/{role}/scorecard` and `/detail` take an optional `until`: an RFC 3339 instant, or a duration ago such as `30d` (units `m`/`min`/`minute`, `h`/`hour`, `d`/`day`, `w`/`week`). The window is then `[until - window, until)` for a calendar window, and the newest N attempts with `start < until` for a count window. A bare date is not accepted. A future instant is refused. Omitted, selection is unchanged: a calendar window still starts `window` before now and does not drop work at or after that instant. The JSON payload always reports the served `since` and `until` (RFC 3339 UTC). When `until` was omitted, `until` is the instant used as now. Reviewer provisional counts and the other lookbacks stay measured against the scan's `computed_at`, not `until`: a window whose `until` is 14 or more days before that scan time reports `provisional: 0` for reviewers. Cached HTTP reads may use scan facts up to `AGENT_SCAN_TTL` (300 seconds) old, or `AGENT_SCAN_TTL + AGENT_SCAN_STALE_LIMIT` (3900 seconds) old while refreshing, so an `until=14d` cutoff relative to request time can be newer than the scan's 14-day provisional cutoff.
 
 ### Consequences
 

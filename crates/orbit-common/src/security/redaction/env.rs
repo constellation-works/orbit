@@ -363,9 +363,9 @@ fn extend_values(values: Vec<String>) {
 
 /// Process and child values plus live registered secrets.
 ///
-/// Runs for every string field of every tracing event. With no issued secret
-/// live, the process values are shared untouched; otherwise the merged list is
-/// built once per change of either set.
+/// Runs for every string field of every tracing event. Production reuses the
+/// process values when no issued secret is live and caches merged values until
+/// either set changes. Fixture environments are rebuilt on every call.
 fn sensitive_env_values() -> SensitiveValues {
     let process = process_values();
     if let Some(env) = fixture_env() {
@@ -445,7 +445,7 @@ pub(super) fn redaction_home() -> Option<Cow<'static, str>> {
 
 fn fixture_env() -> Option<crate::Env> {
     // ScopedEnv fixtures deliberately change variables between calls.
-    if cfg!(test) || crate::test_env::scoped_env_active() {
+    if cfg!(test) || crate::env::scoped_env_active() {
         Some(crate::Env::capture())
     } else {
         None

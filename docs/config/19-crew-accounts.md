@@ -173,7 +173,7 @@ services. A `file:` source is reported by its file's state instead. A stopped or
 unreadable service is reported as unverified, never assumed to inherit the shell.
 
 On Linux, the check reads the running unit's process environment. On macOS, it reads
-launchd's service environment. Clock sources in `~/.orbit/clock.env` are checked
+launchd's service environment and marks a truncated reply unverified. Clock sources in `~/.orbit/clock.env` are checked
 separately. The web-service process check does not treat the file as part of that
 process: it can warn that the service process lacks a crew source even when a
 CLI, dashboard or MCP owner job will read that source from the file. A non-empty value

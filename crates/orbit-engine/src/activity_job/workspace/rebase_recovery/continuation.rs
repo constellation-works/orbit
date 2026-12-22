@@ -4,7 +4,8 @@ use std::collections::BTreeMap;
 
 use super::checkpoint::{RebaseContinuation, RebaseRecoveryCheckpoint};
 use super::git::{
-    git_mutation, git_mutation_output, index_unchanged, recheck_recovery_owner, unmerged_paths,
+    git_mutation, git_mutation_output_with_env, index_unchanged, recheck_recovery_owner,
+    unmerged_paths,
 };
 use crate::activity_job::workspace::boundary_guard::is_host_owned_path;
 use crate::activity_job::workspace::fingerprint::{
@@ -18,6 +19,7 @@ use crate::activity_job::workspace::rebase_repairs::{
 use crate::activity_job::workspace::{DispatchError, WorktreeBoundaryGuard};
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, VcsEnvironment};
 use crate::executor::automation::vcs::absorbed::{ABSORBING_STEP, AbsorbedReason, covering_commit};
+use crate::executor::automation::vcs::orbit_committer_identity;
 
 impl WorktreeBoundaryGuard {
     pub(in crate::activity_job::workspace) fn complete_rebase_recovery<H>(
@@ -208,6 +210,16 @@ impl WorktreeBoundaryGuard {
             &invalid,
         )?;
 
+        // Resolve before staging so a refused identity leaves the stopped
+        // rebase untouched. The pair is process-scoped: Git keeps the picked
+        // commit's author, and repository identity settings stay as they are.
+        let (committer_name, committer_email) =
+            orbit_committer_identity(&host.run_settings().pr_config.conventions.commit_emails)
+                .map_err(|error| invalid(&error.to_string()))?;
+        let committer_env = [
+            ("GIT_COMMITTER_NAME", committer_name.as_str()),
+            ("GIT_COMMITTER_EMAIL", committer_email.as_str()),
+        ];
         let mut add_args = vec!["add", "--all", "--"];
         add_args.extend(checkpoint.conflicting_paths.iter().map(String::as_str));
         add_args.extend(companion_paths.iter().map(String::as_str));
@@ -226,10 +238,11 @@ impl WorktreeBoundaryGuard {
         // every other pre-existing untracked payload must survive unchanged.
         let mut expected_untracked = self.assigned_before.untracked_content.clone();
         expected_untracked.retain(|path, _| !companion_paths.contains(path));
-        let continued = git_mutation_output(
+        let continued = git_mutation_output_with_env(
             &host.run_settings().execution.delivery,
             &self.assigned_root,
             &["-c", "core.editor=true", "rebase", "--continue"],
+            &committer_env,
         )?;
         if !continued.success {
             let additional =
@@ -298,6 +311,7 @@ impl WorktreeBoundaryGuard {
             &self.process_env,
             checkpoint,
             &expected_untracked,
+            &committer_env,
             &invalid,
         )?;
         let completed =
@@ -453,6 +467,7 @@ impl WorktreeBoundaryGuard {
         process_env: &dyn VcsEnvironment,
         checkpoint: &RebaseRecoveryCheckpoint,
         expected_untracked: &BTreeMap<String, String>,
+        committer_env: &[(&str, &str)],
         invalid: &impl Fn(&str) -> DispatchError,
     ) -> Result<LandedOn, DispatchError> {
         let pinned = checkpoint.target_base_sha.as_str();
@@ -464,7 +479,12 @@ impl WorktreeBoundaryGuard {
         if live == pinned || !git_is_ancestor(process_env, &self.assigned_root, pinned, &live)? {
             return Ok(LandedOn::Candidate(pinned.to_string()));
         }
-        let followed = git_mutation_output(process_env, &self.assigned_root, &["rebase", &live])?;
+        let followed = git_mutation_output_with_env(
+            process_env,
+            &self.assigned_root,
+            &["rebase", &live],
+            committer_env,
+        )?;
         if !followed.success {
             let additional = unmerged_paths(process_env, &self.assigned_root)?;
             git_mutation(process_env, &self.assigned_root, &["rebase", "--abort"])?;

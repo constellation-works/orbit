@@ -13,7 +13,6 @@ use crate::activity_job::cli_runner::envelope::task_id_from_input;
 use crate::activity_job::cli_runner::orchestrator::antigravity_usage::AntigravityUsageRequest;
 use crate::activity_job::cli_runner::orchestrator::environment::codex_home;
 use crate::activity_job::cli_runner::orchestrator::evidence::emit_build_waits;
-use crate::activity_job::cli_runner::orchestrator::grok_usage::GrokUsageRequest;
 use crate::activity_job::cli_runner::orchestrator::limit::UsageWindowContext;
 use crate::activity_job::cli_runner::plugin_broker::RunPluginBroker;
 use crate::activity_job::cli_runner::spawn::SpawnError;
@@ -184,9 +183,6 @@ where
         }),
         codex_home: (provider == "codex")
             .then(|| codex_home(child_env))
-            .flatten(),
-        grok: (provider == "grok")
-            .then(|| GrokUsageRequest::from_env(child_env))
             .flatten(),
     };
     // A managed Linux Bubblewrap launch snapshots the write-policy gaps its

@@ -3,6 +3,7 @@ use orbit_engine::DispatchError;
 use orbit_types::workflow::{DrainAdmissionForecast, GapFitHead};
 use serde_json::Value;
 
+use crate::app::run::read_run_state;
 use crate::runtime::Host;
 use crate::runtime::Stored;
 use crate::runtime::host_resource::forecast::{ForecastDecision, ForecastPoints};
@@ -197,7 +198,7 @@ pub(super) fn gap_fit_selection(
 /// The starvation guard's head as the drain's previous pass recorded it.
 fn previous_head(runtime: &Stored, input: &Value) -> Option<GapFitHead> {
     let run_id = drain_run_id(input)?;
-    crate::app::run::read_run_state(runtime, run_id)
+    read_run_state(runtime, run_id)
         .ok()
         .flatten()?
         .pull_drain

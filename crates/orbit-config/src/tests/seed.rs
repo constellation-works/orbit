@@ -88,6 +88,10 @@ fn every_family_combination_seeds_valid_defaults_pools_and_enabled_flags() {
                     orbit_common::model_defaults::ANTIGRAVITY_CARBON_MODEL
                 ),
                 (
+                    "helium",
+                    orbit_common::model_defaults::ANTIGRAVITY_HELIUM_MODEL
+                ),
+                (
                     "hydrogen",
                     orbit_common::model_defaults::ANTIGRAVITY_HYDROGEN_MODEL
                 ),
@@ -96,7 +100,7 @@ fn every_family_combination_seeds_valid_defaults_pools_and_enabled_flags() {
                     orbit_common::model_defaults::ANTIGRAVITY_DEFAULT_MODEL
                 ),
             ],
-            "Antigravity ships only carbon, hydrogen and neon (default neon/gemini-4-neon-high)"
+            "Antigravity ships carbon, helium, hydrogen and neon (default neon/gemini-4-neon-high)"
         );
         if detected == ["antigravity"] {
             assert_eq!(lane(&config, "default_crew").as_deref(), Some("neon"));
@@ -104,13 +108,51 @@ fn every_family_combination_seeds_valid_defaults_pools_and_enabled_flags() {
                 pools(&config),
                 [
                     Vec::<String>::new(),
-                    vec!["hydrogen".to_string()],
+                    vec!["helium".to_string()],
                     vec!["neon".to_string()],
                     vec!["carbon".to_string()],
                 ],
-                "Antigravity alone seeds hydrogen (medium), neon (hard), carbon (xhard), and nothing in low"
+                "Antigravity alone seeds helium (medium), neon (hard), carbon (xhard), and nothing in low"
             );
         }
+        let muse_crews: Vec<(&str, &str)> = crews
+            .iter()
+            .filter(|(_, crew)| crew.assignment.provider == "muse")
+            .map(|(name, crew)| (name.as_str(), crew.assignment.model.as_str()))
+            .collect();
+        assert_eq!(
+            muse_crews,
+            [
+                ("muse-ember", orbit_common::model_defaults::MUSE_EMBER_MODEL),
+                ("muse-spark", orbit_common::model_defaults::MUSE_SPARK_MODEL),
+                (
+                    "muse-wonder",
+                    orbit_common::model_defaults::MUSE_WONDER_MODEL
+                ),
+                (
+                    "muse-wonder-full",
+                    orbit_common::model_defaults::MUSE_WONDER_FULL_MODEL
+                ),
+            ],
+            "Muse ships muse-ember, muse-spark, muse-wonder and muse-wonder-full"
+        );
+        if detected == ["muse"] {
+            assert_eq!(lane(&config, "default_crew").as_deref(), Some("muse-ember"));
+            assert_eq!(
+                pools(&config),
+                [
+                    vec!["muse-ember".to_string()],
+                    vec!["muse-wonder".to_string()],
+                    vec!["muse-wonder-full".to_string()],
+                    Vec::<String>::new(),
+                ],
+                "Muse alone seeds muse-ember (low), muse-wonder (medium), muse-wonder-full (hard), and nothing in xhard"
+            );
+        }
+        assert!(
+            !workflow.contains("muse-spark"),
+            "families {detected:?}: rendered workflow must not seed muse-spark:\n{workflow}"
+        );
         // A lane appended later must not move a host's default crew: with any
         // earlier family detected, adding `muse` keeps it. [ORB-16577]
         if detected.contains(&"muse") && detected.len() > 1 {

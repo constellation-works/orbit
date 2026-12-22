@@ -54,6 +54,7 @@
 
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
+use orbit_common::process::exponential_backoff_chrono;
 use orbit_engine::TaskAutomationUpdate;
 use orbit_types::identity::Crew;
 use orbit_types::task::{Task, TaskHistoryEntry, TaskStatus};
@@ -322,8 +323,11 @@ impl Host {
                         })
             })
             .count();
-        let backoff =
-            (base_backoff(class) * 2_i32.pow(recent.min(6) as u32)).min(max_backoff(class));
+        let backoff = exponential_backoff_chrono(
+            base_backoff(class),
+            recent.min(6) as u32,
+            max_backoff(class),
+        );
         let backoff = backoff.max(base_backoff(class));
         let not_before = match limit.resets_at {
             Some(resets_at) => resets_at.clamp(now + MIN_LIMIT_HOLD, now + MAX_LIMIT_HOLD),

@@ -16,7 +16,6 @@
 mod dashboard;
 mod edit_contract;
 mod guarded_edit;
-mod lease;
 mod loader;
 mod materialize;
 mod resident_port;

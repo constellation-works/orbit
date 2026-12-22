@@ -1,7 +1,7 @@
 //! Direct host-level provider usage reads on the sweep clock.
 //!
-//! Antigravity (`/usage`) and Grok (its billing API) can be read directly for
-//! free without starting a model run. Each enabled provider account on this
+//! The sweep runs `agy usage --json` without starting a model run.
+//! Each enabled Antigravity account on this
 //! host is read at most once every five minutes using the same direct read,
 //! parser and timeouts as post-run reads. Failures, timeouts and unreadable
 //! responses leave stored rows unchanged and never fail the sweep.
@@ -16,6 +16,8 @@ use std::time::Instant;
 
 use crate::app::routine::loader::DiscoveredWorkspaces;
 use crate::app::task::EngineHostPort;
+use crate::app::task::usage_attempt::load_last_reads;
+use crate::app::task::usage_attempt::save_last_reads;
 use crate::runtime::Run;
 
 /// Minimum interval between direct sweep-clock usage reads per provider account.
@@ -23,9 +25,8 @@ const DIRECT_USAGE_READ_INTERVAL: Duration = Duration::minutes(5);
 
 type DirectUsageTarget<'a> = (Provider, &'a Run, Vec<CrewEnvVar>);
 
-/// Read direct provider usage (Antigravity and Grok) for every provider
-/// account that has an enabled crew on this host, at most once every five
-/// minutes. Never fails the sweep.
+/// Read Antigravity usage at most once every five minutes per account
+/// with an enabled crew on this host. Never fails the sweep.
 pub(super) fn refresh_direct_provider_usage(
     global_root: &Path,
     discovered: &DiscoveredWorkspaces,
@@ -37,7 +38,7 @@ pub(super) fn refresh_direct_provider_usage(
         return;
     }
 
-    let mut last_reads = crate::app::task::usage_attempt::load_last_reads(global_root);
+    let mut last_reads = load_last_reads(global_root);
     let mut dirty = false;
 
     for ((provider_name, account), (provider, runtime, crew_env)) in targets {
@@ -64,7 +65,7 @@ pub(super) fn refresh_direct_provider_usage(
     }
 
     if dirty {
-        crate::app::task::usage_attempt::save_last_reads(global_root, &last_reads);
+        save_last_reads(global_root, &last_reads);
     }
 }
 
@@ -83,7 +84,7 @@ fn enabled_direct_usage_targets(
             let Ok(provider) = Provider::parse(&crew.assignment.provider) else {
                 continue;
             };
-            if !matches!(provider, Provider::Antigravity | Provider::Grok) {
+            if provider != Provider::Antigravity {
                 continue;
             }
             let account = crew.account().map(ToOwned::to_owned);

@@ -23,6 +23,7 @@
 //! - [`spawn_supervised_cancellable`] — the same, with signals intercepted
 //!   before the spawn
 //! - [`ExecRequest`] — builder-style description of the process to run
+//! - [`git::Command`] — supervised Git operations with text or raw byte output
 //! - [`ExecutionResult`] — captured stdout/stderr, exit code, and duration
 //! - [`Sandbox`] / [`NoSandbox`] — sandbox strategy trait and strategy that
 //!   adds no additional Orbit sandbox
@@ -59,6 +60,7 @@
 pub mod browser_kit;
 mod build_sandbox;
 mod credential_paths;
+pub mod git;
 mod linux_landlock;
 mod linux_sandbox;
 mod macos_sandbox;
@@ -112,10 +114,10 @@ pub use macos_sandbox::{
 pub use process::{InheritedFd, spawn_with_inherited_fds};
 pub use result::ExecutionResult;
 pub use runner::{
-    EnvironmentMode, ExecRequest, StdinMode, SupervisedOutcome, run_process,
-    run_process_kill_at_once, run_process_streaming_stdout, run_process_supervised,
-    spawn_owned_supervised_cancellable, spawn_supervised_cancellable, supervise_child,
-    supervise_child_cancellable,
+    EnvironmentMode, ExecRequest, StdinMode, SupervisedBytesOutcome, SupervisedOutcome,
+    run_process, run_process_kill_at_once, run_process_streaming_stdout, run_process_supervised,
+    run_process_supervised_bytes, spawn_owned_supervised_cancellable, spawn_supervised_cancellable,
+    supervise_child, supervise_child_cancellable,
 };
 pub use sandbox::{NoSandbox, Sandbox};
 pub use supervision::{
@@ -129,6 +131,8 @@ pub use validation_env::{
 
 #[cfg(all(feature = "test-support", target_os = "linux"))]
 pub use linux_sandbox::{compile_linux_bwrap_golden_argv, render_test_host_entries};
+#[cfg(feature = "test-support")]
+pub use macos_sandbox::compile::render_macos_profile_with_scratch_root;
 #[cfg(feature = "test-support")]
 pub use macos_sandbox::force_seatbelt_refusal_for_test;
 

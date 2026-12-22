@@ -49,6 +49,11 @@ class FixSuperSuper(unittest.TestCase):
         (self.root / "scripts/rust-style").mkdir(parents=True)
         for name in ("check-source-style.py", "fix-super-super.py"):
             shutil.copy(SCRIPTS / name, self.root / "scripts/rust-style" / name)
+        shutil.copytree(
+            SCRIPTS / "source_style",
+            self.root / "scripts/rust-style/source_style",
+            ignore=shutil.ignore_patterns("__pycache__"),
+        )
         for name, text in FILES.items():
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)

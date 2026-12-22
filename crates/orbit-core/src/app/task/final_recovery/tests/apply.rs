@@ -11,8 +11,11 @@ use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+use crate::adapter::tool_execution::run_tool;
 use crate::app::task;
 use crate::app::task::EngineHostPort;
+use crate::app::task::FAIL_HISTORY_READ;
+use crate::app::task::final_recovery::apply::FAIL_SIDE_EFFECT_READ;
 use crate::app::task::final_recovery::apply::{apply_final_recovery, final_recovery_revision};
 use crate::app::task::tests::task::{enter_isolated_child, test_runtime};
 use crate::app::task::{
@@ -132,7 +135,7 @@ fn terminal_replay_finishes_side_effects_after_a_post_lock_read_failure() {
         });
         forge.closed.lock().unwrap().clear();
         let request = request(&runtime, &task, &repo, FinalRecoveryCompletion::Done);
-        crate::app::task::final_recovery::apply::FAIL_SIDE_EFFECT_READ.with(|fail| fail.set(true));
+        FAIL_SIDE_EFFECT_READ.with(|fail| fail.set(true));
         let error = apply_final_recovery(&runtime, &request, Some(&output))
             .expect_err("post-lock read fails once");
         assert!(
@@ -167,7 +170,7 @@ fn terminal_replay_finishes_side_effects_after_a_post_lock_read_failure() {
         let history =
             task::get_task_history(runtime.stored(), &task.id).expect("history after recovery");
         if expected_status == TaskStatus::Done {
-            crate::adapter::tool_execution::run_tool(
+            run_tool(
                 &runtime,
                 "orbit.friction.update",
                 json!({"id": friction, "status": "open"}),
@@ -246,7 +249,7 @@ fn replay_resolves_text_targets_with_the_covering_commit_after_a_failed_history_
     let request = request(&runtime, &task, &repo, FinalRecoveryCompletion::Done);
     let output =
         json!({"decision": "complete_no_diff", "evidence_commit": commit, "rationale": "landed"});
-    crate::app::task::FAIL_HISTORY_READ.with(|fail| fail.set(true));
+    FAIL_HISTORY_READ.with(|fail| fail.set(true));
     let outcome = apply(&runtime, &request, output.clone());
     assert_eq!(status(&runtime, &task.id), TaskStatus::Done);
     for target in &targets {

@@ -1,4 +1,4 @@
-# Landing, jobs, auto-tasks and config
+# Landing and jobs
 
 ### Landing
 
@@ -17,31 +17,23 @@ Tasks you file stay `proposed` unless you hold `promote`. Name every task you
 file or dispatch in the checkpoint's `actions[]`, so later cycles
 can find it again.
 
-### Jobs, auto-tasks and config
+### Jobs
 
-These rights reach any covered workspace on this host. Name the covered
+The `jobs` right reaches any covered workspace on this host. Name the covered
 workspace when it differs from your own.
 
-- `jobs`: call `orbit.pipeline.invoke` with `job_name` and explicit `input`
-  (for `store_gc_pipeline`, use `input: {}`). Using `default_input: true`
-  with `workspace` requires an operator. To cancel
+- Call `orbit.pipeline.invoke` with `job_name` and explicit `input`.
+  Using `default_input: true` with `workspace` requires an operator. To cancel
   a run, call `orbit.pipeline.cancel` with `run_id` and `confirm: true`.
-  Resident cycle and drain jobs are reserved. Invocation of `store_gc_pipeline`
-  ships on the leader approval list.
-- `auto_task`: call `orbit.auto_task` with action `add` or `update`, when the
-  cycle activity tool policy admits them. Both ship on the leader approval
-  list. Neither mints a task immediately.
-- `config`: call `orbit.config.set` with `key` as a plain dotted string, and
-  `value` and `old_value` each as JSON text such as `"main"` or `true`
-  (`old_value` is `null` when the key is unset). Every call ships on the leader
-  approval list.
-  - `old_value` is a binding: read the key first. A call whose key changed is
-    refused as `consensus_lapsed`, and a held approval lapses the same way.
-  - The write goes to the covered workspace's own `config.toml`.
-  - A resident is refused any key under `consensus`, `acts`,
-    `resident.seats`, `resident.default_rights`, `resident.keeper` or
-    credentials as `resident_config_floor`.
-
-For a held call, provide `consensus.reason`, `consensus.evidence` and
-`consensus.undo` so the broker can open the request. Record its ID and wait for
-approval.
+  Resident cycle and drain jobs are reserved.
+- A direct `orbit.pipeline.invoke` of `store_gc_pipeline` from a live
+  cycle that lacks `jobs` is refused as `capability_denied` by the
+  pipeline capability, because dispatch does not forward that call to
+  the home broker.
+- When the call is forwarded, it is refused as `resident_act_route`
+  only after the earlier live home-broker checks
+  pass: the `default_input: true` floor (`capability_denied`), an
+  uncovered, unknown or ambiguous explicit `workspace` or an uncovered
+  `workspaces` selector (`resident_scope_refused`), and, with
+  `workspace` omitted, the deadline (`resident_right_refused`). Raise
+  it as an act ([Acts](resident-cycle-authority.md#acts)).

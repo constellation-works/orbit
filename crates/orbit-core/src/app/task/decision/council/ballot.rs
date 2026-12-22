@@ -2,18 +2,19 @@
 //! council run started for the request, one per member, each with
 //! `checked`.
 
+use orbit_common::governance::decision::DecisionVerb;
+use orbit_common::governance::operation::OperationVerb;
 use orbit_common::{DecisionRefusalCode, OrbitError};
 use orbit_types::task::{
     ACT_COUNCIL_ACTOR, ACT_COUNCIL_BALLOT_EVENT, ACT_COUNCIL_VERDICTS, ActCouncilBallot,
-    ActCouncilState, DecisionGate, DecisionRequestState, TaskHistoryEntry,
+    ActCouncilState, BallotCheck, CouncilBallot, DecisionGate, DecisionRequestState,
+    TaskHistoryEntry,
 };
-use orbit_types::workflow::{ConsensusBallot, ConsensusCheck};
 use serde_json::{Value, json};
 
 use super::{ActCouncils, member_family, not_this_council};
 use crate::app::task::TaskRecordUpdateParams;
 use crate::app::task::TaskRecords;
-use crate::app::task::TaskResidentPort;
 use crate::app::task::decision::listing::find_decision_request;
 use crate::app::task::decision::query::local_task_decision_requests;
 
@@ -40,6 +41,11 @@ impl ActCouncils<'_> {
     ) -> Result<Value, OrbitError> {
         let rt = self.0;
         rt.stored().ensure_coordination_task_write_permitted()?;
+        // A ballot is an answer: its spec refuses the fields resident
+        // consensus took before anything is recorded.
+        DecisionVerb::Answer
+            .spec()
+            .parse_input_fields(input.clone())?;
         let request_id = text(input, "id").ok_or_else(|| {
             OrbitError::InvalidInput("a council ballot names its decision request in `id`".into())
         })?;
@@ -63,7 +69,7 @@ impl ActCouncils<'_> {
             fields.push(("checked", check.id.as_str()));
             fields.push(("checked", check.confirmed.as_str()));
         }
-        crate::app::port::TaskResident(rt).refuse_identity_in_text(&fields)?;
+        super::blind::refuse_identity_in_text(rt.host(), &fields)?;
         let (task_id, _) =
             find_decision_request(rt, request_id, None, false)?.ok_or_else(|| {
                 OrbitError::decision_refused(
@@ -139,7 +145,7 @@ impl ActCouncils<'_> {
                     })?;
                 let ballot = ActCouncilBallot {
                     run_id: caller.run_id.to_string(),
-                    ballot: ConsensusBallot {
+                    ballot: CouncilBallot {
                         request_id: request_id.to_string(),
                         reader: member.member.clone(),
                         answer_id: verdict.to_string(),
@@ -217,10 +223,9 @@ fn text<'a>(input: &'a Value, field: &str) -> Option<&'a str> {
         .filter(|value| !value.is_empty())
 }
 
-/// The ballot's `checked` list, under the quorum panel's rule: a ballot
-/// without it is refused.
-fn checked(input: &Value) -> Result<Vec<ConsensusCheck>, OrbitError> {
-    let checks: Vec<ConsensusCheck> =
+/// The ballot's `checked` list: a ballot without one is refused.
+fn checked(input: &Value) -> Result<Vec<BallotCheck>, OrbitError> {
+    let checks: Vec<BallotCheck> =
         serde_json::from_value(input["checked"].clone()).unwrap_or_default();
     if checks.is_empty()
         || checks

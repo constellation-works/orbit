@@ -69,8 +69,9 @@ use dashboard::StateInner;
 use hosts::HostFileState;
 use registry::{CheckoutFingerprint, RegistryFingerprint, checkout_fingerprints};
 
+pub(crate) use crate::host_api_error::HostApiErrorCode;
 pub(crate) use dashboard::DashboardState;
-pub(crate) use hosts::{HostApiErrorCode, PinnedHosts};
+pub(crate) use hosts::PinnedHosts;
 pub(crate) use registry::RegistrySource;
 pub(crate) use remote_access::{
     ACTIVE_WINDOW_MINUTES, AlreadyRecorded, REFUSAL_WINDOW_HOURS, RefusalReason, RemoteAccess,
@@ -118,8 +119,14 @@ pub(crate) struct WsEntry {
     pub(crate) checkout_role: Option<WorkspaceCheckoutRole>,
     /// Registered owner machine of the logical workspace, if recorded.
     pub(crate) owner_machine_id: Option<String>,
-    /// The workspace's registered source remote, kept only when it carries no
-    /// credential; a replica's registration matches its checkout against it.
+    /// The workspace's registered source remote, redacted via the shared
+    /// listing projection: credentials become `***` userinfo, a local path
+    /// becomes `<local-path>`, and an ambiguous credential may be the
+    /// placeholder `***` or another unusable redacted string. A replica
+    /// registration matches its checkout only against a redacted value that is
+    /// still a Git remote. A placeholder or other unusable value is refused
+    /// as invalid input; the dashboard tells the operator to register from a
+    /// terminal.
     pub(crate) git_remote: Option<String>,
 }
 

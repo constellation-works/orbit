@@ -91,7 +91,7 @@ pub(super) fn seed(
     ws: &str,
     bundle: &TaskBundleV2,
 ) {
-    store.create_bundle(bundle).expect("create bundle");
+    store.create_bundle(bundle, &[]).expect("create bundle");
     registry
         .replace_task_index(ws, &bundle.envelope)
         .expect("index bundle");

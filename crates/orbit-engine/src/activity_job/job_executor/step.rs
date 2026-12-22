@@ -1,3 +1,5 @@
+use orbit_common::process::exponential_backoff_u64;
+
 use super::*;
 
 pub(super) fn run_step(step: &JobV2Step, ctx: &ExecCtx<'_>) -> Result<StepOutcome, DispatchError> {
@@ -82,6 +84,7 @@ pub(super) fn run_admitted_step(
         Err(
             error @ (DispatchError::ForgeUnavailableHold(_)
             | DispatchError::GitObjectLinkEscape(_)
+            | DispatchError::SourceInspectionFetchTimeout(_)
             | DispatchError::DeliveryRefused { .. }
             | DispatchError::ClaimedPrimaryCheckoutMoved { .. }
             | DispatchError::FootprintUnavailable(_)),
@@ -172,8 +175,9 @@ pub(super) fn run_step_with_retry(
                 let message = outcome.message.as_deref();
                 if orbit_types::workflow::is_task_blocked_by_agent(error_code, message)
                     || orbit_types::workflow::is_upgrade_pending(error_code, message)
-                    || outcome.failure_code
-                        == Some(orbit_types::workflow::StepFailureCode::MuseModelAccessRefused)
+                    || outcome.failure_code.as_ref().is_some_and(
+                        orbit_types::workflow::StepFailureCode::is_model_access_refused,
+                    )
                 {
                     ctx.ensure_run_not_terminal()?;
                     return recover_or_return_original(
@@ -276,12 +280,11 @@ pub(super) fn target_activity_label(target: &TargetStep) -> String {
 
 pub(super) fn compute_backoff_ms(retry: &RetrySpec, attempt_index: u32) -> u64 {
     match retry.backoff_strategy {
-        BackoffStrategy::Exponential => {
-            let shifted = retry
-                .initial_backoff_ms
-                .saturating_mul(1u64 << attempt_index.min(20));
-            shifted.min(retry.backoff_cap_ms)
-        }
+        BackoffStrategy::Exponential => exponential_backoff_u64(
+            retry.initial_backoff_ms,
+            attempt_index.min(20),
+            retry.backoff_cap_ms,
+        ),
         BackoffStrategy::Linear => retry
             .initial_backoff_ms
             .saturating_mul(attempt_index as u64 + 1)

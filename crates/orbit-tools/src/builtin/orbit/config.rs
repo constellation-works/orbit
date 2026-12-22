@@ -1,4 +1,4 @@
-//! `orbit.config.set`: a resident with the `config` right sets one key.
+//! `orbit.config.set`: the operator, or an approved `orbit` act, sets one key.
 
 use orbit_common::OrbitError;
 use orbit_common::governance::tool_schema::WORKSPACE_SELECTOR_DESCRIPTION;
@@ -17,9 +17,9 @@ impl Tool for OrbitConfigSetTool {
         ToolSchema {
             name: OrbitBuiltinAction::ConfigSet.tool_name().to_string(),
             description: "Set one configuration key in a workspace's config file. Needs an \
-                operator or a resident with the config right. `old_value` binds the call: it is \
-                refused as lapsed when the key changed. Residents never set consensus, seat, \
-                default-right, keeper or credential keys."
+                operator; a resident raises the call as an `orbit` act. `old_value` binds the \
+                call: it is refused as lapsed when the key changed. Act, resident and credential \
+                keys stay the operator's."
                 .to_string(),
             parameters: vec![
                 tool_param("key", "Dotted configuration key.", "string", true),

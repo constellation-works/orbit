@@ -116,8 +116,15 @@ pub fn remove_plugin(
     // every discovery link into this namespace's install family; deleting the
     // tree first would leave those links dangling with no plugin row left for
     // doctor to inspect.
-    set_enabled(runtime, name, false, None, None, None)?;
-    unlink_namespace_skills(runtime.base(), name)?;
+    //
+    // An invalid namespace can reach here only under `--record-only`. Skip
+    // disabling it and unlinking skills: `set_enabled` would flip `enabled` to
+    // 0, emit `PluginDisabled`, and then fail in `record_authorization` before
+    // the row can be deleted, and no valid namespace directory exists to unlink.
+    if is_valid_namespace(name) {
+        set_enabled(runtime, name, false, None, None, None)?;
+        unlink_namespace_skills(runtime.base(), name)?;
+    }
 
     // Keep the row available for a retry if state removal fails. All path
     // checks above ran before the first lifecycle mutation.

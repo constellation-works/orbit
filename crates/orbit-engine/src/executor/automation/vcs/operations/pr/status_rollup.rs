@@ -23,6 +23,7 @@ use std::path::Path;
 
 use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::operations::DEFAULT_TIMEOUT_MS;
+use crate::executor::automation::vcs::operations::completion_deadline::Deadline;
 use crate::executor::automation::vcs::operations::process::execute_with_transient_retry;
 
 const ROLLUP_LABEL: &str = "PR status rollup";
@@ -136,7 +137,7 @@ fn graphql_rollup(
         let args = graphql_args(pr_number, cursor.as_deref());
         let executed = run_gh(process_env, input, workspace, args);
         let body = match executed {
-            Ok(result) => parse_json(&result.stdout)?,
+            Ok(result) => parse_json(process_env, &result.stdout)?,
             Err(error) if graphql_executor_fault(&error) => {
                 return Ok(GraphqlRollup::Replace("graphql executor fault"));
             }
@@ -449,7 +450,7 @@ fn get_json(
         workspace,
         vec!["api".to_string(), endpoint.to_string()],
     )?;
-    parse_json(&result.stdout)
+    parse_json(process_env, &result.stdout)
 }
 
 fn graphql_args(pr_number: &str, cursor: Option<&str>) -> Vec<String> {
@@ -482,13 +483,7 @@ fn run_gh(
     args: Vec<String>,
 ) -> Result<orbit_exec::ExecutionResult, OrbitError> {
     if input.get("deadline_ms").is_some() {
-        crate::executor::automation::vcs::completion_deadline::Deadline::from_input(input)?.execute(
-            process_env,
-            "gh",
-            args,
-            workspace,
-            ROLLUP_LABEL,
-        )
+        Deadline::from_input(input)?.execute(process_env, "gh", args, workspace, ROLLUP_LABEL)
     } else {
         execute_with_transient_retry(
             process_env,
@@ -501,8 +496,8 @@ fn run_gh(
     }
 }
 
-fn parse_json(stdout: &str) -> Result<Value, OrbitError> {
-    serde_json::from_str(stdout).map_err(|error| {
+fn parse_json(process_env: &dyn VcsEnvironment, stdout: &str) -> Result<Value, OrbitError> {
+    process_env.decode_forge_response(stdout).map_err(|error| {
         OrbitError::Execution(format!(
             "private automation VCS PR status rollup returned invalid JSON: {error}"
         ))

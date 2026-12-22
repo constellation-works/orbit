@@ -142,11 +142,14 @@ impl WaitingOwner {
     /// Run the public landing action against the current forge phase. It must
     /// refuse, leaving the stopped attempt production recorded.
     fn land_refused(&self, context: &str) {
+        let run_id = self.attempt().job_run_id.expect("dispatched landing run");
+        self.owner.own_landing_worker(&run_id);
         let result = orbit_engine::test_support::with_vcs_retry_wait(
             |_| {},
             || {
                 orbit_engine::execute_deterministic_action(
-                    &orbit_core::test_support::EngineHost::new(&self.owner.pair.wire.owner),
+                    &orbit_core::test_support::EngineHost::new(&self.owner.pair.wire.owner)
+                        .with_run_id(&run_id),
                     "handoff_land",
                     &json!({}),
                     &json!({"handoff_id":self.handoff, "max_wait_seconds":0}),
@@ -727,6 +730,11 @@ elif a[:2] == ['pr','merge']:
     sys.exit(0)
 elif a[:2] == ['repo','view']:
     out = {'nameWithOwner':'owner/repository'}
+elif any(x.endswith('/protection') for x in a):
+    sys.stderr.write('gh: Branch not protected (HTTP 404)\n')
+    sys.exit(1)
+elif any('/rules/branches/' in x for x in a):
+    out = []
 elif 'graphql' in a:
     query = ' '.join(a)
     if p == 'transient_checks' and 'autoMergeAllowed' not in query:
@@ -738,7 +746,7 @@ elif 'graphql' in a:
             sys.exit(1)
         out = {'data':{'repository':{'autoMergeAllowed':False,'mergeCommitAllowed':True,'rebaseMergeAllowed':False,'squashMergeAllowed':False,'pullRequest':{'baseRefName':c['base_branch'],'baseRef':{'branchProtectionRule':{'requiresLinearHistory':False}}}}}}
     else:
-        out = {'data':{'repository':{'pullRequest':{'headRefOid':head,'commits':{'nodes':[{'commit':{'oid':head,'statusCheckRollup':{'contexts':{'pageInfo':{'hasNextPage':False},'nodes':[check]}},'checkSuites':{'pageInfo':{'hasNextPage':False},'nodes':[]}}}]}}}}}
+        out = {'data':{'repository':{'pullRequest':{'headRefOid':head,'baseRefName':c['base_branch'],'baseRef':{'target':{'oid':base}},'commits':{'nodes':[{'commit':{'oid':head,'statusCheckRollup':{'contexts':{'pageInfo':{'hasNextPage':False},'nodes':[check]}},'checkSuites':{'pageInfo':{'hasNextPage':False},'nodes':[]}}}]}}}}}
 elif a[:2] == ['run','view']:
     # The failing job's log. The candidate and the red base fail the same way.
     sys.stdout.write('Test\tRun tests\t2026-11-08T00:00:00.0000000Z error: shutdown test timed out\n')

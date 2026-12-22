@@ -14,8 +14,8 @@ use orbit_engine::RunLifecycle;
 use orbit_types::resource::ExecutorResource;
 use orbit_types::workflow::activity_job::Provider;
 use orbit_types::workflow::{
-    ExecutorSandboxKind, IMPLEMENT_ONE_STEP_ID, JobRunState, MUSE_MODEL_ACCESS_OUTPUT_KEY,
-    MuseModelAccess, PipelineState, TASK_CLAIMED_LOCAL_PIPELINE_JOB,
+    ExecutorSandboxKind, IMPLEMENT_ONE_STEP_ID, JobRunState, PROVIDER_MODEL_ACCESS_OUTPUT_KEY,
+    PipelineState, ProviderModelAccess, TASK_CLAIMED_LOCAL_PIPELINE_JOB,
 };
 use serde_json::{Value, json};
 
@@ -101,17 +101,18 @@ fn seed_claimed_refusal(runtime: &Run, task: &str, ago: Duration) {
         .unwrap();
     let mut state = PipelineState::new(run.run_id.clone(), run.job_id.clone(), input);
     state.pipeline = json!({
-        IMPLEMENT_ONE_STEP_ID: {
-            MUSE_MODEL_ACCESS_OUTPUT_KEY: serde_json::to_value(MuseModelAccess {
-                model: WONDER.into(),
-                crew_account: None,
-                started_at: at,
-                finished_at: at,
-                refused: true,
-            })
-            .unwrap(),
-        },
-    });
+           IMPLEMENT_ONE_STEP_ID: {
+               PROVIDER_MODEL_ACCESS_OUTPUT_KEY: serde_json::to_value(ProviderModelAccess {
+    provider: Provider::Muse,
+                   model: WONDER.into(),
+                   crew_account: None,
+                   started_at: at,
+                   finished_at: at,
+                   refused: true,
+               })
+               .unwrap(),
+           },
+       });
     orbit_core::app::run::write_run_state(runtime.stored(), &run.run_id, &state).unwrap();
     orbit_core::test_support::EngineHost::new(runtime)
         .mark_job_run_running(&run.run_id, at, std::process::id())
@@ -223,7 +224,7 @@ fn a_follower_routes_a_reclaimed_leaf_around_the_model_its_account_refused() {
     let state = orbit_core::app::run::read_run_state(fx.runtime.stored(), &first.run_id)
         .unwrap()
         .unwrap();
-    let access = &state.pipeline[IMPLEMENT_ONE_STEP_ID][MUSE_MODEL_ACCESS_OUTPUT_KEY];
+    let access = &state.pipeline[IMPLEMENT_ONE_STEP_ID][PROVIDER_MODEL_ACCESS_OUTPUT_KEY];
     assert_eq!(access["model"], WONDER, "{access}");
     assert_eq!(access["refused"], true, "{access}");
     assert_eq!(access["crew_account"], Value::Null, "{access}");

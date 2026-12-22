@@ -16,15 +16,23 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::driver::file::task_bundle::bundle_io::artifacts::ArtifactPayloadCheck;
-use crate::driver::file::task_bundle::bundle_io::copy_artifact_blobs;
 use crate::driver::file::task_bundle::bundle_io::jsonl::write_jsonl_file;
 use crate::driver::file::task_bundle::bundle_io::read::read_bundle_for_id;
 use crate::driver::file::task_bundle::bundle_io::read::validate_bundle;
 use crate::driver::file::task_bundle::bundle_io::read::validate_bundle_dir_matches_task_id;
+use crate::driver::file::task_bundle::bundle_io::{
+    copy_artifact_blobs, write_inline_artifact_blobs,
+};
 use crate::driver::file::task_bundle::types::TaskBundleV2;
 use crate::driver::file::yaml::write_yaml_durable_with;
 
 static STAGING_DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+pub(super) enum BundleArtifactSource<'a> {
+    None,
+    Dir(&'a Path),
+    Inline(&'a [(String, Vec<u8>)]),
+}
 
 /// Write a new v2 bundle at `bundle_dir`.
 ///
@@ -34,7 +42,28 @@ static STAGING_DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
 /// directory. Use narrower update helpers for later mutations.
 pub(crate) fn write_bundle_at(bundle_dir: &Path, bundle: &TaskBundleV2) -> Result<(), OrbitError> {
     refuse_existing_bundle(bundle_dir)?;
-    write_bundle_atomically(bundle_dir, bundle, None, publish_staged_bundle)
+    write_bundle_atomically(
+        bundle_dir,
+        bundle,
+        BundleArtifactSource::None,
+        publish_staged_bundle,
+    )
+}
+
+/// Write a new v2 bundle together with inline initial artifact blobs before
+/// publishing the destination directory.
+pub(crate) fn write_bundle_with_inline_artifacts_at(
+    bundle_dir: &Path,
+    bundle: &TaskBundleV2,
+    blobs: &[(String, Vec<u8>)],
+) -> Result<(), OrbitError> {
+    refuse_existing_bundle(bundle_dir)?;
+    write_bundle_atomically(
+        bundle_dir,
+        bundle,
+        BundleArtifactSource::Inline(blobs),
+        publish_staged_bundle,
+    )
 }
 
 /// Write a complete imported bundle, including every blob in its artifact
@@ -48,7 +77,7 @@ pub(crate) fn write_bundle_with_artifacts_at(
     write_bundle_atomically(
         bundle_dir,
         bundle,
-        Some(source_bundle_dir),
+        BundleArtifactSource::Dir(source_bundle_dir),
         publish_staged_bundle,
     )
 }
@@ -70,7 +99,7 @@ pub(crate) fn replace_bundle_at(
     write_bundle_atomically(
         bundle_dir,
         bundle,
-        Some(source_bundle_dir),
+        BundleArtifactSource::Dir(source_bundle_dir),
         publish_replacement_bundle,
     )
 }
@@ -90,7 +119,7 @@ fn refuse_existing_bundle(bundle_dir: &Path) -> Result<(), OrbitError> {
 pub(super) fn write_bundle_atomically<F>(
     bundle_dir: &Path,
     bundle: &TaskBundleV2,
-    artifact_source: Option<&Path>,
+    artifact_source: BundleArtifactSource<'_>,
     publish: F,
 ) -> Result<(), OrbitError>
 where
@@ -104,13 +133,20 @@ where
         if let Some(manifest) = &bundle.artifact_manifest
             && !manifest.files.is_empty()
         {
-            let source = artifact_source.ok_or_else(|| {
-                OrbitError::Store(format!(
-                    "task bundle {} has artifact files but no artifact source was supplied",
-                    bundle.envelope.id
-                ))
-            })?;
-            copy_artifact_blobs(source, &staging_dir, manifest)?;
+            match artifact_source {
+                BundleArtifactSource::None => {
+                    return Err(OrbitError::Store(format!(
+                        "task bundle {} has artifact files but no artifact source was supplied",
+                        bundle.envelope.id
+                    )));
+                }
+                BundleArtifactSource::Dir(source) => {
+                    copy_artifact_blobs(source, &staging_dir, manifest)?;
+                }
+                BundleArtifactSource::Inline(blobs) => {
+                    write_inline_artifact_blobs(&staging_dir, manifest, blobs)?;
+                }
+            }
         }
         read_bundle_for_id(
             &staging_dir,

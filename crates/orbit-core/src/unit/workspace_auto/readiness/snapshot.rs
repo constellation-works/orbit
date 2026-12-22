@@ -7,6 +7,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::api::FleetReadinessFacts;
 use super::drain_progress::{self, DrainProgress};
 use super::{hosts, projection};
+use crate::app::run::{
+    build_budget_capacity_warnings, job_default_input, live_out_of_run_auto_fixes, read_run_state,
+};
 use crate::app::task;
 use crate::runtime::Run;
 use crate::runtime::engine::crew::CrewAllowlist;
@@ -15,6 +18,7 @@ use crate::unit::admission::{
     occupancy_json, read_leaf_occupancy, sort_tasks_for_automatic_dispatch,
 };
 use crate::unit::crew_pool;
+use crate::unit::distributed::{admission_resource_throttle, provider_auth_failures};
 use crate::unit::workspace_auto::approvals::readiness_approvals;
 use crate::unit::workspace_auto::classify::{
     DEFAULT_CANDIDATE_POOL, candidate_pool_limit, leaf_load_failure_holds,
@@ -25,6 +29,7 @@ use crate::unit::workspace_auto::drains::{
     workspace_drains,
 };
 use crate::unit::workspace_auto::live_agents;
+use crate::unit::workspace_auto::mode::auto_concurrency_view;
 use crate::unit::workspace_auto::wave::{
     AdmissionWave, AdmissionWaveInput, unreserved_admission_slots,
 };
@@ -178,7 +183,7 @@ pub(super) fn readiness_snapshot_with_detail(
 
     let pull_state = pull_drain
         .as_ref()
-        .map(|drain| crate::app::run::read_run_state(runtime.stored(), &drain.run_id))
+        .map(|drain| read_run_state(runtime.stored(), &drain.run_id))
         .transpose()?
         .flatten();
 
@@ -261,7 +266,7 @@ pub(super) fn readiness_snapshot_with_detail(
     let host_shutdown_holding = runtime.host().host_shutdown_admission_hold();
     // [ORB-13901] The live drain's own throttle when this process has not
     // sampled long enough to judge sustained pressure itself.
-    let resource = crate::unit::distributed::admission_resource_throttle(runtime.host());
+    let resource = admission_resource_throttle(runtime.host());
     let shared_occupancy = shared_leaf_occupancy(runtime.stored())?;
     let unthrottled_slots = if admissions_stopped || host_shutdown_holding.is_some() {
         0
@@ -448,7 +453,7 @@ pub(super) fn readiness_snapshot_with_detail(
     // [ORB-14880] Build budget inspection is advisory: an invalid setting or
     // unreadable slots file must not fail readiness.
     let (build_budget_warnings, build_budget_error) =
-        match crate::app::run::build_budget_capacity_warnings(runtime.host()) {
+        match build_budget_capacity_warnings(runtime.host()) {
             Ok(warnings) => (warnings, None),
             Err(error) => (Vec::new(), Some(error.to_string())),
         };
@@ -463,12 +468,11 @@ pub(super) fn readiness_snapshot_with_detail(
     // Recent authentication failures, grouped by host and provider, dropped
     // once a successful run of that provider on that host that started after
     // the failure is on record.
-    let provider_auth_failures =
-        crate::unit::distributed::provider_auth_failures(runtime.stored(), now);
+    let provider_auth_failures = provider_auth_failures(runtime.stored(), now);
 
     let mut payload = json!({
         "crew_pool_warnings": status_state.as_ref().filter(|_| active_drain.is_some() || pull_drain.is_none()).or(pull_state.as_ref()).map(|state| state.pull_drain.pool_crew_exclusion_warnings()).unwrap_or_default(),
-        "auto_concurrency": crate::unit::workspace_auto::mode::auto_concurrency_view(
+        "auto_concurrency": auto_concurrency_view(
             runtime.host(),
             active_drain.as_ref().map(|drain| &drain.input)
                 .or_else(|| recent_drain.as_ref().and_then(|run| run.input.as_ref()))
@@ -481,7 +485,7 @@ pub(super) fn readiness_snapshot_with_detail(
             "build_budget_warnings": build_budget_warnings,
             "build_budget_error": build_budget_error,
             "max_active_leaf_runs": max_active_leaf_runs,
-            "default_max_active_leaf_runs": crate::app::run::job_default_input(
+            "default_max_active_leaf_runs": job_default_input(
                 runtime.host(), DRAIN_JOB_NAME,
             )?.as_ref()
                 .and_then(|input| input.get("max_active_leaf_runs")).and_then(Value::as_u64).unwrap_or(5),
@@ -593,7 +597,7 @@ pub(super) fn readiness_snapshot_with_detail(
     }
     // Keep the existing live-repair entries and add the latest completed
     // pass's refusals. This is recorded history, never a new forge scan.
-    let mut repairs = match crate::app::run::live_out_of_run_auto_fixes(runtime.stored()) {
+    let mut repairs = match live_out_of_run_auto_fixes(runtime.stored()) {
         Ok(repairs) => repairs,
         Err(error) => {
             tracing::warn!("readiness shows no live out-of-run auto-fix: {error}");
@@ -648,8 +652,12 @@ pub(super) fn readiness_snapshot_with_detail(
         None
     };
     // Present only while no task pilot is enabled; with one, the payload is as
-    // it was.
-    if let Some(block) = super::task_pilot::task_pilot_block(&snapshot, limit) {
+    // it was. A replica checkout's owner orders and prepares its work, so the
+    // follower's own pilot state is not reported — the same pull-drain skip
+    // the drain-start notice makes.
+    if runtime.base().replica_owner_machine().is_none()
+        && let Some(block) = super::task_pilot::task_pilot_block(&snapshot, limit)
+    {
         payload["task_pilot"] = block;
     }
     // The drain card's three live-agent figures. Omitted when the runs cannot

@@ -1,7 +1,7 @@
 ---
 type: context
 summary: "Architecture map for orbit-web: what it owns, main modules, dependencies and entry points."
-last_validated: 2026-12-10
+last_validated: 2026-12-20
 tags: [architecture, orbit-web]
 created_date: 2026-11-08
 ---
@@ -10,15 +10,15 @@ created_date: 2026-11-08
 
 ## What it owns
 
-HTTP API + embedded dashboard (axum), `web connect` SSH tunnel, `/api/on/<host>` forwarding, the press key with its tickets and tokens (`web open`), lease intake socket/listener (inactive while path leases not configurable).
+HTTP API + embedded dashboard (axum), `web connect` SSH tunnel, `/api/on/<host>` forwarding, the press key with its tickets and tokens (`web open`).
 
 ## Main modules and types
 
-`api`, `serve` (`serve`, `serve_from_env` in `crates/orbit-web/src/serve.rs`), `state`, `lease`, `connect`, `host_tunnels`, `health`, `permalink`, `projections`. See ``crates/orbit-web/src/lib.rs``.
+`api`, `serve` (`serve`, `serve_from_env` in `crates/orbit-web/src/serve.rs`), `state`, `connect`, `host_tunnels`, `health`, `permalink`, `projections`. See ``crates/orbit-web/src/lib.rs``.
 
 ## Dependencies
 
-- Depends on (internal, production): `orbit-auth`, `orbit-cmd`, `orbit-common`, `orbit-config`, `orbit-core`, `orbit-registry`, `orbit-types`.
+- Depends on (internal, production): `orbit-cmd`, `orbit-common`, `orbit-config`, `orbit-core`, `orbit-registry`, `orbit-types`.
 - Depended on by: `orbit-cli`.
 
 Enforced by `scripts/architecture/check-dependency-direction.sh`; table in `ARCHITECTURE.md`.
@@ -31,7 +31,7 @@ Design intent: [docs/design/user-interface/](../../docs/design/user-interface/) 
 
 ## Ownership by module
 
-- `api`: JSON HTTP handlers for the dashboard delegating to shared projections, and the press gate with its ticket exchange and the Add a browser ticket and scan code (`api::press_gate`, using `qrcodegen`); imports `browser_launch`, `doctor_report`, `file_limit`, `host_tunnels`, `log_format`, `parse`, `plugin_page`, `press_binding`, `projections`, `runtime_memo`, `ssh_tunnel`, `state` (including `retain_response_allowance`) and workspace domain/composition crates (never `lease` or `serve`).
+- `api`: JSON HTTP handlers for the dashboard delegating to shared projections, and the press gate with its ticket exchange and the Add a browser ticket and scan code (`api::press_gate`, using `qrcodegen`); imports `browser_launch`, `doctor_report`, `file_limit`, `host_tunnels`, `log_format`, `parse`, `plugin_page`, `press_binding`, `projections`, `runtime_memo`, `ssh_tunnel`, `state` (including `retain_response_allowance`) and workspace domain/composition crates (never `serve`). Inside `api`, the shared `helpers` never name `routines` (the handlers import from `helpers`), and `workspaces` never names `api::tasks` (task handlers read workspace identity and ownership from `workspaces`).
 - `assets`: Embedded dashboard HTML, CSS, JS, and font asset routes with gzip compression; imports `state` and `orbit-common` (never `api` or `serve`).
 - `browser_launch`: Opens a dashboard URL in a browser, a ticket URL through a private launch file so the ticket is in no process's arguments; imports `press_binding` and `orbit-common` (never `api` or `serve`).
 - `connect`: Client-side SSH tunnel convenience behind `orbit web connect`, including the ticket it fetches from the remote host; imports `browser_launch`, `press_binding`, `ssh_tunnel` and `orbit-common` (never `api` or `serve`).
@@ -40,9 +40,9 @@ Design intent: [docs/design/user-interface/](../../docs/design/user-interface/) 
 - `forward_socket`: Owner-only Unix endpoints and SSH stream-local transport for attributed dashboard writes. Imports `axum`, `libc`, `orbit-common`, `press_binding`, `std`, and `tokio`.
 - `health`: `/healthz` liveness and opt-in readiness diagnostics; imports `log_format`, `state`, `orbit-common`, and `orbit-core` (never `api` or `serve`).
 - `heap`: Heap allocation policy for the long-running dashboard server; imports `axum`, `tokio`, and platform/libc bindings only (never `api` or `serve`).
-- `host_tunnels`: Per-host SSH tunnels backing `/api/on/<host>/...` dashboard forwarding; imports `connect`, `forward_socket`, `ssh_tunnel`, and `orbit-common` (never `api` or `serve`).
-- `lease`: Lease listener and operator-owned Unix-socket intake transport; imports `api::leases`, `api::lease_notices`, `state` (including `retain_response_allowance`), `orbit-auth`, `orbit-common`, `orbit-core`, and `orbit-types` (never `serve`).
-- `log_format`: Web log scanning and HTML rendering for `/api/log` and `/api/diagnostics`; imports `parse`, `orbit-cmd`, `orbit-common`, and `orbit-core` (never `api` or `serve`).
+- `host_api_error`: Shared `HostApiErrorCode` mapping, wire spelling, and HTTP status for host and forward failures; imports `axum`, `orbit-common`, and `serde` only (never `api`, `serve`, `state`, or `host_tunnels`).
+- `host_tunnels`: Per-host SSH tunnels backing `/api/on/<host>/...` dashboard forwarding; imports `connect`, `forward_socket`, `host_api_error`, `ssh_tunnel`, and `orbit-common` (never `api`, `serve`, or `state`).
+- `log_format`: Web log scanning and HTML rendering for `/api/log` and `/api/diagnostics`; imports `parse`, `orbit-cmd`, and `orbit-common` (never `api` or `serve`).
 - `parse`: Dashboard query duration and timestamp parsers; imports `chrono` and `orbit-common` only (never `api` or `serve`).
 - `permalink`: Dashboard task and run permalinks, resolved through the host registry; imports `assets`, `state`, `orbit-registry`, and `orbit-types` (never `api` or `serve`).
 - `plugin_page`: Plugin page documents written under their frame policy (the embedded page kit included), and the in-flight sharing and per-page bound of page tool calls; imports `axum`, `base64`, `orbit-common`, `orbit-core`, `orbit-types`, `serde`, `serde_json`, `sha2`, `std`, `tokio` and `tracing` only (never `api` or `serve`).
@@ -50,7 +50,7 @@ Design intent: [docs/design/user-interface/](../../docs/design/user-interface/) 
 - `press_open`: `orbit web open`: mints a ticket and opens or returns its URL; imports `browser_launch`, `connect`, `press_binding`, `orbit-cmd`, `orbit-config` and `orbit-common` (never `api` or `serve`).
 - `projections`: The audit event JSON the API serves and the cached task riskiness model lent to the task app; imports `runtime_memo`, `state`, `orbit-core`, and `orbit-types` (never `api` or `serve`).
 - `runtime_memo`: Process-local single-flight TTL cache keyed by runtime identity or host inputs; imports `axum`, `orbit-core`, and `serde_json` only (never `api` or `serve`).
-- `serve`: Axum HTTP server bootstrap, loopback bind enforcement, middleware, and graceful shutdown; imports `api`, `assets`, `browser_launch`, `connect`, `forward_socket`, `health`, `heap`, `lease` (through the `lease_intake` re-export), `permalink`, `press_binding`, `shutdown`, `state`, and composition/core crates.
+- `serve`: Axum HTTP server bootstrap, loopback bind enforcement, middleware, and graceful shutdown; imports `api`, `assets`, `browser_launch`, `connect`, `forward_socket`, `health`, `heap`, `permalink`, `press_binding`, `shutdown`, `state`, and composition/core crates.
 - `shutdown`: SIGINT and SIGTERM future the dashboard server awaits to begin graceful shutdown; imports `tokio` and `orbit-common` only (never `api` or `serve`).
-- `ssh_tunnel`: Client-side SSH local-forward tunnel implementation for `orbit web connect`; imports `orbit-common` and `orbit-core` (never `api` or `serve`).
-- `state`: Multi-workspace dashboard state and registry reconciliation; imports `doctor_report`, `file_limit`, `host_tunnels`, `plugin_page`, `runtime_memo`, and lower workspace crates (never `api` or `serve`). `state::remote_access` also holds `AllowanceBody` and `retain_response_allowance`, the response-lifetime guard wrapper used by `api::origin` and `lease::listener` (depends only on `axum`/`hyper`, never `api` or `lease`).
+- `ssh_tunnel`: Client-side SSH local-forward tunnel implementation for `orbit web connect`; imports `orbit-common` only (never `api` or `serve`).
+- `state`: Multi-workspace dashboard state and registry reconciliation; imports `doctor_report`, `file_limit`, `host_api_error`, `host_tunnels`, `plugin_page`, `runtime_memo`, and lower workspace crates (never `api` or `serve`). `state::remote_access` also holds `AllowanceBody` and `retain_response_allowance`, the response-lifetime guard wrapper used by `api::origin` (depends only on `axum`/`hyper`, never `api`).

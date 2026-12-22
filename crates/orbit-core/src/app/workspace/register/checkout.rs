@@ -9,6 +9,8 @@ use super::{
     validate_source_remote_credentials, validate_workspace_id, workspace_registry,
     write_workspace_identity,
 };
+use crate::app::run::ShipMode;
+use crate::app::run::resolved_ship_mode;
 
 /// Register `request.checkout`, refusing before any write when a flag,
 /// identity or existing registration does not allow it.
@@ -24,7 +26,7 @@ pub fn register_checkout(
     // Validate before bootstrapping any workspace state so invalid modes
     // fail closed at the command boundary.
     if let Some(mode) = request.ship_mode.as_deref() {
-        crate::app::run::ShipMode::parse(mode)?;
+        ShipMode::parse(mode)?;
     }
     let (local_machine_id, task_prefix) = match inspect_machine_identity(global_root)? {
         MachineIdentityState::Present(identity) => (Some(identity.id), Some(identity.task_prefix)),
@@ -146,10 +148,10 @@ pub fn register_checkout(
             let seeded_ship_mode = request
                 .ship_mode
                 .as_deref()
-                .map(crate::app::run::ShipMode::parse)
+                .map(ShipMode::parse)
                 .transpose()?
-                .or_else(|| existing_workspace.map(crate::app::run::resolved_ship_mode))
-                .unwrap_or(crate::app::run::ShipMode::Pr);
+                .or_else(|| existing_workspace.map(resolved_ship_mode))
+                .unwrap_or(ShipMode::Pr);
             // Seeded routine names are suffixed with the registered workspace
             // name, not the checkout directory, so two checkouts sharing a
             // basename stay distinct on one host [ORB-12107]. Validate the

@@ -17,10 +17,10 @@ created_date: 2026-12-10
 Read [Prerequisites and safety](./RB-07-distributed-drain.md#prerequisites-and-safety), then inspect claims from a [follower's pull drain](./RB-37-follower-drain.md#8-start-the-followers-pull-drain). Use this when a claim is stuck, its leaf died, or a claimed run refuses to resume.
 
 ```bash
-ORBIT_OPERATOR=1 orbit tool run orbit.drain.claims --input '{}'
+ORBIT_OPERATOR=1 orbit tool run orbit.drain.claims --input '{"state":"active"}'
 ```
 
-Run this on the owner. The tool is off the MCP surface and requires operator capability.
+Run this on the owner. The tool is off the MCP surface and requires operator capability. Filter to active claims with `state: "active"`, or to one task with `task_id`; an unfiltered listing also includes settled history and may be large.
 
 It reports phase, age, reservation expiry, execution machine, bound run, last event, unresolved merge intent, and landing invalidation. **Nothing in this listing reclaims, rebinds, or repairs a claim.**
 
@@ -203,7 +203,7 @@ The requeue returns the task to the backlog. Its next claim is a new owner admis
 
 The same requeue applies to any claimed leaf that failed or escalated with a committed candidate, such as a final recovery that escalated a review finding.
 
-- The claim's settlement records that candidate on the owner's task as a `claim_candidate_kept` history event (`orbit task show <task>`).
+- The claim's settlement records that candidate on the owner's task as a `claim_candidate_kept` history event (`orbit task show <task>`), carrying both the human note and an additive typed `decision` (`kind: claim_candidate_kept`; pre-change entries omit `decision` and remain readable).
 - The event names the commit, its branch, its durable ref or pull request, the leaf run and its machine, and the step the leaf stopped at.
 - A leaf that failed before it committed keeps nothing and records no event.
 - Without `--discard-candidate`, the requeue reports the candidate it resumes: `Resumes ... at <head>.` in text, or `resumes` with `source: claim` in JSON.

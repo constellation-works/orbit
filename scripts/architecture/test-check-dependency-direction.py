@@ -1829,9 +1829,9 @@ class RelativeImportTests(unittest.TestCase):
         vcs = self.root / "crates/orbit-engine/src/executor/automation/vcs"
         self.check_rows([
             ("checks/probe.rs", source + "\n") for source in (
-                "use super::super::landing::Probe;",
-                "use crate::executor::automation::vcs::{landing::Probe};",
-                "use super::super::{git::Probe, landing::{Other}};",
+                "use super::super::delivery::landing::Probe;",
+                "use crate::executor::automation::vcs::{delivery::landing::Probe};",
+                "use super::super::{git::Probe, delivery::landing::{Other}};",
             )
         ], rejected=True, base=vcs)
         self.check_rejected_exact_rows(vcs, [
@@ -1839,92 +1839,209 @@ class RelativeImportTests(unittest.TestCase):
             ("checks/head.rs", "use super::rerun::RerunPlanRequest;\n", 1),
             ("checks/rerun/conclusion.rs", "use super::send::admit_rerun;\n", 1),
         ])
+        consumers = (
+            ("delivery", "super::super::"),
+            ("base", "super::super::"),
+            ("candidate/claim", "super::super::super::"),
+        )
         self.check_rows([
-            (f"{consumer}/probe.rs", source + "\n")
-            for consumer in ("pr", "base", "claim")
+            (f"{consumer}/probe.rs", source.replace("super::super::", parent) + "\n")
+            for consumer, parent in consumers
             for source in (
-                "use super::super::landing::checks::Probe;",
-                "fn probe() { super::super::landing::checks::read(); }",
-                "use super::super::{landing::{checks::Probe}};",
-                "use super::super::landing::{ /* note */ checks::Probe};",
-                "use super::super::landing as l;\nuse l::checks::Probe;",
-                "use super::super::{landing as l};\nuse l::{checks::Probe};",
-                "use crate::executor::automation::vcs::landing as l;\nfn probe() { l::checks::read(); }",
-                "use super::super::landing::{self as l};\nuse l::checks::Probe;",
-                "use super::super::landing as l;\nuse l as m;\nuse m::checks::Probe;",
+                "use super::super::delivery::landing::checks::Probe;",
+                "fn probe() { super::super::delivery::landing::checks::read(); }",
+                "use super::super::{delivery::landing::{checks::Probe}};",
+                "use super::super::delivery::landing::{ /* note */ checks::Probe};",
+                "use super::super::delivery::landing as l;\nuse l::checks::Probe;",
+                "use super::super::{delivery::landing as l};\nuse l::{checks::Probe};",
+                "use crate::executor::automation::vcs::delivery::landing as l;\nfn probe() { l::checks::read(); }",
+                "use super::super::delivery::landing::{self as l};\nuse l::checks::Probe;",
+                "use super::super::delivery::landing as l;\nuse l as m;\nuse m::checks::Probe;",
             )
         ], rejected=True, base=vcs)
         self.check_rows([
-            ("checks/probe.rs", "use super::super::pr_answers::Probe;\n"
+            ("checks/probe.rs", "use super::super::pr::Probe;\n"
              "// landing::checks is the retired path.\n"
              'const EVIDENCE: &str = "the landing waits";\n'),
-            *[(f"{consumer}/probe.rs", "use super::super::checks::Probe;\n"
-               "use super::super::landing as l;\nuse l::Probe as Other;\n")
-              for consumer in ("pr", "base", "claim")],
+            ("delivery/probe.rs", "use super::super::checks::Probe;\n"
+             "use super::super::delivery::landing as l;\nuse l::Probe as Other;\n"),
+            # Base sits below delivery, so it cannot import landing either.
+            ("base/probe.rs", "use super::super::checks::Probe;\n"),
+            # Candidate cannot import landing, even under an alias.
+            ("candidate/claim/probe.rs", "use super::super::super::checks::Probe;\n"
+             "use super::super::super::pr as p;\nuse p::Probe as Other;\n"),
         ], rejected=False, base=vcs)
         self.check_files({"checks/jobs.rs": "use super::failure::FailedJob;\n"},
                          rejected=False, base=vcs)
 
-    def test_vcs_pr_answers_dependency_direction(self):
-        # The read model sits below checks, pr, landing, base, push and claim.
-        # A path segment is an edge; a bare identifier or a string is not.
+    def test_vcs_pr_dependency_direction(self):
+        # PR may use operations and worktree may use Git. Keep the path-segment
+        # bans on workflows and discover both directory and single-file siblings.
         vcs = self.root / "crates/orbit-engine/src/executor/automation/vcs"
         above = (
-            "use super::pr::Probe;",
+            "use super::delivery::Probe;",
             "use super::checks::Probe;",
-            "use super::landing::Probe;",
+            "use super::delivery::landing::Probe;",
             "use super::base::Probe;",
             "use super::push::Probe;",
             "use super::claim::Probe;",
-            "use super::{pr::Probe};",
-            "use super::pr as renamed;\nfn probe() { renamed::Probe; }",
-            "fn probe() { operations::pr::read(); }",
-            "pub(in crate::executor::automation::vcs::pr) fn previous() {}",
+            "use super::candidate::Probe;",
+            "use super::{delivery::Probe};",
+            "use super::delivery as renamed;\nfn probe() { renamed::Probe; }",
+            "fn probe() { operations::delivery::read(); }",
+            "pub(in crate::executor::automation::vcs::delivery) fn previous() {}",
+            "use super::super::git::Probe;",
+            "use super::super::{operations::Key, worktree::Probe};",
+            "use crate::executor::automation::vcs::handoff::Probe;",
+            "use crate::executor::automation::{vcs::{commit as changed}};",
+            "use crate::executor::automation::vcs as repo;\nuse repo::git::Probe;",
+            "mod inner { use super::super::super::r#git::Probe; }",
+            "use super::super::*;",
+            "use super::super::new_leaf::Probe;",
+            "fn probe() { crate::executor::automation::vcs::new_subject::read(); }",
         )
-        named_pr = (
-            "use super::pr::Probe;",
-            "use super::super::pr::Probe;",
-            "use super::{pr::Probe};",
-            "fn probe() { crate::executor::automation::vcs::pr::Probe; }",
-            "use super::pr as renamed;\nfn probe() { renamed::read(); }",
+        outside_worktree = (
+            "use super::super::delivery::Probe;",
+            "use super::super::{git::Reader, admission::Probe};",
+            "use crate::executor::automation::{vcs::{handoff as changed}};",
+            "use crate::executor::automation::vcs as repo;\nuse repo::{operations::Key};",
+            "use super::super::delivery_marker as evidence;",
+            "use super::super::cleanup::remove;",
+            "mod inner { use super::super::super::r#pr::Probe; }",
+            "use super::super::*;",
+            "use super::super::new_leaf::Probe;",
+            "fn probe() { crate::executor::automation::vcs::new_subject::read(); }",
+        )
+        named_delivery = (
+            "use super::delivery::Probe;",
+            "use super::super::delivery::Probe;",
+            "use super::{delivery::Probe};",
+            "fn probe() { crate::executor::automation::vcs::delivery::Probe; }",
+            "use super::delivery as renamed;\nfn probe() { renamed::read(); }",
         )
         self.check_rows(
-            [("pr_answers/probe.rs", source + "\n") for source in above]
+            [("pr/probe.rs", source + "\n") for source in above]
+            + [(f"{subject}/probe.rs", source + "\n")
+               for subject in ("worktree", "validation")
+               for source in outside_worktree]
+            + [
+                ("validation/command/probe.rs", "use super::super::baseline::KnownRed;\n"),
+                ("validation/evidence/probe.rs", "use super::super::command as run;\n"),
+                ("validation/evidence/probe.rs",
+                 "use crate::executor::automation::vcs::validation::{baseline as base};\n"),
+                ("validation/probe.rs", "use super::super::worktree::Checkout;\n"),
+                ("validation/probe.rs", "use crate::{pr::Reader, git::Reader as Git};\n"),
+                ("validation/probe.rs", "use crate::review_gate as gate;\n"),
+                ("worktree/probe.rs", "use crate::validation::CommandPort;\n"),
+                ("pr/probe.rs", "use crate::git::Reader;\n"),
+                ("pr/probe.rs", "use super::super::review::Gate;\n"),
+                ("review/probe.rs", "use super::super::delivery::Probe;\n"),
+                ("review/probe.rs", "use super::super::git::LocalReader;\n"),
+                ("review/probe.rs", "use crate::context as host;\n"),
+                ("review/probe.rs", "use crate::pr::{Reader as Forge, PullRequestStatus};\n"),
+                ("review/probe.rs", "use crate::validation::CommandPort;\n"),
+                ("review/probe.rs", "use crate::executor::automation::review as action;\n"),
+                ("review/probe.rs", "use std::{fs as disk, time::Instant};\n"),
+                ("review/probe.rs", "fn decide(query: impl Fn() -> bool) -> bool { query() }\n"),
+                ("review/probe.rs", "use super::super::pr::*;\n"),
+                ("review/probe.rs", "use super::super::candidate::push_batch_changes;\n"),
+                ("candidate/checkout.rs", "use crate::executor::automation::vcs::deferred_sandbox::Probe;\n"),
+                ("review/probe.rs", "use crate::run_review_skip_guard;\n"),
+                ("validation/evidence/probe.rs", "use crate::validation::CommandPort;\n"),
+                ("validation/evidence/probe.rs", "use super::super::CommandPort as Port;\n"),
+                ("validation/evidence/probe.rs", "use super::super::*;\n"),
+                ("validation/command/probe.rs", "use crate::{validation::verify_base_failure};\n"),
+                ("validation/command/probe.rs", "use super::super::run_host_sandbox_test;\n"),
+            ]
+            + [(f"validation/{layer}/probe.rs", f"use super::super::{peer}::Probe;\n")
+               for layer in ("evidence", "command", "baseline")
+               for peer in ("adapter", "flaky", "host", "judgment", "log", "scope", "scratch_target")]
             + [(consumer, source + "\n")
-               for consumer in ("checks/probe.rs", "base/probe.rs", "candidate_resume/probe.rs")
-               for source in named_pr],
-            rejected=True, base=vcs)
+               for consumer in ("checks/probe.rs", "base/probe.rs", "candidate/resume/probe.rs")
+               for source in named_delivery]
+            + [("candidate/claim/probe.rs", "use super::super::super::delivery::Probe;\n"),
+               ("candidate/validate.rs", "use super::super::delivery::landing::Probe;\n"),
+               ("candidate/checkout.rs", "use crate::review_gate as gate;\n"),
+               ("candidate/checkout.rs", "use super::super::review::Gate;\n"),
+               ("candidate/checkout.rs", "use crate::review_skip_decision as skip;\n"),
+               ("candidate/checkout.rs", "use super::super::base::chase;\n"),
+               ("candidate/checkout.rs", "use super::super::*;\n"),
+               ("candidate/checkout.rs", "use crate::landing_wait_gate_cleared as cleared;\n"),
+               ("candidate/freshness/probe.rs", "use crate::executor::automation::vcs as root;\nuse root::delivery::Probe;\n")]
+            + [("delivery/probe.rs", "use super::super::git::Probe;\n"),
+               ("delivery/landing/probe.rs", "use super::super::super::{worktree, git::{Probe as Tool}};\n"),
+               ("delivery/probe.rs", "use crate::git::Reader;\n"),
+               ("delivery/probe.rs", "use crate::executor::automation::vcs as root;\nuse root::git::Probe;\n"),
+               ("delivery/probe.rs", "fn probe() { crate::executor::automation::vcs::git::read(); }\n"),
+               ("delivery/complete/probe.rs", "use super::super::super::validation::Probe;\n"),
+               ("delivery/probe.rs", "use crate::validation::CommandPort;\n")],
+            rejected=True, base=vcs, shared={
+                "validation/mod.rs": (
+                    "mod adapter; mod flaky; mod host; mod judgment; mod log; mod scope; "
+                    "mod scratch_target;\n"
+                    "pub use command::{CommandPort, CommandRequest};\n"
+                    "pub use host::run_host_sandbox_test;\n"
+                ),
+                "new_leaf.rs": "pub struct Probe;\n",
+                "new_subject/mod.rs": "pub fn read() {}\n",
+            })
         self.check_rejected_exact_rows(vcs, [
             (relative, source + "\n", 1)
-            for relative in ("push.rs", "claim/published.rs")
-            for source in named_pr
+            for relative in ("candidate/publication.rs", "candidate/claim/published.rs")
+            for source in named_delivery
         ])
         self.check_rows([
-            ("pr_answers/probe.rs",
-             "use super::operations;\n"
-             "use super::answers::PullRequestStatus;\n"
+            ("pr/probe.rs",
+             "use super::super::operations;\n"
+             "use super::answer::PullRequestStatus;\n"
+             "use crate::executor::automation::vcs::{pr::Reader, operations::Key};\n"
+             "use orbit_types::workflow::handoff::LandingRefusalReason;\n"
              "fn keep(base: &str) {\n"
              "    let pr = 1;\n"
              "    let checks = Vec::new();\n"
              "    let _ = (pr, checks, base);\n"
              "}\n"
-             'const NOTE: &str = "pr::checks landing base push claim";\n'
-             "// landing::pr\n"
-             "pub(in crate::executor::automation::vcs) fn previous_candidate_sha() {}\n"),
+             'const NOTE: &str = "delivery::checks landing base push claim";\n'
+             "// crate::executor::automation::vcs::git::read\n"
+             "pub(in crate::executor::automation::vcs::pr) fn previous_candidate_sha() {}\n"),
+            ("validation/baseline/probe.rs", "use super::super::command::Command;\n"),
+            ("review/probe.rs",
+             "use super::super::candidate::{Revision, ValidationRecord};\n"
+             "use crate::executor::automation::vcs::pr::answer::PullRequestStatus;\n"
+             "use super::super::validation::BaseFailureVerdict;\n"
+             "// std::time::Instant, crate::HostEnvironment\n"),
+            ("validation/baseline/probe.rs",
+             "use crate::executor::automation::vcs::validation::command::Command;\n"
+             "pub(in crate::executor::automation::vcs::validation) fn choose() {}\n"),
+            ("validation/command/probe.rs", "use super::super::evidence::CommandEvidence;\n"),
+            ("validation/probe.rs", "use super::super::git::Reader;\nuse crate::git::Reader as Git;\n"),
+            ("worktree/probe.rs",
+             "use super::cleanup::remove;\n"
+             "use super::super::git as local;\n"
+             "use crate::executor::automation::vcs::{git::Reader, worktree::cleanup};\n"
+             "use orbit_types::workflow::handoff::LandingRefusalReason;\n"
+             "fn keep() { local::read(); cleanup::remove(); }\n"
+             "// crate::executor::automation::vcs::delivery::publish\n"
+             'const NOTE: &str = "vcs::pr::Reader";\n'),
             ("checks/probe.rs",
-             "use super::super::pr_answers::PullRequestStatus;\n"
+             "use super::super::pr::PullRequestStatus;\n"
              "fn keep(pr: u64) { let _ = pr; }\n"
              'const KEY: &str = "pr";\n'),
             ("base/probe.rs", "fn keep() { let pr = 1; let _ = pr; }\n"),
-            ("candidate_resume/probe.rs",
-             "use super::super::pr_answers::identity::mismatches;\n"
-             "use super::super::pr_answers::PullRequestStatus;\n"
+            ("delivery/probe.rs",
+             "use super::super::{candidate::BaseMerge, worktree::head_commit};\n"
+             "// crate::executor::automation::vcs::git::read\n"
+             'const NOTE: &str = "vcs::git validation";\n'),
+            ("candidate/claim/probe.rs", "use super::delivery::repository;\n"),
+            ("candidate/resume/probe.rs",
+             "use super::super::super::pr::identity::mismatches;\n"
+             "use super::super::super::pr::PullRequestStatus;\n"
              "fn keep(pr: u64) { let _ = (pr, mismatches, PullRequestStatus); }\n"
              'const KEY: &str = "pr";\n'),
         ], rejected=False, base=vcs)
         self.check_files({
-            "push.rs": "fn keep(pr: u64) { let _ = pr; }\n",
-            "claim/published.rs": 'fn keep() { let pr = "pr"; let _ = pr; }\n',
+            "candidate/publication.rs": "use super::super::pr::Reader;\n",
+            "candidate/claim/published.rs": "use super::super::super::pr::PullRequestStatus;\n",
         }, rejected=False, base=vcs)
 
     def test_missing_config_scan_paths_fail_closed(self):
@@ -2024,6 +2141,39 @@ class RelativeImportTests(unittest.TestCase):
             ("../app/host/sandbox.rs",
              "use crate::bootstrap::linux_sandbox_host::BwrapSource;\n"),
             ("../app/doctor/note.rs", "// crate::bootstrap::browser_kit was the old path.\n"),
+        ], rejected=False)
+
+    def test_doctor_names_no_composition_path(self):
+        # [ORB-40290] The doctor app receives its store opener through
+        # `app::doctor::Host`, so no production path in it names
+        # `crate::composition`. `crate::Core` stays accepted.
+        self.check_rows([
+            ("../app/doctor/store_opener_probe.rs",
+             "fn open() {\n    let _ = crate::composition::store_opener();\n}\n"),
+            ("../app/doctor/store_opener/nested/mod.rs",
+             "use crate::composition::store_opener;\n"),
+        ], rejected=True)
+        self.check_rows([
+            ("../app/doctor/store_opener_note.rs",
+             "use crate::Core;\n"),
+        ], rejected=False)
+
+    def test_update_reaches_the_authority_ledger_through_its_unit(self):
+        # The updater reads the authorities a layout migration must fence from
+        # `unit::authority_ledger`, never through composition or bootstrap.
+        self.check_rows([
+            ("../app/update/admission.rs",
+             "let fenced = crate::composition::layout_migration_fenced_authorities(a, b, c);\n"),
+            ("../app/update/admission.rs",
+             "let _ = crate::adapter::foo::bar();\n"),
+            ("../app/update/admission.rs",
+             "let _ = super::super::super::adapter::foo::bar();\n"),
+            ("../app/update/admission.rs",
+             "let _ = crate::bootstrap::foo::bar();\n"),
+        ], rejected=True)
+        self.check_rows([
+            ("../app/update/admission.rs",
+             "let fenced = crate::unit::authority_ledger::layout_migration_fenced_authorities(a, b, c);\n"),
         ], rejected=False)
 
     def run_guard(self, env=None, shell="bash", guard=None):
@@ -2394,6 +2544,19 @@ class RelativeImportTests(unittest.TestCase):
             "../app/notice/authority.rs": "use crate::app::task::TaskRecords;\n",
         }, rejected=False)
 
+    def test_exec_imports_audit_settlement_without_the_adapter(self):
+        # The command chokepoint owns the settlement marker and the audit
+        # role-label rule; the adapter imports them from `app::exec`, so the
+        # chokepoint never names the adapter.
+        self.check_rows([
+            ("../app/exec/audit/scope.rs",
+             "use crate::adapter::command::take_tool_audit_recorded;\n"),
+        ], rejected=True)
+        self.check_rows([
+            ("../app/exec/audit/scope.rs",
+             "use crate::app::exec::take_tool_audit_recorded;\n"),
+        ], rejected=False)
+
     def test_task_cannot_reach_app_agent(self):
         # The app reads from task, so a direct path back would close a cycle.
         for rows in (
@@ -2450,8 +2613,12 @@ class RelativeImportTests(unittest.TestCase):
     def test_forecast_codebase_edge_is_exactly_the_authorized_call(self):
         core_src = self.root / "crates/orbit-core/src"
         codebase = "pub(crate) fn task_riskiness_model(rt: &OrbitRuntime) {}\n"
-        allowed = ("fn assemble(runtime: &OrbitRuntime) {\n"
-                   "    let risk_model = crate::app::codebase::task_riskiness_model(runtime)?;\n}\n")
+        allowed = (
+            "use crate::app::codebase::task_riskiness_model;\n"
+            "// task_riskiness_model mentioned in a comment stays ignored.\n"
+            "fn assemble(runtime: &OrbitRuntime) {\n"
+            "    let risk_model = task_riskiness_model(runtime)?;\n}\n"
+        )
         self.check_files({
             "app/codebase/risk.rs": codebase,
             "unit/backlog_forecast/assembly.rs": allowed,
@@ -2459,9 +2626,61 @@ class RelativeImportTests(unittest.TestCase):
         for relative, source in (
             ("unit/backlog_forecast/assembly.rs",
              "fn assemble(runtime: &OrbitRuntime) {\n"
+             "    let risk_model = crate::app::codebase::task_riskiness_model(runtime)?;\n}\n"),
+            ("unit/backlog_forecast/assembly.rs",
+             "fn assemble(runtime: &OrbitRuntime) {\n"
              "    crate::app::codebase::other_codebase_function(runtime);\n}\n"),
             ("unit/backlog_forecast/projection.rs", allowed),
             ("unit/backlog_forecast/assembly.rs", "use crate::app::codebase::Probe;\n"),
+            ("unit/backlog_forecast/assembly.rs",
+             "use crate::app::codebase::task_riskiness_model as risk_fn;\n"
+             "fn assemble(runtime: &OrbitRuntime) {\n"
+             "    let risk_model = risk_fn(runtime)?;\n}\n"),
+            ("unit/backlog_forecast/assembly.rs",
+             "use crate::app::codebase::{task_riskiness_model};\n"
+             "fn assemble(runtime: &OrbitRuntime) {\n"
+             "    let risk_model = task_riskiness_model(runtime)?;\n}\n"),
+            ("unit/backlog_forecast/assembly.rs",
+             "pub use crate::app::codebase::task_riskiness_model;\n"
+             "fn assemble(runtime: &OrbitRuntime) {\n"
+             "    let risk_model = task_riskiness_model(runtime)?;\n}\n"),
+            ("unit/backlog_forecast/assembly.rs",
+             "mod inner {\n"
+             "    use crate::app::codebase::task_riskiness_model;\n"
+             "    fn assemble(runtime: &OrbitRuntime) {\n"
+             "        let risk_model = task_riskiness_model(runtime)?;\n"
+             "    }\n}\n"),
+            ("unit/backlog_forecast/assembly.rs",
+             "use crate::app::codebase::task_riskiness_model; // extra\n"
+             "fn assemble(runtime: &OrbitRuntime) {\n"
+             "    let risk_model = task_riskiness_model(runtime)?;\n}\n"),
+            ("unit/backlog_forecast/assembly.rs",
+             "use crate::app::codebase::task_riskiness_model;\n"),
+            ("unit/backlog_forecast/assembly.rs",
+             "use crate::app::codebase::task_riskiness_model;\n"
+             "fn assemble(runtime: &OrbitRuntime) {\n"
+             "    let risk_model = task_riskiness_model(runtime)?;\n"
+             "    let extra = task_riskiness_model(runtime)?;\n}\n"),
+            ("unit/backlog_forecast/assembly.rs",
+             "use crate::app::codebase::task_riskiness_model;\n"
+             "fn assemble(runtime: &OrbitRuntime) {\n"
+             "    let risk_model = task_riskiness_model(runtime)?;\n}\n"
+             "fn second(runtime: &OrbitRuntime) {\n"
+             "    let risk_model = task_riskiness_model(runtime)?;\n}\n"),
+            ("unit/backlog_forecast/assembly.rs",
+             "use crate::app::codebase::task_riskiness_model;\n"
+             "fn assemble(other: &OrbitRuntime) {\n"
+             "    let risk_model = task_riskiness_model(other)?;\n}\n"),
+            ("unit/backlog_forecast/assembly.rs",
+             "use crate::app::codebase::task_riskiness_model;\n"
+             "fn assemble(runtime: &OrbitRuntime) {\n"
+             "    let f = task_riskiness_model;\n"
+             "    let risk_model = f(runtime)?;\n}\n"),
+            ("unit/backlog_forecast/assembly.rs",
+             "use crate::app::codebase::task_riskiness_model;\n"
+             "pub use self::task_riskiness_model;\n"
+             "fn assemble(runtime: &OrbitRuntime) {\n"
+             "    let risk_model = task_riskiness_model(runtime)?;\n}\n"),
             ("unit/backlog_forecast/assembly.rs",
              "use crate::app::{codebase as risk};\n"),
             ("unit/backlog_forecast/assembly.rs",
@@ -2473,6 +2692,13 @@ class RelativeImportTests(unittest.TestCase):
             with self.subTest(relative=relative, source=source):
                 self.check_files({"app/codebase/risk.rs": codebase, relative: source},
                                  rejected=True, base=core_src)
+        # Another forecast file referencing the imported symbol is also rejected.
+        self.check_files({
+            "app/codebase/risk.rs": codebase,
+            "unit/backlog_forecast/assembly.rs": allowed,
+            "unit/backlog_forecast/projection.rs":
+                "use super::assembly::task_riskiness_model;\n",
+        }, rejected=True, base=core_src)
 
     def test_codebase_parent_module_aliases_are_rejected(self):
         core = self.root / "crates/orbit-core/src"
@@ -2569,7 +2795,13 @@ class RelativeImportTests(unittest.TestCase):
         ):
             with self.subTest(rows=rows):
                 self.check_rows(rows, rejected=True)
-        # The forecast's exact-line allowance never applies to review.
+        # The forecast's exact-import allowance never applies to review.
+        self.check_rows([
+            ("../app/review/admission.rs",
+             "use crate::app::codebase::task_riskiness_model;\n"
+             "fn probe(runtime: &OrbitRuntime) {\n"
+             "    let risk_model = task_riskiness_model(runtime)?;\n}\n"),
+        ], rejected=True)
         self.check_rows([
             ("../app/review/admission.rs",
              "fn probe(runtime: &OrbitRuntime) {\n"
@@ -3353,6 +3585,27 @@ class RelativeImportTests(unittest.TestCase):
             for tree in ("r#bootstrap::Probe", "{r#composition::Probe}")
         ], rejected=True)
 
+    def test_bootstrap_paths_into_composition_rejected(self):
+        self.check_rows([
+            ("../bootstrap/installed_binary.rs", f"use {tree};\n")
+            for tree in (
+                "crate::composition::open_store_read_only",
+                "crate::{composition::open_store_read_only}",
+                "super::super::composition::open_store_read_only",
+                "super::super::{composition::open_store_read_only}",
+                "crate::r#composition::open_store_read_only",
+            )
+        ] + [
+            (
+                "../bootstrap/installed_binary.rs",
+                "fn probe() {\n    let _ = crate::composition::open_store_read_only;\n}\n",
+            ),
+        ], rejected=True)
+        self.check_rows([
+            ("../bootstrap/installed_binary.rs", "use crate::unit::store_opener::StoreOpener;\n"),
+            ("../bootstrap/tests/fixture.rs", "use crate::composition::from_roots;\n"),
+        ], rejected=False)
+
     def test_function_calls_into_bootstrap_and_composition_rejected(self):
         # One guard run per owner, with both callers present: check_rows
         # requires the guard to report each caller's own path.
@@ -3652,12 +3905,36 @@ class RelativeImportTests(unittest.TestCase):
             ("store.rs", "use crate::TaskCommitBoundary;\n", 1),
             ("store.rs", "use crate::task::TaskV2Store;\n", 1),
             ("store.rs", "use crate::TaskV2Store;\n", 1),
+            ("store.rs", "use crate::migrate::Probe;\n", 1),
+            ("store.rs", "use crate::{Other, migrate::Probe};\n", 1),
+            ("store.rs", "fn check() { crate::migrate::Probe; }\n", 1),
         ])
         self.check_files({
             "store.rs": (
                 "use crate::contract::AuditEventInsertParams;\n"
                 "use crate::repository::audit::AuditEventRepository;\n"
-                "// crate::claim and TaskCoordination are not facade dependencies.\n"
+                "// crate::claim, TaskCoordination and crate::migrate are not facade dependencies.\n"
+            ),
+        }, rejected=False, base=store)
+        # The FileStore facade is in the same tier as Store and the
+        # repositories it hands out, so those imports stay legal, but it must
+        # not name boundary, claim, task or migrate owners, direct or through
+        # crate-root re-exports.
+        self.check_rejected_exact_rows(store, [
+            ("file_store.rs", "use crate::boundary::TaskCommitBoundary;\n", 1),
+            ("file_store.rs", "use crate::TaskCommitBoundary;\n", 1),
+            ("file_store.rs", "use crate::claim::TaskCoordination;\n", 1),
+            ("file_store.rs", "use crate::TaskCoordination;\n", 1),
+            ("file_store.rs", "use crate::task::TaskV2Store;\n", 1),
+            ("file_store.rs", "use crate::TaskV2Store;\n", 1),
+            ("file_store.rs", "use crate::migrate::Probe;\n", 1),
+            ("file_store.rs", "use crate::{Other, migrate::Probe};\n", 1),
+        ])
+        self.check_files({
+            "file_store.rs": (
+                "use crate::driver::file::Probe;\n"
+                "use crate::repository::Probe;\n"
+                "// crate::claim, TaskCoordination and crate::migrate are not facade dependencies.\n"
             ),
         }, rejected=False, base=store)
 
@@ -3685,6 +3962,74 @@ class RelativeImportTests(unittest.TestCase):
                     (f"{layer}/legal.rs", legal),
                     (f"{layer}/comment.rs", "// use crate::TaskCoordination;\n"),
                 ], rejected=False, base=store)
+
+    def test_task_store_cannot_import_migrate(self):
+        # [ORB-39287] The task store sits below migrations in the orbit-store
+        # order, so `crate::migrate` is an upward edge from `task/`, direct,
+        # grouped, inline or through `super::`. Test trees stay excluded and
+        # legal downward edges (claim, boundary, Store) remain open.
+        store = self.root / "crates/orbit-store/src"
+        self.check_rows([
+            ("task/direct.rs", "use crate::migrate::Probe;\n"),
+            ("task/grouped.rs", "use crate::{Other, migrate::Probe};\n"),
+            ("task/inline.rs", "fn check() { crate::migrate::Probe; }\n"),
+            ("task/super_probe.rs", "use super::super::migrate::Probe;\n"),
+            ("task/inner.rs", "mod inner {\n    use super::super::super::migrate::Probe;\n}\n"),
+        ], rejected=True, base=store)
+        self.check_rows([
+            ("task/lower.rs", "use crate::claim::Probe;\n"),
+            ("task/boundary.rs", "use crate::boundary::Probe;\n"),
+            ("task/root_store.rs", "use crate::Store;\n"),
+            ("task/comment.rs", "// use crate::migrate::Probe;\n"),
+            ("task/tests/probe.rs", "use crate::migrate::Probe;\n"),
+        ], rejected=False, base=store)
+
+    def test_lower_store_layers_cannot_import_store_or_file_facades(self):
+        # [ORB-39287] contract and both drivers sit below the store and
+        # file_store facades, so neither the owning module nor its crate-root
+        # exports (`Snapshot`, `Tx`, `FileStore`, `FileSnapshot`, `FileTx`,
+        # `AutoTaskStore`) may be named there. Contract also refuses
+        # `crate::Store`/`crate::StoreTx`; driver/sqlite defines those types,
+        # so they stay legal there.
+        store = self.root / "crates/orbit-store/src"
+        facade_sources = [
+            "use crate::store::Snapshot;\n",
+            "use crate::Snapshot;\n",
+            "use crate::Tx;\n",
+            "use crate::file_store::FileStore;\n",
+            "use crate::FileStore;\n",
+            "use crate::FileSnapshot;\n",
+            "use crate::FileTx;\n",
+            "use crate::AutoTaskStore;\n",
+        ]
+        for layer in ("contract", "driver/file", "driver/sqlite"):
+            with self.subTest(layer=layer):
+                self.check_rows([
+                    (f"{layer}/facade{index}.rs", source)
+                    for index, source in enumerate(facade_sources)
+                ], rejected=True, base=store)
+        self.check_rows([
+            ("contract/facade_grouped.rs", "use crate::{Other, Snapshot};\n"),
+            ("contract/facade_inline.rs", "fn check() { crate::FileStore; }\n"),
+            ("contract/store_root.rs", "use crate::Store;\n"),
+            ("contract/store_tx.rs", "use crate::StoreTx;\n"),
+            ("driver/file/facade_grouped.rs", "use crate::{Other, file_store::FileStore};\n"),
+            ("driver/file/facade_inline.rs", "fn check() { crate::AutoTaskStore; }\n"),
+            ("driver/sqlite/facade_grouped.rs", "use crate::{Other, store::Snapshot};\n"),
+            ("driver/sqlite/facade_inline.rs", "fn check() { crate::FileSnapshot; }\n"),
+        ], rejected=True, base=store)
+        self.check_rows([
+            ("contract/legal.rs", "use orbit_types::Probe;\n"),
+            ("contract/comment.rs", "// use crate::store::Snapshot;\n"),
+            ("driver/file/legal.rs", "use crate::contract::Probe;\n"),
+            ("driver/file/comment.rs", "// use crate::FileStore;\n"),
+            ("driver/sqlite/legal.rs", "use crate::contract::Probe;\n"),
+            ("driver/sqlite/store_root.rs", "use crate::Store;\n"),
+            ("driver/sqlite/store_tx.rs", "use crate::StoreTx;\n"),
+            ("driver/sqlite/store_grouped.rs", "use crate::{Store, StoreTx};\n"),
+            ("driver/sqlite/store_inline.rs", "fn check() { crate::Store; }\n"),
+            ("driver/sqlite/comment.rs", "// use crate::file_store::FileStore;\n"),
+        ], rejected=False, base=store)
 
     def test_inline_module_super_resolves_at_its_lexical_depth(self):
         # [ORB-26522] `mod nested` in a file directly under unit adds
@@ -4189,6 +4534,61 @@ class RelativeImportTests(unittest.TestCase):
             ("plugin/tests/probe.rs", "use crate::ToolRegistry;\n"),
         ], rejected=False, base=tools)
 
+    def test_tools_github_auth_and_budget_leaf_cannot_name_github_quota(self):
+        # [ORB-38723] gh_budget is the leaf below github_auth and github_quota.
+        tools = self.root / "crates/orbit-tools/src"
+        self.check_rows([
+            (f"github_auth/{name}.rs", source + "\n")
+            for name in ("app", "nested/probe")
+            for source in (
+                "fn probe() { crate::github_quota::store::budget_spent(d); }",
+                "use crate::github_quota::gh_request_deadline;",
+                "use crate::{github_quota::store::monotonic_now};",
+                "fn probe() { super::super::github_quota::store::budget_spent(d); }",
+            )
+        ], rejected=True, shared={"gh_budget.rs": "use std::time::Instant;\n"}, base=tools)
+        # The leaf is an exact path, so its rows share one file.
+        self.check_rejected_exact_rows(tools, [
+            ("gh_budget.rs", source + "\n", 1) for source in (
+                "use crate::github_quota::store::budget_spent;",
+                "use crate::github_auth::bind_gh_environment;",
+                "use crate::{github_quota::store};",
+            )
+        ])
+        self.check_rows([
+            ("github_auth/app.rs",
+             "fn probe() { crate::gh_budget::budget_spent(d); }\n"),
+            ("github_auth/mod.rs",
+             "// crate::github_quota::store::budget_spent\n"
+             'const NOTE: &str = "crate::github_quota::store";\n'),
+            ("github_auth/tests/mod.rs", "use crate::github_quota::with_fixed_clock;\n"),
+        ], rejected=False, shared={"gh_budget.rs": "use std::time::Instant;\n"}, base=tools)
+        self.check_files({
+            "gh_budget.rs":
+                "use orbit_exec::ExecRequest;\n"
+                "// use crate::github_quota::store;\n"
+                'const NOTE: &str = "crate::github_auth";\n',
+        }, rejected=False, base=tools)
+
+    def test_tools_context_cannot_name_plugin(self):
+        # [ORB-39282] context sits below plugin: the plugin types ToolContext
+        # carries live in context.rs, so naming plugin from it re-forms the
+        # context/tool/program_policy/plugin cycle.
+        tools = self.root / "crates/orbit-tools/src"
+        self.check_rejected_exact_rows(tools, [
+            ("context.rs", source + "\n", 1) for source in (
+                "pub struct Probe { pub caller: Option<crate::plugin::BrokeredCaller> }",
+                "use super::plugin::BrokerCall;",
+                "use crate::{host, plugin::PluginProgramGrants};",
+            )
+        ])
+        self.check_files({
+            "context.rs":
+                "pub struct Probe { pub caller: Option<BrokeredCaller> }\n"
+                "// crate::plugin::BrokeredCaller\n"
+                'const NOTE: &str = "crate::plugin";\n',
+        }, rejected=False, base=tools)
+
     def test_tools_plugin_mcp_result_cannot_name_mcp_backend(self):
         # [ORB-32023] mcp_result sits below mcp: mcp names mcp_result for the
         # result mapping, so mcp_result must not reach back into the backend,
@@ -4275,6 +4675,58 @@ class RelativeImportTests(unittest.TestCase):
                       "fn probe() { let _: Option<Probe> = None; }\n"
             for relative in ("../app/run/tests/worker.rs", "../app/run/tests.rs")
         }, rejected=False)
+
+    def test_common_error_cannot_name_fs(self):
+        src = self.root / "crates/orbit-common/src"
+        self.check_rows([(relative, source + "\n") for relative, source in (
+            ("error/probe.rs", "use crate::fs::io::FileLockTimeout;"),
+            ("error/probe.rs", "pub use crate::fs::file_lock::FileLockHolderInfo;"),
+            ("error/probe.rs", "use crate::{env::Env, fs::{io::is_readonly_or_access_error}};"),
+            ("error/probe.rs", "use crate::fs as filesystem;"),
+            ("error/kind/probe.rs", "use super::super::super::fs::io::FileLockTimeout;"),
+            ("error/probe.rs", "fn probe() { crate::fs::io::is_readonly_or_access_error; }"),
+        )], rejected=True, base=src)
+        self.check_rows([(relative, source + "\n") for relative, source in (
+            ("error/probe.rs", "use crate::error::FileLockTimeout;"),
+            ("error/probe.rs", "use std::fs;"),
+            ("error/probe.rs", "// use crate::fs::io::FileLockTimeout;"),
+        )], rejected=False, base=src)
+
+    def test_common_security_cannot_name_test_env(self):
+        src = self.root / "crates/orbit-common/src"
+        self.check_rows([(relative, source + "\n") for relative, source in (
+            ("security/probe.rs", "fn probe() { crate::test_env::scoped_env_active(); }"),
+            ("security/probe.rs", "pub(crate) use crate::test_env::scoped_env_active;"),
+            ("security/probe.rs", "use crate::{env::Env, test_env::{scoped}};"),
+            ("security/redaction/probe.rs", "use super::super::super::test_env::scoped;"),
+        )], rejected=True, base=src)
+        self.check_rows([(relative, source + "\n") for relative, source in (
+            ("security/probe.rs", "fn probe() { crate::env::scoped_env_active(); }"),
+            ("security/probe.rs", "// crate::test_env was the old owner."),
+        )], rejected=False, base=src)
+
+    def test_common_root_cannot_reexport_fs_or_test_env(self):
+        src = self.root / "crates/orbit-common/src"
+        for source in (
+            "pub use fs::io::FileLockTimeout;\n",
+            "pub(crate) use crate::test_env::scoped;\n",
+            "pub use {\n    env::Env,\n    fs::io::FileLockTimeout,\n};\n",
+            "pub use crate::fs as filesystem;\n",
+            "pub use self::test_env::*;\n",
+            "pub use std::fs as std_fs;\npub use fs::io::FileLockTimeout;\n",
+        ):
+            with self.subTest(source=source):
+                self.check_files({"lib.rs": source}, rejected=True, base=src)
+        # A local `fs` module beside a standard-library alias or group is legal:
+        # the external path names std, not the crate-root `fs` module.
+        self.check_files(
+            {"lib.rs": "pub mod fs;\npub mod test_env;\npub use env::Env;\n"},
+            rejected=False, base=src)
+        self.check_files(
+            {"lib.rs": "pub mod fs;\npub mod test_env;\n"
+                       "use std::fs as std_fs;\n"
+                       "pub(crate) use ::std::{fs as std_fs_group, io};\n"},
+            rejected=False, base=src)
 
     def test_config_registry_cannot_name_resolved(self):
         snapshot = "registry/settings/snapshot.rs"
@@ -4396,54 +4848,6 @@ class RelativeImportTests(unittest.TestCase):
         self.assertEqual(result.stderr, "", result.stderr)
         self.assertEqual(result.returncode, 1 if rejected else 0, result.stdout)
 
-    def check_surface_dependency(self, crate, dependency, kind, target, rejected):
-        """Run the guard over a synthetic Cargo metadata edge for a surface crate.
-
-        Builds `cargo metadata --no-deps`-shaped packages for `crate`, the
-        `dependency` crate and the `orbit-core` fixture the guard also scans,
-        then runs the real public script against them.
-        """
-        names = {crate, dependency, "orbit-core"}
-        packages = []
-        for name in sorted(names):
-            manifest = self.root / f"crates/{name}/Cargo.toml"
-            manifest.parent.mkdir(parents=True, exist_ok=True)
-            if not manifest.exists():
-                manifest.write_text(f'[package]\nname = "{name}"\n')
-            dependencies = (
-                [{"name": dependency, "kind": kind, "target": target}]
-                if name == crate else []
-            )
-            packages.append({"id": name, "name": name,
-                             "manifest_path": str(manifest),
-                             "dependencies": dependencies})
-        metadata = self.root / "metadata.json"
-        metadata.write_text(json.dumps({
-            "workspace_members": sorted(names), "packages": packages}))
-        result = self.run_guard()
-        self.assertEqual(result.stderr, "", result.stderr)
-        self.assertEqual(result.returncode, 1 if rejected else 0, result.stdout)
-        if rejected:
-            self.assertIn(
-                f"forbidden dependency '{dependency}'", result.stdout)
-        else:
-            self.assertIn("dependency direction guard passed", result.stdout)
-
-    def test_cli_auth_edge_is_refused(self):
-        # Cargo and ARCHITECTURE.md give orbit-cli no orbit-auth edge, in
-        # normal or dev form; credential code reaches the assembled binary
-        # only through orbit-web, so the guard refuses a direct edge.
-        for kind, target in ((None, None), ("dev", None), (None, "cfg(unix)")):
-            with self.subTest(kind=kind, target=target):
-                self.check_surface_dependency(
-                    "orbit-cli", "orbit-auth", kind, target, rejected=True)
-
-    def test_web_auth_edge_remains_legal(self):
-        # orbit-web's lease listener wraps orbit-auth's token verification,
-        # client-address rule and limiter, so its normal edge stays allowed.
-        self.check_surface_dependency(
-            "orbit-web", "orbit-auth", None, None, rejected=False)
-
     def test_core_policy_edge_is_dev_only(self):
         # [ORB-22418] ARCHITECTURE.md records orbit-core -> orbit-policy as
         # dev-only and crates/orbit-core/Cargo.toml declares it under
@@ -4459,8 +4863,7 @@ class RelativeImportTests(unittest.TestCase):
 
     def test_orbit_web_lower_modules_do_not_name_api_or_serve(self):
         # [ORB-25492] state, projections, the leaves and their siblings sit
-        # below api and serve. lease may still name api::leases. A comment or
-        # a string is not an edge. A missing leaf fails closed.
+        # below api and serve. A comment or a string is not an edge. A missing leaf fails closed.
         web = self.root / "crates/orbit-web/src"
         self.check_rows([
             ("state/up.rs", source + "\n") for source in (
@@ -4468,16 +4871,11 @@ class RelativeImportTests(unittest.TestCase):
                 "use crate::{state::DashboardState, api::host_error_code};",
                 "fn probe() { crate::serve::build_state(); }",
             )
-        ] + [
-            ("lease/up.rs", "use crate::serve::shutdown_signal;\n"),
-            ("lease/up.rs", "fn probe() { crate::serve::build_app(); }\n"),
         ], rejected=True, base=web)
         self.check_rows([
             ("state/down.rs", "use crate::runtime_memo::RoutineMemoKey;\n"),
             ("state/down.rs", "// crate::api::host_error_code stays a comment\n"),
             ("state/down.rs", 'const NOTE: &str = "crate::serve::build_state";\n'),
-            ("lease/down.rs", "use crate::api::leases::{LeaseBackend, lease_router};\n"),
-            ("lease/down.rs", "use crate::shutdown::shutdown_signal;\n"),
         ], rejected=False, base=web)
         self.check_rejected_exact_rows(web, [
             ("projections.rs", "use crate::api::tasks::reads;\n", 1),
@@ -4512,6 +4910,80 @@ class RelativeImportTests(unittest.TestCase):
                 self.assertNotIn("dependency direction guard passed", result.stdout)
             finally:
                 missing.write_text("")
+
+    def test_orbit_web_host_tunnels_and_host_api_error_direction(self):
+        # [ORB-38722] host_tunnels sits below state and shares HostApiErrorCode
+        # through host_api_error; host_api_error sits below api, serve, state
+        # and host_tunnels. Comments and string literals are not edges, and a
+        # missing leaf fails closed.
+        web = self.root / "crates/orbit-web/src"
+        self.check_rejected_exact_rows(web, [
+            ("host_tunnels.rs", "use crate::state::HostApiErrorCode;\n", 1),
+            ("host_tunnels.rs", "use crate::{connect::DEFAULT_DASHBOARD_PORT, state::HostApiErrorCode};\n", 1),
+            ("host_tunnels.rs", "fn probe() { let _ = crate::state::HostApiErrorCode::InternalError; }\n", 1),
+            ("host_api_error.rs", "use crate::state::HostTarget;\n", 1),
+            ("host_api_error.rs", "use crate::api::host;\n", 1),
+            ("host_api_error.rs", "use crate::serve::ServeArgs;\n", 1),
+            ("host_api_error.rs", "use crate::host_tunnels::HostTunnels;\n", 1),
+            ("host_api_error.rs", "fn probe() { crate::state::DashboardState::single; }\n", 1),
+        ])
+        self.check_files({
+            "host_tunnels.rs": (
+                "use crate::host_api_error::HostApiErrorCode;\n"
+                "// use crate::state::HostApiErrorCode;\n"
+                'const NOTE: &str = "crate::state::HostApiErrorCode";\n'
+                "fn lock_state(state: u8) -> u8 { state }\n"
+            ),
+            "host_api_error.rs": (
+                "use axum::http::StatusCode;\n"
+                "use orbit_common::OrbitError;\n"
+                "use serde::Serialize;\n"
+                "// crate::state::HostApiErrorCode moved here\n"
+                'const NOTE: &str = "crate::api::host";\n'
+            ),
+        }, rejected=False, base=web)
+        missing = web / "host_api_error.rs"
+        missing.unlink()
+        try:
+            result = self.run_guard()
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("dependency scan path missing", result.stderr)
+            self.assertIn("host_api_error.rs", result.stderr)
+            self.assertNotIn("dependency direction guard passed", result.stdout)
+        finally:
+            missing.write_text("")
+
+    def test_orbit_web_api_helpers_and_workspaces_direction(self):
+        # [ORB-40291] api/helpers never names routines, and production code
+        # under api/workspaces never names api::tasks. A missing root fails closed.
+        web = self.root / "crates/orbit-web/src"
+        self.check_rejected_exact_rows(web, [
+            ("api/helpers.rs", "fn probe() { super::routines::authorization_denied(); }\n", 1),
+            ("api/helpers.rs", "use super::{routines};\n", 1),
+            ("api/workspaces/list.rs", "fn probe() { crate::api::tasks::create::binding_token(); }\n", 1),
+            ("api/workspaces/list.rs", "use crate::{api::{tasks::create}};\n", 1),
+            ("api/workspaces/list.rs", "use super::super::tasks::create;\n", 1),
+        ])
+        self.check_files({
+            "api/helpers.rs": "// super::routines is the handler side.\n",
+            "api/workspaces/list.rs": (
+                "use crate::api::blocking;\n"
+                "// crate::api::tasks reads workspace identity from here.\n"
+                'const NOTE: &str = "crate::api::tasks";\n'
+            ),
+        }, rejected=False, base=web)
+        for relative in ("api/helpers.rs", "api/workspaces"):
+            target = web / relative
+            parked = web / "parked"
+            target.rename(parked)
+            try:
+                result = self.run_guard()
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("dependency scan path missing", result.stderr)
+                self.assertIn(relative, result.stderr)
+                self.assertNotIn("dependency direction guard passed", result.stdout)
+            finally:
+                parked.rename(target)
 
 
 class RunnerReportingTests(unittest.TestCase):
@@ -4973,8 +5445,8 @@ def run_cases_concurrently():
 
 
 if __name__ == "__main__":
-    if len(sys.argv) > 1:
-        # Named cases or unittest options keep the standard serial runner.
-        unittest.main()
-    else:
+    # The bare class name selects the whole class, so it takes the same concurrent
+    # runner as no argument. A named case or a unittest option keeps the serial runner.
+    if sys.argv[1:] in ([], ["RelativeImportTests"]):
         sys.exit(run_cases_concurrently())
+    unittest.main()

@@ -152,8 +152,9 @@ fn slot_exhaustion_and_git_io_stay_retryable() {
     assert_retryable_error(&error, "all source inspection slots are leased");
 }
 
-/// [ORB-14806] A full-ancestry copy that stalls past its bulk deadline fails
-/// the lease and is killed, and the next lease reuses the slot. Admitted under
+/// [ORB-14806, ORB-38642] A full-ancestry copy that stalls past its bulk
+/// deadline holds the dispatch as `SourceInspectionFetchTimeout` (non-retryable)
+/// and drops the checkout, and the next lease reuses the slot. Admitted under
 /// test_strategy criterion 2: `create` takes the copy deadline as a seam, so a
 /// stall can be injected without waiting out the production bound.
 #[test]
@@ -173,8 +174,24 @@ fn stalled_full_ancestry_copy_leaves_a_reusable_slot() {
             Duration::from_millis(500),
         )
         .err()
-        .expect("a copy that outlasts its deadline fails the lease");
-        assert_retryable_error(&error, "process timed out");
+        .expect("a copy that outlasts its deadline holds the lease");
+        assert!(
+            matches!(
+                &error,
+                DispatchError::SourceInspectionFetchTimeout(message)
+                    if message.contains("process timed out")
+            ),
+            "expected SourceInspectionFetchTimeout, got {error:?}"
+        );
+        assert!(
+            error.is_non_retryable(),
+            "bounded fetch timeouts must hold without burning step retries: {error}"
+        );
+        assert!(
+            !error.allows_recovery(),
+            "bounded fetch timeouts must skip step recovery: {error}"
+        );
+        assert_eq!(error.failure_code(), "source_inspection_fetch_timeout");
 
         set_fetch_delay(stub_dir, 0);
         let inspection = SourceInspection::from_input(
@@ -353,7 +370,14 @@ import os, subprocess, sys
 assert os.environ.get('LC_ALL') == 'C', os.environ.get('LC_ALL')
 assert 'LANGUAGE' not in os.environ
 assert 'GIT_DIR' not in os.environ
-assert not any(k == 'GIT_CONFIG' or k.startswith('GIT_CONFIG_') for k in os.environ)
+if os.environ.get('ORBIT_TEST_INSPECTION_EXPECT_NOSYSTEM') == '1':
+    assert os.environ.get('GIT_CONFIG_NOSYSTEM') == '1', os.environ.get('GIT_CONFIG_NOSYSTEM')
+    assert not any(
+        k == 'GIT_CONFIG' or (k.startswith('GIT_CONFIG_') and k != 'GIT_CONFIG_NOSYSTEM')
+        for k in os.environ
+    )
+else:
+    assert not any(k == 'GIT_CONFIG' or k.startswith('GIT_CONFIG_') for k in os.environ)
 args = sys.argv[1:]
 i = 0
 while i < len(args) and args[i] == '-c':
@@ -368,13 +392,17 @@ os.execv({real_git}, [{real_git}, *args])
     paths.extend(std::env::split_paths(
         &std::env::var_os("PATH").unwrap_or_default(),
     ));
-    for locale in ["C", "de_DE.UTF-8"] {
+    for (locale, nosystem) in [("C", None), ("de_DE.UTF-8", Some("0")), ("C", Some("1"))] {
         let mut child = Command::new(std::env::current_exe().unwrap());
         child
             .args(["--exact", TEST, "--nocapture"])
             .env(REPO, &repo)
             .env("ORBIT_TEST_INSPECTION_POLICY_REVISION", &revision)
             .env("ORBIT_TEST_INSPECTION_POLICY_BLOB", &blob)
+            .env(
+                "ORBIT_TEST_INSPECTION_EXPECT_NOSYSTEM",
+                if nosystem == Some("1") { "1" } else { "0" },
+            )
             .env("PATH", std::env::join_paths(&paths).unwrap())
             .env("LANG", locale)
             .env("LC_ALL", locale)
@@ -388,6 +416,14 @@ os.execv({real_git}, [{real_git}, *args])
             .env("GIT_CONFIG_KEY_0", "core.fsmonitor")
             .env("GIT_CONFIG_VALUE_0", "true")
             .env("GIT_CONFIG_FUTURE_OVERRIDE", "must-be-scrubbed");
+        match nosystem {
+            Some(value) => {
+                child.env("GIT_CONFIG_NOSYSTEM", value);
+            }
+            None => {
+                child.env_remove("GIT_CONFIG_NOSYSTEM");
+            }
+        }
         let output = run_child_test(&mut child, TEST, temp.path());
         assert_child_test_passed(TEST, output.status, &output.stdout, &output.stderr);
     }

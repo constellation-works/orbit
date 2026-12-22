@@ -1,7 +1,8 @@
 ---
 type: context
 summary: "Release checklist: versioning, bumps, tagging, CI, promotion and hotfixes"
-last_validated: 2026-12-17
+last_validated: 2026-12-20
+created_date: 2026-05-10
 ---
 
 # Releasing Orbit
@@ -45,6 +46,7 @@ Pre-1.0 semver, `0.<minor>.<patch>`. A breaking change bumps minor (`0.3.1 → 0
 - MCP description-only wording changes (names, types, requiredness, and shape unchanged).
 - Internal refactors, module splits, and performance changes.
 - New optional fields with safe defaults, except on a persisted `deny_unknown_fields` type (above).
+- Adding a `TaskDecision` variant, for readers that include the unknown-kind preservation change (`TaskDecision::Unknown`). Those readers keep unrecognised `kind` payloads verbatim across read/rewrite and treat them as absent to known-variant checks. The preservation change itself is breaking once and must be installed on every host before the first new variant ships without breaking tags; binaries from before it still fail to decode new variants.
 
 When in doubt, ask the human in step 3. Don't promote behavior tightening to breaking on your own.
 
@@ -103,8 +105,13 @@ scripts/release/release-breaking-changes.py --range v<prev>..HEAD
 
 The CHANGELOG is a short consumer-facing release note, not a commit log. Non-release task PRs do not edit it. An explicitly authorized release-preparation task compiles the section at release time from the survey.
 
-Add `## <X.Y.Z> - <YYYY-MM-DD>` at the top of `CHANGELOG.md`, with the release's
-UTC calendar date in the heading (for example, `## 0.28.0 - 2026-10-07`), and:
+Add a non-empty section at the top of `CHANGELOG.md` whose heading uses the
+version from the tag without its leading `v`, followed by the release's UTC
+calendar date. A stable tag such as `v1.2.3` uses
+`## 1.2.3 - <YYYY-MM-DD>`. Include the full prerelease suffix when the tag has
+one: `v1.2.3-rc.1` uses `## 1.2.3-rc.1 - 2026-01-01`. The stable heading
+`## 1.2.3 - <YYYY-MM-DD>` does not satisfy `v1.2.3-rc.1`; the pre-tag check and
+publisher look up the complete version from the tag. Then add:
 
 1. `### Breaking`: minor bumps only. List every breaking change, one line each, with the migration in the form `X -> do Y`. Start from the script's draft: each line comes from the task's `Breaking:` note, and a `TODO` placeholder names a task that has none. Rewrite the theme and fill in every placeholder.
 2. `### Highlights`: 3 to 6 user-facing features or behavior changes. If you're unsure whether something is a highlight, it isn't.
@@ -172,7 +179,7 @@ make release-check
 ```
 
 - `make build` must be clean. `cargo update --workspace` should re-lock only Orbit crates. Investigate any third-party movement.
-- `make release-check` ([what it checks](docs/runbooks/RB-15-release.md#what-make-release-check-enforces)) fails on any local version drift. Before npm and the GitHub Release exist, drift against the previous remote version is expected.
+- `make release-check` ([what it checks](docs/runbooks/RB-15-release.md#what-make-release-check-enforces)) fails on any local version drift, and on a missing, empty, or oversized `CHANGELOG.md` section for the candidate version. The notes check uses the same extraction as `publish-release`: the section must exist, be non-empty, and stay under GitHub's 125,000-character release-body limit (125,000 characters or more fails), so a tag the release workflow would refuse is never pushed. Before npm and the GitHub Release exist, drift against the previous remote version is expected.
 - If this cycle changed a CLI the npm smoke drives (`orbit init`, `workspace init`, `mcp serve`), update `scripts/release/smoke-npm-install.sh` in the release commit. The tag-triggered smoke runs the tag's copy of the script, so a later fix can't turn it green.
 - Before publication, the local package check packs and inspects the candidate without lifecycle scripts; the local binary check exercises isolated init, credential-origin rejection, explicit `ORBIT_ROOT` discovery and agent authority refusals against `make build`'s output. Neither proves the published download/signature chain. Run the default smoke after npm publication for that proof.
 - If `install.sh` changed, test it locally. The release smoke fetches it from the tag.
@@ -327,6 +334,7 @@ release=$(gh pr view "<PR number>" --json state,mergeCommit --jq 'select(.state 
 test -n "$release" &&
 git fetch origin &&
 git merge-base --is-ancestor "$release" origin/agent-main &&
+./scripts/release/changelog-release-notes.sh "<X.Y.Z>" --commit "$release" >/dev/null &&
 git tag -a v<X.Y.Z> "$release" -m "v<X.Y.Z>
 
 See CHANGELOG.md. Highlights:
@@ -335,7 +343,7 @@ See CHANGELOG.md. Highlights:
 git push origin v<X.Y.Z>      # the merged PR is already on origin, so CI resolves the tag
 ```
 
-Tags are always annotated. Keep the message short, because the CHANGELOG is the source of truth.
+The shared preflight reads the selected commit, independent of the worktree, and rejects missing or blank notes and sections of 125,000 characters or more. Release preparation PR checks also validate their candidate notes. Tags are always annotated. Keep the message short, because the CHANGELOG is the source of truth.
 
 1. Watch the [release workflow](#release-ci) in Actions.
 2. Once the GitHub Release exists, publish npm from the release commit:
@@ -513,11 +521,11 @@ Pushing a `v*` tag runs `.github/workflows/release.yml`:
 
 | Job | What it does |
 |---|---|
-| `build-release` | `cargo build -p orbit-cli --release --locked` for `aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`, and `aarch64-unknown-linux-gnu` |
+| `build-release` | `cargo build -p orbit-cli --release --locked` for `aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`, and `aarch64-unknown-linux-gnu`; the x86_64 macOS binary is cross-compiled on `macos-15` and checked with `lipo` |
 | `build-bundled-bwrap` | Builds the static bundled Bubblewrap per architecture in a digest-pinned Alpine image and uploads it with its sources and recipe |
 | `prepare-release` | Requires all CLI archives, installer and Bubblewrap assets, then signs the checksum manifest |
-| `verify-install` | Installs the signed candidate on all four native targets and checks the packaged version against the tag |
-| `publish-release` | Rechecks the signature, checksums and tag commit, then creates the release with the tagged `CHANGELOG.md` section for its version as the notes. It refuses a missing or empty section, or one over GitHub's 125000-character body limit. Retries refuse an existing release. |
+| `verify-install` | Installs the signed candidate on all four native targets, including running the x86_64 macOS candidate on `macos-15-intel`, and checks the packaged version against the tag |
+| `publish-release` | Rechecks the signature, checksums and tag commit, then creates the release with the tagged `CHANGELOG.md` section for its version as the notes. It refuses a missing or empty section, or one of 125,000 characters or more. Retries refuse an existing release. |
 | `desktop-preflight` | Checks the six Apple secrets and plans the desktop build. Linux is always in the plan. macOS is added only when every secret is present; otherwise the run shows a warning naming the missing ones. Turns the desktop jobs off when `ORBIT_DESKTOP_RELEASE` is `false` |
 | `build-desktop` | Runs `cargo tauri build` in `desktop/` at the tag to make the `.deb` and `.AppImage` for Linux x86_64 and arm64, and, when the secrets are present, a signed, notarized universal macOS `.dmg` |
 | `publish-desktop` | Once `publish-release` has created the release and every planned desktop leg has succeeded, writes `orbit-desktop-version.txt`, signs `orbit-desktop-checksums.txt` over it and exactly the bundles built, and attaches them. A failed Linux leg stops it; a macOS leg the preflight left out does not. Tag pushes, manual backfills, and reruns for the same tag attach one at a time: the publisher already uploading finishes, and a different tag stays independent |
@@ -572,13 +580,15 @@ Use this for a critical fix on a released `main` that can't wait for the next cy
    gh pr create --base main --head "$release_branch"
    ```
 
-   Wait for the required checks and have a release operator merge the PR with **Create a merge commit**. Run [step 9a](#9a-verify-the-deployed-candidate) on the merged SHA. Only after it passes, check that the tested commit is on the fetched `main` and tag it:
+   Wait for the required checks and have a release operator merge the PR with **Create a merge commit**. Run [step 9a](#9a-verify-the-deployed-candidate) on the merged SHA. Only after it passes, check that the tested commit is on the fetched `main` and tag it. The preflight comes from fetched `agent-main`, which must contain the approved checker with `--commit`; the released `main` checkout may not have it yet. The checker reads notes from the merged commit, not from either checkout:
 
    ```sh
    release=$(gh pr view "<PR number>" --json state,mergeCommit --jq 'select(.state == "MERGED") | .mergeCommit.oid') &&
    test -n "$release" &&
    git fetch origin &&
    git merge-base --is-ancestor "$release" origin/main &&
+   checker=$(git show origin/agent-main:scripts/release/changelog-release-notes.sh) &&
+   bash -c "$checker" -- "<X.Y.Z>" --commit "$release" >/dev/null &&
    git tag -a v<X.Y.Z> "$release" -m "v<X.Y.Z> hotfix release" &&
    git push origin v<X.Y.Z>
    ```

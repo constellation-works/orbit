@@ -6,6 +6,7 @@ use super::model::Settled;
 use super::{output, publication};
 use crate::app::review::gate::baseline;
 use crate::app::review::gate::context::GateContext;
+use crate::app::run::read_run_state;
 use crate::app::task::EngineHostPort;
 use crate::runtime::Run;
 
@@ -52,7 +53,7 @@ pub(super) fn carry_evidence_candidate(
     let Some(task_id) = context.task_ids.first() else {
         return Ok(None);
     };
-    let state = crate::app::run::read_run_state(runtime.stored(), &context.run_id)?;
+    let state = read_run_state(runtime.stored(), &context.run_id)?;
     let published_sha = state.as_ref().and_then(|state| {
         ["landing_push", "push"].into_iter().find_map(|step| {
             state

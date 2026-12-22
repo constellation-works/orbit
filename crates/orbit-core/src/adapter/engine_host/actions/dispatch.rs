@@ -6,14 +6,30 @@ use serde_json::Value;
 use std::time::{Duration, Instant};
 
 use super::pipeline_actions::{invoke_and_wait, invoke_detached};
+use crate::adapter::command::ToolEntryPoint::Cli;
+use crate::adapter::command::execute_in_process_tool_dispatch;
 use crate::adapter::engine_host::runtime_host::activity_tools;
+use crate::adapter::tool_execution::run_tool_with_context;
+use crate::app::automation::members::require_claim_owner;
 use crate::app::gc;
 use crate::app::resident;
+use crate::app::review::fulfil_review_evidence;
+use crate::app::review::gate::{review_gate_admit, review_gate_settle};
+use crate::app::review::reconciliation;
+use crate::app::run::CompletionPolicy::Review;
+use crate::app::run::ShipMode::Pr;
 use crate::app::run::attach_script_files;
+use crate::app::run::{
+    CompletionPolicy, build_ship_input, context_conflict_check, gate_starvation_step,
+    pipeline_success_guard, record_pipeline_results_audit, reserve_locks, resolve_delivery_job,
+    validate_bundles,
+};
 use crate::app::task;
 use crate::app::task::pilot as task_pilot;
+use crate::app::task::{refresh_baseline_holds_step, run_task_publication};
 use crate::runtime::Base;
 use crate::runtime::Run;
+use crate::runtime::plugin::grants::call_time_program_grants;
 use crate::unit::admission::{list_backlog_tasks, scan_unresolved_work, workspace_ship_mode};
 use crate::unit::pull_drain;
 use crate::unit::{sweep_filing, workspace_auto};
@@ -22,8 +38,7 @@ use crate::unit::{sweep_filing, workspace_auto};
 /// mode and base branch. Completion authority is deliberately not among them:
 /// it is granted per invocation by an operator and reaches the pipelines through
 /// run input, so no workspace configuration can silently turn it on.
-const COMPLETION_IS_NEVER_WORKSPACE_RESOLVED: crate::app::run::CompletionPolicy =
-    crate::app::run::CompletionPolicy::Review;
+const COMPLETION_IS_NEVER_WORKSPACE_RESOLVED: CompletionPolicy = Review;
 
 /// Whether `action` is dispatchable by this runtime — the capability probe
 /// behind `RuntimeHost::has_deterministic_action` [ORB-10385].
@@ -68,12 +83,7 @@ pub(crate) fn run_deterministic(
             | CoreDeterministicAction::ApplyTaskPilotResults
             | CoreDeterministicAction::PrepareEscalationTriage
     ) {
-        crate::app::automation::members::require_claim_owner(
-            runtime.stored(),
-            action,
-            input,
-            owner_run_id(&tool_context),
-        )?;
+        require_claim_owner(runtime.stored(), action, input, owner_run_id(&tool_context))?;
     }
     match deterministic_action {
         // The one deterministic action a plugin contributes behaviour through
@@ -104,13 +114,8 @@ pub(crate) fn run_deterministic(
                 .cloned()
                 .unwrap_or(Value::Null);
 
-            crate::adapter::tool_execution::run_tool_with_context(
-                runtime,
-                tool_name,
-                args,
-                tool_context,
-            )
-            .map_err(|err| DispatchError::action_failed(action, format!("{err}")))
+            run_tool_with_context(runtime, tool_name, args, tool_context)
+                .map_err(|err| DispatchError::action_failed(action, format!("{err}")))
         }
         // Retired Phase 4 stubs. These used to return structured skipped
         // success, which made unavailable git/API behavior look like a
@@ -146,7 +151,7 @@ pub(crate) fn run_deterministic(
             ))
         }
         CoreDeterministicAction::ContextConflictCheck => {
-            crate::app::run::context_conflict_check(runtime, action, input)
+            context_conflict_check(runtime, action, input)
         }
         CoreDeterministicAction::Sleep => {
             let seconds = input
@@ -168,10 +173,8 @@ pub(crate) fn run_deterministic(
             }))
         }
         // Publish only this workspace, with an explicit successful skip when unbound.
-        CoreDeterministicAction::TaskPublication => {
-            crate::app::task::run_task_publication(runtime.base())
-                .map_err(|error| DispatchError::action_failed(action, error.to_string()))
-        }
+        CoreDeterministicAction::TaskPublication => run_task_publication(runtime.base())
+            .map_err(|error| DispatchError::action_failed(action, error.to_string())),
         // The opt-in daily retention sweep: audit rows and blobs, then old
         // terminal runs' pipeline state, settled applied journal rows, and
         // stored backlog forecasts under their retention windows.
@@ -318,64 +321,41 @@ pub(crate) fn run_deterministic(
         // and attach its log, plus the result when it passed; receipt queues
         // a fresh review.
         CoreDeterministicAction::FulfilReviewEvidence => {
-            crate::app::review::fulfil_review_evidence(
-                runtime,
-                action,
-                input,
-                recovery_run_id(&tool_context),
-            )
+            fulfil_review_evidence(runtime, action, input, recovery_run_id(&tool_context))
         }
         // [ORB-14823] Re-check every standing baseline-red hold, running the
         // required command on a base tip with no recorded result. Only a
         // detached refresh run reaches this; the clock tick never does.
         CoreDeterministicAction::RefreshBaselineHolds => {
-            crate::app::task::refresh_baseline_holds_step(runtime, action)
+            refresh_baseline_holds_step(runtime, action)
         }
         // [ORB-11333] Reserve a fresh reviewer start for the committed,
         // base-synchronized candidate and hand it a pinned manifest; then
         // settle the reviewer's report into an honest verdict, reviewer-
         // attributed repair commits, and a certificate the PR steps recheck.
-        CoreDeterministicAction::ReviewGateAdmit => {
-            crate::app::review::gate::review_gate_admit(runtime, action, input)
-        }
-        CoreDeterministicAction::ReviewGateSettle => {
-            crate::app::review::gate::review_gate_settle(runtime, action, input)
-        }
+        CoreDeterministicAction::ReviewGateAdmit => review_gate_admit(runtime, action, input),
+        CoreDeterministicAction::ReviewGateSettle => review_gate_settle(runtime, action, input),
         // Operator-admitted review reconciliation of an already-merged
         // foreign delivery head: re-observe and pin the head, run required
         // validation at the head (and its base for failures), then settle the
         // read-only reviewer's report into one recorded outcome.
         CoreDeterministicAction::ReviewReconciliationPrepare => reconciliation_step(
             action,
-            crate::app::review::reconciliation::prepare(
-                runtime,
-                input,
-                recovery_run_id(&tool_context),
-            ),
+            reconciliation::prepare(runtime, input, recovery_run_id(&tool_context)),
         ),
         CoreDeterministicAction::ReviewReconciliationValidate => reconciliation_step(
             action,
-            crate::app::review::reconciliation::validate(
-                runtime,
-                input,
-                recovery_run_id(&tool_context),
-            ),
+            reconciliation::validate(runtime, input, recovery_run_id(&tool_context)),
         ),
         CoreDeterministicAction::ReviewReconciliationSettle => reconciliation_step(
             action,
-            crate::app::review::reconciliation::settle(
-                runtime,
-                input,
-                recovery_run_id(&tool_context),
-            ),
+            reconciliation::settle(runtime, input, recovery_run_id(&tool_context)),
         ),
         // Guard the auto-dispatch bundle output before fan_out.
         // Rejects duplicated task_ids, unknown ids, and oversize
         // bundles with a structured error so a misgrouped backlog
         // never silently dispatches.
-        CoreDeterministicAction::ValidateBundles => {
-            crate::app::run::validate_bundles(action, input)
-        }
+        CoreDeterministicAction::ValidateBundles => validate_bundles(action, input),
         // Thin passthrough over `orbit.task.locks.reserve`. Exists as a
         // dedicated action (rather than a `orbit_tool_call` config) so a
         // workflow inside a `loop:` with `break_when:` can reference
@@ -383,7 +363,7 @@ pub(crate) fn run_deterministic(
         // generic `{tool_name, args}` envelope into the activity's
         // input_schema.
         CoreDeterministicAction::ReserveLocks => {
-            crate::app::run::reserve_locks(runtime, action, input, &tool_context)
+            reserve_locks(runtime, action, input, &tool_context)
         }
         CoreDeterministicAction::ReleaseLocks => {
             // The activity dispatcher adds execution context to core action
@@ -396,13 +376,8 @@ pub(crate) fn run_deterministic(
                     object.remove(field);
                 }
             }
-            crate::adapter::tool_execution::run_tool_with_context(
-                runtime,
-                "orbit.task.locks.release",
-                args,
-                tool_context,
-            )
-            .map_err(|err| DispatchError::action_failed(action, format!("{err}")))
+            run_tool_with_context(runtime, "orbit.task.locks.release", args, tool_context)
+                .map_err(|err| DispatchError::action_failed(action, format!("{err}")))
         }
         // Submit a child v2 Job and block on its terminal state.
         // Chains `orbit.pipeline.invoke` + `orbit.pipeline.wait` so
@@ -421,13 +396,8 @@ pub(crate) fn run_deterministic(
         // (cancel it when every such child was cancelled), or apply the
         // explicit workspace-sequencer recording policy.
         CoreDeterministicAction::PipelineSuccessGuard => {
-            let output = crate::app::run::pipeline_success_guard(runtime.stored(), action, input)?;
-            crate::app::run::record_pipeline_results_audit(
-                runtime.stored(),
-                action,
-                input,
-                &output,
-            )?;
+            let output = pipeline_success_guard(runtime.stored(), action, input)?;
+            record_pipeline_results_audit(runtime.stored(), action, input, &output)?;
             Ok(output)
         }
         // Post-loop gate signal [ORB-15514]: when the admission window never
@@ -435,14 +405,14 @@ pub(crate) fn run_deterministic(
         // blocking tasks and the claims holding them, and returns a deferral
         // that ends the gate without a child, leaving the task in backlog.
         CoreDeterministicAction::GateStarvationDefer => {
-            crate::app::run::gate_starvation_step(runtime, action, input, tool_context)
+            gate_starvation_step(runtime, action, input, tool_context)
         }
         // The gate's first step: the job this bundle is delivered by — the
         // default `task_<mode>_pipeline`, or the job its tasks select with a
         // `delivery:<job>` tag. A selection that cannot be served fails here,
         // before any reservation is taken.
         CoreDeterministicAction::ResolveDeliveryJob => {
-            crate::app::run::resolve_delivery_job(runtime.host(), action, input)
+            resolve_delivery_job(runtime.host(), action, input)
         }
     }
 }
@@ -518,29 +488,18 @@ fn plugin_tool_call(
             .and_then(|snapshot| snapshot.plugin().get(&plugin))
             .map_err(|error| format!("cannot read the plugin record: {error}"));
         let programs = installed.and_then(|installed| {
-            crate::runtime::plugin::grants::call_time_program_grants(
-                &runtime.base().global_root(),
-                &plugin,
-                installed.as_ref(),
-            )
+            call_time_program_grants(&runtime.base().global_root(), &plugin, installed.as_ref())
         });
         step.witnessed = Some(WitnessedProgramGrant { plugin, programs });
     }
 
-    crate::adapter::command::execute_in_process_tool_dispatch(
+    execute_in_process_tool_dispatch(
         runtime.host(),
         &tool_name,
         args,
-        crate::adapter::command::ToolEntryPoint::Cli,
+        Cli,
         tool_context.session_context.clone(),
-        |args| {
-            crate::adapter::tool_execution::run_tool_with_context(
-                runtime,
-                &tool_name,
-                args,
-                tool_context,
-            )
-        },
+        |args| run_tool_with_context(runtime, &tool_name, args, tool_context),
     )
     .map(|outcome| outcome.value)
     .map_err(|error| DispatchError::action_failed(action, error.to_string()))
@@ -548,7 +507,7 @@ fn plugin_tool_call(
 
 fn resolve_workspace_ship_input(runtime: &Base, action: &str) -> Result<Value, DispatchError> {
     let mode = workspace_ship_mode(runtime);
-    let mut input = crate::app::run::build_ship_input(
+    let mut input = build_ship_input(
         mode,
         runtime.workspace_base_branch(),
         &[],
@@ -561,7 +520,7 @@ fn resolve_workspace_ship_input(runtime: &Base, action: &str) -> Result<Value, D
     // build_ship_input deliberately omits base_sync for PR submissions. The
     // drain renders this output into each child, so make that default explicit
     // here without changing the public ship input contract.
-    if mode == crate::app::run::ShipMode::Pr {
+    if mode == Pr {
         input["base_sync"] = Value::String("remote".to_string());
     }
     Ok(input)

@@ -49,6 +49,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::Once;
 
+use crate::app::run::record::worker_scope::scope_run_component;
 use crate::app::run::{
     SCOPE_UNIT_PREFIX, SCOPE_UNIT_SUFFIX, WorkerScopeCgroup, event_count, stat_value,
 };
@@ -418,7 +419,7 @@ fn warn_uncontained(reason: &str, warned: &Once) {
 /// A unit name unique to this launch. The nonce keeps a duplicate delivery of
 /// the same run from colliding with the incumbent's scope.
 pub(crate) fn scope_unit_name(run_id: &str) -> String {
-    let run = crate::app::run::record::worker_scope::scope_run_component(run_id);
+    let run = scope_run_component(run_id);
     let nonce = getrandom::u32().unwrap_or_else(|_| std::process::id());
     format!("{SCOPE_UNIT_PREFIX}{run}-{nonce:08x}{SCOPE_UNIT_SUFFIX}")
 }
@@ -690,8 +691,9 @@ fn user_bus_locator(env: &[(OsString, OsString)], name: &str) -> Option<OsString
 
 #[cfg(target_os = "linux")]
 fn probe_user_scope(env: &[(OsString, OsString)]) -> Result<(), String> {
+    use orbit_common::process::wait_child_exit;
     use std::io::Read;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -716,23 +718,17 @@ fn probe_user_scope(env: &[(OsString, OsString)]) -> Result<(), String> {
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|error| format!("cannot run {SYSTEMD_RUN}: {error}"))?;
-    let deadline = Instant::now() + PROBE_TIMEOUT;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            Ok(None) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(format!(
-                    "{SYSTEMD_RUN} --user --scope did not answer within {}s",
-                    PROBE_TIMEOUT.as_secs()
-                ));
-            }
-            Err(error) => return Err(format!("wait for {SYSTEMD_RUN}: {error}")),
+    let status = match wait_child_exit(&mut child, PROBE_TIMEOUT, Duration::from_millis(20)) {
+        Ok(Some(status)) => status,
+        Ok(None) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!(
+                "{SYSTEMD_RUN} --user --scope did not answer within {}s",
+                PROBE_TIMEOUT.as_secs()
+            ));
         }
+        Err(error) => return Err(format!("wait for {SYSTEMD_RUN}: {error}")),
     };
     if status.success() {
         return Ok(());

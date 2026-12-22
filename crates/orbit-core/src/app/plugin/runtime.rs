@@ -8,6 +8,8 @@ use super::{PluginAddOptions, PluginAddResult};
 use crate::app::plugin;
 use crate::runtime::Base;
 use crate::runtime::Host;
+use crate::runtime::plugin::sandbox_mask::not_visible;
+use crate::runtime::plugin::sandbox_mask::plugin_trees_masked;
 
 pub fn add_plugin(
     rt: &Host,
@@ -43,10 +45,8 @@ pub(crate) fn plugin_installed_changed(rt: &Host) -> Result<bool, OrbitError> {
 /// Refuse, naming why, when this process runs inside an agent sandbox
 /// that masks plugin state and the plugin secret store.
 pub(crate) fn ensure_plugin_state_visible(rt: &Base) -> Result<(), OrbitError> {
-    if crate::runtime::plugin::sandbox_mask::plugin_trees_masked(&rt.global_root()) {
-        return Err(crate::runtime::plugin::sandbox_mask::not_visible(
-            "plugin state and secrets",
-        ));
+    if plugin_trees_masked(&rt.global_root()) {
+        return Err(not_visible("plugin state and secrets"));
     }
     Ok(())
 }

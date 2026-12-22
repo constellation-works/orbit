@@ -2,7 +2,7 @@
 title: Operator Acts — Design
 owner: claude
 created_date: 2026-12-10
-updated_date: 2026-12-13
+updated_date: 2026-12-20
 last_validated: 2026-12-13
 status: Accepted
 feature: operator-act
@@ -10,7 +10,7 @@ doc_role: design
 type: design
 summary: "How a decision option carries a typed Orbit call, a granted script or a command line, what the approver is shown, what binds the approval, how each kind runs and what a failure leaves, the approval table and its floor, the council, and how any session raises one."
 tags: [operator-act, human-decision-channel, operator-attention]
-related_features: [human-decision-channel, operator-attention, resident-consensus, script-steps, operations-as-data, operator-command-form]
+related_features: [human-decision-channel, operator-attention, script-steps, operations-as-data, operator-command-form]
 related_artifacts: [ORB-34865, ORB-34709, ORB-34447, ORB-33998, ORB-34789, ORB-33806, ORB-22824, ORB-34235]
 ---
 
@@ -44,7 +44,7 @@ approval.
 | Commands spelled with the operator override | 3 sites | `unit/distributed/claimed_review.rs`, `orbit-registry/.../catalog/mutations.rs`, `app/doctor/workspace.rs` | `orbit` acts |
 | Doctor remediations, with a copy button on the dashboard | 69 remediation rows; 72 lines name an `orbit` command | `crates/orbit-core/src/app/doctor/`, `dashboard/js/doctor.js` | A remediation that is one call gains its tool and input and a button. The rest stay text |
 | Messages printed to a person at a terminal: `run orbit doctor`, `orbit workspace sync`, `orbit init` and the like | About 208 lines | Across the crates | Stay text. The reader is already at the terminal that printed them |
-| Printed `git` recipes | 6: a review-repair cherry-pick, stale-branch recovery, a stranded candidate patch, `git worktree repair`, `git reset`, `git pull && make install` | `orbit-engine/.../vcs/push.rs`, `orbit-types/.../delivery_refusal.rs`, `app/task/requeue/candidate.rs`, `app/update/channel.rs` | The two that are one line (`git worktree repair`, the source update) can be `free_form` acts Orbit raises itself. Recipes that need judgement between steps stay prose. A recipe Orbit prints often is a candidate for a shipped script |
+| Printed `git` recipes | 6: a review-repair cherry-pick, stale-branch recovery, a stranded candidate patch, `git worktree repair`, `git reset`, `git pull && make install` | `orbit-engine/.../vcs/candidate/publication.rs`, `orbit-types/.../delivery_refusal.rs`, `app/task/requeue/candidate.rs`, `app/update/channel.rs` | The two that are one line (`git worktree repair`, the source update) can be `free_form` acts Orbit raises itself. Recipes that need judgement between steps stay prose. A recipe Orbit prints often is a candidate for a shipped script |
 | Dashboard "Copy command" on a job card | 1 | `dashboard/js/operations-jobs.js` | A run button. The operator starts it, so it needs no request |
 | The fleet register drawer and its multi-host script | 2 | `dashboard/js/fleet-membership.js` | Stay copies. They run on a machine that may not have Orbit yet |
 | Printed `orbit script grant` commands | 7 lines | `app/doctor/script_grant.rs`, `app/run/script_step/step.rs` | The `script_grant` request's own button, as today, or "Grant and run" on a `script` act (§4.1) |
@@ -94,11 +94,11 @@ no seat does.
 
 | Sketch | Here | Why |
 |---|---|---|
-| `"command": "orbit.task.update", "input": "<some_input>"` | `tool` and `input`, an object | Four records already spell a held call this way: `AttentionNext`, `plugin_apply`, `consensus_call` and a page action. An object can be validated at the raise and rendered field by field. A string cannot |
+| `"command": "orbit.task.update", "input": "<some_input>"` | `tool` and `input`, an object | Four records already spelled a held call this way: `AttentionNext`, `plugin_apply`, retired `consensus_call` ([ORB-38938]) and a page action. An object can be validated at the raise and rendered field by field. A string cannot |
 | One `act` | `acts`, up to eight, in order | The measured case was one decision that rejected four tasks |
 | No directory or host on `free_form` | `cwd` is required. The host is the one the request is raised on (§7) | A command line means nothing without the place it runs |
 | Any kind may need no approval at all | An act always has an approver. The table's least is one council member (§5) | An act nobody approves is a right, and Orbit already has rights for that. The reading taken of "none" is no machine approval, which is the default |
-| Per kind, one of the existing consensus modes | The three thresholds are kept. The voters are a council's members, not seats (§6) | A panel needs three seats and the owner host has had none live. One source of voters is simpler than two |
+| Per kind, one of the former consensus modes | The three thresholds are kept. The voters are the act council's members (§6) | A single council of configured crews is simpler and works without live resident seats |
 | A `free_form` act a council approved runs like any other | By default it runs inside the script sandbox, at a ceiling the operator sets. `council_runs = "host"` turns that off (§5) | The protective default. Running such a line unconfined is the operator's opt-in |
 | A list of pre-approved command lines, added to the brief after the pick | A list under `free_form`, matched as words and run with no shell (§5.1) | A text glob over a line a shell will read matches far more than it shows |
 | A third kind, `script`, added to the brief later | As asked, and `free_form` is run as an unsaved script by the same step (§4) | One way to run code. The two differ in what was approved beforehand, not in how they run |
@@ -146,8 +146,8 @@ still waits on. The raiser learns at once that the ask cannot run as written.
 Each act stores a digest, `sha256:v2:` over its canonical form, computed as a held call's is
 today (`crates/orbit-core/src/app/resident/guard/action.rs`). It also stores bindings: for each task
 target, the revision and status at the raise (`DecisionBinding::TaskRevision`,
-`crates/orbit-types/src/task/decision/request/binding.rs`); for a setting, the old value, as
-`consensus_call` binds it.
+`crates/orbit-types/src/task/decision/request/binding.rs`); for a setting, the old value, as a
+retired `consensus_call` bound it.
 
 An approval names the request and the option. Under the holder's write lock core reads each
 target fresh. If a binding has moved, the answer is refused as `request_superseded`, naming what
@@ -238,8 +238,9 @@ current offer. Older requests retain their run-only digest and cannot write a gr
 With it on, `single` is the starting value, the lowest of the three kinds: the bytes and what
 they may reach are already the operator's, and only the input is new. A caller that should run
 a granted script with nobody approving needs a right, not an act: the `jobs` right lets a
-resident start a catalogue job, and a job may contain a granted script step
-([resident-consensus §12](../resident-consensus/2_design.md#12-reach-four-new-rights)).
+resident start a catalogue job other than `store_gc_pipeline` (which goes through an `orbit`
+act after [ORB-38938]), and a job may contain a granted script step
+(formerly [resident-consensus §12](../_archived/resident-consensus/2_design.md#12-reach-four-new-rights)).
 
 **What runs.** The script step, unchanged: the snapshot of the bytes, the digest check, the
 script profile, the JSON on stdin and stdout, the capped log, and the `script_execution` entry
@@ -350,14 +351,15 @@ filled in ahead and one key turned when the operator leaves. `shadow` runs the c
 records its ballots while the operator still decides (§9). With an empty `council`, any value
 but `off` fails the load.
 
-**What no configuration lowers.** Rules 1 to 4 are code, as the consensus floor is
-(`crates/orbit-common/src/governance/consensus_policy/floor.rs`), for its reason: without them
+**What no configuration lowers.** Rules 1 to 4 are code
+(`crates/orbit-common/src/governance/floor.rs`): without them
 approvers could approve each other into anything.
 
-1. **Calls that make authority stay the operator's.** An `orbit` act on the consensus floor is
-   `operator` under any table: granting rights, a setting under `consensus.*`, `resident.*` or
-   a credential key, answering a `resident_authority` request. The floor gains `acts.*`, script
-   grants, the apply-tool allowlist, channel registration and plugin install and enable.
+1. **Calls that make authority stay the operator's.** An `orbit` act on the operator-only code
+   floor is `operator` under any table: granting rights, a setting under `resident.*` or a
+   credential key (plus retired `consensus.*` keys), answering a `resident_authority` request.
+   The floor also covers `acts.*`, script grants, the apply-tool allowlist, channel registration
+   and plugin install and enable.
 2. **A machine approval is never a person's.** Its writer is an automation actor. A guard that
    asks for a human resolution refuses it, so the act fails with that guard's own refusal.
 3. **Nobody approves their own act** (§6).
@@ -494,23 +496,35 @@ shows the commit.
 
 ## 6. Machine approval
 
-### 6.1 Seat consensus and a council
+### 6.1 The act council and the resident act route
 
-| | Seat consensus, as built | A council |
-|---|---|---|
-| Voters | Standing residents, one seat per workspace | One run on each crew the operator lists |
-| Has voters when | Another seat is live; a panel needs three seats (`crates/orbit-core/src/app/resident/reader.rs`) | The host can start a run |
-| Woken | At the seat's next cycle. One hour for a reader and two for a panel before the operator gets it | By a state trigger on the open request, at the next clock tick |
-| Brings | The seat's workspace context | Only what the request cites and what its read tools return |
-| Independence | Seats share a host and often a model family. Hidden behind seat names | Crews chosen for difference. Hidden behind member letters |
-| Cost | An addressed cycle for each reader | One run for each member, for each request |
-| Evidence | Shadow is on by default. No agreement figure was found | None. It is not built |
+Resident consensus (standing-resident peer review, leases, disputes and elections) was removed
+at Orbit 1.0.0 ([ORB-38938], [ORB-38939], [ORB-38940]). The act council is Orbit's sole council
+approval mechanism:
 
-Seat consensus answers "may this resident make a call it already has the right to make". An act
-is the other case: a call the raiser has no right to make. So acts do not go through the seats.
-The council reuses the ballot rules that feature already has: sealed ballots, a required
-`checked` list, a count against the full panel, and a split or a timeout going to the operator
-(`ConsensusPanel`, `crates/orbit-types/src/workflow/resident/consensus_call.rs`).
+- **Voters:** one run on each crew listed in `acts.council`, chosen for difference and hidden
+  behind member letters.
+- **Availability:** whenever the host can start a run (it does not depend on live resident
+  seats).
+- **Trigger:** when enabled, a clock tick can first observe an eligible open request and record it as pending. For a fresh pending key, the one-minute debounce (with a five-minute maximum wait) must then be satisfied before a later evaluation may admit its council. A replacement request on the same task is keyed by that task while its fingerprint changes to the new request, so it inherits the pending key's `first_seen` with a fresh `changed_at`: once that wait reaches five minutes, the maximum-wait alternative makes it due in the same pass that first observes it, with zero elapsed debounce, and admission — which rechecks that replacement request — can admit it there. Admission constraints can still delay that evaluation, so neither the first observing tick nor eligibility promises a start time.
+- **Ballot rules:** owned directly by the act council in `CouncilPanel`
+  (`crates/orbit-types/src/task/decision/request/council_ballot.rs`, moved off the resident
+  consensus module in [ORB-38936]): sealed ballots, a required `checked` list, a count against
+  the full panel, and a split or a timeout going to the operator.
+- **Resident act route:** residents reach eligible `config set` and `auto-task add`/`update`
+  changes by raising `orbit` act requests (`[ORB-38938]`) that the operator or an enabled act
+  council approves. Store GC (`store_gc_pipeline`) takes the same raise, but currently only
+  the operator's approval runs it: a council-approved store GC act does not apply, because its
+  managed run has no child pipeline admission. A live cycle without `jobs` that calls
+  `store_gc_pipeline` directly never reaches the resident guard: the pre-broker pipeline
+  capability check refuses it
+  as `capability_denied` before dispatch forwards the call. On the forwarded branch, direct
+  resident calls to those operations are refused as `resident_act_route` only after the home
+  broker's earlier checks pass — activity policy and the input floors, then the resident guard's
+  workspace-scope check — so a call naming an explicit workspace outside the mandate is refused
+  earlier as `resident_scope_refused`. For `store_gc_pipeline` with `workspace` omitted, the
+  guard's named-workspace and mandate-deadline checks likewise precede the act-route refusal: a
+  passed deadline is refused as `resident_right_refused` before `resident_act_route`.
 
 ### 6.2 Where each part belongs
 
@@ -518,7 +532,6 @@ The council reuses the ballot rules that feature already has: sealed ballots, a 
 |---|---|---|
 | The gate: the request, the table, the binding, the apply | Orbit core | Whatever runs the call must be what checks the approval (STD-05 §R3) |
 | The council | An Orbit job in the shipped catalogue, with its routine seeded off | It needs the run's broker binding to cast a ballot, and Orbit's triggers to start. A workspace may override the job's prompt as it overrides any catalogue job |
-| Seat consensus | Where it is | Its enforcement is the resident guard, and that cannot move out. Acts do not depend on it. Whether leases, disputes and elections earn their place is that feature's open question, and this design adds no weight to either answer |
 | A session-coordination layer, Formation included | Outside | Orbit reads its own authority records only ([decision routing §9](../human-decision-channel/specs/decision-routing.md#9-delivery)). A seat of such a layer is an interactive session: it raises (§7) and never approves |
 
 ### 6.3 The council
@@ -630,8 +643,8 @@ apply state when it next looks. Nothing wakes an interactive session.
 | Landing stop requests | Their answer applied nothing, because an applying answer "would be a second path through each of those guards". An act calls the guarded entry point itself, so that reason no longer holds. Two options carry acts, built ([ORB-34936], [landing stops §7](../human-decision-channel/specs/landing-stop.md#7-what-an-answer-does)): the repair (`orbit.task.recover` `resume_delivery`) and the discard (`orbit.task.recover` `requeue` with `discard_candidate`). "Finish it by hand" and "Leave it" stay without one |
 | `plugin_request` and its apply | Unchanged. It is the pattern this design copies |
 | `script_grant` | Unchanged. It grants; an act runs. A `script` act on a script with no current grant carries the same diff and writes the grant through the same function (§4.1) |
-| `consensus_call` | Unchanged. It holds a resident's own call, inside its rights |
-| The seat command form in [operator-command-form](../operator-command-form/1_overview.md) | A different route to the same wait: a seat with a grant makes the call itself. Acts need no grant and no binding. Which calls deserve a standing grant is easier to see once acts show which are raised most |
+| `consensus_call` | Retired in [ORB-38938]; old records stay readable read-only. Residents raise `config set`, `auto-task add`/`update` and `store_gc_pipeline` as `orbit` act requests |
+| The seat command form in [operator-command-form](../_archived/operator-command-form/1_overview.md) | A different route to the same wait: a seat with a grant makes the call itself. Acts need no grant and no binding. Which calls deserve a standing grant is easier to see once acts show which are raised most |
 
 ## 9. Delivery
 
@@ -680,7 +693,7 @@ other points stand short of the text above:
 
 A row whose writing process is gone reads `unknown`; a row has no deadline of its own.
 
-Stage 2 raise ([ORB-34927]): `orbit.decision` action `raise` no longer requires `task_id` when an option carries `acts`, and accepts `host`. Core files one human-crew holder task (`decision_holder_params`, tagged `act-request`, `related_to` the target tasks the acts name), completes it on operator approval, and archives it once an unanswered request expires or is superseded. A single-option act raise gains a core-written `"Leave it"` second option. Same-acts raises by the same filer deduplicate across the workspace before filing a holder, unidentified filers (`unknown`) are refused, and open requests are also bounded per MCP session (`filer_session`, cap 5). `[acts]` is read from global `~/.orbit/config.toml` only, refused in a workspace `config.toml`, and placed on the consensus and resident config floor; `acts.host_workspace` names an owned local workspace for host-targeted or replica raises without a target task, and raises needing it when unset are refused naming `acts.host_workspace`.
+Stage 2 raise ([ORB-34927]): `orbit.decision` action `raise` no longer requires `task_id` when an option carries `acts`, and accepts `host`. Core files one human-crew holder task (`decision_holder_params`, tagged `act-request`, `related_to` the target tasks the acts name), completes it on operator approval, and archives it once an unanswered request expires or is superseded. A single-option act raise gains a core-written `"Leave it"` second option. Same-acts raises by the same filer deduplicate across the workspace before filing a holder, unidentified filers (`unknown`) are refused, and open requests are also bounded per MCP session (`filer_session`, cap 5). `[acts]` is read from global `~/.orbit/config.toml` only, refused in a workspace `config.toml`, and placed on the operator-only code and resident config floor; `acts.host_workspace` names an owned local workspace for host-targeted or replica raises without a target task, and raises needing it when unset are refused naming `acts.host_workspace`.
 
 Stage 2 surfaces ([ORB-34928]): `orbit attention` / `orbit.attention` adds the task-level kind `act_open`, emitting one high-severity item per open `act_request` on every registered workspace owner (never duplicated as `decision_open`), carrying `refs.decision_id` (and preferring it in CLI output), `detail.gate`, `detail.act_count`, optional `detail.filer`, and `next` pointing to `orbit.decision` action `show` (`orbit --workspace '<ws>' decision show <id>`); items drop once answered, superseded or expired. `AuthorizationDenial::remedy` tells refused agent callers (`AgentEnvelope` and `SessionOnly`) in one line to raise the refused call as an `orbit` act (or a `script` act for `script grant`) via `orbit.decision` (`action: "raise"`), naming the exact callable tool or family action and omitting reads, decision callbacks and inactive operations. Embedded skill docs under `crates/orbit-core/assets/skills/` (synced to `plugin/skills/`) document `act_open`, direct agents to raise acts instead of relaying operator commands, and cover attaching concrete previewed acts on the first escalation when the denied tool and targets are already known.
 
@@ -793,11 +806,13 @@ for a `free_form` line that names an `ORBIT_*` variable after the shell removes 
 backslashes (so no council approves a line written `ORBIT_OPERATOR=1 orbit …`, nor a quoting
 that spells the same name), for a `free_form` line whose shell words cannot be read, and for a
 host whose `[acts]` table cannot be read. The floor
-(`crates/orbit-common/src/governance/consensus_policy/floor.rs`) gains `orbit.script.grant`,
+(`crates/orbit-common/src/governance/floor.rs`) gains `orbit.script.grant`,
 `script grant` and the dashboard's `script.grant`, `orbit.decision.apply_tool_allow` and
 `orbit.decision.apply_tool_revoke`, `orbit.decision.channel_register`, and the dashboard's
-`plugin.enable`; for acts, a setting under `resident.*` or a credential key is on it too. These
-points stand short of the text above:
+`plugin.enable`; for acts, a setting under `resident.*` or a credential key is on it too, as are
+`orbit.task.add`/`update` and `orbit.auto_task.add`/`update` calls carrying `granted_tools` and
+`orbit.auto_task.add`/`update` calls carrying `expected_enabled` (key presence, including empty
+lists, empty strings, `false` and `null`). These points stand short of the text above:
 
 - **Plugin install has no operation to place on the floor.** `orbit plugin add` is an
   ungoverned command, not a registered tool, so no `orbit` act can name it.
@@ -812,7 +827,7 @@ in a read-only source inspection of the pinned revision; the last step (`act_cou
 reports where the council stands. A member casts its ballot with `orbit.decision.answer`. The
 broker of its run admits the call only when that run is the request's live council run and its
 authenticated provider and model match a seated member that has not voted; every other caller
-keeps the refusal it had. The ballot rules are `ConsensusPanel`'s (`checked` required, one
+keeps the refusal it had. The ballot rules are `CouncilPanel`'s (`checked` required, one
 ballot per member, a two-hour close), reused as a type with no seat, lease or election. Under
 `on`, the ballot that reaches the threshold answers the request as `act:council` with
 provenance `council <run id>`, after the approval is judged again under the task's write lock:
@@ -946,7 +961,7 @@ operator sets `machine_approval` to `on`.
 | The raiser performs the act itself once the answer is recorded | The act waits for the raiser's next cycle, and an agent would write under the operator's decision. The two measured waits were this |
 | A `free_form` act as a stored `orbit.command.exec` call | That tool is bounded at ten minutes, keeps no output, and takes a list of arguments, not a line. An act would have to wrap `sh -c` in it and lose the log |
 | Run every act, calls included, as a job step | A job step calls tools with a runner's capability. An act needs the approver's |
-| Route act approval through `[consensus.decisions]` | That table names seat lists, and its quorum rule and shadow switch are global. The operator set approval per kind, with different thresholds ([recorded here](./4_decisions.md#act-approval-has-its-own-table)) |
+| Route act approval through the former `[consensus.decisions]` table | That table (retired in [ORB-38939]) named seat lists, and its quorum rule and shadow switch were global. The operator set approval per kind, with different thresholds ([recorded here](./4_decisions.md#act-approval-has-its-own-table)) |
 | Seats as the voters | See §6.1. A panel needs three seats and the owner host has had none live |
 | A council as a plugin | A plugin's effect never carries human or core authority, and plugin-raised requests are human-only. The ballot gate would still be core's |
 | Only saved scripts, with no unsaved line | A script's bytes must be in the workspace's catalogue before they can be granted, which for a tracked repository means a merged change. That is too slow for a command needed once, and the operator kept `free_form` |
@@ -956,7 +971,7 @@ operator sets `machine_approval` to `on`.
 | Match a pattern against the line as text | `git tag*` then matches `git tag -d …`, and through a shell `git tag x && <anything>` |
 | A resident right for pre-approved lines | The entry already names the workspace and the callers. A right would be a second place to say it |
 | A standing script grant that runs unconfined, in place of the list | Stricter, since a grant binds bytes. But each command would need a script merged first, and script steps decided against an unconfined grant |
-| The other draft of this design: a command for another machine delivered by an outbound execution service with a durable outbox, every `free_form` act sandboxed behind a scoped publisher and a recent sign-in, and resident consensus ahead of a council | The operator judged each heavier than the need. Here an act runs where it is raised, his press runs unconfined, and a council job alone approves in his absence |
+| The other draft of this design: a command for another machine delivered by an outbound execution service with a durable outbox, every `free_form` act sandboxed behind a scoped publisher and a recent sign-in, and the former resident consensus ahead of a council | The operator judged each heavier than the need. Here an act runs where it is raised, his press runs unconfined, and a council job alone approves in his absence |
 | Describe a tool's effect from its documentation or by asking a model | The card would then carry text nobody verified, above the raiser's. Orbit shows the call and what the registry declares |
 | Migrate the typed triage actions to acts | A persisted format and a closed list that works, for no measured gain |
 | One transaction across the acts of an option | Tasks lock one at a time. A cross-record transaction is a new storage primitive for a case seen once |
@@ -1088,5 +1103,9 @@ operator sets `machine_approval` to `on`.
 - [ORB-34941] — built stage 6 attention page and buttons on the dashboard (`#attention`, `/api/attention`, `/api/attention/items/{id}/next` and `/run`).
 - [ORB-35478] — fixed stage 1 raise-time input validation.
 - [ORB-35161] — answered what an approved act passes as `request_id`: nothing extra; §3.4 amended.
+- [ORB-38936] — moved act council ballot rules (`CouncilPanel`) off the resident consensus module.
+- [ORB-38938] — removed resident consensus and routed resident `config set`, `auto-task add`/`update` and `store_gc_pipeline` writes through act requests.
+- [ORB-38939] — retired the `[consensus]` configuration table.
+- [ORB-38940] — dropped the `consensus_lease` table at store schema v116.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

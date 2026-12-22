@@ -1,5 +1,12 @@
 # Task fields: review verdicts, severity and scorecard weights
 
+## Contents
+
+- [Review verdict](#review-verdict)
+  - [Hand-delivered completion](#hand-delivered-completion)
+- [Severity rubric](#severity-rubric)
+- [Scorecard weights](#scorecard-weights)
+
 ## Review verdict
 
 `orbit.task.update` accepts `verdict` as an object. MCP advertises the object
@@ -22,6 +29,36 @@ A revision conflict, pre-mutation refusal, or accepted write whose refresh
 failed returns the complete outcome receipt regardless of projection. Inspect
 its `conflict`, `mutation_applied`/`refusal`, or `accepted`/`refresh_error`
 fields before interpreting the result or retrying.
+
+Each `evidence` entry, at the verdict level and in each criterion, must be one
+of these exact forms:
+
+- `execution_summary`, while the task's execution summary is non-empty;
+- an artifact path exactly as `orbit task show` lists it, with no `artifact:`
+  prefix;
+- an external reference URL;
+- the linked pull request URL;
+- the task's current run ID.
+
+Free text and `artifact:<name>` are refused. A refusal names the first rejected
+entry, and the criterion that cites it, and repeats this list.
+
+`expected_run_id` must be the task's last run ID, `job_run_id` in
+`orbit task show`, or null when the task has no run. Any other value is refused
+with `reviewed run binding changed`, and the refusal names the expected run.
+
+### Hand-delivered completion
+
+When a change was delivered by hand and no artifact holds its evidence:
+
+1. If the task is `blocked` by a run whose uncommitted candidate may be
+   stranded, move it `blocked` → `in_progress` → `review`. A move to `backlog`
+   is refused while the candidate is stranded, and the refusal changes nothing.
+2. Set the execution summary to the pull request URL and the merge commit SHA.
+3. Set `expected_run_id` to the task's last run ID, as above, read from
+   `orbit task show`.
+4. Cite `execution_summary` as evidence. No access to the workspace host is
+   needed.
 
 Relation types and `regression_from` attribution are in
 [Behavior-affecting optional fields](task-fields-relations.md#behavior-affecting-optional-fields).
@@ -65,8 +102,14 @@ finding earns its severity weight.
 
 For Implementers, escaped regressions have a
 coefficient of -0.5 on the actual-minus-expected rate, compared with the expected
-rate: the rate among the other rows for the same tier and expected-size bucket,
-falling back to other rows in the tier, then other rows overall, or zero without
-peers. Each escape is weighted by severity. For Reviewers, missed regressions
+rate. The expected rate is the peer rows' escape rate, leaving the row itself
+out of every pool (leave-one-row-out). Thirty or more peer tasks in the same
+tier and expected-size bucket use their rate alone.
+
+A thinner same-bucket pool fills the shortfall up to 30 peer tasks from broader
+leave-one-row-out pools — first other rows in the tier, then other rows
+overall — even when the bucket already has observations. A row with no peers
+uses an expected rate of zero. Each escape is weighted by severity. For
+Reviewers, missed regressions
 have a coefficient of -2 on the actual rate; each missed link is weighted by
 severity.

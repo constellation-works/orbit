@@ -19,6 +19,8 @@ mod corpus_mapping;
 mod creation;
 mod crew_selection;
 mod description_constraint;
+#[cfg(unix)]
+mod fetch_timeout;
 mod finding_invalid;
 mod freshness;
 mod frozen_review;
@@ -45,6 +47,7 @@ mod review_evidence;
 mod settlement;
 mod source_moves;
 mod standalone_repilot;
+mod supplied_revision;
 
 use chrono::{Duration, Utc};
 use orbit_automation::delivery::digest;
@@ -193,6 +196,55 @@ impl Workspace {
         .unwrap();
     }
 
+    /// Seed the workspace's default routines (yielding `.orbit/routines/task_pilot.yaml`
+    /// with name `task-pilot-repo` and recorded provenance) and return the parsed
+    /// `task_pilot` definition.
+    fn seed_task_pilot_routine(&self) -> RoutineDefinition {
+        let identity =
+            orbit_core::app::routine::RoutineSeedIdentity::new("repo", "fixture-machine", "main")
+                .unwrap();
+        orbit_core::app::workspace::seed_absent_workspace_managed_artifacts(
+            &self.runtime.base().global_root(),
+            &self.repo.join(".orbit"),
+            &identity,
+            "main",
+        )
+        .unwrap();
+        let raw =
+            std::fs::read_to_string(self.repo.join(".orbit/routines/task_pilot.yaml")).unwrap();
+        let definition = orbit_common::protocol::yaml::parse_routine_yaml(&raw).unwrap();
+        assert_eq!(definition.name, "task-pilot-repo");
+        definition
+    }
+
+    /// Seed `task_pilot.yaml` and strip its optional `eligibility` block so
+    /// `PreparationEligibility::default()` applies.
+    fn seed_task_pilot_routine_without_eligibility(&self) -> RoutineDefinition {
+        let _ = self.seed_task_pilot_routine();
+        let path = self.repo.join(".orbit/routines/task_pilot.yaml");
+        let raw = std::fs::read_to_string(&path).unwrap();
+        let mut doc: serde_yaml::Value = serde_yaml::from_str(&raw).unwrap();
+        let removed = doc["trigger"]["state"]
+            .as_mapping_mut()
+            .unwrap()
+            .remove(serde_yaml::Value::String("eligibility".into()));
+        assert!(removed.is_some(), "template should declare eligibility");
+        std::fs::write(&path, serde_yaml::to_string(&doc).unwrap()).unwrap();
+        let updated = std::fs::read_to_string(&path).unwrap();
+        let definition = orbit_common::protocol::yaml::parse_routine_yaml(&updated).unwrap();
+        assert_eq!(definition.name, "task-pilot-repo");
+        assert!(
+            definition
+                .trigger
+                .state
+                .as_ref()
+                .unwrap()
+                .eligibility
+                .is_default()
+        );
+        definition
+    }
+
     fn git(&self, args: &[&str]) -> String {
         git_in(&self.repo, args, None)
     }
@@ -229,7 +281,11 @@ impl Workspace {
     }
 
     fn routine_state(&self) -> AutomationState {
-        let consumer = consumer_key(self.runtime.stored(), "routine", "fixture-pilot").unwrap();
+        self.routine_state_for("fixture-pilot")
+    }
+
+    fn routine_state_for(&self, name: &str) -> AutomationState {
+        let consumer = consumer_key(self.runtime.stored(), "routine", name).unwrap();
         self.runtime
             .stored()
             .sqlite_store()
@@ -249,8 +305,12 @@ impl Workspace {
 
     /// [`Self::admitted`] for one attempt over several pending members.
     fn admitted_batch(&self, tasks: &[&Task], max_attempts: u32) -> MemberAttempt {
+        self.admitted_batch_for("fixture-pilot", tasks, max_attempts)
+    }
+
+    fn admitted_batch_for(&self, name: &str, tasks: &[&Task], max_attempts: u32) -> MemberAttempt {
         let store = self.runtime.stored().sqlite_store().unwrap();
-        let state = self.routine_state();
+        let state = self.routine_state_for(name);
         let members = tasks
             .iter()
             .map(|task| state.members.as_ref().unwrap().pending[&task.id].clone())
@@ -938,7 +998,7 @@ fn preparation_routine_admission_withholds_a_held_member_off_the_scan_page() {
         .unwrap();
     }
     let task = workspace.task("newest pending member");
-    let routine = pilot_routine();
+    let routine = workspace.seed_task_pilot_routine();
     let now = Utc::now();
     let observed = evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
     let members = observed.state.unwrap().members.unwrap();

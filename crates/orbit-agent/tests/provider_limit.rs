@@ -14,9 +14,6 @@ use std::time::Duration;
 /// The fixture keeps that payload and minimal surrounding stream records.
 const MUSE_USAGE: &[u8] = include_bytes!("provider_invocation/fixtures/muse_usage.jsonl");
 
-/// Captured from Grok 1.0.67's CLI billing API on dk-server-2, 2026-10-24.
-const GROK_BILLING: &[u8] = include_bytes!("provider_invocation/fixtures/grok_billing.json");
-
 /// agy 1.4.6 on dk-server-2, 2026-10-24: native `/usage` control payload.
 const ANTIGRAVITY_USAGE: &[u8] =
     include_bytes!("provider_invocation/fixtures/antigravity_usage.json");
@@ -111,6 +108,24 @@ fn well_formed_relative_resets_resolve_against_reference_time() {
     let limit2 = provider_usage_limit_details(text2, now, utc());
     let expected2 = Utc.with_ymd_and_hms(2026, 10, 8, 20, 5, 0).unwrap();
     assert_eq!(limit2.resets_at, Some(expected2));
+}
+
+#[test]
+fn antigravity_third_party_quota_is_a_limit_with_its_reported_reset() {
+    let now = Utc.with_ymd_and_hms(2026, 12, 20, 20, 28, 22).unwrap();
+    let text = "Antigravity terminal error: Third-party quota reached. Please switch to Gemini \
+         models or upgrade your subscription to increase your limits. Resets in 130h28m28s.";
+
+    assert!(provider_usage_limit(text));
+    let limit = provider_usage_limit_details(text, now, utc());
+    let reset = chrono::Duration::seconds(130 * 3600 + 28 * 60 + 28);
+    assert_eq!(limit.resets_at, Some(now + reset));
+    // The text names a pool, not a model; the run that saw it scopes it.
+    assert_eq!(limit.model, None);
+
+    assert!(!provider_usage_limit(
+        "Antigravity terminal error: Model produced an invalid tool call."
+    ));
 }
 
 #[test]
@@ -495,108 +510,6 @@ fn antigravity_quota_command_ignores_unknown_and_invalid_control_data() {
     );
     assert_eq!(readings[0].model.as_deref(), Some("claude"));
     assert_eq!(readings[1].model.as_deref(), Some("gpt"));
-}
-
-#[test]
-fn grok_billing_records_the_reported_weekly_window_without_invocation_tokens() {
-    use orbit_types::telemetry::ProviderLimitSource;
-    let now = Utc.with_ymd_and_hms(2026, 10, 24, 5, 0, 0).unwrap();
-    let readings = provider_usage_windows(Provider::Grok, GROK_BILLING, None, now);
-    assert_eq!(readings.len(), 1);
-    let reading = &readings[0];
-    assert_eq!(reading.provider, "grok");
-    assert_eq!(reading.source, ProviderLimitSource::Event);
-    assert_eq!(reading.used_percent, Some(2.0));
-    assert_eq!(reading.window.as_deref(), Some("weekly"));
-    assert_eq!(reading.window_minutes, Some(10080));
-    assert_eq!(
-        reading.resets_at,
-        Some("2026-10-31T02:17:29.354Z".parse().unwrap())
-    );
-    assert_eq!(reading.observed_at, now);
-    assert!(reading.gating && !reading.exhausted);
-    assert_eq!(reading.account, None);
-    assert_eq!(reading.model, None);
-}
-
-#[test]
-fn grok_weekly_reset_requires_a_matching_active_unified_billing_period() {
-    use serde_json::{Value, json};
-    let now = Utc.with_ymd_and_hms(2026, 10, 24, 5, 0, 0).unwrap();
-    let mut reset: Value = serde_json::from_slice(GROK_BILLING).unwrap();
-    let config = reset["config"].as_object_mut().unwrap();
-    config.remove("creditUsagePercent");
-    let products = config.remove("productUsage").unwrap();
-    let read = |body: &Value| {
-        provider_usage_windows(Provider::Grok, body.to_string().as_bytes(), None, now)
-    };
-    let windows = read(&reset);
-    assert_eq!(windows.len(), 1);
-    assert_eq!(windows[0].used_percent, Some(0.0));
-    assert!(windows[0].gating && !windows[0].exhausted);
-    for (key, value) in [
-        ("productUsage", products),
-        ("creditUsagePercent", Value::Null),
-        ("isUnifiedBillingUser", json!(false)),
-        ("billingPeriodEnd", json!("2026-11-01T02:17:29.354Z")),
-        ("billingPeriodStart", Value::Null),
-    ] {
-        let mut invalid = reset.clone();
-        invalid["config"][key] = value;
-        assert!(read(&invalid).is_empty(), "{key}");
-    }
-    let later = now + chrono::Duration::days(7);
-    assert!(
-        provider_usage_windows(Provider::Grok, reset.to_string().as_bytes(), None, later)
-            .is_empty()
-    );
-}
-
-#[test]
-fn grok_billing_ignores_unknown_shapes_and_never_reads_assistant_text() {
-    use serde_json::{Value, json};
-    let now = Utc.with_ymd_and_hms(2026, 10, 24, 5, 0, 0).unwrap();
-    let billing: Value = serde_json::from_slice(GROK_BILLING).unwrap();
-    let mut cases = vec![
-        Value::Null,
-        json!({"text": billing.to_string(), "stopReason": "end_turn"}),
-        json!({"type": "assistant", "message": billing}),
-        json!({"usage": {"input_tokens": 100, "output_tokens": 10}}),
-        json!({"schemaVersion": 1, "config": billing["config"]}),
-    ];
-    for (pointer, value) in [
-        ("/config/creditUsagePercent", json!(-1)),
-        ("/config/creditUsagePercent", json!("2")),
-        ("/config/creditUsagePercent", Value::Null),
-        ("/config/currentPeriod/type", json!("unknown")),
-        ("/config/currentPeriod/start", json!("invalid")),
-        ("/config/currentPeriod/end", Value::Null),
-        (
-            "/config/currentPeriod/end",
-            json!("2026-10-23T02:17:29.354Z"),
-        ),
-        (
-            "/config/currentPeriod/end",
-            json!("2026-10-24T02:17:29.354Z"),
-        ),
-    ] {
-        let mut invalid = billing.clone();
-        *invalid.pointer_mut(pointer).unwrap() = value;
-        cases.push(invalid);
-    }
-    for case in cases {
-        assert!(
-            provider_usage_windows(Provider::Grok, case.to_string().as_bytes(), None, now)
-                .is_empty(),
-            "unrecognized billing must not gate: {case}"
-        );
-    }
-    assert!(provider_usage_windows(Provider::Grok, b"not json", None, now).is_empty());
-    let mut over = billing;
-    over["config"]["creditUsagePercent"] = json!(102.5);
-    let readings = provider_usage_windows(Provider::Grok, over.to_string().as_bytes(), None, now);
-    assert_eq!(readings[0].used_percent, Some(102.5));
-    assert!(readings[0].exhausted);
 }
 
 #[test]

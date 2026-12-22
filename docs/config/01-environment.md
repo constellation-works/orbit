@@ -152,12 +152,12 @@ The table below is generated from the variables Orbit declares in code, and a te
 | `ORBIT_INSTALL_REPO` | GitHub repository from which `orbit update` fetches releases. | `constellation-works/orbit`. | — |
 | `ORBIT_JOB_DIR` | Colon-separated extra job catalog directories. | `ORBIT_V2_JOB_DIR`, then the normal catalog paths. | — |
 | `ORBIT_LENT_GENERATION_FENCE` | Generation fence inherited by a child during an update. | Unset. | — |
-| `ORBIT_LOG_PATH` | Path read by `orbit log tail` and the dashboard (`orbit-web`) via `resolve_log_path`. | The global Orbit JSONL log. | Overridden by `orbit log tail --path`. |
+| `ORBIT_LOG_PATH` | Path read by `orbit log tail` and the dashboard. | The global Orbit JSONL log. | Overridden by `orbit log tail --path`. |
 | `ORBIT_MANAGED_RUN_CONTEXT` | Marks a process launched by the managed dispatcher. Some consumers also require a run or session identity. | Unset. | — |
 | `ORBIT_MCP_RESUME` | Resume descriptor passed to a replacement stdio MCP session during handover. | Unset. The server starts a fresh stdio session. | — |
 | `ORBIT_OPERATOR` | Explicit, audited operator authority override for a local caller. Ignored inside an agent envelope (agent name or model set, a managed run, or `ORBIT_TASK_ACTOR_KIND=agent`): that caller keeps agent authority only. | Unset. Normal caller capability rules apply. | — |
 | `ORBIT_PLUGIN` | Name of the plugin whose backend is running. | Unset. | — |
-| `ORBIT_PLUGIN_BROKER` | Socket path for a managed plugin broker. | Unset. | — |
+| `ORBIT_PLUGIN_BROKER` | Socket path of the run's host broker inside an agent's run. Tool calls go to the host through it, and a plain command that changes state is refused. | Unset. | — |
 | `ORBIT_PLUGIN_CALLBACK` | Retired plugin callback credential detected to reject old callback invocations. | Unset. | — |
 | `ORBIT_PLUGIN_CALLBACK_FD` | Inherited descriptor for the plugin callback channel. | Unset. | — |
 | `ORBIT_PROC_ALLOWED_PROGRAMS` | Comma-separated callable program names stamped for managed subprocess execution. | Unset. | — |

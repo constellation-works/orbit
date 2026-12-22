@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::act_council::ActCouncil;
+use super::act::ActCouncil;
 use super::binding::DecisionBinding;
 use super::gates::{DecisionGate, MODEL_ANSWER_CONFIRM, MODEL_ANSWER_VETO};
 use super::options::{DecisionAction, DecisionAnswer, DecisionRiskTier};
@@ -217,7 +217,8 @@ pub struct ModelAnswerConfirmation {
     pub confirmed_by: String,
 }
 
-/// How a consensus settlement on a [`DecisionResolution`] was produced.
+/// Retired: how a historical consensus settlement on a [`DecisionResolution`]
+/// was produced. Nothing writes it; kept read-only so stored history decodes.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ConsensusResolutionSource {
@@ -281,10 +282,10 @@ pub struct DecisionResolution {
     /// [`DECISION_APPLIED_EVENT`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub act_apply: Option<super::act::DecisionActApply>,
-    /// Set only when `answered_by` is [`super::act_allow::ACT_ALLOW_ACTOR`]:
+    /// Set only when `answered_by` is [`super::act::ACT_ALLOW_ACTOR`]:
     /// the `[[acts.allow]]` entry and the words it matched.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub allowed: Option<super::act_allow::ActAllowCitation>,
+    pub allowed: Option<super::act::ActAllowCitation>,
 }
 
 impl DecisionResolution {
@@ -733,12 +734,6 @@ impl DecisionRequest {
         }
     }
 
-    /// Attach the held resident call metadata for a `consensus_call` request.
-    pub fn with_consensus_call(mut self, call: ConsensusCallRequest) -> Self {
-        self.consensus_call = Some(Box::new(call));
-        self
-    }
-
     /// Attach the pinned metadata for a plugin request.
     pub fn with_plugin_apply(mut self, apply: PluginApply) -> Self {
         self.plugin_apply = Some(Box::new(apply));
@@ -923,7 +918,7 @@ impl DecisionRequest {
     /// it only from attention.
     pub fn allowed_run_failed(&self) -> bool {
         self.resolution.as_ref().is_some_and(|resolution| {
-            resolution.answered_by == super::act_allow::ACT_ALLOW_ACTOR
+            resolution.answered_by == super::act::ACT_ALLOW_ACTOR
                 && resolution.act_apply.as_ref().is_some_and(|apply| {
                     apply.rows.iter().any(|row| {
                         matches!(

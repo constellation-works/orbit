@@ -38,8 +38,12 @@ use crate::adapter::command::dispatch::claimed::owner::{
     ClaimedOwnerCall, ClaimedOwnerRoute, bridge_through,
 };
 use crate::adapter::command::dispatch::execute::ToolEntryPoint;
+use crate::app::audit::list_audit_events;
+use crate::app::run::write_run_state;
 use crate::composition::tests::fixture::{admission_receipt, admission_request};
 use crate::runtime::Run;
+use crate::runtime::plugin::broker::ForwardCallError::{BrokerAudit, CallerAudit};
+use crate::runtime::plugin::broker::forward_call_with_status;
 use crate::runtime::plugin::broker::{
     BrokerDispatch, BrokerRequest, EntryPoint, PeerAnchor, PluginBroker,
 };
@@ -109,7 +113,7 @@ impl Leaf {
                 None,
             )
             .unwrap();
-        crate::app::run::write_run_state(
+        write_run_state(
             host.stored(),
             &drain.run_id,
             &PipelineState::new(drain.run_id.clone(), drain.job_id.clone(), json!({})),
@@ -199,7 +203,7 @@ impl Leaf {
         }
         let leaf = record.leaf_run_id.clone().expect("the leaf run");
         let run = jobs.get_job_run(&leaf).unwrap().expect("the leaf record");
-        crate::app::run::write_run_state(
+        write_run_state(
             host.stored(),
             &leaf,
             &PipelineState::new(leaf.clone(), run.job_id.clone(), json!({})),
@@ -294,6 +298,7 @@ impl Leaf {
     /// The broker run the step runner builds for `activity` of the leaf.
     pub(super) fn run(&self, activity: &str) -> PluginBrokerRun {
         PluginBrokerRun {
+            envelope: orbit_engine::test_support::managed_run_envelope(&self.leaf, Some(TASK)),
             run_id: format!("{}-{activity}", self.leaf),
             job_run_id: Some(self.leaf.clone()),
             task_id: Some(TASK.into()),
@@ -370,7 +375,7 @@ impl Leaf {
         name: &str,
         input: Value,
     ) -> Result<Value, String> {
-        crate::runtime::plugin::broker::forward_call_with_status(
+        forward_call_with_status(
             broker.socket_path(),
             name,
             input,
@@ -379,10 +384,7 @@ impl Leaf {
             "cli",
         )
         .map_err(|error| match error {
-            crate::runtime::plugin::broker::ForwardCallError::BrokerAudit(error)
-            | crate::runtime::plugin::broker::ForwardCallError::CallerAudit(error) => {
-                error.to_string()
-            }
+            BrokerAudit(error) | CallerAudit(error) => error.to_string(),
         })
     }
 
@@ -526,7 +528,7 @@ fn a_claimed_leafs_final_recovery_reads_its_review_evidence_and_delivery_through
         "no delivery read is forwarded to the owner"
     );
 
-    let rows = crate::app::audit::list_audit_events(
+    let rows = list_audit_events(
         fixture.runtime.stored(),
         None,
         Some(GET.to_string()),
@@ -644,6 +646,7 @@ fn final_recovery_reads_nothing_of_another_task_or_workspace() {
             workspace: None,
             entry_point: EntryPoint::Cli,
             dry_run: false,
+            call_key: None,
         },
         std::process::id(),
         Arc::new(AtomicBool::new(false)),

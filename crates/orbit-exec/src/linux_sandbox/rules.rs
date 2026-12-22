@@ -1,12 +1,12 @@
 use orbit_common::OrbitError;
-use orbit_types::policy::{ResolvedFsProfile, WorkspaceWriteScope};
+use orbit_types::policy::{ResolvedFsProfile, WorkspaceWriteScope, render_glob_path};
 use regex::Regex;
 use std::collections::{BTreeMap, BTreeSet};
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-use super::write_grants::{compile_rule_regex, render_glob_path};
+use super::write_grants::compile_rule_regex;
 
 /// The existing paths each glob rule body matches, keyed by that body.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -296,7 +296,7 @@ pub(super) fn expand_each_rule<'a>(
             let mut canonical: Option<MatchTarget> = None;
             for (rule, regex, display_root) in &matchers {
                 if regex.is_match(&rendered)
-                    || regex.is_match(&render_glob_path(&display_root.join(relative)))
+                    || regex.is_match(&render_glob_path(&join_below(display_root, relative)))
                 {
                     let path = match &canonical {
                         Some(path) => path,
@@ -311,6 +311,71 @@ pub(super) fn expand_each_rule<'a>(
         }
     }
     Ok(matches)
+}
+
+/// Every existing path that a glob tail matches below a directory given as
+/// a path.
+///
+/// Each rule is a directory and a tail. The directory is never read as glob
+/// text: it is walked as the path it is, so a `*`, a `?`, a backslash or a
+/// byte that is not UTF-8 in its name is itself. The tail is in the profile
+/// grammar, starts with `/`, and is matched against each path below the
+/// directory, written from that directory with a leading `/`; the directory
+/// itself is the empty text. A directory that does not exist, or whose path
+/// crosses a non-directory, holds nothing to match. Rules that share a
+/// directory share one walk. A matched dangling link contributes its own
+/// entry, as in [`expand_rules`].
+pub(super) fn expand_beneath(rules: &[(PathBuf, String)]) -> Result<BTreeSet<PathBuf>, OrbitError> {
+    let mut by_directory: BTreeMap<&Path, Vec<Regex>> = BTreeMap::new();
+    for (directory, tail) in rules {
+        by_directory
+            .entry(directory)
+            .or_default()
+            .push(compile_rule_regex(tail)?);
+    }
+    let mut found = BTreeSet::new();
+    for (directory, matchers) in by_directory {
+        let root = match directory.canonicalize() {
+            Ok(root) => root,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
+                continue;
+            }
+            Err(error) => {
+                return Err(OrbitError::InvalidInput(format!(
+                    "glob search root `{}` must resolve canonically: {error}",
+                    directory.display()
+                )));
+            }
+        };
+        let mut candidates = Vec::new();
+        walk_paths(&root, &mut candidates)?;
+        for candidate in candidates {
+            let relative = candidate.strip_prefix(&root).map_err(|error| {
+                OrbitError::Execution(format!(
+                    "glob candidate `{}` must remain beneath search root `{}`: {error}",
+                    candidate.display(),
+                    root.display()
+                ))
+            })?;
+            let text = if relative.as_os_str().is_empty() {
+                String::new()
+            } else {
+                format!("/{}", render_glob_path(relative))
+            };
+            if matchers.iter().any(|regex| regex.is_match(&text)) {
+                found.insert(match match_target(&candidate)? {
+                    MatchTarget::Resolved(target) => target,
+                    MatchTarget::Dangling(_) => candidate,
+                });
+            }
+        }
+    }
+    Ok(found)
 }
 
 /// Resolve a glob match. Only a symlink whose target is missing (`NotFound`
@@ -334,6 +399,7 @@ fn match_target(candidate: &Path) -> Result<MatchTarget, OrbitError> {
 }
 
 fn static_prefix(rule: &str) -> PathBuf {
+    let rule = rule.strip_prefix('!').unwrap_or(rule);
     let wildcard = rule.find(['*', '?']).unwrap_or(rule.len());
     let literal = &rule[..wildcard];
     let boundary = literal.rfind('/').unwrap_or(0);
@@ -395,6 +461,16 @@ fn walk_children(root: &Path, out: &mut Vec<PathBuf>) -> Result<(), OrbitError> 
         }
     }
     Ok(())
+}
+
+/// `base` extended by `rest`. Joining an empty `rest` would add a trailing
+/// slash, which names a different path to a matcher and cannot name a file.
+pub(super) fn join_below(base: &Path, rest: &Path) -> PathBuf {
+    if rest.as_os_str().is_empty() {
+        base.to_path_buf()
+    } else {
+        base.join(rest)
+    }
 }
 
 pub(super) fn canonical_existing(path: &Path, label: &str) -> Result<PathBuf, OrbitError> {

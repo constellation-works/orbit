@@ -26,15 +26,18 @@
 //! that head must have passed (or the repository must confirm there are no
 //! required checks).
 
-use orbit_types::task::TaskDocumentKind;
-use orbit_types::workflow::{DeliveryRefusal, FailureActivityCheckpoint, FailureHandoffDecision};
+use orbit_types::workflow::{DeliveryRefusal, FailureActivityCheckpoint};
 
 use super::*;
+use crate::app::run::TaskPort;
+use crate::app::run::get_job_run_backend;
+use crate::app::run::read_run_state;
 use crate::app::task;
+use crate::app::task::FinalRecoveryOutcome;
 use crate::runtime::Host;
 use crate::runtime::Run;
 
-impl crate::app::run::TaskPort<'_> {
+impl TaskPort<'_> {
     /// Whether `task`'s newest `task_pr_pipeline` run is a conclusively stopped
     /// held completion-retry successor of `task.job_run_id` that kept the bound
     /// run's pipeline publication (through `pr_failure_handoff` or a review
@@ -63,17 +66,13 @@ impl crate::app::run::TaskPort<'_> {
         if super::published_owner::held_for_review_decision(&held) {
             return Ok(true);
         }
-        let Some(state) = crate::app::run::read_run_state(rt.stored(), &held.run_id)? else {
+        let Some(state) = read_run_state(rt.stored(), &held.run_id)? else {
             return Ok(false);
         };
         let Some(receipt) = state.failure_activity_checkpoint.as_ref() else {
             return Ok(false);
         };
-        let output = &receipt.output;
-        Ok(receipt.activity_name == "pr_failure_handoff"
-            && FailureHandoffDecision::from_output(output)
-                .is_some_and(FailureHandoffDecision::keeps_pipeline_publication)
-            && output.get("candidate_preserved").and_then(Value::as_bool) == Some(true))
+        Ok(receipt.keeps_pipeline_publication())
     }
 
     /// Operator guidance when `final_recovery` on `run_id` is raising a decision
@@ -94,7 +93,7 @@ impl crate::app::run::TaskPort<'_> {
         let Some(bound_id) = task.job_run_id.as_deref() else {
             return Ok(None);
         };
-        let Some(run) = crate::app::run::get_job_run_backend(rt.stored(), run_id)? else {
+        let Some(run) = get_job_run_backend(rt.stored(), run_id)? else {
             return Ok(None);
         };
         if run.state == JobRunState::Held {
@@ -107,7 +106,7 @@ impl crate::app::run::TaskPort<'_> {
                     .flatten()
                     .is_some();
             let code = run.steps.last().and_then(|step| step.error_code.as_deref());
-            let local_repair = crate::app::run::read_run_state(rt.stored(), run_id)?
+            let local_repair = read_run_state(rt.stored(), run_id)?
                 .and_then(|state| super::publication::recorded_unpublished_completion_head(&state))
                 .map(|head| format!(" (holding unpublished local repair `{head}`)"))
                 .unwrap_or_default();
@@ -147,7 +146,7 @@ impl crate::app::run::TaskPort<'_> {
         }
         if run.state == JobRunState::Running && bound_id != run_id {
             let same_owner = run.retry_source_run_id.is_some()
-                && crate::app::run::read_run_state(rt.stored(), run_id)?.is_some_and(|state| {
+                && read_run_state(rt.stored(), run_id)?.is_some_and(|state| {
                     state
                         .pipeline
                         .get("worktree")
@@ -197,24 +196,23 @@ pub(crate) fn escalated_publication_local_gate_with(
     // out-of-run auto-fix whose re-review rejected and raised a decision)
     // follows the bound publisher, the task remains bound to `bound_id` while
     // the held successor owns the newest state and any unpublished local repair.
-    let (source_id, source, lineage, discard_since) = match crate::app::run::TaskPort(rt)
-        .held_review_decision_completion_retry(task, &bound_id)?
-    {
-        Some((retry_id, retry, lineage)) => {
-            super::published_owner::owner_source_identity_with(
-                rt.stored(),
-                &retry,
-                task,
-                observational,
-            )?;
-            let since = bound_source.created_at.min(retry.created_at);
-            (retry_id, retry, Some(lineage), since)
-        }
-        None => {
-            let since = bound_source.created_at;
-            (bound_id, bound_source, None, since)
-        }
-    };
+    let (source_id, source, lineage, discard_since) =
+        match TaskPort(rt).held_review_decision_completion_retry(task, &bound_id)? {
+            Some((retry_id, retry, lineage)) => {
+                super::published_owner::owner_source_identity_with(
+                    rt.stored(),
+                    &retry,
+                    task,
+                    observational,
+                )?;
+                let since = bound_source.created_at.min(retry.created_at);
+                (retry_id, retry, Some(lineage), since)
+            }
+            None => {
+                let since = bound_source.created_at;
+                (bound_id, bound_source, None, since)
+            }
+        };
     super::published_owner::require_stopped_published_requeue_source(&source)?;
     let loaded_entries;
     let entries = match history {
@@ -231,7 +229,7 @@ pub(crate) fn escalated_publication_local_gate_with(
         return Err(refuse("an operator discarded this run's candidate"));
     }
     require_current_requeue_source(rt.stored(), task, &source, &source_id, entries)?;
-    let state = crate::app::run::read_run_state(rt.stored(), &source_id)?
+    let state = read_run_state(rt.stored(), &source_id)?
         .ok_or_else(|| refuse("source checkpoints missing"))?;
     // A failed run's failure handoff keeps its pull request with a receipt.
     // A run final recovery settled with a publication-preserving requeue
@@ -242,7 +240,7 @@ pub(crate) fn escalated_publication_local_gate_with(
         && state.failure_activity_checkpoint.is_none()
         && super::published_owner::final_recovery_preserved_publication(&source_id, entries)
         && task::recorded_final_recovery(rt.stored(), &task.id, &source_id)?
-            == Some(crate::app::task::FinalRecoveryOutcome::Requeued);
+            == Some(FinalRecoveryOutcome::Requeued);
     if source.state == JobRunState::Failed && !preserved_by_final_recovery {
         let receipt = state.failure_activity_checkpoint.as_ref().ok_or_else(|| {
             refuse("the run's failure handoff recorded no receipt keeping its pull request")
@@ -265,18 +263,9 @@ pub(crate) fn escalated_publication_local_gate_with(
             task::get_task(rt.stored(), &task.id)?
         };
         if stored.spec_digest() != task.spec_digest()
-            || entries.iter().any(|entry| {
-                entry.at >= discard_since
-                    && entry.updated_documents().is_some_and(|documents| {
-                        documents.iter().any(|document| {
-                            matches!(
-                                document,
-                                TaskDocumentKind::Description
-                                    | TaskDocumentKind::AcceptanceCriteria
-                            )
-                        })
-                    })
-            })
+            || entries
+                .iter()
+                .any(|entry| entry.at >= discard_since && entry.specification_edited())
         {
             return Err(refuse(format!(
                 "the task specification changed after run `{source_id}` started, so its \
@@ -302,9 +291,7 @@ pub(crate) fn escalated_publication_requeue_record_with(
             |error| {
                 with_held_source_repair_route(task, error, || {
                     let bound_id = task.job_run_id.as_deref()?;
-                    let held = crate::app::run::TaskPort(rt)
-                        .newest_held_delivery_run(task)
-                        .ok()??;
+                    let held = TaskPort(rt).newest_held_delivery_run(task).ok()??;
                     (held.run_id == bound_id
                         || held_completion_retry_lineage(rt.stored(), &held, task, Some(bound_id))
                             .is_ok_and(|lineage| lineage.is_some()))
@@ -458,10 +445,7 @@ fn validate_failure_handoff_receipt(
     task: &Task,
 ) -> Result<(), OrbitError> {
     let output = &receipt.output;
-    if receipt.activity_name != "pr_failure_handoff"
-        || !FailureHandoffDecision::from_output(output)
-            .is_some_and(FailureHandoffDecision::keeps_pipeline_publication)
-        || output.get("candidate_preserved").and_then(Value::as_bool) != Some(true)
+    if !receipt.keeps_pipeline_publication()
         || field(output, "failed_step_id")? != receipt.failed_step_id
     {
         return Err(refuse(

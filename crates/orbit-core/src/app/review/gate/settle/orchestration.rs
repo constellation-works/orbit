@@ -17,7 +17,13 @@ use std::time::Duration;
 
 use super::model::Settled;
 use super::{candidate, output, publication};
+use crate::app::review;
+use crate::app::review::CargoOwners;
 use crate::app::review::REVIEW_AUDIT;
+use crate::app::review::evidence::EvidenceCarry;
+use crate::app::review::evidence::evidence_carry;
+use crate::app::review::evidence::evidence_only;
+use crate::app::review::evidence::linux_owner_question_requirements;
 use crate::app::review::gate::admit::reviewer_identity;
 use crate::app::review::gate::baseline;
 use crate::app::review::gate::context::GateContext;
@@ -30,6 +36,8 @@ use crate::app::review::gate::owed::{
 };
 use crate::app::review::gate::release::release_review_attempt;
 use crate::app::review::gate::required_check::required_check_deferrals;
+use crate::app::review::ledger::record_certificate;
+use crate::app::run::record_pipeline_audit;
 use crate::runtime::Run;
 
 /// Close the admitted attempt with an honest verdict.
@@ -132,7 +140,7 @@ pub(crate) fn review_gate_settle(
             Some(error.to_string()),
         ),
     };
-    crate::app::run::record_pipeline_audit(
+    record_pipeline_audit(
         runtime.stored(),
         REVIEW_AUDIT,
         Some(&context.run_id),
@@ -272,6 +280,7 @@ fn settle(
             &attempt.candidate.commit,
             attempt_id,
             &repair_author_label(&reviewer),
+            &runtime.base().pr_config().conventions.commit_emails,
         )?
         .ok_or_else(|| {
             OrbitError::Execution(format!(
@@ -381,14 +390,14 @@ fn settle(
         None => reviewed.head.clone(),
     };
     let carry = match context.task_ids.as_slice() {
-        [task_id] => crate::app::review::evidence::evidence_carry(
+        [task_id] => evidence_carry(
             runtime.stored(),
             task_id,
             &context.workspace_path,
             &reviewed.base,
             &final_candidate,
         )?,
-        _ => crate::app::review::evidence::EvidenceCarry::None,
+        _ => EvidenceCarry::None,
     };
     // Checks a host-evidence rule owes for what this candidate changed are
     // required whatever the reviewer reported.
@@ -424,10 +433,7 @@ fn settle(
             for synthesized in judgement.synthesized_bubblewrap_requirements(
                 &owed,
                 &reach,
-                &crate::app::review::CargoOwners::at(
-                    &context.workspace_path,
-                    &final_candidate.tree,
-                ),
+                &CargoOwners::at(&context.workspace_path, &final_candidate.tree),
             ) {
                 if !owed.iter().any(|required| {
                     required.artifact == synthesized.artifact
@@ -513,8 +519,7 @@ fn settle(
         &final_candidate.commit,
         repair.as_ref(),
     )?;
-    let owners =
-        crate::app::review::CargoOwners::at(&context.workspace_path, &final_candidate.tree);
+    let owners = CargoOwners::at(&context.workspace_path, &final_candidate.tree);
     judgement.reconcile_verdict(
         repair.as_ref(),
         &validation_scope,
@@ -544,7 +549,7 @@ fn settle(
         // minutes budget gates new starts, so an admitted reviewer that
         // overruns it still settles on its evidence.
         None => store.write(|tx| {
-            crate::app::review::ledger::settle(
+            review::ledger::settle(
                 tx,
                 &context.workspace_id,
                 &ReviewSettlement {
@@ -600,25 +605,14 @@ fn settle(
         resumed_hold_attempt: held.map(|(hold, _)| hold.attempt_id),
         issued_at: now,
     };
-    let owners = crate::app::review::CargoOwners::at(
-        &context.workspace_path,
-        &certificate.final_candidate.tree,
-    );
+    let owners = CargoOwners::at(&context.workspace_path, &certificate.final_candidate.tree);
     // An owner question is not evidence-only, so the first arm does not
     // take it. The second still records the Linux host tests it deferred
     // [ORB-29978]. Settlement then blocks; it does not await evidence.
-    let held_requirements = if crate::app::review::evidence::evidence_only(
-        &certificate,
-        &judgement.external_evidence,
-        &owners,
-    ) {
+    let held_requirements = if evidence_only(&certificate, &judgement.external_evidence, &owners) {
         Some(judgement.external_evidence)
     } else {
-        crate::app::review::evidence::linux_owner_question_requirements(
-            &certificate,
-            &judgement.external_evidence,
-            &owners,
-        )
+        linux_owner_question_requirements(&certificate, &judgement.external_evidence, &owners)
     };
     if let Some(requirements) = held_requirements {
         let mut hold = orbit_types::workflow::ReviewEvidenceHold {
@@ -656,9 +650,7 @@ fn settle(
             )?;
         }
     }
-    store.write(|tx| {
-        crate::app::review::ledger::record_certificate(tx, &context.workspace_id, &certificate)
-    })?;
+    store.write(|tx| record_certificate(tx, &context.workspace_id, &certificate))?;
     publication::publish_certificate(runtime, context, &certificate)?;
     if certificate.verdict.passed() {
         baseline::record_known_red(runtime.stored(), &context.task_ids, &certificate.known_red)?;

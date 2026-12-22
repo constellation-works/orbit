@@ -34,21 +34,19 @@ pub use action::take_failed_resident_action_key;
 pub(crate) use action::{
     ResidentActionTicket, action_rows, clear_failed_resident_action_key, close_resident_action,
 };
-pub(super) use action::{
-    already_done_reply, input_digest, latest_action_rows, ledger_resident_action,
-};
 pub(crate) use grant::admit_resident_cycle_call;
 pub(super) use grant::{refused, require_right, resident_task_update_audit, subject_of};
 #[cfg(unix)]
 pub(crate) use scope::live_cycle_home_grant;
-pub(super) use scope::{
-    ResidentCall, canonical_workspace_ids, grant_covers_workspace, live_cycle_home_grant_local,
-    resident_cycle_home_target, resident_workspace_ids,
-};
 pub(crate) use scope::{
     ResidentCallAdmission, ResidentCallClass, is_live_resident_cycle_run,
-    resident_cycle_attention_scope, resident_cycle_drain_status_allowed,
-    resident_workspace_is_local, resident_write_workspace,
+    open_resident_write_destination, resident_cycle_attention_scope,
+    resident_cycle_drain_status_allowed, resident_workspace_is_local,
+    resolve_resident_write_destination,
+};
+pub(super) use scope::{
+    canonical_workspace_ids, grant_covers_workspace, live_cycle_home_grant_local,
+    resident_workspace_ids,
 };
 
 #[cfg(feature = "test-support")]

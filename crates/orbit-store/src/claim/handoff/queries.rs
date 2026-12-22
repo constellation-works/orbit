@@ -49,6 +49,18 @@ impl TaskCoordination {
             .transpose()
     }
 
+    /// [`Self::find_accepted_handoff`] without entering the commit boundary,
+    /// so it never recovers a pending commit. For reports that write nothing.
+    pub fn observe_accepted_handoff(
+        &self,
+        claim_id: &str,
+    ) -> Result<Option<AcceptedHandoff>, OrbitError> {
+        self.boundary
+            .task_coordination_row(HANDOFF, claim_id)?
+            .map(|r| decode(&r.payload_json))
+            .transpose()
+    }
+
     /// The certificate an accepted before-PR handoff carries, read back
     /// through the digest the handoff pinned, or `None` for a handoff that
     /// carries no before-PR review [ORB-13895].

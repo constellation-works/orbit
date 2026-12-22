@@ -69,7 +69,7 @@ The top-level `hosts:` key was removed. Delete it from the definition; files tha
 
 ### State triggers
 
-A state trigger watches for members of its `kind` (tasks, resident mandates or warn notices), waits out a debounce and starts the job that `kind` names. Only `owner_machine` evaluates it.
+A state trigger watches for members of its `kind` (tasks, open decision requests, resident mandates or warn notices), waits out a debounce and starts the job that `kind` names. Only `owner_machine` evaluates it.
 
 | Field | Meaning |
 |---|---|
@@ -89,16 +89,18 @@ A state trigger watches for members of its `kind` (tasks, resident mandates or w
 |---|---|---|
 | `preparation_eligible` | `job:task_pilot_pipeline` | Proposed or backlog tasks that need a task-pilot assessment. |
 | `resident_due` | `job:resident_cycle_pipeline` | Resident mandates that are due. `batch_size` is optional; if set it must be 1, and omitted it admits one mandate per cycle. |
-| `decision_requested` | `job:decision_request_pipeline` (not shipped) | Tasks with an open decision request that has not been notified. |
+| `decision_requested` | `job:decision_request_pipeline` (not shipped) | Open decision requests Orbit has not recorded as notified. One member per request; none while the decision channel is off. |
 | `act_requested` | `job:act_council_pipeline` | Open act requests the host's `[acts]` table lets a council approve. One member per request; none while `acts.machine_approval` is `off`. `batch_size` must be 1. |
 | `notice_standing` | `job:notice_standing_pipeline` (not shipped) | Warn notices that an operator did not post and that have stood for `decision_channel.notice_after`. One member per notice. |
 | `finding_unverified`, `pilot_warnings_held`, `block_escalated`, `execution_failed` | Retired | An old file still loads, and the routine is skipped as retired. |
 
-`decision_requested` is implemented: a routine of this kind observes each open decision request while the decision channel is on, and nothing while it is off. Its target, `job:decision_request_pipeline`, is not shipped. That name belongs to the notification job the decision channel's transport plugin will ship in a later release.
+`decision_requested` is implemented: while the decision channel is on, a routine of this kind observes each open decision request as its own member keyed by its request ID, so simultaneous open requests on one task (for example, multiple plugin subjects on one task or holder) are queued, notified, retried and retired independently. Observation covers every open request on a task in `blocked`, `backlog`, `proposed` or `review`, plus any open `plugin_request` on any other open task (such as a `someday` plugin holder or an `in-progress` task); non-plugin requests outside those four statuses stay unobserved. While the decision channel is off, the routine observes and retains no members. Its target, `job:decision_request_pipeline`, is not shipped. That name belongs to the notification job the decision channel's transport plugin will ship in a later release.
 
 Until then, in a workspace whose job catalog has no job of that name, a routine with this kind fails to load with `no such job in its catalog`. It is not reported as retired, and it never runs.
 
 A workspace that defines a job with that name in its own catalog makes the routine load; the job's steps are then the workspace's own.
+
+Orbit treats a successful run as evidence that each open request in the batch was notified. A failed run may have sent a notification before a later step failed; Orbit has no delivery receipt, so it retries still-open requests within the routine's budget. A workspace transport that needs duplicate suppression can use each request's stable ID. Before another attempt, Orbit checks each request's state again and retires any request that is no longer open, such as when it has been answered, superseded, expired or withdrawn; assessing, retrying or retiring one request leaves other open requests on the same task intact.
 
 `notice_standing` is implemented: a routine of this kind observes each warn notice that has stood for `decision_channel.notice_after` (default `60m`; `off` observes none). Its target, `job:notice_standing_pipeline`, is not shipped. That name belongs to the notification job the decision channel's transport plugin will ship in a later release.
 
@@ -113,7 +115,7 @@ A routine that targets a removed job is also skipped as retired. `orbit workspac
 | Field | Default | Meaning |
 |---|---|---|
 | `eligibility.statuses` | `[proposed, backlog]` | A non-empty subset of those two. |
-| `eligibility.exclude_tags` | `[no-diff-expected, no-diff-needed, no-pilot]` | Tasks with any of these tags are skipped. |
+| `eligibility.exclude_tags` | `[no-pilot]` | Tasks with any of these tags are skipped. The seeded `task_pilot` routine explicitly lists `[no-diff-expected, no-diff-needed, no-pilot]`; a custom preparation routine that omits `exclude_tags` excludes only `no-pilot`, so it still pilots `no-diff-expected` and its alias `no-diff-needed` unless it lists them. |
 | `eligibility.require_tags` | `[]` | Tags a task must carry. A tag cannot be both required and excluded. |
 | `eligibility.task_types` | `[]` | Task types to admit. Empty admits every type. |
 | `freshness.material_fields` | Config value | A non-empty list from `title`, `description`, `criteria`, `plan`, `selectors`, `tags`, `crew`, `tools`, `type`, `complexity`, `relations`, `dependencies` and `instructions`. |

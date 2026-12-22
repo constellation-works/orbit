@@ -10,9 +10,45 @@
 
 At the prepare activity boundary an omitted optional `base_branch` binds as an empty
 string. Prepare treats omitted or empty as the registered workspace base branch,
-else `workflow.base_branch`, fetches that landing branch and pins one
-`source_revision`, preserving primary HEAD, index, dirty and untracked files. Manual
-preparation without a pinned source stops on remote failure.
+else `workflow.base_branch`, and pins one `source_revision`, preserving primary
+HEAD, index, dirty and untracked files.
+
+A supplied non-empty `source_revision` (a full hexadecimal object ID that
+resolves to a commit; names and abbreviations are refused) resolves directly to
+its canonical commit ID, peeling an annotated tag, and inspection receives that
+commit. It skips the explicit base-branch refresh from `origin`.
+
+Without one and with an `origin` remote, prepare fetches that landing branch from origin and pins
+the commit that run's own fetch read, reported as `origin/<base>`; a remote
+failure stops manual preparation without a pinned source. Without an `origin`
+remote it resolves `refs/heads/<base>`, likewise skipping the explicit
+base-branch refresh.
+
+On either skip-refresh route, a locally present commit resolves without remote
+contact. In a partial clone, however, Git may still lazily fetch objects that
+preparation actually reads directly (such as an absent commit or pinned
+instruction blobs) from a configured promisor remote—including one named other
+than `origin`—or fail offline.
+
+The inspection checkout is a full-ancestry copy fetched with lazy fetching
+disabled, so an object missing in the source (such as an unread blob) fails that
+copy as a retryable inspection error even with a reachable promisor; reading it
+in the source first hydrates it.
+
+The source must already contain every ancestor of the pinned revision. When
+that history cannot be materialized, inspection refuses to start the provider.
+
+The refusal names the missing history and tells the operator to retry from a
+complete source that contains the full history of the pin.
+
+A zero exit from the copy is not proof the history arrived. Git can reject a
+shallow root, leave the tip detached and clean, and still fail to traverse
+the pin's parents. Use a source with complete ancestry, then run the pilot
+again.
+
+The local remote-tracking ref `refs/remotes/origin/<base>` is advanced only
+best-effort, so it may differ from that pin or be absent. The prepared
+`source_revision` identifies the inspected commit, not that ref.
 
 State-triggered preparation best-effort fetches once during evaluation and pins
 origin, keeping a local branch already ahead of origin; on fetch failure it uses the

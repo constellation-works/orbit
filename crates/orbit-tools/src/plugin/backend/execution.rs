@@ -30,13 +30,28 @@ impl PluginBackendSpec {
         self.config.rendered_values()
     }
 
-    pub(crate) fn template_vars(&self, workspace_root: Option<&Path>) -> PluginTemplateVars {
-        PluginTemplateVars {
-            workspace: workspace_root.map(|path| path.to_string_lossy().into_owned()),
+    pub(crate) fn template_vars(
+        &self,
+        workspace_root: Option<&Path>,
+    ) -> Result<PluginTemplateVars, PluginManifestError> {
+        // A template value is text, so a root that text cannot name exactly is
+        // refused rather than rendered.
+        let workspace = workspace_root
+            .map(|path| {
+                path.to_str().map(str::to_owned).ok_or_else(|| {
+                    PluginManifestError::new(
+                        "{{workspace}}",
+                        format!("workspace root `{}` is not valid UTF-8", path.display()),
+                    )
+                })
+            })
+            .transpose()?;
+        Ok(PluginTemplateVars {
+            workspace,
             plugin_root: self.plugin_root.to_string_lossy().into_owned(),
             plugin_state: self.state_dir.to_string_lossy().into_owned(),
             config: self.config.rendered_values(),
-        }
+        })
     }
 
     /// The manifest's `fs.write_files` entries rendered for a call made from
@@ -47,7 +62,7 @@ impl PluginBackendSpec {
         &self,
         workspace_root: Option<&Path>,
     ) -> Result<Vec<PathBuf>, OrbitError> {
-        let vars = self.template_vars(workspace_root);
+        let vars = self.template_vars(workspace_root).map_err(plugin_refusal)?;
         Ok(render_fs_roots(self, &vars)
             .map_err(plugin_refusal)?
             .write_files)
@@ -103,7 +118,7 @@ impl PluginBackendSpec {
         _process_env: &orbit_common::Env,
         workspace_root: Option<&Path>,
     ) -> Result<PluginSandboxProfile, OrbitError> {
-        let vars = self.template_vars(workspace_root);
+        let vars = self.template_vars(workspace_root).map_err(plugin_refusal)?;
         let roots = render_fs_roots(self, &vars).map_err(plugin_refusal)?;
         // The operator's roots, rendered under the manifest's own rule. They
         // narrow both lists: one `--grant fs=<roots>` scopes reads and writes
@@ -216,7 +231,7 @@ impl PluginBackendSpec {
                 )));
             }
         }
-        let mut write: Vec<PathBuf> = scoped_write.into_iter().map(|root| root.path).collect();
+        let write: Vec<PathBuf> = scoped_write.into_iter().map(|root| root.path).collect();
         // Each manifest file resolves to the physical file the kernel will
         // check: itself, or the in-workspace target of a final symlink.
         let manifest_write_files = scoped_files
@@ -236,22 +251,12 @@ impl PluginBackendSpec {
                 write_files.push(file.granted.clone());
             }
         }
-        // The write directories the *host itself* adds for a grant, as opposed
-        // to the ones the manifest asked for above. They are also exactly the
-        // `orbit_tools` half of the materialization roots below: one list
-        // decides both, so an entry added to either inventory is granted and
-        // creatable in the same edit and can never again be granted-but-absent
-        // — the drift that reddened CI four times [ORB-12872].
-        let mut host_write_dirs = Vec::new();
         if self.granted(PluginGrant::OrbitTools) {
-            // The callback runs `orbit tool run` in the child: its own
-            // governance, allowlist and audit decide what that call may do,
-            // but it cannot run at all without reading Orbit's roots and
-            // appending to Orbit's stores. Those are two different sets. The
-            // roots are granted read-only and the stores are named one by
-            // one, so holding `orbit_tools` no longer carries the right to
-            // rewrite the binary the scheduler runs unconfined, the recorded
-            // plugin installs, or the MCP authorization ceiling [ORB-12777].
+            // The callback's nested `orbit` reads Orbit's roots to resolve
+            // its workspace, registry and session, and hands the call to the
+            // host that spawned the backend, which runs it and writes every
+            // store. So the grant opens the roots for reading and nothing
+            // beneath them for writing: no store, log, lock or sidecar.
             read.push(self.global_root.clone());
             // Its own witness, and no other plugin's: the nested `orbit tool
             // run` verifies the grants recorded for this plugin before it
@@ -262,21 +267,8 @@ impl PluginBackendSpec {
                 self.global_root
                     .join(plugin_grant_witness_relative(&self.provenance.name)),
             );
-            for relative in ORBIT_TOOLS_GLOBAL_WRITE_DIRS {
-                host_write_dirs.push(self.global_root.join(relative));
-            }
-            for relative in ORBIT_TOOLS_GLOBAL_WRITE_FILES {
-                write_files.push(self.global_root.join(relative));
-            }
             if let Some(workspace_root) = workspace_root {
-                let workspace_orbit = workspace_root.join(".orbit");
-                for relative in ORBIT_TOOLS_WORKSPACE_WRITE_DIRS {
-                    host_write_dirs.push(workspace_orbit.join(relative));
-                }
-                for relative in ORBIT_TOOLS_WORKSPACE_WRITE_FILES {
-                    write_files.push(workspace_orbit.join(relative));
-                }
-                read.push(workspace_orbit);
+                read.push(workspace_root.join(".orbit"));
             }
             // Before it opens anything, the nested `orbit` reads the product
             // marker in every physical ancestor of its roots. An ancestor
@@ -293,7 +285,6 @@ impl PluginBackendSpec {
                 }
             }
         }
-        write.extend(host_write_dirs.iter().cloned());
         let network = if self.granted(PluginGrant::Network) {
             self.permissions.network
         } else {
@@ -309,16 +300,13 @@ impl PluginBackendSpec {
             write_files,
             manifest_write_files,
             // The whole host-materialized prefix set, stated once: the
-            // selected workspace, this plugin's own state tree, and every
-            // directory the host itself put in `write` just above. Nothing
-            // here is a wider tree than the grant it serves — in particular
-            // the global root's `state/` is *not* a prefix, only the two
-            // named stores under it are.
+            // selected workspace and this plugin's own state tree. Nothing
+            // here is a wider tree than the grant it serves, and nothing
+            // under the global root but that state tree is a prefix.
             materialization_roots: workspace_root
                 .into_iter()
                 .map(Path::to_path_buf)
                 .chain(std::iter::once(self.state_dir.clone()))
-                .chain(host_write_dirs)
                 .collect(),
             network,
             caller_read_exclusions: Vec::new(),
@@ -329,6 +317,101 @@ impl PluginBackendSpec {
             callback_fd: None,
             host_route_fd: None,
         })
+    }
+
+    /// Bound what the plugin may spawn by who chose the call (§4.3).
+    ///
+    /// For an agent or unattested caller, a context that restricts programs
+    /// (an activity-scoped run) bounds it: every program the manifest declares
+    /// must be on the caller's list, checked through the same gate
+    /// `proc.spawn` uses. A deterministic step has no agent to bound, so the
+    /// operator's grant does instead (`Self::enforce_granted_programs`).
+    pub(crate) fn enforce_programs(
+        &self,
+        ctx: &ToolContext,
+        tool_name: &str,
+    ) -> Result<(), OrbitError> {
+        match &ctx.caller {
+            ToolCaller::Agent => {
+                for program in &self.programs {
+                    enforce_program_allowlist(ctx, tool_name, program)?;
+                }
+                Ok(())
+            }
+            ToolCaller::DeterministicStep(step) => self.enforce_granted_programs(step, tool_name),
+        }
+    }
+
+    /// Every declared program must be granted: recorded at consent, still
+    /// the executable recorded there, recorded identically in the witness the
+    /// dispatcher re-read for this call, and on the step activity's own
+    /// allowlist when it declares one [ORB-13270].
+    fn enforce_granted_programs(
+        &self,
+        step: &DeterministicStepPrograms,
+        tool_name: &str,
+    ) -> Result<(), OrbitError> {
+        let plugin = &self.provenance.name;
+        for program in self.programs.iter().map(String::as_str) {
+            let refuse = |reason: &str| {
+                tracing::warn!(
+                    target: "orbit.policy.deny",
+                    tool = tool_name,
+                    path = program,
+                    profile = "plugin.requires.programs",
+                    matched_rule = reason,
+                );
+                Err(OrbitError::PolicyDenied(format!(
+                    "program '{program}' is not granted to plugin '{plugin}' for a deterministic \
+                     step: {reason}"
+                )))
+            };
+            let followed = self.followed_programs.get(program);
+            if followed.is_none()
+                && let Some(problem) = super::programs::program_status(
+                    program,
+                    &self.program_paths,
+                    &self.global_root,
+                    &self.state_dir,
+                )
+                .problem
+            {
+                return refuse(&format!(
+                    "{problem}; re-run `orbit plugin enable {plugin}` where it resolves"
+                ));
+            }
+            let witnessed = match &step.witnessed {
+                Some(grant) if grant.plugin == *plugin => match &grant.programs {
+                    Ok(programs) => programs,
+                    Err(reason) => return refuse(reason),
+                },
+                Some(_) | None => {
+                    return refuse("no grant was verified for this call");
+                }
+            };
+            let agrees = witnessed.followed_programs.get(program) == followed
+                && match followed {
+                    Some(_) => witnessed.programs.contains_key(program),
+                    None => witnessed.programs.get(program) == self.program_paths.get(program),
+                };
+            if !agrees {
+                return refuse(&format!(
+                    "the grant recorded now differs from the one this plugin was loaded with; \
+                     re-run `orbit plugin enable {plugin}` to consent to the current one"
+                ));
+            }
+            if let Some(allowed) = &step.activity_allowed_programs
+                && !allowed.iter().any(|entry| entry == program)
+            {
+                let listed = if allowed.is_empty() {
+                    "<no allowed programs>".to_string()
+                } else {
+                    allowed.join(", ")
+                };
+                return refuse(&format!("the step's activity allows only [{listed}]"));
+            }
+        }
+        Ok(())
     }
 
     /// Whether `path` resolves at or beneath a denied tree without resolving
@@ -367,8 +450,10 @@ impl PluginBackendSpec {
         if !self.granted(PluginGrant::Fs) {
             return Vec::new();
         }
-        let vars = self.template_vars(workspace_root);
         let Some(declared) = self.grants.fs_roots() else {
+            return Vec::new();
+        };
+        let Ok(vars) = self.template_vars(workspace_root) else {
             return Vec::new();
         };
         let (Ok(roots), Ok(granted)) = (
@@ -563,97 +648,6 @@ impl PluginBackendSpec {
                     .as_ref()
                     .is_some_and(|policy| policy.denies(name))
         })
-    }
-
-    /// Bound what the plugin may spawn by who chose the call (§4.3).
-    ///
-    /// For an agent or unattested caller, a context that restricts programs
-    /// (an activity-scoped run) bounds it: every program the manifest declares
-    /// must be on the caller's list, checked through the same gate
-    /// `proc.spawn` uses. A deterministic step has no agent to bound, so the
-    /// operator's grant does instead (`Self::enforce_granted_programs`).
-    pub fn enforce_programs(&self, ctx: &ToolContext, tool_name: &str) -> Result<(), OrbitError> {
-        match &ctx.caller {
-            ToolCaller::Agent => {
-                for program in &self.programs {
-                    enforce_program_allowlist(ctx, tool_name, program)?;
-                }
-                Ok(())
-            }
-            ToolCaller::DeterministicStep(step) => self.enforce_granted_programs(step, tool_name),
-        }
-    }
-
-    /// Every declared program must be granted: recorded at consent, still
-    /// the executable recorded there, recorded identically in the witness the
-    /// dispatcher re-read for this call, and on the step activity's own
-    /// allowlist when it declares one [ORB-13270].
-    fn enforce_granted_programs(
-        &self,
-        step: &DeterministicStepPrograms,
-        tool_name: &str,
-    ) -> Result<(), OrbitError> {
-        let plugin = &self.provenance.name;
-        for program in self.programs.iter().map(String::as_str) {
-            let refuse = |reason: &str| {
-                tracing::warn!(
-                    target: "orbit.policy.deny",
-                    tool = tool_name,
-                    path = program,
-                    profile = "plugin.requires.programs",
-                    matched_rule = reason,
-                );
-                Err(OrbitError::PolicyDenied(format!(
-                    "program '{program}' is not granted to plugin '{plugin}' for a deterministic \
-                     step: {reason}"
-                )))
-            };
-            let followed = self.followed_programs.get(program);
-            if followed.is_none()
-                && let Some(problem) = super::programs::program_status(
-                    program,
-                    &self.program_paths,
-                    &self.global_root,
-                    &self.state_dir,
-                )
-                .problem
-            {
-                return refuse(&format!(
-                    "{problem}; re-run `orbit plugin enable {plugin}` where it resolves"
-                ));
-            }
-            let witnessed = match &step.witnessed {
-                Some(grant) if grant.plugin == *plugin => match &grant.programs {
-                    Ok(programs) => programs,
-                    Err(reason) => return refuse(reason),
-                },
-                Some(_) | None => {
-                    return refuse("no grant was verified for this call");
-                }
-            };
-            let agrees = witnessed.followed_programs.get(program) == followed
-                && match followed {
-                    Some(_) => witnessed.programs.contains_key(program),
-                    None => witnessed.programs.get(program) == self.program_paths.get(program),
-                };
-            if !agrees {
-                return refuse(&format!(
-                    "the grant recorded now differs from the one this plugin was loaded with; \
-                     re-run `orbit plugin enable {plugin}` to consent to the current one"
-                ));
-            }
-            if let Some(allowed) = &step.activity_allowed_programs
-                && !allowed.iter().any(|entry| entry == program)
-            {
-                let listed = if allowed.is_empty() {
-                    "<no allowed programs>".to_string()
-                } else {
-                    allowed.join(", ")
-                };
-                return refuse(&format!("the step's activity allows only [{listed}]"));
-            }
-        }
-        Ok(())
     }
 }
 

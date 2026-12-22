@@ -115,7 +115,8 @@ fn a_history_read_settles_an_interrupted_commit_or_write_first() {
         .bundle_store
         .bundle_path(&task_id)
         .expect("bundle path");
-    let guard = PendingWriteGuard::begin(&bundle_dir).expect("begin write");
+    let guard = PendingWriteGuard::begin(&bundle_dir, &task_id, &owner.boundary.store)
+        .expect("begin write");
     // Whole, valid rows: only the write's record says they are not committed.
     let events = bundle_dir.join(TASK_EVENTS_FILE_NAME);
     let last_event = std::fs::read_to_string(&events)

@@ -810,6 +810,12 @@ fn retry_native_handoff(base_update: bool, already_merged: bool, stop: bool) {
         landing::landing_attempts(owner.stored()).unwrap()[0],
         stopped
     );
+    // Drive the retry in process while its substitute worker stays alive.
+    // An early exit would let the supervisor stop the run before the merge.
+    let mut worker = crate::worker_fixture::install_owned_workers(
+        &owner.base().global_root().join("release-landing-retry"),
+        reviewed.repo.clone(),
+    );
     let submitted = orbit_core::test_support::EngineHost::new(owner)
         .run_tool_with_context(
             "orbit.task.retry_handoff",
@@ -857,8 +863,9 @@ fn retry_native_handoff(base_update: bool, already_merged: bool, stop: bool) {
         )
         .unwrap();
     }
+    let run_id = submitted["run_id"].as_str().expect("landing retry run");
     let result = orbit_engine::execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(owner),
+        &orbit_core::test_support::EngineHost::new(owner).with_run_id(run_id),
         "handoff_land",
         &json!({}),
         &json!({"handoff_id":accepted.handoff_id,"run_id":submitted["run_id"]}),
@@ -927,6 +934,7 @@ fn retry_native_handoff(base_update: bool, already_merged: bool, stop: bool) {
         Some(reviewed.certificate.clone()),
         "the original native certificate is never copied onto the provider head"
     );
+    worker.release_and_wait(&[run_id.to_owned()]);
     if !already_merged {
         assert_eq!(
             std::fs::read_to_string(reviewed.repo.parent().unwrap().join("forge/mutations"))

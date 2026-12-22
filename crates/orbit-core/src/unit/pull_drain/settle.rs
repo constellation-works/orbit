@@ -64,9 +64,11 @@ use super::drain::{
     recorded_base_no_longer_red,
 };
 use crate::app::gc;
+use crate::app::run::reconcile_stale_job_run;
 use crate::app::run::{PULL_DRAIN_JOB, PullSettlementEntry, PullSettlementOutcome};
 use crate::runtime::Run;
 use crate::runtime::Stored;
+use crate::unit::distributed::claimed_review_carry;
 use crate::unit::distributed::{PendingPullSettlements, is_owner_transport_failure};
 
 /// Why a settle-only pass releases unlaunched work no live drain carries.
@@ -118,10 +120,7 @@ pub(super) fn record_claimed_leaf_settlement(
     let settlement = leaf_failure_settlement(&record, &run, diagnostic, state.as_ref(), &|hold| {
         recorded_base_no_longer_red(rt, repo, hold)
     });
-    let settlement = attach_claimed_review(
-        settlement,
-        crate::unit::distributed::claimed_review_carry(rt.stored(), run_id),
-    );
+    let settlement = attach_claimed_review(settlement, claimed_review_carry(rt.stored(), run_id));
     let settlement = attach_leaf_attribution(settlement, Some(&run), diagnostic);
     match jobs.mutate_local_pull(
         &record.destination,
@@ -294,7 +293,7 @@ pub(super) fn reconcile_orphaned_claimed_leaves(rt: &Run, destination: &PullDest
                 continue;
             }
         };
-        if let Err(error) = crate::app::run::reconcile_stale_job_run(rt, &run) {
+        if let Err(error) = reconcile_stale_job_run(rt, &run) {
             tracing::warn!(
                 target: "orbit.core.pull",
                 leaf,
@@ -529,8 +528,7 @@ fn carry_settlements_scoped(
     };
     let peer = rt.follower_pull_peer(transport);
     let launcher = rt.bound_leaf_launcher();
-    let claimed_review =
-        |run_id: &str| crate::unit::distributed::claimed_review_carry(rt.stored(), run_id);
+    let claimed_review = |run_id: &str| claimed_review_carry(rt.stored(), run_id);
     let drain = PullDrain {
         jobs: rt.stored().stores().jobs(),
         peer: peer.as_ref(),

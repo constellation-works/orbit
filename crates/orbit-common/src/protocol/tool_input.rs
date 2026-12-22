@@ -3,23 +3,12 @@ use serde_json::Value;
 
 use crate::{OrbitError, text};
 
-/// Top-level key carrying consensus justification (`reason`, `evidence`,
-/// `undo`) on a resident write call. Stripped before operational input
-/// digesting and tool execution.
-pub const TOOL_INPUT_CONSENSUS_KEY: &str = "consensus";
-
 /// Top-level keys that are transport/session wrappers, not tool arguments.
 ///
-/// MCP `_meta`, the workspace routing selector and the resident `consensus`
-/// envelope may appear beside the advertised parameters. They stay allowed
-/// even when the tool's JSON Schema sets `additionalProperties: false` on the
-/// argument object.
-pub const TOOL_INPUT_TRANSPORT_WRAPPER_KEYS: &[&str] = &[
-    "_meta",
-    "workspace",
-    "task_list_compact",
-    TOOL_INPUT_CONSENSUS_KEY,
-];
+/// MCP `_meta` and the workspace routing selector may appear beside the
+/// advertised parameters. They stay allowed even when the tool's JSON Schema
+/// sets `additionalProperties: false` on the argument object.
+pub const TOOL_INPUT_TRANSPORT_WRAPPER_KEYS: &[&str] = &["_meta", "workspace", "task_list_compact"];
 
 /// Top-level attribution keys the tool boundary reads for every Orbit builtin.
 ///
@@ -148,7 +137,7 @@ pub(crate) fn suggest_tool_field<'a>(unknown: &str, allowed: &[&'a str]) -> Opti
 fn synonym_tool_fields(unknown: &str) -> &'static [&'static str] {
     match unknown {
         "task" => &["task_id", "task_ids", "id"],
-        "task_id" => &["id", "task", "linked_task"],
+        "task_id" => &["id", "task", "linked_task", "subject"],
         "q" => &["query"],
         "run_id" => &["run", "run_ids", "id"],
         "timeout_secs" => &["timeout_seconds"],
@@ -161,6 +150,7 @@ fn synonym_tool_fields(unknown: &str) -> &'static [&'static str] {
         "content" | "file" | "file_path" | "src" => &["source_path"],
         "name" => &["path"],
         "ref" => &["branch"],
+        "pr" | "pr_number" => &["number"],
         _ => &[],
     }
 }

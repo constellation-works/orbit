@@ -235,9 +235,11 @@ fn pr_merge_reviewed(
         }
         result => result?,
     };
-    let response: Value = serde_json::from_str(&result.stdout).map_err(|error| {
-        OrbitError::Execution(format!("reviewed PR merge returned invalid JSON: {error}"))
-    })?;
+    let response: Value = process_env
+        .decode_forge_response(&result.stdout)
+        .map_err(|error| {
+            OrbitError::Execution(format!("reviewed PR merge returned invalid JSON: {error}"))
+        })?;
     if response.get("merged").and_then(Value::as_bool) != Some(true) {
         return Err(OrbitError::Execution(
             "reviewed PR merge did not confirm a synchronous merge; deferred merges are unsupported".into(),

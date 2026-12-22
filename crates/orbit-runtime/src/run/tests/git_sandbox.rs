@@ -243,3 +243,168 @@ fn git_scan_survives_worker_spawn_failure_with_the_same_refusals() {
     assert_eq!(refused.to_string(), threaded.to_string());
     assert_eq!(fs::read_to_string(outside).unwrap(), "host state");
 }
+
+#[test]
+fn symlinked_metadata_pointer_targets_fail_closed() {
+    use std::fs;
+
+    use crate::git_sandbox::append_git_denies;
+    use orbit_common::OrbitError;
+    use orbit_types::policy::ResolvedFsProfile;
+
+    let empty_profile = || ResolvedFsProfile {
+        name: "test".to_string(),
+        read: Vec::new(),
+        modify: Vec::new(),
+    };
+
+    for (case, target) in [
+        ("gitdir-rel-slash", "sym-git/"),
+        ("gitdir-rel-dot", "sym-git/."),
+        ("gitdir-rel-dot-slash", "sym-git/./"),
+        ("gitdir-rel-parent", "sym-mid/../real-git"),
+        ("gitdir-rel-dot-parent", "sym-mid/./../real-git"),
+        ("gitdir-abs-slash", "{abs}/sym-git/"),
+        ("gitdir-abs-dot", "{abs}/sym-git/."),
+        ("gitdir-abs-parent", "{abs}/sym-mid/../real-git"),
+    ] {
+        let temp = short_socket_dir();
+        let root = temp.path().canonicalize().unwrap();
+        let workspace = root.join("workspace");
+        let real_git = root.join("real-git");
+        let real_mid = root.join("real-mid");
+        fs::create_dir_all(&workspace).unwrap();
+        fs::create_dir_all(&real_git).unwrap();
+        fs::create_dir_all(&real_mid).unwrap();
+        std::os::unix::fs::symlink(&real_git, workspace.join("sym-git")).unwrap();
+        std::os::unix::fs::symlink(&real_mid, workspace.join("sym-mid")).unwrap();
+        let resolved_target = target.replace("{abs}", &workspace.display().to_string());
+        fs::write(
+            workspace.join(".git"),
+            format!("gitdir: {resolved_target}\n"),
+        )
+        .unwrap();
+
+        let mut profile = empty_profile();
+        let error = append_git_denies(&workspace, &mut profile).expect_err(case);
+        assert!(
+            matches!(error, OrbitError::PolicyDenied(_)) && error.to_string().contains("symlink"),
+            "{case}: {error}"
+        );
+    }
+
+    for (case, target) in [
+        ("commondir-rel-slash", "../sym-common/"),
+        ("commondir-rel-dot", "../sym-common/."),
+        ("commondir-rel-dot-slash", "../sym-common/./"),
+        ("commondir-rel-parent", "../sym-mid/../real-common"),
+        ("commondir-rel-dot-parent", "../sym-mid/./../real-common"),
+        ("commondir-abs-slash", "{abs}/sym-common/"),
+        ("commondir-abs-dot", "{abs}/sym-common/."),
+        ("commondir-abs-parent", "{abs}/sym-mid/../real-common"),
+    ] {
+        let temp = short_socket_dir();
+        let root = temp.path().canonicalize().unwrap();
+        let workspace = root.join("workspace");
+        let git_dir = root.join("worktree-git");
+        let real_common = root.join("real-common");
+        let real_mid = root.join("real-mid");
+        fs::create_dir_all(&workspace).unwrap();
+        fs::create_dir_all(&git_dir).unwrap();
+        fs::create_dir_all(&real_common).unwrap();
+        fs::create_dir_all(&real_mid).unwrap();
+        std::os::unix::fs::symlink(&real_common, root.join("sym-common")).unwrap();
+        std::os::unix::fs::symlink(&real_mid, root.join("sym-mid")).unwrap();
+        fs::write(
+            workspace.join(".git"),
+            format!("gitdir: {}\n", git_dir.display()),
+        )
+        .unwrap();
+        let resolved_target = target.replace("{abs}", &root.display().to_string());
+        fs::write(git_dir.join("commondir"), format!("{resolved_target}\n")).unwrap();
+
+        let mut profile = empty_profile();
+        let error = append_git_denies(&workspace, &mut profile).expect_err(case);
+        assert!(
+            matches!(error, OrbitError::PolicyDenied(_)) && error.to_string().contains("symlink"),
+            "{case}: {error}"
+        );
+    }
+
+    // Non-symlink targets ending in `/` and `/.` remain accepted and protect the canonical dirs.
+    for suffix in ["/", "/."] {
+        let temp = short_socket_dir();
+        let root = temp.path().canonicalize().unwrap();
+        let workspace = root.join("workspace");
+        let git_dir = root.join("worktree-git");
+        let common_dir = root.join("common-git");
+        fs::create_dir_all(&workspace).unwrap();
+        fs::create_dir_all(&git_dir).unwrap();
+        fs::create_dir_all(&common_dir).unwrap();
+        fs::write(
+            workspace.join(".git"),
+            format!("gitdir: {}{suffix}\n", git_dir.display()),
+        )
+        .unwrap();
+        fs::write(
+            git_dir.join("commondir"),
+            format!("../common-git{suffix}\n"),
+        )
+        .unwrap();
+
+        let mut profile = empty_profile();
+        append_git_denies(&workspace, &mut profile)
+            .unwrap_or_else(|error| panic!("non-symlink suffix {suffix}: {error}"));
+        assert!(
+            profile
+                .modify
+                .contains(&format!("!{}/**", git_dir.display())),
+            "missing git_dir deny for suffix {suffix}: {:?}",
+            profile.modify
+        );
+        assert!(
+            profile
+                .modify
+                .contains(&format!("!{}/**", common_dir.display())),
+            "missing common_dir deny for suffix {suffix}: {:?}",
+            profile.modify
+        );
+    }
+}
+
+#[test]
+fn git_scan_tracks_link_count_growth_between_object_names() {
+    use crate::git_sandbox::{GitScanHookGuard, GitScanStage, append_git_denies};
+    use std::cell::Cell;
+    use std::fs;
+
+    let root = short_socket_dir();
+    let root = root.path().canonicalize().unwrap();
+    let checkout = root.join("checkout");
+    let objects = checkout.join(".git/objects");
+    fs::create_dir_all(&objects).unwrap();
+    let first = objects.join("first");
+    let second = objects.join("second");
+    fs::write(&first, "object").unwrap();
+    fs::hard_link(&first, &second).unwrap();
+    let outside = root.join("outside");
+    let seen = Cell::new(false);
+    let _hook = GitScanHookGuard::install(move |stage, path| {
+        if stage == GitScanStage::InspectEntry
+            && (path == first || path == second)
+            && seen.replace(true)
+        {
+            fs::hard_link(path, &outside)?;
+        }
+        Ok(())
+    });
+    let mut profile = orbit_types::policy::ResolvedFsProfile {
+        name: "fixture".into(),
+        read: Vec::new(),
+        modify: Vec::new(),
+    };
+    assert!(matches!(
+        append_git_denies(&checkout, &mut profile),
+        Err(orbit_common::OrbitError::PolicyDenied(_))
+    ));
+}

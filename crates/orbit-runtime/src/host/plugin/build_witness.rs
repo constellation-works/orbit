@@ -9,12 +9,14 @@
 //! copy holds because of the write boundary, not cryptography.
 
 use orbit_common::OrbitError;
-use orbit_common::fs::io::atomic_write_text;
-use orbit_types::plugin::{InstalledPlugin, PluginBuildRecord, is_valid_namespace};
+use orbit_types::plugin::{
+    InstalledPlugin, PluginBuildRecord, RenderedShellArg, is_valid_namespace, render_shell_arg,
+};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-use super::grants::{plugin_grant_witness_path, read_witness_text};
+use super::grants::plugin_grant_witness_path;
+use super::witness_file::{read_witness_text, remove_witness, write_witness_text};
 
 const BUILD_WITNESS_SCHEMA_VERSION: u32 = 1;
 
@@ -45,14 +47,7 @@ pub fn record_build_witness(
     }
     let path = plugin_build_witness_path(global_root, name);
     let Some(record) = record else {
-        return match std::fs::remove_file(&path) {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(OrbitError::Io(format!(
-                "remove {}: {error}",
-                path.display()
-            ))),
-        };
+        return remove_witness(global_root, &path).map_err(OrbitError::from);
     };
     let body = serde_json::to_string_pretty(&BuildWitness {
         schema_version: BUILD_WITNESS_SCHEMA_VERSION,
@@ -60,8 +55,7 @@ pub fn record_build_witness(
         record: record.clone(),
     })
     .map_err(|error| OrbitError::Execution(format!("serialize build witness: {error}")))?;
-    atomic_write_text(&path, &format!("{body}\n"))
-        .map_err(|error| OrbitError::Io(format!("write {}: {error}", path.display())))
+    write_witness_text(global_root, &path, &format!("{body}\n"))
 }
 
 /// Drop the witness when the install goes away.
@@ -70,9 +64,7 @@ pub fn forget_build_witness(global_root: &Path, name: &str) {
         return;
     }
     let path = plugin_build_witness_path(global_root, name);
-    if path.exists()
-        && let Err(error) = std::fs::remove_file(&path)
-    {
+    if let Err(error) = remove_witness(global_root, &path) {
         tracing::warn!(
             target: "orbit.core.plugin",
             plugin = %name,
@@ -92,7 +84,7 @@ pub fn verify_build_record(global_root: &Path, installed: &InstalledPlugin) -> R
         ));
     }
     let path = plugin_build_witness_path(global_root, name);
-    let witness = match read_witness_text(&path) {
+    let witness = match read_witness_text(global_root, &path) {
         Ok(raw) => Some(
             serde_json::from_str::<BuildWitness>(&raw)
                 .ok()
@@ -110,13 +102,19 @@ pub fn verify_build_record(global_root: &Path, installed: &InstalledPlugin) -> R
             ));
         }
     };
-    let remedy = format!(
-        "reinstall it with `orbit plugin upgrade {name} {} --allow-build`",
-        installed
-            .build
-            .as_ref()
-            .map_or(installed.source.as_str(), |build| build.source.as_str())
-    );
+    let raw_source = installed
+        .build
+        .as_ref()
+        .map_or(installed.source.as_str(), |build| build.source.as_str());
+    let remedy = match render_shell_arg(raw_source) {
+        RenderedShellArg::Quoted(quoted_source) => {
+            format!("reinstall it with `orbit plugin upgrade {name} {quoted_source} --allow-build`")
+        }
+        RenderedShellArg::Separated(escaped_source) => format!(
+            "reinstall it with `orbit plugin upgrade {name} <source> --allow-build` (recorded \
+             source contains terminal control characters: {escaped_source})"
+        ),
+    };
     match (&installed.build, witness) {
         (None, None) => Ok(()),
         (Some(record), Some(Some(witnessed))) if *record == witnessed => Ok(()),

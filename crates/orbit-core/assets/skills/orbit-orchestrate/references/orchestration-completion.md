@@ -35,9 +35,10 @@ the user's instructions.
   and stay reachable from the pushed base); a remote that cannot merge cleanly
   leaves the task in `review` with the merge failure as reason.
 - PR mode completes only after the PR is verified merged. Branch protections and
-  required checks are respected, never bypassed; pending checks may use GitHub
-  auto-merge, but enabling it is not success. A closed or blocked PR, a refused
-  auto-merge, or an expired wait leaves the task in `review`.
+  required checks (from rulesets and classic protection together) are respected,
+  never bypassed; pending checks wait for the synchronous guarded merge once
+  mergeable instead of arming auto-merge. A closed or blocked PR, a refused
+  merge, or an expired wait leaves the task in `review`.
 - Completed `no-diff-expected` work completes without a PR. In owner or claimed
   mode it runs only commands its own brief requires, with no workspace gates,
   required validation commands, or `no-diff.json` and workspace validation logs.

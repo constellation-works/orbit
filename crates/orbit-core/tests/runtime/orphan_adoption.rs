@@ -875,8 +875,21 @@ fn an_unreadable_claim_defers_the_run_instead_of_reading_it_as_unclaimed() {
     assert!(fx.retries(&other).is_empty());
 }
 
+fn recent_clean_pr_observations_have_a_fixed_bound() {
+    let fx = Fixture::new();
+    let host = fx.runtime.host();
+    let window = std::time::Duration::from_secs(60);
+    for number in 1..=1_025 {
+        host.remember_clean_pr_repair_check(number, window);
+    }
+    assert!(!host.pr_repair_checked_recently(1, window));
+    assert!(host.pr_repair_checked_recently(1_025, window));
+    assert!(!host.pr_repair_checked_recently(1_025, std::time::Duration::ZERO));
+}
+
 crate::scenario_table!(
     orphan_adoption_scenarios,
+    recent_clean_pr_observations_have_a_fixed_bound,
     a_dead_leafs_open_pull_request_is_adopted_once_by_a_drain_holding_its_authority,
     base_chase_holds_resume_on_the_next_authorized_drain_pass,
     runs_that_no_longer_own_an_open_pull_request_are_left_alone,

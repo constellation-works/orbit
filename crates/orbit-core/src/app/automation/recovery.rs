@@ -15,6 +15,7 @@ use orbit_types::workflow::automation::recovery::{RecoveryPreview, RecoveryReque
 
 use super::ownership;
 use crate::app::automation::source::Source;
+use crate::app::automation::task::action_id;
 use crate::runtime::Run;
 
 /// Preview or apply a recovery for one delivery auto-task.
@@ -59,7 +60,7 @@ pub(crate) fn recover_auto_task(
                     | orbit_types::workflow::automation::BatchState::Admitted
             )
         })
-        .map(|active| crate::app::automation::task::action_id(runtime.stored(), active))
+        .map(|active| action_id(runtime.stored(), active))
         .transpose()?
         .flatten();
     let operation = recovery::Recovery {

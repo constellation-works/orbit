@@ -2,7 +2,7 @@
 title: GitHub App Auth — Design
 owner: claude
 created_date: 2026-12-07
-updated_date: 2026-12-14
+updated_date: 2026-12-18
 last_validated: 2026-12-07
 status: Accepted
 feature: github-app-auth
@@ -264,7 +264,7 @@ so the report is built from the set difference, not from the header.
 | | `gh` mode | `app` mode |
 |---|---|---|
 | Pull request author, merger, commenter | the token's account | the App's bot, `<slug>[bot]` |
-| Commit author and committer | `orbit[<model>] <<role>@orbit.invalid>` | the same; git identity does not depend on who pushes |
+| Commit author and committer | `orbit[<model>] <<role>@orbit.invalid>` by default ([workflow identities](../../config/12-delivery.md#identities)) | the same; git identity does not depend on who pushes |
 | Commit signature | none | none; a commit pushed with git is unsigned unless signed locally |
 | Who Orbit thinks it is | `gh api user` | the bot login, read from `GET /app` at mint and kept in the token store |
 
@@ -426,10 +426,11 @@ Each lands and is seen working before the next is filed.
   - How the owner host's `git` authenticates today, and whether its remotes are HTTPS or SSH.
   - The line numbers of nine engine `git` sites were confirmed by search, not by reading each
     call ([call sites](./references/call-sites.md#not-determined)).
-- The implementation uses offline fixtures. Live App registration and installation checks require the operator.
+- **Offline fixture coverage vs. live verification.** Hermetic public-boundary fixtures ([decision](./4_decisions.md#owner-exception-hermetic-public-boundary-app-credential-tests)) cover configuration-selected App mode and registered GitHub requests with isolated installation credentials (`GH_TOKEN` and `GH_HOST=github.com` only), doctor installation grants and repository reachability over a loopback App API and substitute `gh`, network Git refusal before spawn with local Git still running, and default `gh` mode. Live App registration, real GitHub API responses and installation checks still require the operator.
 
 ## Task References
 
+- [ORB-37765] — add offline public-boundary coverage for successful GitHub App mode and credential isolation.
 - [ORB-37543] — add the installation token provider, settings and App checks for `gh`.
 
 - [ORB-33794] — design configurable GitHub auth: gh (default) or a GitHub App.

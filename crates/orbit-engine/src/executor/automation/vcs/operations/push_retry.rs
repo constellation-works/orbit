@@ -1,6 +1,8 @@
 use chrono::{DateTime, Utc};
+use orbit_common::process::exponential_backoff_u64;
 use orbit_common::process::jitter::JitterRng;
 use orbit_common::{ForgePushHoldFailure, OrbitError, PrivateVcsFailure, PrivateVcsFailureClass};
+use orbit_exec::{ExecRequest, ExecutionResult, NoSandbox, run_process};
 use orbit_types::workflow::ForgeUnavailableHold;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -9,7 +11,7 @@ use std::time::{Duration, Instant};
 use super::input::{
     optional_string, reject_option_like, required_string, valid_expected_remote_sha,
 };
-use super::process::{execute, run_vcs_process, succeeded};
+use super::process::{execute, git_request, succeeded};
 use super::{CANDIDATE_REF_PREFIX, DEFAULT_TIMEOUT_MS, LONG_TIMEOUT_MS};
 use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::git::direct_remote_target;
@@ -102,10 +104,8 @@ impl PushBackoff {
     /// The wait before attempt `attempt + 1`: exponential, capped, with
     /// equal jitter.
     fn delay_ms(self, attempt: u32, jitter: &mut JitterRng) -> u64 {
-        let ceiling = self
-            .initial_ms
-            .saturating_mul(1_u64 << (attempt - 1).min(32))
-            .min(self.cap_ms);
+        let ceiling =
+            exponential_backoff_u64(self.initial_ms, attempt.saturating_sub(1), self.cap_ms);
         let fixed = ceiling / 2;
         fixed + jitter.full_jitter(ceiling - fixed)
     }
@@ -201,7 +201,39 @@ enum RefTip {
     OtherSha(String),
 }
 
+/// The ref and commit that a publication must confirm before any retry.
+pub(super) struct PushTarget<'a> {
+    pub(super) repo_root: &'a Path,
+    pub(super) target_ref: &'a str,
+    pub(super) head_sha: &'a str,
+    pub(super) operation: &'a str,
+}
+
+/// The private dispatcher already scoped the operation's quota class.
 pub(super) fn push(process_env: &dyn VcsEnvironment, input: &Value) -> Result<Value, OrbitError> {
+    push_branch(process_env, input, &local_sender(process_env))
+}
+
+/// A typed publication enters here without going through the private dispatcher.
+pub(in crate::executor::automation::vcs) fn publish_branch_with(
+    process_env: &dyn VcsEnvironment,
+    input: &Value,
+    send: &dyn Fn(&ExecRequest) -> Result<ExecutionResult, OrbitError>,
+) -> Result<Value, OrbitError> {
+    super::quota_scope::run(super::PUSH, input, || push_branch(process_env, input, send))
+}
+
+pub(super) fn local_sender(
+    process_env: &dyn VcsEnvironment,
+) -> impl Fn(&ExecRequest) -> Result<ExecutionResult, OrbitError> + '_ {
+    move |request| run_process(process_env.command_inputs(), request, &NoSandbox)
+}
+
+fn push_branch(
+    process_env: &dyn VcsEnvironment,
+    input: &Value,
+    send: &dyn Fn(&ExecRequest) -> Result<ExecutionResult, OrbitError>,
+) -> Result<Value, OrbitError> {
     let repo_root = required_string(input, "repo_root")?;
     let branch = required_string(input, "branch")?;
     let force_with_lease = input
@@ -252,11 +284,14 @@ pub(super) fn push(process_env: &dyn VcsEnvironment, input: &Value) -> Result<Va
     let pushed = execute_push_with_transient_retry(
         process_env,
         &args,
-        Path::new(repo_root),
-        &target_ref,
-        local_head,
-        "push",
+        PushTarget {
+            repo_root: Path::new(repo_root),
+            target_ref: &target_ref,
+            head_sha: local_head,
+            operation: "push",
+        },
         PushBackoff::from_input(input)?,
+        send,
     )
     .map_err(|exhausted| exhausted.into_hold_error())?;
     Ok(pushed.output())
@@ -293,11 +328,14 @@ pub(super) fn push_candidate_ref(
             "origin".to_string(),
             format!("+{head_sha}:{target_ref}"),
         ],
-        Path::new(repo_root),
-        target_ref,
-        head_sha,
-        "candidate ref push",
+        PushTarget {
+            repo_root: Path::new(repo_root),
+            target_ref,
+            head_sha,
+            operation: "candidate ref push",
+        },
         PushBackoff::from_input(input)?,
+        &local_sender(process_env),
     )
     .map_err(PushFailure::into_error)?;
     Ok(pushed.output())
@@ -549,12 +587,16 @@ fn confirm_timed_out_push(
 pub(super) fn execute_push_with_transient_retry(
     process_env: &dyn VcsEnvironment,
     args: &[String],
-    repo_root: &Path,
-    target_ref: &str,
-    head_sha: &str,
-    operation: &str,
+    target: PushTarget<'_>,
     backoff: PushBackoff,
+    send: &dyn Fn(&ExecRequest) -> Result<ExecutionResult, OrbitError>,
 ) -> Result<Pushed, PushFailure> {
+    let PushTarget {
+        repo_root,
+        target_ref,
+        head_sha,
+        operation,
+    } = target;
     if !valid_expected_remote_sha(Some(head_sha)) {
         return Err(PushFailure::Error(OrbitError::Execution(
             "private automation VCS push could not resolve the local head SHA".into(),
@@ -568,14 +610,14 @@ pub(super) fn execute_push_with_transient_retry(
     // attempts then send `--no-thin` and no longer depend on those bases.
     let mut no_thin = false;
     loop {
-        let result = run_vcs_process(
+        let request = git_request(
             process_env,
-            "git",
-            push_attempt_args(args, no_thin),
-            Some(repo_root),
+            repo_root,
+            &push_attempt_args(args, no_thin),
             LONG_TIMEOUT_MS,
         )
         .map_err(PushFailure::Error)?;
+        let result = send(&request).map_err(PushFailure::Error)?;
         let diagnostic = format!("{}\n{}", result.stdout, result.stderr);
         if result.timed_out {
             return confirm_timed_out_push(

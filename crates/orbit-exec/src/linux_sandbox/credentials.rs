@@ -14,8 +14,9 @@
 //! not exist is skipped, because Bubblewrap cannot mount over a missing
 //! destination; the browser-session directory is created first instead, unless
 //! this process sees its tree read-only. A location the child could also reach through a second path
-//! (a bind mount alias), or one that would hide a path the plan grants the
-//! child, refuses the plan rather than starting with an incomplete mask.
+//! (a bind mount alias), whether itself or through something mounted beneath
+//! it, or one that would hide a path the plan grants the child, refuses the
+//! plan rather than starting with an incomplete mask.
 
 use orbit_common::OrbitError;
 use std::collections::BTreeSet;

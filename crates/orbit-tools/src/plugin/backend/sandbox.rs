@@ -82,7 +82,7 @@ impl PluginSandboxProfile {
     /// host wrote for it. The grant is a single file: the directory stays
     /// unlistable and every other plugin's live record stays out of reach.
     #[must_use]
-    pub fn with_callback_session(mut self, session: &PluginCallbackSession) -> Self {
+    pub(crate) fn with_callback_session(mut self, session: &PluginCallbackSession) -> Self {
         self.read.push(session.path().to_path_buf());
         // Sessions are minted only on Unix, where descriptors are inherited.
         #[cfg(unix)]
@@ -94,7 +94,7 @@ impl PluginSandboxProfile {
     }
 
     /// The single files this profile re-allows inside a denied directory:
-    /// the callback record [`Self::with_callback_session`] granted and the
+    /// the callback record `Self::with_callback_session` granted and the
     /// plugin's own grant witness, and nothing else.
     pub fn readable_denied_files(&self) -> Vec<PathBuf> {
         self.read
@@ -425,10 +425,12 @@ fn spawn_confined(
     // and witness are re-allowed last. SBPL is last-match-wins.
     append_macos_read_boundary(
         &mut profile_text,
+        &profile.process_env,
+        &rules,
         &profile.read_denies,
         &profile.readable_denied_trees(),
         &profile.readable_denied_files(),
-    );
+    )?;
     append_macos_network_access(
         &mut profile_text,
         match profile.network {

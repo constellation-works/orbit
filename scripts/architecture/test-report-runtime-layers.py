@@ -89,6 +89,18 @@ EXPECTED_STRUCTS = {
     "OwnedHost": False,       # owns the runtime field by value
 }
 
+# A trait method whose default body is the only runtime-taking member of its
+# trait group: no overriding implementation takes the runtime, so the group
+# contributes no callee edges and the method must keep the layer its own body
+# reaches (Stored, through `rt.stored()`), not crash the scan.
+SINGLE_IMPL_FIXTURE = textwrap.dedent("""\
+    pub trait SingleImpl {
+        fn single_impl_check(&self, rt: &OrbitRuntime) -> u32 {
+            rt.stored().count()
+        }
+    }
+    """)
+
 
 def listed(stdout):
     """Map each `# heading` of the text report to the labels listed under it."""
@@ -116,13 +128,16 @@ class NarrowableFilterTests(unittest.TestCase):
         source.parent.mkdir(parents=True, exist_ok=True)
         source.write_text(FIXTURE, encoding="utf-8")
 
-    def run_report(self, *args):
-        result = subprocess.run(
-            [sys.executable, str(REPORT), "--root", str(self.root), *args],
+    def run_at_root(self, root, *args):
+        return subprocess.run(
+            [sys.executable, str(REPORT), "--root", str(root), *args],
             capture_output=True,
             text=True,
             check=False,
         )
+
+    def run_report(self, *args):
+        result = self.run_at_root(self.root, *args)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("Traceback", result.stderr)
         return result.stdout
@@ -150,6 +165,26 @@ class NarrowableFilterTests(unittest.TestCase):
         listed_all = listed(self.run_report())
         self.assertEqual(set(listed_all["functions"]), set(EXPECTED_FUNCTIONS))
         self.assertEqual(set(listed_all["structs"]), set(EXPECTED_STRUCTS))
+
+    def test_single_runtime_taking_trait_implementation_reports_its_own_reach(self):
+        source = self.root / "crates/orbit-runtime/src/single_impl.rs"
+        source.write_text(SINGLE_IMPL_FIXTURE, encoding="utf-8")
+        report = json.loads(self.run_report("--json"))
+        matches = [record for record in report["functions"]
+                   if record["name"] == "SingleImpl::single_impl_check"]
+        self.assertEqual(len(matches), 1, report["functions"])
+        self.assertEqual(matches[0]["declares"], "OrbitRuntime")
+        self.assertEqual(matches[0]["reaches"], "Stored")
+
+    def test_invalid_root_is_refused_rather_than_reported_empty(self):
+        a_file = self.root / "a-file"
+        a_file.write_text("", encoding="utf-8")
+        for root in (self.root / "missing", a_file):
+            with self.subTest(root=root):
+                result = self.run_at_root(root, "--json")
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("cannot scan", result.stderr)
+                self.assertEqual(result.stdout, "")
 
 
 if __name__ == "__main__":

@@ -85,7 +85,7 @@ fn script_grant_round_trips_and_verifies_only_with_its_witness() {
             .write(|tx| tx.script_grant().delete("ws_fixture", "package"))
             .expect("grant deletes")
     );
-    forget_script_grant_witness(dir.path(), "ws_fixture", "package");
+    forget_script_grant_witness(dir.path(), "ws_fixture", "package").unwrap();
     assert!(
         store
             .read()
@@ -93,4 +93,36 @@ fn script_grant_round_trips_and_verifies_only_with_its_witness() {
             .expect("grant reads after delete")
             .is_none()
     );
+}
+
+#[test]
+fn forgetting_a_script_witness_reports_removal_failure() {
+    let root = tempfile::tempdir().unwrap();
+    let path = crate::scripts::script_grant_witness_path(root.path(), "workspace", "demo");
+    std::fs::create_dir_all(&path).unwrap();
+    assert!(forget_script_grant_witness(root.path(), "workspace", "demo").is_err());
+    assert!(path.is_dir());
+}
+
+#[cfg(unix)]
+#[test]
+fn forgetting_a_script_witness_unlinks_a_dangling_leaf() {
+    let root = tempfile::tempdir().unwrap();
+    let path = crate::scripts::script_grant_witness_path(root.path(), "workspace", "demo");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(root.path().join("absent"), &path).unwrap();
+    forget_script_grant_witness(root.path(), "workspace", "demo").unwrap();
+    assert_eq!(
+        path.symlink_metadata().unwrap_err().kind(),
+        std::io::ErrorKind::NotFound
+    );
+}
+
+#[test]
+fn script_pass_through_refuses_invalid_and_fixed_environment_names() {
+    use orbit_types::workflow::activity_job::validate_script_env_pass;
+    for bad in ["", "ORBIT_OPERATOR", "PATH", "HOME", "2NAME", "BAD-NAME"] {
+        assert!(validate_script_env_pass(bad).is_err(), "{bad}");
+    }
+    assert!(validate_script_env_pass("_PROJECT_TOKEN").is_ok());
 }

@@ -295,6 +295,74 @@ CHAINED_COMMENTED_BLOCK = CHAINED_CONST.replace(
     "        left: 1,\n    }\n    .value();\n",
     "        left: 1,\n    }\n    /* Explain value projection. */\n    .value();\n",
 )
+# An added inline `crate::a::b::Item` path. Every `crate::` line here is a refusal.
+REFUSED_INLINE = (
+    "pub fn show() {\n"
+    "    let _ = crate::a::b::Item;\n"
+    "}\n"
+    "\n"
+    "pub fn compared(item: crate::a::b::Item) -> bool {\n"
+    "    item != crate::a::b::Item\n"
+    "}\n"
+    "\n"
+    "pub fn commented() {\n"
+    "    let _ = crate::a::b::Item; // import would collide\n"
+    "}\n"
+    "\n"
+    "pub fn bare_marker() {\n"
+    "    let _ = crate::a::b::Item; // style-guard: inline-crate-path:\n"
+    "}\n"
+    "\n"
+    "pub fn one_word() {\n"
+    "    let _ = crate::a::b::Item; // style-guard: inline-crate-path: collide\n"
+    "}\n"
+)
+# The same path already at the base. A later edit must not report this line.
+KEPT_INLINE = "pub fn old() {\n    let _ = crate::a::b::Item;\n}\n"
+# Every exemption: use and pub use, pub(in), doc comments, intra-doc links, strings,
+# macro paths, and a same-line suppression with a two-word reason.
+EXEMPT_INLINE = (
+    "//! Fixture mentions [`crate::a::b::Item`].\n"
+    "\n"
+    "use crate::a::b::c::Item;\n"
+    "use crate::a::b::c::*;\n"
+    "use\n"
+    "    crate::a::b::c::Split;\n"
+    "\n"
+    "pub use crate::d::e::f::Other;\n"
+    "pub(crate) use crate::g::h::i::Third;\n"
+    "\n"
+    "pub(in crate::a::b::c) fn scoped() {}\n"
+    "\n"
+    "/// See [`crate::a::b::Item`].\n"
+    "pub fn documented() {}\n"
+    "\n"
+    "pub fn bodies() {\n"
+    "    let _ = \"crate::a::b::Item\";\n"
+    "    let _ = r#\"crate::a::b::Item\"#;\n"
+    "    let _ = crate::a::Item;\n"
+    "    let _ = crate::Item;\n"
+    "    crate::a::b::helper!();\n"
+    "    /* crate::a::b::Item */\n"
+    "}\n"
+    "\n"
+    "#[doc = \"See [`crate::a::b::Item`].\"]\n"
+    "pub fn attributed() {}\n"
+    "\n"
+    "#[macro_export]\n"
+    "macro_rules! emit {\n"
+    "    () => {\n"
+    "        crate::a::b::Item\n"
+    "    };\n"
+    "}\n"
+    "\n"
+    "pub fn suppressed() {\n"
+    "    let _ = crate::a::b::Item; // style-guard: inline-crate-path: the two names collide\n"
+    "}\n"
+    "\n"
+    "// crate::a::b::Item\n"
+    "pub fn noted() {}\n"
+)
 
 
 def run_git(root, *args):
@@ -342,6 +410,10 @@ def make_repo(test):
             "rustfmt.toml": (ROOT / "rustfmt.toml").read_bytes(),
             "desktop/rustfmt.toml": (ROOT / "desktop/rustfmt.toml").read_bytes(),
             "scripts/rust-style/check-source-style.py": (SCRIPTS / "check-source-style.py").read_bytes(),
+            **{
+                f"scripts/rust-style/source_style/{path.name}": path.read_bytes()
+                for path in sorted((SCRIPTS / "source_style").glob("*.py"))
+            },
             WRAPPER: (SCRIPTS / "check-source-style-diff.py").read_bytes(),
             "src/lib.rs": LIB,
             "src/clean.rs": CLEAN,
@@ -1587,6 +1659,35 @@ class SourceStyleDiffGate(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("pinned", result.stderr)
 
+    def test_edited_pinned_source_style_module_fails(self):
+        modules = sorted(path.name for path in (SCRIPTS / "source_style").glob("*.py"))
+        self.assertEqual(
+            modules,
+            ["__init__.py", "fix.py", "lex.py", "order.py", "units.py", "use_order.py"],
+        )
+        for name in modules:
+            with self.subTest(module=name):
+                root, base = make_repo(self)
+                rel = f"scripts/rust-style/source_style/{name}"
+                edited = (SCRIPTS / "source_style" / name).read_text(encoding="utf-8") + "\n# local edit\n"
+                commit(root, {rel: edited}, f"edit {name}")
+                result = gate(root, base)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("pinned", result.stderr)
+                self.assertIn(rel, result.stderr)
+
+    def test_copied_checker_and_package_run_under_isolated_mode(self):
+        root, _base = make_repo(self)
+        result = subprocess.run(
+            [sys.executable, "-I", str(root / "scripts/rust-style/check-source-style.py"), "style"],
+            cwd=root,
+            env=ENV,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("breach(es) of STD-12", result.stderr)
+
     def test_unresolved_base_fails(self):
         root, _ = make_repo(self)
         result = gate(root, "0" * 40)
@@ -1600,6 +1701,302 @@ class SourceStyleDiffGate(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("R22", result.stderr)
         self.assertEqual(list((root / ".orbit/tmp").glob("source-style.*")), [])
+
+    def test_added_inline_crate_path_is_refused(self):
+        root, base = make_repo(self)
+        commit(root, {"src/refused.rs": REFUSED_INLINE}, "add an inline crate path")
+        result = gate(root, base)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        findings = [line for line in result.stderr.splitlines() if "style-guard:" in line]
+        expected_rows = [
+            index
+            for index, line in enumerate(REFUSED_INLINE.splitlines(), 1)
+            if "crate::" in line
+        ]
+        reported_rows = []
+        for line in findings:
+            self.assertTrue(line.startswith("src/refused.rs:"), line)
+            reported_rows.append(int(line.split(":", 2)[1]))
+            self.assertIn("use", line)
+            self.assertIn("super::", line)
+            self.assertIn("this repository's style guard", line)
+            self.assertNotIn("STD-12", line)
+        self.assertEqual(sorted(set(reported_rows)), expected_rows)
+        self.assertNotIn(": R", result.stderr)
+
+    def test_inline_crate_path_exemptions_pass(self):
+        root, base = make_repo(self)
+        commit(root, {"src/exempt.rs": EXEMPT_INLINE}, "add exempt crate paths")
+        result = gate(root, base)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("no new findings", result.stdout)
+        self.assertNotIn("style-guard", result.stderr)
+
+    def test_existing_inline_crate_path_on_an_untouched_line_is_not_reported(self):
+        root, _ = make_repo(self)
+        commit(root, {"src/kept.rs": KEPT_INLINE}, "record an inline crate path")
+        base = run_git(root, "rev-parse", "HEAD")
+        commit(
+            root,
+            {"src/kept.rs": KEPT_INLINE + "\npub fn extra() -> u32 {\n    1\n}\n"},
+            "add a function beside the recorded path",
+        )
+        result = gate(root, base)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("style-guard", result.stderr)
+        self.assertNotIn("crate::a::b::Item", result.stderr)
+
+    def test_renamed_file_does_not_report_its_existing_inline_crate_path(self):
+        root, _ = make_repo(self)
+        commit(root, {"src/old.rs": KEPT_INLINE}, "record an inline crate path")
+        base = run_git(root, "rev-parse", "HEAD")
+        run_git(root, "mv", "src/old.rs", "src/kept.rs")
+        commit(root, {}, "rename the file")
+        result = gate(root, base)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("style-guard", result.stderr)
+
+    def test_untracked_inline_crate_path_is_refused(self):
+        root, base = make_repo(self)
+        write(root, {"src/refused.rs": REFUSED_INLINE})
+        result = gate(root, base)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("src/refused.rs:2: style-guard:", result.stderr)
+        self.assertIn("super::", result.stderr)
+
+
+def load_diff_wrapper():
+    spec = importlib.util.spec_from_file_location(
+        "source_style_diff_under_test", SCRIPTS / "check-source-style-diff.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class InlineCratePathRules(unittest.TestCase):
+    """Each exemption and the refusal, read on the added lines themselves."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.wrapper = load_diff_wrapper()
+
+    def findings(self, source, rows=None):
+        if rows is None:
+            rows = set(range(1, len(source.splitlines()) + 1))
+        return self.wrapper.inline_path_findings("src/case.rs", source, rows)
+
+    def test_three_segments_name_the_file_line_and_fix(self):
+        found = self.findings("pub fn show() {\n    let _ = crate::a::b::Item;\n}\n")
+        self.assertEqual(len(found), 1)
+        path, row, rule, message = found[0]
+        self.assertEqual((path, row, rule), ("src/case.rs", 2, "style-guard"))
+        self.assertIn("crate::a::b::Item", message)
+        self.assertIn("use", message)
+        self.assertIn("super::", message)
+        self.assertIn("this repository's style guard", message)
+        self.assertNotIn("STD-12", message)
+        associated = self.findings(
+            "pub fn show() {\n    let _ = crate::a::b::Deadline::from_input();\n}\n"
+        )
+        self.assertEqual(len(associated), 1)
+        self.assertIn("crate::a::b::Deadline::from_input", associated[0][3])
+
+    def test_two_segments_are_allowed(self):
+        source = "pub fn show() {\n    let _ = crate::a::Item;\n    let _ = crate::Item;\n}\n"
+        self.assertEqual(self.findings(source), [])
+
+    def test_json_field_colon_reports_with_or_without_a_space(self):
+        cases = (
+            'fn stamp() {\n    let _ = json!({"gates":crate::a::b::Item});\n}\n',
+            'fn stamp() {\n    let _ = json!({"gates": crate::a::b::Item});\n}\n',
+            "fn stamp(value:crate::a::b::Item) {}\n",
+            "fn stamp(value: crate::a::b::Item) {}\n",
+        )
+        for source in cases:
+            with self.subTest(source=source):
+                found = self.findings(source)
+                self.assertEqual(len(found), 1)
+                self.assertEqual(found[0][1], 2 if "json!" in source else 1)
+                self.assertIn("crate::a::b::Item", found[0][3])
+                self.assertIn("this repository's style guard", found[0][3])
+
+    def test_two_segments_after_one_colon_stay_allowed(self):
+        source = 'fn stamp() {\n    let _ = json!({"item":crate::a::Item});\n}\n'
+        self.assertEqual(self.findings(source), [])
+
+    def test_macro_invocation_after_one_colon_stays_exempt(self):
+        source = 'fn stamp() {\n    let _ = json!({"call":crate::a::b::helper!()});\n}\n'
+        self.assertEqual(self.findings(source), [])
+
+    def test_double_colon_dollar_crate_and_raw_crate_do_not_match(self):
+        source = (
+            "pub fn show() {\n"
+            "    let _ = other::crate::a::b::Item;\n"
+            "    let _ = $crate::a::b::Item;\n"
+            "    let _ = r#crate::a::b::Item;\n"
+            "}\n"
+        )
+        self.assertEqual(self.findings(source), [])
+
+    def test_json_field_colon_on_an_untouched_line_is_not_reported(self):
+        source = 'fn stamp() {\n    let _ = json!({"gates":crate::a::b::Item});\n}\n'
+        self.assertEqual(self.findings(source, {1}), [])
+
+    def test_use_and_pub_use_items_are_exempt(self):
+        source = (
+            "use crate::a::b::c::Item;\n"
+            "pub use crate::d::e::f::Other;\n"
+            "pub(crate) use crate::g::h::i::Third;\n"
+            "use\n"
+            "    crate::a::b::c::Split;\n"
+        )
+        self.assertEqual(self.findings(source), [])
+
+    def test_use_items_in_diverging_bodies_are_exempt(self):
+        cases = (
+            "fn diverge() -> ! {\n    use crate::a::b::Item;\n    panic!(\"{}\", Item::MSG)\n}\n",
+            "fn f() -> ! {\n    pub use crate::a::b::Item;\n    loop {}\n}\n",
+            "fn f() -> /* never */ ! /* body */ {\n    use crate::a::b::Item;\n    loop {}\n}\n",
+            "trait T {\n    fn stop(&self) -> ! {\n        use crate::a::b::Item;\n"
+            "        Item::halt()\n    }\n}\n",
+        )
+        for source in cases:
+            with self.subTest(source=source):
+                self.assertEqual(self.findings(source), [])
+
+    def test_use_items_in_unary_negation_operands_are_exempt(self):
+        cases = (
+            "fn check() -> bool {\n    !{\n        use crate::a::b::Item;\n"
+            "        Item::flag()\n    }\n}\n",
+            "fn f() -> bool {\n    return !{\n        use crate::a::b::Item;\n"
+            "        Item::ok()\n    };\n}\n",
+            "fn check() -> bool {\n    !({\n        use crate::a::b::Item;\n"
+            "        Item::flag()\n    })\n}\n",
+            "fn f() {\n    if !({ use crate::a::b::Item; Item::ok() }) {}\n}\n",
+            "fn check() -> bool {\n    let _ = ![ { use crate::a::b::Item; Item::ok() } ];\n"
+            "    true\n}\n",
+        )
+        for source in cases:
+            with self.subTest(source=source):
+                self.assertEqual(self.findings(source), [])
+
+    def test_bare_use_in_macro_arguments_does_not_exempt_inline_paths(self):
+        cases = (
+            ("fn f() { take(foo!(use), crate::a::b::Item::new()); }\n", 1),
+            ("fn f() { let _ = vec![foo!(use), crate::a::b::Item::new()]; }\n", 1),
+            ("fn f() { let _ = m!(use).finish(crate::a::b::Item::new()); }\n", 1),
+            (
+                "fn f() { let _ = match m!(use) { true => crate::a::b::Item::A, "
+                "false => crate::a::b::Item::B }; }\n",
+                2,
+            ),
+            (
+                "fn f() { let t = quote!(use crate::x::y::Z).to_string() + "
+                "&crate::a::b::Item::NAME; }\n",
+                2,
+            ),
+        )
+        for source, expected in cases:
+            with self.subTest(source=source):
+                self.assertEqual(len(self.findings(source)), expected)
+
+    def test_visibility_restriction_is_exempt(self):
+        self.assertEqual(self.findings("pub(in crate::a::b::c) fn scoped() {}\n"), [])
+        self.assertEqual(
+            self.findings("pub(in /* restriction */ crate::a::b::c) fn scoped() {}\n"), []
+        )
+
+    def test_doc_comments_and_intra_doc_links_are_exempt(self):
+        source = (
+            "//! Crate docs mention [`crate::a::b::Item`].\n"
+            "/// See [`crate::a::b::Item`].\n"
+            "pub fn documented() {}\n"
+            "#[doc = \"See [`crate::a::b::Item`].\"]\n"
+            "pub fn attributed() {}\n"
+        )
+        self.assertEqual(self.findings(source), [])
+
+    def test_string_literals_are_exempt(self):
+        source = (
+            "pub fn literal() {\n"
+            "    let _ = \"crate::a::b::Item\";\n"
+            "    let _ = r#\"crate::a::b::Item\"#;\n"
+            "    let _ = b\"crate::a::b::Item\";\n"
+            "}\n"
+        )
+        self.assertEqual(self.findings(source), [])
+
+    def test_ordinary_comments_are_exempt(self):
+        source = "pub fn noted() {\n    // crate::a::b::Item\n    /* crate::a::b::Item */\n}\n"
+        self.assertEqual(self.findings(source), [])
+
+    def test_macro_paths_are_exempt(self):
+        source = (
+            "macro_rules! emit {\n"
+            "    () => { crate::a::b::Item };\n"
+            "}\n"
+            "pub fn call() {\n"
+            "    crate::a::b::helper!();\n"
+            "    crate::a::b::helper! {};\n"
+            "    crate::a::b::helper![];\n"
+            "}\n"
+        )
+        self.assertEqual(self.findings(source), [])
+
+    def test_reasoned_suppression_is_exempt(self):
+        source = (
+            "pub fn suppressed() {\n"
+            "    let _ = crate::a::b::Item; // style-guard: inline-crate-path: the two names collide\n"
+            "    let _ = crate::d::e::f::Other; /* style-guard: inline-crate-path: names collide */\n"
+            "}\n"
+        )
+        self.assertEqual(self.findings(source), [])
+
+    def test_suppression_without_a_reason_is_refused(self):
+        bare = "pub fn bare() {\n    let _ = crate::a::b::Item; // style-guard: inline-crate-path:\n}\n"
+        one_word = (
+            "pub fn one() {\n"
+            "    let _ = crate::a::b::Item; // style-guard: inline-crate-path: collide\n"
+            "}\n"
+        )
+        prose = (
+            "pub fn prose() {\n"
+            "    let _ = crate::a::b::Item; // import would collide\n"
+            "}\n"
+        )
+        doc = (
+            "pub fn docs() {\n"
+            "    let _ = crate::a::b::Item; /// style-guard: inline-crate-path: names collide\n"
+            "}\n"
+        )
+        for source in (bare, one_word, prose, doc):
+            with self.subTest(source=source):
+                self.assertEqual(len(self.findings(source)), 1)
+
+    def test_block_comment_suppression_needs_a_two_word_reason(self):
+        bare = "pub fn bare() {\n    let _ = crate::a::b::Item; /* style-guard: inline-crate-path: */\n}\n"
+        one_word = (
+            "pub fn one() {\n"
+            "    let _ = crate::a::b::Item; /* style-guard: inline-crate-path: collide */\n"
+            "}\n"
+        )
+        nested = (
+            "pub fn nested() {\n"
+            "    let _ = crate::a::b::Item; /* outer /* inner */ style-guard: inline-crate-path: x */\n"
+            "}\n"
+        )
+        for source in (bare, one_word, nested):
+            with self.subTest(source=source):
+                self.assertEqual(len(self.findings(source)), 1)
+
+    def test_not_equal_is_not_a_macro_invocation(self):
+        source = "pub fn compared(item: crate::a::b::Item) -> bool {\n    item != crate::a::b::Item\n}\n"
+        self.assertEqual([row for _path, row, _rule, _message in self.findings(source)], [1, 2])
+
+    def test_an_untouched_line_is_not_reported(self):
+        source = "pub fn old() {\n    let _ = crate::a::b::Item;\n    let _ = 1;\n}\n"
+        self.assertEqual(self.findings(source, {3}), [])
 
 
 if __name__ == "__main__":

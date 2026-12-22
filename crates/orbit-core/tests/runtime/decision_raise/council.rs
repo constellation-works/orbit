@@ -19,14 +19,12 @@ use orbit_store::contract::KeyedJobRunAdmission;
 use orbit_tools::{ReservationOwnerContext, ToolContext};
 use orbit_types::task::{
     ACT_COUNCIL_ACTOR, ACT_COUNCIL_JOB, ACT_COUNCIL_SEATED_EVENT, ActApproval, ActCouncil,
-    ActCouncilMember, ActCouncilState, DecisionActState, DecisionRequest, DecisionRequestState,
-    TaskComplexity, TaskHistoryEntry, TaskStatus,
+    ActCouncilMember, ActCouncilState, CouncilPanel, DecisionActState, DecisionRequest,
+    DecisionRequestState, TaskComplexity, TaskHistoryEntry, TaskStatus,
 };
 use orbit_types::tool::{McpTransport, ToolSessionContext};
 use orbit_types::workflow::activity_job::SCRIPT_CAPABILITY_HOST;
-use orbit_types::workflow::{
-    ConsensusPanel, ExecutorDef, ExecutorType, JobRunState, RoutineDefinition,
-};
+use orbit_types::workflow::{ExecutorDef, ExecutorType, JobRunState, RoutineDefinition};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::Arc;
@@ -35,7 +33,8 @@ use super::Fixture;
 use super::script_act::{install_worker, only_row, settled};
 
 /// The shipped member activity, as the binary embeds it.
-const MEMBER_ACTIVITY: &str = include_str!("../../../assets/activities/act_council_member.yaml");
+pub(crate) const MEMBER_ACTIVITY: &str =
+    include_str!("../../../assets/activities/act_council_member.yaml");
 
 /// The crews of the fixture host: the raiser's (`sol`, the `codex` family)
 /// and three of other families.
@@ -72,7 +71,7 @@ const CALLER_ENV: [&str; 12] = [
 ];
 
 /// A member's provider and model, as its run's broker authenticates them.
-type Seat = (&'static str, &'static str);
+pub(crate) type Seat = (&'static str, &'static str);
 
 type Outcome = Result<Value, String>;
 
@@ -350,7 +349,7 @@ impl Council {
 
 /// An executor of `provider` that declares the inspection arguments the
 /// shipped one lacks.
-fn inspecting_executor(provider: &str) -> ExecutorDef {
+pub(crate) fn inspecting_executor(provider: &str) -> ExecutorDef {
     ExecutorDef {
         name: provider.to_string(),
         executor_type: ExecutorType::DirectAgent,
@@ -398,7 +397,7 @@ fn rejects(task: &str) -> Value {
 /// The broker of one member invocation of `run`, as a dispatch of the
 /// shipped member activity builds it: the activity's tool list, and no
 /// `job_run_id`, because a member reads a pinned source inspection.
-fn member_broker(
+pub(crate) fn member_broker(
     runtime: &Run,
     run: &str,
     (provider, model): Seat,
@@ -425,6 +424,14 @@ fn member_broker(
             .any(|tool| tool == "orbit.decision.answer")
     );
     let broker_run = PluginBrokerRun {
+        // A member's inspection invocation carries the managed marker and
+        // its session, never a job run.
+        envelope: [
+            (orbit_common::env_vars::ORBIT_MANAGED_RUN_CONTEXT, "1"),
+            (orbit_common::env_vars::ORBIT_SESSION_ID, run),
+        ]
+        .map(|(name, value)| (name.to_string(), value.to_string()))
+        .to_vec(),
         run_id: run.into(),
         job_run_id: None,
         task_id: None,
@@ -693,6 +700,40 @@ fn a_quorum_approves_as_act_council_and_no_person_is_the_writer() {
     assert_eq!(council.report()["council_answered"], 1);
 }
 
+/// A ballot carrying a field resident consensus took (`consensus`, `term` or
+/// `add_tag`) is refused before it counts.
+fn a_ballot_carrying_a_retired_consensus_field_is_refused() {
+    let council = Council::new("machine_approval = \"on\"\norbit = \"single\"\n");
+    let target = council.fx.task("Design part", "sol");
+    let (holder, request) = council.raise_reject(&target);
+    let run = council.council_run(&holder, "council-retired-fields");
+    assert_eq!(council.seat(&run, &holder)["seated"], true);
+    for (field, value) in [
+        ("consensus", json!({"reason": "r", "undo": "u"})),
+        ("term", json!(3)),
+        ("add_tag", json!("routine")),
+    ] {
+        let mut input = json!({
+            "id": request,
+            "answer": "approve",
+            "checked": [{"id": request, "confirmed": "The stored call matches the card."}],
+            "note": "Read the request and the tasks it names.",
+        });
+        input[field] = value;
+        let refused = council.ballot_with(&run, GEM, input).unwrap_err();
+        assert!(refused.contains(field), "{field}: {refused}");
+        assert!(
+            refused.contains("no longer accepts") || refused.contains("unknown field"),
+            "{field}: {refused}"
+        );
+    }
+    assert_eq!(council.request(&holder).state, DecisionRequestState::Open);
+    assert_eq!(council.status(&target), TaskStatus::Backlog);
+    // The member's real ballot still counts.
+    let approved = council.ballot(&run, GEM, &request, "approve").unwrap();
+    assert_eq!(approved["council"], "approved", "{approved}");
+}
+
 fn a_crew_that_would_fail_at_launch_is_never_seated() {
     // `gem` and `grk` run on executors that declare no `inspection_args`, and
     // the fixture workspace is a Git checkout, so members read a pinned revision.
@@ -957,7 +998,7 @@ fn seat_by_hand(
         approval,
         shadow: false,
         table_revision: "hand-seated".into(),
-        panel: ConsensusPanel {
+        panel: CouncilPanel {
             seats: members.iter().map(|member| member.member.clone()).collect(),
             required: ActCouncil::required_of(approval, members.len()),
             opened_at,
@@ -1067,6 +1108,230 @@ fn a_council_approved_act_on_a_floor_operation_is_refused() {
     // The operator still decides both.
     council.answer(&other_request, "1").unwrap();
     assert_eq!(council.status(&other_target), TaskStatus::Rejected);
+}
+
+/// An `orbit.auto_task` act (`add` or `update`) carrying `granted_tools` or
+/// `expected_enabled` stays the operator's under `machine_approval = "on"`,
+/// while the same calls without those fields keep the `[acts]` threshold.
+fn auto_task_tool_grants_and_expected_enabled_stay_with_the_operator() {
+    let council = Council::new("machine_approval = \"on\"\norbit = \"quorum\"\n");
+    let workspace = council.fx.runtime.base().workspace_id().unwrap();
+    orbit_core::adapter::tool_execution::run_tool(
+        &council.fx.runtime,
+        "orbit.auto_task.add",
+        json!({
+            "name": "existing-chore",
+            "description": "Before act",
+            "schedule": {"every_minutes": 60},
+            "template": {"title": "Recurring work"},
+            "workspace": workspace,
+        }),
+    )
+    .unwrap();
+
+    let operator_cases = [
+        (
+            "add-grant",
+            json!({
+                "kind": "orbit",
+                "tool": "orbit.auto_task",
+                "input": {
+                    "action": "add",
+                    "name": "granted-chore",
+                    "schedule": {"every_minutes": 60},
+                    "template": {"title": "Granted work"},
+                    "granted_tools": ["orbit.decision:list"],
+                    "workspace": workspace,
+                },
+                "reason": "Add a chore with a tool grant.",
+            }),
+            "granting tools to a task or auto-task",
+        ),
+        (
+            "update-clear-grant",
+            json!({
+                "kind": "orbit",
+                "tool": "orbit.auto_task",
+                "input": {
+                    "action": "update",
+                    "name": "existing-chore",
+                    "granted_tools": [],
+                    "workspace": workspace,
+                },
+                "reason": "Clear the chore's tool grants.",
+            }),
+            "granting tools to a task or auto-task",
+        ),
+        (
+            "update-expected-enabled",
+            json!({
+                "kind": "orbit",
+                "tool": "orbit.auto_task",
+                "input": {
+                    "action": "update",
+                    "name": "existing-chore",
+                    "expected_enabled": false,
+                    "enabled": true,
+                    "workspace": workspace,
+                },
+                "reason": "Toggle the chore with CAS.",
+            }),
+            "toggling an auto-task with expected_enabled",
+        ),
+    ];
+
+    for (label, act, floor_reason) in operator_cases {
+        let holder = council.fx.task(&format!("Auto-task floor {label}"), "dk");
+        let request = council.raise(&holder, json!([act]));
+        let card = &council.shown(&request)["answers"][0]["acts"][0]["card"]["approval"];
+        assert_eq!(card["approval"], "operator", "{label}: {card}");
+        assert!(
+            card["reason"].as_str().unwrap_or("").contains(floor_reason),
+            "{label}: {card}"
+        );
+        let run = council.council_run(&holder, &format!("council-at-{label}"));
+        let seated = council.seat(&run, &holder);
+        assert_eq!(seated["seated"], false, "{label}: {seated}");
+        assert!(
+            seated["reason"]
+                .as_str()
+                .unwrap_or("")
+                .contains(floor_reason),
+            "{label}: {seated}"
+        );
+    }
+
+    let plain_cases = [
+        (
+            "add-plain",
+            json!({
+                "kind": "orbit",
+                "tool": "orbit.auto_task",
+                "input": {
+                    "action": "add",
+                    "name": "plain-chore",
+                    "schedule": {"every_minutes": 60},
+                    "template": {"title": "Plain work"},
+                    "workspace": workspace,
+                },
+                "reason": "Add a chore without tool grants.",
+            }),
+        ),
+        (
+            "update-plain",
+            json!({
+                "kind": "orbit",
+                "tool": "orbit.auto_task",
+                "input": {
+                    "action": "update",
+                    "name": "existing-chore",
+                    "enabled": false,
+                    "workspace": workspace,
+                },
+                "reason": "Disable the chore without expected_enabled.",
+            }),
+        ),
+    ];
+    for (label, act) in plain_cases {
+        let holder = council.fx.task(&format!("Auto-task plain {label}"), "dk");
+        let request = council.raise(&holder, json!([act]));
+        let card = &council.shown(&request)["answers"][0]["acts"][0]["card"]["approval"];
+        assert_eq!(card["approval"], "quorum", "{label}: {card}");
+        let run = council.council_run(&holder, &format!("council-at-{label}"));
+        let seated = council.seat(&run, &holder);
+        assert_eq!(seated["seated"], true, "{label}: {seated}");
+        assert_eq!(seated["approval"], "quorum", "{label}: {seated}");
+    }
+}
+
+/// An `orbit.task.add` or `orbit.task.update` act carrying `granted_tools`
+/// stays the operator's under `machine_approval = "on"`, while the same calls
+/// without `granted_tools` keep the `[acts]` threshold.
+fn task_tool_grants_stay_with_the_operator() {
+    let council = Council::new("machine_approval = \"on\"\norbit = \"quorum\"\n");
+    let target = council.fx.task("Task target", "sol");
+    let workspace = council.fx.runtime.base().workspace_id().unwrap();
+
+    let operator_cases = [
+        (
+            "add-grant",
+            json!({
+                "kind": "orbit",
+                "tool": "orbit.task.add",
+                "input": {
+                    "title": "Granted task",
+                    "description": "Created by an act with a grant.",
+                    "complexity": "low",
+                    "granted_tools": ["orbit.decision:list"],
+                    "workspace": workspace,
+                },
+                "reason": "Add a task with a tool grant.",
+            }),
+        ),
+        (
+            "update-clear-grant",
+            json!({
+                "kind": "orbit",
+                "tool": "orbit.task.update",
+                "input": {
+                    "id": target,
+                    "granted_tools": [],
+                },
+                "reason": "Clear the task's tool grants.",
+            }),
+        ),
+    ];
+    for (label, act) in operator_cases {
+        let holder = council.fx.task(&format!("Task floor {label}"), "dk");
+        let request = council.raise(&holder, json!([act]));
+        let card = &council.shown(&request)["answers"][0]["acts"][0]["card"]["approval"];
+        assert_eq!(card["approval"], "operator", "{label}: {card}");
+        assert!(
+            card["reason"]
+                .as_str()
+                .unwrap_or("")
+                .contains("granting tools to a task or auto-task"),
+            "{label}: {card}"
+        );
+        let run = council.council_run(&holder, &format!("council-task-{label}"));
+        let seated = council.seat(&run, &holder);
+        assert_eq!(seated["seated"], false, "{label}: {seated}");
+        assert!(
+            seated["reason"]
+                .as_str()
+                .unwrap_or("")
+                .contains("granting tools to a task or auto-task"),
+            "{label}: {seated}"
+        );
+    }
+
+    let plain_cases = [
+        (
+            "add-plain",
+            json!({
+                "kind": "orbit",
+                "tool": "orbit.task.add",
+                "input": {
+                    "title": "Plain task",
+                    "description": "Created by an act without a grant.",
+                    "complexity": "low",
+                    "workspace": workspace,
+                },
+                "reason": "Add a task without tool grants.",
+            }),
+        ),
+        ("update-plain", rejects(&target)),
+    ];
+    for (label, act) in plain_cases {
+        let holder = council.fx.task(&format!("Task plain {label}"), "dk");
+        let request = council.raise(&holder, json!([act]));
+        let card = &council.shown(&request)["answers"][0]["acts"][0]["card"]["approval"];
+        assert_eq!(card["approval"], "quorum", "{label}: {card}");
+        let run = council.council_run(&holder, &format!("council-task-{label}"));
+        let seated = council.seat(&run, &holder);
+        assert_eq!(seated["seated"], true, "{label}: {seated}");
+        assert_eq!(seated["approval"], "quorum", "{label}: {seated}");
+    }
 }
 
 /// A council that does not settle within two hours hands the request up.
@@ -1849,7 +2114,10 @@ crate::scenario_table!(
     under_all_one_decline_sends_the_request_to_the_operator_with_the_tally,
     a_ballot_from_a_run_that_is_not_the_requests_council_is_refused,
     a_quorum_approves_as_act_council_and_no_person_is_the_writer,
+    a_ballot_carrying_a_retired_consensus_field_is_refused,
     a_council_approved_act_on_a_floor_operation_is_refused,
+    auto_task_tool_grants_and_expected_enabled_stay_with_the_operator,
+    task_tool_grants_stay_with_the_operator,
     a_pass_up_or_two_hours_sends_the_request_to_the_operator,
     a_council_approved_line_cannot_write_the_global_root,
     a_council_approved_line_cannot_reach_another_registered_workspaces_state,

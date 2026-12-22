@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::fields::{run_order, text};
 use super::log_signature::error_signature;
+use crate::app::task::CiSweepFilingEvidence;
 use crate::unit::sweep_filing::bounded_error;
 
 /// The reason a current failure with no complete investigation carries.
@@ -549,7 +550,7 @@ pub(super) fn pending_audit(mut audit: Value, pending: &[PendingSupersession]) -
 
 pub(super) fn filing_audit(
     mut audit: Value,
-    filed: &[crate::app::task::CiSweepFilingEvidence],
+    filed: &[CiSweepFilingEvidence],
     skipped_existing: &[Value],
 ) -> Value {
     let created_task_ids = filed.iter().map(|entry| &entry.task_id).collect::<Vec<_>>();

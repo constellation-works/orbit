@@ -108,7 +108,7 @@ pub fn refuse_covering_fs_write_roots(
     // `{{workspace}}` without borrowing any real host path.
     let validation_workspace = Path::new("/__orbit_plugin_workspace__");
     let workspace_root = workspace_root.unwrap_or(validation_workspace);
-    let vars = spec.template_vars(Some(workspace_root));
+    let vars = spec.template_vars(Some(workspace_root))?;
     let roots = render_fs_roots(spec, &vars)?;
     for (kind, paths, declared, exact_file) in [
         ("write", &roots.write, &spec.permissions.fs.write, false),
@@ -150,7 +150,7 @@ pub fn refuse_covering_fs_write_roots(
 
 /// Exact file writes cannot target any file in the install tree, even
 /// when a source tree is being validated outside the global install root.
-pub fn fs_write_file_covers(
+pub(crate) fn fs_write_file_covers(
     write: &Path,
     plugin_root: &Path,
     global_root: &Path,

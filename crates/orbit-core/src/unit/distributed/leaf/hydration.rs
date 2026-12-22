@@ -24,6 +24,7 @@ use std::collections::BTreeMap;
 use super::settlement::LeafSettlement;
 use crate::app::run::PULL_DRAIN_JOB;
 use crate::runtime::Stored;
+use crate::runtime::host_resource::delivery::CLAIMED_LEAF_JOBS;
 
 /// Most claims one hydration observes.
 pub const MAX_LEAF_HYDRATION_LIMIT: usize = 100;
@@ -354,7 +355,7 @@ fn leaf_report(
         ));
     }
     let job = text(run, "job_id").unwrap_or_default();
-    if !crate::runtime::host_resource::delivery::CLAIMED_LEAF_JOBS.contains(&job) {
+    if !CLAIMED_LEAF_JOBS.contains(&job) {
         return Err(format!("run {leaf} is job '{job}', not a claimed leaf"));
     }
     let tasks = run

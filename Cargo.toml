@@ -1,7 +1,6 @@
 [workspace]
 members = [
   "crates/orbit-agent",
-  "crates/orbit-auth",
   "crates/orbit-automation",
   "crates/orbit-cli",
   "crates/orbit-clock",
@@ -35,7 +34,7 @@ codegen-units = 1
 strip = "symbols"
 
 [workspace.package]
-version = "0.61.1"
+version = "0.62.0"
 edition = "2024"
 license = "MIT"
 # MSRV [ORB-10010]: edition 2024 requires >= 1.85, and workspace code uses the
@@ -75,6 +74,7 @@ chrono = { version = "0.4", features = ["serde"] }
 # the plugin-derived `orbit <ns> <verb>` groups need: their names come from
 # installed manifests at startup, not from literals in this source tree.
 clap = { version = "4.5", features = ["derive", "env", "string", "wrap_help"] }
+clap_complete = "4.5"
 # Default features off: the `chrono` backend feature is replaced by
 # orbit-automation's own `CronDateTime` adapter over its chrono types, so croner
 # carries no time-library edge of its own [ORB-25521].
@@ -86,7 +86,7 @@ getrandom = { version = "0.3", features = ["std"] }
 # Routine status reads refs, config and trees in process [ORB-15595]. No network
 # transports; vendored so a host's own libgit2 (such as Homebrew's, found via
 # pkg-config) is never linked dynamically into a release binary.
-git2 = { version = "0.21", default-features = false, features = ["vendored-libgit2"] }
+git2 = { version = "0.22", default-features = false, features = ["vendored-libgit2"] }
 hostname = "0.4"
 # The dashboard's host forward speaks HTTP/1.1 to another host's dashboard
 # over a loopback SSH forward, streaming both bodies [ORB-14679].
@@ -98,11 +98,6 @@ jsonschema = { version = "0.64.1", default-features = false, features = ["idna"]
 libc = "0.2"
 rusqlite = { version = "0.43", features = ["bundled", "fallible_uint", "trace"] }
 reqwest = { version = "0.12", features = ["blocking", "json"] }
-# Native lease-listener TLS; select ring explicitly rather than a process default.
-rustls = { version = "0.23.46", default-features = false, features = ["std", "ring", "tls12"] }
-tokio-rustls = { version = "0.26.4", default-features = false, features = ["ring", "tls12"] }
-# Throwaway TLS certificates in boundary regression fixtures only.
-rcgen = "0.14"
 # The code a phone scans to enrol on a dashboard; no dependencies of its own.
 qrcodegen = "1.8"
 rsa = { version = "0.10.0", features = ["pkcs1v15"] }

@@ -1,3 +1,4 @@
+use orbit_types::task::ACT_COUNCIL_JOB;
 use orbit_types::workflow::{
     JobKind, JobRun, JobScheduleState, JobV2, JobV2Step, JobV2StepBody, TASK_PILOT_PIPELINE_JOB,
 };
@@ -21,6 +22,8 @@ pub struct JobCatalogEntry {
 impl JobCatalogEntry {
     /// Whether operator UI surfaces may submit this job without task input.
     /// Delivery coordinators and leaves belong to Ship or a bounded drain.
+    /// The act council needs the task holding its request in `task_ids`, so
+    /// an empty submission could only fail in its `seat` step.
     pub fn supports_no_input_submission(&self) -> bool {
         let name = &self.job_id;
         self.kind() != JobKind::Subroutine
@@ -28,6 +31,7 @@ impl JobCatalogEntry {
             && !self.spec.holds_task_delivery()
             && !(name.starts_with("workspace_")
                 || name.starts_with("epic_")
+                || name == ACT_COUNCIL_JOB
                 || (name.starts_with("task_") && name != TASK_PILOT_PIPELINE_JOB))
     }
 

@@ -59,7 +59,9 @@ like MCP ship and HTTP `POST /workflows/ship`, plus the CLI's one-shot fields
 a validation-environment warning also appears as `validation_env_warning`.
 
 Absent notices omit their keys. Text output prints workflow/job/run/state and
-inspect lines, then warnings and notes.
+inspect lines, then warnings and notes. Shipment is asynchronous: it prints the
+run ID and returns before the work completes; follow it with
+`orbit run show <RUN_ID>`.
 
 Readiness gates and lock waits are drain policy. An operator's explicit ship
 of named tasks (`orbit run ship <id>` or the dashboard's Ship) overrides them:

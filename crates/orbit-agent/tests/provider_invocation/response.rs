@@ -1762,24 +1762,11 @@ fn success_examples_in_provider_prompts_match_the_response_schema() {
         })
     };
 
-    let image_probe = include_str!("../../../orbit-core/assets/activities/image_input_probe.yaml");
-    assert!(image_probe.contains("Omit `error` when `status` is"));
-    let image_probe_success = image_probe
-        .lines()
-        .find(|line| {
-            line.trim_start()
-                .starts_with("{\"schemaVersion\":1,\"status\":\"success\"")
-        })
-        .expect("image input probe has a success envelope example");
-    let image_probe_success = serde_json::from_str::<Value>(image_probe_success.trim())
-        .expect("image probe example is JSON");
-
     let schema = response_envelope_json_schema();
     let validator = jsonschema::draft7::new(&schema).expect("schema compiles");
     for (source, example) in [
         ("ORBIT_RESPONSE_CONTRACT", contract_success),
         ("task_pilot contradictory_reply", correction_success),
-        ("image_input_probe", image_probe_success),
     ] {
         assert!(
             validator.is_valid(&example),

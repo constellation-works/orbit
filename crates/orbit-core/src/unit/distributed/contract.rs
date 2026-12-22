@@ -15,9 +15,13 @@ use std::time::Instant;
 
 use crate::app::review::DISTRIBUTED_MUTATION_ENTRY_POINTS_ENABLED;
 use crate::app::review::crew::pre_landing_review_crew_unset;
+use crate::app::review::{
+    draw_review_crew, pre_landing_review_crew_pool_members, review_crew_candidates,
+};
 use crate::runtime::Base;
 use crate::runtime::Host;
 use crate::runtime::Stored;
+use crate::runtime::tool_exec::corrupted_drain_identity;
 use crate::unit::crew_pool::random_crew_ticket;
 
 /// The authorization reference an owner-policy completion carries: the config
@@ -189,21 +193,16 @@ pub(super) fn owner_ship_contract_for(rt: &Host, executor: Option<&str>) -> Admi
 /// avoid. Each probe draws afresh; [`adopt_requested_review_crew`]
 /// lets the pull that echoes it be admitted.
 fn claim_review_crew(rt: &Host) -> Option<String> {
-    let pool = crate::app::review::pre_landing_review_crew_pool_members(rt.base()).ok()?;
+    let pool = pre_landing_review_crew_pool_members(rt.base()).ok()?;
     let first = pool.first().map(|member| member.name.clone());
     if pool.len() < 2 {
         return first;
     }
     // A pool no member of which runs here still names a crew, so the
     // follower's refusal says which one it cannot run.
-    crate::app::review::review_crew_candidates(rt, &pool)
+    review_crew_candidates(rt, &pool)
         .and_then(|candidates| {
-            crate::app::review::draw_review_crew(
-                rt,
-                candidates,
-                &BTreeSet::new(),
-                &mut random_crew_ticket,
-            )
+            draw_review_crew(rt, candidates, &BTreeSet::new(), &mut random_crew_ticket)
         })
         .map(|draw| draw.crew.name)
         .ok()
@@ -229,8 +228,8 @@ pub(super) fn adopt_requested_review_crew(
     ) else {
         return;
     };
-    let drawable = crate::app::review::pre_landing_review_crew_pool_members(rt.base())
-        .and_then(|pool| crate::app::review::review_crew_candidates(rt, &pool))
+    let drawable = pre_landing_review_crew_pool_members(rt.base())
+        .and_then(|pool| review_crew_candidates(rt, &pool))
         .is_ok_and(|candidates| {
             candidates
                 .iter()
@@ -442,7 +441,7 @@ pub(super) fn trusted_identity(
 pub(crate) fn protocol_skew(report: &serde_json::Value) -> Option<OrbitError> {
     // Older owners may return a scrubbed identity instead of a typed error.
     // That says nothing about build compatibility and must not end a drain.
-    if let Some(field) = crate::runtime::tool_exec::corrupted_drain_identity(report) {
+    if let Some(field) = corrupted_drain_identity(report) {
         return Some(OrbitError::OwnerNegotiation(format!(
             "owner reply identity field `{field}` contains an environment redaction artefact"
         )));

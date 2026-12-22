@@ -19,15 +19,24 @@ use super::{
 use crate::app::auto_task::SchedulerOptions;
 use crate::app::auto_task::run_auto_task_scheduler_with_cache;
 use crate::app::automation::SourceCache;
+use crate::app::notice::run_notice_closure_tick;
 use crate::app::resident;
+use crate::app::review::run_review_evidence_fulfilment_tick;
 use crate::app::routine::RoutineMachineIdentity;
-use crate::app::routine::lease::sweep_owner_lease_lifetimes;
+use crate::app::routine::RoutineStore;
+use crate::app::routine::loader::HostRoutines;
 use crate::app::routine::loader::{
     DiscoveredWorkspaces, OwnerOnlyRoutine, RoutineCollection, RoutineLoadError,
     RoutineWorkspaceProvider, apply_peer_name_collisions, collect_host_routines,
 };
+use crate::app::run::KeeperDecision;
+use crate::app::run::auto_resume_forge_held_runs;
+use crate::app::run::auto_resume_upgrade_interrupted_runs;
+use crate::app::run::run_standing_drain_keeper_tick;
+use crate::app::run::wake_parked_job_runs;
 use crate::app::task;
 use crate::runtime::host_signal::{HostSignalProbe, default_host_signal_probe};
+use crate::unit::backlog_forecast::record_scheduled_backlog_forecast;
 use crate::unit::landing;
 use crate::unit::routine_sweep_lock::try_acquire_routine_sweep_lock;
 use crate::unit::store_opener::StoreOpener;
@@ -153,7 +162,7 @@ pub fn run_sweep_pass(
         });
     };
 
-    let store = crate::app::routine::RoutineStore {
+    let store = RoutineStore {
         env,
         opener,
         global_root,
@@ -202,8 +211,8 @@ pub fn run_sweep_pass(
                     .chain(&discovered.replicas)
                     .map(|(workspace, _)| workspace.name.clone()),
             );
-            crate::app::routine::loader::HostRoutines {
-                collection: crate::app::routine::loader::RoutineCollection::default(),
+            HostRoutines {
+                collection: RoutineCollection::default(),
                 owner_only: Vec::new(),
             }
         }
@@ -215,8 +224,8 @@ pub fn run_sweep_pass(
                 .chain(&discovered.replicas)
                 .map(|(workspace, _)| workspace.name.clone()),
         );
-        crate::app::routine::loader::HostRoutines {
-            collection: crate::app::routine::loader::RoutineCollection::default(),
+        HostRoutines {
+            collection: RoutineCollection::default(),
             owner_only: Vec::new(),
         }
     };
@@ -360,7 +369,6 @@ fn run_pre_admission_maintenance(
     report.clock_env_loaded =
         workspaces::load_clock_env_for(env, global_root, discovered, load_errors);
     provider_usage::refresh_direct_provider_usage(global_root, discovered, now_utc, deadline);
-    sweep_owner_lease_lifetimes(discovered, deadline, skipped_workspaces);
 
     // Settle owner tasks whose delivery PR merged outside Orbit. Runs after
     // the clock environment loads so forge credentials are available, and
@@ -423,7 +431,7 @@ fn run_pre_admission_maintenance(
         Some("sweep.notice_closure_failed"),
         |_, runtime| {
             if !runtime.base().role().is_replica() {
-                crate::app::notice::run_notice_closure_tick(runtime)?;
+                run_notice_closure_tick(runtime)?;
             }
             Ok(())
         },
@@ -637,8 +645,7 @@ fn run_post_scheduling_maintenance(
             skipped,
             Some("sweep.upgrade_interrupted_runs_resume_failed"),
             |workspace, runtime| {
-                let resumed =
-                    crate::app::run::auto_resume_upgrade_interrupted_runs(runtime, now_utc)?;
+                let resumed = auto_resume_upgrade_interrupted_runs(runtime, now_utc)?;
                 if !resumed.is_empty() {
                     tracing::info!(
                         target: "orbit.core.sweep",
@@ -665,8 +672,8 @@ fn run_post_scheduling_maintenance(
             skipped,
             Some("sweep.standing_drain_keeper_failed"),
             |workspace, runtime| {
-                if let Some(crate::app::run::KeeperDecision::Submitted { run_id }) =
-                    crate::app::run::run_standing_drain_keeper_tick(runtime, now_utc)?
+                if let Some(KeeperDecision::Submitted { run_id }) =
+                    run_standing_drain_keeper_tick(runtime, now_utc)?
                 {
                     tracing::info!(
                         target: "orbit.core.sweep",
@@ -728,7 +735,7 @@ fn run_post_scheduling_maintenance(
         skipped,
         Some("sweep.forge_held_runs_failed"),
         |workspace, runtime| {
-            let tick = crate::app::run::auto_resume_forge_held_runs(runtime, now_utc)?;
+            let tick = auto_resume_forge_held_runs(runtime, now_utc)?;
             if !tick.resumed.is_empty() || !tick.expired.is_empty() {
                 tracing::info!(
                     target: "orbit.core.sweep",
@@ -750,7 +757,7 @@ fn run_post_scheduling_maintenance(
         skipped,
         Some("sweep.parked_runs_wake_failed"),
         |workspace, runtime| {
-            let woken = crate::app::run::wake_parked_job_runs(runtime, now_utc)?;
+            let woken = wake_parked_job_runs(runtime, now_utc)?;
             if !woken.is_empty() {
                 tracing::info!(
                     target: "orbit.core.sweep",
@@ -800,7 +807,7 @@ fn run_post_scheduling_maintenance(
         if !workspaces::tick_allows_workspace(deadline, workspace, skipped) {
             continue;
         }
-        match crate::app::review::run_review_evidence_fulfilment_tick(runtime, now_utc) {
+        match run_review_evidence_fulfilment_tick(runtime, now_utc) {
             Ok(tick) => {
                 if !tick.dispatched.is_empty() {
                     tracing::info!(
@@ -828,9 +835,7 @@ fn run_post_scheduling_maintenance(
         deadline,
         skipped,
         Some("sweep.backlog_forecast_failed"),
-        |_, runtime| {
-            crate::unit::backlog_forecast::record_scheduled_backlog_forecast(runtime, now_utc)
-        },
+        |_, runtime| record_scheduled_backlog_forecast(runtime, now_utc),
     );
 
     // [ORB-14739, ORB-14823] Standing baseline-red holds are re-checked

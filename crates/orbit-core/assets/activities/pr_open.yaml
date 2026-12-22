@@ -113,7 +113,10 @@ spec:
           pull request closes nothing), each with its `number`, `task_id`,
           a `decision` (`closed` or `close_failed`) and a `detail`; one
           `lookup_failed` entry when the open pull requests could not be
-          listed. Only pull requests on the task's `orbit/<task>-` branches
+          listed; one `lookup_incomplete` entry (with `limit`, `returned` and
+          `detail`) when the 500-result listing limit is reached and earlier
+          pull requests may have been omitted (qualifying returned PRs are
+          still processed). Only pull requests on the task's `orbit/<task>-` branches
           whose body names the task and whose author is a configured delivery
           author (else this pull request's author) qualify. A failed close is not
           a step failure.

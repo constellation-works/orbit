@@ -12,9 +12,11 @@ use orbit_types::task::{Task, TaskStatus};
 use std::collections::BTreeMap;
 
 use crate::app::task;
+use crate::app::task::pilot::record_pilot_handoffs_from_rows;
 use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::unit::admission::pass_error::PassError;
+use crate::unit::admission::recovery_context::reconcile_recovery_context;
 
 /// Load one lightweight row for every backlog task in `task_lookup`, record
 /// pilot handoffs when `admission` is set and `prepared` is absent, reconcile
@@ -51,16 +53,13 @@ pub(super) fn prepare_pass_rows(
         observe_backlog_rows(runtime.stored(), &order, &mut rows);
     }
     if admission && !recorded_early {
-        let written =
-            crate::app::task::pilot::record_pilot_handoffs_from_rows(runtime.host(), &rows, &order)
-                .map_err(|error| {
-                    PassError::store(action, "record pilot operator handoffs", error)
-                })?;
+        let written = record_pilot_handoffs_from_rows(runtime.host(), &rows, &order)
+            .map_err(|error| PassError::store(action, "record pilot operator handoffs", error))?;
         refresh_rows(runtime.stored(), action, &written, &mut rows)?;
     }
     if admission {
         let before = recovery_context_fingerprint(task_lookup);
-        crate::unit::admission::recovery_context::reconcile_recovery_context(runtime, task_lookup);
+        reconcile_recovery_context(runtime, task_lookup);
         let changed = before
             .into_iter()
             .filter(|(id, context_files)| {

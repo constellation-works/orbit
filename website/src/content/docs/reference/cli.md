@@ -22,6 +22,13 @@ option.
 These options work before or after a subcommand, unless that subcommand defines
 the same flag.
 
+## Shell completions
+
+`orbit completions <bash|zsh|fish>` prints a static completion script for
+Orbit's built-in commands to stdout. See the
+[installation guide](/getting-started/install/#shell-completions) for
+instructions to load the zsh script.
+
 ## Setup
 
 | Command | Purpose |
@@ -75,7 +82,7 @@ routing across hosts in full.
 | Command | Purpose |
 |---|---|
 | `orbit task add --title <title> --complexity <low\|medium\|hard\|xhard>` | Create a task. Common options: `--description`, `--acceptance-criteria`, `--context`, and `--crew` ([crews](/concepts/agents/#crews)). |
-| `orbit task update <id>` | Update fields or append a `--comment`. `--approve` takes the next approval step. `--status` follows the [transition rules](/concepts/tasks/#transition-rules) (see [human-crew rules](/concepts/tasks/#human-crew-tasks)) unless you pass `--force`. Set `--hold-reason` and `--hold-until` together to hold from drains; `--release-hold` clears it. |
+| `orbit task update <id>` | Update fields or append a `--comment`. `--approve` takes the next approval step. `--status` follows the [transition rules](/concepts/tasks/#transition-rules) (see [human-crew rules](/concepts/tasks/#human-crew-tasks)) unless you pass `--force`. Set `--hold-reason` and `--hold-until` together to hold from drains; `--release-hold` clears it. `--delivery-pr` with `--delivery-head` links a pull request you opened by hand, so its merge settles the task. |
 | `orbit task repilot <id>` | Request one new [task-pilot](/how-to/continuous-delivery/#1-prepare-proposed-work) assessment. `--full` runs a full assessment instead of a re-check. |
 | `orbit task archive <id> [--force]` | Archive a task in any status. A live local run requires `--force`. Restore with `orbit task update <id> --status <status> --force`. |
 | `orbit task list` | List tasks, 50 by default. Filter with `--status`, `--tag`, `--type`, `--path`, `--ready`, or `--scheduled`. |
@@ -91,7 +98,7 @@ routing across hosts in full.
 | `orbit task locks list\|contention\|reserve` \| `release <reservation_id>` | Inspect, reserve, and release the file locks that gate parallel dispatch. |
 | `orbit task requeue <id> --reason <text>` | Return a blocked task to the queue onto its published candidate. `--discard-candidate` reruns it from scratch. |
 | `orbit task recheck-blocked` | List tasks blocked by a missing provider launcher or transient infrastructure. `--confirm` returns the cleared ones to `backlog`. |
-| `orbit task settle-merged [id]` | Settle tasks to `done` whose delivery pull request merged outside Orbit. `--recovered-claim` settles a follower delivery rescued by hand. |
+| `orbit task settle-merged [id]` | Settle tasks to `done` whose delivery pull request merged outside Orbit, or whose hand-opened pull request an operator linked with `orbit task update --delivery-pr`. `--recovered-claim` settles a follower delivery rescued by hand. |
 | `orbit task review-reset <id> --lineage <lineage> --reason <text>` | Reset one review lineage's budget. |
 | `orbit task reconcile-review inspect\|status <id>` \| `submit <id> --request <key>` \| `accept-baseline <id>` | Let a `review` task complete when a recovered follower's delivery already merged. `accept-baseline` records a required command already failing at base. |
 | `orbit task retry-handoff <handoff_id>` | Retry a stopped authorized handoff through normal owner landing. |
@@ -183,7 +190,7 @@ Each `orbit gc` command reports what it would remove; `--confirm` removes it.
 | `orbit gc worktrees` | Job-run worktrees whose task has settled. `--reclaim` removes only `worktree.reclaim` paths and keeps the checkout. |
 | `orbit gc tmp` | This checkout's scratch contents (`.orbit/tmp/`), when no job runs are active. |
 | `orbit gc deployments` | Deployment directories, executable backups, and store backups beyond the newest `--keep <n>` (default 2) of each. |
-| `orbit gc audit` | Audit rows older than `retention.audit_days`. |
+| `orbit gc audit` | Audit rows older than `retention.audit_days`; with `--confirm`, first deletes audit reservations whose row exists and marks unresolved those whose call's process ended. Reservations are never pruned. |
 | `orbit gc runs` | Pipeline state of terminal runs older than `retention.runs_days` (run and step rows stay), plus old backlog forecasts. See [Backlog forecast retention](#backlog-forecast-retention). |
 | `orbit gc journal` | Applied task commit journal rows older than 14 days, except each task's newest. |
 
@@ -270,9 +277,7 @@ The [dashboard](/how-to/dashboard/analytics/#agents) shows the same rankings.
 |---|---|
 | `orbit agents scorecard --role <implementers\|reviewers\|pilots>` | Score one role's rows by model and recorded effort. `--window` (default `30d`), `--until`, and `--min-support` select; `--by-type` and `--per-task` break implementers down. |
 | `orbit agents show --role <role> --crew <crew>` | Show one row's terms and the tasks behind each count. |
-| `orbit agents rank` \| `rank calibrate` | Rank implementer models by quality and reliability in tie bands; `--live` skips the settle lag and is provisional. `calibrate` freezes a new season's noise scales. |
 | `orbit agents ci-failures` | List required-check failures on candidate heads by cause: `code`, `flaky`, `infrastructure`, or `unknown`. |
-| `orbit agents vision-probe` | Check that each crew's model [sees images](/reference/executor-yaml/#image-input), with one probe run per crew. |
 | `orbit codebase analytics` \| `show <path>` | Rank risky repository paths, or show one path's place in every ranking with backing tasks. `--window` (default `90d`), `--min-support`, and `--rollup file\|dir\|crate` select. |
 | `orbit codebase related <path>` | List files that usually change alongside one file. |
 
@@ -280,7 +285,7 @@ The [dashboard](/how-to/dashboard/analytics/#agents) shows the same rankings.
 
 | Command | Purpose |
 |---|---|
-| `orbit clock tick` | Run one scheduler pass: fire due [routines](/concepts/scheduling/#routine) and mint due [auto-tasks](/concepts/scheduling/#auto-task). `--dry-run` fires nothing, but persists checkout validation and opens the scheduler store. Alias: `orbit sweep`. |
+| `orbit clock tick` | Run one scheduler pass: fire due [routines](/concepts/scheduling/#routine) and mint due [auto-tasks](/concepts/scheduling/#auto-task). `--dry-run` fires nothing, but persists checkout validation and opens the scheduler store. |
 | `orbit clock status\|pause\|enable\|repair` \| `set --cadence-seconds <n>` | Inspect and control the [host scheduler clock](/concepts/scheduling/#the-host-scheduler-clock). `repair` rewrites a clock unit that names a missing, moved, or stale program. |
 | `orbit routine list` \| `show <name>` | List routines with their next-due time and last fire, or show one. |
 | `orbit routine enable\|disable\|pause\|resume <name>` | `enable` and `disable` change the versioned definition (operator only); `pause` and `resume` act on this host only. |
@@ -305,7 +310,7 @@ See [Schedule recurring work](/how-to/recurring-work/).
 | `orbit mcp listen [addr]` | Serve the same surface on a TCP socket, `127.0.0.1:7879` by default. |
 | `orbit web serve` | Serve the [dashboard](/how-to/dashboard/) on `127.0.0.1:7878`. `--operator` grants operator capability for governed controls. |
 | `orbit web connect <ssh-host>` | Open a remote host's dashboard over an SSH tunnel. |
-| `orbit web open` | [Enrol a browser](/how-to/dashboard/#enrol-a-browser) to write on this host's operator dashboard. `--no-open` prints the ticket URL, `--host <name>` uses a trusted host, and `--reset` revokes enrolled browsers. |
+| `orbit web open` | [Enrol a browser](/how-to/dashboard/#enrol-a-browser) to write on this host's dashboard. `--no-open` prints the ticket URL, `--host <name>` uses a trusted host, and `--reset` revokes enrolled browsers. |
 
 ## Advanced
 
@@ -365,15 +370,23 @@ With `decision_channel.enabled` on, work held on a human decision raises a
 | `orbit resident control <task-or-seat> <pause\|resume\|stop\|wake\|takeover\|release> --reason <why>` | Control when a resident fires. `pause` and `resume` accept a seat name; other actions need the task ID. `stop` ends the mandate and leaves its seat empty until `resume` names the seat. |
 | `orbit resident checkpoint <task> --record <json>` | Append the live cycle's checkpoint record. |
 | `orbit resident metrics\|digest` | Report resident [metrics or digest](/how-to/run-a-resident/#digest-and-metrics): interventions, escalations, and reversals. |
-| `orbit consensus show` | Print the [consensus list](#resident-consensus) each resident write lands in, marking each line `default` or `override` from `[consensus.tools]` and `[consensus.decisions]` in `config.toml`. |
-| `orbit consensus explain <operation> [name=value...]` | Print the list one call lands in and the selector or floor rule that decided it. Reads are never classified: text says `only reads, never classified`; JSON has `list: null` and `decided_by: "read"`. |
-| `orbit consensus lead <seat>` | Name the leader for a seat's active shift and end any open election. |
-| `orbit consensus stats` | Show reader agreement with operator answers in shadow mode. |
 
-#### Resident consensus
+#### Resident acts
 
-A resident write classified as `leader_approval`, `quorum_approval`, or
-`operator_only` is refused with `consensus_held` and opens a decision request.
-Leader readers record a verdict, quorum seats cast sealed ballots, and the
-operator settles requests while shadow is on. `no_approval` calls and
-`orbit.resident.checkpoint` are not held.
+A resident does not set a configuration key or write an auto-task definition
+itself. On the live home-broker route, an explicit workspace outside the
+mandate is refused as `resident_scope_refused`; a covered or omitted workspace
+selector reaches the act route and is refused as `resident_act_route`. A direct
+store GC invocation from a live cycle that lacks `jobs` is refused as
+`capability_denied` by the pipeline capability, because dispatch does not
+forward that call to the home broker. When the call is forwarded, it is
+separately refused as `resident_act_route` only after the earlier live
+home-broker checks pass: the `default_input: true` input floor
+(`capability_denied`), and an uncovered, unknown or ambiguous `workspace` or
+`workspaces` selector, refused as `resident_scope_refused`;
+with `workspace` omitted, the mandate deadline also refuses it as
+`resident_right_refused` before the act route.
+The resident [raises the requested call as an act](/reference/resident-authority/#raise-a-config-auto-task-or-store-gc-act)
+instead. The act council releases a config change or an auto-task definition
+under `[acts] machine_approval = "on"`; store GC runs on the operator's
+approval.

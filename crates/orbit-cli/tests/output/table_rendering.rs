@@ -410,6 +410,127 @@ fn task_list_plain_escapes_embedded_separators_and_json_keeps_them() {
     );
 }
 
+/// Plain output is read positionally (`cut -f`), so the `task list --full`
+/// header must not gain SCHEDULED or tool columns when a listed task gains a
+/// scheduled start or tool grants: only `--full` selects columns.
+#[test]
+fn plain_task_list_full_header_ignores_scheduled_and_tool_data() {
+    let workspace = workspace();
+    workspace.seed_tasks(&[workspace.task_seed("Plain header stability")]);
+
+    let header = |label: &str| {
+        let output = workspace.run(
+            &["--format", "plain", "--header", "task", "list", "--full"],
+            label,
+        );
+        let stdout = String::from_utf8(output.stdout).expect("utf-8 stdout");
+        stdout.lines().next().expect("plain header row").to_string()
+    };
+
+    let before = header("plain task list header before scheduled data");
+    workspace.run(
+        &[
+            "task",
+            "add",
+            "--title",
+            "Scheduled plain header",
+            "--complexity",
+            "low",
+            "--not-before",
+            "2027-01-01T00:00:00Z",
+            "--required-tools",
+            "orbit.search",
+            "--json",
+        ],
+        "add scheduled tooled task",
+    );
+    let after = header("plain task list header after scheduled data");
+    assert_eq!(before, after);
+    assert_eq!(
+        before,
+        "ID\tTITLE\tSTATUS\tPRIORITY\tTYPE\tRUNS ON\tSCHEDULED\tREQUIRED TOOLS\tGRANTED TOOLS\tIMPLEMENTED_BY\tCREATED_AT\tUPDATED_AT"
+    );
+}
+
+/// A `-j` filter names the job every row carries, but plain `run history`
+/// must keep JOB_ID in its field position; STATE and FINISHED_AT follow it.
+#[test]
+fn plain_run_history_header_keeps_job_id_under_a_job_filter() {
+    let workspace = workspace();
+    // The same dispatch fixture `output_goldens` uses to persist a run row
+    // without fanning out to a provider.
+    std::fs::write(
+        workspace.work.join(".orbit/config.toml"),
+        "[workflow]\ndefault_crew = \"isolation\"\n\n\
+         [crews.isolation]\nprovider = \"codex\"\nmodel = \"fixture\"\nenabled = true\n",
+    )
+    .expect("write fixture dispatch config");
+    workspace.run(
+        &["run", "task-pilot", "--max-tasks", "0", "--json"],
+        "persist a run row",
+    );
+
+    // Wait until the fixture worker settles. A run still `pending` or `running`
+    // has no error yet, so the ERROR column would appear between the two header
+    // reads below; `wait_for_runs` in output_goldens.rs waits the same way.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let job_id = loop {
+        let output = workspace.run(
+            &["run", "history", "--no-reconcile", "--json"],
+            "poll fixture run history",
+        );
+        let history: Value = serde_json::from_slice(&output.stdout).expect("run history JSON");
+        let settled = history["runs"]
+            .as_array()
+            .and_then(|runs| runs.first())
+            .filter(|run| !matches!(run["state"].as_str(), Some("pending" | "running")))
+            .and_then(|run| run["job_id"].as_str());
+        if let Some(job_id) = settled {
+            break job_id.to_string();
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "fixture run did not settle: {history}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+
+    let header = |args: &[&str], label: &str| {
+        let output = workspace.run(args, label);
+        let stdout = String::from_utf8(output.stdout).expect("utf-8 stdout");
+        stdout.lines().next().expect("plain header row").to_string()
+    };
+    let unfiltered = header(
+        &[
+            "--format",
+            "plain",
+            "--header",
+            "run",
+            "history",
+            "--no-reconcile",
+        ],
+        "plain run history header",
+    );
+    let filtered = header(
+        &[
+            "--format",
+            "plain",
+            "--header",
+            "run",
+            "history",
+            "--no-reconcile",
+            "-j",
+            &job_id,
+        ],
+        "plain run history header under -j",
+    );
+    assert_eq!(unfiltered, filtered);
+    assert!(
+        unfiltered.split('\t').any(|column| column == "JOB_ID"),
+        "JOB_ID keeps its own field: {unfiltered:?}"
+    );
+}
+
 /// Filtering a semantic value keeps its column visible and removes only that
 /// column's role styling; the other semantic column remains styled. The PTY
 /// makes the built CLI resolve its real terminal color path deterministically.
@@ -1226,6 +1347,80 @@ fn optional_fixed_columns_fit_or_leave_required_cells_whole() {
         }
         assert!(!full.stderr.contains("columns hidden"));
     }
+}
+
+#[test]
+fn enveloped_lists_format_ndjson_streams_one_record_per_row() {
+    let workspace = workspace();
+    // `routine list` needs a machine identity.
+    workspace.run(
+        &[
+            "init",
+            "--non-interactive",
+            "--skip-host-prerequisites",
+            "--machine-name",
+            "ndjson-test-host",
+            "--task-prefix",
+            "TST",
+        ],
+        "initialize machine identity",
+    );
+    // Each list with the `--json` keys that hold its rows.
+    let lists: [(&[&str], &[&str]); 11] = [
+        (&["routine", "list"], &["routines", "retired", "owner_only"]),
+        (&["task", "eligible"], &["tasks"]),
+        (&["search", "NDJSON"], &["results"]),
+        (&["run", "settlements"], &["settlements"]),
+        (&["run", "profiles"], &["profiles"]),
+        (&["decision", "list"], &["requests"]),
+        (&["experiment", "list"], &["experiments"]),
+        (&["agents", "ci-failures"], &["records"]),
+        (&["resident", "list"], &["mandates", "seats"]),
+        (&["task", "locks", "list"], &["by_task", "by_reservation"]),
+        (&["tool", "list", "--role", "agent"], &["tools"]),
+    ];
+    let check = || {
+        for (command, keys) in lists {
+            let label = command.join(" ");
+            let json = workspace.run(&[command, &["--json"]].concat(), &label);
+            let doc: Value = serde_json::from_slice(&json.stdout).expect("valid json document");
+            let rows: Vec<&Value> = keys
+                .iter()
+                .flat_map(|key| doc[*key].as_array().expect("row array"))
+                .collect();
+            let ndjson = workspace.run(&[command, &["--format", "ndjson"]].concat(), &label);
+            let records: Vec<Value> = String::from_utf8(ndjson.stdout)
+                .expect("utf-8 stdout")
+                .lines()
+                .map(|line| serde_json::from_str(line).expect("valid ndjson line"))
+                .collect();
+            assert_eq!(records.len(), rows.len(), "{label}: {records:?}");
+            for (record, row) in records.iter().zip(rows) {
+                let keys = |value: &Value| {
+                    value
+                        .as_object()
+                        .map(|object| object.keys().cloned().collect::<Vec<_>>())
+                };
+                assert_eq!(keys(record), keys(row), "{label}: {record}");
+            }
+        }
+    };
+
+    check();
+    workspace.add_tasks(["First NDJSON task", "Second NDJSON task"]);
+    check();
+
+    // A note only the dropped document carried still reaches the reader.
+    let noted = workspace.run(
+        &["search", "qzxv wjkq", "--format", "ndjson"],
+        "search note ndjson",
+    );
+    assert!(noted.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&noted.stderr).contains("note: "),
+        "{}",
+        String::from_utf8_lossy(&noted.stderr)
+    );
 }
 
 #[test]

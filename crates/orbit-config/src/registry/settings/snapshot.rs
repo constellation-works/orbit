@@ -2,8 +2,8 @@ use orbit_common::OrbitError;
 use orbit_types::identity::Crew;
 use orbit_types::workflow::automation::members::PreparationFreshness;
 use orbit_types::workflow::{
-    COMMIT_ORCHESTRATED_BY_TRAILER, COMMIT_REGRESSION_TRAILERS, ConventionTemplate, CrewPurpose,
-    DeliveryConventions, PR_DRAFT, PR_FRESHNESS_SECTION, PR_ORCHESTRATION_TRAILER,
+    COMMIT_ORCHESTRATED_BY_TRAILER, COMMIT_REGRESSION_TRAILERS, CommitEmails, ConventionTemplate,
+    CrewPurpose, DeliveryConventions, PR_DRAFT, PR_FRESHNESS_SECTION, PR_ORCHESTRATION_TRAILER,
     PR_SCREENSHOT_SECTION, PR_SIGNATURE, PrBodyTemplateSource, TemplateSurface,
 };
 use std::collections::BTreeMap;
@@ -492,6 +492,7 @@ impl ConfigSnapshot {
                 .and_then(|raw| PrBodyTemplateSource::parse("pr.body_template", raw).ok()),
             agent_sections: self.pr_agent_sections.clone(),
             required_sections: self.pr_required_sections.clone(),
+            required_fields: self.pr_required_fields.clone(),
             missing_section: self.pr_missing_required_section,
             screenshot_section: PR_SCREENSHOT_SECTION,
             freshness_section: PR_FRESHNESS_SECTION,
@@ -506,6 +507,12 @@ impl ConfigSnapshot {
                 ConventionTemplate::parse_commit_subject("commit.subject_template", raw).ok()
             }),
             commit_body: text("commit.body_template", &self.commit_body_template),
+            commit_emails: CommitEmails {
+                implementer: self.commit_implementer_email.clone(),
+                reviewer: self.commit_reviewer_email.clone(),
+                recovery: self.commit_recovery_email.clone(),
+                committer: self.commit_committer_email.clone(),
+            },
             orchestrated_by_trailer: COMMIT_ORCHESTRATED_BY_TRAILER,
             regression_trailers: COMMIT_REGRESSION_TRAILERS,
             branch_name: self

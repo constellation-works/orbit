@@ -6,13 +6,20 @@ use orbit_types::task::{Task, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::JobRunTrigger;
 use orbit_types::workflow::automation::SourceRevision;
 use orbit_types::workflow::automation::members::{
-    MemberAttempt, MemberBatchEvidence, MemberEvidence, StateMember, StateTriggerKind, bundle_crew,
+    MemberAttempt, MemberBatchEvidence, MemberEvidence, MemberState, StateMember, StateTriggerKind,
+    bundle_crew,
 };
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::app::automation::condition::evaluate_guard;
 use crate::app::automation::members::Host;
+use crate::app::automation::members::PilotHoldCache;
+use crate::app::automation::pin_attempt;
+use crate::app::automation::release_attempt_pin;
+use crate::app::run::submit_automation_pipeline_run;
 use crate::app::task;
+use crate::app::task::pilot::task_pilot_preparation_assessment;
 use crate::app::task::{PilotWarningCandidacy, triaged_at};
 use crate::runtime::Stored;
 use crate::unit::crew_pool;
@@ -52,7 +59,7 @@ impl MemberHost for Host<'_> {
                 .guard_verdict
                 .borrow_mut()
                 .get_or_insert_with(|| {
-                    crate::app::automation::condition::evaluate_guard(
+                    evaluate_guard(
                         self.runtime,
                         when,
                         "trigger.when",
@@ -75,6 +82,11 @@ impl MemberHost for Host<'_> {
             let now = self.notice_now.get().unwrap_or_else(Utc::now);
             let standing = self.standing_notice_ids(now)?;
             return Ok(keys.intersection(&standing).cloned().collect());
+        }
+        // A decision key is a request id, observable only while the channel
+        // is enabled and that request still reads open.
+        if self.trigger.kind == StateTriggerKind::DecisionRequested {
+            return self.observable_decision_requests(keys);
         }
         // Hidden task reads say nothing about membership; retire nothing.
         if !self.runtime.stored().task().reads_visible() {
@@ -168,7 +180,7 @@ impl MemberHost for Host<'_> {
         }
 
         // Pin the source the attempt froze so the run can still reach it later.
-        crate::app::automation::pin_attempt(&self.source(), &self.owner()?, attempt)?;
+        pin_attempt(&self.source(), &self.owner()?, attempt)?;
 
         let origin = match self.trigger.kind {
             StateTriggerKind::PreparationEligible => "preparation",
@@ -198,7 +210,7 @@ impl MemberHost for Host<'_> {
             "promotion_authorized": false,
             "automation_origin": origin,
         });
-        crate::app::run::submit_automation_pipeline_run(
+        submit_automation_pipeline_run(
             self.runtime,
             self.trigger.job_name(),
             input,
@@ -209,6 +221,17 @@ impl MemberHost for Host<'_> {
         .map_err(Into::into)
     }
 
+    fn prepare_members(
+        &self,
+        members: &mut MemberState,
+        page: &MemberPage,
+    ) -> Result<(), AutomationError> {
+        if self.trigger.kind == StateTriggerKind::DecisionRequested {
+            return self.prepare_decision_members(members, page);
+        }
+        Ok(())
+    }
+
     fn accepted_assessment(&self, member: &StateMember) -> Result<Option<bool>, AutomationError> {
         if self.trigger.kind != StateTriggerKind::PreparationEligible {
             return Ok(None);
@@ -216,14 +239,14 @@ impl MemberHost for Host<'_> {
         let [task_id] = member.task_ids.as_slice() else {
             return Ok(None);
         };
-        crate::app::task::pilot::task_pilot_preparation_assessment(self.runtime.stored(), task_id)
-            .map_err(Into::into)
+        task_pilot_preparation_assessment(self.runtime.host(), task_id).map_err(Into::into)
     }
 
     fn release(&self, attempt: &MemberAttempt) {
-        if let Err(error) = self.owner().and_then(|owner| {
-            crate::app::automation::release_attempt_pin(&self.source(), &owner, attempt)
-        }) {
+        if let Err(error) = self
+            .owner()
+            .and_then(|owner| release_attempt_pin(&self.source(), &owner, attempt))
+        {
             tracing::warn!(
                 routine = self.routine,
                 attempt = attempt.id,
@@ -286,7 +309,7 @@ impl Host<'_> {
             return cached.withhold.clone();
         }
         let withhold = crew_pool::task_pilot_provider_withhold(self.runtime, now);
-        *self.pilot_hold.borrow_mut() = Some(crate::app::automation::members::PilotHoldCache {
+        *self.pilot_hold.borrow_mut() = Some(PilotHoldCache {
             now,
             withhold: withhold.clone(),
         });
@@ -312,15 +335,11 @@ impl Host<'_> {
             | StateTriggerKind::FindingUnverified
             | StateTriggerKind::PilotWarningsHeld
             | StateTriggerKind::NoticeStanding => Vec::new(),
-            // An open request can hold a task at any gate: blocked
-            // (block triage), backlog (pilot admission), proposed or
-            // review (approvals).
-            StateTriggerKind::DecisionRequested => vec![
-                TaskStatus::Blocked,
-                TaskStatus::Backlog,
-                TaskStatus::Proposed,
-                TaskStatus::Review,
-            ],
+            // Every open request on these four statuses is observed; open
+            // `plugin_request`s are additionally observed on any other
+            // non-terminal task (such as `someday` plugin holders and
+            // `in-progress` tasks) in `observe_decision_page`.
+            StateTriggerKind::DecisionRequested => super::decision::DECISION_CORE_STATUSES.to_vec(),
             // An act request sits on a human crew's task, most often the
             // holder Orbit filed for it in the backlog.
             StateTriggerKind::ActRequested => vec![
@@ -481,11 +500,14 @@ impl Host<'_> {
     /// Settle a decision-request attempt from the request's effective
     /// state. A request that left `open` (answered, superseded or expired)
     /// releases its member as superseded, whether or not the run finished.
-    /// A run that completed while its request is still open has sent the
-    /// notification it was fired for, so its member is applied at the
-    /// request's fingerprint and the same request never fires again. A run
-    /// that stopped without completing has not notified anyone: its member
-    /// fails and retries under the routine's budget.
+    /// A successful run while its request is still open is the evidence Orbit
+    /// uses to mark the notification sent. Its member is applied at the
+    /// request's fingerprint, so the same request never fires again. A failed
+    /// run may have performed a notification side effect before a later step
+    /// failed; Orbit has no delivery receipt, so the still-open member retries
+    /// under the routine's budget. A transport that needs duplicate
+    /// suppression can use the stable request id. Before a retry, admission
+    /// retires malformed members and requests that are no longer open.
     pub(super) fn decision_outcome(
         &self,
         attempt: &MemberAttempt,
@@ -497,6 +519,7 @@ impl Host<'_> {
         let mut applied = Vec::new();
         let mut failed = BTreeMap::new();
         let mut superseded = BTreeMap::new();
+        let mut not_completed = false;
         for member in attempt.members() {
             let [task_id] = member.task_ids.as_slice() else {
                 failed.insert(member.key.clone(), "malformed_member".into());
@@ -535,7 +558,7 @@ impl Host<'_> {
                         return Ok(MemberOutcome::Pending);
                     }
                     if run_state != orbit_types::workflow::JobRunState::Success {
-                        failed.insert(member.key.clone(), "notification_not_completed".into());
+                        not_completed = true;
                         continue;
                     }
                     applied.push(MemberEvidence {
@@ -554,6 +577,9 @@ impl Host<'_> {
                     });
                 }
             }
+        }
+        if not_completed {
+            return Ok(MemberOutcome::Failed("notification_not_completed".into()));
         }
         Ok(MemberOutcome::Settled(MemberBatchEvidence {
             action_id: action_id.into(),

@@ -1,4 +1,16 @@
+use orbit_types::workflow::RequiredGate;
+
 use super::*;
+
+/// Where one required gate stands on the head, from best to worst.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum GateStanding {
+    Passed,
+    Inconclusive,
+    Unreported,
+    Pending,
+    Failed,
+}
 
 pub(super) fn has_state(entry: &Value, state: &str) -> bool {
     entry
@@ -43,6 +55,31 @@ pub(super) fn merged_pull_request_from_json(entry: &Value) -> Option<MergedPullR
         head_sha: commit(entry.get("headRefOid"))?,
         merge_commit: commit(entry.pointer("/mergeCommit/oid"))?,
         merged_at: entry.get("mergedAt")?.as_str()?.parse().ok()?,
+    })
+}
+
+/// The identity fields of an open or merged entry. An entry missing its
+/// number, URL, head branch, full head commit or base branch identifies
+/// nothing, so it is refused rather than guessed at.
+pub(super) fn pull_request_identity_from_json(
+    entry: &Value,
+    merged: bool,
+) -> Option<PullRequestIdentity> {
+    let non_empty = |name: &str| {
+        entry
+            .get(name)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+    };
+    Some(PullRequestIdentity {
+        number: entry.get("number")?.as_u64()?,
+        url: non_empty("url")?,
+        head_branch: non_empty("headRefName")?,
+        head_sha: non_empty("headRefOid").filter(|sha| is_full_commit_id(sha))?,
+        base_branch: non_empty("baseRefName")?,
+        merged,
     })
 }
 
@@ -183,6 +220,8 @@ pub(super) fn pull_request_blockers_from_json(
         unreported_required_checks,
         requires_status_checks,
         policy_read_failure: None,
+        merged_proof_gap: None,
+        merge_base: None,
     })
 }
 
@@ -240,12 +279,10 @@ pub(super) fn populate_requires_status_checks(
     pull: &Value,
     blockers: &mut PullRequestBlockers,
 ) {
-    // Preserve observed checks, but do not claim a complete policy until both
-    // sources have been read successfully.
+    // Preserve observed checks, but do not claim a complete policy until every
+    // source has been read successfully. An unreadable GraphQL classic rule
+    // cannot establish the union, so it stays unknown.
     let observed_requirement = blockers.requires_status_checks.take();
-    // An unreadable classic rule cannot establish whether rulesets add checks.
-    // When classic protection is readable, rulesets still layer on top of it,
-    // so inspect them whether classic protection requires checks or not.
     if classic_branch_protection_requires_checks(pull).is_none() {
         return;
     }
@@ -255,6 +292,13 @@ pub(super) fn populate_requires_status_checks(
         .filter(|base| !base.is_empty())
     else {
         return;
+    };
+    let rest_gates = match super::branch_policy::rest_classic_gates(env, repo_root, base_branch) {
+        Ok(gates) => gates,
+        Err(error) => {
+            blockers.policy_read_failure = Some(error);
+            return;
+        }
     };
     let rules = task_forge_gh_request(
         env,
@@ -270,25 +314,238 @@ pub(super) fn populate_requires_status_checks(
             return;
         }
     };
-    let Some(configured) = ruleset_required_contexts(&rules) else {
+    // A truncated or unreadable rules page is not an empty policy.
+    let Ok(ruleset) = orbit_tools::github_cli::ruleset_required_checks(&rules) else {
         return;
     };
-    if configured.is_empty() {
+    blockers.merge_base = merge_base(pull, base_branch, &rules, rest_gates.clone());
+    let mut gates = classic_required_gates(pull);
+    for gate in ruleset.into_iter().chain(rest_gates) {
+        if !gates.contains(&gate) {
+            gates.push(gate);
+        }
+    }
+    // A base that requires no check, and whose forge flags none required,
+    // holds every check the head reports, as landing judges it: an unflagged
+    // failed or pending run is not green. A forge-flagged check keeps the
+    // unflagged ones beside it optional, as it does in landing. A reported
+    // check without a name cannot be held, so the requirement stays unknown.
+    if gates.is_empty() {
+        let Some(head) = super::rollup::head_rollup(pull) else {
+            return;
+        };
+        let Some(flagged) = head.required_checks() else {
+            return;
+        };
+        if flagged.is_empty() {
+            for context in head.contexts {
+                let Some(name) = super::rollup::check_name(context) else {
+                    return;
+                };
+                let gate = RequiredGate {
+                    context: name.to_string(),
+                    app_id: None,
+                };
+                if !gates.contains(&gate) {
+                    gates.push(gate);
+                }
+            }
+        }
+    }
+    if gates.is_empty() {
         blockers.requires_status_checks = Some(observed_requirement.unwrap_or(false));
         return;
     }
     blockers.requires_status_checks = Some(true);
-    for name in configured {
-        let reported = [
-            &blockers.failed_required_checks,
-            &blockers.pending_required_checks,
-            &blockers.passed_required_checks,
-            &blockers.unreported_required_checks,
-        ]
-        .into_iter()
-        .any(|names| names.contains(&name));
-        if !reported {
-            blockers.unreported_required_checks.push(name);
+    apply_configured_gates(blockers, pull, &gates);
+}
+
+/// The gates the GraphQL classic rule requires, with their pinned app. An
+/// entry whose name or app cannot be read is kept under a placeholder no
+/// check reports, so it can never be taken as satisfied.
+fn classic_required_gates(pull: &Value) -> Vec<RequiredGate> {
+    let Some(checks) = pull
+        .pointer("/baseRef/branchProtectionRule/requiredStatusChecks")
+        .and_then(Value::as_array)
+    else {
+        return Vec::new();
+    };
+    let unreadable = || RequiredGate {
+        context: "unnamed required check".to_string(),
+        app_id: None,
+    };
+    checks
+        .iter()
+        .map(|check| {
+            let Some(context) = check.get("context").and_then(Value::as_str) else {
+                return unreadable();
+            };
+            let app_id = match check.get("app") {
+                None | Some(Value::Null) => None,
+                Some(app) => match app.get("databaseId").and_then(Value::as_u64) {
+                    Some(app_id) => Some(app_id),
+                    None => return unreadable(),
+                },
+            };
+            RequiredGate {
+                context: context.to_string(),
+                app_id,
+            }
+        })
+        .collect()
+}
+
+/// The base `pull` targets, its tip and the sorted union of required gates
+/// from the rulesets, REST classic protection and GraphQL classic rule, or
+/// `None` when the tip or any gate cannot be read.
+fn merge_base(
+    pull: &Value,
+    base_branch: &str,
+    rules: &Value,
+    rest_gates: Vec<RequiredGate>,
+) -> Option<ForgeMergeBase> {
+    let base_sha = pull
+        .pointer("/baseRef/target/oid")
+        .and_then(Value::as_str)
+        .filter(|tip| !tip.is_empty())?;
+    let mut gates = orbit_tools::github_cli::ruleset_required_checks(rules).ok()?;
+    gates.extend(rest_gates);
+    let rule = pull.pointer("/baseRef/branchProtectionRule")?;
+    if !rule.is_null() {
+        for check in rule.get("requiredStatusChecks")?.as_array()? {
+            let app_id = match check.get("app") {
+                None | Some(Value::Null) => None,
+                Some(app) => Some(app.get("databaseId")?.as_u64()?),
+            };
+            gates.push(RequiredGate {
+                context: check.get("context")?.as_str()?.to_string(),
+                app_id,
+            });
         }
+    }
+    gates.sort_by(|a, b| (a.context.as_str(), a.app_id).cmp(&(b.context.as_str(), b.app_id)));
+    gates.dedup();
+    Some(ForgeMergeBase {
+        base_branch: base_branch.to_string(),
+        base_sha: base_sha.to_string(),
+        required_gates: gates,
+    })
+}
+
+/// Whether `context` can prove `gate`. A gate pinned to an app is proved only
+/// by a check run of that app with exactly its name; a legacy status context
+/// never proves it. An unpinned gate is proved by any check of its name.
+fn proves(context: &Value, gate: &RequiredGate) -> bool {
+    let named = super::rollup::check_name(context) == Some(gate.context.as_str());
+    match gate.app_id {
+        None => named,
+        Some(app) => {
+            named
+                && context.get("__typename").and_then(Value::as_str) == Some("CheckRun")
+                && context
+                    .pointer("/checkSuite/app/databaseId")
+                    .and_then(Value::as_u64)
+                    == Some(app)
+        }
+    }
+}
+
+/// How the contexts that prove `gate` stand: failed if any failed, pending if
+/// any is unfinished or unclassified, unreported if none proves it.
+fn gate_standing(contexts: &[Value], gate: &RequiredGate) -> GateStanding {
+    let mut standing = None;
+    for context in contexts.iter().filter(|context| proves(context, gate)) {
+        let this = match orbit_engine::classify_rollup_context(context) {
+            Some(CheckState::Failed) => GateStanding::Failed,
+            Some(CheckState::Passed) => {
+                if orbit_engine::classify_owed_rollup_context(context) == Some(CheckState::Passed) {
+                    GateStanding::Passed
+                } else {
+                    GateStanding::Inconclusive
+                }
+            }
+            Some(CheckState::Pending) | None => GateStanding::Pending,
+        };
+        standing = Some(standing.map_or(this, |seen: GateStanding| seen.max(this)));
+    }
+    standing.unwrap_or(GateStanding::Unreported)
+}
+
+/// Put each required gate's name into the blocker bucket the full head rollup
+/// supports. A name the forge flagged required keeps that classification
+/// unless one of its gates is pinned to an app: then the name stands no
+/// better than the pinned source proves, so a check from another app or a
+/// legacy status of the same name cannot pass it.
+pub(super) fn apply_configured_gates(
+    blockers: &mut PullRequestBlockers,
+    pull: &Value,
+    gates: &[RequiredGate],
+) {
+    let contexts = super::rollup::head_rollup(pull)
+        .map(|head| head.contexts)
+        .unwrap_or(&[]);
+    let mut names: Vec<&str> = Vec::new();
+    for gate in gates {
+        if !names.contains(&gate.context.as_str()) {
+            names.push(&gate.context);
+        }
+    }
+    for name in names {
+        let named: Vec<&RequiredGate> = gates.iter().filter(|gate| gate.context == name).collect();
+        let pinned = named.iter().any(|gate| gate.app_id.is_some());
+        let flagged = if blockers.failed_required_checks.iter().any(|n| n == name) {
+            Some(GateStanding::Failed)
+        } else if blockers.pending_required_checks.iter().any(|n| n == name) {
+            Some(GateStanding::Pending)
+        } else if blockers
+            .inconclusive_required_checks
+            .iter()
+            .any(|n| n == name)
+        {
+            Some(GateStanding::Inconclusive)
+        } else if blockers.passed_required_checks.iter().any(|n| n == name) {
+            Some(GateStanding::Passed)
+        } else {
+            None
+        };
+        if flagged.is_some() && !pinned {
+            blockers
+                .unreported_required_checks
+                .retain(|existing| existing != name);
+            continue;
+        }
+        let proved = named
+            .iter()
+            .map(|gate| gate_standing(contexts, gate))
+            .max()
+            .unwrap_or(GateStanding::Unreported);
+        let standing = flagged.map_or(proved, |flagged| flagged.max(proved));
+        for bucket in [
+            &mut blockers.failed_required_checks,
+            &mut blockers.pending_required_checks,
+            &mut blockers.passed_required_checks,
+            &mut blockers.inconclusive_required_checks,
+            &mut blockers.unreported_required_checks,
+        ] {
+            bucket.retain(|existing| existing != name);
+        }
+        match standing {
+            GateStanding::Failed => push_unique(&mut blockers.failed_required_checks, name),
+            GateStanding::Pending => push_unique(&mut blockers.pending_required_checks, name),
+            GateStanding::Unreported => {
+                push_unique(&mut blockers.unreported_required_checks, name);
+            }
+            GateStanding::Inconclusive => {
+                push_unique(&mut blockers.passed_required_checks, name);
+                push_unique(&mut blockers.inconclusive_required_checks, name);
+            }
+            GateStanding::Passed => push_unique(&mut blockers.passed_required_checks, name),
+        }
+    }
+}
+
+fn push_unique(names: &mut Vec<String>, name: &str) {
+    if !names.iter().any(|existing| existing == name) {
+        names.push(name.to_string());
     }
 }

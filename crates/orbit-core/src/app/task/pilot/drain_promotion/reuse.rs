@@ -7,15 +7,29 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 
 use super::approve::{
-    DRAIN_JOB, ExplicitAssessmentReuse, PromotionPolicy, approve_as_drain, classify_promotion,
-    live_execution_claim_tasks,
+    DRAIN_JOB, ExplicitAssessmentReuse, PromotionClassification, PromotionPolicy, approve_as_drain,
+    classify_promotion, live_execution_claim_tasks,
 };
+use crate::app::port::TaskAutomation;
+use crate::app::port::TaskJob;
 use crate::app::task;
 use crate::app::task::pilot::apply::admission::{
     AppliedTaskMaterial, PreparedTaskSnapshot, ValidatedTask,
 };
+use crate::app::task::pilot::discover_pilot_dependency_graph;
+use crate::app::task::pilot::feasibility::feasibility_rules_current;
+use crate::app::task::pilot::get_task_pilot_comments;
 use crate::app::task::pilot::persist::{assessed_material_drift, with_task_locks};
+use crate::app::task::pilot::pilot_admission_hold_with_audit;
+use crate::app::task::pilot::pilot_native_hold_ignoring_pilot_skip;
+use crate::app::task::pilot::pilot_receipts;
 use crate::app::task::pilot::promotion::{DECISION_PENDING, promotion_findings};
+use crate::app::task::pilot::reuse::pilot_requirements_stale;
+use crate::app::task::pilot::task_pilot_audit;
+use crate::app::task::pilot::{
+    PilotAdmissionHold, STABLE_TIER_BREAKING_HOLD, StableTierBreakingHold,
+    stable_tier_breaking_hold,
+};
 use crate::app::task::{TaskAutomationPort, TaskDispatchPort, TaskRunReadPort};
 use crate::runtime::Run;
 use crate::runtime::Stored;
@@ -132,12 +146,10 @@ pub(in crate::app::task::pilot) fn classify_reuse(
         });
     }
     let comments = match promotion_policy {
-        PromotionPolicy::Drain => {
-            crate::app::task::pilot::get_task_pilot_comments(runtime.stored(), &task.id)?
-        }
+        PromotionPolicy::Drain => get_task_pilot_comments(runtime.stored(), &task.id)?,
         PromotionPolicy::ResidentHeld => task::get_task_comments(runtime.stored(), &task.id)?,
     };
-    let Some((_, receipt)) = crate::app::task::pilot::pilot_receipts(&comments).next() else {
+    let Some((_, receipt)) = pilot_receipts(&comments).next() else {
         return Ok(ExplicitAssessmentReuse::NotReusable);
     };
     if !orbit_types::identity::is_sha256_hex(receipt.operation_id) {
@@ -150,9 +162,7 @@ pub(in crate::app::task::pilot) fn classify_reuse(
             };
             audit
         }
-        PromotionPolicy::ResidentHeld => {
-            crate::app::task::pilot::task_pilot_audit(runtime.stored(), &task.id, receipt)?
-        }
+        PromotionPolicy::ResidentHeld => task_pilot_audit(runtime.stored(), &task.id, receipt)?,
     };
     let Some(assessment) = audit.get("assessment").filter(|value| value.is_object()) else {
         return Ok(ExplicitAssessmentReuse::NotReusable);
@@ -166,7 +176,7 @@ pub(in crate::app::task::pilot) fn classify_reuse(
         return Ok(ExplicitAssessmentReuse::NotReusable);
     };
     if promotion_policy == PromotionPolicy::Drain
-        && !crate::app::port::TaskJob(runtime)
+        && !TaskJob(runtime)
             .stored_run_state(pilot_run_id)?
             .and_then(|state| state.trigger)
             .is_some_and(|recorded| reusable_pilot_trigger(recorded.kind))
@@ -193,9 +203,7 @@ pub(in crate::app::task::pilot) fn classify_reuse(
     else {
         return Ok(ExplicitAssessmentReuse::NotReusable);
     };
-    if hold_live_pilot
-        && let Some(run_id) = crate::app::port::TaskJob(runtime).live_pilot_run(&task.id)?
-    {
+    if hold_live_pilot && let Some(run_id) = TaskJob(runtime).live_pilot_run(&task.id)? {
         return Ok(ExplicitAssessmentReuse::Hold {
             reason: "pilot_running",
             detail: Some(format!("task-pilot run {run_id} is assessing it")),
@@ -208,24 +216,19 @@ pub(in crate::app::task::pilot) fn classify_reuse(
     let task = &task;
     let operation_id = receipt.operation_id;
     let history = || task::get_task_history(runtime.stored(), &task.id);
-    if !crate::app::task::pilot::feasibility::feasibility_rules_current(&audit) {
+    if !feasibility_rules_current(&audit) {
         return Ok(ExplicitAssessmentReuse::Hold {
             reason: "changed_since_pilot",
             detail: Some("the task-pilot feasibility rules changed after the assessment".into()),
         });
     }
-    if crate::app::task::pilot::reuse::pilot_requirements_stale(
-        task,
-        &audit,
-        operation_id,
-        &history,
-    )? {
+    if pilot_requirements_stale(task, &audit, operation_id, &history)? {
         return Ok(ExplicitAssessmentReuse::Hold {
             reason: "changed_since_pilot",
             detail: Some("description or acceptance criteria changed after the assessment".into()),
         });
     }
-    let policy = crate::app::port::TaskAutomation(runtime).claim_preparation_policy(None)?;
+    let policy = TaskAutomation(runtime).claim_preparation_policy(None)?;
     let validated = certified_validated_task(
         task,
         assessment.clone(),
@@ -243,26 +246,29 @@ pub(in crate::app::task::pilot) fn classify_reuse(
             detail: Some(format!("{reason}: {detail}")),
         });
     }
-    if promotion_policy == PromotionPolicy::ResidentHeld
-        && matches!(
-            crate::app::task::pilot::pilot_admission_hold_with_audit(
-                runtime.host(),
-                task,
-                &comments,
-                &history,
-                &|_| { Ok(audit.clone()) }
-            )?,
+    let stable_tier_hold = stable_tier_breaking_hold(runtime.host(), task, &history)?;
+    if promotion_policy == PromotionPolicy::ResidentHeld {
+        match pilot_admission_hold_with_audit(runtime.host(), task, &comments, &history, &|_| {
+            Ok(audit.clone())
+        })? {
+            Some(PilotAdmissionHold::StableTierBreaking(hold)) => {
+                return Ok(ExplicitAssessmentReuse::Hold {
+                    reason: STABLE_TIER_BREAKING_HOLD,
+                    detail: Some(hold.detail()),
+                });
+            }
             Some(
-                crate::app::task::pilot::PilotAdmissionHold::OperatorValidation(_)
-                    | crate::app::task::pilot::PilotAdmissionHold::HostOperational(_)
-                    | crate::app::task::pilot::PilotAdmissionHold::NativeOs(_)
-            )
-        )
-    {
-        return Ok(ExplicitAssessmentReuse::Hold {
-            reason: "pilot_admission_hold",
-            detail: None,
-        });
+                PilotAdmissionHold::OperatorValidation(_)
+                | PilotAdmissionHold::HostOperational(_)
+                | PilotAdmissionHold::NativeOs(_),
+            ) => {
+                return Ok(ExplicitAssessmentReuse::Hold {
+                    reason: "pilot_admission_hold",
+                    detail: None,
+                });
+            }
+            _ => {}
+        }
     }
     // Resident `promote_held` requires a current pilot free of unresolved
     // holds, while ordinary dispatch honors the operator's `no-pilot` skip.
@@ -274,13 +280,7 @@ pub(in crate::app::task::pilot) fn classify_reuse(
         && audit
             .get("native_os_hold")
             .is_some_and(|hold| !hold.is_null())
-        && crate::app::task::pilot::pilot_native_hold_ignoring_pilot_skip(
-            runtime.base(),
-            task,
-            &audit,
-            &history,
-        )?
-        .is_some()
+        && pilot_native_hold_ignoring_pilot_skip(runtime.base(), task, &audit, &history)?.is_some()
     {
         return Ok(ExplicitAssessmentReuse::Hold {
             reason: "pilot_admission_hold",
@@ -294,6 +294,7 @@ pub(in crate::app::task::pilot) fn classify_reuse(
         assessment,
         operation_id,
         promotion_policy,
+        stable_tier_hold.as_ref(),
     )
 }
 
@@ -366,9 +367,9 @@ fn promotable_reuse(
     assessment: &Value,
     operation_id: &str,
     policy: PromotionPolicy,
+    stable_tier_hold: Option<&StableTierBreakingHold>,
 ) -> Result<ExplicitAssessmentReuse, OrbitError> {
-    let graph =
-        crate::app::task::pilot::discover_pilot_dependency_graph(runtime, task, &BTreeSet::new())?;
+    let graph = discover_pilot_dependency_graph(runtime, task, &BTreeSet::new())?;
     let dependencies = graph.dependencies(task);
     let findings = match promotion_findings(
         "select_proposed_approvals",
@@ -386,15 +387,16 @@ fn promotable_reuse(
         }
     };
     Ok(
-        match classify_promotion(
+        match classify_promotion(&PromotionClassification {
             snapshot,
-            task,
+            current: task,
             assessment,
-            &findings,
-            &task.context_files,
-            task.complexity,
+            findings: &findings,
+            selectors: &task.context_files,
+            complexity: task.complexity,
             policy,
-        ) {
+            stable_tier_hold,
+        }) {
             Some(hold) => ExplicitAssessmentReuse::Hold {
                 reason: hold.classification,
                 detail: hold.detail,

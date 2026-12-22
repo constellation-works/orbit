@@ -12,22 +12,38 @@ use orbit_types::workflow::JobRunState;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::app::automation::{active_task_pilot_preparations, expiring_frozen_batch_tasks};
+use crate::app::port::{DistributedAdmission, DistributedAutoTask, DistributedExperiment};
 use crate::app::run::PublishedResume;
+use crate::app::run::{published_resume, task_delivery_job_ids};
 use crate::app::task;
 use crate::app::task::ci_sweep_resolution::{CiSweepResolution, repair_candidate};
 use crate::app::task::pilot::PilotAdmissionHold;
+use crate::app::task::pilot::{
+    OwnerHostClaimContext, explicit_owner_host_claim_hold, pilot_admission_hold_in,
+    record_host_operational_hold, record_operator_validation_hold, task_pilot_audit,
+};
 use crate::app::task::standing_baseline_hold_from_history;
+use crate::app::task::{schedule_hold_in, upgrade_readmission_deferral};
 use crate::runtime::Base;
 use crate::runtime::Host;
 use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::run_input::recorded_task_ids;
 use crate::unit::crew_pool;
+#[cfg(feature = "test-support")]
+use crate::unit::distributed::admission_checkpoint::notify;
+use crate::unit::distributed::contract::{
+    ensure_distributed_owner_workspace, owner_validation_gates,
+};
+use crate::unit::distributed::owner_repair::is_owner_repair_pull;
 use crate::unit::distributed::{
     DistributedAdmissionPort, DistributedAutoTaskPort, DistributedExperimentPort,
     owner_binary_version,
 };
 use crate::unit::host_label;
+use crate::unit::host_label::task_host_labels_wait;
+use crate::unit::tag_instruction::captured_tag_instructions;
 
 struct AdmissionPrepass {
     backlog: Vec<Task>,
@@ -47,7 +63,7 @@ impl AdmissionContext<'_> {
         let Self { rt, identity, .. } = *self;
         // Do this before the admission section: reconciliation writes task
         // declarations, which that section deliberately fences.
-        crate::app::port::DistributedAdmission(rt).reconcile_pull_recovery_context()?;
+        DistributedAdmission(rt).reconcile_pull_recovery_context()?;
         let live_runs = live_local_delivery_runs(rt.host())?;
         let owner_local_carriers = live_runs.keys().cloned().collect::<BTreeSet<_>>();
         let mut admission_holds = live_runs
@@ -59,7 +75,7 @@ impl AdmissionContext<'_> {
                 )
             })
             .collect::<BTreeMap<_, _>>();
-        for (task, runs) in crate::app::automation::active_task_pilot_preparations(rt)? {
+        for (task, runs) in active_task_pilot_preparations(rt)? {
             admission_holds.entry(task).or_insert_with(|| {
                 format!(
                     "active task-pilot preparation holds it: {}",
@@ -155,7 +171,7 @@ impl AdmissionContext<'_> {
         }
         // A task scheduled ahead is claimed by no follower until its
         // time; the first request after it may take it.
-        if let Some(hold) = crate::app::task::schedule_hold_in(task, now, &load_history)? {
+        if let Some(hold) = schedule_hold_in(task, now, &load_history)? {
             admission_holds.insert(task.id.clone(), hold.detail());
             if let Some(cached) = history_cache.borrow().as_ref() {
                 history_by_task.insert(task.id.clone(), cached.clone());
@@ -164,9 +180,7 @@ impl AdmissionContext<'_> {
         }
         // A task an auto-task job step minted is claimed only while its
         // step still admits it (ORB-20158).
-        if let Some(hold) =
-            crate::app::port::DistributedAutoTask(rt).step_bound_claim_hold(task, &load_history)
-        {
+        if let Some(hold) = DistributedAutoTask(rt).step_bound_claim_hold(task, &load_history) {
             admission_holds.insert(task.id.clone(), hold);
             if let Some(cached) = history_cache.borrow().as_ref() {
                 history_by_task.insert(task.id.clone(), cached.clone());
@@ -174,25 +188,16 @@ impl AdmissionContext<'_> {
             return Ok(());
         }
         let comments = task::get_task_comments(rt.stored(), &task.id)?;
-        match crate::app::task::pilot::pilot_admission_hold_in(
-            rt.host(),
-            task,
-            &comments,
-            &load_history,
-        )? {
+        match pilot_admission_hold_in(rt.host(), task, &comments, &load_history)? {
             Some(PilotAdmissionHold::StaleAssessment(detail)) => {
                 admission_holds.insert(task.id.clone(), detail);
             }
             Some(PilotAdmissionHold::HostOperational(hold)) => {
-                crate::app::task::pilot::record_host_operational_hold(rt.host(), &task.id, &hold)?;
+                record_host_operational_hold(rt.host(), &task.id, &hold)?;
                 admission_holds.insert(task.id.clone(), hold.detail());
             }
             Some(PilotAdmissionHold::OperatorValidation(hold)) => {
-                crate::app::task::pilot::record_operator_validation_hold(
-                    rt.host(),
-                    &task.id,
-                    &hold,
-                )?;
+                record_operator_validation_hold(rt.host(), &task.id, &hold)?;
                 admission_holds.insert(task.id.clone(), hold.detail());
             }
             Some(PilotAdmissionHold::FootprintUnresolved(detail)) => {
@@ -207,13 +212,11 @@ impl AdmissionContext<'_> {
         }
         if identity.is_remote()
             && !admission_holds.contains_key(&task.id)
-            && let Some(hold) = crate::app::task::pilot::explicit_owner_host_claim_hold(
-                &crate::app::task::pilot::OwnerHostClaimContext {
+            && let Some(hold) = explicit_owner_host_claim_hold(
+                &OwnerHostClaimContext {
                     owner_machine_id: rt.stored().automation_machine_identity(),
                     workspace_owner_machine_id: rt.base().workspace_owner_machine_id(),
-                    audit: &|receipt| {
-                        crate::app::task::pilot::task_pilot_audit(rt.stored(), &task.id, receipt)
-                    },
+                    audit: &|receipt| task_pilot_audit(rt.stored(), &task.id, receipt),
                 },
                 task,
                 &comments,
@@ -227,8 +230,7 @@ impl AdmissionContext<'_> {
         // run adopts and completes. A claim carries only candidates claims
         // kept, so a claimed leaf would implement it again and open a second
         // pull request beside the published one.
-        if let Some(hold) = published_resume_pull_hold(crate::app::run::published_resume(rt, task))
-        {
+        if let Some(hold) = published_resume_pull_hold(published_resume(rt, task)) {
             admission_holds.insert(task.id.clone(), hold);
             if let Some(cached) = history_cache.borrow().as_ref() {
                 history_by_task.insert(task.id.clone(), cached.clone());
@@ -285,9 +287,7 @@ impl AdmissionContext<'_> {
         }
         // [ORB-32026] A task an Orbit upgrade refused waits while
         // that upgrade is still pending on this owner.
-        if let Some(hold) =
-            crate::app::task::upgrade_readmission_deferral(&rt.base().paths().global_dir, history)
-        {
+        if let Some(hold) = upgrade_readmission_deferral(&rt.base().paths().global_dir, history) {
             return Ok(Some(hold));
         }
         // Re-read under the section: the crew may have been changed
@@ -300,15 +300,13 @@ impl AdmissionContext<'_> {
         }
         // Re-read under the section: a `not_before` set after the
         // backlog read above still holds the candidate.
-        if let Some(hold) =
-            crate::app::task::schedule_hold_in(task, chrono::Utc::now(), &|| Ok(history.to_vec()))?
-        {
+        if let Some(hold) = schedule_hold_in(task, chrono::Utc::now(), &|| Ok(history.to_vec()))? {
             return Ok(Some(hold.detail()));
         }
         // Re-read under the section: the step may have expired or
         // its definition held since the backlog read.
-        if let Some(hold) = crate::app::port::DistributedAutoTask(rt)
-            .step_bound_claim_hold(task, &|| Ok(history.to_vec()))
+        if let Some(hold) =
+            DistributedAutoTask(rt).step_bound_claim_hold(task, &|| Ok(history.to_vec()))
         {
             return Ok(Some(hold));
         }
@@ -317,12 +315,9 @@ impl AdmissionContext<'_> {
         {
             return Ok(Some(why));
         }
-        let hold = match crate::app::task::pilot::pilot_admission_hold_in(
-            rt.host(),
-            task,
-            comments,
-            &|| Ok(history.to_vec()),
-        )? {
+        let hold = match pilot_admission_hold_in(rt.host(), task, comments, &|| {
+            Ok(history.to_vec())
+        })? {
             Some(PilotAdmissionHold::StaleAssessment(detail)) => Some(detail),
             Some(PilotAdmissionHold::HostOperational(hold)) => Some(hold.detail()),
             Some(PilotAdmissionHold::OperatorValidation(hold)) => Some(hold.detail()),
@@ -333,13 +328,11 @@ impl AdmissionContext<'_> {
         if hold.is_some() || !identity.is_remote() {
             return Ok(hold);
         }
-        crate::app::task::pilot::explicit_owner_host_claim_hold(
-            &crate::app::task::pilot::OwnerHostClaimContext {
+        explicit_owner_host_claim_hold(
+            &OwnerHostClaimContext {
                 owner_machine_id: rt.stored().automation_machine_identity(),
                 workspace_owner_machine_id: rt.base().workspace_owner_machine_id(),
-                audit: &|receipt| {
-                    crate::app::task::pilot::task_pilot_audit(rt.stored(), &task.id, receipt)
-                },
+                audit: &|receipt| task_pilot_audit(rt.stored(), &task.id, receipt),
             },
             task,
             comments,
@@ -355,7 +348,7 @@ impl AdmissionContext<'_> {
 pub fn compact_admission_receipts(
     rt: &Stored,
 ) -> Result<orbit_store::contract::AdmissionReceiptMaintenance, OrbitError> {
-    crate::unit::distributed::contract::ensure_distributed_owner_workspace(rt)?;
+    ensure_distributed_owner_workspace(rt)?;
     super::identity::admission_claims(rt)?.compact_admission_receipts()
 }
 
@@ -382,10 +375,7 @@ pub(crate) fn admit_pull_request(
     let machine_id = Some(identity.location().machine_id.as_str());
     // Match local dispatch's expiry boost and its best-effort fallback:
     // unreadable deadlines affect ordering, never admission eligibility.
-    let expiring_tasks = match crate::app::automation::expiring_frozen_batch_tasks(
-        rt.stored(),
-        chrono::Utc::now(),
-    ) {
+    let expiring_tasks = match expiring_frozen_batch_tasks(rt.stored(), chrono::Utc::now()) {
         Ok(expiring) => expiring.into_keys().collect(),
         Err(error) => {
             tracing::warn!(
@@ -397,23 +387,19 @@ pub(crate) fn admit_pull_request(
     // The owner's own repair pull takes a stopped landing's repair and
     // nothing from the backlog, which its local drain admits through the
     // owner wave [ORB-17303].
-    let repairs_only = crate::unit::distributed::owner_repair::is_owner_repair_pull(
-        rt.stored(),
-        identity,
-        request,
-    )?;
+    let repairs_only = is_owner_repair_pull(rt.stored(), identity, request)?;
     // [ORB-17304] The backlog is ordered against the live executor
     // census, the requester declaring itself by this request.
     let census = (!repairs_only)
         .then(|| {
-            crate::app::port::DistributedAdmission(rt).pull_requester_census(
+            DistributedAdmission(rt).pull_requester_census(
                 &identity.location().machine_id,
                 ExecutorCapability::of_request(request),
             )
         })
         .flatten();
     #[cfg(feature = "test-support")]
-    crate::unit::distributed::admission_checkpoint::notify();
+    notify();
     claims.admit_task(AdmissionCall {
         identity,
         request,
@@ -421,13 +407,8 @@ pub(crate) fn admit_pull_request(
             affinity: orbit_types::task::ADMISSION_AFFINITY,
             census,
             expiring_tasks,
-            gates: Some(crate::unit::distributed::contract::owner_validation_gates(
-                rt.base(),
-            )),
-            tag_instructions: Some(crate::unit::tag_instruction::captured_tag_instructions(
-                rt.base(),
-                &request.ship,
-            )),
+            gates: Some(owner_validation_gates(rt.base())),
+            tag_instructions: Some(captured_tag_instructions(rt.base(), &request.ship)),
             executor_host_os: rt.host().executor_host_os_limits()?,
             tag_label_requirements: rt.base().tag_label_requirements().clone(),
             repairs_only,
@@ -449,7 +430,7 @@ pub(crate) fn admit_pull_request(
         effective_task: Some(&|task: &Task| crew_pool::fresh_claim_crew_task(rt, task, request)),
         guidance_capture: Some(&|task: &Task| {
             Ok(AdmissionTaskGuidance {
-                experiments: crate::app::port::DistributedExperiment(rt.host())
+                experiments: DistributedExperiment(rt.host())
                     .capture_pull_experiments(task, &request.ship)?,
                 artifacts: Vec::new(),
             })
@@ -550,7 +531,7 @@ fn baseline_held_tasks(
 /// `spec.task_delivery` holders `orbit run ship` refuses a duplicate
 /// against — rather than handing the task to a follower as well.
 fn live_local_delivery_runs(rt: &Host) -> Result<BTreeMap<String, String>, OrbitError> {
-    let delivery_jobs = crate::app::run::task_delivery_job_ids(rt)?;
+    let delivery_jobs = task_delivery_job_ids(rt)?;
     let jobs = rt.stored().stores().jobs();
     let mut runs = jobs.list_job_runs_filtered(&JobRunQuery {
         active_only: true,
@@ -633,9 +614,7 @@ fn human_crew_pull_hold(runtime: &Host, task: &Task) -> Option<String> {
 /// Ungranted tasks keep the claimed implementer's existing restrictions.
 fn claimed_tool_hold(runtime: &crate::runtime::Base, task: &Task) -> Option<String> {
     if let Some(grant) = host_label::granted_tools_owner_hold(task) {
-        return Some(
-            crate::unit::host_label::task_host_labels_wait(runtime, task).unwrap_or(grant),
-        );
+        return Some(task_host_labels_wait(runtime, task).unwrap_or(grant));
     }
     claimed_required_tool_hold(task)
 }

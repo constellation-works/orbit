@@ -5,6 +5,7 @@ use serde_json::Value;
 use crate::TIMEOUT_LONG_MS;
 use crate::builtin::github::LogSelection;
 use crate::builtin::github::log_cache::LogCache;
+use crate::builtin::github::{optional_attempt, push_attempt_flag};
 
 /// Cap on returned checkout-evidence lines. Evidence is a handful of lines per
 /// job; a much larger match set means the pattern caught noise, not evidence.
@@ -95,7 +96,7 @@ impl LogReadBounds {
 /// called — `gh` otherwise resolves the repository from the caller's working
 /// directory.
 pub struct RunLogRequests {
-    /// `gh run view <run> [--job <job>] --log-failed|--log`.
+    /// `gh run view <run> [--job <job>] [--attempt <n>] --log-failed|--log`.
     pub run_log: ExecRequest,
     /// `gh run view <run> --json …`, run only when `run_log` produced no
     /// output or hit a narrowly classified fallback response (the in-progress
@@ -105,6 +106,8 @@ pub struct RunLogRequests {
     pub run_id: String,
     /// A single job the caller narrowed the read to, if any.
     pub job: Option<String>,
+    /// The run attempt the caller chose; `None` reads the latest.
+    pub attempt: Option<u64>,
     pub scope: LogScope,
     /// `owner/name`, or gh's `{owner}/{repo}` placeholders, for the job log
     /// endpoint.
@@ -126,6 +129,7 @@ impl RunLogRequests {
             run_view: crate::builtin::github::run::view::build_exec_request(input)?,
             run_id: crate::builtin::github::require_numeric_id(input, "run")?,
             job,
+            attempt: optional_attempt(input)?,
             scope: LogScope::from_input(input)?,
             repository: crate::builtin::github::repository_path(input)?,
             selection: log_selection_from_input(input)?,
@@ -291,6 +295,7 @@ pub(in crate::builtin::github) fn run_log_request(
         args.push(crate::builtin::github::require_numeric_id(input, "job")?);
     }
     crate::builtin::github::push_repo_flag(&mut args, input)?;
+    push_attempt_flag(&mut args, input)?;
     args.push(LogScope::from_input(input)?.flag().to_string());
 
     Ok(crate::builtin::github::gh_exec_request(

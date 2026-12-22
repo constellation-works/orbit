@@ -133,8 +133,260 @@ fn flaky() -> FlakyValidation {
     record
 }
 
+fn check_schedule_override_history() {
+    use orbit_types::task::{RecordedScheduleOverride, schedule_overridden};
+
+    let legacy = json!({
+        "at": "2026-12-01T00:00:00Z", "by": "operator", "event": "schedule_overridden",
+        "note": "scheduled for 2099-01-01T09:00:00.900Z; operator `operator` started it \
+                 early with an explicit ship"
+    });
+    let mut row: TaskHistoryEntry = serde_json::from_value(legacy.clone()).unwrap();
+    let original = "2099-01-01T09:00:00.900Z".parse().unwrap();
+    let later = original + chrono::Duration::nanoseconds(1);
+    let matches = |entry: &TaskHistoryEntry, instant| {
+        schedule_overridden(std::slice::from_ref(entry), instant)
+    };
+    assert!(matches(&row, original));
+    assert!(!matches(&row, later));
+    assert_eq!(serde_json::to_value(&row).unwrap(), legacy);
+
+    row.decision = Some(TaskDecision::ScheduleOverride(RecordedScheduleOverride {
+        not_before: later,
+    }));
+    let mut stored = serde_json::to_value(&row).unwrap();
+    let restored = serde_json::from_value(stored.clone()).unwrap();
+    assert!(matches(&restored, later));
+    assert!(!matches(&restored, original));
+    assert_eq!(
+        stored.as_object_mut().unwrap().remove("decision"),
+        Some(json!({
+            "kind": "schedule_override", "not_before": "2099-01-01T09:00:00.900000001Z"
+        }))
+    );
+    assert_eq!(stored, legacy);
+    row.decision = Some(TaskDecision::DrainApprovalHeld {
+        classification: "other".into(),
+    });
+    assert!(!matches(&row, original));
+}
+
+fn check_finding_verification_history() {
+    use orbit_types::task::{
+        FINDING_VERIFICATION_ACTOR, FINDING_VERIFICATION_SCHEMA_VERSION, FINDING_VERIFIED_EVENT,
+        FindingEvidence, FindingRejection, FindingVerdict, FindingVerification, RejectionReason,
+        TaskComplexity, VerdictConfidence, VerdictSource, VerifierVerdict,
+    };
+
+    let verified_at = chrono::DateTime::parse_from_rfc3339("2026-12-17T00:00:00Z")
+        .unwrap()
+        .with_timezone(&Utc);
+    let record = FindingVerification {
+        schema_version: FINDING_VERIFICATION_SCHEMA_VERSION,
+        source: VerdictSource::TaskPilot,
+        verdict: FindingVerdict::Rejected,
+        confidence: VerdictConfidence::High,
+        verified_sha: "a".repeat(40),
+        finding_fingerprint: Some("f".repeat(64)),
+        base_branch: "agent-main".into(),
+        severity: None,
+        evidence: vec![FindingEvidence {
+            location: "src/lib.rs:42".into(),
+            note: "Guard already prevents the claimed path.".into(),
+        }],
+        reasoning: "The claimed defect is absent at the verified commit.".into(),
+        reproduction: None,
+        rejection: Some(FindingRejection {
+            reason: RejectionReason::PremiseWrong,
+            fixed_at: None,
+            duplicate_of: None,
+            detail: "The claimed defect is absent at the verified commit.".into(),
+        }),
+        crews: vec![VerifierVerdict {
+            crew: "neon".into(),
+            tier: TaskComplexity::Hard,
+            verdict: FindingVerdict::Rejected,
+            confidence: VerdictConfidence::High,
+        }],
+        escalated: false,
+        run_id: Some("jrun-verify".into()),
+        verified_at,
+    };
+    let note = serde_json::to_string(&record).unwrap();
+    let legacy_json = json!({
+        "at": "2026-12-17T00:00:00Z",
+        "by": FINDING_VERIFICATION_ACTOR,
+        "event": FINDING_VERIFIED_EVENT,
+        "note": note,
+    });
+    let legacy: TaskHistoryEntry = serde_json::from_value(legacy_json.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&legacy).unwrap(), legacy_json);
+    assert_eq!(
+        FindingVerification::from_entry(&legacy),
+        Some(record.clone())
+    );
+    assert_eq!(
+        FindingVerification::latest(std::slice::from_ref(&legacy)),
+        Some(record.clone())
+    );
+
+    let mut typed = legacy.clone();
+    typed.decision = Some(TaskDecision::FindingVerification(record.clone()));
+    let mut stored = serde_json::to_value(&typed).unwrap();
+    let restored: TaskHistoryEntry = serde_json::from_value(stored.clone()).unwrap();
+    assert_eq!(restored, typed);
+    assert_eq!(
+        FindingVerification::from_entry(&restored),
+        Some(record.clone())
+    );
+    assert_eq!(
+        FindingVerification::latest(std::slice::from_ref(&restored)),
+        Some(record.clone())
+    );
+    let decision_json = stored
+        .as_object_mut()
+        .unwrap()
+        .remove("decision")
+        .expect("typed entry stores decision");
+    assert_eq!(decision_json["kind"], "finding_verification");
+    assert_eq!(decision_json["verdict"], "REJECTED");
+    assert_eq!(decision_json["source"], "task_pilot");
+    assert_eq!(
+        stored, legacy_json,
+        "only the new decision field changes on disk and on the wire"
+    );
+
+    // A conflicting note cannot override a typed decision.
+    let mut conflicting = record.clone();
+    conflicting.verdict = FindingVerdict::Confirmed;
+    conflicting.rejection = None;
+    let mut typed_with_conflict = typed.clone();
+    typed_with_conflict.note = Some(serde_json::to_string(&conflicting).unwrap());
+    assert_eq!(
+        FindingVerification::from_entry(&typed_with_conflict),
+        Some(record.clone())
+    );
+    assert_eq!(
+        FindingVerification::latest(std::slice::from_ref(&typed_with_conflict)),
+        Some(record.clone())
+    );
+
+    // A foreign writer is ignored and does not shadow an earlier trusted verdict.
+    let mut foreign = typed.clone();
+    foreign.by = "human:daniel".into();
+    assert_eq!(FindingVerification::from_entry(&foreign), None);
+    assert_eq!(
+        FindingVerification::latest(&[typed.clone(), foreign]),
+        Some(record.clone())
+    );
+
+    // A different event is ignored even with the trusted actor and typed decision.
+    let mut wrong_event = typed.clone();
+    wrong_event.event = "status_changed".into();
+    assert_eq!(FindingVerification::from_entry(&wrong_event), None);
+
+    // A mismatched decision beside a valid legacy note never recovers from the
+    // note and never revives an older trusted verdict.
+    let mut mismatched = legacy.clone();
+    mismatched.decision = Some(TaskDecision::DrainApprovalHeld {
+        classification: "other".into(),
+    });
+    assert_eq!(FindingVerification::from_entry(&mismatched), None);
+    assert_eq!(
+        FindingVerification::latest(&[typed.clone(), mismatched]),
+        None
+    );
+
+    // An unsupported schema version (typed or legacy) never revives an older verdict.
+    let mut unsupported_record = record;
+    unsupported_record.schema_version = 99;
+    let mut unsupported_typed = legacy.clone();
+    unsupported_typed.decision = Some(TaskDecision::FindingVerification(
+        unsupported_record.clone(),
+    ));
+    assert_eq!(FindingVerification::from_entry(&unsupported_typed), None);
+    assert_eq!(
+        FindingVerification::latest(&[typed.clone(), unsupported_typed]),
+        None
+    );
+
+    let mut unsupported_legacy = legacy;
+    unsupported_legacy.note = Some(serde_json::to_string(&unsupported_record).unwrap());
+    assert_eq!(FindingVerification::from_entry(&unsupported_legacy), None);
+    assert_eq!(
+        FindingVerification::latest(&[typed, unsupported_legacy]),
+        None
+    );
+}
+
+fn check_transient_infra_history() {
+    use orbit_types::workflow::{
+        TRANSIENT_INFRA_BLOCKED_EVENT, TRANSIENT_INFRA_REQUEUED_EVENT, TransientInfraBlock,
+        TransientInfraRequeue, TransientInfrastructure,
+    };
+
+    let block = TransientInfraBlock {
+        schema_version: 1,
+        run_id: "run".into(),
+        failed_step_id: "git_push".into(),
+        class: TransientInfrastructure::StoreLocked,
+    };
+    let retry = TransientInfraRequeue {
+        schema_version: 1,
+        run_id: block.run_id.clone(),
+        class: block.class,
+        pull_request: None,
+    };
+    for (event, note, decision, kind) in [
+        (
+            TRANSIENT_INFRA_BLOCKED_EVENT,
+            r#"{"schema_version":1,"run_id":"run","failed_step_id":"git_push","class":"store_locked"}"#,
+            TaskDecision::TransientInfraBlock(block.clone()),
+            "transient_infra_block",
+        ),
+        (
+            TRANSIENT_INFRA_REQUEUED_EVENT,
+            r#"{"schema_version":1,"run_id":"run","class":"store_locked"}"#,
+            TaskDecision::TransientInfraRequeue(retry.clone()),
+            "transient_infra_requeue",
+        ),
+    ] {
+        let raw = json!({"at":"2026-12-01T00:00:00Z","by":"system","event":event,"note":note});
+        let mut row: TaskHistoryEntry = serde_json::from_value(raw.clone()).unwrap();
+        let read = |row: &TaskHistoryEntry| {
+            TransientInfraBlock::from_entry(row)
+                .map(TaskDecision::TransientInfraBlock)
+                .or_else(|| {
+                    TransientInfraRequeue::from_entry(row).map(TaskDecision::TransientInfraRequeue)
+                })
+        };
+        assert_eq!(read(&row).as_ref(), Some(&decision));
+        row.decision = Some(decision.clone());
+        let mut stored = serde_json::to_value(&row).unwrap();
+        assert_eq!(
+            serde_json::from_value::<TaskHistoryEntry>(stored.clone()).unwrap(),
+            row
+        );
+        assert_eq!(
+            stored.as_object_mut().unwrap().remove("decision").unwrap()["kind"],
+            kind
+        );
+        assert_eq!(stored, raw);
+        row.note = Some(note.replace(r#""run""#, r#""other""#));
+        assert_eq!(read(&row), Some(decision));
+        row.decision = Some(TaskDecision::RunTransition {
+            run_id: "other".into(),
+        });
+        assert_eq!(read(&row), None);
+    }
+}
+
 #[test]
 fn each_history_record_is_read_from_its_decision_or_a_legacy_note() {
+    check_schedule_override_history();
+    check_finding_verification_history();
+    check_transient_infra_history();
+
     let record = held();
     let note = record.text();
     let decision = TaskDecision::CandidateHeld(record.clone());
@@ -1237,13 +1489,12 @@ fn fields_updated_decision_roundtrip_and_legacy_fallback() {
 #[test]
 fn consensus_resolution_source_reads_typed_field_or_legacy_provenance() {
     use orbit_types::task::{
-        ConsensusResolutionSource, DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest,
-        DecisionRequestState, DecisionResolution, decision_requests_from_history,
+        ConsensusResolutionSource, CouncilPanel, DecisionAnswer, DecisionBinding, DecisionGate,
+        DecisionRequest, DecisionRequestState, DecisionResolution, decision_requests_from_history,
     };
     use orbit_types::workflow::{
         CONSENSUS_ELECTION_TAG, CONSENSUS_PEER_ACTOR, ConsensusCallRoute, ConsensusDecision,
-        ConsensusElection, ConsensusList, ConsensusPanel, ConsensusReaderRoute,
-        ELECTION_KEPT_PROVENANCE,
+        ConsensusElection, ConsensusList, ConsensusReaderRoute, ELECTION_KEPT_PROVENANCE,
     };
 
     let now = chrono::DateTime::parse_from_rfc3339("2026-12-08T00:00:00Z")
@@ -1374,7 +1625,7 @@ fn consensus_resolution_source_reads_typed_field_or_legacy_provenance() {
                 requester_family: None,
                 shadow: false,
             }),
-            panel: Some(ConsensusPanel {
+            panel: Some(CouncilPanel {
                 seats: vec!["alpha".into(), "beta".into()],
                 required: 2,
                 opened_at: now,
@@ -1546,4 +1797,867 @@ fn a_script_act_row_is_settled_by_its_run_in_either_write_order() {
     let rows = read(vec![applied(pressed), applied(ran), applied(failed)]);
     assert_eq!(rows[1].state, DecisionActState::Applied);
     assert!(rows[1].code.is_none());
+}
+
+/// `TaskDecision::ResumeCoupling` serializes as snake_case `resume_coupling` on
+/// both `resume_readmitted` and `resume_review_restored` entries and event
+/// rows, changes only the raw `decision` field, and leaves decisionless legacy
+/// JSON entries with and without the exact auto-fix suffix loadable.
+#[test]
+fn resume_coupling_decision_roundtrips_and_legacy_rows_load_without_decision() {
+    use orbit_types::task::{TASK_ARTIFACT_SCHEMA_VERSION, TaskEventRowV2, TaskStatus};
+
+    let at = chrono::DateTime::parse_from_rfc3339("2026-12-17T00:00:00Z")
+        .unwrap()
+        .with_timezone(&Utc);
+    let decision = TaskDecision::ResumeCoupling {
+        owner_run_id: "batch".into(),
+        resumed_run_id: "retry".into(),
+    };
+    let expected_decision = json!({
+        "kind": "resume_coupling",
+        "owner_run_id": "batch",
+        "resumed_run_id": "retry",
+    });
+    assert_eq!(serde_json::to_value(&decision).unwrap(), expected_decision);
+
+    for (event, to_status, stage, reused_promotion) in [
+        (
+            "resume_readmitted",
+            TaskStatus::InProgress,
+            "in-progress",
+            false,
+        ),
+        ("resume_review_restored", TaskStatus::Review, "review", true),
+    ] {
+        for suffix in ["", "; out_of_run_auto_fix=true"] {
+            let note = format!(
+                "resume lineage reconciliation: run 'retry' resumes 'batch'; stage={stage}; \
+                 blocking_run=batch; reused_promotion={reused_promotion}; owner_run_id=batch{suffix}"
+            );
+            let typed = TaskHistoryEntry {
+                at,
+                from_status: Some(TaskStatus::Blocked),
+                to_status: Some(to_status),
+                ..entry(event, note.clone(), Some(decision.clone()))
+            };
+            let legacy = TaskHistoryEntry {
+                decision: None,
+                ..typed.clone()
+            };
+
+            let mut typed_json = serde_json::to_value(&typed).unwrap();
+            let legacy_json = serde_json::to_value(&legacy).unwrap();
+            assert_eq!(typed_json["decision"], expected_decision, "{event}{suffix}");
+            assert_eq!(typed_json["note"], json!(note), "{event}{suffix}");
+            let restored: TaskHistoryEntry = serde_json::from_value(typed_json.clone()).unwrap();
+            assert_eq!(restored, typed, "{event}{suffix}");
+
+            // Only the new `decision` field differs from the pre-change history shape.
+            typed_json.as_object_mut().unwrap().remove("decision");
+            assert_eq!(typed_json, legacy_json, "{event}{suffix}");
+
+            // Actual pre-change raw JSON without a `decision` key loads cleanly.
+            let old_history_raw = json!({
+                "at": "2026-12-17T00:00:00Z",
+                "by": "system",
+                "event": event,
+                "note": note,
+                "from_status": "blocked",
+                "to_status": to_status,
+            });
+            let loaded_legacy: TaskHistoryEntry = serde_json::from_value(old_history_raw).unwrap();
+            assert_eq!(loaded_legacy, legacy, "{event}{suffix}");
+
+            let event_row = TaskEventRowV2 {
+                actor: None,
+                schema_version: TASK_ARTIFACT_SCHEMA_VERSION,
+                event_id: "E-0001".into(),
+                at,
+                by: "system".into(),
+                event_type: event.into(),
+                note: Some(note.clone()),
+                from_status: Some(TaskStatus::Blocked),
+                to_status: Some(to_status),
+                operation_id: None,
+                decision: Some(decision.clone()),
+                surface: None,
+                caller: None,
+            };
+            event_row.validate().unwrap();
+            let mut row_json = serde_json::to_value(&event_row).unwrap();
+            assert_eq!(row_json["decision"], expected_decision, "{event}{suffix}");
+            let restored_row: TaskEventRowV2 = serde_json::from_value(row_json.clone()).unwrap();
+            assert_eq!(restored_row, event_row, "{event}{suffix}");
+
+            row_json.as_object_mut().unwrap().remove("decision");
+            let legacy_row: TaskEventRowV2 = serde_json::from_value(row_json).unwrap();
+            legacy_row.validate().unwrap();
+            assert_eq!(legacy_row.decision, None, "{event}{suffix}");
+            assert_eq!(legacy_row.note.as_deref(), Some(note.as_str()));
+        }
+    }
+}
+
+/// `PreservedPublication::from_history_entry` decodes legacy decisionless JSON
+/// notes (with `failure_handoff` omitted or `true`), prefers a matching
+/// `TaskDecision::PreservedPublication` even when `entry.note` disagrees or is
+/// non-JSON, and refuses a mismatched decision or wrong event without falling
+/// back to the note.
+#[test]
+fn preserved_publication_is_read_from_its_decision_or_a_legacy_note() {
+    use orbit_types::workflow::{PUBLISHED_OWNER_REQUEUED_EVENT, PreservedPublication};
+
+    let pipeline_record = PreservedPublication {
+        schema_version: 1,
+        source_run_id: "jrun-pipeline".into(),
+        task_digest: "digest-a".into(),
+        failure_handoff: false,
+    };
+    let handoff_record = PreservedPublication {
+        schema_version: 1,
+        source_run_id: "jrun-handoff".into(),
+        task_digest: "digest-b".into(),
+        failure_handoff: true,
+    };
+
+    // (1) Actual legacy decisionless JSON-note fixtures: omitted and true.
+    for (raw_note, expected) in [
+        (
+            r#"{"schema_version":1,"source_run_id":"jrun-pipeline","task_digest":"digest-a"}"#,
+            &pipeline_record,
+        ),
+        (
+            r#"{"schema_version":1,"source_run_id":"jrun-handoff","task_digest":"digest-b","failure_handoff":true}"#,
+            &handoff_record,
+        ),
+    ] {
+        let raw_legacy = json!({
+            "at": "2026-12-19T00:00:00Z",
+            "by": "system",
+            "event": PUBLISHED_OWNER_REQUEUED_EVENT,
+            "note": raw_note,
+        });
+        let legacy: TaskHistoryEntry = serde_json::from_value(raw_legacy.clone()).unwrap();
+        assert_eq!(legacy.decision, None);
+        assert_eq!(
+            PreservedPublication::from_history_entry(&legacy).unwrap(),
+            *expected
+        );
+
+        let mut typed = legacy.clone();
+        typed.decision = Some(TaskDecision::PreservedPublication(expected.clone()));
+        let mut stored = serde_json::to_value(&typed).unwrap();
+        let restored: TaskHistoryEntry = serde_json::from_value(stored.clone()).unwrap();
+        assert_eq!(restored, typed);
+        assert_eq!(
+            PreservedPublication::from_history_entry(&restored).unwrap(),
+            *expected
+        );
+        let decision_json = stored
+            .as_object_mut()
+            .unwrap()
+            .remove("decision")
+            .expect("typed entry persists decision");
+        assert_eq!(decision_json["kind"], "preserved_publication");
+        assert_eq!(
+            decision_json.get("failure_handoff").is_some(),
+            expected.failure_handoff
+        );
+        assert_eq!(stored, raw_legacy);
+    }
+
+    // (2) Matching typed decision wins even when note disagrees or is non-JSON.
+    let disagreeing_note = serde_json::to_string(&handoff_record).unwrap();
+    for note in [disagreeing_note.as_str(), "not-json-at-all"] {
+        let typed = entry(
+            PUBLISHED_OWNER_REQUEUED_EVENT,
+            note.into(),
+            Some(TaskDecision::PreservedPublication(pipeline_record.clone())),
+        );
+        assert_eq!(
+            PreservedPublication::from_history_entry(&typed).unwrap(),
+            pipeline_record
+        );
+    }
+
+    // (3) Mismatched decision beside a valid JSON note is refused.
+    let valid_note = serde_json::to_string(&pipeline_record).unwrap();
+    let mismatched = entry(
+        PUBLISHED_OWNER_REQUEUED_EVENT,
+        valid_note.clone(),
+        Some(TaskDecision::DrainApprovalHeld {
+            classification: "other".into(),
+        }),
+    );
+    assert!(PreservedPublication::from_history_entry(&mismatched).is_err());
+
+    // Wrong event is refused even with a matching decision.
+    let wrong_event = entry(
+        "other_event",
+        valid_note,
+        Some(TaskDecision::PreservedPublication(pipeline_record)),
+    );
+    assert!(PreservedPublication::from_history_entry(&wrong_event).is_err());
+
+    // Unknown fields in legacy note are still rejected by deny_unknown_fields.
+    let unknown_field = entry(
+        PUBLISHED_OWNER_REQUEUED_EVENT,
+        r#"{"schema_version":1,"source_run_id":"jrun-x","task_digest":"d","extra":true}"#.into(),
+        None,
+    );
+    assert!(PreservedPublication::from_history_entry(&unknown_field).is_err());
+}
+
+/// `source_repair_reservations` and `source_repair_authorizations` decode
+/// legacy decisionless JSON notes for both `SOURCE_REPAIR_RESERVED` and
+/// `SOURCE_REPAIR_RECONCILED`, prefer matching typed `TaskDecision` payloads
+/// even when `entry.note` disagrees or is non-JSON, refuse mismatched
+/// decisions beside valid JSON notes, and enforce typed `PartialEq`
+/// reconciliation immutability.
+#[test]
+fn source_repair_reservations_and_reconciliations_read_typed_decisions_or_legacy_notes() {
+    use orbit_types::workflow::{
+        ReviewAdmission, ReviewBudget, ReviewTiming, SOURCE_REPAIR_RECONCILED,
+        SOURCE_REPAIR_RESERVED, SourceRepairAdmission, SourceRepairBinding,
+        SourceRepairReconciliation, source_repair_authorizations, source_repair_reservations,
+    };
+
+    let reserved_at = chrono::DateTime::parse_from_rfc3339("2026-12-19T10:00:00Z")
+        .unwrap()
+        .with_timezone(&Utc);
+    let reconciled_at = chrono::DateTime::parse_from_rfc3339("2026-12-19T10:05:00Z")
+        .unwrap()
+        .with_timezone(&Utc);
+
+    let reservation = SourceRepairAdmission {
+        request_key: "repair-1".into(),
+        binding: SourceRepairBinding {
+            schema_version: 1,
+            workspace_id: "ws_orbit".into(),
+            task_id: "ORB-1".into(),
+            source_run_id: "jrun-src".into(),
+            machine_id: "hm_owner".into(),
+            source_digest: "src-digest".into(),
+            task_digest: "task-digest-v1".into(),
+            repository: "owner/repo".into(),
+            remote_url: "https://example.invalid/owner/repo.git".into(),
+            branch: "orbit/ORB-1".into(),
+            pull_request: "17".into(),
+            pull_request_url: "https://example.invalid/owner/repo/pull/17".into(),
+            head_sha: "a".repeat(40),
+            base_sha: "b".repeat(40),
+            base_branch: "agent-main".into(),
+            superseded: None,
+            checkpoint_owner: None,
+            candidate_head_sha: None,
+            candidate_ref: None,
+            retained_patch: None,
+            base_only_merge: None,
+        },
+        diagnosis: "Fix compiler defect on PR #17".into(),
+        unmet_acceptance: None,
+        policy_digest: Some("policy-digest-1".into()),
+        authorized_by: "human:daniel".into(),
+        authorizer_provenance: "operator-override".into(),
+        authorized_at: reserved_at,
+        attempt: 1,
+        review: ReviewAdmission {
+            contract_version: 1,
+            policy_version: 1,
+            timing: ReviewTiming::BeforePr,
+            timing_source: "workspace".into(),
+            crew: Some("neon@high".into()),
+            crew_source: "workspace".into(),
+            crew_pool: Vec::new(),
+            budget: ReviewBudget { minutes: 30 },
+            required_validation_commands: Some(vec!["make ci-guards".into()]),
+            baseline_commands: Vec::new(),
+            host_evidence: Vec::new(),
+            selective_before_landing: None,
+            captured_at: reserved_at,
+        },
+    };
+
+    let mut authorization = reservation.clone();
+    authorization.binding.task_digest = "task-digest-v2".into();
+    authorization.authorized_at = reconciled_at;
+    authorization.review.captured_at = reconciled_at;
+    let reconciliation = SourceRepairReconciliation {
+        reservation: reservation.clone(),
+        authorization: authorization.clone(),
+    };
+
+    // (1) Actual legacy decisionless JSON-note fixtures for both events.
+    let legacy_reserved_note = concat!(
+        r#"{"request_key":"repair-1","binding":{"schema_version":1,"workspace_id":"ws_orbit","#,
+        r#""task_id":"ORB-1","source_run_id":"jrun-src","machine_id":"hm_owner","#,
+        r#""source_digest":"src-digest","task_digest":"task-digest-v1","repository":"owner/repo","#,
+        r#""remote_url":"https://example.invalid/owner/repo.git","branch":"orbit/ORB-1","#,
+        r#""pull_request":"17","pull_request_url":"https://example.invalid/owner/repo/pull/17","#,
+        r#""head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","#,
+        r#""base_sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","base_branch":"agent-main"},"#,
+        r#""diagnosis":"Fix compiler defect on PR #17","policy_digest":"policy-digest-1","#,
+        r#""authorized_by":"human:daniel","authorizer_provenance":"operator-override","#,
+        r#""authorized_at":"2026-12-19T10:00:00Z","attempt":1,"review":{"contract_version":1,"#,
+        r#""policy_version":1,"timing":"before-pr","timing_source":"workspace","#,
+        r#""crew":"neon@high","crew_source":"workspace","budget":{"minutes":30},"#,
+        r#""required_validation_commands":["make ci-guards"],"#,
+        r#""captured_at":"2026-12-19T10:00:00Z"}}"#
+    );
+    let legacy_reconciled_note = format!(
+        r#"{{"reservation":{legacy_reserved_note},"authorization":{}}}"#,
+        serde_json::to_string(&authorization).unwrap()
+    );
+
+    let raw_legacy_reserved = json!({
+        "at": "2026-12-19T10:00:00Z",
+        "by": "system",
+        "event": SOURCE_REPAIR_RESERVED,
+        "note": legacy_reserved_note,
+    });
+    let raw_legacy_reconciled = json!({
+        "at": "2026-12-19T10:05:00Z",
+        "by": "system",
+        "event": SOURCE_REPAIR_RECONCILED,
+        "note": legacy_reconciled_note,
+    });
+
+    let legacy_reserved: TaskHistoryEntry =
+        serde_json::from_value(raw_legacy_reserved.clone()).unwrap();
+    let legacy_reconciled: TaskHistoryEntry =
+        serde_json::from_value(raw_legacy_reconciled.clone()).unwrap();
+    assert_eq!(legacy_reserved.decision, None);
+    assert_eq!(legacy_reconciled.decision, None);
+    assert_eq!(
+        source_repair_reservations(std::slice::from_ref(&legacy_reserved)).unwrap(),
+        vec![reservation.clone()]
+    );
+    assert_eq!(
+        source_repair_authorizations(&[legacy_reserved.clone(), legacy_reconciled.clone()])
+            .unwrap(),
+        vec![authorization.clone()]
+    );
+
+    // Typed entries persist their decision tag beside the legacy note and
+    // round-trip cleanly.
+    let mut typed_reserved = legacy_reserved.clone();
+    typed_reserved.decision = Some(TaskDecision::SourceRepairReserved(Box::new(
+        reservation.clone(),
+    )));
+    let mut stored_reserved = serde_json::to_value(&typed_reserved).unwrap();
+    let restored_reserved: TaskHistoryEntry =
+        serde_json::from_value(stored_reserved.clone()).unwrap();
+    assert_eq!(restored_reserved, typed_reserved);
+    let reserved_decision_json = stored_reserved
+        .as_object_mut()
+        .unwrap()
+        .remove("decision")
+        .expect("typed reservation persists decision");
+    assert_eq!(reserved_decision_json["kind"], "source_repair_reserved");
+    assert_eq!(stored_reserved, raw_legacy_reserved);
+
+    let mut typed_reconciled = legacy_reconciled.clone();
+    typed_reconciled.decision = Some(TaskDecision::SourceRepairReconciled(Box::new(
+        reconciliation.clone(),
+    )));
+    let mut stored_reconciled = serde_json::to_value(&typed_reconciled).unwrap();
+    let restored_reconciled: TaskHistoryEntry =
+        serde_json::from_value(stored_reconciled.clone()).unwrap();
+    assert_eq!(restored_reconciled, typed_reconciled);
+    let reconciled_decision_json = stored_reconciled
+        .as_object_mut()
+        .unwrap()
+        .remove("decision")
+        .expect("typed reconciliation persists decision");
+    assert_eq!(reconciled_decision_json["kind"], "source_repair_reconciled");
+    assert_eq!(stored_reconciled, raw_legacy_reconciled);
+
+    assert_eq!(
+        source_repair_reservations(std::slice::from_ref(&restored_reserved)).unwrap(),
+        vec![reservation.clone()]
+    );
+    assert_eq!(
+        source_repair_authorizations(&[restored_reserved.clone(), restored_reconciled.clone()])
+            .unwrap(),
+        vec![authorization.clone()]
+    );
+
+    // (2) Matching typed TaskDecision wins even when entry.note disagrees or is non-JSON.
+    let mut different_admission = reservation.clone();
+    different_admission.diagnosis = "disagreeing note diagnosis".into();
+    let disagreeing_reserved_note = serde_json::to_string(&different_admission).unwrap();
+    let disagreeing_reconciled_note = serde_json::to_string(&SourceRepairReconciliation {
+        reservation: different_admission.clone(),
+        authorization: different_admission,
+    })
+    .unwrap();
+
+    for note in [disagreeing_reserved_note.as_str(), "not-json-at-all"] {
+        let reserved = entry(
+            SOURCE_REPAIR_RESERVED,
+            note.into(),
+            Some(TaskDecision::SourceRepairReserved(Box::new(
+                reservation.clone(),
+            ))),
+        );
+        assert_eq!(
+            source_repair_reservations(std::slice::from_ref(&reserved)).unwrap(),
+            vec![reservation.clone()]
+        );
+        assert_eq!(
+            source_repair_authorizations(std::slice::from_ref(&reserved)).unwrap(),
+            vec![reservation.clone()]
+        );
+    }
+
+    for note in [disagreeing_reconciled_note.as_str(), "not-json-at-all"] {
+        let reconciled = entry(
+            SOURCE_REPAIR_RECONCILED,
+            note.into(),
+            Some(TaskDecision::SourceRepairReconciled(Box::new(
+                reconciliation.clone(),
+            ))),
+        );
+        assert_eq!(
+            source_repair_authorizations(&[typed_reserved.clone(), reconciled]).unwrap(),
+            vec![authorization.clone()]
+        );
+    }
+
+    // (3) Mismatched TaskDecision beside a valid JSON note is refused for both events.
+    for wrong_decision in [
+        TaskDecision::DrainApprovalHeld {
+            classification: "other".into(),
+        },
+        TaskDecision::SourceRepairReconciled(Box::new(reconciliation.clone())),
+    ] {
+        let mismatched_reserved = entry(
+            SOURCE_REPAIR_RESERVED,
+            legacy_reserved_note.into(),
+            Some(wrong_decision),
+        );
+        assert!(source_repair_reservations(std::slice::from_ref(&mismatched_reserved)).is_err());
+        assert!(source_repair_authorizations(std::slice::from_ref(&mismatched_reserved)).is_err());
+    }
+
+    for wrong_decision in [
+        TaskDecision::DrainApprovalHeld {
+            classification: "other".into(),
+        },
+        TaskDecision::SourceRepairReserved(Box::new(reservation.clone())),
+    ] {
+        let mismatched_reconciled = entry(
+            SOURCE_REPAIR_RECONCILED,
+            legacy_reconciled_note.clone(),
+            Some(wrong_decision),
+        );
+        assert!(
+            source_repair_authorizations(&[typed_reserved.clone(), mismatched_reconciled]).is_err()
+        );
+    }
+
+    // Typed PartialEq immutability check refuses divergent reconciliation fields.
+    let mut drifted_reconciliation = reconciliation;
+    drifted_reconciliation.authorization.diagnosis = "changed diagnosis".into();
+    let drifted_entry = entry(
+        SOURCE_REPAIR_RECONCILED,
+        serde_json::to_string(&drifted_reconciliation).unwrap(),
+        Some(TaskDecision::SourceRepairReconciled(Box::new(
+            drifted_reconciliation,
+        ))),
+    );
+    assert!(source_repair_authorizations(&[typed_reserved, drifted_entry]).is_err());
+}
+
+#[test]
+fn unknown_decision_kind_round_trips_losslessly_and_is_absent_to_readers() {
+    use orbit_types::task::{
+        TASK_ARTIFACT_SCHEMA_VERSION, TaskDocumentKind, TaskEventRowV2, schedule_overridden,
+    };
+
+    let raw_decision_str = concat!(
+        r#"{"kind":"future_widget_recorded","zeta":"last","alpha":1,"ratio":2.5,"#,
+        r#""whole_float":3.0,"flag":true,"empty":null,"#,
+        r#""nested":{"b":[1,{"k":"v"},null,false],"a":"first"}}"#,
+    );
+    let raw_decision: Value = serde_json::from_str(raw_decision_str).unwrap();
+
+    // Standalone TaskDecision decodes and re-serializes verbatim (including key order).
+    let decoded_decision: TaskDecision = serde_json::from_str(raw_decision_str).unwrap();
+    let reencoded_decision_str = serde_json::to_string(&decoded_decision).unwrap();
+    assert_eq!(reencoded_decision_str, raw_decision_str);
+    assert_eq!(
+        serde_json::to_value(&decoded_decision).unwrap(),
+        raw_decision
+    );
+    assert!(!matches!(
+        decoded_decision,
+        TaskDecision::RunTransition { .. }
+            | TaskDecision::DrainApproved { .. }
+            | TaskDecision::DrainApprovalHeld { .. }
+            | TaskDecision::AgentBlocked { .. }
+            | TaskDecision::FieldsUpdated { .. }
+    ));
+
+    // TaskHistoryEntry carrying an unknown decision beside a valid legacy note
+    // keeps the decision verbatim and never falls back to the note.
+    let blocker_note = format!(
+        "{TASK_BLOCKED_BY_AGENT_MARKER} kind=missing_acceptance_criteria an agent declared a blocker"
+    );
+    let history_json = json!({
+        "at": "2026-12-20T00:00:00Z",
+        "by": "system",
+        "event": TASK_BLOCKED_BY_AGENT_EVENT,
+        "note": blocker_note,
+        "decision": raw_decision,
+    });
+    let history_entry: TaskHistoryEntry = serde_json::from_value(history_json.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&history_entry).unwrap(), history_json);
+    assert_eq!(
+        serde_json::to_string(history_entry.decision.as_ref().unwrap()).unwrap(),
+        raw_decision_str
+    );
+    assert_eq!(history_entry.agent_blocker_kind(), None);
+    assert_eq!(HeldCandidate::from_entry(&history_entry), None);
+    assert_eq!(ContextFilesWidening::from_entry(&history_entry), None);
+    assert_eq!(KnownRedValidation::from_entry(&history_entry), None);
+    assert_eq!(FlakyValidation::from_entry(&history_entry), None);
+    assert_eq!(PostDeployOwed::from_entry(&history_entry), None);
+    assert_eq!(PostDeployResult::from_entry(&history_entry), None);
+    assert!(!schedule_overridden(
+        std::slice::from_ref(&history_entry),
+        history_entry.at
+    ));
+    assert_eq!(history_entry.updated_documents(), None);
+
+    // A known FieldsUpdated entry, a legacy decisionless entry, and an unknown
+    // entry all round-trip together without altering any of them.
+    let legacy_json = json!({
+        "at": "2026-12-20T00:00:00Z",
+        "by": "system",
+        "event": "created",
+        "note": "legacy"
+    });
+    let known_json = json!({
+        "at": "2026-12-20T00:00:01Z",
+        "by": "system",
+        "event": "updated",
+        "note": null,
+        "decision": {
+            "kind": "fields_updated",
+            "documents": ["plan"]
+        }
+    });
+    let list_json = Value::Array(vec![legacy_json, known_json, history_json]);
+    let list: Vec<TaskHistoryEntry> = serde_json::from_value(list_json.clone()).unwrap();
+    assert_eq!(
+        list[1].updated_documents().as_deref(),
+        Some(&[TaskDocumentKind::Plan][..])
+    );
+    assert_eq!(serde_json::to_value(&list).unwrap(), list_json);
+
+    // TaskEventRowV2 (events.jsonl persistence shape) also round-trips verbatim.
+    let event_row_json = json!({
+        "schema_version": TASK_ARTIFACT_SCHEMA_VERSION,
+        "event_id": "EV-0099",
+        "at": "2026-12-20T00:00:02Z",
+        "by": "system",
+        "type": "future_event",
+        "decision": raw_decision,
+    });
+    let event_row: TaskEventRowV2 = serde_json::from_value(event_row_json.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&event_row).unwrap(), event_row_json);
+    assert_eq!(
+        serde_json::to_string(event_row.decision.as_ref().unwrap()).unwrap(),
+        raw_decision_str
+    );
+
+    // Exhaustive matches handle Unknown explicitly without panicking.
+    let is_known_variant = match &decoded_decision {
+        TaskDecision::Unknown(_) => false,
+        TaskDecision::ReviewSettlement(_)
+        | TaskDecision::DesktopMutation(_)
+        | TaskDecision::FinalRecovery { .. }
+        | TaskDecision::TransientInfraBlock(_)
+        | TaskDecision::TransientInfraRequeue(_)
+        | TaskDecision::PilotAdmission { .. }
+        | TaskDecision::PilotOperatorHandoff { .. }
+        | TaskDecision::PilotAssessmentEdited { .. }
+        | TaskDecision::PilotUnresolved { .. }
+        | TaskDecision::DrainApproved { .. }
+        | TaskDecision::RunTransition { .. }
+        | TaskDecision::ScheduleOverride(_)
+        | TaskDecision::WorkflowAdmission { .. }
+        | TaskDecision::DrainApprovalHeld { .. }
+        | TaskDecision::CandidateHeld(_)
+        | TaskDecision::ContextFilesWidened(_)
+        | TaskDecision::KnownRedValidation(_)
+        | TaskDecision::FlakyValidation(_)
+        | TaskDecision::BaselineRedHold(_)
+        | TaskDecision::BaselineHoldVerdict(_)
+        | TaskDecision::RegressionRiskMarked(_)
+        | TaskDecision::SourceRepairPublication(_)
+        | TaskDecision::PrSectionGap(_)
+        | TaskDecision::PrEvidenceFollowup(_)
+        | TaskDecision::PrDraftRecovery(_)
+        | TaskDecision::PrAutoFixReadDeferred(_)
+        | TaskDecision::PrAutoFixBaseRed(_)
+        | TaskDecision::PrAutoFixHeadFailure(_)
+        | TaskDecision::CodeScanningAlert(_)
+        | TaskDecision::CodeScanningGroup(_)
+        | TaskDecision::CiFailureIdentity(_)
+        | TaskDecision::TagsChanged(_)
+        | TaskDecision::JobStepInvocation(_)
+        | TaskDecision::AgentBlocked { .. }
+        | TaskDecision::CompletionHeld(_)
+        | TaskDecision::CrewAssignment(_)
+        | TaskDecision::CiRerunReserved(_)
+        | TaskDecision::ExternalMergeSettled(_)
+        | TaskDecision::FieldsUpdated { .. }
+        | TaskDecision::ContextCreationAuthorized(_)
+        | TaskDecision::PostDeployOwed(_)
+        | TaskDecision::PostDeployResult(_)
+        | TaskDecision::ResumeCoupling { .. }
+        | TaskDecision::FindingVerification(_)
+        | TaskDecision::LandingRepairRequeued(_)
+        | TaskDecision::LandingRepairExhausted(_)
+        | TaskDecision::ClaimCandidateKept(_)
+        | TaskDecision::CandidateResume(_)
+        | TaskDecision::PreservedPublication(_)
+        | TaskDecision::SourceRepairReserved(_)
+        | TaskDecision::SourceRepairReconciled(_)
+        | TaskDecision::SourceRepairLinked(_)
+        | TaskDecision::MergeQuotaRecovery(_) => true,
+    };
+    assert!(!is_known_variant);
+
+    // Malformed payloads for known kinds, missing/non-string kind, and non-objects
+    // are still rejected rather than downgraded to Unknown.
+    for invalid in [
+        json!({"kind": "run_transition"}),
+        json!({"kind": "run_transition", "run_id": 123}),
+        json!({"kind": "pilot_admission", "operation_id": "op", "verdict": "not_a_verdict"}),
+        json!({"kind": "fields_updated", "documents": ["not_a_doc"]}),
+        json!({"run_id": "jrun-1"}),
+        json!({"kind": 42}),
+        json!(null),
+        json!("run_transition"),
+        json!([]),
+    ] {
+        assert!(
+            serde_json::from_value::<TaskDecision>(invalid.clone()).is_err(),
+            "malformed decision must still fail to deserialize: {invalid}"
+        );
+    }
+}
+
+/// `SourceRepairLink::from_history_entry` decodes legacy decisionless JSON
+/// notes, prefers a matching `TaskDecision::SourceRepairLinked` even when
+/// `entry.note` disagrees, is non-JSON, or is absent, and refuses a mismatched
+/// decision, wrong event, or unknown legacy field without falling back to the
+/// note.
+#[test]
+fn source_repair_link_is_read_from_its_decision_or_a_legacy_note() {
+    use orbit_types::workflow::{SOURCE_REPAIR_LINKED, SourceRepairLink};
+
+    let record = SourceRepairLink {
+        request_key: "repair-1".into(),
+        run_id: "jrun-repair-1".into(),
+    };
+
+    // (1) Actual legacy decisionless JSON-note fixture decodes cleanly.
+    let raw_note = r#"{"request_key":"repair-1","run_id":"jrun-repair-1"}"#;
+    let raw_legacy = json!({
+        "at": "2026-12-19T10:01:00Z",
+        "by": "system",
+        "event": SOURCE_REPAIR_LINKED,
+        "note": raw_note,
+    });
+    let legacy: TaskHistoryEntry = serde_json::from_value(raw_legacy.clone()).unwrap();
+    assert_eq!(legacy.decision, None);
+    assert_eq!(
+        SourceRepairLink::from_history_entry(&legacy).unwrap(),
+        record
+    );
+
+    // Typed entry persists `kind = "source_repair_linked"` beside the retained
+    // JSON note and round-trips cleanly.
+    let mut typed = legacy.clone();
+    typed.decision = Some(TaskDecision::SourceRepairLinked(record.clone()));
+    let mut stored = serde_json::to_value(&typed).unwrap();
+    let restored: TaskHistoryEntry = serde_json::from_value(stored.clone()).unwrap();
+    assert_eq!(restored, typed);
+    assert_eq!(
+        SourceRepairLink::from_history_entry(&restored).unwrap(),
+        record
+    );
+    let decision_json = stored
+        .as_object_mut()
+        .unwrap()
+        .remove("decision")
+        .expect("typed entry persists decision");
+    assert_eq!(
+        decision_json,
+        json!({
+            "kind": "source_repair_linked",
+            "request_key": "repair-1",
+            "run_id": "jrun-repair-1",
+        })
+    );
+    assert_eq!(stored, raw_legacy);
+
+    // (2) Matching typed decision wins even when note disagrees, is non-JSON, or is absent.
+    let disagreeing_note = serde_json::to_string(&SourceRepairLink {
+        request_key: "other-key".into(),
+        run_id: "jrun-other".into(),
+    })
+    .unwrap();
+    for note in [Some(disagreeing_note), Some("not-json-at-all".into()), None] {
+        let mut entry = entry(
+            SOURCE_REPAIR_LINKED,
+            String::new(),
+            Some(TaskDecision::SourceRepairLinked(record.clone())),
+        );
+        entry.note = note;
+        assert_eq!(
+            SourceRepairLink::from_history_entry(&entry).unwrap(),
+            record
+        );
+    }
+
+    // (3) Mismatched decision beside a valid JSON note is refused.
+    for wrong_decision in [
+        TaskDecision::DrainApprovalHeld {
+            classification: "other".into(),
+        },
+        TaskDecision::RunTransition {
+            run_id: "jrun-repair-1".into(),
+        },
+    ] {
+        let mismatched = entry(SOURCE_REPAIR_LINKED, raw_note.into(), Some(wrong_decision));
+        assert!(SourceRepairLink::from_history_entry(&mismatched).is_err());
+    }
+
+    // Wrong event is refused even with a matching decision.
+    let wrong_event = entry(
+        "other_event",
+        raw_note.into(),
+        Some(TaskDecision::SourceRepairLinked(record)),
+    );
+    assert!(SourceRepairLink::from_history_entry(&wrong_event).is_err());
+
+    // Unknown fields in legacy note are rejected by deny_unknown_fields.
+    let unknown_field = entry(
+        SOURCE_REPAIR_LINKED,
+        r#"{"request_key":"repair-1","run_id":"jrun-repair-1","extra":true}"#.into(),
+        None,
+    );
+    assert!(SourceRepairLink::from_history_entry(&unknown_field).is_err());
+}
+
+/// A drain's merge-quota recovery audit is read from its
+/// `TaskDecision::MergeQuotaRecovery`, which wins over any note beside it; an
+/// entry written before the decision is read from its 7-key JSON note; and a
+/// decision of another kind is never read through the note.
+#[test]
+fn merge_quota_recovery_is_read_from_its_decision_or_a_legacy_note() {
+    use orbit_types::workflow::{MERGE_QUOTA_RECOVERY_EVENT, MergeQuotaRecoveryRecord};
+
+    let record = MergeQuotaRecoveryRecord {
+        pr_number: "501".into(),
+        source_run_id: "jrun-held".into(),
+        resumed_run_id: "jrun-resumed".into(),
+        reset_epoch_seconds: 1_798_000_000,
+        reset_at: chrono::DateTime::from_timestamp(1_798_000_000, 0).unwrap(),
+        attempt: 2,
+        drain_run_id: "jrun-drain".into(),
+    };
+
+    // (1) A history entry exactly as written before the typed decision.
+    let raw_note = concat!(
+        r#"{"pr_number":"501","source_run_id":"jrun-held","resumed_run_id":"jrun-resumed","#,
+        r#""reset_epoch_seconds":1798000000,"reset_at":"2026-12-23T04:26:40Z","attempt":2,"#,
+        r#""drain_run_id":"jrun-drain"}"#,
+    );
+    let raw_legacy = json!({
+        "at": "2026-12-23T07:10:00Z",
+        "by": "system",
+        "event": MERGE_QUOTA_RECOVERY_EVENT,
+        "note": raw_note,
+    });
+    let legacy: TaskHistoryEntry = serde_json::from_value(raw_legacy.clone()).unwrap();
+    assert_eq!(legacy.decision, None);
+    assert_eq!(
+        MergeQuotaRecoveryRecord::from_history_entry(&legacy),
+        Some(record.clone())
+    );
+
+    // The typed entry keeps the legacy note byte for byte and adds the
+    // decision under its `kind`.
+    assert_eq!(serde_json::to_string(&record).unwrap(), raw_note);
+    let mut typed = legacy.clone();
+    typed.decision = Some(TaskDecision::MergeQuotaRecovery(record.clone()));
+    let mut stored = serde_json::to_value(&typed).unwrap();
+    let restored: TaskHistoryEntry = serde_json::from_value(stored.clone()).unwrap();
+    assert_eq!(restored, typed);
+    let decision = stored
+        .as_object_mut()
+        .unwrap()
+        .remove("decision")
+        .expect("the typed entry persists its decision");
+    let mut expected: Value = serde_json::from_str(raw_note).unwrap();
+    expected
+        .as_object_mut()
+        .unwrap()
+        .shift_insert(0, "kind".into(), json!("merge_quota_recovery"));
+    assert_eq!(decision, expected);
+    assert_eq!(stored, raw_legacy);
+
+    // (2) A matching decision wins over a disagreeing, non-JSON or absent note.
+    let disagreeing = serde_json::to_string(&MergeQuotaRecoveryRecord {
+        pr_number: "999".into(),
+        resumed_run_id: "jrun-other".into(),
+        ..record.clone()
+    })
+    .unwrap();
+    for note in [Some(disagreeing), Some("not json".into()), None] {
+        let mut entry = entry(
+            MERGE_QUOTA_RECOVERY_EVENT,
+            String::new(),
+            Some(TaskDecision::MergeQuotaRecovery(record.clone())),
+        );
+        entry.note = note;
+        assert_eq!(
+            MergeQuotaRecoveryRecord::from_history_entry(&entry),
+            Some(record.clone())
+        );
+    }
+
+    // (3) A decision of another kind beside a valid note yields nothing.
+    for other in [
+        TaskDecision::DrainApprovalHeld {
+            classification: "other".into(),
+        },
+        TaskDecision::RunTransition {
+            run_id: "jrun-resumed".into(),
+        },
+    ] {
+        let mismatched = entry(MERGE_QUOTA_RECOVERY_EVENT, raw_note.into(), Some(other));
+        assert_eq!(
+            MergeQuotaRecoveryRecord::from_history_entry(&mismatched),
+            None
+        );
+    }
+
+    // Another event yields nothing, even with a matching decision.
+    let wrong_event = entry(
+        "other_event",
+        raw_note.into(),
+        Some(TaskDecision::MergeQuotaRecovery(record)),
+    );
+    assert_eq!(
+        MergeQuotaRecoveryRecord::from_history_entry(&wrong_event),
+        None
+    );
 }

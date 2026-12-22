@@ -260,14 +260,14 @@ These additions apply on any row, and alone when neither codex nor claude is det
 | Detected | Added to |
 |---|---|
 | `grok` | `medium`: `grok` |
-| `agy` | `medium`: `hydrogen`. `hard`: `neon`. `xhard`: `carbon`. (Nothing added to `low`.) |
-| `muse` | `low`: `muse-spark`. `medium`: `muse-wonder`. `hard`: `muse-wonder-full`. |
+| `agy` | `medium`: `helium`. `hard`: `neon`. `xhard`: `carbon`. (Nothing added to `low`.) |
+| `muse` | `low`: `muse-ember`. `medium`: `muse-wonder`. `hard`: `muse-wonder-full`. |
 
 With codex, claude, grok, `agy` and `muse` all detected, the pools are:
 
 ```toml
-low = ["haiku", "luna", "muse-spark"]
-medium = ["terra", "sonnet", "grok", "hydrogen", "muse-wonder"]
+low = ["haiku", "luna", "muse-ember"]
+medium = ["terra", "sonnet", "grok", "helium", "muse-wonder"]
 hard = ["sol", "opus", "neon", "muse-wonder-full"]
 xhard = ["fable", "astra", "carbon"]
 ```
@@ -280,12 +280,12 @@ Each pool keeps only the members whose crew is enabled.
 
 ```toml
 review = ["sol", "sonnet", "muse-wonder", "grok", "opus@medium"]
-task_pilot = ["luna@high", "haiku@high", "muse-spark@high"]
-failure_recovery = ["luna", "haiku", "muse-spark", "grok"]
-auto_fix = ["luna", "haiku", "muse-spark"]
+task_pilot = ["luna@high", "haiku@high", "muse-ember@high"]
+failure_recovery = ["luna", "haiku", "muse-ember", "grok"]
+auto_fix = ["luna", "haiku", "muse-ember"]
 final_recovery = ["sol", "muse-wonder", "opus@medium"]
 baseline_red_repair = ["terra", "sonnet", "muse-wonder", "grok"]
-pre_landing_review = ["luna", "haiku", "muse-spark"]
+pre_landing_review = ["luna", "haiku", "muse-ember"]
 ```
 
 - A pool left empty is omitted and keeps its earlier route.
@@ -312,7 +312,7 @@ These keys are gone, deprecated or retired. Delete each from your `config.toml`.
 | `workflow.regression_risk.*` | Removed | Delete them. |
 | `workflow.explore.*`, `workflow.purpose_crews.explorer` | Removed | Delete them. |
 | `workflow.agent_corpus` | Deprecated, still loads | See [agent corpus](#deprecated-workflowagent_corpus). |
-| `[lease]` and `lease.*` | Removed | Nothing reads them. See [path leases](#path-leases). |
+| `[lease]` and `lease.*` | Removed | Path leases were removed. Nothing reads them. |
 
 A removed key is an ordinary unknown setting. It loads with the unknown-key warning, and `orbit config get` and `set` report it as an unknown key.
 
@@ -357,16 +357,6 @@ Explorer delegation and its MCP tool have been removed. Stored runs and experime
 Orbit no longer adds corpus guidance to activity prompts. Existing `[workflow.agent_corpus]` tables load with a deprecation warning.
 
 The legacy mapping is used only by workspace-local pilot audits that locate their issue corpus through it.
-
-<a id="path-leases"></a>
-
-### Path leases
-
-Path leases are not configurable for now. The `lease.*` keys, `orbit lease` and the `orbit.lease.*` tools were withdrawn.
-
-A `[lease]` table is an ordinary unknown table. It warns as unknown and has no effect ([ORB-22808]; [design](../design/path-leases/1_overview.md)).
-
-The lease machinery is retained but stays disabled.
 
 ## Where the other questions went
 

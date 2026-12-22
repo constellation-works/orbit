@@ -2,7 +2,14 @@
 //! and delivery automation consumers that are stalled, wedged, unresolvable or
 //! unadmittable on this host.
 
+use crate::app::automation;
+use crate::app::automation::stalled_consumers;
+use crate::app::automation::unadmittable_delivery_definitions;
+use crate::app::automation::unresolvable_delivery_branches;
+use crate::app::automation::wedged_delivery_consumers;
 use crate::app::doctor::*;
+use crate::app::run::list_orphaned_pending_job_runs;
+use crate::app::run::list_orphaned_running_job_runs;
 use crate::runtime::Run;
 use crate::runtime::Stored;
 
@@ -10,7 +17,7 @@ use crate::runtime::Stored;
 /// owner, or a queued run no worker ever claimed (read-only view of the
 /// reconcile signal; see `app/run/record/reconcile.rs`) [ORB-10070].
 pub(in crate::app::doctor) fn doctor_check_job_runs(runtime: &Stored) -> WorkspaceDoctorResult {
-    let running = match crate::app::run::list_orphaned_running_job_runs(runtime) {
+    let running = match list_orphaned_running_job_runs(runtime) {
         Ok(orphans) => orphans,
         Err(error) => {
             return check(
@@ -20,7 +27,7 @@ pub(in crate::app::doctor) fn doctor_check_job_runs(runtime: &Stored) -> Workspa
             );
         }
     };
-    let pending = match crate::app::run::list_orphaned_pending_job_runs(runtime) {
+    let pending = match list_orphaned_pending_job_runs(runtime) {
         Ok(orphans) => orphans,
         Err(error) => {
             return check(
@@ -92,7 +99,7 @@ pub(in crate::app::doctor) fn doctor_check_job_runs(runtime: &Stored) -> Workspa
 pub(in crate::app::doctor) fn doctor_check_stalled_automation(
     runtime: &Run,
 ) -> WorkspaceDoctorResult {
-    let stalled = match crate::app::automation::stalled_consumers(runtime.stored()) {
+    let stalled = match stalled_consumers(runtime.stored()) {
         Ok(stalled) => stalled,
         Err(error) => {
             return check(
@@ -102,8 +109,7 @@ pub(in crate::app::doctor) fn doctor_check_stalled_automation(
             );
         }
     };
-    let unresolvable = match crate::app::automation::unresolvable_delivery_branches(runtime.host())
-    {
+    let unresolvable = match unresolvable_delivery_branches(runtime.host()) {
         Ok(unresolvable) => unresolvable,
         Err(error) => {
             return check(
@@ -114,20 +120,19 @@ pub(in crate::app::doctor) fn doctor_check_stalled_automation(
         }
     };
 
-    let unadmittable =
-        match crate::app::automation::unadmittable_delivery_definitions(runtime.host()) {
-            Ok(unadmittable) => unadmittable,
-            Err(error) => {
-                return check(
-                    "automation-consumers",
-                    WorkspaceDoctorStatus::Warning,
-                    format!("cannot resolve delivery automation ownership: {error}"),
-                );
-            }
-        };
+    let unadmittable = match unadmittable_delivery_definitions(runtime.host()) {
+        Ok(unadmittable) => unadmittable,
+        Err(error) => {
+            return check(
+                "automation-consumers",
+                WorkspaceDoctorStatus::Warning,
+                format!("cannot resolve delivery automation ownership: {error}"),
+            );
+        }
+    };
 
     let now = chrono::Utc::now();
-    let wedged = match crate::app::automation::wedged_delivery_consumers(runtime, now) {
+    let wedged = match wedged_delivery_consumers(runtime, now) {
         Ok(wedged) => wedged,
         Err(error) => {
             return check(
@@ -185,7 +190,7 @@ pub(in crate::app::doctor) fn doctor_check_stalled_automation(
                     "{} ({}, stalled {} min)",
                     consumer.definition(),
                     consumer.stall.reason,
-                    crate::app::automation::stalled_minutes(&consumer.stall, now)
+                    automation::stalled_minutes(&consumer.stall, now)
                 )
             })
             .collect::<Vec<_>>()

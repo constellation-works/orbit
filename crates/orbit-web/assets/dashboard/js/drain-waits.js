@@ -6,7 +6,7 @@
 // Readiness card asks for its own task's entry and words it with the same
 // `drainReadinessView`, so the dot and the card never disagree.
 
-import { el, getWorkspace, onWorkspaceChange } from './common.js';
+import { detailsPanel, el, getWorkspace, onWorkspaceChange } from './common.js';
 import { taskDispatchIdentity } from './task-shared.js';
 
 // Readiness reasons that mean "waiting on another task or run": a context lock, a
@@ -203,16 +203,34 @@ export function drainPilotNote(payload) {
 }
 
 // The Drain card's pilot-off state: no enabled preparation routine, so the
-// drain admits unprepared backlog tasks beside other work without file locks.
-// The server sends the block only while the pilot is off; null otherwise.
+// pilot-off waiver covers unprepared backlog tasks' readiness without an
+// assessment. The count is that current backlog readiness, not admissions
+// that happened. The status line carries the state and count in one line
+// (STD-07 R14); the waiver sentence and the lock policy sit behind its
+// disclosure (R13), scoped so the no-lock claim covers only tasks with no
+// context files — tasks with selectors keep their file locks. The server
+// sends the block only while the pilot is off; null otherwise.
 export function drainTaskPilotOffNote(payload) {
   const block = payload?.task_pilot;
   if (!block || block.state !== "off") return null;
   const total = Number(block.unprepared?.total) || 0;
-  const text = total > 0
-    ? `Task pilot off: ${total} unprepared backlog ${total === 1 ? "task runs" : "tasks run"} beside other work without file locks.`
-    : "Task pilot off: backlog tasks with no context files run beside other work without file locks.";
-  const note = el("p", { class: "operation-control-note drain-pilot-off-note", text });
+  const lockPolicy = "Tasks with no context files run beside other work without file locks; tasks with selectors keep their file locks.";
+  const status = total > 0 ? `Task pilot off: ${total} unprepared.` : "Task pilot off.";
+  const detail = total > 0
+    ? `The pilot-off waiver applies to ${total} unprepared backlog ${total === 1 ? "task" : "tasks"}. ${lockPolicy}`
+    : lockPolicy;
+  const summary = el("summary", {
+    class: "drain-pilot-off-summary",
+    text: "Details",
+    "aria-label": "Task pilot lock policy details",
+    "data-drain-focus": "drain-pilot-off-details",
+  });
+  const disclosure = detailsPanel("drain-pilot-off-note", { class: "drain-pilot-off-detail" });
+  disclosure.append(summary, el("span", { class: "drain-pilot-off-policy", text: detail }));
+  const note = el("div", { class: "operation-control-note drain-pilot-off-note" }, [
+    el("span", { class: "drain-pilot-off-status", text: status }),
+    disclosure,
+  ]);
   note.setAttribute("role", "status");
   return note;
 }

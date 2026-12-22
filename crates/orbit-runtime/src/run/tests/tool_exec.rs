@@ -96,6 +96,44 @@ mod checkout_root {
     }
 
     #[test]
+    fn warmed_checkout_discovery_honors_ceiling_and_location_override() {
+        let temp = tempfile::tempdir().unwrap();
+        let main = init_main_repo(temp.path());
+        let sub = main.join("sub");
+        let cwd = sub.join("deep");
+        std::fs::create_dir_all(&cwd).unwrap();
+        let normal = context_at(&cwd);
+        assert_eq!(active_git_checkout_root(&main, &normal), Some(main.clone()));
+
+        let mut limited = context_at(&cwd);
+        limited.env = orbit_common::Env::from_vars([("GIT_CEILING_DIRECTORIES", sub.as_os_str())]);
+        assert_eq!(active_git_checkout_root(&main, &limited), None);
+
+        let linked = temp.path().join("linked");
+        git(
+            &main,
+            &[
+                "worktree",
+                "add",
+                "--quiet",
+                "--detach",
+                linked.to_str().unwrap(),
+            ],
+        );
+        let git_dir = git(&linked, &["rev-parse", "--absolute-git-dir"]);
+        let mut overridden = context_at(&cwd);
+        overridden.env = orbit_common::Env::from_vars([
+            ("GIT_DIR", OsStr::new(&git_dir)),
+            ("GIT_WORK_TREE", linked.as_os_str()),
+        ]);
+        assert_eq!(
+            active_git_checkout_root(&main, &overridden),
+            Some(linked.canonicalize().unwrap())
+        );
+        assert_eq!(active_git_checkout_root(&main, &normal), Some(main));
+    }
+
+    #[test]
     fn linked_worktree_checkout_resolves_without_spawning_git() {
         if crate::run::tests::lib::run_isolated_test(std::any::type_name_of_val(
             &linked_worktree_checkout_resolves_without_spawning_git,
@@ -145,8 +183,7 @@ mod checkout_root {
         // A verbatim entry (after the first empty one) is matched as a string
         // like Git does: a `.` component keeps it from naming the ceiling
         // directory, so discovery still reaches the linked worktree, while a
-        // matching entry (trailing separator or not) stops it. Each case has
-        // its own cwd because resolved roots are cached per cwd.
+        // matching entry (trailing separator or not) stops it.
         let worktree = worktree.canonicalize().expect("canonical worktree");
         let ceiling = worktree.join("ceiling");
         let with_ceiling = |cwd: &Path, entry: &str| ToolContext {

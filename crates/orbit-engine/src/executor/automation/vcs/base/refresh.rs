@@ -10,9 +10,10 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, VcsEnvironment};
-use crate::executor::automation::vcs::completion_deadline::Deadline;
 use crate::executor::automation::vcs::operations;
-use crate::executor::automation::vcs::pr_answers::{
+use crate::executor::automation::vcs::operations::completion_deadline::Deadline;
+use crate::executor::automation::vcs::pr::ReviewDecision;
+use crate::executor::automation::vcs::pr::{
     CheckState, DeliveryPin, PrMergeState, PullRequestStatus, classify_pr_state,
     read_pr_status_before,
 };
@@ -166,12 +167,11 @@ pub(in crate::executor::automation::vcs) fn recover<
         return Ok(RefreshStep::None);
     }
     match &status.review_decision {
-        crate::executor::automation::vcs::pr_answers::ReviewDecision::NotApplicable
-        | crate::executor::automation::vcs::pr_answers::ReviewDecision::Approved => {}
-        crate::executor::automation::vcs::pr_answers::ReviewDecision::ReviewRequired
-        | crate::executor::automation::vcs::pr_answers::ReviewDecision::ChangesRequested
-        | crate::executor::automation::vcs::pr_answers::ReviewDecision::Other(_)
-        | crate::executor::automation::vcs::pr_answers::ReviewDecision::Unavailable => {
+        ReviewDecision::NotApplicable | ReviewDecision::Approved => {}
+        ReviewDecision::ReviewRequired
+        | ReviewDecision::ChangesRequested
+        | ReviewDecision::Other(_)
+        | ReviewDecision::Unavailable => {
             return Err(refused("required or unreadable review decision"));
         }
     }

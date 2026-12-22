@@ -58,30 +58,64 @@ fn path_filtered_website_workflow_preserves_sibling_emission_recovery() {
                     .join("../../.github/workflows/website-check.yml"),
             )
             .unwrap();
-            fx.commit_on_base(".github/workflows/website-check.yml", &website);
+            fx.commit_on_base(".github/workflows/site #?%.yml", &website);
+            fx.write_forge("fault-match", "actions/workflows?per_page=100");
+            fx.write_forge(
+                "fault-stderr",
+                "gh: API rate limit exceeded for user ID 42. (HTTP 403)",
+            );
+            fx.write_forge(
+                "merge-quota-limit",
+                json!({"resources":{"core":{"remaining":0,"reset":1002}}}).to_string(),
+            );
+            let waited = std::rc::Rc::new(std::cell::Cell::new(false));
+            let recorded = waited.clone();
             fs::write(fx.forge.join("website-workflow"), "registered").unwrap();
             fs::write(fx.forge.join("review-approved"), "approved").unwrap();
-            let proof = orbit_engine::run_private_vcs_operation(
-                &orbit_common::Env::capture(),
-                "ci.emission_evidence",
-                &json!({
-                    "workspace_path": fx.repo,
-                    "pr": PR_NUMBER,
-                    "head_sha": fx.candidate,
-                    "head_branch": BRANCH,
-                    "base_branch": BASE,
-                    "accepted_base": fx.base_sha,
-                    "deadline_ms": Utc::now().timestamp_millis() + 30_000,
-                }),
+            let proof = orbit_engine::test_support::with_prerequisite_clock(
+                || 1_000_000,
+                |_, _| {},
+                || {
+                    orbit_engine::test_support::with_vcs_retry_wait(
+                        move |_| recorded.set(true),
+                        || {
+                            orbit_engine::run_private_vcs_operation(
+                                &orbit_common::Env::capture(),
+                                "ci.emission_evidence",
+                                &json!({
+                                    "workspace_path": fx.repo,
+                                    "pr": PR_NUMBER,
+                                    "head_sha": fx.candidate,
+                                    "head_branch": BRANCH,
+                                    "base_branch": BASE,
+                                    "accepted_base": fx.base_sha,
+                                    "deadline_ms": 1_030_000,
+                                }),
+                            )
+                        },
+                    )
+                },
             )
             .expect("a path-filtered sibling must not abort authenticated emission proof");
+            assert!(waited.get() && fx.forge.join("fault-hit").exists());
+            let calls = fx.forge_calls();
+            assert!(calls.iter().any(|call| {
+                call.contains("/contents/.github/workflows/site%20%23%3F%25.yml?ref=")
+            }));
+            assert_eq!(
+                calls
+                    .iter()
+                    .filter(|call| call.ends_with("/actions/workflows?per_page=100"))
+                    .count(),
+                2
+            );
             let sources = &proof["evidence"]["base_sources"];
             assert_eq!(
                 sources[".github/workflows/ci.yml"]["contexts"],
                 json!(["Protected (rust)"])
             );
             assert_eq!(
-                sources[".github/workflows/website-check.yml"]["contexts"],
+                sources[".github/workflows/site #?%.yml"]["contexts"],
                 json!([]),
                 "path-filtered checks never contribute guaranteed emission"
             );
@@ -1401,6 +1435,7 @@ pub(crate) fn adopted_policy_cases(cases: &[&str]) {
                     None,
                 )
             });
+            let refusal = result.as_ref().err().map(ToString::to_string);
             let should_merge = matches!(*case, "empty" | "no-rule" | "success");
             if should_merge {
                 assert_eq!(
@@ -1420,10 +1455,20 @@ pub(crate) fn adopted_policy_cases(cases: &[&str]) {
                 );
             }
             let calls = fs::read_to_string(fx.forge.join("calls")).unwrap();
-            assert!(
-                calls.contains("requiredStatusChecks"),
-                "real adapter policy read: {case}"
-            );
+            if *case == "app-bound" {
+                // The landing gate holds a check pinned to an app that only a
+                // legacy status reported, before adoption reads the policy.
+                let error = refusal.unwrap_or_default();
+                assert!(
+                    error.contains("external-ci from app 900"),
+                    "landing gate names the pinned source: {error}"
+                );
+            } else {
+                assert!(
+                    calls.contains("requiredStatusChecks"),
+                    "real adapter policy read: {case}"
+                );
+            }
             let updates = host.updates.lock().unwrap();
             if should_merge {
                 assert_eq!(

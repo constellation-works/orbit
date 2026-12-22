@@ -12,14 +12,31 @@ use serde_json::{Value, json};
 
 use super::begin::crew_supports_continuity;
 use crate::app::resident::ResidentEffectiveAuthority;
+use crate::app::resident::due::resident_notices;
+use crate::app::resident::due::resident_wake_tasks;
+use crate::app::resident::due::resident_watched_tasks;
+use crate::app::resident::due::resumable_conversation;
 use crate::app::resident::due::{
     checkpoint_with_time, checkpoints, resident_wake_baseline, started_cycles,
 };
 use crate::app::resident::guard::action_rows;
+use crate::app::resident::notice_brief::brief_notices;
+use crate::app::resident::shift_handoff::ShiftHandoffs;
+use crate::app::resident::shortfall::ShortfallHolds;
+use crate::app::resident::standing_warn::StandingWarns;
 use crate::app::resident::wake::ResidentWakeObservation;
 use crate::app::resident::would_wake::ConditionWakeBrief;
+use crate::app::resident::would_wake::ResidentWouldWake;
+use crate::app::resident::would_wake::apply_condition_wakes;
 use crate::app::task;
 use crate::runtime::Run;
+
+// Bound the history quoted to each cycle; full records remain on their tasks.
+const BRIEF_COMMENTS_MAX: usize = 20;
+
+const BRIEF_COMMENT_CHARS: usize = 600;
+
+const BRIEF_REQUESTS_MAX: usize = 20;
 
 pub(super) struct ResidentBriefInput<'a> {
     pub(super) task_id: &'a str,
@@ -87,7 +104,7 @@ pub(super) fn resident_brief(
     let (continuity, conversation_ref, continuity_reason) = match mandate.continuity {
         orbit_types::workflow::ResidentContinuity::Off => ("off", None, None),
         orbit_types::workflow::ResidentContinuity::Prefer => {
-            match crate::app::resident::due::resumable_conversation(
+            match resumable_conversation(
                 mandate,
                 crew_supports_continuity(rt.host(), &mandate.crew),
                 history,
@@ -124,7 +141,7 @@ pub(super) fn resident_brief(
             })
         })
         .collect();
-    let messages: Vec<Value> = comments
+    let mut eligible_comments: Vec<_> = comments
         .iter()
         .filter(|comment| since.is_none_or(|since| comment.at >= since))
         .filter(|comment| {
@@ -133,7 +150,20 @@ pub(super) fn resident_brief(
                 Ok(ResidentComment::Checkpoint(_) | ResidentComment::Request(_))
             )
         })
-        .map(|comment| json!({"at": comment.at, "by": comment.by, "message": comment.message}))
+        .collect();
+    eligible_comments.sort_by_key(|comment| comment.at);
+    let comments_total = eligible_comments.len();
+    let comments_omitted = comments_total.saturating_sub(BRIEF_COMMENTS_MAX);
+    let messages: Vec<Value> = eligible_comments
+        .into_iter()
+        .skip(comments_omitted)
+        .map(|comment| {
+            json!({
+                "at": comment.at,
+                "by": comment.by,
+                "message": comment.message.chars().take(BRIEF_COMMENT_CHARS).collect::<String>(),
+            })
+        })
         .collect();
     let recovered = grant
         .recovery_of
@@ -142,28 +172,21 @@ pub(super) fn resident_brief(
         .unwrap_or_default();
     let mut open_requests =
         resident_open_requests(rt, task_id, mandate, real.last().copied(), &comments)?;
-    if let Some(seat) = &mandate.seat {
-        crate::app::resident::ConsensusReader(rt).add_to_brief(seat, &mut open_requests)?;
-    }
+    let mut request_times = resident_request_times(task_id, &comments);
     let mut shift_handoff = None;
     if mandate.seat.is_some() {
         let assignment = task::get_task(rt.stored(), task_id)?;
-        if let Some(previous) = crate::app::resident::shift_handoff::ShiftHandoffs(rt)
-            .previous_shift(&assignment, mandate.seat.as_deref())?
+        if let Some(previous) =
+            ShiftHandoffs(rt).previous_shift(&assignment, mandate.seat.as_deref())?
         {
             if since.is_none() {
                 let inherited = previous.acted_on();
-                let watched_tasks: Vec<_> = crate::app::resident::due::resident_wake_tasks(
-                    rt.stored(),
-                    mandate,
-                    None,
-                    None,
-                    &inherited,
-                )?
-                .into_iter()
-                .map(|(task, _)| task.id)
-                .filter(|id| inherited.contains(&id.as_str()))
-                .collect();
+                let watched_tasks: Vec<_> =
+                    resident_wake_tasks(rt.stored(), mandate, None, None, &inherited)?
+                        .into_iter()
+                        .map(|(task, _)| task.id)
+                        .filter(|id| inherited.contains(&id.as_str()))
+                        .collect();
                 let checkpoint = previous.checkpoint();
                 let requests: Vec<_> = previous
                     .requests
@@ -180,6 +203,12 @@ pub(super) fn resident_brief(
                     "requests": requests,
                 }));
             } else {
+                let previous_comments =
+                    task::get_task_comments(rt.stored(), &previous.assignment.id)?;
+                request_times.extend(resident_request_times(
+                    &previous.assignment.id,
+                    &previous_comments,
+                ));
                 for request in previous.requests {
                     if !open_requests
                         .iter()
@@ -191,18 +220,43 @@ pub(super) fn resident_brief(
             }
         }
     }
+    // Sort after all sources have contributed. Legacy request comments lack
+    // raised_at in their brief entry, so use the comment's timestamp for them.
+    open_requests.sort_by(|a, b| {
+        let priority = |entry: &Value| match entry["state"].as_str() {
+            Some("open") => 0,
+            Some("answered") => 1,
+            _ => 2,
+        };
+        let raised_at = |entry: &Value| {
+            entry["raised_at"]
+                .as_str()
+                .and_then(|at| DateTime::parse_from_rfc3339(at).ok())
+                .map(|at| at.with_timezone(&Utc))
+                .or_else(|| {
+                    entry["decision_request"]
+                        .as_str()
+                        .and_then(|id| request_times.get(id).copied())
+                })
+        };
+        priority(a)
+            .cmp(&priority(b))
+            .then_with(|| raised_at(b).cmp(&raised_at(a)))
+    });
+    let open_requests_total = open_requests.len();
+    open_requests.truncate(BRIEF_REQUESTS_MAX);
+    let open_requests_omitted = open_requests_total - open_requests.len();
     let resolved_notices;
     let in_scope_notices = match notices {
         Some(notices) => notices,
         None => {
-            resolved_notices = crate::app::resident::due::resident_notices(rt.stored(), mandate)
-                .unwrap_or_default();
+            resolved_notices = resident_notices(rt.stored(), mandate).unwrap_or_default();
             &resolved_notices
         }
     };
     // Bound only what the model reads: the standing-warn read below keeps
     // the complete in-scope listing.
-    let quoted_notices = crate::app::resident::notice_brief::brief_notices(in_scope_notices);
+    let quoted_notices = brief_notices(in_scope_notices);
     // Core's synthesized `incomplete` checkpoint says nothing about any ask;
     // one the agent wrote itself is an observation and stays in the streak.
     let synthesized = synthesized_cycles(task_id, &comments);
@@ -211,15 +265,11 @@ pub(super) fn resident_brief(
         .copied()
         .filter(|checkpoint| !synthesized.contains(checkpoint.cycle.as_str()))
         .collect();
-    let warns = crate::app::resident::standing_warn::StandingWarns(rt);
+    let warns = StandingWarns(rt);
     let standing_warns = warns.brief_entries(&observed, in_scope_notices)?;
     let open_warns = warns.open_entries(task_id, in_scope_notices)?;
-    let shortfall_holds = crate::app::resident::shortfall::ShortfallHolds(rt).brief_entries(
-        task_id,
-        grant,
-        &observed,
-        in_scope_notices,
-    )?;
+    let shortfall_holds =
+        ShortfallHolds(rt).brief_entries(task_id, grant, &observed, in_scope_notices)?;
     let resolved_conditions;
     let condition_items = match condition_items {
         Some(items) => items,
@@ -247,15 +297,15 @@ pub(super) fn resident_brief(
         "continuity_reason": continuity_reason,
         "action_key_prefix": format!("resident:{task_id}:{}:", grant.cycle),
         "mandate": mandate,
-        "standing_goals": {
-            "goal": mandate.goal,
-            "exit_criteria": mandate.exit_criteria,
-        },
         "authority": grant,
         "checkpoints": recent,
         "earlier_checkpoint_summaries": earlier_checkpoint_summaries,
         "open_requests": open_requests,
+        "open_requests_total": open_requests_total,
+        "open_requests_omitted": open_requests_omitted,
         "comments_since_last_cycle": messages,
+        "comments_since_last_cycle_total": comments_total,
+        "comments_since_last_cycle_omitted": comments_omitted,
         "wake": {"reasons": grant.reasons, "digest": grant.digest},
         "condition_items": condition_items.items,
         "condition_items_total": condition_items.total,
@@ -274,8 +324,22 @@ pub(super) fn resident_brief(
     if let Some(shift_handoff) = shift_handoff {
         brief["shift_handoff"] = shift_handoff;
     }
-    crate::app::resident::BlindSeats(rt.host()).project_consensus(&mut brief);
     Ok(brief)
+}
+
+fn resident_request_times(
+    task_id: &str,
+    comments: &[TaskComment],
+) -> std::collections::BTreeMap<String, DateTime<Utc>> {
+    comments
+        .iter()
+        .filter_map(|comment| match ResidentComment::parse(&comment.message) {
+            Ok(ResidentComment::Request(request)) if request.mandate == task_id => {
+                Some((request.decision_request, comment.at))
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 fn rebuild_resumed_condition_brief(
@@ -291,13 +355,11 @@ fn rebuild_resumed_condition_brief(
         .rev()
         .find(|checkpoint| checkpoint.cycle != grant.cycle)
         .and_then(|checkpoint| resident_wake_baseline(history, &checkpoint.cycle));
-    let Ok(attention) = crate::app::resident::would_wake::ResidentWouldWake(rt)
-        .qualifying_attention_at(effective, now)
-    else {
+    let Ok(attention) = ResidentWouldWake(rt).qualifying_attention_at(effective, now) else {
         return ConditionWakeBrief::default();
     };
     let mut scratch = ResidentWakeObservation::default();
-    crate::app::resident::would_wake::apply_condition_wakes(
+    apply_condition_wakes(
         &attention.items,
         attention.complete,
         previous_baseline.as_ref(),
@@ -326,8 +388,7 @@ pub(in crate::app::resident) fn resident_open_requests(
             _ => {}
         }
     }
-    let watched =
-        crate::app::resident::due::resident_watched_tasks(rt.stored(), mandate, last_checkpoint)?;
+    let watched = resident_watched_tasks(rt.stored(), mandate, last_checkpoint)?;
     let mut task_ids = Vec::new();
     let mut seen_tasks = std::collections::BTreeSet::new();
     for id in std::iter::once(task_id.to_string())

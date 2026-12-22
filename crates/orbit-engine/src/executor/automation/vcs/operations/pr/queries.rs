@@ -3,12 +3,21 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 use crate::context::VcsEnvironment;
-use crate::executor::automation::vcs::operations::DEFAULT_TIMEOUT_MS;
+use crate::context::retry_wait::fixed_wait;
+use crate::executor::automation::vcs::operations::completion_deadline::Deadline;
 use crate::executor::automation::vcs::operations::input::{optional_string, required_string};
-use crate::executor::automation::vcs::operations::process::execute_with_transient_retry;
+use crate::executor::automation::vcs::operations::prerequisite::encoded;
+use crate::executor::automation::vcs::operations::process::{
+    execute_with_transient_retry, execute_with_transient_retry_accepting,
+};
+use crate::executor::automation::vcs::operations::{
+    DEFAULT_TIMEOUT_MS, GITHUB_TRANSIENT_RETRY_DELAY,
+};
 
-/// Upper bound on pull requests one listing of every open pull request reads.
-const PR_LIST_OPEN_LIMIT: &str = "500";
+/// Maximum number of open pull requests one `pr.list_open` call requests.
+/// When the provider returns this many entries, additional open pull requests
+/// may exist beyond the cap and earlier task delivery PRs can be omitted.
+pub(in crate::executor::automation::vcs) const PR_LIST_OPEN_LIMIT: usize = 500;
 
 /// Identity and merge-state fields `gh pr view` can answer without the rollup.
 ///
@@ -47,24 +56,36 @@ pub(in crate::executor::automation::vcs::operations) fn pr_list(
     )
 }
 
-/// Every open pull request with its body, which is how a run finds its
-/// tasks' earlier delivery pull requests. Bounded by [`PR_LIST_OPEN_LIMIT`].
+/// Up to [`PR_LIST_OPEN_LIMIT`] open pull requests with their bodies, for
+/// best-effort discovery of a run's tasks' earlier delivery pull requests.
+///
+/// Returns `limit` and `limit_reached` alongside `pull_requests`. When
+/// `limit_reached` is true, the repository may have more open pull requests
+/// than were returned, so callers cannot treat the listing as complete.
 pub(in crate::executor::automation::vcs::operations) fn pr_list_open(
     process_env: &dyn VcsEnvironment,
     input: &Value,
 ) -> Result<Value, OrbitError> {
-    list_pull_requests(
+    let limit = PR_LIST_OPEN_LIMIT.to_string();
+    let mut response = list_pull_requests(
         process_env,
         input,
         &[
             "--state",
             "open",
             "--limit",
-            PR_LIST_OPEN_LIMIT,
+            &limit,
             "--json",
             "number,title,headRefName,author,body",
         ],
-    )
+    )?;
+    let returned = response
+        .get("pull_requests")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
+    response["limit"] = json!(PR_LIST_OPEN_LIMIT);
+    response["limit_reached"] = json!(returned >= PR_LIST_OPEN_LIMIT);
+    Ok(response)
 }
 
 fn list_pull_requests(
@@ -86,11 +107,14 @@ fn list_pull_requests(
         DEFAULT_TIMEOUT_MS,
         "PR list",
     )?;
-    let pull_requests: Value = serde_json::from_str(&result.stdout).map_err(|error| {
-        OrbitError::Execution(format!(
-            "private automation VCS PR list returned invalid JSON: {error}"
-        ))
-    })?;
+    let pull_requests: Value =
+        process_env
+            .decode_forge_response(&result.stdout)
+            .map_err(|error| {
+                OrbitError::Execution(format!(
+                    "private automation VCS PR list returned invalid JSON: {error}"
+                ))
+            })?;
     if !pull_requests.is_array() {
         return Err(OrbitError::Execution(
             "private automation VCS PR list did not return an array".to_string(),
@@ -103,13 +127,8 @@ pub(in crate::executor::automation::vcs::operations) fn pr_view(
     process_env: &dyn VcsEnvironment,
     input: &Value,
 ) -> Result<Value, OrbitError> {
-    let selector = required_string(input, "pr")?;
+    let (selector, _) = pr_selector(input)?;
     let workspace_path = required_string(input, "workspace_path")?;
-    if !valid_pr_selector(selector) {
-        return Err(OrbitError::InvalidInput(format!(
-            "invalid private automation VCS PR selector '{selector}'; expected a number or GitHub PR URL"
-        )));
-    }
     let args = vec![
         "pr".to_string(),
         "view".to_string(),
@@ -125,28 +144,26 @@ pub(in crate::executor::automation::vcs::operations) fn pr_view(
         DEFAULT_TIMEOUT_MS,
         "PR view",
     )?;
-    let pull_request: Value = serde_json::from_str(&result.stdout).map_err(|error| {
-        OrbitError::Execution(format!(
-            "private automation VCS PR view returned invalid JSON: {error}"
-        ))
-    })?;
+    let pull_request: Value =
+        process_env
+            .decode_forge_response(&result.stdout)
+            .map_err(|error| {
+                OrbitError::Execution(format!(
+                    "private automation VCS PR view returned invalid JSON: {error}"
+                ))
+            })?;
     Ok(json!({ "pull_request": pull_request }))
 }
 
 /// Read the repository merge methods and the target branch's linear-history
-/// rule in one GraphQL snapshot. Completion resolves a method from this live
+/// rules from classic protection and active rulesets. Completion resolves a method from this live
 /// state before asking GitHub to merge; it never mutates repository settings.
 pub(in crate::executor::automation::vcs::operations) fn pr_merge_capabilities(
     process_env: &dyn VcsEnvironment,
     input: &Value,
 ) -> Result<Value, OrbitError> {
-    let selector = required_string(input, "pr")?;
+    let (_, pr_number) = pr_selector(input)?;
     let workspace_path = required_string(input, "workspace_path")?;
-    let pr_number = pr_number_from_selector(selector).ok_or_else(|| {
-        OrbitError::InvalidInput(format!(
-            "invalid private automation VCS PR selector '{selector}'; expected a number or GitHub PR URL"
-        ))
-    })?;
 
     let repository = execute_with_transient_retry(
         process_env,
@@ -161,11 +178,13 @@ pub(in crate::executor::automation::vcs::operations) fn pr_merge_capabilities(
         DEFAULT_TIMEOUT_MS,
         "repository identity",
     )?;
-    let repository: Value = serde_json::from_str(&repository.stdout).map_err(|error| {
-        OrbitError::Execution(format!(
-            "private automation VCS repository identity returned invalid JSON: {error}"
-        ))
-    })?;
+    let repository: Value = process_env
+        .decode_forge_response(&repository.stdout)
+        .map_err(|error| {
+            OrbitError::Execution(format!(
+                "private automation VCS repository identity returned invalid JSON: {error}"
+            ))
+        })?;
     let name_with_owner = repository
         .get("nameWithOwner")
         .and_then(Value::as_str)
@@ -201,17 +220,26 @@ pub(in crate::executor::automation::vcs::operations) fn pr_merge_capabilities(
         DEFAULT_TIMEOUT_MS,
         "merge capabilities",
     )?;
-    let response: Value = serde_json::from_str(&response.stdout).map_err(|error| {
-        OrbitError::Execution(format!(
-            "private automation VCS merge capabilities returned invalid JSON: {error}"
-        ))
-    })?;
-    normalize_merge_capabilities(&response, name_with_owner)
+    let response: Value = process_env
+        .decode_forge_response(&response.stdout)
+        .map_err(|error| {
+            OrbitError::Execution(format!(
+                "private automation VCS merge capabilities returned invalid JSON: {error}"
+            ))
+        })?;
+    normalize_merge_capabilities(
+        &response,
+        name_with_owner,
+        process_env,
+        Path::new(workspace_path),
+    )
 }
 
 fn normalize_merge_capabilities(
     response: &Value,
     name_with_owner: &str,
+    process_env: &dyn VcsEnvironment,
+    workspace: &Path,
 ) -> Result<Value, OrbitError> {
     let repository = response
         .pointer("/data/repository")
@@ -263,7 +291,7 @@ fn normalize_merge_capabilities(
                 .to_string(),
         )
     })?;
-    let requires_linear_history = if branch_protection_rule.is_null() {
+    let mut requires_linear_history = if branch_protection_rule.is_null() {
         false
     } else {
         branch_protection_rule
@@ -271,12 +299,27 @@ fn normalize_merge_capabilities(
             .and_then(Value::as_bool)
             .ok_or_else(|| {
                 OrbitError::Execution(
-                    "private automation VCS merge capabilities omitted boolean requiresLinearHistory"
+                    "private automation VCS merge capabilities omitted boolean \
+                     requiresLinearHistory"
                         .to_string(),
                 )
             })?
     };
 
+    if !requires_linear_history {
+        let rules = branch_rules(process_env, workspace, base_branch, None)?;
+        let rules = rules
+            .as_array()
+            .filter(|rows| rows.len() < 100)
+            .ok_or_else(|| OrbitError::Execution("invalid or truncated PR branch rules".into()))?;
+        for rule in rules {
+            let kind = rule["type"]
+                .as_str()
+                .filter(|kind| !kind.is_empty())
+                .ok_or_else(|| OrbitError::Execution("PR branch rule omitted type".into()))?;
+            requires_linear_history |= kind == "required_linear_history";
+        }
+    }
     Ok(json!({
         "repository": {
             "name_with_owner": name_with_owner,
@@ -300,13 +343,8 @@ pub(in crate::executor::automation::vcs::operations) fn pr_status(
     process_env: &dyn VcsEnvironment,
     input: &Value,
 ) -> Result<Value, OrbitError> {
-    let selector = required_string(input, "pr")?;
+    let (selector, pr_number) = pr_selector(input)?;
     let workspace_path = required_string(input, "workspace_path")?;
-    let Some(pr_number) = pr_number_from_selector(selector) else {
-        return Err(OrbitError::InvalidInput(format!(
-            "invalid private automation VCS PR selector '{selector}'; expected a number or GitHub PR URL"
-        )));
-    };
     let identity_only = input["identity_only"] == true;
     let (fields, label) = if identity_only {
         (PR_WAIT_VIEW_FIELDS, "PR check-wait identity")
@@ -321,8 +359,13 @@ pub(in crate::executor::automation::vcs::operations) fn pr_status(
         fields.to_string(),
     ];
     let result = if input.get("deadline_ms").is_some() {
-        crate::executor::automation::vcs::completion_deadline::Deadline::from_input(input)?
-            .execute(process_env, "gh", args, Path::new(workspace_path), label)?
+        Deadline::from_input(input)?.execute(
+            process_env,
+            "gh",
+            args,
+            Path::new(workspace_path),
+            label,
+        )?
     } else {
         execute_with_transient_retry(
             process_env,
@@ -333,11 +376,14 @@ pub(in crate::executor::automation::vcs::operations) fn pr_status(
             label,
         )?
     };
-    let mut pull_request: Value = serde_json::from_str(&result.stdout).map_err(|error| {
-        OrbitError::Execution(format!(
-            "private automation VCS PR status returned invalid JSON: {error}"
-        ))
-    })?;
+    let mut pull_request: Value =
+        process_env
+            .decode_forge_response(&result.stdout)
+            .map_err(|error| {
+                OrbitError::Execution(format!(
+                    "private automation VCS PR status returned invalid JSON: {error}"
+                ))
+            })?;
     if !identity_only {
         super::status_rollup::attach_status_check_rollup(
             process_env,
@@ -358,34 +404,46 @@ pub(in crate::executor::automation::vcs::operations) fn pr_status(
 /// run and its suite identity on that commit, superseded runs included, so a
 /// skipped or neutral rerun is told apart from a check that never failed.
 /// When `include_policy` is true, it also reads the base branch's classic
-/// `branchProtectionRule.requiredStatusChecks` and active repository or
-/// organization branch rulesets so callers can verify the head rollup covers
-/// every configured check. The answer carries the head commit it describes;
-/// the reader in `pr_answers/answer/` refuses one that is truncated or
+/// `branchProtectionRule.requiredStatusChecks`, its REST classic protection
+/// (`classic_protection`, `{"absent": true}` on GitHub's 404) and active
+/// repository or organization branch rulesets so callers can verify the head
+/// rollup covers every configured check. The answer carries the head commit it describes;
+/// the reader in `pr/answer/` refuses one that is truncated or
 /// names another head.
 pub(in crate::executor::automation::vcs::operations) fn pr_required_checks(
     process_env: &dyn VcsEnvironment,
     input: &Value,
 ) -> Result<Value, OrbitError> {
-    let selector = required_string(input, "pr")?;
+    // Landing reads rules and classic protection without a second GraphQL
+    // rollup. A policy-only GraphQL query would consume a scripted rollup
+    // fault and can be answered by a document that has no head commit.
+    if input["policy_rest_only"] == true {
+        let workspace_path = required_string(input, "workspace_path")?;
+        let base_branch = required_string(input, "base_branch")?;
+        let deadline = input_deadline(input)?;
+        return branch_check_policy(
+            process_env,
+            Path::new(workspace_path),
+            base_branch,
+            deadline,
+        );
+    }
+    let (_, number) = pr_selector(input)?;
     let workspace_path = required_string(input, "workspace_path")?;
-    let Some(number) = pr_number_from_selector(selector) else {
-        return Err(OrbitError::InvalidInput(format!(
-            "invalid private automation VCS PR selector '{selector}'; expected a number or GitHub PR URL"
-        )));
-    };
     let include_base = input["include_base"] == true;
     let include_policy = input["include_policy"] == true;
+    // Every variant reports the base branch and its tip with the head, so a
+    // merge can confirm both are unchanged since this evidence was read.
     let base = match (include_base, include_policy) {
-        (false, false) => "",
+        (false, false) => " baseRefName baseRef{target{oid}}",
         (true, false) => {
-            " baseRef{target{... on Commit{oid statusCheckRollup{contexts(first:100){\
+            " baseRefName baseRef{target{... on Commit{oid statusCheckRollup{contexts(first:100){\
              pageInfo{hasNextPage} nodes{__typename ... on CheckRun{name status conclusion \
              checkSuite{workflowRun{workflow{name}}}} ... on StatusContext{context state}}}}}}}"
         }
         (false, true) => {
             " baseRefName baseRef{branchProtectionRule{requiredStatusChecks{\
-             context app{databaseId}}}}"
+             context app{databaseId}}} target{oid}}"
         }
         (true, true) => {
             " baseRefName baseRef{branchProtectionRule{requiredStatusChecks{\
@@ -399,7 +457,8 @@ pub(in crate::executor::automation::vcs::operations) fn pr_required_checks(
         pullRequest(number:$pr){headRefOidBASE_FIELDS commits(last:1){nodes{commit{oid \
         statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{__typename \
         ... on CheckRun{databaseId name status conclusion isRequired(pullRequestNumber:$pr) \
-        checkSuite{app{databaseId} workflowRun{workflow{databaseId name}}}} \
+        checkSuite{app{databaseId} \
+        workflowRun{databaseId workflow{databaseId name}}}} \
         ... on StatusContext{context state isRequired(pullRequestNumber:$pr)}}}} \
         checkSuites(first:100){pageInfo{hasNextPage} nodes{app{databaseId} \
         workflowRun{workflow{databaseId name}} checkRuns(first:100,filterBy:{\
@@ -418,11 +477,7 @@ pub(in crate::executor::automation::vcs::operations) fn pr_required_checks(
         "-f".to_string(),
         format!("query={query}"),
     ];
-    let deadline = if input.get("deadline_ms").is_some() {
-        Some(crate::executor::automation::vcs::completion_deadline::Deadline::from_input(input)?)
-    } else {
-        None
-    };
+    let deadline = input_deadline(input)?;
     let answer = execute_gh_json(
         process_env,
         Path::new(workspace_path),
@@ -448,28 +503,114 @@ pub(in crate::executor::automation::vcs::operations) fn pr_required_checks(
             .filter(|branch| !branch.is_empty())
         && pr.get("baseRef").is_some_and(Value::is_object)
     {
-        let encoded_base =
-            crate::executor::automation::vcs::operations::prerequisite::encoded(base_branch);
-        let rules_args = vec![
-            "api".to_string(),
-            format!("repos/{{owner}}/{{repo}}/rules/branches/{encoded_base}?per_page=100"),
-        ];
-        result["effective_rules"] = execute_gh_json(
+        let policy = branch_check_policy(
             process_env,
             Path::new(workspace_path),
-            &rules_args,
+            base_branch,
             deadline,
-            "PR branch rules",
         )?;
+        result["effective_rules"] = policy["effective_rules"].clone();
+        result["classic_protection"] = policy["classic_protection"].clone();
     }
     Ok(result)
+}
+
+fn input_deadline(input: &Value) -> Result<Option<Deadline>, OrbitError> {
+    if input.get("deadline_ms").is_some() {
+        Ok(Some(Deadline::from_input(input)?))
+    } else {
+        Ok(None)
+    }
+}
+
+/// Rulesets plus classic protection for `base_branch`.
+///
+/// GitHub's 404 answer to the protection read is an empty classic source
+/// (`absent`); the status is read from the answer, never searched for in
+/// its text. Any other protection or rules failure is returned so landing
+/// refuses.
+fn branch_check_policy(
+    process_env: &dyn VcsEnvironment,
+    workspace: &Path,
+    base_branch: &str,
+    deadline: Option<Deadline>,
+) -> Result<Value, OrbitError> {
+    let rules = branch_rules(process_env, workspace, base_branch, deadline)?;
+    let protection = classic_protection(process_env, workspace, base_branch, deadline)?;
+    Ok(json!({
+        "effective_rules": rules,
+        "classic_protection": protection,
+    }))
+}
+
+/// The classic protection document for `base_branch`, or `{"absent": true}`
+/// when GitHub answers the read with 404.
+fn classic_protection(
+    process_env: &dyn VcsEnvironment,
+    workspace: &Path,
+    base_branch: &str,
+    deadline: Option<Deadline>,
+) -> Result<Value, OrbitError> {
+    const LABEL: &str = "PR branch protection";
+    let encoded_base = encoded(base_branch);
+    let args = vec![
+        "api".to_string(),
+        format!("repos/{{owner}}/{{repo}}/branches/{encoded_base}/protection"),
+    ];
+    let absent = orbit_tools::github_cli::classic_protection_absent;
+    let result = match deadline {
+        Some(deadline) => {
+            deadline.execute_accepting(process_env, "gh", args, workspace, LABEL, absent)?
+        }
+        None => execute_with_transient_retry_accepting(
+            process_env,
+            "gh",
+            &args,
+            Some(workspace),
+            DEFAULT_TIMEOUT_MS,
+            LABEL,
+            absent,
+        )?,
+    };
+    if !result.success {
+        return Ok(json!({"absent": true}));
+    }
+    match process_env.decode_forge_response(&result.stdout) {
+        Ok(body) if body.is_object() => Ok(body),
+        Ok(_) => Err(OrbitError::Execution(
+            "classic branch protection was not an object".to_string(),
+        )),
+        Err(error) => Err(OrbitError::Execution(format!(
+            "private automation VCS {LABEL} returned invalid JSON: {error}"
+        ))),
+    }
+}
+
+fn branch_rules(
+    process_env: &dyn VcsEnvironment,
+    workspace: &Path,
+    base_branch: &str,
+    deadline: Option<Deadline>,
+) -> Result<Value, OrbitError> {
+    let encoded_base = encoded(base_branch);
+    let rules_args = vec![
+        "api".to_string(),
+        format!("repos/{{owner}}/{{repo}}/rules/branches/{encoded_base}?per_page=100"),
+    ];
+    execute_gh_json(
+        process_env,
+        workspace,
+        &rules_args,
+        deadline,
+        "PR branch rules",
+    )
 }
 
 fn execute_gh_json(
     process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     args: &[String],
-    deadline: Option<crate::executor::automation::vcs::completion_deadline::Deadline>,
+    deadline: Option<Deadline>,
     operation: &str,
 ) -> Result<Value, OrbitError> {
     // [ORB-21412] An empty or truncated `gh` answer, or a failed read whose
@@ -494,7 +635,7 @@ fn execute_gh_json(
             ),
         };
         let failure = match executed {
-            Ok(result) => match serde_json::from_str::<Value>(&result.stdout) {
+            Ok(result) => match process_env.decode_forge_response(&result.stdout) {
                 Ok(answer) => return Ok(answer),
                 Err(error) => OrbitError::Execution(format!(
                     "private automation VCS {operation} returned invalid JSON: {error}"
@@ -523,26 +664,48 @@ fn execute_gh_json(
             attempt,
             "retrying PR required-checks read after an unavailable response"
         );
-        crate::executor::automation::vcs::remote_probe::fixed_wait(
-            crate::executor::automation::vcs::operations::GITHUB_TRANSIENT_RETRY_DELAY,
-        );
+        fixed_wait(GITHUB_TRANSIENT_RETRY_DELAY);
         attempt += 1;
     }
 }
 
-fn valid_pr_selector(value: &str) -> bool {
-    pr_number_from_selector(value).is_some()
+fn pr_selector(input: &Value) -> Result<(&str, &str), OrbitError> {
+    let selector = input["pr"].as_str().unwrap_or_default();
+    let number = pr_number_from_selector(selector).ok_or_else(|| {
+        OrbitError::InvalidInput(format!(
+            "invalid private automation VCS PR selector '{selector}'; \
+             expected a number or GitHub PR URL"
+        ))
+    })?;
+    Ok((selector, number))
 }
 
 fn pr_number_from_selector(value: &str) -> Option<&str> {
-    if !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()) {
-        return Some(value);
-    }
-    if !value.contains("github.com/") || !value.contains("/pull/") {
-        return None;
-    }
-    value
-        .rsplit('/')
-        .next()
-        .filter(|number| !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()))
+    let number = if let Some(path) = value.strip_prefix("https://github.com/") {
+        let mut parts = path.split('/');
+        let owner = parts.next()?;
+        let repo = parts.next()?;
+        if owner.is_empty()
+            || owner.starts_with('-')
+            || owner.ends_with('-')
+            || !owner
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'-')
+            || matches!(repo, "" | "." | "..")
+            || !repo
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.'))
+            || parts.next()? != "pull"
+        {
+            return None;
+        }
+        let number = parts.next()?;
+        if parts.next().is_some() {
+            return None;
+        }
+        number
+    } else {
+        value
+    };
+    (!number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())).then_some(number)
 }

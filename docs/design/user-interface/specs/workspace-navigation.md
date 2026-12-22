@@ -79,7 +79,7 @@ jobs of these four workspaces" has to visit four boards.
    serving host owns it, `/api/on/<owner>/<rest>` otherwise. The one API path chokepoint
    resolves the host from the workspace, not from a selected host.
 2. The owner is read from the catalog on each catalog refresh. After an
-   [owner failover](../../owner-failover/2_design.md) the next refresh routes to the new
+   [owner failover](../../_archived/owner-failover/2_design.md) the next refresh routes to the new
    owner; a request that reaches a host which is no longer the owner fails with that host's
    typed refusal and triggers a catalog refresh.
 3. A mutation is always sent with an explicit `workspace` and to that workspace's owner.
@@ -103,7 +103,7 @@ jobs of these four workspaces" has to visit four boards.
 
    | Class | Views | With more than one workspace in scope |
    |---|---|---|
-   | List views | Tasks, Jobs (queue and History), Leases, Automation, Health › Incidents and Events, Knowledge | Rows from every workspace in scope, each with a workspace chip, and a workspace filter in the view's filter row. |
+   | List views | Tasks, Jobs (queue and History), Automation, Health › Incidents and Events, Knowledge | Rows from every workspace in scope, each with a workspace chip, and a workspace filter in the view's filter row. |
    | Single-workspace views | Analytics › Codebase, Resources, Forecast, Experiments and Agents; Health › Doctor; Plugins; Settings | A workspace selector in the view's header, limited to the scope's members. The view remembers its choice for that scope. This replaces the aggregate placeholder. |
 
 5. A list view asks each owner once: the scope's workspaces are grouped by owner, and each
@@ -165,11 +165,14 @@ request path and body. A replica board stays as it is.
 
 ## 5. Host as a facet
 
-1. Runs, leases, worktrees and log tails name the host they belong to. Jobs and Leases have a
+1. Runs, worktrees and log tails name the host they belong to. Jobs has a
    host filter beside the workspace filter.
 2. The run-detail route carries the executing host, so a link to a follower's run resolves
    through the forward without changing the scope.
-3. The rail's drain reading counts live windows across the scope (`2 live`), on every view.
+3. The rail's drain reading counts live windows across the scope (`2 live`),
+   on every view except Observe › Fleet, where the reading is suppressed
+   while the Fleet pane is active (the Drain link and its accessible name,
+   for example `Drain: 2 workspaces live` under All workspaces, remain).
 
 ## 6. Hosts page
 
@@ -231,7 +234,7 @@ The catalog mocks remain references for future phase 1:
 | [1.1](../references/mocks/1-1-pickers.html) | Host select and workspace listbox in the rail | Host gains All hosts; the workspace listbox lists each workspace once under owner group labels; unreachable and loading entries | None |
 | [1.2](../references/mocks/1-2-owner-unreachable.html) | Tasks list empty state | The replica empty state, reworded for an unreachable owner | None |
 
-The host column and filter on Jobs and Leases (§5) are not mocked.
+The host column and filter on Jobs (§5) are not mocked.
 
 ## Concerns and Honest Limitations
 
@@ -248,7 +251,7 @@ The host column and filter on Jobs and Leases (§5) are not mocked.
 ## Open Questions
 
 1. Which follower-run facts does the owner already record? The drain card's run link and the host
-   facet need the executing host on run and lease rows. If the owner holds only the claim,
+   facet need the executing host on run rows. If the owner holds only the claim,
    Jobs has to merge the capacity hosts' run lists into the owner's.
 2. Should saved scopes live in the serving host's configuration so they are shared across
    browsers?
@@ -265,7 +268,7 @@ The host column and filter on Jobs and Leases (§5) are not mocked.
 - A pull drain on any capacity host can be started and stopped under All workspaces
   or from the owner's concrete board, using the existing Start a window card and
   Auto-drain Stop, without opening a replica board.
-- `?workspace=a,b` shows rows from both workspaces in Tasks, Jobs, Leases and Automation, and
+- `?workspace=a,b` shows rows from both workspaces in Tasks, Jobs and Automation, and
   a row action reaches the row's own workspace on its owner.
 - An unreachable owner is named on the view and its rows are absent; no replica store is read.
 - A `?host=H&workspace=W` link from before the change opens W.

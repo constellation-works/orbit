@@ -4,7 +4,7 @@ mod child;
 mod lifecycle;
 mod rpc;
 
-use orbit_common::process::OwnedChild;
+use orbit_common::process::{OwnedChild, wait_child_exit};
 use orbit_common::{LOCK_BUSY_ERROR_CODE, OrbitError, RemoteToolCode};
 use orbit_types::tool::mcp_advertised_tool_name;
 use serde_json::{Value, json};

@@ -5,7 +5,7 @@ summary: Reclaim declared rebuildable outputs from kept terminal run worktrees a
 reader: "an operator reclaiming disk space from kept terminal run worktrees and host validation output"
 question: "how do I safely reclaim output from kept worktrees, and what does worktree GC delete or keep?"
 tags: [disk, worktree, gc]
-paths: ["crates/orbit-engine/src/executor/automation/vcs/worktree/", "crates/orbit-core/src/app/gc/"]
+paths: ["crates/orbit-engine/src/executor/automation/vcs/worktree/", "crates/orbit-engine/src/executor/automation/vcs/cleanup.rs", "crates/orbit-core/src/app/gc/"]
 last_validated: 2026-10-19
 created_date: 2026-10-09
 ---

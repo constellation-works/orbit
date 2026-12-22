@@ -125,14 +125,14 @@ impl ResourceProfileCache {
         bounds: ProfileBounds,
         now: DateTime<Utc>,
     ) -> Result<Arc<ProfileSet>, OrbitError> {
-        // Read before any probe: a change after this read moves the counter
-        // past the one kept, so a later pass probes again.
-        let stamp = store.delivery_runs_stamp()?;
         // Held while building, so concurrent passes build once.
         let mut slot = self
             .slot
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        // Read before any probe: a change after this read moves the counter
+        // past the one kept, so a later pass probes again.
+        let stamp = store.delivery_runs_stamp()?;
         let mut probed = None;
         if let Some(cached) = slot.as_mut()
             && cached.bounds == bounds

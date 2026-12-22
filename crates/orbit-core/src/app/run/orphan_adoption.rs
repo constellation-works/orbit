@@ -64,6 +64,12 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
+use crate::app::run::held_refusal;
+use crate::app::run::plan_job_run_resume;
+use crate::app::run::read_run_state;
+use crate::app::run::reconcile_stale_job_runs;
+use crate::app::run::record_pipeline_audit;
+use crate::app::run::submit_resume_run;
 use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
 use crate::app::task;
 use crate::runtime::Run;
@@ -166,9 +172,7 @@ pub(crate) fn adopt_orphaned_deliveries(
         return json!({ "adopted": [], "skipped": [], "resource_throttle": throttle });
     }
     // A worker that died since the last pass still reads as running.
-    if let Err(error) =
-        crate::app::run::reconcile_stale_job_runs(rt, Some(workflow::TASK_PR_PIPELINE_JOB))
-    {
+    if let Err(error) = reconcile_stale_job_runs(rt, Some(workflow::TASK_PR_PIPELINE_JOB)) {
         tracing::warn!(
             target: "orbit.core.drain",
             error = %error,
@@ -381,7 +385,7 @@ fn adoption_verdict(
             ));
         }
     }
-    let state = match crate::app::run::read_run_state(rt.stored(), &run.run_id) {
+    let state = match read_run_state(rt.stored(), &run.run_id) {
         Ok(Some(state)) => state,
         Ok(None) => {
             return skip(Skip::decided(
@@ -465,7 +469,7 @@ fn adoption_verdict(
             format!("load the activity catalog: {error}"),
         ));
     }
-    match crate::app::run::plan_job_run_resume(rt, &run.run_id) {
+    match plan_job_run_resume(rt, &run.run_id) {
         Ok(_) => Verdict::Adopt(number),
         // Validation is the planner's answer about this run; anything
         // else (a store read, an unsettled claim journal) may answer
@@ -530,7 +534,7 @@ fn submit_adoption(
     if let Err(skip) = tasks_wait_on_run(rt.stored(), &task_ids) {
         return Verdict::Skip(skip);
     }
-    match crate::app::run::submit_resume_run(rt, &run.run_id, Some(authority.drain_run_id), None) {
+    match submit_resume_run(rt, &run.run_id, Some(authority.drain_run_id), None) {
         Ok(invoke) => {
             tracing::info!(
                 target: "orbit.core.drain",
@@ -617,7 +621,7 @@ fn audit_orphan_adoption(rt: &Stored, run: &JobRun, drain_run_id: &str, decision
     super::log_best_effort(
         "record orphan adoption audit",
         &run.run_id,
-        crate::app::run::record_pipeline_audit(
+        record_pipeline_audit(
             rt,
             ORPHAN_ADOPTION_AUDIT,
             Some(&run.run_id),
@@ -632,7 +636,5 @@ fn audit_orphan_adoption(rt: &Stored, run: &JobRun, drain_run_id: &str, decision
 /// Typed exhaustion can yield again in a retry; a repeatedly dead worker
 /// remains subject to the one-adoption rule.
 fn base_chase_held(run: &JobRun) -> bool {
-    run.state == JobRunState::Held
-        && run.steps.last().and_then(|step| step.error_code.as_deref())
-            == Some(DeliveryRefusal::BaseChaseExhausted.error_code())
+    held_refusal(run) == Some(DeliveryRefusal::BaseChaseExhausted)
 }

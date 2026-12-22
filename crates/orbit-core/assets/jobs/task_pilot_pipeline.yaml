@@ -3,13 +3,30 @@
 # Scheduled and other zero-input runs leave discovery entirely to
 # `prepare_task_pilot`: automatic mode (task_ids empty) discovers only
 # proposed/backlog tasks in the active workspace with empty context_files or
-# unassessed complexity, excluding no-diff tasks. A task whose description or
-# acceptance criteria changed after its applied assessment is discovered
-# again for a fresh pilot, unless a live execution claim holds it or a
-# repilot already failed against unchanged requirements. Apply records failed
-# stale repilots for proposed and backlog tasks even without a drain; a later
-# description/criteria edit or explicit request can retry. Provider outages and
-# missing inspection crews leave the task retryable. Explicit mode audits named
+# unassessed complexity. An otherwise eligible task with assessed complexity
+# and non-empty selectors can be discovered for a fresh pilot when its applied
+# assessment has an outdated or missing feasibility-rule digest, its certified
+# requirements changed, or a recorded selector edit names its latest assessment
+# and that assessment has a holding warning or admission hold. This waives only the
+# selector exclusion: status, tags, human crew, active preparation and PR forge
+# gates still apply, and a live execution claim prevents the fresh pilot. Tasks
+# tagged `no-pilot` are excluded; only the `task_pilot` routine additionally
+# excludes `no-diff-expected` and its alias `no-diff-needed`.
+# Apply records an unresolved hold (`task_pilot_unresolved`) for a proposed or
+# backlog task whose failed repilot is task-dependent and whose latest receipt
+# is stale: its feasibility rules are outdated, or its certified description or
+# criteria changed after it. A standalone run has no drain to record that hold,
+# so apply records it here. A partition left without an assessment by a
+# provider, inspection-crew or source-fetch failure records no hold and stays
+# retryable. A selector-only repilot is one that a recorded `context_files` edit
+# reselects on a holding-warning or admission-hold assessment while its rules
+# are current and its certified requirements are unchanged. When it fails
+# task-dependently, it records no hold: the edit still names the receipt, so the
+# next zero-input pass selects the task again while that warning or admission
+# hold stands. A later description or criteria edit, or a recorded
+# `context_files` edit, releases a recorded hold, but the task must still
+# qualify for a fresh pilot; metadata edits alone do not release it. An explicit
+# request can also retry. Explicit mode audits named
 # proposed/backlog tasks, including non-empty selectors. A child pilot, such
 # as one an approve-proposed drain dispatched, is not that request: when an
 # explicit or routine pilot already certified an assessment, the child does
@@ -20,11 +37,31 @@
 # tasks. The CLI preflights explicit commands before submission; prepare skips
 # non-assessable tasks for direct callers and intervening status moves. Status
 # races after valid preparation retain the apply/supersession behavior below.
-# Preparation never promotes or dispatches a task. In a Git workspace it
-# fetches the landing branch and pins one source revision without changing
-# primary HEAD, index, or working files. An unfetchable remote fails before
-# any agent call. Each read-only pilot receives at most five tasks and runs
-# in an invocation-owned checkout at that pinned revision.
+# Preparation never promotes or dispatches a task. In a Git workspace it pins
+# one source revision without changing primary HEAD, index, or working files.
+# A supplied source_revision must be a full hexadecimal object ID that resolves
+# to a commit; preparation pins the canonical commit ID (an annotated-tag object
+# ID peels to its commit) and passes it to inspection, skipping the explicit
+# base-branch refresh from `origin`. Otherwise, with an `origin` remote,
+# preparation fetches the base branch and an unfetchable origin fails before
+# any agent call; without one, it pins the local base branch, likewise
+# skipping the explicit base-branch refresh. On either skip-refresh route, a
+# locally present commit resolves without remote contact, but in a partial
+# clone Git may still lazily fetch objects that preparation actually reads
+# directly (such as an absent commit or pinned instruction blobs) from a
+# configured promisor remote (including one named other than `origin`), or fail
+# offline. The inspection checkout is a full-ancestry copy fetched with lazy
+# fetching disabled, so an object missing in the source (such as an unread
+# blob) fails that copy as a retryable inspection error even with a reachable
+# promisor, until a direct read in the source hydrates it. The source must
+# already contain every ancestor of the pinned revision. When that history
+# cannot be materialized, inspection refuses to start the provider. The
+# refusal names the missing history and tells the operator to retry from a
+# complete source that contains the full history of the pin. A fetch that
+# exits 0 is not enough: Git can reject a shallow root, leave the tip checked
+# out and clean, and still be unable to traverse the pin's parents. Each
+# read-only pilot receives at most five tasks and runs in an invocation-owned
+# checkout at that pinned revision.
 # Prepare resolves an omitted base branch through the owning workspace's
 # `workflow.base_branch`; a non-empty run input remains an explicit override.
 # Any successful partition reaches apply even if another agent failed.
@@ -38,9 +75,9 @@
 # passes it as held: the applied tasks' receipts stand. The guard's hold is a
 # run decision and writes no task state. Each unresolved task that apply or a
 # drain records as `pilot_unresolved` is held for the operator instead of
-# being piloted again on the next pass against unchanged requirements; a
-# partition with no assessment because its provider or inspection crew was
-# unavailable records none, so its tasks stay retryable. An apply whose
+# being piloted again on the next pass without a later requirements or recorded
+# selector edit. A partition with no assessment because its provider or
+# inspection crew was unavailable records none, so its tasks stay retryable. An apply whose
 # unresolved tasks are all apply-rejected assessments (`invalid` after the
 # targeted repair round) is likewise passed as held regardless of its applied
 # count, counted in the guard's `rejected_apply_held_count`: the refusal is
@@ -98,11 +135,13 @@
 #   `recheck_max_age_hours` (0 disables re-checks), its footprint paths
 #   changed since its source revision, or the title or description was
 #   rewritten or new context_files were added.
-# - An explicit selection excludes a task tagged `no-diff-expected`,
-#   `no-diff-needed` or `no-pilot` as `no_diff_task`, however the run was
-#   started: its result lies outside the repository, so a footprint, crew and
-#   complexity assessment buys nothing. Only the run's `force_no_diff` input
-#   (`orbit task repilot --force`, an operator request) pilots such a task.
+# - Prepare excludes a task tagged `no-pilot` as `no_diff_task` on any
+#   unforced run, and excludes `no-diff-expected` / `no-diff-needed` when the
+#   `task_pilot` routine triggers the run. Non-routine triggers (manual CLI,
+#   dashboard, MCP, decision `re_pilot`, edit `--repilot`, drain/sweep child
+#   runs) pilot `no-diff-expected` / `no-diff-needed` without `force_no_diff`;
+#   only the run's `force_no_diff` input (`orbit task repilot --force`, an
+#   operator request) overrides `no-pilot` or forced routine exclusion.
 #
 # Crew resolution
 # - The pilot steps name `workflow.purpose_crews.task_pilot` as their

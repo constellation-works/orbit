@@ -2,7 +2,7 @@
 //! `runtime` integration binary: a fake forge, the owner fixture that
 //! drives claims and handoffs through the owner's own mutations, the
 //! sweep tick, and the git helpers for a stopped handoff's revisions.
-//! Used by `task_external_merge` and its `pr_supersession` submodule.
+//! Used by `task_external_merge` and its submodules.
 
 use chrono::Utc;
 use orbit_common::OrbitError;
@@ -14,8 +14,8 @@ use orbit_core::app::task::TaskAddParams;
 use orbit_core::app::task::{self, ExternalMergeSettlement};
 use orbit_core::runtime::Run;
 use orbit_core::runtime::task_pr_forge::{
-    ForgePullRequest, LeasePullRequest, MergedPullRequest, PullRequestBlockers,
-    PullRequestMergeOutcome, TaskPrForge,
+    ForgeMergeBase, ForgePullRequest, LeasePullRequest, MergedPullRequest, PullRequestBlockers,
+    PullRequestIdentity, PullRequestMergeOutcome, TaskPrForge,
 };
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
@@ -80,7 +80,9 @@ pub(crate) const LAND_PR: u64 = 8801;
 
 pub(crate) const LAND_HEAD: &str = "0dbd8e2000000000000000000000000000000000";
 
-pub(crate) const LAND_READ_CAP: u32 = 8;
+/// Bounds a runaway mergeability loop. Each landing attempt also rereads the
+/// judged base immediately before its merge.
+pub(crate) const LAND_READ_CAP: u32 = 12;
 
 #[derive(Default)]
 pub(crate) struct ForgeState {
@@ -101,10 +103,14 @@ pub(crate) struct ForgeState {
     pub(crate) reads: u32,
     pub(crate) merged_list_reads: u32,
     pub(crate) merged_single_reads: u32,
+    /// Runs once, during the next by-number merged read: what another writer
+    /// does between that read and the caller's write lock.
+    pub(crate) during_merged_read: Option<Box<dyn FnOnce() + Send>>,
     /// The head reports no required check run at all.
     pub(crate) no_required_checks: bool,
-    /// Required checks the scripted head reports as failed.
+    /// Required checks the scripted head reports as failed, and per-read overrides.
     pub(crate) failed_checks: Vec<String>,
+    pub(crate) failed_check_answers: VecDeque<Vec<String>>,
     pub(crate) missing_checks: Vec<String>,
     pub(crate) inconclusive_checks: Vec<String>,
     pub(crate) requires_status_checks: Option<bool>,
@@ -112,9 +118,14 @@ pub(crate) struct ForgeState {
     /// Required checks the scripted head reports as pending, and per-read overrides.
     pub(crate) pending_checks: Vec<String>,
     pub(crate) pending_check_answers: VecDeque<Vec<String>>,
+    /// Per-read overrides for passed required checks when non-empty.
+    pub(crate) passed_check_answers: VecDeque<Vec<String>>,
     /// The scripted head's SHA once a test moves it; `LAND_HEAD` otherwise.
     pub(crate) head: Option<String>,
     pub(crate) head_answers: VecDeque<String>,
+    /// The judged base each `pull_request_blockers` read reports, in order;
+    /// `judged_merge_base` once exhausted.
+    pub(crate) merge_base_answers: VecDeque<ForgeMergeBase>,
     /// Refusal reason returned by `merge_pull_request` instead of merging.
     pub(crate) merge_refusal: Option<String>,
     /// Reason `merge_pull_request` reports that no merge request was sent.
@@ -123,6 +134,12 @@ pub(crate) struct ForgeState {
     pub(crate) merge_error: Option<String>,
     pub(crate) merges: Vec<(u64, String)>,
     pub(crate) landed: Option<MergedPullRequest>,
+    /// The identity the forge answers for a pull request an operator links
+    /// by hand; a number with none is one the forge cannot identify.
+    pub(crate) identities: BTreeMap<u64, PullRequestIdentity>,
+    /// The required-check answer for a merged pull request's head; a number
+    /// with none has no check evidence matching its merge.
+    pub(crate) merged_checks: BTreeMap<u64, PullRequestBlockers>,
 }
 
 impl ForgeState {
@@ -178,6 +195,7 @@ impl FakeForge {
             author: BOT.into(),
         });
         state.land_base = base.into();
+        state.requires_status_checks = Some(true);
         state.base_answers.clear();
         state.answers = VecDeque::from(answers.to_vec());
         state.repeat = Some(repeat);
@@ -218,12 +236,38 @@ impl FakeForge {
         state.pending_checks = fallback.iter().map(|name| (*name).to_string()).collect();
     }
 
+    /// Script the failed required checks returned by successive
+    /// `pull_request_blockers` reads, falling back to `fallback`.
+    pub(crate) fn script_failed_checks(&self, per_read: &[&[&str]], fallback: &[&str]) {
+        let mut state = self.0.lock().unwrap();
+        state.failed_check_answers = per_read
+            .iter()
+            .map(|checks| checks.iter().map(|name| (*name).to_string()).collect())
+            .collect();
+        state.failed_checks = fallback.iter().map(|name| (*name).to_string()).collect();
+    }
+
+    /// Script the passed required checks returned by successive
+    /// `pull_request_blockers` reads.
+    pub(crate) fn script_passed_checks(&self, per_read: &[&[&str]]) {
+        self.0.lock().unwrap().passed_check_answers = per_read
+            .iter()
+            .map(|checks| checks.iter().map(|name| (*name).to_string()).collect())
+            .collect();
+    }
+
     /// Script the head SHAs returned by successive `pull_request_blockers`
     /// reads, falling back to `fallback` once exhausted.
     pub(crate) fn script_head_answers(&self, heads: &[&str], fallback: &str) {
         let mut state = self.0.lock().unwrap();
         state.head_answers = heads.iter().map(|head| (*head).to_string()).collect();
         state.head = Some(fallback.to_string());
+    }
+
+    /// Script the base successive `pull_request_blockers` reads report,
+    /// falling back to `judged_merge_base` once exhausted.
+    pub(crate) fn script_merge_base_answers(&self, bases: Vec<ForgeMergeBase>) {
+        self.0.lock().unwrap().merge_base_answers = bases.into();
     }
 
     /// Configure `merge_pull_request` to return a forge refusal reason, or
@@ -272,6 +316,8 @@ impl FakeForge {
             head_sha: LAND_HEAD.into(),
             conflicting,
             passed_required_checks: vec!["Test".into()],
+            requires_status_checks: Some(true),
+            merge_base: Some(judged_merge_base()),
             ..PullRequestBlockers::default()
         }
     }
@@ -379,7 +425,13 @@ impl TaskPrForge for FakeForge {
             .pop_front()
             .or_else(|| state.head.clone())
             .unwrap_or_else(|| LAND_HEAD.into());
-        blockers.failed_required_checks = state.failed_checks.clone();
+        if let Some(passed) = state.passed_check_answers.pop_front() {
+            blockers.passed_required_checks = passed;
+        }
+        blockers.failed_required_checks = state
+            .failed_check_answers
+            .pop_front()
+            .unwrap_or_else(|| state.failed_checks.clone());
         blockers.unreported_required_checks = state.missing_checks.clone();
         blockers.inconclusive_required_checks = state.inconclusive_checks.clone();
         blockers.requires_status_checks = state.requires_status_checks;
@@ -387,6 +439,12 @@ impl TaskPrForge for FakeForge {
             .pending_check_answers
             .pop_front()
             .unwrap_or_else(|| state.pending_checks.clone());
+        blockers.merge_base = Some(
+            state
+                .merge_base_answers
+                .pop_front()
+                .unwrap_or_else(judged_merge_base),
+        );
         Ok(Some(blockers))
     }
 
@@ -422,6 +480,23 @@ impl TaskPrForge for FakeForge {
         })
     }
 
+    fn pull_request_identity(
+        &self,
+        _: &Path,
+        number: u64,
+    ) -> Result<Option<PullRequestIdentity>, OrbitError> {
+        Ok(self.0.lock().unwrap().identities.get(&number).cloned())
+    }
+
+    fn merged_pull_request_checks(
+        &self,
+        _: &Path,
+        merge: &MergedPullRequest,
+    ) -> Result<Option<PullRequestBlockers>, OrbitError> {
+        let state = self.0.lock().unwrap();
+        Ok(state.merged_checks.get(&merge.pull.number).cloned())
+    }
+
     fn merged_pull_requests(&self, _: &Path) -> Result<Vec<MergedPullRequest>, OrbitError> {
         let mut state = self.0.lock().unwrap();
         state.merged_list_reads += 1;
@@ -438,6 +513,10 @@ impl TaskPrForge for FakeForge {
         _: &Path,
         number: u64,
     ) -> Result<Option<MergedPullRequest>, OrbitError> {
+        let during = self.0.lock().unwrap().during_merged_read.take();
+        if let Some(during) = during {
+            during();
+        }
         let mut state = self.0.lock().unwrap();
         state.merged_single_reads += 1;
         if state.fails_merged_read() {
@@ -1255,4 +1334,14 @@ pub(crate) fn partial_criterion_report() -> serde_json::Value {
 /// The `unmet_criteria` of [`partial_criterion_report`], as a handoff carries it.
 pub(crate) fn partial_criterion() -> Vec<UnmetCriterion> {
     serde_json::from_value(partial_criterion_report()["criteria"].clone()).expect("unmet criteria")
+}
+
+/// The base a fake forge reports for every blockers read: the same answer on
+/// the verdict's read and on the reread before the merge, so the merge goes.
+pub(crate) fn judged_merge_base() -> ForgeMergeBase {
+    ForgeMergeBase {
+        base_branch: "main".into(),
+        base_sha: "base-tip".into(),
+        required_gates: Vec::new(),
+    }
 }

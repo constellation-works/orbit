@@ -30,6 +30,24 @@ pub struct MergedPullRequest {
     pub merged_at: DateTime<Utc>,
 }
 
+/// The repository-qualified identity of one open or merged pull request, as
+/// an operator's manual delivery link is checked against it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullRequestIdentity {
+    /// Provider PR number.
+    pub number: u64,
+    /// The forge URL, which identifies the repository as well as the number.
+    pub url: String,
+    /// Head branch name.
+    pub head_branch: String,
+    /// The head commit the forge reports now.
+    pub head_sha: String,
+    /// The branch it targets, or merged into.
+    pub base_branch: String,
+    /// Whether the forge reports it merged; otherwise it is open.
+    pub merged: bool,
+}
+
 /// State of the PR a lease's branch or explicit `#number` binds to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LeasePullRequest {
@@ -78,6 +96,61 @@ pub struct PullRequestBlockers {
     /// candidate; a policy the forge read but could not interpret leaves
     /// this `None`.
     pub policy_read_failure: Option<String>,
+    /// Structured diagnostic when merged-PR check history could not recover
+    /// verified pre-merge passing proof for an inconclusive or incomplete
+    /// post-merge rollup. `None` for open-PR reads or when proof was complete.
+    pub merged_proof_gap: Option<MergedChecksProofGap>,
+    /// The base this answer judged: its branch, tip and complete
+    /// required-check policy. `None` when any of them could not be read. A
+    /// merge rereads it immediately before it is sent and refuses on any
+    /// change.
+    pub merge_base: Option<ForgeMergeBase>,
+}
+
+/// The base branch, its tip and the required-check gates of its rulesets and
+/// classic protection, as one open pull request's blockers read saw them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ForgeMergeBase {
+    /// The base branch the pull request targets.
+    pub base_branch: String,
+    /// The base branch's tip commit.
+    pub base_sha: String,
+    /// Every required gate of the rulesets and classic protection, sorted.
+    pub required_gates: Vec<orbit_types::workflow::RequiredGate>,
+}
+
+/// Why merged-PR check verification could not recover pre-merge passing proof,
+/// distinguishing genuinely absent pre-merge proof from unproven post-merge
+/// activity or incomplete timelines.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MergedChecksProofGap {
+    /// One or more required checks had no verifiable pre-merge passing proof
+    /// for the final head, base, required policy and app identity (for example,
+    /// skipped or neutral before merge, unreported, or app-mismatched).
+    AbsentPreMergeProof {
+        /// Required check names lacking verified pre-merge passing proof.
+        missing_or_inconclusive: Vec<String>,
+        /// Concise factual cause.
+        detail: String,
+    },
+    /// Pre-merge passing proof existed, but post-merge activity could not be
+    /// authenticated as close-only bookkeeping (for example, a substantive
+    /// post-merge failure, cancellation, neutral result, actual rerun, or
+    /// unprovable event identity).
+    PostMergeNoiseUnproven {
+        /// Required check names left inconclusive or affected.
+        inconclusive: Vec<String>,
+        /// Concise factual cause.
+        detail: String,
+    },
+    /// Check or workflow history was truncated, incomplete, or had missing or
+    /// ambiguous timestamps, so pre-merge proof could not be verified.
+    IncompleteTimeline {
+        /// Required check names that could not be verified.
+        inconclusive: Vec<String>,
+        /// Concise factual cause.
+        detail: String,
+    },
 }
 
 /// A base branch's tip and whether every required check passed there.
@@ -182,6 +255,17 @@ pub trait TaskPrForge: Send + Sync {
         _repo_root: &Path,
         _number: u64,
     ) -> Result<Option<String>, OrbitError> {
+        Ok(None)
+    }
+
+    /// The identity of pull request `number` while it is open or merged, read
+    /// on its own. `None` when it is closed without a merge, or when this
+    /// forge cannot tell: the default, so a forge without it links nothing.
+    fn pull_request_identity(
+        &self,
+        _repo_root: &Path,
+        _number: u64,
+    ) -> Result<Option<PullRequestIdentity>, OrbitError> {
         Ok(None)
     }
 
@@ -434,21 +518,4 @@ pub fn default_task_pr_forge(env: &orbit_common::Env) -> Arc<dyn TaskPrForge> {
     } else {
         Arc::new(GhTaskPrForge::new(env))
     }
-}
-
-/// Run lease lifetime maintenance with this runtime's forge.
-pub fn sweep_lease_lifetimes(
-    runtime: &crate::Host,
-    deadline: std::time::Instant,
-) -> Result<(), OrbitError> {
-    crate::stored::locks::lease::sweep_lease_lifetimes(
-        runtime.stored(),
-        deadline,
-        &|repo, binding| {
-            runtime
-                .task_pr_forge()
-                .lease_pull_request(repo, binding)
-                .map(|pull| pull.map(|pull| (pull.merged, pull.base_branch, pull.number)))
-        },
-    )
 }

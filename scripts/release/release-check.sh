@@ -221,6 +221,14 @@ compare_local_version "$AGENT_PLUGIN_MANIFEST" "$agent_plugin_version"
 compare_version "npm view $NPM_PKG" "$npm_registry_version"
 compare_version "latest gh release tag" "$gh_tag_version"
 
+# The release notes are this version's CHANGELOG section, extracted the same
+# way publish-release extracts them. Refuse a missing, empty, or oversized
+# section before a tag exists: GitHub refuses release bodies of 125,000
+# characters or more.
+if ! "$repo_root/scripts/release/changelog-release-notes.sh" "$cargo_package_version" "$repo_root/CHANGELOG.md" > /dev/null; then
+  exit 1
+fi
+
 if [[ "$drift" -ne 0 ]]; then
   cat >&2 <<EOF
 

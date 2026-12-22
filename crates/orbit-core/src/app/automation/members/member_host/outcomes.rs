@@ -1,12 +1,19 @@
 use orbit_automation::AutomationError;
 use orbit_automation::members::MemberOutcome;
 use orbit_types::workflow::automation::members::{MemberAttempt, MemberBatchEvidence};
-use orbit_types::workflow::{GIT_OBJECT_LINK_ESCAPE_ERROR_CODE, is_git_object_link_escape_held};
+use orbit_types::workflow::{
+    GIT_OBJECT_LINK_ESCAPE_ERROR_CODE, SOURCE_INSPECTION_FETCH_TIMEOUT_ERROR_CODE,
+    is_git_object_link_escape_held, is_source_inspection_fetch_timeout_held,
+};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
 use super::pilot_steps::{PilotStep, PilotSteps, checkpoint, is_apply_output, member_evidence};
 use crate::app::automation::members::{Host, stale_tasks};
+use crate::app::run::RunOwnerLiveness;
+use crate::app::run::read_run_state;
+use crate::app::run::run_owner_liveness;
+use crate::app::run::show_job_run;
 use crate::app::task::SUPERSEDED_BY_SOURCE;
 
 impl Host<'_> {
@@ -18,7 +25,7 @@ impl Host<'_> {
             return Ok(MemberOutcome::Pending);
         };
 
-        let run = crate::app::run::show_job_run(self.runtime, id)?;
+        let run = show_job_run(self.runtime, id)?;
         let expected =
             serde_json::to_value(attempt).map_err(|e| AutomationError::Evidence(e.to_string()))?;
 
@@ -32,9 +39,8 @@ impl Host<'_> {
             return Err(AutomationError::Evidence("job_input_mismatch".into()));
         }
 
-        let stopped = run.state.is_terminal()
-            && crate::app::run::run_owner_liveness(&run)
-                == crate::app::run::RunOwnerLiveness::Stopped;
+        let stopped =
+            run.state.is_terminal() && run_owner_liveness(&run) == RunOwnerLiveness::Stopped;
 
         // The triager records each decision itself; its durable marker, not
         // the agent's final message, settles the member.
@@ -66,6 +72,7 @@ impl Host<'_> {
         }
 
         let git_hold = is_git_object_link_escape_held(&run);
+        let fetch_hold = is_source_inspection_fetch_timeout_held(&run);
         if git_hold
             && (!stopped
                 || crate::runtime::git_protection_unresolved(self.runtime.base()).is_some())
@@ -80,13 +87,18 @@ impl Host<'_> {
         // Only the exact canonical deterministic apply steps can provide this
         // record. Agent prose and unrelated output keys are never searched.
         let steps = PilotSteps::of(self.runtime.host(), &run, self.trigger.kind)?;
-        let state = crate::app::run::read_run_state(self.runtime.stored(), id)?;
+        let state = read_run_state(self.runtime.stored(), id)?;
         let checkpoint = |step: Option<PilotStep>| checkpoint(state.as_ref(), step);
         let Some(initial) = checkpoint(steps.apply).filter(|output| is_apply_output(output)) else {
             if !stopped {
                 return Ok(MemberOutcome::Pending);
             }
-            if git_hold {
+            if git_hold || fetch_hold {
+                let reason = if git_hold {
+                    GIT_OBJECT_LINK_ESCAPE_ERROR_CODE
+                } else {
+                    SOURCE_INSPECTION_FETCH_TIMEOUT_ERROR_CODE
+                };
                 return Ok(MemberOutcome::Settled(MemberBatchEvidence {
                     action_id: id.into(),
                     attempt_id: attempt.id.clone(),
@@ -95,9 +107,7 @@ impl Host<'_> {
                     superseded: attempt
                         .members()
                         .iter()
-                        .map(|member| {
-                            (member.key.clone(), GIT_OBJECT_LINK_ESCAPE_ERROR_CODE.into())
-                        })
+                        .map(|member| (member.key.clone(), reason.into()))
                         .collect(),
                 }));
             }
@@ -206,8 +216,13 @@ impl Host<'_> {
                 superseded.insert(member.key.clone(), format!("{reason}: {detail}"));
                 continue;
             }
-            if git_hold && repairs_requested && repair.is_none() {
-                superseded.insert(member.key.clone(), GIT_OBJECT_LINK_ESCAPE_ERROR_CODE.into());
+            if (git_hold || fetch_hold) && repairs_requested && repair.is_none() {
+                let reason = if git_hold {
+                    GIT_OBJECT_LINK_ESCAPE_ERROR_CODE
+                } else {
+                    SOURCE_INSPECTION_FETCH_TIMEOUT_ERROR_CODE
+                };
+                superseded.insert(member.key.clone(), reason.into());
                 continue;
             }
             let reason = outcome

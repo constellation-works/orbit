@@ -1,6 +1,6 @@
 use orbit_exec::{
     LinuxBwrapCommand, bwrap_program_for_audit, claude_state_dir_from_env,
-    compile_linux_bwrap_scoped_argv, sandbox_exec_program_for_audit,
+    sandbox_exec_program_for_audit,
 };
 use orbit_types::workflow::ExecutorSandboxKind;
 use std::collections::HashMap;
@@ -11,7 +11,8 @@ use crate::activity_job::dispatcher::ResolvedSandbox;
 
 /// Build the argv we audit-log. When wrapped, the parent process the kernel
 /// sees is the trusted `sandbox-exec`, so we prepend
-/// `<trusted sandbox-exec> -p <profile>` to the child program. The compiled
+/// `<trusted sandbox-exec> -p <profile> --` to the child program. The `--`
+/// mirrors the spawn, where it ends the wrapper's own options. The compiled
 /// profile is passed inline at spawn time; a placeholder keeps its SBPL text
 /// out of the audit record.
 fn audit_argv_for_dispatch(
@@ -22,10 +23,11 @@ fn audit_argv_for_dispatch(
 ) -> Vec<String> {
     match sandbox {
         Some(sb) if sb.kind == ExecutorSandboxKind::MacosSandboxExec => {
-            let mut out = Vec::with_capacity(args.len() + 4);
+            let mut out = Vec::with_capacity(args.len() + 5);
             out.push(sandbox_exec_program_for_audit().to_string());
             out.push("-p".to_string());
             out.push("<profile>".to_string());
+            out.push("--".to_string());
             out.push(program.to_string());
             out.extend(args.iter().cloned());
             out
@@ -76,7 +78,7 @@ pub(super) fn try_audit_argv_for_dispatch(
     match sandbox {
         Some(sb) if sb.kind == ExecutorSandboxKind::LinuxBwrap => {
             // The audited plan carries the same mask the launcher mounts.
-            let plan = compile_linux_bwrap_scoped_argv(
+            let plan = crate::sandbox_spawn::compile_dispatch_linux_plan(
                 process_env,
                 &sb.fs_profile,
                 &LinuxBwrapCommand {

@@ -62,9 +62,6 @@ pub struct ResolvedShellExecutor {
 pub struct LinuxRuntimeWriteAuthority {
     pub path: PathBuf,
     pub handle: Arc<File>,
-    /// Shared connection that prevents SQLite last-close cleanup from
-    /// replacing a descriptor-backed WAL/SHM file set while the provider runs.
-    pub wal_file_set_lease: Option<Arc<orbit_common::storage::sqlite::WalFileSetLease>>,
 }
 
 impl PartialEq for LinuxRuntimeWriteAuthority {
@@ -122,6 +119,9 @@ pub struct SandboxMask {
 /// Outcome of a v2 dispatch attempt.
 #[derive(Debug, Clone)]
 pub struct DispatchOutcome {
+    /// Provider-issued session for this implementer. Kept outside agent output
+    /// so a result cannot select a session for a later dispatch.
+    pub(crate) implementer_session: Option<String>,
     pub success: bool,
     pub output: Value,
     pub message: Option<String>,
@@ -237,6 +237,8 @@ pub enum DispatchError {
     DeliveryRefused {
         action: String,
         refusal: orbit_types::workflow::DeliveryRefusal,
+        /// Optional detail for the held step.
+        cause: Option<orbit_types::workflow::HeldStepCause>,
         message: String,
     },
 
@@ -297,6 +299,12 @@ pub enum DispatchError {
     /// A pilot records this as a hold pending cleanup on the host.
     #[error("policy denied: {0}")]
     GitObjectLinkEscape(String),
+
+    /// `SourceInspection`'s bounded full-ancestry fetch timed out before the
+    /// provider started. Held for a later pilot admission without burning
+    /// retries or leaving the slot dirty.
+    #[error("{0}")]
+    SourceInspectionFetchTimeout(String),
 
     /// A resumed published delivery's deferred footprint was still held by
     /// another task when its wait expired, so the editing agent never
@@ -504,6 +512,7 @@ impl DispatchError {
                 | DispatchError::HostRequired(_)
                 | DispatchError::CliInvocationPermanent(_)
                 | DispatchError::GitObjectLinkEscape(_)
+                | DispatchError::SourceInspectionFetchTimeout(_)
                 | DispatchError::FootprintUnavailable(_)
                 | DispatchError::WorktreeMetadataUnavailable { .. }
                 | DispatchError::CompletionCoreQuota { .. }
@@ -557,6 +566,9 @@ impl DispatchError {
             DispatchError::ReviewGateRefused { refusal, .. } => refusal.error_code(),
             DispatchError::DeliveryRefused { refusal, .. } => refusal.error_code(),
             DispatchError::FootprintUnavailable(_) => wf::FOOTPRINT_UNAVAILABLE_ERROR_CODE,
+            DispatchError::SourceInspectionFetchTimeout(_) => {
+                wf::SOURCE_INSPECTION_FETCH_TIMEOUT_ERROR_CODE
+            }
             DispatchError::InspectionCrewUnavailable(_) => {
                 wf::INSPECTION_CREW_UNAVAILABLE_ERROR_CODE
             }
@@ -595,6 +607,9 @@ impl DispatchError {
             }
             DispatchError::FootprintUnavailable(_) => {
                 Some(orbit_types::workflow::StepFailureCode::FootprintUnavailable)
+            }
+            DispatchError::SourceInspectionFetchTimeout(_) => {
+                Some(orbit_types::workflow::StepFailureCode::SourceInspectionFetchTimeout)
             }
             DispatchError::ClaimedPrimaryCheckoutMoved { .. } => {
                 Some(orbit_types::workflow::StepFailureCode::ClaimedPrimaryCheckoutMoved)
@@ -667,6 +682,9 @@ pub fn dispatch_error_to_orbit(error: DispatchError) -> OrbitError {
         // holds the run instead of failing it.
         DispatchError::FootprintUnavailable(message) => OrbitError::FootprintUnavailable(message),
         DispatchError::GitObjectLinkEscape(message) => OrbitError::GitObjectLinkEscape(message),
+        DispatchError::SourceInspectionFetchTimeout(message) => {
+            OrbitError::SourceInspectionFetchTimeout(message)
+        }
         // The message keeps its job-validation wording; the typed code rides
         // on the step outcome, not on this boundary.
         DispatchError::JobValidation(message)
@@ -684,10 +702,12 @@ pub fn dispatch_error_to_orbit(error: DispatchError) -> OrbitError {
             OrbitError::TaskCompletionLiveRun { task_id, run_id }
         }
         DispatchError::DeliveryRefused {
+            cause,
             action,
             refusal,
             message,
         } => OrbitError::DeliveryRefused {
+            cause,
             refusal,
             message: format!("deterministic action `{action}` refused: {message}"),
         },

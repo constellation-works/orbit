@@ -5,6 +5,7 @@ use orbit_common::governance::authorization::{
 
 use super::{Command, Operation};
 use crate::app::run::DrainAdmissionsStopResult;
+use crate::app::run::stop_workspace_auto_admissions;
 use crate::app::run::{AutoDrainSubmissionProfile, AutoDrainSubmissionReceipt};
 use crate::{AutoDrainRequest, CompletionPolicy, DrainAdmissionsStopRequest};
 
@@ -44,7 +45,7 @@ impl<'a, E: 'a> Command<'a, Result<DrainAdmissionsStopResult, E>> {
                     Ok(fields) => fields,
                     Err(error) => return Ok(Err(error)),
                 };
-                let result = crate::app::run::stop_workspace_auto_admissions(
+                let result = stop_workspace_auto_admissions(
                     core.run()?,
                     DrainAdmissionsStopRequest {
                         actor: "dashboard",

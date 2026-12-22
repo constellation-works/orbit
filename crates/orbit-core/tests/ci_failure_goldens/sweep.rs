@@ -2221,12 +2221,12 @@ fn large_set_material_coverage_ignores_unrelated_expired_done_task_with_unreadab
     );
 }
 
-/// A repeated sweep hands its reused proposed owner to a pilot, unless the
-/// owner already carries a no-diff tag: its result lies outside the
-/// repository, so the pilot job would only skip it.
+/// A repeated sweep hands its reused proposed owner to a pilot even when the
+/// owner carries `no-diff-expected` or its alias `no-diff-needed`; only
+/// `no-pilot` (including mixed tags) suppresses the pilot candidate.
 #[test]
-fn reused_owner_tagged_no_diff_is_not_a_pilot_candidate() {
-    isolate!("reused_owner_tagged_no_diff_is_not_a_pilot_candidate");
+fn reused_owner_tagged_no_diff_remains_a_pilot_candidate_unless_no_pilot() {
+    isolate!("reused_owner_tagged_no_diff_remains_a_pilot_candidate_unless_no_pilot");
     let (_root, runtime, commits) = operator_commits("", 1);
     let failure = crafted_job_run(
         &commits[0],
@@ -2245,12 +2245,25 @@ fn reused_owner_tagged_no_diff_is_not_a_pilot_candidate() {
 
     for tag in ["no-diff-expected", "no-diff-needed"] {
         let mut tags = task::get_task(runtime.stored(), &owner).unwrap().tags;
-        tags.retain(|existing| !existing.starts_with("no-diff-"));
+        tags.retain(|existing| !existing.starts_with("no-diff-") && existing != "no-pilot");
         tags.push(tag.to_string());
         patch_task(&runtime, &owner, |p| p.tags = Some(tags));
-        let exempt = file(&runtime, vec![failure.clone()]);
+        let candidate = file(&runtime, vec![failure.clone()]);
         assert_fields!(
-            tag, &exempt,
+            tag, &candidate,
+            "filed_count" => 0, "pilot_candidate_count" => 1, "pilot_candidates.0.task_id" => owner,
+            "skipped_existing.0.task_id" => owner,
+        );
+    }
+
+    for blocked_tags in [vec!["no-pilot"], vec!["no-diff-expected", "no-pilot"]] {
+        let mut tags = task::get_task(runtime.stored(), &owner).unwrap().tags;
+        tags.retain(|existing| !existing.starts_with("no-diff-") && existing != "no-pilot");
+        tags.extend(blocked_tags.iter().map(|tag| (*tag).to_string()));
+        patch_task(&runtime, &owner, |p| p.tags = Some(tags));
+        let skipped = file(&runtime, vec![failure.clone()]);
+        assert_fields!(
+            "no-pilot", &skipped,
             "filed_count" => 0, "pilot_candidate_count" => 0, "pilot_candidates" => json!([]),
             "skipped_existing.0.task_id" => owner,
         );

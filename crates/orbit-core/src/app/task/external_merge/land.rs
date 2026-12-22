@@ -23,6 +23,9 @@ use super::candidate::{
 };
 use super::entry::settle_externally_merged_task_as;
 use super::model::{HeadObservedEvidence, LandedPullRequest};
+use crate::app::port::TaskJob;
+use crate::app::port::TaskReview;
+use crate::app::port::TaskWorkspaceAuto;
 use crate::app::task;
 use crate::app::task::{
     TaskPublicationPort, TaskRecordUpdateParams, TaskRecords, TaskReviewPort, TaskWorkspaceAutoPort,
@@ -30,6 +33,7 @@ use crate::app::task::{
 use crate::runtime::Host;
 use crate::runtime::Run;
 use crate::runtime::Stored;
+use crate::runtime::task_pr_forge::HandoffLandingPullRequest;
 use crate::runtime::task_pr_forge::{PullRequestBlockers, PullRequestMergeOutcome, TaskPrForge};
 
 /// How long a landing waits while GitHub reports mergeability `UNKNOWN`.
@@ -102,7 +106,8 @@ pub(super) enum DeliveryMergeOutcome {
         failed: Vec<String>,
         pending: Vec<String>,
     },
-    /// The pull request no longer targets `expected_base`.
+    /// The pull request no longer targets `expected_base`, or the base it was
+    /// judged on moved its tip or required-check policy before the merge.
     TargetBranchChanged { reason: String },
     /// Required pre-landing review does not cover the pull request head
     /// (neither exact match nor conflict-free base refresh merges).
@@ -175,7 +180,7 @@ pub(super) struct DeliveryMergePin<'a> {
     pub(super) head_branch: Option<&'a str>,
     pub(super) url: Option<&'a str>,
     pub(super) base: &'a str,
-    pub(super) complete_checks: bool,
+    pub(super) publication: Option<&'a task::NativePublicationIdentity>,
 }
 
 /// The PRs Orbit recorded for `task` that are still open.
@@ -224,7 +229,7 @@ pub fn land_task_pull_request(
     } else {
         task
     };
-    let carried = crate::app::port::TaskWorkspaceAuto(rt.stored()).live_leaf_task_ids()?;
+    let carried = TaskWorkspaceAuto(rt.stored()).live_leaf_task_ids()?;
     // A partial owed to the required checks or the merge does not refuse:
     // this call checks both before it settles.
     let anticipated = anticipated_landing_evidence(&task::get_task_history(rt.stored(), id)?);
@@ -272,37 +277,32 @@ pub fn land_task_pull_request(
             "an earlier operator merge may still be in flight; check its outcome before retrying",
         ));
     }
-    let publication = if candidate.interrupted_completion {
-        let proof = crate::app::port::TaskJob(rt)
-            .stopped_publication_identity(&candidate.task)?
-            .ok_or_else(|| {
-                landing_refused(
-                    id,
-                    "the stopped run's publication could not be authenticated",
-                )
-            })?;
-        if proof.number.parse::<u64>() != Ok(number) || proof.base_branch != expected_base {
-            return Err(landing_refused(
-                id,
-                "the open pull request does not match the stopped run's publication and target",
-            ));
-        }
-        Some(proof)
-    } else {
-        None
-    };
+    let publication = TaskJob(rt).stopped_publication_identity(&candidate.task)?;
+    if candidate.interrupted_completion && publication.is_none() {
+        return Err(landing_refused(
+            id,
+            "the stopped run's publication could not be authenticated",
+        ));
+    }
+    let replacement = publication
+        .as_ref()
+        .is_some_and(|proof| proof.replaced_head.is_some());
     let landed = merge_delivery_pull_request(
         rt,
         id,
         number,
         DeliveryMergePin {
-            head: publication.as_ref().map(|proof| proof.head.as_str()),
-            head_branch: publication.as_ref().map(|proof| proof.branch.as_str()),
+            // The stopped publication is judged in `merge_delivery_pull_request`:
+            // the published head, or its verified clean base refresh, is accepted
+            // there and the merge names the head it read. Pinning the published
+            // head here would refuse that refresh.
+            head: None,
+            head_branch: None,
             url: publication.as_ref().and_then(|proof| proof.url.as_deref()),
             base: &expected_base,
-            complete_checks: publication.is_some(),
+            publication: publication.as_ref(),
         },
-        false,
+        replacement,
         &super::PullRequestMergeAttribution {
             run_id: None,
             step: LAND_TOOL_MERGE_STEP,
@@ -351,12 +351,12 @@ pub(super) fn anticipated_landing_evidence(history: &[TaskHistoryEntry]) -> Vec<
 pub(crate) fn preflight_handoff_landing(
     rt: &Run,
     task: &Task,
-    pull: &crate::runtime::task_pr_forge::HandoffLandingPullRequest,
+    pull: &HandoffLandingPullRequest,
 ) -> Result<(), OrbitError> {
     let candidate = settlement_candidate(
         rt,
         task.clone(),
-        &crate::app::port::TaskWorkspaceAuto(rt.stored()).live_leaf_task_ids()?,
+        &TaskWorkspaceAuto(rt.stored()).live_leaf_task_ids()?,
         &[],
         SettlementStage::PreMerge,
     )
@@ -485,6 +485,17 @@ pub(super) fn merge_delivery_pull_request(
             return Ok(DeliveryMergeOutcome::BlockersUnavailable { reason });
         }
     };
+    if let Some(publication) = pin.publication
+        && let Some(reason) = super::candidate::stopped_publication_mismatch(
+            rt,
+            publication,
+            &blockers.pull,
+            Some(pin.base),
+            &blockers.head_sha,
+        )
+    {
+        return Err(landing_refused(id, reason));
+    }
     if pin.head.is_some_and(|head| head != blockers.head_sha)
         || pin
             .head_branch
@@ -496,43 +507,19 @@ pub(super) fn merge_delivery_pull_request(
         return Ok(DeliveryMergeOutcome::Conflicting);
     }
     let task = task::get_task(rt.stored(), id)?;
-    if !crate::app::port::TaskReview(rt).handoff_landing_review_ready(
-        &task,
-        Some(&blockers.head_sha),
-        None,
-    )? {
+    if !TaskReview(rt).handoff_landing_review_ready(&task, Some(&blockers.head_sha), None)? {
         return Ok(DeliveryMergeOutcome::ReviewNotSettled);
     }
     let refreshed_head =
         head_is_refreshed_past_reviewed_commit(rt.stored(), &task, &blockers.head_sha)?;
     let require_passed_check = require_passed_check || refreshed_head;
-    if pin.complete_checks
-        && (blockers.requires_status_checks.is_none()
-            || (blockers.requires_status_checks == Some(true)
-                && blockers.passed_required_checks.is_empty())
-            || !blockers.unreported_required_checks.is_empty()
-            || !blockers.inconclusive_required_checks.is_empty())
-    {
-        return Ok(DeliveryMergeOutcome::CriteriaNotReady {
-            reason: format!(
-                "complete required-check proof is unavailable for pull request #{number} head {}",
-                blockers.head_sha
-            ),
-        });
-    }
-    if !blockers.failed_required_checks.is_empty()
-        || !blockers.pending_required_checks.is_empty()
-        || (require_passed_check && blockers.passed_required_checks.is_empty())
-    {
-        return Ok(DeliveryMergeOutcome::ChecksNotReady {
-            failed: blockers.failed_required_checks,
-            pending: blockers.pending_required_checks,
-        });
+    if let Some(outcome) = check_required_checks_ready(number, &blockers, require_passed_check) {
+        return Ok(outcome);
     }
     // [ORB-34907] Branch protection counts a skipped or neutral required
     // check as satisfied. A hosted job the review owed the pull request
     // must have run: until it reports an explicit success, landing waits.
-    let owed = crate::app::port::TaskReview(rt).landing_owed_hosted_checks(&task)?;
+    let owed = TaskReview(rt).landing_owed_hosted_checks(&task)?;
     let unproven = unproven_owed_checks(&owed, &blockers);
     if !unproven.is_empty() {
         return Ok(DeliveryMergeOutcome::ChecksNotReady {
@@ -572,24 +559,59 @@ pub(super) fn merge_delivery_pull_request(
         &blockers.head_sha,
         number,
     );
+    // Immediately before the merge, and before `before_merge` records any
+    // durable merge intent, the blockers and base this pull request was
+    // judged on are reread. `before_merge` only checks and writes local state.
+    // GitHub conditions the merge only on the head: a change in the seconds
+    // between this read and the request is not detected.
+    let fresh = match super::confirm_forge_merge_base(forge, &repo_root, number, &blockers) {
+        Ok(fresh) => fresh,
+        Err(reason) => return Ok(DeliveryMergeOutcome::TargetBranchChanged { reason }),
+    };
+    if fresh.head_sha != blockers.head_sha || fresh.pull.head_branch != blockers.pull.head_branch {
+        return Ok(DeliveryMergeOutcome::HeadChanged);
+    }
+    if fresh.conflicting {
+        return Ok(DeliveryMergeOutcome::Conflicting);
+    }
+    if let Some(outcome) = check_required_checks_ready(number, &fresh, require_passed_check) {
+        return Ok(outcome);
+    }
+    let unproven = unproven_owed_checks(&owed, &fresh);
+    if !unproven.is_empty() {
+        return Ok(DeliveryMergeOutcome::ChecksNotReady {
+            failed: Vec::new(),
+            pending: unproven,
+        });
+    }
+    if bubblewrap.is_some()
+        && (fresh.requires_status_checks != Some(true) || fresh.passed_required_checks.is_empty())
+    {
+        return Ok(DeliveryMergeOutcome::CriteriaNotReady {
+            reason: format!(
+                "required checks and the deferred Bubblewrap tests must pass on pull request #{number} head {}",
+                fresh.head_sha
+            ),
+        });
+    }
     before_merge()?;
     match super::audited_forge_merge(
         rt.stored(),
         forge,
         &repo_root,
         number,
-        &blockers.head_sha,
+        &fresh.head_sha,
         &message,
         attribution,
     )? {
         PullRequestMergeOutcome::Merged { merge_commit } => {
-            let mut pre_merge: Vec<_> = required_checks_evidence(number, &blockers, &merge_commit)
+            let mut pre_merge: Vec<_> = required_checks_evidence(number, &fresh, &merge_commit)
                 .into_iter()
                 .collect();
             if let Some(evidence) = bubblewrap {
                 pre_merge.push(HeadObservedEvidence::new(
                     number,
-                    &blockers.head_sha,
+                    &fresh.head_sha,
                     Some(merge_commit.clone()),
                     evidence,
                 ));
@@ -598,7 +620,7 @@ pub(super) fn merge_delivery_pull_request(
                 record_pre_merge_evidence(rt.stored(), id, evidence);
             }
             Ok(DeliveryMergeOutcome::Merged {
-                head_sha: blockers.head_sha,
+                head_sha: fresh.head_sha,
                 merge_commit,
                 pre_merge,
             })
@@ -669,6 +691,65 @@ pub(super) fn bubblewrap_landing_evidence(
     });
     let [bubblewrap, ..] = observed;
     Ok(Some(bubblewrap))
+}
+
+/// Check whether `blockers` satisfies every required-check gate for merging
+/// pull request `number`.
+fn check_required_checks_ready(
+    number: u64,
+    blockers: &PullRequestBlockers,
+    require_passed_check: bool,
+) -> Option<DeliveryMergeOutcome> {
+    if !blockers.failed_required_checks.is_empty() || !blockers.pending_required_checks.is_empty() {
+        return Some(DeliveryMergeOutcome::ChecksNotReady {
+            failed: blockers.failed_required_checks.clone(),
+            pending: blockers.pending_required_checks.clone(),
+        });
+    }
+    if let Some(detail) = incomplete_required_checks_reason(blockers) {
+        return Some(DeliveryMergeOutcome::CriteriaNotReady {
+            reason: format!(
+                "complete required-check proof is unavailable for pull request #{number} head {}: {detail}",
+                blockers.head_sha
+            ),
+        });
+    }
+    if require_passed_check && blockers.passed_required_checks.is_empty() {
+        return Some(DeliveryMergeOutcome::ChecksNotReady {
+            failed: blockers.failed_required_checks.clone(),
+            pending: blockers.pending_required_checks.clone(),
+        });
+    }
+    None
+}
+
+/// Why `blockers` does not prove every required check from the base's rulesets
+/// and classic branch protection passed explicitly on the head. Returns `None`
+/// when the policy is readable and every required check passed explicitly
+/// (including an empty policy with zero checks on the head).
+pub(crate) fn incomplete_required_checks_reason(blockers: &PullRequestBlockers) -> Option<String> {
+    if blockers.requires_status_checks.is_none() {
+        return Some(match &blockers.policy_read_failure {
+            Some(why) => format!("required-check policy could not be read ({why})"),
+            None => "required-check policy is unreadable".to_string(),
+        });
+    }
+    if !blockers.unreported_required_checks.is_empty() {
+        return Some(format!(
+            "required checks have not reported yet: {:?}",
+            blockers.unreported_required_checks
+        ));
+    }
+    if !blockers.inconclusive_required_checks.is_empty() {
+        return Some(format!(
+            "required checks are inconclusive (skipped or neutral): {:?}",
+            blockers.inconclusive_required_checks
+        ));
+    }
+    if blockers.requires_status_checks == Some(true) && blockers.passed_required_checks.is_empty() {
+        return Some("no required check has passed on the head".to_string());
+    }
+    None
 }
 
 /// The checks in `owed` that have no explicit success among the required

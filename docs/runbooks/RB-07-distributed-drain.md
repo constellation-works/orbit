@@ -42,11 +42,13 @@ Find what you want to do or what you see, then follow that part. Each part assum
 | Make one host the owner and the others its followers, check that setup, or undo it | [Set up an owner and its followers](./RB-35-distributed-drain-setup.md) | `orbit workspace init --role replica --owner <owner-machine-id>` |
 | Check versions, roles, review crews, validation commands and operating systems on every host, or find why the owner keeps a task off a follower | [Inspect hosts before changing a distributed drain](./RB-36-distributed-drain-inspection.md) | `orbit --version` |
 | Start a follower pulling the owner's work, or read what its pull drain claims, runs and settles | [Start and run a follower's pull drain](./RB-37-follower-drain.md) | `orbit run auto --pull <selector> --for 8h --concurrency 3` |
-| A claim is stuck, a claimed leaf died, an interrupted claimed run refuses to resume, or a review was interrupted | [Inspect and recover distributed drain claims](./RB-38-claim-recovery.md) | `ORBIT_OPERATOR=1 orbit tool run orbit.drain.claims --input '{}'` |
+| A claim is stuck, a claimed leaf died, an interrupted claimed run refuses to resume, or a review was interrupted | [Inspect and recover distributed drain claims](./RB-38-claim-recovery.md) | `ORBIT_OPERATOR=1 orbit tool run orbit.drain.claims --input '{"state":"active"}'` |
 | The owner should land follower deliveries, or a handed-off or stopped delivery's pull request was updated or merged outside Orbit | [Let the owner land follower deliveries](./RB-39-owner-landing.md) | Set `distributed_completion = "done"` under `[workflow]` on the owner |
 | Leftover epic, child, review or reservation state, a retired `ship_sweep` routine, or a follower whose worktrees or store keep growing | [Clean up leftover state and replica hosts](./RB-40-replica-cleanup.md) | `orbit run history -j epic_pipeline --limit 50` |
 | Read the recorded drain intent, or keep a drain going with the standing drain keeper | [Keep a drain going with the standing drain keeper](./RB-41-standing-drain.md) | `orbit run readiness --json` |
 | Admissions are held for a scheduled shutdown or reboot, or throttled by CPU, memory, disk I/O or filesystem pressure | [Admissions held for a host shutdown or resource pressure](./RB-42-host-shutdown-and-pressure.md) | `orbit run readiness` |
+
+The claim-inspection command above filters to active claims (`state: "active"`, or `task_id` for one task); an unfiltered listing also includes settled history and may be large.
 
 ## Prerequisites and safety
 

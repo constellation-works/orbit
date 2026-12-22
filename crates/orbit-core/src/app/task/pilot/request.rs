@@ -19,9 +19,9 @@ pub enum TaskPilotRefusal {
     DeliveryRunning { task_id: String, run_id: String },
     /// This checkout is a replica (follower); the owner machine pilots.
     ReplicaCheckout { owner: String },
-    /// The task carries a no-diff tag or `no-pilot`: its result lies outside
-    /// the repository or an operator skipped its pilot, so only a forced
-    /// request pilots it.
+    /// The task carries `no-pilot`: an operator skipped its pilot, so only a
+    /// forced request pilots it. (`no-diff-expected` / `no-diff-needed` are
+    /// excluded only by the `task_pilot` routine, not explicit requests.)
     NoDiffTask { task_id: String, tag: String },
 }
 
@@ -80,8 +80,9 @@ impl fmt::Display for TaskPilotRefusal {
 pub(crate) struct PilotRequestMode {
     /// Force a full assessment even when the latest one could be re-checked.
     pub(crate) full: bool,
-    /// Pilot a task tagged `no-diff-expected`, `no-diff-needed` or `no-pilot`,
-    /// which an ordinary request refuses. Only an operator surface sets it.
+    /// Pilot a task tagged `no-pilot`, which an ordinary explicit request refuses
+    /// (and in `task_pilot` routine runs, also `no-diff-expected` or its
+    /// `no-diff-needed` alias). Only an operator surface sets it.
     pub(crate) force: bool,
 }
 

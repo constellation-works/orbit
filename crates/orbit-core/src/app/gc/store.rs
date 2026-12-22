@@ -1,5 +1,7 @@
 //! Retention for the host store: audit rows and unreferenced audit blobs
-//! (`orbit gc audit`), the pipeline state of old terminal runs with the
+//! (`orbit gc audit`, which first resolves held audit reservations: it
+//! clears one whose row exists and marks one unresolved when its process
+//! ended), the pipeline state of old terminal runs with the
 //! host's per-minute resource history, admission forecasts and stored
 //! backlog forecasts (`orbit gc runs`), and applied task commit journal
 //! rows (`orbit gc journal`).
@@ -26,6 +28,7 @@ use std::time::{Duration, Instant, SystemTime};
 use crate::OrbitError;
 use crate::runtime::Base;
 use crate::runtime::Stored;
+use crate::runtime::audit::reservation::AuditReservationPass;
 use crate::runtime::host_resource::accuracy::ACCURACY_FORECASTS_KEPT;
 use crate::runtime::host_resource::profile::RESOURCE_HISTORY_DELIVERIES_PER_KEY;
 
@@ -143,6 +146,9 @@ pub struct AuditGcReport {
     pub apply: bool,
     pub retention_days: u32,
     pub cutoff: DateTime<Utc>,
+    /// What this apply's pass over held audit reservations changed. A
+    /// reservation is never deleted by the cutoff and never becomes a row.
+    pub reservations: AuditReservationPass,
     pub tables: Vec<RetentionTableReport>,
     pub blobs: BlobSweepReport,
     pub writes: BatchReport,
@@ -313,11 +319,19 @@ pub fn gc_audit(
         workspace_id: &pass.workspace_id,
         legacy_ids: pass.legacy_ids.as_deref(),
     };
+    // Held audit reservations are resolved, not retained: the cutoff below
+    // applies to rows only.
+    let reservations = if apply {
+        rt.resolve_audit_reservations()?
+    } else {
+        AuditReservationPass::default()
+    };
     let mut writes = BatchReport::default();
     let mut tables = Vec::new();
     for (table, scope_name) in [
         (AuditRetentionTable::Command, "host"),
         (AuditRetentionTable::Run, "workspace"),
+        (AuditRetentionTable::CallerReport, "host"),
     ] {
         let RetentionSelection { rows, bytes } =
             store
@@ -346,11 +360,17 @@ pub fn gc_audit(
             rows_removed,
         });
     }
+    if apply {
+        // The steps the task registry and the recovery authority keep go
+        // with their calls' final rows, pruned above.
+        rt.prune_store_audit_steps(&cutoff)?;
+    }
     let blobs = sweep_audit_blobs(rt.base(), &store, apply, workspace_scope, cutoff)?;
     Ok(AuditGcReport {
         apply,
         retention_days: days,
         cutoff,
+        reservations,
         tables,
         blobs,
         writes,
@@ -582,7 +602,11 @@ pub fn store_retention_overview(rt: &Stored) -> Result<StoreRetentionOverview, O
     };
     let mut audit_rows = 0;
     let mut audit_bytes = 0;
-    for table in [AuditRetentionTable::Command, AuditRetentionTable::Run] {
+    for table in [
+        AuditRetentionTable::Command,
+        AuditRetentionTable::Run,
+        AuditRetentionTable::CallerReport,
+    ] {
         let selection =
             store
                 .read()?
@@ -617,7 +641,10 @@ pub fn store_retention_overview(rt: &Stored) -> Result<StoreRetentionOverview, O
     )?;
     let mut host_candidate_bytes = retention
         .audit_selection(AuditRetentionTable::Command, audit_scope, audit_cutoff)?
-        .bytes;
+        .bytes
+        + retention
+            .audit_selection(AuditRetentionTable::CallerReport, audit_scope, audit_cutoff)?
+            .bytes;
     for source in [
         RetentionIdSource::RunAudit,
         RetentionIdSource::JobRuns,

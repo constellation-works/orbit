@@ -29,6 +29,7 @@ pub(in crate::app::run::resume::source_repair) fn hold_operator_source_repair_re
     match error {
         OrbitError::SourceRepairOperatorDecisionRefused { message } => {
             OrbitError::DeliveryRefused {
+                cause: None,
                 refusal: workflow::DeliveryRefusal::SourceRepairDecision,
                 message,
             }

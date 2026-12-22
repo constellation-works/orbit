@@ -41,6 +41,13 @@ pub mod activity_job;
 mod condition;
 mod context;
 mod executor;
+
+/// Git ports and helpers, with the branch writer that publishes through them.
+pub mod git {
+    pub use crate::executor::automation::vcs::git::*;
+    pub use crate::executor::automation::vcs::{HostWriter, publish_with};
+}
+
 mod sandbox_spawn;
 mod template;
 #[cfg(feature = "test-support")]
@@ -82,19 +89,18 @@ pub use executor::automation::ci::log_signature as ci_log_signature;
 pub use executor::automation::ci::run_event as ci_run_event;
 pub use executor::automation::execute_action as execute_deterministic_action;
 pub use executor::automation::review::normalize_review_decision;
-pub use executor::automation::vcs::claim::CandidateCheckout;
-pub use executor::automation::vcs::claim::{
+pub use executor::automation::vcs::candidate::claim::CandidateCheckout;
+pub use executor::automation::vcs::candidate::claim::{
     observe_accepted_published_handoff, observe_candidate, observe_no_diff_candidate,
     observe_published_candidate, verify_handoff_pull_request_head,
-};
-pub use executor::automation::vcs::completion_hold::{
-    candidate_commit_completion_hold, candidate_completion_hold,
 };
 pub use executor::automation::vcs::git::BaseSyncMode;
 pub use executor::automation::vcs::is_mutating_private_vcs_operation;
 pub use executor::automation::vcs::landing_wait_gate_cleared;
+pub use executor::automation::vcs::pr;
 pub use executor::automation::vcs::review_gate;
 pub use executor::automation::vcs::run_private_operation as run_private_vcs_operation;
+pub use executor::automation::vcs::validation;
 pub use executor::automation::vcs::{
     BaselineHoldStatus, CheckState, ClaimedKnownRed, DependencyDeliveryEvidence,
     DependencyDeliveryScan, KnownRedUnconfirmed, PullRequestStatus, WORKTREE_IDENTITY_INPUT_KEYS,
@@ -112,6 +118,7 @@ pub use executor::automation::vcs::{PR_MERGE_ATTRIBUTION_FIELD, PRIVATE_VCS_PR_M
 pub use executor::automation::vcs::{
     bind_completion_core_hold, completion_core_capacity_restored, shared_github_quota_reset,
 };
+pub use executor::automation::vcs::{candidate_commit_completion_hold, candidate_completion_hold};
 pub use orbit_agent::provider_supports_continuity;
 
 #[cfg(test)]

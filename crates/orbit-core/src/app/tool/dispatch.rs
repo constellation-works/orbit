@@ -2,6 +2,19 @@ use super::{
     App, CliWorkspaceBinding, Command, Core, DoctorResult, DryRunResult, LOCAL_MACHINE_ID_FALLBACK,
     Operation, OrbitError, Outcome, ToolInfo, Value,
 };
+use crate::adapter::command::add_tool;
+use crate::adapter::command::disable_tool;
+use crate::adapter::command::doctor;
+use crate::adapter::command::enable_tool;
+use crate::adapter::command::execute_in_process_tool_dispatch;
+use crate::adapter::command::execute_tool_command_dispatch_with_session_context;
+use crate::adapter::command::list_all_tools;
+use crate::adapter::command::list_tools;
+use crate::adapter::command::remove_tool;
+use crate::adapter::command::run_tool_dry_run_with_session_context;
+use crate::adapter::command::show_tool;
+#[cfg(unix)]
+use crate::runtime::plugin::broker::call_state;
 
 impl Outcome {
     /// Extract the listed tools.
@@ -115,20 +128,21 @@ impl App for ToolApp {
             Command::CliWorkspaceBinding => {
                 Operation::dashboard_read("tool", "cli-workspace-binding")
             }
+            Command::CallState { key } => Operation::command("tool", "call-state")
+                .target(Some("call_key"), key.clone())
+                .audit_role("admin")
+                .without_command_row(),
         }
     }
 
     fn run(core: &Core, command: Command) -> Result<Outcome, crate::Error> {
         let outcome = match command {
             Command::List { all } => Outcome::Listed(if all {
-                crate::adapter::command::list_all_tools(core.host()?)?
+                list_all_tools(core.host()?)?
             } else {
-                crate::adapter::command::list_tools(core.host()?)?
+                list_tools(core.host()?)?
             }),
-            Command::Show(name) => Outcome::Shown(Box::new(crate::adapter::command::show_tool(
-                core.host()?,
-                &name,
-            )?)),
+            Command::Show(name) => Outcome::Shown(Box::new(show_tool(core.host()?, &name)?)),
             Command::Add {
                 name,
                 audit_name: _,
@@ -136,44 +150,35 @@ impl App for ToolApp {
                 description,
                 parameters,
             } => {
-                crate::adapter::command::add_tool(
-                    core.host()?,
-                    &name,
-                    &path,
-                    &description,
-                    parameters,
-                )?;
+                add_tool(core.host()?, &name, &path, &description, parameters)?;
                 Outcome::Done
             }
             Command::Remove(name) => {
-                crate::adapter::command::remove_tool(core.host()?, &name)?;
+                remove_tool(core.host()?, &name)?;
                 Outcome::Done
             }
             Command::Enable(name) => {
-                crate::adapter::command::enable_tool(core.host()?, &name)?;
+                enable_tool(core.host()?, &name)?;
                 Outcome::Done
             }
             Command::Disable(name) => {
-                crate::adapter::command::disable_tool(core.host()?, &name)?;
+                disable_tool(core.host()?, &name)?;
                 Outcome::Done
             }
-            Command::Doctor { .. } => {
-                Outcome::Diagnosed(crate::adapter::command::doctor(core.host()?)?)
-            }
+            Command::Doctor { .. } => Outcome::Diagnosed(doctor(core.host()?)?),
+            Command::CallState { key } => Outcome::Executed(run_call_state(core, key.as_deref())?),
             Command::DryRun {
                 name,
                 input,
                 agent: _,
                 model: _,
                 session,
-            } => Outcome::DryRun(
-                crate::adapter::command::run_tool_dry_run_with_session_context(
-                    core.host()?,
-                    &name,
-                    &input,
-                    session,
-                )?,
-            ),
+            } => Outcome::DryRun(run_tool_dry_run_with_session_context(
+                core.host()?,
+                &name,
+                &input,
+                session,
+            )?),
             Command::Run {
                 name,
                 input,
@@ -182,17 +187,16 @@ impl App for ToolApp {
                 entry_point,
                 session,
             } => {
-                let output =
-                    crate::adapter::command::execute_tool_command_dispatch_with_session_context(
-                        core.run()?,
-                        &name,
-                        input,
-                        agent,
-                        model,
-                        entry_point,
-                        session,
-                    )?
-                    .value;
+                let output = execute_tool_command_dispatch_with_session_context(
+                    core.run()?,
+                    &name,
+                    input,
+                    agent,
+                    model,
+                    entry_point,
+                    session,
+                )?
+                .value;
                 Outcome::Executed(output)
             }
             Command::AuditRefusal {
@@ -202,7 +206,7 @@ impl App for ToolApp {
                 session,
                 error,
             } => {
-                let output = crate::adapter::command::execute_in_process_tool_dispatch(
+                let output = execute_in_process_tool_dispatch(
                     core.host()?,
                     &name,
                     input,
@@ -256,5 +260,30 @@ fn cli_workspace_binding(runtime: &crate::runtime::Run) -> CliWorkspaceBinding {
 fn unexpected_outcome(expected: &str) -> crate::Error {
     OrbitError::Execution(format!(
         "tool command answered an outcome other than {expected}"
+    ))
+}
+
+/// What the run's host recorded for this run's keyed calls, asked of the
+/// run's broker. Outside a run no call is keyed: its record is the audit log.
+#[cfg(unix)]
+fn run_call_state(core: &Core, key: Option<&str>) -> Result<Value, crate::Error> {
+    let Some(socket) = core.base().env().orbit_plugin_broker() else {
+        return Err(OrbitError::InvalidInput(
+            "`orbit tool call-state` reads the keyed calls of the run this process belongs to, \
+             through that run's broker, and ORBIT_PLUGIN_BROKER is not set here. A call made \
+             outside a run is recorded in the audit log: see `orbit audit`"
+                .to_string(),
+        ));
+    };
+    let cwd = std::env::current_dir()?;
+    call_state(std::path::Path::new(socket), key, &cwd)
+}
+
+/// No run broker exists off Unix, so no call is keyed.
+#[cfg(not(unix))]
+fn run_call_state(_core: &Core, _key: Option<&str>) -> Result<Value, crate::Error> {
+    Err(OrbitError::InvalidInput(
+        "`orbit tool call-state` reads a run's keyed calls, which exist only on Unix hosts"
+            .to_string(),
     ))
 }

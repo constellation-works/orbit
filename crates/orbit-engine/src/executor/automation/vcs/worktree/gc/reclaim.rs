@@ -4,7 +4,6 @@ use orbit_types::workspace::DEFAULT_WORKTREE_RECLAIM_PATTERNS;
 use std::path::Path;
 
 use super::leftovers::worker_may_be_alive;
-use super::paths::run_worktree_paths;
 use super::sweep::{WorktreeGcOptions, WorktreeGcReport};
 use crate::context::VcsEnvironment;
 
@@ -53,20 +52,4 @@ pub(super) fn reclaim_patterns(options: &WorktreeGcOptions) -> &[String] {
             .collect()
     });
     options.reclaim_patterns.as_deref().unwrap_or(&DEFAULT)
-}
-
-/// Whether any of this run's checkouts contains a declared output match, or
-/// has host validation output. A prefilter only: collection still enforces
-/// registration, worker, containment and Git gates.
-pub fn run_worktree_has_reclaim_output(
-    process_env: &dyn VcsEnvironment,
-    repo_root: &Path,
-    run: &JobRun,
-    patterns: &[String],
-) -> bool {
-    run_worktree_paths(process_env, repo_root, run).is_ok_and(|paths| {
-        paths.iter().any(|path| {
-            crate::executor::automation::vcs::worktree::reclaim::has_matches(path, patterns)
-        })
-    }) || super::host_targets::run_has_host_target(process_env, repo_root, run)
 }

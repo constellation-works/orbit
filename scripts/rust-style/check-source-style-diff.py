@@ -43,10 +43,24 @@ A base that cannot be resolved fails the gate rather than passing it.
 The checker and the Rust formatter profile are pinned below by sha256. An edit to
 either fails this gate; re-pin them only with a reviewed change to the checker or
 a re-sync from the template.
+
+An added line that names an item through an inline `crate::` path of three or more
+segments after `crate` (`crate::a::b::Item`) fails this gate on its own. The finding
+cites this repository's style guard, not an STD-12 rule, until the canon adopts one.
+It tells the author to import the item with `use`, or to reach a sibling module
+through `super::`. Exempt: a `use` item (including `pub use`), a `pub(in crate::…)`
+restriction, a doc comment or other comment, an intra-doc link, a string literal,
+a path inside `macro_rules!` or a macro invocation (`path!(…)`), and a same-line
+comment `style-guard: inline-crate-path:` whose reason is at least two words.
+A single colon immediately before the path does not exempt it, with or without
+a following space. A line already at the merge base is not reported, including
+when its file is renamed without that line changing.
 """
 
 import contextlib
+import difflib
 import hashlib
+import importlib.util
 import os
 from collections import Counter
 from pathlib import Path
@@ -65,7 +79,13 @@ BASE_BRANCHES = ("refs/remotes/origin/agent-main", "refs/heads/agent-main")
 WHOLE_TREE_RULES = frozenset({"R12", "R16", "R21", "R26", "R27"})
 # rust-cli-template at 7539c089; the checker adds STD-12@11 R12, R21's cfg variants and STD-12@6 R27.
 PINNED = {
-    "scripts/rust-style/check-source-style.py": "68604f24a524d6feb9208667f0859c93d7a442087dbe84407c9657c2a51cf3c8",
+    "scripts/rust-style/check-source-style.py": "606a4f8d1809b4e3a88593d66cacd9580e69fc929dd3e3a1b7eb59e604001b1e",
+    "scripts/rust-style/source_style/__init__.py": "2bc624b8d3262a97126125910b36e42b3b7abb420dceac5fb63c52583010de83",
+    "scripts/rust-style/source_style/fix.py": "849917d8bf560e55c6d411f15c012d28cffd43eeedd28b1f0b9f29d881debbb2",
+    "scripts/rust-style/source_style/lex.py": "bb1c4b5e0b7d6b4571793384fe3bff69431374c64f8f47daa336832a3fd58a73",
+    "scripts/rust-style/source_style/order.py": "2af2970f3bb5fd5c09ebaba10159bf4c77bffda5706d4a0a772cb4cea8c52e14",
+    "scripts/rust-style/source_style/units.py": "50a683c3fd99899e6723c9716318fccea4bbfda83c049e94f4afa94e480de182",
+    "scripts/rust-style/source_style/use_order.py": "2cae053929acb51b8874f3769f93b593bd87774e1aff0a498863b623edf7897c",
     "rustfmt.toml": "a72f230180ccfaf10db0b4e339b9d9066d2a678174b3da29cd9c905ee92f2cc3",
     "desktop/rustfmt.toml": "a72f230180ccfaf10db0b4e339b9d9066d2a678174b3da29cd9c905ee92f2cc3",
 }
@@ -383,6 +403,255 @@ def new_findings(base, head):
     return fresh
 
 
+# Cite this repository's style guard until the canon adopts the rule; then cite that STD-12 rule.
+INLINE_RULE = "style-guard"
+# A single colon may sit between a JSON field or a type and the path
+# (`"gates":crate::…`, `value:crate::…`), with or without a space. `::` is a
+# path separator, so it does not open a new `crate::` root. `$` and `#` keep
+# `$crate` and `r#crate` from matching.
+CRATE_PATH = re.compile(
+    r"(?<![A-Za-z0-9_$#])(?<!::)crate(?:::(?:r#)?[A-Za-z_][A-Za-z0-9_]*){3,}"
+)
+PUB_IN_BEFORE = re.compile(r"(?:^|[^A-Za-z0-9_])pub[ \t]*\([ \t]*in(?:[ \t\n])*$")
+MACRO_INVOCATION = re.compile(r"[ \t]*![ \t\n]*[(\[{]")
+# A macro call: a name, `!`, then an opening delimiter. A `!` with no name before it
+# (`-> !`, `= ![`, `#![`) is not one.
+MACRO_BANG = re.compile(
+    r"(?<![A-Za-z0-9_])(?P<name>[A-Za-z_][A-Za-z0-9_]*)[ \t\n]*![ \t\n]*[(\[{]"
+)
+# A `!` after one of these is unary negation (`return !{ ... }`), not a macro call.
+NEGATION_KEYWORDS = frozenset(
+    {"box", "break", "else", "if", "in", "match", "return", "while", "yield"}
+)
+ALLOW = re.compile(r"style-guard:[ \t]*inline-crate-path:[ \t]*(\S(?:.*\S)?)")
+USE_WORD = re.compile(r"(?<![A-Za-z0-9_#:])use\b")
+MACRO_RULES = re.compile(
+    r"(?<![A-Za-z0-9_#:])macro_rules![ \t]*(?:r#)?[A-Za-z_][A-Za-z0-9_]*"
+)
+_CHECKER = None
+
+
+def load_checker():
+    """The pinned checker module, for the lexer that blanks comments and strings."""
+    global _CHECKER
+    if _CHECKER is None:
+        spec = importlib.util.spec_from_file_location("check_source_style_for_diff", CHECKER)
+        if spec is None or spec.loader is None:
+            raise GateError(f"cannot load {CHECKER}")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _CHECKER = module
+    return _CHECKER
+
+
+def added_line_numbers(old_text, new_text):
+    """1-based line numbers present in `new_text` and not carried over from `old_text`.
+
+    A line that moves inside the file keeps its text, so it is not added. A rewrite of
+    the line is added: the author touched it.
+    """
+    old_lines = old_text.splitlines()
+    new_lines = new_text.splitlines()
+    matcher = difflib.SequenceMatcher(a=old_lines, b=new_lines, autojunk=False)
+    added = []
+    for tag, _i1, _i2, j1, j2 in matcher.get_opcodes():
+        if tag in ("insert", "replace"):
+            added.extend(range(j1 + 1, j2 + 1))
+    return added
+
+
+def blanked_source(source):
+    """Lexer lines and the source with comments and string contents turned into spaces."""
+    lines, _literals = load_checker().lex(source)
+    parts = []
+    for line in lines:
+        if len(line.code) != len(line.text):
+            raise GateError("the style lexer did not keep one column per source character")
+        parts.append("".join(line.code))
+    return lines, "\n".join(parts)
+
+
+def use_spans(text):
+    """`[start, end)` spans of `use` items in blanked source, through the semicolon."""
+    spans = []
+    opaque_spans = macro_invocation_spans(text) + macro_rules_spans(text)
+    for found in USE_WORD.finditer(text):
+        if in_spans(opaque_spans, found.start()):
+            continue
+        depth = 0
+        end = len(text)
+        index = found.end()
+        while index < len(text):
+            char = text[index]
+            if char == "{":
+                depth += 1
+            elif char == "}":
+                if depth == 0:
+                    end = index
+                    break
+                depth -= 1
+            elif char == ";" and depth == 0:
+                end = index + 1
+                break
+            index += 1
+        spans.append((found.start(), end))
+    return spans
+
+
+def macro_invocation_spans(text):
+    """`[start, end)` spans of macro invocations in blanked source.
+
+    A `!` that is an operator (`-> !`, `return !{`, `= ![`) opens no macro body, so a `use`
+    inside it stays an item.
+    """
+    spans = []
+    closing_for = {"(": ")", "[": "]", "{": "}"}
+    closing = set(closing_for.values())
+    for found in MACRO_BANG.finditer(text):
+        if found.group("name") in NEGATION_KEYWORDS:
+            continue
+        opener = text[found.end() - 1]
+        stack = [closing_for[opener]]
+        cursor = found.end()
+        while cursor < len(text) and stack:
+            char = text[cursor]
+            if char in closing_for:
+                stack.append(closing_for[char])
+            elif char in closing and char == stack[-1]:
+                stack.pop()
+            cursor += 1
+        if not stack:
+            spans.append((found.start(), cursor))
+    return spans
+
+
+def macro_rules_spans(text):
+    """`[start, end)` spans of `macro_rules!` bodies in blanked source.
+
+    A path written there is resolved at the expansion site, so it has to stay qualified.
+    """
+    spans = []
+    closing = {"{": "}", "(": ")", "[": "]"}
+    for found in MACRO_RULES.finditer(text):
+        index = found.end()
+        while index < len(text) and text[index] in " \t\n":
+            index += 1
+        if index >= len(text) or text[index] not in closing:
+            continue
+        opener = text[index]
+        closer = closing[opener]
+        depth = 0
+        cursor = index
+        while cursor < len(text):
+            char = text[cursor]
+            if char == opener:
+                depth += 1
+            elif char == closer:
+                depth -= 1
+                if depth == 0:
+                    spans.append((index, cursor + 1))
+                    break
+            cursor += 1
+    return spans
+
+
+def in_spans(spans, index):
+    return any(start <= index < end for start, end in spans)
+
+
+def line_suppressed(line):
+    """True when the line carries `style-guard: inline-crate-path:` and a two-word reason."""
+    for kind, text in line.comments:
+        if kind not in ("line", "block"):
+            continue
+        if kind == "block" and text.rstrip().endswith("*/"):
+            text = text.rstrip()[:-2]
+        match = ALLOW.search(text)
+        if match and len(match.group(1).split()) >= 2:
+            return True
+    return False
+
+
+def row_of(lines, offset):
+    row = 1
+    for index, line in enumerate(lines):
+        if line.start <= offset:
+            row = index + 1
+        else:
+            break
+    return row
+
+
+def inline_message(path_text):
+    return (
+        f"inline `{path_text}` names an item; import it with `use`, "
+        f"or reach a sibling module through `super::` "
+        f"(this repository's style guard)"
+    )
+
+
+def inline_path_findings(path, source, added_rows):
+    """Findings for inline `crate::` paths on the 1-based lines in `added_rows`."""
+    if "crate::" not in source or not added_rows:
+        return []
+    lines, blanked = blanked_source(source)
+    uses = use_spans(blanked)
+    macros = macro_rules_spans(blanked)
+    findings = []
+    for found in CRATE_PATH.finditer(blanked):
+        if in_spans(uses, found.start()) or in_spans(macros, found.start()):
+            continue
+        if PUB_IN_BEFORE.search(blanked[: found.start()]):
+            continue
+        if MACRO_INVOCATION.match(blanked[found.end() :]):
+            continue
+        row = row_of(lines, found.start())
+        if row not in added_rows:
+            continue
+        if line_suppressed(lines[row - 1]):
+            continue
+        findings.append(
+            (path, row, INLINE_RULE, inline_message(source[found.start() : found.end()]))
+        )
+    return findings
+
+
+def blob_text(blob):
+    try:
+        return git("cat-file", "blob", blob, text=False).decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise GateError(f"blob {blob} is not utf-8: {error}") from error
+
+
+def inline_crate_paths(head_blobs, base_blobs, mapping):
+    """Inline `crate::` paths on lines this checkout adds against the merge base."""
+    findings = []
+    for path, blob in sorted(head_blobs.items()):
+        old_blob = base_blobs.get(mapping.get(path, path))
+        if old_blob == blob:
+            continue
+        try:
+            new_bytes = (ROOT / path).read_bytes()
+        except OSError as error:
+            raise GateError(f"cannot read {path}: {error}") from error
+        if b"crate::" not in new_bytes:
+            continue
+        try:
+            new_text = new_bytes.decode("utf-8")
+        except UnicodeDecodeError as error:
+            raise GateError(f"{path} is not utf-8: {error}") from error
+        old_text = blob_text(old_blob) if old_blob is not None else ""
+        added = set(added_line_numbers(old_text, new_text))
+        if not any(
+            "crate::" in line
+            for number, line in enumerate(new_text.splitlines(), 1)
+            if number in added
+        ):
+            continue
+        findings.extend(inline_path_findings(path, new_text, added))
+    return findings
+
+
 def main():
     try:
         verify_pins()
@@ -416,13 +685,14 @@ def main():
     fresh = new_findings(base, head)
     try:
         whole_tree = whole_tree_findings(head_blobs, head_manifests)
+        inline = inline_crate_paths(head_blobs, base_blobs, mapping)
     except (GateError, OSError) as error:
         print(f"source-style diff: {error}", file=sys.stderr)
         return 1
     short = fork[:12]
-    if fresh or whole_tree:
+    if fresh or whole_tree or inline:
         breaches = sorted(
-            set(fresh + whole_tree),
+            set(fresh + whole_tree + inline),
             key=lambda finding: (finding[0], finding[1] or 0, finding[2], finding[3]),
         )
         for path, row, rule, message in breaches:
@@ -438,6 +708,11 @@ def main():
             print(
                 f"source-style diff: {len(fresh)} new STD-12 finding(s) against {short}; "
                 "recorded debt is in docs/design/architecture-restructure/4_decisions.md",
+                file=sys.stderr,
+            )
+        if inline:
+            print(
+                f"source-style diff: {len(inline)} new inline crate path(s) against {short}",
                 file=sys.stderr,
             )
         return 1

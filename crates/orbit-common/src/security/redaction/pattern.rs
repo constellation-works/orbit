@@ -413,7 +413,7 @@ impl PatternRedactor {
                 "[REDACTED_SECRET]",
                 OP_REDACT_SECRET,
             ),
-            // Orbit lease listener bearer tokens (`orbit-auth`).
+            // Bearer tokens of the removed Orbit lease listener.
             PatternRule::new(
                 Regex::new(r"orbl_[A-Za-z0-9]{32,}").expect("valid regex"),
                 "[REDACTED_SECRET]",

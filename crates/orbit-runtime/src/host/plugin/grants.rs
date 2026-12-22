@@ -75,7 +75,6 @@
 //! replacement that requires fresh page-action consent (STD-05 §R21).
 
 use orbit_common::OrbitError;
-use orbit_common::fs::io::{atomic_write_text, open_read_only_no_follow};
 use orbit_store::Store;
 use orbit_store::contract::{AuditEventInsertParams, AuditInvocationFields};
 use orbit_tools::plugin::{
@@ -83,7 +82,10 @@ use orbit_tools::plugin::{
     PluginProgramGrants, PluginSandboxProfile, ResolvedPluginTool, physical_with_missing_tail,
 };
 use orbit_types::identity::lower_hex;
-use orbit_types::plugin::{InstalledPlugin, is_valid_namespace};
+use orbit_types::plugin::{
+    InstalledPlugin, RenderedShellArg, escape_terminal_control, is_valid_namespace,
+    render_shell_arg,
+};
 use orbit_types::telemetry::AuditEventStatus;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -91,13 +93,10 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use super::paths::{plugin_install_root, plugin_namespace_dir};
-
-/// Host-owned directory beside the namespace install directories. A namespace
-/// must start with a lowercase letter (`is_valid_segment`), so the leading dot
-/// cannot collide with one. Named in `orbit-tools` because the plugin sandbox
-/// decides who may read it: the directory is denied to every confined backend,
-/// which is granted its own witness file and no other.
-const GRANT_WITNESS_DIR: &str = orbit_tools::plugin::PLUGIN_GRANT_WITNESS_DIR;
+use super::witness_file::{
+    GRANT_WITNESS_DIR, check_witness_directories, read_witness_text, remove_witness,
+    write_witness_text,
+};
 
 /// Reserved leaf for invalid row names. A leading dot cannot be a valid
 /// namespace, which must start with a lowercase letter.
@@ -279,6 +278,7 @@ impl PluginProgramGrantStore for HostProgramGrants {
     ) -> Result<BTreeMap<String, PathBuf>, OrbitError> {
         let name = &spec.provenance.name;
         let path = plugin_grant_witness_path(&spec.global_root, name);
+        check_witness_directories(&spec.global_root)?;
         let _lock = orbit_common::fs::io::acquire_exclusive_file_lock(
             &path.with_extension("lock"),
             "plugin namespace",
@@ -310,7 +310,7 @@ impl PluginProgramGrantStore for HostProgramGrants {
         if paths != witness.program_grants.programs {
             self.audit_changes(spec, &witness.program_grants.programs, &paths)?;
             witness.program_grants.programs.clone_from(&paths);
-            write_witness(&path, &witness)?;
+            write_witness(&spec.global_root, &path, &witness)?;
         }
         spec.publish_program_paths(&paths)?;
         Ok(paths)
@@ -441,20 +441,18 @@ pub fn record_authorization(
         program_grants: programs.clone(),
         page_action_consent: page_action_consent.clone(),
     };
-    write_witness(&path, &witness)
+    write_witness(global_root, &path, &witness)
 }
 
-fn write_witness(path: &Path, witness: &GrantAuthorization) -> Result<(), OrbitError> {
+fn write_witness(
+    global_root: &Path,
+    path: &Path,
+    witness: &GrantAuthorization,
+) -> Result<(), OrbitError> {
     let body = serde_json::to_string_pretty(witness).map_err(|error| {
         OrbitError::Execution(format!("serialize grant authorization: {error}"))
     })?;
-    // Rename-into-place, so a crash mid-write leaves either the previous
-    // witness or the new one, never a truncated file that refuses the plugin
-    // until an operator notices and re-runs `orbit plugin enable`. Creates
-    // `dir` as needed, same as the old explicit `create_dir_all`.
-    atomic_write_text(path, &format!("{body}\n"))
-        .map_err(|error| OrbitError::Io(format!("write {}: {error}", path.display())))?;
-    Ok(())
+    write_witness_text(global_root, path, &format!("{body}\n"))
 }
 
 /// The program paths the last enabling command recorded for `name`, empty
@@ -494,21 +492,12 @@ pub fn witnessed_page_actions(
         .unwrap_or_default()
 }
 
-/// Read a host-owned witness without following a final symlink, so a planted
-/// link is refused as unreadable instead of read.
-pub(super) fn read_witness_text(path: &Path) -> std::io::Result<String> {
-    use std::io::Read;
-    let mut raw = String::new();
-    open_read_only_no_follow(path)?.read_to_string(&mut raw)?;
-    Ok(raw)
-}
-
 /// The readable witness written for `name`, at this schema.
 fn read_witness(global_root: &Path, name: &str) -> Option<GrantAuthorization> {
     if !is_valid_namespace(name) {
         return None;
     }
-    read_witness_text(&plugin_grant_witness_path(global_root, name))
+    read_witness_text(global_root, &plugin_grant_witness_path(global_root, name))
         .ok()
         .and_then(|raw| serde_json::from_str::<GrantAuthorization>(&raw).ok())
         .filter(|witness| {
@@ -537,9 +526,9 @@ pub fn witnessed_program_grants(
 ///
 /// The row is read again and must still be enabled and hold the grant set its
 /// witness authorizes ([`verify_recorded_grants`]), so a plugin disabled,
-/// re-scoped or tampered with since load grants nothing. A verified row with
-/// no witness (enabled without `--grant` on an Orbit that did not record
-/// programs) grants no program. `Err` is the diagnostic the refusal names.
+/// re-scoped or tampered with since load grants nothing. An enabled row with
+/// no witness is refused, even when it holds no grants. `Err` is the
+/// diagnostic the refusal names.
 pub fn call_time_program_grants(
     global_root: &Path,
     name: &str,
@@ -566,9 +555,7 @@ pub fn forget_authorized_grants(global_root: &Path, name: &str) {
         return;
     }
     let path = plugin_grant_witness_path(global_root, name);
-    if path.exists()
-        && let Err(error) = std::fs::remove_file(&path)
-    {
+    if let Err(error) = remove_witness(global_root, &path) {
         tracing::warn!(
             target: "orbit.core.plugin",
             plugin = %name,
@@ -584,29 +571,20 @@ pub fn forget_authorized_grants(global_root: &Path, name: &str) {
 /// that re-authorizes it. The caller refuses the plugin and audits the
 /// refusal; this function never decides to trust a row it cannot verify.
 ///
-/// A row with no grants and no witness is accepted: nothing was authorized and
-/// nothing is claimed, which is the state of every plugin enabled without
-/// `--grant` and of every host that has not enabled one yet. A row that *holds*
-/// grants without a witness is refused — that is exactly the injected row, and
-/// back-filling a witness from the row would authorize the injection.
+/// Every enabled row requires a witness, including rows with no grants.
+/// Re-enable legacy installations to record operator consent.
 pub fn verify_recorded_grants(
     global_root: &Path,
     installed: &InstalledPlugin,
 ) -> Result<(), String> {
     if !is_valid_namespace(&installed.name) {
-        return Err(unauthorized_message(
-            installed,
-            "its plugin namespace is invalid, so this Orbit will not read an authorization record for it",
-        ));
+        return Err(invalid_namespace_install_message(installed));
     }
     let path = plugin_grant_witness_path(global_root, &installed.name);
     let expected = plugin_grants_digest(&installed.name, installed.enabled, &installed.grants);
-    let raw = match read_witness_text(&path) {
+    let raw = match read_witness_text(global_root, &path) {
         Ok(raw) => raw,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            if installed.grants.is_empty() {
-                return Ok(());
-            }
             return Err(unauthorized_message(
                 installed,
                 &format!(
@@ -669,11 +647,12 @@ pub fn verify_recorded_grants(
 ///
 /// The witness does not cover the path (module docs), so this is what stops a
 /// row-writing backend from pointing its authorized grant names at a tree of
-/// its own: the path must resolve strictly beneath
-/// `<global_root>/plugins/<name>/`, which is read-only to a confined backend.
-/// Resolution is physical when the path exists — a `..` or a link cannot
-/// place a path beneath a directory it does not live under — and lexical when
-/// it does not, so a vanished install is still reported as vanished by the
+/// its own: the namespace must be valid, its directory must resolve strictly
+/// beneath `<global_root>/plugins`, and the recorded path must resolve strictly
+/// beneath `<global_root>/plugins/<name>/`, which is read-only to a confined
+/// backend. Resolution is physical when the path exists — a `..` or a link
+/// cannot place a path beneath a directory it does not live under — and lexical
+/// when it does not, so a vanished install is still reported as vanished by the
 /// loader rather than as relocated.
 ///
 /// Every consumer that reads or writes the recorded tree holds it to this
@@ -681,10 +660,17 @@ pub fn verify_recorded_grants(
 /// refuse a row that fails it rather than seeding from, unlinking by, or
 /// deleting a path this host did not install [ORB-12800].
 ///
+/// An invalid plugin namespace is refused before resolving any path, so a
+/// crafted `name` such as `../outside` cannot widen the expected root.
+///
 /// `Err` is the operator-facing diagnostic naming the recorded and the
 /// expected path. Like [`verify_recorded_grants`], the caller refuses the
 /// plugin and audits the refusal.
 pub fn verify_install_path(global_root: &Path, installed: &InstalledPlugin) -> Result<(), String> {
+    if !is_valid_namespace(&installed.name) {
+        return Err(invalid_namespace_install_message(installed));
+    }
+    let install_root = plugin_install_root(global_root);
     let expected = plugin_namespace_dir(global_root, &installed.name);
     let recorded = Path::new(&installed.install_path);
     // A relative path would resolve against whatever the current directory
@@ -693,11 +679,43 @@ pub fn verify_install_path(global_root: &Path, installed: &InstalledPlugin) -> R
         return Err(relocated_message(installed, &expected));
     }
     let resolved = physical_with_missing_tail(recorded);
+    let canonical_install_root = physical_with_missing_tail(&install_root);
     let root = physical_with_missing_tail(&expected);
-    if resolved == root || !resolved.starts_with(&root) {
+    if root == canonical_install_root
+        || !root.starts_with(&canonical_install_root)
+        || resolved == root
+        || !resolved.starts_with(&root)
+    {
         return Err(relocated_message(installed, &expected));
     }
     Ok(())
+}
+
+fn invalid_namespace_install_message(installed: &InstalledPlugin) -> String {
+    // This branch runs precisely because the name is not a valid namespace,
+    // so both fields are attacker-controlled text from a tampered row:
+    // shell-quote the name in the rendered command (STD-05@3 §R28), keep
+    // `--` ahead of it so even a quoted leading-dash value is parsed as the
+    // positional, and escape terminal control characters in everything
+    // displayed. A name with control characters cannot be quoted as one
+    // literal shell word, so the command names `<name>` and the escaped
+    // form is presented separately.
+    let display_name = escape_terminal_control(&installed.name);
+    let displayed_path = escape_terminal_control(&installed.install_path);
+    let (command_name, control_note) = match render_shell_arg(&installed.name) {
+        RenderedShellArg::Quoted(quoted) => (quoted.into_owned(), String::new()),
+        RenderedShellArg::Separated(escaped) => (
+            "<name>".to_string(),
+            format!(" (the recorded plugin name contains terminal control characters: {escaped})"),
+        ),
+    };
+    format!(
+        "plugin '{display_name}' is refused: its plugin namespace is invalid, so this Orbit will \
+         not read or trust its recorded install path {displayed_path}, and no plugin command will \
+         write to or delete anything under its recorded path. Run `orbit plugin remove --yes \
+         --record-only -- {command_name}` to drop this host's record of it without touching the \
+         recorded path.{control_note}"
+    )
 }
 
 /// The install-path counterpart of [`unauthorized_message`]: what the row
@@ -717,7 +735,7 @@ fn relocated_message(installed: &InstalledPlugin, expected: &Path) -> String {
          or run `orbit plugin remove {} --yes --record-only` to drop this host's record of it \
          without touching the recorded path.",
         installed.name,
-        installed.install_path,
+        escape_terminal_control(&installed.install_path),
         expected.display(),
         installed.name,
     )
@@ -733,10 +751,11 @@ fn unauthorized_message(installed: &InstalledPlugin, reason: &str) -> String {
         installed
             .grants
             .iter()
-            .map(|grant| format!("`{grant}`"))
+            .map(|grant| format!("`{}`", escape_terminal_control(grant)))
             .collect::<Vec<_>>()
             .join(", ")
     };
+    let reason = escape_terminal_control(reason);
     format!(
         "plugin '{}' is refused: {reason}. The stored record claims {claimed}; grants are only \
          authority when `orbit plugin enable` recorded them, so this Orbit will not register the \

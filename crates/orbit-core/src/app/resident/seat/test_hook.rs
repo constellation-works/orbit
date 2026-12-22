@@ -32,6 +32,12 @@ pub(super) type SeatAdmissionProbe = std::sync::Arc<dyn Fn(bool) + Send + Sync>;
 
 pub(super) type SeatControlGapHook = std::sync::Arc<dyn Fn() + Send + Sync>;
 
+/// Read whether the configured seat has an unfinished opening.
+#[doc(hidden)]
+pub fn unfilled_seat_stall_for_test(runtime: &crate::runtime::Run) -> Result<bool, OrbitError> {
+    Ok(ResidentSeats(runtime).unfilled_seat_stall()?.is_some())
+}
+
 #[doc(hidden)]
 pub fn run_resident_shift_keeper_tick_in_tz_for_test<Tz: TimeZone>(
     core: &crate::Core,

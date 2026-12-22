@@ -273,6 +273,34 @@ The host issues the child's credential, so setting an environment variable
 confers nothing. A grant never turns an agent into an operator or widens a
 managed activity's policy.
 
+A sandboxed backend does not run the call itself. The Orbit process that
+started the backend runs it and records it, under the plugin's name, so the
+`orbit_tools` grant makes none of Orbit's own files writable:
+
+- Keep descriptors 3 and 4 open in the backend and in any child that calls
+  `orbit`. Closing them loses the credential or the route, and the call is
+  refused.
+- A call reaches only the workspace the backend was started for. A backend
+  started for a tool with `mcp_scope: global` has no workspace, so its calls
+  to workspace tools are refused.
+- `--agent` and `--model` on the nested `orbit tool run` are ignored: the
+  caller is the plugin.
+- `orbit.pipeline.wait` is refused. Poll a read such as `orbit.task.show`
+  instead.
+- The call is the plugin's, whoever started the plugin. At one of its own
+  plugin's tools it counts as an agent's: a read-only tool runs, and a
+  mutating one runs only if it is `agent_callable` and the operator granted
+  `agent_tools`. A call that needs any other capability, such as the
+  operator's, is refused.
+- A backend reaches only its own plugin's tools. Its `orbit` reports another
+  plugin's tool as not found, and the host refuses one even when `orbit_tools`
+  lists it.
+- If the answer to an accepted call is lost, the error is `outcome_unknown`
+  and names a call ID. Check that call in `orbit audit` before retrying.
+
+A backend granted `unsandboxed` runs its calls itself, as any local `orbit`
+does.
+
 ### Secrets
 
 Declared secrets arrive only inside the call, never as arguments or environment

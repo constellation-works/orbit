@@ -17,11 +17,15 @@ use super::model::{
     ConfiguredSeat, ResidentSeats, SeatControlRecord, SeatMandateEntry, SeatMandateScan,
     SeatStatus, SeatStatusKind, SeatUnfilledStall,
 };
+use crate::app::resident::control::resident_control_from_history;
 use crate::app::resident::control::{
     ResidentControlAction, ResidentControlEntry, ResidentStopCause,
 };
 use crate::app::resident::mandate::ResidentMandateState;
 use crate::app::resident::read::check_resident_mandate;
+use crate::app::resident::read::show_resident_mandate;
+use crate::app::resident::resident_mandate_ended;
+use crate::app::resident::view::ResidentView;
 use crate::app::task;
 use crate::runtime::Run;
 use crate::runtime::workspace::catalog::WorkspaceScope;
@@ -201,8 +205,8 @@ impl ResidentSeats<'_> {
         &self,
         task_id: &str,
     ) -> Result<(), OrbitError> {
-        let Ok(Some(artifact)) =
-            task::get_task_artifact(self.0.stored(), task_id, RESIDENT_MANDATE_ARTIFACT)
+        let Some(artifact) =
+            task::get_task_artifact(self.0.stored(), task_id, RESIDENT_MANDATE_ARTIFACT)?
         else {
             return Ok(());
         };
@@ -367,6 +371,7 @@ impl ResidentSeats<'_> {
     /// `resident_stalled` attention reading for this workspace's seat when the
     /// keeper could not fill it, including an opening awaiting its grant or audit.
     pub(crate) fn unfilled_seat_stall(&self) -> Result<Option<SeatUnfilledStall>, OrbitError> {
+        self.finish_pending_seat_control()?;
         if self.0.base().role().is_replica() {
             return Ok(None);
         }
@@ -425,7 +430,7 @@ impl ResidentSeats<'_> {
     ) -> Result<Value, OrbitError> {
         let status = self.seat_status_at(seat, keeper_enabled, &Local, now)?;
         if let Some(task_id) = &status.task_id {
-            return crate::app::resident::read::show_resident_mandate(self.0, task_id);
+            return show_resident_mandate(self.0, task_id);
         }
         Ok(json!({
             "seat": status.seat,
@@ -462,8 +467,8 @@ impl ResidentSeats<'_> {
             if exclude_task_id.is_some_and(|exclude| exclude == metadata.id) {
                 continue;
             }
-            let Ok(Some(artifact)) =
-                task::get_task_artifact(self.0.stored(), &metadata.id, RESIDENT_MANDATE_ARTIFACT)
+            let Some(artifact) =
+                task::get_task_artifact(self.0.stored(), &metadata.id, RESIDENT_MANDATE_ARTIFACT)?
             else {
                 continue;
             };
@@ -473,9 +478,16 @@ impl ResidentSeats<'_> {
             if mandate.seat.as_deref().map(str::trim) != Some(seat.trim()) {
                 continue;
             }
-            let keeper_opened = self.keeper_opened(&metadata.id, &artifact);
             let history = task::get_task_history(self.0.stored(), &metadata.id)?;
-            let view = crate::app::resident::read::resident_view(self.0, metadata, &history)?;
+            // Seat occupancy uses the mandate and control history, not decision
+            // requests (whose projection authenticates every task artifact).
+            let view = ResidentView {
+                task: metadata,
+                mandate: Ok(mandate.clone()),
+                authority: Ok(orbit_types::workflow::ResidentAuthority::default()),
+                open_requests: Vec::new(),
+                control: resident_control_from_history(&history),
+            };
             let state = view.state().0;
             let human_stop = view.control.as_ref().ok().and_then(|control| {
                 control.last.as_ref().and_then(|(entry, at)| {
@@ -490,9 +502,9 @@ impl ResidentSeats<'_> {
                 mandate,
                 human_stop,
                 handoff_pending: state == ResidentMandateState::Ended
-                    && !crate::app::resident::resident_mandate_ended(view.task.status)
+                    && !resident_mandate_ended(view.task.status)
                     && view.task.status != TaskStatus::Review,
-                keeper_opened,
+                keeper_opened: false,
             };
             if entry.state.is_live()
                 && live.as_ref().is_none_or(|current| {
@@ -506,6 +518,17 @@ impl ResidentSeats<'_> {
             }) {
                 latest = Some(entry);
             }
+        }
+        if let Some(entry) = live.as_mut() {
+            let artifact = task::get_task_artifact(
+                self.0.stored(),
+                &entry.task_id,
+                RESIDENT_MANDATE_ARTIFACT,
+            )?
+            .ok_or_else(|| {
+                OrbitError::Store("live resident mandate disappeared during seat scan".into())
+            })?;
+            entry.keeper_opened = self.keeper_opened(&entry.task_id, &artifact)?;
         }
         Ok(SeatMandateScan { live, latest })
     }

@@ -2,7 +2,7 @@
 title: Auto-tasks — Overview
 owner: claude
 created_date: 2026-07-12
-updated_date: 2026-12-04
+updated_date: 2026-12-22
 last_validated: 2026-11-15
 status: Implemented
 stage: shipped
@@ -26,8 +26,7 @@ enabled definitions, fires the due ones, and mints a task from each template.
 Adding a new periodic chore is a new definition (`orbit auto-task add`), never
 new orbit code or a new routine.
 
-The scheduler pass is called directly by the host clock tick (`orbit clock tick`, alias
-`orbit sweep`) for every registered owner checkout. No routine, job, activity, or job run
+The scheduler pass is called directly by the host clock tick (`orbit clock tick`) for every registered owner checkout. No routine, job, activity, or job run
 mediates auto-task evaluation. See
 [Auto-task definitions are evaluated by the host tick, not fired by a routine](./4_decisions.md#auto-task-definitions-are-evaluated-by-the-host-tick-not-fired-by-a-routine).
 
@@ -200,14 +199,30 @@ re-init does not overwrite a workspace-authored definition of the same name.
   `pinned_sha`, areas with their scenarios, exclusions with reasons) and files
   one surface-QA chore per area of at most 20 required scenarios, tagged
   `qa-full-sweep` + `no-diff-expected`, at `hard` complexity or below with no
-  pinned crew; it files nothing while an earlier sweep's tasks are open. Area
-  testers build the pinned commit and exercise the area through its real
-  boundaries in isolated, disposable roots, reusing `qa-sweep`'s sandbox
-  guidance. Each scenario is recorded as `PASS`, `FAIL`, `BLOCKED` or
+  pinned crew and the source or documentation selectors of the area; while
+  another coordinator's area tasks or roll-up are still open, including at the
+  same SHA, it files and rewires nothing and records their IDs instead. A
+  resumed coordinator reuses its own roll-up at the pinned SHA, identified by
+  its `spawned_from` relation, and completes the wiring described below. The
+  pin, inventory, child, roll-up and wiring criteria apply to a new or resumed
+  sweep. Area
+  testers build the pinned commit and exercise every runnable scenario of
+  the area through its real boundaries in isolated, disposable roots,
+  reusing `qa-sweep`'s sandbox guidance. Each scenario is recorded as
+  `PASS`, `FAIL`, `BLOCKED` or
   `NOT_RUN` with its command and evidence in `qa-progress.json`, which a
-  resumed or re-crewed run continues from; a check that needs a missing
+  resumed or re-crewed run continues from; a scenario that needs a missing
   capability (authentication, a provider, another OS, a browser, public
-  post-release state) is never `PASS`. Non-duplicate failures are `bug`s
+  post-release state) is recorded as an explicit, evidenced `BLOCKED` or
+  `NOT_RUN` with that capability named, never `PASS`. Recording an outcome for
+  every scenario completes the area. The roll-up reports `INCOMPLETE` for a
+  non-passing required scenario or incomplete area evidence; a non-passing
+  optional outcome does not affect its verdict when the area's evidence is
+  otherwise complete. For example, complete, matching area progress with all
+  required scenarios `PASS` and an optional scenario `NOT_RUN` for a missing
+  browser capability remains eligible for a `PASS` roll-up if every other
+  area meets the same rule.
+  Non-duplicate failures are `bug`s
   tagged `qa-full-sweep` with a reproducer, the pinned SHA and source/test
   context selectors. Areas never repair, dispatch, release, tag, publish or
   deploy.
@@ -223,8 +238,8 @@ re-init does not overwrite a workspace-authored definition of the same name.
   that contract as `required_machine`,
   so a follower is not offered the roll-up and the owner's drain may start
   it. The coordinator sets the roll-up's `dependencies` to every area task
-  with `orbit.task.update` on the owner, and finishes only when that field
-  lists every area. When the update is unavailable or refused, it returns a
+  with `orbit.task.update` on the owner when needed, and finishes only when
+  that field lists every area. When the update is unavailable or refused, it returns a
   `qa_rollup_dependencies_unwired` blocker for the owner to apply; a comment
   that names the area IDs is not the wiring. The roll-up is dispatched only
   once every area is `done`. It reads each area's `qa-progress.json` on the
@@ -256,7 +271,19 @@ re-init does not overwrite a workspace-authored definition of the same name.
   then an existing `last_validated` date, then the git last-touched date, so a
   skipped document moves to the back instead of heading every batch. A document
   whose two latest attempts were `skipped` or `partial` is held back, even after
-  those attempts leave the window, and reported as needing its own task.
+  those attempts leave the window, and reported as needing its own task. A
+  completed `doc-duties-escalation` task releases the hold when its
+  `context_files` names the document as `file:<path>` (the exact repo-relative
+  path) and its `created_at` answers the newest of those attempts. A timestamped
+  row (`attempted_at`) is answered when `created_at` is at or after
+  `attempted_at`. A legacy row that carries only `attempted_on` is answered when
+  the UTC calendar date of `created_at` is on or after `attempted_on`, so an
+  escalation filed on the attempt's own day releases it. Carried rows are never
+  backfilled, so a legacy row keeps this date rule until it leaves the two-row
+  `state`. Because a date-only row has no time, a skip recorded later that same
+  day with only a date is released too. No second escalation is filed for those
+  rows. A released document that is `skipped` or `partial` again is held again
+  until an escalation answers that newer row by the rules above.
   `last_validated` advances only on `clean`/`fixed`, and no frontmatter is added
   solely for this task. Its template locks `dir:docs` plus the tracked
   top-level `README.md`, `CONTRIBUTING.md`, `AGENTS.md`, `SECURITY.md`,
@@ -274,8 +301,8 @@ re-init does not overwrite a workspace-authored definition of the same name.
   1,500 lines per run, judged against a generic language-agnostic standard a
   workspace may sharpen through a `comment-hygiene` tag instruction. It
   reuses the doc-duties ledger (`comment-hygiene-ledger.json`, `state`
-  carry-forward, `clean`/`fixed`/`partial`/`skipped`, repeat-skip escalation,
-  clean no-diff evidence), adding a per-row `checked_through` commit so a
+  carry-forward, `clean`/`fixed`/`partial`/`skipped`, repeat-skip escalation
+  that a completed escalation task releases, clean no-diff evidence), adding a per-row `checked_through` commit so a
   file unchanged since its last `clean`/`fixed` check is not re-read. Its
   diff is comment-only, real defects become filed tasks, and it mints as
   `proposed` without `context_files`, so pre-admission preparation (task
@@ -320,8 +347,10 @@ re-init does not overwrite a workspace-authored definition of the same name.
   and classifies at most 20 links per run, oldest regression `created_at`
   first, recording the remainder and every attempted link left unsettled by a
   transient failure in `pending_classification` (IDs, reason and count) so the
-  next run resumes and retries them. It clusters regressions classified so far by
-  nature × escape × layer plus a one-line mechanism (labelling clusters partial
+  next run resumes and retries them. A capped run is a successful partial
+  pass: it continues through the remaining sections and attaches
+  `escape-to-guard.json`. It clusters regressions classified so far by nature
+  × escape × layer plus a one-line mechanism (labelling clusters partial
   while links remain pending), and files at most 3 `proposed` remedy tasks for
   clusters of 3 or more regressions in 30 days. Each task names the highest-reliability expressive rung and why
   higher rungs cannot cover it: mechanical guard in an existing gate,
@@ -369,7 +398,11 @@ re-init does not overwrite a workspace-authored definition of the same name.
   `Cargo.toml`/`Cargo.lock`, `package.json` with a lockfile,
   `pyproject.toml`/`uv.lock`, `go.mod`), using each ecosystem's own
   outdated, unused, and duplicate tooling and recording unavailable tooling
-  as a gap. Dependencies covered by a security advisory or an open advisory
+  as a gap. It reports declared and locked versions wherever observable,
+  newest versions and behind classifications when tooling reports them,
+  measurable import or call-site counts, and specific reasons for each
+  unavailable value or unused/duplicate result; it does not invent missing
+  evidence. Dependencies covered by a security advisory or an open advisory
   task are excluded (that work belongs to the security sweeps). Each run
   attaches `dependency-freshness.json` diffed against the previous run, and
   files at most 3 `proposed` upgrade or removal tasks ranked by how far

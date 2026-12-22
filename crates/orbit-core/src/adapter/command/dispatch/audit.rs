@@ -2,6 +2,7 @@
 //! a tool call is recorded under.
 
 use orbit_common::{Env, OrbitError};
+use orbit_store::contract::{AuditCallKeyClaim, AuditCallState};
 use orbit_tools::ReservationOwnerContext;
 use orbit_types::identity::{
     normalize_agent_family_for_model, normalize_optional_attribution_label,
@@ -12,6 +13,7 @@ use serde_json::Value;
 use std::ffi::OsStr;
 
 use super::execute::ToolEntryPoint;
+use crate::app::exec::audit_role_label;
 use crate::runtime::run_input::{
     managed_dispatch_context_from_env, managed_run_context_from_env,
     managed_run_context_run_id_from_env,
@@ -164,70 +166,6 @@ pub(super) fn resolve_agent_identity_for_entry_point(
     resolve_agent_identity(env, agent_override, model_override)
 }
 
-/// Resolve the audit `role` label for a tool invocation.
-///
-/// Runtime envelope identity (`ORBIT_AGENT_*`) is authoritative for agent
-/// activities and overwrites any self-reported `model` field in tool JSON; an
-/// explicit `--agent`/`--model` flag overrides the envelope, as in
-/// `resolve_agent_identity`, and still outranks tool JSON. Manual CLI/MCP
-/// calls without an envelope keep the legacy input/flag precedence (tool JSON
-/// `model`, then flags).
-pub fn audit_role_label(
-    env: &orbit_common::Env,
-    input: &Value,
-    agent_override: Option<&str>,
-    model_override: Option<&str>,
-) -> String {
-    audit_role_label_with_env(env, input, agent_override, model_override)
-}
-
-fn trimmed_non_blank(value: Option<&str>) -> Option<String> {
-    value
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(ToOwned::to_owned)
-}
-
-fn finalize_audit_role_label(agent: Option<String>, model: Option<String>) -> String {
-    let agent = normalize_agent_family_for_model(agent.as_deref(), model.as_deref())
-        .ok()
-        .flatten()
-        .or(agent);
-
-    normalize_optional_attribution_label(model.as_deref().or(agent.as_deref()), model.as_deref())
-        .unwrap_or_else(|| "agent".to_string())
-}
-
-fn audit_role_label_with_env(
-    env: &Env,
-    input: &Value,
-    agent_override: Option<&str>,
-    model_override: Option<&str>,
-) -> String {
-    let (input_agent, input_model) = read_input_identity(input);
-    let env_agent = env_non_blank(env.orbit_agent_name());
-    let env_model = env_non_blank(env.orbit_agent_model());
-    let has_input_identity = input_agent.is_some() || input_model.is_some();
-    let flag_agent = trimmed_non_blank(agent_override);
-    let flag_model = trimmed_non_blank(model_override);
-    let has_flag_identity = flag_agent.is_some() || flag_model.is_some();
-    let has_env_identity = env_agent.is_some() || env_model.is_some();
-    let (agent, model) = if has_env_identity && !has_flag_identity {
-        let agent = normalize_agent_family_for_model(env_agent.as_deref(), env_model.as_deref())
-            .ok()
-            .flatten()
-            .or(env_agent);
-        (agent.clone(), agent)
-    } else if has_flag_identity && (has_env_identity || !has_input_identity) {
-        (flag_agent, flag_model)
-    } else if has_input_identity {
-        (input_agent, input_model)
-    } else {
-        (env_agent, env_model)
-    };
-    finalize_audit_role_label(agent, model)
-}
-
 /// Resolve the audit role with the MCP trust boundary applied. Standalone MCP
 /// calls are always `unverified`; an authenticated managed envelope may use
 /// only its engine-provided identity and never caller JSON/flags.
@@ -255,7 +193,7 @@ pub(super) fn audit_role_label_for_entry_point_with_env(
     entry_point: ToolEntryPoint,
 ) -> String {
     if entry_point != ToolEntryPoint::Mcp {
-        return audit_role_label_with_env(env, input, agent_override, model_override);
+        return audit_role_label(env, input, agent_override, model_override);
     }
     if !managed_run_context(env) {
         return "unverified".to_string();
@@ -326,16 +264,32 @@ pub(super) fn brokered_role_label(agent: Option<&str>, model: Option<&str>) -> S
         .unwrap_or_else(|| "agent".to_string())
 }
 
-fn read_input_identity(input: &Value) -> (Option<String>, Option<String>) {
-    if let Value::Object(map) = input {
-        let model = map
-            .get("model")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(ToOwned::to_owned);
-        (None, model)
-    } else {
-        (None, None)
+/// What a host knows of one keyed call: the claim, and the state of the call
+/// that holds it. A run's broker answers with it, and so does an owner asked
+/// for a claimed worker's call.
+pub(crate) fn call_claim_answer(claim: &AuditCallKeyClaim) -> Value {
+    let mut call = serde_json::json!({
+        "key": claim.key.key,
+        "tool": claim.key.tool_name,
+        "input_digest": claim.key.input_digest,
+        "claimed_at": claim.claimed_at.to_rfc3339(),
+        "execution_id": claim.execution_id,
+        "state": claim.state.as_str(),
+    });
+    match &claim.state {
+        AuditCallState::Completed {
+            status,
+            owner_finding,
+        } => {
+            call["status"] = serde_json::json!(status.to_string());
+            if let Some(finding) = owner_finding {
+                call["owner_finding"] = serde_json::json!(finding.as_str());
+            }
+        }
+        AuditCallState::Unsettled { status } => {
+            call["status"] = serde_json::json!(status.to_string());
+        }
+        AuditCallState::Pending | AuditCallState::Unresolved | AuditCallState::Unknown => {}
     }
+    call
 }

@@ -10,6 +10,10 @@ use super::repilot;
 use super::run::{HUMAN_CREW_EXCLUSION, PR_FORGE_REMOTE_MISSING, Prep, Selection, task_snapshot};
 use crate::app::task;
 use crate::app::task::TaskListFilter;
+use crate::app::task::pilot::drain_promotion::dispatched_child_pilot;
+use crate::app::task::pilot::drain_promotion::live_execution_claim_tasks;
+use crate::app::task::pilot::drain_promotion::reused_assessment_exclusion;
+use crate::app::task::pilot::pilot_assessable_status;
 
 impl Prep<'_> {
     /// Explicit selection: the named tasks, each checked against the
@@ -70,14 +74,13 @@ impl Prep<'_> {
         // already certified is reused, not assessed again. Operator explicit
         // runs are not children.
         let child =
-            crate::app::task::pilot::drain_promotion::dispatched_child_pilot(runtime, self.run_id)
-                .map_err(|error| self.fail(error))?;
+            dispatched_child_pilot(runtime, self.run_id).map_err(|error| self.fail(error))?;
         let mut kept = Vec::new();
         for task in selected
             .into_iter()
             .filter(|task| !self.stale_claimed.contains_key(&task.id))
         {
-            if !crate::app::task::pilot::pilot_assessable_status(task.status) {
+            if !pilot_assessable_status(task.status) {
                 excluded.record_with_status(
                     &task.id,
                     "status_not_eligible",
@@ -89,21 +92,20 @@ impl Prep<'_> {
             let reason = if runtime.host().is_human_crew(task.crew.as_deref()) {
                 // Operator work: no pilot assessment, warning or hold.
                 Some(HUMAN_CREW_EXCLUSION)
-            } else if !self.force_no_diff
-                && crate::app::task::pilot::pilot_exempt_tag(&task.tags).is_some()
-            {
-                // The result of a no-diff task lies outside the repository,
-                // so a footprint assessment buys nothing: skip it silently,
-                // whoever named it, unless an operator forced the pilot.
-                Some("no_diff_task")
+            } else if let Some(skip_reason) = exclusion::pilot_skip_exclusion_reason(
+                &task.tags,
+                self.exclude_no_diff(),
+                self.exclude_no_pilot(),
+            ) {
+                // `no-pilot` skips every unforced pilot; `no-diff-expected` /
+                // `no-diff-needed` skips only when selected by the `task_pilot`
+                // routine (e.g. if tagged after the routine claimed the task).
+                Some(skip_reason)
             } else if self.active_preparations.contains_key(&task.id) {
                 Some("already_preparing")
             } else if child
                 && let Some(reason) =
-                    crate::app::task::pilot::drain_promotion::reused_assessment_exclusion(
-                        runtime, task,
-                    )
-                    .map_err(|error| self.fail(error))?
+                    reused_assessment_exclusion(runtime, task).map_err(|error| self.fail(error))?
             {
                 Some(reason)
             } else if self.forge_refused(&task.tags) {
@@ -144,8 +146,7 @@ impl Prep<'_> {
         });
 
         let claimed_tasks =
-            crate::app::task::pilot::drain_promotion::live_execution_claim_tasks(runtime.stored())
-                .map_err(|error| self.fail(error))?;
+            live_execution_claim_tasks(runtime.stored()).map_err(|error| self.fail(error))?;
         let mut selected = Vec::new();
         let mut stale_repilot_ids = BTreeSet::new();
         let mut excluded = ExcludedEvidence::default();
@@ -160,6 +161,8 @@ impl Prep<'_> {
                         &envelope.context_files,
                         envelope.complexity,
                         &envelope.tags,
+                        self.exclude_no_diff(),
+                        self.exclude_no_pilot(),
                     )
                 })
                 .or_else(|| {
@@ -201,16 +204,20 @@ impl Prep<'_> {
                 false
             };
             let reason = if stale_repilot && reason == Some("context_files_not_empty") {
-                exclusion::no_diff_exclusion_reason(&envelope.tags)
-                    .or_else(|| {
-                        self.active_preparations
-                            .contains_key(&envelope.id)
-                            .then_some("active_pilot_prepared")
-                    })
-                    .or_else(|| {
-                        self.forge_refused(&envelope.tags)
-                            .then_some(PR_FORGE_REMOTE_MISSING)
-                    })
+                exclusion::pilot_skip_exclusion_reason(
+                    &envelope.tags,
+                    self.exclude_no_diff(),
+                    self.exclude_no_pilot(),
+                )
+                .or_else(|| {
+                    self.active_preparations
+                        .contains_key(&envelope.id)
+                        .then_some("active_pilot_prepared")
+                })
+                .or_else(|| {
+                    self.forge_refused(&envelope.tags)
+                        .then_some(PR_FORGE_REMOTE_MISSING)
+                })
             } else {
                 reason
             };

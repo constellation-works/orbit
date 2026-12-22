@@ -628,8 +628,8 @@ impl JobRunRepository<'_, Tx<'_>> {
                 r#"INSERT INTO job_run_steps(
                 workspace_id, run_id, step_index, target_type, target_id, state,
                 started_at, finished_at, duration_ms, exit_code, error_code,
-                error_message, agent_response_json, lock_wait_ms
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+                error_message, agent_response_json, lock_wait_ms, held_cause
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
             ON CONFLICT(workspace_id, run_id, step_index) DO UPDATE SET
                 target_type = excluded.target_type,
                 target_id = excluded.target_id,
@@ -641,7 +641,8 @@ impl JobRunRepository<'_, Tx<'_>> {
                 error_code = excluded.error_code,
                 error_message = excluded.error_message,
                 agent_response_json = excluded.agent_response_json,
-                lock_wait_ms = excluded.lock_wait_ms"#,
+                lock_wait_ms = excluded.lock_wait_ms,
+                held_cause = excluded.held_cause"#,
                 rusqlite::params![
                     workspace_id,
                     run_id,
@@ -657,6 +658,7 @@ impl JobRunRepository<'_, Tx<'_>> {
                     step.error_message,
                     agent_response_json,
                     step.lock_wait_ms.map(|value| value as i64),
+                    optional_json(&step.held_cause, "held_cause")?,
                 ],
             )
             .map_err(sqlite_store_error)?;

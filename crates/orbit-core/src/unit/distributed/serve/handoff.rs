@@ -6,10 +6,12 @@ use orbit_types::workflow::handoff::{HandoffCandidate, HandoffDelivery, TaskHand
 
 use super::refusal;
 use crate::app::automation::source::Source;
+use crate::app::review::accepted_task_handoff;
 use crate::app::task;
 use crate::app::task::EngineHostPort;
 use crate::runtime::Base;
 use crate::runtime::Run;
+use crate::unit::distributed::contract::owner_completion_authority;
 
 /// The owner's own reading of the candidate a claim is settling.
 ///
@@ -47,8 +49,7 @@ pub(crate) fn observe_accepted_claim_handoff(
     rt: &Run,
     accepted: &orbit_types::workflow::handoff::AcceptedHandoff,
 ) -> Result<HandoffObservation, OrbitError> {
-    let current =
-        crate::app::review::accepted_task_handoff(rt.stored(), &accepted.handoff.claim_id)?;
+    let current = accepted_task_handoff(rt.stored(), &accepted.handoff.claim_id)?;
     if current != *accepted {
         return Err(refusal::refused(
             "accepted handoff changed before observation",
@@ -150,9 +151,7 @@ fn observe_handoff_candidate(
         footprint_widening,
         candidate,
         required_commands: rt.base().workflow_required_validation_commands().to_vec(),
-        owner_completion_authority: crate::unit::distributed::contract::owner_completion_authority(
-            rt.base(),
-        ),
+        owner_completion_authority: owner_completion_authority(rt.base()),
         review,
         known_red: Vec::new(),
         light_delivery,
@@ -193,6 +192,7 @@ fn observe_handoff_review(
 fn plain_stale_evidence_refusal(error: OrbitError) -> OrbitError {
     match error {
         OrbitError::DeliveryRefused {
+            cause: None,
             refusal: DeliveryRefusal::EvidenceStale,
             message,
         } => OrbitError::Execution(message),

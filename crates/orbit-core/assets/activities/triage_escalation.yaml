@@ -178,11 +178,15 @@ spec:
       applies it as the field's whole new value, and a material edit sends
       the task back to the task-pilot.
     - `action.kind` is one of `requeue` (approve the task into the backlog
-      after the rewrite), `re_pilot` (needs a rewrite: the edit is what the
-      pilot reassesses), `change_crew` (with `crew`), `split` (with `title`,
+      with or without a rewrite), `re_pilot` (reassess current or edited
+      requirements), `change_crew` (with `crew`), `split` (with `title`,
       `description` and `acceptance_criteria` of the follow-up task; the
       option's rewrite narrows this task) or `reject` / `archive` (neither
       takes a rewrite). An unknown kind is refused.
+
+    - Plain `requeue` accepts one `footprint_unresolved` finding. Explain
+      that dependencies remain. For other blockers, explain why approval
+      cannot apply and offer `re_pilot` or archive.
 
     ## Procedure
 
@@ -212,8 +216,8 @@ spec:
          action>"}`. Name the action exactly. For a refuted finding, cite the
          `path:line` evidence at `source_revision` and name the operator's
          decision: record the evidence in a comment whose first line is
-         `task-pilot-admission: approve-anyway`, then run `orbit task update
-         <task-id> --approve --note "<evidence>"`.
+         `task-pilot-admission: approve-anyway`, then the operator runs
+         `orbit task update <task-id> --approve --note "<evidence>"`.
     5. Never call `orbit.friction` action `add` for a pilot warning.
 
     ## Return

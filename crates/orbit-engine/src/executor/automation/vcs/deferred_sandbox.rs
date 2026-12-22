@@ -16,20 +16,18 @@
 //! the implementer, so the obligation must outlive the run that created it.
 //! A later implementation that deferred nothing clears it. Claimed validation
 //! reads the current implementer output; claims do not carry the prior record.
-//!
-//! [`deferred_replays`] and [`claimed_deferred_replays`] name the commands the
-//! validation steps replay outside any agent sandbox after the required ones,
-//! each re-checked against this host's gates.
 
 use orbit_common::OrbitError;
 use orbit_types::workflow::{
-    CONTRACT_REFUSAL_MARKER, DEFERRED_SANDBOX_ARTIFACT, DeferralLane, DeferredSandboxArtifact,
-    DeferredSandboxValidation, HostValidationGates, deferral_handoff, is_claimed_run,
+    CONTRACT_REFUSAL_MARKER, DEFERRED_SANDBOX_ARTIFACT, DeferredSandboxArtifact,
+    DeferredSandboxValidation, deferral_handoff, is_claimed_run,
 };
 use serde_json::Value;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+use super::candidate::kept_deferral;
+use super::review::deferral::Deferral;
 use crate::context::{Dispatch, HostEnvironment, ReviewGate, RunLifecycle};
 
 /// The checkout directory a handed-off gate summary must be in: the
@@ -47,19 +45,6 @@ pub(crate) struct ImplementerLane<'a> {
     pub(crate) fs_profile: Option<&'a str>,
 }
 
-/// `commands`, then each of `replays` it does not already hold.
-pub(super) fn with_replays(mut commands: Vec<String>, replays: &[String]) -> Vec<String> {
-    for replay in replays {
-        if !commands
-            .iter()
-            .any(|command| command.trim() == replay.trim())
-        {
-            commands.push(replay.trim().to_string());
-        }
-    }
-    commands
-}
-
 /// Derive a successful implementer step's deferred sandbox validation from
 /// the gate summary it names and, on an owner run, keep it on the task.
 /// `Ok(Some)` is the derived record, which replaces the handoff in the step's
@@ -73,7 +58,12 @@ pub(crate) fn accept_implementer_deferral<
     output: &Value,
     lane: &ImplementerLane<'_>,
 ) -> Result<Option<DeferredSandboxValidation>, String> {
-    let record = derive(host, input, output, lane).map_err(|reason| {
+    let deferral = Deferral {
+        claimed: is_claimed_run(input),
+        task_id: input.get("task_id").and_then(Value::as_str),
+        pinned_base: input.get("base_sha").and_then(Value::as_str),
+    };
+    let record = derive(host, input, output, lane, &deferral).map_err(|reason| {
         format!(
             "{CONTRACT_REFUSAL_MARKER}: `deferred_sandbox_validation` \
              {reason}. Hand off only `{{\"summary\": \"<path>\"}}` for a passing \
@@ -85,17 +75,8 @@ pub(crate) fn accept_implementer_deferral<
              or report the validation blocker."
         )
     })?;
-    if is_claimed_run(input) {
+    let Some(task_id) = deferral.replay_task(record.as_ref())? else {
         return Ok(record);
-    }
-    let Some(task_id) = input.get("task_id").and_then(Value::as_str) else {
-        return match record {
-            Some(_) => Err(format!(
-                "{CONTRACT_REFUSAL_MARKER}: a deferred sandbox validation needs the step's \
-                 `task_id` to keep it for the native replay"
-            )),
-            None => Ok(None),
-        };
     };
     keep(host, run_id, task_id, record.clone()).map_err(|error| {
         format!(
@@ -113,6 +94,7 @@ fn derive<H: Dispatch + HostEnvironment + ?Sized>(
     input: &Value,
     output: &Value,
     lane: &ImplementerLane<'_>,
+    deferral: &Deferral<'_>,
 ) -> Result<Option<DeferredSandboxValidation>, String> {
     let Some(handoff) = deferral_handoff(output)? else {
         return Ok(None);
@@ -126,23 +108,15 @@ fn derive<H: Dispatch + HostEnvironment + ?Sized>(
              from"
                 .to_string()
         })?;
-    let summary = read_summary(&checkout, &handoff.summary).map_err(|reason| {
-        format!(
-            "names the gate summary `{}`, which {reason}",
-            handoff.summary
-        )
-    })?;
-    let deferring = DeferralLane {
-        claimed: is_claimed_run(input),
-        os: host.run_settings().host_os,
-    };
-    let pending = handoff
-        .derive(
-            &summary,
-            &host.validation_gates(),
-            input.get("base_sha").and_then(Value::as_str),
-            deferring,
-        )
+    let pending = read_summary(&checkout, &handoff.summary)
+        .and_then(|summary| {
+            deferral.probe(
+                &handoff,
+                &summary,
+                host.run_settings().host_os,
+                &host.validation_gates(),
+            )
+        })
         .map_err(|reason| {
             format!(
                 "names the gate summary `{}`, which {reason}",
@@ -189,7 +163,7 @@ fn keep<H: ReviewGate + RunLifecycle + ?Sized>(
     task_id: &str,
     deferred: Option<DeferredSandboxValidation>,
 ) -> Result<(), OrbitError> {
-    if deferred.is_none() && kept(host, task_id)?.is_none() {
+    if deferred.is_none() && kept_deferral(host, task_id)?.is_none() {
         return Ok(());
     }
     let content = serde_json::to_vec(&DeferredSandboxArtifact {
@@ -201,78 +175,4 @@ fn keep<H: ReviewGate + RunLifecycle + ?Sized>(
         OrbitError::Execution(format!("encode {DEFERRED_SANDBOX_ARTIFACT}: {error}"))
     })?;
     host.attach_task_validation_log(task_id, run_id, DEFERRED_SANDBOX_ARTIFACT, content)
-}
-
-/// The task's kept record artifact, if it has one.
-fn kept<H: RunLifecycle + ?Sized>(
-    host: &H,
-    task_id: &str,
-) -> Result<Option<DeferredSandboxArtifact>, OrbitError> {
-    let Some(artifact) = host.get_task_artifact(task_id, DEFERRED_SANDBOX_ARTIFACT)? else {
-        return Ok(None);
-    };
-    serde_json::from_slice::<DeferredSandboxArtifact>(&artifact.content)
-        .ok()
-        .filter(|kept| kept.schema_version == 1)
-        .map(Some)
-        .ok_or_else(|| {
-            OrbitError::PolicyDenied(format!(
-                "{task_id}'s {DEFERRED_SANDBOX_ARTIFACT} is not a schema 1 record, so its \
-                 deferred sandbox coverage cannot be replayed"
-            ))
-        })
-}
-
-/// The commands an owner's validation replays for `task_ids`: each task's
-/// kept deferral.
-pub(super) fn deferred_replays<H: RunLifecycle + HostEnvironment + ?Sized>(
-    host: &H,
-    task_ids: &[String],
-) -> Result<Vec<String>, OrbitError> {
-    let gates = host.validation_gates();
-    let mut replays = Vec::new();
-    for task_id in task_ids {
-        if let Some(record) = kept(host, task_id)?.and_then(|kept| kept.deferred) {
-            replays = with_replays(replays, &[replayable(&record, &gates)?]);
-        }
-    }
-    Ok(replays)
-}
-
-/// The command a claimed leaf's validation replays: this attempt's
-/// implementer output, handed in as `implementation`.
-pub(super) fn claimed_deferred_replays<H: HostEnvironment + ?Sized>(
-    host: &H,
-    input: &Value,
-) -> Result<Vec<String>, OrbitError> {
-    let Some(value) = input
-        .get("implementation")
-        .and_then(|output| output.get("deferred_sandbox_validation"))
-        .filter(|value| !value.is_null())
-    else {
-        return Ok(Vec::new());
-    };
-    let record: DeferredSandboxValidation =
-        serde_json::from_value(value.clone()).map_err(|error| {
-            OrbitError::PolicyDenied(format!(
-                "the implementer's deferred sandbox validation cannot be replayed: {error}"
-            ))
-        })?;
-    Ok(vec![replayable(&record, &host.validation_gates())?])
-}
-
-/// The record's command, while it is still one of this host's gates.
-fn replayable(
-    record: &DeferredSandboxValidation,
-    gates: &HostValidationGates,
-) -> Result<String, OrbitError> {
-    if record.names_gate(&gates.gates.deferrable()) {
-        return Ok(record.command.trim().to_string());
-    }
-    Err(OrbitError::PolicyDenied(format!(
-        "deferred sandbox validation names `{}`, which is not one of this host's validation \
-         gates, so its deferred coverage cannot be replayed; the gates checked are {}",
-        record.command.trim(),
-        gates.describe_deferrable()
-    )))
 }

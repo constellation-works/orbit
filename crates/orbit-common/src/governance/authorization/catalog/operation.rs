@@ -11,14 +11,14 @@ use super::entry::{
     DASHBOARD_EXPERIMENT_CREATE, DASHBOARD_EXPERIMENT_PAUSE, DASHBOARD_EXPERIMENT_RESUME,
     DASHBOARD_EXPERIMENT_START, DASHBOARD_EXPERIMENT_UPDATE, DASHBOARD_HANDOFF_APPROVE,
     DASHBOARD_HANDOFF_RETRY, DASHBOARD_HANDOFF_REVOKE, DASHBOARD_HOST_EDIT, DASHBOARD_HOST_FORWARD,
-    DASHBOARD_JOB_RUN, DASHBOARD_LEASE_WRITE, DASHBOARD_PLUGIN_DISABLE, DASHBOARD_PLUGIN_ENABLE,
+    DASHBOARD_JOB_RUN, DASHBOARD_PLUGIN_DISABLE, DASHBOARD_PLUGIN_ENABLE,
     DASHBOARD_PLUGIN_PAGE_ACTION, DASHBOARD_RESIDENT_WRITE, DASHBOARD_ROUTINE_BREAKER,
     DASHBOARD_ROUTINE_TOGGLE, DASHBOARD_ROUTINE_TRIGGER, DASHBOARD_SCRIPT_GRANT,
     DASHBOARD_TASK_CLOSE, DASHBOARD_TASK_NEXT_STEP_RUN, DASHBOARD_TASK_PILOT_ADMISSION,
     DASHBOARD_TASK_POST_DEPLOY, DASHBOARD_TASK_REQUEUE, DASHBOARD_TASK_SETTLE_MERGED,
     DASHBOARD_WORKSPACE_REGISTER, GovernedOperation, OperationSurface, PLUGIN_TOOL_AGENT_CALLABLE,
     PLUGIN_TOOL_MUTATING, PLUGIN_TOOL_READ_ONLY, RESIDENT_GRANT_OPERATION_ID,
-    TASK_GRANT_TOOLS_OPERATION_ID,
+    TASK_GRANT_TOOLS_OPERATION_ID, TASK_LINK_DELIVERY_OPERATION_ID,
 };
 
 /// Every governed operation, declared exactly once.
@@ -187,6 +187,17 @@ pub const GOVERNED_OPERATIONS: &[GovernedOperation] = &[
         consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "granting a task tools its implementing activity denies widens what that agent may do, so only an operator may set or change `granted_tools`, on a task or on the auto-task definition that mints it",
+    },
+    // Field-level, not a tool: `orbit.task.update` additionally requires it
+    // when its input carries `delivery_pr` or `delivery_head`.
+    GovernedOperation {
+        id: TASK_LINK_DELIVERY_OPERATION_ID,
+        surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
+        allowed: &[McpCapability::Operator],
+        rationale: "linking a manually opened pull request makes its merge complete the task, \
+                    so only an operator, or a session the operator served with operator \
+                    authority, may link one",
     },
     GovernedOperation {
         id: "orbit.task.review_reset",
@@ -447,16 +458,6 @@ pub const GOVERNED_OPERATIONS: &[GovernedOperation] = &[
         allowed: &[McpCapability::Operator],
         rationale: "the decision digest raises approval requests for a human to answer, so only the operator — or the registered channel's own plugin callback, which the handler binds to the registration — may call it; an agent session never raises requests for a human",
     },
-    GovernedOperation {
-        id: crate::governance::decision::PLUGIN_RAISE_TOOL,
-        surface: OperationSurface::Tool,
-        consensus: ConsensusList::NoApproval,
-        allowed: &[McpCapability::Operator],
-        rationale: concat!(
-            "only an authenticated plugin callback can raise or withdraw a decision ",
-            "for an object that the plugin owns"
-        ),
-    },
     // Experiments: every write is the operator's; agents may show and list.
     GovernedOperation {
         id: "orbit.experiment.create",
@@ -622,6 +623,13 @@ pub const GOVERNED_OPERATIONS: &[GovernedOperation] = &[
         rationale: "pruning permanently deletes audit history",
     },
     GovernedOperation {
+        id: "audit resolve",
+        surface: OperationSurface::CliCommand,
+        consensus: ConsensusList::NoApproval,
+        allowed: &[McpCapability::Operator],
+        rationale: "settling a call writes its one final audit row as the owner's finding",
+    },
+    GovernedOperation {
         id: "gc worktrees",
         surface: OperationSurface::CliCommand,
         consensus: ConsensusList::NoApproval,
@@ -682,7 +690,6 @@ pub const GOVERNED_OPERATIONS: &[GovernedOperation] = &[
     DASHBOARD_ROUTINE_TRIGGER,
     DASHBOARD_ROUTINE_BREAKER,
     DASHBOARD_JOB_RUN,
-    DASHBOARD_LEASE_WRITE,
     DASHBOARD_CLOCK_SERVICE,
     DASHBOARD_CLOCK_CADENCE,
     DASHBOARD_AUTO_TASK_CREATE,

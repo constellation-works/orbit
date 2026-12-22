@@ -89,6 +89,18 @@ impl TaskCoordination {
         })
     }
 
+    /// [`Self::landing_attempt`] without entering the commit boundary, so it
+    /// never recovers a pending commit. For reports that write nothing.
+    pub fn observe_landing_attempt(
+        &self,
+        handoff_id: &str,
+    ) -> Result<Option<LandingAttempt>, OrbitError> {
+        self.boundary
+            .task_coordination_row(ATTEMPT, handoff_id)?
+            .map(|r| decode(&r.payload_json))
+            .transpose()
+    }
+
     pub(super) fn verify_reserved_landing_retry(
         &self,
         auth: &ClaimInvocation,
@@ -702,9 +714,8 @@ impl TaskCoordination {
             ));
         }
         let (old, mut attempt) = self.live_attempt(auth, handoff_id)?;
-        let displayed = LandingStopEvidence::parse(reason)
-            .operator_reason()
-            .to_string();
+        let evidence = LandingStopEvidence::parse(reason);
+        let displayed = orbit_common::security::redaction::redact_all(evidence.operator_reason());
         attempt.state = LandingAttemptState::Stopped;
         attempt.evidence = Some(reason.to_string());
         attempt.updated_at = Utc::now();
@@ -714,7 +725,8 @@ impl TaskCoordination {
         params.status_note = Some(displayed.clone());
         params.status_event = Some("landing_stopped".into());
         if disposition == LandingStopDisposition::Requeue {
-            return self.requeue_landing_repair(auth, state, &displayed, params, effects);
+            return self
+                .requeue_landing_repair(auth, state, &displayed, &evidence, params, effects);
         }
         if disposition == LandingStopDisposition::Hold {
             return Ok(LandingStop::Stopped);
@@ -765,6 +777,7 @@ impl TaskCoordination {
         auth: &ClaimInvocation,
         state: &ClaimInspection,
         displayed: &str,
+        evidence: &LandingStopEvidence,
         params: &mut TaskCoordinationCommitParams,
         effects: &mut ClaimCommitEffects,
     ) -> Result<LandingStop, OrbitError> {
@@ -777,26 +790,59 @@ impl TaskCoordination {
         // A pull request's head branch is on `origin`, so a run on
         // any host can fetch the candidate from it.
         let published = pull_request.is_some();
+        let producing_run_id = state
+            .bound_run
+            .as_ref()
+            .map(|run| run.run_id.trim())
+            .filter(|id| !id.is_empty())
+            .map(str::to_string);
+        let redacted_cause = orbit_types::task::bounded_landing_repair_cause(displayed);
         let kept = Box::new(PreservedClaimCandidate {
             candidate: ClaimCandidateRef {
                 branch: candidate.source_branch.clone(),
                 head_sha: candidate.candidate.commit.clone(),
-                pull_request,
+                pull_request: pull_request.clone(),
                 pull_request_head: None,
-                source_run_id: state.bound_run.as_ref().map(|run| run.run_id.clone()),
+                source_run_id: producing_run_id.clone(),
                 // The leaf delivered it: the candidate is complete.
                 failed_step_id: None,
                 published,
                 durable_ref: None,
                 carry_failure: None,
                 interrupted_review: None,
-                landing_stop: Some(displayed.to_string()),
+                landing_stop: Some(redacted_cause.clone()),
+                source_claim_id: Some(state.claim.claim_id.clone()),
+                source_machine_id: Some(state.claim.executed_on.machine_id.clone()),
+                landing_handoff_id: Some(accepted.handoff_id.clone()),
             },
             task_spec_digest: self.full_task(&auth.task_id)?.spec_digest(),
             recorded_at: Utc::now().to_rfc3339(),
         });
         let events = self.boundary.read_bundle_lightweight(&auth.task_id)?.events;
         let spent = landing_repairs_spent(events.iter().map(|event| event.event_type.as_str()));
+        let checked_head = match evidence {
+            LandingStopEvidence::OwnerRefusal(refusal) => refusal
+                .observation
+                .pointer("/pr/head/value")
+                .and_then(serde_json::Value::as_str)
+                .filter(|head| is_full_commit_id(head)),
+            _ => None,
+        }
+        .unwrap_or(&candidate.candidate.commit);
+        let repair_evidence = orbit_types::task::LandingRepairEvidence {
+            handoff_id: accepted.handoff_id.clone(),
+            claim_id: state.claim.claim_id.clone(),
+            machine_id: state.claim.executed_on.machine_id.clone(),
+            failed_head_sha: checked_head.to_string(),
+            preserved_head_sha: (checked_head != candidate.candidate.commit)
+                .then(|| candidate.candidate.commit.clone()),
+            branch: candidate.source_branch.clone(),
+            producing_run_id,
+            pull_request,
+            cause: redacted_cause,
+            attempt: u32::try_from(spent + 1).unwrap_or(u32::MAX),
+            budget: u32::try_from(LANDING_REPAIR_BUDGET).unwrap_or(u32::MAX),
+        };
         if spent >= LANDING_REPAIR_BUDGET {
             self.revoke_handoff_authority(
                 auth,
@@ -811,6 +857,9 @@ impl TaskCoordination {
             params.status_note = Some(format!(
                 "{displayed}; the landing repair budget ({LANDING_REPAIR_BUDGET} backlog returns) \
                  is spent, so the task is blocked for an operator"
+            ));
+            params.status_decision = Some(orbit_types::task::TaskDecision::LandingRepairExhausted(
+                repair_evidence,
             ));
             let earlier = requeued_since_exhaustion(&events);
             let comment =
@@ -832,6 +881,9 @@ impl TaskCoordination {
              repairs this candidate and publishes it again (landing repair {} of \
              {LANDING_REPAIR_BUDGET})",
             spent + 1
+        ));
+        params.status_decision = Some(orbit_types::task::TaskDecision::LandingRepairRequeued(
+            repair_evidence,
         ));
         Ok(LandingStop::Requeue(kept))
     }

@@ -9,6 +9,9 @@
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod filesystem {
+    use orbit_common::security::release::normalize_sha256;
+    use orbit_types::identity::lower_hex;
+    use sha2::{Digest, Sha256};
     use std::cmp::Reverse;
     use std::collections::BTreeMap;
     use std::ffi::{CStr, CString, OsStr};
@@ -18,10 +21,6 @@ mod filesystem {
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
     use std::os::unix::ffi::OsStrExt;
     use std::path::Path;
-
-    use orbit_common::security::release::normalize_sha256;
-    use orbit_types::identity::lower_hex;
-    use sha2::{Digest, Sha256};
 
     use super::{
         CANDIDATE_MANIFEST_KIND, DeploymentGcClass, DeploymentGcEntry, DeploymentGcResult,

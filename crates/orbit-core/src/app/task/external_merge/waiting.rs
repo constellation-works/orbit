@@ -29,6 +29,8 @@ use super::land::{
     landing_refused, merge_delivery_pull_request,
 };
 use super::refusal;
+use crate::app::port::TaskJob;
+use crate::app::port::TaskWorkspaceAuto;
 use crate::app::task::{
     self, TaskRecordUpdateParams, TaskRecords, TaskRunReadPort, TaskWorkspaceAutoPort,
 };
@@ -169,7 +171,7 @@ pub(crate) fn offer_completion_wait(
     let Some(run) = native_completion(rt, &task)?.filter(|run| {
         run.run_id == publication.run_id
             && run.pid == Some(std::process::id())
-            && crate::app::port::TaskJob(rt).run_owner_verified(run)
+            && TaskJob(rt).run_owner_verified(run)
     }) else {
         wait();
         return Ok(false);
@@ -217,6 +219,7 @@ pub(crate) fn offer_completion_wait(
         Ok(offer.merge_pending)
     })
     .map_err(|error: OrbitError| OrbitError::DeliveryRefused {
+        cause: None,
         refusal: DeliveryRefusal::RequirementsUnsatisfied,
         message: format!(
             "could not withdraw the manual landing offer; inspect the running landing: {error}"
@@ -254,7 +257,7 @@ fn with_waiter<T>(
         }
         if run.pid != Some(offer.pid)
             || run.pid_start_time.as_deref() != Some(&offer.pid_start_time)
-            || !crate::app::port::TaskJob(rt).run_owner_verified(&run)
+            || !TaskJob(rt).run_owner_verified(&run)
         {
             if offer.merge_pending && matching_merge(rt, &current, &offer)?.is_none() {
                 return Err(refusal::refused(
@@ -425,7 +428,7 @@ pub(super) fn land_waiting_delivery(
                 head_branch: Some(&offer.head_branch),
                 url: Some(&offer.url),
                 base: &offer.base_branch,
-                complete_checks: true,
+                publication: None,
             },
             false,
             &super::PullRequestMergeAttribution {
@@ -444,7 +447,7 @@ pub(super) fn land_waiting_delivery(
                 if !native_completion(rt, &current)?.is_some_and(|run| {
                     run.pid == Some(offer.pid)
                         && run.pid_start_time.as_deref() == Some(&offer.pid_start_time)
-                        && crate::app::port::TaskJob(rt).run_owner_verified(&run)
+                        && TaskJob(rt).run_owner_verified(&run)
                 }) {
                     return Err(reason(
                         "the run stopped waiting while its landing gates were checked",
@@ -488,6 +491,8 @@ pub(super) fn land_waiting_delivery(
         );
         // Only this typed admission failure proves the forge mutation was not
         // dispatched. Other errors may represent a lost response after a PUT.
+        // A changed target sends no merge either, so it never leaves the
+        // waiter merge-pending.
         let quota_refused = outcome.as_ref().err().is_some_and(|error| {
             error.private_vcs_failure().is_some_and(|failure| {
                 failure.class == PrivateVcsFailureClass::LocalMergeQuotaRefused
@@ -497,7 +502,8 @@ pub(super) fn land_waiting_delivery(
             || matches!(
                 outcome,
                 Ok(DeliveryMergeOutcome::ForgeRefused { .. }
-                    | DeliveryMergeOutcome::NotSent { .. })
+                    | DeliveryMergeOutcome::NotSent { .. }
+                    | DeliveryMergeOutcome::TargetBranchChanged { .. })
             )
         {
             record_operator_merge(rt.stored(), &task.id, OPERATOR_MERGE_REFUSED_EVENT, &intent)?;
@@ -549,7 +555,7 @@ fn verify_manual_landing(rt: &Run, task: &Task, run_id: &str) -> Result<(), Orbi
         })?;
     if runs.len() != 1
         || runs[0].run_id != run_id
-        || crate::app::port::TaskWorkspaceAuto(rt.stored())
+        || TaskWorkspaceAuto(rt.stored())
             .live_leaf_task_ids()?
             .contains(&task.id)
     {
@@ -567,7 +573,7 @@ fn verify_manual_landing(rt: &Run, task: &Task, run_id: &str) -> Result<(), Orbi
     {
         return Err(reason(task::unsettled_claim_reason(&claim)));
     }
-    if crate::app::port::TaskJob(rt).run_cancellation_pending(run_id)? {
+    if TaskJob(rt).run_cancellation_pending(run_id)? {
         return Err(reason(
             "the owner's run is being cancelled; check that run before merging".into(),
         ));

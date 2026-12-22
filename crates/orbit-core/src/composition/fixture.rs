@@ -5,10 +5,13 @@ use std::path::Path;
 
 use super::Opening;
 use super::runtime::{prepare_resolved_config, runtime_config_loader};
+#[cfg(unix)]
+use crate::runtime::plugin::report_audit_row;
 use crate::runtime::{Base, OrbitRuntimeRoots, Run, StateAccess, Stored, WorkspaceRuntimeBinding};
 
 pub fn from_roots(global_root: &Path, workspace_root: &Path) -> Result<Run, OrbitError> {
     super::from_resolved_roots(&Env::capture(), global_root, workspace_root, workspace_root)
+        .map(|run| run.map_host(|host| host.with_fixture_confinement(false)))
 }
 
 pub fn from_roots_with_binding(
@@ -57,11 +60,8 @@ pub fn in_memory() -> Result<Run, OrbitError> {
         Some(temp_dir),
     )?;
     let store = super::open_store(&base.persistence().audit_db)?;
-    Run::open(Stored::open(
-        base,
-        store,
-        StateAccess::Write,
-        None,
-        Default::default(),
-    )?)
+    let stored = Stored::open(base, store, StateAccess::Write, None, Default::default())?;
+    #[cfg(unix)]
+    let stored = stored.with_audit_row_reporter(report_audit_row);
+    Run::open(stored)
 }

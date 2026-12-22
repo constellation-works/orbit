@@ -5,6 +5,7 @@ use orbit_types::task::{
     TaskStatus, TaskType,
 };
 
+use super::external_merge::ManualDeliveryBind;
 use super::paths::ContextCreationAuthorization;
 
 #[derive(Default, Clone)]
@@ -219,6 +220,9 @@ pub struct TaskAddParams {
     pub context_creation: ContextCreationAuthorization,
     /// Typed decision recorded on the task's `created` history event.
     pub creation_decision: Option<TaskDecision>,
+    /// Artifacts staged and published in the same atomic bundle commit as the
+    /// creating task.
+    pub initial_artifacts: Vec<TaskArtifact>,
 }
 
 impl Default for TaskAddParams {
@@ -254,6 +258,7 @@ impl Default for TaskAddParams {
             rule_fingerprint: None,
             context_creation: ContextCreationAuthorization::default(),
             creation_decision: None,
+            initial_artifacts: Vec::new(),
         }
     }
 }
@@ -310,6 +315,12 @@ pub struct TaskUpdateParams {
     /// next run implements fresh instead of resuming it [ORB-13985].
     /// Recorded as a task history event; refused while a run owns the task.
     pub discard_candidate: bool,
+    /// An operator's link to the pull request opened by hand for this task
+    /// (`delivery_pr` and `delivery_head`). Recorded as a task history event
+    /// that merged-delivery settlement verifies. Only the update handler
+    /// builds one, for a caller it admitted as an operator; refused while a
+    /// run or claim owns the task.
+    pub manual_delivery: Option<ManualDeliveryBind>,
     /// Operator acceptance of open review findings, recorded as history and
     /// never as a description or acceptance-criteria edit. Absent from public
     /// task input; only the decision answer that resumes the reviewed
@@ -362,6 +373,7 @@ impl TaskUpdateParams {
             context_files,
             upsert_artifacts,
             discard_candidate,
+            manual_delivery,
             finding_acceptance,
             shortfall_acceptance,
         } = self;
@@ -396,5 +408,6 @@ impl TaskUpdateParams {
             && context_files.is_none()
             && upsert_artifacts.is_empty()
             && !discard_candidate
+            && manual_delivery.is_none()
     }
 }

@@ -773,18 +773,32 @@ class ReleaseWorkflowTests(unittest.TestCase):
 case "$1 $2" in
   "api --paginate") echo "$EXISTING"; exit "$LOOKUP_STATUS" ;;
   "api repos/owner/repo/commits/v1.2.3") echo abc ;;
+  "api repos/owner/repo/commits/v1.2.3-rc.1") echo abc ;;
+  "release create")
+    echo "$@" >> ../writes
+    while [ "$#" -gt 0 ]; do
+      if [ "$1" = "--notes-file" ]; then cp "$2" ../published-notes; break; fi
+      shift
+    done ;;
   *) echo "$@" >> ../writes ;;
 esac
 """)
         publish = self.jobs["publish-release"]["steps"][-1]
         writes = self.root / "writes"
 
-        def run(existing, status):
-            return self.run_script(publish, GITHUB_REF_NAME="v1.2.3", GITHUB_SHA="abc",
+        def run(existing, status, tag="v1.2.3"):
+            return self.run_script(publish, GITHUB_REF_NAME=tag, GITHUB_SHA="abc",
                                    GITHUB_REPOSITORY="owner/repo", EXISTING=existing,
                                    LOOKUP_STATUS=str(status), PATH=f"{gh.parent}:{self.env['PATH']}")
 
         changelog = self.root / "CHANGELOG.md"
+        # The publish step extracts notes through the shared
+        # changelog-release-notes.sh, so the offline checkout stages that
+        # script at its checked-in path (the step runs from dist/).
+        staged = self.root / "scripts/release/changelog-release-notes.sh"
+        staged.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / "scripts/release/changelog-release-notes.sh", staged)
+        staged.chmod(0o755)
         for existing, status in (("v1.2.3", 0), ("", 1)):
             self.assertNotEqual(run(existing, status).returncode, 0)
             self.assertFalse(writes.exists())
@@ -797,14 +811,51 @@ esac
                 changelog.write_text(text)
             self.assertNotEqual(run("v1.2.2", 0).returncode, 0)
             self.assertFalse(writes.exists())
+        # A section of 125,000 characters or more refuses, under the same
+        # limit release-check enforces before a tag exists.
+        changelog.write_text("# Changelog\n\n## 1.2.3 - 2026-01-02\n\n"
+                             + "x" * 125000 + "\n\n## 1.2.2 - 2026-01-01\n\n- Older.\n")
+        result = run("v1.2.2", 0)
+        self.assertNotEqual(result.returncode, 0, result.stderr)
+        self.assertIn("125000-character", result.stderr)
+        self.assertFalse(writes.exists())
+        # The limit applies to the rendered body, including expanded links.
+        changelog.write_text("# Changelog\n\n## 1.2.3 - 2026-01-02\n\n"
+                             + "[ORB-123] " * 2000)
+        result = run("v1.2.2", 0)
+        self.assertNotEqual(result.returncode, 0, result.stderr)
+        self.assertIn("125000-character", result.stderr)
+        self.assertFalse(writes.exists())
         changelog.write_text("# Changelog\n\n## Unreleased\n\n## 1.2.3 - 2026-01-02\n\n"
-                             "- New thing.\n\n## 1.2.2 - 2026-01-01\n\n- Older.\n")
+                             "- New thing. ([ORB-123], [ABC-45])\n- Another thing.\n\n"
+                             "## 1.2.2 - 2026-01-01\n\n- Older.\n")
         result = run("v1.2.2", 0)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(writes.read_text().startswith("release create v1.2.3 "))
         self.assertNotIn("--generate-notes", writes.read_text())
         self.assertIn("--notes-file", writes.read_text())
         self.assertIn("install.sh orbit-checksums.txt orbit-checksums.txt.sig", writes.read_text())
+        url = "https://github.com/constellation-works/orbit/pulls?q=is%3Apr%20is%3Amerged%20%22"
+        self.assertEqual((self.root / "published-notes").read_text(),
+                         "\n- New thing. ([Pull request](" + url + "ORB-123%22), "
+                         "[Pull request](" + url + "ABC-45%22))\n- Another thing.\n\n")
+
+        # A prerelease tag looks up its complete version, not the stable section.
+        writes.unlink()
+        self.bindings["${{ steps.metadata.outputs.prerelease }}"] = "true"
+        changelog.write_text("# Changelog\n\n## 1.2.3 - 2026-01-02\n\n- Stable release.\n")
+        result = run("", 0, tag="v1.2.3-rc.1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("no non-empty section for 1.2.3-rc.1", result.stderr)
+        self.assertFalse(writes.exists())
+
+        changelog.write_text("# Changelog\n\n## 1.2.3-rc.1 - 2026-01-01\n\n"
+                             "- Prerelease.\n\n## 1.2.3 - 2026-01-02\n\n- Stable release.\n")
+        result = run("", 0, tag="v1.2.3-rc.1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(writes.read_text().startswith("release create v1.2.3-rc.1 "))
+        self.assertIn("--prerelease=true", writes.read_text())
+        self.assertIn("- Prerelease.\n", (self.root / "published-notes").read_text())
 
     def test_metadata_accepts_release_and_prerelease_tags(self):
         for tag in ("v0.0.0", "v12.34.56", "v1.2.3-rc.1", "v1.2.3-alpha-beta.2"):
@@ -943,6 +994,56 @@ esac
         self.assertTrue(
             is_ubuntu_24_04_digest_pinned_image(image),
             f"smoke-install-ubuntu must pin ubuntu:24.04 by digest, got {image!r}")
+
+    def test_darwin_x86_64_build_runs_on_arm_and_checks_its_architecture(self):
+        build_job = self.jobs["build-release"]
+        intel_leg = next(leg for leg in build_job["strategy"]["matrix"]["include"]
+                         if leg["slug"] == "darwin-x86_64")
+        self.assertEqual(intel_leg["runs_on"], "macos-15")
+        self.assertEqual(intel_leg["target"], "x86_64-apple-darwin")
+        self.assertEqual(intel_leg["cli_asset"], "orbit-x86_64-apple-darwin.tar.gz")
+        verify_runners = self.jobs["verify-install"]["strategy"]["matrix"]["runner"]
+        self.assertIn("macos-15-intel", verify_runners)
+
+        step = next(step for step in build_job["steps"]
+                    if step.get("name") == "Build release binary")
+        command = (step["run"].replace("${{ matrix.cli }}", "true")
+                   .replace("${{ matrix.target }}", "x86_64-apple-darwin"))
+        tools = self.root / "tools"
+        tools.mkdir()
+        cargo = tools / "cargo"
+        cargo.write_text(textwrap.dedent("""\
+            #!/bin/sh
+            set -eu
+            target=
+            while [ "$#" -gt 0 ]; do
+              if [ "$1" = "--target" ]; then
+                target="$2"
+                shift 2
+              else
+                shift
+              fi
+            done
+            mkdir -p "target/$target/release"
+            printf '#!/bin/sh\\nexit 99\\n' > "target/$target/release/orbit"
+            chmod +x "target/$target/release/orbit"
+            """))
+        cargo.chmod(0o755)
+        lipo = tools / "lipo"
+        lipo.write_text(textwrap.dedent("""\
+            #!/bin/sh
+            printf '%s\\n' "$FAKE_LIPO_ARCHS"
+            """))
+        lipo.chmod(0o755)
+        path = f"{tools}{os.pathsep}{self.env['PATH']}"
+
+        matching = self.run_script({"name": "Build release binary", "run": command},
+                                   PATH=path, FAKE_LIPO_ARCHS="x86_64")
+        self.assertEqual(matching.returncode, 0, matching.stdout + matching.stderr)
+        wrong = self.run_script({"name": "Build release binary", "run": command},
+                                PATH=path, FAKE_LIPO_ARCHS="arm64")
+        self.assertNotEqual(wrong.returncode, 0)
+        self.assertIn("expected an x86_64 release binary", wrong.stderr)
 
     def test_digest_guard_rejects_tag_only_references(self):
         digest = "0" * 64

@@ -24,7 +24,8 @@ Orbit version, pull protocol and workspaces are read live from the host and neve
 The OS snapshot is not refreshed by probes; remove and add the host again to refresh it.
 Operators manage entries from the CLI or from the dashboard's Observe › Fleet view. Status:
 the host file, `orbit host`, the envelope fields, the doctor row and retired-file recovery are
-implemented ([ORB-14448]), and so is the dashboard view ([ORB-14451]).
+implemented ([ORB-14448]), and so is the dashboard view: [ORB-14451] implemented the
+original Settings › Hosts integration, and [ORB-25239] moved it to Observe › Fleet.
 
 `orbit-core::app::host` owns the shared operations. The CLI dispatches `orbit host` to its
 `run` entry, and the dashboard calls the same app operations. `orbit-cmd` supplies the app's
@@ -104,9 +105,21 @@ host_os = "macos" # optional; reported by the host during registration
 ## Identity probe
 
 `host add`, `host list`, `host show` and `orbit doctor` read a host's identity from the host
-itself. They open the session federated serve already uses
-(`ssh -T -- <target> orbit mcp serve --remote-caller-machine-id <local id>`), within the
-federated probe budget, and call `orbit.workspace.list`.
+itself. Each probe opens the session federated serve already uses
+(`ssh -T -F <orbit-ssh-config> -- <target> orbit mcp serve --remote-caller-machine-id <local id>`)
+with agent authority, and every caller shares that SSH transport. The probe calls the private
+federated discovery tool `orbit_federated_destination_workspace_list`, not the public
+`orbit.workspace.list`. The budget depends on the caller:
+
+- `host add`, `host list` and `host show` use the ordinary federated probe budget
+  (`DEFAULT_PROBE_TIMEOUT`, 20 seconds).
+- `orbit doctor` uses its own two-second per-host budget (`DOCTOR_PROBE_TIMEOUT`), because it
+  reports a snapshot and does not need the longer budget.
+
+Private destination discovery and the public tool differ in which checkouts they list. The public
+`orbit.workspace.list` lists only Active workspaces. Private discovery lists every workspace with a
+checkout registered on the destination, Invalid checkouts included, so the mux can report their
+health instead of silently dropping them. Both answer with the same envelope keys.
 
 The v1 `orbit.workspace.list` envelope already carries `machine_id`. It gains five additive
 fields:
@@ -133,6 +146,14 @@ Rules:
   target, with the last lines ssh wrote to stderr (for example `Could not resolve
   hostname`) when the session ended before answering. Control characters in them are
   dropped.
+- Doctor's two-second budget can end a slow but reachable host's probe before it answers.
+  For a host without an active offline mark, Doctor's single aggregate `hosts` row then
+  warns, in its message rather than as a structured per-host error code, that the host is
+  `unreachable_destination`, although `host list` and `host add` accept the same answer
+  under the ordinary 20-second budget. That warning therefore does not show that the host
+  is unreachable at the ordinary budget. For a host with an active offline mark, the same
+  timeout is not reported as `unreachable_destination`: Doctor reports the acknowledgement,
+  including its reason, and skips the host's unreachable warning classification.
 
 ## Commands
 
@@ -344,7 +365,7 @@ operation `orbit workspace init --role replica` runs, as the governed dashboard 
   `already_registered` for a request identical to the existing registration, which writes
   nothing), the absolute `root`, `gitignore_entry_added`, `host_entry` (`present`, `added`,
   `would_add` or `missing`) and `writes`, the list of what is or would be written.
-- **The host-entry exception.** This is the one dashboard route besides Settings › Hosts that
+- **The host-entry exception.** This is the one dashboard route besides Observe › Fleet that
   can change the host file, and only by adding. With `owner_ssh` and no entry for `owner`, it
   runs `orbit host add` with a probe that refuses any answer other than `owner`
   (`host_identity_mismatch`, 409): the entry is added only for the owner, and a refused probe
@@ -473,7 +494,8 @@ implementation in [ORB-14448] and [ORB-14451] (dashboard).
 - [ORB-14447] fixed replica GC lookup of locally owned task IDs.
 - [ORB-14448] implemented the host file and orbit host operations.
 - [ORB-14449] implemented task-prefix routing and --host selection.
-- [ORB-14451] implemented dashboard Observe › Fleet through shared registry operations.
+- [ORB-14451] implemented dashboard Settings › Hosts through shared registry operations.
+- [ORB-25239] moved dashboard host management from Settings › Hosts to Observe › Fleet.
 - [ORB-30351] added the replica registration route and its owner host-entry exception.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

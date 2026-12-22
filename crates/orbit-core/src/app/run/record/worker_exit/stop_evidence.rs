@@ -35,7 +35,7 @@ use crate::app::run::pipeline_worker_file_name;
 pub(crate) const STOP_EVIDENCE_HEADER: &str = "orbit pipeline worker stop evidence: ";
 
 /// A worker writes one header and at most a few signal lines.
-const STOP_EVIDENCE_MAX_BYTES: u64 = 4096;
+pub(crate) const STOP_EVIDENCE_MAX_BYTES: u64 = 4096;
 
 /// What binds a stop-evidence file to one worker of one run.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]

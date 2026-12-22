@@ -34,6 +34,23 @@ use crate::pr_landing::{BASE, RUN_ID, TASK_ID, auto_fix, git};
 
 impl_test_host! {
     impl Dispatch for DeliveryHost {
+        fn resolve_cli_executor(
+            &self,
+            provider: &str,
+        ) -> Result<orbit_engine::ResolvedCliExecutor, DispatchError> {
+            let command = self.repo.with_file_name("claude");
+            if provider != "claude" || !command.is_file() {
+                return Err(DispatchError::JobExecution("no scripted provider".into()));
+            }
+            Ok(orbit_engine::ResolvedCliExecutor {
+                command: command.to_string_lossy().into_owned(),
+                args: Vec::new(),
+                inspection_args: None,
+                image_input: None,
+            })
+        }
+
+
         /// An implementer lane that refuses the probed sandbox unless the test
         /// scripted another answer [ORB-15516].
         fn run_deferral_probe(
@@ -125,7 +142,17 @@ impl_test_host! {
         }
 
         fn required_validation_commands(&self) -> Vec<String> {
+            if let Some(change) = locked(&self.before_validation).take() {
+                change();
+            }
             locked(&self.required_commands).clone()
+        }
+
+        fn git_writer(&self, _run_id: Option<&str>) -> Res<Option<&dyn orbit_engine::git::Writer>> {
+            if let Some(change) = locked(&self.before_push).take() {
+                change();
+            }
+            Ok(None)
         }
 
         fn review_baseline_commands(&self) -> Vec<String> {
@@ -133,11 +160,22 @@ impl_test_host! {
         }
 
         fn run_private_vcs_operation(&self, operation: &str, input: Value) -> Res<Value> {
+            if operation == "pr.create" {
+                locked(&self.pr_create_payloads).push(input.clone());
+            }
             if operation == "pr.merge" {
                 let before_merge = locked(&self.before_merge).take();
                 if let Some(before_merge) = before_merge {
                     before_merge();
                 }
+            }
+            // A scripted branch-policy answer stands in for the provider's
+            // rules and protection reads; the head-bound read stays real.
+            if operation == "pr.required_checks"
+                && input["policy_rest_only"] == true
+                && let Some(answer) = locked(&self.scripted).get("pr.branch_policy").cloned()
+            {
+                return Ok(answer);
             }
             if operation == "ci.commit_jobs"
                 && let Some(answer) = locked(&self.scripted).get(operation).cloned()

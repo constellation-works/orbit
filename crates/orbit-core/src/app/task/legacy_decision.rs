@@ -64,6 +64,7 @@ use orbit_types::task::{TaskHistoryEntry, TaskStatus};
 use serde_json::Value;
 
 use super::helpers::SYSTEM_ACTOR_LABEL;
+use crate::app::task::pilot::approval_note;
 
 /// Compatibility reader for marker-only targetless pilot assessments. Called
 /// only when the latest applied event has no typed assessment receipt; retire
@@ -100,7 +101,7 @@ pub(crate) fn drain_approval_note_names(entry: &TaskHistoryEntry, run_id: &str) 
     entry
         .note
         .as_deref()
-        .is_some_and(|note| note.starts_with(&crate::app::task::pilot::approval_note(run_id)))
+        .is_some_and(|note| note.starts_with(&approval_note(run_id)))
 }
 
 /// The pilot receipt and hold an operator handoff entry written before its

@@ -172,7 +172,9 @@ impl<'a> TaskAccess<'a> {
 
     /// One exact artifact through the same task and path authority, and the
     /// same inline size bound, as the public artifact tool. A missing artifact
-    /// stays distinguishable from a refused one.
+    /// stays distinguishable from a refused one. The task lookup is a strict
+    /// full-bundle read; the blob itself is verified selectively, so an
+    /// unrelated unreadable payload still fails this lookup.
     pub fn artifact_inline(
         &self,
         id: &str,

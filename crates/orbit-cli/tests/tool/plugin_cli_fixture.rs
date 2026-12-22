@@ -402,7 +402,13 @@ pub(super) fn tree_listing(root: &Path) -> Vec<String> {
 }
 
 pub(super) fn copy_tree(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).expect("create copy root");
+    // Create directories owner-only (0o700 on Unix), whatever the caller's
+    // umask: `create_dir_all` under umask 0002 would make the installed
+    // plugin directories group-writable, which the product rightly refuses
+    // (`<home>/.orbit/plugins` must be writable only by this user). This
+    // mirrors the product installer's staging copy. File modes are
+    // unaffected: `fs::copy` below keeps them, shim included.
+    orbit_common::fs::io::create_private_dir_all(to).expect("create copy root");
     for entry in std::fs::read_dir(from).expect("read fixture tree") {
         let entry = entry.expect("fixture entry");
         let target = to.join(entry.file_name());

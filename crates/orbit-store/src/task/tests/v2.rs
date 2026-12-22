@@ -110,5 +110,6 @@ pub(super) fn create_params(title: &str, status: TaskStatus) -> TaskCreateParams
         context_creation: Vec::new(),
         creation_decision: None,
         write_provenance: None,
+        initial_artifacts: Vec::new(),
     }
 }

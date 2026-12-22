@@ -21,22 +21,68 @@ A held local delivery's PR is pinned to its publication's number, branch and
 head, and settles at that exact published head.
 
 An eligible non-backlog native delivery also settles at the authenticated final
-candidate of an accepted complete review, and at a verified clean base refresh
-of either starting point (such as `gh pr update-branch`), when every commit
-after that head is only a clean merge of target-branch commits. A preserved
-backlog owner publication settles only at its exact published head.
+candidate of an accepted complete review (a replacement, below), and at a
+verified clean base refresh of either starting point (such as
+`gh pr update-branch`), when every commit after that head is only a clean merge
+of target-branch commits. A preserved backlog owner publication settles only at
+its exact published head.
 
-A merged head with any other commit does not. An owed post-deploy measurement
-still needs the operator's met record.
+A merge that rests on a commit other than the published head (or its clean base
+refresh) is a replacement. Orbit authenticates one in either of two ways:
+
+- a successor the delivery run's publication chain reaches, such as a recorded
+  auto-fix push or authorized retry; or
+- an accepted, complete review of that run's final candidate for the same
+  repository, base and task.
+
+A replacement needs its own check proof on the exact merged head: a known check
+policy and at least one explicit required success, with no failed, pending,
+unreported, skipped, neutral or missing required check. This applies even when
+the policy does not require checks. A preserved backlog owner publication that a
+host-authenticated push replaced needs the same proof.
+
+A merged head with any other commit does not, unless it is such a replacement.
+An owed post-deploy measurement still needs the operator's met record.
+
+A PR opened by hand is not a delivery PR, whatever its branch or body says, and
+settlement refuses with `Orbit recorded no delivery pull request for it`. Only
+an operator links it, as part of the handoff: `orbit task update <task-id>
+--delivery-pr <number> --delivery-head <commit>`, or `orbit.task.update` with
+`delivery_pr` and `delivery_head` from a session served with `orbit mcp serve
+--operator` (alone or with the move to `review`).
+
+Any other session gets `capability_denied`: raise the refused update as an
+`orbit` act for the operator, and never set an authority variable. The PR must
+target the task's delivery branch; no input names another base.
+
+Once linked, the same pass and command settle the task from a merge of exactly
+that head, with a readable check policy and no failed, pending, unreported,
+skipped or neutral required check. A link is not a review: where the
+workspace, the run or a `security-state-review` tag requires Orbit's review,
+its certificate must cover the merged head, else the task stays open.
+
+A stale link (changed task contract, later run, shelved task) or another
+merged head refuses and asks for a new link. Orbit never merges, refreshes or
+closes a linked PR.
+
+When a replacement or interrupted completion is refused for check proof, rerun
+the checks on that exact merged head where they can run, then retry
+`orbit task settle-merged <task-id>` in the owning workspace once the evidence
+reads complete. Compare both commits against the run's publication and review
+records first. A comment cannot supply that evidence. If the identity or the
+checks cannot be established, keep the task open for independent operator review.
 
 An implementer's unmet-criteria report holds a merged delivery the same way
 unless observed pipeline evidence or an operator merge clears it: a refusal
 leaves the task in its current status (`review`, `blocked`, `in-progress` or
 eligible preserved `backlog`).
 
-On ordinary external-merge settlement (unclaimed tasks and rescued claims
-after recovery), verifying a merge with no matching recorded observations
-observes `merged` only, never `required_checks` or `base_ci`. A `partial` owed
+Interrupted completions, replacements and linked PRs read fresh check evidence
+on the exact merged head.
+
+On ordinary external-merge settlement (unclaimed tasks and rescued claims after
+recovery), verifying a merge with no matching recorded observations observes
+`merged` only, never `required_checks` or `base_ci`. A `partial` owed
 to `merged` is recorded met in `unmet_criteria_met_by_pipeline`, so a task
 whose only partials are owed to `merged` settles to `done` unless an
 independent hold such as an outstanding post-deploy measurement still applies.
@@ -167,10 +213,19 @@ History records `external_merge_settled` with a landing note naming the PR and
 merge commit
 ([settle merged delivery PRs](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-33-settle-merged-delivery-prs.md#a-delivery-pull-request-merged-outside-orbit)).
 
-Settling to `done` also closes the task's other open Orbit-authored delivery and
-preservation PRs, each with a `superseded by #N` comment naming the landing PR
-and a `pull_request_closed` history entry. Branches are kept; human PRs and other
-tasks' PRs stay open. Closure is best effort: if the forge fails, settlement
+Settling to `done` also closes the task's other open delivery and preservation PRs,
+each with a `superseded by #N` comment naming the landing PR and a
+`pull_request_closed` history entry. Closure keys on the author login, not on who
+opened the PR. A PR closes when all of these hold:
+
+- the task has a recorded delivery;
+- its head branch is `orbit/<TASK-ID>-…` and its body names the task;
+- its author is a delivery login (`pr.delivery_authors`, else the login this
+  machine's forge credentials act as), or it is an accepted follower handoff's PR.
+
+So a PR opened by hand under the delivery login closes too. The landing PR
+(`pull request #N` in its landing note), PRs under other logins and other tasks' PRs
+stay open. Branches are kept. Closure is best effort: if the forge fails, settlement
 stands and a warning is recorded. Check task history and closure warnings before
 closing a remaining stale PR by hand.
 

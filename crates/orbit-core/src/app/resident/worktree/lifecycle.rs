@@ -1,7 +1,9 @@
 //! Creating, removing and discarding the managed worktree of a resident cycle.
 
 use orbit_common::OrbitError;
-use orbit_common::fs::git::{GIT_CHECKOUT_TIMEOUT, GitCommandOutput, run_git, run_git_within};
+use orbit_common::fs::git::{
+    GIT_CHECKOUT_TIMEOUT, GitCommandOutput, git_stderr_detail, run_git, run_git_within,
+};
 use std::path::{Path, PathBuf};
 
 use super::ownership::{
@@ -9,6 +11,8 @@ use super::ownership::{
     record_created_directory, rollback_empty_created_directory,
 };
 use super::porcelain::{RegisteredWorktree, registered_worktree_state, worktree_is_registered};
+use crate::app::task::commit_at;
+use crate::app::task::fetched_base_commit;
 use crate::runtime::Base;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,10 +77,8 @@ fn create_resident_cycle_worktree_inner(rt: &Base, run_id: &str) -> Result<PathB
     }
     let branch = rt.workspace_base_branch();
     let branch = branch.strip_prefix("origin/").unwrap_or(branch);
-    let head = crate::app::task::fetched_base_commit(rt)
-        .or_else(|| {
-            crate::app::task::commit_at(&rt.paths().repo_root, &format!("refs/heads/{branch}")).ok()
-        })
+    let head = fetched_base_commit(rt)
+        .or_else(|| commit_at(&rt.paths().repo_root, &format!("refs/heads/{branch}")).ok())
         .ok_or_else(|| {
             OrbitError::Execution(format!(
                 "resolve workspace integration base: neither refs/remotes/origin/{branch} \
@@ -441,18 +443,6 @@ fn clear_worktree_contents(path: &Path) -> std::io::Result<()> {
 
 fn git_failure_detail(output: &GitCommandOutput) -> String {
     git_stderr_detail(output.stderr.as_bytes(), output.code)
-}
-
-pub(super) fn git_stderr_detail(stderr: &[u8], code: Option<i32>) -> String {
-    let detail = String::from_utf8_lossy(stderr);
-    let detail = detail.trim();
-    if !detail.is_empty() {
-        return detail.to_string();
-    }
-    match code {
-        Some(code) => format!("git exited {code} with no stderr"),
-        None => "git was terminated by a signal".to_string(),
-    }
 }
 
 pub(super) fn preserved(target: &str, reason: &str) -> OrbitError {

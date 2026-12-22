@@ -17,7 +17,6 @@ use crate::contract::{
     AtomicTaskMutationOutcome, AtomicTaskMutationParams, TaskDocumentUpdateParams,
     TaskHistoryUpdateParams,
 };
-use crate::driver::file::task_bundle::PendingWriteGuard;
 use crate::repository::task_bundle::{
     TaskBundleV2, TaskDocumentV2, creation_state, event_row, history_entry_row, next_event_id,
     next_sequence, pending_done_resolves, render_acceptance, tags_changed_event,
@@ -73,7 +72,7 @@ impl TaskV2Store {
                 })
                 .transpose()?;
 
-            let mut pending = PendingWriteGuard::begin(&self.bundle_store.bundle_path(id)?)?;
+            let mut pending = self.bundle_store.begin_pending_write(id)?;
             let mut pending_events: Vec<TaskEventRowV2> = Vec::new();
             let mut pending_comments: Vec<TaskCommentRowV2> = Vec::new();
             let now = Utc::now();
@@ -152,9 +151,10 @@ impl TaskV2Store {
             bundle.envelope.crew_source = fields.crew_source.clone();
             bundle.envelope.updated_at = now;
             bundle.envelope.context_creation_sealed_at = creation_sealed_at;
-            self.bundle_store.rewrite_envelope(id, &bundle.envelope)?;
-            pending.finish();
-            self.publish_task_index_and_lease_notices(&bundle.envelope, &fields.event_note)?;
+            self.bundle_store
+                .publish_pending_envelope(&mut pending, id, &bundle.envelope)?;
+            pending.finish()?;
+            self.publish_task_index(&bundle.envelope, &fields.event_note)?;
             Ok(AtomicTaskMutationOutcome::Applied)
         })
     }
@@ -185,7 +185,7 @@ impl TaskV2Store {
             if required.is_none() && granted.is_none() {
                 return Ok(false);
             }
-            let mut pending = PendingWriteGuard::begin(&self.bundle_store.bundle_path(id)?)?;
+            let mut pending = self.bundle_store.begin_pending_write(id)?;
             let mut changes = Vec::new();
             if let Some(after) = &required {
                 changes.push((
@@ -217,12 +217,10 @@ impl TaskV2Store {
             if let Some(after) = granted {
                 bundle.envelope.granted_tools = after;
             }
-            self.bundle_store.rewrite_envelope(id, &bundle.envelope)?;
-            pending.finish();
-            self.publish_task_index_and_lease_notices(
-                &bundle.envelope,
-                "task tool names migration",
-            )?;
+            self.bundle_store
+                .publish_pending_envelope(&mut pending, id, &bundle.envelope)?;
+            pending.finish()?;
+            self.publish_task_index(&bundle.envelope, "task tool names migration")?;
             Ok(true)
         })
     }
@@ -241,7 +239,7 @@ impl TaskV2Store {
         self.with_task_lock(id, || {
             let mut bundle = self.read_existing_bundle(id)?;
             let originals = DocumentOriginals::capture(&bundle);
-            let mut pending = PendingWriteGuard::begin(&self.bundle_store.bundle_path(id)?)?;
+            let mut pending = self.bundle_store.begin_pending_write(id)?;
             #[cfg(test)]
             pending_document_write_checkpoint::run();
             let mut pending_events: Vec<TaskEventRowV2> = Vec::new();
@@ -301,14 +299,12 @@ impl TaskV2Store {
             if let Some(sealed_at) = sealed_at {
                 bundle.envelope.updated_at = updated_at;
                 bundle.envelope.context_creation_sealed_at = sealed_at;
-                self.bundle_store.rewrite_envelope(id, &bundle.envelope)?;
-                pending.finish();
-                self.publish_task_index_and_lease_notices(
-                    &bundle.envelope,
-                    "task document update",
-                )?;
+                self.bundle_store
+                    .publish_pending_envelope(&mut pending, id, &bundle.envelope)?;
+                pending.finish()?;
+                self.publish_task_index(&bundle.envelope, "task document update")?;
             } else {
-                pending.finish();
+                pending.finish()?;
             }
             // The in-memory bundle is the post-write row. Callers answer from
             // it instead of reading the bundle they just published.
@@ -443,17 +439,13 @@ impl TaskV2Store {
         claimed: bool,
     ) -> Result<crate::contract::TaskRow, OrbitError> {
         let mut bundle = self.read_existing_bundle(id)?;
-        let mut pending = PendingWriteGuard::begin(&self.bundle_store.bundle_path(id)?)?;
+        let current_status = bundle.envelope.status;
+        // A refused write begins nothing, so it records no step.
+        guard_expected_status(id, fields.expected_status.as_deref(), current_status)?;
+        let mut pending = self.bundle_store.begin_pending_write(id)?;
         let mut pending_events: Vec<TaskEventRowV2> = Vec::new();
         let mut pending_comments: Vec<TaskCommentRowV2> = Vec::new();
         let now = Utc::now();
-        let current_status = bundle.envelope.status;
-        if let Err(error) =
-            guard_expected_status(id, fields.expected_status.as_deref(), current_status)
-        {
-            pending.finish();
-            return Err(error);
-        }
         let target_status = fields.status.unwrap_or(current_status);
         self.guard_work_start(&bundle, target_status, fields.status_event.as_deref())?;
         let status_transition =
@@ -536,11 +528,12 @@ impl TaskV2Store {
         if publishes_envelope {
             bundle.envelope.status = target_status;
             bundle.envelope.updated_at = now;
-            self.bundle_store.rewrite_envelope(id, &bundle.envelope)?;
-            pending.finish();
-            self.publish_task_index_and_lease_notices(&bundle.envelope, "task history update")?;
+            self.bundle_store
+                .publish_pending_envelope(&mut pending, id, &bundle.envelope)?;
+            pending.finish()?;
+            self.publish_task_index(&bundle.envelope, "task history update")?;
         } else {
-            pending.finish();
+            pending.finish()?;
         }
         // Same post-write row as a document update: history runs after
         // the document commit, so this bundle includes both.

@@ -15,7 +15,10 @@ use orbit_types::task::{Task, TaskStatus};
 use orbit_types::workflow::JobRunState;
 use std::collections::HashSet;
 
+use crate::app::port::TaskJob;
 use crate::app::task;
+use crate::app::task::current_task_write_provenance;
+use crate::app::task::is_automation_actor;
 use crate::app::task::{TaskRunReadPort, TaskUpdateParams};
 use crate::runtime::Run;
 use crate::runtime::Stored;
@@ -75,8 +78,7 @@ pub(crate) fn run_ownership_recovery_for_caller(
     canonical_agent: Option<&str>,
     canonical_model: Option<&str>,
 ) -> RunOwnershipRecovery {
-    let surface =
-        crate::app::task::current_task_write_provenance().and_then(|provenance| provenance.surface);
+    let surface = current_task_write_provenance().and_then(|provenance| provenance.surface);
     if surface == Some(orbit_types::task::TaskWriteSurface::Mcp) {
         return RunOwnershipRecovery::WaitOrAskOperator;
     }
@@ -107,7 +109,7 @@ pub(crate) fn run_ownership_recovery_for_identity(
     let operator_authority = canonical_agent.is_none()
         && canonical_model.is_none()
         && actor_kind == ActorKind::Human
-        && !crate::app::task::is_automation_actor(effective_label);
+        && !is_automation_actor(effective_label);
     run_ownership_recovery_for_caller(
         actor_kind,
         operator_authority,
@@ -249,11 +251,10 @@ pub fn task_status_transition_required_field(
 
     match target {
         TaskStatus::InProgress if in_progress_transition_requires_plan(task.status) => {
-            let plan = task.plan.trim();
-            if plan.is_empty() || plan == UNAUTHORED_TASK_PLAN_PLACEHOLDER {
-                Ok(Some("plan"))
-            } else {
+            if has_execution_plan(&task.plan) {
                 Ok(None)
+            } else {
+                Ok(Some("plan"))
             }
         }
         TaskStatus::Done
@@ -434,19 +435,19 @@ pub(super) fn ensure_completion_run_stopped_except(
         if run_id.is_empty() || !visited.insert(run_id.to_string()) {
             continue;
         }
-        let Some(run) = crate::app::port::TaskJob(runtime).stored_job_run(run_id)? else {
+        let Some(run) = TaskJob(runtime).stored_job_run(run_id)? else {
             continue;
         };
         if Some(run_id) != calling_run_id
             && !stopping.iter().any(|id| id == run_id)
-            && crate::app::port::TaskJob(runtime).run_owner_verified(&run)
+            && TaskJob(runtime).run_owner_verified(&run)
         {
             return Err(OrbitError::TaskCompletionLiveRun {
                 task_id: task.id.clone(),
                 run_id: run_id.to_string(),
             });
         }
-        if let Some(state) = crate::app::port::TaskJob(runtime).stored_run_state(run_id)? {
+        if let Some(state) = TaskJob(runtime).stored_run_state(run_id)? {
             pending.extend(
                 state
                     .child_dispatches
@@ -518,14 +519,21 @@ fn completion_evidence_present(
         return Ok(false);
     };
 
-    Ok(crate::app::port::TaskJob(runtime)
+    Ok(TaskJob(runtime)
         .stored_job_run(job_run_id)?
         .is_some_and(|run| run.state == JobRunState::Success))
 }
 
-pub(crate) fn ensure_task_has_execution_plan(id: &str, plan: &str) -> Result<(), OrbitError> {
+/// Whether `plan` is an execution plan: not blank and not the unauthored
+/// placeholder. The one predicate the in-progress lifecycle gate, the source
+/// repair admission and the landing stop's options all read.
+pub(crate) fn has_execution_plan(plan: &str) -> bool {
     let normalized = plan.trim();
-    if normalized.is_empty() || normalized == UNAUTHORED_TASK_PLAN_PLACEHOLDER {
+    !(normalized.is_empty() || normalized == UNAUTHORED_TASK_PLAN_PLACEHOLDER)
+}
+
+pub(crate) fn ensure_task_has_execution_plan(id: &str, plan: &str) -> Result<(), OrbitError> {
+    if !has_execution_plan(plan) {
         return Err(OrbitError::InvalidInput(format!(
             "task '{id}' requires a non-empty execution plan before transitioning to in-progress; \
              set `plan` with `orbit.task.update` ({{\"id\":\"{id}\",\"plan\":\"<plan>\"}})"

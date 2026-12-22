@@ -686,7 +686,6 @@ button.provider-usage:focus-visible { outline: 2px solid var(--accent); outline-
 
 /* The dialog a provider chip opens: anchored under the chip and placed by
    script (position fixed, so the top bar cannot clip it). */
-.shell > .usage-dialog { grid-area: 1 / 1; }
 .usage-dialog {
   position: fixed;
   z-index: 30;
@@ -1144,6 +1143,8 @@ button.provider-usage:focus-visible { outline: 2px solid var(--accent); outline-
   .phone-nav .tab:has(> .rail-count.alert:not([hidden]):not(:empty)):has(> .rail-count:not(.alert):not(:empty)) > .rail-count.alert { grid-area: icon; }
   .phone-nav .rail-drain-state { color: var(--state-running); gap: 0; max-width: 100%; overflow: hidden; display: block; text-overflow: ellipsis; }
   .phone-nav .rail-drain-state[hidden], .phone-nav .drain-dot { display: none; }
+  .phone-nav .rail-drain-state.rail-drain-full .rail-count-full { position: static; clip-path: none; }
+  .phone-nav .rail-drain-state.rail-drain-full .rail-count-compact { display: none; }
   .phone-nav .rail-drain-state[data-drain-state="winding_down"], .phone-nav .rail-drain-state.held { color: var(--warn-fg); }
   .phone-nav .rail-drain-state[data-drain-state="pulling"] { color: var(--accent); }
   .phone-nav .rail-drain:has(.rail-drain-state:not([hidden])) .rail-ico { color: var(--state-running); }
@@ -1289,6 +1290,17 @@ main {
   min-height: 0;
 }
 
+/* Phone: every main view shares one gutter (STD-07 R1), so panels keep the
+   same left and right edge from view to view. The shell sets the horizontal
+   padding (the .view-tabs strip below reads the same variable); each view
+   keeps its own vertical padding. The value is the page
+   padding of the approved small-viewport board (compact-viewports spec,
+   "Board padding"). */
+@media (max-width: 760px) {
+  :root { --phone-gutter: var(--space-8); }
+  .shell main { padding-inline: var(--phone-gutter); }
+}
+
 /* `main` has an author display rule, so make the Automation and Jobs subviews'
    HTML hidden state win at every breakpoint (including the compact
    `main { ... !important }` layout below).  The router owns which
@@ -1363,11 +1375,13 @@ main {
 }
 
 /* A view's secondary tabs (Incidents | Events | Errors, Pipeline | Tools)
-   sit above its panels, aligned with the <main> they switch. */
+   sit above its panels, aligned with the <main> they switch. The inline
+   padding reads --phone-gutter at phone width (defined above), so the strip
+   keeps the panels' edge instead of the desktop 20px inset. */
 .view-tabs {
   max-width: 1800px;
   margin: 0 auto;
-  padding: var(--space-12) var(--space-20) 0;
+  padding: var(--space-12) var(--phone-gutter, var(--space-20)) 0;
   border-bottom: none;
 }
 .view-tabs[hidden] { display: none; }

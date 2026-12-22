@@ -8,7 +8,7 @@ last_validated: 2026-11-04
 status: Draft
 feature: auto-concurrency
 doc_role: design
-summary: Proposed mechanism for predictive admission — per-task CPU and memory sampling from Linux worker scopes and the macOS process tree, resource profiles per workspace, work class and complexity, a host-wide load forecast with admission reservations, gap-fit admission under the existing throttle, and a shadow-first rollout.
+summary: Shipped mechanism for predictive admission — per-task CPU and memory sampling from Linux worker scopes and the macOS process tree, resource profiles per workspace, work class and complexity, a host-wide load forecast with admission reservations, gap-fit admission under the existing throttle, and a shadow-first rollout.
 tags: [auto-concurrency, drain, capacity, admission]
 paths: ["crates/orbit-core/src/app/run/pipeline/worker/scope.rs", "crates/orbit-core/src/app/run/pipeline/worker/usage/sampler.rs", "crates/orbit-core/src/app/run/pipeline/worker/class_capture.rs", "crates/orbit-core/src/unit/admission/auto_admission.rs", "crates/orbit-core/src/unit/admission/gap_fit.rs", "crates/orbit-core/src/unit/workspace_auto/classify/**", "crates/orbit-core/src/unit/workspace_auto/limiter.rs", "crates/orbit-core/src/unit/pull_drain/refill/**", "crates/orbit-runtime/src/host/resource/**", "crates/orbit-store/src/repository/admission_load.rs", "crates/orbit-config/src/registry/settings/machine.rs", "crates/orbit-core/src/unit/distributed/work_fit.rs", "crates/orbit-store/src/contract/task/coordination/admission.rs"]
 related_features: [auto-concurrency, distributed-drain]
@@ -17,7 +17,7 @@ related_artifacts: [ORB-15757, ORB-15774]
 
 # Auto-concurrency — Design
 
-> **Status: Draft proposal; rollout steps 1 (Record, §2) and 2 (Profiles
+> **Status: Shipped design; rollout steps 1 (Record, §2) and 2 (Profiles
 > report, §3) are implemented, and so are the load forecast (§4), the host
 > admission lock (§5.2), local-drain steps 3 and 4 (Shadow and Enforce),
 > and pull-drain admission (§6). Local drains implement gap fit (§5.1) and
@@ -32,7 +32,7 @@ related_artifacts: [ORB-15757, ORB-15774]
 > The per-drain mode controls of §7 are implemented. The dashboard Drain card
 > shows that recorded forecast; its curves against measured load remain proposed.
 
-This doc covers what admission does today (§1) and the proposal:
+This doc covers what admission does today (§1) and the shipped mechanism:
 
 - sampling each task's resource use (§2);
 - profiles (§3) and the load forecast (§4);
@@ -530,10 +530,11 @@ For each minute `m` since admission, the profile holds:
 | `mem(m)` | 90th-percentile memory at `m`, over the deliveries alive at `m` |
 | `mem_mean(m)`, `mem_sd(m)` | mean and standard deviation of that memory |
 
-CPU uses the mean and memory a high percentile because the costs differ. Too
-much CPU only slows everyone down. Too much memory kills a process. The
-memory mean and spread let the forecast sum several deliveries' memory as a
-quantile of the sum (§4.1) rather than adding their percentiles.
+CPU uses the mean and memory uses a bounded estimate because the costs
+differ. Too much CPU only slows everyone down. Too much memory kills a
+process. The memory mean and spread give a normal-model estimate of summed
+memory, clamped between the maximum and sum of survival-weighted profile p90s
+(§4.1), rather than adding percentiles.
 
 `alive` gives the duration distribution. The candidate's **horizon** `H` is
 the minute at which `alive` falls below 0.1, the 90th-percentile duration,
@@ -545,7 +546,13 @@ Implemented in `runtime/host/resource/profile/` (`build.rs`, `lookup.rs`,
 
 - **Delivery.** The runs of one task sharing one `delivery_admitted_at`. Its
   series sums their minutes, each placed at its whole minutes since that
-  admission, and it is alive until its last run's `finished_at`. A delivery
+  admission, and it is alive until its last run's `finished_at`.
+  Per-delivery minute arrays (`cpu`, `memory`), `ProfileDelivery.minutes`,
+  and the profile's `series` are capped at `horizon_cap_minutes + 1` points
+  (`0..=horizon_cap_minutes`): only sample minutes beyond the cap (offset
+  greater than `horizon_cap_minutes`) are discarded, and `ran` is clamped
+  to `horizon_cap_minutes + 1` minutes, so `alive` remains accurate through
+  the capped horizon. A delivery
   with a resumed run, a live run, or a run whose `job_runs` row is gone is
   left out.
 - **Spread.** Each minute also keeps the standard deviation of CPU and memory
@@ -553,7 +560,9 @@ Implemented in `runtime/host/resource/profile/` (`build.rs`, `lookup.rs`,
   over the summed mean before the horizon, for CPU and memory: near 0 means
   the deliveries agree, near 1 or above that one minute's mean says little.
 - **Per-delivery peaks.** Each delivery's peak is its highest single minute
-  of cores and of memory, over its whole series. The profile reports the
+  of cores and of memory, over its whole series — itself capped at
+  `horizon_cap_minutes + 1` points (`0..=horizon_cap_minutes`), so minutes
+  beyond the cap contribute to no peak. The profile reports the
   nearest-rank p50 and p90 of those peaks as `delivery_peak_cpu` and
   `delivery_peak_memory_bytes` (`{p50, p90}`). Nearest rank is the
   `ceil(n · p)`-th smallest value, the same rule as a minute's memory
@@ -655,9 +664,9 @@ F(t) = B + Σ over running deliveries i of P_i(a_i + t) · alive_i(a_i + t) / al
   it was written, and is priced like a running delivery of that age, so a
   reservation a pass keeps does not restart at minute 0. A task holds one
   reservation (§5.2).
-- **Memory sums as a quantile.** For memory, the sum over profiled
-  deliveries and reservations is a high quantile of their summed memory, not
-  the sum of their 90th percentiles (§4.1).
+- **Memory sums use a bounded estimate.** For memory, a normal-model estimate
+  of the profiled deliveries and reservations is clamped between the largest
+  and sum of their survival-weighted profile p90s (§4.1).
 
 Implemented in `runtime/host/resource/forecast/` (`build.rs`, `host_load.rs`,
 `memory.rs`) and built only under the host admission lock (§5.2):
@@ -746,26 +755,29 @@ deliveries' memory as independent, their sum is about normal, and
 F_mem(t) = B + held flat + clamp(Σ μ_i + z · sqrt(Σ v_i), max p_i, Σ p_i)
 ```
 
-with `z = 1.645`, the sum's 95th percentile, in whole bytes. The clamp keeps
-one delivery at exactly its 90th-percentile profile value, never puts `N`
-deliveries below the largest of them, and never forecasts more than the sum
-of percentiles did. The baseline and deliveries held at their measured use
-stay exact. A pending pull counts, at each minute, the alternative with the
-most `p_i` as one delivery (§5.2).
+with `z = 1.645`, the normal-model p95 estimate of the sum before clamping,
+in whole bytes. Each `p_i = mem_i · s_i` is a survival-weighted profile p90,
+so the clamp bounds the estimate by `max p_i` and `Σ p_i`. With one profiled
+delivery it returns `mem_i · s_i`, below the unweighted profile p90 whenever
+`s_i < 1`. The baseline and deliveries held at their measured use are flat
+bytes added after the clamp. A pending pull counts, at each minute, the
+alternative with the most `p_i` as one delivery (§5.2).
 
 **Why memory stays more conservative than CPU.** CPU sums each delivery's
-mean, `Σ cpu_i · s_i`: an over-forecast only slows everyone down. Memory sums
-to a high quantile, at least the largest single delivery's 90th percentile,
-because too much memory kills a process. The quantile sits `z` standard
-deviations of the sum above its mean, so wider profiles forecast more, and
-the term `s_i · (1 − s_i) · mem_mean_i²` adds the chance that a delivery
-expected to have finished is still running.
+mean, `Σ cpu_i · s_i`: an over-forecast only slows everyone down. Memory
+clamps its normal-model estimate between the largest survival-weighted profile
+p90 and the sum of those p90s because too much memory kills a process. Before
+the clamp, the estimate sits `z` standard deviations of the sum above its
+mean, so wider profiles forecast more, and the term
+`s_i · (1 − s_i) · mem_mean_i²` adds the chance that a delivery expected
+to have finished is still running.
 
 **Evaluation.** Chosen by replaying the recorded forecast/actual pairs of
 dk-server-1's store (`orbit run profiles --accuracy`) on 2026-10-17: each
 recorded point kept its baseline and other terms, and the sum of the
-replayed profiled deliveries' percentiles was swapped for the quantile. The
-replay rebuilt profiles from the deliveries finished before each forecast
+replayed profiled deliveries' percentiles was swapped for the clamped
+normal-model estimate. The replay rebuilt profiles from the deliveries
+finished before each forecast
 and reconstructed the recorded forecasts with a median residual of
 −0.09 GiB. In the enforce cohort, the only one with two or more profiled
 deliveries in a forecast, the +5m mean memory over-forecast fell from
@@ -791,7 +803,7 @@ from comparative replay.
 For the 23 preserved rows, the scratch replay rebuilt profiles using only
 deliveries finished **before** each forecast, with the existing 30-day,
 last-50 window, 10-delivery fallback threshold, minute aggregation,
-conditional survival and §4.1 memory quantile. It retained the saved
+conditional survival and §4.1 bounded memory estimate. It retained the saved
 baseline and flat terms. Median signed and absolute reconstruction
 residuals were **0 cores and 0 GiB at every offset** (maximum absolute
 CPU residual below `2e-15` cores; memory exactly equal). Reserved-task
@@ -981,10 +993,10 @@ every `t` in `0 … H_c`:
 
 ```
 F_cpu(t) + P_c.cpu(t) · alive_c(t) ≤ admit_cpu_percent    × host cores
-F_mem(t) with P_c in its summed quantile ≤ 75%                 × host memory
+F_mem(t) with P_c added under §4.1's bounded estimate ≤ 75%    × host memory
 ```
 
-The candidate joins the memory quantile of §4.1 as one more delivery with
+The candidate joins §4.1's bounded estimate as one more delivery with
 `s_c = alive_c(t)`; alone, it is `P_c.mem(t) · alive_c(t)`.
 
 When a candidate is admitted, its profile is added to `F` before the next
@@ -1104,7 +1116,7 @@ over `Tx::admission_load()`:
   in its final admissible set under one `pending:<request_id>` key. Its CPU
   contribution is the maximum at each minute across those alternatives, and
   its memory the alternative with the most 90th-percentile memory at that
-  minute, counted as one delivery in the quantile (§4.1), not their sum:
+  minute, counted as one delivery in §4.1's bounded estimate, not their sum:
   exactly one task can be granted. This covers different CPU and memory
   peaks without assuming one profile dominates both.
 - **One reservation per task.** Writing a decision's reservations replaces
@@ -1267,15 +1279,15 @@ Limitations:
 
 ## 7. Surfaces and configuration
 
-| Surface | Proposed change |
+| Surface | Shipped change |
 |---|---|
 | Machine config | Host defaults in `[machine.auto_concurrency]`, registered in `crates/orbit-config/src/registry/settings/table/` (cross-field checks in `crates/orbit-config/src/registry/settings/machine.rs` and `crates/orbit-config/src/registry/settings/snapshot.rs`): `mode` (`off` / `shadow` / `enforce`, default `off`), `admit_cpu_percent` (90, forecast utilization as a percentage of host cores), `min_profile_deliveries` (10). [ORB-22808] fixed the rest at their former defaults: forecast non-reclaimable memory at most 75% of host memory, a 50-delivery profile window, a 120-minute horizon, a 30-minute head wait and 20 stuck passes (§5.3); `admit_memory_percent`, `profile_window`, `horizon_cap_minutes`, `head_max_wait_minutes` and `head_stuck_passes` were deprecated and ignored until 2026-12-08 and are now ordinary unknown settings. The 75% memory limit stays below the global `workflow.resource_throttle.memory_high_percent`; CPU utilization is not compared with the throttle's CPU percentage because the default Linux throttle CPU source is load-based and can exceed 100%. `workflow.resource_throttle.cpu_source = "utilization"` selects busy tick accounting for the throttle with independent high/resume marks. |
 | `drain_last_pass` | Implemented for local drains (§5.1): an `admission_forecast` block with the peak forecast over the horizon, admitted and skipped candidates with the failing minute and resource and their profile source, and whether the head is being protected, with its miss and, once protected, its stall (§5.3) |
-| `drain_pass_counters` | Implemented for local and pull drains: cumulative per-drain counters on the run state that say why each admission pass admitted nothing. Every counted pass adds one to `passes` and to exactly one of `outcomes`, the first that applies. A local pass is `admitted` (it started work), `held` (an operator stop or a scheduled host shutdown), `throttle` (host pressure), `no_candidate` (an empty or wholly excluded backlog), `ceiling_full` (no free slot; no forecast is built or recorded), `gap_fit_held` (enforce gap fit held every candidate) or `deferred` (every candidate deferred on a lock or footprint); a pass deferred because the store was locked (`lock_busy`) is `failed`. A pull pass with its admission window open is `admitted`, `failed` (the pass errored), `held` (the reason it sent no request: the failure breaker's `pass_failures`, a refusal code such as `circuit_open`, `admissions_stopped` for an observed stop/cancel, or `reconciliation_held` for another pending reconciliation), `throttle`, `gap_fit_held` (`forecast_no_headroom`, judged before a slot is allocated or when a carried request or claim cannot reacquire forecast capacity), `ceiling_full` or `no_candidate` (the owner answered idle); settle-only, cancelling and protocol-skew passes are not counted. `held_by_reason` and `throttle_by_resource` (`cpu`, `memory`, `io`, `disk`) split those two outcomes; `waiting_by_reason` counts the passes in which at least one task waited for a reason (a backlog exclusion, a deferral, `gap_fit`, or an idle owner's reasons), so its entries overlap. `since` and `last_counted_at` bound the counted passes. Resume copies the checkpoint, so the counters cover the drain's whole lineage. |
+| `drain_pass_counters` | Implemented for local and pull drains: cumulative per-drain counters on the run state that say why each admission pass admitted nothing. Every counted pass adds one to `passes` and to exactly one of `outcomes`, the first that applies. A local pass is `admitted` (it started work), `held` (an operator stop or a scheduled host shutdown), `throttle` (host pressure), `no_candidate` (an empty or wholly excluded backlog), `ceiling_full` (no free slot; no forecast is built or recorded), `gap_fit_held` (enforce gap fit held every candidate) or `deferred` (every candidate deferred on a lock or footprint); a pass deferred because the store was locked (`lock_busy`) is `failed`. A pull pass with its admission window open takes the first outcome that applies in this precedence: `admitted` -> `failed` (the pass errored) -> `held` (the failure breaker's `pass_failures` or a non-forecast refusal code such as `circuit_open`) -> `throttle` -> `gap_fit_held` (`forecast_no_headroom`, judged before a slot is allocated or when a carried request or claim cannot reacquire forecast capacity) -> `ceiling_full` -> `no_candidate` (the owner answered idle) -> `held` (`admissions_stopped` for an observed stop/cancel, then `reconciliation_held` for another pending reconciliation); settle-only, cancelling and protocol-skew passes are not counted. `held_by_reason` and `throttle_by_resource` (`cpu`, `memory`, `io`, `disk`) split those two outcomes; `waiting_by_reason` counts the passes in which at least one task waited for a reason (a backlog exclusion, a deferral, `gap_fit`, or an idle owner's reasons), so its entries overlap. `since` and `last_counted_at` bound the counted passes. Resume copies the checkpoint, so the counters cover the drain's whole lineage. |
 | `orbit run show` | Implemented: an `Admission:` line from the recorded pass, e.g. `forecast — skipped heavy candidate (cpu 94% at +6m)`, with candidate titles, shadow decisions labelled hypothetical, and a protected head named by the starvation guard; a `Stuck head:` line while that head is stuck (§5.3). After an idle pass, it names the last built forecast's timestamp, decisions and peaks, and says the current pass built none. JSON preserves `pipeline_state.drain_last_pass.admission_forecast` and retains built history in `pipeline_state.drain_last_forecast`. The Auto-concurrency section adds an `Admission passes:` line from `drain_pass_counters`, e.g. `12 passes since 2026-10-18 07:00Z: ceiling_full 7 (58%), admitted 3 (25%), held 2 (17%); held by circuit_open 2; waiting: context_lock_conflict in 9 (75%)`, and JSON carries `pipeline_state.drain_pass_counters`. |
 | `orbit run readiness` | Implemented: the last pass's host forecast peaks, headroom below the current admission thresholds, each judged candidate's profile source and wait, and a stuck head (§5.3). JSON adds `capacity.admission_forecast` and `tasks[].admission_forecast` for the current pass, plus `capacity.last_admission_forecast` for retained built history. Idle passes show that history without changing eligibility; without either recorded block, output is unchanged. See [observing admission](../../config/02-machine.md#observe-forecast-admission). |
 | `orbit run profiles` | Implemented: the profiles per workspace, work class and complexity: deliveries (sparse below `min_profile_deliveries`), horizon, peak CPU and memory and when they occur, the nearest-rank p50 and p90 of each delivery's single-minute peak CPU and memory (CPU_P50, CPU_P90, MEM_P50, MEM_P90; these stay high when peaks fall in different minutes, unlike the mean-series peak, and a sparse profile still shows them; §3.3), and the CPU and memory spread. Flags no-diff profiles with build-like load and names the deliveries behind each flag (§3.2). `--json` includes `delivery_peak_cpu` and `delivery_peak_memory_bytes` (`p50`, `p90`) with the full series |
-| `orbit run profiles --accuracy` | Implemented (§8.1): composable forecast-time `--since`, exact `--drain` and recorded `--mode` cohorts; mature measured pairs, pending and missing counts per offset, with missing split into unsampled (no delivery live), partial (a delivery overlapped the minute but none saw it whole) and gap (a delivery ran for the whole minute and wrote no host row); shadow decisions and enforce admissions, gap-fit holds and pull holds per drain; each drain's limiter shares from `drain_pass_counters`. `--json` includes the effective selection, raw pairs and `limiters` |
+| `orbit run profiles --accuracy` | Implemented (§8.1): composable forecast-time `--since`, exact `--drain` and recorded `--mode` cohorts; mature measured pairs, pending and missing counts per offset, with missing split into unsampled (no delivery live), partial (a delivery overlapped the minute but none saw it whole) and gap (a delivery ran for the whole minute and wrote no host row); shadow decisions and enforce admissions, gap-fit holds and pull holds per drain; each drain's limiter shares from `drain_pass_counters`. `--json` includes the effective selection, raw pairs and `limiters`. Default `--accuracy` text output prints the 7-column summary (`OFFSET`, `PAIRS`, `CPU_MEAN_ERR (cores)`, `CPU_MAE (cores)`, `CPU_UNDER (%)`, `MEM_MEAN_ERR (GiB)`, `MEM_UNDER (%)`); maturity breakdowns (`PENDING`, `MISSING`, `UNSAMPLED`, `PARTIAL`, `GAP`), `MEM_MAE`, worst misses and `ATTR_*` columns require `--wide` |
 | Per-drain mode | Implemented for local drains: CLI `--auto-concurrency off|shadow|enforce`, registered MCP `orbit.workflow` action `auto` start `auto_concurrency`, and dashboard HTTP start `auto_concurrency` all use Core submission. At durable admission, `input.auto_concurrency_source` records explicit or configured mode. Explicit overrides survive resume/restart; configured local and pull drains follow the host mode on the next admission pass. Each pass snapshots `[machine.auto_concurrency]` and effective `workflow.provider_limit_*` policy, with global/workspace config mtimes caching resolution. Changes to mode, thresholds, profile bounds or provider overrides need no restart. Invalid config warns and retains both last-known-good policies until a valid edit. Running leaves continue. Throttle, ceilings and accuracy lineage retain their existing behavior. Stop/resize and explicit pull overrides are refused before effects. |
 | Dashboard | Implemented: the Start card offers no per-window admission-mode picker and sends no mode override, so admission uses the host-configured mode. Its receipt shows the durable effective mode; the live window shows its current effective mode. Explicit overrides remain supported by the CLI, MCP and HTTP start interfaces described above. The Tasks-dock Drain card shows the recorded forecast from readiness as compact peak meters against the current admit thresholds, with its time and mode; timing, amount and headroom stay in each peak row's tooltip, while the first-hour sparkline is hidden in the dock and the meter is shown whether or not `series` is recorded. A live built forecast shows its current-pass decisions in present tense (`Admitted`, `Held`, `Starvation guard protects`; shadow `Would admit` and `Would hold`, labelled hypothetical). A retained forecast is shown as **Last forecast** history with time, mode and peaks only and no decision list: no window-ended note when that drain has ended and shared occupancy (`active_leaf_runs`) is zero; `window ended · other work running` when it is above zero, and `window ended` when it is unknown. A pass with no current decisions and no retained history says `no forecast this pass`; when a retained forecast exists and the current pass decided nothing, the retained block stands alone with no heading, while current-pass decisions, when present, appear under that heading above the retained block. The persisted `task_statuses` and `series` fields still exist on the recorded forecast even though the retained dock summary does not list them. Analytics › Resources (`GET /api/resource-profiles`) charts the selected workspace's profiles on the host per work class, complexities overlaid: mean CPU with a ±1 sd band, p90 and mean memory and the alive share against minutes since admission, in cores and GiB or percent of host with the admit thresholds ([user interface](../user-interface/2_design.md#5b-analytics--resources)). Its history selector counts deliveries, never days: admission's fixed 50-delivery `profile_window` default, the last 200, or **Last 1,000** retained completed deliveries per kind (`?last=<n>|all`, 1 to 1,000; `all` is a compatibility alias for 1,000, not all retained history), each profile naming its delivery count and its crew models (`crews`: each model's share of the window and the size of its own crew profile). The API discloses the effective per-key `delivery_limit` and selectable `max_last` (1,000); admission itself always uses the fixed 50-delivery default window, while `?last=` only widens the charted history to an explicit 1–1,000 selection. Forecast curves against measured load with running tasks stacked remain future work. |
 
@@ -1394,8 +1406,11 @@ Implemented for local and pull drains, with local passes in `workspace_auto/clas
   not cover it. A live delivery in a paired or still-pending minute does
   not move that point. Per offset, paired + pending + missing equals the
   selected recorded point count; the compatible `unmeasured` field is
-  pending + missing. Text keeps `PAIRS`, `PENDING`, `MISSING` and the error
-  columns, and adds `UNSAMPLED`, `PARTIAL` and `GAP`. JSON adds `unsampled`,
+  pending + missing. Default text prints only the 7-column summary (`OFFSET`, `PAIRS`,
+  `CPU_MEAN_ERR (cores)`, `CPU_MAE (cores)`, `CPU_UNDER (%)`,
+  `MEM_MEAN_ERR (GiB)`, `MEM_UNDER (%)`), with no maturity breakdown;
+  `--wide` text keeps `PAIRS`, `PENDING`, `MISSING` and the error columns,
+  and adds `UNSAMPLED`, `PARTIAL` and `GAP`. JSON adds `unsampled`,
   `partial` and `gap`.
   A completed minute with a row is usable regardless of sample count; this
   report does not certify sampling completeness.
@@ -1403,15 +1418,17 @@ Implemented for local and pull drains, with local passes in `workspace_auto/clas
   and mean absolute error (MAE) of forecast minus measured, the share of pairs
   under-forecast, and the worst miss with its minute and drain. Existing
   `cpu` and `memory` JSON summaries and text columns remain raw comparisons
-  with the whole host, including load admitted after the forecast. Text
-  also shows raw `CPU_MAE` and `MEM_MAE`.
+  with the whole host, including load admitted after the forecast.
+  Default summary text shows raw `CPU_MAE`; raw `MEM_MAE` and the
+  worst-miss (`CPU_WORST`, `MEM_WORST`) columns appear only with `--wide`.
 - **Attributed errors** compare the same forecast with its saved baseline
   plus only the covered deliveries' measured `run_resource_minutes` load.
   Later admissions and changes to non-delivery host load are excluded.
   JSON adds `attributed_cpu` and `attributed_memory`, with `mean_error`,
-  `mean_absolute_error`, `under_rate` and `worst_miss`; text adds
-  `ATTR_CPU_MEAN_ERR`, `ATTR_CPU_MAE`, `ATTR_CPU_UNDER`, `ATTR_CPU_WORST`
-  and the corresponding `ATTR_MEM_*` columns beside the raw columns.
+  `mean_absolute_error`, `under_rate` and `worst_miss`; `--wide` text adds
+  `ATTR_PAIRS`, `ATTR_CPU_MEAN_ERR`, `ATTR_CPU_MAE`, `ATTR_CPU_UNDER`,
+  `ATTR_CPU_WORST` and the corresponding `ATTR_MEM_*` columns beside the
+  raw columns. Default summary text omits the `ATTR_*` columns.
   `attributed_paired` / `ATTR_PAIRS` counts only mature host pairs whose
   forecast has all three attribution fields; legacy rows still form raw
   pairs but contribute no attributed errors. No attributed pairs means null
@@ -1498,15 +1515,16 @@ Implemented for local and pull drains, with local passes in `workspace_auto/clas
 - **Averaging blurs spikes.** Tasks of one class and complexity differ in
   length, so the validation build lands at different minutes. A per-minute average of
   misaligned spikes is a lower, wider hump. The forecast then underestimates
-  peaks and overestimates how long moderate load lasts. The high quantile
-  for memory and the throttle backstop absorb part of this. Profiles aligned
+  peaks and overestimates how long moderate load lasts. The bounded memory
+  estimate and throttle backstop absorb part of this. Profiles aligned
   to pipeline steps instead of minutes would fix it
   ([3_vision.md §1](./3_vision.md#1-open-questions), question 1). The
   profiles report in step 2 shows how bad it is before anything enforces.
-- **Summed memory assumes independence.** The quantile of §4.1 treats
-  deliveries' memory as independent. Deliveries that peak together, such as
+- **Summed memory assumes independence.** The normal-model estimate in §4.1
+  assumes deliveries' memory is independent. Deliveries that peak together, such as
   validation builds started in the same minute, can exceed it; the floor at
-  the largest single percentile and the throttle backstop bound the miss.
+  the largest survival-weighted profile p90 and the throttle backstop bound
+  the miss.
 - **Labels are coarse.** Complexity is set at filing or by the task pilot,
   and is sometimes wrong. A code change filed without its real size, or a
   task that writes code while tagged `no-diff-expected`, carries the wrong

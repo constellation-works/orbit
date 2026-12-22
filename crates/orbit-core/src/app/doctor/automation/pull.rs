@@ -2,9 +2,15 @@
 //! drifted from the owner's, and follower settlements not yet delivered.
 
 use crate::app::doctor::*;
+use crate::app::run::JobRunListParams;
+use crate::app::run::PULL_DRAIN_JOB;
+use crate::app::run::list_job_runs_observed;
+use crate::app::run::read_run_state;
 use crate::runtime::Host;
 use crate::runtime::Stored;
 use crate::unit::distributed::PendingPullSettlements;
+use crate::unit::distributed::pull_gate_drift;
+use crate::unit::pull_drain::pending_pull_settlements;
 
 /// The settle-only pass that delivers waiting pull settlements.
 const SETTLE_COMMAND: &str = "orbit run auto --stop";
@@ -40,10 +46,10 @@ pub(in crate::app::doctor) fn doctor_check_pull_protocol(runtime: &Host) -> Work
         // [ORB-25811] Observed, not reconciled: a reconciling list finalizes a
         // stale pull drain and releases its reservations on any runtime that is
         // not write-free, including a same-generation read-only one.
-        let runs = crate::app::run::list_job_runs_observed(
+        let runs = list_job_runs_observed(
             runtime,
-            crate::app::run::JobRunListParams {
-                job_id: Some(crate::app::run::PULL_DRAIN_JOB.to_string()),
+            JobRunListParams {
+                job_id: Some(PULL_DRAIN_JOB.to_string()),
                 limit: Some(1),
                 ..Default::default()
             },
@@ -51,7 +57,7 @@ pub(in crate::app::doctor) fn doctor_check_pull_protocol(runtime: &Host) -> Work
         let Some(run) = runs.first() else {
             return Ok(None);
         };
-        let state = crate::app::run::read_run_state(runtime.stored(), &run.run_id)?;
+        let state = read_run_state(runtime.stored(), &run.run_id)?;
         let pass = state
             .as_ref()
             .and_then(|state| state.pull_drain.drain_last_pass.as_ref());
@@ -91,10 +97,10 @@ pub(in crate::app::doctor) fn doctor_check_pull_gates(runtime: &Host) -> Workspa
     const CHECK: &str = "pull-gates";
     let inspect = || -> Result<Option<Option<String>>, OrbitError> {
         // [ORB-25811] Observed, not reconciled; see `doctor_check_pull_protocol`.
-        let runs = crate::app::run::list_job_runs_observed(
+        let runs = list_job_runs_observed(
             runtime,
-            crate::app::run::JobRunListParams {
-                job_id: Some(crate::app::run::PULL_DRAIN_JOB.to_string()),
+            JobRunListParams {
+                job_id: Some(PULL_DRAIN_JOB.to_string()),
                 limit: Some(1),
                 ..Default::default()
             },
@@ -102,7 +108,7 @@ pub(in crate::app::doctor) fn doctor_check_pull_gates(runtime: &Host) -> Workspa
         let Some(run) = runs.first() else {
             return Ok(None);
         };
-        crate::unit::distributed::pull_gate_drift(runtime.stored(), &run.run_id).map(Some)
+        pull_gate_drift(runtime.stored(), &run.run_id).map(Some)
     };
     match inspect() {
         Ok(None) => check(
@@ -141,10 +147,7 @@ pub(in crate::app::doctor) fn doctor_check_pull_gates(runtime: &Host) -> Workspa
 pub(in crate::app::doctor) fn doctor_check_pull_settlements(
     runtime: &Stored,
 ) -> WorkspaceDoctorResult {
-    let row = pull_settlements_finding(
-        crate::unit::pull_drain::pending_pull_settlements(runtime),
-        chrono::Utc::now(),
-    );
+    let row = pull_settlements_finding(pending_pull_settlements(runtime), chrono::Utc::now());
     let names_stop = row
         .remediation
         .as_deref()
@@ -201,7 +204,7 @@ fn pull_settlements_finding(
 }
 
 /// Coarse age for a diagnostic line: the two most significant units.
-pub(super) fn format_age(age: chrono::Duration) -> String {
+pub(in crate::app::doctor) fn format_age(age: chrono::Duration) -> String {
     let seconds = age.num_seconds().max(0);
     let (days, hours, minutes) = (
         seconds / 86_400,

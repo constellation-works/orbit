@@ -1,5 +1,10 @@
 # Tools: task-pilot dependencies and warnings
 
+## Contents
+
+- [Task-pilot dependencies and retries](#task-pilot-dependencies-and-retries)
+- [Pilot-warning triage](#pilot-warning-triage)
+
 ## Task-pilot dependencies and retries
 
 A task's `dependencies` may name a task in another workspace registered on
@@ -18,15 +23,20 @@ applied results: the pipeline guard passes a partially applied apply as
 held, and only the failed task is held.
 
 Standalone scheduled discovery also
-holds failed stale repilots for proposed and backlog tasks. A later description
-or acceptance-criteria edit, a person's or agent session's `context_files` edit,
-or an explicit repilot request, can retry; provider outages and missing
-inspection crews do not create this task-dependent hold.
+holds failed stale repilots for proposed and backlog tasks whose feasibility
+rules or certified requirements changed. A selector-only repilot that fails on a
+task-dependent outcome records no hold, and scheduled discovery selects the task
+again while its warning or admission hold stands.
+
+A later description or acceptance-criteria edit, a person's or agent session's
+`context_files` edit, or an explicit repilot request, can retry; provider outages
+and missing inspection crews do not create this task-dependent hold.
 
 A person's or agent session's `context_files` edit on a proposed or backlog task
-whose latest assessment holds a warning or an admission hold also queues a fresh
-automatic pilot through the task-pilot routine, so an operator repilot is not
-needed while the routine picks the task up.
+whose latest assessment holds a warning or an admission hold makes the task due
+for a fresh pilot through an enabled task-pilot routine, subject to its eligibility
+and execution holds. Zero-input preparation also selects it. A selector edit on a
+clean assessment does not queue a pilot.
 
 When automatic reassessment does not run, request one with `orbit.task.recover`
 action `repilot` (from an agent session, raise it as an `orbit` act via

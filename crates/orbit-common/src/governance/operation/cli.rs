@@ -47,6 +47,23 @@ impl CliArgKind {
             multiple: false,
         }
     }
+
+    /// A `--<long>` flag with hidden `aliases` still accepted by the parser,
+    /// and no delimiter. Use it to rename a flag without breaking scripts.
+    pub const fn flag_with_aliases(
+        long: &'static str,
+        aliases: &'static [&'static str],
+        value_name: Option<&'static str>,
+    ) -> Self {
+        CliArgKind::Flag {
+            long,
+            delimiter: None,
+            aliases,
+            visible_aliases: &[],
+            value_name,
+            multiple: false,
+        }
+    }
 }
 
 /// One subcommand of a [`CliArgKind::Actions`] selector

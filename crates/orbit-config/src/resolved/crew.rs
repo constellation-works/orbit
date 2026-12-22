@@ -80,6 +80,55 @@ impl IgnoredCrewProperty {
     }
 }
 
+/// A required `[crews.<name>].model` value rejected by its provider.
+///
+/// Loading still succeeds so unrelated commands and task writes on other crews
+/// keep working. `orbit config set` refuses to persist the value,
+/// `orbit doctor` reports it as a warning, and dispatch on that crew fails
+/// closed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InvalidCrewModel {
+    /// Home-redacted path of the config file that supplied the model.
+    pub config: String,
+    /// Crew table name (`[crews.<name>]`).
+    pub crew: String,
+    /// Offending raw model value.
+    pub model: String,
+    /// Provider-specific refusal message, reused when `orbit config set` or
+    /// dispatch on that crew refuses the value.
+    pub error_message: String,
+}
+
+impl InvalidCrewModel {
+    /// Dotted `crews.<name>.model` key this warning belongs to.
+    pub fn config_key(&self) -> String {
+        format!("crews.{}.model", self.crew)
+    }
+
+    /// Operator-facing warning line for doctor / config surfaces.
+    pub fn warning_message(&self) -> String {
+        format!(
+            "invalid [crews.{}].model = '{}' in {}; dispatch on this crew is refused ({})",
+            self.crew, self.model, self.config, self.error_message
+        )
+    }
+
+    /// Corrective edit naming the file and key.
+    pub fn remediation(&self) -> String {
+        format!(
+            "Edit {}: set [crews.{}].model to a model slug accepted by its provider.",
+            self.config, self.crew
+        )
+    }
+}
+
+/// Non-fatal crew diagnostics collected during config admission.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct CrewDiagnostics {
+    pub(crate) ignored_properties: Vec<IgnoredCrewProperty>,
+    pub(crate) invalid_models: Vec<InvalidCrewModel>,
+}
+
 /// `workflow.default_crew` naming a disabled crew. Loading still succeeds —
 /// unrelated commands keep working — but dispatch on that lane refuses, so
 /// `orbit doctor` reports it ahead of time.
@@ -199,7 +248,7 @@ pub(crate) fn crews_from_raw(
     raw: Option<&BTreeMap<String, RawCrewEntry>>,
     config_path: &Path,
     crew_field_path: &dyn Fn(&str, &str) -> PathBuf,
-) -> Result<(BTreeMap<String, Crew>, Vec<IgnoredCrewProperty>), OrbitError> {
+) -> Result<(BTreeMap<String, Crew>, CrewDiagnostics), OrbitError> {
     crews_from_raw_filtered(raw, config_path, crew_field_path, None)
 }
 
@@ -212,12 +261,12 @@ pub(crate) fn crews_from_raw_filtered(
     config_path: &Path,
     crew_field_path: &dyn Fn(&str, &str) -> PathBuf,
     selected: Option<&BTreeSet<&str>>,
-) -> Result<(BTreeMap<String, Crew>, Vec<IgnoredCrewProperty>), OrbitError> {
+) -> Result<(BTreeMap<String, Crew>, CrewDiagnostics), OrbitError> {
     let Some(raw_crews) = raw else {
-        return Ok((builtin_default_crews(), Vec::new()));
+        return Ok((builtin_default_crews(), CrewDiagnostics::default()));
     };
     let mut crews = BTreeMap::new();
-    let mut ignored = Vec::new();
+    let mut diagnostics = CrewDiagnostics::default();
     let mut human_tables = 0;
     let mut agent_tables = 0;
     for (name, entry) in raw_crews {
@@ -232,7 +281,12 @@ pub(crate) fn crews_from_raw_filtered(
         }
         let crew = Crew {
             name: trimmed.to_string(),
-            assignment: crew_assignment_from_raw(trimmed, entry, crew_field_path, &mut ignored)?,
+            assignment: crew_assignment_from_raw(
+                trimmed,
+                entry,
+                crew_field_path,
+                &mut diagnostics,
+            )?,
             description: normalized_crew_description(entry.description.as_deref()),
             tags: normalized_crew_tags(&entry.tags),
             enabled: entry.enabled.unwrap_or(true),
@@ -249,9 +303,9 @@ pub(crate) fn crews_from_raw_filtered(
     // human crews keeps the built-in agent crews, as an absent table does, so
     // `orbit init` seeding the operator's crew never empties the registry.
     if agent_tables == 0 && human_tables > 0 {
-        return Ok((builtin_default_crews(), ignored));
+        return Ok((builtin_default_crews(), diagnostics));
     }
-    Ok((crews, ignored))
+    Ok((crews, diagnostics))
 }
 
 /// The `[crews.<name>] kind = "human"` tables, admitted. A human crew sets
@@ -437,15 +491,32 @@ fn crew_assignment_from_raw(
     crew: &str,
     raw: &RawCrewEntry,
     crew_field_path: &dyn Fn(&str, &str) -> PathBuf,
-    ignored: &mut Vec<IgnoredCrewProperty>,
+    diagnostics: &mut CrewDiagnostics,
 ) -> Result<CrewAssignment, OrbitError> {
     reject_retired_crew_backend(crew, raw.backend.as_deref())?;
     reject_retired_crew_provider(crew, raw.provider.as_deref())?;
     let model = required_crew_field(crew, "model", raw.model.as_deref())?;
     let provider = required_crew_field(crew, "provider", raw.provider.as_deref())?;
-    if Provider::parse(&provider).ok() == Some(Provider::Antigravity) {
-        validate_antigravity_model(Some(model.as_str()))
-            .map_err(|error| OrbitError::InvalidInput(format!("[crews.{crew}].model {error}")))?;
+    if Provider::parse(&provider).ok() == Some(Provider::Antigravity)
+        && let Err(error) = validate_antigravity_model(Some(model.as_str()))
+    {
+        let config_path = crew_field_path(crew, "model");
+        let config = redact_home_dir(&config_path.display().to_string());
+        let error_message = format!("[crews.{crew}].model {error}");
+        tracing::warn!(
+            config = %config,
+            crew = %crew,
+            model = %model,
+            provider = %provider,
+            error = %error_message,
+            "invalid [crews.{crew}].model; dispatch on this crew is refused"
+        );
+        diagnostics.invalid_models.push(InvalidCrewModel {
+            config,
+            crew: crew.to_string(),
+            model: model.clone(),
+            error_message,
+        });
     }
     Ok(CrewAssignment {
         model,
@@ -456,7 +527,7 @@ fn crew_assignment_from_raw(
             &provider,
             raw.model.as_deref(),
             crew_field_path,
-            ignored,
+            &mut diagnostics.ignored_properties,
         ),
     })
 }

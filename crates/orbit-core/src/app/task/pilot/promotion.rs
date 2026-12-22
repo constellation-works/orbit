@@ -22,6 +22,11 @@ use std::collections::BTreeSet;
 use super::drain_promotion::{ExplicitAssessmentReuse, PromotionPolicy, classify_reuse};
 use super::feasibility::SANDBOXED_GIT_METADATA;
 use super::{CONTRACT_CONFLICTS, VALIDATION_TOOL_WARNINGS};
+use crate::app::task::get_task_history;
+use crate::app::task::pilot::observe_pilot_dependency_closure;
+use crate::app::task::pilot::observe_task_pilot_comments;
+use crate::app::task::pilot::pilot_dependency_closure;
+use crate::app::task::pilot::resolve_task_pilot_comments;
 
 /// Warning-shaped findings. `validation_tool_warnings` is the deterministic
 /// boundary's own finding rather than the pilot's, but it withholds promotion
@@ -109,6 +114,11 @@ pub(crate) fn resident_promotion_assessment(
             "only bug, refactor or chore proposals without breaking-change, design or no-drain qualify",
         ));
     }
+    if let Some(hold) = super::stable_tier_breaking_hold(rt.host(), task, &|| {
+        get_task_history(rt.stored(), &task.id)
+    })? {
+        return Err(refused(&hold.detail()));
+    }
     match classify_reuse(rt, task, true, PromotionPolicy::ResidentHeld)? {
         ExplicitAssessmentReuse::Promote { operation_id } => Ok(operation_id),
         ExplicitAssessmentReuse::Hold { reason, .. } => Err(refused(&format!(
@@ -135,10 +145,10 @@ pub fn task_pilot_warning_findings(
     if task.status != TaskStatus::Proposed || super::is_no_diff_task(&task.tags) {
         return Vec::new();
     }
-    match crate::app::task::pilot::resolve_task_pilot_comments(rt, &task.id, comments) {
+    match resolve_task_pilot_comments(rt, &task.id, comments) {
         Ok(resolved) => {
-            let dependencies = crate::app::task::pilot::pilot_dependency_closure(rt, task)
-                .unwrap_or_else(|_| task.dependencies());
+            let dependencies =
+                pilot_dependency_closure(rt, task).unwrap_or_else(|_| task.dependencies());
             task_pilot_warnings(task.status, &resolved, &dependencies, is_done)
         }
         Err(_) => vec![pilot_assessment_unavailable()],
@@ -155,8 +165,7 @@ pub(crate) fn observe_task_pilot_warning_findings(
     if task.status != TaskStatus::Proposed || super::is_no_diff_task(&task.tags) {
         return Vec::new();
     }
-    let Ok(comments) = crate::app::task::pilot::observe_task_pilot_comments(rt, &task.id, comments)
-    else {
+    let Ok(comments) = observe_task_pilot_comments(rt, &task.id, comments) else {
         return vec![pilot_assessment_unavailable()];
     };
     match observe_held_pilot_warnings(rt, task, &comments) {
@@ -184,7 +193,7 @@ pub(crate) fn observe_held_pilot_warnings(
     let Some((operation_id, audit)) = latest_warning_audit(task.status, comments) else {
         return Ok(None);
     };
-    let dependencies = crate::app::task::pilot::observe_pilot_dependency_closure(rt, task)?;
+    let dependencies = observe_pilot_dependency_closure(rt, task)?;
     let store = rt.stores().tasks();
     // The predicate asks about completion only when no graph edge
     // enforces the prerequisite. Capture any failed read at that point.

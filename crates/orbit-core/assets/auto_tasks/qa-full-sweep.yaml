@@ -30,20 +30,31 @@ template:
       `orbit tool run orbit.task.add --input '{"title":"<title>","description":"<markdown>","acceptance_criteria":["<observable outcome>"],"complexity":"low","type":"chore","tags":["qa-full-sweep","qa-full-sweep-rollup","no-diff-expected","auto-task:qa-full-sweep"],"required_tools":["orbit.task.show","orbit.task.artifact:get","orbit.task.artifact:put"],"relations":[{"type":"spawned_from","target":"<this task ID>"}],"priority":"medium","workspace":"<current workspace path>","model":"<agent-family>"}'`.
       Do not use direct lifecycle CLI subcommands; they skip agent provenance.
     - Area tasks carry exactly the tags `qa-full-sweep` and `no-diff-expected`,
-      complexity `hard` at most (never `xhard`), and no `crew`, so each is
-      routed by automatic selection. Give the roll-up no `crew` and no `os:`
-      tag either: machine routing is the owner-evidence contract in its
-      brief, not a tag or a crew. Area tasks stay portable. Do not copy that
-      contract or an `os:` tag onto an area task.
+      complexity `hard` at most (never `xhard`). The coordinator's filing
+      payload omits `crew`, so runtime policy may store a compatible,
+      automatically selected crew. The coordinator does not pin a crew or add
+      an `os:` tag to area tasks, so they stay portable. The roll-up filing
+      payload also omits `crew` and has no `os:` tag: its owner-local routing
+      comes from the owner-evidence contract in its brief, recorded as
+      `required_machine`, not from a crew or tag. Do not copy that contract or
+      an `os:` tag onto an area task.
     - The roll-up carries this definition's `auto-task:qa-full-sweep`
       provenance tag on purpose: the scheduler's open-instance dedupe then
       refuses to mint another sweep until the roll-up is done, and the roll-up
       waits for every area.
-    - If any task listed above other than this one is still open (area tasks
-      or a roll-up from an earlier sweep), do not file a second set. Record
-      their IDs in the execution summary and finish. A roll-up already filed
-      for this pinned commit is not an earlier sweep: wire it under `## File
-      the roll-up`.
+    - Inspect the `spawned_from` relations of each listed task with
+      `orbit.task.show`, excluding this coordinator itself. Open area tasks or
+      roll-ups not spawned from this coordinator belong to another sweep, even
+      if they name the same SHA.
+      If any exist, record their IDs in the execution summary and finish
+      without filing or rewiring any area task or roll-up. Otherwise, reuse
+      this coordinator's own area tasks and its own roll-up at the pinned SHA
+      on a resumed run; wire that roll-up under `## File the roll-up`. A SHA
+      match alone never establishes ownership. For an existing own roll-up,
+      recover the pinned SHA and complete area table from its description,
+      verify the area tasks belong to this coordinator, and continue at
+      `## File the roll-up`; do not repin to a newer integration tip or file
+      another inventory, area task, or roll-up.
     - Never repair what you find, dispatch agents or jobs, release, tag,
       publish or deploy.
     - This coordinator, its area tasks and the roll-up are `no-diff-expected`,
@@ -288,10 +299,12 @@ template:
     > and each filed task ID in the execution summary.
 
     Give each area task these acceptance criteria: the candidate was built at
-    the pinned SHA and every scenario was exercised through the product's real
-    boundaries in isolated disposable roots; every scenario has a PASS, FAIL,
-    BLOCKED or NOT_RUN outcome with its command and evidence in
-    `qa-progress.json`, and resumed runs continued from it; no
+    the pinned SHA; every runnable scenario was exercised through the
+    product's real boundaries in isolated disposable roots, and every
+    remaining scenario has an explicit, evidenced BLOCKED or NOT_RUN outcome
+    with its missing capability named in `qa-progress.json`; every scenario
+    has a PASS, FAIL, BLOCKED or NOT_RUN outcome with its command and
+    evidence in `qa-progress.json`, and resumed runs continued from it; no
     capability-gated scenario is recorded as PASS; every failure maps to a
     verified, non-duplicate `bug` tagged `qa-full-sweep` with a reproducer,
     the pinned SHA and source/test context selectors, or to an existing task
@@ -301,12 +314,16 @@ template:
 
     ## File the roll-up
 
-    After every area task is filed, file one roll-up task titled
+    After every area task is filed, reuse this coordinator's existing roll-up
+    at the pinned SHA (identified by its `spawned_from` relation to this
+    task), or file one roll-up task titled
     `Full QA decision @ <short SHA>`. Its description carries the roll-up
     brief below with the pinned SHA, integration branch and the area table
     (area name and task ID) filled in, including the owner-evidence contract.
-    Then make it wait for every area by setting its dependencies on the
-    owner, the only place `orbit.task.update` is authorized:
+    Read its `dependencies` field with `orbit.task.show`. If it already lists
+    every area task ID, the wiring is complete. Otherwise make it wait for
+    every area by setting its dependencies on the owner, the only place
+    `orbit.task.update` is authorized:
     `orbit tool run orbit.task.update --input '{"id":"<roll-up task ID>","dependencies":["<area task ID>"],"model":"<agent-family>"}'`,
     listing every area task ID. The dependencies are set only when the
     returned task's `dependencies` field lists every area task ID. A comment,
@@ -314,8 +331,8 @@ template:
     set the field and does not satisfy this step.
 
     Claimed mode denies `orbit.task.update`, so a follower cannot wire
-    another task's dependencies. When that call is unavailable or the write
-    is refused, do not finish. Return `result.blocker` with
+    another task's dependencies. When wiring is needed and that call is
+    unavailable or the write is refused, do not finish. Return `result.blocker` with
     `kind: qa_rollup_dependencies_unwired` and evidence naming the roll-up
     task ID and every area task ID. In claimed mode return that blocker in
     the result, and name the same IDs in `comment` only as the handoff the
@@ -323,7 +340,7 @@ template:
     wiring. Leave lifecycle transitions to the pipeline. A later owner-local
     run of this coordinator sets the field on the roll-up already filed for
     this sweep instead of filing a second roll-up, and finishes only after
-    the returned `dependencies` field lists every area task ID.
+    its `dependencies` field lists every area task ID.
 
     Roll-up brief:
 
@@ -391,12 +408,12 @@ template:
     surface, required scenario count, complexity, task ID) with any
     exclusions, and the roll-up task ID.
   acceptance_criteria:
-  - One integration-branch commit was pinned by full SHA and every area task and the roll-up name it.
-  - '`qa-full-sweep-inventory.json` is attached to this task with `schema_version`, `pinned_sha`, the areas and their scenarios, and every exclusion with its reason; each area holds at most 20 required scenarios.'
-  - Each area has exactly one filed `chore` tagged `qa-full-sweep` and `no-diff-expected`, complexity `hard` at most, no crew, source or documentation context selectors, a `spawned_from` relation to this task, and the hands-on area brief.
-  - One roll-up chore tagged `qa-full-sweep`, `qa-full-sweep-rollup`, `no-diff-expected` and `auto-task:qa-full-sweep` was filed with a `spawned_from` relation to this task, the roll-up brief's owner-evidence contract in its description and acceptance criteria, and dependencies on every area task. Those dependencies are the roll-up's `dependencies` field after `orbit.task.update` on the owner; a comment or summary that only names the area IDs does not satisfy this criterion.
-  - When tasks from an earlier sweep were still open, no new area tasks or roll-up were filed and their IDs are in the execution summary.
-  - The execution summary records the pinned SHA, the area table with every area task ID, the exclusions and the roll-up task ID.
+  - 'For a new or resumed sweep (no open tasks from another coordinator): one integration-branch commit was pinned by full SHA and every area task and the roll-up name it; an existing roll-up is reused only when its `spawned_from` relation targets this coordinator and it names the pinned SHA.'
+  - 'For a new or resumed sweep: `qa-full-sweep-inventory.json` is attached to this task with `schema_version`, `pinned_sha`, the areas and their scenarios, and every exclusion with its reason; each area holds at most 20 required scenarios.'
+  - 'For a new or resumed sweep: each area has exactly one filed `chore` tagged `qa-full-sweep` and `no-diff-expected`, complexity `hard` at most; the coordinator''s `orbit.task.add` payload omits `crew`, so a compatible crew assigned by normal runtime policy is permitted on the stored task; source or documentation context selectors are present, a `spawned_from` relation to this task, and the hands-on area brief.'
+  - 'For a new or resumed sweep: one roll-up chore tagged `qa-full-sweep`, `qa-full-sweep-rollup`, `no-diff-expected` and `auto-task:qa-full-sweep` was filed with a `spawned_from` relation to this task, the roll-up brief''s owner-evidence contract in its description and acceptance criteria, and dependencies on every area task. Those dependencies are the roll-up''s `dependencies` field, read with `orbit.task.show` or returned after `orbit.task.update` on the owner; a comment or summary that only names the area IDs does not satisfy this criterion.'
+  - When open area tasks or roll-ups belong to another coordinator, including at the same SHA, no area tasks or roll-up were filed or rewired and their IDs are in the execution summary.
+  - 'For a new or resumed sweep: the execution summary records the pinned SHA, the area table with every area task ID, the exclusions and the roll-up task ID.'
   task_type: chore
   tags:
   - qa-full-sweep
@@ -404,6 +421,7 @@ template:
   required_tools:
   - orbit.task.add
   - orbit.task.list
+  - orbit.task.show
   - orbit.task.update
   - orbit.task.artifact:put
   priority: medium

@@ -2,8 +2,8 @@
 title: Architecture Restructure — Decisions
 owner: claude
 created_date: 2026-11-25
-updated_date: 2026-12-17
-last_validated: 2026-12-14
+updated_date: 2026-12-19
+last_validated: 2026-12-19
 status: Accepted
 feature: architecture-restructure
 doc_role: decisions
@@ -24,7 +24,7 @@ Daniel approved the design as proposed on 2026-11-25: "let's take it easy and go
 - **[The runtime is four layers, and the role is resolved once](#the-runtime-is-four-layers-and-the-role-is-resolved-once)** — Accepted.
 - **[The engine's host trait splits along its five groups](#the-engines-host-trait-splits-along-its-five-groups)** — Accepted.
 - **[Concrete repositories behind one read and one write path](#concrete-repositories-behind-one-read-and-one-write-path)** — Accepted.
-- **[Five SQLite files, one layout and one migration mechanism](#five-sqlite-files-one-layout-and-one-migration-mechanism)** — Accepted.
+- **[Five SQLite files, one layout and one migration mechanism](#five-sqlite-files-one-layout-and-one-migration-mechanism)** — Accepted 2026-11-25; fifth store retired 2026-12-19 (see the entry).
 - **[Existing tables keep their plural names](#existing-tables-keep-their-plural-names)** — Accepted.
 - **[One environment declaration and one capture](#one-environment-declaration-and-one-capture)** — Accepted.
 - **[Ratchets first, and the surface boundary before the inside of core](#ratchets-first-and-the-surface-boundary-before-the-inside-of-core)** — Accepted.
@@ -140,8 +140,9 @@ The five files stay. Each gets the same layout, one ordered schema list and the 
 
 ### Consequences
 
-- `rusqlite` is a dependency of `orbit-store`, `orbit-search`, `orbit-auth` and `orbit-common` only.
+- `rusqlite` is a dependency of `orbit-store`, `orbit-search` and `orbit-common` only.
 - Cost: one write transaction still holds per file, not across files.
+- **Superseded in part 2026-12-19.** PR #15364 [ORB-38956] removed path leases, `crates/orbit-auth` and `lease-tokens.db`. Four ledgers remain — `orbit.db`, `tasks/index.sqlite`, `authority.db` and `semantic.db` — each still separate for the reasons recorded in [3_vision.md](3_vision.md#1-open-questions) question 6; the lease tokens' belonging to the listener user was the isolation reason for the former fifth store. "The five files stay" above stands as the 2026-11 decision; today it reads "keep the four".
 
 ## Existing tables keep their plural names
 
@@ -560,6 +561,21 @@ No file was left out for in-flight work, and no impl was left for macro scope: t
 
 Five of the 396 findings were unsatisfiable: a type written twice under opposite `cfg`s (`OrphanWatchdog`, `OwnedWorkers`) always had one definition's impls "not directly following" the other. The checker now gives each definition of a name its own run and asks only that an impl follow one of them, so the count at the base is 391 in 245 files. The checker's sha256 pin in the wrapper moved with that edit, and the wrapper's tests cover the case. The wrapper lists R21 in its whole-tree set, and the `STD-12@4 §R21` deviation is removed from `canon.toml`.
 
+## Added lines may not name an item through an inline crate path
+
+**Recorded:** 2026-12-20 · [ORB-39476]
+**Code anchors:** `scripts/rust-style/check-source-style-diff.py`, `scripts/rust-style/test-check-source-style-diff.py`
+
+### Context
+
+Implementers name an item with a fully qualified path at the use site (`crate::executor::automation::vcs::operations::prerequisite::encoded`) instead of importing it. On 2026-12-20 about 3,576 such paths were already in `crates/*/src`, apart from `pub(in crate::…)` and doc links. The canon has not adopted a rule for them.
+
+### Decision
+
+`check-source-style-diff.py` refuses an added line that names an item with `crate::` followed by three or more segments, outside a `use` item. The finding tells the author to import the item with `use`, or to reach a sibling module through `super::`. It cites this repository's style guard, not an STD-12 number, until the canon adopts the rule.
+
+A `use` or `pub use` item, a `pub(in crate::…)` restriction, a doc comment, an intra-doc link, any other comment, a string literal, a path inside `macro_rules!`, a macro invocation (`path!(…)`), and a same-line comment `style-guard: inline-crate-path:` with a reason of at least two words are exempt. A line already at the merge base is not reported, including across a rename that leaves the line unchanged. Two segments after `crate` (`crate::module::Item`) are not this rule.
+
 ## Pass A moves raise the baseline's `&OrbitRuntime` count until Pass B
 
 **Recorded:** 2026-11-27 · [ORB-29440] for [ORB-28427], landed at `4022037bf`
@@ -688,6 +704,7 @@ No command, tool or HTTP output, grant, audit row shape or audit-row count is in
 - [ORB-30772] — recorded the temporary STD-12@6 R27 group 1 ordering deviation before the v7 re-pin.
 - [ORB-37910] — moved dashboard proposal-capture admission into the task app.
 - [ORB-37943] — updated the Retained boundaries entry after the proposal-capture move.
+- [ORB-38956] — removed path leases (PR #15364, 2026-12-19), retiring `lease-tokens.db` from decision 6.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
 

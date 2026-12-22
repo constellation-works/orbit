@@ -134,8 +134,7 @@ impl InstallChannel {
         let remediation = match self {
             Self::Managed { .. } => return None,
             Self::Npm => format!(
-                "npm owns this installation; run `npm install -g @orbit-tools/cli@{target_version}` \
-                 (or `npx -y @orbit-tools/cli@{target_version}`)"
+                "npm owns this installation; run `npm install -g @orbit-tools/cli@{target_version}`"
             ),
             Self::Homebrew { remediation } => remediation.clone().unwrap_or_else(|| {
                 format!(
@@ -144,8 +143,10 @@ impl InstallChannel {
                 )
             }),
             Self::Cargo => format!(
-                "cargo owns this installation; run `cargo install --git https://github.com/constellation-works/orbit --tag v{target_version} --locked orbit-cli`, \
-                 or reinstall through the managed installer with `curl -sSf https://raw.githubusercontent.com/constellation-works/orbit/main/install.sh | sh`"
+                "cargo owns this installation, and installing Orbit another way does not \
+                 replace it; to switch, run `cargo uninstall orbit-cli`, then \
+                 `npm install -g @orbit-tools/cli@{target_version}`, or on macOS \
+                 `brew install {CANONICAL_HOMEBREW_FORMULA}`"
             ),
             Self::LocalBuild => {
                 "this is a local build inside a checkout; update the checkout and rebuild \
@@ -154,9 +155,10 @@ impl InstallChannel {
             }
             Self::Unknown => format!(
                 "Orbit does not recognize the installer that owns this path; \
-                 install through the managed installer with \
-                 `curl -sSf https://raw.githubusercontent.com/constellation-works/orbit/main/install.sh | sh`, \
-                 or set {INSTALL_DIR_ENV} to the directory it owns"
+                 set {INSTALL_DIR_ENV} to the directory it owns, or install a separate copy \
+                 with `npm install -g @orbit-tools/cli@{target_version}` (on macOS, \
+                 `brew install {CANONICAL_HOMEBREW_FORMULA}`) and put it ahead of this one \
+                 on PATH"
             ),
         };
         Some(format!(

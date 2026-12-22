@@ -1,11 +1,226 @@
 //! Unsettled prerequisite observations through the public completion job.
 
-use orbit_engine::RunLifecycle;
+use orbit_engine::{HostEnvironment, RunLifecycle};
 use orbit_types::workflow::activity_job::V2AuditEventKind;
 use std::cell::Cell;
 use std::rc::Rc;
 
 use super::*;
+
+#[derive(Default)]
+pub(super) struct ReaderProbe {
+    /// How often the host was asked for its pull request reader.
+    pub(super) pr_binds: Mutex<usize>,
+    observe_calls: Mutex<usize>,
+    read_calls: Mutex<usize>,
+    pub(super) private_ops: Mutex<Vec<String>>,
+    private_inputs: Mutex<Vec<(String, Value)>>,
+}
+
+struct ObserveOnlyReader<'a> {
+    inner: &'a DeliveryHost,
+    probe: &'a ReaderProbe,
+}
+
+impl orbit_engine::pr::Reader for ObserveOnlyReader<'_> {
+    fn observe(
+        &self,
+        query: orbit_engine::pr::StatusQuery<'_>,
+    ) -> Result<orbit_engine::pr::StatusAnswer, OrbitError> {
+        *self.probe.observe_calls.lock().unwrap() += 1;
+        let (operation, input) = query.into_operation();
+        self.inner
+            .run_private_vcs_operation(operation, input)
+            .map(orbit_engine::pr::StatusAnswer::from_response)
+    }
+}
+
+struct FailingBoundReader<'a> {
+    inner: &'a DeliveryHost,
+    probe: &'a ReaderProbe,
+    message: &'static str,
+}
+
+impl orbit_engine::pr::Reader for FailingBoundReader<'_> {
+    fn observe(
+        &self,
+        query: orbit_engine::pr::StatusQuery<'_>,
+    ) -> Result<orbit_engine::pr::StatusAnswer, OrbitError> {
+        *self.probe.observe_calls.lock().unwrap() += 1;
+        let (operation, input) = query.into_operation();
+        self.inner
+            .run_private_vcs_operation(operation, input)
+            .map(orbit_engine::pr::StatusAnswer::from_response)
+    }
+
+    fn read(&self, _query: orbit_engine::pr::Query<'_>) -> Result<Value, OrbitError> {
+        *self.probe.read_calls.lock().unwrap() += 1;
+        Err(OrbitError::Execution(self.message.into()))
+    }
+}
+
+pub(super) struct CustomPrReaderHost<'a> {
+    pub(super) inner: &'a DeliveryHost,
+    pub(super) reader: &'a dyn orbit_engine::pr::Reader,
+    /// `None` leaves Git reads to the engine's own reader.
+    pub(super) git: Option<&'a dyn orbit_engine::git::Reader>,
+    pub(super) probe: &'a ReaderProbe,
+    pub(super) deny_mutations: bool,
+}
+
+orbit_engine::test_support::impl_test_host! {
+    impl Dispatch for CustomPrReaderHost<'_> {
+        fn run_deterministic(
+            &self,
+            action: &str,
+            config: &Value,
+            input: &Value,
+            _tool_context: orbit_tools::ToolContext,
+        ) -> Result<Value, DispatchError> {
+            execute_deterministic_action(self, action, config, input, false, &HashMap::new(), None)
+                .map_err(|error| DispatchError::DeterministicActionFailed {
+                    action: action.to_string(),
+                    message: error.to_string(),
+                })
+        }
+    }
+}
+
+orbit_engine::test_support::impl_test_host! {
+    impl HostEnvironment for CustomPrReaderHost<'_> {
+        fn git_reader(&self) -> Option<&dyn orbit_engine::git::Reader> {
+            self.git
+        }
+
+        fn pr_reader(&self) -> Option<&dyn orbit_engine::pr::Reader> {
+            *self.probe.pr_binds.lock().unwrap() += 1;
+            Some(self.reader)
+        }
+
+        fn hosted_bubblewrap_tests(
+            &self,
+            repo: &std::path::Path,
+            number: u64,
+            head: &str,
+            final_pass: bool,
+        ) -> Res<Option<orbit_types::workflow::ObservedEvidence>> {
+            self.inner
+                .hosted_bubblewrap_tests(repo, number, head, final_pass)
+        }
+
+        fn pr_publisher(
+            &self,
+        ) -> orbit_engine::pr::Binding<'_, dyn orbit_engine::pr::Publisher + '_> {
+            if self.deny_mutations {
+                orbit_engine::pr::Binding::Unavailable
+            } else {
+                orbit_engine::pr::Binding::Private
+            }
+        }
+
+        fn pr_merger(&self) -> orbit_engine::pr::Binding<'_, dyn orbit_engine::pr::Merger + '_> {
+            if self.deny_mutations {
+                orbit_engine::pr::Binding::Unavailable
+            } else {
+                orbit_engine::pr::Binding::Private
+            }
+        }
+
+        fn run_private_vcs_operation(&self, operation: &str, input: Value) -> Res<Value> {
+            self.probe.private_ops.lock().unwrap().push(operation.to_string());
+            self.probe
+                .private_inputs
+                .lock()
+                .unwrap()
+                .push((operation.to_string(), input.clone()));
+            self.inner.run_private_vcs_operation(operation, input)
+        }
+    }
+}
+
+orbit_engine::test_support::impl_test_host! {
+    impl RuntimeHostRunSettings for CustomPrReaderHost<'_> {
+        fn run_settings(&self) -> std::sync::Arc<orbit_engine::RunSettings> {
+            orbit_engine::RuntimeHostRunSettings::run_settings(self.inner)
+        }
+    }
+}
+
+orbit_engine::test_support::impl_test_host! {
+    impl RunLifecycle for CustomPrReaderHost<'_> {
+        fn get_job_run(&self, run_id: &str) -> Res<Option<orbit_types::workflow::JobRun>> {
+            RunLifecycle::get_job_run(self.inner, run_id)
+        }
+
+        fn read_run_state(&self, run_id: &str) -> Res<Option<PipelineState>> {
+            RunLifecycle::read_run_state(self.inner, run_id)
+        }
+
+        fn get_task(&self, task_id: &str) -> Res<orbit_types::task::Task> {
+            RunLifecycle::get_task(self.inner, task_id)
+        }
+
+        fn list_tasks_filtered(
+            &self,
+            status: Option<TaskStatus>,
+            priority: Option<orbit_types::task::TaskPriority>,
+            parent_id: Option<&str>,
+            job_run_id: Option<&str>,
+            external_ref: Option<&ExternalRef>,
+            has_external_ref_system: Option<&str>,
+        ) -> Res<Vec<orbit_types::task::Task>> {
+            RunLifecycle::list_tasks_filtered(
+                self.inner,
+                status,
+                priority,
+                parent_id,
+                job_run_id,
+                external_ref,
+                has_external_ref_system,
+            )
+        }
+
+        fn get_task_comments(&self, task_id: &str) -> Res<Vec<TaskComment>> {
+            RunLifecycle::get_task_comments(self.inner, task_id)
+        }
+
+        fn get_task_history(&self, task_id: &str) -> Res<Vec<TaskHistoryEntry>> {
+            RunLifecycle::get_task_history(self.inner, task_id)
+        }
+
+        fn update_task_from_activity(
+            &self,
+            task_id: &str,
+            update: orbit_engine::TaskActivityUpdate,
+        ) -> Res<orbit_types::task::Task> {
+            RunLifecycle::update_task_from_activity(self.inner, task_id, update)
+        }
+
+        fn apply_task_automation_update(
+            &self,
+            task_id: &str,
+            update: TaskAutomationUpdate,
+        ) -> Res<()> {
+            RunLifecycle::apply_task_automation_update(self.inner, task_id, update)
+        }
+    }
+}
+
+orbit_engine::test_support::impl_test_host! {
+    impl Recovery for CustomPrReaderHost<'_> {}
+}
+
+orbit_engine::test_support::impl_test_host! {
+    impl ReviewGate for CustomPrReaderHost<'_> {
+        fn record_review_landing(&self, request: &orbit_engine::ReviewLandingRequest) -> Res<()> {
+            ReviewGate::record_review_landing(self.inner, request)
+        }
+
+        fn release_review_attempt(&self, request: &orbit_engine::ReviewReleaseRequest) -> Res<()> {
+            ReviewGate::release_review_attempt(self.inner, request)
+        }
+    }
+}
 
 #[test]
 fn unreadable_prerequisite_retries_until_green_or_the_original_deadline() {
@@ -367,6 +582,7 @@ fn post_rebase_transient_pr_status_and_capabilities_hold() {
                         OrbitError::DeliveryRefused {
                             refusal: orbit_types::workflow::DeliveryRefusal::ForgeObservationUnavailable,
                             message,
+                            ..
                         } if message.contains("TLS handshake timeout")
                     ),
                     "in-invocation conflict refresh followed by TLS error must hold: {err}"
@@ -410,6 +626,235 @@ fn post_rebase_transient_pr_status_and_capabilities_hold() {
                 let completed = complete_with_logical_clock(&host, &fx.complete_input()).unwrap();
                 assert_eq!(completed["merge"]["merged"], true);
                 assert_eq!(host.status(TASK_ID), TaskStatus::Done);
+            });
+        },
+    );
+}
+
+fn plant_configured_policy(fx: &Fixture) {
+    fx.script_checks(&["policy"]);
+    fx.write_forge(
+        "policy-rollups",
+        format!(
+            "{}\n",
+            json!({
+                "__typename": "CheckRun",
+                "name": "lint",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS",
+                "isRequired": false,
+                "checkSuite": {"app": {"databaseId": 15368}, "workflowRun": null},
+            })
+        ),
+    );
+    fx.write_forge("policy-merge-state", "CLEAN");
+    fx.write_forge(
+        "required-rules",
+        json!([{
+            "type": "required_status_checks",
+            "parameters": {"required_status_checks": [{"context": "lint"}]}
+        }])
+        .to_string(),
+    );
+    fx.write_forge(
+        "classic-protection",
+        r#"{
+            "url":"https://api.github.com/repos/acme/repo/branches/agent-main/protection",
+            "enforce_admins":{"enabled":false},
+            "required_signatures":{"enabled":false}
+        }"#,
+    );
+}
+
+pub(super) fn complete_through_custom_host(
+    fx: &Fixture,
+    host: &CustomPrReaderHost<'_>,
+) -> Res<Value> {
+    let mut input = fx.complete_ungated_input();
+    input["max_wait_seconds"] = json!(30);
+    execute_deterministic_action(
+        host,
+        "pr_complete",
+        &json!({}),
+        &input,
+        false,
+        &HashMap::new(),
+        None,
+    )
+}
+
+#[test]
+fn status_only_pr_reader_uses_private_reads_without_hiding_bound_failures_or_granting_writes() {
+    isolated(
+        "completion_observation::status_only_pr_reader_uses_private_reads_without_hiding_bound_failures_or_granting_writes",
+        |sandbox| {
+            // 1. An observe-only Reader with a working private required-check
+            //    route completes a PR through the normal configured gate.
+            in_fresh_row(sandbox, |row| {
+                let (fx, inner) = fx_host(row);
+                open_for_completion(&fx, &inner);
+                plant_configured_policy(&fx);
+                let probe = ReaderProbe::default();
+                let reader = ObserveOnlyReader {
+                    inner: &inner,
+                    probe: &probe,
+                };
+                let direct = orbit_engine::pr::Reader::read(
+                    &reader,
+                    orbit_engine::pr::Query::RequiredChecks(json!({})),
+                )
+                .expect_err("status-only Reader::read default still fails closed");
+                assert!(
+                    matches!(direct, OrbitError::PrReaderStatusOnly),
+                    "expected typed status-only error, got {direct:?}"
+                );
+                let host = CustomPrReaderHost {
+                    inner: &inner,
+                    reader: &reader,
+                    git: None,
+                    probe: &probe,
+                    deny_mutations: false,
+                };
+                let completed = complete_through_custom_host(&fx, &host)
+                    .unwrap_or_else(|error| panic!("observe-only host must land: {error}"));
+                assert_eq!(completed["merge"]["merged"], true);
+                assert_landed_exactly(&fx, &inner, &fx.candidate, "observe-only host");
+                assert!(
+                    *probe.observe_calls.lock().unwrap() > 0,
+                    "custom observe() must be used for status reads"
+                );
+                assert!(
+                    probe
+                        .private_inputs
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .any(|(op, input)| {
+                            op == "pr.required_checks" && input["policy_rest_only"] == true
+                        }),
+                    "configured required-check gate must fall back to pr.required_checks: {:?}",
+                    *probe.private_ops.lock().unwrap()
+                );
+            });
+
+            // 2. A fully bound Reader's own read failure remains visible, even
+            //    when its message matches the legacy status-only text, and
+            //    never falls back to the private required-check route or merges.
+            in_fresh_row(sandbox, |row| {
+                let (fx, inner) = fx_host(row);
+                open_for_completion(&fx, &inner);
+                plant_configured_policy(&fx);
+                let probe = ReaderProbe::default();
+                let reader = FailingBoundReader {
+                    inner: &inner,
+                    probe: &probe,
+                    message: "PR reader supports status only",
+                };
+                let host = CustomPrReaderHost {
+                    inner: &inner,
+                    reader: &reader,
+                    git: None,
+                    probe: &probe,
+                    deny_mutations: false,
+                };
+                let error = complete_through_custom_host(&fx, &host)
+                    .expect_err("bound reader failure must remain visible");
+                let message = error.to_string();
+                assert!(
+                    message.contains("required-check evidence is unavailable")
+                        && message.contains("PR reader supports status only"),
+                    "{message}"
+                );
+                assert!(
+                    *probe.read_calls.lock().unwrap() > 0,
+                    "bound reader read() must be called"
+                );
+                let private_ops = probe.private_ops.lock().unwrap();
+                assert!(
+                    !private_ops.iter().any(|op| op == "pr.required_checks"),
+                    "bound reader failure must not fall back to private reads: {private_ops:?}"
+                );
+                assert!(
+                    !private_ops.iter().any(|op| op == "pr.merge"),
+                    "bound reader failure must not merge: {private_ops:?}"
+                );
+                assert_nothing_landed(&fx, &inner, TaskStatus::Review, "bound reader failure");
+            });
+
+            // 3. Read compatibility grants no merge or publication authority
+            //    when pr_publisher and pr_merger are Binding::Unavailable.
+            in_fresh_row(sandbox, |row| {
+                let (fx, inner) = fx_host(row);
+                open_for_completion(&fx, &inner);
+                plant_configured_policy(&fx);
+                let probe = ReaderProbe::default();
+                let reader = ObserveOnlyReader {
+                    inner: &inner,
+                    probe: &probe,
+                };
+                let host = CustomPrReaderHost {
+                    inner: &inner,
+                    reader: &reader,
+                    git: None,
+                    probe: &probe,
+                    deny_mutations: true,
+                };
+                let error = complete_through_custom_host(&fx, &host)
+                    .expect_err("read compatibility must not grant merge authority");
+                assert!(
+                    error
+                        .to_string()
+                        .contains("PR merge requires an owner merger"),
+                    "{error}"
+                );
+                let private_ops = probe.private_ops.lock().unwrap();
+                assert!(
+                    private_ops.iter().any(|op| op == "pr.required_checks"),
+                    "required checks still ran via private read fallback: {private_ops:?}"
+                );
+                assert!(
+                    !private_ops.iter().any(|op| op == "pr.merge"),
+                    "pr.merge must not be dispatched when pr_merger is Unavailable: {private_ops:?}"
+                );
+                assert_nothing_landed(&fx, &inner, TaskStatus::Review, "no merge authority");
+            });
+
+            in_fresh_row(sandbox, |row| {
+                let (fx, inner) = fx_host(row);
+                let probe = ReaderProbe::default();
+                let reader = ObserveOnlyReader {
+                    inner: &inner,
+                    probe: &probe,
+                };
+                let host = CustomPrReaderHost {
+                    inner: &inner,
+                    reader: &reader,
+                    git: None,
+                    probe: &probe,
+                    deny_mutations: true,
+                };
+                let error = execute_deterministic_action(
+                    &host,
+                    "pr_open",
+                    &json!({}),
+                    &fx.open_input(&fx.candidate, &fx.base_sha),
+                    false,
+                    &HashMap::new(),
+                    None,
+                )
+                .expect_err("read compatibility must not grant publication authority");
+                assert!(
+                    error
+                        .to_string()
+                        .contains("PR publication capability unavailable"),
+                    "{error}"
+                );
+                let private_ops = probe.private_ops.lock().unwrap();
+                assert!(
+                    !private_ops.iter().any(|op| op == "pr.create"),
+                    "pr.create must not be dispatched when pr_publisher is Unavailable: {private_ops:?}"
+                );
+                assert!(fx.forge_lines("created-prs").is_empty());
             });
         },
     );

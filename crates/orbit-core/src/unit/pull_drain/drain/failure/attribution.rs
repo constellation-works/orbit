@@ -4,6 +4,8 @@ use orbit_store::contract::{
 };
 use orbit_types::workflow::{GIT_OBJECT_LINK_ESCAPE_ERROR_CODE, JobRunState};
 
+use crate::app::run::run_error_step;
+
 /// Largest failure excerpt a settlement carries. The whole diagnostic stays in
 /// the executor's run record; the owner's reader needs enough to decide.
 const MAX_FAILURE_EXCERPT_BYTES: usize = 8 * 1024;
@@ -66,7 +68,7 @@ pub(crate) fn leaf_run_report(
             .bounded()
         })
         .or_else(|| {
-            crate::app::run::run_error_step(run)
+            run_error_step(run)
                 .map(|step| LeafRootCause {
                     step: Some(step.target_id.to_string()),
                     code: step

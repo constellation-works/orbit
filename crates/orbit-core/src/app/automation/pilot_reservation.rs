@@ -17,7 +17,9 @@ use std::io::Read;
 use std::path::PathBuf;
 
 use super::preparation::active_task_pilot_preparations;
+use crate::app::port::JobDrain;
 use crate::app::run::JobDrainPort;
+use crate::app::run::show_job_run;
 use crate::app::task::PilotTaskReservation;
 use crate::runtime::Base;
 use crate::runtime::Run;
@@ -65,7 +67,7 @@ pub(crate) fn reserve(
         return Ok(PilotTaskReservation::Reserved(BTreeMap::new()));
     }
     let mut operation_started = false;
-    let result = crate::app::port::JobDrain(runtime)
+    let result = JobDrain(runtime)
         .owner_task_coordination()?
         .commit_boundary()
         .with_admission(|| {
@@ -115,7 +117,7 @@ pub(crate) fn reserve(
 }
 
 fn run_is_live(runtime: &Run, run_id: &str) -> Result<bool, OrbitError> {
-    match crate::app::run::show_job_run(runtime, run_id) {
+    match show_job_run(runtime, run_id) {
         Ok(run) => Ok(run.job_id == TASK_PILOT_PIPELINE_JOB && !run.state.is_terminal()),
         Err(OrbitError::NotFound { .. }) => Ok(false),
         Err(error) => Err(error),

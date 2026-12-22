@@ -62,6 +62,11 @@ pub enum PluginPinError {
     InvalidName { index: usize, name: String },
     #[error("plugins[{index}].name: '{name}' is pinned more than once")]
     DuplicateName { index: usize, name: String },
+    #[error(
+        "plugins[{index}].source: '{value}' must not contain control or terminal formatting \
+         characters"
+    )]
+    InvalidSource { index: usize, value: String },
     #[error("plugins[{index}].version: {reason}")]
     InvalidVersion { index: usize, reason: VersionError },
     #[error("plugins[{index}].digest: {reason}")]

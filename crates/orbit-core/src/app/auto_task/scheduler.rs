@@ -14,9 +14,18 @@ use orbit_types::workflow::{
 use std::path::{Component, Path, PathBuf};
 
 use crate::app::automation::SourceCache;
+use crate::app::automation::condition::evaluate_auto_task_condition;
+use crate::app::automation::condition::evaluate_guard;
+use crate::app::automation::condition::render_placeholders;
+use crate::app::automation::evaluate_auto_task_with_cache;
 use crate::app::plugin::InactivePlugin;
+use crate::app::plugin::inactive_plugin;
+use crate::app::plugin::is_listed;
+use crate::app::plugin::read_definition_provenance;
 use crate::app::task;
+use crate::app::task::TriageCandidacy;
 use crate::app::task::{TaskAddParams, TaskListFilter};
+use crate::migrate::tool_name::heal_local_auto_task_tool_names_best_effort;
 use crate::runtime::Base;
 use crate::runtime::Host;
 use crate::runtime::Run;
@@ -38,13 +47,7 @@ impl AutoTaskDispatch for CachedDispatch<'_> {
         dry_run: bool,
         now: DateTime<Utc>,
     ) -> Result<orbit_types::workflow::automation::AutomationDiagnostic, OrbitError> {
-        crate::app::automation::evaluate_auto_task_with_cache(
-            self.runtime,
-            definition,
-            dry_run,
-            now,
-            Some(self.cache),
-        )
+        evaluate_auto_task_with_cache(self.runtime, definition, dry_run, now, Some(self.cache))
     }
 
     fn evaluate_condition(
@@ -53,12 +56,7 @@ impl AutoTaskDispatch for CachedDispatch<'_> {
         dry_run: bool,
         now: DateTime<Utc>,
     ) -> Result<orbit_automation::condition::ConditionDiagnostic, OrbitError> {
-        crate::app::automation::condition::evaluate_auto_task_condition(
-            self.runtime,
-            definition,
-            dry_run,
-            now,
-        )
+        evaluate_auto_task_condition(self.runtime, definition, dry_run, now)
     }
 
     fn evaluate_guard(&self, definition: &AutoTaskDefinition, now: DateTime<Utc>) -> GuardVerdict {
@@ -69,7 +67,7 @@ impl AutoTaskDispatch for CachedDispatch<'_> {
         else {
             return GuardVerdict::Open;
         };
-        crate::app::automation::condition::evaluate_guard(
+        evaluate_guard(
             self.runtime,
             when,
             "schedule.when",
@@ -127,12 +125,7 @@ impl AutoTaskDispatch for CachedDispatch<'_> {
         let views = task::blocked_triage_view(self.runtime.stored(), now)?;
         let task_ids = views
             .iter()
-            .filter(|view| {
-                matches!(
-                    view.candidacy,
-                    crate::app::task::TriageCandidacy::Qualifies(_)
-                )
-            })
+            .filter(|view| matches!(view.candidacy, TriageCandidacy::Qualifies(_)))
             .map(|view| view.task.id.clone())
             .collect::<Vec<_>>();
         Ok(if task_ids.is_empty() {
@@ -177,7 +170,7 @@ pub fn auto_task_inactive_plugin(
     rt: &Host,
     definition: &AutoTaskDefinition,
 ) -> Option<InactivePlugin> {
-    crate::app::plugin::inactive_plugin(
+    inactive_plugin(
         &auto_task_inspection_dir(rt.base(), definition),
         &auto_task_definition_path(rt.base(), definition),
         rt.plugin_load(),
@@ -196,12 +189,7 @@ pub fn auto_task_listing(
     Ok(super::crud::auto_task_list(rt.base())?
         .into_iter()
         .map(|definition| listed_auto_task(rt, definition))
-        .filter(|listed| {
-            crate::app::plugin::is_listed(
-                listed.inactive_plugin.is_some(),
-                include_inactive_plugins,
-            )
-        })
+        .filter(|listed| is_listed(listed.inactive_plugin.is_some(), include_inactive_plugins))
         .collect())
 }
 
@@ -319,7 +307,7 @@ pub(crate) fn run_auto_task_scheduler_with_cache(
     // Definitions that still name pre-family tools are rewritten before the
     // pass loads them [ORB-23552].
     if !options.dry_run {
-        crate::migrate::tool_name::heal_local_auto_task_tool_names_best_effort(runtime.base());
+        heal_local_auto_task_tool_names_best_effort(runtime.base());
     }
     orbit_automation::auto_tasks::scheduler::run_auto_task_scheduler_at(
         &CachedDispatch { runtime, cache },
@@ -345,9 +333,8 @@ pub(super) fn mint_task(
         definition.schedule,
         orbit_types::workflow::AutoTaskSchedule::Condition { .. }
     ) {
-        params.title = crate::app::automation::condition::render_placeholders(&params.title, None);
-        params.description =
-            crate::app::automation::condition::render_placeholders(&params.description, None);
+        params.title = render_placeholders(&params.title, None);
+        params.description = render_placeholders(&params.description, None);
     }
     task::add_task(runtime, params)
 }
@@ -363,9 +350,7 @@ pub(crate) fn mint_params(
     // even after the plugin is removed (design §4.4).
     let definitions_dir = super::auto_tasks_dir(&runtime.base().paths().local_dir);
     let path = super::definition_path(&runtime.base().paths().local_dir, &definition.name);
-    if let Some((namespace, _)) =
-        crate::app::plugin::read_definition_provenance(&definitions_dir, &path)
-    {
+    if let Some((namespace, _)) = read_definition_provenance(&definitions_dir, &path) {
         let tag = format!("plugin:{namespace}");
         if !params.tags.contains(&tag) {
             params.tags.push(tag);

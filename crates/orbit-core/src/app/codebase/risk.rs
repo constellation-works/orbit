@@ -50,6 +50,7 @@ use super::fact::{Anchor, CodebaseFacts};
 use super::regression::RegressionFilter;
 use super::section::{Params, Rollup};
 use crate::app::run::CodebaseDeliveryScan;
+use crate::app::run::observe_codebase_task_delivery;
 use crate::app::task::{TASK_RISKINESS_ESTIMATOR_VERSION, TaskRiskinessEstimator};
 use crate::runtime::Run;
 
@@ -493,8 +494,7 @@ fn add_review_candidate_lines(
         if task.status != TaskStatus::Review || diff_lines.contains_key(&task.id) {
             continue;
         }
-        let Ok(delivery) = crate::app::run::observe_codebase_task_delivery(rt, &task.id, &scan)
-        else {
+        let Ok(delivery) = observe_codebase_task_delivery(rt, &task.id, &scan) else {
             continue;
         };
         let (Some(base), Some(head)) = (delivery.commit.base_sha, delivery.commit.head_sha) else {

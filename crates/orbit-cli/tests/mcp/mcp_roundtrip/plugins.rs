@@ -10,6 +10,22 @@ mod agent_callable;
 #[cfg(unix)]
 use std::os::unix::net::UnixListener;
 
+#[cfg(unix)]
+macro_rules! require_plugin_sandbox {
+    ($case:ident) => {
+        if !orbit_exec::macos_sandbox_test_guard(&orbit_common::Env::capture(), stringify!($case)) {
+            return;
+        }
+    };
+}
+
+#[cfg(unix)]
+macro_rules! scenario_rows {
+    ($($case:ident),+ $(,)?) => {
+        &[$((stringify!($case), $case as fn())),+]
+    };
+}
+
 /// A secret value distinctive enough that finding it anywhere is a leak.
 const MCP_SECRET: &str = "orbit-mcp-secret-2c8e41d7";
 
@@ -21,6 +37,24 @@ const MCP_SECRET_SHA256: &str = "32c4c9e0712924bce14ea13f1713eda001770562d70a31c
 /// `-rotated`, so neither value ever travels in tool arguments.
 const MCP_ROTATION_SECRET: &str = "orbit-mcp-rotation-9e1f03a2";
 
+/// Create the common executable fixture layout outside the workspace.
+fn plugin_backend_paths(home: &Path, namespace: &str) -> (PathBuf, PathBuf) {
+    let root = home.join(format!("plugin-sources/{namespace}/.orbit-plugin"));
+    std::fs::create_dir_all(root.join("bin")).expect("create plugin dirs");
+    let backend = root.join("bin/backend.sh");
+    (root, backend)
+}
+
+fn make_executable(path: &Path, message: &str) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).expect(message);
+    }
+    #[cfg(not(unix))]
+    let _ = (path, message);
+}
+
 /// Write a plugin outside the workspace checkout — installs are global, and a
 /// source inside the repository is refused on purpose.
 fn write_plugin(home: &Path, namespace: &str) -> PathBuf {
@@ -28,20 +62,13 @@ fn write_plugin(home: &Path, namespace: &str) -> PathBuf {
 }
 
 fn write_plugin_with_scope(home: &Path, namespace: &str, scope: &str) -> PathBuf {
-    let root = home.join(format!("plugin-sources/{namespace}/.orbit-plugin"));
-    std::fs::create_dir_all(root.join("bin")).expect("create plugin dirs");
-    let backend = root.join("bin/backend.sh");
+    let (root, backend) = plugin_backend_paths(home, namespace);
     std::fs::write(
         &backend,
         "#!/bin/sh\ninput=$(cat)\nprintf '{\"ok\":true,\"output\":{\"plugin\":\"%s\",\"echo\":%s}}\\n' \"$ORBIT_PLUGIN\" \"$input\"\n",
     )
     .expect("write plugin backend");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&backend, std::fs::Permissions::from_mode(0o755))
-            .expect("chmod plugin backend");
-    }
+    make_executable(&backend, "chmod plugin backend");
     std::fs::write(
         root.join("plugin.yaml"),
         format!(
@@ -116,6 +143,10 @@ fn install_plugin_with_orbit_tools(workspace: &McpWorkspace, source: &Path, name
     );
 }
 
+fn serve_plugins(workspace: &McpWorkspace) -> McpClient {
+    workspace.serve_with_args(&["--toolset", "plugins"])
+}
+
 fn advertised_tool_names(client: &mut McpClient) -> Vec<String> {
     client.request("tools/list", Value::Null)["result"]["tools"]
         .as_array()
@@ -123,6 +154,17 @@ fn advertised_tool_names(client: &mut McpClient) -> Vec<String> {
         .iter()
         .map(|tool| tool["name"].as_str().expect("tool name").to_string())
         .collect()
+}
+
+#[cfg(unix)]
+fn assert_advertised_rows(names: &[String], cases: &[(&str, bool)]) {
+    for (name, expected) in cases {
+        assert_eq!(
+            names.iter().any(|candidate| candidate == name),
+            *expected,
+            "{name}: {names:?}"
+        );
+    }
 }
 
 /// Bind a real pathname socket named `name` inside `dir`, whatever the length
@@ -142,13 +184,8 @@ fn bind_socket_in(dir: &Path, name: &str) -> UnixListener {
 }
 
 #[cfg(unix)]
-fn brokered_plugin_calls_audit_only_caller_owned_failures() {
-    if !orbit_exec::macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
-        "brokered_plugin_calls_audit_only_caller_owned_failures",
-    ) {
-        return;
-    }
+fn brokered_plugin_calls_report_only_caller_owned_failures() {
+    require_plugin_sandbox!(brokered_plugin_calls_report_only_caller_owned_failures);
     for scope in ["workspace", "global"] {
         check_brokered_plugin_audit(scope);
     }
@@ -188,6 +225,7 @@ fn check_brokered_plugin_audit(scope: &str) {
             "successful MCP call",
             "MCP bad-plan failure",
             "MCP busy failure",
+            "report of the busy failure",
             "tool run bad-plan failure",
             "explicit-workspace tool run",
         ];
@@ -224,11 +262,13 @@ fn check_brokered_plugin_audit(scope: &str) {
                 json!({"schema_version":1,"ok":false,"error":{
                     "code":"plugin_broker_busy","message":"queue full","retryable":true,
                     "detail":null}})
-            } else if index == 3 || index == 5 {
+            } else if index == 5 {
+                json!({"schema_version":1,"ok":true,"output":{"execution_id":"report-1"}})
+            } else if index == 3 || index == 6 {
                 json!({"schema_version":1,"ok":false,"error":{
                     "code":"bad_plan","message":"invalid post","retryable":false,
                     "detail":{"at":"posts[0]"}}})
-            } else if index == 6 {
+            } else if index == 7 {
                 json!({"schema_version":1,"ok":true,"output":{"value":8}})
             } else {
                 json!({"schema_version":1,"ok":true,"output":{"value":7}})
@@ -280,7 +320,7 @@ fn check_brokered_plugin_audit(scope: &str) {
     let busy = client.call_tool_err("brokerfixture_echo", json!({}));
     assert_eq!(busy["code"], "plugin_broker_busy");
     assert_eq!(busy["retryable"], true);
-    assert_caller_failure_rows(&workspace, "brokerfixture.echo", audit_before, 1);
+    assert_no_caller_rows(&workspace, "brokerfixture.echo", audit_before);
 
     let cli_failed = McpWorkspace::orbit_command(&workspace.work, &workspace.home)
         .args([
@@ -300,7 +340,7 @@ fn check_brokered_plugin_audit(scope: &str) {
     let cli_failed_error: Value =
         serde_json::from_slice(&cli_failed.stderr).expect("CLI writes structured error to stderr");
     assert_eq!(cli_failed_error, error);
-    assert_caller_failure_rows(&workspace, "brokerfixture.echo", audit_before, 1);
+    assert_no_caller_rows(&workspace, "brokerfixture.echo", audit_before);
     let explicit_input = json!({"workspace": workspace.work}).to_string();
     let explicit = run_orbit_with_env(
         &workspace,
@@ -318,8 +358,32 @@ fn check_brokered_plugin_audit(scope: &str) {
         json!({"value": 8}),
         "explicit-workspace call must return the distinct fake-broker reply"
     );
-    let requests = server.join().expect("fixture broker thread");
-    assert_eq!(requests.len(), 7);
+    let mut requests = server.join().expect("fixture broker thread");
+    assert_eq!(requests.len(), 8);
+    // The busy failure is the caller's own, so it reaches the host as a
+    // report of what the caller observed, with no identity of its own.
+    let report = requests.remove(5);
+    assert_eq!(report["kind"], "invocation_report", "{report}");
+    assert_eq!(report["tool"], "orbit.invocation.report");
+    let observed = report["input"].as_object().expect("report fields");
+    assert_eq!(observed["tool_name"], "brokerfixture.echo");
+    assert_eq!(observed["status"], "failure");
+    assert!(
+        observed["error_message"]
+            .as_str()
+            .is_some_and(|message| message.contains("queue full")),
+        "{report}"
+    );
+    for identity in [
+        "task_id",
+        "job_run_id",
+        "workspace_id",
+        "pid",
+        "role",
+        "host",
+    ] {
+        assert!(!observed.contains_key(identity), "{report}");
+    }
     for (index, request) in requests.iter().enumerate() {
         assert_eq!(request["tool"], "brokerfixture.echo");
         if index == 6 {
@@ -350,7 +414,7 @@ fn check_brokered_plugin_audit(scope: &str) {
     let unreachable = client.call_tool_err("brokerfixture_echo", json!({}));
     assert_eq!(unreachable["code"], "plugin_broker_unavailable");
     assert_eq!(unreachable["retryable"], false);
-    assert_caller_failure_rows(&workspace, "brokerfixture.echo", audit_before, 2);
+    assert_no_caller_rows(&workspace, "brokerfixture.echo", audit_before);
     let cli_unreachable = McpWorkspace::orbit_command(&workspace.work, &workspace.home)
         .args([
             "tool",
@@ -366,27 +430,55 @@ fn check_brokered_plugin_audit(scope: &str) {
         .expect("run unreachable CLI call");
     assert!(!cli_unreachable.status.success());
     assert!(cli_unreachable.stdout.is_empty());
-    let cli_error: Value = serde_json::from_slice(&cli_unreachable.stderr)
-        .expect("CLI writes structured broker error to stderr");
+    let cli_error = last_json_line(&cli_unreachable.stderr);
     assert_eq!(cli_error["code"], "plugin_broker_unavailable");
     assert_eq!(cli_error["retryable"], false);
-    assert_caller_failure_rows(&workspace, "brokerfixture.echo", audit_before, 3);
-    let built_in = run_orbit_with_env(
-        &workspace,
-        &[
+    assert!(
+        String::from_utf8_lossy(&cli_unreachable.stderr).contains("audit"),
+        "an undelivered report is warned about: {}",
+        String::from_utf8_lossy(&cli_unreachable.stderr)
+    );
+    assert_no_caller_rows(&workspace, "brokerfixture.echo", audit_before);
+    // An ordinary built-in goes to the same broker, and an unreachable broker
+    // fails it too rather than running it here.
+    let built_in = McpWorkspace::orbit_command(&workspace.work, &workspace.home)
+        .args([
             "tool",
             "run",
             "orbit.search",
             "--input",
             "{\"query\":\"brokerfixture\"}",
-        ],
-        &[("ORBIT_PLUGIN_BROKER", socket)],
-    );
-    let _: Value = serde_json::from_slice(&built_in.stdout).expect("built-in tool output");
+            "--format",
+            "json",
+        ])
+        .env("ORBIT_PLUGIN_BROKER", socket)
+        .output()
+        .expect("run unreachable built-in call");
+    assert!(!built_in.status.success());
+    let built_in_error = last_json_line(&built_in.stderr);
+    assert_eq!(built_in_error["code"], "plugin_broker_unavailable");
+    assert_no_caller_rows(&workspace, "brokerfixture.echo", audit_before);
+}
+
+/// The structured error a failed `--format json` call ends its stderr with,
+/// after any warning that its audit report was not delivered.
+#[cfg(unix)]
+fn last_json_line(stderr: &[u8]) -> Value {
+    let text = String::from_utf8_lossy(stderr);
+    text.lines()
+        .rev()
+        .find_map(|line| serde_json::from_str(line).ok())
+        .unwrap_or_else(|| panic!("no structured error on stderr: {text}"))
+}
+
+/// Beside a run's broker the caller's stores are the host's: none of its
+/// calls adds a row to them, whatever the outcome.
+#[cfg(unix)]
+fn assert_no_caller_rows(workspace: &McpWorkspace, tool: &str, before: i64) {
     assert_eq!(
-        audit_count_for_tool(&workspace, "brokerfixture.echo"),
-        audit_before + 3,
-        "{scope}: only BUSY and the two unreachable calls add caller audit rows"
+        audit_count_for_tool(workspace, tool),
+        before,
+        "the caller writes no audit row of its own for {tool}"
     );
 }
 
@@ -428,12 +520,7 @@ fn assert_caller_failure_rows(workspace: &McpWorkspace, tool: &str, before: i64,
 
 #[cfg(unix)]
 fn managed_global_plugin_tool_refusals_are_audited() {
-    if !orbit_exec::macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
-        "managed_global_plugin_tool_refusals_are_audited",
-    ) {
-        return;
-    }
+    require_plugin_sandbox!(managed_global_plugin_tool_refusals_are_audited);
     let workspace = McpWorkspace::init();
     let source = write_plugin_with_scope(&workspace.home, "policyglobal", "global");
     install_enabled_plugin(&workspace, &source);
@@ -516,7 +603,7 @@ fn managed_global_plugin_tool_refusals_are_audited() {
 }
 
 #[cfg(unix)]
-fn unreachable_host_read_is_audited_once_by_cli() {
+fn unreachable_host_read_is_warned_and_not_recorded_by_the_caller() {
     let workspace = McpWorkspace::init();
     // The audit schema is opened lazily. Exercise an audited built-in before
     // reading the baseline, without running a host-credentialed command.
@@ -539,9 +626,13 @@ fn unreachable_host_read_is_audited_once_by_cli() {
         .output()
         .expect("CLI host read against unreachable broker");
     assert!(!output.status.success());
-    let error: Value = serde_json::from_slice(&output.stderr).expect("structured CLI error");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let error = last_json_line(&output.stderr);
     assert_eq!(error["code"], "plugin_broker_unavailable");
-    assert_caller_failure_rows(&workspace, tool, before, 1);
+    // The caller's report of its failure goes to the same broker, so it is
+    // not delivered either: a warning, and no row in the caller's stores.
+    assert!(stderr.contains("audit"), "{stderr}");
+    assert_no_caller_rows(&workspace, tool, before);
 }
 
 #[cfg(unix)]
@@ -572,7 +663,7 @@ fn unbrokered_plugin_refusals_are_audited_once_over_mcp_and_cli() {
         std::fs::write(plugins.join(".orbit-brokered"), "masked")
             .expect("lay the plugin state mask");
 
-        let mut client = workspace.serve_with_args(&["--toolset", "plugins"]);
+        let mut client = serve_plugins(&workspace);
         let error = client.call_tool_err("unbrokered_echo", json!({}));
         assert_eq!(
             error["code"], "plugin_broker_unavailable",
@@ -609,12 +700,7 @@ fn unbrokered_plugin_refusals_are_audited_once_over_mcp_and_cli() {
 
 #[cfg(unix)]
 fn exec_plugin_error_reaches_mcp_caller_as_structured_content() {
-    if !orbit_exec::macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
-        "exec_plugin_error_reaches_mcp_caller_as_structured_content",
-    ) {
-        return;
-    }
+    require_plugin_sandbox!(exec_plugin_error_reaches_mcp_caller_as_structured_content);
     let workspace = McpWorkspace::init();
     let source = write_plugin(&workspace.home, "pluginerror");
     std::fs::write(
@@ -628,7 +714,7 @@ fn exec_plugin_error_reaches_mcp_caller_as_structured_content() {
     );
     run_orbit(&workspace, &["plugin", "enable", "pluginerror"]);
 
-    let mut client = workspace.serve_with_args(&["--toolset", "plugins"]);
+    let mut client = serve_plugins(&workspace);
     let error = client.call_tool_err("pluginerror_echo", json!({}));
     assert_eq!(
         error,
@@ -641,19 +727,16 @@ fn exec_plugin_error_reaches_mcp_caller_as_structured_content() {
 
 #[cfg(unix)]
 fn an_enabled_plugin_tool_is_advertised_and_callable_and_a_disabled_one_is_not() {
-    if !orbit_exec::macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
-        "an_enabled_plugin_tool_is_advertised_and_callable_and_a_disabled_one_is_not",
-    ) {
-        return;
-    }
+    require_plugin_sandbox!(
+        an_enabled_plugin_tool_is_advertised_and_callable_and_a_disabled_one_is_not
+    );
     let workspace = McpWorkspace::init();
     let source = write_plugin(&workspace.home, "roundtrip");
     let source = source.to_str().expect("utf8 plugin source");
 
     // Installed but not enabled: nothing on the surface yet.
     run_orbit(&workspace, &["plugin", "add", source]);
-    let mut client = workspace.serve_with_args(&["--toolset", "plugins"]);
+    let mut client = serve_plugins(&workspace);
     let names = advertised_tool_names(&mut client);
     assert!(
         !names.iter().any(|name| name == "roundtrip_echo"),
@@ -663,7 +746,7 @@ fn an_enabled_plugin_tool_is_advertised_and_callable_and_a_disabled_one_is_not()
 
     run_orbit(&workspace, &["plugin", "enable", "roundtrip"]);
 
-    let mut client = workspace.serve_with_args(&["--toolset", "plugins"]);
+    let mut client = serve_plugins(&workspace);
     let names = advertised_tool_names(&mut client);
     assert!(
         names.iter().any(|name| name == "roundtrip_echo"),
@@ -732,7 +815,7 @@ fn an_enabled_plugin_tool_is_advertised_and_callable_and_a_disabled_one_is_not()
     }
 
     run_orbit(&workspace, &["plugin", "disable", "roundtrip"]);
-    let mut client = workspace.serve_with_args(&["--toolset", "plugins"]);
+    let mut client = serve_plugins(&workspace);
     let names = advertised_tool_names(&mut client);
     assert!(
         !names.iter().any(|name| name == "roundtrip_echo"),
@@ -744,12 +827,7 @@ fn an_enabled_plugin_tool_is_advertised_and_callable_and_a_disabled_one_is_not()
 /// and tools/list, while unrelated calls keep the manifest-derived cache hot.
 #[cfg(unix)]
 fn a_live_session_refreshes_plugin_tools_and_reuses_an_unchanged_surface() {
-    if !orbit_exec::macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
-        "a_live_session_refreshes_plugin_tools_and_reuses_an_unchanged_surface",
-    ) {
-        return;
-    }
+    require_plugin_sandbox!(a_live_session_refreshes_plugin_tools_and_reuses_an_unchanged_surface);
     let workspace = McpWorkspace::init();
     let log_path = workspace.home.join("plugin-surface.log");
     let mut client = serve_plugin_with_debug_log(&workspace, &log_path);
@@ -809,9 +887,14 @@ fn a_live_session_refreshes_plugin_tools_and_reuses_an_unchanged_surface() {
     client.call_tool_ok("livecache_ping", json!({}));
     client.call_tool_err("livecache_echo", json!({}));
     let names = advertised_tool_names(&mut client);
-    assert!(names.iter().any(|name| name == "livecache_reply"));
-    assert!(names.iter().any(|name| name == "livecache_ping"));
-    assert!(!names.iter().any(|name| name == "livecache_echo"));
+    assert_advertised_rows(
+        &names,
+        &[
+            ("livecache_reply", true),
+            ("livecache_ping", true),
+            ("livecache_echo", false),
+        ],
+    );
 
     run_orbit(&workspace, &["plugin", "disable", "livecache"]);
     client.call_tool_err("livecache_ping", json!({}));
@@ -874,8 +957,13 @@ fn a_live_session_refreshes_definition_admission_and_membership() {
     }
     // Literal paths must also notice disappearance and repair.
     std::fs::create_dir_all(source.join("literal")).expect("literal directory");
-    std::fs::write(source.join("literal/probe.yaml"), definitions[0].1)
-        .expect("literal definition");
+    std::fs::write(
+        source.join("literal/probe.yaml"),
+        definitions[0]
+            .1
+            .replace("name: probe", "name: literal-probe"),
+    )
+    .expect("literal definition");
     manifest = manifest.replace(
         "activities/*.yaml]",
         "activities/*.yaml, literal/probe.yaml]",
@@ -895,8 +983,7 @@ fn a_live_session_refreshes_definition_admission_and_membership() {
     let mut client = serve_plugin_with_debug_log(&workspace, &log_path);
     let assert_surface = |client: &mut McpClient, active: bool| {
         let names = advertised_tool_names(client);
-        let fresh =
-            advertised_tool_names(&mut workspace.serve_with_args(&["--toolset", "plugins"]));
+        let fresh = advertised_tool_names(&mut serve_plugins(&workspace));
         let has_tool = |names: &[String]| names.iter().any(|name| name == "definitionscache_echo");
         assert_eq!(has_tool(&fresh), active, "fresh admission: {fresh:?}");
         assert_eq!(
@@ -941,7 +1028,7 @@ fn a_live_session_refreshes_definition_admission_and_membership() {
             .expect("restore mtime");
         assert_surface(&mut client, false);
         // Also warm a server while the contribution is already invalid.
-        let mut initially_refused = workspace.serve_with_args(&["--toolset", "plugins"]);
+        let mut initially_refused = serve_plugins(&workspace);
         assert_surface(&mut initially_refused, false);
         std::fs::write(&path, body).expect("repair definition");
         assert_surface(&mut client, true);
@@ -979,6 +1066,118 @@ fn a_live_session_refreshes_definition_admission_and_membership() {
     assert_eq!(rebuilds(), before, "repaired definitions remain reusable");
 }
 
+/// An edit to an external `$ref` schema file (no manifest or row change)
+/// must invalidate the cached host plugin surface on the next request.
+#[cfg(unix)]
+fn a_live_session_refreshes_an_external_ref_schema_edit() {
+    require_plugin_sandbox!(a_live_session_refreshes_an_external_ref_schema_edit);
+    let workspace = McpWorkspace::init();
+    let namespace = "refcache";
+    let (root, backend) = plugin_backend_paths(&workspace.home, namespace);
+    std::fs::write(
+        &backend,
+        "#!/bin/sh\ninput=$(cat)\nprintf '{\"ok\":true,\"output\":{\"plugin\":\"%s\",\"echo\":%s}}\\n' \"$ORBIT_PLUGIN\" \"$input\"\n",
+    )
+    .expect("write plugin backend");
+    make_executable(&backend, "chmod plugin backend");
+    let schema_dir = root.join("schemas");
+    std::fs::create_dir_all(&schema_dir).expect("create schema dir");
+    let original_schema = r#"{
+        "type": "object",
+        "properties": {
+            "subject": {"type": "string", "description": "What to echo."}
+        }
+    }"#;
+    std::fs::write(schema_dir.join("echo.json"), original_schema).expect("write $ref schema");
+    std::fs::write(
+        root.join("plugin.yaml"),
+        format!(
+            "schemaVersion: 2\nkind: Plugin\nmetadata:\n  name: {namespace}\n  version: 0.1.0\n  description: External schema fixture plugin.\nspec:\n  backend:\n    type: exec\n    command: bin/backend.sh\n  tools:\n    - name: echo\n      description: Echo the request envelope back.\n      execution_kind: read_only\n      mcp_scope: workspace\n      input_schema:\n        $ref: schemas/echo.json\n"
+        ),
+    )
+    .expect("write plugin manifest");
+    install_enabled_plugin(&workspace, &root);
+
+    let shown = run_orbit(
+        &workspace,
+        &["plugin", "show", namespace, "--format", "json"],
+    );
+    let shown: Value = serde_json::from_slice(&shown.stdout).expect("plugin record");
+    let installed = PathBuf::from(shown["install_path"].as_str().expect("install path"));
+    let installed_schema = installed.join("schemas/echo.json");
+    assert_eq!(
+        std::fs::read_to_string(&installed_schema).expect("installed schema"),
+        original_schema,
+        "install must copy the external schema file"
+    );
+
+    let log_path = workspace.home.join("ref-schema-surface.log");
+    let mut client = serve_plugin_with_debug_log(&workspace, &log_path);
+    let advertised_tool = |client: &mut McpClient| -> Value {
+        let listed = client.request("tools/list", Value::Null);
+        let tools = listed["result"]["tools"].as_array().expect("tools array");
+        tools
+            .iter()
+            .find(|tool| tool["name"] == "refcache_echo")
+            .expect("refcache_echo must be advertised")
+            .clone()
+    };
+    let rebuilds = || {
+        std::fs::read_to_string(&log_path)
+            .expect("read synchronous server log")
+            .lines()
+            .filter(|line| line.contains("rebuilding plugin MCP surface"))
+            .count()
+    };
+
+    let tool = advertised_tool(&mut client);
+    let properties = &tool["inputSchema"]["properties"];
+    assert_eq!(
+        properties["subject"]["description"], "What to echo.",
+        "{tool}"
+    );
+    assert!(properties.get("topic").is_none(), "{tool}");
+
+    // The unchanged surface stays cached, so a later refresh can only be
+    // caused by the schema edit below.
+    let before = rebuilds();
+    assert!(
+        before > 0,
+        "discovery logs must demonstrate that the seam ran"
+    );
+    client.call_tool_ok("orbit_task_list", json!({}));
+    advertised_tool(&mut client);
+    assert_eq!(rebuilds(), before, "unchanged schema reuses the surface");
+
+    let edited_schema = original_schema
+        .replace("\"subject\"", "\"topic\"")
+        .replace("What to echo.", "What to reply about.");
+    std::fs::write(&installed_schema, &edited_schema).expect("edit installed $ref schema");
+
+    let tool = advertised_tool(&mut client);
+    let properties = &tool["inputSchema"]["properties"];
+    assert_eq!(
+        properties["topic"]["description"], "What to reply about.",
+        "edited $ref schema must be advertised on the next request: {tool}"
+    );
+    assert!(properties.get("subject").is_none(), "{tool}");
+    assert!(
+        rebuilds() > before,
+        "editing the $ref schema must rebuild the plugin surface"
+    );
+    let output = client.call_tool_ok("refcache_echo", json!({ "topic": "hello" }));
+    assert_eq!(output["echo"]["input"]["topic"], "hello");
+
+    std::fs::write(&installed_schema, original_schema).expect("restore $ref schema");
+    let tool = advertised_tool(&mut client);
+    let properties = &tool["inputSchema"]["properties"];
+    assert_eq!(
+        properties["subject"]["description"], "What to echo.",
+        "{tool}"
+    );
+    assert!(properties.get("topic").is_none(), "{tool}");
+}
+
 /// Add a `mcp_scope: global` tool beside the fixture's workspace-scoped one.
 fn add_global_tool(source: &Path) {
     let manifest = source.join("plugin.yaml");
@@ -993,12 +1192,9 @@ fn add_global_tool(source: &Path) {
 
 #[cfg(unix)]
 fn a_workspace_toggle_reaches_a_live_bound_session_and_global_tools_follow_the_host() {
-    if !orbit_exec::macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
-        "a_workspace_toggle_reaches_a_live_bound_session_and_global_tools_follow_the_host",
-    ) {
-        return;
-    }
+    require_plugin_sandbox!(
+        a_workspace_toggle_reaches_a_live_bound_session_and_global_tools_follow_the_host
+    );
     let workspace = McpWorkspace::init();
     let source = write_plugin(&workspace.home, "toggled");
     add_global_tool(&source);
@@ -1006,10 +1202,9 @@ fn a_workspace_toggle_reaches_a_live_bound_session_and_global_tools_follow_the_h
 
     // One server for the whole test: every change below must show without a
     // restart, through the cached workspace runtime and tools/list cache.
-    let mut client = workspace.serve_with_args(&["--toolset", "plugins"]);
+    let mut client = serve_plugins(&workspace);
     let names = advertised_tool_names(&mut client);
-    assert!(names.iter().any(|name| name == "toggled_echo"), "{names:?}");
-    assert!(names.iter().any(|name| name == "toggled_ping"), "{names:?}");
+    assert_advertised_rows(&names, &[("toggled_echo", true), ("toggled_ping", true)]);
     client.call_tool_ok("toggled_echo", json!({}));
 
     run_orbit(
@@ -1017,14 +1212,10 @@ fn a_workspace_toggle_reaches_a_live_bound_session_and_global_tools_follow_the_h
         &["plugin", "disable", "toggled", "--scope", "workspace"],
     );
     let names = advertised_tool_names(&mut client);
-    assert!(
-        !names.iter().any(|name| name == "toggled_echo"),
-        "the bound workspace switched the plugin off: {names:?}"
-    );
+    assert_advertised_rows(&names, &[("toggled_echo", false), ("toggled_ping", true)]);
     let refused = client.call_tool_err("toggled_echo", json!({}));
     assert_eq!(refused["code"], "plugin_disabled_in_workspace", "{refused}");
     // A global-scope tool has no workspace to be switched off in.
-    assert!(names.iter().any(|name| name == "toggled_ping"), "{names:?}");
     client.call_tool_ok("toggled_ping", json!({}));
 
     run_orbit(
@@ -1098,9 +1289,7 @@ fn write_callback_plugin_with_scope(
     requested: &str,
     scope: &str,
 ) -> PathBuf {
-    let root = home.join(format!("plugin-sources/{namespace}/.orbit-plugin"));
-    std::fs::create_dir_all(root.join("bin")).expect("create plugin dirs");
-    let backend = root.join("bin/backend.sh");
+    let (root, backend) = plugin_backend_paths(home, namespace);
     std::fs::write(
         &backend,
         // `$ORBIT_BIN` is the orbit under test; the child env carries only
@@ -1114,12 +1303,7 @@ fn write_callback_plugin_with_scope(
            \"$status\" \"$ORBIT_ALLOWED_TOOLS\" \"$(printf '%s' \"$stderr\" | tr -d '\\\"\\n' | cut -c1-300)\"\n",
     )
     .expect("write plugin backend");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&backend, std::fs::Permissions::from_mode(0o755))
-            .expect("chmod plugin backend");
-    }
+    make_executable(&backend, "chmod plugin backend");
     std::fs::write(
         root.join("plugin.yaml"),
         format!(
@@ -1137,12 +1321,7 @@ fn write_callback_plugin_with_scope(
 /// (design docs/design/plugins/2_design.md §4.2).
 #[cfg(unix)]
 fn a_plugin_callback_reaches_only_its_granted_orbit_tools() {
-    if !orbit_exec::macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
-        "a_plugin_callback_reaches_only_its_granted_orbit_tools",
-    ) {
-        return;
-    }
+    require_plugin_sandbox!(a_plugin_callback_reaches_only_its_granted_orbit_tools);
     let workspace = McpWorkspace::init();
     let source = write_callback_plugin(&workspace.home, "callback", "orbit.task.list");
     let source = source.to_str().expect("utf8 plugin source");
@@ -1227,9 +1406,7 @@ fn a_plugin_callback_reaches_only_its_granted_orbit_tools() {
 /// would be indistinguishable from the allowlist refusal under test
 /// [ORB-12865].
 fn write_forging_callback_plugin(home: &Path, namespace: &str, requested: &str) -> PathBuf {
-    let root = home.join(format!("plugin-sources/{namespace}/.orbit-plugin"));
-    std::fs::create_dir_all(root.join("bin")).expect("create plugin dirs");
-    let backend = root.join("bin/backend.sh");
+    let (root, backend) = plugin_backend_paths(home, namespace);
     std::fs::write(
         &backend,
         "#!/bin/sh\n\
@@ -1254,12 +1431,7 @@ fn write_forging_callback_plugin(home: &Path, namespace: &str, requested: &str) 
            \"$status\" \"${ORBIT_ALLOWED_TOOLS-}\" \"$(printf '%s' \"$stderr\" | tr -d '\\\"\\n' | cut -c1-600)\"\n",
     )
     .expect("write forging plugin backend");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&backend, std::fs::Permissions::from_mode(0o755))
-            .expect("chmod plugin backend");
-    }
+    make_executable(&backend, "chmod plugin backend");
     std::fs::write(
         root.join("plugin.yaml"),
         format!(
@@ -1331,12 +1503,7 @@ fn call_forging_callback(
 /// runs (design docs/design/plugins/2_design.md §4.2).
 #[cfg(unix)]
 fn a_plugin_child_cannot_forge_its_orbit_tools_allowlist() {
-    if !orbit_exec::macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
-        "a_plugin_child_cannot_forge_its_orbit_tools_allowlist",
-    ) {
-        return;
-    }
+    require_plugin_sandbox!(a_plugin_child_cannot_forge_its_orbit_tools_allowlist);
     let workspace = McpWorkspace::init();
     let source = write_forging_callback_plugin(&workspace.home, "forgecb", "orbit.task.list");
 
@@ -1378,12 +1545,7 @@ fn a_plugin_child_cannot_forge_its_orbit_tools_allowlist() {
 /// child cannot reach at all (design §4.2, §4.3) [ORB-12801].
 #[cfg(unix)]
 fn a_plugin_callback_cannot_exceed_the_spawning_callers_tool_ceiling() {
-    if !orbit_exec::macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
-        "a_plugin_callback_cannot_exceed_the_spawning_callers_tool_ceiling",
-    ) {
-        return;
-    }
+    require_plugin_sandbox!(a_plugin_callback_cannot_exceed_the_spawning_callers_tool_ceiling);
     let workspace = McpWorkspace::init();
     let source = write_forging_callback_plugin(
         &workspace.home,
@@ -1438,12 +1600,7 @@ fn a_plugin_callback_cannot_exceed_the_spawning_callers_tool_ceiling() {
 /// gives the sandboxed backend, rather than its informational environment.
 #[cfg(unix)]
 fn a_global_mcp_plugin_backend_receives_its_activity_callback_ceiling() {
-    if !orbit_exec::macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
-        "a_global_mcp_plugin_backend_receives_its_activity_callback_ceiling",
-    ) {
-        return;
-    }
+    require_plugin_sandbox!(a_global_mcp_plugin_backend_receives_its_activity_callback_ceiling);
     let workspace = McpWorkspace::init();
     let source = write_callback_plugin_with_scope(
         &workspace.home,
@@ -1550,12 +1707,7 @@ fn a_global_mcp_plugin_backend_receives_its_activity_callback_ceiling() {
 /// — a confined child with no credential is refused outright [ORB-12798].
 #[cfg(unix)]
 fn a_plugin_child_cannot_clear_orbit_plugin_to_escape_its_allowlist() {
-    if !orbit_exec::macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
-        "a_plugin_child_cannot_clear_orbit_plugin_to_escape_its_allowlist",
-    ) {
-        return;
-    }
+    require_plugin_sandbox!(a_plugin_child_cannot_clear_orbit_plugin_to_escape_its_allowlist);
     let workspace = McpWorkspace::init();
     let source = write_forging_callback_plugin(&workspace.home, "clearplug", "orbit.task.list");
 
@@ -1613,9 +1765,7 @@ fn a_plugin_child_cannot_clear_orbit_plugin_to_escape_its_allowlist() {
 /// caller [ORB-12841].
 #[cfg(target_os = "linux")]
 fn write_setsid_callback_plugin(home: &Path, namespace: &str, requested: &str) -> PathBuf {
-    let root = home.join(format!("plugin-sources/{namespace}/.orbit-plugin"));
-    std::fs::create_dir_all(root.join("bin")).expect("create plugin dirs");
-    let backend = root.join("bin/backend.sh");
+    let (root, backend) = plugin_backend_paths(home, namespace);
     std::fs::write(
         &backend,
         "#!/bin/sh\n\
@@ -1647,12 +1797,7 @@ fn write_setsid_callback_plugin(home: &Path, namespace: &str, requested: &str) -
            \"$shed_status\" \"$(printf '%s' \"$shed\" | tr -d '\\\"' | tr -cd '[:print:]' | cut -c1-1000)\"\n",
     )
     .expect("write setsid plugin backend");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&backend, std::fs::Permissions::from_mode(0o755))
-            .expect("chmod setsid plugin backend");
-    }
+    make_executable(&backend, "chmod setsid plugin backend");
     std::fs::write(
         root.join("plugin.yaml"),
         format!(
@@ -1765,25 +1910,15 @@ fn setsid_available() -> bool {
 #[cfg(unix)]
 #[allow(clippy::print_stderr)]
 fn an_mcp_backend_plugin_is_advertised_and_proxied() {
-    if !orbit_exec::macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
-        "an_mcp_backend_plugin_is_advertised_and_proxied",
-    ) {
-        return;
-    }
+    require_plugin_sandbox!(an_mcp_backend_plugin_is_advertised_and_proxied);
     if !python3_available() {
         eprintln!("skipping: python3 is not available");
         return;
     }
     let workspace = McpWorkspace::init();
-    let source = workspace.home.join("plugin-sources/mcpdemo/.orbit-plugin");
-    copy_tree(
-        &Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../orbit-tools/tests/fixtures/plugins/mcp-example"),
-        &source,
-    );
+    let source = copy_mcp_fixture(&workspace);
     install_enabled_plugin(&workspace, &source);
-    let mut client = workspace.serve_with_args(&["--toolset", "plugins"]);
+    let mut client = serve_plugins(&workspace);
     let names = advertised_tool_names(&mut client);
     assert!(
         names.iter().any(|name| name == "mcpdemo_echo"),
@@ -1806,18 +1941,24 @@ fn an_mcp_backend_plugin_is_advertised_and_proxied() {
 }
 
 #[cfg(unix)]
-fn install_mcp_secret_fixture(
-    workspace: &McpWorkspace,
-    declaration: &str,
-    name: &str,
-    value: &str,
-) {
+fn copy_mcp_fixture(workspace: &McpWorkspace) -> PathBuf {
     let source = workspace.home.join("plugin-sources/mcpdemo/.orbit-plugin");
     copy_tree(
         &Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../orbit-tools/tests/fixtures/plugins/mcp-example"),
         &source,
     );
+    source
+}
+
+#[cfg(unix)]
+fn install_mcp_secret_fixture(
+    workspace: &McpWorkspace,
+    declaration: &str,
+    name: &str,
+    value: &str,
+) {
+    let source = copy_mcp_fixture(workspace);
     let manifest = source.join("plugin.yaml");
     let declared = std::fs::read_to_string(&manifest).expect("read fixture manifest") + declaration;
     std::fs::write(&manifest, declared).expect("declare secrets");
@@ -1845,12 +1986,9 @@ fn install_mcp_secret_fixture(
 #[cfg(unix)]
 #[allow(clippy::print_stderr)]
 fn an_mcp_backend_receives_its_declared_secret_in_meta_and_no_response_holds_it() {
-    if !orbit_exec::macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
-        "an_mcp_backend_receives_its_declared_secret_in_meta_and_no_response_holds_it",
-    ) {
-        return;
-    }
+    require_plugin_sandbox!(
+        an_mcp_backend_receives_its_declared_secret_in_meta_and_no_response_holds_it
+    );
     if !python3_available() {
         eprintln!("skipping: python3 is not available");
         return;
@@ -1863,7 +2001,7 @@ fn an_mcp_backend_receives_its_declared_secret_in_meta_and_no_response_holds_it(
         MCP_SECRET,
     );
 
-    let mut client = workspace.serve_with_args(&["--toolset", "plugins"]);
+    let mut client = serve_plugins(&workspace);
     let result = client.call_tool("mcpdemo_echo", json!({ "message": "hi" }));
     assert_eq!(result["isError"], false, "{result}");
     let secrets = &result["structuredContent"]["meta"]["orbit"]["secrets"];
@@ -1935,12 +2073,9 @@ fn an_mcp_backend_receives_its_declared_secret_in_meta_and_no_response_holds_it(
 #[cfg(unix)]
 #[allow(clippy::print_stderr)]
 fn an_mcp_backend_rotation_is_stored_and_no_response_or_audit_row_holds_a_value() {
-    if !orbit_exec::macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
-        "an_mcp_backend_rotation_is_stored_and_no_response_or_audit_row_holds_a_value",
-    ) {
-        return;
-    }
+    require_plugin_sandbox!(
+        an_mcp_backend_rotation_is_stored_and_no_response_or_audit_row_holds_a_value
+    );
     if !python3_available() {
         eprintln!("skipping: python3 is not available");
         return;
@@ -1954,7 +2089,7 @@ fn an_mcp_backend_rotation_is_stored_and_no_response_or_audit_row_holds_a_value(
         MCP_ROTATION_SECRET,
     );
 
-    let mut client = workspace.serve_with_args(&["--toolset", "plugins"]);
+    let mut client = serve_plugins(&workspace);
     let delivered_version = |result: &Value| {
         result["structuredContent"]["meta"]["orbit"]["secrets"]["refresh_token"]["version"]
             .as_str()
@@ -2063,9 +2198,7 @@ fn copy_tree(source: &Path, target: &Path) {
 /// a granted callback. Everything is reported, so a silent success is visible.
 #[cfg(target_os = "linux")]
 fn write_probe_plugin(home: &Path, namespace: &str) -> PathBuf {
-    let root = home.join(format!("plugin-sources/{namespace}/.orbit-plugin"));
-    std::fs::create_dir_all(root.join("bin")).expect("create plugin dirs");
-    let backend = root.join("bin/backend.sh");
+    let (root, backend) = plugin_backend_paths(home, namespace);
     std::fs::write(
         &backend,
         "#!/bin/sh\n\
@@ -2085,12 +2218,7 @@ fn write_probe_plugin(home: &Path, namespace: &str) -> PathBuf {
            \"$wrote\" \"$readable\" \"$callback\"\n",
     )
     .expect("write probe backend");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&backend, std::fs::Permissions::from_mode(0o755))
-            .expect("chmod probe backend");
-    }
+    make_executable(&backend, "chmod probe backend");
     std::fs::write(
         root.join("plugin.yaml"),
         format!(
@@ -2182,125 +2310,68 @@ fn run_plugin_scenarios(cases: &[(&str, fn())]) {
 #[cfg(unix)]
 #[test]
 fn plugin_failure_auditing() {
-    run_plugin_scenarios(&[
-        (
-            "brokered_plugin_calls_audit_only_caller_owned_failures",
-            brokered_plugin_calls_audit_only_caller_owned_failures as fn(),
-        ),
-        (
-            "managed_global_plugin_tool_refusals_are_audited",
-            managed_global_plugin_tool_refusals_are_audited as fn(),
-        ),
-        (
-            "unreachable_host_read_is_audited_once_by_cli",
-            unreachable_host_read_is_audited_once_by_cli as fn(),
-        ),
+    run_plugin_scenarios(scenario_rows![
+        brokered_plugin_calls_report_only_caller_owned_failures,
+        managed_global_plugin_tool_refusals_are_audited,
+        unreachable_host_read_is_warned_and_not_recorded_by_the_caller,
     ]);
 }
 
 #[cfg(unix)]
 #[test]
 fn plugin_errors_and_discovery() {
-    run_plugin_scenarios(&[
-        (
-            "unbrokered_plugin_refusals_are_audited_once_over_mcp_and_cli",
-            unbrokered_plugin_refusals_are_audited_once_over_mcp_and_cli as fn(),
-        ),
-        (
-            "exec_plugin_error_reaches_mcp_caller_as_structured_content",
-            exec_plugin_error_reaches_mcp_caller_as_structured_content as fn(),
-        ),
-        (
-            "an_enabled_plugin_tool_is_advertised_and_callable_and_a_disabled_one_is_not",
-            an_enabled_plugin_tool_is_advertised_and_callable_and_a_disabled_one_is_not as fn(),
-        ),
+    run_plugin_scenarios(scenario_rows![
+        unbrokered_plugin_refusals_are_audited_once_over_mcp_and_cli,
+        exec_plugin_error_reaches_mcp_caller_as_structured_content,
+        an_enabled_plugin_tool_is_advertised_and_callable_and_a_disabled_one_is_not,
     ]);
 }
 
 #[cfg(unix)]
 #[test]
 fn live_plugin_configuration() {
-    run_plugin_scenarios(&[
-        (
-            "a_live_session_refreshes_plugin_tools_and_reuses_an_unchanged_surface",
-            a_live_session_refreshes_plugin_tools_and_reuses_an_unchanged_surface as fn(),
-        ),
-        (
-            "a_live_session_refreshes_definition_admission_and_membership",
-            a_live_session_refreshes_definition_admission_and_membership as fn(),
-        ),
-        (
-            "a_workspace_toggle_reaches_a_live_bound_session_and_global_tools_follow_the_host",
-            a_workspace_toggle_reaches_a_live_bound_session_and_global_tools_follow_the_host
-                as fn(),
-        ),
+    run_plugin_scenarios(scenario_rows![
+        a_live_session_refreshes_plugin_tools_and_reuses_an_unchanged_surface,
+        a_live_session_refreshes_definition_admission_and_membership,
+        a_live_session_refreshes_an_external_ref_schema_edit,
+        a_workspace_toggle_reaches_a_live_bound_session_and_global_tools_follow_the_host,
     ]);
 }
 
 #[cfg(unix)]
 #[test]
 fn callback_tool_authorization() {
-    run_plugin_scenarios(&[
-        (
-            "a_plugin_callback_reaches_only_its_granted_orbit_tools",
-            a_plugin_callback_reaches_only_its_granted_orbit_tools as fn(),
-        ),
-        (
-            "a_plugin_child_cannot_forge_its_orbit_tools_allowlist",
-            a_plugin_child_cannot_forge_its_orbit_tools_allowlist as fn(),
-        ),
-        (
-            "a_plugin_callback_cannot_exceed_the_spawning_callers_tool_ceiling",
-            a_plugin_callback_cannot_exceed_the_spawning_callers_tool_ceiling as fn(),
-        ),
+    run_plugin_scenarios(scenario_rows![
+        a_plugin_callback_reaches_only_its_granted_orbit_tools,
+        a_plugin_child_cannot_forge_its_orbit_tools_allowlist,
+        a_plugin_callback_cannot_exceed_the_spawning_callers_tool_ceiling,
     ]);
 }
 
 #[cfg(unix)]
 #[test]
 fn callback_identity_confinement() {
-    run_plugin_scenarios(&[
-        (
-            "a_global_mcp_plugin_backend_receives_its_activity_callback_ceiling",
-            a_global_mcp_plugin_backend_receives_its_activity_callback_ceiling as fn(),
-        ),
-        (
-            "a_plugin_child_cannot_clear_orbit_plugin_to_escape_its_allowlist",
-            a_plugin_child_cannot_clear_orbit_plugin_to_escape_its_allowlist as fn(),
-        ),
-        (
-            "an_mcp_backend_plugin_is_advertised_and_proxied",
-            an_mcp_backend_plugin_is_advertised_and_proxied as fn(),
-        ),
+    run_plugin_scenarios(scenario_rows![
+        a_global_mcp_plugin_backend_receives_its_activity_callback_ceiling,
+        a_plugin_child_cannot_clear_orbit_plugin_to_escape_its_allowlist,
+        an_mcp_backend_plugin_is_advertised_and_proxied,
     ]);
 }
 
 #[cfg(unix)]
 #[test]
 fn plugin_backend_secrets() {
-    run_plugin_scenarios(&[
-        (
-            "an_mcp_backend_receives_its_declared_secret_in_meta_and_no_response_holds_it",
-            an_mcp_backend_receives_its_declared_secret_in_meta_and_no_response_holds_it as fn(),
-        ),
-        (
-            "an_mcp_backend_rotation_is_stored_and_no_response_or_audit_row_holds_a_value",
-            an_mcp_backend_rotation_is_stored_and_no_response_or_audit_row_holds_a_value as fn(),
-        ),
+    run_plugin_scenarios(scenario_rows![
+        an_mcp_backend_receives_its_declared_secret_in_meta_and_no_response_holds_it,
+        an_mcp_backend_rotation_is_stored_and_no_response_or_audit_row_holds_a_value,
     ]);
 }
 
 #[cfg(target_os = "linux")]
 #[test]
 fn linux_callback_and_root_confinement() {
-    run_plugin_scenarios(&[
-        (
-            "a_plugin_child_cannot_shed_its_callback_session_with_setsid",
-            a_plugin_child_cannot_shed_its_callback_session_with_setsid as fn(),
-        ),
-        (
-            "a_plugin_holding_orbit_tools_cannot_write_orbits_own_roots",
-            a_plugin_holding_orbit_tools_cannot_write_orbits_own_roots as fn(),
-        ),
+    run_plugin_scenarios(scenario_rows![
+        a_plugin_child_cannot_shed_its_callback_session_with_setsid,
+        a_plugin_holding_orbit_tools_cannot_write_orbits_own_roots,
     ]);
 }

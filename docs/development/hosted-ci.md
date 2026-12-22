@@ -22,6 +22,7 @@ This page covers how those jobs run, what narrows or skips them, how caches and 
 - [How builds, lints, and profiles behave in CI](#how-builds-lints-and-profiles-behave-in-ci)
 - [How hosted CI caches dependencies and workspace outputs](#how-hosted-ci-caches-dependencies-and-workspace-outputs)
 - [Measure the 400-second CI budget after a merge](#measure-the-400-second-ci-budget-after-a-merge)
+- [Read the security review trial](#read-the-security-review-trial)
 
 ## How a pull request run splits across jobs
 
@@ -43,7 +44,7 @@ On open pull requests, `.github/workflows/ci.yml` splits the full `make ci` gate
 
 Each PR-triggered workflow starts with a checkout-free `Live PR state` job holding only `pull-requests: read`. If the live API read reports `merged` or `closed`, build and analysis jobs skip under unchanged check names, which GitHub treats as passing.
 
-In `ci.yml`, `desktop.yml`, and `website-check.yml`, an API or projection error publishes `unknown` with a warning and admits the build jobs. A PR that closes after the gate reads `open` can still finish.
+In `ci.yml`, `desktop.yml`, `website-check.yml`, and `security-review-record.yml`, an API or projection error publishes `unknown` with a warning and admits the build jobs. A PR that closes after the gate reads `open` can still finish.
 
 The event payload never supplies fallback state. Stale closed or merged data could suppress a reopened PR's required checks, and stale open data is not a live read. Push, scheduled, and manual runs skip this gate, so `agent-main`, `main`, and CodeQL runs still cover merged changes.
 
@@ -144,15 +145,17 @@ Every self-test still runs in these cases:
 - a guarded suite with no declaration;
 - a selector failure or an unresolvable diff base.
 
-The registration guard fails on a missing declaration (see [Declared self-test inputs](repository-guards.md#declared-self-test-inputs)). `CI QA guardrails`, `make ci-fast`, local `--guards` and full `make ci` do not narrow: any trigger input below runs every self-test there.
+The registration guard fails on a missing declaration (see [Declared self-test inputs](repository-guards.md#declared-self-test-inputs)). `CI QA guardrails` does not narrow apart from the baseline-only change below. `make ci-fast`, local `--guards` and full `make ci` do not narrow: any trigger input below runs every self-test there.
 
 Self-test trigger inputs are:
 
 - `scripts/*`, `.github/*`, `Makefile`, `.cargo/*`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `rustfmt.toml`, `desktop/rustfmt.toml`, `clippy.toml`, and `.config/nextest.toml`;
-- `install.sh`, `RELEASING.md`, `docs/runbooks/RB-15-release.md` (input to `test-release-promotion.py`), `docs/agents/records/qa/path-leases-listener-sudo.md`, `docs/standards/*`, `AGENTS.md`, `CLAUDE.md`, `plugin/*`, `npm/*`, `.agents/*`, `.claude-plugin/*`, `server.json`, and `docs/development/examples/release-readiness/scripts/release-readiness.yaml`;
+- `install.sh`, `RELEASING.md`, `docs/runbooks/RB-15-release.md` (input to `test-release-promotion.py`), `docs/standards/*`, `AGENTS.md`, `CLAUDE.md`, `plugin/*`, `npm/*`, `.agents/*`, `.claude-plugin/*`, `server.json`, and `docs/development/examples/release-readiness/scripts/release-readiness.yaml`;
 - `crates/orbit-engine/tests/engine/pr_landing/infrastructure/fixtures/legacy-codeql.yml`, `crates/orbit-core/assets/activities/task_pilot.yaml`, and `docs/design/task-pilot/specs/instruction-core.md`.
 
 In `--guards-core`, changing only `scripts/docs/removed-dashboard-labels-allowlist.json` runs `test-ci-fast-guards.py` without the other self-tests; `--guards-qa` and unsplit modes still run all self-tests for it.
+
+In `--guards-core` and `--guards-qa`, changing only `scripts/test-guards/unit-test-baseline.json` runs no self-test. Only the always-run `unit-test-inventory.py --check` guard reads that baseline, and it still runs in `--guards-core`; `--guards-qa` runs the QA inventory check with `--static`, skipping its fixture self-test. Any other self-test input in the same change selects as usual for that route. Unsplit `--guards` and `--fast` still treat the baseline as a self-test input, so they run every self-test for it.
 
 `test-qa-full-sweep.py --check` always runs its inventory check and runs its fixture self-test under the same input rule. Its process fixture sends an identity-bound `pidfd` signal only on Linux. On macOS and other hosts, it records an unsupported identity-signal result and sends no numeric kill.
 
@@ -201,7 +204,7 @@ A run qualifies as `docs` only when every changed path is Markdown outside `crat
 
 - Markdown under `crates/` is compiled in as assets, and `plugin/` is the generated skill mirror.
 - Every Markdown path declared in `FILE_READERS` in `scripts/ci/ci-test-affected.py` leaves the docs-only lane (derived automatically by `ci-change-scope.sh`), including `docs/design/auto-tasks/1_overview.md` and `website/src/content/docs/reference/config.md`.
-- Non-`FILE_READERS` Markdown inputs to `scripts/*/test-*` self-tests also leave the docs-only lane: `RELEASING.md`, `docs/runbooks/RB-15-release.md`, `npm/*`, `docs/agents/records/qa/path-leases-listener-sudo.md`, `docs/design/task-pilot/specs/instruction-core.md`, `docs/standards/*`, `AGENTS.md`, and `CLAUDE.md`.
+- Non-`FILE_READERS` Markdown inputs to `scripts/*/test-*` self-tests also leave the docs-only lane: `RELEASING.md`, `docs/runbooks/RB-15-release.md`, `npm/*`, `docs/design/task-pilot/specs/instruction-core.md`, `docs/standards/*`, `AGENTS.md`, and `CLAUDE.md`.
 
 `docs/runbooks/RB-15-release.md` alone selects `full` because no crate changed. Alongside an eligible crate change, it reads as plain Markdown in `ci-test-affected.py` and narrows to `affected:<crate>,...` for those crates (see [Choose tests on a pull request](#choose-tests-on-a-pull-request)).
 
@@ -239,7 +242,6 @@ It selects the changed crates, their transitive reverse workspace dependents, an
 |---|---|
 | `orbit-exec` | Sandbox and Bubblewrap boundary; its presence also admits shard 1's Linux sandbox and Landlock gates |
 | `orbit-policy` | Authorization policy evaluation |
-| `orbit-auth` | Authentication and authorization checks |
 | `orbit-store` | Store migrations (every failing migration test in the 2026-10-28 to 10-31 CI history lived here) |
 
 The partition guard also runs on every test build. Other failures in that 2026-10-28 to 10-31 history were in `orbit-engine`, `orbit-mcp`, `orbit-cli`, and `orbit-web`, which the reverse-dependency walk selects for any change they can observe.
@@ -581,7 +583,7 @@ Against pre-edit base `48db7fbfc9d0d3245c55e91efb8af6ba5fde7be8` under matching 
 - **Narrowed `FILE_READERS` skill escalation:** non-delivery-holds skill edits (e.g., `crates/orbit-core/assets/skills/orbit/SKILL.md`) drop from `full` (`20` crates, `53` test binaries, `5,261` tests) to `affected:8` (`8` crates, `26` test binaries, `3,425` tests, `0` feature anchors; `-60.0%` crates / `-50.9%` binaries / `-34.9%` tests), while both `run-debugging-delivery-holds.md` copies still select `orbit-types` (`full`).
 - **`[profile.ci]` long-test priority scheduling:** all `41` live unprioritized cohort `>= 12 s` + Partition-6 tail tests (`10.70–50.07 s` hosted) now run with `priority = 100`.
 
-Every required check, `ALWAYS_RUN` crate (`orbit-auth`, `orbit-exec`, `orbit-policy`, `orbit-store`), shard-1 capability/sandbox gate, and exact-once 13-partition proof (`5,261` tests) stays enabled with no retries, sleeps, hidden skips, or weakened assertions.
+Every required check, `ALWAYS_RUN` crate (`orbit-exec`, `orbit-policy`, `orbit-store`), shard-1 capability/sandbox gate, and exact-once 13-partition proof (`5,261` tests) stays enabled with no retries, sleeps, hidden skips, or weakened assertions.
 
 Local measurements are diagnostic only and do **not** certify hosted `400 s` p90 compliance. After merge (and once an executed protected-branch push populates the `v3` workspace cache and 20 completed `pull_request` `ci.yml` runs carry the merged revision), the operator runs:
 
@@ -590,3 +592,28 @@ python3 scripts/ci/ci-p90.py --limit 20 --budget-seconds 400
 ```
 
 Report executed, skipped, cancelled, and missing counts, executed failures, and separate runner queue wait without subtracting queue wait from the 400 s Check budget.
+
+## Read the security review trial
+
+`.github/workflows/security-review-record.yml` records what a required security review would decide for each pull request to `agent-main` or `main`. It blocks nothing and is not a required check. It posts a passing status named `Security review (trial)` whose text starts with `Would pass` or `Would hold`, then names the target branch and the reason.
+
+It would hold a pull request in these cases:
+
+- it changes a path in `PATHS` in `scripts/ci/security-review-trial.py`, which copies the workspace's security path hold rule. A moved file counts under its old and new path;
+- it has the `security` label. The hold stays on that commit after the label is removed, and a new push is decided again;
+- GitHub's file list could not be read in full. The next event reads it again.
+
+It records nothing for a pull request from a fork, whose token cannot post a status, or while a pull request has a merge conflict, because GitHub then starts no `pull_request` workflow. It also records nothing for a pull request that closed or merged before its jobs started.
+
+To set the answers beside what merged, use the time the trial landed as the start:
+
+```bash
+python3 scripts/ci/security-review-trial.py compare --since 2026-12-22T00:00
+```
+
+Keep these properties when changing the workflow:
+
+- **Its token can post statuses.** The script comes from the default branch, not the pull request, and reads the pull request through the API. Never check out or run pull request code in it. GitHub does take the workflow file itself from the pull request, so a change to that file needs a security review.
+- **It uses `pull_request`.** GitHub blocks `pull_request_target` on public repositories by default: such a run ends in a startup failure and posts nothing.
+- **Its job must always pass.** A failed or cancelled check can stop a delivery that is waiting on other checks. No step can fail the job, and runs for one pull request queue instead of replacing each other.
+- **It hides a missing CI run.** Delivery re-requests checks when a pushed head has no workflow run at all, and this run counts as one. Such a head waits for its normal limit instead.

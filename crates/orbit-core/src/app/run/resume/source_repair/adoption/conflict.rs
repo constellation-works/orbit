@@ -15,7 +15,11 @@ use orbit_types::workflow::activity_job::JobV2Step;
 use std::collections::BTreeSet;
 
 use super::conflict_verify::*;
+use crate::app::run::get_job_run_backend;
+use crate::app::run::read_run_state;
+use crate::app::run::resume::source_repair::handoff::routes_failure_handoff;
 use crate::app::run::resume::source_repair::observation::authenticated_checkpoint;
+use crate::app::run::resume::source_repair::successor::SUCCESSOR_CHAIN_WINDOW;
 use crate::app::run::resume::source_repair::*;
 use crate::app::task;
 use crate::app::task::FinalRecoveryOutcome;
@@ -78,99 +82,46 @@ pub(in crate::app::run::resume::source_repair) fn step_contains_id(
     step: &JobV2Step,
     target: &str,
 ) -> bool {
-    if step.id == target {
-        return true;
-    }
-    match &step.body {
-        JobV2StepBody::Loop { loop_ } => loop_.steps.iter().any(|s| step_contains_id(s, target)),
-        JobV2StepBody::Parallel { parallel } => parallel
-            .branches
-            .iter()
-            .any(|s| step_contains_id(s, target)),
-        JobV2StepBody::FanOut { fan_out, .. } => step_contains_id(&fan_out.worker, target),
-        JobV2StepBody::Target(_) | JobV2StepBody::TargetRef(_) => false,
-    }
+    step.id == target || step.children().iter().any(|s| step_contains_id(s, target))
 }
 
 pub(super) fn collect_step_ids<'a>(step: &'a JobV2Step, out: &mut BTreeSet<&'a str>) {
     out.insert(step.id.as_str());
-    match &step.body {
-        JobV2StepBody::Loop { loop_ } => {
-            for child in &loop_.steps {
-                collect_step_ids(child, out);
-            }
-        }
-        JobV2StepBody::Parallel { parallel } => {
-            for child in &parallel.branches {
-                collect_step_ids(child, out);
-            }
-        }
-        JobV2StepBody::FanOut { fan_out, .. } => collect_step_ids(&fan_out.worker, out),
-        JobV2StepBody::Target(_) | JobV2StepBody::TargetRef(_) => {}
+    for child in step.children() {
+        collect_step_ids(child, out);
     }
 }
 
 pub(super) fn collect_step_activities<'a>(step: &'a JobV2Step, out: &mut BTreeSet<&'a str>) {
-    match &step.body {
-        JobV2StepBody::Target(target) => {
-            if let Some(name) = target.activity_name.as_deref() {
-                out.insert(name);
-            }
-        }
-        JobV2StepBody::Loop { loop_ } => {
-            for child in &loop_.steps {
-                collect_step_activities(child, out);
-            }
-        }
-        JobV2StepBody::Parallel { parallel } => {
-            for child in &parallel.branches {
-                collect_step_activities(child, out);
-            }
-        }
-        JobV2StepBody::FanOut { fan_out, .. } => collect_step_activities(&fan_out.worker, out),
-        JobV2StepBody::TargetRef(_) => {}
+    if let JobV2StepBody::Target(target) = &step.body
+        && let Some(name) = target.activity_name.as_deref()
+    {
+        out.insert(name);
     }
+    for child in step.children() {
+        collect_step_activities(child, out);
+    }
+}
+
+fn is_protected_action(step: &JobV2Step) -> bool {
+    matches!(
+        &step.body,
+        JobV2StepBody::Target(target)
+            if matches!(&target.spec, ActivityV2Spec::Deterministic(spec)
+                if PROTECTED_POST_ADOPTION_ACTIONS.contains(&spec.action.as_str()))
+    )
 }
 
 pub(super) fn step_has_protected_action(step: &JobV2Step) -> bool {
-    match &step.body {
-        JobV2StepBody::Target(target) => matches!(
-            &target.spec,
-            ActivityV2Spec::Deterministic(spec)
-                if PROTECTED_POST_ADOPTION_ACTIONS.contains(&spec.action.as_str())
-        ),
-        JobV2StepBody::Loop { loop_ } => loop_.steps.iter().any(step_has_protected_action),
-        JobV2StepBody::Parallel { parallel } => {
-            parallel.branches.iter().any(step_has_protected_action)
-        }
-        JobV2StepBody::FanOut { fan_out, .. } => step_has_protected_action(&fan_out.worker),
-        JobV2StepBody::TargetRef(_) => false,
-    }
+    is_protected_action(step) || step.children().iter().any(step_has_protected_action)
 }
 
 pub(super) fn collect_protected_step_ids<'a>(step: &'a JobV2Step, out: &mut BTreeSet<&'a str>) {
-    match &step.body {
-        JobV2StepBody::Target(target) => {
-            if matches!(
-                &target.spec,
-                ActivityV2Spec::Deterministic(spec)
-                    if PROTECTED_POST_ADOPTION_ACTIONS.contains(&spec.action.as_str())
-            ) {
-                out.insert(step.id.as_str());
-            }
-        }
-        JobV2StepBody::Loop { loop_ } => {
-            for child in &loop_.steps {
-                collect_protected_step_ids(child, out);
-            }
-        }
-        JobV2StepBody::Parallel { parallel } => {
-            for child in &parallel.branches {
-                collect_protected_step_ids(child, out);
-            }
-        }
-        JobV2StepBody::FanOut { fan_out, .. } => collect_protected_step_ids(&fan_out.worker, out),
-        JobV2StepBody::TargetRef(_) => {}
+    if is_protected_action(step) {
+        out.insert(step.id.as_str());
+    }
+    for child in step.children() {
+        collect_protected_step_ids(child, out);
     }
 }
 
@@ -201,9 +152,7 @@ pub(in crate::app::run::resume::source_repair) fn authenticate_blocked_adoption_
         .failure_activity_checkpoint
         .as_ref()
         .ok_or_else(|| refuse("blocked_adoption_conflict receipt missing"))?;
-    if !crate::app::run::resume::source_repair::handoff::routes_failure_handoff(
-        definition, checkpoint,
-    ) {
+    if !routes_failure_handoff(definition, checkpoint) {
         return Err(refuse(
             "blocked_adoption_conflict activity disagrees: the definition and checkpoint do not both name pr_failure_handoff",
         ));
@@ -346,7 +295,7 @@ pub(in crate::app::run::resume::source_repair) fn adoption_conflict_explains_tip
         .list_job_runs_filtered(&JobRunQuery {
             job_id: Some(orbit_types::workflow::TASK_PR_PIPELINE_JOB.into()),
             task_id: Some(task.id.clone()),
-            limit: Some(crate::app::run::resume::source_repair::successor::SUCCESSOR_CHAIN_WINDOW),
+            limit: Some(SUCCESSOR_CHAIN_WINDOW),
             include_steps: false,
             ..Default::default()
         })?;
@@ -357,7 +306,7 @@ pub(in crate::app::run::resume::source_repair) fn adoption_conflict_explains_tip
         {
             continue;
         }
-        let Some(run) = crate::app::run::get_job_run_backend(rt.stored(), &listed.run_id)? else {
+        let Some(run) = get_job_run_backend(rt.stored(), &listed.run_id)? else {
             continue;
         };
         if run_explains_conflict_tip(rt, task, &run, branch, published_head, tip)? {
@@ -378,7 +327,7 @@ fn run_explains_conflict_tip(
     if run.state != JobRunState::Failed {
         return Ok(false);
     }
-    let Some(state) = crate::app::run::read_run_state(rt.stored(), &run.run_id)? else {
+    let Some(state) = read_run_state(rt.stored(), &run.run_id)? else {
         return Ok(false);
     };
     if !is_blocked_adoption_conflict_handoff(&state) {
@@ -430,7 +379,7 @@ pub(in crate::app::run::resume::source_repair) fn reservation_ended_in_blocked_a
     ) {
         return Ok(false);
     }
-    let Some(state) = crate::app::run::read_run_state(rt.stored(), &run.run_id)? else {
+    let Some(state) = read_run_state(rt.stored(), &run.run_id)? else {
         return Ok(false);
     };
     if !is_blocked_adoption_conflict_handoff(&state) {

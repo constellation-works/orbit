@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use super::log::DeferredLogRead;
 use crate::context::{ReviewGate, RunLifecycle};
 use crate::executor::automation::vcs::operations::{CiCommitJobEvidence, CiCommitJobIdentity};
-use crate::executor::automation::vcs::pr_answers::PullRequestStatus;
+use crate::executor::automation::vcs::pr::PullRequestStatus;
 
 const MAX_OBSERVATIONS: usize = 16;
 
@@ -333,7 +333,12 @@ pub(in crate::executor::automation::vcs) fn append_ci_rerun_diagnostic(
     };
     let suffix = format!("; CI retry diagnostic: {}", json!(diagnostic));
     match error {
-        OrbitError::DeliveryRefused { refusal, message } => OrbitError::DeliveryRefused {
+        OrbitError::DeliveryRefused {
+            cause,
+            refusal,
+            message,
+        } => OrbitError::DeliveryRefused {
+            cause,
             refusal,
             message: format!("{message}{suffix}"),
         },

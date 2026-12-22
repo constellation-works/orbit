@@ -10,9 +10,14 @@ use orbit_types::workflow::{REVIEW_GATE_ARTIFACT, ReviewAttemptState, ReviewCert
 use serde_json::{Value, json};
 
 use super::item;
+use crate::app::resident::ShortfallHolds;
+use crate::app::run::current_review_hold;
 use crate::app::task;
 use crate::app::task::TriageCandidacy;
+use crate::app::task::pilot::observe_held_pilot_warnings;
+use crate::app::task::pilot::pilot_admission_hold_in;
 use crate::app::task::pilot::{self, PilotAdmissionHold};
+use crate::app::task::triage_candidacy;
 use crate::runtime::Run;
 
 pub(in crate::app::attention) struct Subject<'a> {
@@ -147,6 +152,9 @@ struct KindDerivation {
 
 fn hold_description(hold: &PilotAdmissionHold) -> (&'static str, Option<String>) {
     match hold {
+        PilotAdmissionHold::StableTierBreaking(hold) => {
+            (pilot::STABLE_TIER_BREAKING_HOLD, Some(hold.detail()))
+        }
         PilotAdmissionHold::StaleAssessment(reason) => {
             ("pilot_assessment_stale", Some(reason.clone()))
         }
@@ -223,9 +231,7 @@ fn derive_pilot_warning(
     if runtime.host().is_human_crew(task.crew.as_deref()) {
         return Ok(None);
     }
-    let Some(mut held) =
-        crate::app::task::pilot::observe_held_pilot_warnings(runtime.stored(), task, comments)?
-    else {
+    let Some(mut held) = observe_held_pilot_warnings(runtime.stored(), task, comments)? else {
         return Ok(None);
     };
     held.findings
@@ -292,9 +298,7 @@ fn derive_pilot_hold(
         return Ok(None);
     }
     let Some(hold) =
-        crate::app::task::pilot::pilot_admission_hold_in(runtime.host(), task, comments, &|| {
-            Ok(history.to_vec())
-        })?
+        pilot_admission_hold_in(runtime.host(), task, comments, &|| Ok(history.to_vec()))?
     else {
         return Ok(None);
     };
@@ -348,7 +352,12 @@ fn derive_pilot_hold(
     } else {
         subject.show_next()
     };
-    next.summary = pilot::PILOT_HOLD_CLEARANCE_SUMMARY.into();
+    next.summary = if matches!(hold, PilotAdmissionHold::StableTierBreaking(_)) {
+        "Record an operator sign-off (`task-pilot-admission: clear` or `approve-anyway` with evidence) or remove the `stable-tier-breaking` tag."
+            .into()
+    } else {
+        pilot::PILOT_HOLD_CLEARANCE_SUMMARY.into()
+    };
     let state = json!({
         "hold": classification,
         "operation_id": operation_id.or_else(|| entry.and_then(|entry| entry.operation_id.clone())),
@@ -380,7 +389,7 @@ fn derive_blocked(
     }
     let artifacts = task::get_task_artifact_manifest(subject.runtime.stored(), &task.id)?;
     let TriageCandidacy::Qualifies(episode) =
-        crate::app::task::triage_candidacy(task, history, comments, &artifacts, subject.now)
+        triage_candidacy(task, history, comments, &artifacts, subject.now)
     else {
         return Ok(None);
     };
@@ -452,9 +461,7 @@ fn derive_review_hold(
     subject: &Subject<'_>,
     history: &[TaskHistoryEntry],
 ) -> Result<Option<KindDerivation>, OrbitError> {
-    let Some(hold) =
-        crate::app::run::current_review_hold(subject.runtime.stored(), subject.task, history)?
-    else {
+    let Some(hold) = current_review_hold(subject.runtime.stored(), subject.task, history)? else {
         return Ok(None);
     };
     let state = json!({
@@ -476,7 +483,7 @@ fn derive_shortfall_hold(
     history: &[TaskHistoryEntry],
 ) -> Option<KindDerivation> {
     let task = subject.task;
-    let held = crate::app::resident::ShortfallHolds(subject.runtime).assess(task, history)?;
+    let held = ShortfallHolds(subject.runtime).assess(task, history)?;
     let kind = AttentionKind::ReviewWaiting;
     match held {
         Ok(held) => {

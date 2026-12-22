@@ -75,14 +75,16 @@ For a major version bump, first follow [RELEASING.md's CHANGELOG archiving polic
 
 6. **Land the release preparation PR on `agent-main` (the integration branch).** Keep version bumps, lockfile refreshes and any smoke update together. Wait for all four required PR checks (`Check / Clippy / Test`, `Test shard 1/3`, `Test shard 2/3`, `Test shard 3/3`). The ruleset blocks merge commits, so squash or rebase merge.
 
-7. **Tag the release commit on `agent-main`.** Squash or rebase writes a new commit, not the PR head or local `HEAD`. Read it with `gh pr view <PR> --json mergeCommit --jq .mergeCommit.oid` and set `release`. Wait for all four required checks to pass on that exact merged commit before tagging. Never push a wrong tag: it starts the release workflow and needs a patch release.
+7. **Tag the release commit on `agent-main`.** Squash or rebase writes a new commit, not the PR head or local `HEAD`. Read it with `gh pr view <PR> --json mergeCommit --jq .mergeCommit.oid` and set `release`. Wait for all four required checks to pass on that exact merged commit before tagging. Before creating the tag, make sure `CHANGELOG.md` has a non-empty section whose heading uses the full tag version without its leading `v`, including any prerelease suffix. For example, `v1.2.3-rc.1` requires `## 1.2.3-rc.1 - <YYYY-MM-DD>`; a stable `## 1.2.3 - ...` heading does not satisfy it. See [the exact CHANGELOG heading requirements](../../RELEASING.md#2-draft-the-changelog-entry). The shared preflight reads the selected commit rather than the worktree and rejects missing or blank notes and sections of 125,000 characters or more; release preparation PR checks validate candidate notes too. Never push a wrong tag: it starts the release workflow and needs a patch release.
 
    ```bash
    git fetch origin &&
    release=<merged-commit-sha> &&
+   version=X.Y.Z &&
    git merge-base --is-ancestor "$release" origin/agent-main &&
-   git tag -a vX.Y.Z -m "orbit vX.Y.Z" "$release" &&
-   git push origin vX.Y.Z
+   ./scripts/release/changelog-release-notes.sh "$version" --commit "$release" >/dev/null &&
+   git tag -a "v$version" -m "orbit v$version" "$release" &&
+   git push origin "v$version"
    ```
 
 8. **Watch [`.github/workflows/release.yml`](../../.github/workflows/release.yml).** Review every job in [Release workflow jobs](#release-workflow-jobs). Verify an open repair task covers any failed job, or file one. Desktop failures never block steps 9, 10 or promotion. Promotion waits for all applicable CLI checks; prereleases skip `bump-homebrew-tap` by design.
@@ -379,10 +381,11 @@ Installer trust overrides are explicit trust-boundary changes. Never set both ov
 - the server name, package identity, launch arguments and both version fields in `server.json`;
 - Cursor, Claude and Codex MCP launch pins (`npx -y @orbit-tools/cli@<version> mcp serve`, never `@latest`);
 - active distribution ownership (`constellation-works` / `https://github.com/constellation-works`) on plugin authors, Codex `developerName` and `.claude-plugin/marketplace.json`;
-- `npm view @orbit-tools/cli version`, when `npm` is available; and
-- the latest `gh release list -L 1` tag, when `gh` is available.
+- `npm view @orbit-tools/cli version`, when `npm` is available;
+- the latest `gh release list -L 1` tag, when `gh` is available; and
+- the candidate version's `CHANGELOG.md` section, which must exist, be non-empty, and stay under GitHub's 125,000-character release-body limit.
 
-Missing `npm` or `gh` skips that remote check with a stderr note. Local Cargo, npm, plugin or registry-metadata drift always fails. Cursor marketplace submission remains a manual post-publish step.
+Missing `npm` or `gh` skips that remote check with a stderr note. Local Cargo, npm, plugin or registry-metadata drift always fails. It also extracts the candidate version's `CHANGELOG.md` section with [`scripts/release/changelog-release-notes.sh`](../../scripts/release/changelog-release-notes.sh), the same routine `publish-release` uses for the release notes. Task references become public merged pull request search links, and the check fails naming the cause when the section is missing, empty, or the rendered notes are 125,000 characters or longer (GitHub refuses release bodies of 125,000 characters or more). Cursor marketplace submission remains a manual post-publish step.
 
 ### Plugin install channels
 

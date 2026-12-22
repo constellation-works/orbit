@@ -24,9 +24,6 @@ const MERGE_FIELDS: &str = "url,state,baseRefName,mergeCommit,headRefOid,mergedA
 /// merged further back is settled through its own number instead.
 const MERGED_PR_LIMIT: &str = "100";
 
-/// How many workflow runs on one commit a check rerun reads.
-const COMMIT_RUN_LIMIT: &str = "100";
-
 /// Every open pull request of the repository `gh` resolves from its working
 /// directory.
 pub fn open_pull_requests() -> ExecRequest {
@@ -110,10 +107,12 @@ pub fn bound_branch_pull_request(branch: &str) -> ExecRequest {
 pub fn pull_request_blockers(number: u64) -> ExecRequest {
     let query = "query($owner:String!,$repo:String!,$pr:Int!){repository(owner:$owner,name:$repo){\
         pullRequest(number:$pr){state body author{login} headRefName headRefOid baseRefName \
-        baseRef{branchProtectionRule{requiredStatusChecks{context}}} isDraft mergeable \
+        baseRef{branchProtectionRule{requiredStatusChecks{context app{databaseId}}} \
+        target{oid}} isDraft mergeable \
         commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){\
         pageInfo{hasNextPage} nodes{__typename \
-        ... on CheckRun{name status conclusion isRequired(pullRequestNumber:$pr)} \
+        ... on CheckRun{name status conclusion isRequired(pullRequestNumber:$pr) \
+        checkSuite{app{databaseId}}} \
         ... on StatusContext{context state isRequired(pullRequestNumber:$pr)}}}}}}}}}}";
     super::gh_exec_request(
         vec![
@@ -131,6 +130,65 @@ pub fn pull_request_blockers(number: u64) -> ExecRequest {
         None,
         TIMEOUT_DEFAULT_MS,
     )
+}
+
+/// Complete head check rollup, check-suite history, merge metadata and classic
+/// branch protection (with app identity) for merged pull request `number`.
+pub fn merged_pull_request_checks(number: u64) -> ExecRequest {
+    let query = "query($owner:String!,$repo:String!,$pr:Int!){repository(owner:$owner,name:$repo){\
+        pullRequest(number:$pr){state url body author{login} headRefName headRefOid baseRefName \
+        mergedAt mergeCommit{oid} \
+        baseRef{branchProtectionRule{requiredStatusChecks{context app{databaseId}}}} \
+        commits(last:1){nodes{commit{oid \
+        statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{__typename \
+        ... on CheckRun{databaseId name status conclusion startedAt completedAt \
+        isRequired(pullRequestNumber:$pr) \
+        checkSuite{databaseId app{databaseId} workflowRun{databaseId workflow{databaseId name}}}} \
+        ... on StatusContext{context state createdAt isRequired(pullRequestNumber:$pr)}}}} \
+        checkSuites(first:100){pageInfo{hasNextPage} nodes{databaseId createdAt updatedAt \
+        status conclusion app{databaseId} workflowRun{databaseId workflow{databaseId name}} \
+        checkRuns(first:100){pageInfo{hasNextPage} nodes{databaseId name status conclusion \
+        startedAt completedAt isRequired(pullRequestNumber:$pr)}}}}}}}}}}";
+    super::gh_exec_request(
+        vec![
+            "api".into(),
+            "graphql".into(),
+            "-F".into(),
+            "owner={owner}".into(),
+            "-F".into(),
+            "repo={repo}".into(),
+            "-F".into(),
+            format!("pr={number}"),
+            "-f".into(),
+            format!("query={query}"),
+        ],
+        None,
+        TIMEOUT_DEFAULT_MS,
+    )
+}
+
+/// Workflow runs on commit `head_sha` via the Actions REST API, paginated at
+/// 100 entries per page. Used to authenticate trigger event, attempt number,
+/// pull-request association and timestamps for merged-check history and to
+/// select the latest run of each workflow when requesting a rerun.
+pub fn commit_workflow_runs_api(head_sha: &str, page: usize) -> Result<ExecRequest, OrbitError> {
+    if !orbit_types::plugin::is_full_commit_id(head_sha) {
+        return Err(OrbitError::InvalidInput(
+            "Invalid commit SHA for workflow runs lookup".into(),
+        ));
+    }
+    let endpoint = if page <= 1 {
+        format!("repos/{{owner}}/{{repo}}/actions/runs?head_sha={head_sha}&per_page=100")
+    } else {
+        format!(
+            "repos/{{owner}}/{{repo}}/actions/runs?head_sha={head_sha}&per_page=100&page={page}"
+        )
+    };
+    Ok(super::gh_exec_request(
+        vec!["api".into(), endpoint],
+        None,
+        TIMEOUT_DEFAULT_MS,
+    ))
 }
 
 /// The current review PR and both exact-head check rollups. The base rollup
@@ -220,9 +278,8 @@ pub fn review_delivery_head_activity(
     ))
 }
 
-/// Effective repository and organization rules targeting `base_branch`.
-pub fn branch_protection_rules(base_branch: &str) -> ExecRequest {
-    let encoded: String = base_branch
+pub(super) fn encode_branch(base_branch: &str) -> String {
+    base_branch
         .bytes()
         .map(|byte| {
             if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.') {
@@ -231,11 +288,32 @@ pub fn branch_protection_rules(base_branch: &str) -> ExecRequest {
                 format!("%{byte:02X}")
             }
         })
-        .collect();
+        .collect()
+}
+
+/// Effective repository and organization rules targeting `base_branch`.
+pub fn branch_protection_rules(base_branch: &str) -> ExecRequest {
+    let encoded = encode_branch(base_branch);
     super::gh_exec_request(
         vec![
             "api".into(),
             format!("repos/{{owner}}/{{repo}}/rules/branches/{encoded}?per_page=100"),
+        ],
+        None,
+        TIMEOUT_DEFAULT_MS,
+    )
+}
+
+/// Classic branch protection on `base_branch` (`GET .../branches/{branch}/protection`).
+///
+/// A 404 means this branch has no classic protection. Callers must not treat
+/// any other failure as an empty requirement list.
+pub fn branch_classic_protection(base_branch: &str) -> ExecRequest {
+    let encoded = encode_branch(base_branch);
+    super::gh_exec_request(
+        vec![
+            "api".into(),
+            format!("repos/{{owner}}/{{repo}}/branches/{encoded}/protection"),
         ],
         None,
         TIMEOUT_DEFAULT_MS,
@@ -264,25 +342,6 @@ pub fn close_pull_request(number: u64, comment: &str) -> ExecRequest {
         ],
         None,
         TIMEOUT_SLOW_MS,
-    )
-}
-
-/// The workflow runs on exactly commit `head_sha`, with the fields a rerun of
-/// the failed ones needs.
-pub fn commit_workflow_runs(head_sha: &str) -> ExecRequest {
-    super::gh_exec_request(
-        vec![
-            "run".into(),
-            "list".into(),
-            "--commit".into(),
-            head_sha.into(),
-            "--limit".into(),
-            COMMIT_RUN_LIMIT.into(),
-            "--json".into(),
-            "databaseId,workflowName,headSha,status,conclusion".into(),
-        ],
-        None,
-        TIMEOUT_DEFAULT_MS,
     )
 }
 

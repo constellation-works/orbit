@@ -7,6 +7,7 @@ use orbit_types::workflow::handoff::{ExternalMergeSettlementEvidence, LandingCom
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::app::run::CodebaseDeliveryScan;
+use crate::app::run::observe_codebase_task_delivery;
 use crate::app::task::EXTERNAL_MERGE_SETTLED_EVENT;
 use crate::app::task::pull_request_delivery;
 use crate::runtime::Base;
@@ -36,24 +37,6 @@ impl Scanner {
         }
     }
 
-    /// A notice is about this base only when its local ref actually contains
-    /// the landed commit. Missing objects or refs cannot establish that fact.
-    pub(super) fn base_contains(&self, base: &str, commit: &str) -> bool {
-        let Some(repo) = &self.repo else {
-            return false;
-        };
-        let Ok(base) = repo
-            .revparse_single(base)
-            .and_then(|object| object.peel_to_commit())
-        else {
-            return false;
-        };
-        let Ok(commit) = git2::Oid::from_str(commit) else {
-            return false;
-        };
-        base.id() == commit || repo.graph_descendant_of(base.id(), commit).unwrap_or(false)
-    }
-
     /// The files `commit` changed, diffed at most once per scan. `None`
     /// when the repository, the commit or its objects are missing: never
     /// fetched by a read-only analytics request, and counted separately from
@@ -70,8 +53,7 @@ impl Scanner {
     /// delivery run observed as merged. Only a window-scoped related scan
     /// asks, so nothing it returns is stored with the task.
     pub(super) fn observe(&mut self, runtime: &Run, id: &str) -> Option<Landed> {
-        let delivery =
-            crate::app::run::observe_codebase_task_delivery(runtime, id, &self.delivery).ok()?;
+        let delivery = observe_codebase_task_delivery(runtime, id, &self.delivery).ok()?;
         if delivery.landing.status != LandingObservationStatus::Merged {
             return None;
         }

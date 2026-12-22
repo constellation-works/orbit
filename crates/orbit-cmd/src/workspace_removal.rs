@@ -9,17 +9,18 @@ use orbit_registry::workspace_registry;
 use orbit_types::workspace::{Workspace, WorkspaceCheckout, WorkspaceRegistry};
 use std::path::{Path, PathBuf};
 
-use crate::task_store::{self, UnclaimedPartition};
+use crate::task_store::{self, LeftTaskStore};
 
 /// Repo-local discovery directories a legacy workspace init linked skills into.
 const LEGACY_SKILL_DISCOVERY_DIRS: [&str; 2] = [".agents", ".claude"];
 
-/// Catalog removal preserves local data and reports any populated partition.
+/// Catalog removal preserves local data and reports any partition that holds,
+/// or may hold, task bundles.
 #[derive(Debug, Clone)]
 pub struct WorkspaceRemovalResult {
     pub workspace: String,
     pub id: String,
-    pub left_task_store: Option<UnclaimedPartition>,
+    pub left_task_store: Option<LeftTaskStore>,
 }
 
 /// Confirmation supplied by the invoking surface.
@@ -73,7 +74,7 @@ pub fn remove_workspace(
         Ok(WorkspaceRemovalResult {
             workspace: removed.name,
             id: removed.id,
-            left_task_store: leftover.filter(|partition| partition.task_bundles > 0),
+            left_task_store: leftover.filter(|partition| partition.task_bundles != Some(0)),
         })
     })
 }

@@ -84,7 +84,7 @@ fn decision_cli_warns_and_completes_when_a_task_artifact_is_missing() {
         .success()
         .get_output()
         .clone();
-    let text = String::from_utf8(output.stdout).unwrap();
+    let text = String::from_utf8(output.stderr).unwrap();
     assert!(text.contains("warning:") && text.contains(&id), "{text}");
     fixture
         .command(&["task", "show", &id, "--json"])
@@ -1243,6 +1243,119 @@ fn attention_preserves_review_decisions_bound_to_nonempty_requirements() {
     assert_eq!(attention["items"][0]["next"]["input"]["action"], "show");
 }
 
+/// A resident mandate task in `fixture`'s workspace, with no authority yet.
+fn resident_mandate_fixture(fixture: &Fixture) -> String {
+    let shown = fixture.json(&["workspace", "show", "--format", "json"]);
+    let workspace_root = Path::new(shown["orbit_root"].as_str().unwrap());
+    let _authority = orbit_common::test_env::unset(
+        orbit_common::test_env::INHERITED_AUTHORITY_ENV
+            .iter()
+            .copied(),
+    );
+    let runtime = orbit_core::runtime::with_actor(
+        orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+        ActorIdentity::human("decision-fixture"),
+    );
+    let id = task::add_task(
+        &runtime,
+        TaskAddParams {
+            title: "[orchestration]: resident grant fixture".into(),
+            tags: vec!["resident".into()],
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .id
+    .to_string();
+    let mandate = serde_json::json!({
+        "schema": "resident.mandate/v1",
+        "goal": "Exercise the grant request path",
+        "exit_criteria": ["The request is answered"],
+        "deadline": "2099-01-01T00:00:00Z",
+        "workspaces": [runtime.base().workspace_id().unwrap()],
+        "crew": "sol",
+        "cadence": {"floor_minutes": 10, "heartbeat_minutes": 120}
+    });
+    task::update_task_as_human(
+        &runtime,
+        &id,
+        TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact::from_text(
+                "resident/mandate.json",
+                mandate.to_string(),
+            )],
+            ..Default::default()
+        },
+        "human:decision-fixture".into(),
+    )
+    .unwrap();
+    id
+}
+
+/// The retired `config` and `auto_task` rights stay in the grant history,
+/// leave the effective rights, and `orbit resident show` warns for each in
+/// plain and JSON output.
+#[test]
+fn resident_show_warns_for_retired_rights_and_leaves_them_out_of_effect() {
+    if crate::isolated_test::run_in_child(
+        "decision_cli::resident_show_warns_for_retired_rights_and_leaves_them_out_of_effect",
+    ) {
+        return;
+    }
+
+    let fixture = Fixture::new();
+    let task_id = resident_mandate_fixture(&fixture);
+    fixture
+        .command(&[
+            "resident",
+            "grant",
+            &task_id,
+            "--add",
+            "merge",
+            "--add",
+            "config",
+            "--add",
+            "auto_task",
+            "--json",
+        ])
+        .env("ORBIT_OPERATOR", "1")
+        .assert()
+        .success();
+
+    let shown = fixture.json(&["resident", "show", &task_id, "--json"]);
+    assert_eq!(
+        shown["effective_authority"]["rights"],
+        serde_json::json!(["merge"]),
+        "{shown}"
+    );
+    let held = shown["authority"]["rights"].to_string();
+    assert!(
+        held.contains("config") && held.contains("auto_task"),
+        "{shown}"
+    );
+    let warnings = shown["warnings"].as_array().expect("warnings");
+    assert_eq!(warnings.len(), 2, "{shown}");
+
+    let plain = fixture
+        .command(&["resident", "show", &task_id])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let plain = String::from_utf8(plain).unwrap();
+    assert!(
+        plain.contains("Effective authority: rights merge;"),
+        "{plain}"
+    );
+    for right in ["config", "auto_task"] {
+        assert!(
+            plain.contains(&format!("Warning: the `{right}` right grants nothing")),
+            "{plain}"
+        );
+    }
+}
+
 /// An unidentified CLI caller (no TTY, no agent declaration, no override) is
 /// not refused on `orbit resident grant`: its widening raises the
 /// `resident_authority` request the reference documents and changes no
@@ -1256,53 +1369,7 @@ fn resident_grant_from_an_unidentified_cli_caller_raises_a_request() {
     }
 
     let fixture = Fixture::new();
-    let shown = fixture.json(&["workspace", "show", "--format", "json"]);
-    let workspace_root = Path::new(shown["orbit_root"].as_str().unwrap());
-    let task_id = {
-        let _authority = orbit_common::test_env::unset(
-            orbit_common::test_env::INHERITED_AUTHORITY_ENV
-                .iter()
-                .copied(),
-        );
-        let runtime = orbit_core::runtime::with_actor(
-            orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
-            ActorIdentity::human("decision-fixture"),
-        );
-        let id = task::add_task(
-            &runtime,
-            TaskAddParams {
-                title: "[orchestration]: resident grant fixture".into(),
-                tags: vec!["resident".into()],
-                ..Default::default()
-            },
-        )
-        .unwrap()
-        .id
-        .to_string();
-        let mandate = serde_json::json!({
-            "schema": "resident.mandate/v1",
-            "goal": "Exercise the grant request path",
-            "exit_criteria": ["The request is answered"],
-            "deadline": "2099-01-01T00:00:00Z",
-            "workspaces": [runtime.base().workspace_id().unwrap()],
-            "crew": "sol",
-            "cadence": {"floor_minutes": 10, "heartbeat_minutes": 120}
-        });
-        task::update_task_as_human(
-            &runtime,
-            &id,
-            TaskUpdateParams {
-                upsert_artifacts: vec![TaskArtifact::from_text(
-                    "resident/mandate.json",
-                    mandate.to_string(),
-                )],
-                ..Default::default()
-            },
-            "human:decision-fixture".into(),
-        )
-        .unwrap();
-        id
-    };
+    let task_id = resident_mandate_fixture(&fixture);
 
     let requested = fixture.json(&[
         "resident",

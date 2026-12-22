@@ -20,6 +20,7 @@ use std::collections::HashMap;
 use super::candidate::refresh_candidate;
 use super::land::open_delivery_pull_request;
 use super::land::{OpenDelivery, TASK_LANDING_REFUSED, ensure_delivery_target_branch};
+use crate::app::port::TaskWorkspaceAuto;
 use crate::app::task;
 use crate::app::task::TaskWorkspaceAutoPort;
 use crate::runtime::Host;
@@ -187,7 +188,7 @@ pub fn refresh_task_pull_request(
             ),
         ));
     }
-    let carried = crate::app::port::TaskWorkspaceAuto(rt.stored()).live_leaf_task_ids()?;
+    let carried = TaskWorkspaceAuto(rt.stored()).live_leaf_task_ids()?;
     let candidate = refresh_candidate(rt.stored(), task, &carried)
         .map_err(|reason| refresh_refused(id, reason))?;
 
@@ -282,6 +283,10 @@ pub fn refresh_task_pull_request(
         PullRequestRefreshOutcome::Refused { reason } => Err(refresh_refused(
             id,
             format_args!("the forge refused to refresh pull request #{number}: {reason}"),
+        )),
+        PullRequestRefreshOutcome::ClosedAfterRequest { reason } => Err(refresh_refused(
+            id,
+            format_args!("the forge accepted the refresh, but {reason}"),
         )),
     }
 }
@@ -450,6 +455,11 @@ pub(crate) fn refresh_open_delivery_head(
             "refused",
             AuditEventStatus::Denied,
             json!({"reason": reason}),
+        ),
+        Ok(PullRequestRefreshOutcome::ClosedAfterRequest { reason }) => (
+            "failed",
+            AuditEventStatus::Failure,
+            json!({"error": reason}),
         ),
         Err(error) => (
             "failed",

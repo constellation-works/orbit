@@ -13,8 +13,8 @@
 use orbit_common::OrbitError;
 use orbit_store::contract::JobRunQuery;
 use orbit_types::task::{
-    CREW_ASSIGNED_EVENT, CrewAssignmentState, CrewSource, RecordedCrewAssignment, RedrawReason,
-    TaskDecision, TaskHistoryEntry,
+    CREW_ASSIGNED_EVENT, CREW_REDRAWN_EVENT, CrewAssignmentState, CrewSource,
+    RecordedCrewAssignment, RedrawReason, Task, TaskDecision, TaskHistoryEntry,
 };
 use orbit_types::workflow::{JobRun, JobRunState};
 use serde::Serialize;
@@ -24,6 +24,7 @@ use std::collections::BTreeMap;
 
 use super::CrewPoolDrainPort;
 use super::pool::{POLICY_PIPELINES, SELECTION_KEY};
+use crate::app::port::JobDrain;
 use crate::app::task;
 use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams, TaskRecords};
 use crate::runtime::Run;
@@ -148,7 +149,7 @@ pub(crate) fn write_back_claimed_leaf_crew(
     };
     // Settlement attributes the contract this leaf actually received,
     // even when the experiment ended while its worker was running.
-    let captured = crate::app::port::JobDrain(rt)
+    let captured = JobDrain(rt)
         .claim_admission_receipt(claim_id)
         .ok()
         .and_then(|receipt| receipt.experiments);
@@ -366,8 +367,7 @@ fn write_task_crew(
             // than it [ORB-19602]. The history is read under the lock,
             // so this check and the write see one task state [ORB-19623].
             CrewWriteGuard::Backfill(copied_at) => {
-                current.crew_source == Some(CrewSource::Explicit)
-                    && crew_assigned_after(rt, task_id, copied_at)?
+                current.crew.as_deref() != Some(crew) && newer_assignment(rt, &current, copied_at)?
             }
             CrewWriteGuard::Recorded(recorded) => {
                 current.status.is_terminal() || current.crew.as_deref() != recorded
@@ -415,15 +415,26 @@ fn write_task_crew(
     Ok(changed)
 }
 
-/// Whether the task has a `crew_assigned` history entry newer than `at`.
-fn crew_assigned_after(
+/// Backfill must not undo a newer operator pin or an audited redraw of
+/// the task's future assignment. Unattributed historical drift is repairable.
+fn newer_assignment(
     rt: &Stored,
-    task_id: &str,
+    task: &Task,
     at: chrono::DateTime<chrono::Utc>,
 ) -> Result<bool, OrbitError> {
-    Ok(task::get_task_history(rt, task_id)?
-        .iter()
-        .any(|entry| entry.event == CREW_ASSIGNED_EVENT && entry.at > at))
+    Ok(task::get_task_history(rt, &task.id)?.iter().any(|entry| {
+        entry.at > at
+            && match entry.event.as_str() {
+                CREW_ASSIGNED_EVENT => task.crew_source == Some(CrewSource::Explicit),
+                CREW_REDRAWN_EVENT => {
+                    RecordedCrewAssignment::from_entry(entry).is_some_and(|draw| {
+                        draw.known_after_crew() == task.crew.as_deref()
+                            && draw.known_after_source() == task.crew_source.as_ref()
+                    })
+                }
+                _ => false,
+            }
+    }))
 }
 
 /// Whether the task's latest local `run` was cancelled before it

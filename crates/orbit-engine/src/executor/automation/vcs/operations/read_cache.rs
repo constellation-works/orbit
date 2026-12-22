@@ -11,7 +11,7 @@
 //!   evidence unreadable forgets it, so a renamed or replaced repository is
 //!   read again before the snapshot retries.
 //! - A file's contents at a full commit SHA, which that commit fixes for
-//!   good. At most [`MAX_PINNED_READS`] are kept; past that the cache starts
+//!   good. At most [`MAX_CACHED_READS`] are kept; past that the cache starts
 //!   over.
 
 use orbit_common::OrbitError;
@@ -22,19 +22,19 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::context::VcsEnvironment;
-use crate::executor::automation::vcs::completion_deadline::Deadline;
+use crate::executor::automation::vcs::operations::completion_deadline::Deadline;
 
 /// How long one worktree's repository identity is reused.
-const IDENTITY_TTL: Duration = Duration::from_secs(10 * 60);
+pub(super) const IDENTITY_TTL: Duration = Duration::from_secs(10 * 60);
 
-/// Commit-pinned reads kept across every worktree.
-const MAX_PINNED_READS: usize = 256;
+/// Maximum entries per cache across every worktree.
+pub(super) const MAX_CACHED_READS: usize = 256;
 
 type Identities = Mutex<HashMap<PathBuf, (Instant, Value)>>;
 
 type PinnedReads = Mutex<HashMap<(PathBuf, String), Value>>;
 
-fn identities() -> &'static Identities {
+pub(super) fn identities() -> &'static Identities {
     static IDENTITIES: OnceLock<Identities> = OnceLock::new();
     IDENTITIES.get_or_init(Identities::default)
 }
@@ -60,6 +60,10 @@ pub(super) fn repository_identity(
     let repo = super::prerequisite::api(process_env, deadline, workspace, "repos/{owner}/{repo}")?;
     let identity = json!({"id":repo["id"],"full_name":repo["full_name"],"url":repo["url"]});
     if let Ok(mut cached) = identities().lock() {
+        cached.retain(|_, (at, _)| at.elapsed() < IDENTITY_TTL);
+        if cached.len() >= MAX_CACHED_READS {
+            cached.clear();
+        }
         cached.insert(workspace.to_path_buf(), (Instant::now(), identity.clone()));
     }
     Ok(identity)
@@ -72,6 +76,16 @@ pub(super) fn forget_repository_identity(workspace: &Path) {
     }
 }
 
+/// Encode file names while preserving GitHub's directory separators.
+pub(super) fn contents_endpoint(path: &str, commit: &str) -> String {
+    let path = path
+        .split('/')
+        .map(super::prerequisite::encoded)
+        .collect::<Vec<_>>()
+        .join("/");
+    format!("repos/{{owner}}/{{repo}}/contents/{path}?ref={commit}")
+}
+
 /// `path`'s contents at `commit`. A full commit SHA fixes them, so they are
 /// read once per worktree; any other `commit` is read every time.
 pub(super) fn contents_at_commit(
@@ -81,7 +95,7 @@ pub(super) fn contents_at_commit(
     path: &str,
     commit: &str,
 ) -> Result<Value, OrbitError> {
-    let endpoint = format!("repos/{{owner}}/{{repo}}/contents/{path}?ref={commit}");
+    let endpoint = contents_endpoint(path, commit);
     if !super::input::valid_expected_remote_sha(Some(commit)) {
         return super::prerequisite::api(process_env, deadline, workspace, &endpoint);
     }
@@ -93,7 +107,7 @@ pub(super) fn contents_at_commit(
     }
     let contents = super::prerequisite::api(process_env, deadline, workspace, &key.1)?;
     if let Ok(mut cached) = pinned_reads().lock() {
-        if cached.len() >= MAX_PINNED_READS {
+        if cached.len() >= MAX_CACHED_READS {
             cached.clear();
         }
         cached.insert(key, contents.clone());

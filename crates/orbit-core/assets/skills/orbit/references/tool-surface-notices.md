@@ -7,8 +7,7 @@ Contents:
 ## Fleet notices
 
 A fleet notice is a short note every agent and operator in its scope should see
-until it stops being true. It is not a lease notice: lease notices are events on
-one path lease. The kinds are a `warn` (the operator is needed: it names the exact
+until it stops being true. The kinds are a `warn` (the operator is needed: it names the exact
 ask), an `incident` (something is broken now), `maintenance` (planned work to
 hold off or plan around) or `info`.
 
@@ -109,7 +108,8 @@ run posts only for a problem outside its task that affects other agents,
 with a linked task (prefer the fix) or evidence, after checking the brief's
 open notices; re-posting the same subject corroborates it.
 
-`orbit.notice.close` takes `id` or `dedupe_key` and a `reason`; the operator may
+`orbit.notice.close` takes `id` or `dedupe_key` and a `reason` (1 to 240
+characters of single-line text); the operator may
 close any notice, an orchestrator may close its own crew's notices and any
 orchestrator- or agent-authored notice, and a managed agent (a resident cycle
 included) may close only its own task's notices. A notice that is already closed

@@ -4,7 +4,7 @@ type: design
 title: "Task Artifacts — Design"
 owner: codex
 created_date: 2026-05-10
-updated_date: 2026-12-03
+updated_date: 2026-12-17
 last_validated: 2026-11-29
 status: Draft
 feature: task-artifacts
@@ -335,7 +335,7 @@ The v2 bundle is local and file-backed, so multi-file mutations are not fully tr
 
 - A pending write may have published documents or appended history before `task.yaml`. Its read view reconstructs the committed document values and log prefixes before bundle validation; recovery can persist that rollback. An abandoned coordinated commit instead remains awaiting replay.
 - A genuine settled mismatch between the last status event and `task.yaml` is corruption and fails the read.
-- Artifact updates may write files before `manifest.yaml`; unreferenced files under `artifacts/files/` are ignored. Manifest entries with missing files, size drift, or hash drift are corruption on the canonical full-read used by get, reindex, import, publication restore, and artifact retrieval. Listing and search materialization parse the manifest but defer those payload-byte checks.
+- Artifact updates may write files before `manifest.yaml`; unreferenced files under `artifacts/files/` are ignored. Manifest entries with missing files, size drift, or hash drift are corruption on the canonical full-read used by get, bulk artifact retrieval, reindex, import, and publication restore. Local single-artifact reads instead parse the manifest and verify only the requested blob's containment, size, and SHA-256, so a healthy requested artifact stays readable when an unrelated payload on the same task is unreadable. Listing and search materialization parse the manifest but defer those payload-byte checks.
 - Generated index writes may fail after the envelope changes. A coordinated strict freshness check can wait up to 2 s for a mismatching task's writer and re-probe; incomplete snapshots and more than 256 exclusions do not wait. Coordinated list and filter fallbacks scan bundles and may attempt a gated rebuild, while observational list fallbacks scan without repairing. Strict candidate-key readers can return `None` when the index is unusable and exclude unsettled task IDs from otherwise usable results.
 
 Malformed registered bundles produce a typed `task_bundle_corrupt` diagnostic naming the affected task and canonical path. Direct reads and task creation do not scan unrelated bundles. List and search remain fail-loud for envelope, body, and event-log damage, including a settled event/envelope status mismatch; they do not hash artifact payloads on the lightweight materialization path. Diagnosis never deletes, moves, or repairs the malformed directory; operators can inspect or quarantine it explicitly. Legacy `review-threads/` sidecars were retired in [ORB-10332], so either their presence or absence is ignored non-destructively.

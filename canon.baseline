@@ -6,8 +6,6 @@ STD-12 §R13	2	crates/orbit-agent/tests/provider_invocation.rs
 STD-12 §R13	47	crates/orbit-agent/tests/provider_invocation/response.rs
 STD-12 §R13	7	crates/orbit-agent/tests/provider_invocation/response/projection.rs
 STD-12 §R13	6	crates/orbit-agent/tests/provider_limit.rs
-STD-12 §R13	1	crates/orbit-auth/tests/lease_tokens.rs
-STD-12 §R13	1	crates/orbit-auth/tests/request_limits.rs
 STD-12 §R13	1	crates/orbit-automation/src/definition_directory.rs
 STD-12 §R13	1	crates/orbit-automation/src/review/validation/defects.rs
 STD-12 §R13	1	crates/orbit-automation/tests/condition_check.rs
@@ -215,7 +213,6 @@ STD-12 §R13	1	crates/orbit-core/src/app/agent/rank/render.rs
 STD-12 §R13	1	crates/orbit-core/src/app/agent/role/implementer/evidence.rs
 STD-12 §R13	3	crates/orbit-core/src/app/agent/role/implementer/performance.rs
 STD-12 §R13	1	crates/orbit-core/src/app/agent/role/implementer/tier_reference.rs
-STD-12 §R13	7	crates/orbit-core/src/app/agent/role/pilots.rs
 STD-12 §R13	6	crates/orbit-core/src/app/agent/role/reviewers.rs
 STD-12 §R13	1	crates/orbit-core/src/app/attention/drain_keeper_source.rs
 STD-12 §R13	1	crates/orbit-core/src/app/attention/notice_source.rs
@@ -305,7 +302,6 @@ STD-12 §R13	1	crates/orbit-core/src/unit/backlog_forecast/persistence.rs
 STD-12 §R13	6	crates/orbit-core/src/unit/backlog_forecast/projection.rs
 STD-12 §R13	1	crates/orbit-core/src/unit/backlog_forecast/review_modes.rs
 STD-12 §R13	2	crates/orbit-core/src/unit/backlog_forecast/rework.rs
-STD-12 §R13	5	crates/orbit-core/src/unit/backlog_forecast/scoring.rs
 STD-12 §R13	6	crates/orbit-core/src/unit/backlog_forecast/simulation.rs
 STD-12 §R13	2	crates/orbit-core/src/unit/pull_drain/crew_health.rs
 STD-12 §R13	1	crates/orbit-core/src/unit/pull_drain/drain/reconcile.rs
@@ -331,7 +327,6 @@ STD-12 §R13	2	crates/orbit-core/tests/runtime/admission_audit/dependabot.rs
 STD-12 §R13	1	crates/orbit-core/tests/runtime/admission_audit/desktop_write.rs
 STD-12 §R13	6	crates/orbit-core/tests/runtime/admission_audit/final_recovery.rs
 STD-12 §R13	1	crates/orbit-core/tests/runtime/admission_audit/init.rs
-STD-12 §R13	8	crates/orbit-core/tests/runtime/admission_audit/lease_operations.rs
 STD-12 §R13	1	crates/orbit-core/tests/runtime/admission_audit/lock_overlap.rs
 STD-12 §R13	1	crates/orbit-core/tests/runtime/admission_audit/plugin_host.rs
 STD-12 §R13	1	crates/orbit-core/tests/runtime/admission_audit/plugin_secrets.rs
@@ -339,9 +334,6 @@ STD-12 §R13	1	crates/orbit-core/tests/runtime/admission_audit/resource_pressure
 STD-12 §R13	1	crates/orbit-core/tests/runtime/admission_audit/review_support.rs
 STD-12 §R13	4	crates/orbit-core/tests/runtime/admission_audit/workflow_tools.rs
 STD-12 §R13	9	crates/orbit-core/tests/runtime/artifact_tools.rs
-STD-12 §R13	1	crates/orbit-core/tests/runtime/auto_task_job_steps.rs
-STD-12 §R13	1	crates/orbit-core/tests/runtime/auto_task_reuse.rs
-STD-12 §R13	2	crates/orbit-core/tests/runtime/auto_task_shared_completion.rs
 STD-12 §R13	3	crates/orbit-core/tests/runtime/backlog_review_modes.rs
 STD-12 §R13	1	crates/orbit-core/tests/runtime/baseline_red_repair.rs
 STD-12 §R13	2	crates/orbit-core/tests/runtime/blocked_recheck.rs
@@ -418,7 +410,6 @@ STD-12 §R13	1	crates/orbit-core/tests/runtime/pre_family_tool_names.rs
 STD-12 §R13	2	crates/orbit-core/tests/runtime/provider_failure_hold.rs
 STD-12 §R13	1	crates/orbit-core/tests/runtime/rebase_recovery_attempts.rs
 STD-12 §R13	1	crates/orbit-core/tests/runtime/recovery_provider_auth.rs
-STD-12 §R13	4	crates/orbit-core/tests/runtime/resident_authority.rs
 STD-12 §R13	1	crates/orbit-core/tests/runtime/resident_cycle/checkpoint_history.rs
 STD-12 §R13	1	crates/orbit-core/tests/runtime/resident_cycle/control_admission.rs
 STD-12 §R13	1	crates/orbit-core/tests/runtime/resident_cycle/deadline_expiry.rs
@@ -544,14 +535,14 @@ STD-12 §R13	1	crates/orbit-engine/src/executor/automation/vcs/claim/mod.rs
 STD-12 §R13	2	crates/orbit-engine/src/executor/automation/vcs/claim/observe.rs
 STD-12 §R13	1	crates/orbit-engine/src/executor/automation/vcs/claim/validation.rs
 STD-12 §R13	4	crates/orbit-engine/src/executor/automation/vcs/commit/already/landed/scope.rs
+STD-12 §R13	1	crates/orbit-engine/src/executor/automation/vcs/delivery/landing/intent.rs
+STD-12 §R13	1	crates/orbit-engine/src/executor/automation/vcs/delivery/landing/local.rs
 STD-12 §R13	1	crates/orbit-engine/src/executor/automation/vcs/failure/handoff.rs
 STD-12 §R13	1	crates/orbit-engine/src/executor/automation/vcs/failure/review_gate.rs
 STD-12 §R13	1	crates/orbit-engine/src/executor/automation/vcs/freshness/preparation.rs
 STD-12 §R13	1	crates/orbit-engine/src/executor/automation/vcs/freshness/rebase.rs
 STD-12 §R13	2	crates/orbit-engine/src/executor/automation/vcs/freshness/rebase_recovery.rs
 STD-12 §R13	1	crates/orbit-engine/src/executor/automation/vcs/git/fetch.rs
-STD-12 §R13	1	crates/orbit-engine/src/executor/automation/vcs/landing/intent.rs
-STD-12 §R13	1	crates/orbit-engine/src/executor/automation/vcs/landing/local.rs
 STD-12 §R13	5	crates/orbit-engine/src/executor/automation/vcs/operations/ci/jobs.rs
 STD-12 §R13	4	crates/orbit-engine/src/executor/automation/vcs/operations/ci/rerun.rs
 STD-12 §R13	3	crates/orbit-engine/src/executor/automation/vcs/operations/emission.rs
@@ -563,16 +554,16 @@ STD-12 §R13	1	crates/orbit-engine/src/executor/automation/vcs/operations/prereq
 STD-12 §R13	1	crates/orbit-engine/src/executor/automation/vcs/operations/prerequisite/snapshot.rs
 STD-12 §R13	8	crates/orbit-engine/src/executor/automation/vcs/operations/recovery_log.rs
 STD-12 §R13	4	crates/orbit-engine/src/executor/automation/vcs/operations/workflow_read.rs
-STD-12 §R13	1	crates/orbit-engine/src/executor/automation/vcs/pr/auto_fix/checks.rs
-STD-12 §R13	1	crates/orbit-engine/src/executor/automation/vcs/pr/body.rs
-STD-12 §R13	1	crates/orbit-engine/src/executor/automation/vcs/pr/complete/conflict.rs
-STD-12 §R13	4	crates/orbit-engine/src/executor/automation/vcs/pr/infrastructure.rs
-STD-12 §R13	1	crates/orbit-engine/src/executor/automation/vcs/pr/open/superseded.rs
-STD-12 §R13	1	crates/orbit-engine/src/executor/automation/vcs/pr/recovery.rs
-STD-12 §R13	15	crates/orbit-engine/src/executor/automation/vcs/pr/source_identity.rs
-STD-12 §R13	1	crates/orbit-engine/src/executor/automation/vcs/pr_answers/diagnostics.rs
-STD-12 §R13	4	crates/orbit-engine/src/executor/automation/vcs/pr_answers/identity.rs
-STD-12 §R13	1	crates/orbit-engine/src/executor/automation/vcs/pr_answers/merge_state.rs
+STD-12 §R13	1	crates/orbit-engine/src/executor/automation/vcs/delivery/auto_fix/checks.rs
+STD-12 §R13	1	crates/orbit-engine/src/executor/automation/vcs/delivery/body.rs
+STD-12 §R13	1	crates/orbit-engine/src/executor/automation/vcs/delivery/complete/conflict.rs
+STD-12 §R13	4	crates/orbit-engine/src/executor/automation/vcs/delivery/infrastructure.rs
+STD-12 §R13	1	crates/orbit-engine/src/executor/automation/vcs/delivery/open/superseded.rs
+STD-12 §R13	1	crates/orbit-engine/src/executor/automation/vcs/delivery/recovery.rs
+STD-12 §R13	15	crates/orbit-engine/src/executor/automation/vcs/delivery/source_identity.rs
+STD-12 §R13	1	crates/orbit-engine/src/executor/automation/vcs/pr/diagnostics.rs
+STD-12 §R13	4	crates/orbit-engine/src/executor/automation/vcs/pr/identity.rs
+STD-12 §R13	1	crates/orbit-engine/src/executor/automation/vcs/pr/merge_state.rs
 STD-12 §R13	2	crates/orbit-engine/src/executor/automation/vcs/push.rs
 STD-12 §R13	8	crates/orbit-engine/src/executor/automation/vcs/required/evidence.rs
 STD-12 §R13	3	crates/orbit-engine/src/executor/automation/vcs/worktree/cleanup.rs
@@ -687,7 +678,6 @@ STD-12 §R13	1	crates/orbit-runtime/src/host/exec/git_sandbox.rs
 STD-12 §R13	1	crates/orbit-runtime/src/host/resource/tests/platform.rs
 STD-12 §R13	1	crates/orbit-runtime/src/run/transport.rs
 STD-12 §R13	2	crates/orbit-runtime/src/stored/audit/run/events.rs
-STD-12 §R13	1	crates/orbit-runtime/src/stored/locks/lease/lifetime.rs
 STD-12 §R13	3	crates/orbit-runtime/src/stored/locks/projection.rs
 STD-12 §R13	1	crates/orbit-runtime/src/stored/recovery_authority/tests/worker.rs
 STD-12 §R13	1	crates/orbit-runtime/src/stored/task_access.rs
@@ -717,8 +707,6 @@ STD-12 §R13	3	crates/orbit-store/src/repository/task_bundle/store.rs
 STD-12 §R13	1	crates/orbit-store/src/repository/task_index/action.rs
 STD-12 §R13	5	crates/orbit-store/src/repository/task_index/decision_snapshots.rs
 STD-12 §R13	1	crates/orbit-store/src/repository/task_index/workspaces.rs
-STD-12 §R13	1	crates/orbit-store/src/repository/task_reservation/lease_queue.rs
-STD-12 §R13	5	crates/orbit-store/src/repository/task_reservation/leases.rs
 STD-12 §R13	1	crates/orbit-store/src/repository/task_reservation/rows.rs
 STD-12 §R13	1	crates/orbit-store/src/store.rs
 STD-12 §R13	1	crates/orbit-store/src/task/mod.rs
@@ -838,9 +826,6 @@ STD-12 §R13	2	crates/orbit-web/src/api/tasks/reads.rs
 STD-12 §R13	1	crates/orbit-web/src/api/workspaces/mod.rs
 STD-12 §R13	1	crates/orbit-web/src/assets.rs
 STD-12 §R13	1	crates/orbit-web/src/host_tunnels.rs
-STD-12 §R13	1	crates/orbit-web/src/lease/intake/server.rs
-STD-12 §R13	1	crates/orbit-web/src/lease/listener/backend.rs
-STD-12 §R13	5	crates/orbit-web/src/lease/listener/transport.rs
 STD-12 §R13	1	crates/orbit-web/src/log_format/tests/render.rs
 STD-12 §R13	2	crates/orbit-web/src/serve.rs
 STD-12 §R13	1	crates/orbit-web/src/state/hosts.rs
@@ -864,7 +849,6 @@ STD-12 §R13	1	crates/orbit-web/tests/http_api/host.rs
 STD-12 §R13	4	crates/orbit-web/tests/http_api/host_forward.rs
 STD-12 §R13	1	crates/orbit-web/tests/http_api/incident_lists.rs
 STD-12 §R13	2	crates/orbit-web/tests/http_api/job_run_lists.rs
-STD-12 §R13	2	crates/orbit-web/tests/http_api/leases.rs
 STD-12 §R13	10	crates/orbit-web/tests/http_api/log.rs
 STD-12 §R13	3	crates/orbit-web/tests/http_api/log_render.rs
 STD-12 §R13	3	crates/orbit-web/tests/http_api/metrics_trends.rs
@@ -885,9 +869,6 @@ STD-12 §R13	1	desktop/src/update/install.rs
 STD-12 §R13	1	desktop/tests/watcher_notifications.rs
 STD-12 §R22	4	crates/orbit-agent/src/providers/registry.rs
 STD-12 §R22	5	crates/orbit-agent/src/types/response/envelope.rs
-STD-12 §R22	1	crates/orbit-auth/src/limiter.rs
-STD-12 §R22	1	crates/orbit-auth/src/scope.rs
-STD-12 §R22	3	crates/orbit-auth/src/store/tokens.rs
 STD-12 §R22	4	crates/orbit-automation/src/condition/typing.rs
 STD-12 §R22	2	crates/orbit-cli/src/command/clock/tick.rs
 STD-12 §R22	2	crates/orbit-cli/src/command/log/tests/tail.rs
@@ -950,7 +931,6 @@ STD-12 §R22	1	crates/orbit-core/src/adapter/tool_host/artifact_redaction/saniti
 STD-12 §R22	2	crates/orbit-core/src/app/agent/fact/attempts.rs
 STD-12 §R22	2	crates/orbit-core/src/app/agent/query.rs
 STD-12 §R22	3	crates/orbit-core/src/app/agent/rank/season.rs
-STD-12 §R22	3	crates/orbit-core/src/app/agent/role/pilots.rs
 STD-12 §R22	1	crates/orbit-core/src/app/agent/score.rs
 STD-12 §R22	1	crates/orbit-core/src/app/attention/source/subject.rs
 STD-12 §R22	1	crates/orbit-core/src/app/automation/members/host.rs
@@ -1000,7 +980,6 @@ STD-12 §R22	1	crates/orbit-core/src/unit/backlog_forecast/outcomes.rs
 STD-12 §R22	1	crates/orbit-core/src/unit/backlog_forecast/review_modes.rs
 STD-12 §R22	7	crates/orbit-core/src/unit/backlog_forecast/rework.rs
 STD-12 §R22	1	crates/orbit-core/src/unit/backlog_forecast/schedule.rs
-STD-12 §R22	2	crates/orbit-core/src/unit/backlog_forecast/scoring.rs
 STD-12 §R22	1	crates/orbit-core/src/unit/pull_drain/drain/reconcile.rs
 STD-12 §R22	6	crates/orbit-core/src/unit/pull_drain/drain/settlement.rs
 STD-12 §R22	1	crates/orbit-core/src/unit/pull_drain/refill/pass.rs
@@ -1036,12 +1015,12 @@ STD-12 §R22	5	crates/orbit-engine/src/activity_job/workspace/rebase_recovery/ad
 STD-12 §R22	1	crates/orbit-engine/src/context/dispatch_contract.rs
 STD-12 §R22	3	crates/orbit-engine/src/executor/automation/ci/query.rs
 STD-12 §R22	3	crates/orbit-engine/src/executor/automation/vcs/checks/rerun_diagnostic.rs
-STD-12 §R22	1	crates/orbit-engine/src/executor/automation/vcs/landing/pull_request/checks.rs
+STD-12 §R22	1	crates/orbit-engine/src/executor/automation/vcs/delivery/landing/pull_request/checks.rs
 STD-12 §R22	2	crates/orbit-engine/src/executor/automation/vcs/operations/ci/jobs.rs
 STD-12 §R22	3	crates/orbit-engine/src/executor/automation/vcs/operations/ci/log_answer.rs
-STD-12 §R22	1	crates/orbit-engine/src/executor/automation/vcs/pr/complete/absent_check_runs.rs
-STD-12 §R22	4	crates/orbit-engine/src/executor/automation/vcs/pr_answers/answer/model.rs
-STD-12 §R22	3	crates/orbit-engine/src/executor/automation/vcs/pr_answers/pin.rs
+STD-12 §R22	1	crates/orbit-engine/src/executor/automation/vcs/delivery/complete/absent_check_runs.rs
+STD-12 §R22	4	crates/orbit-engine/src/executor/automation/vcs/pr/answer/model.rs
+STD-12 §R22	3	crates/orbit-engine/src/executor/automation/vcs/pr/pin.rs
 STD-12 §R22	1	crates/orbit-engine/src/executor/automation/vcs/worktree/gc/held.rs
 STD-12 §R22	4	crates/orbit-engine/tests/engine/admission_audit/commit/test_support.rs
 STD-12 §R22	13	crates/orbit-engine/tests/engine/handoff_landing.rs
@@ -1071,7 +1050,6 @@ STD-12 §R22	2	crates/orbit-store/src/claim/owner_wave.rs
 STD-12 §R22	2	crates/orbit-store/src/claim/perf_lane.rs
 STD-12 §R22	1	crates/orbit-store/src/contract/drain_intent.rs
 STD-12 §R22	1	crates/orbit-store/src/contract/landed_diff_stats.rs
-STD-12 §R22	4	crates/orbit-store/src/contract/params/leases.rs
 STD-12 §R22	1	crates/orbit-store/src/contract/params/task_reservations.rs
 STD-12 §R22	2	crates/orbit-store/src/contract/routine.rs
 STD-12 §R22	3	crates/orbit-store/src/contract/task/coordination/census.rs
@@ -1090,7 +1068,6 @@ STD-12 §R22	1	crates/orbit-store/src/repository/task_coordination.rs
 STD-12 §R22	3	crates/orbit-store/src/repository/task_index/binding.rs
 STD-12 §R22	1	crates/orbit-store/src/repository/task_index/listing.rs
 STD-12 §R22	6	crates/orbit-store/src/repository/task_index/workspaces.rs
-STD-12 §R22	1	crates/orbit-store/src/repository/task_reservation/holder_list.rs
 STD-12 §R22	1	crates/orbit-store/src/store.rs
 STD-12 §R22	11	crates/orbit-store/src/task/crud.rs
 STD-12 §R22	9	crates/orbit-store/src/task/listing.rs
@@ -1187,8 +1164,6 @@ STD-12 §R22	1	crates/orbit-web/src/api/diagnostics/diff_stats.rs
 STD-12 §R22	11	crates/orbit-web/src/api/diagnostics/trend.rs
 STD-12 §R22	2	crates/orbit-web/src/api/diagnostics/turns_to_edit.rs
 STD-12 §R22	14	crates/orbit-web/src/api/pagination.rs
-STD-12 §R22	5	crates/orbit-web/src/lease/intake/server.rs
-STD-12 §R22	2	crates/orbit-web/src/lease/tests/intake.rs
 STD-12 §R22	4	crates/orbit-web/src/ssh_tunnel.rs
 STD-12 §R22	4	crates/orbit-web/src/state/dashboard/cache.rs
 STD-12 §R22	9	crates/orbit-web/src/state/remote_access.rs

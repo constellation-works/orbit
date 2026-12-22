@@ -13,7 +13,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use super::write::insert_delivery_attention;
+use crate::app::port::TaskAgent;
+use crate::app::port::TaskAutomation;
+use crate::app::port::TaskJob;
 use crate::app::task::DeliveryAttentionRead;
+use crate::app::task::pilot;
 use crate::app::task::{
     DashboardPageReads, job_run_is_locally_navigable, link_pull_requests, mark_readiness_preparing,
     summary_status_transitions, task_detail_with_dashboard_extras, tasks_in_pilot_preparation,
@@ -137,7 +141,7 @@ impl TaskListProjection {
             &self.pull_request_links,
             *self
                 .pilot
-                .get_or_init(|| crate::app::port::TaskAutomation(runtime).task_pilot_state()),
+                .get_or_init(|| TaskAutomation(runtime).task_pilot_state()),
         );
         object.insert(
             "not_before".into(),
@@ -174,13 +178,11 @@ impl TaskListProjection {
         }
         object.insert(
             "pilot_warnings".into(),
-            json!(
-                crate::app::task::pilot::observe_task_pilot_warning_findings(
-                    runtime.stored(),
-                    task,
-                    &row.comments
-                )
-            ),
+            json!(pilot::observe_task_pilot_warning_findings(
+                runtime.stored(),
+                task,
+                &row.comments
+            )),
         );
         self.os_readout
             .as_ref()
@@ -346,11 +348,11 @@ pub(super) fn task_detail_json(
             task_riskiness_json(riskiness, &row.task),
         );
         stamp_human_crew_from_runtime(runtime.host(), object);
-        let job = crate::app::port::TaskJob(runtime);
+        let job = TaskJob(runtime);
         job.attach_task_run_detail(row, object)?;
         // Detail-only: the piloted, reviewed and recovered hands read pilot
         // runs, the review ledger and recovery invocations.
-        let agent = crate::app::port::TaskAgent(runtime.host());
+        let agent = TaskAgent(runtime.host());
         let hands = agent.task_handled_by(row);
         if !hands.is_empty() {
             object.insert("handled_by".to_string(), Value::Array(hands));
@@ -395,14 +397,18 @@ fn registry_crew_projection(
 ) -> Option<ResolvedCrewProjection> {
     let explicit = explicit_task_crew(task);
     let selected = explicit
-        .filter(|name| registry.crews.iter().any(|crew| crew.name == *name))
+        .filter(|name| {
+            let base = orbit_types::identity::crew_reference_base(name);
+            registry.crews.iter().any(|crew| crew.name == base)
+        })
         .or(registry.default_crew.as_deref())?;
+    let base = orbit_types::identity::crew_reference_base(selected);
     registry
         .crews
         .iter()
-        .find(|crew| crew.name == selected)
+        .find(|crew| crew.name == base)
         .map(|crew| ResolvedCrewProjection {
-            name: crew.name.clone(),
+            name: selected.to_string(),
             model: crew.model.clone(),
         })
 }

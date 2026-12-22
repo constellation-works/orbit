@@ -127,7 +127,7 @@ fn source_transfer_repairs_legacy_publication_pairing() {
         ])
         .assert()
         .failure()
-        .stderr(predicate::str::contains("workspace publication rebind"));
+        .stderr(predicate::str::contains("workspace publication bind"));
     remove(&repo, &home);
     run_json(
         &repo,
@@ -141,9 +141,47 @@ fn source_transfer_repairs_legacy_publication_pairing() {
             "--json",
         ],
     );
+    let absent_binding_rebind = orbit(&repo, &home)
+        .args([
+            "workspace",
+            "publication",
+            "rebind",
+            "--remote",
+            PUBLICATION_REMOTE,
+            "--publication-id",
+            "pub_transfer_recovered",
+            "--branch",
+            "refs/heads/task-publication-transfer-recovery",
+        ])
+        .assert()
+        .failure();
+    absent_binding_rebind.stderr(predicate::str::contains(
+        "has no publication binding; run `orbit workspace publication bind` first",
+    ));
+    let restored = run_json(
+        &repo,
+        &home,
+        &[
+            "workspace",
+            "publication",
+            "bind",
+            "--remote",
+            PUBLICATION_REMOTE,
+            "--publication-id",
+            "pub_transfer_recovered",
+            "--branch",
+            "refs/heads/task-publication-transfer-recovery",
+            "--json",
+        ],
+    );
     assert_eq!(
-        bind(&repo, &home)["source_repository_fingerprint"],
+        restored["source_repository_fingerprint"],
         TRANSFERRED_REMOTE
+    );
+    assert_eq!(restored["publication_id"], "pub_transfer_recovered");
+    assert_eq!(
+        restored["publication_branch"],
+        "refs/heads/task-publication-transfer-recovery"
     );
     let shown = run_json(
         &repo,

@@ -1,10 +1,8 @@
-#![allow(missing_docs)]
 // [ORB-10946] Deterministic end-to-end coverage for the Copilot executor. A
 // fake agent stands in for the real `copilot` CLI so every case below — argv
 // shape, prompt transport, and malformed output — is exact and needs no
 // network, credentials, or Copilot entitlement. Generic timeout and non-zero
 // exit behaviour is covered once on the Muse lane.
-#![allow(clippy::expect_used)]
 
 use orbit_core::runtime::Run;
 use orbit_engine::{DispatchOutcome, V2AuditWriter, V2DispatchInput, dispatch_v2_activity};

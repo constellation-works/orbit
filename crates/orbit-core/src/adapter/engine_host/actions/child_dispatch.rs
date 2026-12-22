@@ -23,7 +23,10 @@ use orbit_types::workflow::{ChildDispatch, ChildDispatchPhase};
 use serde_json::Value;
 
 use crate::app::exec::ChildEvent;
+use crate::app::exec::RecordedOperation::Child;
+use crate::app::exec::record_operation;
 use crate::app::run::PipelineWaitStatus;
+use crate::app::run::run_outcome_reason;
 use crate::runtime::Stored;
 
 /// One child-dispatch audit row: the command it records, its outcome, the
@@ -233,7 +236,7 @@ fn child_wait_message(
     if let Some(error) = error_message {
         return error.to_string();
     }
-    let reason = crate::app::run::run_outcome_reason(runtime, child_run_id)
+    let reason = run_outcome_reason(runtime, child_run_id)
         .unwrap_or_else(|error| {
             tracing::warn!(child_run_id, %error, "could not read a settled child's reason");
             None
@@ -297,9 +300,9 @@ fn record_child_audit(
     } = audit;
     let arguments_json = serde_json::to_string(&payload)
         .map_err(|error| action_failed(action, format!("serialize {command} payload: {error}")))?;
-    crate::app::exec::record_operation(
+    record_operation(
         runtime,
-        crate::app::exec::RecordedOperation::Child {
+        Child {
             event: command,
             status,
             parent_run_id,

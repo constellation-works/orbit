@@ -36,7 +36,8 @@ A delivery is how Orbit gets one task's change into the repository: a branch, co
 | `pr.body_template` | unset | `"repo"` or a repository-relative path, read at the delivery's base revision. Unset: Orbit's layout. See [Body template lookup](#body-template-lookup) |
 | `pr.agent_sections` | `[]` | Body headings the implementer may fill through the `pr-sections.json` task artifact. See [Require sections in the pull request body](#require-sections-in-the-pull-request-body) |
 | `pr.required_sections` | `[]` | Body headings the implementer must fill. A gap follows `pr.missing_required_section` |
-| `pr.missing_required_section` | `draft` | `draft`: open the PR as a draft with a note under the heading. `refuse`: open no PR and fail `pr_open`. Both record a `pr_section_gap` history event |
+| `pr.missing_required_section` | `draft` | `draft`: open the PR as a draft (with a note under any unfilled heading). `refuse`: open no PR and fail `pr_open`. Both record a `pr_section_gap` history event |
+| `pr.required_fields` | `[]` | Line-oriented `Key: value` field names that must be non-empty and non-placeholder in the rendered PR body before ready publication. A gap follows `pr.missing_required_section`. See [Require line-oriented evidence fields](#require-line-oriented-evidence-fields) |
 | `pr.labels` | `[]` | Labels that `gh pr create` applies to each PR Orbit opens |
 | `pr.task_tag_labels` | `[]` | Allowlist of task tags mirrored as PR labels, matched exactly (case-sensitive) |
 | `pr.task_type_labels` | `{}` | Table mapping `feature`, `bug`, `refactor` or `chore` to a PR label name. Unknown types are refused |
@@ -52,7 +53,7 @@ An authenticated same-PR continuation may link its verified target when this key
 
 ### Name the logins that author Orbit's PRs
 
-`pr.delivery_authors` decides which PRs count as Orbit-authored. Orbit uses it to [close PRs](#find-out-which-pull-requests-orbit-closes). It also uses it to settle a task from its delivery PR merged outside Orbit. See [stuck job runs](../runbooks/RB-33-settle-merged-delivery-prs.md#a-delivery-pull-request-merged-outside-orbit).
+`pr.delivery_authors` is the delivery-login test for which PRs count as Orbit-authored. Orbit uses it to [close PRs](#find-out-which-pull-requests-orbit-closes) and to settle a task from its delivery PR merged outside Orbit. See [stuck job runs](../runbooks/RB-33-settle-merged-delivery-prs.md#a-delivery-pull-request-merged-outside-orbit). For that login test, authorship is decided by login alone: a PR you opened by hand under a delivery login counts as Orbit-authored — by default, your own `gh` login — and Orbit may close it when it also passes the [branch and body tests](#which-prs-orbit-may-close). It settles its task only after an operator [links it](../runbooks/RB-33-settle-merged-delivery-prs.md#a-pull-request-you-opened-by-hand). An accepted follower handoff is the second way in: its PR needs no listed login, but closure still requires the branch and body tests, and delivery requires the handoff's recorded landing branch.
 
 Empty means the login `gh` is authenticated as on this machine. Add a follower's login if it opens PRs this owner has not accepted as a handoff. A follower is another machine that pulls work from this one, the owner. See the [distributed drain runbook](../runbooks/RB-39-owner-landing.md).
 
@@ -64,6 +65,10 @@ Empty means the login `gh` is authenticated as on this machine. Add a follower's
 |---|---|---|
 | `commit.subject_template` | unset | Template for a single-task commit subject. It must contain `[{{task_id}}]`. Unset: Orbit's subjects |
 | `commit.body_template` | unset | Template for a single-task commit body, placed before the trailers. Unset: Orbit's bodies |
+| `commit.implementer_email` | unset | Bare Git email address for implementer commits and co-author trailers. Unset: `implementer@orbit.invalid` |
+| `commit.reviewer_email` | unset | Bare Git email address for reviewer repair commits. Unset: `reviewer@orbit.invalid` |
+| `commit.recovery_email` | unset | Bare Git email address for step-recovery commits. Unset: `recovery@orbit.invalid` |
+| `commit.committer_email` | unset | Bare Git email address for Orbit's committer role and Orbit-authored fallback commits. Unset: `orbit@orbit.invalid` |
 | `branch.name_template` | `{{prefix}}/{{task_id}}-{{hash}}` | Name of a single-task delivery branch. It must contain `{{task_id}}` and `{{hash}}` |
 
 The [commit-message standard](#read-the-commit-message-standard) holds the rules that always apply, whatever these templates say.
@@ -170,7 +175,9 @@ With Orbit's layout, filled sections are appended as `## <heading>`. An unfilled
 
 ### When a required section stays empty
 
-Orbit never publishes an unfilled required section as an empty heading. The section's body becomes a "Missing required section" note. Then `pr.missing_required_section` decides: `draft` opens the PR as a draft, and `refuse` opens no PR and fails `pr_open`. A required section the template has no heading for is not checked.
+When the rendered body lacks a required field or section, the single-task PR pipeline asks the implementer once for the missing evidence before publication. The read-only turn uses the same session when available and has a three-minute limit or the shorter implementation timeout. Orbit checks the rendered body again, including any new section content and plain field lines. Task history records the request and outcome under `pr_evidence_followup`. Retries reuse the recorded additions. A complete body proceeds without a gap.
+
+If evidence is still missing or the implementer cannot reply, the configured policy applies. Orbit never publishes an unfilled required section as an empty heading. The section's body becomes a "Missing required section" note. Then `pr.missing_required_section` decides: `draft` opens the PR as a draft, and `refuse` opens no PR and fails `pr_open`. A required section the template has no heading for is not checked.
 
 Either way the task's history gets a `pr_section_gap` event that names the sections. Its typed decision records the sections, the policy and the run. When `pr_open` created the PR, it also records the head branch and the SHA-256 of the exact body the PR was created with. A retried `pr_open` records any remaining gap.
 
@@ -195,6 +202,28 @@ Owner landing returns the claim for an automatic repair, instead of leaving it s
 If the automatic repair was already used, the owner preserves the candidate and returns it to the backlog for another repair round. The existing landing repair budget still applies.
 
 Drafts without section-gap evidence, including an edited body, keep their refusal. An operator marks the PR ready and retries landing.
+
+### Require line-oriented evidence fields
+
+Some repositories run a PR body validator (for example, a test-evidence check) that expects specific `Key: value` fields on separate lines. Set `pr.required_fields` to opt a workspace into validating those keys on the final rendered PR body before Orbit publishes a ready PR. Unconfigured workspaces keep `pr.required_fields = []` and behave unchanged.
+
+When `pr.required_fields` is non-empty:
+
+- `agent_implement` lists every configured key in its prompt and asks for one concrete `Key: <value>` line per key (never combined on one line and never fabricated).
+- `pr_open` validates the final bounded PR body after all sections, review notes and evidence blocks are rendered. It ignores HTML comments (`<!-- ... -->`) and fenced code blocks, matches only the first plain `Key: value` per line (no list bullets or Markdown around the key), and rejects empty values and placeholders (`TBD`, `TODO`, `N/A`, `none`, `Not reported`, `-`, `...`, `<...>`, `[...]`, `{{...}}`).
+- Fields still missing or placeholder-only after the follow-up follow `pr.missing_required_section` (`draft` or `refuse`), record `missing_fields` in the typed `pr_section_gap` event and its history note, and reuse the exact-body `pr_draft_recovery` path: a resumed `pr_open` refreshes and marks ready only a matching gap draft once every field is complete, and preserves any human edit to the draft body.
+- When `pr_failure_handoff` creates a new `[BLOCKED]` preservation PR (no matching open PR for the head and base), it honors the configured draft setting and validates `pr.required_fields` against the final bounded projected body. With missing or placeholder-only fields, `draft` opens the blocked PR as a draft and records a `pr_section_gap` event bound to the created body, while `refuse` opens no PR, records `pr_section_gap` without a publication, keeps the committed candidate pushed on its branch, blocks the task with `blocked_pr_refused`, and preserves the original failure and recovery command. Explicit draft configuration is honored even when all fields are complete. Any existing open PR matching the head and base is reused without duplicate creation, promotion, or overwriting human edits.
+- Optional forge checks (such as an optional test-evidence workflow) never trigger or consume automatic source-repair budget; only failing required checks route to `auto_fix`.
+
+Example opt-in workspace configuration (such as a workspace enforcing Scribe's test-evidence fields; keep separate from live workspace settings until the workspace owner enables it):
+
+```toml
+[pr]
+required_fields = ["Cases", "Coverage", "Cost", "Validation"]
+missing_required_section = "draft"
+```
+
+Combine `pr.required_fields` with `pr.body_template` and `pr.required_sections` when the fields belong under a dedicated section in `pr-sections.json`, or enable `pr.required_fields` alone when the implementer supplies the lines in its execution summary.
 
 ## Show screenshots in the pull request
 
@@ -239,7 +268,7 @@ A `body` input supplied to `pr_open` is published with account-mention protectio
 
 ## Find out which pull requests Orbit closes
 
-Orbit closes a task's open Orbit-authored PRs when they can no longer deliver it. These are its delivery PRs and its `[BLOCKED]` preservation PRs. A `[BLOCKED]` PR is the one a failure handoff opens to keep a blocked task's candidate. Human PRs, other tasks' PRs and merged PRs are never touched, and Orbit never deletes a branch.
+Orbit closes a task's open Orbit-authored PRs when they can no longer deliver it. These are its delivery PRs and its `[BLOCKED]` preservation PRs. A `[BLOCKED]` PR is the one a failure handoff opens to keep a blocked task's candidate. Human-opened PRs are not exempt: a PR opened by hand under a delivery login (by default your own `gh` login) counts as Orbit-authored under the login test and may be closed when it passes the [three tests](#which-prs-orbit-may-close). That third test also admits the delivery PR of an accepted follower handoff, by its recorded PR number, even when the follower's login is not listed. Other tasks' PRs and merged PRs are never touched, and Orbit never deletes a branch.
 
 ### Which PRs Orbit may close
 
@@ -269,7 +298,7 @@ The closing comment names the landing. That is the done note, such as `delivered
 
 ### One open PR per task
 
-A task keeps one open delivery PR. When a run's `pr_open`, or a failure handoff, creates a PR, it closes the task's other open PRs that pass the same three tests. Its comment reads `Superseded by #N`, with the new PR. Reusing an existing PR closes nothing more.
+A task keeps one open delivery PR. When a run's `pr_open`, or a failure handoff, creates a PR, it closes the task's other open PRs that pass the same branch and body tests and whose author is a delivery login. An accepted follower PR from an unlisted login does not qualify here; the terminal and requeue closures above still apply to it. Its comment reads `Superseded by #N`, with the new PR. Reusing an existing PR closes nothing more.
 
 Without `pr.delivery_authors`, the author test uses the author of the PR the run just created. The `closed_stale_pull_requests` output of the step lists each close. A failed close is listed there too, and the step still succeeds.
 
@@ -277,7 +306,7 @@ This is how a re-admitted task's earlier `[BLOCKED]` PR closes. The failure hand
 
 If a run stops between creating its PR and closing the others, the others stay open. Three things close them: the task's next created PR, an attributed requeue or a terminal decision. Close them by hand meanwhile.
 
-Orbit lists at most 500 open PRs at a time. In a repository with more, an earlier PR beyond that page stays open. The same cap applies to the terminal and requeue closures.
+Orbit lists at most 500 open PRs at a time. In a repository with more, an earlier PR beyond that page stays open. When the superseded-PR lookup hits that 500-result limit, it still processes any qualifying PRs returned and appends a `lookup_incomplete` entry (with `limit`, `returned` and `detail`) to `closed_stale_pull_requests`. The same cap applies to the terminal and requeue closures.
 
 ### When a task goes back to the backlog
 
@@ -386,11 +415,25 @@ A squash message does not recompute this line. It carries the registered trailer
 
 ### Identities
 
-Orbit authors and commits as `orbit[<model>] <<role>@orbit.invalid>`, or as `orbit <<role>@orbit.invalid>` without a model. The role is `implementer`, `reviewer`, `recovery` or `orbit`. The model is the resolved crew model: the part after ` / ` of a `provider / model` label.
+Orbit authors and commits as `orbit[<model>] <<email>>`, or as `orbit <<email>>` without a model. The model is the resolved crew model: the part after ` / ` of a `provider / model` label. By default, `<email>` is `<role>@orbit.invalid`, where the role is `implementer`, `reviewer`, `recovery` or `orbit`.
 
-Orbit itself, `orbit <orbit@orbit.invalid>`, commits every workflow commit. It also authors a commit of several implementers, with each as a `Co-authored-by`.
+An operator may override each role's email address in the workspace's `config.toml` under `[commit]` while keeping the dynamic `orbit[<model>]` name:
 
-No `@orbit.local` address is written. A reviewer repair committed under the older `orbit[<model>] <<family>-reviewer@orbit.local>` identity is still recognised as the reviewer's own.
+```toml
+[commit]
+implementer_email = "270255973+orbit-agent-01@users.noreply.github.com"
+reviewer_email = "reviewer@example.org"
+recovery_email = "recovery@example.org"
+committer_email = "committer@example.org"
+```
+
+- Every configured value must be a single bare ASCII email address (plus-addressed addresses such as GitHub noreply addresses are supported). Surrounding ASCII spaces are trimmed. Control characters, including tabs and line breaks, are rejected first. Blank values, display names, angle brackets, whitespace inside the address, multiple addresses, and malformed local or domain parts are rejected before any Git write. Any valid address is accepted, including one under `@orbit.local`; Orbit itself never writes that domain.
+- Unset keys keep `<role>@orbit.invalid` and the dynamic `orbit[<model>]` label.
+- `commit.committer_email` maps to Orbit's own role (`orbit`): it is every workflow commit's committer, and it is also the author, as `orbit <committer email>`, of multi-implementer bundle commits (with each distinct implementer as a `Co-authored-by` trailer), of implementer commits with no resolved model, and of Orbit-authored detached snapshots. A delivery rebase onto an advanced base, and the continuation of a resolved rebase conflict, keep each rewritten commit's original author and record this committer. Those Git commands pass the committer only to that process and leave the repository's Git user name and email unchanged. A local delivery that publishes after the remote moved merges the moved head into the local base. That merge is a new commit, so this identity is both its author and its committer, whether or not the repository has a Git user.
+- A step-recovery repair keeps the recovery role even without a resolved model: `orbit[<recovery model>] <recovery email>`, or `orbit <recovery email>` when the model is absent. `commit.recovery_email` sets that address. Orbit still commits it under its committer identity.
+- Roles may share the same email address. Reviewer repair ownership still requires exact parent lineage, the attempt's `Orbit-Review-Attempt` trailer, the admitted reviewer's `orbit[<model>]` author name, and Orbit's committer identity; an email match alone never grants ownership.
+- No `@orbit.local` address is written by default. Legacy addresses are recognised in reviewer repair ownership and in squash messages (below). A reviewer repair is the reviewer's own when its author is `orbit[<model>]` with the configured `commit.reviewer_email`, the default `reviewer@orbit.invalid`, or the older `<family>-reviewer@orbit.local`, and its committer is the configured `commit.committer_email`, the default `orbit@orbit.invalid`, or the older `orbit <orbit@orbit.local>`.
+- Squash messages normalize a built-in `@orbit.invalid` role address (`implementer@`, `reviewer@`, `recovery@`, `orbit@`) or a legacy `@orbit.local` role address to that role's effective address. The legacy addresses are `orbit@orbit.local` (Orbit), `orbit-recovery@orbit.local` (recovery), `<family>-reviewer@orbit.local` (reviewer; for example `codex-reviewer@orbit.local`) and any other `<family>@orbit.local` (implementer). The implementer names Orbit wrote were `codex`, `claude`, `gemini`, `grok` and any other slug. Normalization applies to an author or `Co-authored-by` line only when that original address is not configured for any role. A configured role address wins, including when it overlaps another role's built-in or legacy address: the name and address stay as written. An Orbit name (`orbit` or `orbit[<model>]`) keeps its model. The historical model-free names Orbit wrote — `orbit-recovery`, `<family>-reviewer` and the implementer family or slug, each the same text as the address's local part — become `orbit` at the effective role address. A human name that is not one of those historical names stays as written, even at a built-in or legacy role address. Distinct models stay distinct. Authors and `Co-authored-by` trailers that normalize to the same identity become one trailer. Other `@orbit.invalid` local parts, such as the historical `agent@orbit.invalid`, are kept as written.
 
 ### Squash messages
 

@@ -2,6 +2,7 @@ use orbit_common::OrbitError;
 use orbit_exec::ExecRequest;
 use serde_json::{Value, json};
 
+use crate::builtin::github::{push_optional_flag, require_string_if_present, tool_param};
 use crate::{TIMEOUT_DEFAULT_MS, check_exec_result};
 
 /// The `gh run list --json` fields this tool projects.
@@ -22,39 +23,53 @@ const UNKNOWN_WORKFLOW_MARKER: &str = "could not find any workflows named";
 crate::builtin::github::gh_tool! {
     pub struct GithubRunListTool;
     name: "github.run.list";
-    description: "List recent GitHub Actions workflow runs with each run's reported head SHA. Filter by branch, workflow, status/conclusion, and event.";
+    description: "List recent GitHub Actions workflow runs with each run's reported head SHA. \
+                  Filter by branch, workflow, status/conclusion, event, creation date (`created`), \
+                  and head commit (`commit`).";
     parameters: [
-        crate::builtin::github::tool_param(
+        tool_param(
             "branch",
             "Restrict to runs for one branch",
             "string",
             false,
         ),
-        crate::builtin::github::tool_param(
+        tool_param(
             "workflow",
             "Restrict to one workflow file name (for example codeql.yml) or numeric workflow id; a job display name is not a workflow name and is not accepted",
             "string",
             false,
         ),
-        crate::builtin::github::tool_param(
+        tool_param(
             "status",
             "Restrict to one run status or conclusion (queued, in_progress, completed, failure, success, cancelled, timed_out, action_required)",
             "string",
             false,
         ),
-        crate::builtin::github::tool_param(
+        tool_param(
             "event",
             "Restrict to one triggering event (push, pull_request, schedule)",
             "string",
             false,
         ),
-        crate::builtin::github::tool_param(
+        tool_param(
+            "created",
+            "Restrict to runs created on a date or within a range, in GitHub search syntax (for example 2026-01-31, >=2026-01-01 or 2026-01-01..2026-01-07)",
+            "string",
+            false,
+        ),
+        tool_param(
+            "commit",
+            "Restrict to runs for one head commit, given as its full SHA",
+            "string",
+            false,
+        ),
+        tool_param(
             "limit",
             "Maximum runs to return (default 20, capped at 100)",
             "integer",
             false,
         ),
-        crate::builtin::github::tool_param(
+        tool_param(
             "repo",
             "Repository in owner/name format (uses current directory if omitted)",
             "string",
@@ -161,21 +176,22 @@ fn workflow_resolution_error(
 }
 
 pub fn build_exec_request(input: &Value) -> Result<ExecRequest, OrbitError> {
-    // A JSON number is not a string, so `optional_gh_value` would drop it and
-    // list every run. Refuse it instead of running an unfiltered query.
-    if input
-        .get("workflow")
-        .is_some_and(|value| !value.is_string() && !value.is_null())
-    {
-        return Err(OrbitError::InvalidInput(
-            "invalid `workflow`: pass a string, for example \"codeql.yml\" or \"12345\"; a JSON number is not accepted".to_string(),
-        ));
+    // A non-string would be dropped from the arguments and list every run.
+    // Refuse it instead of running an unfiltered query.
+    for (key, example) in [
+        ("workflow", "\"codeql.yml\" or \"12345\""),
+        ("created", "\">=2026-01-01\""),
+        ("commit", "a full commit SHA"),
+    ] {
+        require_string_if_present(input, key, example)?;
     }
     let mut args = vec!["run".to_string(), "list".to_string()];
-    crate::builtin::github::push_optional_flag(&mut args, input, "branch", "--branch")?;
-    crate::builtin::github::push_optional_flag(&mut args, input, "workflow", "--workflow")?;
-    crate::builtin::github::push_optional_flag(&mut args, input, "status", "--status")?;
-    crate::builtin::github::push_optional_flag(&mut args, input, "event", "--event")?;
+    push_optional_flag(&mut args, input, "branch", "--branch")?;
+    push_optional_flag(&mut args, input, "workflow", "--workflow")?;
+    push_optional_flag(&mut args, input, "status", "--status")?;
+    push_optional_flag(&mut args, input, "event", "--event")?;
+    push_optional_flag(&mut args, input, "created", "--created")?;
+    push_optional_flag(&mut args, input, "commit", "--commit")?;
     crate::builtin::github::push_repo_flag(&mut args, input)?;
     args.push("--limit".to_string());
     args.push(

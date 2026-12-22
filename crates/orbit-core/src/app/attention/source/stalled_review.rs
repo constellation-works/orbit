@@ -6,7 +6,9 @@ use std::path::Path;
 use std::time::Instant;
 
 use super::{AttentionCandidates, AttentionSourceContext, ProviderRead, Subject, item};
+use crate::app::run::ReviewDeliverySource;
 use crate::app::run::StalledReviewDelivery;
+use crate::app::run::stalled_review_deliveries;
 use crate::app::task;
 use crate::app::tool_call::ToolInvocationPort;
 use crate::runtime::Base;
@@ -59,13 +61,13 @@ pub(super) fn read_stalled_reviews(
         read_through_broker(runtime, session, repo, number, deadline)
     };
     let source = match provider_read {
-        ProviderRead::CacheOnly => crate::app::run::ReviewDeliverySource::Cached,
+        ProviderRead::CacheOnly => ReviewDeliverySource::Cached,
         ProviderRead::Live if behind_broker(runtime.base()) => {
-            crate::app::run::ReviewDeliverySource::Brokered(&brokered)
+            ReviewDeliverySource::Brokered(&brokered)
         }
-        ProviderRead::Live => crate::app::run::ReviewDeliverySource::Live,
+        ProviderRead::Live => ReviewDeliverySource::Live,
     };
-    let deliveries = crate::app::run::stalled_review_deliveries(runtime.host(), &rows, now, source);
+    let deliveries = stalled_review_deliveries(runtime.host(), &rows, now, source);
     match deliveries {
         Ok(mut read) => {
             for (task, error) in read.errors {
@@ -182,29 +184,33 @@ fn retry_landing(subject: &Subject<'_>, stalled: &StalledReviewDelivery) -> Atte
         stalled.number
     );
     if stalled.owner_landing {
-        return AttentionNext {
-            summary,
-            tool: Some("orbit.task.recover".into()),
-            input: Some(json!({
-                "action": "retry_handoff",
-                "workspace": workspace,
-                "expected_latest_state": "stopped",
-            })),
-            command: format!(
-                "orbit task retry-handoff '<handoff-id>' --owner-workspace '{workspace}' \
-                 --candidate '<accepted-commit>' --base '<accepted-base>' \
-                 --attempt '<latest-attempt>' --state stopped --reason '<reason>' --request '<request-key>'"
-            ),
-            needs: [
+        let landing = task::observe_stopped_landing(subject.runtime.stored(), subject.task);
+        let mut input = json!({
+            "action": "retry_handoff",
+            "workspace": workspace,
+            "expected_latest_state": "stopped",
+        });
+        let mut needs = Vec::new();
+        if let Some(landing) = &landing {
+            input["handoff_id"] = json!(landing.handoff_id);
+            input["expected_candidate_commit"] = json!(landing.candidate_commit);
+            input["expected_base_commit"] = json!(landing.base_commit);
+            input["expected_latest_attempt"] = json!(landing.attempt);
+        } else {
+            needs.extend([
                 "handoff_id",
                 "expected_candidate_commit",
                 "expected_base_commit",
                 "expected_latest_attempt",
-                "reason",
-                "request_key",
-            ]
-            .map(str::to_owned)
-            .to_vec(),
+            ]);
+        }
+        needs.extend(["reason", "request_key"]);
+        return AttentionNext {
+            summary,
+            tool: Some("orbit.task.recover".into()),
+            input: Some(input),
+            command: task::retry_handoff_command(workspace, landing.as_ref()),
+            needs: needs.into_iter().map(str::to_owned).collect(),
             also: vec![subject.show_next()],
         };
     }

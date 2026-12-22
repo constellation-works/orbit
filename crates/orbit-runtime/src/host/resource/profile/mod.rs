@@ -151,7 +151,8 @@ pub struct ProfileDelivery {
     pub task_id: String,
     pub admitted_at: DateTime<Utc>,
     pub finished_at: DateTime<Utc>,
-    /// Minutes from admission to the last run's end.
+    /// Minutes from admission to the last run's end, capped at
+    /// `horizon_cap_minutes + 1`.
     pub minutes: u32,
     pub run_ids: Vec<String>,
     /// The crew model its runs named; `None` when none did.
@@ -233,7 +234,8 @@ pub struct ResourceProfile {
     pub build_like: Vec<BuildLikeDelivery>,
     /// The window, newest first.
     pub deliveries: Vec<ProfileDelivery>,
-    /// Every minute until the window's longest delivery ended.
+    /// Every minute until the window's longest delivery ended, capped at
+    /// `horizon_cap_minutes + 1` points (`0..=horizon_cap_minutes`).
     pub series: Vec<ProfileMinute>,
 }
 

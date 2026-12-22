@@ -241,6 +241,12 @@ impl Fixture {
         }
     }
 
+    /// The one runtime root the resolver grants: the host cache, for an
+    /// implementer only. No profile gets an Orbit store.
+    fn host_cache(global: &Path) -> String {
+        format!("{}/cache/**", global.display())
+    }
+
     fn build_spec(&self, network: BuildPhaseNetwork) -> BuildSandboxSpec<'_> {
         BuildSandboxSpec {
             build_dir: &self.build_dir,
@@ -335,22 +341,6 @@ impl Fixture {
         self.normalize(&(lines.join("\n") + "\n"))
     }
 
-    /// Rules for the global runtime stores every agent's nested `orbit`
-    /// child writes, plus the implementer-only host cache.
-    fn runtime_stores(global: &Path, implementer: bool) -> Vec<String> {
-        let global = global.display();
-        let mut rules = vec![
-            format!("{global}/state/logs/**"),
-            format!("{global}/state/audit/**"),
-            format!("{global}/orbit.db*"),
-            format!("{global}/tasks/**"),
-        ];
-        if implementer {
-            rules.push(format!("{global}/cache/**"));
-        }
-        rules
-    }
-
     fn dotenv_denies(root: &Path) -> Vec<String> {
         ["**/.env", "**/.env.*", "**/*.env", "**/*.env.*"]
             .iter()
@@ -368,14 +358,15 @@ impl Fixture {
             format!("{worktree}/.orbit/tmp/**"),
         ];
         leaf_modify.extend(Self::dotenv_denies(&self.worktree));
-        leaf_modify.extend(Self::runtime_stores(&self.global, true));
+        leaf_modify.push(Self::host_cache(&self.global));
         leaf_modify.push(auto_tasks_deny.clone());
 
-        let mut reviewer_modify = Self::runtime_stores(&self.global, false);
-        reviewer_modify.push(auto_tasks_deny.clone());
+        let reviewer_modify = vec![auto_tasks_deny];
 
-        let mut redirected_modify = vec![format!("{}/src/**", self.repo.display())];
-        redirected_modify.extend(Self::runtime_stores(&self.redirected_global, true));
+        let redirected_modify = vec![
+            format!("{}/src/**", self.repo.display()),
+            Self::host_cache(&self.redirected_global),
+        ];
 
         let read = |root: &Path| {
             let mut rules = vec![format!("{}/**", root.display())];
@@ -474,13 +465,10 @@ impl Fixture {
     }
 
     fn render_macos(&self, case: &Case) -> String {
+        let env = orbit_common::Env::capture();
         let compile = |provider: &str| {
-            let mut text = compile_macos_sandbox_profile(
-                &orbit_common::Env::capture(),
-                &case.profile,
-                provider,
-            )
-            .expect("compile SBPL");
+            let mut text =
+                compile_macos_sandbox_profile(&env, &case.profile, provider).expect("compile SBPL");
             match case.kind {
                 CaseKind::Agent | CaseKind::ProviderPair(_) => {
                     let mut targets = self.mask_targets();
@@ -493,10 +481,13 @@ impl Fixture {
                 CaseKind::PluginBackend => {
                     append_macos_read_boundary(
                         &mut text,
+                        &env,
+                        &case.profile,
                         &self.plugin_read_denies(),
                         std::slice::from_ref(&self.plugin_state),
                         &[],
-                    );
+                    )
+                    .expect("append SBPL read boundary");
                     append_macos_network_access(&mut text, MacosNetworkAccess::None);
                 }
             }

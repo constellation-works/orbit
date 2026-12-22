@@ -8,6 +8,16 @@ use orbit_engine::{
 
 use super::EngineHost;
 use crate::adapter::engine_host::runtime_host::{claims, recovery, validation};
+use crate::app::review::gate::{
+    record_reviewer_invocation, release_review_attempt, review_report_correction,
+    review_report_evidence_hold,
+};
+use crate::app::review::{record_review_landing, security_state_review_ready};
+use crate::app::run::{
+    admit_ci_rerun, admit_handoff_base_update, admit_pr_auto_fix, admit_pr_base_update,
+    admit_pr_infrastructure, source_repair_retained_patch,
+};
+use crate::app::task::{audited_delivery_refreshes, refresh_run_delivery_pull_request};
 use crate::unit::landing;
 
 impl ReviewGate for EngineHost<'_> {
@@ -32,7 +42,7 @@ impl ReviewGate for EngineHost<'_> {
         task: &orbit_types::task::Task,
         head: &str,
     ) -> Result<bool, OrbitError> {
-        crate::app::review::security_state_review_ready(self.runtime, task, head)
+        security_state_review_ready(self.runtime, task, head)
     }
 
     fn record_review_landing(
@@ -40,35 +50,35 @@ impl ReviewGate for EngineHost<'_> {
         request: &orbit_engine::ReviewLandingRequest,
     ) -> Result<(), OrbitError> {
         self.ensure_bound_run_not_terminal()?;
-        crate::app::review::record_review_landing(self.runtime.stored(), request)
+        record_review_landing(self.runtime.stored(), request)
     }
 
     fn release_review_attempt(
         &self,
         request: &orbit_engine::ReviewReleaseRequest,
     ) -> Result<(), OrbitError> {
-        crate::app::review::gate::release_review_attempt(self.runtime.stored(), request)
+        release_review_attempt(self.runtime.stored(), request)
     }
 
     fn record_reviewer_invocation(
         &self,
         request: &orbit_engine::ReviewerInvocationRequest,
     ) -> Result<Option<u64>, OrbitError> {
-        crate::app::review::gate::record_reviewer_invocation(self.runtime.stored(), request)
+        record_reviewer_invocation(self.runtime.stored(), request)
     }
 
     fn review_report_correction(
         &self,
         request: &orbit_engine::ReviewReportCorrectionRequest,
     ) -> Result<Option<String>, OrbitError> {
-        crate::app::review::gate::review_report_correction(self.runtime, request)
+        review_report_correction(self.runtime, request)
     }
 
     fn review_report_evidence_hold(
         &self,
         request: &orbit_engine::ReviewReportCorrectionRequest,
     ) -> Result<Option<String>, OrbitError> {
-        crate::app::review::gate::review_report_evidence_hold(self.runtime, request)
+        review_report_evidence_hold(self.runtime, request)
     }
 
     fn handoff_landing_context(
@@ -214,7 +224,7 @@ impl ReviewGate for EngineHost<'_> {
     }
 
     fn source_repair_retained_patch(&self, run_id: &str) -> Result<Option<Vec<u8>>, OrbitError> {
-        crate::app::run::source_repair_retained_patch(self.runtime, run_id)
+        source_repair_retained_patch(self.runtime, run_id)
     }
 
     fn admit_pr_auto_fix(
@@ -222,7 +232,7 @@ impl ReviewGate for EngineHost<'_> {
         request: &orbit_engine::PrAutoFixRequest,
     ) -> Result<orbit_engine::PrAutoFixAdmission, OrbitError> {
         self.ensure_bound_run_not_terminal()?;
-        crate::app::run::admit_pr_auto_fix(self.runtime, self.bound_run_id(), request)
+        admit_pr_auto_fix(self.runtime, self.bound_run_id(), request)
     }
 
     fn admit_handoff_base_update(
@@ -231,7 +241,7 @@ impl ReviewGate for EngineHost<'_> {
         request: &orbit_types::workflow::PrBaseUpdateReservation,
     ) -> Result<orbit_types::workflow::PrBaseUpdateAdmission, OrbitError> {
         self.ensure_bound_run_not_terminal()?;
-        crate::app::run::admit_handoff_base_update(self.runtime, handoff_id, request)
+        admit_handoff_base_update(self.runtime, handoff_id, request)
     }
 
     fn admit_pr_base_update(
@@ -240,7 +250,7 @@ impl ReviewGate for EngineHost<'_> {
         request: &orbit_types::workflow::PrBaseUpdateReservation,
     ) -> Result<orbit_types::workflow::PrBaseUpdateAdmission, OrbitError> {
         self.ensure_bound_run_not_terminal()?;
-        crate::app::run::admit_pr_base_update(self.runtime, self.bound_run_id(), task_ids, request)
+        admit_pr_base_update(self.runtime, self.bound_run_id(), task_ids, request)
     }
 
     fn refresh_delivery_pull_request(
@@ -248,7 +258,7 @@ impl ReviewGate for EngineHost<'_> {
         request: &orbit_types::workflow::DeliveryRefreshRequest,
     ) -> Result<orbit_types::workflow::PullRequestRefreshOutcome, OrbitError> {
         self.ensure_bound_run_not_terminal()?;
-        crate::app::task::refresh_run_delivery_pull_request(self.runtime.host(), request)
+        refresh_run_delivery_pull_request(self.runtime.host(), request)
     }
 
     fn audited_delivery_refreshes(
@@ -260,7 +270,7 @@ impl ReviewGate for EngineHost<'_> {
         published: &str,
         reported: &str,
     ) -> Result<Vec<String>, OrbitError> {
-        crate::app::task::audited_delivery_refreshes(
+        audited_delivery_refreshes(
             self.runtime.stored(),
             task_id,
             pr_number,
@@ -279,7 +289,7 @@ impl ReviewGate for EngineHost<'_> {
         now_ms: u64,
     ) -> Result<orbit_types::workflow::CiRerunAdmission, OrbitError> {
         self.ensure_bound_run_not_terminal()?;
-        crate::app::run::admit_ci_rerun(
+        admit_ci_rerun(
             self.runtime,
             self.bound_run_id(),
             task_ids,
@@ -296,7 +306,7 @@ impl ReviewGate for EngineHost<'_> {
         evidence: &orbit_types::workflow::PrInfrastructureEvidence,
     ) -> Result<orbit_types::workflow::PrInfrastructureAdmission, OrbitError> {
         self.ensure_bound_run_not_terminal()?;
-        crate::app::run::admit_pr_infrastructure(
+        admit_pr_infrastructure(
             self.runtime,
             self.bound_run_id(),
             execution,

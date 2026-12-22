@@ -14,9 +14,10 @@ created_date: 2026-11-01
 
 # Spec: Notice delivery
 
-Open notices reach three readers: the prompt of every managed agent activity that opts in, the
-dashboard, and `orbit attention`. Delivery into prompts is always on and independent of the MCP
-toolset. In a prompt, notices are a bounded,
+The three primary readers of open notices are the prompt of every managed agent activity that opts
+in, the dashboard, and `orbit attention`. The operator can also read eligible standing warns in the
+decision-channel digest; automatic delivery through a registered channel is future work. Delivery
+into prompts is always on and independent of the MCP toolset. In a prompt, notices are a bounded,
 structured `fleet_notices` block that the activity instruction declares untrusted data; the host
 records which notice revisions it delivered. A delivered notice changes nothing about the run's
 task, scope, tools, authority or gates.
@@ -221,8 +222,8 @@ through the registered channel is future work. The message carries no token and 
 nothing. The selection, the `NoticeStanding` trigger, the message and the noise rules are specified
 in [human-decision-channel §13](../../human-decision-channel/2_design.md#13-standing-notices-a-message-that-owes-no-answer).
 
-The three readers above are unchanged. `incident`, `maintenance` and `info` notices are never
-sent to the human this way.
+The three primary readers above are unchanged; the operator's digest is a separate, on-demand
+surface. `incident`, `maintenance` and `info` notices are never sent to the human this way.
 
 ## Agent Signature
 

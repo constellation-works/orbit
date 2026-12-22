@@ -472,3 +472,25 @@ fn evidence_reads_spend_the_reserve_only_for_the_final_pass() {
         }
     }
 }
+
+#[test]
+fn rejects_full_last_jobs_page_without_a_total_count() {
+    let first = job("Test shard 1/3", 1, "success", HEAD);
+    let mut jobs = vec![job("unrelated", 1, "success", HEAD); 100];
+    jobs[0] = first;
+    let mut pages = vec![json!({"jobs": jobs})];
+    pages.extend((1..10).map(|_| json!({"jobs": vec![job("unrelated", 1, "success", HEAD); 100]})));
+    let fixture = Fixture::install(
+        green_run(RUN_ID, 1),
+        pages,
+        BTreeMap::from([(
+            "orbit-bubblewrap-coverage-v1-1-1".into(),
+            manifest(1, HEAD, &["orbit-exec::sandbox linux_sandbox::shard_one"]),
+        )]),
+    );
+    let evidence = GhTaskPrForge::new(&Env::capture())
+        .hosted_bubblewrap_tests(Path::new("."), PR_NUMBER, HEAD, false)
+        .unwrap();
+    assert!(evidence.is_none());
+    assert_eq!(fixture.downloads(), 0);
+}

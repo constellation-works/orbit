@@ -43,14 +43,17 @@ use crate::app::agent::{
     backfill_dispatch_effort,
 };
 use crate::app::codebase::{self, DiffStatsBackfill};
+use crate::app::doctor::Host;
 use crate::app::task::{TaskCandidateKey, TaskListFilter, TaskRow};
+use crate::runtime::workspace::claim;
 use crate::unit::crew_pool::{self, TaskCrewBackfill};
 use crate::unit::seeding_policy::SeedingPolicyExclusions;
 use crate::{Core, ShipMode};
 use preset::AppliedWorkspacePreset;
 
 pub use self::listing::{
-    HostWorkspaceListing, WorkspaceListRow, WorkspaceListSelection, list_host_workspaces,
+    HostWorkspaceListing, WorkspaceListProjection, WorkspaceListRow, WorkspaceListSelection,
+    list_host_workspaces,
 };
 pub use self::migrate::MigrateStatus;
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.
@@ -71,7 +74,7 @@ pub use gitignore::{
 pub(crate) use host_workspace::DoctorWorkspaceConvergence;
 pub use live_run::workspace_live_run_ids;
 pub use orbit_runtime::{
-    WorkspaceRuntimeBinding, is_global_orbit_root, managed_workspace_selector_from_env,
+    StoreHost, WorkspaceRuntimeBinding, is_global_orbit_root, managed_workspace_selector_from_env,
     resolve_generation_root, resolve_global_root, resolve_process_generation_root,
     resolve_root_path_value,
 };
@@ -116,7 +119,7 @@ pub enum Command<'a> {
         /// The caller's environment, which the doctor checks judge.
         env: orbit_common::Env,
         /// The doctor's host reads above this crate.
-        host: std::sync::Arc<dyn crate::app::doctor::Host>,
+        host: std::sync::Arc<dyn Host>,
     },
     /// Show the bound workspace's registered source remote.
     SourceRemoteShow,
@@ -542,21 +545,13 @@ impl<'a> App for WorkspaceApp<'a> {
             } => {
                 let input = verb.spec().parse_input(input)?.into_value();
                 Outcome::Answer(match verb {
-                    WorkspaceClaimVerb::Acquire => crate::runtime::workspace::claim::acquire(
-                        core.stored()?,
-                        input,
-                        agent,
-                        model,
-                    )?,
-                    WorkspaceClaimVerb::Release => crate::runtime::workspace::claim::release(
-                        core.stored()?,
-                        input,
-                        agent,
-                        model,
-                    )?,
-                    WorkspaceClaimVerb::Show => {
-                        crate::runtime::workspace::claim::show(core.stored()?)?
+                    WorkspaceClaimVerb::Acquire => {
+                        claim::acquire(core.stored()?, input, agent, model)?
                     }
+                    WorkspaceClaimVerb::Release => {
+                        claim::release(core.stored()?, input, agent, model)?
+                    }
+                    WorkspaceClaimVerb::Show => claim::show(core.stored()?)?,
                 })
             }
             Command::ApplyMigrations => Outcome::MigrateStatus(Box::new(migrate::apply(core)?)),
@@ -591,6 +586,12 @@ pub fn enable_preset_definitions(
 /// when an explicit selector resolved through a retired name.
 pub fn workspace_forward_warning(core: &Core) -> Option<&str> {
     core.base().workspace_forward_warning()
+}
+
+/// The migration a report left pending when it opened `core`, with the
+/// command that applies it.
+pub fn pending_migration_warning(core: &Core) -> Option<&str> {
+    core.base().pending_migration_warning()
 }
 
 /// Authorize, audit and run one workspace command.

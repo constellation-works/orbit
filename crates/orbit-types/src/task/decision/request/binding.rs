@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::model::{DecisionRequest, PRECEDENT_BOOKKEEPING_NOTE};
-use crate::task::{Task, TaskDocumentKind, TaskHistoryEntry, TaskStatus};
+use crate::task::{Task, TaskHistoryEntry, TaskStatus};
 use crate::workflow::{HeldCandidate, ReviewGateHistoryNote};
 
 /// Stale-guard binding of a [`DecisionRequest`]: the episode, operation or
@@ -226,14 +226,7 @@ pub(super) fn task_revision_changed_since(
         .filter(|entry| !is_precedent_bookkeeping(entry))
         .any(|entry| {
             entry.to_status.is_some()
-                || entry.updated_documents().is_some_and(|documents| {
-                    documents.iter().any(|document| {
-                        matches!(
-                            document,
-                            TaskDocumentKind::Description | TaskDocumentKind::AcceptanceCriteria
-                        )
-                    })
-                })
+                || entry.specification_edited()
                 || (binds_candidate
                     && entry_candidate_identity(entry)
                         .is_some_and(|identity| candidate.as_deref() != Some(identity.as_str())))

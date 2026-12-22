@@ -1,13 +1,13 @@
 ---
 type: design
-summary: "Spec: a decision request goes to whoever holds what the asker lacks — a wait raises no request, a seat reads what an agent can settle, and only a closed list of kinds reaches the operator — through the one routing table resident consensus already has"
-last_validated: 2026-12-10
+summary: "Spec: a decision request goes to whoever holds what the asker lacks — a wait raises no request and only operator-owned decisions reach the operator; the former resident-consensus routing table described in §3 was removed at 1.0.0"
+last_validated: 2026-12-20
 title: Spec — Decision routing
 owner: claude
 status: Accepted
 feature: human-decision-channel
-tags: [human-decision-channel, resident-consensus, standing-residents, spec]
-related_features: [resident-consensus, standing-residents, resident-orchestrator, operator-attention, federated-mcp]
+tags: [human-decision-channel, standing-residents, spec]
+related_features: [standing-residents, resident-orchestrator, operator-attention, federated-mcp]
 related_artifacts: [ORB-33806, ORB-34717, ORB-34718]
 created_date: 2026-12-07
 ---
@@ -20,7 +20,12 @@ something only the operator holds. The first raises no request. The second goes 
 the third reaches the operator, and it is a closed list of kinds.
 
 **Status.** The operator approved this design on 2026-12-07 ([ORB-33806]). Stage 1 implements
-final-recovery waits and records the kind of act an escalation asks for. Code
+final-recovery waits and records the kind of act an escalation asks for. **Note (2026-12-20):**
+resident consensus ([ORB-38938]) and the `[consensus]` configuration table ([ORB-38939]) were
+removed at Orbit 1.0.0; nothing routes requests through `[consensus.decisions]`,
+`consensus.shadow`, `orbit consensus stats`, or `resident:consensus` anymore. The §3 routing
+table sections below stay as historical record of the approved design alongside the live
+wait and answer-kind rules. Code
 and documents were read at `397e90c18d` (agent-main, 2026-12-07). Figures are measured unless
 marked as an estimate.
 
@@ -47,12 +52,12 @@ to the test rule, two accepted reduced coverage) or a change of scope. All 7 wer
 
 **The delegation that is built is not in use, and would not reach these requests.** On the owner
 host `resident.seats` is `{}`, `resident.default_rights` is `[]`, `resident.keeper.enabled` is
-`false`, `consensus.shadow` is on and no resident mandate is live. If it were all on:
+`false`, and no resident mandate is live (the former `consensus.shadow` flag was removed with `[consensus]` in [ORB-38939]). If it were all on:
 
 | Built path | Covers | Misses |
 |---|---|---|
 | `answer_triage` right ([mandate-and-authority](../../resident-orchestrator/specs/mandate-and-authority.md)) | A final-recovery `block_triage` request with no human action, low tiers, the recommended answer only | Every "Done — requeue" request (they carry a human action), every `agent_request`, any other answer. At most 12 of the 66 |
-| Consensus lists ([resident-consensus](../../resident-consensus/2_design.md#7-decisions-and-tags)) | A call or a decision a seat itself raises (`consensus_call`, `consensus_decision`) | Every request a run raises. 182 of the 200 were `block_triage` or `agent_request` |
+| Former consensus lists ([resident-consensus](../../_archived/resident-consensus/2_design.md#7-decisions-and-tags), removed in [ORB-38938]) | A call or a decision a seat itself raised (`consensus_call`, `consensus_decision`) | Every request a run raises. 182 of the 200 were `block_triage` or `agent_request` |
 
 **The record does not say who decided.** 33 of the 92 answers are recorded as `operator` through
 the CLI. Some were agent sessions using the operator override on the operator's word. The
@@ -106,7 +111,7 @@ can.
 | Source | Rule |
 |---|---|
 | The option's action | As today for `block_triage`: `reject` and `land` are `irreversible`, `dismiss` is `routine`, a requeue, a rewrite or `archive` is `reversible` (`DecisionRequest::new`, `request/model.rs`); Stage 2 sets `archive` to `irreversible`, except a resident's archive under `archive_superseded` with recorded evidence (below) |
-| The gate | As today: `review_approval` is `irreversible`; `proposed_approval`, `pilot_admission`, `resident_authority`, `script_grant`, `plugin_request` and `consensus_call` are `authority` |
+| The gate | As today: `review_approval` is `irreversible`; `proposed_approval`, `pilot_admission`, `resident_authority`, `script_grant`, `plugin_request` and retired `consensus_call` are `authority` |
 | The task's tags | New. A request on a task tagged `design`, `breaking-change` or `security` is `direction` as a whole, whatever its answers say |
 | The asker | For `agent_request`: one kind per option, as `risk_tier` is declared today. Omitted stays `unknown` |
 | A reader | May raise a request's kind and never lower it (§3.3) |
@@ -129,12 +134,12 @@ things stand against it: the raise guidance names the three new kinds with the s
 examples; a reader passes up what it recognises (§3.3); and until the lists go live the operator
 still answers everything, with each reader's verdict recorded beside the operator's (§3.5).
 
-## 3. One routing table
+## 3. One routing table (historical — retired at 1.0.0)
 
-Resident consensus ([ORB-32037]) already routes a seat's own decisions by tag through
-`[consensus.decisions]`, four lists from no reader to the operator. This design routes every
-request through that table.
-No second table is added.
+Resident consensus ([ORB-32037], removed in [ORB-38938] and [ORB-38939]) formerly routed a
+seat's own decisions by tag through `[consensus.decisions]`, four lists from no reader to the
+operator. This section preserves the approved design as history; no live runtime uses
+`[consensus.decisions]`, `consensus.shadow`, `orbit consensus stats`, or `resident:consensus`.
 
 ### 3.1 The route
 
@@ -208,7 +213,7 @@ reads as it does now. New defaults name `answer`, and `answer_triage` is removed
 record holds it; shifts last a day.
 
 The answer applies as the seat, through the path a resident triage answer uses today
-(`answer_final_recovery_triage_as_resident`, `decision/answering/record.rs`), not through
+(`answer_final_recovery_triage_as_resident`, `decision/answering/record/entry.rs`), not through
 `update_task_as_human`. For `agent_request` the effect is that the question's task completes
 with the answer, which is what the retired model answer applied; that step returns as the
 seat's.
@@ -283,14 +288,14 @@ an escalation.
 | `block_triage`, options | Each option's action, the task's tags | The workspace's seat | Passed up; the recommended option archives, rejects or lands; the task is tagged for `direction`; no seat in an hour |
 | `block_triage`, asks an act | Final recovery says whose act (§4) | The seat, or nobody for a wait | The act is outside Orbit |
 | `agent_request` | The asker, per option; the task's tags | The workspace's seat, never the asker | An operator's kind is recommended or passed up; `unknown`; no seat in an hour |
-| `consensus_call`, `consensus_decision` | As today | As today | As today |
+| `consensus_call`, `consensus_decision` | Retired ([ORB-38938]) | Read-only history only | — |
 | `pilot_admission` | `authority` | The operator. A seat clears a hold by correcting the task and re-piloting under `dispatch`; approving against a hold is an `exception` | Always, for the verdict |
-| `proposed_approval`, `review_approval` | `authority`, `irreversible` | The operator. The request is raised only by the channel's digest. The act itself (a move to `backlog`, a landing) is a call, bounded by `promote`, `promote_held` and `merge` and by `[consensus.tools]` | Always, for the request |
-| `resident_authority` | `authority` | The operator: it is on the consensus floor in code | Always |
+| `proposed_approval`, `review_approval` | `authority`, `irreversible` | The operator. The request is raised only by the channel's digest. The act itself (a move to `backlog`, a landing) is a call, bounded by `promote`, `promote_held` and `merge` | Always, for the request |
+| `resident_authority` | `authority` | The operator: it is on the operator-only code floor | Always |
 | `script_grant`, `plugin_request` | `authority` | The operator, by the recorded rule that plugin-raised requests are human-only | Always |
 | `model_answer_review` | Retired | Refused `answer_not_applicable` | — |
 
-The floor in `crates/orbit-common/src/governance/consensus_policy/floor.rs` is unchanged. No
+The floor in `crates/orbit-common/src/governance/floor.rs` is unchanged. No
 list can move a floor gate.
 
 ## 6. Who fills a seat
@@ -347,12 +352,12 @@ provider's interactive CLI inside the cycle's sandbox, so the broker binds it.
 | The operator wants | Reads |
 |---|---|
 | What waits on them | The decision queue. It holds the operator's kinds, what a reader passed up with its reason, and what no seat read in time |
-| What seats settled | `orbit resident digest`, `consensus_settlements`: one line per routed answer with the gate, the seat, `checked` and `same_family`. Exists for peer settlements; routed answers join it |
+| What seats settled | `orbit resident digest`, `consensus_settlements` (historical): formerly one line per routed answer with the gate, the seat, `checked` and `same_family` |
 | Where a seat left the recommendation | A new digest section, `off_recommendation`, in full. In the sample this is where the operator's answers differed from an agent's |
 | How much went where | A new digest block, `routing`: counts by gate and outcome (settled by a seat, passed up, timed out to the operator, waited and returned with no request) |
 | What keeps being asked | A new digest section, `repeats`: a category answered the same way five times in the window (a starting value). It becomes a curated rule the operator sets to `auto`, or the ask is removed from the instruction that raises it |
 | To overturn one | `orbit decision reverse`, the operator's command, as for a peer settlement today. A routed answer records the status it changed, so reversal reopens the request and restores that status if no run has started since. If one has, the reversal is a mark and a new order follows |
-| Whether seats judge as the operator would | `orbit consensus stats`, in shadow |
+| Whether seats judge as the operator would | Former `orbit consensus stats` (removed in [ORB-38937]) |
 
 A seat may dispute another seat's routed answer as it may dispute any peer settlement today.
 
@@ -368,8 +373,8 @@ already writes. The caller's provenance is known at the call (`CallerProvenance`
 | `answer_triage` ([mandate-and-authority](../../resident-orchestrator/specs/mandate-and-authority.md)) | A resident answers only a final-recovery triage with no human action, with the recommended answer | `answer`: any option at or below the seat's list, on any routed gate |
 | [§11.1](../2_design.md#111-request-options-risk-tier-and-category) | Five tiers and `unknown`; only `routine` and `reversible` could be answered without a human | Three more kinds; who answers is the list of the kind |
 | Final recovery | A wait is an escalation with a human action | A wait is a requeue under a hold |
-| [The manager is a relay, not a delegate](../../resident-consensus/2_design.md#13-recorded-decisions-this-changes) | A seat may answer another seat's request | A seat may also answer a run's request in its own workspace |
-| Unchanged | The consensus floor; plugin-raised requests are human-only; a surface that shows past answers gives them no authority; narrowing is free and widening needs the human | — |
+| [The manager is a relay, not a delegate](../../_archived/resident-consensus/2_design.md#13-recorded-decisions-this-changes) | A seat may answer another seat's request | A seat may also answer a run's request in its own workspace |
+| Unchanged | The operator-only code floor; plugin-raised requests are human-only; a surface that shows past answers gives them no authority; narrowing is free and widening needs the human | — |
 
 ## 9. Delivery
 
@@ -381,14 +386,14 @@ One stage at a time. Each shows something before the next starts.
 | 1 | **Waits.** `requeue` with `after`; the base-red check in code; whose act an escalation asks | The "Done — requeue" requests stop: 19 of 31 triage answers in the sample |
 | 2 | **Kinds and routes, logged.** The three kinds, the task-tag rule, the raise guidance, a route on every request, the override mark. Nothing is routed | How many requests each list would take, and how askers label options |
 | 3 | **Readers in shadow.** `answer`, the seat as reader for a run's request, `pass_up`, stats by gate | Agreement between seats and the operator, by gate and by `same_family` |
-| 4 | **Live.** The operator turns `consensus.shadow` off. The digest sections and reversal for routed answers | The requests that no longer reach the operator |
+| 4 | **Live (superseded by removal).** Resident consensus and `[consensus]` were removed in [ORB-38938] and [ORB-38939]; this stage was not shipped | — |
 | 5 | **Attended shifts** (§6.2), only if sessions still use the override | Override use falls to the operator's own |
 
 **Cost.** A routed request wakes its seat at the cadence floor. The sample had about nine
 requests a day and four answers a day in one workspace, so this is a handful of added cycles a
 day at the measured 1 to 7 model minutes each (estimate). Each addressed request adds one entry
 to the reader's brief. Proposed bound: the brief carries at most 20, oldest first, with a count
-of the rest (STD-08 §R1).
+of the rest (STD-06 §R17).
 
 **Outside Orbit.** A session-coordination layer may keep its own record of who may decide. Orbit
 reads only its own authority records and never that layer's files. Such a layer can compare the
@@ -399,7 +404,7 @@ override can go once stage 5 is live.
 
 | Alternative | Why not |
 |---|---|
-| An `answer` right with its own routing rules | A second table beside `[consensus.decisions]`. One table already has lists, readers, shadow, stats, dispute and reversal |
+| An `answer` right with its own routing rules | A second table beside the former `[consensus.decisions]` table (retired in [ORB-38939]). One table already had lists, readers, shadow, stats, dispute and reversal |
 | Apply the recommended option to every low-tier request | The 7 cases where the operator's answer mattered would have been settled the other way, and the asker would grade its own request |
 | Route by the strictest answer | A request with one waiver among its options would always reach the operator, though the recommended and usual answer is not the waiver. The reader's `pass_up` covers that case |
 | Let agent sessions use the operator override | The record says `operator` for an agent's choice, with no scope and no ledger |
@@ -446,7 +451,10 @@ override can go once stage 5 is live.
 
 - [ORB-33806] — this design.
 - [ORB-22808] — removed decision assistance with the configuration simplification.
-- [ORB-32037] — designed standing residents and resident consensus, whose lists this reuses.
+- [ORB-32037] — designed standing residents and the former resident consensus feature (removed at 1.0.0 in [ORB-38938]).
+- [ORB-38938] — removed resident consensus in favour of the act route.
+- [ORB-38939] — retired the `[consensus]` configuration table.
+- [ORB-38937] — removed the `orbit consensus` command and its app.
 - [ORB-26169] — the authenticated resident broker.
 - [ORB-34717] — carved a resident's `accept_shortfall` of a partial criterion on a landed task out of `exception`.
 - [ORB-34718] — carved a resident's evidenced `archive_superseded` archive of superseded work out of `irreversible`.

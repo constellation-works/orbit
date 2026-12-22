@@ -35,6 +35,8 @@ use crate::contract::{
     RetentionWorkspaceScope, StoreSpace, TaskLockDenialRecord,
 };
 use crate::driver::sqlite::codec::{stamp, unsigned};
+use crate::repository::audit::step::HELD_BY_PREPARED_STEP;
+use crate::repository::audit::{call_key, step};
 use crate::store::{Snapshot, Tx};
 
 /// Rows read per blob-reference chunk. Each chunk is its own read, so a scan
@@ -145,11 +147,31 @@ impl<'a, 'tx> RetentionRepository<'a, Tx<'tx>> {
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         let ids = scope_ids(scope);
         match table {
-            AuditRetentionTable::Command => self
+            AuditRetentionTable::Command => {
+                let mut statement = self
+                    .conn
+                    .prepare(&format!(
+                        "DELETE FROM audit_events WHERE id IN ( \
+                             SELECT id FROM audit_events \
+                             WHERE timestamp < ?1 AND NOT {HELD_BY_PREPARED_STEP} LIMIT ?2) \
+                         RETURNING execution_id"
+                    ))
+                    .map_err(sqlite_store_error)?;
+                let pruned = statement
+                    .query_map(params![cutoff, limit], |row| row.get::<_, String>(0))
+                    .map_err(sqlite_store_error)?
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(sqlite_store_error)?;
+                // A pruned row takes its call's steps and key claim with it.
+                step::delete_steps_of(self.conn, &pruned)?;
+                call_key::delete_claims_of(self.conn, &pruned)?;
+                Ok(pruned.len())
+            }
+            AuditRetentionTable::CallerReport => self
                 .conn
                 .execute(
-                    "DELETE FROM audit_events WHERE id IN ( \
-                         SELECT id FROM audit_events WHERE timestamp < ?1 LIMIT ?2)",
+                    "DELETE FROM caller_reports WHERE id IN ( \
+                         SELECT id FROM caller_reports WHERE timestamp < ?1 LIMIT ?2)",
                     params![cutoff, limit],
                 )
                 .map_err(sqlite_store_error),
@@ -361,13 +383,28 @@ impl<Access> RetentionRepository<'_, Access> {
             AuditRetentionTable::Command => {
                 count_payload_scans(1);
                 conn.query_row(
-                    "SELECT COUNT(*), COALESCE(SUM( \
+                    &format!(
+                        "SELECT COUNT(*), COALESCE(SUM( \
                          octet_length(command) + COALESCE(octet_length(arguments_json), 0) \
                          + COALESCE(octet_length(stdout_truncated), 0) \
                          + COALESCE(octet_length(stderr_truncated), 0) \
                          + COALESCE(octet_length(error_message), 0) \
                          + octet_length(working_directory)), 0) \
-                     FROM audit_events WHERE timestamp < ?1",
+                     FROM audit_events WHERE timestamp < ?1 AND NOT {HELD_BY_PREPARED_STEP}"
+                    ),
+                    params![cutoff],
+                    |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+                )
+                .map_err(sqlite_store_error)?
+            }
+            AuditRetentionTable::CallerReport => {
+                count_payload_scans(1);
+                conn.query_row(
+                    "SELECT COUNT(*), COALESCE(SUM( \
+                         octet_length(command) + COALESCE(octet_length(arguments_json), 0) \
+                         + COALESCE(octet_length(error_message), 0) \
+                         + octet_length(working_directory)), 0) \
+                     FROM caller_reports WHERE timestamp < ?1",
                     params![cutoff],
                     |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
                 )

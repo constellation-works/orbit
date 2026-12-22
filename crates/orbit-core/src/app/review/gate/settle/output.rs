@@ -11,6 +11,9 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 
 use super::model::Settled;
+use crate::app::review::CargoOwners;
+use crate::app::review::evidence::evidence_hold;
+use crate::app::review::evidence::evidence_only;
 use crate::app::review::gate::context::GateContext;
 use crate::app::review::gate::judgement::review_fixes_section;
 use crate::app::task;
@@ -81,24 +84,20 @@ pub(super) fn settled_outcome(
             .is_none_or(|admission| !admission.gates_landing());
     if !certificate.verdict.passed() {
         for task_id in context.task_ids.iter().filter(|_| holds_evidence) {
-            if let Some(hold) =
-                crate::app::review::evidence::evidence_hold(runtime.stored(), task_id)?.filter(
-                    |hold| {
-                        hold.schema_version == 1
-                            && crate::app::review::evidence::evidence_only(
-                                &certificate,
-                                &hold.requirements,
-                                &crate::app::review::CargoOwners::at(
-                                    &context.workspace_path,
-                                    &certificate.final_candidate.tree,
-                                ),
-                            )
-                            && hold.attempt_id == certificate.attempt_id
-                            && hold.candidate == certificate.final_candidate
-                            && hold.task_meaning_digest == certificate.task_meaning_digest
-                    },
-                )
-            {
+            if let Some(hold) = evidence_hold(runtime.stored(), task_id)?.filter(|hold| {
+                hold.schema_version == 1
+                    && evidence_only(
+                        &certificate,
+                        &hold.requirements,
+                        &CargoOwners::at(
+                            &context.workspace_path,
+                            &certificate.final_candidate.tree,
+                        ),
+                    )
+                    && hold.attempt_id == certificate.attempt_id
+                    && hold.candidate == certificate.final_candidate
+                    && hold.task_meaning_digest == certificate.task_meaning_digest
+            }) {
                 runtime.engine_host().apply_task_automation_update(
                     task_id,
                     TaskAutomationUpdate {

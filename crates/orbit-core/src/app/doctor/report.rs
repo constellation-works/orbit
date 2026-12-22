@@ -23,10 +23,15 @@ use super::standing_drain::standing_drain_row;
 use super::worker_containment::worker_containment_row;
 use super::{DoctorProbe, Host, WORKSPACE_PROBES, WorkspaceDoctorResult, WorkspaceDoctorStatus};
 use crate::app::port::DoctorWorkspaceConvergence;
+use crate::app::routine::ClockUnitInspection;
+use crate::app::routine::ClockUnitVerdict;
+use crate::app::routine::inspect_clock_unit;
+use crate::app::run::build_budget_capacity_warnings;
 use crate::app::task;
 use crate::runtime::Base;
 use crate::runtime::Run;
 use crate::runtime::Stored;
+use crate::unit::distributed::active_pull_auth_exclusions;
 
 /// The checks after the workspace ones, in report order.
 const REPORT_PROBES: &[DoctorProbe] = &[
@@ -222,7 +227,7 @@ fn host_labels_row(runtime: &Base) -> WorkspaceDoctorResult {
 }
 
 fn build_budget_rows(runtime: &crate::runtime::Host) -> Vec<WorkspaceDoctorResult> {
-    match crate::app::run::build_budget_capacity_warnings(runtime) {
+    match build_budget_capacity_warnings(runtime) {
         Ok(warnings) if warnings.is_empty() => vec![WorkspaceDoctorResult {
             check_name: "build-budget".into(),
             status: WorkspaceDoctorStatus::Ok,
@@ -529,7 +534,7 @@ fn unsupported_on_this_os(def: &ExecutorDef) -> bool {
 /// authentication: `provider-auth:claude`, or `provider-auth:claude/<crew>`
 /// for a crew that sets `env` and so is its own account.
 fn provider_auth_rows(runtime: &Run) -> Vec<WorkspaceDoctorResult> {
-    match crate::unit::distributed::active_pull_auth_exclusions(runtime) {
+    match active_pull_auth_exclusions(runtime) {
         Ok(exclusions) => exclusions
             .into_iter()
             .map(|exclusion| WorkspaceDoctorResult {
@@ -701,7 +706,7 @@ pub(super) fn provider_limit_findings(
                     lane.setting,
                     lane.crew,
                     lane.provider,
-                    crate::app::task::short_time(lane.until, now),
+                    task::short_time(lane.until, now),
                 ),
                 Some(
                     "Wait until the limit clears (the gate expires or the provider resets), or \
@@ -755,13 +760,10 @@ fn mcp_registration_row(
 
 /// Whether the OS sweep-clock unit invokes this binary [ORB-12244].
 fn clock_unit_row(global_root: &std::path::Path) -> WorkspaceDoctorResult {
-    match crate::app::routine::inspect_clock_unit() {
+    match inspect_clock_unit() {
         Ok(inspection) => {
             let mut row = clock_unit_row_from_inspection(&inspection);
-            if !matches!(
-                inspection.verdict,
-                crate::app::routine::ClockUnitVerdict::NoUnitInstalled
-            ) {
+            if !matches!(inspection.verdict, ClockUnitVerdict::NoUnitInstalled) {
                 // A matching unit file does not mean the timer is armed.
                 // `orbit clock status` treats an operator pause as healthy;
                 // this row does not, because sweeps are not running.
@@ -886,9 +888,7 @@ fn add_clock_hold(row: &mut WorkspaceDoctorResult, global_root: &std::path::Path
     }
 }
 
-fn clock_unit_row_from_inspection(
-    inspection: &crate::app::routine::ClockUnitInspection,
-) -> WorkspaceDoctorResult {
+fn clock_unit_row_from_inspection(inspection: &ClockUnitInspection) -> WorkspaceDoctorResult {
     use crate::app::routine::ClockUnitVerdict;
 
     let status = match inspection.verdict {

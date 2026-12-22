@@ -1,8 +1,10 @@
 //! Reconcile immutable reservation evidence without spending a second attempt.
 
 use super::*;
+use crate::app::run::get_job_run_backend;
 use crate::app::run::resume::plan::RESUME_LINEAGE_SCAN_LIMIT;
 use crate::app::task;
+use crate::app::task::ensure_task_has_execution_plan;
 use crate::runtime::Stored;
 
 pub(super) fn source_repair_reservation_digests(
@@ -40,7 +42,7 @@ pub(super) fn source_repair_linked_run(
             if e.by != "system" {
                 return Err(refuse("unauthenticated repair link"));
             }
-            serde_json::from_str::<RepairLink>(e.note.as_deref().unwrap_or_default())
+            SourceRepairLink::from_history_entry(e)
                 .map_err(|e| refuse(format!("unreadable repair link: {e}")))
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -79,8 +81,8 @@ pub(super) fn source_repair_linked_run(
         return Err(refuse("repair key has ambiguous run evidence"));
     }
     if let Some(id) = ids.into_iter().next() {
-        let run = crate::app::run::get_job_run_backend(rt, &id)?
-            .ok_or_else(|| refuse("linked repair run is missing"))?;
+        let run =
+            get_job_run_backend(rt, &id)?.ok_or_else(|| refuse("linked repair run is missing"))?;
         if child.as_ref().is_none_or(|c| c.run_id != id) {
             return Err(refuse("linked repair and child evidence disagree"));
         }
@@ -97,7 +99,7 @@ pub(super) fn validate_source_repair_plan_correction(
     original: &SourceRepairAdmission,
     binding: &SourceRepairBinding,
 ) -> Result<(), OrbitError> {
-    crate::app::task::ensure_task_has_execution_plan(&task.id, &task.plan)?;
+    ensure_task_has_execution_plan(&task.id, &task.plan)?;
     let mut unchanged = binding.clone();
     unchanged.task_digest = original.binding.task_digest.clone();
     if unchanged != original.binding {

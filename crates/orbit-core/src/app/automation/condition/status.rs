@@ -16,6 +16,8 @@ use std::ops::ControlFlow;
 
 use super::{ConditionDefinition, condition_consumer, condition_refusal, facts};
 use crate::app::automation::AutomationAutoTaskPort;
+use crate::app::automation::for_each_workspace_consumer_state;
+use crate::app::port::AutomationAutoTask;
 use crate::runtime::Host;
 use crate::runtime::Stored;
 
@@ -393,12 +395,10 @@ fn load_condition_carrier(
             }))
         }
         ConditionCarrier::AutoTask => {
-            let Some(path) =
-                crate::app::port::AutomationAutoTask(rt).auto_task_discovery_path(name)?
-            else {
+            let Some(path) = AutomationAutoTask(rt).auto_task_discovery_path(name)? else {
                 return Ok(None);
             };
-            let definition = crate::app::port::AutomationAutoTask(rt)
+            let definition = AutomationAutoTask(rt)
                 .validated_auto_task_definition(name)?
                 .ok_or_else(|| {
                     OrbitError::InvalidInput(format!("auto-task '{name}' is no longer defined"))
@@ -591,23 +591,22 @@ fn fire_index(runtime: &Stored) -> Result<FireIndex, OrbitError> {
     let prefix = format!("{machine}/{}/", runtime.base().workspace_id()?);
     let store = runtime.sqlite_store()?;
     let mut index = HashMap::new();
-    let _: ControlFlow<std::convert::Infallible> =
-        crate::app::automation::for_each_workspace_consumer_state(
-            &prefix,
-            |after, limit| {
-                store
-                    .read()
-                    .and_then(|snapshot| snapshot.condition().states_page(&prefix, after, limit))
-            },
-            |state| &state.consumer,
-            |state| {
-                let trigger = trigger_of(&state.consumer);
-                for fire in state.fires {
-                    index.insert(fire.fire_id.clone(), (trigger.clone(), fire));
-                }
-                Ok(ControlFlow::Continue(()))
-            },
-        )?;
+    let _: ControlFlow<std::convert::Infallible> = for_each_workspace_consumer_state(
+        &prefix,
+        |after, limit| {
+            store
+                .read()
+                .and_then(|snapshot| snapshot.condition().states_page(&prefix, after, limit))
+        },
+        |state| &state.consumer,
+        |state| {
+            let trigger = trigger_of(&state.consumer);
+            for fire in state.fires {
+                index.insert(fire.fire_id.clone(), (trigger.clone(), fire));
+            }
+            Ok(ControlFlow::Continue(()))
+        },
+    )?;
     Ok(index)
 }
 

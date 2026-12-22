@@ -15,9 +15,9 @@
 //! floor, and a `free_form` line the host could only run above
 //! `[acts.council_ceiling]` or outside the script profile.
 //!
-//! The ballot rules are the quorum panel's
-//! (`orbit_types::workflow::ConsensusPanel`); nothing else of seat
-//! consensus is used.
+//! The ballot rules are the council's (`orbit_types::task::CouncilPanel`):
+//! one ballot per member, `checked` required, and a two-hour window. A
+//! council takes no seat, lease or election.
 
 mod ballot;
 mod blind;
@@ -38,6 +38,8 @@ use serde_json::json;
 
 use super::act::operator_session;
 use super::approval::{council_release, host_acts};
+use crate::app::exec::RecordedOperation;
+use crate::app::exec::record_operation;
 use crate::runtime::Run;
 use crate::runtime::Stored;
 
@@ -185,9 +187,9 @@ pub(crate) fn council_call_session(
     session.write_caller = Some(format!(
         "{ACT_COUNCIL_ACTOR} request {request_id} table {revision}"
     ));
-    crate::app::exec::record_operation(
+    record_operation(
         rt,
-        crate::app::exec::RecordedOperation::CouncilCall {
+        RecordedOperation::CouncilCall {
             request_id,
             act,
             revision: &revision,

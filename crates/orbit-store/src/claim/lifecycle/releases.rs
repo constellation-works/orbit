@@ -43,13 +43,38 @@ impl TaskCoordination {
             "; the task's next run continues it unless the task's spec changes or an operator \
              discards it",
         );
+        let decision = orbit_types::task::TaskDecision::ClaimCandidateKept(
+            orbit_types::task::ClaimCandidateKept {
+                claim_id: claim.claim_id.clone(),
+                machine_id: machine.clone(),
+                head_sha: candidate.head_sha.clone(),
+                branch: candidate.branch.clone(),
+                source_run_id: candidate
+                    .source_run_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|id| !id.is_empty())
+                    .map(str::to_string),
+                handoff_id: candidate.landing_handoff_id.clone(),
+                pull_request: candidate.pull_request.clone(),
+                failed_step_id: candidate.failed_step_id.clone(),
+                published: candidate.published,
+                durable_ref: candidate.durable_ref.clone(),
+                landing_stop: candidate.landing_stop.as_deref().map(|stop| {
+                    orbit_types::task::bounded_landing_repair_cause(
+                        &orbit_common::security::redaction::redact_all(stop),
+                    )
+                }),
+            },
+        );
         Some(
             orbit_types::task::TaskHistoryEntry::new(
                 Utc::now(),
                 machine.clone(),
                 orbit_types::task::CLAIM_CANDIDATE_KEPT_EVENT,
             )
-            .with_note(Some(note)),
+            .with_note(Some(note))
+            .with_decision(Some(decision)),
         )
     }
 
@@ -143,6 +168,9 @@ impl TaskCoordination {
                 carry_failure: carry.and_then(|carry| carry.carry_failure.clone()),
                 interrupted_review: None,
                 landing_stop: None,
+                source_claim_id: None,
+                source_machine_id: None,
+                landing_handoff_id: None,
             })
         });
         let Some(mut candidate) = evidence
@@ -340,7 +368,13 @@ impl TaskCoordination {
             return Ok(None);
         };
         let source_machine = claim.executed_on.machine_id;
-        let candidate = preserved.candidate;
+        let mut candidate = preserved.candidate;
+        if candidate.source_claim_id.is_none() {
+            candidate.source_claim_id = Some(claim.claim_id.clone());
+        }
+        if candidate.source_machine_id.is_none() {
+            candidate.source_machine_id = Some(source_machine.clone());
+        }
         let fresh = if discarded_since(recorded)? {
             Some((
                 CandidateFreshReason::Discarded,
@@ -498,6 +532,9 @@ fn held_candidate_offer(
             carry_failure: held.carry_failure,
             interrupted_review: None,
             landing_stop: None,
+            source_claim_id: None,
+            source_machine_id: held.machine_id,
+            landing_handoff_id: None,
         },
         fresh,
     })
@@ -513,6 +550,28 @@ pub(in crate::claim) fn fresh_offer_history(
 ) -> Option<orbit_types::task::TaskHistoryEntry> {
     let (reason, detail) = offer.fresh.as_ref()?;
     let candidate = &offer.candidate;
+    let decision = orbit_types::task::TaskDecision::CandidateResume(
+        orbit_types::task::CandidateResumeDecision {
+            outcome: orbit_types::task::CandidateResumeOutcome::Fresh,
+            run_id: None,
+            machine_id: Some(machine_id.to_string()),
+            claim_id: Some(claim_id.to_string()),
+            repair_trigger: None,
+            fresh_reason_code: Some(reason.as_str().to_string()),
+            source_head_sha: candidate.head_sha.clone(),
+            source_branch: (!candidate.branch.trim().is_empty()).then(|| candidate.branch.clone()),
+            source_run_id: candidate
+                .source_run_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .map(str::to_string),
+            source_claim_id: candidate.source_claim_id.clone(),
+            source_machine_id: candidate.source_machine_id.clone(),
+            source_handoff_id: candidate.landing_handoff_id.clone(),
+            landing_repair: candidate.landing_stop.is_some(),
+        },
+    );
     Some(
         orbit_types::task::TaskHistoryEntry::new(
             Utc::now(),
@@ -527,7 +586,8 @@ pub(in crate::claim) fn fresh_offer_history(
             candidate.head_sha,
             reason.as_str(),
             candidate.head_sha,
-        ))),
+        )))
+        .with_decision(Some(decision)),
     )
 }
 

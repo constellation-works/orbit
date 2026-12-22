@@ -59,10 +59,11 @@ use super::auto_land::{
     AMBIGUOUS_DELIVERY_CODE, AUTO_LAND_ACTOR, COMPLETION_NOT_AUTHORIZED_CODE,
     LANDING_FOLLOW_UP_EVENT, LandingFollowUp,
 };
+use crate::app::port::TaskJob;
 use crate::app::task;
 use crate::app::task::{
     AgentDecisionRaise, TaskAddParams, TaskRecordUpdateParams, TaskRecords, TaskRunReadPort,
-    TaskUpdateParams,
+    TaskUpdateParams, has_execution_plan, in_progress_transition_requires_plan,
 };
 use crate::runtime::Run;
 use crate::runtime::task_pr_forge::TaskPrForge;
@@ -220,6 +221,28 @@ impl Stop<'_> {
         PR_AUTO_FIX_BUDGET.saturating_sub(self.repairs_spent)
     }
 
+    /// A conflict or failed checks: the codes a repair answers.
+    fn repairable(&self) -> bool {
+        matches!(
+            self.code(),
+            "required_checks_failed" | "pull_request_conflicting"
+        )
+    }
+
+    /// A repair the owner's own delivery run may take: repairable, a repair
+    /// left and not a claimed follower's. Whether the task may take it is
+    /// [`Self::plan_admits_repair`]'s question.
+    fn repair_in_reach(&self) -> bool {
+        self.repairable() && self.repairs_left() > 0 && !self.claimed
+    }
+
+    /// The plan check source repair admission applies to the task's lifecycle:
+    /// a task not picked up from backlog or in-progress needs an execution plan.
+    fn plan_admits_repair(&self) -> bool {
+        !in_progress_transition_requires_plan(self.task.status)
+            || has_execution_plan(&self.task.plan)
+    }
+
     /// What stopped the landing, as one clause.
     fn reason(&self) -> &'static str {
         match self.code() {
@@ -282,26 +305,39 @@ impl Stop<'_> {
                 self.reason()
             )
         };
+        let plan = if self.repair_withheld_for_plan() {
+            format!(
+                " Repair in place needs an execution plan, and {} has none.",
+                self.task.id
+            )
+        } else {
+            String::new()
+        };
         format!(
-            "{subject}. The stop has stood since {} and no automatic repair took it. What \
+            "{subject}. The stop has stood since {} and no automatic repair took it.{plan} What \
              should happen to it?",
             self.since.format("%Y-%m-%d %H:%MZ")
         )
     }
 
+    /// Whether the repair is in reach but withheld because the task has no
+    /// plan: the request then says so, and recommends another option.
+    fn repair_withheld_for_plan(&self) -> bool {
+        self.repair_in_reach() && !self.plan_admits_repair()
+    }
+
     /// Spec §3: repair in place while a repair is left of a conflict or failed
-    /// checks, for a held or succeeded owner-local run; a claimed follower's
-    /// delivery is finished by hand, as operator source repair refuses it.
-    /// Otherwise discard for a moved publication or a spent budget, and finish
-    /// by hand for the rest. Leaving it is never recommended.
+    /// checks, for a held or succeeded owner-local run, and the task has the
+    /// plan source repair admission requires; a claimed follower's delivery is
+    /// finished by hand, as operator source repair refuses it. Otherwise
+    /// discard for a moved publication, a spent budget or a repair withheld
+    /// for want of a plan, and finish by hand for the rest. Leaving it is never
+    /// recommended.
     fn options(&self) -> Vec<AgentDecisionOptionInput> {
         let task = &self.task.id;
-        let repairable = matches!(
-            self.code(),
-            "required_checks_failed" | "pull_request_conflicting"
-        );
+        let repairable = self.repairable();
         let claimed_repair = repairable && self.claimed;
-        let repair = repairable && self.repairs_left() > 0 && !self.claimed;
+        let repair = self.repair_in_reach() && self.plan_admits_repair();
         let discard = !repair
             && !claimed_repair
             && (repairable || self.code() == "publication_identity_changed");
@@ -463,8 +499,8 @@ pub(super) fn ask_when_stood(
     let mut pulls = pulls.to_vec();
     pulls.sort_unstable();
     pulls.dedup();
-    let repairs_spent = crate::app::port::TaskJob(rt)
-        .pr_repairs_spent(history, &follow_up.pull_request.to_string())?;
+    let repairs_spent =
+        TaskJob(rt).pr_repairs_spent(history, &follow_up.pull_request.to_string())?;
     let stop = Stop {
         task,
         follow_up,

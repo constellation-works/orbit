@@ -34,6 +34,7 @@ use std::ops::ControlFlow;
 use super::consumer_states;
 use crate::runtime::Host;
 use crate::runtime::Stored;
+use crate::runtime::stored::friction::store_for;
 
 /// Tag every automation stall record carries.
 const AUTOMATION_TAG: &str = "automation";
@@ -150,7 +151,7 @@ fn file(
     at: DateTime<Utc>,
     status: FrictionStatus,
 ) -> Result<Option<String>, OrbitError> {
-    let frictions = crate::runtime::stored::friction::store_for(runtime.stored())?;
+    let frictions = store_for(runtime.stored())?;
 
     if let Some(found) = frictions.find_by_dedupe_key(key)? {
         return Ok(Some(found.record.id));

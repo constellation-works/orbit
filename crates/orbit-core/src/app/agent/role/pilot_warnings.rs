@@ -29,7 +29,7 @@
 //! turn a historical hold clean.
 
 use chrono::{DateTime, Utc};
-use orbit_types::task::{Task, TaskComment, TaskDocumentKind, TaskHistoryEntry, TaskStatus};
+use orbit_types::task::{Task, TaskComment, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::DrainHoldFinding;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -38,6 +38,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::app::agent::effort::{
     MainActivity, MainInvocationUnit, ModelEffortKey, main_invocation_effort, model_effort_key,
 };
+use crate::app::agent::record::spec_documents;
 use crate::app::agent::score::{Denominator, Occurrence, Stat, Tally, number};
 use crate::app::agent::{AgentFacts, WindowBounds};
 use crate::app::codebase::PilotRun;
@@ -277,6 +278,7 @@ impl WarningRow<'_> {
                     Denominator {
                         units: self.settled,
                         min_support: MIN_SETTLED,
+                        withheld: None,
                     },
                 )
             })
@@ -477,15 +479,7 @@ fn outcome(
         if by_writer(entry)
             && let Some(updated) = entry.updated_documents()
         {
-            let spec: Vec<&'static str> = [
-                TaskDocumentKind::Description,
-                TaskDocumentKind::AcceptanceCriteria,
-            ]
-            .into_iter()
-            .filter(|document| updated.contains(document))
-            .map(TaskDocumentKind::as_str)
-            .collect();
-            if !spec.is_empty() {
+            if let Some(spec) = spec_documents(entry) {
                 if held {
                     return settled(
                         Outcome::Confirmed,

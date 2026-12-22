@@ -652,3 +652,325 @@ fn audit_cli_refusals_preserve_existing_events_and_export_bytes() {
         "confirmed prune must remove matching persisted events"
     );
 }
+
+#[test]
+fn audit_cli_family_action_tool_filters_normalize_list_export_and_stats() {
+    const TEST: &str =
+        "audit_cli::audit_cli_family_action_tool_filters_normalize_list_export_and_stats";
+    if run_in_child(TEST, |_| {}) {
+        return;
+    }
+    let fixture = Fixture::new();
+    let now = chrono::Utc::now().to_rfc3339();
+    let db = Connection::open(fixture.root.join("orbit.db")).unwrap();
+    for (exec_id, command, subcommand, tool, target_type, target_id, status, exit_code) in [
+        (
+            "friction-add-ok",
+            "tool",
+            Some("run-mcp"),
+            "orbit.friction.add",
+            None,
+            None,
+            "success",
+            0,
+        ),
+        (
+            "friction-add-denied",
+            "authorization",
+            None,
+            "orbit.friction.add",
+            Some("operation"),
+            Some("orbit.friction.add"),
+            "denied",
+            1,
+        ),
+        (
+            "friction-list-ok",
+            "tool",
+            Some("run-mcp"),
+            "orbit.friction.list",
+            None,
+            None,
+            "success",
+            0,
+        ),
+        (
+            "friction-list-denied",
+            "authorization",
+            None,
+            "orbit.friction.list",
+            Some("operation"),
+            Some("orbit.friction.list"),
+            "denied",
+            1,
+        ),
+    ] {
+        db.execute(
+            "INSERT INTO audit_events (
+                execution_id, timestamp, command, subcommand, tool_name,
+                target_type, target_id, role, status, exit_code, duration_ms,
+                working_directory, pid
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'codex', ?8, ?9, 5, ?10, 1234)",
+            params![
+                exec_id,
+                &now,
+                command,
+                subcommand,
+                tool,
+                target_type,
+                target_id,
+                status,
+                exit_code,
+                fixture.repo.to_str().unwrap(),
+            ],
+        )
+        .unwrap();
+    }
+    for (key, tool) in [
+        ("report-add", "orbit.friction.add"),
+        ("report-list", "orbit.friction.list"),
+    ] {
+        db.execute(
+            "INSERT INTO caller_reports (
+                execution_id, timestamp, report_scope, report_key, command, tool_name,
+                role, status, exit_code, duration_ms, working_directory, pid
+            ) VALUES (?1, ?2, 'jrun-1', ?1, 'tool', ?3, 'codex', 'failure', 1, 5, ?4, 1234)",
+            params![key, &now, tool, fixture.repo.to_str().unwrap()],
+        )
+        .unwrap();
+    }
+    drop(db);
+
+    let reported =
+        |tool: &str| fixture.json(&["audit", "list", "--reported", "--tool", tool, "--json"]);
+    assert_eq!(
+        reported("orbit.friction:add"),
+        reported("orbit.friction.add")
+    );
+    assert_eq!(
+        reported("orbit.friction:add").as_array().map(Vec::len),
+        Some(1)
+    );
+
+    let list_family = fixture.json(&["audit", "list", "--tool", "orbit.friction:add", "--json"]);
+    let list_operation = fixture.json(&["audit", "list", "--tool", "orbit.friction.add", "--json"]);
+    assert_eq!(list_family, list_operation);
+    let listed = list_family.as_array().unwrap();
+    assert_eq!(listed.len(), 2);
+    assert!(
+        listed
+            .iter()
+            .all(|row| row["tool_name"] == "orbit.friction.add")
+    );
+    assert_eq!(
+        fixture.json(&[
+            "audit",
+            "list",
+            "--tool",
+            "orbit.friction:nonexistent",
+            "--json"
+        ]),
+        json!([])
+    );
+
+    let export_family_path = fixture.repo.join("export-family.json");
+    let export_op_path = fixture.repo.join("export-op.json");
+    fixture
+        .command(&[
+            "audit",
+            "export",
+            "--tool",
+            "orbit.friction:add",
+            "--format",
+            "json",
+            "--output",
+            export_family_path.to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+    fixture
+        .command(&[
+            "audit",
+            "export",
+            "--tool",
+            "orbit.friction.add",
+            "--format",
+            "json",
+            "--output",
+            export_op_path.to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+    let exported_family: Value =
+        serde_json::from_slice(&fs::read(&export_family_path).unwrap()).unwrap();
+    let exported_op: Value = serde_json::from_slice(&fs::read(&export_op_path).unwrap()).unwrap();
+    assert_eq!(exported_family, exported_op);
+    assert_eq!(exported_family.as_array().unwrap().len(), 2);
+
+    let stats_unfiltered = fixture.json(&["audit", "stats", "--json"]);
+    let unfiltered_ops = stats_unfiltered["denied_by_operation"].as_array().unwrap();
+    assert!(
+        unfiltered_ops
+            .iter()
+            .any(|row| row["operation"] == "orbit.friction.add" && row["count"] == 1)
+    );
+    assert!(
+        unfiltered_ops
+            .iter()
+            .any(|row| row["operation"] == "orbit.friction.list" && row["count"] == 1)
+    );
+
+    let stats_family = fixture.json(&["audit", "stats", "--tool", "orbit.friction:add", "--json"]);
+    let stats_op = fixture.json(&["audit", "stats", "--tool", "orbit.friction.add", "--json"]);
+    assert_eq!(stats_family, stats_op);
+    assert_eq!(stats_family["total"], 2);
+    assert_eq!(stats_family["success_count"], 1);
+    assert_eq!(stats_family["denied_count"], 1);
+    assert_eq!(stats_family["policy_denied_count"], 1);
+    assert_eq!(
+        stats_family["denied_by_operation"],
+        json!([{"operation": "orbit.friction.add", "count": 1}])
+    );
+
+    let stats_unknown = fixture.json(&[
+        "audit",
+        "stats",
+        "--tool",
+        "orbit.friction:nonexistent",
+        "--json",
+    ]);
+    assert_eq!(stats_unknown["total"], 0);
+    assert_eq!(stats_unknown["policy_denied_count"], 0);
+    assert_eq!(stats_unknown["denied_by_operation"], json!([]));
+}
+
+#[test]
+fn audit_cli_resolve_is_the_operators_and_settles_only_a_held_call() {
+    let fixture = Fixture::new();
+    let resolve = ["audit", "resolve", "no-such-call", "--finding", "made"];
+    let refused = fixture
+        .command(&[&resolve[..], &["--note", "checked the bundle"]].concat())
+        .assert()
+        .failure()
+        .get_output()
+        .stderr
+        .clone();
+    let refused = String::from_utf8_lossy(&refused);
+    assert!(
+        refused.contains("operator"),
+        "only an operator settles a call: {refused}"
+    );
+
+    let unknown = fixture
+        .command(&[&resolve[..], &["--note", "checked the bundle"]].concat())
+        .env("ORBIT_OPERATOR", "1")
+        .assert()
+        .failure()
+        .get_output()
+        .stderr
+        .clone();
+    let unknown = String::from_utf8_lossy(&unknown);
+    assert!(
+        unknown.contains("no call with execution id 'no-such-call'"),
+        "{unknown}"
+    );
+    let blank = fixture
+        .command(&[&resolve[..], &["--note", "  "]].concat())
+        .env("ORBIT_OPERATOR", "1")
+        .assert()
+        .failure()
+        .get_output()
+        .stderr
+        .clone();
+    assert!(
+        String::from_utf8_lossy(&blank).contains("--note is required"),
+        "a finding needs what the owner checked"
+    );
+    let settled = fixture.command_events("audit", "resolve");
+    assert!(
+        settled.iter().all(|row| row["status"] != "success"),
+        "no attempt here settled anything: {settled:?}"
+    );
+}
+
+/// A completed call whose effect has no receipt is listed by `audit stats`
+/// with that step, and the operator's finding settles it once.
+#[test]
+fn audit_cli_lists_a_completed_call_held_by_an_unknown_effect_until_resolved() {
+    let fixture = Fixture::new();
+    let added = fixture
+        .task_events()
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["subcommand"] == "add")
+        .cloned()
+        .expect("the fixture's task add is audited");
+    let execution_id = added["execution_id"].as_str().unwrap().to_string();
+    let db = Connection::open(fixture.root.join("orbit.db")).unwrap();
+    db.execute(
+        "INSERT INTO audit_steps
+             (execution_id, step, recorded_at, kind, code_path, target, outcome)
+         VALUES (?1, 1000, ?2, 'pull_request_close', 'audited.rs:1', 'pull request #7', 'prepared')",
+        params![execution_id, chrono::Utc::now().to_rfc3339()],
+    )
+    .unwrap();
+    drop(db);
+
+    let stats = fixture.json(&["audit", "stats", "--json"]);
+    let held = stats["held_calls"].as_array().unwrap();
+    assert_eq!(held.len(), 1, "{stats}");
+    assert_eq!(held[0]["execution_id"], execution_id.as_str());
+    let unknown: Vec<_> = held[0]["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|step| step["outcome"] == "prepared")
+        .collect();
+    assert_eq!(unknown.len(), 1, "{stats}");
+    assert_eq!(unknown[0]["kind"], "pull_request_close");
+    assert_eq!(unknown[0]["receipt"], Value::Null);
+    let text = fixture
+        .command(&["audit", "stats"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let text = String::from_utf8_lossy(&text);
+    assert!(
+        text.contains("Calls with an unknown step: 1")
+            && text.contains("pull_request_close pull request #7 (unknown, no receipt)"),
+        "{text}"
+    );
+
+    let resolve = |finding: &str| {
+        fixture
+            .command(&[
+                "audit",
+                "resolve",
+                &execution_id,
+                "--finding",
+                finding,
+                "--note",
+                "pull request #7 is still open",
+            ])
+            .env("ORBIT_OPERATOR", "1")
+            .assert()
+    };
+    let resolved = resolve("not-made").success().get_output().stdout.clone();
+    assert!(
+        String::from_utf8_lossy(&resolved).starts_with(&format!("Resolved {execution_id}")),
+        "{}",
+        String::from_utf8_lossy(&resolved)
+    );
+    let again = resolve("not-made").success().get_output().stdout.clone();
+    assert!(
+        String::from_utf8_lossy(&again).contains("already resolved"),
+        "{}",
+        String::from_utf8_lossy(&again)
+    );
+    resolve("made").failure();
+    let stats = fixture.json(&["audit", "stats", "--json"]);
+    assert_eq!(stats["held_calls"], json!([]), "{stats}");
+}

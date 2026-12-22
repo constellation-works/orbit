@@ -1,4 +1,16 @@
 use super::*;
+use crate::app::port::JobPullSettlement;
+use crate::app::run::PULL_DRAIN_JOB;
+use crate::app::run::PullSettlementEntry;
+use crate::app::run::record::child_timeout::keep_timed_out_candidate;
+use crate::app::run::record::conflict::finalize_job_run_with_reservation_cleanup_and_diagnostic;
+use crate::app::run::record::interrupted_review::keep_interrupted_review;
+use crate::app::run::record::query::get_job_run_backend;
+use crate::app::run::record::query::show_job_run;
+use crate::app::run::record::queued_cancel::cancel_queued_job_run;
+use crate::app::run::record::reconcile::reconcile_stale_job_run;
+#[cfg(unix)]
+use crate::runtime::plugin::broker::sweep_orphaned;
 
 /// `source` recorded on a cancellation a parent propagated to its child.
 pub(super) const CHILD_CASCADE_SOURCE: &str = "parent_cascade";
@@ -52,14 +64,7 @@ pub(in crate::app::run) fn cancel_job_run_for_task_close(
     let source = TASK_CLOSE_CANCEL_SOURCE;
     // Queued cancellation wins atomically against worker start. If the
     // worker won, the ordinary owner path must verify that it stops.
-    let result = match crate::app::run::record::queued_cancel::cancel_queued_job_run(
-        rt,
-        run_id,
-        actor,
-        source,
-        Some(reason),
-        true,
-    ) {
+    let result = match cancel_queued_job_run(rt, run_id, actor, source, Some(reason), true) {
         Err(OrbitError::JobRunStateTransition(_)) => {
             cancel_job_run_with_reason_and_policy_and_signal(
                 rt,
@@ -164,15 +169,15 @@ where
 pub(in crate::app::run::record) fn pull_settlements_after_cancel(
     rt: &Run,
     run_id: &str,
-) -> Vec<crate::app::run::PullSettlementEntry> {
-    let is_pull_drain = crate::app::run::record::query::get_job_run_backend(rt.stored(), run_id)
+) -> Vec<PullSettlementEntry> {
+    let is_pull_drain = get_job_run_backend(rt.stored(), run_id)
         .ok()
         .flatten()
-        .is_some_and(|run| run.job_id == crate::app::run::PULL_DRAIN_JOB);
+        .is_some_and(|run| run.job_id == PULL_DRAIN_JOB);
     if is_pull_drain {
-        return crate::app::port::JobPullSettlement(rt).settle_workspace_pulls();
+        return JobPullSettlement(rt).settle_workspace_pulls();
     }
-    crate::app::port::JobPullSettlement(rt)
+    JobPullSettlement(rt)
         .deliver_leaf_settlement(run_id)
         .into_iter()
         .collect()
@@ -188,7 +193,7 @@ pub(in crate::app::run::record) fn cancel_job_run_cascading<F>(
 where
     F: FnOnce(&JobRun) -> Result<String, OrbitError>,
 {
-    let run = crate::app::run::record::query::get_job_run_backend(rt.stored(), run_id)?
+    let run = get_job_run_backend(rt.stored(), run_id)?
         .ok_or_else(|| OrbitError::not_found(NotFoundKind::JobRun, run_id.to_string()))?;
     let request_id = audit_execution_id("cancel");
     let reason = request
@@ -264,7 +269,7 @@ where
                 // plugin broker socket of the step it was running would
                 // outlive it. Only directories whose owner is gone go.
                 #[cfg(unix)]
-                crate::runtime::plugin::broker::sweep_orphaned(&rt.base().global_root());
+                sweep_orphaned(&rt.base().global_root());
                 Some(outcome)
             }
             Err(error) => {
@@ -314,7 +319,7 @@ where
     // being signalled. That outcome is authoritative: cancellation lost
     // the race and is an idempotent already-terminal result, not a second
     // terminalization attempt or a terminal-outcome conflict.
-    let after_signal = crate::app::run::record::query::get_job_run_backend(rt.stored(), run_id)?
+    let after_signal = get_job_run_backend(rt.stored(), run_id)?
         .ok_or_else(|| OrbitError::not_found(NotFoundKind::JobRun, run_id.to_string()))?;
     if after_signal.state.is_terminal() {
         record_cancellation_completion(
@@ -340,25 +345,17 @@ where
     // [ORB-15314] With the reviewer stopped, keep its uncommitted repair
     // before finalization settles the run on what it left.
     if request.source != TASK_CLOSE_CANCEL_SOURCE {
-        crate::app::run::record::interrupted_review::keep_interrupted_review(
-            rt,
-            &after_signal,
-            true,
-        );
+        keep_interrupted_review(rt, &after_signal, true);
     }
     if request.keep_candidate {
-        crate::app::run::record::child_timeout::keep_timed_out_candidate(
-            rt,
-            &after_signal,
-            request,
-        );
+        keep_timed_out_candidate(rt, &after_signal, request);
     }
     let now = chrono::Utc::now();
     let duration_ms = run
         .started_at
         .map(|s| now.signed_duration_since(s).num_milliseconds().max(0) as u64);
     let diagnostic = cancellation_note(request.actor, reason);
-    crate::app::run::record::conflict::finalize_job_run_with_reservation_cleanup_and_diagnostic(
+    finalize_job_run_with_reservation_cleanup_and_diagnostic(
         rt,
         run_id,
         JobRunState::Cancelled,
@@ -367,9 +364,8 @@ where
         TaskReservationReleaseReason::RunTerminal,
         Some(("RUN_CANCELLED", &diagnostic)),
     )?;
-    let cancelled_run =
-        crate::app::run::record::query::get_job_run_backend(rt.stored(), run_id)?
-            .ok_or_else(|| OrbitError::not_found(NotFoundKind::JobRun, run_id.to_string()))?;
+    let cancelled_run = get_job_run_backend(rt.stored(), run_id)?
+        .ok_or_else(|| OrbitError::not_found(NotFoundKind::JobRun, run_id.to_string()))?;
     if cancelled_run.state != JobRunState::Cancelled {
         if cancelled_run.state.is_terminal() {
             record_cancellation_completion(
@@ -489,7 +485,7 @@ fn stop_run_provider_processes(rt: &Base, _run: &JobRun) -> Result<usize, OrbitE
 }
 
 pub fn archive_job_run(rt: &Run, run_id: &str) -> Result<(), OrbitError> {
-    let run = crate::app::run::record::query::show_job_run(rt, run_id)?;
+    let run = show_job_run(rt, run_id)?;
     if matches!(run.state, JobRunState::Pending | JobRunState::Running) {
         return Err(OrbitError::JobValidation(format!(
             "job run '{}' is active and cannot be archived",
@@ -507,10 +503,10 @@ pub fn archive_job_run(rt: &Run, run_id: &str) -> Result<(), OrbitError> {
 }
 
 pub fn delete_job_run(rt: &Run, run_id: &str) -> Result<(), OrbitError> {
-    if let Some(run) = crate::app::run::record::query::get_job_run_backend(rt.stored(), run_id)? {
-        crate::app::run::record::reconcile::reconcile_stale_job_run(rt, &run)?;
+    if let Some(run) = get_job_run_backend(rt.stored(), run_id)? {
+        reconcile_stale_job_run(rt, &run)?;
     }
-    if let Some(run) = crate::app::run::record::query::get_job_run_backend(rt.stored(), run_id)?
+    if let Some(run) = get_job_run_backend(rt.stored(), run_id)?
         && matches!(run.state, JobRunState::Pending | JobRunState::Running)
     {
         return Err(OrbitError::JobValidation(format!(

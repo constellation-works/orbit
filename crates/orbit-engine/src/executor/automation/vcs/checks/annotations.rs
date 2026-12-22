@@ -22,7 +22,7 @@ use super::failure::{CheckFailureClass, FailedJob};
 use crate::context::{HandoffLandingContext, HostEnvironment};
 use crate::executor::automation::vcs::git::git_output;
 use crate::executor::automation::vcs::operations;
-use crate::executor::automation::vcs::pr_answers::{RequiredChecks, read_required_checks_observed};
+use crate::executor::automation::vcs::pr::{RequiredChecks, read_required_checks_observed};
 
 /// Annotations an evidence text lists before it summarizes the rest.
 const MAX_LISTED: usize = 20;

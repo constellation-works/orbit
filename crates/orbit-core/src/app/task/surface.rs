@@ -24,6 +24,7 @@ use super::{
 use crate::Core;
 use crate::app::exec::Caller;
 use crate::app::exec::Operation;
+use crate::app::port::TaskJob;
 use crate::app::task;
 use crate::app::task::ApplyToolAllowlist;
 use crate::app::task::{
@@ -350,20 +351,18 @@ fn shown(runtime: &Run, answer: Value) -> Result<Outcome, OrbitError> {
         .filter(|status| matches!(*status, "in-progress" | "in_progress" | "review"))
         .and_then(|_| answer.get("job_run_id").and_then(Value::as_str))
         .filter(|run_id| !run_id.is_empty())
-        .map(
-            |run_id| match crate::app::port::TaskJob(runtime).observed_job_run(run_id) {
-                Ok(run) => Some(run),
-                Err(error) => {
-                    tracing::warn!(
-                        target: "orbit.cli.task",
-                        %run_id,
-                        %error,
-                        "task run state could not be read"
-                    );
-                    None
-                }
-            },
-        );
+        .map(|run_id| match TaskJob(runtime).observed_job_run(run_id) {
+            Ok(run) => Some(run),
+            Err(error) => {
+                tracing::warn!(
+                    target: "orbit.cli.task",
+                    %run_id,
+                    %error,
+                    "task run state could not be read"
+                );
+                None
+            }
+        });
     Ok(Outcome::Shown(Box::new(Shown {
         answer,
         workspace,
@@ -454,8 +453,7 @@ pub(super) fn decision_fields(
         | DecisionVerb::Show
         | DecisionVerb::Raise
         | DecisionVerb::Submit
-        | DecisionVerb::Digest
-        | DecisionVerb::PluginRaise => ToolInvocationPort::run_tool_with_context(
+        | DecisionVerb::Digest => ToolInvocationPort::run_tool_with_context(
             runtime,
             verb.spec().tool_name,
             fields,

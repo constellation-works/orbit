@@ -57,9 +57,6 @@ pub struct ProviderLimitReading {
     pub resets_at: Option<DateTime<Utc>>,
     pub source: ProviderLimitSource,
     pub observed_at: DateTime<Utc>,
-    /// A later direct sweep did not replace this account's weekly Grok reading.
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub refresh_missed: bool,
     /// Seconds from `observed_at` until the view was built. Never negative:
     /// a reading observed in the future reports `0`.
     #[serde(default)]
@@ -280,7 +277,6 @@ impl ProviderLimitsView {
         let settings = runtime.base().settings();
         let policy = runtime.provider_limit_policy();
         let crews = settings.crews().values().collect::<Vec<_>>();
-        let mut attempts = None;
         let mut readings = observations
             .iter()
             .filter_map(|observation| {
@@ -310,22 +306,6 @@ impl ProviderLimitsView {
                     resets_at: observation.resets_at,
                     source: observation.source,
                     observed_at: observation.observed_at,
-                    refresh_missed: observation.provider == "grok"
-                        && observation.window.as_deref() == Some("weekly")
-                        && observation.source == ProviderLimitSource::Event
-                        && attempts
-                            .get_or_insert_with(|| {
-                                super::attempt::load_last_reads(&runtime.base().global_root())
-                            })
-                            .get(&provider_account_label(
-                                "grok",
-                                observation.account.as_deref(),
-                            ))
-                            .is_some_and(|&at| {
-                                // Compare at SQLite precision.
-                                observation.observed_at.timestamp_micros() < at.timestamp_micros()
-                                    && at <= now
-                            }),
                     age_seconds: (now - observation.observed_at).num_seconds().max(0),
                     stale: observation.observed_at.date_naive() < now.date_naive()
                         || gate_until <= now,
@@ -609,6 +589,10 @@ fn accounts_sharing_default_login(crews: &[&Crew]) -> BTreeSet<(String, String)>
 /// The added pressure covers weekly observations of the default login and of
 /// those sharing accounts, so the bar does not show a per-crew
 /// neutral value beside the login's own readings.
+///
+/// Antigravity Claude and GPT (`3p-*`) windows are excluded before choosing bar
+/// pressure so small third-party quotas cannot dominate the top bar, while
+/// readiness, doctor, gates and scheduling keep every observation.
 fn usage_bar_pressures(
     providers: &[ProviderUsageStatus],
     observations: &[ProviderLimitObservation],
@@ -617,6 +601,19 @@ fn usage_bar_pressures(
     now: DateTime<Utc>,
 ) -> Vec<ProviderUsageStatus> {
     let mut bar = providers.to_vec();
+    for status in &mut bar {
+        if status.provider == "antigravity" {
+            status.usage = provider_weekly_pressure(
+                observations,
+                |reading| {
+                    canonical_provider(&reading.provider) == "antigravity"
+                        && reading.account == status.account
+                        && !is_hidden_bar_observation(reading)
+                },
+                now,
+            );
+        }
+    }
     let sharing_providers: BTreeSet<&str> = providers
         .iter()
         .filter(|status| status.shares_default_login)
@@ -638,6 +635,7 @@ fn usage_bar_pressures(
             observations,
             |reading| {
                 canonical_provider(&reading.provider) == provider
+                    && !is_hidden_bar_observation(reading)
                     && reading
                         .account
                         .as_deref()
@@ -659,6 +657,33 @@ fn usage_bar_pressures(
         });
     }
     bar
+}
+
+fn has_ascii_word(value: &str, targets: &[&str]) -> bool {
+    value
+        .split(|ch: char| !ch.is_ascii_alphanumeric())
+        .any(|part| {
+            targets
+                .iter()
+                .any(|target| part.eq_ignore_ascii_case(target))
+        })
+}
+
+/// Whether `observation` is an Antigravity Claude or GPT window omitted from
+/// the dashboard bar's displayed pressure.
+fn is_hidden_bar_observation(observation: &ProviderLimitObservation) -> bool {
+    if canonical_provider(&observation.provider) != "antigravity" {
+        return false;
+    }
+    let hidden_model = observation
+        .model
+        .as_deref()
+        .is_some_and(|model| has_ascii_word(model, &["claude", "gpt"]));
+    let hidden_window = observation
+        .window
+        .as_deref()
+        .is_some_and(|window| has_ascii_word(window, &["3p", "claude", "gpt"]));
+    hidden_model || hidden_window
 }
 
 /// The weekly pressure of the readings `covers` admits: the minimum over

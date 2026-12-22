@@ -1,8 +1,13 @@
-use super::TASK_GRANT_TOOLS_OPERATION_ID;
+use super::{TASK_GRANT_TOOLS_OPERATION_ID, TASK_LINK_DELIVERY_OPERATION_ID};
 
 /// How an agent or operator repeats a pilot assessment the caller was refused.
 pub const TASK_REPILOT_REMEDY: &str = "An operator can also run \
      `orbit task repilot <task-id>` on the owning workspace outside a managed activity.";
+
+/// Who links a manually opened pull request when the caller was refused.
+pub const TASK_LINK_DELIVERY_REMEDY: &str = "A manual delivery link is written only from a \
+     session the operator served with operator authority, or by the operator's own \
+     `orbit task update <task-id> --delivery-pr <number> --delivery-head <commit>`.";
 
 /// Input-dependent floors. The tool chokepoint applies each one whose
 /// trigger the input meets.
@@ -63,6 +68,12 @@ pub const INPUT_DEPENDENT_OPERATION_FLOORS: &[InputOperationFloor] = &[
             InputFloorTrigger::True,
         )
     },
+    // A manual delivery link stands in for Orbit's own proof that a pull
+    // request is the task's delivery, so writing one is operator authority.
+    // Keyed on presence of any of its fields; the handler records the one
+    // decision for the link.
+    link_delivery_floor("delivery_pr"),
+    link_delivery_floor("delivery_head"),
     floor(
         "orbit.auto_task.list",
         "view",
@@ -118,6 +129,19 @@ impl InputOperationFloor {
             InputFloorTrigger::True => value.as_bool() == Some(true),
             InputFloorTrigger::Equals(expected) => value.as_str() == Some(expected),
         }
+    }
+}
+
+const fn link_delivery_floor(field: &'static str) -> InputOperationFloor {
+    InputOperationFloor {
+        remedy: Some(TASK_LINK_DELIVERY_REMEDY),
+        handler_records: true,
+        ..floor(
+            "orbit.task.update",
+            field,
+            TASK_LINK_DELIVERY_OPERATION_ID,
+            InputFloorTrigger::Present,
+        )
     }
 }
 

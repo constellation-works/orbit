@@ -2,7 +2,7 @@
 //!
 //! Every subcommand operates on the global registry and host-local scheduler
 //! state, so the parent command dispatches without a workspace runtime (see
-//! `main.rs`), like `orbit sweep` itself. The exceptions are `enable` and
+//! `main.rs`), like `orbit clock tick` itself. The exceptions are `enable` and
 //! `disable`: they are governed operator-only operations that run through
 //! the routine app's `exec`, so they open a workspace for its authorization
 //! and audit, and change only a routine of that workspace so the audit row

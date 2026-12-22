@@ -25,31 +25,24 @@ mod archive;
 mod assignment;
 mod attention_port;
 mod automation_port;
-mod blind;
-mod classify;
 mod comment;
 mod config_call;
-mod consensus_hold;
 mod control;
 mod create;
 mod cycle;
 mod cycle_tool;
 mod dashboard;
-mod decision;
 mod default_right;
 mod digest;
-mod dispute;
 mod due;
 mod grant;
 mod guard;
-mod leader;
 mod mandate;
 mod metric;
 mod notice_brief;
 mod notice_port;
 mod operation;
 mod read;
-mod reader;
 mod routine_status_port;
 mod seat;
 mod shift_handoff;
@@ -80,8 +73,7 @@ pub(crate) use comment::{
     clear_resident_checkpoint_refusal_on_accept, ensure_resident_comment_redaction_safe,
     is_checkpoint_comment_json, record_resident_checkpoint_refusal_if_live,
 };
-pub(crate) use config_call::{RESIDENT_CONFIG_SET_TOOL, ResidentConfigCalls};
-pub(crate) use consensus_hold::take_consensus_input;
+pub(crate) use config_call::ResidentConfigCalls;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use control::expire_resident_mandates_past_deadline;
 pub(crate) use control::{
@@ -101,14 +93,13 @@ pub(crate) use guard::live_cycle_home_grant;
 pub(crate) use guard::{
     ResidentActionTicket, ResidentCallAdmission, ResidentCallClass, admit_resident_cycle_call,
     clear_failed_resident_action_key, close_resident_action, is_live_resident_cycle_run,
-    resident_cycle_attention_scope, resident_cycle_drain_status_allowed,
-    resident_workspace_is_local, resident_write_workspace,
+    open_resident_write_destination, resident_cycle_attention_scope,
+    resident_cycle_drain_status_allowed, resident_workspace_is_local,
+    resolve_resident_write_destination,
 };
-pub(crate) use leader::ConsensusLeader;
 pub(crate) use mandate::{RESIDENT_CYCLE_ROUTINE_TARGET, ResidentMandateState};
 pub(crate) use notice_port::NoticePort;
 pub(crate) use read::{resident_cycle_routine_disabled, resident_stall_of, resident_view};
-pub(crate) use reader::ConsensusReader;
 pub(crate) use routine_status_port::ResidentRoutineStatusPort;
 pub(crate) use seat::{RESIDENT_SEATS_KEY, ResidentKeeperDecision, ResidentSeats};
 pub(crate) use shortfall::ShortfallHolds;
@@ -118,7 +109,6 @@ pub(crate) use step::{begin_resident_cycle, finish_resident_cycle};
 pub(crate) use task_port::TaskPort;
 pub(crate) use view::resident_mandate_from_artifact;
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.
-pub(crate) use blind::{BlindSeats, ResidentRead};
 pub use grant::{
     ResidentDashboardGrant, ResidentDashboardGrantOutcome, ResidentDashboardGrantParams,
 };
@@ -155,12 +145,6 @@ pub use grant::{ResidentGrantCaller, grant_resident_authority_as_dashboard_opera
 pub use guard::with_resident_action_close_failure;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
-pub use leader::{
-    with_election_open_arrival_signal, with_operator_naming_preflight_checkpoint,
-    with_operator_naming_withdrawal_checkpoint,
-};
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
 pub use metric::resident_metrics;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
@@ -169,7 +153,8 @@ pub use read::{list_resident_mandate_cards, show_resident_mandate};
 #[doc(hidden)]
 pub use seat::{
     ResidentKeeperDecision as ResidentShiftKeeperDecision, resident_seat_status_in_tz_for_test,
-    run_resident_shift_keeper_tick_in_tz_for_test, validate_resident_seats_owned_for_test,
+    run_resident_shift_keeper_tick_in_tz_for_test, unfilled_seat_stall_for_test,
+    validate_resident_seats_owned_for_test, with_next_keeper_mandate_attachment_failure,
     with_next_keeper_opening_audit_interrupt, with_next_keeper_rights_grant_failure,
     with_next_seat_mandate_control_failure, with_seat_admission_arrival_hook_for_test,
     with_seat_admission_arrival_signal_for_test, with_seat_admission_for_test,

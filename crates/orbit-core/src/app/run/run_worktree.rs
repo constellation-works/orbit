@@ -9,6 +9,8 @@ use orbit_store::contract::{ClaimInspection, ClaimRun};
 use orbit_types::workflow::PipelineState;
 use serde_json::{Value, json};
 
+use crate::app::run::read_run_state;
+use crate::app::run::read_run_states;
 use crate::app::task::TaskRow;
 use crate::app::task::job_run_is_locally_navigable;
 use crate::runtime::Stored;
@@ -53,7 +55,7 @@ enum WorktreeRead {
 }
 
 fn read_recorded_run_worktree(rt: &Stored, run_id: &str) -> WorktreeRead {
-    match crate::app::run::read_run_state(rt, run_id) {
+    match read_run_state(rt, run_id) {
         Ok(Some(state)) => WorktreeRead::Recorded(RecordedRunWorktree::of_state(&state)),
         Ok(None) => WorktreeRead::Absent,
         Err(error) => {
@@ -97,7 +99,7 @@ pub fn local_run_branches<'a>(
         return Default::default();
     }
     let run_ids: Vec<String> = runs.iter().map(|(_, run_id)| run_id.clone()).collect();
-    let states = match crate::app::run::read_run_states(rt, &run_ids) {
+    let states = match read_run_states(rt, &run_ids) {
         Ok(states) => states,
         Err(error) => {
             tracing::warn!(%error, "run states unreadable for task list branches");

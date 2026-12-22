@@ -163,3 +163,85 @@ fn orbit_plumbing_argv_still_runs() {
     git_ok(path, &["worktree", "remove", "--force", &target]);
     git_ok(path, &["worktree", "prune"]);
 }
+
+#[cfg(unix)]
+#[test]
+fn app_mode_refuses_network_git_before_spawn_but_allows_local_git() {
+    use orbit_common::env::GithubApp;
+    use std::os::unix::fs::PermissionsExt;
+
+    let repo = repository();
+    git_ok(
+        repo.path(),
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/acme/orbit.git",
+        ],
+    );
+    let bin = TempDir::new().unwrap();
+    let marker = bin.path().join("spawned");
+    let git = bin.path().join("git");
+    std::fs::write(
+        &git,
+        format!(
+            "#!/bin/sh\n[ \"$1\" = --warm-up ] && exit 0\n: > '{}'\n",
+            marker.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut warm_up = Command::new(&git);
+    warm_up.arg("--warm-up");
+    test_env::prime_executable(&mut warm_up);
+
+    let app = GithubApp {
+        client_id: "fixture".into(),
+        installation_id: 99,
+        private_key: bin.path().join("key"),
+        global_dir: bin.path().into(),
+    };
+    let sentinel_env =
+        orbit_common::Env::from_vars([("PATH".to_string(), bin.path().display().to_string())]);
+    let app_sentinel_env = sentinel_env
+        .clone()
+        .with_github(Some(app.clone()), Some("test"));
+
+    for args in [
+        &["fetch", "origin"][..],
+        &["push", "origin", "main"][..],
+        &["-C", ".", "ls-remote", "origin"][..],
+    ] {
+        match run_git(&app_sentinel_env, repo.path(), args) {
+            Err(OrbitError::InvalidInput(message)) => {
+                assert!(
+                    message.contains("GitHub App mode"),
+                    "git {args:?}: expected App-mode refusal, got {message}"
+                );
+            }
+            Err(other) => panic!("git {args:?}: expected App-mode InvalidInput, got {other:?}"),
+            Ok(output) => panic!("git {args:?} ran in App mode (success={})", output.success),
+        }
+        assert!(!marker.exists(), "git {args:?} spawned in App mode");
+    }
+
+    let local_env = orbit_common::Env::capture().with_github(Some(app), Some("test"));
+    let local = run_git(&local_env, repo.path(), &["rev-parse", "HEAD"]).unwrap();
+    assert!(local.success, "{}", local.stderr);
+    assert!(!local.stdout.trim().is_empty());
+    let origin = run_git(
+        &local_env,
+        repo.path(),
+        &["ls-remote", "--get-url", "origin"],
+    )
+    .unwrap();
+    assert!(origin.success, "{}", origin.stderr);
+    assert_eq!(origin.stdout.trim(), "https://github.com/acme/orbit.git");
+
+    // Confirm the sentinel actually runs in default gh mode, proving the App
+    // mode checks above stopped before spawn.
+    let gh_mode = run_git(&sentinel_env, repo.path(), &["fetch", "origin"]).unwrap();
+    assert!(gh_mode.success, "{}", gh_mode.stderr);
+    assert!(marker.exists(), "default gh mode must reach git");
+}

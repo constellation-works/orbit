@@ -24,6 +24,8 @@ use std::collections::BTreeSet;
 use super::{AutomationReviewPort, inspect};
 use crate::app::automation::AutomationAutoTaskPort;
 use crate::app::automation::source::{RemoteObservation, Source};
+use crate::app::port::AutomationAutoTask;
+use crate::app::port::AutomationReview;
 use crate::app::task;
 use crate::runtime::Base;
 use crate::runtime::Host;
@@ -44,7 +46,7 @@ const BLOCKING_STATES: &[&str] = &[
 /// The positive-weight `workflow.purpose_crews.review` members a review task
 /// minted for `definition` may carry, and the members that are excluded: by
 /// the task's `os:` tags, or because this host's provider account was verified
-/// to refuse their Muse model. All are empty when no pool replaces the
+/// to refuse their model. All are empty when no pool replaces the
 /// template's crew.
 #[derive(Default)]
 struct ReviewPool {
@@ -265,12 +267,12 @@ fn eligible_review_pool(
     if pool.is_empty() {
         return Ok(ReviewPool::default());
     }
-    let members = crate::app::port::AutomationReview(runtime)
-        .review_pool_members(&pool, orbit_config::REVIEW_CREW_KEY)?;
-    let (by_os, os_excluded) = crate::app::port::AutomationReview(runtime)
+    let members =
+        AutomationReview(runtime).review_pool_members(&pool, orbit_config::REVIEW_CREW_KEY)?;
+    let (by_os, os_excluded) = AutomationReview(runtime)
         .review_pool_split_by_os(members, &minted_tags(runtime.host(), definition)?)?;
-    let (eligible, model_refused) = crate::app::port::AutomationReview(runtime)
-        .review_pool_without_refused_models(by_os, Utc::now())?;
+    let (eligible, model_refused) =
+        AutomationReview(runtime).review_pool_without_refused_models(by_os, Utc::now())?;
     Ok(ReviewPool {
         eligible,
         os_excluded,
@@ -280,7 +282,7 @@ fn eligible_review_pool(
 
 /// The tags a review task minted for `definition` carries.
 fn minted_tags(runtime: &Host, definition: &AutoTaskDefinition) -> Result<Vec<String>, OrbitError> {
-    Ok(crate::app::port::AutomationAutoTask(runtime)
+    Ok(AutomationAutoTask(runtime)
         .auto_task_template_task_params(definition)?
         .tags)
 }
@@ -288,7 +290,7 @@ fn minted_tags(runtime: &Host, definition: &AutoTaskDefinition) -> Result<Vec<St
 /// Why no review task can be minted for `definition` under the current
 /// configuration: every positive-weight `workflow.purpose_crews.review`
 /// member's executor declares a `host_os` outside the task's `os:` tags, or
-/// its Muse model was verified refused on this host and account.
+/// its model was verified refused on this host and account.
 /// `None` when a positive-weight member remains, or when no pool replaces the
 /// template's crew. The evaluator holds the claimed batch on this rather than
 /// failing its mint every tick.
@@ -348,7 +350,7 @@ pub(crate) fn minted_review_crew(
         return Ok(Some(only.name.clone()));
     }
     let implementers = delivery_implementers(runtime.stored(), &attempt.batch.deliveries);
-    crate::app::port::AutomationReview(runtime)
+    AutomationReview(runtime)
         .draw_after_landing_reviewer(
             &eligible,
             &implementers,
@@ -400,7 +402,7 @@ pub(crate) fn after_landing_switch(
 }
 
 fn after_landing_definition(runtime: &Host) -> Result<Option<AutoTaskDefinition>, OrbitError> {
-    Ok(crate::app::port::AutomationAutoTask(runtime)
+    Ok(AutomationAutoTask(runtime)
         .listed_auto_task_definitions()?
         .into_iter()
         .find(|definition| definition.name == AFTER_LANDING_CONSUMER))
@@ -508,8 +510,7 @@ pub(crate) fn after_landing_health(
             crew_hold = crew_os_hold(runtime.host(), &definition, &pool)?;
             match crew_hold {
                 Some(_) => Ok(Vec::new()),
-                None => crate::app::port::AutomationReview(runtime)
-                    .review_pool_candidates(&pool.eligible),
+                None => AutomationReview(runtime).review_pool_candidates(&pool.eligible),
             }
         });
         if let Err(error) = candidates {

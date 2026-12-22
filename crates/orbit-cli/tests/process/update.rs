@@ -16,6 +16,7 @@
 mod bundled_bwrap;
 #[cfg(unix)]
 mod flow;
+mod image;
 #[cfg(unix)]
 mod integrity;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -30,6 +31,8 @@ use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
 use tempfile::tempdir;
+
+use image::Image;
 
 // Integration-test crate roots resolve modules beside `tests/`, not in a
 // directory named after the test file, so the path is explicit.
@@ -340,7 +343,7 @@ fn update_and_preflight_admit_against_the_same_overridden_root(executable: &Path
     let digest = executable_generation(executable).expect("installed digest");
     let _client = GenerationGuard::acquire(&orbit_common::Env::capture(), &scratch, &digest)
         .expect("live pin on override");
-    let before = fs::read(executable).expect("installed bytes");
+    let before = Image::of(executable);
     let scratch_arg = scratch.to_string_lossy();
 
     let preflight = output_of(
@@ -370,7 +373,7 @@ fn update_and_preflight_admit_against_the_same_overridden_root(executable: &Path
     .expect("update against overridden root");
     assert_admission_refused(&update, "update --root");
     assert_eq!(
-        fs::read(executable).expect("installed bytes"),
+        Image::of(executable),
         before,
         "overridden-root update replaced the binary under a live pin"
     );
@@ -391,7 +394,7 @@ fn update_and_preflight_admit_against_the_same_overridden_root(executable: &Path
     .expect("update against ORBIT_ROOT");
     assert_admission_refused(&env_update, "update ORBIT_ROOT");
     assert_eq!(
-        fs::read(executable).expect("installed bytes"),
+        Image::of(executable),
         before,
         "ORBIT_ROOT update replaced the binary under a live pin"
     );
@@ -475,7 +478,7 @@ fn a_live_host_global_pin_refuses_an_overridden_root_update_in_either_spelling(e
     let digest = executable_generation(executable).expect("installed digest");
     let _client = GenerationGuard::acquire(&orbit_common::Env::capture(), &host_global, &digest)
         .expect("live host-global pin");
-    let before = fs::read(executable).expect("installed bytes");
+    let before = Image::of(executable);
 
     // Request the installed version: the update downloads nothing and goes
     // straight to the admission it takes before converging.
@@ -492,7 +495,7 @@ fn a_live_host_global_pin_refuses_an_overridden_root_update_in_either_spelling(e
     .expect("update against overridden root");
     assert_admission_refused(&root_update, "update --root under a host-global pin");
     assert_eq!(
-        fs::read(executable).expect("installed bytes"),
+        Image::of(executable),
         before,
         "--root update replaced the binary under a live host-global pin"
     );
@@ -505,7 +508,7 @@ fn a_live_host_global_pin_refuses_an_overridden_root_update_in_either_spelling(e
     .expect("update against ORBIT_ROOT");
     assert_admission_refused(&env_update, "update ORBIT_ROOT under a host-global pin");
     assert_eq!(
-        fs::read(executable).expect("installed bytes"),
+        Image::of(executable),
         before,
         "ORBIT_ROOT update replaced the binary under a live host-global pin"
     );
@@ -675,6 +678,29 @@ fn applying_an_update_to_a_checkout_build_is_refused_with_the_command_that_works
     );
 }
 
+/// The update remediation may only name verified install routes: no fetched
+/// script piped into a shell, and the npm route at the target version present.
+/// `npx` runs a package without installing it, so it is not one of them.
+fn assert_remediation_names_verified_routes_only(remediation: &str) {
+    assert!(
+        !remediation.contains("install.sh")
+            && !remediation.contains("| sh")
+            && !remediation.contains("|sh")
+            && !remediation.contains("| bash")
+            && !remediation.contains("|bash")
+            && !remediation.contains("curl"),
+        "remediation pipes a fetched script into a shell: {remediation}"
+    );
+    assert!(
+        !remediation.contains("npx"),
+        "remediation presents a one-off run as an install: {remediation}"
+    );
+    assert!(
+        remediation.contains("npm install -g @orbit-tools/cli@9.9.9"),
+        "remediation does not name the verified npm route: {remediation}"
+    );
+}
+
 /// Only a `target/{debug,release}` build output is a checkout build. The same
 /// binary installed by an installer, or somewhere no installer owns, is
 /// never offered the local-build remediation, and an unknown location is
@@ -702,6 +728,7 @@ fn installed_and_unknown_location_binaries_are_not_checkout_builds() {
             && !remediation.contains("make install"),
         "{report}"
     );
+    assert_remediation_names_verified_routes_only(remediation);
     let output =
         output_of(orbit_at(&unknown, home.path(), home.path(), mirror.path()).arg("update"))
             .expect("run update");
@@ -711,6 +738,7 @@ fn installed_and_unknown_location_binaries_are_not_checkout_builds() {
         stderr.contains("cannot update") && !stderr.contains("make install"),
         "{stderr}"
     );
+    assert_remediation_names_verified_routes_only(&stderr);
 
     // All children have exited before a rename. Assessment follows the file,
     // while each next process still classifies its actual executable path.
@@ -720,6 +748,12 @@ fn installed_and_unknown_location_binaries_are_not_checkout_builds() {
     let report = check(&cargo);
     assert_eq!(report["install_channel"], "cargo", "{report}");
     assert_eq!(report["updatable"], false, "{report}");
+    let remediation = report["remediation"].as_str().expect("remediation");
+    assert_remediation_names_verified_routes_only(remediation);
+    assert!(
+        remediation.contains("cargo uninstall orbit-cli"),
+        "switching from a cargo copy removes it first: {remediation}"
+    );
 
     let managed = home.path().join(".orbit/bin/orbit");
     fs::create_dir_all(managed.parent().unwrap()).expect("managed bin directory");
@@ -727,6 +761,52 @@ fn installed_and_unknown_location_binaries_are_not_checkout_builds() {
     let report = check(&managed);
     assert_eq!(report["install_channel"], "managed", "{report}");
     assert_eq!(report["updatable"], true, "{report}");
+}
+
+fn markdown_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    for entry in fs::read_dir(dir).expect("read shipped surface directory") {
+        let path = entry.expect("shipped surface entry").path();
+        if path.is_dir() {
+            markdown_files(&path, out);
+        } else if path.extension().is_some_and(|ext| ext == "md") {
+            out.push(path);
+        }
+    }
+}
+
+/// No shipped skill or runbook may recommend piping Orbit's own `install.sh`
+/// into a shell. Third-party installers' pipes are out of scope: only a line
+/// naming the `constellation-works/orbit` repository counts.
+fn shipped_surfaces_do_not_pipe_orbit_install_sh_to_a_shell() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut files = Vec::new();
+    for surface in [
+        "plugin/skills",
+        "crates/orbit-core/assets/skills",
+        "docs/runbooks",
+    ] {
+        markdown_files(&root.join(surface), &mut files);
+    }
+    let mut violations = Vec::new();
+    for path in &files {
+        let text = fs::read_to_string(path).expect("read shipped surface");
+        for (index, line) in text.lines().enumerate() {
+            let pipes_to_shell = ["| sh", "|sh", "| bash", "|bash", "| /bin/sh"]
+                .iter()
+                .any(|pipe| line.contains(pipe));
+            if line.contains("constellation-works/orbit")
+                && line.contains("install.sh")
+                && pipes_to_shell
+            {
+                violations.push(format!("{}:{}: {line}", path.display(), index + 1));
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "shipped surfaces pipe Orbit's install.sh into a shell:\n{}",
+        violations.join("\n")
+    );
 }
 
 fn an_unparseable_requested_version_is_rejected_before_any_network_or_disk_work() {
@@ -754,7 +834,7 @@ fn update_command_contracts_0() {
     // HOME, configuration, workspace and generation state.
     let image = tempdir().expect("read-only updater image fixture");
     let executable = install_test_binary(&image.path().join("managed-bin"));
-    let before = fs::read(&executable).expect("read-only updater image");
+    let before = Image::of(&executable);
     for (name, check) in [
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         (
@@ -782,7 +862,7 @@ fn update_command_contracts_0() {
         check(&executable);
         orbit_common::test_env::record_scenario_pass(name);
         assert_eq!(
-            fs::read(&executable).expect("read-only updater image after row"),
+            Image::of(&executable),
             before,
             "no-swap row {name} changed the shared executable",
         );
@@ -822,6 +902,10 @@ fn update_command_contracts_2() {
         (
             "installed_and_unknown_location_binaries_are_not_checkout_builds",
             installed_and_unknown_location_binaries_are_not_checkout_builds as fn(),
+        ),
+        (
+            "shipped_surfaces_do_not_pipe_orbit_install_sh_to_a_shell",
+            shipped_surfaces_do_not_pipe_orbit_install_sh_to_a_shell as fn(),
         ),
         (
             "an_unparseable_requested_version_is_rejected_before_any_network_or_disk_work",

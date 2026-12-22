@@ -4,6 +4,7 @@ summary: "Delivery automation operations [ORB-11330]"
 tags: [automation-triggers]
 last_validated: 2026-11-18
 created_date: 2026-09-05
+updated_date: 2026-12-19
 ---
 
 # Delivery automation operations [ORB-11330]
@@ -591,8 +592,16 @@ pass:
   `coverage_unverifiable` or any other refusal. The consumer records a
   `stall` marker naming the orphaned revision, the head, the refusal and the
   obligations it could not map; files one friction carrying that list and the
-  two commands that clear it; and stops evaluating. The tick reports
-  `stalled: history_diverged`, `recover`'s stall classifier reports
+  two commands that clear it; and stops evaluating. The live tick reports
+  `stalled: history_diverged` — but a default `orbit clock tick` does not
+  print it: the default output filters out the `delivery` row, so
+  `orbit clock tick --json` or `--verbose` shows the reason. For a delivery
+  auto-task, `--dry-run` cannot record the stall or attempt the replay, so a
+  newly detected divergence appears there as an `error` row naming
+  `history_diverged`, not as `stalled: history_diverged`. A dry run shows
+  `stalled: history_diverged` only for a stall a live pass has already
+  recorded.
+  `recover`'s stall classifier reports
   `history_diverged` rather than `not_stalled`, and `orbit doctor` lists the
   consumer under `automation-consumers`.
 
@@ -615,9 +624,12 @@ A fetch that keeps failing while that ref is missing, or still matches the
 cursor, is visible on each tick as `source_fetch_failed`; doctor does not
 contact the network to rediscover it.
 
-A recorded stall that outlives 60 minutes (fixed since [ORB-22808]) is
-logged once at `warn` and filed once as friction; before that window it is
-recorded but quiet. A `history_diverged` stall clears itself only when the orphaned revision is
+A `history_diverged` stall escalates immediately: as soon as the proof is
+refused it is logged once at `warn` and filed once as friction, with no
+60-minute wait. A recorded stall for any other stuck reason that outlives
+60 minutes (fixed since [ORB-22808]) is likewise logged once at `warn` and
+filed once as friction; before that window it is recorded but quiet. A
+`history_diverged` stall clears itself only when the orphaned revision is
 provably reachable from the branch head again, which moves no debt and needs no
 audit.
 
@@ -630,8 +642,13 @@ verified to refuse. When no eligible member remains, the claim stays as it is
 and the consumer records a stall whose `crew_hold` names the definition, the
 pool key, each OS-excluded crew with its executor and `host_os`, each
 model-refused crew with its model and when the refusal lapses, and the tags;
-the tick reports `stalled: crew_os_ineligible` instead of an error. Every
-later tick asks again and refreshes the names. The hold clears once an
+the tick reports `stalled: crew_os_ineligible` instead of an error —
+though a default `orbit clock tick` does not print it, because the default
+output filters out the `delivery` row; `orbit clock tick --json` or
+`--verbose` shows the reason. Every later live tick asks again and refreshes
+the names. `--dry-run` cannot find a new hold, because it never admits a claim:
+a claim without a recorded stall reads `batch_pending` there, and a new due
+claim reads its due reason. The hold clears once an
 evaluation admits a positive-weight crew that passes both filters the hold
 still applies: the task's effective `os:` tags, and provider-model access
 on this host and account. An OS-only
@@ -656,16 +673,30 @@ after the batch is created, or the reissue window when an operator reissued the
 attempt. Ticks after that report `needs_attention` until an operator reissues
 the attempt over the same frozen obligations with
 `orbit auto-task recover <name> --reissue-action --reason <why>`. While the hold
-persists the deadline is not checked: each tick keeps reporting
-`stalled: crew_os_ineligible`, so an expired retry surfaces only on the tick
-that clears the hold. Read-only inspection does not wait for the hold: it reads
-the deadline from persisted state and can show `retry_deadline_expired` for that
-claim before the tick does. A first attempt has no deadline check at admission and
-mints when the hold clears, however long it waited.
+persists the deadline is not checked: each live tick keeps reporting
+`stalled: crew_os_ineligible` (visible with `orbit clock tick --json` or
+`--verbose`, since the default output filters out the `delivery` row;
+`--dry-run` shows the stored marker but never checks the deadline), so an
+expired retry surfaces only on the tick that clears the hold. Read-only
+inspection does not wait for the hold: it reads the deadline from persisted
+state and can show `retry_deadline_expired` for that claim before the tick
+does. A first attempt has no deadline check at admission and mints when the
+hold clears, however long it waited.
 
 No recovery or reset is needed for the hold itself, and its friction (after the
 window) names the configuration change that clears it instead of those commands.
 An expired retry deadline is the exception: it needs the reissue above.
+
+`--dry-run` previews stored state and runs no replay or admission. It attempts
+no automatic `history_diverged` replay and no crew admission, so it cannot
+record a new stall or hold. It does not refresh the names in a recorded
+`crew_os_ineligible` marker, and it does not clear a hold or a
+`history_diverged` stall, even one the branch has since converged over. It
+never reaches the retry-deadline check, so a held retry does not show
+`retry_deadline_expired` in preview. The live order stays as described above:
+clear the hold, check the deadline, then admit. `--json` and `--verbose` change
+only what prints, and they run the live evaluator. A default `orbit clock tick`
+keeps its output filter; `--dry-run`, like `--verbose`, prints every row.
 
 ### Resetting a consumer whose debt cannot be reconciled [ORB-12346]
 
@@ -864,11 +895,11 @@ trigger:
     batch_size: 5                               # optional; default 5, never above max_items
     retries: 1
     deadline_minutes: 90
-    eligibility:                                # optional; these are the defaults
-      statuses: [proposed, backlog]
-      exclude_tags: [no-diff-expected, no-diff-needed, no-pilot]
-      require_tags: []
-      task_types: []
+    eligibility:                                # optional; seeded routine predicate (non-default)
+      statuses: [proposed, backlog]               # default statuses
+      exclude_tags: [no-diff-expected, no-diff-needed, no-pilot]  # default is [no-pilot]
+      require_tags: []                            # default: no required tags
+      task_types: []                              # default: every type
     freshness:                                  # optional; overrides config per key
       material_fields: [title, description, criteria, plan, selectors]
       source_sensitivity: ignore                # ignore | context_files | any
@@ -879,10 +910,12 @@ policy:
 ```
 
 `eligibility` [ORB-12745] is the predicate a `preparation_eligible` consumer
-evaluates. Absent, or with any key absent, it resolves to the rule that was
-previously hard-coded: `proposed` or `backlog` tasks not tagged
-`no-diff-expected`, `no-diff-needed`, or `no-pilot`, of any type, with no
-required tags.
+evaluates. By default, it admits proposed or backlog tasks of any type,
+requires no tags and excludes `no-pilot`. Only the seeded `task_pilot` routine
+(`.orbit/routines/task_pilot.yaml`, named `task-pilot-<workspace>`) also skips
+`no-diff-expected` and `no-diff-needed` automatically. Other routines
+can list either tag explicitly in `exclude_tags`. The operator's `no-pilot`
+opt-out still applies with a custom filter.
 `statuses` must be a non-empty subset of those two; `task_types` empty admits
 every type; unknown keys, blank tags, and a tag both required and excluded fail
 the definition closed, and a non-default block is rejected on any other trigger kind.
@@ -891,22 +924,25 @@ One resolved value governs observation (the status filter and the
 fingerprint of a claimed run. The resolved
 predicate is material input: a non-default value is folded into the
 fingerprint, so changing it invalidates assessments accepted under the old
-one, while the default adds nothing and keeps the fingerprints accepted before
-the block existed. Explicit task-ID runs do not consult it, but they apply the
-no-diff rule below.
+one, while the default adds nothing. The seeded routine's explicit three-tag
+block is non-default under the current default, so it is folded into the
+fingerprint; claims made under the stock routine hash differently from the
+bare default. Explicit and other non-routine runs use the default predicate
+and do not exclude `no-diff-expected` / `no-diff-needed` tasks.
 
-A pilot started for one task id skips a task tagged `no-diff-expected`,
-`no-diff-needed` or `no-pilot` [ORB-30933]: its durable result lies outside the
-repository, so a footprint, crew and complexity assessment buys nothing and its
-holds only stall it. `orbit task repilot`, `orbit.task.repilot`, task update
+An explicit pilot started for one task id skips only a task tagged `no-pilot`
+([ORB-38455] superseded the broader explicit exclusion in [ORB-30933] for
+no-diff tags): `orbit task repilot`, `orbit.task.repilot`, task update
 `repilot: true`, a decision option action `re_pilot` and the dashboard's
-explicit submit refuse it with the typed code `task_pilot_no_diff_task`, which
-Incidents classes as expected. A run that names such a task anyway, including
-a claimed edit-triggered run whose task was tagged after the claim, excludes it
-from preparation as `no_diff_task` and records no failure. An operator pilots
-it only with `orbit task repilot <id> --force` (the run's `force_no_diff`
-input). A task carrying a `no-diff-expected` or `no-diff-needed` tag shows no
-pilot hold or warning, whatever its latest receipt recorded.
+explicit submit refuse `no-pilot` with the typed code `task_pilot_no_diff_task`,
+which Incidents classes as expected. Tasks tagged `no-diff-expected` or its
+alias `no-diff-needed` are excluded as `no_diff_task` only when selected by the
+`task_pilot` routine (including a claimed routine run whose task was tagged
+after the claim, or routine discovery), not by manual CLI, dashboard, MCP,
+decision, edit or child runs. An operator pilots `no-pilot` (or forces a
+routine run) only with `orbit task repilot <id> --force` (the run's
+`force_no_diff` input). A task carrying a `no-diff-expected` or `no-diff-needed`
+tag shows no pilot hold or warning, whatever its latest receipt recorded.
 
 Scheduled task pilots also withhold approved backlog tasks tagged `no-drain`
 (`excluded_tag: no-drain`). The routine checks this at observation and again
@@ -998,8 +1034,11 @@ orbit run job task_pilot_pipeline --input base_branch=agent-main \
   --input source_revision=<FULL_COMMIT_ID>
 ```
 
-`source_revision` must be a full commit ID available in the workspace's Git
-object store. It pins that exact commit independently of the branch head.
+`source_revision` must be a full hexadecimal object ID available in the
+workspace's Git object store and resolving to a commit; names and abbreviated
+IDs are refused. An annotated-tag object ID peels to its commit, and an
+uppercase ID resolves to lowercase. Preparation pins the resulting canonical
+commit ID independently of the branch head and passes it to inspection.
 
 A burst of *N* same-crew eligible tasks still yields one run with ⌈N/5⌉ pilot
 partitions and up to five concurrent workers instead of *N* serial runs;

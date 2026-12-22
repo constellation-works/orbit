@@ -99,6 +99,109 @@ pub mod test_support {
         pub use orbit_automation::checkpoint::{commit_state, initialize, stall};
     }
 
+    /// Stands between a run's caller and its broker: every request reaches the
+    /// broker, and the broker's whole answer is read, so the host has finished
+    /// with it; the answers a fixture picks are then dropped instead of passed
+    /// back, as an answer lost in transit after the host acted.
+    #[cfg(unix)]
+    pub mod broker_relay {
+        use serde_json::Value;
+        use std::io::{Read, Write};
+        use std::os::unix::net::{UnixListener, UnixStream};
+        use std::path::Path;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::Duration;
+
+        /// Relays from a listening socket to a broker until dropped.
+        pub struct AnswerDroppingRelay {
+            stop: Arc<AtomicBool>,
+        }
+
+        impl AnswerDroppingRelay {
+            /// Listen at `listen` and relay to the broker at `broker`, dropping the
+            /// answer to each request `drop_answer` picks.
+            pub fn start(listen: &Path, broker: &Path, drop_answer: fn(&Value) -> bool) -> Self {
+                let listener = UnixListener::bind(listen)
+                    .unwrap_or_else(|error| panic!("bind relay at {}: {error}", listen.display()));
+                listener
+                    .set_nonblocking(true)
+                    .unwrap_or_else(|error| panic!("relay listener: {error}"));
+                let broker = broker.to_path_buf();
+                let stop = Arc::new(AtomicBool::new(false));
+                let stopped = Arc::clone(&stop);
+                std::thread::spawn(move || {
+                    while !stopped.load(Ordering::Relaxed) {
+                        let Ok((mut caller, _)) = listener.accept() else {
+                            std::thread::sleep(Duration::from_millis(5));
+                            continue;
+                        };
+                        if caller.set_nonblocking(false).is_err() {
+                            continue;
+                        }
+                        let Some(request) = read_frame(&mut caller) else {
+                            continue;
+                        };
+                        let dropped = serde_json::from_slice::<Value>(&request)
+                            .is_ok_and(|request| drop_answer(&request));
+                        let Ok(mut host) = UnixStream::connect(&broker) else {
+                            continue;
+                        };
+                        write_frame(&mut host, &request);
+                        if let Some(answer) = read_frame(&mut host)
+                            && !dropped
+                        {
+                            write_frame(&mut caller, &answer);
+                        }
+                    }
+                });
+                Self { stop }
+            }
+
+            /// An ordinary call: a request that names no `kind`.
+            pub fn call(request: &Value) -> bool {
+                request.get("kind").is_none()
+            }
+
+            /// An invocation report.
+            pub fn report(request: &Value) -> bool {
+                request["kind"] == "invocation_report"
+            }
+        }
+
+        impl Drop for AnswerDroppingRelay {
+            fn drop(&mut self) {
+                self.stop.store(true, Ordering::Relaxed);
+            }
+        }
+
+        fn read_frame(stream: &mut UnixStream) -> Option<Vec<u8>> {
+            let mut header = [0u8; 4];
+            stream.read_exact(&mut header).ok()?;
+            let mut body = vec![0u8; usize::try_from(u32::from_be_bytes(header)).ok()?];
+            stream.read_exact(&mut body).ok()?;
+            Some(body)
+        }
+
+        fn write_frame(stream: &mut UnixStream, body: &[u8]) {
+            let Ok(length) = u32::try_from(body.len()) else {
+                return;
+            };
+            let _ = stream
+                .write_all(&length.to_be_bytes())
+                .and_then(|()| stream.write_all(body));
+        }
+    }
+
+    #[cfg(unix)]
+    use crate::adapter::command::RunDispatch;
+    use crate::app::routine::{SweepContext, run_sweep_pass};
+    use crate::app::run;
+    use crate::app::task::ci_sweep_resolution::{CiSweepResolution, refuse_resolved_repair};
+    use crate::app::task::pilot::feasibility_rules_digest;
+    #[cfg(unix)]
+    use crate::runtime::plugin::broker::PluginBroker;
+
     /// Adapter implementing `orbit-engine`'s host traits over a borrowed
     /// [`FixtureRuntime`], for fixtures that drive engine entry points or host
     /// traits directly.
@@ -110,9 +213,7 @@ pub mod test_support {
     pub use crate::app::automation::with_reset_probe_hook;
     pub use crate::app::notice::{with_notice_close_snapshot_hook, with_notice_post_time};
     pub use crate::app::resident::{
-        with_election_open_arrival_signal, with_operator_naming_preflight_checkpoint,
-        with_operator_naming_withdrawal_checkpoint, with_resident_action_close_failure,
-        with_resident_cycle_admission_checkpoint,
+        with_resident_action_close_failure, with_resident_cycle_admission_checkpoint,
     };
     pub use crate::app::review::fulfilment_test_support::with_review_evidence_completion;
     /// Replaced with the run id in every argv entry of a substitute worker.
@@ -223,7 +324,7 @@ pub mod test_support {
     pub fn has_ci_sweep_resolution(
         runtime: &crate::runtime::Stored,
     ) -> Result<bool, orbit_common::OrbitError> {
-        Ok(crate::app::task::ci_sweep_resolution::CiSweepResolution::load(runtime)?.is_some())
+        Ok(CiSweepResolution::load(runtime)?.is_some())
     }
 
     /// Exercise the persisted CI sweep resolution used by admission.
@@ -231,7 +332,7 @@ pub mod test_support {
         runtime: &crate::runtime::Stored,
         candidate: &orbit_types::task::Task,
     ) -> Result<Option<orbit_types::task::Task>, orbit_common::OrbitError> {
-        match crate::app::task::ci_sweep_resolution::CiSweepResolution::load(runtime)? {
+        match CiSweepResolution::load(runtime)? {
             Some(resolution) => resolution.archive_if_green(runtime, candidate, None),
             None => Ok(None),
         }
@@ -242,18 +343,18 @@ pub mod test_support {
         runtime: &crate::runtime::Stored,
         id: &str,
     ) -> Result<(), orbit_common::OrbitError> {
-        crate::app::task::ci_sweep_resolution::refuse_resolved_repair(runtime, id)
+        refuse_resolved_repair(runtime, id)
     }
 
     /// Delivery repository identity reads on this thread.
     pub fn delivery_repository_reads() -> u64 {
-        crate::app::run::delivery_repository_reads()
+        run::delivery_repository_reads()
     }
 
     /// The digest of the shipped pilot feasibility rules that a current
     /// task-pilot receipt seals; a receipt without it is stale.
     pub fn pilot_feasibility_rules_digest() -> &'static str {
-        crate::app::task::pilot::feasibility_rules_digest()
+        feasibility_rules_digest()
     }
 
     /// The `Core` a service opens over a fixture's workspace handle. It
@@ -291,17 +392,71 @@ pub mod test_support {
     pub fn start_test_run_broker(
         runtime: &crate::runtime::Run,
         run: orbit_engine::PluginBrokerRun,
-    ) -> Result<crate::runtime::plugin::broker::PluginBroker, orbit_common::OrbitError> {
+    ) -> Result<PluginBroker, orbit_common::OrbitError> {
         use crate::runtime::plugin::broker::PeerAnchor;
         let peer = orbit_common::process::ancestry::process_start_key(std::process::id())
             .ok_or_else(|| orbit_common::OrbitError::Execution("test process has exited".into()))?;
         let run_id = run.run_id.clone();
-        let dispatch = crate::adapter::command::RunDispatch::new(runtime.clone(), run);
+        let dispatch = RunDispatch::new(runtime.clone(), run);
         let broker = runtime
             .host()
             .plugin_broker(&run_id, std::sync::Arc::new(dispatch))?;
         broker.bind_anchor(PeerAnchor::Ancestor(peer));
         Ok(broker)
+    }
+
+    /// [`start_test_run_broker`] for an agent run of `allowed` tools on
+    /// `task_id`, whose sandbox is `worktree`: the record the step runner
+    /// builds, for a fixture that cannot name the engine's types.
+    #[cfg(unix)]
+    pub fn start_test_agent_run_broker(
+        runtime: &crate::runtime::Run,
+        run_id: &str,
+        task_id: &str,
+        allowed: &[&str],
+        worktree: &std::path::Path,
+    ) -> Result<PluginBroker, orbit_common::OrbitError> {
+        let mut envelope = orbit_engine::test_support::managed_run_envelope(run_id, Some(task_id));
+        envelope.extend(
+            [
+                ("ORBIT_AGENT_NAME", "codex".to_string()),
+                ("ORBIT_TASK_ACTOR_KIND", "agent".to_string()),
+                ("ORBIT_ACTIVITY_TOOLS", allowed.join(",")),
+            ]
+            .map(|(name, value)| (name.to_string(), value)),
+        );
+        start_test_run_broker(
+            runtime,
+            orbit_engine::PluginBrokerRun {
+                run_id: run_id.into(),
+                job_run_id: Some(run_id.into()),
+                task_id: Some(task_id.into()),
+                activity_name: "agent_implement".into(),
+                agent_name: Some("codex".into()),
+                model_name: None,
+                workspace: None,
+                allowed_tools: allowed.iter().map(ToString::to_string).collect(),
+                tool_deny_policy: None,
+                caller: orbit_tools::plugin::BrokeredCaller {
+                    worktree: worktree.to_path_buf(),
+                    fs_profile: orbit_types::policy::ResolvedFsProfile {
+                        name: "broker-test".into(),
+                        read: vec!["/**".into()],
+                        modify: vec![format!("{}/**", worktree.display())],
+                    },
+                    proc_allowed_programs: Vec::new(),
+                    proc_disallowed_programs: None,
+                },
+                envelope,
+            },
+        )
+    }
+
+    /// The socket `broker` listens on, for a fixture that cannot name the
+    /// engine's broker handle.
+    #[cfg(unix)]
+    pub fn broker_socket(broker: &PluginBroker) -> std::path::PathBuf {
+        orbit_engine::PluginBrokerHandle::socket_path(broker).to_path_buf()
     }
 
     /// A claimed leaf's call to its owner on the host's own channel, the one
@@ -326,11 +481,11 @@ pub mod test_support {
         workspace_provider: &dyn RoutineWorkspaceProvider,
         now: chrono::DateTime<chrono::Utc>,
     ) -> Result<SweepOutcome, crate::OrbitError> {
-        crate::app::routine::run_sweep_pass(
+        run_sweep_pass(
             crate::composition::store_opener(),
-            crate::app::routine::SweepContext {
+            SweepContext {
                 now_utc: now,
-                ..crate::app::routine::SweepContext::production(
+                ..SweepContext::production(
                     &orbit_common::Env::capture(),
                     global_root,
                     workspace_provider,

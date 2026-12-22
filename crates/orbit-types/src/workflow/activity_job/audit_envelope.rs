@@ -396,9 +396,8 @@ pub enum V2AuditEventKind {
         omitted: u64,
     },
     /// Whether an image-input invocation returned its canary code, emitted
-    /// once per invocation whose provider finished its turn. Two misses in a
-    /// row hold the crew for visual purposes; the code itself is never
-    /// recorded.
+    /// once per invocation whose provider finished its turn; the code itself
+    /// is never recorded.
     ImageCanaryChecked {
         /// The pipeline step that dispatched the activity.
         step_id: String,

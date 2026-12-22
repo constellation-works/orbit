@@ -8,7 +8,7 @@ tags: [operations, upgrades, migrations]
 paths: ["crates/orbit-store/src/migrate/layout/**", "crates/orbit-store/src/driver/sqlite/host/**", "crates/orbit-common/src/storage/compatibility.rs"]
 related_features: [orbit-core]
 related_artifacts: [ORB-10014, ORB-11280, ORB-11344, ORB-11695, ORB-11753, ORB-12013, ORB-12434, ORB-13631, ORB-14320, ORB-20262, ORB-20272, ORB-20980, ORB-24410, ORB-24411]
-last_validated: 2026-11-14
+last_validated: 2026-12-21
 created_date: 2026-12-10
 ---
 
@@ -73,6 +73,8 @@ A rerun records only what is still missing. The report says how many tasks remai
 `--backfill-task-crews` applies pending migrations like `--confirm`. It then sets each task's `crew` from its latest delivery: the newer of its latest local delivery run and its latest claimed-leaf settlement (work settled by a [pull follower](./RB-37-follower-drain.md)). A tie uses the run.
 
 A run's crew comes from its `crew_selection`, or from the selection frozen in pipeline state for claimed-leaf work. A settlement uses its recorded crew. Terminal tasks are included.
+
+A newer assignment is kept. The backfill does not copy an older delivery's crew over either of these, both recorded after the delivery ran: a `crew_redrawn` entry that redrew the task's next assignment, while the task still has the crew and source that redraw chose; or a `crew_assigned` entry, while the task's `crew_source` is still `explicit`. Unattributed drift is still repaired.
 
 Each change records `crew_source: backfill:admission` and a `crew_assigned` history entry. The report names the workspace, how many tasks had a selection, and which changed. Run it once on the owner after upgrading to a build that writes admission crews back; a rerun changes nothing.
 
@@ -206,16 +208,19 @@ A missing `.orbit/state/layout.version` marker means a pre-versioning workspace,
 
 Opening a runtime therefore applies pending entries in both the workspace layout and store schema ledgers. The `orbit migrate` inspection path avoids opening the runtime so it can report pending entries before `--confirm` applies them.
 
+Reporting commands are the other exception: `orbit config show|get|keys|path`, `orbit job list|show`, `orbit tool list|show|doctor`, `orbit audit list|show|export|stats`, `orbit log tail`, `orbit run trace`, `orbit task export`, `orbit task locks contention`, `orbit task publication status|inspect` and `orbit workspace source-remote|publication show`. While a layout, task-registry or store-schema migration is pending they apply none of it, print a warning naming the command that does, and report from the state as it is. A report that cannot read that state fails and names the same setup step. This includes a pre-versioning workspace: one with no layout marker that already holds state, such as run records, including state in the directories older binaries used (for example `.orbit/audit/`). A root that `orbit workspace init` prepared but nothing has used yet has no migration pending, so the first report stamps its layout without a warning.
+
 Each ledger also carries a compatibility record written by the binary that applied the last migration: `.orbit/state/layout.compat` for layout, and the `migration.compat` row in `schema_meta` for SQLite databases. That record lets an older binary decide whether it may read a newer workspace; see [Run an older binary against a newer workspace](./RB-49-older-binary-newer-workspace.md#run-an-older-binary-against-a-newer-workspace).
 
 > **Warning:** Both compatibility files are Orbit-owned state. Read them for diagnosis, never edit them.
 
-### Coordinated workspace layout upgrades (v9 and v10)
+### Coordinated workspace layout and store schema upgrades
 
-| Layout version | What it guards | Rollout rule |
+| Ledger & version | What it guards | Rollout rule |
 |---|---|---|
-| v10 | Resident consensus checkpoints (older binaries misread no-approval decisions and quorum requests) | Upgrade every host with access before opening with the new binary; records floor and preserves records |
-| v9 | Skipped-step checkpoint markers (older writers drop the marker; older readers restore null as output on resume) | Update every host and stop older clients before opening or migrating to v9 |
+| Store schema v116 (`remove_consensus_lease`) | Breaking: drops the retired `consensus_lease` table after resident consensus removal (ephemeral lease state only; historical `consensus_call` and `consensus_decision` records stay readable read-only) | Upgrade every host together before opening with the new binary; older binaries refuse the migrated store |
+| Layout v10 (`resident-consensus-checkpoints`) | Retained historical floor for resident consensus checkpoints (resident consensus was removed; stored checkpoints carrying `consensus_decisions` remain readable) | Upgrade every host with access before opening with the new binary; records floor and preserves records |
+| Layout v9 (`skipped-step-checkpoints`) | Skipped-step checkpoint markers (older writers drop the marker; older readers restore null as output on resume) | Update every host and stop older clients before opening or migrating to v9 |
 
 For layout v9, the layout fence protects the workspace even though the marker field itself is not always rejected by older binaries. Follow the coordinated rollout in [Workspaces on multiple hosts](../../crates/orbit-core/assets/skills/orbit-setup/references/multi-host-operations.md#upgrading-a-workspace-together).
 

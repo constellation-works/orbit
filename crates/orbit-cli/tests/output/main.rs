@@ -8,7 +8,10 @@
 // Integration fixtures unwrap setup invariants.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+orbit_common::isolate_test_process!();
+
 mod browser_kit;
+mod completion;
 mod config_show_width;
 #[cfg(unix)]
 mod detail_recovery;

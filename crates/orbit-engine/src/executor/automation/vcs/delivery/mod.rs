@@ -1,0 +1,48 @@
+//! Delivery coordinates PR preparation, publication, completion polling,
+//! repair and settlement. The PR model makes identity and merge decisions.
+//! Only the workflow knows about Git, worktrees and task updates.
+
+mod attribution;
+mod auto_fix;
+mod body;
+mod complete;
+mod completion_hold;
+pub(in crate::executor::automation::vcs) mod draft_recovery;
+mod gate;
+mod head_lag;
+mod infrastructure;
+mod labels;
+mod landing;
+mod local;
+mod merge;
+mod open;
+mod promote;
+mod recovery;
+mod review_retry;
+mod screenshots;
+mod workflow_failure;
+
+pub(in crate::executor::automation) use attribution::ship_done_attribution;
+pub(crate) use auto_fix::{
+    AUTHENTICATED_PUBLISHED_HEAD_SHA, admitted_conflict_repair, apply_authenticated_published_head,
+    provider_authenticated_published_head, recovery_published_head,
+};
+pub(crate) use complete::forge_observation_hold_message;
+pub(in crate::executor::automation) use complete::pr_complete;
+pub(crate) use completion_hold::{ChangedPaths, evaluate_completion_hold, record_completion_hold};
+pub use completion_hold::{candidate_commit_completion_hold, candidate_completion_hold};
+pub(in crate::executor::automation::vcs) use gate::{
+    BlockedCheckWait, UnreportedChecks, checked_pr_state, confirm_merge_base,
+};
+pub(in crate::executor::automation) use landing::pr_checks_watch;
+pub use landing::{handoff_land, landing_wait_gate_cleared};
+pub(in crate::executor::automation) use merge::git_merge;
+pub(in crate::executor::automation::vcs) use merge::resolve_permitted_merge;
+pub(in crate::executor::automation) use open::pr_open;
+pub(in crate::executor::automation::vcs) use open::{
+    UncheckedPrOutcome, UncheckedPrRequest, close_earlier_task_pull_requests,
+    open_or_reuse_unchecked, section_gaps,
+};
+pub(in crate::executor::automation) use promote::pr_promote;
+pub(crate) use recovery::{CompletionRecoveryChecks, completion_recovery_checks};
+pub(in crate::executor::automation::vcs) use review_retry::{ReviewCiRetryStep, recover_review_ci};

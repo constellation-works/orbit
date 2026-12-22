@@ -4,6 +4,7 @@ use orbit_engine::{DispatchError, RebaseRecoveryAttemptScope};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
+use crate::app::run::terminal_run_error;
 use crate::runtime::Stored;
 
 /// One completed top-level step's checkpoint, as the engine hands it over.
@@ -53,7 +54,7 @@ pub(super) fn checkpoint_step(
         .jobs()
         .update_run_state(run_id, &mut |run_state, state| {
             if run_state.is_terminal() {
-                return Err(crate::app::run::terminal_run_error(run_id, run_state));
+                return Err(terminal_run_error(run_id, run_state));
             }
             state.record_step(
                 step_index,
@@ -90,7 +91,7 @@ pub(super) fn checkpoint_failure_activity(
         .jobs()
         .update_run_state(run_id, &mut |run_state, state| {
             if run_state.is_terminal() {
-                return Err(crate::app::run::terminal_run_error(run_id, run_state));
+                return Err(terminal_run_error(run_id, run_state));
             }
             state.record_failure_activity(
                 activity_name.to_string(),
@@ -212,7 +213,7 @@ pub(super) fn checkpoint_step_diagnostic(
         .jobs()
         .update_run_state(run_id, &mut |run_state, state| {
             if run_state.is_terminal() {
-                return Err(crate::app::run::terminal_run_error(run_id, run_state));
+                return Err(terminal_run_error(run_id, run_state));
             }
             state.record_pipeline_output(step_id, output.clone());
             Ok(())
@@ -237,7 +238,7 @@ pub(super) fn completion_deadline(
         .jobs()
         .update_run_state(run_id, &mut |run_state, state| {
             if run_state.is_terminal() {
-                return Err(crate::app::run::terminal_run_error(run_id, run_state));
+                return Err(terminal_run_error(run_id, run_state));
             }
             deadline = *state
                 .completion_deadlines

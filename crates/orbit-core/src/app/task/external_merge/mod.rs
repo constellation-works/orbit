@@ -37,8 +37,9 @@
 //!
 //! A stopped native completion run's authenticated publication pins the PR
 //! number and URL, head branch and commit, and target branch. It can settle
-//! without a separate forge login lookup. The PR may also have merged at a
-//! accepted review's authenticated final candidate, or at a base refresh of
+//! without a separate forge login lookup. A successor publication or accepted review
+//! replacement also requires fresh passing checks on the merged head.
+//! The PR may have merged at the review's authenticated final candidate or at a base refresh of
 //! either that candidate or the published head (such as a branch update):
 //! a first-parent chain of clean two-parent merges whose other sides were
 //! already on the target branch before this merge, with the merge commit's
@@ -54,6 +55,22 @@
 //! the landing branch in its original admission receipt. Other PRs target
 //! the base branch the task's delivery run was submitted against, else the
 //! workspace base branch.
+//!
+//! A pull request opened by hand carries none of those proofs, so it
+//! settles a task only through an operator's link ([`manual_link`]): a task
+//! update stating `delivery_pr` and `delivery_head` records the workspace,
+//! repository, pull request, exact head, base, run lineage and the writer's
+//! authority in history. Only a caller holding operator capability writes
+//! it (the operator's own command, or a session the operator served with
+//! operator authority), never over a delivery Orbit recorded, and only for
+//! a pull request into the task's own delivery branch. The sweep and the
+//! targeted settlement then require the linked pull request merged at
+//! exactly that head into that base, a link that still stands (same
+//! repository, run, delivery branch and task contract, never shelved
+//! since), passing required checks on the merged head, and any review the
+//! workspace or the task requires covering that head: a link is no review.
+//! The link is read for settlement only: landing, refresh and closure never
+//! act on the linked pull request.
 //!
 //! The write is Orbit's own: `done` with a landing note naming the PR, its
 //! merge time and commit, recorded in history as
@@ -76,7 +93,7 @@
 //! Entry points run it. Each `orbit run auto` admission pass settles from
 //! one listing of the most recently merged PRs, and reads the forge only when
 //! a candidate task has a PR to match. Each scheduler clock tick
-//! (`orbit clock tick` / `orbit sweep`) runs the same owner pass for every
+//! (`orbit clock tick`) runs the same owner pass for every
 //! registered, active owner workspace, so a merged task settles with no drain
 //! running. `orbit task settle-merged <id>` reads the task's own PRs one by
 //! one, so a merge older than that listing settles too.
@@ -93,12 +110,15 @@
 
 mod auto_land;
 mod candidate;
+mod close_refusal;
 mod entry;
 mod handoff;
 mod interrupted;
 mod land;
 mod landing_stop;
+mod manual_link;
 mod merge_audit;
+mod merge_base;
 mod model;
 mod persistence;
 mod refresh;
@@ -113,14 +133,25 @@ use refusal::refused;
 
 pub use auto_land::land_completion_authorized_tasks;
 pub(crate) use candidate::delivery_target_branch;
+pub(crate) use close_refusal::{
+    ObservedHandoffMerge, foreign_claim_close_refusal, observe_foreign_handoff_merge,
+};
 pub(crate) use entry::settle_externally_merged_task_as;
 pub use entry::{settle_externally_merged_task, settle_externally_merged_tasks};
 pub use land::land_task_pull_request;
-pub(crate) use land::{open_recorded_pull_requests, preflight_handoff_landing};
+pub(crate) use land::{
+    incomplete_required_checks_reason, open_recorded_pull_requests, preflight_handoff_landing,
+};
 pub(crate) use landing_stop::{LandingStops, STALLED_REVIEW_AFTER};
+pub use manual_link::ManualDeliveryBind;
+pub(crate) use manual_link::{
+    ObservedManualDelivery, ensure_link_update_keeps_its_terms, manual_delivery_link_entry,
+    observe_manual_delivery,
+};
 pub(crate) use merge_audit::{
     PullRequestMergeAttribution, audited_forge_merge, audited_private_vcs_merge,
 };
+pub(crate) use merge_base::confirm_forge_merge_base;
 pub use model::ExternalMergeSettlement;
 pub use model::ExternalMergeSettlementProfile;
 pub use refresh::refresh_task_pull_request;

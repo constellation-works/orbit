@@ -84,6 +84,8 @@ SELF_TEST_INPUTS = {
         *SCRIPTS, *TOOLCHAIN, "Makefile", ".github/workflows/*",
         "crates/orbit-engine/tests/engine/pr_landing/infrastructure/fixtures/legacy-codeql.yml",
     ),
+    "ci/test-security-review-trial.py": (
+        *SCRIPTS, ".github/workflows/security-review-record.yml"),
     "ci/test-website-workflow.py": (*SCRIPTS, ".github/workflows/website-check.yml"),
     "codeql/test-codeql-extension-schema.py": (*SCRIPTS, ".github/codeql/*"),
     # Runs ci-guardrails.sh --fast over copies of the docs, standards and
@@ -102,6 +104,7 @@ SELF_TEST_INPUTS = {
     "dashboard/test-web-memory-soak.py": SCRIPTS,
     "dev/test-cleanup-branches.sh": SCRIPTS,
     "dev/test-cross-revision-check.sh": (*SCRIPTS, *TOOLCHAIN),
+    "docs/test-check-design-doc-paths.py": SCRIPTS,
     "docs/test-generate-doc-indexes.py": (*SCRIPTS, "Makefile"),
     "history/test-agent-corpus.py": SCRIPTS,
     "mcp/test-smoke-claude-mcp.py": SCRIPTS,
@@ -111,9 +114,6 @@ SELF_TEST_INPUTS = {
     "portability/test-linux-gated-test-items.py": (*SCRIPTS, *TOOLCHAIN),
     "portability/test-openpty-portability.py": (*SCRIPTS, *TOOLCHAIN),
     "portability/test-windows-portability.py": (*SCRIPTS, *TOOLCHAIN),
-    "qa/test-path-leases-listener-sudo.py": (
-        *SCRIPTS, "docs/agents/records/qa/path-leases-listener-sudo.md",
-    ),
     # Its fixture self-test keeps the lane-wide rule in ci-guardrails.sh:
     # any self-test input runs it. The declaration records what it reads.
     "qa/test-qa-full-sweep.py": (

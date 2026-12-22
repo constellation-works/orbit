@@ -2,11 +2,11 @@
 title: Friction — Overview
 owner: codex
 created_date: 2026-12-03
-updated_date: 2026-12-03
+updated_date: 2026-12-18
 last_validated: 2026-12-03
 status: Draft
 stage: building
-next: "Finish ORB-31589 (canonical references), then approve ORB-31590 (shared listing and rates)."
+next: "Confirm rollout status and stage with the feature lead."
 feature: friction
 doc_role: overview
 type: design
@@ -39,13 +39,13 @@ A report can be useful before anyone knows what to change. For example, an agent
 | Filing and triage examples | [User guide](../../../website/src/content/docs/how-to/friction.md) | — |
 | Agent workflow and response contract | [Skill reference](../../../plugin/skills/orbit/references/friction.md) | — |
 | CLI and MCP operation definitions | [Operations as Data](../operations-as-data/2_design.md) | — |
-| Proposed shared ledger and migration | [Shared reporting spec](./specs/shared-reporting.md) | [ORB-31589] (in progress); [ORB-31590] (proposed) |
+| Shared reporting and migration | [Shared reporting spec](./specs/shared-reporting.md) | [ORB-31589] (done); [ORB-31590] (done) |
 
 ## Task References
 
 - [ORB-10680] introduced the SQLite friction ledger.
 - [ORB-31588] allocated hub-wide `FR-` identifiers and backfilled permanent workspace aliases.
-- [ORB-31589] resolves canonical and workspace-qualified Friction references across clients (in progress).
-- [ORB-31590] implements shared Friction listing, search, applicability tags and rates (proposed).
+- [ORB-31589] resolved canonical and workspace-qualified Friction references across clients (done).
+- [ORB-31590] implemented shared Friction listing, search, applicability tags and rates (done).
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

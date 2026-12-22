@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 use crate::context::VcsEnvironment;
+use crate::context::retry_wait::fixed_wait;
 use crate::executor::automation::vcs::operations::input::{
     required_string, valid_expected_remote_sha,
 };
@@ -64,7 +65,11 @@ fn observe(
     };
     Ok(Observed {
         state: field("state")?,
-        draft: view["isDraft"].as_bool().unwrap_or(false),
+        draft: view["isDraft"].as_bool().ok_or_else(|| {
+            OrbitError::Execution(format!(
+                "pull request #{number} did not report a boolean isDraft for a check re-trigger"
+            ))
+        })?,
         head_sha: field("headRefOid")?,
     })
 }
@@ -162,9 +167,7 @@ pub(in crate::executor::automation::vcs::operations) fn pr_retrigger_checks(
             Err(error) => {
                 reopened = Some(error);
                 if attempt < GITHUB_TRANSIENT_ATTEMPTS {
-                    crate::executor::automation::vcs::remote_probe::fixed_wait(
-                        GITHUB_TRANSIENT_RETRY_DELAY,
-                    );
+                    fixed_wait(GITHUB_TRANSIENT_RETRY_DELAY);
                 }
             }
         }

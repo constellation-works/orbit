@@ -1,4 +1,14 @@
-// Identity allocation and coordinated admission through the store's public composition: task ids are monotonic, never wrapped past the ceiling and exhausted cleanly (including an imported maximum); job-run ids are never reminted after archive/delete; local pull admission holds one slot per request under the drain's live ceiling; the commit boundary admits at most one claim per request/task under concurrent pulls; a handoff is authorized only by its admission policy over unchanged evidence; settled claims' receipts are pruned past retention while claim/lifecycle rows stay (pruned replays are refused); claimed evidence stores canonical paths and racing report revisions are each retained; typed mutation receipts replay (text receipts still do); a pull is granted only listed, executor-runnable work (census rows land with receipts and stay live while claiming); a hard path lease defers and names itself, an advisory one holds nothing. Every test re-runs itself in a child with inherited Orbit authority cleared, a disposable `HOME`, a bounded wait.
+// Identity allocation and coordinated admission through the store's public composition: task ids
+// are monotonic, never wrapped past the ceiling and exhausted cleanly (including an imported
+// maximum); job-run ids are never reminted after archive/delete; local pull admission holds one
+// slot per request under the drain's live ceiling; the commit boundary admits at most one claim per
+// request/task under concurrent pulls; a handoff is authorized only by its admission policy over
+// unchanged evidence; settled claims' receipts are pruned past retention while claim/lifecycle rows
+// stay (pruned replays are refused); claimed evidence stores canonical paths and racing report
+// revisions are each retained; typed mutation receipts replay (text receipts still do); a pull is
+// granted only listed, executor-runnable work (census rows land with receipts and stay live while
+// claiming). Every test re-runs itself in a child with inherited Orbit authority cleared, a
+// disposable `HOME`, a bounded wait.
 
 // Keep each test's exact-name child and deadline; only its setup guard is shared.
 macro_rules! allocation_test {
@@ -35,10 +45,11 @@ const LEDGER_PARTITION: &str = "ws_prior";
 
 /// The registry ledger this binary ships, as `(version, name)`. Every entry
 /// is additive, so adoption applies all of them and keeps the pre-ledger fence.
-const SHIPPED: [(u32, &str); 3] = [
+const SHIPPED: [(u32, &str); 4] = [
     (1, "registry_baseline"),
     (2, "index_task_type"),
     (3, "decision_snapshots"),
+    (4, "audit_steps"),
 ];
 
 /// The ledger version a newer binary would add after [`SHIPPED`].

@@ -7,10 +7,6 @@
 .plugins-layout[hidden], .plugin-page-layout[hidden] { display: none; }
 .tab-pane[data-tab="plugins"] .panel { min-width: 0; }
 #plugins-panel > .body { padding: var(--space-12); background: var(--bg); display: flex; flex-direction: column; gap: var(--space-12); }
-.plugins-explainer {
-  margin: 0; padding: var(--space-10) var(--space-16); border-bottom: 1px solid var(--hair);
-  color: var(--fg-dim); font-size: var(--text-sm); background: var(--bg);
-}
 .plugin-card { display: flex; flex-direction: column; gap: var(--space-10); }
 
 /* Disabled and missing state is conveyed by its status and diagnostic; keep

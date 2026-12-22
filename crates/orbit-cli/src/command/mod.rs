@@ -9,9 +9,9 @@ pub mod automation;
 pub mod browser_kit;
 pub mod clock;
 pub mod codebase;
+pub mod completion;
 pub mod config;
 pub(crate) mod confirmation;
-pub mod consensus_policy;
 pub mod decision;
 pub mod doctor;
 pub mod experiment;
@@ -35,7 +35,6 @@ pub mod run;
 pub mod script;
 pub mod search;
 pub mod skill;
-pub mod sweep;
 pub mod task;
 pub mod tool;
 pub mod update;
@@ -90,6 +89,7 @@ pub struct Cli {
 #[derive(Subcommand)]
 pub enum Commands {
     // ── Setup ──
+    Completions(completion::CompletionCommand),
     Init(init::InitCommand),
     Workspace(workspace::WorkspaceCommand),
     Config(config::ConfigCommand),
@@ -135,7 +135,6 @@ pub enum Commands {
 
     // ── Advanced ──
     Act(act::ActCommand),
-    Consensus(consensus_policy::ConsensusCommand),
     Decision(decision::DecisionCommand),
     Experiment(experiment::ExperimentCommand),
     Resident(resident::ResidentCommand),
@@ -153,7 +152,10 @@ pub enum Commands {
     // ── hidden compatibility commands ──
     #[command(hide = true)]
     Skill(skill::SkillCommand),
-    // Compatibility spelling of `orbit clock tick`.
+    // Compatibility spelling of `orbit clock tick` for pre-upgrade scheduler units.
     #[command(hide = true)]
-    Sweep(sweep::SweepCommand),
+    Sweep(clock::ClockTickArgs),
 }
+
+#[cfg(test)]
+mod tests;

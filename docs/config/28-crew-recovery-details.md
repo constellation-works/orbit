@@ -105,10 +105,24 @@ cases too:
 The primary diagnostic remains intact.
 
 - Each projection reads at most 200 recent invocation outcomes, in addition to its
-  existing run pages. A busy host can push older evidence past those bounds.
+  existing run pages. For standing `provider_auth_failures` groups, readiness also
+  checks crew-indexed `provider_invocation_observed` events and then pages backward
+  through up to 20 additional 200-event windows so a busy stream does not mask a newer
+  matching recovery. It also performs a bounded per-run lookup (up to 200
+  `provider_invocation_observed` events per run) for candidate successful runs on
+  still-open host and provider pairs so crowded history cannot mask a run's recorded
+  observation and trigger owner-config fallback. A run that reaches that per-run cap
+  is treated as potentially observed and skipped for fallback inference. Host-hold
+  projection still reads only the initial 200-event page.
 - Unavailability and capacity keep the same backoffs and probe rules.
 - Only a successful invocation or run of the same provider account on the same host
   clears it, and only one that started strictly after the failing invocation ended.
+  Readiness matches hosts by machine ID when recorded. A run with no trusted
+  `provider.invocation.observed` event for the provider still clears the account the
+  owner configures for its crew, and, on the readiness card when the owner defines
+  that crew without `env`, the crew's own account name. Once the run records an
+  observation for the provider, only a matching successful observation clears the
+  account.
 - A successful primary invocation does not stand in for its recovery provider.
 - Historical invocation ledgers, and free-text recovery decisions without trusted outcome
   events, remain unknown. Orbit does not infer authentication from agent prose or an exit
@@ -152,31 +166,10 @@ object. That is a `status` record in Muse Code 1.4.12, or `run.usage` in Muse Co
 
 ### Grok
 
-After the run, the host reads `https://cli-chat-proxy.grok.com/v1/billing?format=credits`.
-It uses the existing first-party CLI login in `$GROK_HOME/auth.json`, else
-`$HOME/.grok/auth.json`, with the child's state root.
-
-- Grok CLI 1.0.67 reports `config.creditUsagePercent` and `config.currentPeriod` (`type`,
-  `start`, `end`).
-- The recognized weekly period yields an account-wide `weekly` reading, with its duration
-  in minutes and its end as the reset.
-- After a free reset, Grok can omit both the percentage and product usage. Orbit
-  reads this as zero only for unified billing with matching billing dates and an
-  active seven-day period. A null percentage or conflicting data leaves the prior
-  reading intact.
-- When a sweep attempt is newer than the last weekly reading for that account,
-  the dashboard shows a refresh warning. The gate still follows the saved reading.
-  A successful reading clears the warning, even before the weekly reset.
-- If a gate looks stale, open Grok on the affected host and check `/usage` for
-  the same account. Opening the CLI can refresh an expired login. Allow the next
-  five-minute sweep to read the plan. Session token totals cannot confirm a reset.
-
-The read needs `curl` on the child's `PATH`. It adds no secret to the agent environment,
-follows no redirects, and has a three-second request timeout.
-
-These record nothing and never fail the run: missing or ambiguous credentials,
-credential or endpoint environment overrides, unavailable transport, and unrecognized
-responses. Such accounts can still use
+Orbit handles Grok's usage-limit errors, including a 402 response reporting an
+exhausted Grok Build balance. When the error gives no reset time, the default
+hold backoff applies. Orbit does not read the CLI login or poll the account.
+Per-run token and cost data remain available. To set a spending limit, use
 [`provider_limit_budgets`](20-provider-limits.md#budgets-for-providers-that-report-no-usage).
 
 ### Antigravity
@@ -370,10 +363,13 @@ authorization. Suspicion alone never records `pr_auto_fix_base_red`.
 Every mergeable head is checked against its latest head-bound required-check results
 before merge.
 
-- A red required result stays blocking, whatever its attribution. Only a later passing run
-  on that same head, or on the repaired head, clears it.
+- A red required result stays blocking, whatever its attribution. Only a passing rerun of
+  that run, or a pass on the repaired head, clears it.
 - Skipped or neutral reruns do not clear a required check that failed on that head.
   Neither does a skip when the head's check history is unreadable.
+- A pass from a separate workflow run on the same head does not clear a failed required
+  check either. GitHub does not report which pull request and base that run tested, so the
+  refusal names both runs. Push a new commit to run the check again.
 - A required check that concluded skipped or neutral without ever failing on the head,
   such as on a docs-only change, is satisfied, as branch protection reads it.
 
@@ -444,6 +440,8 @@ A base refresh records `pr_auto_fix_base_refresh` in task history before mutatio
 retains these in `auto-fix/<run>/landed-<failed-head>.json`: the failed and passing job
 identities, the base commit each passing job ran on, and the exact base tip.
 
+- Refresh validates the exact remote head ref and checks that the PR is still open while
+  observing the asynchronously updated head. A forge read error ends that observation.
 - Its owner-side reservation bounds base refreshes independently of the repair-attempt
   budget.
 - Completion prepares one merge of the diagnosed base commit onto the failed head, and
@@ -540,6 +538,9 @@ for that PR, from this run or its authenticated retry ancestors.
 - Missing, unrelated or disconnected push records cannot authorize a different head.
 
 ### An unreadable job log
+
+Workflow rerun requests consider the latest run of each workflow on the exact head and
+wait for any queued or running workflows on that head to settle.
 
 When a required job's log is unreadable, auto-fix can rerun failed jobs once on the
 unchanged head. That includes a truncated log with no complete failing command.
@@ -786,6 +787,10 @@ These stop the watcher with the reason:
 - unreadable evidence outside the retries above;
 - other infrastructure failures;
 - optional checks failing alone.
+
+A runner or network failure in a failed job's log holds as
+`delivery_runner_or_network` without launching a repair agent. Other
+non-repairable stops leave the leaf stopped in `review` with the reason.
 
 Closed or merged PRs, and heads superseded by a newer push, get no repair.
 

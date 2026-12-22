@@ -1418,6 +1418,34 @@
         "## Review the two selected modules in full",
         "## Rules and command surfaces"
       ],
+      "digest": "807dadc50027afca8ac1d55b686b7fc5b4447775c04081c40796ac25d2150e23",
+      "revision": "379076b97370814e0e6ca5ac8249bff5b18aedc4",
+      "settings": {
+        "complexity": "hard",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "40 */6 * * *"
+        },
+        "tags": [
+          "code-review",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## Attribute each finding to the task that introduced it",
+        "## Build the last-reviewed map and select two modules",
+        "## File confirmed findings",
+        "## Findings that narrow a shared invariant",
+        "## Partition the tree into modules",
+        "## Pin the commit",
+        "## Record the rotation and the cursor",
+        "## Review the two selected modules in full",
+        "## Rules and command surfaces"
+      ],
       "digest": "8c68d9265b1def42b78f30a3476da11ec60955bb13a36b5260b210f9d483b15a",
       "revision": "24f34a13c0393a54df474fdf7c80d8c062ae526a",
       "settings": {
@@ -1744,6 +1772,36 @@
     }
   ],
   "comment-hygiene": [
+    {
+      "comments": [
+        "# No context_files and proposed on purpose: the batch is known only after",
+        "# backlog. The executing run never writes its own scope.",
+        "# operator) persists the selected file: selectors and it is approved to",
+        "# selection, so the instance waits in proposed — never a backlog",
+        "# whole-tree holder — until pre-admission preparation (task pilot or",
+        "## Attach the ledger",
+        "## Check and record",
+        "## Comment-only diffs",
+        "## Escalate repeat skips",
+        "## Select a batch (preparation, before admission)",
+        "## The standard",
+        "## Use the prepared footprint"
+      ],
+      "digest": "259decee0b3c3a82d212fa7b81872d159c1a6aac7d67551dc0143bb168f6281c",
+      "revision": "6afc2c4d72a63b82ece4c5649f814dc5cdc88e22",
+      "settings": {
+        "complexity": "low",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "low",
+        "schedule": {
+          "cron": "45 6 * * *"
+        },
+        "tags": [
+          "comment-hygiene"
+        ]
+      }
+    },
     {
       "comments": [
         "# No context_files and proposed on purpose: the batch is known only after",
@@ -3206,6 +3264,35 @@
           "docs"
         ]
       }
+    },
+    {
+      "comments": [
+        "# CONTRIBUTING.md), so the pilot never drops a minted selector with a",
+        "# Preparation keeps these selectors. It does not replace them with the",
+        "# The executing worker selects the batch at run time inside this bound.",
+        "# batch or with a document the brief excludes. A dir:. lock starves on a",
+        "# busy drain, so the minted task locks just this scope. Minting drops a",
+        "# footprint anchor the checkout lacks (for example a repository without",
+        "# promotion-holding warning.",
+        "## Attach the ledger",
+        "## Select a batch",
+        "## Validate and record"
+      ],
+      "digest": "ffd790a13460cc09bdc2db303c055ef07b3700a3af5cf81300946232ef5c34a2",
+      "revision": "6afc2c4d72a63b82ece4c5649f814dc5cdc88e22",
+      "settings": {
+        "complexity": "low",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "30 6 * * *"
+        },
+        "tags": [
+          "doc-duties",
+          "docs"
+        ]
+      }
     }
   ],
   "escape-to-guard": [
@@ -3243,8 +3330,83 @@
         "## Record the run",
         "## Rules and command surfaces"
       ],
+      "digest": "1323c10fbf9b0e49b48550f105a3de55ee33219fc62310685bd3e2154ecf7777",
+      "revision": "f162b2b989b6b99bf36961a136d4845d8dee3e17",
+      "settings": {
+        "complexity": "medium",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "40 7 * * 1"
+        },
+        "tags": [
+          "escape-to-guard",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## Classify unclassified and absent escapes",
+        "## Cluster by nature, escape, layer and mechanism",
+        "## File remedies for clusters at the bar",
+        "## Follow up earlier remedies",
+        "## Record the run",
+        "## Rules and command surfaces"
+      ],
       "digest": "1fce971df9b532757c1132b70df8594577678baded26d317b0cf8a48b3e1c478",
       "revision": "fd8c54b9efca68e09730910bbb4c05e8eb6448cb",
+      "settings": {
+        "complexity": "medium",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "40 7 * * 1"
+        },
+        "tags": [
+          "escape-to-guard",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## Classify unclassified and absent escapes",
+        "## Cluster by nature, escape, layer and mechanism",
+        "## File remedies for clusters at the bar",
+        "## Follow up earlier remedies",
+        "## Record the run",
+        "## Rules and command surfaces"
+      ],
+      "digest": "51bcb05b2a1a8269a03dadd3e06e11435f9c3475ec6c061de111cbb5c13431a1",
+      "revision": "5bdd3fc1c08d14b09204e2c99ba14344cda99ed0",
+      "settings": {
+        "complexity": "medium",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "40 7 * * 1"
+        },
+        "tags": [
+          "escape-to-guard",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## Classify unclassified and absent escapes",
+        "## Cluster by nature, escape, layer and mechanism",
+        "## File remedies for clusters at the bar",
+        "## Follow up earlier remedies",
+        "## Record the run",
+        "## Rules and command surfaces"
+      ],
+      "digest": "54f7945086c89f47362c358f183ae43b61b7b22989d2a787df8c3a98beac5eab",
+      "revision": "02995460f42f882c586b2305088ec205afe60f1a",
       "settings": {
         "complexity": "medium",
         "dedupe": "skip_if_open",
@@ -3395,6 +3557,31 @@
       ],
       "digest": "d9cb7a3bf15fe19161a97bddd43e5150ed3db8edcfb23c89752b789bb9d1c10e",
       "revision": "dd80c010afa6ca947ff080c0f3da28522dedd1b9",
+      "settings": {
+        "complexity": "medium",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "40 7 * * 1"
+        },
+        "tags": [
+          "escape-to-guard",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## Classify unclassified and absent escapes",
+        "## Cluster by nature, escape, layer and mechanism",
+        "## File remedies for clusters at the bar",
+        "## Follow up earlier remedies",
+        "## Record the run",
+        "## Rules and command surfaces"
+      ],
+      "digest": "dccba22ae7213773420dd6ab6ee4510bdd4288db5cef106c91555e390adebcbb",
+      "revision": "a9e84a6b70c7e9ff19430449cd983e3c82501e38",
       "settings": {
         "complexity": "medium",
         "dedupe": "skip_if_open",
@@ -4338,6 +4525,33 @@
     }
   ],
   "host-health": [
+    {
+      "comments": [
+        "## Authority and hosts",
+        "## Bounded completion, report and cursor",
+        "## Dedupe and routing",
+        "## Inputs and service configuration",
+        "## Orbit version and migrations",
+        "## Resolve contract for every filing",
+        "## Safe evidence",
+        "## Windows, signatures and recurrence"
+      ],
+      "digest": "12fdace2658f29f6c9eeb3d40fcdd080f8a4faf175ae8918834efa11a36c7155",
+      "revision": "de6fabe68481011207a2f96d5dcfab1cefb321da",
+      "settings": {
+        "complexity": "low",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "10 7 * * 1"
+        },
+        "tags": [
+          "host-health",
+          "no-diff-expected"
+        ]
+      }
+    },
     {
       "comments": [
         "## Authority and hosts",
@@ -5642,6 +5856,32 @@
         "## Pin the commit",
         "## Rules and command surfaces"
       ],
+      "digest": "95d3e5f043d152276e4dfc512b2f7cf993628f63fb139002b722e1356c991375",
+      "revision": "b51e7e9a157a5ed691271ddf3f73b14cbdffde62",
+      "settings": {
+        "complexity": "medium",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "0 3 15 * *"
+        },
+        "tags": [
+          "qa-full-sweep",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## File one surface-QA task per area",
+        "## File the roll-up",
+        "## Finish",
+        "## Inventory the user-facing surface",
+        "## Partition into bounded areas",
+        "## Pin the commit",
+        "## Rules and command surfaces"
+      ],
       "digest": "9accda04fdb3761eb64b1bb2e0a4090d6130df6e609a22fca56d5abbdb544749",
       "revision": "12869849d85a10f4a9048c889328b4358a9643a2",
       "settings": {
@@ -5670,6 +5910,58 @@
       ],
       "digest": "a5d588f867788c9462670daf6487afe06b2b6bd99350df568baed8701646d2db",
       "revision": "ef65d1a5682e7352fb809bad89080dd505b0d2d2",
+      "settings": {
+        "complexity": "medium",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "0 3 15 * *"
+        },
+        "tags": [
+          "qa-full-sweep",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## File one surface-QA task per area",
+        "## File the roll-up",
+        "## Finish",
+        "## Inventory the user-facing surface",
+        "## Partition into bounded areas",
+        "## Pin the commit",
+        "## Rules and command surfaces"
+      ],
+      "digest": "ac73362756f3ce473ddad7c82f145391e1b35b0b4f85db9943fed17a04e2ddbd",
+      "revision": "f34233a39322c6c5bfa98c3b6e4b114ef1db70d2",
+      "settings": {
+        "complexity": "medium",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "0 3 15 * *"
+        },
+        "tags": [
+          "qa-full-sweep",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## File one surface-QA task per area",
+        "## File the roll-up",
+        "## Finish",
+        "## Inventory the user-facing surface",
+        "## Partition into bounded areas",
+        "## Pin the commit",
+        "## Rules and command surfaces"
+      ],
+      "digest": "bb1ec0f8b153f8b2aa9b5d2bb15e6b14438eff0bd4401f59909518b0e8fb1523",
+      "revision": "ac2652f1face16955b674966756eec46476f2a51",
       "settings": {
         "complexity": "medium",
         "dedupe": "skip_if_open",
@@ -5777,6 +6069,32 @@
       ],
       "digest": "eba5ba3d196851c1de0cbefd9f0564068a08efbd1e96579ece5e26c10f92bf53",
       "revision": "21290f9b1c7f2487c28e8b232b7f7736eebeafc3",
+      "settings": {
+        "complexity": "medium",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "0 3 15 * *"
+        },
+        "tags": [
+          "qa-full-sweep",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## File one surface-QA task per area",
+        "## File the roll-up",
+        "## Finish",
+        "## Inventory the user-facing surface",
+        "## Partition into bounded areas",
+        "## Pin the commit",
+        "## Rules and command surfaces"
+      ],
+      "digest": "fe12f73e9aa100464ea62e3ec488089c28410b5ff24158ad9375d2ad982afb7e",
+      "revision": "9315f74172eb34ce2e38c9fdba4aceaf95be45cb",
       "settings": {
         "complexity": "medium",
         "dedupe": "skip_if_open",

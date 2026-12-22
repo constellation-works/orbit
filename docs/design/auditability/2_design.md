@@ -4,7 +4,7 @@ type: design
 title: "Auditability — Design"
 owner: codex
 created_date: 2026-04-25
-updated_date: 2026-12-17
+updated_date: 2026-12-21
 last_validated: 2026-11-25
 status: Draft
 feature: auditability
@@ -49,8 +49,10 @@ registered CLI/MCP tools. The current implementation is
 (`crates/orbit-core/src/adapter/command/dispatch/execute/entry.rs`) becomes `subcommand: "run"` or `"run-mcp"`, setup and handler failures inside the boundary are
 audited, and `duration_ms` is at least `1`. The CLI RAII guard covers top-level command
 execution and suppresses its duplicate after Core records a tool row; paths such as `--dry-run` still produce a guard-side row after runtime bootstrap.
-Invalid JSON and other preflight or bootstrap failures occur before the guard exists
-and do not produce that row. Inside Core's dispatch boundary, registered-tool calls
+Invalid JSON and other preflight failures occur before the guard exists
+and do not produce that row. A command whose runtime does not open records its own row, by
+path in an existing `orbit.db`; beside a run's broker, or below a confined plugin backend, that
+row goes to the owning host as a report instead. Inside Core's dispatch boundary, registered-tool calls
 refused with `OrbitError::InvalidInput`, `OrbitError::InvalidInputDiagnostic`, or
 `OrbitError::UnknownWorkspaceSelector` persist `arguments_json` after secret redaction
 covering both values and property keys (`redact_all_json_with_keys`), falling back to a
@@ -64,6 +66,67 @@ tracing warning. A successful mutating call returns success with a structured
 instead of an error, because the audit seam cannot roll back a mutation already committed
 and a failure would invite a retry that duplicates it [ORB-16383]. When the tool itself
 fails, that domain error remains primary and no audit outcome replaces it. [ORB-20668]
+A call that may change something first reserves its audit record in `audit_reservations`
+under the same execution id, in its own committed transaction, and is refused with nothing
+changed when the reservation cannot be written (after one lock-busy retry). Completion inserts
+the row and deletes the reservation in one transaction; a failed completion leaves the
+reservation. An ended process proves neither that the change was made nor that it was not, so
+no outcome is ever recorded for a leftover reservation: `orbit gc audit --confirm` deletes one
+whose row exists and otherwise marks it unresolved (`unresolved_at`) once its process is known
+to have ended, and keeps it. `orbit audit stats` lists pending and unresolved reservations and
+`orbit doctor` counts them; nothing re-runs the call. Read-only calls, and global calls that
+only record an error already in hand, make no reservation, except that every call of a plugin
+that declares a rotatable secret does, because its backend may store a new one.
+While a reserved call runs, each commit it makes on its thread to `orbit.db`, the task registry
+or the recovery authority records an ordered step (`audit_steps`) in that commit's own
+transaction, in the database it changes, so an unresolved call shows which of its commits
+happened. A task's creation commits at its registration, so that step is in the registry.
+A task bundle write cannot share that transaction, so it records its step as
+`prepared` before it changes a file and names it, with the bundle's next write generation, in
+its `.pending-write.yaml` journal. It commits at the publication of a changed `task.yaml`,
+whose digest the journal records first, or else at the journal's durable move to `committed`;
+no commit is inferred from equal bytes. An artifact put is two writes: the artifact manifest's
+publication commits the first, so a failure of the `task.yaml` write after it leaves the
+artifacts committed and shown. Under the bundle's write lock the writer then stores the
+step's receipt, and only then removes the journal; the next writer settles a leftover journal
+the same way before it changes anything, and keeps a journal it cannot decide. Task deletion and
+an import's bundle replacement settle first too; import has no host store, so it refuses a
+journal that holds a step rather than drop it. The generation
+lives in `orbit.db`, which a task restore or import never replaces, so it is never reused.
+An effect the call starts outside these databases (merging, refreshing or closing a pull
+request, re-requesting checks, a tool call delivered to a remote owner, a worker run's start,
+a child process, a plugin tool's call to its backend, a cancelled run's branch push) is recorded as a `prepared` step in the
+reservation's `orbit.db` before it is attempted, with its target, and settled by its receipt
+when the attempt yields one; a step that cannot be written refuses the effect. A plugin call's
+receipt is its backend's answer or exit, and names any secret it stored; a backend stopped or
+disconnected before it answered yields none, except that a read is settled by whether a secret
+was stored. A started worker
+is named by its run id, and its own work stays under its run. An effect without a receipt stays
+`prepared`, and nothing is attempted again.
+The operator settles one with `orbit audit resolve`, which writes its one
+final row as the owner's finding, never as an observed outcome, and deletes the reservation in
+one transaction; a call still pending, or already settled differently, is refused. A completed
+call that has an effect without a receipt is settled by the same command, which marks its row
+with the finding; a completed call with no such effect is refused. Steps go with their row when
+it is pruned, in the registry and the authority as soon as `orbit.db` holds neither the call's
+reservation nor its row, and a row whose call still has a step without its receipt is kept,
+an effect's until the operator's finding is on the row
+([RB-01](../../runbooks/RB-01-audit-trail.md#audit-reservations)).
+A call brokered for an agent's run may carry the caller's key for it. The host claims the key
+with the call's reservation, in `audit_call_keys`, once per run and workspace, bound to the tool
+and the input. A repeat under the key never runs, and the run can read what became of a call
+whose answer it lost. A claimed worker's call carries the key on to the task's owner, which
+claims it in its own store under the worker's bound run; when the owner's reply is lost, the
+worker's host asks the owner what its claim records
+([agent call broker §4.3](../plugins/specs/agent-call-broker.md#43-protocol)).
+Inside an agent's run, beside the run's broker, the nested `orbit` opens its stores write-free
+and writes no row: each invocation it observed and the host did not run reaches the host as a
+report, which the host stores under its own identity for the run in `caller_reports`, apart
+from `audit_events`, once per run and caller key. A call that runs in the caller has no
+reservation; if its process ends first, nothing is reported. `audit_events` holds only rows
+Orbit recorded, so no reader of it sees a report; `orbit audit list --reported` lists them and
+the statistics count them on their own line
+([agent-call-broker §4.3, §4.4](../plugins/specs/agent-call-broker.md#43-protocol)).
 reconciled the documentation with this contract, current MCP correlation and sink-backed snapshots.
 
 Pipeline submission has a separate best-effort audit row for `pipeline.invoke`,
@@ -210,7 +273,7 @@ After [ORB-10519] / [Workflow alone creates shipment commits while dirty failure
 
 After [ORB-16768], the two repair commits Orbit makes on an agent's behalf follow the same `orbit[<model>]` name convention while keeping their role addresses, so GitHub squash `Co-authored-by` lines and rebase evidence still distinguish them from implementer commits (`agent@orbit.invalid`). A recovery repair committed through the shared host path (step failure or final recovery) is authored `orbit[<recovery model>] <orbit-recovery@orbit.local>`, with the model from the recovery activity's dispatched crew draw — never the implementer's model when the two differ. A reviewer repair is authored `orbit[<reviewer model>] <<family>-reviewer@orbit.local>` (for example `orbit[gpt-6.1-sol] <codex-reviewer@orbit.local>`), keeping [ORB-11333]'s reviewer/implementer separation. Conflict recovery uses the host's rebase continuation instead of this repair-commit path. The committer stays `orbit <orbit@orbit.local>` and the `Orbit-Recovery-*` trailers are unchanged. When the model is unknown, each falls back to its historical identity (`orbit-recovery`, `<family>-reviewer`).
 
-After [ORB-25009], one composer writes every Orbit commit and squash message to the [commit-message standard](../../config/12-delivery.md#the-commit-message-standard). Orbit identities use `orbit[<model>] <<role>@orbit.invalid>` when a model is resolved, or `orbit <<role>@orbit.invalid>` without a model (role `implementer`, `reviewer`, `recovery` or `orbit`). The workflow committer is always the model-free `orbit <orbit@orbit.invalid>`, even when the author has a resolved model ([ORB-37899] documented the model-free form and the always model-free committer). This supersedes the addresses above: no `@orbit.local` address is written. A reviewer repair committed under the older `orbit[<model>] <<family>-reviewer@orbit.local>` identity is still recognised as the reviewer's own. Squash merges always send Orbit's composed title and body, which fold every inner commit's registered trailers and authors into one final trailer block.
+After [ORB-25009], one composer writes every Orbit commit and squash message to the [commit-message standard](../../config/12-delivery.md#the-commit-message-standard). Orbit identities use `orbit[<model>] <<role>@orbit.invalid>` when a model is resolved, or `orbit <<role>@orbit.invalid>` without a model (role `implementer`, `reviewer`, `recovery` or `orbit`). Those `@orbit.invalid` addresses are defaults: `commit.implementer_email`, `commit.reviewer_email`, `commit.recovery_email` and `commit.committer_email` override them ([workflow identities](../../config/12-delivery.md#identities)). The workflow committer is always the model-free `orbit` identity at `commit.committer_email` (default `orbit <orbit@orbit.invalid>`), even when the author has a resolved model ([ORB-37899] documented the model-free form and the always model-free committer). This supersedes the addresses above: no `@orbit.local` address is written by default. A reviewer repair committed under the older `orbit[<model>] <<family>-reviewer@orbit.local>` identity is still recognised as the reviewer's own. Squash merges always send Orbit's composed title and body, which fold every inner commit's registered trailers and authors into one final trailer block.
 
 The requirement is not to collapse every field into one value. It is that a reviewer can follow task state, command rows, run envelopes, provider/tool traces, and metrics back to a concrete human or agent family. A unified identity glossary and query join story remain open.
 
@@ -228,7 +291,7 @@ The core audit app builds the denials report from SQLite audit rows and v2 envel
 
 V2 traces are exposed separately: `orbit run events` prints chronological envelopes, `orbit run trace` renders the parent tree, and `orbit run logs` extracts CLI stdout/stderr blobs. `orbit run history` and `orbit run show` expose job-run state rather than the full envelope stream. Dashboard metrics and cost surfaces read invocation records; they summarize cost and usage, not transcript structure. The dedicated metrics CLI is retired.
 
-After [ORB-10337], `POST /api/metrics/invocations` accepts the existing `InvocationInsertParams` shape and writes directly to the invocation store, with no additional schema. Worker bridges use the worker run id as `job_run_id`, pass every task id from run coupling, and preserve the provider's exact model string and input/cache-read/cache-create/output token splits. Each post creates one invocation row, so multiple worker runs coupled to one task remain independently queryable and contribute separately to task and agent aggregates. Like every dashboard mutation, ingestion requires an `Origin` header for `http://localhost` or `http://127.0.0.1`.
+After [ORB-10337], `POST /api/metrics/invocations` accepts the existing `InvocationInsertParams` shape and writes directly to the invocation store, with no additional schema. Worker bridges use the worker run id as `job_run_id`, pass every task id from run coupling, and preserve the provider's exact model string and input/cache-read/cache-create/output token splits. Each post creates one invocation row, so multiple worker runs coupled to one task remain independently queryable and contribute separately to task and agent aggregates. Like every dashboard mutation, ingestion requires an `Origin` header for `http://localhost` or `http://127.0.0.1`, and a [press token](../operator-act/specs/press-binding.md#the-rule).
 
 After [ORB-10338] (see [Derive invocation cost at query time from a versioned price table](./4_decisions.md#derive-invocation-cost-at-query-time-from-a-versioned-price-table)), `InvocationInsertParams.trace` carries an optional `provider_cost_usd` — the provider's own reported total, persisted verbatim in a new `invocations.provider_cost_usd` column for Daniel's monthly manual reconciliation. `InvocationRecord` also exposes `derived_cost_usd`, computed at read time (not stored) by `orbit_common::model::pricing::derive_cost_usd` from the row's model, timestamp, and token splits against a versioned price table shipped as `crates/orbit-common/assets/model_prices.yaml` — rows keyed by exact model string plus an `effective_from`/`effective_until` range, loaded once behind a `OnceLock`. Adding or correcting a rate is a YAML edit; no Rust change and no backfill are needed, and existing rows re-price automatically the next time they are read. `derived_cost_usd` is `None` whenever no price row covers the model/date, and it never overwrites `provider_cost_usd`.
 

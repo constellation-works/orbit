@@ -39,13 +39,17 @@ use serde_json::json;
 use std::collections::BTreeSet;
 
 use super::ResidentEffectiveAuthority;
-use super::cycle::live_cycle_from_history;
+use super::cycle::{cycle_lease_holds, live_cycle_from_history};
 use super::wake::{
     CONDITION_BASELINE_EVENT, ConditionBaseline, ResidentTaskWakeItem, ResidentWakeItemKey,
     ResidentWakeObservation, settled_decisions,
 };
 use super::would_wake::{ConditionWakeBrief, QualifyingAttention};
+use crate::app::notice::list_notices;
 use crate::app::notice::{NoticeListFilter, NoticeStatusFilter};
+use crate::app::run::RunOwnerLiveness;
+use crate::app::run::run_owner_liveness;
+use crate::app::run::show_job_run;
 use crate::app::task;
 use crate::runtime::Base;
 use crate::runtime::Run;
@@ -61,6 +65,19 @@ const STALLED_INCOMPLETE_RUN: usize = 3;
 pub(crate) struct StartedCycle {
     pub(crate) live: ResidentLiveCycle,
     pub(crate) at: DateTime<Utc>,
+    /// When a later `Cleared` or replacement `Started` closed the cycle,
+    /// clamped to `live.expires_at`.
+    pub(crate) ended_at: Option<DateTime<Utc>>,
+}
+
+impl StartedCycle {
+    /// End of this cycle's active interval: its clear or replacement time when
+    /// earlier than `live.expires_at`, otherwise `live.expires_at`.
+    pub(crate) fn active_until(&self) -> DateTime<Utc> {
+        self.ended_at.map_or(self.live.expires_at, |ended| {
+            ended.min(self.live.expires_at)
+        })
+    }
 }
 
 /// Whether a mandate is due, and the facts the cycle steps reuse.
@@ -156,7 +173,7 @@ pub(super) fn resident_notices(
 ) -> Result<Vec<Notice>, OrbitError> {
     let mut workspaces: BTreeSet<String> = mandate.workspaces.iter().cloned().collect();
     workspaces.insert(rt.base().workspace_id()?);
-    let listing = crate::app::notice::list_notices(
+    let listing = list_notices(
         rt,
         &NoticeListFilter {
             status: NoticeStatusFilter::All,
@@ -382,13 +399,13 @@ pub(crate) fn resident_cycle_dead(
     live: &ResidentLiveCycle,
     now: DateTime<Utc>,
 ) -> Result<bool, OrbitError> {
-    if live.expires_at <= now {
+    if !cycle_lease_holds(live, now) {
         return Ok(true);
     }
-    match crate::app::run::show_job_run(rt, &live.run_id) {
-        Ok(run) => Ok(run.state.is_terminal()
-            && crate::app::run::run_owner_liveness(&run)
-                == crate::app::run::RunOwnerLiveness::Stopped),
+    match show_job_run(rt, &live.run_id) {
+        Ok(run) => {
+            Ok(run.state.is_terminal() && run_owner_liveness(&run) == RunOwnerLiveness::Stopped)
+        }
         Err(OrbitError::NotFound {
             kind: NotFoundKind::JobRun,
             ..
@@ -446,19 +463,6 @@ pub(crate) fn resident_due(
         ResidentWakeItemKey::Assignment,
         settled_decisions(&task::get_task_decision_requests(rt, &task.id)?),
     );
-    if let Some(seat) = &mandate.seat {
-        let addressed = super::ConsensusReader(rt).addressed(seat, now)?;
-        if !addressed.is_empty() {
-            let requests: Vec<_> = addressed
-                .iter()
-                .map(|item| (&item.request.id, item.term))
-                .collect();
-            wake_observation.insert(
-                ResidentWakeItemKey::AddressedDecisions(seat.clone()),
-                digest_of(&json!(requests)),
-            );
-        }
-    }
     if let (Some(seat), Some(previous)) = (&mandate.seat, previous) {
         let answers: Vec<_> = previous
             .requests
@@ -641,15 +645,31 @@ pub(crate) fn resident_due(
     })
 }
 
-/// Every cycle start the history records, oldest first.
+/// Every cycle start the history records, oldest first, with its end time
+/// when a later `Cleared` or replacement `Started` closed its live interval.
 pub(crate) fn started_cycles(history: &[TaskHistoryEntry]) -> Vec<StartedCycle> {
-    history
-        .iter()
-        .filter_map(|entry| match ResidentCycleChange::from_entry(entry)? {
-            Ok(ResidentCycleChange::Started(live)) => Some(StartedCycle { live, at: entry.at }),
-            Ok(ResidentCycleChange::Cleared) | Err(_) => None,
-        })
-        .collect()
+    let mut cycles: Vec<StartedCycle> = Vec::new();
+    for entry in history {
+        match ResidentCycleChange::from_entry(entry) {
+            Some(Ok(ResidentCycleChange::Started(live))) => {
+                if let Some(previous) = cycles.last_mut().filter(|cycle| cycle.ended_at.is_none()) {
+                    previous.ended_at = Some(entry.at.min(previous.live.expires_at));
+                }
+                cycles.push(StartedCycle {
+                    live,
+                    at: entry.at,
+                    ended_at: None,
+                });
+            }
+            Some(Ok(ResidentCycleChange::Cleared)) => {
+                if let Some(previous) = cycles.last_mut().filter(|cycle| cycle.ended_at.is_none()) {
+                    previous.ended_at = Some(entry.at.min(previous.live.expires_at));
+                }
+            }
+            None | Some(Err(_)) => {}
+        }
+    }
+    cycles
 }
 
 /// Use explicit launch records for new cycles; older cycles retain their
@@ -884,8 +904,9 @@ fn digest_of(value: &serde_json::Value) -> String {
 }
 
 /// Comments a cycle reacts to: everything but the resident's own
-/// checkpoints and requests, and, while a cycle was live, only what a human
-/// wrote (an agent's comments inside a cycle are the cycle's own work).
+/// checkpoints and requests, and, while a cycle was live (until it cleared,
+/// was replaced, or its lease expired), only what a human wrote (an agent's
+/// comments inside a live cycle are the cycle's own work).
 fn wake_comments(comments: &[TaskComment], cycles: &[StartedCycle]) -> Vec<serde_json::Value> {
     comments
         .iter()
@@ -898,7 +919,7 @@ fn wake_comments(comments: &[TaskComment], cycles: &[StartedCycle]) -> Vec<serde
             comment.by.starts_with("human")
                 || !cycles
                     .iter()
-                    .any(|cycle| comment.at >= cycle.at && comment.at <= cycle.live.expires_at)
+                    .any(|cycle| comment.at >= cycle.at && comment.at <= cycle.active_until())
         })
         .map(|comment| {
             json!([

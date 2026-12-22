@@ -8,12 +8,13 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use crate::context::VcsEnvironment;
-use crate::executor::automation::vcs::completion_deadline::Deadline;
+use crate::executor::automation::vcs::operations::completion_deadline::Deadline;
 use crate::executor::automation::vcs::operations::dependency_record;
 use crate::executor::automation::vcs::operations::input::{number, required_string, same, text};
 use crate::executor::automation::vcs::operations::prerequisite::{
     self, api, complete_list, unreadable,
 };
+use crate::executor::automation::vcs::operations::read_cache::contents_endpoint;
 use crate::executor::automation::vcs::operations::{DEFAULT_TIMEOUT_MS, recovery_log};
 
 /// A plan is evidence, not authority: the host must reserve it before sending.
@@ -236,7 +237,7 @@ pub(in crate::executor::automation::vcs::operations) fn ci_rerun_plan(
         process_env,
         deadline,
         workspace,
-        &format!("repos/{{owner}}/{{repo}}/contents/{path}?ref={accepted}"),
+        &contents_endpoint(&path, accepted),
     )?;
     same(
         &trusted["type"],
@@ -527,7 +528,7 @@ pub(in crate::executor::automation::vcs::operations) fn ci_rerun_failed(
     let deadline = input
         .get("prerequisite")
         .or_else(|| input.get("plan"))
-        .map(|_| crate::executor::automation::vcs::completion_deadline::Deadline::from_input(input))
+        .map(|_| Deadline::from_input(input))
         .transpose()?;
     if let Some(deadline) = deadline {
         deadline.remaining()?;

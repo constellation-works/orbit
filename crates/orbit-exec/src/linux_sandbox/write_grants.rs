@@ -1,5 +1,5 @@
 use orbit_common::OrbitError;
-use orbit_types::policy::{ResolvedFsProfile, compile_glob_regex};
+use orbit_types::policy::{ResolvedFsProfile, compile_glob_regex, render_glob_path};
 use regex::Regex;
 use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
@@ -151,24 +151,54 @@ pub fn prepare_linux_bwrap_write_grants(
 /// Explain a path against the effective profile's write rules: `None` when the
 /// path is granted, otherwise the deny that shadows it and the exception that
 /// would be needed. This is what turns an EROFS into an attributable refusal.
+///
+/// The exception is offered only when an exact rule can name the path alone;
+/// otherwise the refusal says why none can.
 pub fn linux_bwrap_write_grant_diagnostic(
     profile: &ResolvedFsProfile,
     path: &Path,
 ) -> Result<Option<String>, OrbitError> {
+    let named = unambiguous_path(path);
     match CompiledModifyRules::compile(profile)?.deciding_rule(path) {
         Some(rule) if !rule.starts_with('!') => Ok(None),
-        Some(denied) => Ok(Some(format!(
-            "`{}` is not writable inside the sandbox: denyModify rule `{}` shadows it and no later narrow re-allow grants it; add an exception such as `{}` to the effective policy",
-            path.display(),
-            denied,
-            render_glob_path(path)
-        ))),
+        Some(denied) => {
+            let advice = match exact_exception_rule(path) {
+                Ok(rule) => format!("add an exception such as `{rule}` to the effective policy"),
+                Err(reason) => format!("no exact exception can name it, because {reason}"),
+            };
+            Ok(Some(format!(
+                "{named} is not writable inside the sandbox: denyModify rule `{denied}` shadows it and no later narrow re-allow grants it; {advice}"
+            )))
+        }
         None => Ok(Some(format!(
-            "`{}` is not writable inside the sandbox: no modify rule in fsProfile `{}` grants it",
-            path.display(),
+            "{named} is not writable inside the sandbox: no modify rule in fsProfile `{}` grants it",
             profile.name
         ))),
     }
+}
+
+/// `path` as a refusal names it: as written when it is UTF-8 text, otherwise
+/// quoted with each byte that is not text escaped, so it is never confused
+/// with a name spelled with U+FFFD.
+fn unambiguous_path(path: &Path) -> String {
+    match path.to_str() {
+        Some(text) => format!("`{text}`"),
+        None => format!("{path:?}"),
+    }
+}
+
+/// The exact rule that names `path` and nothing else, or why no rule can.
+fn exact_exception_rule(path: &Path) -> Result<&str, &'static str> {
+    let Some(text) = path.to_str() else {
+        return Err("a rule cannot spell a byte that is not UTF-8 text");
+    };
+    if text.contains('\\') {
+        return Err("rule normalization reads a backslash as `/`, naming a different path");
+    }
+    if text.contains(['*', '?']) {
+        return Err("a rule reads `*` and `?` as wildcards, which would name other paths too");
+    }
+    Ok(text)
 }
 
 /// Returns `Ok(true)` when this call created the anchor. Records an
@@ -403,8 +433,4 @@ pub(super) fn compile_rule_regex(rule: &str) -> Result<Regex, OrbitError> {
             "invalid linux-bwrap filesystem glob `{body}`: {error}"
         ))
     })
-}
-
-pub(super) fn render_glob_path(path: &Path) -> String {
-    path.to_string_lossy().replace('\\', "/")
 }

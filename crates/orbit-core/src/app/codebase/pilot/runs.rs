@@ -12,8 +12,12 @@ use std::collections::{BTreeSet, HashMap};
 
 use super::inputs::pilot_steps;
 use super::wire::PilotRunStateView;
+use crate::app::run::get_job_run_backend;
+use crate::app::run::read_run_state_json;
+use crate::app::run::read_run_state_jsons;
 use crate::runtime::Host;
 use crate::runtime::Stored;
+use crate::unit::distributed::pilot_run_crew_from_draws;
 
 /// The most invocation records one run's identity read accepts; at the
 /// limit the read may be truncated, which cannot establish an identity.
@@ -115,7 +119,7 @@ impl RunRecord {
         let mut slot = self.state.borrow_mut();
         if slot.is_none() {
             *slot = Some(
-                crate::app::run::read_run_state_json(runtime, &self.run.run_id)
+                read_run_state_json(runtime, &self.run.run_id)
                     .ok()
                     .flatten()
                     .and_then(|raw| serde_json::from_str(&raw).ok()),
@@ -221,16 +225,14 @@ impl PilotRuns {
         };
         let runs = ids
             .into_iter()
-            .filter_map(
-                |id| match crate::app::run::get_job_run_backend(runtime.stored(), id) {
-                    Ok(Some(run)) if run.job_id == TASK_PILOT_PIPELINE_JOB => Some(run),
-                    Ok(_) => None,
-                    Err(error) => {
-                        tracing::warn!(run_id = id, %error, "pilot identity: run unreadable");
-                        None
-                    }
-                },
-            )
+            .filter_map(|id| match get_job_run_backend(runtime.stored(), id) {
+                Ok(Some(run)) if run.job_id == TASK_PILOT_PIPELINE_JOB => Some(run),
+                Ok(_) => None,
+                Err(error) => {
+                    tracing::warn!(run_id = id, %error, "pilot identity: run unreadable");
+                    None
+                }
+            })
             .collect();
         Self::from_runs(runtime, runs)
     }
@@ -305,7 +307,7 @@ impl PilotRuns {
             let mut loaded = Vec::new();
             for chunk in part.chunks(CHUNK) {
                 let ids: Vec<String> = chunk.iter().map(|(_, run_id)| run_id.clone()).collect();
-                let Ok(mut texts) = crate::app::run::read_run_state_jsons(runtime, &ids) else {
+                let Ok(mut texts) = read_run_state_jsons(runtime, &ids) else {
                     continue;
                 };
                 for (index, run_id) in chunk {
@@ -438,11 +440,8 @@ impl PilotRuns {
                             .clone()
                     })
                     .or_else(|| {
-                        state.and_then(|state| {
-                            crate::unit::distributed::pilot_run_crew_from_draws(
-                                &state.activity_crew_draws,
-                            )
-                        })
+                        state
+                            .and_then(|state| pilot_run_crew_from_draws(&state.activity_crew_draws))
                     });
                 (run.activity_id, run.model) =
                     record.invocation_for_pilot_receipt(runtime, &self.steps, &producing, task_id);

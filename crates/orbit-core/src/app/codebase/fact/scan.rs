@@ -11,20 +11,26 @@ use std::collections::BTreeMap;
 use super::block_cause::failed_claim_settlements;
 use super::lock_denial::{lock_denial, requester_identities};
 use super::types::{Anchor, Block};
+use crate::app::codebase::landed::Landed;
+use crate::app::codebase::landed::Scanner;
+use crate::app::codebase::pilot::PilotInputs;
+use crate::app::codebase::pilot::inputs;
 use crate::app::codebase::regression::{PendingLink, RegressionLink};
+use crate::app::codebase::section::Params;
+use crate::app::codebase::stored::StoredFacts;
 use crate::app::task;
 use crate::runtime::Run;
 use crate::runtime::Stored;
 
 #[derive(Debug, Clone)]
 pub(in crate::app::codebase) struct TaskFacts {
-    pub(in crate::app::codebase) landed: Option<crate::app::codebase::landed::Landed>,
+    pub(in crate::app::codebase) landed: Option<Landed>,
     /// Landing receipt time, else done time: admits delivery fallback and
     /// places unavailable deliveries in the same window.
     pub(in crate::app::codebase) delivery_at: Option<DateTime<Utc>>,
     /// For a landed task, what its task-pilot receipts record; attributed to
     /// a pilot run only when the pilots scorecard reads it.
-    pub(in crate::app::codebase) pilot: Option<crate::app::codebase::pilot::PilotInputs>,
+    pub(in crate::app::codebase) pilot: Option<PilotInputs>,
     /// Tagged `no-diff-expected`: the task was not meant to change files.
     pub(in crate::app::codebase) no_diff: bool,
     pub(in crate::app::codebase) id: String,
@@ -49,7 +55,7 @@ pub(in crate::app::codebase) struct TaskFacts {
     pub(in crate::app::codebase) blocks: Vec<Block>,
     /// The `regression_from` links that target this task, one per
     /// regression task, by its ID.
-    pub(in crate::app::codebase) regressions: Vec<crate::app::codebase::regression::RegressionLink>,
+    pub(in crate::app::codebase) regressions: Vec<RegressionLink>,
     /// Backlog eligibility after each status event, in chronological order.
     pub(in crate::app::codebase) backlog_changes: Vec<(DateTime<Utc>, bool)>,
 }
@@ -111,8 +117,7 @@ pub(in crate::app::codebase) struct LockDenial {
     /// The files the request conflicted on.
     pub(in crate::app::codebase) files: Vec<Anchor>,
     /// Each conflicting file and a holder of it: the task whose context lock
-    /// held it, each task the holding reservation named, or the hard lease
-    /// by its id.
+    /// held it, or each task the holding reservation named.
     pub(in crate::app::codebase) holders: Vec<(Anchor, String)>,
 }
 
@@ -139,7 +144,7 @@ pub struct CodebaseFacts {
 /// stamp and settlements match, and computed and stored otherwise.
 pub(in crate::app::codebase) fn scan(
     runtime: &Run,
-    delivery_window: Option<&crate::app::codebase::section::Params>,
+    delivery_window: Option<&Params>,
     include_landed: bool,
     listed: Option<(Vec<Task>, BTreeMap<String, String>)>,
 ) -> Result<CodebaseFacts, OrbitError> {
@@ -155,26 +160,9 @@ pub(in crate::app::codebase) fn scan(
 
     let settlements = failed_claim_settlements(runtime.stored());
     let task_ids: Vec<String> = tasks.iter().map(|task| task.id.clone()).collect();
-    let mut stored =
-        crate::app::codebase::stored::StoredFacts::load(runtime.stored(), &task_ids, stamps);
+    let mut stored = StoredFacts::load(runtime.stored(), &task_ids, stamps);
     let mut facts = Vec::with_capacity(tasks.len());
-    let mut landed_scan =
-        include_landed.then(|| crate::app::codebase::landed::Scanner::new(runtime.base()));
-    let notice_bases: std::collections::BTreeSet<_> = if include_landed {
-        runtime
-            .stored()
-            .stores()
-            .task_reservations()
-            .inspect_active_leases(
-                &runtime.base().paths().orbit_dir.to_string_lossy(),
-                Some(&runtime.base().workspace_id()?),
-            )?
-            .into_iter()
-            .filter_map(|lease| lease.base_branch)
-            .collect()
-    } else {
-        Default::default()
-    };
+    let mut landed_scan = include_landed.then(|| Scanner::new(runtime.base()));
     for task in tasks {
         let id = task.id.to_string();
         let task_settlements = settlements.get(&id).map(Vec::as_slice).unwrap_or_default();
@@ -213,40 +201,12 @@ pub(in crate::app::codebase) fn scan(
                     entry.facts.landed_paths = scanner.changed_paths(&commit);
                     entry.dirty |= entry.facts.landed_paths.is_some();
                 }
-                Some(crate::app::codebase::landed::Landed {
+                Some(Landed {
                     at,
                     commit,
                     paths: entry.facts.landed_paths.clone()?,
                 })
             });
-        if let (Some(landed), Some(scanner)) = (&landed, &landed_scan) {
-            for base in &notice_bases {
-                if scanner.base_contains(base, &landed.commit) {
-                    let landing = orbit_store::contract::LeaseLandedNoticeParams {
-                        workspace_id: runtime.base().workspace_id()?,
-                        workspace_orbit_dir: runtime
-                            .base()
-                            .paths()
-                            .orbit_dir
-                            .to_string_lossy()
-                            .into_owned(),
-                        commit: landed.commit.clone(),
-                        task_id: id.clone(),
-                        base_branch: base.clone(),
-                        landed_at: landed.at.to_rfc3339(),
-                        paths: landed
-                            .paths
-                            .iter()
-                            .map(|path| format!("file:{path}"))
-                            .collect(),
-                    };
-                    runtime
-                        .stored()
-                        .sqlite_store()?
-                        .write(|tx| tx.lease_notice().put_landed(&landing))?;
-                }
-            }
-        }
         let no_diff = is_no_diff_expected(&task.tags);
         let pilot = (landed.is_some() && !no_diff)
             .then(|| {
@@ -255,9 +215,7 @@ pub(in crate::app::codebase) fn scan(
                 if entry.facts.receipt.is_some() {
                     entry.facts.pilot.clone()
                 } else {
-                    crate::app::codebase::pilot::inputs(runtime.stored(), &id)
-                        .ok()
-                        .flatten()
+                    inputs(runtime.stored(), &id).ok().flatten()
                 }
             })
             .flatten();

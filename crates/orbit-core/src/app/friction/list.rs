@@ -11,18 +11,23 @@ use serde_json::{Value, json};
 use super::record::parse_status;
 use crate::app::search::whitespace_query_note;
 use crate::runtime::Stored;
+use crate::runtime::stored::friction::WorkspaceFrictions;
+use crate::unit::friction::ReadOptions;
 use crate::unit::friction::identify;
 use crate::unit::friction::record_to_json;
+use crate::unit::friction::render_applicability;
+use crate::unit::friction::shared_record_json;
+use crate::unit::friction::workspace_names;
 
 type DateBounds = (Option<DateTime<Utc>>, Option<DateTime<Utc>>);
 
 pub(super) fn list(
     runtime: &Stored,
-    store: &crate::runtime::stored::friction::WorkspaceFrictions,
+    store: &WorkspaceFrictions,
     input: &OperationInput,
     hub_granted: bool,
 ) -> Result<Value, OrbitError> {
-    let options = crate::unit::friction::ReadOptions::parse(input)?;
+    let options = ReadOptions::parse(input)?;
     list_in(runtime, store, input, &options, hub_granted)
 }
 
@@ -30,9 +35,9 @@ pub(super) fn list(
 /// SQLite decides which rows exist before any body is decoded.
 fn list_in(
     runtime: &crate::runtime::Stored,
-    store: &crate::runtime::stored::friction::WorkspaceFrictions,
+    store: &WorkspaceFrictions,
     input: &OperationInput,
-    options: &crate::unit::friction::ReadOptions,
+    options: &ReadOptions,
     hub_granted: bool,
 ) -> Result<Value, OrbitError> {
     let response_mode = input.optional_string("response_mode")?;
@@ -83,10 +88,10 @@ fn list_in(
             .read()?
             .friction()
             .list_visible(&scope.origins.keys().cloned().collect::<Vec<_>>(), &read)?;
-        let names = crate::unit::friction::workspace_names(runtime);
+        let names = workspace_names(runtime);
         let records = records
             .into_iter()
-            .map(|row| crate::unit::friction::shared_record_json(row, &scope.origins, &names))
+            .map(|row| shared_record_json(row, &scope.origins, &names))
             .collect::<Result<Vec<_>, OrbitError>>()?;
         // The bare array has no place to say a partition is missing, so it
         // refuses rather than pass a partial page off as the whole one.
@@ -112,7 +117,7 @@ fn list_in(
         .iter()
         .any(|row| !row.applicable_workspace_ids.is_empty())
     {
-        crate::unit::friction::workspace_names(runtime)
+        workspace_names(runtime)
     } else {
         Default::default()
     };
@@ -126,7 +131,7 @@ fn list_in(
                 store.workspace_id(),
                 canonical_id.as_deref(),
             );
-            crate::unit::friction::render_applicability(&mut value, &targets, &names);
+            render_applicability(&mut value, &targets, &names);
             Ok(value)
         })
         .collect::<Result<Vec<_>, OrbitError>>()?;

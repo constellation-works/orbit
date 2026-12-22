@@ -1,5 +1,8 @@
 //! Git safety shared by fixtures that publish to disposable bare repositories.
 
+use orbit_common::{Env, OrbitError};
+use orbit_engine::{ExecutionSettings, git};
+use orbit_exec::git::Outcome;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -12,6 +15,19 @@ pub(super) const ISOLATED_GIT_CONFIG: &str = concat!(
     "[protocol]\n\tallow = never\n[protocol \"file\"]\n\tallow = always\n",
     "[maintenance]\n\tautoDetach = false\n[gc]\n\tautoDetach = false\n",
 );
+
+/// Only fixtures exercising local owner delivery opt into this adapter.
+pub(crate) struct LocalIntegration;
+
+impl git::Integrator for LocalIntegration {
+    fn integrate(
+        &self,
+        request: git::IntegrationRequest<'_>,
+    ) -> Result<Outcome<String>, OrbitError> {
+        let settings = ExecutionSettings::resolve(&Env::capture());
+        request.execute(settings.delivery_environment())
+    }
+}
 
 /// Copy a pristine family fixture, keeping independent files and Git objects.
 /// Only repository configuration embeds the template's disposable root.
@@ -55,8 +71,10 @@ pub(super) fn copy_template(source: &Path, destination: &Path) {
 }
 
 pub(super) fn configure_child(command: &mut Command, home: &Path, sandbox: &Path) {
-    // Engine VCS children clear GIT_* variables but retain HOME. Both layers
-    // must enforce the policy, including calls through the real provider.
+    // Engine VCS children drop GIT_DIR and GIT_CONFIG* (keeping an exact
+    // GIT_CONFIG_NOSYSTEM=1), keep other GIT_* variables and retain HOME. Both
+    // layers must enforce the policy, including calls through the real
+    // provider.
     fs::write(home.join(".gitconfig"), ISOLATED_GIT_CONFIG).unwrap();
     command
         .env("GIT_ALLOW_PROTOCOL", "file")
@@ -72,7 +90,7 @@ pub(super) fn configure_child(command: &mut Command, home: &Path, sandbox: &Path
 /// rejects it. Put the Linux home on `/dev/shm`, outside the checkout, when it
 /// is writable; the mask enforcement itself stays untouched. Any other host
 /// keeps the home inside the fixture's own disposable root.
-fn isolated_home(sandbox: &Path) -> tempfile::TempDir {
+pub(super) fn isolated_home(sandbox: &Path) -> tempfile::TempDir {
     #[cfg(target_os = "linux")]
     if let Ok(home) = tempfile::Builder::new()
         .prefix("ohome")

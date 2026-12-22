@@ -11,12 +11,23 @@ use super::{DiskSample, HostCpuTickHistory, HostResourceProbe, HostResourceSampl
 #[cfg(any(target_os = "macos", test))]
 pub(super) const CPU_BASELINE_WINDOW: std::time::Duration = std::time::Duration::from_millis(1100);
 
+#[cfg(test)]
+pub(super) trait CpuTickSeam: Send + Sync {
+    fn read_ticks(&self) -> Option<CpuTickSample>;
+    fn wait(&self, duration: std::time::Duration);
+    fn wall_now(&self) -> chrono::DateTime<chrono::Utc>;
+    fn before_history_hint_read(&self) {}
+    fn after_history_hint_read(&self) {}
+}
+
 pub(super) struct NativeProbe {
     cache: Mutex<Option<NativeCache>>,
     now: Arc<dyn Fn() -> Instant + Send + Sync>,
     proc_root: PathBuf,
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", test))]
     cpu_ticks: Mutex<HostCpuTickHistory>,
+    #[cfg(test)]
+    cpu_tick_seam: Option<Arc<dyn CpuTickSeam>>,
 }
 
 impl NativeProbe {
@@ -25,9 +36,27 @@ impl NativeProbe {
             cache: Mutex::new(None),
             now,
             proc_root: PathBuf::from("/proc"),
-            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            #[cfg(any(target_os = "macos", target_os = "linux", test))]
             cpu_ticks: Mutex::new(HostCpuTickHistory::default()),
+            #[cfg(test)]
+            cpu_tick_seam: None,
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn with_cpu_tick_seam(
+        now: Arc<dyn Fn() -> Instant + Send + Sync>,
+        seam: Arc<dyn CpuTickSeam>,
+    ) -> Self {
+        Self {
+            cpu_tick_seam: Some(seam),
+            ..Self::with_clock(now)
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn cpu_ticks_is_locked(&self) -> bool {
+        self.cpu_ticks.try_lock().is_err()
     }
 }
 
@@ -44,51 +73,104 @@ impl NativeProbe {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
+impl NativeProbe {
+    fn prepare_cpu_ticks(
+        &self,
+        history_hint: &dyn Fn() -> HostCpuTickHistory,
+        measure: impl FnOnce(&mut HostCpuTickHistory),
+        now: impl Fn() -> chrono::DateTime<chrono::Utc>,
+    ) {
+        if self.cached_sample_at(&[]).is_some() {
+            return;
+        }
+        let mut history = self
+            .cpu_ticks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        // Read the cutoff after observing the shared hint so a valid hint
+        // published during the read is not rejected as future-dated.
+        let hint = history_hint();
+        history.adopt_newer_at(hint, now());
+        measure(&mut history);
+        // A concurrent preparation or sample may already have advanced the
+        // local history. Acquire the publication lock before reading the cutoff
+        // so a valid newer incumbent is never misclassified as future-dated and
+        // overwritten, while genuinely future-dated history still cannot block
+        // a freshly measured window.
+        let mut local = self
+            .cpu_ticks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        local.adopt_newer_at(history, now());
+    }
+
+    fn measure_cpu_ticks(&self, history: &mut HostCpuTickHistory) {
+        #[cfg(test)]
+        if let Some(seam) = &self.cpu_tick_seam {
+            history.measure(|| seam.read_ticks(), |duration| seam.wait(duration));
+            #[cfg(target_os = "macos")]
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        with_mach_host(|host| {
+            history.measure(|| read_mach_ticks(host), std::thread::sleep);
+        });
+    }
+
+    fn cpu_wall_now(&self) -> chrono::DateTime<chrono::Utc> {
+        #[cfg(test)]
+        if let Some(seam) = &self.cpu_tick_seam {
+            return seam.wall_now();
+        }
+        chrono::Utc::now()
+    }
+
+    fn cpu_percent_with(
+        &self,
+        history: &mut HostCpuTickHistory,
+        read_ticks: impl FnOnce() -> Option<CpuTickSample>,
+    ) -> Option<f64> {
+        // Hold `cpu_ticks` across the tick read so a concurrent preparation
+        // cannot publish a newer window between reading `current` and
+        // observing it.
+        let mut local = self
+            .cpu_ticks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let current = read_ticks();
+        if let Some(current) = current.as_ref() {
+            local.adopt_newer_at(history.clone(), current.sampled_at);
+        }
+        let percent = local.observe(current);
+        *history = local.clone();
+        percent
+    }
+}
+
 #[cfg(target_os = "linux")]
 impl NativeProbe {
     fn cpu_memory(
         &self,
         history: &mut HostCpuTickHistory,
     ) -> (Option<f64>, Option<f64>, Option<f64>) {
-        fn read(path: &Path) -> Option<String> {
-            use std::io::Read;
-            let mut data = String::new();
-            std::fs::File::open(path)
-                .ok()?
-                .take(65536)
-                .read_to_string(&mut data)
-                .ok()?;
-            Some(data)
+        #[cfg(test)]
+        if let Some(seam) = &self.cpu_tick_seam {
+            let cpu = self.cpu_percent_with(history, || seam.read_ticks());
+            return (cpu, cpu, None);
         }
-        let cpu = read(&self.proc_root.join("loadavg")).and_then(|data| {
-            let load: f64 = data.split_whitespace().next()?.parse().ok()?;
-            // SAFETY: sysconf with this constant has no pointer arguments. Use
-            // all online host CPUs, not the caller's affinity/cgroup budget.
-            let cores = unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) };
-            (cores > 0 && load.is_finite() && load >= 0.0).then(|| 100.0 * load / cores as f64)
-        });
-        let memory = read(&self.proc_root.join("meminfo")).and_then(|data| {
-            let mut total = None;
-            let mut available = None;
-            for line in data.lines() {
-                let mut parts = line.split_whitespace();
-                let key = parts.next()?;
-                if key == "MemTotal:" || key == "MemAvailable:" {
-                    let value = parts.next()?.parse::<u64>().ok()?;
-                    if parts.next() != Some("kB") {
-                        return None;
-                    }
-                    if key == "MemTotal:" {
-                        total = Some(value);
-                    } else {
-                        available = Some(value);
-                    }
-                }
-            }
-            let (total, available) = (total?, available?);
-            (total > 0 && available <= total)
-                .then(|| 100.0 * (total - available) as f64 / total as f64)
-        });
+        let cpu =
+            super::usage::read_proc(&self.proc_root.join("loadavg"), 65536).and_then(|data| {
+                let load: f64 = data.split_whitespace().next()?.parse().ok()?;
+                // SAFETY: sysconf with this constant has no pointer arguments. Use
+                // all online host CPUs, not the caller's affinity/cgroup budget.
+                let cores = unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) };
+                (cores > 0 && load.is_finite() && load >= 0.0).then(|| 100.0 * load / cores as f64)
+            });
+        let memory = super::usage::read_proc(&self.proc_root.join("meminfo"), 65536)
+            .and_then(|data| super::usage::parse_meminfo(&data))
+            .map(|(used, total)| 100.0 * used as f64 / total as f64);
         let mut local = self
             .cpu_ticks
             .lock()
@@ -130,6 +212,11 @@ impl NativeProbe {
         &self,
         history: &mut HostCpuTickHistory,
     ) -> (Option<f64>, Option<f64>, Option<f64>) {
+        #[cfg(test)]
+        if let Some(seam) = &self.cpu_tick_seam {
+            let cpu = self.cpu_percent_with(history, || seam.read_ticks());
+            return (cpu, cpu, None);
+        }
         with_mach_host(|host| {
             let cpu = self.cpu_percent(host, history);
             let memory =
@@ -146,29 +233,7 @@ impl NativeProbe {
         host: libc::mach_port_t,
         history: &mut HostCpuTickHistory,
     ) -> Option<f64> {
-        let mut local = self
-            .cpu_ticks
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if history.latest.as_ref().is_some_and(|shared| {
-            local
-                .latest
-                .as_ref()
-                .is_none_or(|latest| shared.sampled_at > latest.sampled_at)
-        }) {
-            *local = history.clone();
-        }
-        let percent = local.measure(
-            || {
-                host_cpu_ticks(host).map(|ticks| CpuTickSample {
-                    sampled_at: chrono::Utc::now(),
-                    ticks,
-                })
-            },
-            std::thread::sleep,
-        );
-        *history = local.clone();
-        percent
+        self.cpu_percent_with(history, || read_mach_ticks(host))
     }
 }
 
@@ -178,6 +243,11 @@ impl NativeProbe {
         &self,
         _history: &mut HostCpuTickHistory,
     ) -> (Option<f64>, Option<f64>, Option<f64>) {
+        #[cfg(test)]
+        if let Some(seam) = &self.cpu_tick_seam {
+            let cpu = self.cpu_percent_with(_history, || seam.read_ticks());
+            return (cpu, cpu, None);
+        }
         (None, None, None)
     }
 }
@@ -189,6 +259,31 @@ impl Default for NativeProbe {
 }
 
 impl HostResourceProbe for NativeProbe {
+    #[cfg(any(target_os = "macos", test))]
+    fn prepare(&self, history_hint: &dyn Fn() -> HostCpuTickHistory) {
+        #[cfg(all(not(target_os = "macos"), test))]
+        if self.cpu_tick_seam.is_none() {
+            return;
+        }
+        let wrapped_hint = || {
+            #[cfg(test)]
+            if let Some(seam) = &self.cpu_tick_seam {
+                seam.before_history_hint_read();
+            }
+            let hint = history_hint();
+            #[cfg(test)]
+            if let Some(seam) = &self.cpu_tick_seam {
+                seam.after_history_hint_read();
+            }
+            hint
+        };
+        self.prepare_cpu_ticks(
+            &wrapped_hint,
+            |history| self.measure_cpu_ticks(history),
+            || self.cpu_wall_now(),
+        );
+    }
+
     fn cached_sample_at(&self, _paths: &[PathBuf]) -> Option<chrono::DateTime<chrono::Utc>> {
         let guard = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
         let cache = guard.as_ref()?;
@@ -223,8 +318,19 @@ impl HostResourceProbe for NativeProbe {
                 disks: BTreeMap::new(),
             });
         }
-        #[cfg(target_os = "macos")]
-        {
+        #[cfg(any(target_os = "macos", test))]
+        let sync_cpu_ticks = {
+            #[cfg(target_os = "macos")]
+            {
+                true
+            }
+            #[cfg(all(not(target_os = "macos"), test))]
+            {
+                self.cpu_tick_seam.is_some()
+            }
+        };
+        #[cfg(any(target_os = "macos", test))]
+        if sync_cpu_ticks {
             let local = self
                 .cpu_ticks
                 .lock()
@@ -240,17 +346,23 @@ impl HostResourceProbe for NativeProbe {
         }
         #[cfg(target_os = "linux")]
         {
-            let local = self
-                .cpu_ticks
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            if local.proc.as_ref().is_some_and(|latest| {
-                history
-                    .proc
-                    .as_ref()
-                    .is_none_or(|shared| latest.sampled_at > shared.sampled_at)
-            }) {
-                history.proc = local.proc.clone();
+            #[cfg(test)]
+            let sync_proc = self.cpu_tick_seam.is_none();
+            #[cfg(not(test))]
+            let sync_proc = true;
+            if sync_proc {
+                let local = self
+                    .cpu_ticks
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                if local.proc.as_ref().is_some_and(|latest| {
+                    history
+                        .proc
+                        .as_ref()
+                        .is_none_or(|shared| latest.sampled_at > shared.sampled_at)
+                }) {
+                    history.proc = local.proc.clone();
+                }
             }
         }
         let Some(cache) = guard.as_mut() else {
@@ -324,56 +436,65 @@ pub(super) struct CpuTickSample {
 
 #[cfg(any(target_os = "macos", test))]
 impl HostCpuTickHistory {
-    /// Reuse only a fresh, non-future observation with advancing counters. If
-    /// XNU repeats the latest observation, the previous end still measures the
-    /// last real window; never turn identical ticks into zero utilization.
+    /// Prepare a real CPU window outside the monitor and probe locks.
     pub(super) fn measure(
         &mut self,
         mut read: impl FnMut() -> Option<CpuTickSample>,
-        mut wait: impl FnMut(std::time::Duration),
+        wait: impl FnOnce(std::time::Duration),
     ) -> Option<f64> {
-        let Some(mut current) = read() else {
+        let Some(current) = read() else {
             *self = Self::default();
             return None;
         };
-        let usable = |old: &&CpuTickSample| {
-            current
-                .sampled_at
-                .signed_duration_since(old.sampled_at)
-                .to_std()
-                .is_ok_and(|age| age <= super::RESOURCE_MAX_AGE)
-                && old.ticks != current.ticks
+        if let Some(percent) = self.percent_since_history(&current) {
+            return Some(percent);
+        }
+        self.previous = None;
+        self.latest = Some(current);
+        wait(CPU_BASELINE_WINDOW);
+        self.observe(read())
+    }
+
+    /// Adopt `candidate` when its latest reading is not in the future relative
+    /// to `now` and either `self` has no reading, `self`'s reading is in the
+    /// future, or `candidate` is strictly newer.
+    fn adopt_newer_at(&mut self, candidate: Self, now: chrono::DateTime<chrono::Utc>) {
+        if candidate.latest.as_ref().is_some_and(|new| {
+            new.sampled_at <= now
+                && self
+                    .latest
+                    .as_ref()
+                    .is_none_or(|old| old.sampled_at > now || new.sampled_at > old.sampled_at)
+        }) {
+            *self = candidate;
+        }
+    }
+
+    fn observe(&mut self, current: Option<CpuTickSample>) -> Option<f64> {
+        let Some(current) = current else {
+            *self = Self::default();
+            return None;
         };
-        let old = match self
+        self.percent_since_history(&current).or_else(|| {
+            if self.latest.as_ref().is_none_or(|last| {
+                current.ticks != last.ticks || !fresh_tick_window(&current, last)
+            }) {
+                self.previous = None;
+                self.latest = Some(current);
+            }
+            None
+        })
+    }
+
+    /// Re-use a fresh advancing baseline. A repeated kernel reading can
+    /// use the older end of its last real window while that end is fresh.
+    fn percent_since_history(&mut self, current: &CpuTickSample) -> Option<f64> {
+        let old = self
             .latest
             .iter()
             .chain(self.previous.iter())
-            .find(usable)
-            .cloned()
-        {
-            Some(old) => old,
-            None => {
-                let old = current;
-                wait(CPU_BASELINE_WINDOW);
-                let Some(next) = read() else {
-                    *self = Self::default();
-                    return None;
-                };
-                current = next;
-                old
-            }
-        };
-        // Wall-clock reversal or a stalled read must not resurrect a stale
-        // measurement, including after waiting for a cold-start window.
-        if !current
-            .sampled_at
-            .signed_duration_since(old.sampled_at)
-            .to_std()
-            .is_ok_and(|age| age <= super::RESOURCE_MAX_AGE)
-        {
-            *self = Self::default();
-            return None;
-        }
+            .find(|old| current.ticks != old.ticks && fresh_tick_window(current, old))?
+            .clone();
         let delta = std::array::from_fn::<_, 4, _>(|i| {
             u64::from(current.ticks[i].wrapping_sub(old.ticks[i]))
         });
@@ -386,7 +507,7 @@ impl HostCpuTickHistory {
             .is_none_or(|latest| latest.ticks != current.ticks)
         {
             self.previous = Some(old);
-            self.latest = Some(current);
+            self.latest = Some(current.clone());
         }
         // Mach's CPU_STATE_IDLE is the third counter in host_cpu_load_info.
         (total > 0).then(|| 100.0 * (total - delta[2]) as f64 / total as f64)
@@ -401,18 +522,29 @@ pub(super) struct ProcCpuTickSample {
     reading: super::HostUsageReading,
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn fresh_tick_window(current: &CpuTickSample, old: &CpuTickSample) -> bool {
+    current
+        .sampled_at
+        .signed_duration_since(old.sampled_at)
+        .to_std()
+        .is_ok_and(|age| age <= super::RESOURCE_MAX_AGE)
+}
+
+#[cfg(target_os = "macos")]
+fn read_mach_ticks(host: libc::mach_port_t) -> Option<CpuTickSample> {
+    host_cpu_ticks(host).map(|ticks| CpuTickSample {
+        sampled_at: chrono::Utc::now(),
+        ticks,
+    })
+}
+
 /// Share of the last minute in which every runnable task was stalled on disk
 /// I/O (`/proc/pressure/io`, `full avg60`). Absent where the host has no
 /// pressure stall information, which admission treats as not gated.
 #[cfg(target_os = "linux")]
 fn io_full_avg60(proc_root: &Path) -> Option<f64> {
-    use std::io::Read;
-    let mut data = String::new();
-    std::fs::File::open(proc_root.join("pressure/io"))
-        .ok()?
-        .take(4096)
-        .read_to_string(&mut data)
-        .ok()?;
+    let data = super::usage::read_proc(&proc_root.join("pressure/io"), 4096)?;
     parse_io_full_avg60(&data)
 }
 

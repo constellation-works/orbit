@@ -7,7 +7,6 @@ pub(crate) mod automation;
 pub(crate) mod backlog_forecast;
 pub(crate) mod codebase_fact;
 pub(crate) mod condition;
-pub(crate) mod consensus_lease;
 pub(crate) mod drain_intent;
 #[path = "executor_census.rs"]
 pub(crate) mod executor_census_record;
@@ -18,7 +17,6 @@ pub(crate) mod incident;
 pub(crate) mod invocation;
 pub(crate) mod job_run;
 pub(crate) mod landed_diff;
-pub(crate) mod lease_notice;
 pub(crate) mod local_pull;
 pub(crate) mod notice;
 pub(crate) mod plugin;

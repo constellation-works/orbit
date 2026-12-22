@@ -1,6 +1,43 @@
 //! Artifact manifests and blobs: manifest reads with optional payload
 //! verification, blob copies and manifest-to-file validation.
 
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) mod initial_artifact_write_fault {
+    use orbit_common::OrbitError;
+    use std::cell::RefCell;
+
+    thread_local! {
+        static ARMED: RefCell<Option<Option<String>>> = const { RefCell::new(None) };
+    }
+
+    pub(crate) fn set(path: Option<String>) {
+        ARMED.with(|slot| *slot.borrow_mut() = Some(path));
+    }
+
+    pub(crate) fn clear() {
+        ARMED.with(|slot| *slot.borrow_mut() = None);
+    }
+
+    pub(super) fn take(path: &str) -> Option<OrbitError> {
+        ARMED.with(|slot| {
+            let mut guard = slot.borrow_mut();
+            let matches = match guard.as_ref() {
+                Some(Some(expected)) => expected == path,
+                Some(None) => true,
+                None => false,
+            };
+            if matches {
+                *guard = None;
+                Some(OrbitError::Store(format!(
+                    "injected initial artifact write failure for {path}"
+                )))
+            } else {
+                None
+            }
+        })
+    }
+}
+
 use orbit_common::OrbitError;
 use orbit_common::fs::io::{atomic_write_bytes, create_private_dir_all};
 use orbit_common::security::release::sha256_hex;
@@ -132,6 +169,54 @@ pub(crate) fn copy_artifact_blobs(
             )?;
         let dest = dest_artifact_dir.join(&file.blob);
         atomic_write_bytes(&dest, &bytes).map_err(|err| OrbitError::from_write_io(&dest, err))?;
+    }
+    Ok(())
+}
+
+/// Write every blob referenced by `manifest` from `blobs` into
+/// `dest_bundle_dir/artifacts/`, checking size and sha256 against the
+/// manifest entry before staging each blob.
+pub(crate) fn write_inline_artifact_blobs(
+    dest_bundle_dir: &Path,
+    manifest: &ArtifactManifestV2,
+    blobs: &[(String, Vec<u8>)],
+) -> Result<(), OrbitError> {
+    if manifest.files.is_empty() {
+        return Ok(());
+    }
+    let dest_artifact_dir = dest_bundle_dir.join(TASK_ARTIFACTS_DIR_NAME);
+    let dest_files_dir = dest_artifact_dir.join(TASK_ARTIFACT_FILES_DIR_NAME);
+    create_private_dir_all(&dest_files_dir)
+        .map_err(|err| OrbitError::from_write_io(&dest_files_dir, err))?;
+    let by_blob: std::collections::BTreeMap<&str, &[u8]> = blobs
+        .iter()
+        .map(|(blob, bytes)| (blob.as_str(), bytes.as_slice()))
+        .collect();
+    for file in &manifest.files {
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(error) = initial_artifact_write_fault::take(&file.path) {
+            return Err(error);
+        }
+        let Some(bytes) = by_blob.get(file.blob.as_str()) else {
+            return Err(OrbitError::Store(format!(
+                "initial artifact blob missing for {}",
+                file.path
+            )));
+        };
+        if bytes.len() as u64 != file.size_bytes {
+            return Err(OrbitError::Store(format!(
+                "initial artifact size mismatch for {}",
+                file.path
+            )));
+        }
+        if sha256_hex(bytes) != file.sha256 {
+            return Err(OrbitError::Store(format!(
+                "initial artifact sha256 mismatch for {}",
+                file.path
+            )));
+        }
+        let dest = dest_artifact_dir.join(&file.blob);
+        atomic_write_bytes(&dest, bytes).map_err(|err| OrbitError::from_write_io(&dest, err))?;
     }
     Ok(())
 }

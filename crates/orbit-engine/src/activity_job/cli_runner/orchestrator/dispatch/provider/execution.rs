@@ -17,7 +17,9 @@ use crate::activity_job::audit_writer::V2AuditWriter;
 use crate::activity_job::cli_runner::argv::{
     codex_mcp_server_launch_args, try_audit_argv_for_dispatch,
 };
-use crate::activity_job::cli_runner::envelope::{agent_visible_tools, cli_agent_envelope_json};
+use crate::activity_job::cli_runner::envelope::{
+    agent_visible_tools, append_resident_visible_tools, cli_agent_envelope_json,
+};
 use crate::activity_job::cli_runner::image_input::StagedImages;
 use crate::activity_job::cli_runner::inspection::InspectionTools;
 use crate::activity_job::cli_runner::launcher::{orbit_tool_env, resolve_provider_launcher};
@@ -133,7 +135,7 @@ fn stage_provider_argv(
     }
 
     // The audit argv reflects what actually runs. Under sandbox-exec the
-    // parent is `<trusted sandbox-exec> -p <profile> <program> <args...>`;
+    // parent is `<trusted sandbox-exec> -p <profile> -- <program> <args...>`;
     // under bare exec it's `<program> <args...>`. The redactor still scrubs
     // the child's program name + args so secrets in argv stay redacted.
     let audit_argv = try_audit_argv_for_dispatch(
@@ -276,7 +278,11 @@ pub(in crate::activity_job::cli_runner::orchestrator::dispatch) fn dispatch_prep
     }
     advertise_resident_tools(&mut activity_tools, tool_disallow_list.as_deref());
     let mut visible_tools = agent_visible_tools(&activity_tools.effective_tools);
-    visible_tools.extend(activity_tools.resident_tools.iter().map(String::as_str));
+    append_resident_visible_tools(&mut visible_tools, &activity_tools.resident_tools);
+    if activity_name == orbit_types::workflow::PR_EVIDENCE_ACTIVITY {
+        // The fail-closed sentinel is for the broker and legacy clients only.
+        visible_tools.clear();
+    }
     let envelope_json = cli_agent_envelope_json(
         &envelope_spec,
         run_id,
@@ -501,8 +507,8 @@ pub(in crate::activity_job::cli_runner::orchestrator::dispatch) fn dispatch_prep
         fixed_env: invocation.fixed_env,
     })?;
     // The broker listens before the provider exists and is torn down when it
-    // exits. Its path is exported only when the socket bound; an outer value
-    // the allowlist forwarded never names this run's broker.
+    // exits. A sandboxed provider is not started unless its broker bound; an
+    // outer value the allowlist forwarded never names this run's broker.
     // Everything the broker authorizes with is this run's own record: its
     // tool policy, identity and the sandbox the agent was given.
     let broker_worktree = subprocess_cwd
@@ -534,8 +540,16 @@ pub(in crate::activity_job::cli_runner::orchestrator::dispatch) fn dispatch_prep
                 proc_allowed_programs: spec.proc_allowed_programs.clone().unwrap_or_default(),
                 proc_disallowed_programs: spec.proc_disallowed_programs.clone(),
             },
+            envelope: child_env
+                .iter()
+                .filter(|(name, _)| {
+                    orbit_common::security::child_env::is_orbit_identity_name(name)
+                        && name != crate::context::PLUGIN_BROKER_ENV
+                })
+                .cloned()
+                .collect(),
         });
-    let plugin_broker = RunPluginBroker::start(host, run_id, broker_run.as_ref(), sandbox);
+    let plugin_broker = RunPluginBroker::start(host, run_id, broker_run.as_ref(), sandbox)?;
     child_env.retain(|(key, _)| key != crate::context::PLUGIN_BROKER_ENV);
     child_env.extend(plugin_broker.env());
     if isolated_root.is_some() {
@@ -578,6 +592,7 @@ pub(in crate::activity_job::cli_runner::orchestrator::dispatch) fn dispatch_prep
         task_ids: &task_ids,
     })?;
     if active_conversation_ref.is_some()
+        && activity_name != orbit_types::workflow::PR_EVIDENCE_ACTIVITY
         && !process_exit.timed_out
         && !process_exit.stalled
         && agent.resume_failed(
@@ -611,7 +626,7 @@ pub(in crate::activity_job::cli_runner::orchestrator::dispatch) fn dispatch_prep
             &fallback_invocation.args,
             &fallback_invocation.stdin,
         )?;
-        let fallback_broker = RunPluginBroker::start(host, run_id, broker_run.as_ref(), sandbox);
+        let fallback_broker = RunPluginBroker::start(host, run_id, broker_run.as_ref(), sandbox)?;
         child_env.retain(|(key, _)| {
             key != crate::context::PLUGIN_BROKER_ENV
                 && key != env_vars::ORBIT_ACTIVITY_RESIDENT_CONTINUITY
@@ -655,7 +670,12 @@ pub(in crate::activity_job::cli_runner::orchestrator::dispatch) fn dispatch_prep
     {
         let _ = host.record_resident_conversation_ref(run_id, &reference);
     }
-    post_run::finish_cli_dispatch(post_run::CliProviderCompletion {
+    let session = (activity_name == orbit_types::workflow::AGENT_IMPLEMENT_ACTIVITY
+        && !continuity_off
+        && agent.supports_continuity())
+    .then(|| agent.conversation_ref(process_exit.stdout.bytes()))
+    .flatten();
+    let mut outcome = post_run::finish_cli_dispatch(post_run::CliProviderCompletion {
         started_at,
         context,
         provider,
@@ -677,7 +697,11 @@ pub(in crate::activity_job::cli_runner::orchestrator::dispatch) fn dispatch_prep
         scratch_dir: scratch_dir.as_deref(),
         build_wait_directory: &build_wait_directory,
         process_exit,
-    })
+    })?;
+    if outcome.success {
+        outcome.implementer_session = session;
+    }
+    Ok(outcome)
 }
 
 fn forge_variable(name: &str) -> bool {

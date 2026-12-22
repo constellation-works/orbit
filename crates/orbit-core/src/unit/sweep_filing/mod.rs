@@ -23,6 +23,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::path::Path;
 
+use crate::app::run::find_task_delivery;
 use crate::app::task;
 use crate::runtime::Run;
 
@@ -142,7 +143,7 @@ pub(crate) fn full_revision(value: &str) -> bool {
 /// owner's `landing_completed` note. A present run, merged or not, stays on
 /// the run-store result.
 pub(crate) fn landed_task_commit(runtime: &Run, task_id: &str) -> Option<String> {
-    match crate::app::run::find_task_delivery(runtime, task_id) {
+    match find_task_delivery(runtime, task_id) {
         Ok(Some(observation)) => {
             return (observation.landing.status == LandingObservationStatus::Merged)
                 .then_some(observation.landing.landed_commit)

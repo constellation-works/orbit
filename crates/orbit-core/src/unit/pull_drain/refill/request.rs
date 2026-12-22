@@ -17,7 +17,9 @@ use super::owner::{ProbeVerdict, captured_before_pr, probe};
 use super::pass::Pass;
 use super::record::protocol_skew_failure;
 use crate::app::run::PULL_DRAIN_JOB;
+use crate::app::run::read_run_state;
 use crate::unit::distributed::{PullCrewWindow, PullWorkFit, owner_binary_version};
+use crate::unit::distributed::{pull_drain_admissions, pull_work_fit};
 use crate::unit::pull_drain::drain::{BreakerGate, RefillPass, admits_request};
 
 /// Each request's forecast, the receipt the owner answered it with, and
@@ -142,11 +144,10 @@ impl Pass<'_, '_> {
         probed: &Cell<bool>,
     ) -> Result<bool, OrbitError> {
         let run_id = &self.refill.run_id;
-        let stopped =
-            crate::app::run::read_run_state(self.runtime.stored(), run_id)?.is_some_and(|state| {
-                state.pull_drain.drain_admissions_stop.is_some()
-                    || state.pull_drain.drain_cancel.is_some()
-            });
+        let stopped = read_run_state(self.runtime.stored(), run_id)?.is_some_and(|state| {
+            state.pull_drain.drain_admissions_stop.is_some()
+                || state.pull_drain.drain_cancel.is_some()
+        });
         if stopped {
             trail.admissions_stopped.set(true);
             return Ok(false);
@@ -156,7 +157,7 @@ impl Pass<'_, '_> {
             .consecutive_failed_settlements(&self.refill.destination, run_id)?;
         let breaker = self.gate_for(gate.previous_breaker.as_ref(), &streak);
         let unsettled = if breaker == BreakerGate::HalfOpen {
-            crate::unit::distributed::pull_drain_admissions(self.runtime.stored(), run_id)?.len()
+            pull_drain_admissions(self.runtime.stored(), run_id)?.len()
         } else {
             0
         };
@@ -186,7 +187,7 @@ impl Pass<'_, '_> {
         };
         // Forecast afresh for every request, after the claim
         // before it was reserved.
-        let fit = crate::unit::distributed::pull_work_fit(self.runtime.host(), request_id)?;
+        let fit = pull_work_fit(self.runtime.host(), request_id)?;
         let admissible = fit.as_ref().and_then(PullWorkFit::admissible);
         let requests = fit.as_ref().is_none_or(PullWorkFit::requests);
         if let Some(fit) = fit.as_ref() {

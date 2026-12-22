@@ -5,6 +5,7 @@ use super::caller::{CallerCapabilities, CallerProvenance, CapabilityResolution};
 use super::catalog::{
     DESKTOP_TASK_COMPLETE, GovernedOperation, OperationSurface, PLUGIN_TOOL_MUTATING,
     PLUGIN_TOOL_READ_ONLY, RESIDENT_GRANT_OPERATION_ID, TASK_GRANT_TOOLS_OPERATION_ID,
+    TASK_LINK_DELIVERY_OPERATION_ID,
 };
 use super::env::OPERATOR_OVERRIDE_ENV;
 
@@ -33,8 +34,9 @@ impl AuthorizationDenial {
     /// The one documented way for this caller, on this surface, to proceed.
     ///
     /// The remedy is surface-specific because [`OPERATOR_OVERRIDE_ENV`] is
-    /// deliberately ignored under [`CapabilityResolution::SessionOnly`] and
-    /// [`CapabilityResolution::DashboardSession`];
+    /// deliberately ignored under [`CapabilityResolution::SessionOnly`],
+    /// [`CapabilityResolution::DashboardSession`] and
+    /// [`CapabilityResolution::RoutedPluginCallback`];
     /// advising it there would send an operator in a circle.
     ///
     /// Under [`CapabilityResolution::ProcessEnvelope`] the remedy also depends on
@@ -77,7 +79,6 @@ impl AuthorizationDenial {
                 | "orbit.drain.claims"
                 | "orbit.decision.submit"
                 | "orbit.decision.digest"
-                | "orbit.decision.plugin_raise"
                 | "orbit.script.revoke"
                 | "orbit.task.delete"
                 | "orbit.auto_task.delete"
@@ -108,6 +109,11 @@ impl AuthorizationDenial {
                 "Raise the refused write (`orbit.task.update`, `orbit.task.add`, or \
                  `orbit.auto_task`) as an `orbit` act with `orbit.decision` (`action: \"raise\"`) \
                  for the operator to approve"
+                    .to_string(),
+            ),
+            (OperationSurface::Tool, id) if id == TASK_LINK_DELIVERY_OPERATION_ID => Some(
+                "Raise the refused `orbit.task.update` as an `orbit` act with `orbit.decision` \
+                 (`action: \"raise\"`) for the operator to approve"
                     .to_string(),
             ),
             (OperationSurface::Tool, id) if id == PLUGIN_TOOL_MUTATING.id => Some(
@@ -200,6 +206,12 @@ impl AuthorizationDenial {
                  deliberately ignored. To perform this as an operator, restart it with \
                  `orbit web serve --operator` (or `orbit web connect`, which does that by \
                  default) and reload the page, or run the operation from the CLI."
+            ),
+            CapabilityResolution::RoutedPluginCallback => format!(
+                "A plugin backend made this call and its host decided it as the backend's: \
+                 the terminal, agent envelope and {OPERATOR_OVERRIDE_ENV} of the process that \
+                 started the backend are deliberately ignored. Operator actions belong to a \
+                 person: leave it to the operator, who runs it from their own shell."
             ),
         }
     }

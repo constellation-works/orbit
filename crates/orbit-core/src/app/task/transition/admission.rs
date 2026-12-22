@@ -1,5 +1,9 @@
 use super::*;
 use crate::app::task;
+use crate::app::task::pilot::PilotAdmissionHold;
+use crate::app::task::pilot::pilot_admission_hold;
+use crate::app::task::pilot::record_host_operational_hold;
+use crate::app::task::pilot::record_operator_validation_hold;
 use crate::runtime::Run;
 
 /// Lifecycle half of workflow admission: is this task's *status* one a
@@ -9,7 +13,7 @@ use crate::runtime::Run;
 /// have been delivered into the base the run will be cut from — that
 /// question needs the effective base, which only the worktree step knows,
 /// and is answered there before the worktree is created (ORB-10464,
-/// `orbit-engine`'s `vcs::worktree::dependency_delivery`). Both halves
+/// `orbit-engine`'s `vcs::admission::dependency_delivery`). Both halves
 /// must hold for a task to be genuinely ready.
 ///
 /// [ORB-11305] The set is exactly `backlog` (fresh authorized work) and
@@ -49,27 +53,25 @@ pub(crate) fn ensure_task_can_enter_workflow_honouring_schedule(
     task::ensure_task_not_closing(rt.stored(), id)?;
     let task = task::get_task(rt.stored(), id)?;
     if matches!(task.status, TaskStatus::Backlog | TaskStatus::InProgress) {
-        match crate::app::task::pilot::pilot_admission_hold(rt.host(), id)? {
-            Some(crate::app::task::pilot::PilotAdmissionHold::StaleAssessment(detail)) => {
+        match pilot_admission_hold(rt.host(), id)? {
+            Some(PilotAdmissionHold::StaleAssessment(detail)) => {
                 return Err(OrbitError::InvalidInput(detail));
             }
-            Some(crate::app::task::pilot::PilotAdmissionHold::HostOperational(hold)) => {
+            Some(PilotAdmissionHold::HostOperational(hold)) => {
                 if task.status == TaskStatus::Backlog {
-                    crate::app::task::pilot::record_host_operational_hold(rt.host(), id, &hold)?;
+                    record_host_operational_hold(rt.host(), id, &hold)?;
                 }
                 return Err(OrbitError::InvalidInput(hold.detail()));
             }
-            Some(crate::app::task::pilot::PilotAdmissionHold::OperatorValidation(hold)) => {
+            Some(PilotAdmissionHold::OperatorValidation(hold)) => {
                 if task.status == TaskStatus::Backlog {
-                    crate::app::task::pilot::record_operator_validation_hold(rt.host(), id, &hold)?;
+                    record_operator_validation_hold(rt.host(), id, &hold)?;
                 }
                 return Err(OrbitError::InvalidInput(hold.detail()));
             }
             // Only a backlog task is judged against this host: a claimed
             // `in-progress` one was admitted to its executor's OS.
-            Some(crate::app::task::pilot::PilotAdmissionHold::NativeOs(hold))
-                if task.status == TaskStatus::Backlog =>
-            {
+            Some(PilotAdmissionHold::NativeOs(hold)) if task.status == TaskStatus::Backlog => {
                 if let Some(wait) = hold.wait_on(
                     &task,
                     crate::runtime::host_os(rt.base()),

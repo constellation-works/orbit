@@ -7,7 +7,9 @@ mod app_deadline_bound {
     use orbit_common::OrbitError;
     use orbit_common::env::GithubApp;
     use orbit_common::fs::io::{FileLockOptions, hold_exclusive_file_lock_options};
-    use orbit_tools::github_auth::app::{seed_installation_cache, with_api_base};
+    use orbit_tools::github_auth::app::{
+        seed_installation_cache, with_api_base, with_clock_advance_after_identity,
+    };
     use orbit_tools::github_cli::{LogReadBounds, RunLogRequests, read_run_log_guarded};
     use orbit_tools::github_quota::GithubCaller::Delivery;
     use orbit_tools::github_quota::{self, FixtureGh};
@@ -315,8 +317,10 @@ BCHfmiJz+zMwgBzvMH4=\n\
             80,
         );
         let started = Instant::now();
-        let res = with_api_base(api.url(), || {
-            github_quota::run_gh_request(&env, Delivery, &req)
+        let res = github_quota::with_fixed_clock(|| {
+            with_api_base(api.url(), || {
+                github_quota::run_gh_request(&env, Delivery, &req)
+            })
         })
         .unwrap();
         assert!(
@@ -332,24 +336,61 @@ BCHfmiJz+zMwgBzvMH4=\n\
         );
         assert!(gh.calls().is_empty(), "{:?}", gh.calls());
 
-        // 2) Slow first mint request + hanging second mint request (POST /access_tokens)
-        //    times out within the remaining budget without spawning gh.
+        // 2a) Budget exhausted between GET /app and POST /access_tokens skips the
+        //     second mint request and gh even when POST would succeed immediately.
         let fixture = TempDir::new().unwrap();
         let gh = FixtureGh::create(fixture.path(), false).unwrap();
         let (env, _app) = write_app_env(&fixture);
-        let api = FakeAppApi::start(
-            RouteBehavior::Delay(Duration::from_millis(40)),
-            RouteBehavior::Hold,
-            "fresh-token",
+        let api = FakeAppApi::start(RouteBehavior::Ok, RouteBehavior::Ok, "fresh-token");
+        let req = orbit_tools::github_cli::gh_exec_request(
+            vec!["api".into(), "repos/acme/orbit".into()],
+            None,
+            120,
         );
+        let err = github_quota::with_fixed_clock(|| {
+            with_clock_advance_after_identity(Duration::from_millis(120), || {
+                with_api_base(api.url(), || {
+                    github_quota::admit_gh_request_within_budget(&env, Delivery, &req)
+                })
+            })
+        })
+        .expect_err("budget exhausted after GET /app must expire before POST /access_tokens");
+        assert!(
+            matches!(
+                err,
+                OrbitError::ProcessTimeout {
+                    timeout_ms: 120,
+                    ..
+                }
+            ),
+            "{err:?}"
+        );
+        assert_eq!(
+            api.requests(),
+            vec!["GET /app".to_string()],
+            "exhausted budget after GET /app must skip POST /access_tokens"
+        );
+        assert!(gh.calls().is_empty(), "{:?}", gh.calls());
+
+        // 2b) Partial budget consumed by GET /app (40 ms of 120 ms) + hanging
+        //     POST /access_tokens times out within the remaining 80 ms without
+        //     spawning gh, driven by the fixed clock rather than wall-clock sleep.
+        let fixture = TempDir::new().unwrap();
+        let gh = FixtureGh::create(fixture.path(), false).unwrap();
+        let (env, _app) = write_app_env(&fixture);
+        let api = FakeAppApi::start(RouteBehavior::Ok, RouteBehavior::Hold, "fresh-token");
         let req = orbit_tools::github_cli::gh_exec_request(
             vec!["api".into(), "repos/acme/orbit".into()],
             None,
             120,
         );
         let started = Instant::now();
-        let err = with_api_base(api.url(), || {
-            github_quota::admit_gh_request_within_budget(&env, Delivery, &req)
+        let err = github_quota::with_fixed_clock(|| {
+            with_clock_advance_after_identity(Duration::from_millis(40), || {
+                with_api_base(api.url(), || {
+                    github_quota::admit_gh_request_within_budget(&env, Delivery, &req)
+                })
+            })
         })
         .expect_err("hanging POST /access_tokens must expire caller budget");
         assert!(
@@ -425,16 +466,18 @@ BCHfmiJz+zMwgBzvMH4=\n\
         let req = orbit_tools::github_cli::gh_exec_request(
             vec!["api".into(), "repos/acme/orbit".into()],
             None,
-            120,
+            1_000,
         );
         let started = Instant::now();
-        let res = with_api_base(api.url(), || {
-            github_quota::run_gh_request(&env, Delivery, &req)
+        let res = github_quota::with_fixed_clock(|| {
+            with_api_base(api.url(), || {
+                github_quota::run_gh_request(&env, Delivery, &req)
+            })
         })
         .unwrap();
         assert!(
-            started.elapsed() < Duration::from_secs(2),
-            "401 refresh exceeded 120 ms budget: {:?}",
+            started.elapsed() < Duration::from_secs(4),
+            "401 refresh exceeded its transport timeout: {:?}",
             started.elapsed()
         );
         assert!(res.timed_out && !res.success, "{res:?}");
@@ -509,25 +552,69 @@ BCHfmiJz+zMwgBzvMH4=\n\
         let api = FakeAppApi::start(RouteBehavior::Hold, RouteBehavior::Ok, "fresh-token");
         let mut requests =
             RunLogRequests::from_input(&json!({"run": "123", "repo": "acme/orbit"})).unwrap();
+        // Reproduce the empty exchange: admission alone uses the old budget.
         requests.run_log.timeout_ms = Some(140);
-        let started = Instant::now();
         let err = with_api_base(api.url(), || {
             read_run_log_guarded(
                 &env,
                 &requests,
                 LogReadBounds::new(4096),
                 None,
-                &|request| github_quota::admit_gh_request_within_budget(&env, Delivery, request),
+                &|request| {
+                    std::thread::sleep(Duration::from_millis(200));
+                    github_quota::admit_gh_request_within_budget(&env, Delivery, request)
+                },
             )
         })
         .err()
-        .expect("exhausted 401 refresh in guarded log read must time out");
-        assert!(started.elapsed() < Duration::from_secs(2));
+        .expect("admission delay must exhaust the original budget");
         assert!(
             matches!(
                 err,
                 OrbitError::ProcessTimeout {
                     timeout_ms: 140,
+                    ..
+                }
+            ),
+            "{err:?}"
+        );
+        assert!(api.requests().is_empty());
+        assert_eq!(
+            std::fs::read_to_string(&calls).unwrap_or_default(),
+            "",
+            "expired admission must not start even the stale-token child"
+        );
+
+        std::fs::write(&calls, "").unwrap();
+        seed_installation_cache(&app, "stale-token").unwrap();
+        requests.run_log.timeout_ms = Some(1_000);
+        let started = Instant::now();
+        // Model scheduling before admission independently of the deadline clock.
+        // The delay alone exceeds the old 140 ms budget: on a real clock it
+        // would expire before the child could report 401 or GET /app start.
+        // The held HTTP request still uses its real, bounded transport timeout.
+        let err = github_quota::with_fixed_clock(|| {
+            with_api_base(api.url(), || {
+                read_run_log_guarded(
+                    &env,
+                    &requests,
+                    LogReadBounds::new(4096),
+                    None,
+                    &|request| {
+                        std::thread::sleep(Duration::from_millis(200));
+                        github_quota::admit_gh_request_within_budget(&env, Delivery, request)
+                    },
+                )
+            })
+        })
+        .err()
+        .expect("exhausted 401 refresh in guarded log read must time out");
+        assert!(started.elapsed() < Duration::from_secs(4));
+        assert!(
+            matches!(
+                err,
+                OrbitError::ProcessTimeout {
+                    timeout_ms: 1_000,
                     ..
                 }
             ),
@@ -579,6 +666,113 @@ BCHfmiJz+zMwgBzvMH4=\n\
             std::fs::read_to_string(&calls).unwrap(),
             "stale-token\nfresh-token\n"
         );
+        assert_eq!(
+            api.requests(),
+            vec![
+                "GET /app".to_string(),
+                "POST /app/installations/99/access_tokens".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn guarded_log_read_evicts_rejected_replacement_without_removing_other_credential() {
+        let cases = [
+            (
+                "second 401 evicts replacement token B",
+                "gh: Bad credentials (HTTP 401)",
+                None,
+                None,
+            ),
+            (
+                "second 401 preserves concurrent credential C",
+                "gh: Bad credentials (HTTP 401)",
+                Some("token-c"),
+                Some("token-c"),
+            ),
+            (
+                "second 403 preserves replacement token B",
+                "gh: Resource not accessible by integration (HTTP 403)",
+                None,
+                Some("token-b"),
+            ),
+            (
+                "second 502 preserves replacement token B",
+                "HTTP 502: Bad Gateway",
+                None,
+                Some("token-b"),
+            ),
+        ];
+
+        for (label, second_diagnostic, swap_to_c, expected_cached) in cases {
+            let fixture = TempDir::new().unwrap();
+            let (env, app) = app_env(&fixture, "unused.pem");
+            let cache_path = app_cache_path(&app);
+            let calls = fixture.path().join("calls");
+            let record_b = fixture.path().join("record-b");
+            let record_c = fixture.path().join("record-c");
+
+            seed_installation_cache(&app, "token-b").unwrap();
+            std::fs::copy(&cache_path, &record_b).unwrap();
+            if let Some(token_c) = swap_to_c {
+                seed_installation_cache(&app, token_c).unwrap();
+                std::fs::copy(&cache_path, &record_c).unwrap();
+            }
+            seed_installation_cache(&app, "token-a").unwrap();
+
+            let swap_c_cmd = if swap_to_c.is_some() {
+                format!("cp '{}' '{}'\n", record_c.display(), cache_path.display())
+            } else {
+                String::new()
+            };
+            write_script_gh(
+                fixture.path(),
+                &format!(
+                    "printf '%s\\n' \"$GH_TOKEN\" >> '{}'\n\
+                     if [ \"$GH_TOKEN\" = token-a ]; then\n\
+                       cp '{}' '{}'\n\
+                       echo 'gh: Bad credentials (HTTP 401)' >&2\n\
+                       exit 1\n\
+                     fi\n\
+                     {swap_c_cmd}\
+                     echo '{second_diagnostic}' >&2\n\
+                     exit 1",
+                    calls.display(),
+                    record_b.display(),
+                    cache_path.display(),
+                ),
+            );
+
+            let mut requests =
+                RunLogRequests::from_input(&json!({"run": "123", "repo": "acme/orbit"})).unwrap();
+            requests.run_log.timeout_ms = Some(10_000);
+            let error = read_run_log_guarded(
+                &env,
+                &requests,
+                LogReadBounds::new(4096),
+                None,
+                &|request| github_quota::admit_gh_request_within_budget(&env, Delivery, request),
+            )
+            .err()
+            .expect(label);
+            assert!(
+                error.to_string().contains(second_diagnostic),
+                "{label}: expected `{second_diagnostic}`, got {error}"
+            );
+            assert_eq!(
+                std::fs::read_to_string(&calls).unwrap(),
+                "token-a\ntoken-b\n",
+                "{label}: must stop after two spawns"
+            );
+            let cached = std::fs::read_to_string(&cache_path).unwrap();
+            match expected_cached {
+                None => assert_eq!(cached, "{}", "{label}"),
+                Some(token) => assert!(
+                    cached.contains(token),
+                    "{label}: expected `{token}` to survive, got {cached}"
+                ),
+            }
+        }
     }
 
     #[test]
@@ -887,4 +1081,126 @@ fn a_local_quota_hold_keeps_its_reason_and_runs_nothing() {
         "the held read must not run: {:?}",
         gh.calls()
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn registered_auth_status_uses_only_installation_credentials() {
+    let fixture = TempDir::new().unwrap();
+    let gh = FixtureGh::create(fixture.path(), false).unwrap();
+    let app = GithubApp {
+        client_id: "Iv1.test".to_string(),
+        installation_id: 99,
+        private_key: fixture.path().join("unused-key"),
+        global_dir: fixture.path().join("global"),
+    };
+    std::fs::create_dir_all(&app.global_dir).unwrap();
+    orbit_tools::github_auth::app::seed_installation_cache(&app, "fixture-installation-token")
+        .unwrap();
+    let env = orbit_common::Env::from_vars([
+        (
+            "PATH".to_string(),
+            format!("{}:/usr/bin:/bin", fixture.path().display()),
+        ),
+        ("HOME".to_string(), fixture.path().display().to_string()),
+        ("GH_TOKEN".to_string(), "operator-token".to_string()),
+        (
+            "GITHUB_TOKEN".to_string(),
+            "personal-github-token".to_string(),
+        ),
+        (
+            "GH_ENTERPRISE_TOKEN".to_string(),
+            "enterprise-token".to_string(),
+        ),
+        (
+            "GITHUB_ENTERPRISE_TOKEN".to_string(),
+            "github-enterprise-token".to_string(),
+        ),
+        ("GH_HOST".to_string(), "ghe.example.invalid".to_string()),
+        (
+            "GH_CONFIG_DIR".to_string(),
+            fixture.path().join("personal-gh").display().to_string(),
+        ),
+        (
+            "XDG_CONFIG_HOME".to_string(),
+            fixture.path().join("personal-xdg").display().to_string(),
+        ),
+        (
+            "XDG_RUNTIME_DIR".to_string(),
+            fixture.path().join("personal-run").display().to_string(),
+        ),
+        (
+            "DBUS_SESSION_BUS_ADDRESS".to_string(),
+            "unix:path=/tmp/personal-dbus".to_string(),
+        ),
+        ("ANTHROPIC_API_KEY".to_string(), "provider-key".to_string()),
+        ("OPENAI_API_KEY".to_string(), "provider-key".to_string()),
+        ("ORBIT_TASK_ID".to_string(), "ORB-1".to_string()),
+        (
+            "HTTPS_PROXY".to_string(),
+            "http://proxy.invalid".to_string(),
+        ),
+    ])
+    .with_github(Some(app), Some("test"));
+
+    let mut registry = ToolRegistry::new();
+    registry.register_builtins();
+    let context = ToolContext {
+        env,
+        ..ToolContext::default()
+    };
+    let answer = registry
+        .execute("github.auth.status", &context, json!({}))
+        .unwrap();
+    assert_eq!(answer["available"], true, "{answer}");
+    assert_eq!(answer["authenticated"], true, "{answer}");
+    assert_eq!(
+        gh.calls(),
+        vec!["api installation/repositories --silent".to_string()]
+    );
+
+    let assert_isolated = |label: &str| {
+        let captured = std::fs::read_to_string(fixture.path().join("environment")).unwrap();
+        let vars: std::collections::HashMap<_, _> =
+            captured.lines().filter_map(|l| l.split_once('=')).collect();
+        assert_eq!(
+            vars.get("GH_TOKEN"),
+            Some(&"fixture-installation-token"),
+            "{label}: {vars:?}"
+        );
+        assert_eq!(
+            vars.get("GH_HOST"),
+            Some(&"github.com"),
+            "{label}: {vars:?}"
+        );
+        for name in [
+            "GITHUB_TOKEN",
+            "GH_ENTERPRISE_TOKEN",
+            "GITHUB_ENTERPRISE_TOKEN",
+            "GH_CONFIG_DIR",
+            "XDG_CONFIG_HOME",
+            "XDG_RUNTIME_DIR",
+            "DBUS_SESSION_BUS_ADDRESS",
+            "ANTHROPIC_API_KEY",
+            "OPENAI_API_KEY",
+            "ORBIT_TASK_ID",
+            "HTTPS_PROXY",
+        ] {
+            assert!(!vars.contains_key(name), "{label}: unexpected {name}");
+        }
+        assert_eq!(
+            gh.last_environment_outside_gh_allowlist(),
+            Vec::<String>::new(),
+            "{label}"
+        );
+    };
+    assert_isolated("github.auth.status");
+
+    let _ = registry.execute(
+        "github.tag.list",
+        &context,
+        json!({"repo": "acme/orbit", "name": "v1.0.0"}),
+    );
+    assert_eq!(gh.calls().len(), 2, "{:?}", gh.calls());
+    assert_isolated("github.tag.list");
 }

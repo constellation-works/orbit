@@ -40,7 +40,7 @@ The answer is hidden while a required pre-landing review has not settled for the
 
 Requeue remains the route to finish that review.
 
-At answer time, Orbit refuses a missing receipt, changed task specification, live run, mismatched PR head, closed or draft PR, failed or pending required checks, conflicting merge or wrong target branch.
+At answer time, Orbit refuses a missing receipt, changed task specification, live run, mismatched PR head, closed or draft PR, failed, pending, unreported, inconclusive (skipped or neutral) or unreadable required checks (from both rulesets and classic branch protection, including when `enforce_admins` is false), conflicting merge or wrong target branch.
 
 Each refusal names the condition and leaves the request open and the task unchanged.
 
@@ -356,7 +356,7 @@ these cases applies:
 | Classic protection or a repository or organization ruleset is unreadable or truncated. | Refused as `required check policy is unreadable`, even if every reported check passed. |
 | Readable policy requires checks, but none is reported as passed on the head. | Refused as `the recorded head reports no required check, so none has passed`. |
 | Readable policy requires checks; at least one passed, but a configured check never reported on the head. | Refused as `required checks have not reported on the recorded head: <names>`. |
-| Readable policy positively confirms no required status checks in classic branch protection `requiredStatusChecks` or repository or organization rulesets. | Accepted with no required check reported. |
+| Readable policy positively confirms no required status checks in classic branch protection `requiredStatusChecks` or repository or organization rulesets. | Every check the head reports is required, as landing judges it, unless the forge flags a check required. Accepted when each reported check passed, or when none is reported; a failed or unfinished one refuses. |
 
 ### Understand the successor run
 

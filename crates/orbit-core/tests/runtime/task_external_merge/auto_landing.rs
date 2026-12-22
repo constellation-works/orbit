@@ -4,6 +4,7 @@
 //! next pass. Anything else carries a typed follow-up instead of sitting.
 
 use orbit_core::app::task::{self, LANDING_FOLLOW_UP_EVENT, LandingFollowUp};
+use orbit_core::runtime::task_pr_forge::ForgeMergeBase;
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
 use orbit_store::contract::JobRunStepParams;
@@ -30,9 +31,14 @@ crate::scenario_table!(
     second_read_rerun_or_changed_head_waits_while_forge_refusal_records_reason,
     an_unsent_merge_is_no_forge_refusal_and_the_same_head_lands_once_recovered,
     a_failed_merge_audit_stores_redacted_error_and_leaves_request_empty,
+    a_refused_merge_audit_stores_the_refusal_reason,
+    a_refused_private_vcs_merge_audit_stores_the_refusal_reason,
     an_authorised_delivery_held_for_unmet_criteria_is_not_merged_or_settled,
     an_authorised_delivery_with_an_unreadable_unmet_criteria_report_is_not_merged,
-    an_authorised_delivery_lands_once_its_unmet_criteria_report_is_cleared
+    an_authorised_delivery_lands_once_its_unmet_criteria_report_is_cleared,
+    a_base_that_moves_after_its_blockers_read_refuses_the_merge,
+    fresh_check_blockers_on_final_reread_refuse_the_merge,
+    landing_refuses_unreported_inconclusive_or_unreadable_checks
 );
 
 /// A finished delivery run carrying `tasks` with `completion`, recorded at `at`.
@@ -349,6 +355,227 @@ fn a_failed_merge_audit_stores_redacted_error_and_leaves_request_empty() {
     assert!(
         !arguments.contains(&pattern_token),
         "pattern credential survived in arguments: {arguments}"
+    );
+}
+
+fn a_refused_merge_audit_stores_the_refusal_reason() {
+    // A forge refusal is an answer, not a failure: the refused row is
+    // `denied`, and its error carries the refusal reason, redacted like
+    // every other audit text, instead of an empty error.
+    const TOKEN: &str = "fixture-refusal-token-76f3d2";
+    let pattern_token = format!("ghp_{}", "B".repeat(36));
+    let _token = orbit_common::test_env::scoped([("GITHUB_TOKEN", Some(TOKEN))]);
+    let (fx, forge, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
+    forge.refuse_merge(Some(&format!(
+        "forge refused merge with token {TOKEN} and credential {pattern_token}"
+    )));
+    delivery_run(&fx, &task, "done", JobRunState::Success, None);
+
+    tick(&fx, false, false);
+
+    assert!(forge.merges().is_empty(), "a refused merge stays unmerged");
+    fx.assert_status(&task, TaskStatus::Review, "refused merge remains in review");
+    let rows = orbit_core::app::audit::list_audit_events_with_kind(
+        fx.runtime.stored(),
+        None,
+        None,
+        Some("pull_request".into()),
+        None,
+        None,
+        50,
+    )
+    .unwrap();
+    let refused = rows
+        .iter()
+        .find(|row| row.command == "pr_merge" && row.subcommand.as_deref() == Some("refused"))
+        .expect("refused merge audit row");
+    assert_eq!(
+        refused.status,
+        orbit_types::telemetry::AuditEventStatus::Denied
+    );
+    let message = refused
+        .error_message
+        .as_deref()
+        .expect("refused merge row stores its refusal reason");
+    assert!(message.contains("forge refused merge with token [REDACTED_ENV]"));
+    assert!(!message.contains(TOKEN), "credential survived: {message}");
+    assert!(
+        message.contains("credential [REDACTED_SECRET]"),
+        "pattern credential was not redacted: {message}"
+    );
+    assert!(
+        !message.contains(&pattern_token),
+        "pattern credential survived: {message}"
+    );
+    let arguments = refused
+        .arguments_json
+        .as_deref()
+        .expect("refused merge row stores its arguments");
+    assert!(
+        arguments.contains("forge refused merge with token [REDACTED_ENV]"),
+        "arguments keep the redacted refusal reason: {arguments}"
+    );
+    assert!(
+        !arguments.contains(TOKEN),
+        "credential survived in arguments: {arguments}"
+    );
+}
+
+fn a_refused_private_vcs_merge_audit_stores_the_refusal_reason() {
+    #[cfg(unix)]
+    refused_private_vcs_merge_audit_stores_the_refusal_reason();
+}
+
+#[cfg(unix)]
+fn refused_private_vcs_merge_audit_stores_the_refusal_reason() {
+    use orbit_engine::HostEnvironment;
+    use std::os::unix::fs::PermissionsExt;
+
+    // The engine's private `pr.merge` path writes the same audit rows: a
+    // synchronous refusal (`merged: false` with its refusal reason) is a
+    // `denied` row carrying that reason, while an unsent merge and an
+    // ambiguous merge keep their own diagnostics.
+    let root = tempfile::TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let gh = root.path().join("gh");
+    let answer = root.path().join("answer");
+    std::fs::write(
+        &gh,
+        format!(
+            "#!/bin/sh\ncase \"$1 $2\" in\n 'api '*) . '{}';;\n *) exit 99;;\nesac\n",
+            answer.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::env::join_paths(std::iter::once(root.path().to_path_buf()).chain(
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
+    ))
+    .unwrap();
+    let _path_env = orbit_common::test_env::scoped([("PATH", Some(path.to_str().unwrap()))]);
+    let fx = Fixture::new();
+    let host = orbit_core::test_support::EngineHost::new(&fx.runtime);
+    let merge = |pr: &str, report_field: &str, script: &str| {
+        std::fs::write(&answer, script).unwrap();
+        let mut input = json!({
+            "pr": pr,
+            "workspace_path": root.path().to_str().unwrap(),
+            "strategy": "squash",
+            "commit_title": "test merge",
+            "commit_message": "test body",
+            "reviewed_head_sha": LAND_HEAD,
+        });
+        input[report_field] = json!(true);
+        input["attribution"] = json!({
+            "run_id": "jrun-private-merge-test",
+            "step_id": "private_merge_test",
+        });
+        host.run_private_vcs_operation("pr.merge", input).unwrap()
+    };
+
+    let refused = merge(
+        "8801",
+        "report_base_modified",
+        concat!(
+            "echo 'gh: Base branch was modified. ",
+            "Review and try the merge again. (HTTP 405)' >&2; exit 1"
+        ),
+    );
+    assert_eq!(refused["refusal"], "base_modified", "{refused}");
+    let unsent = merge(
+        "8802",
+        "report_merge_not_sent",
+        concat!(
+            "echo 'Put \"https://api.github.com/repos/owner/repo/pulls/8802/merge\": ",
+            "net/http: TLS handshake timeout' >&2; exit 1"
+        ),
+    );
+    assert!(
+        unsent["merge_not_sent"]
+            .as_str()
+            .is_some_and(|diagnostic| diagnostic.contains("TLS handshake timeout")),
+        "{unsent}"
+    );
+    let ambiguous = merge(
+        "8803",
+        "report_ambiguous",
+        "echo 'gh: Server Error (HTTP 502)' >&2; exit 1",
+    );
+    assert!(
+        ambiguous["ambiguous_merge"]
+            .as_str()
+            .is_some_and(|diagnostic| !diagnostic.is_empty()),
+        "{ambiguous}"
+    );
+
+    let rows = orbit_core::app::audit::list_audit_events_with_kind(
+        fx.runtime.stored(),
+        None,
+        None,
+        Some("pull_request".into()),
+        None,
+        None,
+        50,
+    )
+    .unwrap();
+    let row = |pr: &str, phase: &str| {
+        rows.iter()
+            .find(|row| {
+                row.command == "pr_merge"
+                    && row.target_id.as_deref() == Some(pr)
+                    && row.subcommand.as_deref() == Some(phase)
+            })
+            .unwrap_or_else(|| panic!("{phase} merge audit row for PR {pr}"))
+    };
+
+    let refused_row = row("8801", "refused");
+    assert_eq!(
+        refused_row.status,
+        orbit_types::telemetry::AuditEventStatus::Denied
+    );
+    assert_eq!(
+        refused_row.error_message.as_deref(),
+        Some("base_modified"),
+        "refused row carries the refusal reason"
+    );
+    let arguments = refused_row
+        .arguments_json
+        .as_deref()
+        .expect("refused merge row stores its arguments");
+    assert!(
+        arguments.contains("\"refusal\":\"base_modified\""),
+        "arguments keep the refusal reason: {arguments}"
+    );
+    assert_eq!(
+        row("8801", "requested").error_message,
+        None,
+        "requested rows have no error"
+    );
+
+    let unsent_row = row("8802", "failed");
+    assert_eq!(
+        unsent_row.status,
+        orbit_types::telemetry::AuditEventStatus::Failure
+    );
+    let unsent_message = unsent_row
+        .error_message
+        .as_deref()
+        .expect("unsent merge row stores its diagnostic");
+    assert!(
+        unsent_message.contains("TLS handshake timeout"),
+        "unsent row keeps its diagnostic: {unsent_message}"
+    );
+
+    let ambiguous_row = row("8803", "ambiguous");
+    assert_eq!(
+        ambiguous_row.status,
+        orbit_types::telemetry::AuditEventStatus::Failure
+    );
+    assert!(
+        ambiguous_row
+            .error_message
+            .as_deref()
+            .is_some_and(|diagnostic| !diagnostic.is_empty()),
+        "ambiguous row keeps its diagnostic"
     );
 }
 
@@ -759,4 +986,338 @@ fn an_authorised_delivery_lands_once_its_unmet_criteria_report_is_cleared() {
     assert_eq!(landed.len(), 1, "{landed:?}");
     assert_eq!(forge.merges().len(), 1);
     fx.assert_done(&task, "a cleared report lands normally");
+}
+
+/// The blockers reads one landing pass spends on an unmoved base, the last of
+/// them being the reread immediately before the merge.
+fn reads_of_one_landing(direct: bool) -> u32 {
+    let (fx, forge, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
+    delivery_run(&fx, &task, "done", JobRunState::Success, None);
+    if direct {
+        task::land_task_pull_request(&fx.runtime, &task, Some("operator")).unwrap();
+    } else {
+        tick(&fx, false, false);
+    }
+    assert_eq!(forge.merges(), vec![(LAND_PR, LAND_HEAD.to_string())]);
+    forge.reads()
+}
+
+fn a_base_that_moves_after_its_blockers_read_refuses_the_merge() {
+    // The 09:10Z ruling: the base a merge was judged on is reread just
+    // before the merge. The sweep and the direct landing both send it.
+    let judged = judged_merge_base;
+    let moves = [
+        (
+            "retarget",
+            ForgeMergeBase {
+                base_branch: "other-base".into(),
+                ..judged()
+            },
+            "now targets base 'other-base'",
+        ),
+        (
+            "advance",
+            ForgeMergeBase {
+                base_sha: "moved-tip".into(),
+                ..judged()
+            },
+            "moved from base-tip to moved-tip",
+        ),
+        (
+            "policy",
+            ForgeMergeBase {
+                required_gates: vec![orbit_types::workflow::RequiredGate {
+                    context: "Lint".into(),
+                    app_id: None,
+                }],
+                ..judged()
+            },
+            "changed its required-check policy",
+        ),
+    ];
+    for direct in [false, true] {
+        let reads = reads_of_one_landing(direct);
+        for (case, moved, names) in &moves {
+            let (fx, forge, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
+            let mut bases = vec![judged(); reads as usize - 1];
+            bases.push(moved.clone());
+            forge.script_merge_base_answers(bases);
+            delivery_run(&fx, &task, "done", JobRunState::Success, None);
+            let detail = if direct {
+                task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
+                    .expect_err("a moved base does not land")
+                    .to_string()
+            } else {
+                tick(&fx, false, false);
+                let recorded = follow_ups(&fx, &task);
+                assert_eq!(recorded.len(), 1, "{case}: {recorded:?}");
+                recorded[0].detail.clone()
+            };
+            assert!(
+                forge.merges().is_empty(),
+                "{case} (direct {direct}): no merge is sent"
+            );
+            assert_eq!(forge.reads(), reads, "{case}: the reread is the last read");
+            fx.assert_status(&task, TaskStatus::Review, case);
+            assert!(
+                detail.contains("delivery_evidence_stale")
+                    && detail.contains(names)
+                    && detail.contains("no merge was sent"),
+                "{case} (direct {direct}): {detail}"
+            );
+        }
+    }
+}
+
+fn fresh_check_blockers_on_final_reread_refuse_the_merge() {
+    // Same head, base and policy, initially green, then an applicable pending
+    // or failed required check appears in the final `confirm_forge_merge_base`
+    // reread: neither direct landing nor the owner sweep may merge or record
+    // required-check success for that attempt.
+    for direct in [false, true] {
+        let reads = reads_of_one_landing(direct);
+        for case in ["pending", "failed"] {
+            let (fx, forge, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
+            let mut per_read: Vec<&[&str]> = vec![&[]; reads as usize - 1];
+            per_read.push(&["Lint"]);
+            if case == "pending" {
+                forge.script_pending_checks(&per_read, &["Lint"]);
+            } else {
+                forge.script_failed_checks(&per_read, &["Lint"]);
+            }
+            delivery_run(&fx, &task, "done", JobRunState::Success, None);
+            if direct {
+                let error = task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
+                    .expect_err("fresh check blocker on final reread must refuse direct landing")
+                    .to_string();
+                assert!(
+                    error.contains("task_landing_refused") && error.contains("Lint"),
+                    "{case} (direct): {error}"
+                );
+            } else {
+                tick(&fx, false, false);
+                let recorded = follow_ups(&fx, &task);
+                if case == "pending" {
+                    assert!(
+                        recorded.is_empty(),
+                        "pending on final reread records no follow-up: {recorded:?}"
+                    );
+                } else {
+                    assert_eq!(recorded.len(), 1, "{case}: {recorded:?}");
+                    assert_eq!(recorded[0].code, "required_checks_failed");
+                    assert!(
+                        recorded[0].detail.contains("Lint"),
+                        "follow-up names the failed check: {}",
+                        recorded[0].detail
+                    );
+                }
+            }
+            assert!(
+                forge.merges().is_empty(),
+                "{case} (direct {direct}): no merge is sent"
+            );
+            assert_eq!(
+                forge.reads(),
+                reads,
+                "{case} (direct {direct}): the reread is the last read"
+            );
+            fx.assert_status(&task, TaskStatus::Review, case);
+            let history = task::get_task_history(fx.runtime.stored(), &task).unwrap();
+            assert!(
+                !history
+                    .iter()
+                    .any(|entry| entry.event == "pre_merge_evidence_recorded"),
+                "{case} (direct {direct}): no required-check success recorded: {history:?}"
+            );
+
+            // Clearing the blocker lets the normal exact-head merge proceed and
+            // records evidence from the fresh green snapshot rather than the
+            // earlier read.
+            forge.script_pending_checks(&[], &[]);
+            forge.script_failed_checks(&[], &[]);
+            let mut passed: Vec<&[&str]> = vec![&["Test"]; reads as usize - 1];
+            passed.push(&["FreshGate"]);
+            forge.script_passed_checks(&passed);
+            if direct {
+                task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
+                    .expect("stable green retry lands");
+            } else {
+                tick(&fx, false, false);
+            }
+            assert_eq!(
+                forge.merges(),
+                vec![(LAND_PR, LAND_HEAD.to_string())],
+                "{case} (direct {direct}): green retry merges at exact head"
+            );
+            fx.assert_done(&task, "stable green retry settles to done");
+            let history = task::get_task_history(fx.runtime.stored(), &task).unwrap();
+            let evidence: Vec<_> = history
+                .iter()
+                .filter(|entry| entry.event == "pre_merge_evidence_recorded")
+                .filter_map(|entry| entry.note.as_deref())
+                .collect();
+            assert_eq!(
+                evidence.len(),
+                1,
+                "{case} (direct {direct}): one evidence record: {evidence:?}"
+            );
+            assert!(
+                evidence[0].contains("FreshGate") && !evidence[0].contains("Test"),
+                "{case} (direct {direct}): evidence comes from the fresh reread: {}",
+                evidence[0]
+            );
+        }
+    }
+}
+
+/// [ORB-39484] Ordinary `orbit.workflow.land` and the owner sweep both refuse
+/// to merge when any required check (rulesets + classic protection, including
+/// `enforce_admins: false`) is unreported, inconclusive or unreadable.
+fn landing_refuses_unreported_inconclusive_or_unreadable_checks() {
+    for direct in [false, true] {
+        for case in ["unreported", "inconclusive", "unreadable"] {
+            let (fx, forge, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
+            {
+                let mut state = forge.0.lock().unwrap();
+                state.requires_status_checks = Some(true);
+                match case {
+                    "unreported" => state.missing_checks.push("classic-ci".into()),
+                    "inconclusive" => state.inconclusive_checks.push("Test".into()),
+                    "unreadable" => state.requires_status_checks = None,
+                    _ => unreachable!(),
+                }
+            }
+            delivery_run(&fx, &task, "done", JobRunState::Success, None);
+            if direct {
+                let error = task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
+                    .expect_err("incomplete required checks must refuse direct landing")
+                    .to_string();
+                assert!(
+                    error.contains("task_landing_refused"),
+                    "{case} (direct): {error}"
+                );
+            } else {
+                tick(&fx, false, false);
+            }
+            assert!(
+                forge.merges().is_empty(),
+                "{case} (direct {direct}): must not merge"
+            );
+            fx.assert_status(&task, TaskStatus::Review, case);
+        }
+    }
+
+    // Real GhTaskPrForge with classic protection `enforce_admins: false`:
+    // one classic check passed (`isRequired: false`) while a second classic
+    // check has not reported yet. Both direct landing and owner sweep refuse.
+    #[cfg(unix)]
+    for direct in [false, true] {
+        use orbit_core::runtime::task_pr_forge::GhTaskPrForge;
+        use std::os::unix::fs::PermissionsExt;
+
+        let (mut fx, _, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
+        delivery_run(&fx, &task, "done", JobRunState::Success, None);
+        let scratch = tempfile::TempDir::new().unwrap();
+        let merge_log = scratch.path().join("merges.log");
+        let pr_branch = format!("orbit/{task}-47642870");
+        let pr_body = format!("Delivers {task}.\n\nOrbit run jrun-1");
+        let graphql = scratch.path().join("graphql.json");
+        std::fs::write(
+            &graphql,
+            json!({"data":{"repository":{"pullRequest":{
+                "state":"OPEN","body":pr_body,"author":{"login":BOT},
+                "headRefName":pr_branch,"headRefOid":LAND_HEAD,"mergeable":"MERGEABLE",
+                "baseRefName":"main",
+                "baseRef":{"branchProtectionRule":null,"target":{"oid":"base-tip"}},
+                "commits":{"nodes":[{"commit":{"oid":LAND_HEAD,"statusCheckRollup":{"contexts":{
+                    "pageInfo":{"hasNextPage":false},
+                    "nodes":[{"__typename":"CheckRun","name":"ci-ubuntu","status":"COMPLETED",
+                        "conclusion":"SUCCESS","isRequired":false,
+                        "checkSuite":{"app":{"databaseId":15368}}}]
+                }}}}]}
+            }}}})
+            .to_string(),
+        )
+        .unwrap();
+        let pr_view = scratch.path().join("pr-view.json");
+        std::fs::write(
+            &pr_view,
+            json!({
+                "number": LAND_PR,
+                "state": "OPEN",
+                "headRefName": pr_branch,
+                "baseRefName": "main",
+                "body": pr_body,
+                "url": format!("https://github.com/owner/repo/pull/{LAND_PR}"),
+                "author": {"login": BOT}
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let protection = scratch.path().join("protection.json");
+        std::fs::write(
+            &protection,
+            json!({
+                "enforce_admins": {"enabled": false},
+                "required_status_checks": {
+                    "strict": false,
+                    "contexts": ["ci-ubuntu", "ci-macos"],
+                    "checks": [
+                        {"context": "ci-ubuntu", "app_id": null},
+                        {"context": "ci-macos", "app_id": null}
+                    ]
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let gh = scratch.path().join("gh");
+        std::fs::write(
+            &gh,
+            format!(
+                "#!/bin/sh\ncase \"$*\" in\n\
+                 *graphql*) cat '{}' ;;\n\
+                 *'pr view'*) cat '{}' ;;\n\
+                 *'pr list'*) printf '[%s]' \"$(cat '{}')\" ;;\n\
+                 *'api user'*) echo '{}' ;;\n\
+                 *'repo view'*) echo '{{\"squashMergeAllowed\":true}}' ;;\n\
+                 *'/protection'*) cat '{}' ;;\n\
+                 *'/rules/branches/'*) echo '[]' ;;\n\
+                 *'/merge'*) echo \"$*\" >> '{}'; echo '{{\"merged\":true,\"sha\":\"{MERGE_COMMIT}\"}}' ;;\n\
+                 *) exit 99 ;;\nesac\n",
+                graphql.display(),
+                pr_view.display(),
+                pr_view.display(),
+                BOT,
+                protection.display(),
+                merge_log.display(),
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let env = orbit_common::Env::from_vars([
+            (
+                "PATH".to_string(),
+                format!("{}:/usr/bin:/bin", scratch.path().display()),
+            ),
+            ("HOME".to_string(), scratch.path().display().to_string()),
+        ]);
+        fx.runtime = orbit_core::runtime::with_task_pr_forge(
+            fx.runtime.clone(),
+            std::sync::Arc::new(GhTaskPrForge::new(&env)),
+        );
+        if direct {
+            let error = task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
+                .expect_err("unreported classic check under enforce_admins=false must refuse")
+                .to_string();
+            assert!(error.contains("task_landing_refused"), "gh direct: {error}");
+        } else {
+            tick(&fx, false, false);
+        }
+        assert!(
+            !merge_log.exists(),
+            "gh (direct {direct}): must not send merge while classic check ci-macos is unreported"
+        );
+        fx.assert_status(&task, TaskStatus::Review, "gh enforce_admins=false");
+    }
 }

@@ -3,7 +3,7 @@ use orbit_common::OrbitError;
 use orbit_core::runtime::JobRuns;
 use orbit_store::Store;
 use orbit_store::contract::{ChildJobRunAdmissionOutcome, ChildJobRunAdmissionParams};
-use orbit_types::workflow::{JobRunState, PipelineState};
+use orbit_types::workflow::{JobRunState, PipelineState, RunStateUpdate};
 use serde_json::json;
 
 //  A run's pipeline state lives beside its listing row, never in it. Every
@@ -433,4 +433,46 @@ fn job_run_build_tracks_first_start_and_preserves_unknown_history() {
         .write(|tx| tx.job_run().put("ws_build", &historical, None))
         .unwrap();
     assert!(build_of(&jobs.get_job_run(&run.run_id).unwrap().unwrap()).is_null());
+}
+
+/// Initializing and changing a run's state is one transaction: a refused
+/// change stores nothing, and a state another writer stored first is changed
+/// instead of the supplied one.
+#[test]
+fn initializing_with_a_change_is_atomic_and_yields_to_a_stored_state() {
+    let jobs = JobRuns::shared(Store::open_in_memory().expect("memory store"), "ws_a");
+    let run = jobs
+        .insert_job_run("task_auto_pipeline", 1, Utc::now(), None, None)
+        .unwrap();
+    let initial = PipelineState::new(
+        run.run_id.clone(),
+        run.job_id.clone(),
+        json!({"from": "initial"}),
+    );
+
+    let refused = jobs.update_or_initialize_run_state(&run.run_id, &initial, &mut |_, state| {
+        state.next_step_index = 7;
+        Err(OrbitError::InvalidInput("refused".into()))
+    });
+    assert!(refused.is_err());
+    assert_eq!(jobs.read_run_state(&run.run_id).unwrap(), None);
+
+    let mut first = initial.clone();
+    first.initial_input = json!({"from": "first writer"});
+    assert!(jobs.initialize_run_state(&run.run_id, &first).unwrap());
+    let updated = jobs
+        .update_or_initialize_run_state(&run.run_id, &initial, &mut |_, state| {
+            state.next_step_index = 7;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(updated, RunStateUpdate::Updated);
+    let stored = jobs.read_run_state(&run.run_id).unwrap().unwrap();
+    assert_eq!(stored.initial_input, json!({"from": "first writer"}));
+    assert_eq!(stored.next_step_index, 7);
+
+    let missing = jobs
+        .update_or_initialize_run_state("jrun-missing", &initial, &mut |_, _| Ok(()))
+        .unwrap();
+    assert_eq!(missing, RunStateUpdate::NotFound);
 }

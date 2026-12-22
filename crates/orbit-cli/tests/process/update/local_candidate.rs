@@ -14,12 +14,13 @@ use orbit_common::test_env;
 use serde_json::Value;
 use std::ffi::OsString;
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
+use super::image::Image;
 use super::integrity::{
     ReapedChild, backup_path, mkfifo, open_fifo_writer, staging_remains, wait_exit,
 };
@@ -200,7 +201,7 @@ impl LocalInstall {
         &self,
         output: &Output,
         needle: &str,
-        before: &[u8],
+        before: &Image,
         record: &Option<Vec<u8>>,
     ) {
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -212,8 +213,8 @@ impl LocalInstall {
         );
         assert!(stderr.contains(needle), "stderr lacks {needle:?}: {stderr}");
         assert_eq!(
-            fs::read(&self.installed).expect("installed bytes"),
-            before,
+            Image::of(&self.installed),
+            *before,
             "{needle}: the installed executable changed"
         );
         assert!(
@@ -421,7 +422,7 @@ fn an_older_installation_is_bootstrapped_to_an_equal_version_candidate_and_repla
         &install.install_args(&candidate, &manifest, COMMIT_B),
     );
     assert_eq!(refused.status.code(), Some(2), "{refused:?}");
-    assert_eq!(fs::read(&install.installed).expect("installed"), older);
+    assert_eq!(Image::of(&install.installed), Image::of_bytes(&older));
 
     let attested: Value =
         serde_json::from_slice(&fs::read(&manifest).expect("manifest")).expect("manifest JSON");
@@ -476,13 +477,10 @@ fn an_older_installation_is_bootstrapped_to_an_equal_version_candidate_and_repla
         "the convergence workspace is admitted: {updated}"
     );
     assert_converged(&updated);
+    assert_eq!(Image::of(&install.installed), Image::of(&candidate));
     assert_eq!(
-        fs::read(&install.installed).expect("installed"),
-        fs::read(&candidate).expect("candidate")
-    );
-    assert_eq!(
-        fs::read(backup_path(&install.installed)).expect("backup"),
-        older
+        Image::of(&backup_path(&install.installed)),
+        Image::of_bytes(&older)
     );
 
     // Replay through the now-installed updater: nothing is swapped again, and
@@ -497,15 +495,15 @@ fn an_older_installation_is_bootstrapped_to_an_equal_version_candidate_and_repla
     assert_eq!(replayed["replaced"], false);
     assert_converged(&replayed);
     assert_eq!(
-        fs::read(backup_path(&install.installed)).expect("backup"),
-        older,
+        Image::of(&backup_path(&install.installed)),
+        Image::of_bytes(&older),
         "a replay must not overwrite the preserved previous executable"
     );
 }
 
 fn wrong_provenance_digest_target_or_ownership_refuses_before_replacement() {
     let install = LocalInstall::new();
-    let before = fs::read(&install.installed).expect("installed bytes");
+    let before = Image::of(&install.installed);
     let record = install.generation_record();
     let (candidate, manifest) = install.candidate("orbit-b");
     let run = |program: &Path, args: Vec<OsString>| install.run(program, &args);
@@ -611,7 +609,14 @@ fn wrong_provenance_digest_target_or_ownership_refuses_before_replacement() {
         elsewhere.join("orbit")
     );
     fs::remove_file(&install.installed).expect("remove link");
-    fs::write(&install.installed, &before).expect("restore installed");
+    // The unmanaged copy above was taken from the installed bytes, which the
+    // refusals left alone; restoring from it keeps the image out of memory.
+    fs::copy(elsewhere.join("orbit"), &install.installed).expect("restore installed");
+    assert_eq!(
+        Image::of(&install.installed),
+        before,
+        "the restored installed binary differs from the original"
+    );
     fs::set_permissions(
         &install.installed,
         std::os::unix::fs::PermissionsExt::from_mode(0o755),
@@ -692,7 +697,7 @@ fn wrong_provenance_digest_target_or_ownership_refuses_before_replacement() {
 /// the update runs convergence against that workspace after the swap.
 fn a_live_discovered_workspace_client_blocks_a_local_candidate_update() {
     let install = LocalInstall::new();
-    let before = fs::read(&install.installed).expect("installed bytes");
+    let before = Image::of(&install.installed);
     let (candidate, manifest) = install.candidate("orbit-b");
     let workspace_root = install.repo.join(".orbit");
     let workspace_record = workspace_root.join(".generation.lock");
@@ -711,10 +716,7 @@ fn a_live_discovered_workspace_client_blocks_a_local_candidate_update() {
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("upgrade admission refused"), "{stderr}");
-    assert_eq!(
-        fs::read(&install.installed).expect("installed bytes"),
-        before
-    );
+    assert_eq!(Image::of(&install.installed), before);
     assert!(!backup_path(&install.installed).exists());
     assert_eq!(
         fs::read(&workspace_record).expect("generation record"),
@@ -728,7 +730,7 @@ fn a_live_discovered_workspace_client_blocks_a_local_candidate_update() {
 #[cfg(target_os = "linux")]
 fn a_candidate_without_the_admission_contract_is_refused_before_replacement() {
     let install = LocalInstall::new();
-    let before = fs::read(&install.installed).expect("installed bytes");
+    let before = Image::of(&install.installed);
     let record = install.generation_record();
     let unprotected = install.builds.join("orbit-unprotected");
     fs::copy("/bin/true", &unprotected).expect("copy a native executable");
@@ -757,9 +759,9 @@ fn a_candidate_without_the_admission_contract_is_refused_before_replacement() {
 /// changes nothing about what is installed.
 fn clients_run_but_no_update_enters_mid_validation_and_the_accepted_bytes_are_installed() {
     let install = LocalInstall::new();
-    let before = fs::read(&install.installed).expect("installed bytes");
+    let before = Image::of(&install.installed);
     let (candidate, manifest) = install.candidate("orbit-b");
-    let accepted = fs::read(&candidate).expect("candidate bytes");
+    let accepted = Image::of(&candidate);
     let fifo = install.builds.join("manifest.fifo");
     mkfifo(&fifo);
 
@@ -810,7 +812,7 @@ fn clients_run_but_no_update_enters_mid_validation_and_the_accepted_bytes_are_in
         String::from_utf8_lossy(&second.stderr).contains("another orbit update is already running"),
         "{second:?}"
     );
-    assert_eq!(fs::read(&install.installed).expect("installed"), before);
+    assert_eq!(Image::of(&install.installed), before);
 
     writer
         .write_all(&fs::read(&manifest).expect("manifest"))
@@ -831,7 +833,7 @@ fn clients_run_but_no_update_enters_mid_validation_and_the_accepted_bytes_are_in
     assert_eq!(updated["outcome"], "updated", "{updated}");
     assert_converged(&updated);
     assert_eq!(
-        fs::read(&install.installed).expect("installed"),
+        Image::of(&install.installed),
         accepted,
         "the installed bytes are the ones accepted, not the replaced pathname"
     );
@@ -882,16 +884,13 @@ fn a_post_swap_failure_recovers_from_a_quoted_install_dir() {
         retry.contains(COMMIT_B) && retry.contains("--install-target"),
         "{retry}"
     );
-    assert_eq!(
-        fs::read(&install.installed).expect("installed"),
-        fs::read(&candidate).expect("candidate")
-    );
+    assert_eq!(Image::of(&install.installed), Image::of(&candidate));
 
     match current_layout {
         Some(marker) => fs::write(&layout, marker).expect("repair the workspace"),
         None => fs::remove_file(&layout).expect("repair the workspace"),
     }
-    let before_retry = fs::read(&install.installed).expect("installed before retry");
+    let before_retry = Image::of(&install.installed);
     // Exercise the reported shell command itself. JSON changes only its
     // output view; a later independent replay must not hide a retry that
     // selected the wrong workspace or skipped convergence.
@@ -902,7 +901,7 @@ fn a_post_swap_failure_recovers_from_a_quoted_install_dir() {
     assert_eq!(converged["replaced"], false);
     assert_converged(&converged);
     assert_eq!(
-        fs::read(&install.installed).expect("installed after retry"),
+        Image::of(&install.installed),
         before_retry,
         "the quoted recovery must converge without replacing accepted bytes"
     );
@@ -1135,23 +1134,34 @@ fn the_fenced_alternate_authority_stays_pinned_after_its_layout_migration() {
     assert_converged(&updated);
 }
 
-/// Point an executable header at the other supported architecture.
+/// Point an executable header at the other supported architecture. Only the
+/// header is read and patched in place, so the image is never held in memory.
 fn retarget(path: &Path) {
-    let mut bytes = fs::read(path).expect("read executable");
-    if bytes.starts_with(b"\x7fELF") {
-        let machine = u16::from_le_bytes([bytes[18], bytes[19]]);
+    let mut file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .expect("open executable");
+    let mut header = [0u8; 20];
+    file.read_exact(&mut header)
+        .expect("read executable header");
+    if header.starts_with(b"\x7fELF") {
+        let machine = u16::from_le_bytes([header[18], header[19]]);
         let other: u16 = if machine == 62 { 183 } else { 62 };
-        bytes[18..20].copy_from_slice(&other.to_le_bytes());
+        file.seek(SeekFrom::Start(18)).expect("seek ELF machine");
+        file.write_all(&other.to_le_bytes())
+            .expect("write retargeted ELF machine");
     } else {
-        let cpu = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
+        let cpu = u32::from_le_bytes([header[4], header[5], header[6], header[7]]);
         let other: u32 = if cpu == 0x0100_0007 {
             0x0100_000c
         } else {
             0x0100_0007
         };
-        bytes[4..8].copy_from_slice(&other.to_le_bytes());
+        file.seek(SeekFrom::Start(4)).expect("seek Mach-O cpu type");
+        file.write_all(&other.to_le_bytes())
+            .expect("write retargeted Mach-O cpu type");
     }
-    fs::write(path, bytes).expect("write retargeted executable");
 }
 
 #[test]

@@ -8,7 +8,9 @@ use super::cancel::cancelling_pass;
 use super::gate::PassLedger;
 use super::input::RefillInput;
 use super::request::RequestTrail;
+use crate::app::run::read_run_state;
 use crate::runtime::Run;
+use crate::unit::distributed::claimed_review_carry;
 use crate::unit::pull_drain::drain::{PullDrain, PullTransportPort, RefusedDelivery};
 use crate::unit::pull_drain::settle::reconcile_orphaned_claimed_leaves;
 
@@ -60,14 +62,12 @@ impl Pass<'_, '_> {
     }
 
     pub(super) fn read_state(&self) -> Result<Option<PipelineState>, DispatchError> {
-        crate::app::run::read_run_state(self.runtime.stored(), &self.refill.run_id).map_err(
-            |error| {
-                deterministic_failure(
-                    self.action,
-                    format!("pull drain could not read cancellation and pass health: {error}"),
-                )
-            },
-        )
+        read_run_state(self.runtime.stored(), &self.refill.run_id).map_err(|error| {
+            deterministic_failure(
+                self.action,
+                format!("pull drain could not read cancellation and pass health: {error}"),
+            )
+        })
     }
 
     /// Whether the drain's last pass latched degraded. A pass the drain's
@@ -128,8 +128,7 @@ pub(crate) fn pull_refill(
     })?;
     let peer = runtime.follower_pull_peer(transport.clone());
     let launcher = runtime.bound_leaf_launcher();
-    let claimed_review =
-        |run_id: &str| crate::unit::distributed::claimed_review_carry(runtime.stored(), run_id);
+    let claimed_review = |run_id: &str| claimed_review_carry(runtime.stored(), run_id);
     let drain = PullDrain {
         jobs: runtime.stored().stores().jobs(),
         peer: peer.as_ref(),

@@ -12,6 +12,8 @@
 //!    behavior.
 #![cfg(unix)]
 
+mod local_git;
+
 use chrono::Utc;
 use orbit_common::Env;
 use orbit_core::app::task::{self, OperatorRequeueDisposition, TaskAddParams, TaskUpdateParams};

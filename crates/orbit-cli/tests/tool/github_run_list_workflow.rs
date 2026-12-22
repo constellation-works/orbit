@@ -10,6 +10,9 @@
 //! an execution failure, and it never guesses a match. A non-string
 //! `workflow` value is refused too, rather than dropped into an unfiltered
 //! listing [ORB-18196].
+//!
+//! The same holds for the `created`, `commit` and `attempt` narrowing inputs of
+//! the run tools.
 
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
@@ -83,6 +86,10 @@ exit 0
 ;;
 esac
 "#;
+        self.write_gh(script);
+    }
+
+    fn write_gh(&self, script: &str) {
         let gh = self.bin.join("gh");
         std::fs::write(&gh, script).expect("write gh stub");
         #[cfg(unix)]
@@ -94,7 +101,24 @@ esac
         }
     }
 
+    /// A stand-in `gh` that records each argv and answers with no runs.
+    fn install_recording_gh(&self) {
+        self.write_gh("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$0.calls\"\nprintf '[]\\n'\n");
+    }
+
+    fn gh_calls(&self) -> Vec<String> {
+        std::fs::read_to_string(self.bin.join("gh.calls"))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_string)
+            .collect()
+    }
+
     fn run_list(&self, input: &str) -> std::process::Output {
+        self.run_tool("github.run.list", input)
+    }
+
+    fn run_tool(&self, tool: &str, input: &str) -> std::process::Output {
         let mut command = cargo_bin_cmd!("orbit");
         test_env::clear_inherited_authority(|name| {
             command.env_remove(name);
@@ -106,9 +130,9 @@ esac
             .env("PATH", &self.bin)
             .env_remove("GH_TOKEN")
             .env_remove("GITHUB_TOKEN")
-            .args(["tool", "run", "github.run.list", "--input", input])
+            .args(["tool", "run", tool, "--input", input])
             .output()
-            .expect("run github.run.list")
+            .expect("run the tool")
     }
 
     fn tool_list_json(&self) -> Value {
@@ -323,4 +347,66 @@ fn numeric_workflow_is_refused_instead_of_listing_every_run() {
     assert_eq!(error["code"], "invalid_input", "{error}");
     let message = error["error"].as_str().expect("error string");
     assert!(message.contains("invalid input:"), "{message}");
+}
+
+#[test]
+fn date_commit_and_attempt_reach_gh_beside_the_existing_inputs() {
+    let lane = Lane::new();
+    lane.install_recording_gh();
+
+    for (tool, input) in [
+        ("github.run.list", r#"{"branch":"main"}"#),
+        (
+            "github.run.list",
+            r#"{"branch":"main","created":">=2026-01-01","commit":"abc123"}"#,
+        ),
+        ("github.run.view", r#"{"run":"7"}"#),
+        ("github.run.view", r#"{"run":"7","attempt":2}"#),
+    ] {
+        let output = lane.run_tool(tool, input);
+        assert!(output.status.success(), "{tool} {input}: {output:?}");
+    }
+
+    // The quota guard also probes `gh api rate_limit`.
+    let mut calls = lane.gh_calls();
+    calls.retain(|call| call.starts_with("run "));
+    assert_eq!(calls.len(), 4, "{calls:?}");
+    assert!(
+        calls[0].starts_with("run list --branch main --limit 20 --json "),
+        "{calls:?}"
+    );
+    assert!(
+        calls[1].starts_with(
+            "run list --branch main --created >=2026-01-01 --commit abc123 --limit 20 --json "
+        ),
+        "{calls:?}"
+    );
+    assert!(calls[2].starts_with("run view 7 --json "), "{calls:?}");
+    assert!(
+        calls[3].starts_with("run view 7 --attempt 2 --json "),
+        "{calls:?}"
+    );
+}
+
+#[test]
+fn invalid_narrowing_inputs_are_refused_before_gh_runs() {
+    let lane = Lane::new();
+    lane.install_recording_gh();
+
+    let mut cases = Vec::new();
+    for key in ["created", "commit"] {
+        for value in ["20260101", "true", r#"["a"]"#, r#""--web""#] {
+            cases.push(("github.run.list", format!(r#"{{"{key}":{value}}}"#)));
+        }
+    }
+    for tool in ["github.run.view", "github.run.logs"] {
+        for value in ["0", "-1", "1.5", "true", r#""-1""#, r#""latest""#] {
+            cases.push((tool, format!(r#"{{"run":"7","attempt":{value}}}"#)));
+        }
+    }
+    for (tool, input) in cases {
+        let error = tool_error(&lane.run_tool(tool, &input));
+        assert_eq!(error["code"], "invalid_input", "{tool} {input}: {error}");
+    }
+    assert!(lane.gh_calls().is_empty(), "{:?}", lane.gh_calls());
 }

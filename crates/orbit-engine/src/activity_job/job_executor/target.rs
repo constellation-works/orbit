@@ -265,6 +265,13 @@ pub(super) fn run_target(
             }
         }
     }
+    if success
+        && t.activity_name.as_deref() == Some(AGENT_IMPLEMENT_ACTIVITY)
+        && let ActivityV2Spec::AgentLoop(spec) = dispatched_spec
+        && let Some(task_id) = dispatched_input["task_id"].as_str()
+    {
+        pr_evidence::remember(ctx, task_id, spec, dispatch.implementer_session);
+    }
     record_pipeline(ctx, &step.id, dispatch.output.clone());
     Ok(StepOutcome {
         success,
@@ -292,6 +299,7 @@ fn dispatch_once(
     }
     // Events keep the step id; policy and broker identity use the catalog
     // activity the step targets (a step `review` runs `agent_review_repair`).
+    let followup = |request| pr_evidence::ask_implementer(ctx, request);
     let dispatch = dispatch_v2_target_activity(
         V2DispatchInput {
             activity_name: &step.id,
@@ -306,6 +314,7 @@ fn dispatch_once(
         reviewer
             .as_ref()
             .and_then(|reviewer| reviewer.wall_clock_timeout_seconds()),
+        (t.activity_name.as_deref() == Some("pr_open")).then_some(&followup),
     );
     if let Err(DispatchError::LocalShellFailed { output, .. }) = &dispatch {
         record_pipeline(ctx, &step.id, output.as_ref().clone());
@@ -517,14 +526,33 @@ fn implementer_contract_refusal(output: &Value) -> Option<(&'static str, String)
             ),
         ));
     }
-    claimed_artifact_array_shape_error(output).map(|(field, defect)| {
-        (
+    if let Some((field, defect)) = claimed_artifact_array_shape_error(output) {
+        return Some((
             field,
             format!(
                 "{marker}: {defect}. Return `{field}` as `[{{\"path\": ..., \"source_path\": ...}}]`."
             ),
-        )
-    })
+        ));
+    }
+    if let Err(defect) = orbit_types::workflow::UnmetCriterion::from_output(output) {
+        return Some((
+            orbit_types::workflow::UNMET_CRITERIA_FIELD,
+            format!(
+                "{marker}: {defect}. Return `unmet_criteria` as `[{{\"criterion\": N, \
+                 \"status\": \"unmet\"|\"partial\", \"reason\": ...}}]`."
+            ),
+        ));
+    }
+    if let Err(defect) = orbit_types::workflow::OwedCriterion::from_output(output) {
+        return Some((
+            orbit_types::workflow::OWED_CRITERIA_FIELD,
+            format!(
+                "{marker}: {defect}. Return `owed_criteria` as `[{{\"criterion\": N, \
+                 \"host\": ..., \"command\": ..., \"target\": ...}}]`."
+            ),
+        ));
+    }
+    None
 }
 
 /// Ask an agent-loop implementer once to correct a successful response that
@@ -749,8 +777,8 @@ fn accept_implementer_owed_criteria(
 
 /// Record an implementer step's unmet or partly met acceptance criteria as
 /// the task's current report, which keeps a completion-authorized run from
-/// moving the task to `done`. A malformed list fails the step here, before
-/// anything is committed.
+/// moving the task to `done`. A list the host cannot accept or record fails
+/// the step here, before anything is committed.
 fn record_implementer_unmet_criteria(
     step: &JobV2Step,
     target: &TargetStep,

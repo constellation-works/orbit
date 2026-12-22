@@ -53,8 +53,7 @@ pub(crate) fn preflight(
     // Plugin callbacks cannot use the host's SSH credentials. Refuse before
     // discovery as well as delivery, using the same root that authenticates
     // local callback sessions. Resolving --host can itself attempt SSH.
-    if let Commands::Tool(tool) = &cli.command
-        && let ToolSubcommand::Run(args) = &tool.command
+    if let Some(args) = tool_call(&cli.command)
         && let Some(selector) = workspace_value(cli)?
     {
         let destination = if let Some(host) = host.as_deref()
@@ -75,8 +74,7 @@ pub(crate) fn preflight(
             )?;
         }
     }
-    if let Commands::Tool(tool) = &cli.command
-        && let ToolSubcommand::Run(args) = &tool.command
+    if let Some(args) = tool_call(&cli.command)
         && let Some(selector) = workspace_value(cli)?
     {
         orbit_cmd::registry_runtime::refuse_cli_callback_workspace(
@@ -139,8 +137,10 @@ pub(crate) fn preflight(
                     .into(),
             )
         })?;
-        let resolved = match hosts::resolve_host_workspace(env, global_root, &host, &value)? {
-            HostWorkspaceRoute::Local { workspace_id } => workspace_id,
+        let route = hosts::resolve_host_workspace(env, global_root, &host, &value)?;
+        print_forward_warning(&route);
+        let resolved = match route {
+            HostWorkspaceRoute::Local { workspace_id, .. } => workspace_id,
             HostWorkspaceRoute::Remote { selector, .. } => selector,
         };
         set_workspace_value(cli, resolved)?;
@@ -360,13 +360,17 @@ fn decision_raise_preflight(
 
     if let Some(selector) = workspace_value(cli)? {
         if let Some(ref host) = requested_host {
-            match hosts::resolve_host_workspace(env, global_root, host, &selector)? {
-                HostWorkspaceRoute::Local { workspace_id } => {
+            let route = hosts::resolve_host_workspace(env, global_root, host, &selector)?;
+            print_forward_warning(&route);
+            match route {
+                HostWorkspaceRoute::Local { workspace_id, .. } => {
                     set_workspace_value(cli, workspace_id)?;
                     *command_changed = true;
                     return Ok(Preflight::Local);
                 }
-                HostWorkspaceRoute::Remote { selector, holder } => {
+                HostWorkspaceRoute::Remote {
+                    selector, holder, ..
+                } => {
                     check_plugin_remote(&selector)?;
                     return deliver(cli, global_root, &holder, Some(selector), env);
                 }
@@ -567,7 +571,7 @@ fn may_route(cli: &Cli) -> bool {
                     selector.trim().parse::<MachineQualifiedSelector>().is_ok()
                 })
         }
-        Commands::Tool(tool) => matches!(tool.command, ToolSubcommand::Run(_)),
+        Commands::Tool(_) | Commands::PluginGroup(_) => tool_call(&cli.command).is_some(),
         Commands::Decision(decision) => decision.command.spec.verb == DecisionVerb::Raise,
         Commands::Notice(_) | Commands::Attention(_) => true,
         Commands::Run(run) => {
@@ -660,11 +664,27 @@ fn routed_task_id(command: &Commands) -> Result<Option<String>, OrbitError> {
     })
 }
 
-/// The workspace value the call names: a `tool run` input's own `workspace`
+/// The tool call this command dispatches: `orbit tool run`, or a plugin verb
+/// with usable input. A plugin verb that only explains itself, or cannot use
+/// its input, reports that locally.
+fn tool_call(command: &Commands) -> Option<&tool::ToolRunArgs> {
+    match command {
+        Commands::Tool(tool) => match &tool.command {
+            ToolSubcommand::Run(args) => Some(args),
+            _ => None,
+        },
+        Commands::PluginGroup(invocation) => (!invocation.explain
+            && invocation.input_error.is_none()
+            && invocation.tool_run.parsed_input().is_ok())
+        .then_some(&invocation.tool_run),
+        _ => None,
+    }
+}
+
+/// The workspace value the call names: a tool call input's own `workspace`
 /// first, else the global `--workspace`.
 fn workspace_value(cli: &Cli) -> Result<Option<String>, OrbitError> {
-    if let Commands::Tool(tool) = &cli.command
-        && let ToolSubcommand::Run(args) = &tool.command
+    if let Some(args) = tool_call(&cli.command)
         && let Some(selector) = args
             .parsed_input()?
             .get("workspace")
@@ -680,6 +700,14 @@ fn workspace_value(cli: &Cli) -> Result<Option<String>, OrbitError> {
         .map(str::trim)
         .filter(|selector| !selector.is_empty())
         .map(ToOwned::to_owned))
+}
+
+/// Show a `--host` retired-name forward on stderr, as a local `--workspace`
+/// binding does.
+fn print_forward_warning(route: &HostWorkspaceRoute) {
+    if let Some(warning) = route.forward_warning() {
+        eprintln!("warning: {warning}");
+    }
 }
 
 fn set_workspace_value(cli: &mut Cli, selector: String) -> Result<(), OrbitError> {

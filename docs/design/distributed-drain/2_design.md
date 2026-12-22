@@ -1401,14 +1401,14 @@ A `candidate` failure stops for a requeue with the failed job, its signature and
 excerpt. An `inherited` failure that still fails after an update onto a passing base tip
 keeps the existing repairable stop [ORB-16322]. For a candidate-classified failure,
 the stop revokes the handoff's authority, settles the claim `revoked` with a kept candidate that
-carries the stop's reason (`landing_stop`), returns the task to `backlog` and records
-`landing_repair_requeued`. The landing run is held as `delivery_landing_repair_requeue`
-rather than failed, and that hold is not resumed. The task's next claim resumes that candidate as a `landing` repair whose
-prompt names the failed check and its signature, publishes its own pull request rather than adopting
+carries the stop's reason (`landing_stop`) plus source claim/machine/handoff provenance, returns the task to `backlog` and records
+`landing_repair_requeued` with additive typed `TaskDecision::LandingRepairRequeued` (`handoff_id`, `claim_id`, `machine_id`, `failed_head_sha`, `branch`, optional `producing_run_id`, optional `pull_request`, redacted bounded `cause`, `attempt`, `budget`) alongside `claim_candidate_kept` (`TaskDecision::ClaimCandidateKept`). The landing run is held as `delivery_landing_repair_requeue`
+rather than failed, and that hold is not resumed. The task's next claim or owner-local run resumes that candidate as a `landing` repair whose
+prompt names the failed check and its signature, records typed `TaskDecision::CandidateResume` on `candidate_resume` (bound claimed leaves write it through the host-only `_worker_update` channel verified against the owner's bound run and claim, never trusting forged identities; a worktree-private pending record lets retries after transient or outcome-unknown owner write failures recover without failing on the leaf's own dirty checkout while owner receipt replay still enforces active running claim authority and records the resume once; admission-time refusals record `outcome: fresh` with `run_id` omitted), publishes its own pull request rather than adopting
 the stopped one, and closes the stopped one once its own is open. After two requeues since the last
 `landing_repair_exhausted`, the next such stop settles the claim `failed`, still keeping the
 candidate, blocks the task with a comment carrying that stop and each counted requeue's note, and
-records `landing_repair_exhausted`. An inherited failure on a still-red or unproven base waits within the landing deadline
+records `landing_repair_exhausted` with `TaskDecision::LandingRepairExhausted`. Unknown optional fields stay absent rather than invented, repeated attempts stay separated by handoff/claim/attempt identity, pre-change history entries without `decision` remain readable without invented identifiers, and existing notes, workspace access checks, redaction and retry budgets remain unchanged. An inherited failure on a still-red or unproven base waits within the landing deadline
 [ORB-19393]. After the first update, the same job must pass on a newer base commit the
 head does not contain before another update is reserved; the cumulative limit is three
 inherited updates per handoff, each onto a distinct base. The wait records
@@ -1663,7 +1663,7 @@ Dashboard execution labels prefer the name; their tooltip includes the name and 
 | Job run | `executed_on` | the runtime that inserts the run | immutable; steps inherit; nullable |
 | Task | `job_run_machine` beside `job_run_id` | the pipeline that links the run, via the owner | a pulled task's run lives in the follower's store; run ids are unique per machine, so run-keyed task lookups match both fields; the legacy `job_run_host` name is still read |
 | Task history | `pulled_by` event | `orbit.task.pull` | request and claim identity |
-| Task history | `candidate_resume` event | owner admission; an owner-local run's `candidate_resume` step | a kept candidate the claim implements fresh instead, or an owner-local run's outcome for the candidate kept from the last claim: claim, machine, source candidate, typed reason |
+| Task history | `candidate_resume` event | owner admission; an owner-local run's or a bound claimed leaf's `candidate_resume` step | a kept candidate the claim implements fresh instead, or the in-run outcome for the candidate kept from the last claim (including `fresh`/`candidate_missing` when the bound leaf cannot fetch the offered candidate): claim, machine, source candidate, typed reason |
 | Task artifact | `origin` | the owner, at put time | from trusted invocation context; remote labels alone leave it unknown |
 
 Until federated run inspection ([3_vision.md](./3_vision.md#1-open-questions)) exists, these
