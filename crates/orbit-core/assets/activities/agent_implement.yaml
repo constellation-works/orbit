@@ -313,6 +313,8 @@ spec:
     - Call a granted `orbit.*` tool directly, or run
       `orbit tool run <tool> --input '<json>'` (`--input-file` for large
       input): the gates are the same. Never reach an ungranted tool.
+    - Load the `orbit` skill, or read its files under
+      `$ORBIT_REGISTRY_ROOT/skills/orbit/`; do not search the disk for them.
     - Take argument names from each tool's schema (`orbit tool show <tool>`
       prints it); before task, GitHub-run or search calls, read Step 1 of the
       Orbit skill's `references/task-execution-steps.md`.

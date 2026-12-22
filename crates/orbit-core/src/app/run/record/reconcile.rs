@@ -311,6 +311,55 @@ fn reconcile_candidates<'a>(
     Ok(reconciled)
 }
 
+/// Whether a stale-run pass would write to `run` now, read without writing:
+/// a terminal run whose timing is incomplete, or an unparked run whose owner
+/// is gone, whose outcome no cancellation owns, and whose provider evidence
+/// allows finalization. The one predicate the host's maintenance lists
+/// candidates by and checks again before it finalizes one.
+fn stale_job_run_finalizable(stored: &Stored, run: &JobRun) -> bool {
+    if stored.is_write_free() {
+        return false;
+    }
+    if terminal_run_timing_is_incomplete(run) {
+        return true;
+    }
+    #[cfg(unix)]
+    if cancellation_owns_outcome(stored, &run.run_id) {
+        return false;
+    }
+    stale_job_run_diagnostic(run).is_some()
+        && !job_run_is_parked(stored, run)
+        && provider_evidence_allows_orphan_finalization(
+            stored,
+            &run.run_id,
+            &probe_process_liveness,
+        )
+}
+
+/// The ids of the pending or running runs [`stale_job_run_finalizable`]
+/// accepts now.
+pub(crate) fn stale_job_run_candidates(stored: &Stored) -> Result<Vec<String>, OrbitError> {
+    Ok(stored
+        .stores()
+        .jobs()
+        .list_all_pending_or_running_runs()?
+        .into_iter()
+        .filter(|run| stale_job_run_finalizable(stored, run))
+        .map(|run| run.run_id)
+        .collect())
+}
+
+/// Reconcile the one run `run_id` names, rereading it first, when
+/// [`stale_job_run_finalizable`] still accepts it; whether it was changed.
+pub(crate) fn reconcile_stale_job_run_by_id(rt: &Run, run_id: &str) -> Result<bool, OrbitError> {
+    match super::query::get_job_run_backend(rt.stored(), run_id)? {
+        Some(run) if stale_job_run_finalizable(rt.stored(), &run) => {
+            reconcile_stale_job_run(rt, &run)
+        }
+        _ => Ok(false),
+    }
+}
+
 pub(crate) fn reconcile_stale_job_run(rt: &Run, run: &JobRun) -> Result<bool, OrbitError> {
     reconcile_stale_job_run_with_pass(rt, run, &mut ReconcilePass::default())
 }

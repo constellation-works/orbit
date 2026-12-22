@@ -46,6 +46,13 @@
 //! complexity bucket. Each forecast row's `residual` still reads every
 //! task that forecast scored.
 //!
+//! A series is scored by each quantile it has. A p90 beyond the horizon is
+//! stored as absent: the p50 is still scored, and the sample is counted in
+//! `without_p90` and left out of the p90 rate. Settlement does not change:
+//! no whole or subset result is reported before its cutoff, because a drain
+//! inside the p50 can still be undone by a regression fix filed later, and
+//! reporting the certain misses alone would bias the rate.
+//!
 //! Hits are kept per model version: a version's quantiles mean something
 //! different from another's, so the top-level hit rates describe the
 //! current version alone and `by_model_version` holds every version's own.

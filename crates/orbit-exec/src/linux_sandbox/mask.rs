@@ -13,7 +13,7 @@
 use orbit_common::OrbitError;
 use std::path::{Path, PathBuf};
 
-use super::rules::canonical_existing;
+use super::rules::{canonical_existing, join_below};
 use super::types::LinuxBwrapMask;
 
 /// Mountinfo of the process compiling the plan: the host view that the
@@ -296,16 +296,6 @@ fn second_path(mounts: &[MountEntry], view: &MountedView<'_>, hidden: &Path) -> 
                 None
             }
         })
-}
-
-/// `base` extended by `rest`. Joining an empty `rest` would add a trailing
-/// slash, under which a regular file cannot be inspected.
-fn join_below(base: &Path, rest: &Path) -> PathBuf {
-    if rest.as_os_str().is_empty() {
-        base.to_path_buf()
-    } else {
-        base.join(rest)
-    }
 }
 
 #[cfg(unix)]

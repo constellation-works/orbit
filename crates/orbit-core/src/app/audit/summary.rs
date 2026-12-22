@@ -34,6 +34,9 @@ pub struct AuditToolDuration {
 pub struct AuditSummary {
     /// Uncapped SQL total of audit events in the window.
     pub total: i64,
+    /// Reports a run's caller made in the window, kept apart from the audit
+    /// rows; no other count here includes them.
+    pub caller_reports: i64,
     /// Canonical policy-denial totals.
     pub policy: AuditPolicyDenialStats,
     /// Grouped failure incidents over the window.
@@ -105,6 +108,7 @@ pub(super) fn read(
 
     Ok(AuditSummary {
         total: stats.total,
+        caller_reports: stats.caller_reports,
         policy,
         incidents,
         failed_runs,

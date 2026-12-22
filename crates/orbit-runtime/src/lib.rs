@@ -43,7 +43,7 @@ pub use base::config::{CONFIG_TOML_FILE, existing_config_file_path};
 pub use base::managed_env::managed_workspace_selector_from_env;
 pub use base::path::resolve::{resolve_bootstrap_roots, resolve_initialize_roots};
 pub use base::role::Role;
-pub use base::{OrbitRuntimeRoots, RuntimeConfigLoader};
+pub use base::{OrbitRuntimeRoots, RuntimeConfigLoader, StoreHost};
 pub use host::Host;
 pub use host::admission::AdmissionCrewSettings;
 pub use host::forge as task_pr_forge;

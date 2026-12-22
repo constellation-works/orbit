@@ -480,8 +480,21 @@ fn landed_in_tier(
     complexity: TaskComplexity,
     tags: Vec<String>,
 ) -> String {
-    let now = Utc::now();
-    let start = now - Duration::hours(3);
+    landed_ago(fixture, run, crew, complexity, tags, Duration::hours(3))
+}
+
+/// [`landed_in_tier`] with the attempt starting `age` ago and ending two hours
+/// later.
+fn landed_ago(
+    fixture: &Fixture,
+    run: &str,
+    crew: &str,
+    complexity: TaskComplexity,
+    tags: Vec<String>,
+    age: Duration,
+) -> String {
+    let start = Utc::now() - age;
+    let end = start + Duration::hours(2);
     let id = task::add_task(
         &fixture.runtime,
         TaskAddParams {
@@ -496,15 +509,7 @@ fn landed_in_tier(
     .unwrap()
     .id
     .to_string();
-    implementation_run(
-        fixture,
-        run,
-        &id,
-        crew,
-        Some("model"),
-        start,
-        now - Duration::hours(1),
-    );
+    implementation_run(fixture, run, &id, crew, Some("model"), start, end);
     append(
         fixture,
         &id,
@@ -516,7 +521,7 @@ fn landed_in_tier(
     append(
         fixture,
         &id,
-        now - Duration::hours(1),
+        end,
         "status_changed",
         None,
         Some(TaskStatus::Done),
@@ -1413,7 +1418,9 @@ fn mathematically_equal_rates_keep_positive_zero_contribution() {
         "agents_implementers::mathematically_equal_rates_keep_positive_zero_contribution",
         || {
             let fixture = Fixture::new();
-            for (crew, count, regressions) in [("equal-seven", 7, 3), ("peer-seven", 7, 3)] {
+            // Every asserted row's peer buckets hold at least 30 tasks, so each
+            // expects its peers' exact ratio.
+            for (crew, count, regressions) in [("equal-seven", 7, 3), ("peer-seven", 35, 15)] {
                 for index in 0..count {
                     let id = landed_in_tier(
                         &fixture,
@@ -1435,9 +1442,9 @@ fn mathematically_equal_rates_keep_positive_zero_contribution() {
             }
             let mut multi_ids = Vec::new();
             for (tier_name, complexity, peer_tasks, peer_regressions) in [
-                ("med", TaskComplexity::Medium, 3usize, 1usize),
-                ("hard", TaskComplexity::Hard, 7, 2),
-                ("xhard", TaskComplexity::XHard, 21, 8),
+                ("med", TaskComplexity::Medium, 30usize, 10usize),
+                ("hard", TaskComplexity::Hard, 70, 20),
+                ("xhard", TaskComplexity::XHard, 42, 16),
             ] {
                 for index in 0..3 {
                     multi_ids.push(landed_in_tier(
@@ -1489,6 +1496,102 @@ fn mathematically_equal_rates_keep_positive_zero_contribution() {
                     "{crew} has mathematically equal observed and expected rates: {r}"
                 );
                 assert_eq!(as_f64(&r["raw"]), 100.0, "{crew}: {r}");
+            }
+        },
+    );
+}
+
+#[test]
+fn a_thin_peer_bucket_borrows_from_broader_peer_work() {
+    isolated(
+        "agents_implementers::a_thin_peer_bucket_borrows_from_broader_peer_work",
+        || {
+            let fixture = Fixture::new();
+            let low = |run: &str, crew: &str| {
+                landed_in_tier(&fixture, run, crew, TaskComplexity::Low, Vec::new())
+            };
+            let xhard = |run: &str, crew: &str, age: Duration| {
+                landed_ago(&fixture, run, crew, TaskComplexity::XHard, Vec::new(), age)
+            };
+            let escape = |id: &str, severity: DefectSeverity| {
+                rated_regression(
+                    &fixture,
+                    id,
+                    RegressionNature::DefectInNew,
+                    RegressionEscape::NoTest,
+                    severity,
+                );
+            };
+            let recent = Duration::hours(3);
+            // The row under test: ten xhard tasks in both windows.
+            for index in 0..10 {
+                let id = xhard(&format!("jrun-subject-{index}"), "subject", recent);
+                if index < 3 {
+                    escape(&id, DefectSeverity::Low);
+                }
+            }
+            // Well supported low-tier work: 15 escapes on 60 tasks.
+            for index in 0..60 {
+                let id = low(&format!("jrun-bulk-{index}"), "bulk");
+                if index < 15 {
+                    escape(&id, DefectSeverity::Low);
+                }
+            }
+            for index in 0..4 {
+                low(&format!("jrun-probe-{index}"), "probe");
+            }
+            // The subject's only xhard peers: two clean tasks in both
+            // windows, and two with a medium escape each only in the longer.
+            for index in 0..2 {
+                xhard(&format!("jrun-thin-{index}"), "thin", recent);
+                let id = xhard(&format!("jrun-older-{index}"), "thin", Duration::days(10));
+                escape(&id, DefectSeverity::Medium);
+            }
+
+            let server = fixture.server(false);
+            let card = |window: &str| {
+                json_ok(server.get(&format!(
+                    "/api/agents/implementers/scorecard?{WS}&window={window}&min_support=1"
+                )))
+            };
+            let (narrow, wide) = (card("7d"), card("30d"));
+            let expected = |card: &Value, crew: &str| {
+                as_f64(&row(card, crew)["expected"]["escaped_regressions"])
+            };
+            // The thin peers' rate alone, as before the floor: 0 escapes per
+            // task in 7d and 1 in 30d, so 0 and then 10 on the same ten tasks.
+            let (unshrunk_narrow, unshrunk_wide) = (0.0, 10.0);
+            // With the floor, the 28 (then 26) missing xhard peers are filled
+            // at all other rows' rate: 15 per 66, then 19 per 68 tasks.
+            let (shrunk_narrow, shrunk_wide) = (2.12, 3.75);
+            assert_eq!(expected(&narrow, "subject"), shrunk_narrow);
+            assert_eq!(expected(&wide, "subject"), shrunk_wide);
+            assert!(shrunk_wide - shrunk_narrow < unshrunk_wide - unshrunk_narrow);
+
+            for (card, peer_tasks) in [(&narrow, 2), (&wide, 4)] {
+                let subject = row(card, "subject");
+                assert_eq!(subject["counts"]["escaped_regressions"], 3);
+                assert_eq!(
+                    subject["escaped_regressions_support"],
+                    serde_json::json!({
+                        "peer_tasks": peer_tasks,
+                        "min_peer_tasks": 30,
+                        "thin_tasks": 10,
+                        "adjusted": true,
+                    })
+                );
+                // A supported bucket keeps its peers' rate, 15 per 60, and
+                // nothing from the broader pools.
+                assert_eq!(expected(card, "probe"), 1.0);
+                assert_eq!(
+                    row(card, "probe")["escaped_regressions_support"],
+                    serde_json::json!({
+                        "peer_tasks": 60,
+                        "min_peer_tasks": 30,
+                        "thin_tasks": 0,
+                        "adjusted": false,
+                    })
+                );
             }
         },
     );

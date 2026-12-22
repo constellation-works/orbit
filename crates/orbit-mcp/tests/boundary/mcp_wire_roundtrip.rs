@@ -461,6 +461,120 @@ async fn ssh_worker_initialize_fences_the_execution_machine_and_keeps_its_bindin
     }
 }
 
+/// A worker's call carries its key in the call's `_meta` for the owner to
+/// claim. Only a session bound to a worker at initialize takes one, and a
+/// malformed key is refused before the host is called.
+#[tokio::test]
+async fn only_a_bound_workers_call_key_reaches_the_owners_host() {
+    use orbit_types::task::ExecutionLocation;
+    use orbit_types::tool::{McpCapability, McpTransport, WorkerInvocation};
+    use tokio::io::{AsyncBufReadExt, BufReader};
+
+    const KEY: &str = "0123456789abcdef0123456789abcdef";
+    let binding = WorkerInvocation {
+        owner_machine_id: "hm_owner".into(),
+        owner_workspace_id: "ws_owner".into(),
+        owner_destination: "hm_owner/ws_owner".into(),
+        task_id: "fixture-task".into(),
+        claim_id: "fixture-claim".into(),
+        execution: ExecutionLocation {
+            machine_id: "hm_follower".into(),
+            machine_name: None,
+        },
+        bound_run_id: "fixture-run".into(),
+    };
+    for bound in [true, false] {
+        let host = Arc::new(EchoHost {
+            contexts: Mutex::new(Vec::new()),
+            list_calls: Mutex::new(0),
+        });
+        let server = OrbitToolServer::new_with_context(
+            host.clone(),
+            ToolSessionContext {
+                caller_machine_id: Some("hm_follower".into()),
+                process_machine_id: Some("hm_owner".into()),
+                transport: Some(McpTransport::SshMcp),
+                effective_capabilities: [McpCapability::Agent].into(),
+                ..Default::default()
+            },
+        );
+        let (client_io, server_io) = duplex(64 * 1024);
+        let server_task = tokio::spawn(async move {
+            if let Ok(service) = server.serve(server_io).await {
+                service.waiting().await.expect("worker session closes");
+            }
+        });
+        let (client_read, mut client_write) = tokio::io::split(client_io);
+        let mut client_read = BufReader::new(client_read);
+        let mut exchange = async |message: Value| {
+            client_write
+                .write_all(format!("{message}\n").as_bytes())
+                .await
+                .unwrap();
+            if message.get("id").is_none() {
+                return Value::Null;
+            }
+            let mut line = String::new();
+            tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                client_read.read_line(&mut line),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            serde_json::from_str::<Value>(&line).unwrap()
+        };
+        let meta = if bound {
+            json!({"orbit": {"worker_invocation": binding}})
+        } else {
+            json!({})
+        };
+        let initialized = exchange(json!({
+            "jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-06-18", "capabilities": {},
+                "clientInfo": {"name": "worker-fixture", "version": "0"},
+                "_meta": meta,
+            }
+        }))
+        .await;
+        assert!(initialized.get("result").is_some(), "{initialized}");
+        exchange(json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).await;
+        let call = |id: u64, key: &str| {
+            json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {
+                "name": "demo_echo", "arguments": {"value": "keyed"},
+                "_meta": {"orbit": {"call_key": key}},
+            }})
+        };
+        let answered = exchange(call(2, KEY)).await;
+        assert!(answered.get("result").is_some(), "{answered}");
+        let malformed = exchange(call(3, "short")).await;
+        if bound {
+            assert_eq!(malformed["error"]["code"], -32602, "{malformed}");
+        } else {
+            assert!(malformed.get("result").is_some(), "{malformed}");
+        }
+        let keys = host
+            .contexts
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|context| context.call_key.clone())
+            .collect::<Vec<_>>();
+        if bound {
+            assert_eq!(keys, vec![Some(KEY.to_string())]);
+        } else {
+            assert_eq!(keys, vec![None, None]);
+        }
+        drop(client_write);
+        drop(client_read);
+        tokio::time::timeout(std::time::Duration::from_secs(10), server_task)
+            .await
+            .unwrap()
+            .unwrap();
+    }
+}
+
 fn definition(name: &str) -> McpToolDefinition {
     McpToolDefinition::new(
         ToolSchema {

@@ -515,3 +515,112 @@ fn assert_import_did_not_mutate(
         partition.display()
     );
 }
+
+/// Plant the journal an interrupted write leaves in `bundle_dir`, recording
+/// the bundle as it is now; with `step`, the write was a step of a call.
+fn plant_pending_write(bundle_dir: &std::path::Path, task_id: &str, step: Option<i64>) {
+    use orbit_types::task::{
+        TASK_ACCEPTANCE_FILE_NAME, TASK_COMMENTS_FILE_NAME, TASK_DESCRIPTION_FILE_NAME,
+        TASK_ENVELOPE_FILE_NAME, TASK_EVENTS_FILE_NAME, TASK_EXECUTION_SUMMARY_FILE_NAME,
+        TASK_PLAN_FILE_NAME,
+    };
+    let documents: serde_json::Map<String, serde_json::Value> = [
+        TASK_DESCRIPTION_FILE_NAME,
+        TASK_ACCEPTANCE_FILE_NAME,
+        TASK_PLAN_FILE_NAME,
+        TASK_EXECUTION_SUMMARY_FILE_NAME,
+    ]
+    .into_iter()
+    .map(|name| {
+        let body = fs::read_to_string(bundle_dir.join(name)).unwrap();
+        (name.to_string(), serde_json::Value::String(body))
+    })
+    .collect();
+    let len = |name: &str| fs::metadata(bundle_dir.join(name)).map_or(0, |meta| meta.len());
+    let mut journal = serde_json::json!({
+        "schema_version": 2,
+        "events_len": len(TASK_EVENTS_FILE_NAME),
+        "comments_len": len(TASK_COMMENTS_FILE_NAME),
+        "envelope_sha256": orbit_common::security::release::sha256_hex(
+            fs::read(bundle_dir.join(TASK_ENVELOPE_FILE_NAME)).unwrap(),
+        ),
+        "documents": documents,
+        "target": task_id,
+        "generation": 1,
+        "phase": "prepared",
+    });
+    if let Some(step) = step {
+        journal["execution_id"] = "exec-interrupted".into();
+        journal["step"] = step.into();
+    }
+    fs::write(
+        bundle_dir.join(".pending-write.yaml"),
+        serde_yaml::to_string(&journal).unwrap(),
+    )
+    .unwrap();
+}
+
+#[test]
+fn owner_wins_replacement_settles_a_leftover_write_first() {
+    if !allocation_admission_isolated(
+        "import_relations::owner_wins_replacement_settles_a_leftover_write_first",
+    ) {
+        return;
+    }
+
+    let foreign_root = TempDir::new().unwrap();
+    {
+        let registry = registry_at(foreign_root.path());
+        registry.set_task_prefix("DANI").unwrap();
+    }
+    let foreign = Coordinated::open(foreign_root.path());
+    let task = foreign.create_task("foreign task");
+    let archive = foreign_root.path().join("dani-task.tar.zst");
+    export_selected(&foreign.registry, &[&task.id], &archive);
+    let mirror_root = TempDir::new().unwrap();
+    let mirror = registry_at(mirror_root.path());
+    import_tasks(&mirror, &archive, None, ImportConflictPolicy::OwnerWins)
+        .expect("owner-wins lands the foreign task");
+    let bundle_dir = mirror
+        .find_task_binding(&task.id)
+        .unwrap()
+        .expect("the import binds the task")
+        .canonical_path;
+    foreign
+        .backends
+        .task
+        .document
+        .update_task_document(
+            &task.id,
+            orbit_store::contract::TaskDocumentUpdateParams {
+                actor: "codex".into(),
+                title: Some("foreign task renamed".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    export_selected(&foreign.registry, &[&task.id], &archive);
+    let journal = bundle_dir.join(".pending-write.yaml");
+    let envelope = || fs::read(bundle_dir.join("task.yaml")).unwrap();
+
+    // The write was a call's step, and only the host store can take its
+    // receipt: import keeps the journal and the bundle rather than drop them.
+    plant_pending_write(&bundle_dir, &task.id, Some(1));
+    let before = envelope();
+    let refused = import_tasks(&mirror, &archive, None, ImportConflictPolicy::OwnerWins)
+        .expect_err("the leftover write cannot be settled here");
+    assert!(
+        refused.to_string().contains("needs the host store"),
+        "{refused}"
+    );
+    assert!(journal.exists(), "the journal is kept");
+    assert_eq!(envelope(), before, "the bundle is kept");
+
+    // A leftover write that holds no step is settled, then replaced.
+    plant_pending_write(&bundle_dir, &task.id, None);
+    let swapped = import_tasks(&mirror, &archive, None, ImportConflictPolicy::OwnerWins)
+        .expect("owner-wins settles the write, then replaces the mirror");
+    assert_eq!(imported_action(&swapped, &task.id), ImportAction::Updated);
+    assert!(!journal.exists());
+    assert_ne!(envelope(), before, "the renamed task is imported");
+}

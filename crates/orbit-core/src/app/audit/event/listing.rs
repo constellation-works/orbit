@@ -1,8 +1,8 @@
 use super::{
     AUDIT_HTTP_DEFAULT_LIMIT, AUDIT_HTTP_MAX_EXACT_IDS, AUDIT_HTTP_MAX_LIMIT,
     AUDIT_HTTP_MAX_OFFSET, AUDIT_HTTP_POST_FILTER_SCAN_CAP, AuditEvent, AuditEventFilter,
-    AuditEventStatus, DateTime, HashSet, McpCapability, McpTransport, OrbitError, Stored, Utc,
-    Value, audit_agent_family_key,
+    AuditEventStatus, CallerReport, CallerReportFilter, DateTime, HashSet, McpCapability,
+    McpTransport, OrbitError, Stored, Utc, Value, audit_agent_family_key,
 };
 
 /// Column filters both audit listing surfaces accept. A surface decides how
@@ -468,10 +468,34 @@ pub fn show_audit_event(rt: &Stored, id: i64) -> Result<AuditEvent, OrbitError> 
         .ok_or_else(|| OrbitError::InvalidInput(format!("audit event not found: {id}")))
 }
 
-pub fn prune_audit_events(rt: &Stored, older_than: &DateTime<Utc>) -> Result<usize, OrbitError> {
+/// The reports a run's caller made, newest first.
+pub fn list_caller_reports(
+    rt: &Stored,
+    since: Option<DateTime<Utc>>,
+    tool_name: Option<String>,
+    limit: usize,
+) -> Result<Vec<CallerReport>, OrbitError> {
     rt.stores()
         .host_store()
-        .write(|tx| tx.audit_event().prune(older_than))
+        .read()?
+        .caller_report()
+        .list(&CallerReportFilter {
+            since,
+            tool_name,
+            before_id: None,
+            limit,
+        })
+}
+
+/// Delete audit rows, and the caller reports kept beside them, older than
+/// `older_than`; how many of both went. The steps other stores keep for the
+/// calls whose rows went are deleted after them.
+pub fn prune_audit_events(rt: &Stored, older_than: &DateTime<Utc>) -> Result<usize, OrbitError> {
+    let pruned = rt.stores().host_store().write(|tx| {
+        Ok(tx.audit_event().prune(older_than)? + tx.caller_report().prune(older_than)?)
+    })?;
+    rt.prune_store_audit_steps(older_than)?;
+    Ok(pruned)
 }
 
 /// Best-effort match of a stringified `arguments_json` payload against a

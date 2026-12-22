@@ -80,6 +80,29 @@ orbit audit list --since 30m --status failure --limit 100 --json
 orbit audit list --since 30m --status denied --limit 100 --json
 ```
 
+A mutating tool call reserves its audit record before it runs. If the
+reservation cannot be written, the call is refused before it runs, nothing
+changes, and the error names the audit database: a busy or locked one can
+clear by itself, so the call can be retried; a read-only one must be made
+writable first. A reservation stays pending while its process is alive,
+which can outlast a call that finished without recording its row. A call
+whose process ends before its
+outcome is recorded leaves the reservation, and whether its change was made
+is not known: `orbit audit stats` lists it as unresolved, `orbit doctor`
+warns about it, and `orbit gc audit --confirm` marks it. Each names the
+call's tool and its target, the ids its input named. Check the named
+call's effect yourself; Orbit records no outcome for it and never runs it
+again.
+
+Inside an agent's run, a nested `orbit` writes no audit row itself. It
+reports each call it made locally to the run's host, which keeps the report
+under the run, apart from the audit log: `orbit audit list --reported` lists
+them. A report is what the agent's process said, not proof of what happened,
+and Orbit never acts on one. No audit listing, export or total includes
+reports; `audit stats` prints their count on its own line. A call that runs
+in the agent's process reserves nothing, so if that process ends first,
+nothing is reported.
+
 The audit log is host-wide too. The global `--workspace` selector does not
 filter it; only `--workspace-id` does. Run an unscoped query as well: a
 failure before Orbit resolved the workspace has no workspace ID.

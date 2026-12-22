@@ -105,7 +105,7 @@ review. The flag covers that one command.
 | `fs` | Read and write the roots its manifest requests. Narrow it with `fs=<root>[,<root>]`. |
 | `network` | Reach the network at the level its manifest requests (`loopback` or `any`). Without it, TCP connections are refused. |
 | `env_pass` | Receive the environment variables its manifest names. |
-| `orbit_tools` | Call the Orbit tools its manifest lists, and no others. |
+| `orbit_tools` | Call the Orbit tools its manifest lists, and no others. Orbit runs each call outside the plugin's sandbox; the grant makes none of Orbit's own files writable. |
 | `unsandboxed` | Run with no confinement. Grant it only for a plugin you have reviewed. |
 | `agent_tools` | Let agent sessions call the mutating tools the manifest marks `agent_callable: true`. It grants no operator authority. |
 

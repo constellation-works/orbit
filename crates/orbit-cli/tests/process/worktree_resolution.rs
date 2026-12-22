@@ -1490,6 +1490,104 @@ fn doctor_orphan_store_perm_denied_keeps_partition() {
     );
 }
 
+/// A partition whose bundle inventory cannot be read completely is reported as
+/// unreadable and survives the confirmed repair with its bundles and binding,
+/// even when its checkout is confirmed gone, while proven-empty residue in the
+/// same run is still reclaimed.
+#[cfg(unix)]
+#[test]
+fn doctor_orphan_store_unreadable_inventory_keeps_partition() {
+    isolated!("worktree_resolution::doctor_orphan_store_unreadable_inventory_keeps_partition");
+    // Root reads through any mode bits, so an access refusal needs an ordinary user.
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    if unsafe { libc::geteuid() } == 0 {
+        #[allow(
+            clippy::print_stderr,
+            reason = "the test gate must see when this host runs as root and the case is skipped"
+        )]
+        {
+            eprintln!("SKIP: unreadable-inventory check requires a non-root user");
+        }
+        return;
+    }
+    let (fx, home, partitions) = orphan_store_fixture();
+    let base = fx.temp.path();
+    let partition_of = seed_partitioned_checkouts(
+        &fx,
+        &partitions,
+        vec![
+            ("live", base.join("live")),
+            ("unlisted", base.join("deleted/unlisted")),
+            ("unstattable", base.join("deleted/unstattable")),
+        ],
+    );
+    for name in ["unlisted", "unstattable"] {
+        fs::remove_dir_all(base.join("deleted").join(name)).expect("delete checkout");
+    }
+    write(&base.join("deleted/sibling"), b"still mounted");
+    mkdir(&partitions.join("ws_residue"));
+    let before = task_store_partitions(&partitions);
+
+    // No read bit: the listing fails. No search bit: the listing succeeds but
+    // no entry's type can be read.
+    let unlisted = RestorePermissions::set_mode(&partitions.join(&partition_of["unlisted"]), 0o300);
+    let unstattable =
+        RestorePermissions::set_mode(&partitions.join(&partition_of["unstattable"]), 0o600);
+
+    let live = base.join("live");
+    // The state-directory permission check also fails on these modes, so
+    // neither doctor run exits zero.
+    let output = fx.out(&live, "doctor --json");
+    let diagnosed = serde_json::from_slice(&output.stdout).expect("doctor JSON report");
+    let row = doctor_row(&diagnosed, "orphan-task-stores");
+    assert_eq!(row["status"], "warning", "{row}");
+    let message = row["message"].as_str().expect("diagnosis message");
+    contains(
+        message,
+        "2 task-store partition(s) could not be read completely",
+        "doctor reports the uncertainty",
+    );
+    for name in ["unlisted", "unstattable"] {
+        contains(message, &partition_of[name], "doctor names the partition");
+    }
+    assert_orphan_repair_ok(&fx, &live, false);
+    drop((unlisted, unstattable));
+
+    let mut expected = before;
+    expected.remove("ws_residue");
+    assert_eq!(
+        task_store_partitions(&partitions),
+        expected,
+        "only proven-empty residue may go"
+    );
+    let global_root = home.join(".orbit");
+    for name in ["unlisted", "unstattable"] {
+        assert!(
+            orbit_cmd::task_store::partition_is_bound(&global_root, &partition_of[name])
+                .expect("check retained binding"),
+            "repair must retain {name}'s binding"
+        );
+    }
+    // A bundle link that resolves nowhere leaves the inventory incomplete too,
+    // so deregistering must not report the partition as empty.
+    std::os::unix::fs::symlink(
+        base.join("offline"),
+        partitions.join("ws_unlisted/ORB-00099"),
+    )
+    .expect("link an offline bundle");
+    let removed = fx.output_env(
+        &live,
+        &["workspace", "remove", "unlisted"],
+        &[("ORBIT_OPERATOR", "1")],
+    );
+    assert!(removed.status.success(), "{}", stderr_of(&removed));
+    contains(
+        &stdout_of(&removed),
+        "task bundle count unknown",
+        "removal reports the kept partition",
+    );
+}
+
 /// `--fix-stale-locks` clears a dead holder record while preserving its file.
 /// It keeps a live holder record, and a dead record in a file a live process
 /// holds through the OS lock.

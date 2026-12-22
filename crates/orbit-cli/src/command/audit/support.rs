@@ -1,3 +1,4 @@
+use orbit_core::app::audit::CallerReport;
 use orbit_types::telemetry::AuditEvent;
 use orbit_types::telemetry::audit_event_base_json;
 use serde_json::{Value, json};
@@ -60,5 +61,62 @@ pub(super) fn audit_event_table(events: &[AuditEvent], filters: AuditListFilters
         ]);
     }
 
+    table
+}
+
+/// One caller report as JSON: what the caller said, and the host's stamps.
+pub(super) fn caller_report_to_json(report: &CallerReport) -> Value {
+    let fields = &report.report;
+    json!({
+        "id": report.id,
+        "timestamp": report.timestamp.to_rfc3339(),
+        "execution_id": fields.execution_id,
+        "command": fields.command,
+        "subcommand": fields.subcommand,
+        "tool_name": fields.tool_name,
+        "target_type": fields.target_type,
+        "target_id": fields.target_id,
+        "role": fields.role,
+        "status": fields.status.to_string(),
+        "exit_code": fields.exit_code,
+        "duration_ms": fields.duration_ms,
+        "working_directory": fields.working_directory,
+        "arguments_json": fields.arguments_json,
+        "error_message": fields.error_message,
+        "host": fields.host,
+        "pid": fields.pid,
+        "peer_pid": fields.peer_pid,
+        "workspace_id": fields.workspace_id,
+        "task_id": fields.task_id,
+        "job_run_id": fields.job_run_id,
+        "activity_id": fields.activity_id,
+    })
+}
+
+/// The list view of caller reports.
+pub(super) fn caller_report_table(reports: &[CallerReport]) -> Table {
+    let mut table = Table::new(vec![
+        Column::new("TIME").fixed(),
+        Column::new("STATUS").fixed(),
+        Column::new("ROLE").fixed(),
+        Column::new("COMMAND").fixed(),
+        Column::new("TOOL"),
+        Column::new("RUN"),
+        Column::new("DURATION (ms)").number(),
+    ])
+    .empty_message("no caller reports matching the given filters");
+    for report in reports {
+        let fields = &report.report;
+        let status = fields.status.to_string();
+        table.add_row(vec![
+            comfy_table::Cell::new(short_utc(report.timestamp)),
+            cell(&status, Domain::AuditStatus),
+            comfy_table::Cell::new(&fields.role),
+            comfy_table::Cell::new(&fields.command),
+            comfy_table::Cell::new(fields.tool_name.as_deref().unwrap_or("-")),
+            comfy_table::Cell::new(fields.job_run_id.as_deref().unwrap_or("-")),
+            comfy_table::Cell::new(fields.duration_ms.to_string()),
+        ]);
+    }
     table
 }

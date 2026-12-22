@@ -6,7 +6,8 @@
 //! is then recorded in the same place and, unless it is `resume`, applied:
 //! through the deterministic applier for a task this workspace owns, or left
 //! for the claim settlement when the run is a claimed leaf, whose task lives
-//! on its owner.
+//! on its owner. A local `resume_run` is refused and escalates, because the run
+//! applying it is still live.
 //!
 //! A local settlement is crash-safe without a journal of its own. The
 //! decision is recorded in run state before the task is touched. The
@@ -22,8 +23,9 @@ use orbit_engine::{
     FinalRecoveryApplied,
 };
 use orbit_types::workflow::{
-    FinalRecoveryCheckpoint, FinalRecoveryCheckpointOutcome, FinalRecoveryDecision,
-    FinalRecoveryKey, FinalRecoveryObservedTask, JobRunState, RunStateUpdate,
+    FinalRecoveryAct, FinalRecoveryCheckpoint, FinalRecoveryCheckpointOutcome,
+    FinalRecoveryDecision, FinalRecoveryKey, FinalRecoveryObservedTask, JobRunState,
+    MAX_DECISION_TEXT_CHARS, RunStateUpdate,
 };
 
 use crate::app::run::claimed_leaf_admission;
@@ -35,6 +37,10 @@ use crate::app::task::{
 };
 use crate::runtime::Run;
 use crate::runtime::Stored;
+
+/// The part of a proposed run ID that a refusal shows. An answer may name any
+/// text, so it can be longer than a real ID.
+const MAX_SHOWN_RUN_ID_CHARS: usize = 200;
 
 /// Admit a failed run's final recovery, recording it in the run's state so
 /// it never runs again for this run or any run resumed from it. Skips when
@@ -235,7 +241,7 @@ fn apply(
         },
         requeue_bound: FinalRecoveryRequeueBound::default(),
     };
-    let output = decision
+    let output = without_resume_run(decision)
         .to_attributed_value(&application.fault)
         .map_err(|error| OrbitError::Execution(format!("encode decision: {error}")))?;
     // When a write after the applier's own fails, the task's record of this
@@ -293,6 +299,35 @@ fn apply(
         warn_applied_despite(run_id, application, &error);
     }
     Ok(applied)
+}
+
+/// `decision` with `resume_run` replaced by an escalation that says why.
+///
+/// The run applying the decision is still live, so resuming another run would
+/// put two runs on one task. The engine does not offer `resume_run` here, but
+/// the answer may name it anyway. The blocked-task backstop and the owner of a
+/// settled claim apply it after the failed run has ended.
+fn without_resume_run(decision: &FinalRecoveryDecision) -> FinalRecoveryDecision {
+    let FinalRecoveryDecision::ResumeRun { run_id, reason } = decision else {
+        return decision.clone();
+    };
+    // The explanation comes first and each proposed text has its own limit, so
+    // no accepted answer can push it out of the bounded diagnosis.
+    let run_id: String = run_id.trim().chars().take(MAX_SHOWN_RUN_ID_CHARS).collect();
+    let reason: String = reason
+        .trim()
+        .chars()
+        .take(MAX_DECISION_TEXT_CHARS / 2)
+        .collect();
+    FinalRecoveryDecision::Escalate {
+        act: Some(FinalRecoveryAct::Reversible),
+        diagnosis: format!(
+            "`resume_run` refused: the failed run is still live. Proposed run: {run_id}. Proposed \
+             reason: {reason}"
+        ),
+        human_action: "Read the reason, then requeue the task or move it by hand.".to_string(),
+        summary: None,
+    }
 }
 
 fn warn_applied_despite(run_id: &str, application: &FinalRecoveryApplication, error: &OrbitError) {

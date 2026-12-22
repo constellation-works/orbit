@@ -162,8 +162,9 @@ fn git_child_inherits(name: &std::ffi::OsStr, value: &std::ffi::OsStr) -> bool {
 ///
 /// `run_git` never goes through a shell, so an argument can only become a
 /// command by asking Git to run one. This refuses every argv-borne way to do
-/// that: a NUL byte, a global option other than an admitted `-c` override or
-/// `--git-dir`, a subcommand outside [`ADMITTED_SUBCOMMANDS`], a long option
+/// that: a NUL byte, a global option other than an admitted `-c` override,
+/// `--git-dir`, `--work-tree=` or `--no-optional-locks`, a subcommand
+/// outside [`ADMITTED_SUBCOMMANDS`], a long option
 /// naming a program, and an `init` from a non-empty `--template`, whose hooks
 /// later commands would run.
 fn admitted_git_args<'a>(args: &[&'a str]) -> Result<Vec<&'a str>, OrbitError> {
@@ -198,6 +199,13 @@ fn admitted_git_args<'a>(args: &[&'a str]) -> Result<Vec<&'a str>, OrbitError> {
             if value.is_empty() {
                 return refuse("`--git-dir=` has no path".to_string());
             }
+            index += 1;
+        } else if let Some(value) = arg.strip_prefix("--work-tree=") {
+            if value.is_empty() {
+                return refuse("`--work-tree=` has no path".to_string());
+            }
+            index += 1;
+        } else if arg == "--no-optional-locks" {
             index += 1;
         } else {
             return refuse(format!("global option `{arg}` is not admitted"));

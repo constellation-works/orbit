@@ -1,11 +1,15 @@
 //! Concrete repository over the host-only recovery authority database
 //! (`authority.db`).
 
+use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::Path;
 
+use crate::contract::AuditStep;
 use crate::driver::sqlite::authority::{AuthorityDb, FILE_NAME, authority_error};
+use crate::driver::sqlite::codec::stamp;
+use crate::driver::sqlite::commit_step;
 
 /// One reserved rebase recovery attempt scope persisted in `authority.db`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,6 +64,7 @@ impl RecoveryAuthorityStore {
     }
 
     /// Run `body` inside one `BEGIN IMMEDIATE` transaction.
+    #[track_caller]
     pub fn write<T>(
         &self,
         action: &str,
@@ -70,21 +75,48 @@ impl RecoveryAuthorityStore {
         })
     }
 
+    /// The steps `execution_id` committed to the authority, in order.
+    pub fn audit_steps(&self, execution_id: &str) -> Result<Vec<AuditStep>, OrbitError> {
+        commit_step::list_store_steps(self.db.connection(), execution_id)
+    }
+
+    /// The calls with a step recorded in the authority before `cutoff`.
+    pub fn audit_step_calls_before(
+        &self,
+        cutoff: &DateTime<Utc>,
+    ) -> Result<Vec<String>, OrbitError> {
+        commit_step::store_step_calls_before(self.db.connection(), &stamp(*cutoff))
+    }
+
+    /// Delete the authority's steps recorded before `cutoff`, except those
+    /// of the calls in `held`. Returns how many went.
+    pub fn prune_audit_steps(
+        &self,
+        cutoff: &DateTime<Utc>,
+        held: &[String],
+    ) -> Result<usize, OrbitError> {
+        self.db.immediate("prune audit steps", |connection| {
+            commit_step::prune_store_steps(connection, &stamp(*cutoff), held)
+        })
+    }
+
     /// Record one immutable completion quota hold per stopped-run candidate.
+    #[track_caller]
     pub fn record_completion_core_quota_hold(
         &self,
         run_id: &str,
         evidence_json: &str,
     ) -> Result<bool, OrbitError> {
-        let inserted = self
-            .db
-            .connection()
-            .execute(
-                "INSERT INTO completion_core_quota_hold(run_id, evidence_json)
-             VALUES (?1, ?2) ON CONFLICT(run_id) DO NOTHING",
-                params![run_id, evidence_json],
-            )
-            .map_err(|error| authority_error("record completion quota hold", error))?;
+        let action = "record completion quota hold";
+        let inserted = self.db.immediate(action, |connection| {
+            connection
+                .execute(
+                    "INSERT INTO completion_core_quota_hold(run_id, evidence_json)
+                     VALUES (?1, ?2) ON CONFLICT(run_id) DO NOTHING",
+                    params![run_id, evidence_json],
+                )
+                .map_err(|error| authority_error(action, error))
+        })?;
         Ok(inserted == 1
             || self.completion_core_quota_hold(run_id)?.as_deref() == Some(evidence_json))
     }
@@ -214,20 +246,23 @@ impl RecoveryAuthorityStore {
     }
 
     /// Insert a worker process binding if absent and return the persisted JSON.
+    #[track_caller]
     pub fn insert_or_get_worker_process_binding(
         &self,
         pid: u32,
         identity: &str,
         binding_json: &str,
     ) -> Result<String, OrbitError> {
-        self.db
-            .connection()
-            .execute(
-                "INSERT INTO worker_process_binding(pid, identity, binding_json)
-                 VALUES (?1,?2,?3) ON CONFLICT(pid,identity) DO NOTHING",
-                params![pid, identity, binding_json],
-            )
-            .map_err(|error| authority_error("bind worker process", error))?;
+        let action = "bind worker process";
+        self.db.immediate(action, |connection| {
+            connection
+                .execute(
+                    "INSERT INTO worker_process_binding(pid, identity, binding_json)
+                     VALUES (?1,?2,?3) ON CONFLICT(pid,identity) DO NOTHING",
+                    params![pid, identity, binding_json],
+                )
+                .map_err(|error| authority_error(action, error))
+        })?;
         self.db
             .connection()
             .query_row(
@@ -239,19 +274,22 @@ impl RecoveryAuthorityStore {
     }
 
     /// Insert a worker namespace binding if absent and return the persisted JSON.
+    #[track_caller]
     pub fn insert_or_get_worker_namespace_binding(
         &self,
         namespace_key: &str,
         binding_json: &str,
     ) -> Result<String, OrbitError> {
-        self.db
-            .connection()
-            .execute(
-                "INSERT INTO worker_namespace_binding(namespace_key,binding_json)
-                 VALUES (?1,?2) ON CONFLICT(namespace_key) DO NOTHING",
-                params![namespace_key, binding_json],
-            )
-            .map_err(|error| authority_error("record worker namespace", error))?;
+        let action = "record worker namespace";
+        self.db.immediate(action, |connection| {
+            connection
+                .execute(
+                    "INSERT INTO worker_namespace_binding(namespace_key,binding_json)
+                     VALUES (?1,?2) ON CONFLICT(namespace_key) DO NOTHING",
+                    params![namespace_key, binding_json],
+                )
+                .map_err(|error| authority_error(action, error))
+        })?;
         self.db
             .connection()
             .query_row(
@@ -390,6 +428,11 @@ impl RecoveryAuthorityReadOnly {
         Ok(Self {
             db: AuthorityDb::open_read_only(path)?,
         })
+    }
+
+    /// The steps `execution_id` committed to the authority, in order.
+    pub fn audit_steps(&self, execution_id: &str) -> Result<Vec<AuditStep>, OrbitError> {
+        commit_step::list_store_steps(self.db.connection(), execution_id)
     }
 
     /// Whether the optional pre-ledger `worker_namespace_binding` table exists.

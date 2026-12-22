@@ -17,13 +17,6 @@ use crate::contract::ForwardCompatibleOpen;
 /// allocation is refused until an operator seeds the high-water mark.
 pub(crate) const HIGH_WATER_UNKNOWN_AUTHORITY: &str = "high_water_unknown";
 
-/// How a registry opened for observation may be read.
-pub(in crate::driver::sqlite::task_index) struct ReadableRegistry {
-    /// The registry has no ledger yet: it is a pre-ledger v5 registry, so
-    /// tables its baseline would create may be missing.
-    pub(in crate::driver::sqlite::task_index) pre_ledger: bool,
-}
-
 /// Bring a writable registry onto this binary's ledger, adopting a
 /// pre-ledger registry by running its baseline, then seed the allocator.
 ///
@@ -45,17 +38,18 @@ pub(in crate::driver::sqlite::task_index) fn migrate_writable(
     Ok(forward)
 }
 
-/// Confirm a registry opened for observation is readable as-is.
+/// Confirm a registry opened for observation is readable as-is, and return its
+/// ledger version, 0 for a pre-ledger v5 registry.
 ///
-/// Adoption and migration need a write transaction, so on read-only storage
-/// there is nothing to attempt: naming the writable step the registry still
-/// owes beats an opaque SQLite write error raised from a transaction that
-/// could only fail. A newer registry is decided from its compatibility
-/// record; any open it allows is a read.
+/// Adoption and migration need a write transaction, so an older registry is
+/// read as it stands: its readers do without what later steps add. A
+/// pre-ledger shape they cannot read is refused, naming the writable step it
+/// owes. A newer registry is decided from its compatibility record; any open
+/// it allows is a read.
 pub(in crate::driver::sqlite::task_index) fn assert_readable_schema(
     conn: &Connection,
     path: &Path,
-) -> Result<ReadableRegistry, OrbitError> {
+) -> Result<u32, OrbitError> {
     let version = current_schema_version(conn)?;
     if version > SUPPORTED_REGISTRY_VERSION {
         evaluate_newer_database(
@@ -64,26 +58,16 @@ pub(in crate::driver::sqlite::task_index) fn assert_readable_schema(
             version,
             SUPPORTED_REGISTRY_VERSION,
         )?;
-        return Ok(ReadableRegistry { pre_ledger: false });
-    }
-    if version == SUPPORTED_REGISTRY_VERSION {
-        return Ok(ReadableRegistry { pre_ledger: false });
     }
     if version > 0 {
-        return Err(OrbitError::StoreWritableOpenOwed(format!(
-            "task registry '{}' requires a writable migration: the database is read-only, and \
-             observing it found registry ledger version {version} instead of version \
-             {SUPPORTED_REGISTRY_VERSION}. Open the registry once from writable storage, then \
-             retry the observation",
-            path.display()
-        )));
+        return Ok(version);
     }
 
     // No ledger: a pre-ledger v5 registry with action keys reads as it did.
     let user_version = registry_user_version(conn)?;
     let action_keys = table_has_column(conn, "task_action_keys", "action_key")?;
     if user_version == PRE_LEDGER_COMPATIBLE && action_keys {
-        return Ok(ReadableRegistry { pre_ledger: true });
+        return Ok(version);
     }
     // A ledgerless v6 is adoptable only when its shape is the recognized
     // additive one. An unrecognized v6 gets the unsupported guidance a writable
@@ -99,8 +83,8 @@ pub(in crate::driver::sqlite::task_index) fn assert_readable_schema(
     Err(OrbitError::StoreWritableOpenOwed(format!(
         "task registry '{}' requires writable additive setup/recovery: \
          the database is read-only, and observing it found schema version {user_version}{action_keys} instead of version \
-         {PRE_LEDGER_COMPATIBLE} with task action keys. Open the registry once from writable \
-         storage, then retry the observation",
+         {PRE_LEDGER_COMPATIBLE} with task action keys. Run `orbit migrate --confirm` from writable \
+         storage to apply it, then retry",
         path.display()
     )))
 }

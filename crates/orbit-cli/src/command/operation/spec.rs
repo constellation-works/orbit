@@ -55,6 +55,10 @@ pub enum RuntimeNeed {
     PipelineWorker,
     /// Read an existing workspace without stale-run reconciliation on open.
     ReadOnly,
+    /// A [`Self::ReadOnly`] report that must not migrate (STD-01 §R31): while
+    /// a layout, task-registry or host-store migration is pending it opens
+    /// write-free and names the command that applies it.
+    Report,
     /// Audit an existing workspace with a write-free open: no store or
     /// registry is created or migrated, and no layout upgraded, before the
     /// report runs (STD-01 §R31). A missing or outdated store fails the open
@@ -84,6 +88,25 @@ pub enum RuntimeNeed {
     UnusableToolInput {
         message: String,
     },
+}
+
+/// What a command may do when a run's broker address
+/// (`ORBIT_PLUGIN_BROKER`) is present: inside an agent's run, whose host owns
+/// the stores.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BesideRunBroker {
+    /// Refused, unless every root it would open is an explicit root that
+    /// shares nothing with the run's. `tool` names the tool call that does the
+    /// same through the broker, when one exists. The default, so a command
+    /// nobody classified is refused.
+    Refused { tool: Option<String> },
+    /// Refused whatever root it names: it changes host state outside any
+    /// Orbit root.
+    RefusedOnHost,
+    /// Only reads.
+    Reads,
+    /// Ends in a tool call the run's broker carries to the host.
+    Forwards,
 }
 
 pub struct DispatchContext<'a> {
@@ -190,6 +213,10 @@ pub struct CommandOperation {
     /// opts in here; the default is refusal, which is what keeps a newly
     /// added command closed rather than silently open.
     pub plugin_callback_entry_point: bool,
+    /// What this invocation may do beside a run's broker. An arm opts in to
+    /// [`BesideRunBroker::Reads`] or [`BesideRunBroker::Forwards`]; the
+    /// default refuses.
+    pub beside_run_broker: BesideRunBroker,
 }
 
 impl CommandOperation {
@@ -217,12 +244,28 @@ impl CommandOperation {
             json_error_preference,
             dispatch,
             plugin_callback_entry_point: false,
+            beside_run_broker: BesideRunBroker::Refused { tool: None },
         }
     }
 
     pub(super) fn with_task_owner_id(mut self, task_id: Option<String>) -> Self {
         self.task_owner_id = task_id;
         self
+    }
+
+    /// Declare what this invocation may do beside a run's broker.
+    pub(super) fn beside_run_broker(mut self, beside: BesideRunBroker) -> Self {
+        self.beside_run_broker = beside;
+        self
+    }
+
+    /// [`BesideRunBroker::Reads`] when `reads`, otherwise the default refusal.
+    pub(super) fn reads_when(self, reads: bool) -> Self {
+        if reads {
+            self.beside_run_broker(BesideRunBroker::Reads)
+        } else {
+            self
+        }
     }
 
     /// Mark this invocation as a path a plugin backend may use.
@@ -315,9 +358,14 @@ pub(super) fn registry_operation<V: OperationVerb>(
     dispatch: CommandDispatch,
 ) -> CommandOperation {
     let noun = V::noun();
-    let runtime_need = match invocation.spec.effect {
-        Effect::Read => RuntimeNeed::ReadOnly,
-        Effect::Write => RuntimeNeed::Required,
+    let (runtime_need, beside_run_broker) = match invocation.spec.effect {
+        Effect::Read => (RuntimeNeed::ReadOnly, BesideRunBroker::Reads),
+        Effect::Write => (
+            RuntimeNeed::Required,
+            BesideRunBroker::Refused {
+                tool: Some(invocation.spec.tool_name.to_string()),
+            },
+        ),
     };
     CommandOperation::new(
         runtime_need,
@@ -330,6 +378,7 @@ pub(super) fn registry_operation<V: OperationVerb>(
         None,
         dispatch,
     )
+    .beside_run_broker(beside_run_broker)
 }
 
 /// The operation for a registry-derived task verb: [`registry_operation`],
@@ -349,8 +398,13 @@ pub(super) fn task_operation(
     match invocation.spec.verb {
         TaskVerb::Lint if invocation.input.get("restore_pruned") != Some(&Value::Bool(true)) => {
             operation.runtime_need = RuntimeNeed::ReadOnly;
+            operation.beside_run_broker = BesideRunBroker::Reads;
         }
         TaskVerb::LocksList | TaskVerb::LocksReserve => {
+            // Listing releases expired reservations, so it writes.
+            operation.beside_run_broker = BesideRunBroker::Refused {
+                tool: Some(invocation.spec.tool_name.to_string()),
+            };
             if let Some(meta) = &mut operation.audit_meta {
                 meta.target_type = None;
                 meta.target_id = None;
@@ -599,7 +653,14 @@ pub(super) fn browser_kit_operation(
         )),
         None,
         dispatch_browser_kit,
-    );
+    )
+    .beside_run_broker(match &command.command {
+        BrowserKitSubcommand::Status(_) => BesideRunBroker::Reads,
+        // The kit is installed for the host user, outside any Orbit root.
+        BrowserKitSubcommand::Install(_)
+        | BrowserKitSubcommand::Verify(_)
+        | BrowserKitSubcommand::Remove(_) => BesideRunBroker::RefusedOnHost,
+    });
     // `status` only reports the kit; every other verb writes kit state.
     if matches!(command.command, BrowserKitSubcommand::Status(_)) {
         operation.generation_pin_read_only = true;
@@ -671,12 +732,21 @@ pub(super) fn tool_operation(
             "admin".to_string(),
             None,
         ),
+        ToolSubcommand::CallState(args) => (
+            "call-state",
+            None,
+            Some("call_key".to_string()),
+            args.key.clone(),
+            "admin".to_string(),
+            None,
+        ),
     };
     let runtime_need = match &command.command {
         ToolSubcommand::Run(args) => tool_call_runtime_need(args, env),
-        ToolSubcommand::List(_) | ToolSubcommand::Show(_) | ToolSubcommand::Doctor(_) => {
-            RuntimeNeed::ReadOnly
-        }
+        ToolSubcommand::List(_)
+        | ToolSubcommand::Show(_)
+        | ToolSubcommand::Doctor(_)
+        | ToolSubcommand::CallState(_) => RuntimeNeed::Report,
         ToolSubcommand::Add(_)
         | ToolSubcommand::Remove(_)
         | ToolSubcommand::Enable(_)
@@ -697,7 +767,18 @@ pub(super) fn tool_operation(
         json_output,
         core_env_dispatch!(Tool),
     )
-    .plugin_callback_entry_point(matches!(&command.command, ToolSubcommand::Run(_)));
+    .plugin_callback_entry_point(matches!(&command.command, ToolSubcommand::Run(_)))
+    .beside_run_broker(match &command.command {
+        ToolSubcommand::Run(_) => BesideRunBroker::Forwards,
+        ToolSubcommand::List(_)
+        | ToolSubcommand::Show(_)
+        | ToolSubcommand::Doctor(_)
+        | ToolSubcommand::CallState(_) => BesideRunBroker::Reads,
+        ToolSubcommand::Add(_)
+        | ToolSubcommand::Remove(_)
+        | ToolSubcommand::Enable(_)
+        | ToolSubcommand::Disable(_) => BesideRunBroker::Refused { tool: None },
+    });
     if let ToolSubcommand::Run(args) = &command.command {
         operation.claimed_owner_tool = is_claimed_owner_call(args);
     }
@@ -747,7 +828,9 @@ pub(super) fn plugin_group_operation(
             _ => dispatch_mismatch("PluginGroup"),
         },
     )
-    .plugin_callback_entry_point(true);
+    .plugin_callback_entry_point(true)
+    // It runs `orbit tool run`'s dispatch, which forwards the call.
+    .beside_run_broker(BesideRunBroker::Forwards);
     operation.generation_pin_read_only = invocation.explain;
     if !invocation.explain {
         operation.claimed_owner_tool = is_claimed_owner_call(args);

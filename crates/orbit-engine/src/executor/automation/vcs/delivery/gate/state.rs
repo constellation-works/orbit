@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use super::configured_gate::describe_failure;
 use crate::executor::automation::vcs::delivery::workflow_failure;
 use crate::executor::automation::vcs::operations;
 use crate::executor::automation::vcs::pr::ReadView;
@@ -623,9 +624,15 @@ pub(in crate::executor::automation::vcs) fn checked_pr_state(
             }
             Some(CheckState::Passed) => {}
             Some(CheckState::Failed) => {
+                let separate_pass = required.separate_pass(
+                    required
+                        .failed_checks()
+                        .filter(|failure| failure.check.is_same_check(check)),
+                );
                 failed = Some(format!(
-                    "required check '{}' failed",
-                    check.name.as_deref().unwrap_or_default()
+                    "required check '{}' {}",
+                    check.name.as_deref().unwrap_or_default(),
+                    describe_failure("failed", separate_pass)
                 ));
             }
             None => {

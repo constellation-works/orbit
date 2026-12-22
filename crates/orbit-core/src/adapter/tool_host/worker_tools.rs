@@ -13,12 +13,14 @@ use orbit_common::governance::workflow::WorkflowVerb;
 use orbit_common::governance::workspace_claim::WorkspaceClaimVerb;
 use orbit_common::{ClaimRefusalKind, OrbitError};
 use orbit_store::contract::{
-    ClaimEvidence, ClaimInvocation, ClaimMutation, ClaimRun, ClaimSteeringRecord, ClaimWorkerUpdate,
+    AUDIT_CALL_KEY_ORIGIN_CLAIM, AuditCallScope, ClaimEvidence, ClaimInvocation, ClaimMutation,
+    ClaimRun, ClaimSteeringRecord, ClaimWorkerUpdate,
 };
 use orbit_tools::OrbitBuiltinAction;
 use orbit_types::tool::{ToolSessionContext, WorkerInvocation};
 use serde_json::Value;
 
+use crate::adapter::command::call_claim_answer;
 use crate::app::friction::{add_params, resolve_applicability, submitted_record_json};
 use crate::app::run::get_job_run_backend;
 use crate::app::task;
@@ -415,6 +417,30 @@ fn worker_read(
                 ));
             }
             serde_json::to_value(task::worker_claim_steering(runtime, &worker_auth(binding))?)
+        }
+        // What became of a call this worker's host delivered with a key: the
+        // owner's claim of it under this binding's run and workspace, `null`
+        // when it holds none.
+        "call_state" => {
+            let key = input
+                .get("key")
+                .and_then(Value::as_str)
+                .filter(|key| orbit_types::tool::is_call_key(key))
+                .ok_or_else(|| {
+                    OrbitError::InvalidInput("a call state read needs a well-formed key".into())
+                })?;
+            let scope = AuditCallScope {
+                origin: AUDIT_CALL_KEY_ORIGIN_CLAIM.to_string(),
+                run_id: binding.bound_run_id.clone(),
+                workspace_id: binding.owner_workspace_id.clone(),
+            };
+            let claim = runtime
+                .stores()
+                .host_store()
+                .read()?
+                .audit_call_key()
+                .get(&scope, key)?;
+            return Ok(claim.as_ref().map_or(Value::Null, call_claim_answer));
         }
         "dependency" => match task::resolve_dependency_task(runtime, id)? {
             orbit_store::RegisteredTaskResolution::Resolved(task) => {

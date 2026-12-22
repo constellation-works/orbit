@@ -46,3 +46,41 @@ fn orbit_help_does_not_create_or_open_the_jsonl_log() {
         "orbit --help must not open the JSONL log file"
     );
 }
+
+/// Beside a run's broker the run's host owns the log feed, and the process's
+/// sandbox grants it no log directory: the same command that opens the feed
+/// as an ordinary caller must not create or open it there.
+#[test]
+fn a_command_beside_a_run_broker_does_not_create_or_open_the_jsonl_log() {
+    for beside_broker in [false, true] {
+        let temp = tempdir().expect("tempdir");
+        let home = temp.path().join("home");
+        let work = temp.path().join("work");
+        fs::create_dir_all(home.join(".orbit")).expect("orbit dir");
+        fs::create_dir_all(&work).expect("fixture work");
+        let logs_dir = home.join(".orbit/state/logs");
+
+        let mut command = orbit_at_home(&work, &home);
+        // Debug events at startup, so an ordinary caller is sure to write.
+        command.env("RUST_LOG", "debug");
+        if beside_broker {
+            command.env("ORBIT_PLUGIN_BROKER", temp.path().join("broker.sock"));
+        }
+        // Whether the read succeeds in an empty home is not the subject.
+        let _ = command
+            .args(["config", "path"])
+            .output()
+            .expect("run orbit");
+
+        assert_eq!(
+            logs_dir.join("orbit.jsonl").exists(),
+            !beside_broker,
+            "beside_broker={beside_broker}: only an ordinary caller opens the JSONL log"
+        );
+        assert_eq!(
+            logs_dir.exists(),
+            !beside_broker,
+            "beside_broker={beside_broker}: only an ordinary caller creates the log directory"
+        );
+    }
+}

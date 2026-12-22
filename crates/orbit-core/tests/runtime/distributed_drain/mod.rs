@@ -34,6 +34,8 @@ mod capacity_backoff;
 mod claim_recovery_target;
 mod claim_selection;
 #[cfg(unix)]
+mod claimed_call_key;
+#[cfg(unix)]
 mod claimed_held_pull_request;
 #[cfg(unix)]
 mod claimed_host_evidence;
@@ -150,6 +152,34 @@ impl Pair {
         Self::with_crews(&vec![None; tasks])
     }
 
+    /// A pair under `root`: the owner opened over `owner_config` with one
+    /// backlog task per entry of `crews`, passed through `host`, and its
+    /// follower over `follower_config`.
+    fn in_root(
+        root: TempDir,
+        owner_config: &str,
+        follower_config: &str,
+        crews: &[Option<&str>],
+        host: impl FnOnce(Run) -> Run,
+    ) -> Self {
+        let orbit = root.path().join(OWNER).join("repo/.orbit");
+        std::fs::create_dir_all(&orbit).unwrap();
+        std::fs::write(orbit.join("config.toml"), owner_config).unwrap();
+        if !follower_config.is_empty() {
+            let follower_orbit = root.path().join(FOLLOWER).join("repo/.orbit");
+            std::fs::create_dir_all(&follower_orbit).unwrap();
+            std::fs::write(follower_orbit.join("config.toml"), follower_config).unwrap();
+        }
+        let (owner, owner_repo) = open_runtime(root.path(), OWNER);
+        let owner = host(owner);
+        let tasks = crews
+            .iter()
+            .enumerate()
+            .map(|(n, crew)| backlog_task(&owner, &owner_repo, &format!("src/f{n}.rs"), *crew))
+            .collect();
+        Self::follower_of(Arc::new(root), owner, owner_repo, tasks, FOLLOWER)
+    }
+
     /// An owner with one backlog task per entry of `crews`, in that order,
     /// each on its own file and on the named crew, and a replica follower
     /// routed to it. The follower can launch every provider it configures,
@@ -224,22 +254,21 @@ impl Pair {
         host: impl FnOnce(Run) -> Run,
     ) -> Self {
         let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-        let orbit = root.path().join(OWNER).join("repo/.orbit");
-        std::fs::create_dir_all(&orbit).unwrap();
-        std::fs::write(orbit.join("config.toml"), owner_config).unwrap();
-        if !follower_config.is_empty() {
-            let follower_orbit = root.path().join(FOLLOWER).join("repo/.orbit");
-            std::fs::create_dir_all(&follower_orbit).unwrap();
-            std::fs::write(follower_orbit.join("config.toml"), follower_config).unwrap();
-        }
-        let (owner, owner_repo) = open_runtime(root.path(), OWNER);
-        let owner = host(owner);
-        let tasks = crews
-            .iter()
-            .enumerate()
-            .map(|(n, crew)| backlog_task(&owner, &owner_repo, &format!("src/f{n}.rs"), *crew))
-            .collect();
-        Self::follower_of(Arc::new(root), owner, owner_repo, tasks, FOLLOWER)
+        Self::in_root(root, owner_config, follower_config, crews, host)
+    }
+
+    /// [`Self::with_configs`] under `/tmp`, short enough for a run broker's
+    /// socket path under a host's global root.
+    fn with_configs_for_broker(
+        owner_config: &str,
+        follower_config: &str,
+        crews: &[Option<&str>],
+    ) -> Self {
+        let root = tempfile::Builder::new()
+            .prefix("odd")
+            .tempdir_in("/tmp")
+            .unwrap();
+        Self::in_root(root, owner_config, follower_config, crews, |owner| owner)
     }
 
     /// A second follower host of this pair's owner: its own runtime,

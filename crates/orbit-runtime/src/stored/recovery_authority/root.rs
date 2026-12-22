@@ -193,3 +193,21 @@ pub fn append_recovery_authority_denies(
     }
     Ok(())
 }
+
+/// `authority.db` under `global_root`, when this host has one; found without
+/// creating anything. A symlinked authority directory or file is refused.
+pub(super) fn existing_authority_db(global_root: &Path) -> Result<Option<PathBuf>, OrbitError> {
+    if !global_root.try_exists()? {
+        return Ok(None);
+    }
+    let root = validated_authority_global_root(global_root)?.join(AUTHORITY_DIR);
+    if !root.try_exists()? {
+        return Ok(None);
+    }
+    if std::fs::symlink_metadata(&root)?.file_type().is_symlink() {
+        return Err(refuse_symlinked(&root));
+    }
+    refuse_symlinked_authority_files(&root)?;
+    let path = root.join(AUTHORITY_DB);
+    Ok(path.try_exists()?.then_some(path))
+}

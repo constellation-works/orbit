@@ -291,10 +291,12 @@ class VisualFixtureServerTest(unittest.TestCase):
                     diagnostics = stderr.read()
                     self.assertIn("ORBIT_VISUAL_URL=http://127.0.0.1:", output, diagnostics)
                     fixture = next(Path(tmp).glob("visual-fixture-busy-workspace-*"))
-                    env["HOME"] = str(fixture / "home")
                     orbit = env.get("ORBIT_VISUAL_ORBIT", "orbit")
+                    # This read-back is a fixture child too: no inherited authority.
+                    readback_env = {key: value for key, value in env.items() if not key.startswith("ORBIT_")}
+                    readback_env["HOME"] = str(fixture / "home")
                     result = subprocess.run([orbit, "--root", str(fixture / "root"), "--json", "task", "list"],
-                                            cwd=fixture / "work", env=env, capture_output=True, text=True, check=True)
+                                            cwd=fixture / "work", env=readback_env, capture_output=True, text=True, check=True)
                     actual = {task["title"]: task["status"] for task in json.loads(result.stdout)}
                     expected = {task["title"]: task["status"] for task in json.loads(SEED.read_text())["tasks"]}
                     self.assertEqual(actual, expected)
@@ -304,6 +306,31 @@ class VisualFixtureServerTest(unittest.TestCase):
                     if server.poll() is None:
                         os.killpg(server.pid, signal.SIGTERM)
                     server.wait(timeout=15)
+
+    def test_fixture_ignores_inherited_worker_authority(self):
+        # A claimed run exports its worker marker and routing authority. The
+        # disposable backend must neither refuse for the missing binding nor
+        # resolve the registry or workspace those variables name.
+        SCRATCH.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=SCRATCH) as tmp:
+            inherited_registry = Path(tmp) / "inherited-registry"
+            inherited_registry.mkdir()
+            env = {
+                **os.environ, "ORBIT_SCRATCH_DIR": tmp,
+                "ORBIT_WORKER_CONTEXT_REQUIRED": "1",
+                "ORBIT_MANAGED_RUN_CONTEXT": "1",
+                "ORBIT_REGISTRY_ROOT": str(inherited_registry),
+                "ORBIT_WORKSPACE": "ws_inherited",
+            }
+            server, output, diagnostics = self._start(SCRIPT, ["agent-scorecards"], ROOT, env)
+            try:
+                self.assertIn("ORBIT_VISUAL_URL=http://127.0.0.1:", output, diagnostics)
+                url = self._protocol(output)["ORBIT_VISUAL_URL"]
+                status, _, body = self._fetch(url, "/api/tasks?workspace=ws_work")
+                self.assertEqual(status, 200, body[:200])
+                self.assertEqual(list(inherited_registry.iterdir()), [])
+            finally:
+                self._stop(server)
 
     def test_remote_host_and_second_workspace_seed(self):
         # AC1: a seed declaring one remote host and two workspaces makes

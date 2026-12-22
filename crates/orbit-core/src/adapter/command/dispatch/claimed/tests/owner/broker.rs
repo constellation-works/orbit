@@ -358,6 +358,7 @@ fn the_broker_refuses_cross_task_and_unlisted_calls_without_reaching_the_owner()
                 workspace: None,
                 entry_point: EntryPoint::Cli,
                 dry_run: false,
+                call_key: None,
             },
             std::process::id(),
             Arc::new(AtomicBool::new(false)),
@@ -380,6 +381,7 @@ fn the_broker_refuses_cross_task_and_unlisted_calls_without_reaching_the_owner()
             workspace: None,
             entry_point: EntryPoint::Cli,
             dry_run: false,
+            call_key: None,
         },
         std::process::id(),
         Arc::new(AtomicBool::new(false)),
@@ -405,6 +407,7 @@ fn the_broker_refuses_cross_task_and_unlisted_calls_without_reaching_the_owner()
             workspace: None,
             entry_point: EntryPoint::Cli,
             dry_run: false,
+            call_key: None,
         },
         std::process::id(),
         Arc::new(AtomicBool::new(false)),
@@ -655,4 +658,63 @@ fn the_reviewer_scope_decides_on_and_forwards_the_canonical_path() {
     let puts = fixture.owner.puts();
     assert_eq!(puts.len(), 1);
     assert_eq!(puts[0]["artifacts"][0]["path"], REVIEW_REPORT_ARTIFACT);
+}
+
+/// An owner call whose answer is lost after the host acted leaves the caller
+/// with an unknown outcome and no retry advice, while the owner received the
+/// call once and the host wrote its one row and holds no reservation.
+#[test]
+fn an_owner_call_whose_answer_is_lost_after_the_host_acted_is_an_unknown_outcome() {
+    use crate::test_support::broker_relay::AnswerDroppingRelay;
+
+    let fixture = Fixture::new();
+    let broker = fixture.serve("agent_implement");
+    let relay_path = fixture.global_root.join("relay.sock");
+    let _relay =
+        AnswerDroppingRelay::start(&relay_path, broker.socket_path(), AnswerDroppingRelay::call);
+
+    let error = refused(fixture.call(
+        Some(&relay_path),
+        ADD,
+        json!({"title": "Follow-up", "description": "Found while working.",
+               "complexity": "low", "relations": spawned_from(TASK), "model": "codex"}),
+    ));
+
+    let message = error.to_string();
+    assert!(
+        matches!(error, OrbitError::OutcomeUnknown { .. }) && message.contains("check its effect"),
+        "{message}"
+    );
+    assert!(
+        !message.contains("can be retried") && !message.contains("Nothing was changed"),
+        "{message}"
+    );
+    assert_eq!(
+        fixture.owner.calls.lock().unwrap().len(),
+        1,
+        "the owner received the call once"
+    );
+    let rows = list_audit_events(fixture.runtime.stored(), None, None, None, None, 50).unwrap();
+    let host_rows: Vec<_> = rows
+        .iter()
+        .filter(|row| row.tool_name.as_deref() == Some(ADD))
+        .collect();
+    assert!(
+        host_rows.len() == 1 && host_rows[0].brokered,
+        "the host wrote one row: {rows:?}"
+    );
+    let held = fixture
+        .runtime
+        .stored()
+        .stores()
+        .host_store()
+        .read()
+        .unwrap()
+        .audit_reservation()
+        .list()
+        .unwrap();
+    assert!(
+        held.iter().all(|held| held.reservation.tool_name != ADD),
+        "{held:?}"
+    );
 }

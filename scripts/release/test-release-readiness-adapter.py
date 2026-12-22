@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import runpy
 import shutil
 import subprocess
@@ -24,6 +25,18 @@ IDENTITY_PATHS = (
     "scripts/ci/check-ci-macos.sh", "scripts/qa/qa-full-sweep-inventory.json",
     "scripts/qa/test-qa-full-sweep.py", ".github/workflows/ci-macos.yml",
 )
+RELEASING = ROOT / "RELEASING.md"
+RELEASE_PREP_EXAMPLE = ROOT / "docs/development/examples/release-readiness/auto_tasks/release-prep.yaml"
+ADAPTER = ROOT / "scripts/release/release-readiness-adapter.py"
+
+
+def runbook_selectors():
+    """The release runbook's context selectors, in RELEASING.md section 6 order."""
+    section = RELEASING.read_text().split("### 6. Create the Orbit task", 1)[1].split("### 7.", 1)[0]
+    return re.findall(r"^  - (file:\S+)$", section, re.M)
+
+
+RUNBOOK_SELECTORS = runbook_selectors()
 
 
 def command_evidence(command, tests=(), rows=(), cases=()):
@@ -1428,8 +1441,7 @@ class PrepReadinessRegression(unittest.TestCase):
             "tasks": {"tagged": [{
                 "id": "ORB-1", "title": f"Prepare v{version} release", "status": "backlog",
                 "tags": ["release", "no-diff-expected"],
-                "context_files": ["file:CHANGELOG.md", "file:Cargo.toml",
-                                  "file:Cargo.lock", "file:npm/package.json"],
+                "context_files": list(RUNBOOK_SELECTORS),
                 "description": f"pinned {self.HEAD} version {version}",
             }]},
             "evidence": {"artifacts": {"release-prep-evidence.json": {"json": body}}},
@@ -1504,6 +1516,23 @@ class PrepReadinessRegression(unittest.TestCase):
         self.assertEqual(verdict["status"], "unavailable", verdict)
         self.assertEqual(verdict["reasons"][0]["code"], "handoff-mismatch", verdict)
 
+    def test_older_task_for_another_version_is_not_canonical(self):
+        request = self.request()
+        pinned = {**request["tasks"]["tagged"][0], "id": "ORB-2"}
+        stale = {**pinned, "id": "ORB-1", "title": "Prepare v0.1.0 release", "status": "proposed"}
+        request["tasks"]["tagged"] = [stale, pinned]
+        report = request["evidence"]["artifacts"]["release-prep-evidence.json"]["json"]
+        report["canonical_task_id"] = "ORB-2"
+        verdict = self.verdict(request)
+        self.assertEqual(verdict["status"], "passed", verdict)
+        report["canonical_task_id"] = "ORB-1"
+        verdict = self.verdict(request)
+        self.assertEqual(verdict["reasons"][0]["code"], "handoff-mismatch", verdict)
+        # With only the other version's task open, there is no canonical task.
+        request["tasks"]["tagged"] = [stale]
+        verdict = self.verdict(request)
+        self.assertEqual(verdict["reasons"][0]["code"], "handoff-missing", verdict)
+
     def test_busy_board_and_empty_range_probes_stay_blocked(self):
         for scenario, code in (("blocked", "prep-board-busy"),
                                ("no_release", "prep-nothing-to-release")):
@@ -1511,6 +1540,35 @@ class PrepReadinessRegression(unittest.TestCase):
                 verdict = self.verdict(self.request(scenario=scenario, trusted_survey=None))
                 self.assertEqual(verdict["status"], "blocked", verdict)
                 self.assertEqual(verdict["reasons"][0]["code"], code, verdict)
+
+    def test_reused_canonical_task_needs_the_full_runbook_selector_set(self):
+        # The footprint a proposed canonical task kept from before the full set.
+        former = ["file:CHANGELOG.md", "file:Cargo.toml", "file:Cargo.lock", "file:npm/package.json"]
+        stale = self.request()
+        stale["tasks"]["tagged"][0].update(status="proposed", context_files=former)
+        verdict = self.verdict(stale)
+        self.assertEqual(verdict["status"], "unavailable", verdict)
+        self.assertEqual(verdict["reasons"][0]["code"], "handoff-mismatch", verdict)
+        self.assertIn("file:server.json", verdict["reasons"][0]["detail"], verdict)
+        # Reused: the same task now carries the full set and keeps its own selector.
+        reused = self.request()
+        reused["tasks"]["tagged"][0].update(status="proposed", context_files=[
+            *RUNBOOK_SELECTORS, "symbol:scripts/release/release-readiness-adapter.py#judge_prep:function"])
+        self.assertEqual(self.verdict(reused)["status"], "passed")
+
+
+class ReleaseRunbookAgreement(unittest.TestCase):
+    """The release-prep example, the adapter and RELEASING.md must name the same
+    context selectors, or a reused canonical task can satisfy one and fail another."""
+
+    def test_example_adapter_and_runbook_name_the_same_selectors(self):
+        self.assertTrue(RUNBOOK_SELECTORS, "RELEASING.md section 6 lists no selectors")
+        template = yaml.safe_load(RELEASE_PREP_EXAMPLE.read_text())["template"]
+        text = template["description"] + "\n".join(template["acceptance_criteria"])
+        example = set(re.findall(r"file:[^\s`,)]+", text))
+        adapter = runpy.run_path(str(ADAPTER))["PREP_CONTEXT"]
+        self.assertEqual(example, set(RUNBOOK_SELECTORS))
+        self.assertEqual(adapter, set(RUNBOOK_SELECTORS))
 
 
 if __name__ == "__main__":

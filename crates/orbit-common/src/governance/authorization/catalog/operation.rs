@@ -623,6 +623,13 @@ pub const GOVERNED_OPERATIONS: &[GovernedOperation] = &[
         rationale: "pruning permanently deletes audit history",
     },
     GovernedOperation {
+        id: "audit resolve",
+        surface: OperationSurface::CliCommand,
+        consensus: ConsensusList::NoApproval,
+        allowed: &[McpCapability::Operator],
+        rationale: "settling a call writes its one final audit row as the owner's finding",
+    },
+    GovernedOperation {
         id: "gc worktrees",
         surface: OperationSurface::CliCommand,
         consensus: ConsensusList::NoApproval,

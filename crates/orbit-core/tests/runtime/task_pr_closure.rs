@@ -1101,3 +1101,79 @@ fn landing_does_not_close_a_sibling_delivery_named_in_an_external_ref() {
         TaskStatus::Backlog
     );
 }
+
+/// A requeue made through an audited call closes the task's PRs as steps
+/// of that call, each recorded before the forge is asked and settled by its
+/// answer. A close the forge failed has no receipt: the call stays listed
+/// with it, so the operator can check that PR.
+#[test]
+fn a_reserved_calls_pr_closes_are_its_steps_and_a_failed_close_stays_unknown() {
+    use orbit_store::contract::AuditStepOutcome;
+
+    if !super::dispatch_admission::isolated(
+        "task_pr_closure::a_reserved_calls_pr_closes_are_its_steps_and_a_failed_close_stays_unknown",
+    ) {
+        return;
+    }
+    let fx = Fixture::new();
+    let task_id = fx.add_task("Sent back through an audited call");
+    let other = fx.add_task("Unrelated task");
+    fx.seed_forge(&task_id, &other);
+    fx.record_prs(&task_id, &[11, 13]);
+    fx.move_to_review(&task_id);
+    fx.forge.state().fail_close = vec![13];
+
+    orbit_core::adapter::command::execute_tool_command(
+        &fx.runtime,
+        "orbit.task.update",
+        json!({
+            "id": task_id,
+            "status": "backlog",
+            "note": "needs a different approach",
+            "model": "codex"
+        }),
+        None,
+        Some("codex".into()),
+    )
+    .expect("a failed close does not fail the requeue");
+    assert_eq!(fx.forge.closed_numbers(), vec![11]);
+
+    let held = fx
+        .runtime
+        .stored()
+        .calls_held_by_unknown_steps()
+        .expect("calls held by unknown steps");
+    assert_eq!(held.len(), 1, "{held:?}");
+    assert_eq!(
+        held[0].event.tool_name.as_deref(),
+        Some("orbit.task.update")
+    );
+    let closes: Vec<_> = held[0]
+        .steps
+        .iter()
+        .filter(|step| step.kind == "pull_request_close")
+        .map(|step| {
+            (
+                step.target.clone().unwrap_or_default(),
+                step.outcome,
+                step.receipt.clone(),
+            )
+        })
+        .collect();
+    let repo = fx.repo_root.display();
+    assert_eq!(
+        closes,
+        [
+            (
+                format!("pull request #11 in {repo}"),
+                AuditStepOutcome::Committed,
+                Some("the forge answered closed".to_string()),
+            ),
+            (
+                format!("pull request #13 in {repo}"),
+                AuditStepOutcome::Prepared,
+                None,
+            ),
+        ]
+    );
+}
