@@ -17,7 +17,7 @@ use rmcp::model::{
     ReadResourceResponse, ReadResourceResult, RequestMetaObject, ServerCapabilities, ServerConfig,
 };
 use rmcp::service::{RequestContext, RoleServer};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
@@ -340,9 +340,36 @@ impl OrbitToolServer {
         context
     }
 
+    /// The key a bound worker's call carries in its metadata, for this owner
+    /// to claim with the call's reservation. Only a session bound to a worker
+    /// at initialize carries one; a malformed key refuses the call before it
+    /// runs, and any other session's key is ignored.
+    fn worker_call_key(
+        &self,
+        request: &CallToolRequestParams,
+        transport_meta: &RequestMetaObject,
+    ) -> Result<Option<String>, McpError> {
+        if self.session_context().worker_invocation.is_none() {
+            return Ok(None);
+        }
+        let Some(key) = meta_string(request.meta.as_ref().map(|meta| &meta.0), "call_key")
+            .or_else(|| meta_string(Some(&transport_meta.0), "call_key"))
+        else {
+            return Ok(None);
+        };
+        if !orbit_types::tool::is_call_key(&key) {
+            return Err(McpError::invalid_params(
+                "a worker's call key must be 16 to 64 letters, digits, `-` or `_`",
+                None,
+            ));
+        }
+        Ok(Some(key))
+    }
+
     async fn dispatch_tool_call(
         &self,
         request: CallToolRequestParams,
+        call_key: Option<String>,
     ) -> Result<CallToolResult, McpError> {
         if presentation::is_presentation(request.name.as_ref()) {
             if !self.host.presentation_enabled() {
@@ -369,6 +396,7 @@ impl OrbitToolServer {
             });
         }
         let mut call_context = self.context_for_tool_call();
+        call_context.call_key = call_key;
         // One surface load for this call: the name map and the definitions
         // both come from the same snapshot.
         let surface = self
@@ -456,12 +484,12 @@ impl OrbitToolServer {
         let host = Arc::clone(&self.host);
         let execution_name = canonical.clone();
         let result = tokio::task::spawn_blocking(move || {
-            host.call_tool(&execution_name, input, call_context)
+            host.call_tool_with_audit_warning(&execution_name, input, call_context)
         })
         .await;
 
         match result {
-            Ok(Ok(mut value)) => {
+            Ok(Ok((mut value, audit_warning))) => {
                 if let (Some(selector), Some(object)) = (desktop_selector, value.as_object_mut()) {
                     object.insert("workspace".into(), Value::String(selector.clone()));
                     for key in ["catalog", "runs"] {
@@ -470,7 +498,16 @@ impl OrbitToolServer {
                         }
                     }
                 }
-                Ok(mcp_tool_call_result(value))
+                let mut result = mcp_tool_call_result(value);
+                if let Some(warning) = audit_warning {
+                    result.meta = Some(MetaObject(
+                        json!({"orbit": {"audit_warning": warning}})
+                            .as_object()
+                            .cloned()
+                            .unwrap_or_default(),
+                    ));
+                }
+                Ok(result)
             }
             Ok(Err(error)) => Ok(self.surface_error_result(
                 &error,
@@ -838,10 +875,11 @@ impl ServerHandler for OrbitToolServer {
     async fn call_tool(
         &self,
         request: CallToolRequestParams,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
+        let call_key = self.worker_call_key(&request, &context.meta)?;
         Ok(CallToolResponse::Complete(
-            self.dispatch_tool_call(request).await?,
+            self.dispatch_tool_call(request, call_key).await?,
         ))
     }
 }

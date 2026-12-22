@@ -8,12 +8,37 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use super::row::{AUDIT_EVENT_COLUMNS, audit_event_from_row};
 use super::{SqlParams, param_refs, since_tool_filter, where_clause};
-use crate::contract::AuditEventFilter;
+use crate::contract::{AuditEventFilter, AuditReservationParams};
+use crate::repository::audit::{call_key, step};
 
 pub(super) fn execution_exists(conn: &Connection, execution_id: &str) -> Result<bool, OrbitError> {
     conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM audit_events WHERE execution_id = ?1)",
         [execution_id],
+        |row| row.get(0),
+    )
+    .map_err(sqlite_store_error)
+}
+
+/// Whether the row under the reservation's execution id is the one its call
+/// wrote: the same tool and entry point, from the same process on the same
+/// host.
+pub(super) fn completes_reservation(
+    conn: &Connection,
+    reservation: &AuditReservationParams,
+) -> Result<bool, OrbitError> {
+    conn.query_row(
+        "SELECT EXISTS(
+             SELECT 1 FROM audit_events
+             WHERE execution_id = ?1 AND tool_name = ?2 AND subcommand = ?3
+               AND pid = ?4 AND host IS ?5)",
+        params![
+            reservation.execution_id,
+            reservation.tool_name,
+            reservation.entry_point,
+            i64::from(reservation.pid),
+            reservation.host,
+        ],
         |row| row.get(0),
     )
     .map_err(sqlite_store_error)
@@ -151,6 +176,20 @@ pub(super) fn get(conn: &Connection, id: i64) -> Result<Option<AuditEvent>, Orbi
     Ok(result)
 }
 
+pub(super) fn held_by_unknown_steps(conn: &Connection) -> Result<Vec<AuditEvent>, OrbitError> {
+    let sql = format!(
+        "SELECT {AUDIT_EVENT_COLUMNS} FROM audit_events \
+         WHERE execution_id IS NOT NULL AND {} ORDER BY timestamp, id",
+        step::HELD_BY_PREPARED_STEP
+    );
+    let mut stmt = conn.prepare(&sql).map_err(sqlite_store_error)?;
+    let rows = stmt
+        .query_map([], audit_event_from_row)
+        .map_err(sqlite_store_error)?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(sqlite_store_error)
+}
+
 pub(super) fn list_by_ids(
     conn: &Connection,
     ids: &[i64],
@@ -191,10 +230,16 @@ pub(super) fn list_by_ids(
 }
 
 pub(super) fn prune(conn: &Connection, older_than: &DateTime<Utc>) -> Result<usize, OrbitError> {
+    let cutoff = older_than.to_rfc3339();
+    step::delete_steps_of_rows_before(conn, &cutoff)?;
+    call_key::delete_claims_of_rows_before(conn, &cutoff)?;
     let count = conn
         .execute(
-            "DELETE FROM audit_events WHERE timestamp < ?1",
-            params![older_than.to_rfc3339()],
+            &format!(
+                "DELETE FROM audit_events WHERE timestamp < ?1 AND NOT {}",
+                step::HELD_BY_PREPARED_STEP
+            ),
+            params![cutoff],
         )
         .map_err(sqlite_store_error)?;
 

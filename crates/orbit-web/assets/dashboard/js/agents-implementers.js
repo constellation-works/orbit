@@ -531,7 +531,24 @@ function fetchFor(selectedWindow, execution) {
   return loadCurves(selectedWindow, execution);
 }
 
+// Marks a row whose escaped-regression expectation had tasks in a bucket with
+// too few peers: the short text in the ranking, the counts in the detail. A
+// tier view's ranking score comes from the by-type cells, which do not use this
+// expectation, so only its all-tiers detail is marked.
+function scoreNote(row) {
+  const support = row.escaped_regressions_support;
+  if (row.allTierRow || !support || !support.thin_tasks) return null;
+  const adjusted = support.adjusted
+    ? "their expected rate borrows from broader peer work"
+    : "there is no broader peer work to borrow from";
+  return {
+    text: "thin peer support",
+    detail: `Escaped regressions: ${support.thin_tasks} of ${plural(row.units, "task")} ${support.thin_tasks === 1 ? "is in a bucket" : "are in buckets"} of the same tier and expected change size with fewer than ${support.min_peer_tasks} peer tasks, so ${adjusted}. Peer tasks in this row's buckets: ${support.peer_tasks}.`,
+  };
+}
+
 export const implementersPanel = {
+  scoreNote,
   title: "Regression rate by change size",
   hint: panelHint,
   render,

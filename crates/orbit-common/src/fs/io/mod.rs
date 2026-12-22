@@ -15,6 +15,7 @@
 //! `orbit-common`.
 
 mod atomic;
+mod beneath;
 mod lock;
 mod private;
 
@@ -36,6 +37,8 @@ pub use atomic::{
     sync_file_data, sync_parent_dir, write_new_private_text, write_private_bytes_beneath,
     write_private_text_beneath, write_text_with_parent,
 };
+#[cfg(unix)]
+pub use beneath::open_read_only_beneath;
 pub use lock::{
     HeldFileLock, hold_exclusive_file_lock_options, try_with_exclusive_file_lock,
     with_exclusive_file_lock, with_exclusive_file_lock_options, with_shared_file_lock,

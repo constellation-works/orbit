@@ -45,10 +45,11 @@ const LEDGER_PARTITION: &str = "ws_prior";
 
 /// The registry ledger this binary ships, as `(version, name)`. Every entry
 /// is additive, so adoption applies all of them and keeps the pre-ledger fence.
-const SHIPPED: [(u32, &str); 3] = [
+const SHIPPED: [(u32, &str); 4] = [
     (1, "registry_baseline"),
     (2, "index_task_type"),
     (3, "decision_snapshots"),
+    (4, "audit_steps"),
 ];
 
 /// The ledger version a newer binary would add after [`SHIPPED`].

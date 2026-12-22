@@ -173,14 +173,14 @@ struct BlockClassSummary {
 }
 
 /// Closing summary lines covering both block classes: with neither class
-/// found, one line says so; otherwise one line per class, and under
-/// `--confirm` each class reports its numeric counts.
+/// found and no `--confirm`, one line says so; otherwise one line per
+/// class, and under `--confirm` each class reports its numeric counts.
 fn summary_lines(
     infra: BlockClassSummary,
     transient: BlockClassSummary,
     confirm: bool,
 ) -> Vec<String> {
-    if infra.found == 0 && transient.found == 0 {
+    if infra.found == 0 && transient.found == 0 && !confirm {
         return vec![
             "no task is blocked by a missing provider launcher or transient infrastructure"
                 .to_string(),

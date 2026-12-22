@@ -11,14 +11,14 @@ use super::store::TaskRegistryStore;
 use crate::contract::TaskDecisionSnapshot;
 
 impl TaskRegistryStore {
-    /// Derived projections in this partition. A pre-ledger read-only
-    /// registry has no decision cache; malformed payloads are cache misses.
+    /// Derived projections in this partition. A read-only registry
+    /// below migration 3 has no decision cache; malformed payloads are cache misses.
     pub(crate) fn task_decision_snapshots(
         &self,
         partition_id: &str,
     ) -> Result<BTreeMap<String, TaskDecisionSnapshot>, OrbitError> {
         let partition_id = validate_partition_id(partition_id)?;
-        if self.db.pre_ledger() {
+        if self.db.ledger_version() < 3 {
             return Ok(BTreeMap::new());
         }
         let conn = self.read()?;
@@ -52,7 +52,7 @@ impl TaskRegistryStore {
         request_id: &str,
     ) -> Result<Option<String>, OrbitError> {
         let partition_id = validate_partition_id(partition_id)?;
-        if self.db.pre_ledger() {
+        if self.db.ledger_version() < 3 {
             return Ok(None);
         }
         self.read()?.query_row(

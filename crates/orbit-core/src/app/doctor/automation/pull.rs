@@ -204,7 +204,7 @@ fn pull_settlements_finding(
 }
 
 /// Coarse age for a diagnostic line: the two most significant units.
-pub(super) fn format_age(age: chrono::Duration) -> String {
+pub(in crate::app::doctor) fn format_age(age: chrono::Duration) -> String {
     let seconds = age.num_seconds().max(0);
     let (days, hours, minutes) = (
         seconds / 86_400,

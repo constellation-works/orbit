@@ -66,9 +66,11 @@ template:
        both have outcome `skipped` or `partial` is held, unless a completed
        escalation answers them: a task from
        `orbit tool run orbit.task.list --input '{"status":["done"],"tag":["doc-duties-escalation"],"limit":10000,"fields":["id","created_at","context_files"],"model":"<agent-family>"}'`
-       naming `file:<path>` in `context_files`, with a `created_at` date on or
-       after the latest carried `attempted_on`. Such a path stays a candidate,
-       with no new escalation for those rows. A held candidate is not selected. List it in the
+       naming `file:<path>` in `context_files`, with `created_at` at or after
+       the newest row's `attempted_at` (if absent: `created_at` date on or
+       after `attempted_on`). Such a path stays a candidate, with no new
+       escalation for those rows.
+       A held candidate is not selected. List it in the
        execution summary as needing its own task (for example section-by-section
        validation of an oversized document) with both reasons. Optionally file
        that task: first search `orbit tool run orbit.search --input '{"query":"<the path>","kind":"task","all":true,"model":"<agent-family>"}'`
@@ -120,11 +122,12 @@ template:
 
     Write `.orbit/tmp/doc-duties-ledger.json` and attach it with
     `orbit tool run orbit.task.artifact --input '{"action":"put","id":"<this task ID>","source_path":".orbit/tmp/doc-duties-ledger.json","path":"doc-duties-ledger.json","model":"<agent-family>"}'`.
-    Its shape is `{"schema_version":2,"run_date":"YYYY-MM-DD","head":"<full HEAD commit SHA>","notes":"<optional, for example that no prior ledger was readable>","documents":[{"path":"<repo-relative path>","attempted_on":"YYYY-MM-DD","outcome":"clean|fixed|partial|skipped","reason":"<required unless clean or fixed>","ordering_date":"YYYY-MM-DD","ordering_source":"ledger|frontmatter|git"}],"state":{"<repo-relative path>":[{"attempted_on":"YYYY-MM-DD","outcome":"clean|fixed|partial|skipped","reason":"<as above>"}]}}`.
+    Its shape is `{"schema_version":2,"run_date":"YYYY-MM-DD","head":"<full HEAD commit SHA>","notes":"<optional, for example that no prior ledger was readable>","documents":[{"path":"<repo-relative path>","attempted_on":"YYYY-MM-DD","attempted_at":"YYYY-MM-DDTHH:MM:SSZ","outcome":"clean|fixed|partial|skipped","reason":"<required unless clean or fixed>","ordering_date":"YYYY-MM-DD","ordering_source":"ledger|frontmatter|git"}],"state":{"<repo-relative path>":[{"attempted_on":"YYYY-MM-DD","attempted_at":"YYYY-MM-DDTHH:MM:SSZ","outcome":"clean|fixed|partial|skipped","reason":"<as above>"}]}}`.
     Include one `documents` row per selected document, in selection order, and
     attach the ledger even when every document was skipped. `attempted_on` is
-    today's date for every selected document regardless of outcome: it is what
-    moves a skipped document to the back of the queue. Documents held back by
+    today's date for every selected document, moving a skipped one to the back
+    of the queue. `attempted_at` is `date -u +%Y-%m-%dT%H:%M:%SZ` output at
+    ledger write; never backfill carried rows. Documents held back by
     the repeat-skip rule are not selected and get no `documents` row.
     `state` is the step 2 carried state after this run: for each selected
     document, put its new row first and keep only the two newest rows for that

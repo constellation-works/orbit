@@ -4,7 +4,8 @@
 //! `specs/agent-call-broker.md` §6).
 //!
 //! On Linux the first case also runs the real CLI and MCP transports inside
-//! Bubblewrap, served by the host broker.
+//! Bubblewrap, served by the host broker, and a brokered backend's own call
+//! back into Orbit, which the broker's process runs.
 #![cfg(unix)]
 #![allow(missing_docs, clippy::expect_used, clippy::unwrap_used)]
 
@@ -678,6 +679,10 @@ dispatchers = ["operator"]
                 .unwrap()
                 .run_id;
             let run = PluginBrokerRun {
+                envelope:
+                    orbit_core::test_support::fixture_engine::test_support::managed_run_envelope(
+                        &id, None,
+                    ),
                 run_id: id.clone(),
                 job_run_id: Some(id.clone()),
                 task_id: None,
@@ -817,7 +822,8 @@ def call_route(tool, payload):
     try:
         mine.settimeout(15.0)
         route.sendmsg([b'\0'], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array('i', [theirs.fileno()]))])
-        theirs.close()
+        # `theirs` stays open until the reply: macOS can empty a socket that
+        # only an in-flight rights message refers to.
         frame = json.dumps({'schema_version': 1, 'tool': tool, 'input': payload}).encode('utf-8')
         mine.sendall(struct.pack('>I', len(frame)) + frame)
         hdr = b''
@@ -916,7 +922,8 @@ def call_route(tool, payload):
     try:
         mine.settimeout(15.0)
         route.sendmsg([b'\0'], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array('i', [theirs.fileno()]))])
-        theirs.close()
+        # `theirs` stays open until the reply: macOS can empty a socket that
+        # only an in-flight rights message refers to.
         frame = json.dumps({'schema_version': 1, 'tool': tool, 'input': payload}).encode('utf-8')
         mine.sendall(struct.pack('>I', len(frame)) + frame)
         hdr = b''
@@ -1103,6 +1110,10 @@ for line in sys.stdin:
             .unwrap();
             jobs.record_job_run_crew(&run_id, &crew).unwrap();
             let run = PluginBrokerRun {
+                envelope:
+                    orbit_core::test_support::fixture_engine::test_support::managed_run_envelope(
+                        &run_id, None,
+                    ),
                 run_id: run_id.clone(),
                 job_run_id: Some(run_id.clone()),
                 task_id: None,
@@ -1824,6 +1835,20 @@ for line in sys.stdin:
     print(json.dumps({'jsonrpc': '2.0', 'id': request['id'], 'result': result}), flush=True)
 "#;
 
+/// Files a task with a nested `orbit`, which the broker's process runs for
+/// it, and says whether it could write the store that task went to. The
+/// call names its workspace because the fixture's host runtime is bound to
+/// no checkout to take one from.
+#[cfg(target_os = "linux")]
+const CALLBACK_BACKEND: &str = r#"#!/bin/sh
+cat >/dev/null
+st="$ORBIT_PLUGIN_STATE"
+orbit tool run orbit.task.add --input "{\"workspace\":\"$ORBIT_WORKSPACE_ROOT\",\"title\":\"filed for a brokered backend\",\"description\":\"broker fixture\",\"complexity\":\"low\",\"model\":\"codex\"}" >"$st/out" 2>"$st/err"
+echo $? >"$st/status"
+if printf x >>"$HOME/.orbit/orbit.db" 2>/dev/null; then echo open >"$st/store"; else echo denied >"$st/store"; fi
+printf '{"ok":true,"output":{}}\n'
+"#;
+
 #[cfg(target_os = "linux")]
 const PROVIDER: &str = r#"import json, os, subprocess, sys
 orbit = sys.argv[1]
@@ -1832,6 +1857,8 @@ for ns in ['execfixture', 'mcpfixture']:
     result = subprocess.run([orbit, 'tool', 'run', ns + '.echo', '--input', '{}'], capture_output=True, text=True, timeout=20)
     assert result.returncode == 0, result.stderr
     rows.append(json.loads(result.stdout))
+result = subprocess.run([orbit, 'tool', 'run', 'callfixture.file', '--input', '{}'], capture_output=True, text=True, timeout=60)
+assert result.returncode == 0, result.stderr
 server = subprocess.Popen([orbit, 'mcp', 'serve', '--toolset', 'exec,plugins'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=sys.stderr, text=True)
 def send(message):
     server.stdin.write(json.dumps(message) + '\n')
@@ -1882,8 +1909,17 @@ fn cli_and_mcp_reach_host_backends_with_authoritative_identity() {
     orbit_common::test_env::clear_inherited_authority(|name| {
         child.env_remove(name);
     });
+    // A backend that calls back runs the `orbit` its host's `PATH` names.
+    let orbit_dir = Path::new(env!("CARGO_BIN_EXE_orbit"))
+        .parent()
+        .expect("binary directory");
+    let path = std::env::join_paths(std::iter::once(orbit_dir.to_path_buf()).chain(
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
+    ))
+    .expect("fixture PATH");
     let output = child
         .env(CHILD, root.path())
+        .env("PATH", path)
         .env("HOME", root.path().join("home"))
         .env("USERPROFILE", root.path().join("home"))
         .args([
@@ -1981,10 +2017,35 @@ fn sandbox_fixture() {
             ],
         );
     }
+    let source = root.join("callfixture").join(".orbit-plugin");
+    fs::create_dir_all(source.join("bin")).expect("plugin dirs");
+    let backend = source.join("bin/backend");
+    fs::write(&backend, CALLBACK_BACKEND).expect("backend");
+    fs::set_permissions(&backend, fs::Permissions::from_mode(0o755)).expect("executable");
+    fs::write(
+        source.join("plugin.yaml"),
+        "schemaVersion: 2\nkind: Plugin\nmetadata:\n  name: callfixture\n  version: 1.0.0\n  description: Broker callback fixture.\nspec:\n  permissions:\n    orbit_tools: [orbit.task.add]\n    fs:\n      write: [\"{{plugin_state}}\"]\n  backend:\n    type: exec\n    command: bin/backend\n  tools:\n    - name: file\n      description: File a task through the host.\n      execution_kind: mutating\n      agent_callable: true\n      mcp_scope: workspace\n      input_schema:\n        type: object\n",
+    )
+    .expect("manifest");
+    cli(
+        &work,
+        &[
+            "plugin",
+            "add",
+            source.to_str().expect("source"),
+            "--enable",
+            "--grant",
+            "orbit_tools,fs,agent_tools",
+        ],
+    );
     let global = home.join(".orbit");
     let runtime =
         orbit_core::composition::from_roots(&global, &work.join(".orbit")).expect("host runtime");
     let run = PluginBrokerRun {
+        envelope: orbit_core::test_support::fixture_engine::test_support::managed_run_envelope(
+            "broker-real-run",
+            Some("TST-REAL"),
+        ),
         run_id: "broker-real-run".to_string(),
         job_run_id: Some("broker-real-run".to_string()),
         task_id: Some("TST-REAL".to_string()),
@@ -1995,6 +2056,8 @@ fn sandbox_fixture() {
         allowed_tools: vec![
             "execfixture.echo".to_string(),
             "mcpfixture.echo".to_string(),
+            "callfixture.file".to_string(),
+            "orbit.task.add".to_string(),
         ],
         tool_deny_policy: None,
         caller: BrokeredCaller {
@@ -2074,6 +2137,41 @@ fn sandbox_fixture() {
     assert_eq!(
         rows[1]["pid"], rows[3]["pid"],
         "CLI and MCP clients in one invocation reuse its backend"
+    );
+    // A brokered backend's own call is run by the broker's process, under
+    // the plugin's name, while the backend can write no store itself.
+    let state = global.join("state/plugins/callfixture");
+    let said = |file: &str| fs::read_to_string(state.join(file)).unwrap_or_default();
+    assert_eq!(
+        said("status").trim(),
+        "0",
+        "nested task add: {}{}",
+        said("out"),
+        said("err")
+    );
+    assert_eq!(said("store").trim(), "denied", "the backend wrote orbit.db");
+    let filed: Vec<(u32, String, String)> = {
+        let connection =
+            rusqlite::Connection::open(global.join("orbit.db")).expect("open the audit database");
+        let mut statement = connection
+            .prepare(
+                "SELECT pid, status, COALESCE(plugin_name, '') FROM audit_events \
+                 WHERE tool_name = 'orbit.task.add' ORDER BY id",
+            )
+            .expect("prepare the audit query");
+        let rows = statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .expect("query the audit rows");
+        rows.collect::<Result<_, _>>().expect("audit rows")
+    };
+    assert_eq!(
+        filed,
+        [(
+            std::process::id(),
+            "success".to_string(),
+            "callfixture".to_string()
+        )],
+        "the broker's process records the backend's call"
     );
     let pid = rows[1]["pid"].as_u64().expect("MCP pid") as i32;
     drop(broker);

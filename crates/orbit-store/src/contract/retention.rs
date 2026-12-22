@@ -28,11 +28,14 @@ pub struct TaskLockDenialRecord {
     pub arguments_json: String,
 }
 
-/// The two audit tables retention prunes.
+/// The audit tables retention prunes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuditRetentionTable {
     /// `audit_events`: the host-wide command audit, keyed by `timestamp`.
     Command,
+    /// `caller_reports`: the host-wide reports a run's caller made, keyed by
+    /// `timestamp` and pruned by the same age rule as the command audit.
+    CallerReport,
     /// `v2_audit_events`: one workspace's run envelope and loop events,
     /// keyed by `ts`.
     Run,
@@ -43,6 +46,7 @@ impl AuditRetentionTable {
     pub const fn table_name(self) -> &'static str {
         match self {
             Self::Command => "audit_events",
+            Self::CallerReport => "caller_reports",
             Self::Run => "v2_audit_events",
         }
     }

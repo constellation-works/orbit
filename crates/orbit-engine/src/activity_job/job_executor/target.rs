@@ -526,14 +526,33 @@ fn implementer_contract_refusal(output: &Value) -> Option<(&'static str, String)
             ),
         ));
     }
-    claimed_artifact_array_shape_error(output).map(|(field, defect)| {
-        (
+    if let Some((field, defect)) = claimed_artifact_array_shape_error(output) {
+        return Some((
             field,
             format!(
                 "{marker}: {defect}. Return `{field}` as `[{{\"path\": ..., \"source_path\": ...}}]`."
             ),
-        )
-    })
+        ));
+    }
+    if let Err(defect) = orbit_types::workflow::UnmetCriterion::from_output(output) {
+        return Some((
+            orbit_types::workflow::UNMET_CRITERIA_FIELD,
+            format!(
+                "{marker}: {defect}. Return `unmet_criteria` as `[{{\"criterion\": N, \
+                 \"status\": \"unmet\"|\"partial\", \"reason\": ...}}]`."
+            ),
+        ));
+    }
+    if let Err(defect) = orbit_types::workflow::OwedCriterion::from_output(output) {
+        return Some((
+            orbit_types::workflow::OWED_CRITERIA_FIELD,
+            format!(
+                "{marker}: {defect}. Return `owed_criteria` as `[{{\"criterion\": N, \
+                 \"host\": ..., \"command\": ..., \"target\": ...}}]`."
+            ),
+        ));
+    }
+    None
 }
 
 /// Ask an agent-loop implementer once to correct a successful response that
@@ -758,8 +777,8 @@ fn accept_implementer_owed_criteria(
 
 /// Record an implementer step's unmet or partly met acceptance criteria as
 /// the task's current report, which keeps a completion-authorized run from
-/// moving the task to `done`. A malformed list fails the step here, before
-/// anything is committed.
+/// moving the task to `done`. A list the host cannot accept or record fails
+/// the step here, before anything is committed.
 fn record_implementer_unmet_criteria(
     step: &JobV2Step,
     target: &TargetStep,

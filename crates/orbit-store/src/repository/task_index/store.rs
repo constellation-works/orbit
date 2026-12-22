@@ -42,6 +42,12 @@ impl TaskRegistryStore {
         }
     }
 
+    /// Whether this read-only open found an older registry, which the next
+    /// writable open migrates.
+    pub fn owes_migration(&self) -> bool {
+        self.db.owes_migration()
+    }
+
     /// Whether this registry was opened for observation only.
     pub(crate) fn is_read_only(&self) -> Result<bool, OrbitError> {
         self.db.is_read_only()

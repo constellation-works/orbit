@@ -14,24 +14,12 @@ modify:
   !<ROOT>/inspection/**/.env.*
   !<ROOT>/inspection/**/*.env
   !<ROOT>/inspection/**/*.env.*
-  <ROOT>/home/.orbit/state/logs
-  <ROOT>/home/.orbit/state/audit
-  <ROOT>/home/.orbit/tasks
-  <ROOT>/home/.orbit/orbit.db
-  <ROOT>/home/.orbit/orbit.db-wal
-  <ROOT>/home/.orbit/orbit.db-shm
   <ROOT>/home/.codex
   <ROOT>/home/.claude
   <ROOT>/home/.gemini
   <ROOT>/home/.grok
   !<ROOT>/home/.orbit/state/recovery-authority/**
 runtime write authority:
-  <ROOT>/home/.orbit/state/logs
-  <ROOT>/home/.orbit/state/audit
-  <ROOT>/home/.orbit/tasks
-  <ROOT>/home/.orbit/orbit.db
-  <ROOT>/home/.orbit/orbit.db-wal
-  <ROOT>/home/.orbit/orbit.db-shm
 bwrap:
   --die-with-parent
   --new-session
@@ -46,12 +34,6 @@ bwrap:
   --ro-bind <ROOT>/home <ROOT>/home
   --ro-bind <ROOT>/home/.orbit <ROOT>/home/.orbit
   --ro-bind <ROOT>/home/.orbit/state <ROOT>/home/.orbit/state
-  --bind-fd <fd> <ROOT>/home/.orbit/state/logs
-  --bind-fd <fd> <ROOT>/home/.orbit/state/audit
-  --bind-fd <fd> <ROOT>/home/.orbit/tasks
-  --bind-fd <fd> <ROOT>/home/.orbit/orbit.db
-  --bind-fd <fd> <ROOT>/home/.orbit/orbit.db-wal
-  --bind-fd <fd> <ROOT>/home/.orbit/orbit.db-shm
   --bind <ROOT>/home/.codex <ROOT>/home/.codex
   --bind <ROOT>/home/.claude <ROOT>/home/.claude
   --bind <ROOT>/home/.gemini <ROOT>/home/.gemini

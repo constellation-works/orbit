@@ -7,6 +7,7 @@ use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use super::rules::join_below;
 use super::spawn::prepare_mount_source;
 #[cfg(target_os = "linux")]
 use super::types::LinuxBwrapPlan;
@@ -68,7 +69,7 @@ pub(super) fn append_stable_toolchain_mounts(
     for (root, alias) in std::iter::once(workspace_mount).chain(build_mount) {
         for (option, source) in &policy_mounts {
             let (source, destination) = if let Ok(relative) = source.strip_prefix(root) {
-                (source.as_path(), alias.join(relative))
+                (source.as_path(), join_below(alias, relative))
             } else if root.starts_with(source) {
                 (root, alias.to_path_buf())
             } else {
@@ -129,7 +130,7 @@ fn open_build_cache(cwd: &Path) -> Result<Option<Arc<File>>, OrbitError> {
 }
 
 #[cfg(target_os = "linux")]
-fn check_mount_object(path: &Path, file: &File) -> Result<(), OrbitError> {
+pub(super) fn check_mount_object(path: &Path, file: &File) -> Result<(), OrbitError> {
     let physical = std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()))?;
     if physical != path || file.metadata()?.file_type().is_symlink() {
         return Err(OrbitError::PolicyDenied(format!(

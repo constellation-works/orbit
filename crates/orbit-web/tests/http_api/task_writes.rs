@@ -745,7 +745,8 @@ fn dashboard_answers_a_decision_request_as_human() {
             )
             .expect("record the proposal comment");
 
-            let server = fixture.server(true);
+            // The person's own dashboard needs no `--operator` to answer.
+            let server = fixture.server(false);
             let listed = json_ok(server.get(&format!("/api/decisions{WORKSPACE}")));
             assert_eq!(listed["total"], 1, "{listed}");
             assert_eq!(listed["items"][0]["id"], request_id);

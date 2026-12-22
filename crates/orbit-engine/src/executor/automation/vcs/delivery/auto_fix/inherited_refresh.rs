@@ -202,6 +202,9 @@ pub(in crate::executor::automation::vcs::delivery) fn refresh_inherited_failure<
         Ok(PullRequestRefreshOutcome::Refused { reason }) => hold(format!(
             "the base refresh was refused: {reason}; the head is unchanged"
         )),
+        Ok(PullRequestRefreshOutcome::ClosedAfterRequest { reason }) => {
+            hold(format!("the base refresh was accepted, but {reason}"))
+        }
         Err(error) => {
             // The write may have applied with its reply lost. Only a verified
             // base-only head counts as refreshed; anything else holds.

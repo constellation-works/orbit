@@ -53,13 +53,20 @@ before `orbit doctor` checks the setup.
 ## 3. Open the dashboard
 
 ```bash
-orbit web serve
+orbit web serve --operator
 ```
 
 The dashboard opens at `http://127.0.0.1:7878` and shows every workspace on
-this machine. Keep it running in its own terminal. It listens on loopback
-only; to open the dashboard of another machine, run
-`orbit web connect <ssh-host>`.
+this machine. Keep it running in its own terminal; Ctrl-C stops it.
+
+`--operator` lets you change settings, run automations and recover tasks from
+the dashboard. Without it you can still approve and ship tasks.
+
+The browser that opens can make changes for eight hours. After that, run
+`orbit web open`. For a different browser, run `orbit web open --no-open` and
+paste the link there. To open the dashboard of another machine, run
+`orbit web connect <ssh-host>`. [Use the dashboard](/how-to/dashboard/) has the
+details.
 
 ## 4. Ship your first task
 

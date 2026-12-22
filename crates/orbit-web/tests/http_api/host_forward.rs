@@ -66,7 +66,17 @@ impl StubSsh {
     }
 
     pub(super) fn calls(&self) -> Vec<Value> {
-        fs::read_to_string(self.dir.path().join("calls.jsonl"))
+        self.records("calls.jsonl")
+    }
+
+    /// One record per ssh child's bind syscall: `errno` is null for the child
+    /// that bound its `-L` port.
+    fn bind_events(&self) -> Vec<Value> {
+        self.records("bind-events.jsonl")
+    }
+
+    fn records(&self, file: &str) -> Vec<Value> {
+        fs::read_to_string(self.dir.path().join(file))
             .unwrap_or_default()
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
@@ -282,6 +292,56 @@ fn forwarded_port(call: &Value) -> u16 {
         .collect();
     let spec = argv[argv.iter().position(|arg| *arg == "-L").unwrap() + 1];
     spec.split(':').nth(1).unwrap().parse().unwrap()
+}
+
+/// Take `port` before the held `ssh` binds it. A parallel process can hold a
+/// just-released port briefly, so wait for it to let go; one that keeps the
+/// port makes `ssh` lose it just the same, and there is nothing to hold.
+fn hold_port(port: u16) -> Option<TcpListener> {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        match TcpListener::bind((Ipv4Addr::LOCALHOST, port)) {
+            Ok(listener) => return Some(listener),
+            Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
+                if Instant::now() >= deadline {
+                    return None;
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+            Err(error) => panic!("hold reserved port {port}: {error}"),
+        }
+    }
+}
+
+/// The `ssh` call that holds the one open forward, proven from the stub's bind
+/// records. A local port collision makes the product start `ssh` again on a
+/// fresh port, so one tunnel may take several starts: every start reports its
+/// bind, each earlier one lost its port (EADDRINUSE) and only the last bound.
+fn bound_call(stub: &StubSsh) -> Value {
+    let calls = stub.calls();
+    let events = stub.bind_events();
+    assert_eq!(
+        events.len(),
+        calls.len(),
+        "every ssh start reports its bind: {calls:?} {events:?}"
+    );
+    let (bound, earlier) = calls.split_last().expect("an ssh start");
+    let errno = |call: &Value| {
+        let event = events.iter().find(|event| event["pid"] == call["pid"]);
+        event.expect("a bind record for every ssh start")["errno"].clone()
+    };
+    assert!(
+        errno(bound).is_null(),
+        "the last ssh start holds the forward: {events:?}"
+    );
+    for call in earlier {
+        assert_eq!(
+            errno(call),
+            json!(libc::EADDRINUSE),
+            "an earlier ssh start only lost its port to another listener: {events:?}"
+        );
+    }
+    bound.clone()
 }
 
 /// B's task with an HTML artifact, which the dashboard serves as a sandboxed download.
@@ -752,7 +812,7 @@ fn fetch_metadata_blocks_cross_site_gets_before_host_side_effects() {
                 .unwrap();
             assert_eq!(dashboard.status(), 200);
             let _: Value = dashboard.json().unwrap();
-            assert_eq!(stub.calls().len(), 1, "same-origin dashboard GET works");
+            bound_call(&stub); // The same-origin dashboard GET opened one tunnel.
 
             let cli = json_ok(server.get("/api/hosts?probe=false"));
             assert!(
@@ -886,11 +946,16 @@ fn read_only_forward_refuses_each_friction_edit() {
 }
 
 /// A reused forward must refuse a write when its identity can no longer be verified.
-#[test]
-fn reused_tunnel_refuses_write_when_identity_loses_machine_id() {
+/// With `collide`, the first `ssh` loses its local port, so opening the tunnel
+/// takes a second start.
+fn reused_tunnel_scenario(collide: bool) {
     isolated(
-        "host_forward::reused_tunnel_refuses_write_when_identity_loses_machine_id",
-        || {
+        if collide {
+            "host_forward::reused_tunnel_after_a_port_collision_refuses_write_without_machine_id"
+        } else {
+            "host_forward::reused_tunnel_refuses_write_when_identity_loses_machine_id"
+        },
+        move || {
             let a = Fixture::new();
             let b = Fixture::host("hostb", "HB");
             let machine_id = b.machine_id();
@@ -928,10 +993,32 @@ fn reused_tunnel_refuses_write_when_identity_loses_machine_id() {
                 }
             });
             write_hosts(&a, &[("hostb", &b.machine_id(), "hostb-ssh", "HB")]);
-            let stub = StubSsh::new(json!({"hostb-ssh": {"attach": remote_port}}));
+            let stub = StubSsh::new(json!({"hostb-ssh": {
+                "attach": remote_port, "bind_gate": collide.then_some("first"),
+            }}));
             let server = a.server_with_path(true, stub.bin());
-            json_ok(server.get(&format!("/api/on/hostb/tasks{WS}")));
-            assert_eq!(stub.calls().len(), 1);
+            // The listener that takes the reserved port lives until the test ends.
+            let _occupant = thread::scope(|scope| {
+                let read = scope.spawn(|| server.get(&format!("/api/on/hostb/tasks{WS}")));
+                let occupant = collide.then(|| {
+                    wait_until("the held first ssh", SLOW_REQUEST, || {
+                        !stub.calls().is_empty()
+                    });
+                    let first = stub.calls()[0].clone();
+                    let reserved = forwarded_port(&first);
+                    let listener = hold_port(reserved);
+                    let release = format!("release-{}", first["pid"].as_i64().unwrap());
+                    fs::write(stub.bin().join(release), "").unwrap();
+                    listener
+                });
+                json_ok(read.join().unwrap());
+                occupant
+            });
+            let tunnel = bound_call(&stub);
+            let opened = stub.calls().len();
+            if collide {
+                assert!(opened > 1, "the held port forced another ssh start");
+            }
             invalid.store(true, Ordering::SeqCst);
             let response = error_code(
                 server.send(
@@ -945,12 +1032,28 @@ fn reused_tunnel_refuses_write_when_identity_loses_machine_id() {
             let message = response["error"].as_str().unwrap();
             assert!(message.contains("did not close the tunnel"), "{message}");
             assert_eq!(mutations.load(Ordering::SeqCst), 0);
-            assert_eq!(stub.calls().len(), 1, "no second transport was started");
+            assert_eq!(
+                stub.calls().len(),
+                opened,
+                "no second transport was started"
+            );
             json_ok(server.get(&format!("/api/on/hostb/tasks{WS}")));
-            assert_eq!(stub.calls().len(), 1, "the existing tunnel was reused");
-            assert!(alive(&stub.calls()[0]));
+            assert_eq!(stub.calls().len(), opened, "the existing tunnel was reused");
+            assert!(alive(&tunnel));
         },
     );
+}
+
+#[test]
+fn reused_tunnel_refuses_write_when_identity_loses_machine_id() {
+    reused_tunnel_scenario(false);
+}
+
+/// Deterministic form of the port race: the test holds the reserved port
+/// before the first `ssh` binds it.
+#[test]
+fn reused_tunnel_after_a_port_collision_refuses_write_without_machine_id() {
+    reused_tunnel_scenario(true);
 }
 
 /// Models a rolling upgrade while preserving the attached TCP endpoint.
@@ -1686,11 +1789,7 @@ fn spawned_remote_scenario(test_name: &str, preoccupied: bool, fail_first_spawn_
             .unwrap();
             let state = json_ok(request.join().unwrap());
             let calls = stub.calls();
-            let bind_events = fs::read_to_string(stub.bin().join("bind-events.jsonl")).unwrap();
-            let events: Vec<Value> = bind_events
-                .lines()
-                .map(|line| serde_json::from_str(line).unwrap())
-                .collect();
+            let events = stub.bind_events();
             assert_eq!(
                 state["reachable"], true,
                 "a proven local collision must reallocate: {state}"
@@ -1899,11 +1998,7 @@ fn a_spawn_bind_collision_reallocates_on_a_fresh_port() {
             assert_eq!(state["origin"], "spawned", "{state}");
             assert_eq!(state["machine_id"], b.machine_id());
             let calls = stub.calls();
-            let bind_events = fs::read_to_string(stub.bin().join("bind-events.jsonl")).unwrap();
-            let events: Vec<Value> = bind_events
-                .lines()
-                .map(|line| serde_json::from_str(line).unwrap())
-                .collect();
+            let events = stub.bind_events();
             assert_eq!(events.len(), calls.len(), "one bind event per ssh call");
             let event_for_call = |call: &Value| {
                 events

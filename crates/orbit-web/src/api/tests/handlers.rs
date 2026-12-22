@@ -12,6 +12,7 @@ use tower::ServiceExt;
 
 use super::test_support::{body_json, enter_isolated_child};
 use crate::api::router;
+use crate::press_binding::{PRESS_TOKEN_HEADER, PressKey};
 use crate::state::DashboardState;
 
 #[tokio::test]
@@ -41,14 +42,7 @@ async fn successful_clock_change_with_failed_follow_up_read_is_audited_and_unkno
     .expect("ensure machine identity");
     let state = DashboardState::single(Arc::new(fixture_core(&runtime)));
     state.set_operator_session(true);
-    // An operator dashboard takes a write only from an enrolled browser.
-    let press = tempfile::tempdir().expect("press key directory");
-    let key = crate::press_binding::PressKey::load_or_create(press.path()).expect("press key");
-    let press_token = key
-        .trade(press.path(), &key.ticket().expect("ticket"))
-        .expect("trade the ticket")
-        .expect("a press token");
-    state.set_press_dir(press.path().to_path_buf());
+    let (_press, press_token) = enrolled_press(&state);
     let status_reads = Arc::new(AtomicUsize::new(0));
     let reads = status_reads.clone();
     state.set_clock_status_hook(Arc::new(move || {
@@ -83,7 +77,7 @@ async fn successful_clock_change_with_failed_follow_up_read_is_audited_and_unkno
         .uri("/routines/clock?workspace=default")
         .header(header::HOST, "localhost:7878")
         .header(header::ORIGIN, "http://localhost:7878")
-        .header(crate::press_binding::PRESS_TOKEN_HEADER, press_token)
+        .header(PRESS_TOKEN_HEADER, press_token)
         .header("content-type", "application/json")
         .body(Body::from(
             json!({
@@ -252,6 +246,19 @@ fn clock_fixture(operator: bool) -> (Arc<FixtureRuntime>, DashboardState, String
     (runtime, state, machine_name)
 }
 
+/// A press key for `state` and the token of a browser enrolled under it. A
+/// dashboard takes a write only from an enrolled browser.
+fn enrolled_press(state: &DashboardState) -> (tempfile::TempDir, String) {
+    let press = tempfile::tempdir().expect("press key directory");
+    let key = PressKey::load_or_create(press.path()).expect("press key");
+    let token = key
+        .trade(press.path(), &key.ticket().expect("ticket"))
+        .expect("trade the ticket")
+        .expect("a press token");
+    state.set_press_dir(press.path().to_path_buf());
+    (press, token)
+}
+
 /// A curl-shaped governed POST: a valid loopback Host and matching Origin, no
 /// Fetch-Metadata and no other credential.
 #[cfg(unix)]
@@ -312,11 +319,26 @@ async fn non_operator_dashboard_on_a_terminal_refuses_governed_writes() {
     assert_on_terminal();
     let _env = orbit_common::test_env::scoped([(OPERATOR_OVERRIDE_ENV, None)]);
     let (runtime, state, machine_name) = clock_fixture(false);
-    let response = router(state.clone())
-        .with_state(state)
-        .oneshot(forged_clock_disable(&machine_name))
+    let (_press, press_token) = enrolled_press(&state);
+    let send = |request| {
+        router(state.clone())
+            .with_state(state.clone())
+            .oneshot(request)
+    };
+    // A client that enrolled no browser is refused before the route decides.
+    let response = send(forged_clock_disable(&machine_name))
         .await
         .expect("response");
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(body_json(response).await["code"], "press_token_required");
+    assert!(clock_audit_rows(&runtime).is_empty());
+
+    let mut pressed = forged_clock_disable(&machine_name);
+    pressed.headers_mut().insert(
+        PRESS_TOKEN_HEADER,
+        press_token.parse().expect("token header"),
+    );
+    let response = send(pressed).await.expect("response");
     assert_eq!(
         response.status(),
         StatusCode::FORBIDDEN,

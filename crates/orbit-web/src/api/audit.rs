@@ -68,6 +68,9 @@ struct AuditSummaryBundle {
     lifecycle_diagnostic_affected_run_count: u64,
     failed_runs: i64,
     active_long_runs: i64,
+    /// Reports a run's caller made, kept apart from the audit rows; no other
+    /// count in the bundle includes them.
+    caller_reports: i64,
     buckets: Vec<(String, i64)>,
     failures_by_tool: Vec<Value>,
     duration_by_tool: Vec<Value>,
@@ -306,6 +309,7 @@ fn summary_payload(
         "lifecycle_diagnostic_label": LIFECYCLE_DIAGNOSTIC_LABEL,
         "failed_runs": bundle.failed_runs,
         "active_long_runs": bundle.active_long_runs,
+        "caller_reports": bundle.caller_reports,
         "sparkline": sparkline,
         "since": since.to_rfc3339(),
         "window": window,
@@ -328,6 +332,7 @@ fn build_audit_summary_bundle(summary: AuditSummary) -> AuditSummaryBundle {
         incidents,
         failed_runs,
         active_long_runs,
+        caller_reports,
         buckets,
         tool_aggs,
         tool_model_aggs,
@@ -456,6 +461,7 @@ fn build_audit_summary_bundle(summary: AuditSummary) -> AuditSummaryBundle {
         lifecycle_diagnostic_affected_run_count: incidents.lifecycle_diagnostic_affected_run_count,
         failed_runs,
         active_long_runs,
+        caller_reports,
         buckets,
         failures_by_tool: failures_vec,
         duration_by_tool: duration_vec,

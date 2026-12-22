@@ -378,6 +378,17 @@ pub(in crate::app::run::pr_repair) fn start_inherited_refresh(
             ),
             json!({"reason": reason}),
         ),
+        Ok(PullRequestRefreshOutcome::ClosedAfterRequest { reason }) => (
+            "failed",
+            Verdict::Skip(
+                "refresh_failed",
+                format!(
+                    "the refresh of #{} was accepted, but {reason}",
+                    refresh.pr_number
+                ),
+            ),
+            json!({"error": reason}),
+        ),
         Err(error) => (
             "failed",
             Verdict::Skip(

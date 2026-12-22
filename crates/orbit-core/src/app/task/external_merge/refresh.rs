@@ -284,6 +284,10 @@ pub fn refresh_task_pull_request(
             id,
             format_args!("the forge refused to refresh pull request #{number}: {reason}"),
         )),
+        PullRequestRefreshOutcome::ClosedAfterRequest { reason } => Err(refresh_refused(
+            id,
+            format_args!("the forge accepted the refresh, but {reason}"),
+        )),
     }
 }
 
@@ -451,6 +455,11 @@ pub(crate) fn refresh_open_delivery_head(
             "refused",
             AuditEventStatus::Denied,
             json!({"reason": reason}),
+        ),
+        Ok(PullRequestRefreshOutcome::ClosedAfterRequest { reason }) => (
+            "failed",
+            AuditEventStatus::Failure,
+            json!({"error": reason}),
         ),
         Err(error) => (
             "failed",

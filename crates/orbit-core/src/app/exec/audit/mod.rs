@@ -24,6 +24,7 @@ use orbit_types::telemetry::AuditEventStatus;
 use self::dashboard::DashboardAudit;
 use self::invocation::defer_or_finish;
 use super::{App, Caller, Operation};
+use crate::runtime::stored::ReportDelivery;
 use crate::{Core, Error};
 
 pub(crate) use dashboard::DashboardRow;
@@ -31,11 +32,12 @@ pub(super) use dashboard::GlobalDashboardAudit;
 pub(in crate::app) use invocation::StreamAudit;
 pub(super) use invocation::{AuditGuard, DeferredAudit, enter_deferral, take_deferred};
 pub(crate) use role::audit_role_label;
-pub(crate) use scope::mark_tool_audit_recorded;
 pub use scope::{
-    AuditWriteFailure, CommandMeta, InvocationAuditScope, record_bootstrap_failure_audit,
+    AuditWriteFailure, CommandMeta, InvocationAuditScope, InvocationRow, audit_write_warning,
+    record_bootstrap_failure_audit, report_refused_invocation, take_owed_audit_warning,
     take_tool_audit_recorded,
 };
+pub(crate) use scope::{begin_tool_invocation, mark_tool_audit_owed, mark_tool_audit_recorded};
 
 /// The writer an app supplies for a session's command: it records the
 /// command's one row once the outcome is known.
@@ -185,8 +187,21 @@ pub(super) fn record_audit_event(
     rt: &crate::runtime::Stored,
     params: &orbit_store::contract::AuditEventInsertParams,
 ) -> Result<(), orbit_common::OrbitError> {
-    rt.record_audit_event_with_invocation(
+    record_audit_event_after(rt, params, ReportDelivery::fresh())
+}
+
+/// [`record_audit_event`] as `delivery` says: beside a run's broker, the
+/// report goes under the invocation's key, and waits only briefly when the
+/// invocation or an earlier report of it already found the broker
+/// unavailable.
+pub(super) fn record_audit_event_after(
+    rt: &crate::runtime::Stored,
+    params: &orbit_store::contract::AuditEventInsertParams,
+    delivery: ReportDelivery,
+) -> Result<(), orbit_common::OrbitError> {
+    rt.record_audit_event_reporting(
         params,
         orbit_store::contract::AuditInvocationFields::default(),
+        delivery,
     )
 }

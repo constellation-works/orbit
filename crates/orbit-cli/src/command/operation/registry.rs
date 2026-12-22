@@ -34,13 +34,15 @@ impl Commands {
                 )),
                 None,
                 core_dispatch!(Act),
-            ),
+            )
+            .beside_run_broker(BesideRunBroker::Reads),
             Commands::Init(_) => CommandOperation::new(
                 RuntimeNeed::Forbidden,
                 Some(admin_meta("init", None, Some("config"), None)),
                 None,
                 dispatch_init,
-            ),
+            )
+            .beside_run_broker(BesideRunBroker::RefusedOnHost),
             Commands::Workspace(command) => {
                 use crate::command::workspace::WorkspacePublicationSubcommand;
                 use crate::command::workspace::WorkspaceSourceRemoteSubcommand;
@@ -62,11 +64,12 @@ impl Commands {
                             None,
                             None,
                             dispatch_workspace,
-                        );
+                        )
+                        .beside_run_broker(BesideRunBroker::Reads);
                     }
                     WorkspaceSubcommand::SourceRemote(command) => match &command.command {
                         WorkspaceSourceRemoteSubcommand::Show(_) => {
-                            ("source-remote-show", RuntimeNeed::ReadOnly)
+                            ("source-remote-show", RuntimeNeed::Report)
                         }
                         WorkspaceSourceRemoteSubcommand::Rebind(_) => {
                             ("source-remote-rebind", RuntimeNeed::Required)
@@ -79,7 +82,7 @@ impl Commands {
                             ("publication-bind", RuntimeNeed::Required)
                         }
                         WorkspacePublicationSubcommand::Show(_) => {
-                            ("publication-show", RuntimeNeed::ReadOnly)
+                            ("publication-show", RuntimeNeed::Report)
                         }
                         WorkspacePublicationSubcommand::Rebind(_) => {
                             ("publication-rebind", RuntimeNeed::Required)
@@ -110,16 +113,45 @@ impl Commands {
                 );
                 operation.workspace_rebind =
                     matches!(&command.command, WorkspaceSubcommand::Rebind(_));
+                operation.beside_run_broker = match &command.command {
+                    WorkspaceSubcommand::List(_)
+                    | WorkspaceSubcommand::Show(_)
+                    | WorkspaceSubcommand::Readiness(_) => BesideRunBroker::Reads,
+                    WorkspaceSubcommand::SourceRemote(command) => match &command.command {
+                        WorkspaceSourceRemoteSubcommand::Show(_) => BesideRunBroker::Reads,
+                        WorkspaceSourceRemoteSubcommand::Rebind(_) => {
+                            BesideRunBroker::Refused { tool: None }
+                        }
+                    },
+                    WorkspaceSubcommand::Publication(command) => match &command.command {
+                        WorkspacePublicationSubcommand::Show(_) => BesideRunBroker::Reads,
+                        WorkspacePublicationSubcommand::Bind(_)
+                        | WorkspacePublicationSubcommand::Rebind(_)
+                        | WorkspacePublicationSubcommand::Remove(_) => {
+                            BesideRunBroker::Refused { tool: None }
+                        }
+                    },
+                    // Each writes a checkout's `.orbit` or the host registry,
+                    // whatever root it names.
+                    WorkspaceSubcommand::Init(_)
+                    | WorkspaceSubcommand::Sync(_)
+                    | WorkspaceSubcommand::Rebind(_) => BesideRunBroker::RefusedOnHost,
+                    WorkspaceSubcommand::ShipMode(_)
+                    | WorkspaceSubcommand::Role(_)
+                    | WorkspaceSubcommand::Remove(_)
+                    | WorkspaceSubcommand::Rename(_)
+                    | WorkspaceSubcommand::Teardown(_) => BesideRunBroker::Refused { tool: None },
+                };
                 operation
             }
             Commands::Config(command) => {
                 use crate::command::config::ConfigSubcommand;
                 let (subcommand, runtime_need) = match &command.command {
-                    ConfigSubcommand::Show(_) => ("show", RuntimeNeed::ReadOnly),
-                    ConfigSubcommand::Get(_) => ("get", RuntimeNeed::ReadOnly),
+                    ConfigSubcommand::Show(_) => ("show", RuntimeNeed::Report),
+                    ConfigSubcommand::Get(_) => ("get", RuntimeNeed::Report),
                     ConfigSubcommand::Set(_) => ("set", RuntimeNeed::Required),
-                    ConfigSubcommand::Keys(_) => ("keys", RuntimeNeed::ReadOnly),
-                    ConfigSubcommand::Path(_) => ("path", RuntimeNeed::ReadOnly),
+                    ConfigSubcommand::Keys(_) => ("keys", RuntimeNeed::Report),
+                    ConfigSubcommand::Path(_) => ("path", RuntimeNeed::Report),
                     ConfigSubcommand::BrowserKit(command) => {
                         return browser_kit_operation(command);
                     }
@@ -133,6 +165,16 @@ impl Commands {
                 if let ConfigSubcommand::Set(args) = &command.command {
                     operation.config_set_global = Some(args.global);
                 }
+                operation.beside_run_broker = match &command.command {
+                    ConfigSubcommand::Set(_) => BesideRunBroker::Refused {
+                        tool: Some("orbit.config.set".to_string()),
+                    },
+                    ConfigSubcommand::Show(_)
+                    | ConfigSubcommand::Get(_)
+                    | ConfigSubcommand::Keys(_)
+                    | ConfigSubcommand::Path(_) => BesideRunBroker::Reads,
+                    ConfigSubcommand::BrowserKit(_) => BesideRunBroker::Refused { tool: None },
+                };
                 operation
             }
             Commands::Host(command) => {
@@ -157,7 +199,15 @@ impl Commands {
                     )),
                     None,
                     dispatch_host,
-                );
+                )
+                .beside_run_broker(match &command.command {
+                    HostSubcommand::List(_) | HostSubcommand::Show(_) => BesideRunBroker::Reads,
+                    HostSubcommand::Add(_)
+                    | HostSubcommand::Rename(_)
+                    | HostSubcommand::Offline(_)
+                    | HostSubcommand::Online(_)
+                    | HostSubcommand::Remove(_) => BesideRunBroker::RefusedOnHost,
+                });
                 // `list`/`show` only read the host file (a probe contacts
                 // hosts but writes nothing under the root).
                 if matches!(
@@ -180,7 +230,7 @@ impl Commands {
                     dispatch_migrate,
                 );
                 operation.skip_generation_pin = !command.confirm;
-                operation
+                operation.reads_when(!command.applies())
             }
             Commands::Update(_) => {
                 let mut operation = CommandOperation::new(
@@ -193,7 +243,7 @@ impl Commands {
                     dispatch_update,
                 );
                 operation.skip_generation_pin = true;
-                operation
+                operation.beside_run_broker(BesideRunBroker::RefusedOnHost)
             }
             Commands::Ps(_) => {
                 let mut operation = CommandOperation::new(
@@ -205,7 +255,7 @@ impl Commands {
                 // Joining an authority could be refused while an update is
                 // pending, which is when the list is wanted.
                 operation.skip_generation_pin = true;
-                operation
+                operation.beside_run_broker(BesideRunBroker::Reads)
             }
             Commands::Run(command) => {
                 use crate::command::run::RunSubcommand;
@@ -268,7 +318,7 @@ impl Commands {
                         "trace",
                         Some("job_run"),
                         args.run_id.as_deref(),
-                        RuntimeNeed::ReadOnly,
+                        RuntimeNeed::Report,
                     ),
                     RunSubcommand::Settlements(args) => (
                         "settlements",
@@ -314,6 +364,16 @@ impl Commands {
                     None,
                     dispatch_run,
                 )
+                .reads_when(matches!(
+                    command.command,
+                    RunSubcommand::Readiness(_)
+                        | RunSubcommand::Profiles(_)
+                        | RunSubcommand::History(_)
+                        | RunSubcommand::Show(_)
+                        | RunSubcommand::Logs(_)
+                        | RunSubcommand::Events(_)
+                        | RunSubcommand::Settlements(_)
+                ))
             }
             Commands::Gc(command) => {
                 use crate::command::gc::GcTarget;
@@ -340,6 +400,15 @@ impl Commands {
                     // The gc app's `exec` authorizes a reaping `--confirm`.
                     core_dispatch!(Gc),
                 )
+                // Without `--confirm` every target only reports.
+                .reads_when(!match &command.target {
+                    GcTarget::Worktrees(args) => args.confirm,
+                    GcTarget::Tmp(args) => args.confirm,
+                    GcTarget::Deployments(args) => args.confirm,
+                    GcTarget::Audit(args) => args.confirm,
+                    GcTarget::Runs(args) => args.confirm,
+                    GcTarget::Journal(args) => args.confirm,
+                })
             }
             Commands::Clock(command) => {
                 use crate::command::clock::ClockSubcommand;
@@ -372,6 +441,14 @@ impl Commands {
                 if matches!(command.command, ClockSubcommand::Status) {
                     operation.generation_pin_read_only = true;
                 }
+                operation.beside_run_broker = match &command.command {
+                    ClockSubcommand::Status => BesideRunBroker::Reads,
+                    ClockSubcommand::Pause
+                    | ClockSubcommand::Enable
+                    | ClockSubcommand::Repair
+                    | ClockSubcommand::Set { .. }
+                    | ClockSubcommand::Tick(_) => BesideRunBroker::RefusedOnHost,
+                };
                 operation
             }
             Commands::Sweep(_) => {
@@ -389,7 +466,7 @@ impl Commands {
                 operation.rotates_jsonl_on_start = true;
                 operation.is_clock_tick = true;
                 operation.participant_role = orbit_common::fs::generation::ParticipantRole::Clock;
-                operation
+                operation.beside_run_broker(BesideRunBroker::RefusedOnHost)
             }
             Commands::Routine(command) => {
                 use crate::command::routine::RoutineSubcommand;
@@ -425,7 +502,20 @@ impl Commands {
                 }
                 // The routine app's `exec` authorizes `enable` and `disable`.
                 let mut operation =
-                    CommandOperation::new(runtime_need, Some(meta), None, dispatch_routine);
+                    CommandOperation::new(runtime_need, Some(meta), None, dispatch_routine)
+                        .beside_run_broker(match &command.command {
+                            RoutineSubcommand::List(_) | RoutineSubcommand::Show(_) => {
+                                BesideRunBroker::Reads
+                            }
+                            // Host-local routine state and the clock unit.
+                            RoutineSubcommand::Pause(_)
+                            | RoutineSubcommand::Resume(_)
+                            | RoutineSubcommand::Init(_)
+                            | RoutineSubcommand::Breaker(_) => BesideRunBroker::RefusedOnHost,
+                            RoutineSubcommand::Enable(_) | RoutineSubcommand::Disable(_) => {
+                                BesideRunBroker::Refused { tool: None }
+                            }
+                        });
                 // `list`/`show` only read scheduler state (STD-01 §R31), and
                 // `init` without `--install-clock` only reads the machine
                 // identity; pin those read-only so they never record the
@@ -470,6 +560,12 @@ impl Commands {
                     None,
                     core_dispatch!(Script),
                 )
+                .reads_when(matches!(
+                    command.command,
+                    ScriptSubcommand::List(_)
+                        | ScriptSubcommand::Show(_)
+                        | ScriptSubcommand::History(_)
+                ))
             }
             Commands::Task(command) => {
                 use crate::command::task::TaskInvocation;
@@ -525,7 +621,7 @@ impl Commands {
                 let runtime_need = match &command.command {
                     TaskSubcommand::RecheckBlocked(args) if !args.confirm => RuntimeNeed::ReadOnly,
                     TaskSubcommand::Operation(TaskInvocation::Contention(_))
-                    | TaskSubcommand::Export(_) => RuntimeNeed::ReadOnly,
+                    | TaskSubcommand::Export(_) => RuntimeNeed::Report,
                     TaskSubcommand::Publication(command)
                         if matches!(
                             command.command,
@@ -533,7 +629,7 @@ impl Commands {
                                 | TaskPublicationSubcommand::Inspect(_)
                         ) =>
                     {
-                        RuntimeNeed::ReadOnly
+                        RuntimeNeed::Report
                     }
                     // Every task verb here keeps cwd (or `--workspace`) as its
                     // binding: only a read addressed by a globally unique ID can
@@ -553,12 +649,22 @@ impl Commands {
                 operation.retry_owner_workspace =
                     crate::command::task::operation::retry_owner_workspace(&command.command)
                         .map(ToOwned::to_owned);
-                operation
+                operation.reads_when(match &command.command {
+                    TaskSubcommand::Operation(TaskInvocation::Contention(_)) => true,
+                    TaskSubcommand::Publication(command) => matches!(
+                        command.command,
+                        TaskPublicationSubcommand::Status(_)
+                            | TaskPublicationSubcommand::Inspect(_)
+                    ),
+                    TaskSubcommand::RecheckBlocked(args) => !args.confirm,
+                    _ => false,
+                })
             }
             Commands::Search(command) => {
                 let mut operation = registry_operation(&command.query, core_dispatch!(Search));
                 if command.command.is_some() {
                     operation.runtime_need = RuntimeNeed::Required;
+                    operation.beside_run_broker = BesideRunBroker::Refused { tool: None };
                 }
                 if let Some(meta) = &mut operation.audit_meta {
                     meta.subcommand = Some(command.audit_subcommand());
@@ -584,17 +690,27 @@ impl Commands {
             Commands::Audit(command) => {
                 use crate::command::audit::AuditSubcommand;
                 let runtime_need = match &command.command {
-                    AuditSubcommand::Prune(_) => RuntimeNeed::Required,
+                    AuditSubcommand::Prune(_) | AuditSubcommand::Resolve(_) => {
+                        RuntimeNeed::Required
+                    }
                     AuditSubcommand::List(_)
                     | AuditSubcommand::Show(_)
                     | AuditSubcommand::Export(_)
-                    | AuditSubcommand::Stats(_) => RuntimeNeed::ReadOnly,
+                    | AuditSubcommand::Stats(_) => RuntimeNeed::Report,
                 };
                 // `audit` emits no command-level audit row (it would audit
                 // reads of the audit log); `app::audit::exec` authorizes
-                // `audit prune --confirm`, so a denial is recorded only by
-                // the authorization row the decision itself writes.
-                CommandOperation::new(runtime_need, None, None, core_dispatch!(Audit))
+                // `audit prune --confirm` and `audit resolve`, so a denial is
+                // recorded only by the authorization row the decision itself
+                // writes.
+                CommandOperation::new(runtime_need, None, None, core_dispatch!(Audit)).reads_when(
+                    matches!(
+                        command.command,
+                        AuditSubcommand::List(_)
+                            | AuditSubcommand::Show(_)
+                            | AuditSubcommand::Stats(_)
+                    ),
+                )
             }
             // Fleet notices are registry-driven like friction.
             Commands::Notice(command) => {
@@ -629,7 +745,7 @@ impl Commands {
             Commands::Log(command) => {
                 use crate::command::log::LogSubcommand;
                 let (subcommand, runtime_need) = match &command.command {
-                    LogSubcommand::Tail(_) => ("tail", RuntimeNeed::ReadOnly),
+                    LogSubcommand::Tail(_) => ("tail", RuntimeNeed::Report),
                 };
                 CommandOperation::new(
                     runtime_need,
@@ -637,6 +753,7 @@ impl Commands {
                     None,
                     core_dispatch!(Log),
                 )
+                .beside_run_broker(BesideRunBroker::Reads)
             }
             Commands::Doctor(command) => {
                 use crate::command::doctor::DoctorSubcommand;
@@ -691,7 +808,11 @@ impl Commands {
                     Commands::Doctor(doctor) => doctor.degraded_report(env, root, error),
                     _ => None,
                 });
-                operation
+                operation.reads_when(match &command.command {
+                    None => !command.repairs.any_requested(),
+                    Some(DoctorSubcommand::AdmissionReceipts(args)) => !args.compact,
+                    Some(DoctorSubcommand::Providers(_) | DoctorSubcommand::FsAccess(_)) => true,
+                })
             }
             Commands::AutoTask(command) => {
                 registry_operation(&command.command, core_dispatch!(AutoTask))
@@ -731,7 +852,7 @@ impl Commands {
                 let mut meta = admin_meta("job", Some(subcommand), Some(target_type), target_id);
                 meta.job_run_id = job_run_id.map(String::from);
                 let runtime_need = match &command.command {
-                    JobSubcommand::List(_) | JobSubcommand::Show(_) => RuntimeNeed::ReadOnly,
+                    JobSubcommand::List(_) | JobSubcommand::Show(_) => RuntimeNeed::Report,
                     JobSubcommand::Run(_) | JobSubcommand::Replay(_) | JobSubcommand::Resume(_) => {
                         RuntimeNeed::Required
                     }
@@ -743,7 +864,10 @@ impl Commands {
                     operation.participant_role =
                         orbit_common::fs::generation::ParticipantRole::Drain;
                 }
-                operation
+                operation.reads_when(matches!(
+                    command.command,
+                    JobSubcommand::List(_) | JobSubcommand::Show(_)
+                ))
             }
             Commands::Tool(command) => tool_operation(command, env),
             // `orbit <ns> <verb>` is `orbit tool run <ns>.<verb>` in another
@@ -811,6 +935,18 @@ impl Commands {
                         _ => dispatch_mismatch("Plugin"),
                     },
                 )
+                // `scaffold` writes a new directory, so it is not opted in.
+                .reads_when(match &command.command {
+                    PluginSubcommand::List(_)
+                    | PluginSubcommand::Show(_)
+                    | PluginSubcommand::Doctor
+                    | PluginSubcommand::Validate(_) => true,
+                    PluginSubcommand::Secret(secret) => {
+                        matches!(secret.command, PluginSecretSubcommand::List(_))
+                    }
+                    PluginSubcommand::Sync(args) => args.dry_run,
+                    _ => false,
+                })
             }
             Commands::Mcp(command) => {
                 use crate::command::mcp::McpSubcommand;
@@ -850,6 +986,14 @@ impl Commands {
                     }
                     McpSubcommand::Init(_) | McpSubcommand::Remove(_) => {}
                 }
+                operation.beside_run_broker = match &command.command {
+                    // Each tool call it serves goes through the dispatch that
+                    // forwards it.
+                    McpSubcommand::Serve(_) => BesideRunBroker::Forwards,
+                    McpSubcommand::Init(_)
+                    | McpSubcommand::Remove(_)
+                    | McpSubcommand::Listen(_) => BesideRunBroker::RefusedOnHost,
+                };
                 operation
             }
             Commands::Web(command) => {
@@ -870,7 +1014,7 @@ impl Commands {
                     operation.participant_role =
                         orbit_common::fs::generation::ParticipantRole::Dashboard;
                 }
-                operation
+                operation.beside_run_broker(BesideRunBroker::RefusedOnHost)
             }
             Commands::Skill(command) => {
                 use crate::command::skill::SkillSubcommand;
@@ -884,6 +1028,8 @@ impl Commands {
                     None,
                     core_dispatch!(Skill),
                 )
+                // Links in the user's agent skill directories.
+                .beside_run_broker(BesideRunBroker::RefusedOnHost)
             }
         }
     }

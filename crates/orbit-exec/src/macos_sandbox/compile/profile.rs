@@ -167,7 +167,6 @@ pub(super) fn macos_plugin_implicit_write_dirs(
     paths.push(PathBuf::from("/dev"));
     if let Some(home_path) = non_empty_env_path(home) {
         paths.push(home_path.join("Library/Caches"));
-        paths.push(home_path.join(".orbit/state/logs"));
     }
     paths.extend(provider_dirs::provider_state_dirs(
         home,
@@ -266,16 +265,6 @@ fn compile_macos_sandbox_profile_with_env(
         let home = home.display().to_string();
         out.push_str(&format!(
             "(allow file-write* (subpath \"{}/Library/Caches\"))\n",
-            sbpl_filter::sbpl_escape(&home)
-        ));
-        // The agent CLI inherits the sandbox into its `orbit mcp serve` child
-        // (and any other `orbit ...` calls it makes). Logging initializes
-        // before the child can resolve Orbit's runtime roots, so the profile
-        // carries the one HOME-derived path that must be writable up front.
-        // Runtime-specific store/artifact paths are appended by orbit-core's
-        // sandbox resolver instead of granting the whole HOME/.orbit tree.
-        out.push_str(&format!(
-            "(allow file-write* (subpath \"{}/.orbit/state/logs\"))\n",
             sbpl_filter::sbpl_escape(&home)
         ));
     }

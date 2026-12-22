@@ -34,6 +34,12 @@ pub trait Tool: Send + Sync {
     fn execution_kind(&self) -> ToolExecutionKind {
         ToolExecutionKind::Mutating
     }
+    /// The kind a call of this tool is audited as. It differs from
+    /// [`Self::execution_kind`] only for a tool that reads but may store
+    /// something for itself, such as a plugin tool that may rotate a secret.
+    fn audited_kind(&self) -> ToolExecutionKind {
+        self.execution_kind()
+    }
     /// Check `input` against this tool's own input contract without running
     /// it, and return the fields the contract does not declare. The default
     /// reads the advertised parameters: a tool that parses its own input
