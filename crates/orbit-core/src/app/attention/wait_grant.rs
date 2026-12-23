@@ -79,25 +79,43 @@ impl AttentionWaitScope {
 
     /// Refuse a response whose echoed scope is not wholly inside the grant,
     /// whichever way the selector resolved.
+    ///
+    /// A read that echoes no workspace because every one it tried, all
+    /// granted, timed out is a transient read failure, not a refusal.
     pub(super) fn check_response(&self, response: &Value) -> Result<(), OrbitError> {
+        let granted = |id: &str| self.0.workspace_ids.iter().any(|granted| granted == id);
         let read = response["filters"]["workspace"]
             .as_array()
             .map(Vec::as_slice)
             .unwrap_or_default();
-        let outside = read.is_empty()
-            || read.iter().any(|workspace| {
-                !workspace["id"]
-                    .as_str()
-                    .is_some_and(|id| self.0.workspace_ids.iter().any(|granted| granted == id))
-            });
-        if outside {
-            return Err(OrbitError::CapabilityDenied(
-                "this attention wait grant does not cover the workspace read; pass --workspace \
-                 for one the minting session read"
-                    .into(),
-            ));
+        let outside = read
+            .iter()
+            .any(|workspace| !workspace["id"].as_str().is_some_and(granted));
+        if !outside {
+            if !read.is_empty() {
+                return Ok(());
+            }
+            let mut timed_out = response["degraded"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|entry| entry["code"] == "source_timeout")
+                .filter_map(|entry| {
+                    let id = entry["scope"].as_str()?.strip_prefix("workspace:")?;
+                    Some((id, entry["message"].as_str().unwrap_or_default()))
+                })
+                .peekable();
+            if let Some(&(_, message)) = timed_out.peek()
+                && timed_out.all(|(id, _)| granted(id))
+            {
+                return Err(OrbitError::Execution(message.to_owned()));
+            }
         }
-        Ok(())
+        Err(OrbitError::CapabilityDenied(
+            "this attention wait grant does not cover the workspace read; pass --workspace \
+             for one the minting session read"
+                .into(),
+        ))
     }
 }
 

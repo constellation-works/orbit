@@ -5,10 +5,17 @@ use orbit_common::OrbitError;
 use orbit_core::adapter::command::ToolEntryPoint;
 use orbit_core::app::attention::AttentionWaitStatus;
 use orbit_core::app::attention::wait_with_grant as wait_with_core;
+use orbit_core::app::attention::wait_with_workspace_timeout_for_test;
 use orbit_core::composition::core_for_command;
 use orbit_core::runtime::Run;
+use orbit_core::runtime::workspace::catalog::FederatedWorkspaceTarget;
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use serde_json::{Value, json};
+use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
+use std::time::Duration;
+
+use crate::attention_host_fleet::{Gate, HostFleet, StalledWorkspace, setup_flagged_home};
 
 const CONFIG: &str =
     "[workflow]\ndefault_crew = \"sol\"\n\n[crews.sol]\nprovider = \"codex\"\nmodel = \"test\"\n";
@@ -381,6 +388,77 @@ fn concurrent_mints_all_succeed() {
     assert_eq!(outcome.status, AttentionWaitStatus::TimedOut);
 }
 
+fn set_released(gate: &Gate, released: bool) {
+    *gate.0.lock().unwrap() = released;
+    gate.1.notify_all();
+}
+
+/// A poll whose workspace read times out before any source answers read
+/// nothing outside the grant: the wait retries it to its own deadline instead
+/// of ending with `capability_denied` (ORB-41020).
+fn a_timed_out_workspace_read_is_retried_not_denied() {
+    let (root, home) = setup_flagged_home();
+    let target = |name: &str| FederatedWorkspaceTarget {
+        workspace_id: format!("ws_{name}"),
+        name: name.into(),
+        repo_root: root.path().join("repo"),
+    };
+    let gate = Gate::default();
+    set_released(&gate, true);
+    let catalog = Arc::new(HostFleet {
+        targets: vec![target("stalled"), target("ungranted")],
+        runtime: home.clone(),
+        cost_ms: AtomicU64::new(0),
+        stalled: Some(StalledWorkspace {
+            selector: "ws_stalled".into(),
+            gate: Arc::clone(&gate),
+        }),
+        stalled_doctor: None,
+        fail_selector: None,
+    });
+    let runtime = orbit_core::runtime::with_workspace_catalog(home, catalog);
+    let minted = attention(
+        &runtime,
+        json!({"wait_grant": true, "workspace": ["ws_stalled"]}),
+        session(&[McpCapability::Agent]),
+    )
+    .unwrap();
+    let token = minted["wait_grant"]["token"].as_str().unwrap().to_owned();
+    let cursor = minted["cursor"]["next"].as_str().unwrap().to_owned();
+
+    set_released(&gate, false);
+    let outcome = wait_with_workspace_timeout_for_test(
+        &core_for_command(runtime.clone()),
+        &token,
+        json!({"since": cursor, "workspace": ["ws_stalled"]}),
+        "1s",
+        Duration::from_millis(100),
+    );
+    set_released(&gate, true);
+    let outcome = outcome.expect("a timed-out read must not be refused");
+    assert_eq!(outcome.status, AttentionWaitStatus::Unreadable);
+    assert!(
+        outcome.waited_seconds >= 1,
+        "the wait must poll until its own deadline: {outcome:?}"
+    );
+    assert!(
+        outcome
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("did not complete")),
+        "{outcome:?}"
+    );
+
+    // With no selector the read spans a workspace the grant does not name.
+    assert!(is_denied(wait_with_grant(
+        &runtime,
+        &token,
+        json!({"since": cursor}),
+        "1s",
+        None
+    )));
+}
+
 crate::scenario_table!(
     attention_wait,
     shell_without_a_session_grant_is_refused,
@@ -389,4 +467,5 @@ crate::scenario_table!(
     mint_ignores_a_multibyte_stray_filename,
     expired_grants_are_still_pruned_and_refused,
     concurrent_mints_all_succeed,
+    a_timed_out_workspace_read_is_retried_not_denied,
 );
