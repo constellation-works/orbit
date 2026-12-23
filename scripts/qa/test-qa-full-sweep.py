@@ -65,7 +65,7 @@ from full_sweep.process import (
 )
 from full_sweep.inventory import (
     candidate_source, cargo_inventory_errors, changed_file_hashes, cli_command_paths, discovery_scratch,
-    execute_retired_case_commands, managed_asset_manifest_record, validate_inventory,
+    demote_macos_listing, execute_retired_case_commands, managed_asset_manifest_record, validate_inventory,
 )
 from full_sweep.evidence import (
     finalize_result, NodeTestSkipped, scenario_decision, validate_cargo_test_evidence,
@@ -384,10 +384,7 @@ def main():
                           **finalize_result(evidence, assertions, candidate_id, failure)}
                 if probe is not None:
                     result["capability_probe"] = probe
-                if scenario["capability"] == "macos" and result["outcome"] == "PASS":
-                    result.update(outcome="NOT_RUN", assertions=[], evidence_type="inventory-listing",
-                                  inventory_assertions=["macos-required-workflow-is-current"],
-                                  missing_capabilities=["actual matching-candidate macOS execution evidence"])
+                demote_macos_listing(scenario, result)
                 if scenario.get("coverage_gaps"):
                     result.update(outcome="BLOCKED", assertions=[], coverage_gaps=scenario["coverage_gaps"])
                 if scenario["capability"] == "browser":

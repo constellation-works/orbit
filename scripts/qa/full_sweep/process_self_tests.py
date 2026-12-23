@@ -102,7 +102,7 @@ def signal_identity_self_test():
             "    index = min(calls['count'], len(infos) - 1)\n"
             "    calls['count'] += 1\n"
             "    return infos[index]\n"
-            "ns['identity'] = fake_identity\n"
+            "ns['_proc_identity'] = fake_identity\n"
             "sent = []\n"
             "killed = []\n"
             "os.pidfd_open = lambda pid, flags: 9999\n"
@@ -110,7 +110,7 @@ def signal_identity_self_test():
             "os.kill = lambda pid, sig: killed.append((pid, sig))\n"
             "if mode == 'unchanged-darwin':\n"
             "    sys.platform = 'darwin'\n"
-            "confirmed = ns['signal_confirmed'](original, signal.SIGTERM)\n"
+            "confirmed = ns['_signal_confirmed'](original, signal.SIGTERM)\n"
             "print(json.dumps({'confirmed': confirmed, 'killed': killed, 'sent': sent}))\n")
         supervisor_head = _PROCESS_SUPERVISOR.split("def reap(", 1)[0]
         for label, mode, expected, expected_sends in (
