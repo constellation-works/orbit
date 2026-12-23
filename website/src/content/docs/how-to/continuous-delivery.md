@@ -354,8 +354,9 @@ orbit task show "$TASK_ID" --fields status,job_run_id,comments
 
 A submitted run is not a delivered task; check the task itself.
 
-If a run excludes backlog tasks, `orbit run show "$AUTO_RUN_ID"` lists them under
-`Excluded backlog tasks (N)`. The output has this shape:
+A `run ship` run (`orbit run ship`, or `orbit run job task_auto_pipeline`) that
+excludes backlog tasks lists them under `Excluded backlog tasks (N)` in
+`orbit run show`. The output has this shape:
 
 ```text
 Excluded backlog tasks (1):
@@ -366,8 +367,10 @@ Excluded task <task-id>: <reason> crew=<crew> blocked-by=<task-id>
 Each entry names:
 
 - the reason code, then the task's crew (`crew=`) and the tasks that block it
-  (`blocked-by=`), when either applies. `blocked-by` names the tasks whose file
-  locks overlap the files the task needs.
+  (`blocked-by=`), when either applies. `blocked-by` names every task the run
+  recorded as holding the task back: a holder of a file lock the task needs, the
+  perf-lane holder, the task itself when a live execution claim holds it, or the
+  holders behind a dependency root the task belongs to.
 - the remedy the run recorded, on a `detail:` line. When the run recorded none,
   the line reads `current state: orbit run readiness <task-id> --json` instead.
 
@@ -376,6 +379,23 @@ change afterwards. `orbit run readiness` reports current state instead: a
 read-only snapshot of what a window would start now and why the rest would wait.
 Read the recorded remedy for why this run skipped the task, and check readiness
 before you act on it.
+
+A bounded window (`orbit run auto`, which returns `$AUTO_RUN_ID`) does not print
+that block. Its workflow, `workspace_auto_pipeline`, has no backlog listing step.
+Instead, `orbit run show "$AUTO_RUN_ID"` reports the tasks the window's last
+admission pass never started:
+
+```text
+Still waiting: <A> admissible, <D> deferred and <E> excluded backlog task(s) were never started at the last pass
+  Task <task-id>: <reason> blocked-by=<task-id>
+```
+
+Each `Task` line gives the reason, then the same blockers as the `Excluded task`
+entries (`waits-on` instead of `blocked-by` for an `unmet_dependency` wait). These
+lines carry no `crew=` field and no `detail:` line, and no `current state:`
+fallback follows them. Some reasons add their remedy in parentheses. Before you
+act on a waiting task, check its current state with
+`orbit run readiness <task-id> --json`.
 
 ### Repair blocked pull requests
 
