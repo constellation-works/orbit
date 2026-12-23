@@ -18,6 +18,7 @@ use orbit_types::workflow::{
 };
 
 use super::*;
+use crate::dispatch_admission::PressureProbe;
 
 /// Each call owns fresh state; the starter keeps queued versus live drains explicit.
 fn drain_pair(pair: Pair, start: fn(&Pair) -> String) -> (Pair, String) {
@@ -1933,7 +1934,7 @@ fn a_red_base_failure_releases_the_claim_until_the_command_passes() {
 /// memory is back below its resume mark the next pass pulls again.
 fn a_throttled_pull_drain_keeps_settling_and_pulls_again_below_resume() {
     let mut pair = Pair::new(2);
-    let probe = crate::dispatch_admission::PressureProbe::calm();
+    let probe = PressureProbe::calm();
     pair.follower =
         orbit_core::runtime::with_host_resource_probe(pair.follower.clone(), probe.clone());
     let drain = pair.start_drain();
@@ -2002,11 +2003,11 @@ fn a_throttled_pull_drain_keeps_settling_and_pulls_again_below_resume() {
 /// the follower held on CPU and the owner calm, the follower requests nothing
 /// and reports its own throttle, not an admission refusal.
 fn a_pull_claim_is_gated_by_the_follower_host_never_the_owner() {
-    let owner_probe = crate::dispatch_admission::PressureProbe::calm();
+    let owner_probe = PressureProbe::calm();
     let mut pair = Pair::with_owner(2, |owner| {
         orbit_core::runtime::with_host_resource_probe(owner, owner_probe.clone())
     });
-    let follower_probe = crate::dispatch_admission::PressureProbe::calm();
+    let follower_probe = PressureProbe::calm();
     pair.follower = orbit_core::runtime::with_host_resource_probe(
         pair.follower.clone(),
         follower_probe.clone(),

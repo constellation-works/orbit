@@ -14,10 +14,11 @@ use orbit_types::workflow::{ChildDispatch, PipelineState};
 use serde_json::{Value, json};
 
 use super::pilot_persist::{Workspace, workspace};
+use super::store_support;
 
 /// A running run of `job`, as the drain and its pilot child are.
 fn running(runtime: &Run, job: &str, input: Value) -> String {
-    let jobs = crate::admission_audit::store_support::jobs(runtime);
+    let jobs = store_support::jobs(runtime);
     let run = jobs
         .insert_job_run(job, 1, Utc::now(), Some(input), None)
         .expect("insert run");

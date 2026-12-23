@@ -20,6 +20,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use super::*;
+use crate::external_merge_fixture;
 use close_skip_evidence::{
     an_empty_policy_holds_settlement_on_every_reported_check,
     an_empty_policy_refuses_to_settle_past_an_unnamed_or_blank_check,
@@ -329,7 +330,7 @@ fn requeued_publication_keeps_its_lifecycle_and_completion_guards() {
                     published_owner::save_run(&f, &successor);
                 }
             }
-            "live claim" => crate::external_merge_fixture::Fixture::insert_claim(
+            "live claim" => external_merge_fixture::Fixture::insert_claim(
                 &f.runtime, &f.task, "jrun-late-claim", "running",
             ),
             "owed evidence" => append_history(&f, POST_DEPLOY_OWED_EVENT, Some(json!({
