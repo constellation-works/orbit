@@ -136,7 +136,7 @@ Cancellation signals the run's owner process group only when the owner leads tha
 
 It then stops every agent process the run's audit trail still shows open. `provider processes stopped: N` counts the requested run's own agents, and each cascaded child run stops its own. Agents run in their own process groups, so the owner signal alone never reaches them.
 
-It also stops the process of every shell step and script step the audit trail still shows open, with everything that process started in its own process group. Such a process gets TERM first and 2 seconds to clean up, then KILL. The count above leaves these out. The record is a `step.process.started` event, written before the process runs its program, and `step.process.finished` closes it, so `orbit run events <run_id> --type step.process.started` lists the PIDs. A run whose worker is older than this record leaves none: look for its leftovers by hand. A process that moved itself into a session or process group of its own is not found either.
+It also stops the process of every shell step and script step the audit trail still shows open, with everything that process started in its own process group. Such a process gets TERM first and 2 seconds to clean up, then KILL. The group is identified before the worker is signalled, so a program that ignores TERM is stopped even when the shell that started it ends first. The count above leaves these out. The record is a `step.process.started` event, written before the process runs its program, and `step.process.finished` closes it, so `orbit run events <run_id> --type step.process.started` lists the PIDs. A run whose worker is older than this record leaves none: look for its leftovers by hand. A process that moved itself into a session or process group of its own is not found either.
 
 A process is signalled only while its recorded start token still matches, so a recycled pid is left alone. One whose identity cannot be verified is never signalled.
 
@@ -144,10 +144,17 @@ These make cancellation fail and keep the run non-terminal, with its reservation
 
 - unreadable audit evidence of either kind of process;
 - unknown liveness;
-- an unverified identity; or
-- a process surviving SIGKILL.
+- an unverified identity;
+- a process surviving SIGKILL; or
+- a step's process group that still runs although the process that led it was gone before the cancel (`leader_alive=false, group_alive=true`).
 
 Restore readable evidence or confirm the process has exited, then retry cancellation.
+
+Orbit does not signal a group whose leader is gone, because nothing proves any more whose group it is. Orphan reconciliation leaves the run open for the same reason. List the group with the `pgid` from the error, check that the processes belong to the step, and stop them by PID:
+
+```bash
+ps -axo pid,pgid,lstart,command | awk -v group=<pgid> '$2 == group'
+```
 
 ### Cancel a drain
 

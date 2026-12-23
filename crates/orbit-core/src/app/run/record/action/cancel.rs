@@ -10,6 +10,8 @@ use crate::app::run::record::query::show_job_run;
 use crate::app::run::record::queued_cancel::cancel_queued_job_run;
 use crate::app::run::record::reconcile::reconcile_stale_job_run;
 #[cfg(unix)]
+use crate::app::run::record::step_child::StepChildren;
+#[cfg(unix)]
 use crate::runtime::plugin::broker::sweep_orphaned;
 
 /// `source` recorded on a cancellation a parent propagated to its child.
@@ -253,6 +255,8 @@ where
             provenance: Some(provenance),
         },
     )?;
+    #[cfg(unix)]
+    let step_children = StepChildren::bind(rt.stored(), &run.run_id);
     let signal_attempted = run.pid.is_some()
         && (run.state == JobRunState::Running
             || (request.source == TASK_CLOSE_CANCEL_SOURCE && run.state == JobRunState::Retrying));
@@ -297,7 +301,10 @@ where
     // the ones this run still has open before its reservations are released,
     // or they keep editing the worktree under a run that reports `cancelled`.
     // Both are tried before either failure is reported.
-    let steps_stopped = stop_run_step_processes(rt.stored(), &run);
+    #[cfg(unix)]
+    let steps_stopped = step_children.stop();
+    #[cfg(not(unix))]
+    let steps_stopped: Result<(), OrbitError> = Ok(());
     let stopped = stop_run_provider_processes(rt.stored(), &run)
         .and_then(|providers| steps_stopped.map(|()| providers));
     let providers_stopped = match stopped {
@@ -480,37 +487,6 @@ fn stop_run_provider_processes(rt: &Stored, run: &JobRun) -> Result<usize, Orbit
         }
     }
     Ok(stopped)
-}
-
-/// Stop the children of shell and script steps `run` still has open on its
-/// audit trail. They run in process groups of their own, as provider children
-/// do, and the same failures keep the cancellation from succeeding.
-#[cfg(unix)]
-fn stop_run_step_processes(rt: &Stored, run: &JobRun) -> Result<(), OrbitError> {
-    let processes = rt.open_step_processes(&run.run_id).map_err(|error| {
-        OrbitError::RunProviderTeardownUnconfirmed {
-            pid: None,
-            reason: format!("could not read step process evidence: {error}"),
-        }
-    })?;
-    for process in processes {
-        if stop_provider_process(process.pid, process.pid_start_time.as_deref())?
-            == ProviderStop::Unverified
-        {
-            return Err(OrbitError::RunProviderTeardownUnconfirmed {
-                pid: Some(process.pid),
-                reason: "liveness or identity of a shell or script step's process could not be \
-                         verified; no signal sent"
-                    .to_string(),
-            });
-        }
-    }
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn stop_run_step_processes(_rt: &Stored, _run: &JobRun) -> Result<(), OrbitError> {
-    Ok(())
 }
 
 #[cfg(not(unix))]

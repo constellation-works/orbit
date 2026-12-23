@@ -1,5 +1,6 @@
 //! Cancelling a run also stops the child process of its step.
 
+use orbit_common::process::identity::process_is_alive;
 use orbit_common::test_env::create_fixture_fifo;
 use std::fs::{File, OpenOptions};
 use std::io::{ErrorKind, Read as _};
@@ -17,6 +18,13 @@ const STUBBORN: &str = r#"trap '' TERM
 exec 3>"$MARKS/alive"
 echo up >&3
 /bin/cat "$MARKS/hold""#;
+
+/// A child that SIGTERM ends while the program it waits for ignores it, so
+/// that program is left in a process group whose leader is gone.
+const ABANDONING: &str = r#"exec 3>"$MARKS/alive"
+echo $$ > "$MARKS/leader"
+(trap '' TERM; echo up >&3; exec /bin/cat "$MARKS/hold")
+echo not reached"#;
 
 /// A child that writes `cleaned` when SIGTERM ends it.
 const POLITE: &str = r#"trap 'echo done > "$MARKS/cleaned"; exit 0' TERM
@@ -198,6 +206,14 @@ fn cancel_stops_the_child_of_a_shell_step() {
             a_shell_child_that_ignores_sigterm_is_stopped as fn(&Fixture),
         ),
         (
+            "a_program_that_outlives_its_shell_is_stopped",
+            a_program_that_outlives_its_shell_is_stopped,
+        ),
+        (
+            "a_program_without_its_shell_and_worker_keeps_the_run_open",
+            a_program_without_its_shell_and_worker_keeps_the_run_open,
+        ),
+        (
             "a_shell_child_that_stops_on_sigterm_may_clean_up",
             a_shell_child_that_stops_on_sigterm_may_clean_up,
         ),
@@ -211,15 +227,72 @@ fn cancel_stops_the_child_of_a_script_step() {
     ) {
         return;
     }
-    run_rows(&[(
-        "a_script_that_ignores_sigterm_is_stopped",
-        a_script_that_ignores_sigterm_is_stopped as fn(&Fixture),
-    )]);
+    run_rows(&[
+        (
+            "a_script_that_ignores_sigterm_is_stopped",
+            a_script_that_ignores_sigterm_is_stopped as fn(&Fixture),
+        ),
+        (
+            "a_program_that_outlives_its_script_is_stopped",
+            a_program_that_outlives_its_script_is_stopped,
+        ),
+    ]);
 }
 
 fn a_shell_child_that_ignores_sigterm_is_stopped(fx: &Fixture) {
     let (run_id, marks) = start_shell_step(fx, "stubborn_shell", STUBBORN);
     assert_cancel_stops_the_child(fx, &run_id, &marks);
+}
+
+fn a_program_that_outlives_its_shell_is_stopped(fx: &Fixture) {
+    let (run_id, marks) = start_shell_step(fx, "abandoning_shell", ABANDONING);
+    assert_cancel_stops_the_child(fx, &run_id, &marks);
+}
+
+/// With the shell gone before the cancel, nothing proves whose program is
+/// left, so it gets no signal and the run is not reported as over.
+fn a_program_without_its_shell_and_worker_keeps_the_run_open(fx: &Fixture) {
+    let (run_id, marks) = start_shell_step(fx, "headless_group", ABANDONING);
+    let worker: libc::pid_t = fx
+        .db()
+        .query_row(
+            "SELECT pid FROM job_runs WHERE run_id = ?1",
+            [&run_id],
+            |row| row.get(0),
+        )
+        .expect("the worker");
+    let shell: libc::pid_t = fs::read_to_string(marks.folder.join("leader"))
+        .expect("the shell's pid")
+        .trim()
+        .parse()
+        .expect("pid");
+    // The worker first: it would stop the group once it saw the shell end.
+    for pid in [worker, shell] {
+        // SAFETY: `kill` takes no pointers; both are this fixture's processes.
+        assert_eq!(unsafe { libc::kill(pid, libc::SIGKILL) }, 0, "kill {pid}");
+        let deadline = Instant::now() + WAIT;
+        while process_is_alive(pid as u32) {
+            assert!(Instant::now() < deadline, "{pid} did not end");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    let failure = fx.failure(&["run", "cancel", &run_id, "--confirm", "--json"]);
+    contains(&failure.to_string(), "leader_alive=false, group_alive=true");
+    assert!(marks.running(), "a program of unproven origin was stopped");
+    // `run history` closes orphaned runs, but none in its first seconds.
+    std::thread::sleep(Duration::from_secs(3));
+    fx.cmd_json("run history --json");
+    assert_eq!(fx.run_state(&run_id), "running");
+
+    drop(marks);
+    let deadline = Instant::now() + WAIT;
+    while fx.run_state(&run_id) == "running" {
+        assert!(Instant::now() < deadline, "the run was never closed");
+        std::thread::sleep(Duration::from_millis(100));
+        fx.cmd_json("run history --json");
+    }
+    assert_eq!(fx.run_state(&run_id), "interrupted");
 }
 
 fn a_shell_child_that_stops_on_sigterm_may_clean_up(fx: &Fixture) {
@@ -230,6 +303,12 @@ fn a_shell_child_that_stops_on_sigterm_may_clean_up(fx: &Fixture) {
 
 fn a_script_that_ignores_sigterm_is_stopped(fx: &Fixture) {
     if let Some((run_id, marks)) = start_script_step(fx, "stubborn_script", STUBBORN) {
+        assert_cancel_stops_the_child(fx, &run_id, &marks);
+    }
+}
+
+fn a_program_that_outlives_its_script_is_stopped(fx: &Fixture) {
+    if let Some((run_id, marks)) = start_script_step(fx, "abandoning_script", ABANDONING) {
         assert_cancel_stops_the_child(fx, &run_id, &marks);
     }
 }

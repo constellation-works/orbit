@@ -23,6 +23,8 @@ use super::owner::{
     running_run_owner_is_stale, running_run_owner_stale_reason, stale_job_run_message,
     stale_pending_run_message,
 };
+#[cfg(unix)]
+use super::step_child::group_left_behind;
 use super::worker_exit::{self, reconciled_worker_exit_clause, recorded_host_manager_stop};
 use crate::app::run::log_best_effort;
 use crate::runtime::Run;
@@ -606,7 +608,13 @@ where
     // The child of a shell or script step holds the worktree the same way.
     let steps = step_processes.iter().map(|process| {
         let token = process.pid_start_time.as_deref();
-        (provider_probe(process.pid, token), token)
+        let liveness = match provider_probe(process.pid, token) {
+            // Its programs may go on in the group it led.
+            #[cfg(unix)]
+            ProcessLiveness::Exited if group_left_behind(process.pid) => ProcessLiveness::Alive,
+            liveness => liveness,
+        };
+        (liveness, token)
     });
     for (liveness, token) in providers.chain(steps) {
         open += 1;
