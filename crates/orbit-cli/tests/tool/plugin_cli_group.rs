@@ -2271,7 +2271,10 @@ fn plugin_test_inside_a_worker_seatbelt_profile_defers_to_the_host_replay() {
     }
     let fixture = Fixture::new();
     let source = fixture.source("nested");
-    let marker = fixture.home.join("backend-escaped");
+    // Outside the scratch trees every confined process may write, which hold
+    // the fixture's home, so only an uncontained backend can create it.
+    let outside = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("marker root");
+    let marker = outside.path().join("backend-escaped");
     write_contained_conformance_plugin(&source, "nested", &marker);
     let dir = source.to_str().expect("plugin directory");
     let gate = format!("orbit plugin test {dir}");
@@ -2332,7 +2335,12 @@ fn plugin_test_inside_a_worker_seatbelt_profile_defers_to_the_host_replay() {
         stdout.lines().any(|line| line.starts_with(&notice_prefix)),
         "{stdout}"
     );
-    assert!(stdout.contains("sandbox_apply"), "{stdout}");
+    // Inside the worker profile the kernel reports the enclosing sandbox
+    // before any apply is tried, so that is the reason the notice carries.
+    assert!(
+        stdout.contains("already runs inside a Seatbelt sandbox"),
+        "{stdout}"
+    );
     assert!(!marker.exists(), "no backend ran with weaker containment");
     let summary_bytes = std::fs::read(&summary_path).expect("the gate wrote its summary");
     let summary: Value = serde_json::from_slice(&summary_bytes).expect("summary JSON");
@@ -2366,7 +2374,7 @@ fn plugin_test_inside_a_worker_seatbelt_profile_defers_to_the_host_replay() {
         )
         .expect("the summary is a deferrable gate run");
     let probe = std::process::Command::new("/usr/bin/sandbox-exec")
-        .args(["-p", "(version 1) (allow default)"])
+        .args(["-p", WORKER_SEATBELT_PROFILE])
         .args(pending.probes()[0].argv)
         .output()
         .expect("run the Seatbelt probe inside the worker profile");

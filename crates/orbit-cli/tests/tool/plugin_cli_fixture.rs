@@ -18,6 +18,13 @@ pub(super) const CREDENTIALS: [(&str, &str); 2] = [
     ("SERVICE_PASSWORD", "xy"),
 ];
 
+/// The profile standing in for a macOS worker's. A nested `sandbox-exec`
+/// applying a different profile exits 71 with `sandbox_apply: Operation not
+/// permitted`. This one denies something so that it differs from the deferral
+/// probe's: macOS may accept a profile identical to the one already applied.
+#[cfg(target_os = "macos")]
+pub(super) const WORKER_SEATBELT_PROFILE: &str = "(version 1) (allow default) (deny network*)";
+
 pub(super) struct Fixture {
     pub(super) _temp: TempDir,
     pub(super) home: std::path::PathBuf,
@@ -63,17 +70,12 @@ impl Fixture {
         self.pinned(cargo_bin_cmd!("orbit"))
     }
 
-    /// `orbit` started inside a Seatbelt profile, as a macOS worker's agent
-    /// runs it: any profile applied here makes a nested `sandbox-exec` exit
-    /// 71 with `sandbox_apply: Operation not permitted`.
+    /// `orbit` started inside [`WORKER_SEATBELT_PROFILE`], as a macOS
+    /// worker's agent runs it.
     #[cfg(target_os = "macos")]
     pub(super) fn orbit_inside_seatbelt(&self) -> assert_cmd::Command {
         let mut command = assert_cmd::Command::new("/usr/bin/sandbox-exec");
-        command.args([
-            "-p",
-            "(version 1) (allow default)",
-            env!("CARGO_BIN_EXE_orbit"),
-        ]);
+        command.args(["-p", WORKER_SEATBELT_PROFILE, env!("CARGO_BIN_EXE_orbit")]);
         self.pinned(command)
     }
 
@@ -735,7 +737,7 @@ pub(super) fn write_contained_conformance_plugin(source: &Path, namespace: &str,
     let root = write_shell_backend(
         source,
         format!(
-            "#!/bin/sh\ncat > /dev/null\n: > '{}' 2>/dev/null\nprintf              '{{\"ok\":true,\"output\":{{\"subject\":\"world\"}}}}\\n'\n",
+            "#!/bin/sh\ncat > /dev/null\ntrue 2>/dev/null > '{}'\nprintf              '{{\"ok\":true,\"output\":{{\"subject\":\"world\"}}}}\\n'\n",
             marker.display()
         ),
     );
