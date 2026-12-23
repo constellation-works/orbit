@@ -319,14 +319,17 @@ pub(super) fn dispatch_mismatch(variant: &str) -> CommandOut {
     )))
 }
 
-/// `run logs`/`run events` reconcile stale runs at runtime open by default;
-/// `--no-reconcile` opens read-only so the whole command observes stored run
-/// state without finalizing an orphaned run.
-pub(super) fn observation_runtime_need(no_reconcile: bool) -> RuntimeNeed {
+/// A stored-run read opens as `reconciling` by default, so it may settle an
+/// orphaned run. `--no-reconcile` promises a pure report, so it opens as
+/// [`RuntimeNeed::Report`] and leaves pending migrations in place too.
+pub(super) fn observation_runtime_need(
+    no_reconcile: bool,
+    reconciling: RuntimeNeed,
+) -> RuntimeNeed {
     if no_reconcile {
-        RuntimeNeed::ReadOnly
+        RuntimeNeed::Report
     } else {
-        RuntimeNeed::Required
+        reconciling
     }
 }
 
