@@ -2,9 +2,10 @@
 summary: "Lexical task search using SQLite FTS5 BM25."
 type: design
 title: "Task Search — Overview"
+id: DS-05
 owner: codex
 created_date: 2026-05-09
-updated_date: 2026-12-22
+updated_date: 2026-12-23
 last_validated: 2026-12-12
 status: Accepted
 stage: shipped

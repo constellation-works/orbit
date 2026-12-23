@@ -1,9 +1,10 @@
 ---
 title: "Run execution boundaries — Overview"
+id: DS-87
 type: design
 owner: codex
 created_date: 2026-12-20
-updated_date: 2026-12-22
+updated_date: 2026-12-23
 status: Accepted
 stage: shipped
 next: "Stop a cancelled run's shell child that ignores SIGTERM (ORB-40292)."

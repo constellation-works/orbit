@@ -1,8 +1,9 @@
 ---
 title: Orbit Hooks — Overview
+id: DS-75
 owner: codex
 created_date: 2026-12-03
-updated_date: 2026-12-19
+updated_date: 2026-12-23
 status: Deprecated
 feature: orbit-hook
 doc_role: overview

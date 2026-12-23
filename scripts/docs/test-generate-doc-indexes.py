@@ -4,7 +4,9 @@
 A Git-ignored local notes directory under docs/design/ must not make
 feature-board generation or --check fail or change their output, while a
 Git-visible feature with a missing overview or a missing/invalid stage
-still fails with a targeted error. A Git query that fails must stop
+still fails with a targeted error. Every design's id must be a unique,
+well-formed DS-nn, only the project folder 0-orbit (with its vision) takes
+DS-00, and the board lists every design in id order. A Git query that fails must stop
 generation and --check with a Git diagnostic and leave the generated
 files untouched. A different tracked path that contains a newline must
 not make that ignored notes directory, or an ignored overview, look
@@ -25,6 +27,7 @@ GENERATOR = ROOT / "scripts/docs/generate-doc-indexes.sh"
 
 VALID_OVERVIEW = """\
 ---
+id: DS-01
 stage: building
 next: Ship it.
 owner: Fixture
@@ -75,6 +78,18 @@ def make_repo(directory):
         capture_output=True, text=True, env=git_env(),
     )
     return repo
+
+
+def write_design(repo, folder, design_id, entry="1_overview.md"):
+    """Write a design entry doc; a `design_id` of None leaves the id out."""
+    directory = repo / "docs/design" / folder
+    directory.mkdir(parents=True, exist_ok=True)
+    id_line = "" if design_id is None else f"id: {design_id}\n"
+    (directory / entry).write_text(
+        f"---\ntitle: {directory.name}\n{id_line}stage: shipped\n---\n",
+        encoding="utf-8",
+    )
+    return directory
 
 
 def run_generator(repo, *args):
@@ -398,6 +413,89 @@ class GenerateDocIndexesFixture(unittest.TestCase):
             self.assertIn("1_overview.md", result.stderr)
             self.assertIn("broken", result.stderr)
 
+    def assert_rejected(self, repo, *messages):
+        """Both modes fail with `messages` and leave the board unwritten."""
+        for args in ((), ("--check",)):
+            result = run_generator(repo, *args)
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            for message in messages:
+                self.assertIn(message, result.stderr)
+            self.assertFalse((repo / "docs/design/FEATURES.md").exists())
+
+    def test_board_lists_every_design_in_id_order(self):
+        scratch = ROOT / ".orbit/tmp"
+        scratch.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(
+            prefix="doc-indexes-id-view-", dir=scratch
+        ) as directory:
+            repo = make_repo(directory)
+            project = write_design(repo, "0-orbit", "DS-00")
+            (project / "3_vision.md").write_text("# Vision\n", encoding="utf-8")
+            write_design(repo, "late", "DS-100")
+            write_design(repo, "middle", "DS-11")
+            write_design(repo, "_archived/old", "DS-02", entry="1_scope.md")
+            result = run_generator(repo)
+            self.assertEqual(
+                result.returncode, 0, result.stdout + result.stderr
+            )
+            board = (repo / "docs/design/FEATURES.md").read_text(encoding="utf-8")
+            rows = [
+                line.split("|")[1].strip()
+                for line in board.split("### By id")[1].splitlines()
+                if line.startswith("| DS-")
+            ]
+            self.assertEqual(
+                rows, ["DS-00", "DS-01", "DS-02", "DS-11", "DS-100"]
+            )
+            self.assertIn(
+                "| DS-02 | [Old](./_archived/old/1_scope.md) | Archived |", board
+            )
+
+    def test_bad_design_ids_fail(self):
+        scratch = ROOT / ".orbit/tmp"
+        scratch.mkdir(parents=True, exist_ok=True)
+        archived = "_archived/old"
+        cases = [
+            ("missing", "other", None, "needs id: DS-nn"),
+            ("missing when archived", archived, None, "needs id: DS-nn"),
+            ("one digit", "other", "DS-7", "malformed id 'DS-7'"),
+            ("padded", "other", "DS-007", "malformed id 'DS-007'"),
+            ("placeholder", "other", "DS-nn", "malformed id 'DS-nn'"),
+            ("lower case", "other", "ds-02", "malformed id 'ds-02'"),
+            ("duplicate", "other", "DS-01", "duplicate design id DS-01"),
+            ("duplicate of archived", archived, "DS-01",
+             "duplicate design id DS-01"),
+        ]
+        for name, folder, design_id, message in cases:
+            with self.subTest(case=name), tempfile.TemporaryDirectory(
+                prefix="doc-indexes-bad-id-", dir=scratch
+            ) as directory:
+                repo = make_repo(directory)
+                write_design(repo, folder, design_id)
+                self.assert_rejected(repo, message, folder)
+
+    def test_project_design_folder_rules(self):
+        scratch = ROOT / ".orbit/tmp"
+        scratch.mkdir(parents=True, exist_ok=True)
+        cases = [
+            ("misnamed", "0-other", "DS-00", True, "is not named 0-orbit"),
+            ("0- prefix", "0-other", "DS-02", True, "is not named 0-orbit"),
+            ("DS-00 elsewhere", "other", "DS-00", True, "is not named 0-orbit"),
+            ("wrong id", "0-orbit", "DS-02", True, "must carry id: DS-00"),
+            ("no vision", "0-orbit", "DS-00", False, "has no 3_vision.md"),
+        ]
+        for name, folder, design_id, has_vision, message in cases:
+            with self.subTest(case=name), tempfile.TemporaryDirectory(
+                prefix="doc-indexes-project-", dir=scratch
+            ) as directory:
+                repo = make_repo(directory)
+                project = write_design(repo, folder, design_id)
+                if has_vision:
+                    (project / "3_vision.md").write_text(
+                        "# Vision\n", encoding="utf-8"
+                    )
+                self.assert_rejected(repo, message, folder)
+
     def test_git_visibility_failure_stops_both_modes(self):
         scratch = ROOT / ".orbit/tmp"
         scratch.mkdir(parents=True, exist_ok=True)
@@ -442,7 +540,7 @@ class GenerateDocIndexesFixture(unittest.TestCase):
             cafe = repo / "docs/design/café"
             cafe.mkdir()
             (cafe / "1_overview.md").write_text(
-                "---\ntitle: Café Feature\nstage: building\nnext: Ship it.\n"
+                "---\ntitle: Café Feature\nid: DS-02\nstage: building\nnext: Ship it.\n"
                 "owner: Fixture\n---\n\n# Café Feature\n",
                 encoding="utf-8",
             )
@@ -527,7 +625,7 @@ class GenerateDocIndexesFixture(unittest.TestCase):
                     target_path = repo / target_rel
                     before_bytes = target_path.read_bytes()
                     (repo / "docs/design/valid-feature/1_overview.md").write_text(
-                        "---\nstage: building\nnext: Ship next.\nowner: Fixture\n"
+                        "---\nid: DS-01\nstage: building\nnext: Ship next.\nowner: Fixture\n"
                         "summary: Updated summary.\n---\n\n# Renamed Feature\n",
                         encoding="utf-8",
                     )

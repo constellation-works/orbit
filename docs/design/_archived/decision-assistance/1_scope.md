@@ -1,8 +1,9 @@
 ---
 title: "Scope: bounded decision assistance"
+id: DS-52
 owner: codex
 created_date: 2026-10-28
-updated_date: 2026-11-27
+updated_date: 2026-12-23
 last_validated: 2026-11-08
 status: Deprecated
 feature: decision-assistance

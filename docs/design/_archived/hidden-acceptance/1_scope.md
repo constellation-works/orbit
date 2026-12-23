@@ -1,8 +1,9 @@
 ---
 title: "Scope: Hidden acceptance for unattended delivery"
+id: DS-37
 owner: claude
 created_date: 2026-10-24
-updated_date: 2026-10-24
+updated_date: 2026-12-23
 last_validated: 2026-10-24
 status: Deprecated
 feature: hidden-acceptance

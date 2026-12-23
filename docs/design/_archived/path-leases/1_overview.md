@@ -1,8 +1,9 @@
 ---
 title: Path Leases — Overview
+id: DS-42
 owner: claude
 created_date: 2026-10-25
-updated_date: 2026-12-18
+updated_date: 2026-12-23
 last_validated: 2026-11-06
 status: Deprecated
 feature: path-leases

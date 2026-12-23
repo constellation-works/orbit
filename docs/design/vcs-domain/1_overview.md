@@ -1,9 +1,10 @@
 ---
 title: "VCS domains — Overview"
+id: DS-86
 type: design
 owner: codex
 created_date: 2026-12-19
-updated_date: 2026-12-22
+updated_date: 2026-12-23
 status: Accepted
 stage: shipped
 next: "—"
