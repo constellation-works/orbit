@@ -68,6 +68,13 @@ applies, so a grant can add a CPU limit the host lacks. systemd enforces
 grant restates its scope ceilings, so a re-grant without the flags returns them
 to host defaults.
 
+Two host keys cap every script run, whatever its grant records:
+`machine.script_timeout_max_seconds` (default `3600`) and
+`machine.script_scratch_max_bytes` (default 1 GiB). They apply when the script
+runs, on both platforms. A grant above a ceiling is not refused; the script runs
+at the ceiling. To run a grant with a longer timeout, raise the key with
+`orbit config set --global machine.script_timeout_max_seconds <seconds>`.
+
 Every read and write root, from flags or the manifest's `requests`, must exist,
 sit outside credential paths (`~/.ssh`, `~/.config/gh`, the keychains, …), and
 pass a probe by the granting process: it lists the directory (or opens a file

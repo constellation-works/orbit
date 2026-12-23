@@ -336,6 +336,7 @@ fn prepare_and_run(
         request,
         snapshot: &snapshot,
         grant: &grant,
+        ceilings: runtime.base().settings().script_ceilings(),
         interpreter: &interpreter,
         args: &args,
         cwd: &cwd,

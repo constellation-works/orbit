@@ -200,6 +200,7 @@ mod run_outcome_contract;
 mod sandbox_off;
 mod scenarios;
 mod scheduled_tasks;
+mod script_ceiling;
 mod script_env_pass;
 mod script_file_inputs;
 mod script_grant_request;

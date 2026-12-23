@@ -20,6 +20,7 @@ pub(crate) struct HostRuntimeSettings {
     pub(crate) resource_throttle: orbit_config::ResourceThrottleSettings,
     pub(crate) auto_concurrency: orbit_config::AutoConcurrencySettings,
     pub(crate) worker_containment: orbit_config::WorkerContainmentSettings,
+    pub(crate) script_ceilings: orbit_config::ScriptCeilingSettings,
     pub(crate) worktree_reclaim: Vec<String>,
     pub(crate) worktree_reclaim_below_free_mib: Option<u64>,
 }
@@ -138,6 +139,8 @@ pub struct OrbitRuntimeSettings {
     operation: orbit_config::OperationPolicy,
     /// Global `machine.worker_*` limits for detached workers [ORB-12903].
     worker_containment: orbit_config::WorkerContainmentSettings,
+    /// Global `machine.script_*` ceilings on sandboxed scripts.
+    script_ceilings: orbit_config::ScriptCeilingSettings,
     /// Existing machine identity's task namespace; ORB for legacy runtimes.
     machine_task_prefix: String,
     /// How close a scheduled shutdown must be before unattended admission
@@ -252,6 +255,7 @@ impl OrbitRuntimeSettings {
             provider_limit: crews.provider_limit,
             operation: workflow.operation,
             worker_containment: host.worker_containment,
+            script_ceilings: host.script_ceilings,
             machine_task_prefix: host.machine_task_prefix,
             host_shutdown_hold_minutes: HOST_SHUTDOWN_HOLD_MINUTES,
             worktree_reclaim: host.worktree_reclaim,
@@ -431,6 +435,11 @@ impl OrbitRuntimeSettings {
 
     pub fn worker_containment(&self) -> &orbit_config::WorkerContainmentSettings {
         &self.worker_containment
+    }
+
+    /// The host's ceilings on a sandboxed script's timeout and scratch size.
+    pub fn script_ceilings(&self) -> orbit_config::ScriptCeilingSettings {
+        self.script_ceilings
     }
 
     pub fn machine_task_prefix(&self) -> &str {
