@@ -57,6 +57,9 @@ completion:
     - `capability-gap-evidence.json`: `candidate_id`, `source_revision` and `surfaces`,
       giving each required capability gap in the inventory an `outcome` and `evidence`.
 
+    The QA report carries a `finding_records` entry for each of its `findings`; a report
+    without them is refused.
+
     macOS evidence comes from the native macOS check of this revision. Each required
     macOS row retains its full `native_evidence` certificate: matching command and
     assertions, passing outcome, GitHub Actions producer, candidate source-file
