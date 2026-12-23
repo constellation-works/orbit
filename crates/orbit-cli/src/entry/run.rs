@@ -149,6 +149,7 @@ pub(crate) fn run(env: orbit_common::Env) {
         config_set_global,
         retry_owner_workspace: _,
         doctor_degraded,
+        audit_without_runtime,
     } = operation;
 
     // A claimed worker addresses the owner's task by ID, but the follower's
@@ -206,6 +207,18 @@ pub(crate) fn run(env: orbit_common::Env) {
                 &mut generation,
             ),
         );
+        if audit_without_runtime
+            && let Some(meta) = &audit_meta
+            && let Ok(global_root) = resolved.global_root()
+            && let Err(failure) = orbit_core::app::record_runtime_free_audit(
+                &env,
+                global_root,
+                meta,
+                result.as_ref().err(),
+            )
+        {
+            eprintln!("{failure}");
+        }
         finish_command(result, &sink, json_error_preference, None, &mut || {});
         return;
     };

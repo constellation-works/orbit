@@ -1,6 +1,7 @@
 use chrono::{DateTime, Local, SecondsFormat, Utc};
 use orbit_common::OrbitError;
 use orbit_common::storage::timestamp::parse_stored_timestamp;
+use orbit_store::contract::{RoutinePassSpan, RoutinePauseRecord};
 use orbit_types::workflow::automation::ConditionGuardMiss;
 use orbit_types::workflow::{MissedRunPolicy, OverlapPolicy};
 use std::collections::BTreeMap;
@@ -9,6 +10,7 @@ use std::time::Instant;
 use super::contract::{RoutineDispatch, RoutineSweepReport, SweepOptions};
 use super::fire::{FireRequest, fire, sync_unresolved_fires};
 use super::missed_slots::{SkipWindow, missed_skip_report, record_missed_slots};
+use super::pass_history::record_pass;
 use super::report::{action, failure_report, skipped};
 use super::retry::{next_retry_attempt, retry_candidate, retryable_failure};
 use super::timing::{PassTimer, SweepStep, millis};
@@ -20,6 +22,14 @@ use crate::routines::loader::{LoadedRoutine, RoutineCollection};
 
 /// Report reason of a fire an operator's breaker bypass dispatched.
 pub(super) const BREAKER_BYPASS_FIRE_REASON: &str = "breaker_bypass";
+
+/// What this pass read before judging any routine.
+struct PassSeen {
+    /// Host-local pauses, keyed by routine name.
+    pauses: BTreeMap<String, RoutinePauseRecord>,
+    /// The pass as the history holds it.
+    span: RoutinePassSpan,
+}
 
 /// The dispatch-agnostic core of one sweep pass: outcome-sync
 /// (unless dry-run), then per-routine due evaluation and fire/skip. Split out
@@ -69,11 +79,12 @@ pub fn run_sweep_core_timed(
         sync_unresolved_fires(store, &routines_by_name, dispatch, now_utc, deadline, timer)?
     };
 
-    let (pauses, breakers) = {
+    let (seen, breakers) = {
         let _step = timer.step(SweepStep::Routines, None);
         let pauses = store.read()?.routine().pauses()?;
         let breakers = store.read()?.routine().breakers()?;
-        (pauses, breakers)
+        let span = record_pass(store, collection, &pauses, options, now_utc)?;
+        (PassSeen { pauses, span }, breakers)
     };
 
     let mut reports = Vec::new();
@@ -101,11 +112,11 @@ pub fn run_sweep_core_timed(
                 match gate {
                     Ok(BreakerGate::Skip(reason)) => skipped(routine, &reason),
                     Ok(BreakerGate::Proceed) => {
-                        sweep_routine(store, routine, dispatch, &pauses, options, now_utc)
+                        sweep_routine(store, routine, dispatch, &seen, options, now_utc)
                             .unwrap_or_else(|error| failure_report(routine, error.to_string()))
                     }
                     Ok(BreakerGate::BypassFire) => {
-                        bypass_fire(store, routine, dispatch, &pauses, options, now_utc)
+                        bypass_fire(store, routine, dispatch, &seen, options, now_utc)
                             .unwrap_or_else(|error| failure_report(routine, error.to_string()))
                     }
                     Err(error) => failure_report(routine, error.to_string()),
@@ -160,7 +171,7 @@ fn bypass_fire(
     store: &orbit_store::Store,
     routine: &LoadedRoutine,
     dispatch: &dyn RoutineDispatch,
-    pauses: &BTreeMap<String, orbit_store::contract::RoutinePauseRecord>,
+    seen: &PassSeen,
     options: SweepOptions,
     now_utc: DateTime<Utc>,
 ) -> Result<RoutineSweepReport, OrbitError> {
@@ -168,12 +179,12 @@ fn bypass_fire(
     let trigger = &definition.trigger;
     if trigger.deliveries_landed.is_some() || trigger.state.is_some() || trigger.condition.is_some()
     {
-        return sweep_routine(store, routine, dispatch, pauses, options, now_utc);
+        return sweep_routine(store, routine, dispatch, seen, options, now_utc);
     }
     if !definition.enabled {
         return Ok(skipped(routine, "disabled_in_definition"));
     }
-    if pauses.contains_key(&definition.name) {
+    if seen.pauses.contains_key(&definition.name) {
         return Ok(skipped(routine, "paused_locally"));
     }
     // Nanosecond precision keeps the key distinct from every whole-minute
@@ -198,14 +209,14 @@ fn sweep_routine(
     store: &orbit_store::Store,
     routine: &LoadedRoutine,
     dispatch: &dyn RoutineDispatch,
-    pauses: &BTreeMap<String, orbit_store::contract::RoutinePauseRecord>,
+    seen: &PassSeen,
     options: SweepOptions,
     now_utc: DateTime<Utc>,
 ) -> Result<RoutineSweepReport, OrbitError> {
     let definition = &routine.definition;
     let name = &definition.name;
     if (definition.trigger.deliveries_landed.is_some() || definition.trigger.state.is_some())
-        && !pauses.contains_key(name)
+        && !seen.pauses.contains_key(name)
     {
         let diagnostic = dispatch.evaluate_delivery(routine, options.dry_run, now_utc)?;
         let run_id = diagnostic.state.as_ref().and_then(|s| {
@@ -236,7 +247,7 @@ fn sweep_routine(
     // disable makes the next enable a baseline. A host-local pause holds it
     // without touching its edge state.
     if definition.trigger.condition.is_some() {
-        if pauses.contains_key(name) {
+        if seen.pauses.contains_key(name) {
             return Ok(skipped(routine, "paused_locally"));
         }
         let diagnostic = dispatch.evaluate_condition(routine, options.dry_run, now_utc)?;
@@ -260,7 +271,7 @@ fn sweep_routine(
     if !definition.enabled {
         return Ok(skipped(routine, "disabled_in_definition"));
     }
-    if pauses.contains_key(name) {
+    if seen.pauses.contains_key(name) {
         return Ok(skipped(routine, "paused_locally"));
     }
 
@@ -315,7 +326,7 @@ fn sweep_routine(
                 && !is_catch_up
                 && !suppress_skips
             {
-                let walk = record_missed_slots(
+                let missed = record_missed_slots(
                     store,
                     routine,
                     &SkipWindow {
@@ -325,11 +336,12 @@ fn sweep_routine(
                         now_local: &now_local,
                         natural_slot_grace,
                         include_through: false,
+                        pass: &seen.span,
                     },
                     options.dry_run,
                 )?;
-                if walk.more {
-                    return Ok(missed_skip_report(routine, &walk));
+                if missed.walk.more {
+                    return Ok(missed_skip_report(routine, &missed));
                 }
             }
             let slot_utc = slot.with_timezone(&Utc).to_rfc3339();
@@ -374,7 +386,7 @@ fn sweep_routine(
                 }
                 return Ok(skipped(routine, "not_due"));
             }
-            let walk = record_missed_slots(
+            let missed = record_missed_slots(
                 store,
                 routine,
                 &SkipWindow {
@@ -384,10 +396,11 @@ fn sweep_routine(
                     now_local: &now_local,
                     natural_slot_grace,
                     include_through: true,
+                    pass: &seen.span,
                 },
                 options.dry_run,
             )?;
-            Ok(missed_skip_report(routine, &walk))
+            Ok(missed_skip_report(routine, &missed))
         }
         DueDecision::NotDue => {
             // No new slot: a most-recent fire that failed (run-level) or

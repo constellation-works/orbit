@@ -60,6 +60,10 @@ impl RegistryRoutineEnvironment {
 }
 
 impl RoutineWorkspaceProvider for RegistryRoutineEnvironment {
+    fn is_scoped(&self) -> bool {
+        self.workspace_filter.is_some()
+    }
+
     fn discover_workspaces(&self, global_root: &Path) -> Result<DiscoveredWorkspaces, OrbitError> {
         if self.read_only {
             discover_registered_workspaces_until(
@@ -181,6 +185,7 @@ fn discover_registered_workspaces_until(
     let mut discovered = DiscoveredWorkspaces::default();
     for (workspace, checkout) in workspace_registry::local_workspaces(&registry) {
         if workspace.status != WorkspaceStatus::Active || !checkout.orbit_dir.exists() {
+            discovered.unloaded_workspaces.push(workspace.name.clone());
             continue;
         }
         if workspace_filter.is_some_and(|selected| selected != workspace.id) {
@@ -196,12 +201,15 @@ fn discover_registered_workspaces_until(
             match open(env, global_root, workspace, checkout).and_then(|opening| opening.into_run())
             {
                 Ok(opened) => discovered.push_replica(workspace.clone(), opened),
-                Err(error) => tracing::warn!(
-                    target: "orbit.cmd.sweep",
-                    workspace = %workspace.name,
-                    %error,
-                    "replica checkout could not be opened; its pull settlements wait",
-                ),
+                Err(error) => {
+                    discovered.unloaded_workspaces.push(workspace.name.clone());
+                    tracing::warn!(
+                        target: "orbit.cmd.sweep",
+                        workspace = %workspace.name,
+                        %error,
+                        "replica checkout could not be opened; its pull settlements wait",
+                    );
+                }
             }
             continue;
         }

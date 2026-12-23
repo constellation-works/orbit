@@ -736,6 +736,34 @@ fn routine_pause_rejects_unknown_names_and_reports_json_for_known_ones() {
     );
     assert_eq!(resumed["paused"], false);
     assert_eq!(resumed["changed"], true);
+
+    // Each control row names the routine it was asked about.
+    let rows = run_json(
+        &fixture.repo,
+        &fixture.home,
+        &["--root", &root_arg, "audit", "list", "--json"],
+        None,
+    );
+    let controls: Vec<_> = rows
+        .as_array()
+        .expect("audit rows")
+        .iter()
+        .filter(|row| {
+            row["command"] == "routine"
+                && row["status"] == "success"
+                && (row["subcommand"] == "pause" || row["subcommand"] == "resume")
+        })
+        .map(|row| (row["subcommand"].clone(), row["target_id"].clone()))
+        .collect();
+    let name = serde_json::json!(fixture.routine_name);
+    assert_eq!(
+        controls,
+        [
+            ("resume".into(), name.clone()),
+            ("pause".into(), name.clone())
+        ],
+        "{rows}"
+    );
     assert_home_empty(&fixture.home);
 }
 

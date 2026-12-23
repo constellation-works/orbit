@@ -18,6 +18,8 @@ mod delivery_security;
 mod failed_members;
 #[path = "scheduling/member_consumers.rs"]
 mod member_consumers;
+#[path = "scheduling/missed_slot_reason.rs"]
+mod missed_slot_reason;
 #[path = "scheduling/pass_timing.rs"]
 mod pass_timing;
 #[path = "scheduling/pending_mints.rs"]
