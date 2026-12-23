@@ -96,7 +96,7 @@ pub(crate) fn run(env: orbit_common::Env) {
         Ok(command::host_route::Preflight::Local) => {}
         Ok(command::host_route::Preflight::Remote(result)) => {
             let json_error_preference = operation.json_error_preference;
-            finish_command(result, &sink, json_error_preference, None);
+            finish_command(result, &sink, json_error_preference, None, &mut || {});
             return;
         }
         Err(error) => {
@@ -206,7 +206,7 @@ pub(crate) fn run(env: orbit_common::Env) {
                 &mut generation,
             ),
         );
-        finish_command(result, &sink, json_error_preference, None);
+        finish_command(result, &sink, json_error_preference, None, &mut || {});
         return;
     };
 
@@ -223,7 +223,7 @@ pub(crate) fn run(env: orbit_common::Env) {
             if let Some(degraded) = doctor_degraded
                 .and_then(|report| report(&cli.command, &env, root_override.as_deref(), &err))
             {
-                finish_command(degraded, &sink, json_error_preference, None);
+                finish_command(degraded, &sink, json_error_preference, None, &mut || {});
                 return;
             }
             if let (Some(meta), Ok(global_root)) = (
@@ -278,14 +278,16 @@ fn dispatch_command(
     let result = dispatch(command, context);
     // Only a command that succeeded warns: a failure's error names its own
     // remedy, and in a machine mode that object is all stderr may carry
-    // (STD-01 R19). Warned before rendering, so a followed stream does not
-    // hold the warning back until it ends.
-    if result.is_ok()
-        && let Some(warning) = pending_migration
-    {
-        eprintln!("warning: {warning}");
-    }
-    finish_command(result, sink, json_error_preference, audit);
+    // (STD-01 R19). The renderer says when to warn, because a stream can still
+    // fail while opening its input, and a followed one must not hold the
+    // warning back until it ends.
+    let mut pending_migration = pending_migration;
+    let mut warn = || {
+        if let Some(warning) = pending_migration.take() {
+            eprintln!("warning: {warning}");
+        }
+    };
+    finish_command(result, sink, json_error_preference, audit, &mut warn);
 }
 
 fn pin_generation(

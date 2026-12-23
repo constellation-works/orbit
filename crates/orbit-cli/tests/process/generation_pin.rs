@@ -11,8 +11,11 @@ use orbit_common::fs::generation::GenerationGuard;
 use orbit_common::test_env;
 use serde_json::{Value, json};
 use std::fs;
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
+use std::sync::mpsc::{self, Receiver};
+use std::time::Duration;
 use tempfile::TempDir;
 
 const REFUSAL: &str = "another executable generation is still running";
@@ -656,6 +659,101 @@ fn a_failing_machine_report_under_a_pending_migration_writes_one_error_object() 
             "orbit {args:?}: {stderr}"
         );
     }
+}
+
+#[test]
+fn a_log_tail_that_cannot_start_under_a_pending_migration_writes_one_error_object() {
+    let workspace = Workspace::new();
+    let marker = workspace.repo.join(".orbit/state/layout.version");
+    fs::write(&marker, "0\n").expect("make the layout upgrade pending");
+
+    let missing = workspace.temp.path().join("missing.jsonl");
+    // The name of the host log, which is read together with its agent feed.
+    let missing_split = workspace.temp.path().join("absent/orbit.jsonl");
+    // Opens, then fails on the first read.
+    let directory = workspace.temp.path().join("directory.jsonl");
+    fs::create_dir(&directory).expect("directory in place of a log");
+    let [missing, missing_split, directory] =
+        [&missing, &missing_split, &directory].map(|path| path.to_str().expect("UTF-8 path"));
+    for args in [
+        &["--path", missing, "--json"][..],
+        &["--path", missing, "--format", "json"],
+        &["--path", missing, "--format", "ndjson"],
+        &["--path", missing, "--follow", "--json"],
+        &["--path", missing_split, "--json"],
+        &["--path", directory, "--json"],
+    ] {
+        let args = [&["log", "tail"], args].concat();
+        let output = workspace.output(&workspace.repo, &args);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "orbit {args:?}: {stderr}");
+        assert!(output.stdout.is_empty(), "orbit {args:?} wrote stdout");
+        let error: Value = serde_json::from_slice(&output.stderr)
+            .unwrap_or_else(|failure| panic!("orbit {args:?}: {failure}: {stderr}"));
+        assert_eq!(error["code"], "invalid_input", "orbit {args:?}: {stderr}");
+    }
+    assert_eq!(fs::read_to_string(&marker).expect("marker"), "0\n");
+}
+
+#[test]
+fn a_log_tail_that_starts_under_a_pending_migration_warns_on_stderr() {
+    let workspace = Workspace::new();
+    fs::write(workspace.repo.join(".orbit/state/layout.version"), "0\n")
+        .expect("make the layout upgrade pending");
+    let log = workspace.temp.path().join("feed.jsonl");
+    let record = "{\"message\":\"kept\"}\n";
+    fs::write(&log, record).expect("log feed");
+    let args = [
+        "log",
+        "tail",
+        "--path",
+        log.to_str().expect("UTF-8 path"),
+        "--json",
+    ];
+
+    let output = workspace.output(&workspace.repo, &args);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), record);
+    assert!(
+        stderr.starts_with("warning: ") && stderr.contains("orbit migrate --confirm"),
+        "{stderr}"
+    );
+
+    // A followed tail never ends by itself: the warning has to precede that.
+    let mut child = workspace
+        .command(&workspace.repo)
+        .args(args)
+        .arg("--follow")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("follow the log");
+    let stdout = first_line(child.stdout.take().expect("piped stdout"));
+    let stderr = first_line(child.stderr.take().expect("piped stderr"));
+    let stdout = stdout.recv_timeout(Duration::from_secs(60));
+    let stderr = stderr.recv_timeout(Duration::from_secs(60));
+    child.kill().expect("stop the followed tail");
+    child.wait().expect("reap the followed tail");
+    assert_eq!(stdout.expect("followed record"), record);
+    let stderr = stderr.expect("warning while following");
+    assert!(
+        stderr.starts_with("warning: ") && stderr.contains("orbit migrate --confirm"),
+        "{stderr}"
+    );
+}
+
+/// The first line a child writes to `pipe`, read aside so a silent child
+/// cannot hang the test.
+fn first_line(pipe: impl Read + Send + 'static) -> Receiver<String> {
+    let (sender, receiver) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        if BufReader::new(pipe).read_line(&mut line).is_ok() {
+            let _ = sender.send(line);
+        }
+    });
+    receiver
 }
 
 #[test]

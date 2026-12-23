@@ -18,7 +18,7 @@ impl CompletionCommand {
         // stdout even when a caller selected a structured output mode.
         Ok(Payload::stream(
             Value::Null,
-            Box::new(move |_sink, output| {
+            Box::new(move |_sink, output, _ready| {
                 let mut command = crate::entry::builtin_cli_command();
                 let script = generate_script(shell, &mut command);
                 // A closed stdout pipe is an early exit, not a command

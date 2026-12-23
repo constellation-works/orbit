@@ -944,6 +944,7 @@ fn render_fixture(case: &str) -> (String, String) {
 
 #[test]
 fn render_fixture_child() {
+    use crate::output::common::render;
     use crate::output::payload::{Block, Payload};
     use crate::output::sink::{FormatArg, OutputSink, SinkEnv};
     use crate::output::table::{Column, Table};
@@ -1016,7 +1017,7 @@ fn render_fixture_child() {
         crate::output::doctor::findings_block(entries),
     ];
     let payload = Payload::blocks(Value::Array(jrows), blocks).into();
-    crate::output::common::render::emit(payload, &sink).expect("emit");
+    render::emit(payload, &sink, &mut || {}).expect("emit");
     writeln!(std::io::stderr(), "END_DOCTOR_STDERR").expect("stderr end");
     writeln!(std::io::stdout(), "END_DOCTOR").expect("end");
 }

@@ -338,5 +338,15 @@ impl std::fmt::Debug for View {
 }
 
 /// A payload rendered by writing to stdout as records arrive.
-pub type StreamFn =
-    Box<dyn FnOnce(&OutputSink, &mut dyn std::io::Write) -> Result<(), orbit_common::OrbitError>>;
+///
+/// The last argument announces that the stream has opened its input, which
+/// releases advisories held back while it could still fail to start. A stream
+/// that then blocks (a followed log) calls it first; any other may ignore it,
+/// because the renderer calls it when the stream succeeds.
+pub type StreamFn = Box<
+    dyn FnOnce(
+        &OutputSink,
+        &mut dyn std::io::Write,
+        &mut dyn FnMut(),
+    ) -> Result<(), orbit_common::OrbitError>,
+>;
