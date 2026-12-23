@@ -598,7 +598,7 @@ To find what a slow pass waited for, look for the step whose wall time is far ab
 | `forge_held_runs`, `parked_runs`, `blocked_recovery`, `review_evidence` | Resuming, waking and recovering runs and reviews |
 | `backlog_forecast`, `baseline_holds` | The scheduled forecast and baseline-red re-checks |
 
-A pass that finds another pass holding the lock, or that fails partway, still prints the line. A failed pass reports `0 deferred`. With `--json`, `--format json` or `--format ndjson`, a failed pass prints no timing line: standard output stays empty and standard error carries the JSON error object. A pass that is killed, for example at the systemd ten-minute timeout, prints nothing.
+A pass that finds another pass holding the lock, or that fails partway, still prints the line. A failed pass reports `0 deferred`. With `--json`, `--format json` or `--format ndjson`, a pass that fails before it has a report prints no timing line: standard output stays empty and standard error carries the JSON error object. A pass that exits 1 with a report keeps the report on stdout and prints no JSON error object. A pass that is killed, for example at the systemd ten-minute timeout, prints nothing.
 
 A successful `orbit clock tick --json` has the same values as `timing`, in milliseconds, and `elapsed_ms` on each routine row. A routine the pass reports without evaluating has `0`.
 
@@ -623,8 +623,8 @@ A failed reload writes `~/.orbit/clock.reload-pending` so rerunning `orbit clock
 
 - **After `orbit update`:** `orbit update` runs `orbit clock repair` after its workspace steps. On hosts with the bundled Bubblewrap, a final `orbit init --host-prerequisites-only --non-interactive` step follows it ([Upgrade Orbit Safely](./RB-20-upgrades.md#bundled-bubblewrap-step)). Installs via `brew`, `cargo install` or a checkout build need a manual `orbit clock repair`.
 - **Check after upgrading:** `orbit update --check` inspects only `PATH` and cargo installs, not the clock unit. Run `orbit doctor` or `orbit clock status` to confirm unattended sweeps use the new binary.
-- **Wrong-binary warning:** running `orbit clock tick` from another binary prints one stderr warning naming the unit and both binaries. With `--json`, `--format json` or `--format ndjson` it prints only when the pass exits 0, so a failed pass leaves stderr as its one JSON error object. Scheduled passes never print it.
-- **Workspace load errors:** a sweep that finds workspaces and fails to open *every* one exits nonzero with `sweep.no_workspace_loaded` (version and first error). Partial failures print `load error […]` per workspace and exit 0; a host with no workspaces is a clean no-op.
+- **Wrong-binary warning:** running `orbit clock tick` from another binary prints one stderr warning naming the unit and both binaries. With `--json`, `--format json` or `--format ndjson` it prints only when the pass exits 0. A pass that fails before it has a report leaves stderr as its one JSON error object; a pass that exits 1 with a report does not (see the next bullet). Scheduled passes never print it.
+- **Workspace load errors:** a sweep that finds workspaces and fails to open *every* one exits nonzero with `sweep.no_workspace_loaded` (version and first error). Partial failures print `load error […]` per workspace and exit 0; a host with no workspaces is a clean no-op. In `--json`, `--format json` or `--format ndjson`, a pass that exits 1 for `sweep.no_workspace_loaded`, or because the deadline ran out, keeps its report on stdout and prints no JSON error object. Its stderr holds only plain-text lines (the `sweep.no_workspace_loaded` row or `load error` lines), as [RB-12](./RB-12-logging.md) and [RB-20](./RB-20-upgrades.md) describe.
 
 ### Fix an unhealthy clock on Linux (`systemd`)
 
