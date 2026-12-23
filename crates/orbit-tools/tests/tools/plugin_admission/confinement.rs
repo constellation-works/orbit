@@ -646,6 +646,79 @@ fn folders_named_with_rule_wildcards_are_refused() {
     assert_eq!(profile.write, [workspace.join("out")]);
 }
 
+/// A launch that is refused for a folder name leaves nothing behind: no program
+/// link folder and no callback record.
+#[cfg(unix)]
+#[test]
+fn a_refused_launch_makes_no_program_links_or_callback_record() {
+    use std::os::unix::fs::PermissionsExt;
+
+    use orbit_tools::Tool;
+    use orbit_tools::plugin::BrokeredCaller;
+    use orbit_types::policy::ResolvedFsProfile;
+
+    use super::support::{stub_backend, tool};
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let root = temp.path().canonicalize().expect("canonical root");
+    let plugin = root.join("plugin");
+    let workspace = root.join("workspace");
+    let named = root.join("star*");
+    let tools = root.join("tools");
+    for dir in [&plugin, &workspace, &named, &tools] {
+        std::fs::create_dir(dir).expect("fixture dir");
+    }
+    let program = tools.join("hello");
+    std::fs::write(&program, "#!/bin/sh\n").expect("program");
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+
+    let mut demo = (*spec(
+        stub_backend(&plugin, "#!/bin/sh\n"),
+        &plugin,
+        PluginPermissions::default(),
+        &[],
+    ))
+    .clone();
+    demo.programs = vec!["hello".to_string()];
+    demo.program_paths = [("hello".to_string(), program)].into();
+    let global_root = demo.global_root.clone();
+    let backend = tool(std::sync::Arc::new(demo), None);
+
+    let ordinary = orbit_tools::ToolContext {
+        workspace_root: Some(workspace.clone()),
+        ..context(&workspace)
+    };
+    let direct = orbit_tools::ToolContext {
+        workspace_root: Some(named.clone()),
+        ..ordinary.clone()
+    };
+    let brokered = orbit_tools::ToolContext {
+        brokered_caller: Some(BrokeredCaller {
+            worktree: named.clone(),
+            fs_profile: ResolvedFsProfile {
+                name: "implementer".to_string(),
+                read: vec!["**".to_string()],
+                modify: Vec::new(),
+            },
+            proc_allowed_programs: vec!["hello".to_string()],
+            proc_disallowed_programs: None,
+        }),
+        ..ordinary
+    };
+    for (launch, ctx) in [("direct", direct), ("brokered", brokered)] {
+        let error = backend
+            .execute(&ctx, serde_json::json!({}))
+            .expect_err("no launch");
+        assert!(
+            error.to_string().contains("read as wildcards"),
+            "{launch}: {error}"
+        );
+        for made in ["plugins/.programs", "state/plugin-callbacks"] {
+            assert!(!global_root.join(made).exists(), "{launch}: {made}");
+        }
+    }
+}
+
 /// A plugin root or state folder that text cannot name exactly is refused
 /// before any rule or folder is made from it.
 #[cfg(target_os = "linux")]

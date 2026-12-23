@@ -1,6 +1,6 @@
 use orbit_common::Env;
 #[cfg(target_os = "macos")]
-use orbit_common::fs::physical::canonicalize_existing_prefix;
+use orbit_common::fs::physical::{canonicalize_existing_prefix, physical_with_missing_tail};
 use orbit_engine::{DispatchError, ResolvedSandbox};
 use orbit_types::policy::{ResolvedFsProfile, UNRESTRICTED_FS_PROFILE, WorkspaceWriteScope};
 use orbit_types::workflow::ExecutorSandboxKind;
@@ -412,23 +412,26 @@ pub(super) fn resolve_fs_profile_absolute(
         .def()
         .effective_profile(profile_name)?;
     let given = workspace_override.unwrap_or(&runtime.paths().repo_root);
-    let workspace_root = given.canonicalize().unwrap_or_else(|_| given.to_path_buf());
-    // Rules are text, so a root that text cannot name exactly gets none.
-    let (Some(_), Some(workspace_str)) = (given.to_str(), workspace_root.to_str()) else {
-        return Err(orbit_common::OrbitError::PolicyDenied(format!(
-            "workspace root `{}` is not valid UTF-8, so no filesystem rule can name it",
-            given.display()
-        )));
-    };
-    // A rule reads `*` and `?` as wildcards, so the root's own path may hold
-    // neither. Rules that a profile writes keep theirs.
-    if workspace_str.contains(['*', '?']) {
-        return Err(orbit_common::OrbitError::PolicyDenied(format!(
-            "workspace root `{workspace_str}` contains `*` or `?`, which filesystem rules read as \
-             wildcards; rename or move the folder"
-        )));
+    let workspace_root = physical_with_missing_tail(given);
+    // Rules are text and read `*` and `?` as wildcards, so a root that text
+    // cannot name exactly, or whose own path holds a wildcard, gets none. The
+    // path as given and the real path both count. Rules that a profile writes
+    // keep their wildcards.
+    for root in [given, workspace_root.as_path()] {
+        let Some(text) = root.to_str() else {
+            return Err(orbit_common::OrbitError::PolicyDenied(format!(
+                "workspace root `{}` is not valid UTF-8, so no filesystem rule can name it",
+                root.display()
+            )));
+        };
+        if text.contains(['*', '?']) {
+            return Err(orbit_common::OrbitError::PolicyDenied(format!(
+                "workspace root `{text}` contains `*` or `?`, which filesystem rules read as \
+                 wildcards; rename or move the folder"
+            )));
+        }
     }
-    let workspace_str = workspace_str.to_string();
+    let workspace_str = workspace_root.to_string_lossy().into_owned();
 
     let profile = ResolvedFsProfile {
         name: resolved.name,

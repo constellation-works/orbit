@@ -55,6 +55,13 @@ impl PluginBackendSpec {
         timeout_ms: Option<u64>,
         stdin_mode: StdinMode,
     ) -> Result<PreparedPluginLaunch, OrbitError> {
+        // A folder that no rule can name is refused before anything is made
+        // for the launch.
+        let profile_root = match &ctx.brokered_caller {
+            Some(caller) => Some(caller.worktree.as_path()),
+            None => ctx.workspace_root.as_deref(),
+        };
+        self.refuse_unnameable_folders(profile_root)?;
         let mut environment = if self.program_grant_store.0.is_some() {
             // Refresh publishes the links under the namespace lock. Do not
             // republish this snapshot after a newer refresh may have run.

@@ -45,6 +45,17 @@ impl PluginBackendSpec {
         })
     }
 
+    /// Refuses when filesystem rules cannot name the plugin's own folders or
+    /// `workspace_root`.
+    pub(super) fn refuse_unnameable_folders(
+        &self,
+        workspace_root: Option<&Path>,
+    ) -> Result<(), OrbitError> {
+        self.template_vars(workspace_root)
+            .map(drop)
+            .map_err(plugin_refusal)
+    }
+
     /// The manifest's `fs.write_files` entries rendered for a call made from
     /// `workspace_root`, before any operator scoping or file admission. The
     /// conformance run uses it to create the files its scratch workspace
