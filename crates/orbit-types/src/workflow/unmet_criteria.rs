@@ -833,8 +833,7 @@ fn names_test(text: &str, identity: &str) -> bool {
             .strip_suffix(' ')
             .filter(|prefix| prefix.ends_with(binary))
         {
-            // A longer binary ID ending in `binary` is another binary.
-            ends_with_binary_id(prefix, binary)
+            ends_with_binary_word(prefix, binary)
         } else {
             !before.ends_with(in_name)
         };
@@ -851,6 +850,17 @@ fn names_test(text: &str, identity: &str) -> bool {
 fn ends_with_binary_id(text: &str, binary: &str) -> bool {
     text.strip_suffix(binary)
         .is_some_and(|head| !head.ends_with(is_binary_id_char))
+}
+
+/// Whether the word that ends `text` is `binary`, for a path written after a
+/// space. The word is the trailing run of binary-ID characters, so
+/// `other-orbit-web::http_api` is a longer binary ID, not `orbit-web::http_api`.
+/// A plain alphabetic prose word that only ends in the binary's letters, such as
+/// `Restore` for `store`, names no other binary; any other such word does.
+fn ends_with_binary_word(text: &str, binary: &str) -> bool {
+    let word = &text[text.trim_end_matches(is_binary_id_char).len()..];
+    word == binary
+        || (word.ends_with(binary) && word.bytes().all(|byte| byte.is_ascii_alphabetic()))
 }
 
 /// The note of an [`UNMET_CRITERIA_HELD_EVENT`]: the hold's `reason` and the
