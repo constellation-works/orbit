@@ -67,7 +67,6 @@ use orbit_types::workflow::{
 use crate::base::Base;
 use crate::base::managed_env::non_empty;
 use crate::host::Host;
-use crate::stored::Stored;
 
 const BACKOFF_MEMORY: Duration = Duration::hours(24);
 
@@ -86,8 +85,9 @@ struct ProviderFailure<'a> {
 }
 
 impl Base {
-    /// [`Stored::provider_hold_on`] from history the caller already read, so
-    /// an admission pass that has the task's bundle does not read it again.
+    /// The task's standing provider hold on `machine`, from history the caller
+    /// already read, so an admission pass that has the task's bundle does not
+    /// read it again.
     pub fn provider_hold_on_from_history(
         &self,
         task: &Task,
@@ -350,51 +350,6 @@ impl Host {
             hold.absorb(previous);
         }
         Ok((hold, failure))
-    }
-}
-
-impl Stored {
-    /// The hold `task`'s latest status decision put it under, and the instant
-    /// that history entry placed it, if it still stands at `now`.
-    pub(crate) fn standing_provider_hold_with_at(
-        &self,
-        task: &Task,
-        now: DateTime<Utc>,
-    ) -> Result<Option<(ProviderFailureHold, DateTime<Utc>)>, OrbitError> {
-        if task.status != TaskStatus::Backlog {
-            return Ok(None);
-        }
-        let history = self.task().history(&task.id)?;
-        Ok(standing_provider_hold_with_at_from_history(
-            task, &history, now,
-        ))
-    }
-
-    /// `Self::standing_provider_hold_with_at` as `machine` sees it, for
-    /// admission: an unreadable history is logged and read as no hold, so the
-    /// task is drawn as usual.
-    pub fn provider_hold_with_at_on(
-        &self,
-        task: &Task,
-        machine: Option<&str>,
-    ) -> Option<(ProviderFailureHold, DateTime<Utc>)> {
-        let (hold, held_at) = self
-            .standing_provider_hold_with_at(task, Utc::now())
-            .unwrap_or_else(|error| {
-                tracing::warn!(task_id = %task.id, "could not read provider failure hold: {error}");
-                None
-            })?;
-        Some((hold.on_machine(machine)?, held_at))
-    }
-
-    /// `Self::provider_hold_with_at_on` without its placement timestamp.
-    pub fn provider_hold_on(
-        &self,
-        task: &Task,
-        machine: Option<&str>,
-    ) -> Option<ProviderFailureHold> {
-        self.provider_hold_with_at_on(task, machine)
-            .map(|(hold, _)| hold)
     }
 }
 

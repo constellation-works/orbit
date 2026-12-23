@@ -22,7 +22,7 @@ use std::time::Duration;
 
 pub use monitor::HostResourceMonitor;
 pub use pressure::{ResourceAdmission, ResourcePressureEvaluator};
-pub use probe::{CachedHostResourceProbe, default_host_resource_probe};
+pub use probe::default_host_resource_probe;
 #[cfg(any(test, feature = "test-support"))]
 pub use probe::{host_resource_probe_with_clock, host_resource_probe_with_proc_root};
 pub use usage::{HostUsageReading, RESOURCE_SAMPLE_INTERVAL, read_host_usage};

@@ -12,25 +12,6 @@ use crate::base::policy::{DECISION_DIGEST_OPERATION_ID, DECISION_SUBMIT_OPERATIO
 use crate::host::Host;
 use crate::stored::Stored;
 
-impl crate::Host {
-    /// Refuse a caller without the operation, leaving the success row to the
-    /// handler that records its own decision. A denial is still recorded.
-    pub fn refuse_tool_operation(
-        &self,
-        tool_name: &str,
-        session_context: &ToolSessionContext,
-        capability_enforcement: CapabilityEnforcement,
-    ) -> Result<(), OrbitError> {
-        self.authorize_tool_operation_recording(
-            tool_name,
-            session_context,
-            capability_enforcement,
-            false,
-            None,
-        )
-    }
-}
-
 impl Stored {
     /// Keep activity-policy refusals queryable through the same authorization
     /// predicate as capability refusals, including tools with no governed row.
