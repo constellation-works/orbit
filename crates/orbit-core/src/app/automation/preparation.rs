@@ -368,15 +368,10 @@ pub(crate) fn instructions(
     // which libgit2 opens and then fails on missing blobs. The bare-key
     // spelling (`promisor` with no value) is the same boolean true.
     let instructions = match git2::Repository::open(root) {
-        Ok(repo) if !is_partial_clone(&repo) => instructions_in_process(
-            &repo,
-            revision,
-            runtime.environment().delivery_environment(),
-        )?,
-        _ => instructions_with_git(
-            &Source::new(root, runtime.environment().delivery_environment()),
-            revision,
-        )?,
+        Ok(repo) if !is_partial_clone(&repo) => {
+            instructions_in_process(&repo, revision, runtime.env())?
+        }
+        _ => instructions_with_git(&Source::new(root, runtime.env()), revision)?,
     };
 
     let snapshot = InstructionSnapshot(
@@ -667,7 +662,7 @@ fn selector_objects(
         }
         let tree = match &repo {
             Some(repo) => revision_tree(repo, revision)?.id().to_string(),
-            None => Source::new(root, runtime.environment().delivery_environment()).git(&[
+            None => Source::new(root, runtime.env()).git(&[
                 "rev-parse",
                 "--verify",
                 "--end-of-options",
@@ -720,8 +715,7 @@ fn selector_objects(
                 "--",
             ];
             args.extend(uncached.iter().map(String::as_str));
-            let listing =
-                Source::new(root, runtime.environment().delivery_environment()).git(&args)?;
+            let listing = Source::new(root, runtime.env()).git(&args)?;
             let mut found = std::collections::BTreeSet::new();
             for entry in listing.split('\0') {
                 let Some((meta, path)) = entry.split_once('\t') else {

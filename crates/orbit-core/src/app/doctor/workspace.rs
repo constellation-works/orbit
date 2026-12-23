@@ -129,10 +129,9 @@ pub(super) fn doctor_check_tracked_orbit_files(runtime: &Base) -> WorkspaceDocto
     }
 
     // `ls-files` is outside `run_git`'s admitted subcommands.
-    let mut command = std::process::Command::new("git");
+    let mut command = orbit_common::fs::git::sanitized_git_command(runtime.env(), repo_root);
     command
         .args(["ls-files", "--", ".orbit"])
-        .current_dir(repo_root)
         .env("GIT_OPTIONAL_LOCKS", "0");
     let output = orbit_common::process::run_bounded_capped(
         &mut command,

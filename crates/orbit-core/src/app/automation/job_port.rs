@@ -22,12 +22,9 @@ impl JobAutomationPort for JobPort<'_> {
     }
 
     fn source_repository(&self) -> Result<String, OrbitError> {
-        Source::new(
-            &self.0.base().paths().repo_root,
-            self.0.base().environment().delivery_environment(),
-        )
-        .repository()
-        .map_err(orbit_automation::automation_error_to_orbit)
+        Source::new(&self.0.base().paths().repo_root, self.0.base().env())
+            .repository()
+            .map_err(orbit_automation::automation_error_to_orbit)
     }
 
     fn pilot_routine_warning(&self) -> Option<String> {

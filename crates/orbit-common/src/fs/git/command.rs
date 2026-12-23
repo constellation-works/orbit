@@ -297,11 +297,7 @@ pub fn require_network_auth(env: &crate::Env, args: &[&str]) -> Result<(), Orbit
 /// Build a sanitized `git` [`Command`] rooted at `workspace_path` after
 /// validating `args` through the same argv admission rules as [`run_git`].
 ///
-/// The child runs under the C locale without `LANGUAGE`, so stderr
-/// classification is stable, never prompts (`GIT_TERMINAL_PROMPT=0`), and has
-/// inherited `GIT_DIR`, `GIT_COMMON_DIR`, `GIT_WORK_TREE` and `GIT_CONFIG*`
-/// overrides removed (except `GIT_CONFIG_NOSYSTEM=1`, which opts out of host
-/// system config).
+/// The child environment is that of [`sanitized_git_command`].
 pub fn git_command(
     env: &crate::Env,
     workspace_path: &Path,
@@ -309,9 +305,25 @@ pub fn git_command(
 ) -> Result<Command, OrbitError> {
     require_network_auth(env, args)?;
     let admitted = admitted_git_args(args)?;
+    let mut command = sanitized_git_command(env, workspace_path);
+    command.args(&admitted);
+    Ok(command)
+}
+
+/// Build a `git` [`Command`] rooted at `workspace_path` with a sanitized
+/// environment and no arguments, for a caller that passes a fixed argv.
+///
+/// This applies neither argv admission nor [`require_network_auth`]; an argv
+/// built from caller input goes through [`git_command`].
+///
+/// The child gets only the variables in `env`. It runs under the C locale
+/// without `LANGUAGE`, so stderr classification is stable, never prompts
+/// (`GIT_TERMINAL_PROMPT=0`), and has `GIT_DIR`, `GIT_COMMON_DIR`,
+/// `GIT_WORK_TREE` and `GIT_CONFIG*` overrides removed (except
+/// `GIT_CONFIG_NOSYSTEM=1`, which opts out of host system config).
+pub fn sanitized_git_command(env: &crate::Env, workspace_path: &Path) -> Command {
     let mut command = Command::new("git");
     command
-        .args(&admitted)
         .current_dir(workspace_path)
         .env_clear()
         .envs(env.vars())
@@ -323,7 +335,7 @@ pub fn git_command(
             command.env_remove(name);
         }
     }
-    Ok(command)
+    command
 }
 
 /// [`run_git`] with an explicit `deadline`.

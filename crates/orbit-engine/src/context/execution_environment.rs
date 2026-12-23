@@ -49,8 +49,8 @@ impl ExecutionSettings {
         }
     }
 
-    /// The inputs shared by the engine's Git and GitHub command adapters and
-    /// Core's automation source.
+    /// The inputs shared by the engine's and Core's Git and GitHub command
+    /// adapters.
     pub fn delivery_environment(&self) -> &Env {
         self.delivery.command_inputs()
     }
