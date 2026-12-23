@@ -2,7 +2,7 @@ use orbit_common::Env;
 #[cfg(target_os = "macos")]
 use orbit_common::fs::physical::canonicalize_existing_prefix;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-use orbit_common::fs::physical::physical_with_missing_tail;
+use orbit_common::fs::physical::{physical_with_missing_tail, refuse_unnameable_root};
 use orbit_engine::{DispatchError, ResolvedSandbox};
 use orbit_types::policy::{ResolvedFsProfile, UNRESTRICTED_FS_PROFILE, WorkspaceWriteScope};
 use orbit_types::workflow::ExecutorSandboxKind;
@@ -437,32 +437,6 @@ pub(super) fn agent_sandbox_mask(
             &global_root,
         )],
     })
-}
-
-/// Refuse a folder that filesystem rules cannot name exactly.
-///
-/// Rules are text and read `*` and `?` as wildcards, so a folder that text
-/// cannot name, or whose own path holds a wildcard, gets none. The path as
-/// given and the real path both count. Rules that a profile writes keep their
-/// wildcards.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-fn refuse_unnameable_root(what: &str, given: &Path) -> Result<(), orbit_common::OrbitError> {
-    for root in [given, physical_with_missing_tail(given).as_path()] {
-        let Some(text) = root.to_str() else {
-            return Err(orbit_common::OrbitError::PolicyDenied(format!(
-                "{what} `{}` is not valid UTF-8, so no filesystem rule can name it; rename or \
-                 move the folder",
-                root.display()
-            )));
-        };
-        if text.contains(['*', '?']) {
-            return Err(orbit_common::OrbitError::PolicyDenied(format!(
-                "{what} `{text}` contains `*` or `?`, which filesystem rules read as wildcards; \
-                 rename or move the folder"
-            )));
-        }
-    }
-    Ok(())
 }
 
 /// Resolve the activity's fsProfile against the active policy, then expand
