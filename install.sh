@@ -111,12 +111,17 @@ download() (
         wget --tries=1 --timeout=30 "$@" --server-response -O "$destination" "$current_url" \
           >"$destination.download.err" 2>&1 || rc=$?
         if [ "$downloader" = wget2 ]; then
-          status=""
+          [ "$rc" -ne 0 ] || [ ! -f "$destination" ] || return 0
+          status="$(awk '/^HTTP ERROR response [0-9]+/ { code=$4 } END { print code }' "$destination.download.err")"
           [ "$rc" -eq 0 ] || break
-          # A redirect wget2 does not follow still exits 0, with no file.
-          [ ! -f "$destination" ] || return 0
-          cat "$destination.download.err" >&2
-          fail "nothing was downloaded from ${url}: redirects are followed only to https"
+          # wget2 exits 0 with no file for a redirect it does not follow, and
+          # also for an HTTP error such as 429, which it reports as one.
+          if [ -z "$status" ]; then
+            cat "$destination.download.err" >&2
+            fail "nothing was downloaded from ${url}: redirects are followed only to https"
+          fi
+          rc=8
+          break
         fi
         [ "$rc" -ne 0 ] || return 0
         status="$(awk '/HTTP\/[0-9.]+ [0-9]+/ { code=$2 } END { print code }' "$destination.download.err")"
