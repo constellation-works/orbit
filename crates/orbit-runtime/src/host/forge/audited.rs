@@ -125,6 +125,16 @@ impl TaskPrForge for AuditedTaskPrForge {
         self.inner.merged_pull_request_checks(repo_root, merge)
     }
 
+    fn base_ci_runs(
+        &self,
+        repo_root: &Path,
+        merge_commit: &str,
+        landing_branch: &str,
+    ) -> Result<Option<Vec<super::BaseCiRun>>, OrbitError> {
+        self.inner
+            .base_ci_runs(repo_root, merge_commit, landing_branch)
+    }
+
     fn review_delivery(
         &self,
         repo_root: &Path,

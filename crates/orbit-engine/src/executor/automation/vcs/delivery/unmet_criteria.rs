@@ -80,6 +80,7 @@ pub(crate) fn record_implementer_unmet_criteria<H: RunLifecycle + ?Sized>(
     output: &Value,
 ) -> Result<Option<Vec<UnmetCriterion>>, String> {
     let unmet = UnmetCriterion::from_output(output).map_err(refusal)?;
+    check_named_base_ci_tests(host, input, &unmet)?.map_err(refusal)?;
     if unmet.iter().any(|entry| !entry.bubblewrap_tests.is_empty()) {
         // The deferral boundary has already replaced this field with its own derivation.
         let deferred = output
@@ -148,6 +149,32 @@ pub(crate) fn record_implementer_unmet_criteria<H: RunLifecycle + ?Sized>(
     )
     .map_err(|error| format!("record `{UNMET_CRITERIA_FIELD}` on task {task_id}: {error}"))?;
     Ok((!unmet.is_empty()).then_some(unmet))
+}
+
+/// Check that every base CI test `unmet` names is one the task's acceptance
+/// criteria name. The inner result is the defect; the outer error means the
+/// task could not be read. A list that names no such test reads no task. A
+/// claimed leaf reads the owner's task.
+pub(crate) fn check_named_base_ci_tests<H: RunLifecycle + ?Sized>(
+    host: &H,
+    input: &Value,
+    unmet: &[UnmetCriterion],
+) -> Result<Result<(), String>, String> {
+    if unmet.iter().all(|entry| entry.base_ci_tests().is_empty()) {
+        return Ok(Ok(()));
+    }
+    let Some(task_id) = input.get("task_id").and_then(Value::as_str) else {
+        return Ok(Err(format!(
+            "`{UNMET_CRITERIA_FIELD}` needs the step's `task_id`"
+        )));
+    };
+    let task = host.get_task(task_id).map_err(|error| {
+        format!("read task {task_id} to check `{UNMET_CRITERIA_FIELD}`: {error}")
+    })?;
+    Ok(UnmetCriterion::check_named_tests(
+        unmet,
+        &task.acceptance_criteria,
+    ))
 }
 
 /// Weigh `task_id`'s current unmet-criteria report against the post-handoff
@@ -580,6 +607,7 @@ fn refusal(reason: String) -> String {
     format!(
         "{CONTRACT_REFUSAL_MARKER}: {reason}. List each acceptance criterion the handoff does \
          not fully meet as `{{\"criterion\": N, \"status\": \"unmet\"|\"partial\", \"reason\": ...}}`, \
-         adding `\"owed_to\"` only to a partial criterion owed to post-handoff evidence."
+         adding `\"owed_to\"` only to a partial criterion owed to post-handoff evidence, and \
+         `\"base_ci\"` only when that is `base_ci`."
     )
 }

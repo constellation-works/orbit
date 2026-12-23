@@ -11,7 +11,7 @@ use std::path::Path;
 
 use super::{RollupEntry, lower_str, parse_timestamp, trimmed_str, upper_str};
 use crate::host::forge::{
-    MergedChecksProofGap, MergedPullRequest, PullRequestBlockers, task_forge_gh_request,
+    BaseCiRun, MergedChecksProofGap, MergedPullRequest, PullRequestBlockers, task_forge_gh_request,
 };
 
 const MAX_WORKFLOW_RUN_PAGES: usize = 5;
@@ -60,6 +60,10 @@ struct WorkflowRunPr {
 #[derive(Debug, Clone)]
 struct WorkflowRunRecord {
     id: u64,
+    /// The workflow's name, else its file.
+    workflow: Option<String>,
+    /// The run's head repository is the repository it ran in, so no fork's.
+    own_repository: bool,
     workflow_id: Option<u64>,
     check_suite_id: Option<u64>,
     head_sha: String,
@@ -348,6 +352,50 @@ fn read_commit_workflow_runs(
     Ok(WorkflowRunsRead::Complete(runs))
 }
 
+/// The trusted base CI runs on `merge_commit`, which merged into
+/// `landing_branch`, ordered by run ID. An incomplete listing is an error, so
+/// a missing run never reads as one that did not happen.
+pub(in crate::host::forge) fn read_base_ci_runs(
+    env: &orbit_common::Env,
+    repo_root: &Path,
+    merge_commit: &str,
+    landing_branch: &str,
+) -> Result<Vec<BaseCiRun>, OrbitError> {
+    match read_commit_workflow_runs(env, repo_root, merge_commit)? {
+        WorkflowRunsRead::Complete(runs) => Ok(runs
+            .values()
+            .filter_map(|run| base_ci_run(run, landing_branch))
+            .collect()),
+        WorkflowRunsRead::Incomplete(detail) => Err(OrbitError::Execution(detail)),
+    }
+}
+
+/// `run` as a base CI run: the workspace's own repository, started by a push
+/// to `landing_branch` or by hand. A pull request run is not one.
+fn base_ci_run(run: &WorkflowRunRecord, landing_branch: &str) -> Option<BaseCiRun> {
+    let event = run.event.as_deref()?;
+    let trusted = run.own_repository
+        && match event {
+            "push" => run.head_branch.as_deref() == Some(landing_branch),
+            "workflow_dispatch" => true,
+            _ => false,
+        };
+    trusted.then(|| BaseCiRun {
+        workflow: run
+            .workflow
+            .clone()
+            .unwrap_or_else(|| "unnamed workflow".to_string()),
+        run_id: run.id,
+        attempt: run.run_attempt,
+        event: event.to_string(),
+        result: run
+            .conclusion
+            .clone()
+            .or_else(|| run.status.clone())
+            .unwrap_or_else(|| "unknown".to_string()),
+    })
+}
+
 fn parse_workflow_run(entry: &Value) -> Option<WorkflowRunRecord> {
     let id = entry.get("id")?.as_u64()?;
     let head_sha = trimmed_str(entry.get("head_sha"))?.to_string();
@@ -368,6 +416,11 @@ fn parse_workflow_run(entry: &Value) -> Option<WorkflowRunRecord> {
     };
     Some(WorkflowRunRecord {
         id,
+        workflow: trimmed_str(entry.get("name"))
+            .or_else(|| trimmed_str(entry.get("path")))
+            .map(str::to_string),
+        own_repository: trimmed_str(entry.pointer("/head_repository/full_name"))
+            .is_some_and(|head| trimmed_str(entry.pointer("/repository/full_name")) == Some(head)),
         workflow_id: entry.get("workflow_id").and_then(Value::as_u64),
         check_suite_id: entry.get("check_suite_id").and_then(Value::as_u64),
         head_sha,

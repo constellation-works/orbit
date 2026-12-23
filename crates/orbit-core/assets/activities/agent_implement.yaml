@@ -249,6 +249,25 @@ spec:
               minItems: 1
               items:
                 type: string
+            # Which base CI proof the criterion owes; required with, and only
+            # with, `owed_to: base_ci`. Scope `tests` also needs `platform`
+            # and `tests`.
+            base_ci:
+              type: object
+              required: [scope]
+              additionalProperties: false
+              properties:
+                scope:
+                  type: string
+                  enum: [all, tests]
+                platform:
+                  type: string
+                  enum: [linux]
+                tests:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: string
       # The typed unfinished-work signal, read only with `status: "failed"`
       # and `error.code: "implementation_incomplete"` and no `blocker`: one to
       # 32 non-empty strings naming the authorized work left (see
@@ -521,7 +540,13 @@ spec:
       "required_checks"|"bubblewrap_tests"|"merged"|"base_ci"`. For
       `bubblewrap_tests`, also give `bubblewrap_tests` as the exact nextest
       identities ("`binary-id test`") whose only gap is a verified
-      Bubblewrap deferral in `deferred_sandbox_validation`.
+      Bubblewrap deferral in `deferred_sandbox_validation`. Use
+      `required_checks` when the PR's CI will prove it, including a suite
+      also red on the unmodified base or a platform you lack. Use `base_ci`
+      only for a criterion about the merged commit itself, and add
+      `"base_ci": {"scope": "all"}` or `{"scope": "tests", "platform":
+      "linux", "tests": [...]}` with exact nextest identities the acceptance
+      criteria name.
     - Return a short result `summary`; include `diff` only when cheap and
       accurate.
     - `no-diff-expected`: hand off the brief's outputs and execution summary

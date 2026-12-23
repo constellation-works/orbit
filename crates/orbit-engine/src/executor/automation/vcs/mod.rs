@@ -54,15 +54,15 @@ pub use delivery::{
     candidate_commit_completion_hold, candidate_completion_hold,
     paths_have_unresolved_adoption_conflicts,
 };
+pub(crate) use delivery::{
+    check_named_base_ci_tests, record_implementer_unmet_criteria, record_met_by_pipeline,
+    record_unmet_criteria_hold, unmet_criteria_settlement,
+};
 pub(super) use delivery::{
     git_merge, pr_checks_watch, pr_complete, pr_failure_handoff, pr_open, pr_promote,
     ship_done_attribution,
 };
 pub use delivery::{handoff_land, landing_wait_gate_cleared};
-pub(crate) use delivery::{
-    record_implementer_unmet_criteria, record_met_by_pipeline, record_unmet_criteria_hold,
-    unmet_criteria_settlement,
-};
 pub use git::fetch_remote_base;
 pub(crate) use git::orbit_committer_identity;
 pub use operations::process::{

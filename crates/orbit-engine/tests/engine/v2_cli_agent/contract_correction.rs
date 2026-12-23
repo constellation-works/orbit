@@ -11,7 +11,7 @@
 use orbit_common::OrbitError;
 use orbit_engine::Dispatch;
 use orbit_engine::test_support::impl_test_host;
-use orbit_types::task::TaskHistoryEntry;
+use orbit_types::task::{Task, TaskHistoryEntry};
 use orbit_types::workflow::activity_job::V2AuditEventKind;
 use orbit_types::workflow::{OwedCriterion, UnmetCriteriaReport};
 use serde_json::json;
@@ -99,6 +99,17 @@ impl_test_host! { impl RuntimeHostRunSettings for CorrectionHost {} }
 
 impl_test_host! {
     impl RunLifecycle for CorrectionHost {
+        fn get_task(&self, id: &str) -> Result<Task, OrbitError> {
+            Ok(serde_json::from_value(json!({
+                "id": id, "title": "Fixture", "description": "Fixture",
+                "acceptance_criteria": ["one", "`merged::named_test` passes once merged."],
+                "status": "in-progress", "priority": "medium", "task_type": "bug",
+                "tags": [], "context_files": [],
+                "created_at": chrono::Utc::now(), "updated_at": chrono::Utc::now(),
+            }))
+            .unwrap())
+        }
+
         fn get_task_history(&self, _: &str) -> Result<Vec<TaskHistoryEntry>, OrbitError> {
             Ok(self.history.lock().unwrap().clone())
         }
@@ -605,6 +616,87 @@ fn string_unmet_criteria_are_corrected_and_recorded() {
                 &refused,
                 r#"[{"criterion": N, "status": "unmet"|"partial", "reason": ...}]"#,
             );
+            assert_eq!(reported_unmet(&run), [2]);
+        },
+    );
+}
+
+fn owed_to_base_ci(base_ci: Value) -> Value {
+    let mut entry = unmet(2);
+    entry["owed_to"] = json!("base_ci");
+    entry["base_ci"] = base_ci;
+    entry
+}
+
+fn base_ci_tests(platform: &str, tests: &[&str]) -> Value {
+    json!({"scope": "tests", "platform": platform, "tests": tests})
+}
+
+#[test]
+fn a_base_ci_proof_is_recorded_and_a_faulty_one_is_corrected_or_refused() {
+    git_fixture::isolated(
+        module_path!(),
+        "a_base_ci_proof_is_recorded_and_a_faulty_one_is_corrected_or_refused",
+        || {
+            let named = base_ci_tests("linux", &["orbit-core::runtime merged::named_test"]);
+            for proof in [json!({"scope": "all"}), named.clone()] {
+                let output = json!({"unmet_criteria": [owed_to_base_ci(proof.clone())]});
+                let run = run_implementer("base-ci-stated", &output, &output);
+                assert!(run.outcome.success, "{proof}: {:?}", run.outcome);
+                assert_eq!(run.invocations, 1, "{proof}");
+                let note: Value =
+                    serde_json::from_str(run.history[0].note.as_deref().unwrap()).unwrap();
+                assert_eq!(note["criteria"][0]["base_ci"], proof);
+            }
+
+            let mut other_kind = owed_to_base_ci(json!({"scope": "all"}));
+            other_kind["owed_to"] = json!("required_checks");
+            let unnamed = base_ci_tests("linux", &["orbit-core::runtime merged::other"]);
+            for (faulty, says) in [
+                (owed_to_base_ci(Value::Null), "without saying which proof"),
+                (other_kind, "remove `base_ci`"),
+                (
+                    owed_to_base_ci(base_ci_tests("linux", &[])),
+                    "at least one exact",
+                ),
+                (
+                    owed_to_base_ci(base_ci_tests("linux", &["merged::named_test"])),
+                    "at least one exact",
+                ),
+                (
+                    owed_to_base_ci(base_ci_tests(
+                        "macos",
+                        &["orbit-core::runtime merged::named_test"],
+                    )),
+                    "expected `linux`",
+                ),
+                (
+                    owed_to_base_ci(unnamed.clone()),
+                    "no acceptance criterion names",
+                ),
+            ] {
+                let output = json!({"unmet_criteria": [faulty]});
+                let run = run_implementer("base-ci-faulty", &output, &output);
+                assert!(!run.outcome.success, "{says}: {:?}", run.outcome);
+                let message = run.outcome.message.as_deref().unwrap();
+                assert!(
+                    message.contains(orbit_types::workflow::CONTRACT_REFUSAL_MARKER)
+                        && message.contains(says),
+                    "{says}: {message}"
+                );
+                assert_eq!(run.invocations, 2, "{says}: asked once to correct it");
+                assert_eq!(run.delivered, 0, "{says}");
+                assert!(run.history.is_empty(), "{says}: {:?}", run.history);
+            }
+
+            // The one defect that needs the task is corrected in the same step.
+            let refused = json!([owed_to_base_ci(unnamed)]);
+            let run = run_implementer(
+                "base-ci-corrected",
+                &json!({"unmet_criteria": refused}),
+                &json!({"unmet_criteria": [owed_to_base_ci(named)]}),
+            );
+            assert_corrected(&run, "unmet_criteria", &refused, "merged::other");
             assert_eq!(reported_unmet(&run), [2]);
         },
     );

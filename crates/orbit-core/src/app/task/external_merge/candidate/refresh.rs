@@ -19,6 +19,7 @@ use super::landing::settlement_hold_detail;
 use crate::app::task;
 use crate::app::task::ensure_post_deploy_criteria_met;
 use crate::app::task::execution_claim_phase_label;
+use crate::app::task::external_merge::base_ci_scope::criteria_missing_scope;
 use crate::app::task::external_merge::entry::backlog_delivery;
 use crate::app::task::external_merge::interrupted;
 use crate::app::task::external_merge::land::anticipated_landing_evidence;
@@ -27,8 +28,10 @@ use crate::app::task::external_merge::model::{
     BacklogDelivery, HeadObservedEvidence, SETTLEABLE_STATUSES,
 };
 use crate::app::task::external_merge::persistence::OwnerPublicationRevision;
-use crate::app::task::external_merge::refusal::hold_refusal_already_recorded;
 use crate::app::task::external_merge::refusal::reason;
+use crate::app::task::external_merge::refusal::{
+    MergeSettlementRefusalCode, hold_refusal_already_recorded,
+};
 use crate::app::task::unsettled_claim_reason;
 use crate::runtime::Run;
 use crate::runtime::Stored;
@@ -412,9 +415,15 @@ pub(in crate::app::task::external_merge) fn settlement_candidate_with_claims(
         // verified merge proves, so it stays a candidate when one is unrecorded.
         // The write verifies the merge before it records anything. A landing
         // has not merged yet, so it keeps every hold.
+        // A targeted settlement also goes on when the report owes base CI
+        // without a scope: its refusal shows the base CI of the merge, so the
+        // merge is read and verified first.
         let nothing_to_prove = stage == SettlementStage::PreMerge
-            || revoked.is_some()
-            || proven_while_held(rt.stored(), &task.id, &anticipated).is_none();
+            || ((revoked.is_some()
+                || proven_while_held(rt.stored(), &task.id, &anticipated).is_none())
+                && !(stage == SettlementStage::PostMerge
+                    && owed.code == MergeSettlementRefusalCode::UnmetCriteriaHeld
+                    && !criteria_missing_scope(rt.stored(), &task.id).is_empty()));
         if nothing_to_prove {
             if stage != SettlementStage::PostMergeSweep {
                 return Err(owed.message);

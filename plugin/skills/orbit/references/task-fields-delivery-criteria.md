@@ -1,5 +1,11 @@
 # Unmet criteria owed to pipeline evidence
 
+Contents:
+
+- [Unmet criteria owed to pipeline evidence](#unmet-criteria-owed-to-pipeline-evidence)
+- [Choose required_checks or base_ci](#choose-required_checks-or-base_ci)
+- [What each route observes](#what-each-route-observes)
+
 ## Unmet criteria owed to pipeline evidence
 
 A `partial` entry in `unmet_criteria` may name pipeline evidence in `owed_to`:
@@ -26,8 +32,32 @@ A `partial` entry in `unmet_criteria` may name pipeline evidence in `owed_to`:
   PR owner landing (ordinary and intent reconciliation), `orbit.workflow`
   action `land`, owner auto-landing, and ordinary external-merge settlement
   (including rescued claims).
-- `base_ci`: base-branch CI passed after the merge. No step observes it yet,
-  so the criterion always holds.
+- `base_ci`: base-branch CI passed on the commit the delivery merged as. No
+  step observes it yet, so the criterion always holds for a person.
+
+## Choose required_checks or base_ci
+
+Use `required_checks` when the pull request's CI will prove the criterion. That
+includes a suite that also fails locally on the unmodified base, and a platform
+the worker does not have. Use `base_ci` only when the criterion is about the
+merged commit itself, and say which proof it needs:
+
+```json
+{"criterion": 4, "status": "partial", "reason": "...", "owed_to": "base_ci",
+ "base_ci": {"scope": "all"}}
+{"criterion": 2, "status": "partial", "reason": "...", "owed_to": "base_ci",
+ "base_ci": {"scope": "tests", "platform": "linux",
+             "tests": ["binary-id module::test"]}}
+```
+
+The implement step, and the owner accepting a claimed handoff, refuse a missing
+`base_ci` object, one on another kind, an empty or inexact test name, a platform
+other than `linux`, and a test whose path no acceptance criterion names. An
+older report without the object stays readable and holds the task. `orbit task
+settle-merged <task-id>` then answers `scope_missing`, lists the base CI runs on
+the merge commit and names the command that accepts the shortfall.
+
+## What each route observes
 
 These paths observe no evidence: local fast-forward (`task_complete`), no-diff
 or already-landed completions, non-PR owner landings (`LocalCandidate`,

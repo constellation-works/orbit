@@ -1,6 +1,6 @@
 ---
 type: design
-summary: "What a criterion owed to base CI must name, what proves it on the merge commit, and how settlement checks it; parts 1 and 2 approved, not built"
+summary: "What a criterion owed to base CI must name, what proves it on the merge commit, and how settlement checks it; part 1 built, part 2 approved, part 3 not approved"
 last_validated: 2026-12-22
 title: Spec — Base CI evidence
 owner: claude
@@ -25,8 +25,8 @@ keeps the task open and says what is missing.
 Slice 3 is not approved. It returns to the operator once five new reports correctly owe
 `base_ci`.
 
-Nothing here is built. Statements about current behavior were checked at `d2eb8cf88a` and
-again at `679c3d5db1`.
+Slice 1 is built. Slices 2 and 3 are not. Statements about current behavior outside slice 1
+were checked at `d2eb8cf88a` and again at `679c3d5db1`.
 
 ## Why This Exists
 
@@ -271,7 +271,7 @@ Each slice is useful alone and lands in this order.
 
 | Slice | Contents | Depends on |
 |---|---|---|
-| 1. State the proof (approved) | The `base_ci` object and its handoff checks, the kind-choice guidance, `scope_missing` with evidence shown by `settle-merged` | Nothing |
+| 1. State the proof (built) | The `base_ci` object and its handoff checks, the kind-choice guidance, `scope_missing` with evidence shown by `settle-merged` | Nothing |
 | 2. Stopped handoffs observe evidence (approved) | `observed` on the settlement mutation, the store's check, the `merged`, `required_checks` and `bubblewrap_tests` kinds, the operator-approval rule | Slice 1; [ORB-40093] changed the same paths and has landed |
 | 3. Observe `base_ci` (not approved) | The trusted-run reader, both scopes, the `owed` states and the two-hour limit | Slices 1 and 2, five correct reports and the owner's approval |
 

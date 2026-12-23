@@ -2048,9 +2048,9 @@ operator's decision; `orbit config show` reports the rules a workspace has set.
 tightening on revert rate (a possible follow-up once escaped-regression data is
 per window).
 
-**Approved in part, not built.** [Base CI evidence](./specs/base-ci-evidence.md) defines how a
+**Built in part.** [Base CI evidence](./specs/base-ci-evidence.md) defines how a
 partial criterion owed to `base_ci` names its proof and how settlement checks it
-[ORB-39797].
+[ORB-39797]. A handoff now names the proof; no step observes it yet.
 
 ## 7. Delivery coverage
 

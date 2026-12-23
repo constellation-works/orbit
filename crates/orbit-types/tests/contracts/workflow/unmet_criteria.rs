@@ -18,6 +18,8 @@ const OWED_TO_CHECKS: &str = concat!(
     r#"{"criterion":4,"status":"partial","reason":"manual QA not run"}]}"#,
 );
 
+const NAMED_TEST: &str = "orbit-web::http_api friction_writes::shared_reads";
+
 fn report(by: &str, note: Option<&str>) -> TaskHistoryEntry {
     TaskHistoryEntry::new(Utc::now(), by, UNMET_CRITERIA_REPORTED_EVENT)
         .with_note(note.map(ToOwned::to_owned))
@@ -99,10 +101,10 @@ fn the_output_field_refuses_malformed_lists() {
 #[test]
 fn a_partial_may_be_owed_to_post_handoff_evidence_but_an_unmet_one_may_not() {
     let owed = UnmetCriterion::from_output(&json!({"unmet_criteria": [
-        {"criterion": 2, "status": "partial", "reason": "x", "owed_to": "base_ci"}
+        {"criterion": 2, "status": "partial", "reason": "x", "owed_to": "merged"}
     ]}))
     .expect("readable");
-    assert_eq!(owed[0].owed_to, Some(PostHandoffEvidence::BaseCi));
+    assert_eq!(owed[0].owed_to, Some(PostHandoffEvidence::Merged));
     for bad in [
         json!({"unmet_criteria": [
             {"criterion": 1, "status": "unmet", "reason": "x", "owed_to": "merged"}
@@ -112,6 +114,116 @@ fn a_partial_may_be_owed_to_post_handoff_evidence_but_an_unmet_one_may_not() {
         ]}),
     ] {
         assert!(UnmetCriterion::from_output(&bad).is_err(), "{bad}");
+    }
+}
+
+fn owed_to_base_ci(base_ci: serde_json::Value) -> serde_json::Value {
+    json!({"unmet_criteria": [{
+        "criterion": 2, "status": "partial", "reason": "x",
+        "owed_to": "base_ci", "base_ci": base_ci,
+    }]})
+}
+
+fn named_tests(tests: &[&str]) -> serde_json::Value {
+    json!({"scope": "tests", "platform": "linux", "tests": tests})
+}
+
+/// The checks a new handoff meets, as the implement step runs them.
+fn check_new(output: &serde_json::Value, criteria: &[&str]) -> Result<Vec<UnmetCriterion>, String> {
+    let criteria: Vec<String> = criteria.iter().map(ToString::to_string).collect();
+    let unmet = UnmetCriterion::from_output(output)?;
+    UnmetCriterion::check_handoff(&unmet, &criteria)?;
+    Ok(unmet)
+}
+
+#[test]
+fn a_base_ci_proof_is_stored_as_given() {
+    let criterion = "`friction_writes::shared_reads` passes on the merged commit.";
+    for proof in [json!({"scope": "all"}), named_tests(&[NAMED_TEST])] {
+        let unmet = check_new(&owed_to_base_ci(proof.clone()), &["other", criterion])
+            .unwrap_or_else(|error| panic!("{proof}: {error}"));
+        assert_eq!(serde_json::to_value(&unmet[0]).unwrap()["base_ci"], proof);
+    }
+}
+
+#[test]
+fn a_faulty_base_ci_proof_is_refused_with_what_to_correct() {
+    let criteria = ["`friction_writes::shared_reads` passes."];
+    let mut other_kind = owed_to_base_ci(json!({"scope": "all"}));
+    other_kind["unmet_criteria"][0]["owed_to"] = json!("required_checks");
+    for (output, says) in [
+        (
+            owed_to_base_ci(json!(null)),
+            "add `\"base_ci\": {\"scope\": \"all\"}",
+        ),
+        (other_kind, "remove `base_ci` or set `owed_to`"),
+        (owed_to_base_ci(named_tests(&[])), "at least one exact"),
+        (
+            owed_to_base_ci(named_tests(&["friction_writes::shared_reads"])),
+            "at least one exact",
+        ),
+        (
+            owed_to_base_ci(json!({"scope": "tests", "platform": "macos", "tests": [NAMED_TEST]})),
+            "expected `linux`",
+        ),
+        (
+            owed_to_base_ci(json!({"scope": "tests", "tests": [NAMED_TEST]})),
+            "missing field `platform`",
+        ),
+        (
+            owed_to_base_ci(json!({"scope": "all", "tests": [NAMED_TEST]})),
+            "unknown field `tests`",
+        ),
+        (
+            owed_to_base_ci(named_tests(&[
+                NAMED_TEST,
+                "orbit-web::http_api other::test",
+            ])),
+            "`orbit-web::http_api other::test`, but no acceptance criterion names",
+        ),
+    ] {
+        let error = check_new(&output, &criteria).expect_err(says);
+        assert!(error.contains(says), "{says}: {error}");
+    }
+}
+
+#[test]
+fn a_criterion_names_a_test_only_by_its_whole_path() {
+    for (criterion, named) in [
+        ("run friction_writes::shared_reads.", true),
+        ("orbit-web::http_api::friction_writes::shared_reads", true),
+        ("orbit-web::http_api friction_writes::shared_reads", true),
+        ("friction_writes::shared_reads_twice", false),
+        ("friction_writes::shared_reads::inner", false),
+        ("old_friction_writes::shared_reads", false),
+        ("orbit-cli::cli::friction_writes::shared_reads", false),
+        ("shared_reads", false),
+    ] {
+        let checked = check_new(&owed_to_base_ci(named_tests(&[NAMED_TEST])), &[criterion]);
+        assert_eq!(checked.is_ok(), named, "{criterion}: {checked:?}");
+    }
+}
+
+#[test]
+fn a_criterion_owed_to_base_ci_holds_whatever_was_observed() {
+    // A report stored before the proof was required stays readable.
+    for (note, lacks) in [
+        (r#""owed_to":"base_ci""#, true),
+        (r#""owed_to":"base_ci","base_ci":{"scope":"all"}"#, false),
+    ] {
+        let note = format!(
+            r#"{{"run_id":"r1","criteria":[{{"criterion":2,"status":"partial","reason":"x",{note}}}]}}"#
+        );
+        let history = [report("system", Some(&note))];
+        let current = UnmetCriteriaReport::current(&history)
+            .expect("readable")
+            .expect("current");
+        assert_eq!(current.criteria[0].lacks_base_ci_proof(), lacks);
+        assert_eq!(serde_json::to_string(&current).unwrap(), note);
+        let green = ObservedEvidence::new(PostHandoffEvidence::BaseCi, "all green");
+        let settled = UnmetCriteriaReport::settle(&history, &[green]);
+        assert!(settled.met.is_none(), "{settled:?}");
+        assert!(settled.hold.is_some(), "{settled:?}");
     }
 }
 
