@@ -2,7 +2,7 @@
 title: Orbit Core — Decisions
 owner: claude
 created_date: 2026-07-04
-updated_date: 2026-12-18
+updated_date: 2026-12-23
 status: Accepted
 feature: orbit-core
 doc_role: decisions
@@ -36,6 +36,7 @@ This document preserves the feature's non-obvious decisions and their reasoning.
 - [Policy YAML decoder deviation under STD-02@8 §R47](#policy-yaml-decoder-deviation-under-std-028-r47)
 - [Parameter-count deviation under STD-02@10 §R51](#parameter-count-deviation-under-std-0210-r51)
 - [Post-restructure standing against STD-02](#post-restructure-standing-against-std-02)
+- [Standing against STD-02@21 (R58–R61)](#standing-against-std-0221-r58r61)
 - [Task References](#task-references)
 - [Canon format-2 profile and documentation decline](#canon-format-2-profile-and-documentation-decline)
 
@@ -608,6 +609,36 @@ Retire the two resolved deviations (`STD-02@5 §R42` and `STD-02@10 §R51`) from
 - Every remaining departure has current file paths, counts and an explicit boundary explaining why it was not closed by phases 0–7.
 - Cost: ten STD-02 deviations remain active in `canon.toml` and require review discipline (and per-subject R41/R18/R43/R2 cleanups and the R40 claim-rule operator decision) to retire further.
 
+## Standing against STD-02@21 (R58–R61)
+
+**Recorded:** 2026-12-23 · [ORB-40622]
+**Code anchors:** `canon.toml`, `ARCHITECTURE.md`, `docs/architecture/orbit-engine.md`, `scripts/architecture/check-dependency-direction.sh`
+
+### Context
+
+STD-02 version 19 added R58–R61 for Rust, and version 20 restated R58 and R60. They bind a new project and any unit being restructured. An adopter of an earlier version records where it stands against them and is not required to restructure in order to re-pin.
+
+The facts below were measured at `9c87ecb565`, in production files of the nine Domain-tier crates of `ARCHITECTURE.md`, and in `crates/orbit-core/src/unit/`, whose modules own their own logic too. Counts are text matches, not a parse of the module tree.
+
+### Deviations — deferred until restructure
+
+- **`STD-02@21 §R58` (a parent forwards none of its children's contents).** Parents re-export 121 items from two or more modules below them in the nine crates (`orbit-store` 61, `orbit-engine` 59, `orbit-tools` 1) and 6 in `orbit-core` units. They also forward functions or constants of a direct child: 1,517 and 328 names. Examples: `crates/orbit-engine/src/executor/automation/vcs/mod.rs:25`, `crates/orbit-store/src/lib.rs:258`, `crates/orbit-clock/src/lib.rs` (`set_clock_cadence`), `crates/orbit-registry/src/lib.rs` (`ensure_machine_identity`).
+- **`STD-02@21 §R59` (a public operation belongs to a type).** 2,747 free functions in the nine crates and 620 in `orbit-core` units are visible beyond their module. The counts include the forms R59 allows, so they are upper bounds. Operations that write or have other effects are among them: `ensure_machine_identity` (`crates/orbit-registry/src/machine_identity.rs:227`), `set_clock_cadence` (`crates/orbit-clock/src/cadence.rs:19`), `set_clock_enabled` (`crates/orbit-clock/src/enable.rs:58`) and `collect_dependabot_alerts` (`crates/orbit-engine/src/executor/automation/dependabot/mod.rs:21`).
+- **`STD-02@21 §R60` (narrow capabilities, no kept host).** `RuntimeHost` (`crates/orbit-engine/src/context/hosts/runtime_host/mod.rs`) joins all five capability groups; `ExecCtx` (`activity_job/job_executor/exec_ctx.rs`) and `CliDispatchContext` (`activity_job/cli_runner/orchestrator/dispatch/mod.rs`) keep it. 17 struct fields in `orbit-engine` hold a host or a `ToolContext`, some typed by a narrower bound. Every tool call receives the one `ToolContext` (`crates/orbit-tools/src/context.rs`). 8 struct fields in `orbit-core` units keep a runtime layer (`&Run`, `&Stored` or `&Host`). R60 does not apply to application units.
+- **`STD-02@21 §R61` (each subdomain declares its direct imports).** The `orbit-engine` version control subjects have a declared, checked table ([engine architecture](../../architecture/orbit-engine.md)). `orbit-store` and `orbit-core` final recovery declare level orders, not each subdomain's direct imports. `orbit-config`, `orbit-tools` and the rest of `orbit-engine` have only targeted prohibitions. No per-subdomain table was found for `orbit-automation`, `orbit-agent`, `orbit-clock`, `orbit-search` or `orbit-registry`.
+
+**Principles:** CP-2 over CP-3: a unit takes the new shape when it is restructured, at the price of two shapes side by side until then.
+
+### Decision
+
+Record R58–R61 as deviations in `canon.toml`, each scoped to existing units until they are restructured. A new unit, and a unit being restructured, meets all four.
+
+### Consequences
+
+- The `STD-02@21` pin stands without a restructure made only to meet these rules.
+- Review holds new and restructured units to R58–R61, and reports a new departure in them.
+- Cost: four more waivers to retire, each unit by unit.
+
 ## Task References
 
 - [ORB-00289] — trimmed six admin and maintenance tools from the agent MCP surface.
@@ -676,6 +707,7 @@ Retire the two resolved deviations (`STD-02@5 §R42` and `STD-02@10 §R51`) from
 - [ORB-36485] — resolved in `afd8bb0972`: replaced the remaining `.process_env()` method calls with resolved values and retired their count at zero.
 - [ORB-36486] — follow-up: make worker invocation and coordination owner private to `orbit-runtime`.
 - [ORB-36487] — made `app/exec/` the sole caller of authorization and audit functions through Rust visibility.
+- [ORB-40622] — synced the vendored standards to `STD-02@21` and recorded the standing against §R58–§R61 ([Standing against STD-02@21 (R58–R61)](#standing-against-std-0221-r58r61)).
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
 
