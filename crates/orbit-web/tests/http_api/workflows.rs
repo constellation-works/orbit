@@ -749,7 +749,20 @@ wf_test!(
             json!({"queued_only": true, "force": true}),
         );
         assert_eq!(combined.status().as_u16(), 400, "queued_only refuses force");
+        let combined: Value = combined.json().unwrap();
+        eq!(combined => json!({"error": "queued_only cannot be combined with force"}));
         assert_eq!(run_state(&fixture, &started.run_id), Running);
+        assert!(
+            cancel_audits(&started.run_id).is_empty(),
+            "a refused combination records no cancellation"
+        );
+        // The options are refused before the run is looked up.
+        let absent = server.send(
+            "POST",
+            &cancel_path("jrun-absent"),
+            json!({"queued_only": true, "force": true}),
+        );
+        assert_eq!(absent.status().as_u16(), 400);
         // A window still queued cancels at once.
         let queued = fixture.seed_run("jrun-still-queued", "workspace_auto_pipeline", Pending);
         let cancelled = ok_post(
@@ -778,6 +791,20 @@ wf_test!(
         let _ = owner.wait();
     }
 );
+
+// A run is host-local execution, so a follower's dashboard cancels its own.
+wf_test!(cancel_stops_a_run_on_a_replica_checkout, {
+    let fixture = Fixture::replica_of("hm_fixture_remote");
+    let server = fixture.server(true);
+    let run = fixture.seed_run("jrun-replica-cancel", "task_pr_pipeline", Pending);
+    let cancelled = ok_post(
+        &server,
+        &format!("/api/runs/{}/cancel?workspace={WS}", run.run_id),
+        json!({"reason": "follower maintenance"}),
+    );
+    check!(cancelled, "/outcome": "cancelled", "/actor": "dashboard", "/source": "web");
+    assert_eq!(run_state(&fixture, &run.run_id), Cancelled);
+});
 
 wf_test!(
     replay_returns_a_durable_receipt_while_the_job_runs_in_a_detached_worker,

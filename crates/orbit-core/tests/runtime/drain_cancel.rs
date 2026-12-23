@@ -645,3 +645,28 @@ fn cancelling_run_with_recorded_local_landing_moves_task_to_review() {
         entry.note
     );
 }
+
+#[test]
+fn a_cancel_request_refuses_queued_only_with_force() {
+    use orbit_core::app::run::{JobRunCancelOptions, JobRunCancelRequest};
+
+    let refused = JobRunCancelRequest::new(JobRunCancelOptions {
+        queued_only: true,
+        force: true,
+        ..Default::default()
+    })
+    .expect_err("a queued run has nothing in flight to stop");
+    assert!(
+        matches!(&refused, OrbitError::InvalidInput(message)
+            if message == "queued_only cannot be combined with force"),
+        "{refused:?}"
+    );
+    for (queued_only, force) in [(true, false), (false, true), (false, false)] {
+        JobRunCancelRequest::new(JobRunCancelOptions {
+            queued_only,
+            force,
+            ..Default::default()
+        })
+        .expect("either option alone is a valid request");
+    }
+}

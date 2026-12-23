@@ -12,6 +12,7 @@ mod auto_concurrency_port;
 mod auto_task_port;
 mod automation_port;
 mod binding;
+mod cancel_request;
 mod catalog;
 mod catalog_command;
 mod claimed;
@@ -110,6 +111,7 @@ pub(crate) use binding::{
     admit_submission_binding, plugin_call_binding, recheck_plugin_call_binding,
     require_operator_dispatch,
 };
+pub use cancel_request::{JobRunCancelOptions, JobRunCancelRequest};
 pub use catalog::{
     CatalogReferenceLayer, JobCatalogEntry, JobCatalogFilter, JobDefinitionReads,
     job_catalog_to_json_with_last_run,

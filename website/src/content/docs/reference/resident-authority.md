@@ -370,7 +370,8 @@ With `jobs`, a cycle can invoke an eligible catalog job or cancel a run, but
 only in a covered workspace. A resident invocation of `orbit.pipeline.invoke`
 must pass an explicit `input` object, such as `{}`. The `default_input: true`
 form requires operator capability and is not available to resident cycles.
-`orbit.pipeline.cancel` takes the `run_id` with `confirm: true`.
+`orbit.pipeline.cancel` takes the `run_id` with `confirm: true`. Both calls are
+refused in a replica checkout, where only an operator can cancel a run.
 
 A cycle cannot invoke a resident cycle or drain job, or cancel a run of one.
 Resident `orbit.pipeline.invoke` calls also refuse subroutines, disabled jobs,
