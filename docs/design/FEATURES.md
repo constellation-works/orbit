@@ -12,7 +12,7 @@ Where each feature in `docs/design/` stands, from the `stage` and `next` fields 
 entry doc. Stages run idea, designing, building, shipped, with parked for work on hold.
 Live task progress is in Orbit; this board records what the feature lead last set.
 
-### Building (17)
+### Building (16)
 
 | Feature | Next | Lead |
 | --- | --- | --- |
@@ -31,10 +31,9 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Resident Orchestrator](./resident-orchestrator/1_overview.md) | Re-file slice 10 pilot (ORB-21251 archived) once mandate, authority grant & manager are ready | claude |
 | [Routines](./routines/1_overview.md) | Build scheduler pass slice 1, one timing line per pass [ORB-40838]; slices 2 to 4 follow. | claude |
 | [Script Steps](./script-steps/1_overview.md) | File the explicit script_grant raise surface for orbit-office proposals (phase 4 part; unfiled) | claude |
-| [Standing Drain](./standing-drain/1_overview.md) | Phases 1 (intent and surfaces) and 2 (the opt-in keeper) are built; enabling the keeper is Daniel's; next is the deploy hold, ORB-25992 | claude |
 | [SQLite task store](./task-store-sqlite/1_overview.md) | ORB-28173: resolve access, confirmation and restore gaps; verify managed access | codex |
 
-### Shipped (44)
+### Shipped (45)
 
 | Feature | Next | Lead |
 | --- | --- | --- |
@@ -71,6 +70,7 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Review Gate](./review-gate/1_overview.md) | Remove the legacy selective fields after 2026-12-08 | codex |
 | [Run execution boundaries](./run-execution/1_overview.md) | Stop a cancelled run's shell child that ignores SIGTERM (ORB-40292). | codex |
 | [Scheduled Tasks](./scheduled-tasks/1_overview.md) | Consumer calendar and Schedule picker in orbit-office | claude |
+| [Standing Drain](./standing-drain/1_overview.md) | Enabling the keeper is Daniel's decision; the deploy hold (ORB-25992) is someday work | claude |
 | [Standing Residents](./standing-residents/1_overview.md) | — | claude |
 | [State Compatibility](./state-compatibility/1_overview.md) | — | claude |
 | [Task Artifacts](./task-artifacts/1_overview.md) | — | codex |
