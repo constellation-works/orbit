@@ -110,8 +110,9 @@ one transaction; a call still pending, or already settled differently, is refuse
 call that has an effect without a receipt is settled by the same command, which marks its row
 with the finding; a completed call with no such effect is refused. Steps go with their row when
 it is pruned, in the registry and the authority as soon as `orbit.db` holds neither the call's
-reservation nor its row, and a row whose call still has a step without its receipt is kept,
-an effect's until the operator's finding is on the row
+reservation nor its row. An audit prune keeps any row whose call still has a step without its
+receipt (an effect's until the operator's finding is on the row) and the one audit row that a
+standing plugin load refusal began with
 ([RB-01](../../runbooks/RB-01-audit-trail.md#audit-reservations)).
 A call brokered for an agent's run may carry the caller's key for it. The host claims the key
 with the call's reservation, in `audit_call_keys`, once per run and workspace, bound to the tool
@@ -288,7 +289,7 @@ The audit CLI exposes command rows through `orbit audit list`, `show`, `stats`, 
 
 The dashboard's policy-denials KPI and `orbit audit stats`'s "Denied governed operations" use the same capability/policy decision aggregate. Authorization decisions are canonical; invocation evidence is deduplicated by trace, scoped MCP call identity, or execution identity. Tool authorization decisions reference their wrapper’s dispatch execution ID; a versioned marker on current denied wrappers selects structured correlation. Older wrappers lack that marker and retain a message-based fallback until those historical rows expire. Other denied tool calls and v2 policy decisions remain countable.
 
-Lock-reservation contention, workspace-claim coordination, and owner-side settlement protocol refusals are excluded. Capability decisions about those surfaces still count. The CLI's additive `policy_denied_count` matches the KPI; its existing `denied_count` and `Denied:` count every denied row in scope, except that a refused tool call counts once: an authorization row is left out when the call its `dispatch_execution_id` names was itself recorded as denied. `total` still counts rows, so the three outcome counts can add up to less. Authorization rows without that id, written before the correlation existed, are still counted beside their call's row. No audit rows are removed. A standing plugin load refusal is one denied row, and `plugin_load_refusals` in the JSON (`Refused plugins:` in text) gives each refusal's start, last sighting, load count and end ([plugins design §4.4](../plugins/2_design.md#44-audit-and-provenance)); a `--tool` filter leaves them out. An audit prune deletes the refusals that ended before its cutoff and keeps standing ones. `/api/diagnostics/denials` continues listing all denied evidence; settlement refusals carry a distinct `claim_settlement_refusal` label, and lock contention retains its lock-conflict diagnostics.
+Lock-reservation contention, workspace-claim coordination, and owner-side settlement protocol refusals are excluded. Capability decisions about those surfaces still count. The CLI's additive `policy_denied_count` matches the KPI; its existing `denied_count` and `Denied:` count every denied row in scope, except that a refused tool call counts once: an authorization row is left out when the call its `dispatch_execution_id` names was itself recorded as denied. `total` still counts rows, so the three outcome counts can add up to less. Authorization rows without that id, written before the correlation existed, are still counted beside their call's row. No audit rows are removed. A standing plugin load refusal is one denied row, and `plugin_load_refusals` in the JSON (`Refused plugins:` in text) gives each refusal's start, last sighting, load count and end ([plugins design §4.4](../plugins/2_design.md#44-audit-and-provenance)); a `--tool` filter leaves them out. An audit prune keeps both a standing refusal and the audit row it began with; once a refusal has ended, its audit row goes under the usual retention and the refusal row goes once its end time is before the cutoff. `/api/diagnostics/denials` continues listing all denied evidence; settlement refusals carry a distinct `claim_settlement_refusal` label, and lock contention retains its lock-conflict diagnostics.
 
 The core audit app builds the denials report from SQLite audit rows and v2 envelopes. It uses structured fields for v2 evidence and falls back to parsing legacy SQLite messages when those rows lack denial details. Kind, profile, and agent filters apply to the evidence and its breakdowns. The policy-decision counts use only the requested time window.
 
@@ -498,5 +499,6 @@ Friction creation uses the shared `project_committed_friction` in `workflow/fric
 - [ORB-27044] — Redacted credential-shaped JSON property names alongside values in `redact_all_json_with_keys` for refusal-argument audit rows.
 - [ORB-28407] — Moved the command-line invocation audit row from the CLI guard into `orbit-core`'s invocation scope.
 - [ORB-37899] — Documented the model-free identity form and the always model-free workflow committer.
+- [ORB-40815] — Kept the audit row that a standing plugin load refusal began with across audit prunes until the refusal ends.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
