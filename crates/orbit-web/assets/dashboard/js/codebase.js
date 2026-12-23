@@ -811,14 +811,14 @@ function notesNode(model) {
   const regressions = section(data, "regressions");
   if (regressions.attribution === "sites") {
     const unsited = regressions.unsited || {};
-    lines.push([`Regressed counts a done task against a path only where one of its regression links records a site under it. ${plural(unsited.tasks, "regressed task")} (${plural(unsited.links, "link")}) have no recorded sites and are not attributed to paths.`]);
+    lines.push([`Regressed counts a done task against a path only where one of its regression links records a site under it. ${plural(unsited.tasks, "regressed task")} (${plural(unsited.links, "link")}) ${Number(unsited.tasks) === 1 ? "has" : "have"} no recorded sites and ${Number(unsited.tasks) === 1 ? "is" : "are"} not attributed to paths.`]);
   }
   const causes = causeTotals(data);
   // A kind whose distinct count an older payload omits is named without one.
   const infrastructure = causes.infrastructure === null ? "" : ` (${count(causes.infrastructure)})`;
   const manual = causes.manual === null ? "" : ` (${count(causes.manual)})`;
   let blocks = `Tasks blocked by infrastructure${infrastructure} and manual holds${manual} never count against paths.`;
-  if (causes.unclassified > 0) blocks += ` Neither do ${plural(causes.unclassified, "task")} with no recorded cause.`;
+  if (causes.unclassified > 0) blocks += ` Neither ${causes.unclassified === 1 ? "does" : "do"} ${plural(causes.unclassified, "task")} with no recorded cause.`;
   lines.push([blocks]);
   if (data.rollup === "crate") {
     lines.push(["At crate grouping nearly every crate clears the minimum, so most crates turn up under several signals. Group by file or directory to find hotspots."]);
