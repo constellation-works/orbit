@@ -118,6 +118,20 @@ Changing status or clearing the plan leaves the report active. It stays active u
 
 When the newest report on an unclaimed task cannot be read, settlement fails closed. It returns only the unreadability reason, with no `orbit task update` command.
 
+### A report that owes base CI
+
+An implementer owes a criterion to `required_checks` when the pull request's CI proves it, and to `base_ci` only when the criterion is about the merged commit itself. A `base_ci` entry carries a `base_ci` object that names its proof: `{"scope": "all"}`, or `{"scope": "tests", "platform": "linux", "tests": [...]}`. See [say which base CI proof a criterion owes](../config/11-review.md#say-which-base-ci-proof-a-criterion-owes).
+
+Orbit settles nothing on `base_ci`, with or without the object. Read base CI on the merge commit yourself, then decide.
+
+An older report has no object. For such a report, `orbit task settle-merged <task-id>` refuses with `scope_missing`. The refusal lists the runs on the merge commit that a push to the landing branch or a manual start produced, each with its result, and names the next command:
+
+- For an unclaimed `review` task, accept the shortfall with `orbit task update <task-id> --approve`.
+- For a stopped or revoked handoff, accept it with the `orbit task recover-claim` command the refusal prints.
+- For any other status, follow the route back to work that the refusal prints.
+
+If the runs do not show what the criterion asks for, leave the task open. When a workflow has no completed result, [start one for that commit](../development/hosted-ci.md#get-a-completed-result-for-a-chosen-agent-main-sha) and run `settle-merged` again. The clock's own pass records the hold but does not read base CI.
+
 ### Interrupted-completion check evidence and PR-close skips
 
 When an interrupted native completion settles an already-merged pull request, Orbit keeps all review, candidate, completion-hold, decision-request, and owed-check gates and verifies required checks against the exact merged head, base branch, merge commit, merge timestamp, and effective required-check policy (classic branch protection and active branch rulesets, including required app identity). When neither source requires a check and the forge flags none required, every check reported on the merged head is required, as landing judges it. A merged head that reports no check at all settles when it is the exact published head, as landing would merge it. A replaced or refreshed head that reports none has no passing proof and stays held. If a check reported under an empty policy, or any check flagged required by the forge, has a missing or blank name, the required-check policy cannot be verified and settlement refuses (fails closed). Any required check left unreported by the head rollup also keeps settlement refused.

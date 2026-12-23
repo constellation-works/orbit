@@ -7,6 +7,7 @@ use orbit_types::task::{
 use orbit_types::workflow::handoff::ExternalMergeSettlementEvidence;
 use orbit_types::workflow::{ObservedEvidence, UNMET_CRITERIA_MET_BY_PIPELINE_EVENT};
 
+use super::base_ci_scope::explain_missing_scope;
 use super::candidate::{Candidate, DeliveryLanding, RevokedHandoff};
 use super::candidate::{
     SettlementStage, delivery_target_branch, merged_evidence, proven_while_held,
@@ -101,8 +102,15 @@ pub(super) fn write_settlement_as(
     actor: Option<&str>,
     pre_merge: &[HeadObservedEvidence],
 ) -> Result<ExternalMergeSettlement, OrbitError> {
-    write_settlement_as_checked(rt, candidate, landing, actor, pre_merge)
-        .map_err(SweepMergeError::into_error)
+    write_settlement_as_checked(rt, candidate, landing, actor, pre_merge).map_err(|error| {
+        explain_missing_scope(
+            rt,
+            &candidate.task.id,
+            candidate.revoked.as_ref(),
+            &landing.merged,
+            error,
+        )
+    })
 }
 
 fn write_settlement_as_checked(
@@ -365,7 +373,7 @@ pub(super) fn write_external_merge_settlement_as(
     pre_merge: &[HeadObservedEvidence],
 ) -> Result<ExternalMergeSettlement, OrbitError> {
     write_external_merge_settlement_checked(rt, observed, landing, actor, source, pre_merge)
-        .map_err(SweepMergeError::into_error)
+        .map_err(|error| explain_missing_scope(rt, &observed.id, None, landing, error))
 }
 
 fn write_external_merge_settlement_checked(

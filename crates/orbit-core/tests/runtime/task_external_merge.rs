@@ -4,6 +4,8 @@
 //! the store's guards decide.
 
 mod auto_landing;
+#[cfg(unix)]
+mod base_ci_run;
 mod close_refusal;
 mod landing_stop;
 mod manual_link;

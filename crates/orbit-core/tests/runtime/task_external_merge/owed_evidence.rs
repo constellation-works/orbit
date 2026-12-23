@@ -8,7 +8,9 @@
 //! made fails, a retry settles that same merge with the check evidence the
 //! landing recorded, and never merges again.
 
+use orbit_core::runtime::task_pr_forge::BaseCiRun;
 use orbit_types::task::TaskHistoryEntry;
+use orbit_types::workflow::handoff::TaskHandoff;
 use orbit_types::workflow::{
     UNMET_CRITERIA_HELD_EVENT, UNMET_CRITERIA_MET_BY_PIPELINE_EVENT, UnmetCriteriaReport,
 };
@@ -36,8 +38,142 @@ crate::scenario_table!(
     land_binds_settlement_and_check_evidence_to_the_merged_pr_head,
     land_holds_when_merged_pr_identity_disagrees_with_checked_head,
     a_retry_settles_a_native_merge_whose_first_settlement_read_failed,
-    inconclusive_required_checks_do_not_prove_a_native_merge
+    inconclusive_required_checks_do_not_prove_a_native_merge,
+    an_older_report_owing_base_ci_answers_scope_missing_with_the_runs_found,
+    the_owner_refuses_a_claimed_handoff_whose_base_ci_proof_is_faulty
 );
+
+pub(super) fn base_ci_run(workflow: &str, run_id: u64, result: &str) -> BaseCiRun {
+    BaseCiRun {
+        workflow: workflow.into(),
+        run_id,
+        attempt: Some(1),
+        event: "push".into(),
+        result: result.into(),
+    }
+}
+
+/// Green base CI settles neither an older report nor one that names its proof.
+/// Only the older one lacks a scope to name, and only the operator's command
+/// reads base CI.
+fn an_older_report_owing_base_ci_answers_scope_missing_with_the_runs_found() {
+    for (number, proof) in [(731, None), (732, Some(json!({"scope": "all"})))] {
+        let older = proof.is_none();
+        let fx = Fixture::new();
+        let task = fx.add_task("Owed to base CI", TaskStatus::Review, &[number]);
+        fx.merge(number, &task, BOT, &fx.base.clone());
+        auto_landing::delivery_run(&fx, &task, "done", JobRunState::Success, None);
+        let mut entry = json!({"criterion": 3, "status": "partial", "reason": "the Linux suite",
+                               "owed_to": "base_ci"});
+        if let Some(proof) = proof {
+            entry["base_ci"] = proof;
+        }
+        fx.report_unmet_criteria(
+            &task,
+            &json!({"run_id": "jrun-impl", "criteria": [entry]}).to_string(),
+        );
+        fx.forge.0.lock().unwrap().base_ci = vec![
+            base_ci_run("CI", 41, "success"),
+            base_ci_run("macOS", 42, "success"),
+        ];
+
+        assert!(fx.settle_all().is_empty(), "older={older}");
+        assert!(fx.forge.0.lock().unwrap().base_ci_reads.is_empty());
+
+        let error = fx.settle_err(&task, "green base CI settles nothing");
+        assert!(error.contains("criterion 3 partial"), "{error}");
+        let reads = fx.forge.0.lock().unwrap().base_ci_reads.clone();
+        if older {
+            let [(commit, branch)] = reads.as_slice() else {
+                panic!("one base CI read: {reads:?}");
+            };
+            assert_eq!(branch, &fx.base);
+            has_all(
+                &error,
+                &[
+                    "scope_missing: the report owes criterion 3 to base_ci",
+                    &format!("Base CI on {commit}: CI success (run 41 attempt 1, push)"),
+                    "macOS success (run 42 attempt 1, push)",
+                    &format!("`orbit task update {task} --approve`"),
+                ],
+                "older report",
+            );
+        } else {
+            assert!(!error.contains("scope_missing"), "{error}");
+            assert!(reads.is_empty(), "{reads:?}");
+        }
+        fx.assert_status(&task, TaskStatus::Review, "held");
+        assert!(met_entries(&fx, &task).is_empty());
+
+        task::approve_task(&fx.runtime, &task, None, None).expect("the named command accepts it");
+        fx.assert_done(&task, "approved");
+    }
+}
+
+fn the_owner_refuses_a_claimed_handoff_whose_base_ci_proof_is_faulty() {
+    let tests = |tests: Value| json!({"scope": "tests", "platform": "linux", "tests": tests});
+    let faults = [
+        ("base_ci", None, "without saying which proof"),
+        ("merged", Some(json!({"scope": "all"})), "remove `base_ci`"),
+        ("base_ci", Some(tests(json!([]))), "at least one exact"),
+        (
+            "base_ci",
+            Some(tests(json!(["mod::test"]))),
+            "at least one exact",
+        ),
+        (
+            "base_ci",
+            Some(tests(json!(["orbit-core::runtime mod::test"]))),
+            "no acceptance criterion names",
+        ),
+        ("base_ci", Some(json!({"scope": "all"})), ""),
+    ];
+    let fx = Fixture::new();
+    let (task, claim_id, worker) = fx.bound_claim(4990, LANDING, false);
+    let handoff = fx.handoff_obj(
+        &task,
+        &claim_id,
+        4990,
+        (rev("a", "b"), rev("c", "d")),
+        HandoffDelivery::PullRequest { number: 4990 },
+        "Outcome: success",
+    );
+    let worker = worker.with_handoff_observation(obs(&handoff.candidate, vec![], None));
+    let wire = |owed_to: &str, proof: Option<Value>| {
+        let mut entry =
+            json!({"criterion": 1, "status": "partial", "reason": "x", "owed_to": owed_to});
+        if let Some(proof) = proof {
+            entry["base_ci"] = proof;
+        }
+        let mut wire = serde_json::to_value(&handoff).unwrap();
+        wire["unmet_criteria"] = json!([entry]);
+        serde_json::from_value::<TaskHandoff>(wire)
+    };
+
+    // A platform without per-test results does not decode as a handoff.
+    let macos = json!({"scope": "tests", "platform": "macos", "tests": ["a b"]});
+    let error = wire("base_ci", Some(macos)).unwrap_err().to_string();
+    assert!(error.contains("expected `linux`"), "{error}");
+
+    for (index, (owed_to, proof, refusal)) in faults.into_iter().enumerate() {
+        let accept = ClaimMutation::AcceptHandoff(wire(owed_to, proof).unwrap());
+        let result = mutate(&fx, &worker, &format!("handoff-{index}"), accept);
+        if refusal.is_empty() {
+            result.expect("a stated proof is accepted");
+            fx.assert_status(&task, TaskStatus::Review, "accepted");
+        } else {
+            let error = result.map(|_| ()).expect_err(refusal).to_string();
+            assert!(error.contains(refusal), "{refusal}: {error}");
+            fx.assert_status(&task, TaskStatus::InProgress, refusal);
+        }
+    }
+    let history = task::get_task_history(fx.runtime.stored(), &task).unwrap();
+    let report = UnmetCriteriaReport::current(&history).unwrap().unwrap();
+    assert_eq!(
+        serde_json::to_value(&report.criteria[0]).unwrap()["base_ci"],
+        json!({"scope": "all"})
+    );
+}
 
 fn land_requires_exact_head_coverage_for_each_bubblewrap_criterion() {
     let first = "orbit-core::runtime boundary::first";

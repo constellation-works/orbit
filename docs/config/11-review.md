@@ -561,7 +561,7 @@ Retrying the same `--complete` run or owner landing re-decides the rules, so it 
 
 ### How the hold is recorded
 
-The implementer names each such criterion in its handoff's `unmet_criteria`, as `[{"criterion": N, "status": "unmet"|"partial", "reason": ...}]`, optionally adding `"owed_to": "required_checks"|"bubblewrap_tests"|"merged"|"base_ci"` on a `partial` entry. The implement step records the list on the task as an `unmet_criteria_reported` history entry.
+The implementer names each such criterion in its handoff's `unmet_criteria`, as `[{"criterion": N, "status": "unmet"|"partial", "reason": ...}]`, optionally adding `"owed_to": "required_checks"|"bubblewrap_tests"|"merged"|"base_ci"` on a `partial` entry. An entry owed to `base_ci` also [says which proof it needs](#say-which-base-ci-proof-a-criterion-owes). The implement step records the list on the task as an `unmet_criteria_reported` history entry.
 
 When completion runs on a route that does not discharge every reported criterion — or when the newest report cannot be read — the task stays in `review` and is not completed, and its dependents stay ineligible:
 
@@ -619,6 +619,32 @@ For `bubblewrap_tests`, give the exact nextest identities in the criterion's `bu
 When the completing or landing step observed that evidence on the landed head, it records the criterion met in an `unmet_criteria_met_by_pipeline` history entry. The `pr_complete` step output lists the task in `criteria_met_by_pipeline_task_ids`. The hold then names only the criteria left; when none are left, no `unmet_criteria_held` entry is written, and the task reaches `done` unless an independent hold still applies (outstanding post-deploy criteria, a matching `completion.hold` rule, or unapplied mutation proposals / non-local resolves on settlement).
 
 A partial without `owed_to`, a partial whose evidence was not observed or could not be read, or an unreadable newest report holds as above. No step observes `base_ci` yet, so such a criterion always holds.
+
+#### Say which base CI proof a criterion owes
+
+Choose the kind by what proves the criterion:
+
+- **`required_checks`** when the pull request's CI will prove it. That includes a suite that also fails locally on the unmodified base, and a platform the worker does not have.
+- **`base_ci`** only when the criterion is about the merged commit itself.
+
+A handoff that owes `base_ci` must carry a `base_ci` object with one of two scopes:
+
+```json
+{"criterion": 4, "status": "partial", "reason": "...", "owed_to": "base_ci",
+ "base_ci": {"scope": "all"}}
+
+{"criterion": 2, "status": "partial", "reason": "...", "owed_to": "base_ci",
+ "base_ci": {"scope": "tests", "platform": "linux", "tests": ["binary-id module::test"]}}
+```
+
+The implement step refuses the handoff, so the implementer can correct it, in these cases. The owner repeats the checks when it accepts a claimed handoff.
+
+- The object is missing, or it appears with another kind.
+- `tests` is empty, or an entry is not an exact nextest identity.
+- `platform` is not `linux`. No other platform publishes per-test results.
+- A named test's path does not appear in the task's acceptance criteria.
+
+A report stored before this object existed stays readable and holds the task, even when all of base CI is green. Orbit does not guess the scope from its reason text. `orbit task settle-merged <id>` answers `scope_missing`, lists the base CI runs it found on the merge commit, and names the command that accepts the shortfall. See [settling a merged delivery](../runbooks/RB-33-settle-merged-delivery-prs.md#a-report-that-owes-base-ci).
 
 ### Release a task held on unmet criteria
 

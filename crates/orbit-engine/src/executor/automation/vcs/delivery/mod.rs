@@ -53,6 +53,6 @@ pub(in crate::executor::automation) use promote::pr_promote;
 pub(crate) use recovery::{CompletionRecoveryChecks, completion_recovery_checks};
 pub(in crate::executor::automation::vcs) use review_retry::{ReviewCiRetryStep, recover_review_ci};
 pub(crate) use unmet_criteria::{
-    record_implementer_unmet_criteria, record_met_by_pipeline, record_unmet_criteria_hold,
-    unmet_criteria_settlement,
+    check_named_base_ci_tests, record_implementer_unmet_criteria, record_met_by_pipeline,
+    record_unmet_criteria_hold, unmet_criteria_settlement,
 };

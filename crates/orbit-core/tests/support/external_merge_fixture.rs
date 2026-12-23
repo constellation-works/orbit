@@ -14,8 +14,8 @@ use orbit_core::app::task::TaskAddParams;
 use orbit_core::app::task::{self, ExternalMergeSettlement};
 use orbit_core::runtime::Run;
 use orbit_core::runtime::task_pr_forge::{
-    ForgeMergeBase, ForgePullRequest, LeasePullRequest, MergedPullRequest, PullRequestBlockers,
-    PullRequestIdentity, PullRequestMergeOutcome, TaskPrForge,
+    BaseCiRun, ForgeMergeBase, ForgePullRequest, LeasePullRequest, MergedPullRequest,
+    PullRequestBlockers, PullRequestIdentity, PullRequestMergeOutcome, TaskPrForge,
 };
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
@@ -121,6 +121,9 @@ pub(crate) struct ForgeState {
     pub(crate) inconclusive_checks: Vec<String>,
     pub(crate) requires_status_checks: Option<bool>,
     pub(crate) coverage: Option<(String, Vec<String>)>,
+    /// The base CI runs the forge lists, and each commit and branch asked for.
+    pub(crate) base_ci: Vec<BaseCiRun>,
+    pub(crate) base_ci_reads: Vec<(String, String)>,
     /// Required checks the scripted head reports as pending, and per-read overrides.
     pub(crate) pending_checks: Vec<String>,
     pub(crate) pending_check_answers: VecDeque<Vec<String>>,
@@ -341,6 +344,19 @@ impl FakeForge {
 }
 
 impl TaskPrForge for FakeForge {
+    fn base_ci_runs(
+        &self,
+        _: &Path,
+        merge_commit: &str,
+        landing_branch: &str,
+    ) -> Result<Option<Vec<BaseCiRun>>, OrbitError> {
+        let mut state = self.0.lock().unwrap();
+        state
+            .base_ci_reads
+            .push((merge_commit.into(), landing_branch.into()));
+        Ok(Some(state.base_ci.clone()))
+    }
+
     fn hosted_bubblewrap_tests(
         &self,
         _: &Path,
