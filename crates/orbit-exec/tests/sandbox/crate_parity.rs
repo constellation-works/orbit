@@ -81,6 +81,9 @@ fn a_policy_glob_reads_the_same_in_orbit_and_in_the_crate() {
         let orbit = compile_glob_regex(rule).expect("Orbit compiles the rule");
         let glob = Glob::new(rule).expect("the crate compiles the rule");
         assert_eq!(glob.pattern(), orbit.as_str(), "{rule:?}");
+        // A rule body is the same with the `!` of an exclusion before it.
+        let exclusion = Glob::new(&format!("!{rule}")).expect("the crate compiles the exclusion");
+        assert_eq!(exclusion.pattern(), orbit.as_str(), "!{rule:?}");
         // The pattern text leaves out the case and newline flags.
         for path in &paths {
             assert_eq!(

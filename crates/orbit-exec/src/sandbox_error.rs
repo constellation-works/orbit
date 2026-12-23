@@ -7,7 +7,8 @@ use std::error::Error as _;
 /// The Orbit error for a confinement that could not be compiled or applied.
 ///
 /// The crate's own sentence leaves the operating-system cause on `source`;
-/// Orbit's errors are text, so it is written behind that sentence here.
+/// Orbit's errors are text, so it is written behind that sentence here. Every
+/// variant is named: a new one in a later version must be placed by hand.
 pub(crate) fn sandbox_error(error: Error) -> OrbitError {
     let message = message(&error);
     match error {
@@ -15,9 +16,35 @@ pub(crate) fn sandbox_error(error: Error) -> OrbitError {
         Error::Kernel { .. }
         | Error::AddRule { .. }
         | Error::Unsupported { .. }
-        | Error::UnconfinedWrite { .. } => OrbitError::PolicyDenied(message),
-        Error::Escaped { .. } => OrbitError::Execution(message),
-        _ => OrbitError::InvalidInput(message),
+        | Error::UnconfinedWrite { .. }
+        | Error::NotLinux { .. } => OrbitError::PolicyDenied(message),
+        Error::Escaped { .. } | Error::Unexpanded { .. } => OrbitError::Execution(message),
+        Error::Glob { .. }
+        | Error::NoAncestor { .. }
+        | Error::Unresolved { .. }
+        | Error::Nul { .. }
+        | Error::Relative { .. }
+        | Error::Link { .. }
+        | Error::NotDirectory { .. }
+        | Error::Moved { .. }
+        | Error::Parent { .. }
+        | Error::SocketPath { .. }
+        | Error::Anchor { .. }
+        | Error::Limits { .. }
+        | Error::Scope { .. }
+        | Error::NotText { .. }
+        | Error::Wrapper { .. }
+        | Error::Untrusted { .. }
+        | Error::HostRoot { .. }
+        | Error::Deny { .. }
+        | Error::NoMount { .. }
+        | Error::Mask { .. }
+        | Error::Git { .. }
+        | Error::Descriptor { .. }
+        | Error::NoBind { .. }
+        | Error::Changed { .. }
+        | Error::WritePath { .. }
+        | Error::RenderOnly => OrbitError::InvalidInput(message),
     }
 }
 
