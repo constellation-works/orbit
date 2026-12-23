@@ -48,9 +48,27 @@ fn workspace_layout_newer_than_binary_refuses_to_open() {
 }
 
 /// The global root is not a workspace: a listing run outside one must neither
-/// refuse nor migrate an old layout stamp left there.
+/// refuse nor migrate a layout stamp left there, whether it is old, newer than
+/// this binary, or unreadable.
 #[test]
 fn host_reads_outside_a_workspace_leave_an_old_global_layout_alone() {
+    assert_host_reads_leave_global_stamp("3\n");
+}
+
+#[test]
+fn host_reads_outside_a_workspace_leave_a_newer_global_layout_alone() {
+    assert_host_reads_leave_global_stamp("99\n");
+}
+
+#[test]
+fn host_reads_outside_a_workspace_leave_a_corrupt_global_layout_alone() {
+    assert_host_reads_leave_global_stamp("not a version\n");
+}
+
+/// Runs host reads outside any workspace against a global root whose layout
+/// stamp is `stamp`, then asserts that stamp and the global authority files
+/// are unchanged.
+fn assert_host_reads_leave_global_stamp(stamp: &str) {
     let temp =
         tempfile::tempdir_in(orbit_common::test_env::unenclosed_temp_dir()).expect("tempdir");
     let home = temp.path().join("home");
@@ -103,7 +121,7 @@ fn host_reads_outside_a_workspace_leave_an_old_global_layout_alone() {
     let state = global_root.join("state");
     fs::create_dir_all(&state).expect("global state dir");
     let marker = state.join("layout.version");
-    fs::write(&marker, "3\n").expect("stamp an old layout");
+    fs::write(&marker, stamp).expect("stamp the global layout");
     let authority_files = [
         "generation-authority.json",
         "generation-authorities.json",
@@ -130,7 +148,7 @@ fn host_reads_outside_a_workspace_leave_an_old_global_layout_alone() {
         orbit(cwd, &["--root", root, "workspace", "list", "--json"]);
     }
 
-    assert_eq!(fs::read_to_string(&marker).expect("marker"), "3\n");
+    assert_eq!(fs::read_to_string(&marker).expect("marker"), stamp);
     assert_eq!(read_authority_files(), authority_before);
 }
 
