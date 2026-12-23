@@ -41,10 +41,18 @@ impl LexicalIndex {
     }
 
     /// Open an existing index without creating or migrating it. Missing or
-    /// access-refused storage is unavailable rather than a startup failure.
+    /// access-refused storage, and a database that predates the current
+    /// tables, are unavailable rather than a startup failure.
     pub fn open_read_only(path: &Path) -> Result<Self, OrbitError> {
-        match LexicalStore::open_read_only(path) {
-            Ok(store) => Ok(Self::Ready(store)),
+        let opened =
+            LexicalStore::open_read_only(path).and_then(|store| Ok((store.has_schema()?, store)));
+        match opened {
+            Ok((true, store)) => Ok(Self::Ready(store)),
+            Ok((false, _)) => Ok(Self::Unavailable(format!(
+                "search index '{}' is unavailable: it has not been migrated to the current \
+                 layout; run `orbit search reindex` where the state directory is writable",
+                path.display()
+            ))),
             Err(error) if error.is_readonly_or_access_failure() || !path.exists() => {
                 Ok(Self::Unavailable(unavailable_reason(path, &error)))
             }

@@ -26,7 +26,9 @@ Task search ranks indexed title, description, acceptance criteria, plan, and
 execution summary chunks with SQLite FTS5 BM25. Query words need not be adjacent:
 `"scheduler retry"` ranks chunks containing both terms first. When fewer than
 `limit` full matches survive filtering, any-term matches fill the remaining
-slots, ordered by matched-term count in the best chunk, then BM25.
+slots, ordered by matched-term count in the best chunk, then BM25. This any-term
+pass accepts at most 32,000 words; a longer query that needs it is refused with
+an `invalid_input` error.
 
 These hits
 carry `matched_by: ["partial", "terms:1/2"]`, also shown in the CLI MATCH column.

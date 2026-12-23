@@ -627,6 +627,100 @@ fn one_search_takes_the_task_commit_lock_once() {
     );
 }
 
+/// A pasted description is a long query. The any-term pass must answer it
+/// rather than exceed SQLite's expression depth.
+fn long_query_returns_partial_matches() {
+    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let runtime = orbit_core::composition::from_roots(
+        &root.path().join("global"),
+        &root.path().join("repo/.orbit"),
+    )
+    .unwrap();
+    let id = task::add_task(
+        &runtime,
+        TaskAddParams {
+            title: "cobalt routing observatory".into(),
+            description: "Search fixture".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .id;
+    let query = format!("cobalt {}", words("absent", 0..1_100));
+    let results = search_tasks(&runtime, &query);
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].0, id);
+    assert_eq!(results[0].1.as_ref().unwrap(), &["partial", "terms:1/1101"]);
+}
+
+/// Chunks end at paragraph breaks and after 256 words, but a literal match
+/// that crosses such a boundary is still a full substring match.
+fn covered_search_matches_across_chunk_boundaries() {
+    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let runtime = orbit_core::composition::from_roots(
+        &root.path().join("global"),
+        &root.path().join("repo/.orbit"),
+    )
+    .unwrap();
+    let add = |title: &str, description: String| {
+        task::add_task(
+            &runtime,
+            TaskAddParams {
+                title: title.into(),
+                description,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .id
+    };
+    let paragraphs = add(
+        "two paragraphs",
+        format!("{}\n\n{}", words("a", 0..200), words("b", 0..200)),
+    );
+    let long = add("one long paragraph", words("c", 0..400));
+    // The second chunk of the long paragraph starts at word 224 and the first
+    // ends at word 255, so neither holds words 220 through 266.
+    for (query, id) in [
+        ("a198 a199\n\nb0 b1".to_string(), &paragraphs),
+        (words("c", 220..267), &long),
+    ] {
+        let results = search_tasks(&runtime, &query);
+        assert_eq!(results.first(), Some(&(id.clone(), None)), "{query:?}");
+    }
+    // Every word present, but not contiguously: no full match.
+    assert!(
+        search_tasks(&runtime, "a199 b1")
+            .iter()
+            .all(|(_, matched_by)| matched_by.is_some())
+    );
+}
+
+fn words(prefix: &str, range: std::ops::Range<usize>) -> String {
+    range
+        .map(|index| format!("{prefix}{index}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The ids and match labels of a default ten-hit task search.
+fn search_tasks(runtime: &Run, query: &str) -> Vec<(String, Option<Vec<String>>)> {
+    orbit_core::app::search::global_search(
+        runtime,
+        GlobalSearchParams {
+            query: Some(query.into()),
+            kind: GlobalSearchKind::Task,
+            limit: 10,
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .results
+    .into_iter()
+    .map(|hit| (hit.id.unwrap(), hit.matched_by))
+    .collect()
+}
+
 // Related boundary scenarios share the isolated table fixture.
 crate::scenario_table!(
     friction_search_and_listing_bound_store_reads_scenarios,
@@ -639,5 +733,7 @@ crate::scenario_table!(
     full_search_page_skips_any_term_scan,
     rejecting_filter_does_not_page_the_any_term_match_set,
     one_search_takes_the_task_commit_lock_once,
-    covered_search_preserves_unicode_and_raw_whitespace_substrings
+    covered_search_preserves_unicode_and_raw_whitespace_substrings,
+    long_query_returns_partial_matches,
+    covered_search_matches_across_chunk_boundaries
 );
