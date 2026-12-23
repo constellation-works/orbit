@@ -3853,7 +3853,7 @@
     "parameters": [
       {
         "name": "repilot",
-        "description": "Repilot.",
+        "description": "Request one new pilot after the update (operator only).",
         "param_type": "boolean",
         "required": false
       },
@@ -3895,7 +3895,7 @@
       },
       {
         "name": "accept_shortfall",
-        "description": "Resident: partial criteria.",
+        "description": "Resident only: accept held partial criteria as [{criterion, reason, follow_up (task ID or none), follow_up_reason}].",
         "param_type": "object_array",
         "required": false
       },
@@ -4073,7 +4073,7 @@
       },
       {
         "name": "context_files",
-        "description": "Selectors (empty clears).",
+        "description": "Replaces the whole list; resend existing selectors to keep them. Empty clears.",
         "param_type": "string_list",
         "required": false
       },
@@ -4097,7 +4097,7 @@
       },
       {
         "name": "request_id",
-        "description": "Use guarded update: 'verdict','complete','comment','status'; no ordinary update.",
+        "description": "Optional retry-safe id for a guarded update ('verdict', 'complete', 'comment', 'status'); needs expected_revision. Omit for an ordinary update.",
         "param_type": "string",
         "required": false
       },
@@ -4121,7 +4121,7 @@
       },
       {
         "name": "delivery_pr",
-        "description": "Operator: manual PR, with delivery_head and no spec or run edit.",
+        "description": "Operator only: link a hand-opened PR as the delivery; needs delivery_head, and no description, criteria, run or artifact edit.",
         "param_type": "integer",
         "required": false
       },

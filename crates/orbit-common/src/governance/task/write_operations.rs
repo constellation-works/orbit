@@ -464,7 +464,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
             both(
                 "repilot",
                 ParamType::Switch,
-                "Repilot.",
+                "Request one new pilot after the update (operator only).",
                 CliArgKind::flag("repilot"),
                 "Request one new pilot after updating (operator only)",
             ),
@@ -507,7 +507,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
             mcp_only(
                 "accept_shortfall",
                 ParamType::Array,
-                "Resident: partial criteria.",
+                "Resident only: accept held partial criteria as [{criterion, reason, follow_up (task ID or none), follow_up_reason}].",
             ),
             mcp_only(
                 "archive_superseded",
@@ -685,7 +685,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
             path(preserve_empty(both(
                 "context_files",
                 ParamType::StringList,
-                "Selectors (empty clears).",
+                "Replaces the whole list; resend existing selectors to keep them. Empty clears.",
                 flag_with_delimiter("context", &["context-files"], None),
                 "Replace the whole context selector list; to extend, resend existing ones too (empty string clears)",
             ))),
@@ -702,7 +702,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
             mcp_only(
                 "request_id",
                 ParamType::String,
-                "Use guarded update: 'verdict','complete','comment','status'; no ordinary update.",
+                "Optional retry-safe id for a guarded update ('verdict', 'complete', 'comment', 'status'); needs expected_revision. Omit for an ordinary update.",
             ),
             mcp_only("expected_revision", ParamType::String, "Revision."),
             // The schema-extension table replaces the advertised shape.
@@ -742,7 +742,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
             both(
                 "delivery_pr",
                 ParamType::Integer,
-                "Operator: manual PR, with delivery_head and no spec or run edit.",
+                "Operator only: link a hand-opened PR as the delivery; needs delivery_head, and no description, criteria, run or artifact edit.",
                 flag_named("delivery-pr", "NUMBER"),
                 "Link the pull request opened by hand as this task's delivery (operator only); needs `--delivery-head`\n\nThe link records the task's description, acceptance criteria and run as they stand, so this update cannot also set those or attach artifacts. Change them in an update first, then link in a second one.",
             ),
