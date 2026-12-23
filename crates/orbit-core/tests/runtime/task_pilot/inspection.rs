@@ -73,7 +73,7 @@ fn fetches(trace: &Path) -> usize {
 }
 
 fn routine_status_reads_cached_refs_while_clock_sweep_fetches() {
-    let workspace = Workspace::new();
+    let mut workspace = Workspace::new();
     workspace.install_pilot_job();
     let task = workspace.task("inspection candidate");
     let routines = workspace.runtime.base().shared_root().join("routines");
@@ -98,6 +98,7 @@ fn routine_status_reads_cached_refs_while_clock_sweep_fetches() {
         .join("git-trace.jsonl");
     let _env =
         orbit_common::test_env::scoped([("GIT_TRACE2_EVENT", Some(trace.to_str().unwrap()))]);
+    workspace.runtime = with_current_env(&workspace.runtime);
     let mut samples = Vec::new();
     let mut cached = None;
     for _ in 0..5 {

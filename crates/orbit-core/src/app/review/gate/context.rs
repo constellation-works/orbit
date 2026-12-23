@@ -171,12 +171,9 @@ impl GateContext {
             Some(claim_id) => claim_id.clone(),
             None => lineage_root(runtime.host(), &run_id)?,
         };
-        let repository = Source::new(
-            &runtime.base().paths().repo_root,
-            runtime.base().environment().delivery_environment(),
-        )
-        .repository()
-        .map_err(automation_error)?;
+        let repository = Source::new(&runtime.base().paths().repo_root, runtime.base().env())
+            .repository()
+            .map_err(automation_error)?;
         Ok(Self {
             env: runtime.base().env().clone(),
             run_id,

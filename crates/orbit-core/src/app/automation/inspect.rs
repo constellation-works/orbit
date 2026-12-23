@@ -146,10 +146,7 @@ struct Inspection<'a> {
 pub fn unresolvable_delivery_branches(
     runtime: &Host,
 ) -> Result<Vec<UnresolvableBranch>, OrbitError> {
-    let source = Source::new(
-        &runtime.base().paths().repo_root,
-        runtime.base().environment().delivery_environment(),
-    );
+    let source = Source::new(&runtime.base().paths().repo_root, runtime.base().env());
     let mut unresolvable = Vec::new();
     for definition in AutomationAutoTask(runtime).listed_auto_task_definitions()? {
         let AutoTaskSchedule::Deliveries {
@@ -457,12 +454,9 @@ fn inspect(
                     Some(cache) => Source::read_only_with_cache(
                         &runtime.base().paths().repo_root,
                         cache,
-                        runtime.base().environment().delivery_environment(),
+                        runtime.base().env(),
                     ),
-                    None => Source::new(
-                        &runtime.base().paths().repo_root,
-                        runtime.base().environment().delivery_environment(),
-                    ),
+                    None => Source::new(&runtime.base().paths().repo_root, runtime.base().env()),
                 },
                 &trigger.branch,
             )
@@ -509,13 +503,10 @@ fn adoption_refusals(
     let repository = if state.branch == trigger.branch {
         // Adoption is judged from the checkout, and `auto-task show` must not
         // fetch. A branch that does not resolve keeps the recorded repository.
-        Source::new(
-            &runtime.paths().repo_root,
-            runtime.environment().delivery_environment(),
-        )
-        .local_head(&trigger.branch)
-        .map(|(repository, _)| repository)
-        .unwrap_or_else(|_| state.repository.clone())
+        Source::new(&runtime.paths().repo_root, runtime.env())
+            .local_head(&trigger.branch)
+            .map(|(repository, _)| repository)
+            .unwrap_or_else(|_| state.repository.clone())
     } else {
         state.repository.clone()
     };

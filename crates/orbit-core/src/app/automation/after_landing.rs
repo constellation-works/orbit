@@ -489,10 +489,7 @@ pub(crate) fn after_landing_health(
     }
 
     health.branch_error = inspect::branch_unavailable(
-        &Source::new(
-            &runtime.base().paths().repo_root,
-            runtime.base().environment().delivery_environment(),
-        ),
+        &Source::new(&runtime.base().paths().repo_root, runtime.base().env()),
         &declared.branch,
     );
     if let Some(error) = &health.branch_error {
@@ -683,7 +680,7 @@ pub(crate) fn after_landing_health(
             .as_ref()
             .map(|state| state.observed.commit.as_str()),
         now,
-        runtime.base().environment().delivery_environment(),
+        runtime.base().env(),
     )?;
 
     Ok(Some(health))

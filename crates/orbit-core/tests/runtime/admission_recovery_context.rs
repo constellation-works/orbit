@@ -95,6 +95,7 @@ fn recovery_ls_remote_probe_runs_with_the_repository_git_environment() {
         f.runtime
             .base()
             .environment()
+            .execution()
             .delivery_environment()
             .var("GIT_SSH_COMMAND")
             .is_none()

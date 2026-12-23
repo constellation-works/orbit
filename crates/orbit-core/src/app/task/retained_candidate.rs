@@ -3,6 +3,8 @@
 //! blocked-task backstop names it to its agent and in every escalation; it
 //! only ever reads it.
 
+use orbit_common::Env;
+use orbit_common::fs::git::sanitized_git_command;
 use orbit_common::process::output_capture::OUTPUT_TRUNCATED_MARKER;
 use orbit_common::process::run_bounded_capped;
 use orbit_common::process::supervisor::{
@@ -276,7 +278,7 @@ pub(crate) fn retained_candidate(
     };
     let mut omitted_paths = 0;
     let mut changed_paths_truncated = false;
-    let changed_paths = changed_paths(&path).map(|listing| {
+    let changed_paths = changed_paths(rt.base().env(), &path).map(|listing| {
         changed_paths_truncated = listing.truncated;
         omitted_paths = listing.paths.len().saturating_sub(MAX_CANDIDATE_PATHS);
         let mut paths = listing.paths;
@@ -305,12 +307,13 @@ pub(crate) fn retained_patch(rt: &Base, run: &JobRun) -> Result<Option<RetainedP
     // checkouts, so even a seemingly clean gitlink cannot be proved unchanged.
     // The listing covers every tracked path, so it is scanned as it streams
     // rather than captured under the status limit.
-    if let Some(path) = first_git_link(&worktree)? {
+    if let Some(path) = first_git_link(rt.env(), &worktree)? {
         return Err(format!(
             "the retained checkout contains Git link (submodule) {path}; its nested state cannot be verified without entering it, so its edits cannot be adopted exactly. Reconcile the retained checkout manually"
         ));
     }
     let (status, truncated) = read_only_git(
+        rt.env(),
         &worktree,
         &["status", "--porcelain=v1", "-z", "--untracked-files=all"],
         candidate_status_limit(),
@@ -340,9 +343,10 @@ pub(crate) fn retained_patch(rt: &Base, run: &JobRun) -> Result<Option<RetainedP
     if changed.is_empty() {
         return Ok(None);
     }
-    let (head, _) = read_only_git(&worktree, &["rev-parse", "--verify", "HEAD"], 256)?;
+    let (head, _) = read_only_git(rt.env(), &worktree, &["rev-parse", "--verify", "HEAD"], 256)?;
     let head = String::from_utf8_lossy(&head).trim().to_string();
     let (bytes, truncated) = read_only_git(
+        rt.env(),
         &worktree,
         &[
             "diff",
@@ -366,6 +370,7 @@ pub(crate) fn retained_patch(rt: &Base, run: &JobRun) -> Result<Option<RetainedP
     // gitlink that status still lists. A patch that skips a listed path
     // would carry that path only by name; refuse instead.
     let (diffed, diffed_truncated) = read_only_git(
+        rt.env(),
         &worktree,
         &["diff", "--name-only", "-z", "--no-renames", "HEAD", "--"],
         candidate_status_limit(),
@@ -405,10 +410,9 @@ fn candidate_status_limit() -> usize {
 
 /// The read-only Git invocation [`read_only_git`] runs, for a caller that
 /// supervises the process itself.
-fn read_only_git_command(worktree: &Path, args: &[&str]) -> Command {
-    let mut command = Command::new("git");
+fn read_only_git_command(env: &Env, worktree: &Path, args: &[&str]) -> Command {
+    let mut command = sanitized_git_command(env, worktree);
     command
-        .current_dir(worktree)
         .args([
             "-c",
             "core.fsmonitor=false",
@@ -417,8 +421,7 @@ fn read_only_git_command(worktree: &Path, args: &[&str]) -> Command {
             "--no-optional-locks",
         ])
         .args(args)
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("GIT_TERMINAL_PROMPT", "0");
+        .env("GIT_OPTIONAL_LOCKS", "0");
     command
 }
 
@@ -427,8 +430,13 @@ fn read_only_git_command(worktree: &Path, args: &[&str]) -> Command {
 /// program runs. Nothing recurses into a gitlink's checkout, whose own config
 /// could run a filter command on the host. Returns stdout without the
 /// truncation marker, and whether the capture stopped at `limit`.
-fn read_only_git(worktree: &Path, args: &[&str], limit: usize) -> Result<(Vec<u8>, bool), String> {
-    let mut command = read_only_git_command(worktree, args);
+fn read_only_git(
+    env: &Env,
+    worktree: &Path,
+    args: &[&str],
+    limit: usize,
+) -> Result<(Vec<u8>, bool), String> {
+    let mut command = read_only_git_command(env, worktree, args);
     let mut output = run_bounded_capped(&mut command, CANDIDATE_STATUS_TIMEOUT, limit)
         .map_err(|error| error.to_string())?;
     if !output.status.success() {
@@ -453,8 +461,9 @@ fn read_only_git(worktree: &Path, args: &[&str], limit: usize) -> Result<(Vec<u8
 /// index lock nor refreshes the index, and no fsmonitor program runs. Status
 /// never recurses into a gitlink's checkout, whose own config could run a
 /// filter command on the host.
-fn changed_paths(worktree: &Path) -> Result<CandidatePathListing, String> {
+fn changed_paths(env: &Env, worktree: &Path) -> Result<CandidatePathListing, String> {
     let (stdout, truncated) = read_only_git(
+        env,
         worktree,
         &["status", "--porcelain=v1", "-z"],
         candidate_status_limit(),
@@ -489,8 +498,8 @@ fn changed_paths(worktree: &Path) -> Result<CandidatePathListing, String> {
 /// The path of the first Git link (mode `160000`) in the checkout's own
 /// index, or `None`. Reads the whole listing, however long, without writing
 /// to the checkout.
-pub(super) fn first_git_link(worktree: &Path) -> Result<Option<String>, String> {
-    let mut command = read_only_git_command(worktree, &["ls-files", "--stage", "-z"]);
+pub(super) fn first_git_link(env: &Env, worktree: &Path) -> Result<Option<String>, String> {
+    let mut command = read_only_git_command(env, worktree, &["ls-files", "--stage", "-z"]);
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

@@ -336,12 +336,12 @@ fn evaluate(
                 &runtime.base().paths().repo_root,
                 cache,
                 request.now,
-                runtime.base().environment().delivery_environment(),
+                runtime.base().env(),
             ),
             None => source::Source::at(
                 &runtime.base().paths().repo_root,
                 request.now,
-                runtime.base().environment().delivery_environment(),
+                runtime.base().env(),
             ),
         },
     };
@@ -388,10 +388,7 @@ pub(super) fn auto_task_action_liveness(
         coverage,
         classifies_security_risk,
         dry_run: true,
-        source: source::Source::read_only(
-            &runtime.base().paths().repo_root,
-            runtime.base().environment().delivery_environment(),
-        ),
+        source: source::Source::read_only(&runtime.base().paths().repo_root, runtime.base().env()),
     };
 
     delivery::action_liveness(&host, state, now).unwrap_or_else(|error| {

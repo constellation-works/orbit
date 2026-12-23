@@ -102,10 +102,7 @@ impl<'a> OperatorCovers<'a> {
     pub(super) fn new(runtime: &'a Run) -> Result<Self, OrbitError> {
         Ok(Self {
             runtime,
-            source: Source::new(
-                &runtime.base().paths().repo_root,
-                runtime.base().environment().delivery_environment(),
-            ),
+            source: Source::new(&runtime.base().paths().repo_root, runtime.base().env()),
             now: runtime.base().ci_failure_time().unwrap_or_else(Utc::now),
             suppression: Duration::hours(OPERATOR_SUPPRESSION_HOURS),
             covers: BTreeMap::new(),

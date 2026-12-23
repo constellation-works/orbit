@@ -381,10 +381,7 @@ pub(crate) fn release(
 /// Pin `attempt`'s frozen source in this runtime's own namespace, exactly as
 /// admission does, and return the ref.
 pub fn pin_attempt_source(runtime: &Stored, attempt: &MemberAttempt) -> Result<String, OrbitError> {
-    let source = Source::new(
-        &runtime.base().paths().repo_root,
-        runtime.base().environment().delivery_environment(),
-    );
+    let source = Source::new(&runtime.base().paths().repo_root, runtime.base().env());
     Owner::of(runtime, &source)
         .and_then(|owner| pin(&source, &owner, attempt))
         .map_err(automation_error_to_orbit)
@@ -414,22 +411,15 @@ pub fn release_unreferenced_attempt_pins(
     };
 
     let root = &runtime.base().paths().repo_root;
-    let owner = Owner::of(
-        runtime,
-        &Source::new(root, runtime.base().environment().delivery_environment()),
-    )
-    .map_err(automation_error_to_orbit)?;
+    let owner = Owner::of(runtime, &Source::new(root, runtime.base().env()))
+        .map_err(automation_error_to_orbit)?;
     let namespace = owner.namespace().map_err(automation_error_to_orbit)?;
     let mut cleanup = AttemptPinCleanup {
         namespace: namespace.clone(),
         ..AttemptPinCleanup::default()
     };
 
-    for (refname, _) in top_level_refs(
-        root,
-        LEGACY_NAMESPACE,
-        runtime.base().environment().delivery_environment(),
-    )? {
+    for (refname, _) in top_level_refs(root, LEGACY_NAMESPACE, runtime.base().env())? {
         match refname.strip_prefix(LEGACY_NAMESPACE) {
             Some(id) if orbit_types::identity::is_lower_sha256_hex(id) => {
                 cleanup.retained_legacy += 1
@@ -438,7 +428,7 @@ pub fn release_unreferenced_attempt_pins(
         }
     }
     let own_record = owner.record_ref().map_err(automation_error_to_orbit)?;
-    cleanup.foreign_owners = Source::new(root, runtime.base().environment().delivery_environment())
+    cleanup.foreign_owners = Source::new(root, runtime.base().env())
         .git(&["for-each-ref", "--format=%(refname)", OWNER_RECORDS])
         .map_err(automation_error_to_orbit)?
         .lines()
@@ -446,11 +436,7 @@ pub fn release_unreferenced_attempt_pins(
         .count();
 
     let mut candidates = Vec::new();
-    for (refname, object) in top_level_refs(
-        root,
-        &namespace,
-        runtime.base().environment().delivery_environment(),
-    )? {
+    for (refname, object) in top_level_refs(root, &namespace, runtime.base().env())? {
         match refname.strip_prefix(namespace.as_str()) {
             Some(id) if orbit_types::identity::is_lower_sha256_hex(id) => {
                 candidates.push((id.to_string(), refname, object))
@@ -459,10 +445,7 @@ pub fn release_unreferenced_attempt_pins(
         }
     }
 
-    if let Err(error) = proved(
-        &Source::new(root, runtime.base().environment().delivery_environment()),
-        &owner,
-    ) {
+    if let Err(error) = proved(&Source::new(root, runtime.base().env()), &owner) {
         cleanup.refused = Some(error.to_string());
         cleanup.retained_unproven = candidates.len();
         return Ok(cleanup);
@@ -490,7 +473,7 @@ pub fn release_unreferenced_attempt_pins(
         // One transaction: either every pin in the chunk still named its
         // listed commit and is gone, or none was deleted and each is retried
         // alone so one moved ref cannot keep the rest.
-        if Source::new(root, runtime.base().environment().delivery_environment())
+        if Source::new(root, runtime.base().env())
             .git_with_input(&["update-ref", "--stdin"], instructions.as_bytes())
             .is_ok()
         {
@@ -500,11 +483,7 @@ pub fn release_unreferenced_attempt_pins(
             continue;
         }
         for (refname, object) in chunk {
-            match delete(
-                &Source::new(root, runtime.base().environment().delivery_environment()),
-                refname,
-                object,
-            ) {
+            match delete(&Source::new(root, runtime.base().env()), refname, object) {
                 Ok(()) => cleanup.released.push(refname.clone()),
                 Err(error) => {
                     tracing::warn!(

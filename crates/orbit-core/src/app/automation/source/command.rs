@@ -376,7 +376,13 @@ impl<'a> Source<'a> {
         // Keep each value as a separate OS argument. This avoids treating the
         // collected values as a command-line string while retaining Git's
         // normal argument semantics.
-        let mut command = Command::new(program);
+        // Git reads the source checkout, whatever repository or config the
+        // inherited environment names.
+        let mut command = if program == "git" {
+            orbit_common::fs::git::sanitized_git_command(&self.env, self.root)
+        } else {
+            Command::new(program)
+        };
         for arg in args {
             command.arg(arg);
         }
