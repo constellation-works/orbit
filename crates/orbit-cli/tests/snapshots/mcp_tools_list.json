@@ -1110,7 +1110,7 @@
         },
         "request_id": {
           "type": "string",
-          "description": "Optional retry-safe id for a guarded write (verdict, comment, status); needs expected_revision. Omit for an ordinary update."
+          "description": "Optional retry-safe id for a guarded update ('verdict', 'complete', 'comment', 'status'); needs expected_revision. Omit for an ordinary update."
         },
         "expected_revision": {
           "type": "string",

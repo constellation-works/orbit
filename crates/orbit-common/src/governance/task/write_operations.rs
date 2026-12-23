@@ -702,7 +702,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
             mcp_only(
                 "request_id",
                 ParamType::String,
-                "Optional retry-safe id for a guarded write (verdict, comment, status); needs expected_revision. Omit for an ordinary update.",
+                "Optional retry-safe id for a guarded update ('verdict', 'complete', 'comment', 'status'); needs expected_revision. Omit for an ordinary update.",
             ),
             mcp_only("expected_revision", ParamType::String, "Revision."),
             // The schema-extension table replaces the advertised shape.
