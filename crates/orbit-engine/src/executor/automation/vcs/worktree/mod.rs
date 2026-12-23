@@ -24,18 +24,19 @@ pub(in crate::executor::automation::vcs) use integrate::{
 };
 pub(super) use merge::{Batch, BatchResult};
 pub(super) use observation::{
-    attached_branch, commit_at, commit_tree, commit_with_parents, fetched_origin_tip, file_at,
-    files_in_directory, first_parent_commits, has_origin, head_branch, head_commit,
-    is_contained_in, names_commit, origin_repository, paths_changed_since_fork,
-    refresh_from_origin,
+    attached_branch, binary_patch, commit_at, commit_message, commit_messages, commit_tree,
+    commit_with_parents, committed_file, current_branch, fetched_origin_tip, file_at,
+    files_in_directory, find_origin, find_origin_repository, first_parent_commits, has_origin,
+    head_branch, head_commit, is_contained_in, names_commit, origin_repository, paths_between,
+    paths_changed_since_fork, rebase_in_progress, refresh_from_origin, revision_at, tree_at,
 };
 pub(super) use paths::resolve_shared_worktree_path;
 pub use reclaim::WorktreeReclaimReport;
 pub(super) use registration::{
     is_registered_worktree, path_is_registered, registered_worktree_paths,
 };
-pub use rescue::WorktreeGcRecovery;
-pub(in crate::executor::automation::vcs) use rescue::{index_changed_paths, snapshot_drops_staged};
+pub use rescue::{WorktreeGcRecovery, rescue_candidate_ref};
+pub(super) use rescue::{pin_rescue_candidate, refuse_distinct_staged_candidate, working_tree};
 
 #[cfg(all(
     any(target_os = "linux", target_os = "macos"),

@@ -6,7 +6,8 @@ use std::path::Path;
 
 use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::git::{
-    BaseSyncMode, base_sync_mode_from_input, commit_sha, git_output, resolve_worktree_start_point,
+    BaseSyncMode, base_sync_mode_from_input, commit_sha, git_output, normalize_base_branch,
+    resolve_worktree_start_point,
 };
 
 /// A pull request's base as observed now.
@@ -45,6 +46,13 @@ pub(in crate::executor::automation::vcs) fn base_sync(
     input: &Value,
 ) -> Result<BaseSyncMode, OrbitError> {
     base_sync_mode_from_input(input)
+}
+
+/// The branch name `base` stands for, without its `origin/` prefix.
+pub(in crate::executor::automation::vcs) fn base_branch_name(
+    base: &str,
+) -> Result<String, OrbitError> {
+    normalize_base_branch(base)
 }
 
 /// The ref to compare `base` through, refreshed as this run's sync mode asks.

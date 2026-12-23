@@ -10,13 +10,16 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, VcsEnvironment};
-use crate::executor::automation::vcs::git::revision;
+use crate::executor::automation::vcs::candidate::{fork_point, refreshed_base_ref};
 use crate::executor::automation::vcs::operations;
 use crate::executor::automation::vcs::operations::completion_deadline::Deadline;
 use crate::executor::automation::vcs::pr::ReviewDecision;
 use crate::executor::automation::vcs::pr::{
     CheckState, DeliveryPin, PrMergeState, PullRequestStatus, classify_pr_state,
     read_pr_status_before,
+};
+use crate::executor::automation::vcs::worktree::{
+    commit_tree, commit_with_parents, find_origin_repository, revision_at,
 };
 
 pub(in crate::executor::automation::vcs) enum RefreshStep {
@@ -103,45 +106,33 @@ pub(in crate::executor::automation::vcs) fn recover<
             candidate,
             status,
         )?;
-        let parents = crate::executor::automation::vcs::git::git_output(
+        let lineage = commit_with_parents(
             &host.run_settings().execution.delivery,
             workspace,
-            &[
-                "rev-list",
-                "--parents",
-                "-n",
-                "1",
-                status
-                    .head_sha
-                    .as_deref()
-                    .ok_or_else(|| refused("head unreadable"))?,
-            ],
+            status
+                .head_sha
+                .as_deref()
+                .ok_or_else(|| refused("head unreadable"))?,
         )?;
-        if parents
-            .split_whitespace()
+        if lineage
+            .iter()
             .skip(1)
-            .find(|parent| *parent != candidate.candidate.commit)
-            != Some(prior.base_sha.as_str())
+            .find(|parent| **parent != candidate.candidate.commit)
+            != Some(&prior.base_sha)
         {
             return Err(refused(
                 "provider base differs from reserved emission source",
             ));
         }
-        let tree = crate::executor::automation::vcs::git::git_output(
+        let tree = commit_tree(
             &host.run_settings().execution.delivery,
             workspace,
-            &[
-                "rev-parse",
-                &format!(
-                    "{}^{{tree}}",
-                    status
-                        .head_sha
-                        .as_deref()
-                        .ok_or_else(|| refused("head unreadable"))?
-                ),
-            ],
+            status
+                .head_sha
+                .as_deref()
+                .ok_or_else(|| refused("head unreadable"))?,
         )?;
-        if tree.trim() != prior.evidence["merged_tree"].as_str().unwrap_or_default() {
+        if tree != prior.evidence["merged_tree"].as_str().unwrap_or_default() {
             return Err(refused("provider merge differs from reserved clean tree"));
         }
         if !matches!(classify_pr_state(status), PrMergeState::Merged) {
@@ -284,25 +275,11 @@ pub(in crate::executor::automation::vcs) fn owner_candidate(
         return Ok(None);
     };
     let base = base.strip_prefix("origin/").unwrap_or(base);
-    let origin = crate::executor::automation::vcs::git::git_output(
-        process_env,
-        workspace,
-        &["remote", "get-url", "origin"],
-    )?;
-    let Some(repository) = crate::executor::automation::vcs::git::slug(&origin) else {
+    let Some(repository) = find_origin_repository(process_env, workspace)? else {
         return Ok(None);
     };
-    let base_ref = crate::executor::automation::vcs::git::resolve_worktree_start_point(
-        process_env,
-        workspace,
-        base,
-        crate::executor::automation::vcs::git::base_sync_mode_from_input(input)?,
-    )?;
-    let base = crate::executor::automation::vcs::git::git_output(
-        process_env,
-        workspace,
-        &["merge-base", head, &base_ref],
-    )?;
+    let base_ref = refreshed_base_ref(process_env, workspace, input, base)?;
+    let base = fork_point(process_env, workspace, head, &base_ref)?;
     Ok(Some(HandoffCandidate {
         repository,
         source_branch: branch.into(),
@@ -314,8 +291,8 @@ pub(in crate::executor::automation::vcs) fn owner_candidate(
             .base_branch
             .clone()
             .ok_or_else(|| refused("landing branch unavailable"))?,
-        candidate: revision(process_env, workspace, head)?,
-        base: revision(process_env, workspace, base.trim())?,
+        candidate: revision_at(process_env, workspace, head)?,
+        base: revision_at(process_env, workspace, &base)?,
         delivery: orbit_types::workflow::handoff::HandoffDelivery::PullRequest { number },
     }))
 }

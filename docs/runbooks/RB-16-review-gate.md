@@ -5,7 +5,7 @@ summary: Find out why the review gate blocked, held or requeued a task, decide h
 reader: "an operator whose task the review gate has blocked, held or requeued"
 question: "why did review stop this task, and how do I move it on?"
 tags: [operations, review-gate, delivery]
-paths: ["crates/orbit-core/src/app/review/**", "crates/orbit-core/src/app/run/resume/source_repair/**", "crates/orbit-core/assets/jobs/task_pr_pipeline.yaml", "crates/orbit-core/assets/jobs/task_claimed_pr_pipeline.yaml", "crates/orbit-engine/src/executor/automation/vcs/failure/handoff.rs", "crates/orbit-engine/src/executor/automation/vcs/failure/ownership.rs"]
+paths: ["crates/orbit-core/src/app/review/**", "crates/orbit-core/src/app/run/resume/source_repair/**", "crates/orbit-core/assets/jobs/task_pr_pipeline.yaml", "crates/orbit-core/assets/jobs/task_claimed_pr_pipeline.yaml", "crates/orbit-engine/src/executor/automation/vcs/delivery/failure/handoff.rs", "crates/orbit-engine/src/executor/automation/vcs/delivery/failure/ownership.rs"]
 related_features: [review-gate]
 related_artifacts: ["ORB-13989", "ORB-13992", "ORB-14194", "ORB-14849", "ORB-22808"]
 last_validated: 2026-11-27

@@ -20,7 +20,9 @@ use crate::executor::automation::vcs::candidate::remote_branch_sha;
 use crate::executor::automation::vcs::commit::{
     commit_reviewer_repairs, is_partial_repair_message, partial_repair_message, uncommitted_paths,
 };
-use crate::executor::automation::vcs::git::{git_output, git_output_raw};
+use crate::executor::automation::vcs::worktree::{
+    commit_at, commit_message, commit_with_parents, head_branch, tree_at,
+};
 
 /// A fresh run resets its review ledger; bound automatic continuations across
 /// those lineages by the preserved tree instead of the rewritten commit.
@@ -76,27 +78,21 @@ pub(super) fn preserve_review_gate_candidate<
         None => None,
     };
     let leftover = uncommitted_paths(&host.run_settings().execution.delivery, workspace_path)?;
-    let head = git_output(
-        &host.run_settings().execution.delivery,
-        workspace_path,
-        &["rev-parse", "--abbrev-ref", "HEAD"],
-    )?
-    .trim()
-    .to_string();
+    let head = head_branch(&host.run_settings().execution.delivery, workspace_path)?;
     if head == "HEAD" {
         return Err(OrbitError::Execution(
             "pr_failure_handoff: review-gate candidate is detached".to_string(),
         ));
     }
-    let head_sha = git_output(
+    let head_sha = commit_at(
         &host.run_settings().execution.delivery,
         workspace_path,
-        &["rev-parse", "--verify", "HEAD^{commit}"],
+        "HEAD",
     )?;
-    let candidate_tree = git_output(
+    let candidate_tree = tree_at(
         &host.run_settings().execution.delivery,
         workspace_path,
-        &["rev-parse", "--verify", "HEAD^{tree}"],
+        "HEAD",
     )?;
     let implementation_tree =
         implementation_tree(&host.run_settings().execution.delivery, workspace_path)?;
@@ -295,36 +291,20 @@ fn implementation_tree(
     process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
 ) -> Result<String, OrbitError> {
-    let mut commit = git_output(
-        process_env,
-        workspace_path,
-        &["rev-parse", "--verify", "HEAD^{commit}"],
-    )?;
+    let mut commit = commit_at(process_env, workspace_path, "HEAD")?;
     loop {
-        let message = git_output_raw(
-            process_env,
-            workspace_path,
-            &["log", "-1", "--format=%B", "--end-of-options", &commit],
-        )?;
+        let message = commit_message(process_env, workspace_path, &commit)?;
         let is_partial_repair = is_partial_repair_message(&message, None);
         if !is_partial_repair {
             break;
         }
-        let lineage = git_output(
-            process_env,
-            workspace_path,
-            &["rev-list", "--parents", "-n", "1", &commit],
-        )?;
-        match lineage.split_whitespace().nth(1) {
-            Some(parent) => commit = parent.to_string(),
+        let lineage = commit_with_parents(process_env, workspace_path, &commit)?;
+        match lineage.into_iter().nth(1) {
+            Some(parent) => commit = parent,
             None => break,
         }
     }
-    git_output(
-        process_env,
-        workspace_path,
-        &["rev-parse", "--verify", &format!("{commit}^{{tree}}")],
-    )
+    tree_at(process_env, workspace_path, &commit)
 }
 
 /// Push input for a review-gate preservation.

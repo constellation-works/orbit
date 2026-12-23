@@ -110,7 +110,6 @@ SCAN_DIRECTORIES = (
     f"{VCS}/checks",
     f"{VCS}/pr",
     f"{VCS}/review",
-    f"{VCS}/base",
     f"{VCS}/candidate/claim",
     f"{VCS}/delivery",
     f"{VCS}/landing",

@@ -803,7 +803,7 @@ ORB-10557's env gate is left in place: it is a cheap first line of defense for t
 ## Classify independent-review startup separately from reviewer rejection
 
 **Recorded:** 2026-08-08 20:34:04.798005Z · [ORB-10606]
-**Paths:** `crates/orbit-core/assets/jobs/task_pr_pipeline.yaml`, `crates/orbit-core/src/runtime/v2_host/pipeline_actions.rs`, `crates/orbit-engine/src/executor/automation/vcs/failure/handoff.rs`
+**Paths:** `crates/orbit-core/assets/jobs/task_pr_pipeline.yaml`, `crates/orbit-core/src/runtime/v2_host/pipeline_actions.rs`, `crates/orbit-engine/src/executor/automation/vcs/delivery/failure/handoff.rs`
 
 ### Context
 A parent shipment previously treated every failed review child identically, so a pre-review infrastructure failure triggered the same blocked/manual-reconciliation handoff as a reviewer rejection. The alternatives were to keep generic child-status gating, weaken the worktree guard, or make the review boundary classify whether a durable reviewer checkpoint exists.
@@ -1715,7 +1715,7 @@ A QA auto-task tagged `no-diff-expected` finished its sweep, returned a full acc
 
 **Recorded:** 2026-10-11 · [ORB-15643]
 **Amends:** the `timeout` contract of `invoke_and_wait` in [2_design.md](./2_design.md) §4, for callers that pass `on_timeout: cancel_child`
-**Paths:** `crates/orbit-core/src/adapter/engine_host/actions/pipeline_actions/invoke.rs`, `crates/orbit-core/src/application/job/run/child_timeout.rs`, `crates/orbit-engine/src/executor/automation/vcs/failure/preserve.rs`, `crates/orbit-core/assets/jobs/task_gate_pipeline.yaml`, `crates/orbit-core/assets/jobs/task_auto_pipeline.yaml`
+**Paths:** `crates/orbit-core/src/adapter/engine_host/actions/pipeline_actions/invoke.rs`, `crates/orbit-core/src/application/job/run/child_timeout.rs`, `crates/orbit-engine/src/executor/automation/vcs/delivery/failure/preserve.rs`, `crates/orbit-core/assets/jobs/task_gate_pipeline.yaml`, `crates/orbit-core/assets/jobs/task_auto_pipeline.yaml`
 
 ### Context
 

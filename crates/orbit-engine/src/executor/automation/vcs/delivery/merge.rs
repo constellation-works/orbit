@@ -24,13 +24,13 @@ use crate::executor::automation::vcs::delivery::completion_hold::{
 use crate::executor::automation::vcs::delivery::gate::{
     BlockedCheckWait, UnreportedChecks, checked_pr_state, confirm_merge_base,
 };
+use crate::executor::automation::vcs::delivery::unmet_criteria::require_bubblewrap_before_merge;
+use crate::executor::automation::vcs::delivery::unmet_criteria::{
+    record_met_by_pipeline, record_unmet_criteria_hold, unmet_criteria_settlement,
+};
 use crate::executor::automation::vcs::pr;
 use crate::executor::automation::vcs::pr::merge::BatchMerge;
 use crate::executor::automation::vcs::pr_merge_attribution;
-use crate::executor::automation::vcs::unmet_criteria::require_bubblewrap_before_merge;
-use crate::executor::automation::vcs::unmet_criteria::{
-    record_met_by_pipeline, record_unmet_criteria_hold, unmet_criteria_settlement,
-};
 use crate::executor::automation::vcs::worktree::Checkout;
 use crate::executor::automation::vcs::worktree::{self, head_branch, head_commit};
 

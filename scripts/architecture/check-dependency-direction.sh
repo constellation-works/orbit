@@ -2512,12 +2512,12 @@ done
 vcs_path='crate::executor::automation::vcs'
 # Shared hosted-check handling sits below landing. Scan Rust identifiers and
 # use trees so the word landing in unchanged evidence and docs is not an edge.
-# Delivery, base and claim must consume checks directly, never through landing.
+# Delivery and claim must consume checks directly, never through landing.
 if ! super_chains_into "$vcs_src" checks "$vcs_path::delivery::landing|delivery::landing" named-path; then
   echo "orbit-engine vcs checks must not reference landing"
   fail=1
 fi
-for consumer in delivery base candidate/claim; do
+for consumer in delivery candidate/claim; do
   if ! super_chains_into "$vcs_src" "$consumer" "$vcs_path::delivery::landing::checks|delivery::landing::checks" named-path; then
     echo "orbit-engine vcs ${consumer} must consume checks directly, not delivery::landing::checks"
     fail=1
@@ -2587,7 +2587,7 @@ fi
 
 # [ORB-25493] The PR model sits below candidate resume and delivery. Claim
 # also has its own local delivery module, so resolve its other paths by root.
-for consumer in checks base candidate/publication.rs candidate/claim/published.rs candidate/resume; do
+for consumer in checks candidate/publication.rs candidate/claim/published.rs candidate/resume; do
   if ! module_paths_into "$vcs_src" "$consumer" delivery; then
     echo "orbit-engine vcs ${consumer} must not name delivery; read the PR model from pr"
     fail=1
@@ -2596,11 +2596,11 @@ done
 # Candidate may observe the PR and perform a scoped publication. It cannot
 # call back into delivery, review or landing, including via a crate re-export.
 candidate_forbidden="$vcs_path::*|vcs::*|crate::review_gate|crate::landing_wait_gate_cleared|review_skip_decision|run_review_skip_guard"
-for higher in base delivery review review_gate review_skip interrupted_review deferred_sandbox; do
+for higher in delivery review review_gate review_skip deferred_sandbox; do
   candidate_forbidden+="|$vcs_path::$higher|vcs::$higher"
 done
 if ! super_chains_into "$vcs_src" candidate "$candidate_forbidden" named-path; then
-  echo "orbit-engine vcs candidate must not depend on base, delivery, landing or review"
+  echo "orbit-engine vcs candidate must not depend on delivery, landing or review"
   fail=1
 fi
 # Delivery decides what lands. It asks worktree or candidate for a Git fact and
