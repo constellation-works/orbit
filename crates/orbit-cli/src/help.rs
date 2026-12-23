@@ -9,8 +9,8 @@
 //! The column is computed from the real names, not hand-typed spaces, so a
 //! longer name widens the column instead of drifting [ORB-19912].
 //!
-//! The [`option_row`] module renders each argument on one line and bakes the rows
-//! into every command's template.
+//! The [`option_row`] module renders each argument on one line and has every
+//! command's template print the rows.
 //!
 //! What Clap still renders (about text, its command lists) is wrapped by Clap
 //! itself once `wrap_help` is on and the command

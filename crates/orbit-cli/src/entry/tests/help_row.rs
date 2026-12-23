@@ -4,6 +4,8 @@
 //! and from registry-built arguments, and the goldens do not cover every page.
 
 use clap::Command;
+use orbit_core::adapter::command::{PluginCliGroup, PluginCliVerb};
+use serde_json::{Value, json};
 
 use crate::entry::discover::cli_command;
 use crate::help::LINE_COLUMNS;
@@ -402,6 +404,50 @@ fn every_option_shares_one_line_with_its_text() {
         assert!(
             problems.iter().any(|found| found.starts_with(problem)),
             "{rows}: {problems:?}"
+        );
+    }
+}
+
+#[test]
+fn option_help_prints_braces_as_written() {
+    // Regression: rows were baked into clap's help template, which reads braces
+    // as tags, so they were rewritten to parentheses.
+    let texts = [
+        ("shape", "A JSON array of {name, control}"),
+        ("tags", "Not tags: {name} {options} {n}"),
+        ("nested", r#"Like {"a": {"b": 1}} or {{workspace}}"#),
+        ("lone", "A lone } or { stays"),
+    ];
+    let properties: serde_json::Map<String, Value> = texts
+        .iter()
+        .map(|(name, text)| {
+            let property = json!({"type": "string", "description": text});
+            (name.to_string(), property)
+        })
+        .collect();
+    let plugin = PluginCliGroup {
+        namespace: "fixture".into(),
+        version: "1.0.0".into(),
+        description: "Brace fixture".into(),
+        verbs: vec![PluginCliVerb {
+            verb: "show".into(),
+            tool_name: "fixture.show".into(),
+            description: String::new(),
+            input_schema: json!({"type": "object", "properties": properties}),
+            positional: Vec::new(),
+            mutating: false,
+        }],
+    };
+    let help = cli_command(&[plugin], &orbit_common::Env::default())
+        .try_get_matches_from(["orbit", "fixture", "show", "--help"])
+        .expect_err("--help stops parsing")
+        .to_string();
+    for (name, text) in texts {
+        let flag = format!("--{name} ");
+        assert!(
+            help.lines()
+                .any(|line| line.contains(&flag) && line.ends_with(text)),
+            "{flag}must print {text:?}:\n{help}"
         );
     }
 }

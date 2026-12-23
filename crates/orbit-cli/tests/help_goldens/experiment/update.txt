@@ -8,7 +8,7 @@ Arguments:
 Options:
       --name <NAME>              A new name, unique in this workspace
       --hypothesis <HYPOTHESIS>  What the treatment arms are expected to change, and why
-      --arms <ARMS>              The arms as a JSON array of (name, control, weight, overlay)
+      --arms <ARMS>              The arms as a JSON array of {name, control, weight, overlay}
       --population <POPULATION>  Tasks to enroll, as a JSON object of task filters
       --primary-metric <PRIMARY_METRIC>  Metric the verdict reads [see "--primary-metric values"]
       --guardrails <GUARDRAILS>  Guardrail metrics and thresholds, as a JSON object
