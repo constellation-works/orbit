@@ -3,6 +3,7 @@ use orbit_common::process::stopped_descendants::StoppedDescendant;
 use orbit_common::process::supervisor::{
     Periodic, ProcessStopCause, Stdin, Stream, SupervisedChild, Supervision, Termination,
 };
+use orbit_common::security::child_env::env_pair;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -188,11 +189,7 @@ pub(in crate::activity_job::cli_runner) fn spawn_with_timeout(
     };
 
     let deadline = deadline_start + timeout;
-    let wait_directory = env
-        .iter()
-        .rev()
-        .find(|(name, _)| name == WAIT_DIRECTORY_ENV)
-        .map(|(_, value)| Path::new(value));
+    let wait_directory = env_pair(env, WAIT_DIRECTORY_ENV).map(Path::new);
     // Build-budget queue credit extends the deadline while the provider runs.
     // The deadline is kept on the supervision clock and handed to the
     // supervisor as the matching real instant.

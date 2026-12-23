@@ -4,6 +4,7 @@
 use orbit_common::env_vars;
 use orbit_common::env_vars::ORBIT_BIN as ORBIT_BIN_ENV;
 use orbit_common::fs::path::is_executable_file;
+use orbit_common::security::child_env::env_pair;
 use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
@@ -98,11 +99,8 @@ pub(crate) fn orbit_tool_env(
         ))
     })?;
     let configured = settings.orbit_binary.as_deref();
-    let inherited_path = child_env
-        .iter()
-        .rev()
-        .find(|(name, _)| name == env_vars::PATH)
-        .map(|(_, value)| OsStr::new(value))
+    let inherited_path = env_pair(child_env, env_vars::PATH)
+        .map(OsStr::new)
         .or(settings.search_path.as_deref());
     orbit_tool_env_with(
         configured,

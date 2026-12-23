@@ -3,7 +3,7 @@
 use orbit_common::OrbitError;
 use orbit_common::security::child_env::{
     allowlisted_child_env_from, apply_crew_env_from, inherited_child_env_from,
-    login_auth_credential_names, unset_crew_env_from, unset_pass_names_from,
+    login_auth_credential_names, unset_crew_env_from, unset_pass_names_from, upsert_env,
 };
 use orbit_types::identity::CrewEnvVar;
 use std::collections::BTreeSet;
@@ -219,8 +219,7 @@ impl ExecutionEnvPolicy {
             {
                 continue;
             }
-            parent.retain(|(key, _)| key != name);
-            parent.push((name.clone(), value.clone()));
+            upsert_env(&mut parent, name, value.clone());
         }
         orbit_common::security::redaction::register_child_secrets(&parent);
         self.parent = Arc::new(parent);

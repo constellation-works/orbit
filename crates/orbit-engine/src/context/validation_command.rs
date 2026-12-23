@@ -1,6 +1,7 @@
 //! One admitted shell invocation. The engine supplies the checkout, timeout and
 //! resolved child environment. Only the host port can launch it.
 
+use orbit_common::security::child_env::env_pair;
 use orbit_common::{Env, OrbitError};
 use orbit_exec::{
     EnvironmentMode, ExecRequest, NoSandbox, StdinMode, SupervisedOutcome, run_process_supervised,
@@ -41,11 +42,7 @@ impl CommandRequest<'_> {
 
     /// Read a child input, for example the location of a test summary.
     pub fn variable(&self, key: &str) -> Option<&str> {
-        self.environment
-            .iter()
-            .rev()
-            .find(|(name, _)| name == key)
-            .map(|(_, value)| value.as_str())
+        env_pair(&self.environment, key)
     }
 
     /// Apply the host's supervision policy independently of the cleared and

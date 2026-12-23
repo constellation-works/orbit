@@ -17,6 +17,7 @@
 use orbit_common::OrbitError;
 /// The switch macOS sandbox tests read to fail rather than skip.
 use orbit_common::env_vars::ORBIT_REQUIRE_SANDBOX_EXEC as REQUIRE_SANDBOX_EXEC;
+use orbit_common::security::child_env::upsert_env;
 use orbit_common::security::release::sha256_hex;
 use orbit_types::workflow::automation::SourceRevision;
 use orbit_types::workflow::{
@@ -147,12 +148,7 @@ fn execute(
         return HostEvidenceRun::refused(HostEvidenceReason::RunFailed, error.to_string());
     }
     if cfg!(target_os = "macos") {
-        environment
-            .env
-            .retain(|(name, _)| name != REQUIRE_SANDBOX_EXEC);
-        environment
-            .env
-            .push((REQUIRE_SANDBOX_EXEC.to_string(), "1".to_string()));
+        upsert_env(&mut environment.env, REQUIRE_SANDBOX_EXEC, "1".to_string());
     }
     let record = environment_record(&environment);
     // The built-in branch runs only the two `cargo test` forms, whose `cargo`

@@ -404,6 +404,32 @@ pub fn inherited_child_env_from(parent: &[(String, String)]) -> Vec<(String, Str
         .collect()
 }
 
+/// The value a child given `pairs` sees for `name`: the last entry's, which is
+/// what `Command::envs` hands it. An empty value is returned as is.
+pub fn env_pair<'a>(pairs: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    pairs
+        .iter()
+        .rev()
+        .find(|(key, _)| key == name)
+        .map(|(_, value)| value.as_str())
+}
+
+/// Set `name` to `value` in a child's environment pairs, leaving one entry of
+/// that name: the first is rewritten in place and later ones are dropped, or
+/// the pair is appended when `name` is absent.
+pub fn upsert_env(pairs: &mut Vec<(String, String)>, name: &str, value: String) {
+    let mut value = Some(value);
+    pairs.retain_mut(|(key, held)| {
+        if key != name {
+            return true;
+        }
+        value.take().map(|value| *held = value).is_some()
+    });
+    if let Some(value) = value {
+        pairs.push((name.to_string(), value));
+    }
+}
+
 fn utf8_vars_owned(env: &crate::Env) -> Vec<(String, String)> {
     env.utf8_vars()
         .map(|(name, value)| (name.to_owned(), value.to_owned()))
