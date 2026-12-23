@@ -5,21 +5,17 @@ use orbit_common::Env;
 use orbit_common::OrbitError;
 use orbit_common::governance::task::select_fields;
 use orbit_common::observability::audit_id::audit_execution_id;
-use orbit_common::protocol::tool_input::optional_csv_or_string_list_alias;
 use orbit_core::Core;
 use orbit_core::app::resident::route_resident_workspace_write_to_broker;
-use orbit_core::app::task::{TaskListResultPolicy, TaskListResultProfile, artifact_put_result};
+use orbit_core::app::task::{
+    TaskFieldsResultPolicy, TaskListResultPolicy, TaskListResultProfile, artifact_put_result,
+};
 use orbit_core::app::tool::{self, CliWorkspaceBinding, Command, ToolEntryPoint};
-use orbit_types::task::is_task_show_projection_field;
 use orbit_types::tool::{McpTransport, ToolSessionContext, tool_operation_name};
 use serde_json::{Map, Value};
 use std::sync::OnceLock;
 
 use crate::command::{CommandOut, Payload};
-
-const TASK_WRITE_TOOLS: &[&str] = &["orbit.task.add", "orbit.task.update", "orbit.task.reject"];
-
-const WRITE_SIDECAR_FIELDS: &[&str] = &["comments", "history"];
 
 /// Runtime route for one `orbit tool run` invocation, chosen before bootstrap.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,7 +33,7 @@ pub(crate) struct ToolRunShape {
     operation_name: String,
     full: bool,
     fields: Vec<String>,
-    bare_field: bool,
+    fields_policy: TaskFieldsResultPolicy,
     list_policy: TaskListResultPolicy,
 }
 
@@ -48,9 +44,9 @@ impl ToolRunShape {
             &self.operation_name,
             output,
             &self.list_policy,
+            &self.fields_policy,
             self.full,
             &self.fields,
-            self.bare_field,
         )?;
         Ok(Payload::document(output).into())
     }
@@ -104,7 +100,7 @@ impl ToolRunArgs {
     /// Request write sidecars before workspace binding or dry-run admission.
     pub(crate) fn prepare_tool_run_input(&self) -> Result<Value, OrbitError> {
         let mut input = self.parsed_input()?;
-        request_write_sidecars_from_cli_fields(&self.name, &mut input, &self.fields)?;
+        TaskFieldsResultPolicy::request_selected_fields(&self.name, &mut input, &self.fields)?;
         Ok(input)
     }
 
@@ -117,7 +113,7 @@ impl ToolRunArgs {
             operation_name: tool_operation_name(&self.name, execution_input).to_owned(),
             full: self.full,
             fields: self.fields.clone(),
-            bare_field: answers_with_bare_field(&self.name, execution_input)?,
+            fields_policy: TaskFieldsResultPolicy::for_call(&self.name, execution_input)?,
             list_policy: TaskListResultPolicy::for_call(
                 &self.name,
                 execution_input,
@@ -341,64 +337,6 @@ fn local_tool_session_context(
     }
 }
 
-fn is_task_write_tool(tool_name: &str) -> bool {
-    TASK_WRITE_TOOLS.contains(&tool_name)
-}
-
-/// Task writes omit `comments`/`history` unless the tool-side `fields`/`field`
-/// projection asks for them. CLI `--fields` is otherwise a post-filter, so a
-/// write asked for those sidecars must also request them from the tool.
-fn request_write_sidecars_from_cli_fields(
-    tool_name: &str,
-    input: &mut Value,
-    cli_fields: &[String],
-) -> Result<(), OrbitError> {
-    if !is_task_write_tool(tool_name) || !requests_write_sidecar(cli_fields) {
-        return Ok(());
-    }
-    let mut merged =
-        optional_csv_or_string_list_alias(input, &["fields", "field"])?.unwrap_or_default();
-    for field in cli_fields {
-        if is_task_show_projection_field(field) && !merged.iter().any(|existing| existing == field)
-        {
-            merged.push(field.clone());
-        }
-    }
-    let object = input.as_object_mut().ok_or_else(|| {
-        OrbitError::InvalidInput("tool input must be a JSON object to request fields".to_string())
-    })?;
-    object.insert(
-        "fields".to_string(),
-        Value::Array(merged.into_iter().map(Value::String).collect()),
-    );
-    object.remove("field");
-    Ok(())
-}
-
-fn requests_write_sidecar(fields: &[String]) -> bool {
-    fields
-        .iter()
-        .any(|field| WRITE_SIDECAR_FIELDS.contains(&field.as_str()))
-}
-
-/// Whether the tool answered its request's single-field projection with the bare
-/// field value rather than a keyed object. `orbit.task.show` does only for the
-/// `field` alias, for every field except `terminal`, which keeps its
-/// `{"terminal": …}` key. A `fields` array — which takes precedence over
-/// `field` — always answers keyed by field name, even for one field.
-fn answers_with_bare_field(tool_name: &str, input: &Value) -> Result<bool, OrbitError> {
-    if tool_name != "orbit.task.show" {
-        return Ok(false);
-    }
-    if input.get("fields").is_some() {
-        return Ok(false);
-    }
-    Ok(matches!(
-        optional_csv_or_string_list_alias(input, &["field"])?.as_deref(),
-        Some([field]) if field != "terminal"
-    ))
-}
-
 /// The `orbit.task.list` result profile `orbit tool run`'s output flags ask for.
 fn task_list_result_profile(full: bool, fields: &[String]) -> TaskListResultProfile<'_> {
     if full {
@@ -408,18 +346,18 @@ fn task_list_result_profile(full: bool, fields: &[String]) -> TaskListResultProf
     }
 }
 
-/// `bare_field` is [`answers_with_bare_field`] for this request: the tool's own
-/// projection already selected one field, so an object output is that field's
-/// value, not a record to filter. `list_policy` is Core's result policy for
-/// this call: when it owns the result (`orbit.task.list`), its answer is the
-/// output and no CLI shaping applies.
+/// `list_policy` and `fields_policy` are Core's result policies for this call.
+/// When `list_policy` owns the result (`orbit.task.list`), its answer is the
+/// output and no CLI shaping applies. `fields_policy` says whether the tool
+/// already answered one field's bare value and refuses a selected field the
+/// answer omits.
 fn shape_tool_output(
     tool_name: &str,
     output: Value,
     list_policy: &TaskListResultPolicy,
+    fields_policy: &TaskFieldsResultPolicy,
     full: bool,
     fields: &[String],
-    bare_field: bool,
 ) -> Result<Value, OrbitError> {
     if list_policy.owns_result() {
         return Ok(list_policy.finalize(output));
@@ -432,44 +370,15 @@ fn shape_tool_output(
         // A bare single-field tool projection returns the raw value (a
         // `field`-alias `comments` → the comments array). CLI `--fields` is
         // an object-key filter, so re-wrap that value before selecting.
-        let output = wrap_single_field_value(output, fields, bare_field);
+        let output = wrap_single_field_value(output, fields, fields_policy.answers_bare_field());
         let shaped = filter_top_level_fields(output, fields);
-        ensure_write_sidecars_present(tool_name, fields, &shaped)?;
+        fields_policy.ensure_selected_fields(fields, &shaped)?;
         return Ok(shaped);
     }
 
     Ok(artifact_put_result::artifact_put_default_result(
         tool_name, output,
     ))
-}
-
-fn ensure_write_sidecars_present(
-    tool_name: &str,
-    fields: &[String],
-    output: &Value,
-) -> Result<(), OrbitError> {
-    if !is_task_write_tool(tool_name) {
-        return Ok(());
-    }
-    let Value::Object(map) = output else {
-        return Ok(());
-    };
-    for sidecar in WRITE_SIDECAR_FIELDS {
-        if fields.iter().any(|field| field == sidecar) && !map.contains_key(*sidecar) {
-            return Err(OrbitError::InvalidInput(missing_write_sidecar_message(
-                sidecar,
-            )));
-        }
-    }
-    Ok(())
-}
-
-fn missing_write_sidecar_message(field: &str) -> String {
-    format!(
-        "requested field `{field}` is not in the tool output. Task writes omit `comments` and \
-         `history` by default; pass --input '{{\"fields\":[\"{field}\"]}}' (or \"field\":\"{field}\") \
-         to request them from the tool."
-    )
 }
 
 fn wrap_single_field_value(output: Value, fields: &[String], bare_field: bool) -> Value {
