@@ -143,6 +143,47 @@ fn github_ref_checks_refusal_suggests_branch_not_repo() {
     }
 }
 
+/// A commit SHA in `ref` is refused without the `branch` hint, which would
+/// send the same SHA back under another key. The refusal says the tool reads a
+/// branch head only and names `github.run.list` with `commit` for one commit.
+#[test]
+fn github_ref_checks_refusal_names_run_list_for_a_commit_sha() {
+    let root = tempfile::tempdir().expect("fixture");
+    let home = root.path().join("home");
+    let work = root.path().join("work");
+    std::fs::create_dir_all(&home).expect("fixture home");
+    git_repo::init(&work);
+    orbit_command(&work, &home)
+        .args(["workspace", "init", "--name", "ref-checks-sha"])
+        .assert()
+        .success();
+
+    for sha in ["863e9dc06f588afa35d5c2ce57e144754c3d7e08", "863e9dc"] {
+        let input = json!({"ref": sha});
+        let output = orbit_command(&work, &home)
+            .args([
+                "tool",
+                "run",
+                "github.ref.checks",
+                "--input",
+                &input.to_string(),
+                "--json",
+            ])
+            .assert()
+            .failure()
+            .get_output()
+            .clone();
+        assert!(output.stdout.is_empty(), "{output:?}");
+        let error: Value = serde_json::from_slice(&output.stderr).expect("JSON tool error");
+        assert_eq!(error["code"], "invalid_input", "{error}");
+        assert!(error.get("did_you_mean").is_none(), "{error}");
+        let message = error["error"].as_str().unwrap_or_default();
+        assert!(message.contains("branch head"), "{error}");
+        assert!(message.contains("github.run.list"), "{error}");
+        assert!(message.contains("`commit`"), "{error}");
+    }
+}
+
 /// `github.pr.state` takes `number`. A caller who passes `pr` or `pr_number` is
 /// pointed at `number`, and the refusal stays strict: neither field is accepted
 /// in place of `number`. An unrelated field gets no `number` suggestion.
