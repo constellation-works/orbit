@@ -1934,7 +1934,8 @@ fn unknown_decision_kind_round_trips_losslessly_and_is_absent_to_readers() {
         | TaskDecision::SourceRepairReconciled(_)
         | TaskDecision::SourceRepairLinked(_)
         | TaskDecision::MergeQuotaRecovery(_)
-        | TaskDecision::PrAutoFixOutOfRunStart(_) => true,
+        | TaskDecision::PrAutoFixOutOfRunStart(_)
+        | TaskDecision::PrAutoFixAdmitted(_) => true,
     };
     assert!(!is_known_variant);
 

@@ -435,11 +435,7 @@ pub(super) fn failed_check_heads(history: &[TaskHistoryEntry]) -> usize {
     let mut heads = BTreeSet::new();
     for entry in history {
         let (pr, head, blocker) = if entry.event == PR_AUTO_FIX_ADMITTED_EVENT {
-            let Some(Ok(attempt)) = entry
-                .note
-                .as_deref()
-                .map(serde_json::from_str::<PrAutoFixAttempt>)
-            else {
+            let Some(attempt) = PrAutoFixAttempt::from_entry(entry) else {
                 continue;
             };
             (attempt.pr_number, attempt.head_sha, attempt.blocker)

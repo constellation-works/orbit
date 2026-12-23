@@ -23,7 +23,7 @@ use orbit_core::app::task;
 use orbit_engine::Dispatch;
 use orbit_types::task::{TaskDecision, TaskHistoryEntry};
 use orbit_types::workflow::{
-    DeliveryRefusal, PR_AUTO_FIX_ADMITTED_EVENT, PR_AUTO_FIX_OUT_OF_RUN_EVENT,
+    DeliveryRefusal, PR_AUTO_FIX_ADMITTED_EVENT, PR_AUTO_FIX_OUT_OF_RUN_EVENT, PrAutoFixAttempt,
     PrAutoFixOutOfRunStart,
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -934,18 +934,24 @@ fn holds_opt_outs_missing_grants_and_foreign_pull_requests_are_never_repaired() 
 /// are skipped, a hand-back is spent once per head, and a new head is repaired.
 fn the_pull_requests_auto_fix_budget_bounds_out_of_run_repairs() {
     let fx = fixture();
-    // A pull request whose in-run auto-fix already spent its three repairs.
+    // A pull request whose in-run auto-fix already spent its three repairs, one
+    // recorded with the typed decision and two with only its note.
     let spent = fx.stopped_leaf(101, "review", Shelf::Escalated);
     fx.blocked(&spent, "ddd9", BOT, true, &[]);
     let attempts = (1..=3)
         .map(|attempt| {
-            history_entry(
+            let mut entry = history_entry(
                 PR_AUTO_FIX_ADMITTED_EVENT,
                 json!({"pr_number": "101", "head_sha": format!("ddd{attempt}"),
                     "blocker": "failed_checks", "attempt": attempt, "budget": 3,
                     "run_id": spent.run, "crew": "fixer", "crew_source": "pool"})
                 .to_string(),
-            )
+            );
+            if attempt == 2 {
+                entry.decision =
+                    PrAutoFixAttempt::from_entry(&entry).map(TaskDecision::PrAutoFixAdmitted);
+            }
+            entry
         })
         .collect();
     append_history(&fx.runtime, &spent.task, attempts);
