@@ -38,7 +38,7 @@ const RETENTION_BATCH_ROWS: usize = 1_000;
 /// Pause between batches, so a queued writer gets the lock.
 const BATCH_PAUSE: Duration = Duration::from_millis(20);
 
-/// Contention window for one batch, including SQLite's own busy waits.
+/// Contention window for one retention write, including SQLite's own busy waits.
 const BATCH_BUSY_WINDOW: Duration = Duration::from_secs(60);
 
 /// Per-minute run and host resource history, and the admission forecasts
@@ -363,8 +363,9 @@ pub fn gc_audit(
     if apply {
         // Ended plugin load refusals go once per pass, not with the audit
         // batches above, so a pass whose audit rows all sit inside the
-        // cutoff still prunes them.
-        store.write(|tx| tx.retention().delete_ended_refusals_before(cutoff))?;
+        // cutoff still prunes them. The write retries lock contention as the
+        // batches do, but it is not an audit batch, so `writes` leaves it out.
+        retry_lock_busy(|| store.write(|tx| tx.retention().delete_ended_refusals_before(cutoff)))?;
         // The steps the task registry and the recovery authority keep go
         // with their calls' final rows, pruned above.
         rt.prune_store_audit_steps(&cutoff)?;
@@ -883,25 +884,31 @@ fn run_batches(
     }
 }
 
-/// Retry only lock contention, with no transaction or writer mutex held during
-/// the pause. A failed store batch rolls back before returning, so retrying it
-/// cannot double-count committed rows. Report the successful attempt's elapsed
-/// time separately from retry backoff.
+/// Run one delete batch with [`retry_lock_busy`] and record it in `writes`.
 fn timed_batch(
     writes: &mut BatchReport,
-    mut batch: impl FnMut() -> Result<usize, OrbitError>,
+    batch: impl FnMut() -> Result<usize, OrbitError>,
 ) -> Result<usize, OrbitError> {
+    let (removed, elapsed) = retry_lock_busy(batch)?;
+    writes.batches += 1;
+    writes.max_batch_ms = writes.max_batch_ms.max(elapsed);
+    Ok(removed)
+}
+
+/// Retry only lock contention, with no transaction or writer mutex held during
+/// the pause. A failed store write rolls back before returning, so retrying it
+/// cannot double-count committed rows. Returns the result with the successful
+/// attempt's elapsed time, separate from retry backoff.
+fn retry_lock_busy<T>(
+    mut write: impl FnMut() -> Result<T, OrbitError>,
+) -> Result<(T, u64), OrbitError> {
     let deadline = Instant::now() + BATCH_BUSY_WINDOW;
     loop {
         let started = Instant::now();
-        match batch() {
-            Ok(removed) => {
-                writes.batches += 1;
-                writes.max_batch_ms = writes.max_batch_ms.max(elapsed_ms(started));
-                return Ok(removed);
-            }
+        match write() {
+            Ok(value) => return Ok((value, elapsed_ms(started))),
             Err(error) if error.is_lock_busy() && Instant::now() < deadline => {
-                tracing::debug!(%error, "store retention batch busy; retrying");
+                tracing::debug!(%error, "store retention write busy; retrying");
                 std::thread::sleep(
                     BATCH_PAUSE.min(deadline.saturating_duration_since(Instant::now())),
                 );

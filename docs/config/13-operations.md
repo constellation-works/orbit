@@ -99,7 +99,7 @@ Store retention avoids holding long SQLite write locks while pruning large histo
 
 - Resource-history candidates are selected once on a read connection, including the deliveries kept for each profile key and crew model. History ranking holds no writer lock.
 - Candidates are deleted by key in batches of at most 1,000 rows, yielding 20 ms between batches.
-- Audit, run-state, resource-history and journal write batches retry SQLite busy or locked failures within a one-minute contention window per batch.
+- Audit, run-state, resource-history and journal write batches, and the ended plugin-refusal prune of each audit pass, retry SQLite busy or locked failures within a one-minute contention window per write. The refusal prune is not counted as a batch.
 - Each retry releases its transaction and connection lock before a 20 ms pause. An in-flight SQLite busy wait can finish after that window; other errors and longer contention fail the pass.
 - The blob-reference scan stops at each table's initial maximum rowid. Pending markers and a 24-hour blob grace protect concurrent publications.
 - Freed database pages remain available for reuse. Retention does not run `VACUUM`.
