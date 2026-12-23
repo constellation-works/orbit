@@ -86,6 +86,8 @@ pub use options::BacklogForecastHistory;
 pub use runtime::{backlog_forecasts, record_backlog_forecast, serve_backlog_forecast};
 
 #[cfg(feature = "test-support")]
+pub use hourly::record_backlog_forecast_step_at;
+#[cfg(feature = "test-support")]
 pub use rework::MAX_GENERATED_ENV;
 #[cfg(feature = "test-support")]
 pub use runtime::backlog_forecast;

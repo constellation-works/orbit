@@ -255,6 +255,9 @@ pub mod test_support {
     pub use crate::runtime::{
         with_host_load_sampling_wait, with_owner_read_retry_wait, with_pipeline_poll_wait,
     };
+    /// The forecast step a submitted `backlog_forecast_pipeline` run executes,
+    /// at a given time, for a fixture that stands in for that run's worker.
+    pub use crate::unit::backlog_forecast::record_backlog_forecast_step_at;
     /// Replace the backlog forecast's wall-time budget for a scenario with
     /// arrivals, in milliseconds, or its generated-node bound, in an isolated
     /// test's server child.

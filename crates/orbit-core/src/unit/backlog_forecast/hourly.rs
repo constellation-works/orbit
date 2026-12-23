@@ -78,3 +78,11 @@ pub(crate) fn record_backlog_forecast_step(rt: &Run, action: &str) -> Result<Val
         .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
     Ok(json!({ "recorded": recorded }))
 }
+
+/// The step's work at `now` rather than the wall clock, for a test that drives
+/// the scheduler pass and then stands in for the run's worker. `true` when it
+/// stored a forecast.
+#[cfg(feature = "test-support")]
+pub fn record_backlog_forecast_step_at(rt: &Run, now: DateTime<Utc>) -> Result<bool, OrbitError> {
+    record_scheduled_backlog_forecast(rt, now)
+}
