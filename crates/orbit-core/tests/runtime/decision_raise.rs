@@ -27,6 +27,7 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 use tempfile::TempDir;
 
+#[cfg(target_os = "linux")]
 use super::scenarios::Outcome;
 use crate::git_test_support;
 
