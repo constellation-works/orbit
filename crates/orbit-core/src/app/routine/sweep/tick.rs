@@ -1,4 +1,6 @@
 use chrono::Utc;
+use orbit_automation::routines::due::natural_slot_grace_for_cadence;
+use orbit_automation::routines::pass_start::PassStartLog;
 use orbit_automation::routines::sweep::{
     PassTimer, SweepStep, record_held_pass, run_sweep_core_timed,
 };
@@ -164,6 +166,35 @@ pub fn run_sweep_pass_timed(
     Ok(outcome)
 }
 
+/// Log that a pass started at `at`. The caller holds the sweep lock. Clock
+/// settings that cannot be read fail the pass later; the default cadence
+/// stands in here.
+fn record_pass_start(
+    global_root: &Path,
+    options: SweepOptions,
+    at: chrono::DateTime<Utc>,
+) -> PassStartLog {
+    let cadence = workspaces::configured_sweep_options(global_root, options)
+        .unwrap_or(options)
+        .sweep_cadence_seconds;
+    // A cadence too large to double fails the pass where it is used; zero
+    // grace only keeps starts apart.
+    let grace = natural_slot_grace_for_cadence(cadence).unwrap_or_default();
+    PassStartLog::record(&global_root.join("state"), at, grace)
+}
+
+/// Log a pass that failed before it could be run, such as on unreadable host
+/// settings. A pass that holds the sweep lock records its own start.
+pub fn record_failed_pass_start(
+    global_root: &Path,
+    at: chrono::DateTime<Utc>,
+) -> Result<(), OrbitError> {
+    if let Some(_lock) = try_acquire_routine_sweep_lock(&global_root.join("state"))? {
+        let _ = record_pass_start(global_root, SweepOptions::default(), at);
+    }
+    Ok(())
+}
+
 fn run_pass(
     opener: StoreOpener,
     context: SweepContext<'_>,
@@ -199,6 +230,15 @@ fn run_pass(
             lock_busy: true,
             ..SweepOutcome::default()
         });
+    };
+
+    // Before anything below can fail, so a pass that does still counts as one
+    // that started when a slot's reason is read. A dry run and a scoped pass
+    // fire nothing on the host's behalf and are left out, as from the history.
+    let pass_start_log = if options.dry_run || workspace_provider.is_scoped() {
+        PassStartLog::load(&global_root.join("state"))
+    } else {
+        record_pass_start(global_root, options, now_utc)
     };
 
     let store = RoutineStore {
@@ -282,6 +322,7 @@ fn run_pass(
         .chain(discovered.unloaded_workspaces.iter().cloned())
         .collect();
     host.collection.partial = workspace_provider.is_scoped();
+    host.collection.pass_start_log = pass_start_log;
 
     let PreAdmissionReport {
         clock_env_loaded,

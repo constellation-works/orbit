@@ -7,6 +7,7 @@ use super::pass_history::{MissedReason, history_since, missed_reason};
 use super::report::skipped;
 use crate::routines::due::{MISSED_SLOT_SKIP_DETAIL, MissedSlotWalk, missed_slots_through};
 use crate::routines::loader::LoadedRoutine;
+use crate::routines::pass_start::PassStartLog;
 
 /// How many missed `skip` slots one tick records. Due math stays O(1); the
 /// cursor must not jump past a slot this pass did not record, so a longer
@@ -23,6 +24,8 @@ pub(super) struct SkipWindow<'a> {
     pub(super) include_through: bool,
     /// The pass doing the recording.
     pub(super) pass: &'a RoutinePassSpan,
+    /// When passes started, recorded in the history or not.
+    pub(super) starts: &'a PassStartLog,
 }
 
 /// What one recording pass walked.
@@ -58,6 +61,7 @@ pub(super) fn record_missed_slots(
         let slot = slot.with_timezone(&Utc);
         newest_detail = skip_detail(missed_reason(
             &spans,
+            window.starts,
             routine,
             slot,
             window.natural_slot_grace,

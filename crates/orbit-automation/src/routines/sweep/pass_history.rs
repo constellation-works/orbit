@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 use super::contract::SweepOptions;
 use crate::routines::due::natural_slot_grace_for_cadence;
 use crate::routines::loader::{LoadedRoutine, RoutineCollection};
+use crate::routines::pass_start::PassStartLog;
 
 /// Why no pass fired a missed slot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,6 +21,8 @@ pub(super) enum MissedReason {
     /// The routine's workspace was not loaded.
     WorkspaceNotLoaded,
     /// No pass started while the slot was still natural.
+    ///
+    /// A pass that started then and failed is [`Self::NotKnown`].
     NoPassInTime,
     /// The history does not settle which of these applies.
     NotKnown,
@@ -105,9 +108,11 @@ pub(super) fn history_since(
 ///
 /// The first span reaching the slot says what the first pass after it saw. If
 /// that pass started in time, what it saw is the answer. If it did not, the
-/// passes on both sides of the gap have to agree.
+/// passes on both sides of the gap have to agree. Where they saw nothing wrong,
+/// `starts` tells a gap with no pass from one of passes that failed.
 pub(super) fn missed_reason(
     spans: &[RoutinePassSpan],
+    starts: &PassStartLog,
     routine: &LoadedRoutine,
     slot: DateTime<Utc>,
     grace: Duration,
@@ -139,7 +144,7 @@ pub(super) fn missed_reason(
         return MissedReason::NotKnown;
     };
     match (explained(before), explained(after)) {
-        (None, None) => MissedReason::NoPassInTime,
+        (None, None) if !starts.any_within(slot, slot + grace) => MissedReason::NoPassInTime,
         (Some(before), Some(after)) if before == after => after,
         _ => MissedReason::NotKnown,
     }
