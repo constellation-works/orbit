@@ -77,8 +77,10 @@ activities, final validation and push do the repair.
   then checks the new head.
 - **Record.** Orbit appends a dated `## Repair` entry to the task's execution summary for
   each repair commit: the run, the commit and the changed files. The earlier text stays as
-  written. A claimed run's entry reaches the owner with its handoff. The squash message
-  names the same files.
+  written. A claimed run's entry reaches the owner with its handoff. The entry lists every
+  changed file. The squash message names up to 25 files per repair and counts the rest
+  (`and N more`); the [commit-message standard](12-delivery.md#read-the-commit-message-standard)
+  gives the rule.
 - **Review.** A head the review gate already approved goes back through the pipeline's
   re-review round before it can merge.
 
