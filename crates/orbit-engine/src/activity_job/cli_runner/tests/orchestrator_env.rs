@@ -40,9 +40,7 @@ fn linux_post_run_guard_keeps_provider_output_and_finish_event() {
     if probe_bwrap().available {
         exercise();
     } else {
-        crate::activity_job::cli_runner::spawn::with_post_run_guard_without_user_namespace(
-            exercise,
-        );
+        crate::sandbox_spawn::with_post_run_guard_without_user_namespace(exercise);
     }
 }
 
@@ -113,9 +111,7 @@ fn linux_post_run_guard_removes_scratch_only_match_and_completes() {
     if probe_bwrap().available {
         exercise();
     } else {
-        crate::activity_job::cli_runner::spawn::with_post_run_guard_without_user_namespace(
-            exercise,
-        );
+        crate::sandbox_spawn::with_post_run_guard_without_user_namespace(exercise);
     }
 }
 
@@ -525,9 +521,7 @@ fn write_granting_dispatch_injects_cargo_deny_db_path_under_scratch() {
     if probe_bwrap().available {
         exercise();
     } else {
-        crate::activity_job::cli_runner::spawn::with_post_run_guard_without_user_namespace(
-            exercise,
-        );
+        crate::sandbox_spawn::with_post_run_guard_without_user_namespace(exercise);
     }
 }
 
@@ -603,9 +597,7 @@ fn read_only_dispatch_injects_no_cargo_deny_db_path() {
     if probe_bwrap().available {
         exercise();
     } else {
-        crate::activity_job::cli_runner::spawn::with_post_run_guard_without_user_namespace(
-            exercise,
-        );
+        crate::sandbox_spawn::with_post_run_guard_without_user_namespace(exercise);
     }
 }
 
@@ -677,9 +669,7 @@ fn uncreatable_cargo_deny_db_path_fails_dispatch() {
     if probe_bwrap().available {
         exercise();
     } else {
-        crate::activity_job::cli_runner::spawn::with_post_run_guard_without_user_namespace(
-            exercise,
-        );
+        crate::sandbox_spawn::with_post_run_guard_without_user_namespace(exercise);
     }
 }
 

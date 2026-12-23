@@ -13,10 +13,8 @@ use super::capture::{
     finish_captured_output,
 };
 use super::output::{OutputLineContext, TracedCaptureSink};
-use crate::activity_job::cli_runner::spawn::{
-    SpawnError, SpawnedChild, spawn_child_with_optional_sandbox,
-};
 use crate::activity_job::dispatcher::ResolvedSandbox;
+use crate::sandbox_spawn::{SpawnError, SpawnedChild, spawn_child_with_optional_sandbox};
 
 /// Newest stdout bytes a progress sample carries. Large enough for one
 /// provider event holding a long assistant message.
