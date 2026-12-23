@@ -27,6 +27,7 @@ pub use claimed::{
 };
 pub use dry_run::DryRunResult;
 pub(crate) use dry_run::run_tool_dry_run_with_session_context;
+pub(crate) use execute::execute_named_repository_read;
 pub use execute::{
     GlobalAuditStoreCache, GlobalCallEffect, GlobalToolCall, InvocationRow, ToolCommandCall,
     ToolEntryPoint, audit_write_warning, execute_global_in_process_tool_dispatch,

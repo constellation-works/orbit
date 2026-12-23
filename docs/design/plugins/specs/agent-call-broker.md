@@ -178,8 +178,10 @@ The nested `orbit` keeps the caller-side tools, a claimed worker's coordination 
 below), a call the owner makes for a remote worker, and a read-only call its adapter opened in a
 workspace other than the run's own (an id-routed `orbit.task.show` or `orbit.task.artifact.get`,
 or any read naming another workspace), which keeps the policy the nested process applies to it.
-A write opened in another workspace is forwarded naming that workspace, and the broker refuses
-it. In a run bound to a claim, a coordination tool outside the owner calls is refused
+Any call that is forwarded and was opened in another workspace, whatever its kind, names that
+workspace, and the broker refuses it: a write, a plugin tool and a host-credentialed read (below)
+alike. The resident writes that may reach another covered workspace are decided by the workspace
+their input names instead. In a run bound to a claim, a coordination tool outside the owner calls is refused
 too: the claim's owner holds the task's records, not this host. A `cwd` under the Linux sandbox's working-directory alias (`/tmp/orbit-workspace`) is refused
 with a message naming the run's worktree, because the host cannot tell which directory the
 alias bound. This changes where a call runs, not what the sandbox may write.
@@ -209,6 +211,15 @@ worktree. Their output is the tool's own bounded, redacted projection; no token,
 credential enters the sandbox. Forwarding a `GH_TOKEN` into the sandbox was rejected: the
 agent and every command it runs could read it, and it would bypass the tools' redaction.
 Nothing that changes GitHub is on the list.
+
+These reads are the exception to a read-only call staying in the nested process when it was
+opened in another workspace: that process holds no credential to run one. The nested `orbit`
+forwards it naming the opened workspace, whether the tool input named it or the adapter selected
+it (`--workspace`), and the broker refuses it with `serves only this run's workspace`, so it is
+never answered from the run's own repository. One read is not opened in another workspace:
+`orbit.attention`'s `github.pr.delivery` read of a covered workspace names that workspace's
+repository in its input, so it is forwarded without a workspace and the broker reads the named
+repository.
 
 **Managed notice writes.** Nested CLI and MCP calls forward `orbit.notice.post` and
 `orbit.notice.close` to the activity's broker. The broker checks its activity policy and
@@ -842,6 +853,9 @@ service side regardless.
   github.run.list` returns what the unsandboxed host call returns, the agent sees neither
   `~/.config/gh` nor a GitHub token, and the call leaves exactly one row, the broker's. It
   skips where Bubblewrap cannot create a namespace.
+- `crates/orbit-core/tests/runtime/brokered_builtin.rs` checks that each host-credentialed read
+  opened in another workspace is refused by the run's broker, with or without `workspace` in its
+  input, and that reads from the run's own workspace run on the host.
 - `crates/orbit-cli/tests/tool/claimed_recovery_launch_sandbox.rs` launches a claimed
   step-recovery provider through the engine's real provider launch, inside the platform agent
   sandbox, with the follower's runtime bound to a claim whose owner is another machine and a

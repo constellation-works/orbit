@@ -133,13 +133,9 @@ fn read_through_broker(
     let input = json!({"number": number.to_string(), "deadline_ms": deadline_ms,
         "repo": repository, "hostname": "github.com"});
     let read_started = Instant::now();
-    let answer = tools.run_tool_command_with_session(
-        PULL_REQUEST_DELIVERY_TOOL,
-        input,
-        None,
-        None,
-        session.clone(),
-    )?;
+    // `repo` may be another covered workspace's, which this process opened.
+    let answer =
+        tools.run_named_repository_read(PULL_REQUEST_DELIVERY_TOOL, input, session.clone())?;
     if !answer["repository"]
         .as_str()
         .is_some_and(|actual| actual.eq_ignore_ascii_case(&repository))

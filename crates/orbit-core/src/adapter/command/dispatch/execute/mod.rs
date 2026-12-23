@@ -27,6 +27,7 @@ pub(in crate::adapter::command) use global::{
 };
 pub use runtime::ToolCommandCall;
 pub(in crate::adapter::command::dispatch) use runtime::execute_brokered_dispatch;
+pub(crate) use runtime::execute_named_repository_read;
 pub use runtime::{
     execute_in_process_tool_dispatch, execute_tool_command, execute_tool_command_dispatch,
     execute_tool_command_dispatch_with_session_context,

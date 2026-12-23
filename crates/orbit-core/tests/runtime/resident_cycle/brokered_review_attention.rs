@@ -170,9 +170,12 @@ fn try_cycle_attention_at_socket(
     input: Value,
 ) -> Result<Value, String> {
     let socket = socket.to_str().unwrap().to_string();
+    let workspace = fx.runtime.base().workspace_id().unwrap();
     let vars = [
         ("ORBIT_MANAGED_RUN_CONTEXT", Some("1")),
         ("ORBIT_RUN_ID", Some(run)),
+        // A managed run's envelope names the workspace it was launched in.
+        ("ORBIT_WORKSPACE", Some(workspace.as_str())),
         ("ORBIT_PLUGIN_BROKER", Some(socket.as_str())),
         ("PATH", Some(local_path)),
         ("GH_TOKEN", None),

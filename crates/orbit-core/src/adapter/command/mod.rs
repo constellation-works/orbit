@@ -14,6 +14,7 @@ mod registry;
 #[cfg(unix)]
 pub(crate) use dispatch::RunDispatch;
 pub(crate) use dispatch::call_claim_answer;
+pub(crate) use dispatch::execute_named_repository_read;
 pub(crate) use dispatch::run_tool_dry_run_with_session_context;
 pub(crate) use dispatch::with_decision_apply_attribution;
 #[cfg(unix)]
