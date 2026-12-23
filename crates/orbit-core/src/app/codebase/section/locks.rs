@@ -16,6 +16,8 @@ pub(in crate::app::codebase) struct LockRows {
     pub(in crate::app::codebase) rows: BTreeMap<String, LockRow>,
     reservations: usize,
     denials: usize,
+    /// Every requester that reserved or was refused a lock in the window.
+    requesters: BTreeSet<String>,
 }
 
 pub(in crate::app::codebase) fn total_wait_ms(row: &LockRow) -> i64 {
@@ -32,11 +34,13 @@ pub(in crate::app::codebase) fn lock_rows(facts: &CodebaseFacts, params: &Params
     let mut rows: BTreeMap<String, LockRow> = BTreeMap::new();
     let mut reservations = 0;
     let mut denials = 0;
+    let mut requesters: BTreeSet<String> = BTreeSet::new();
     for reservation in &facts.reservations {
         if !params.within(reservation.at) {
             continue;
         }
         reservations += 1;
+        requesters.extend(reservation.requesters.iter().cloned());
         for key in params.rollup.keys(&reservation.files) {
             let row = rows.entry(key).or_default();
             row.reservations += 1;
@@ -49,6 +53,7 @@ pub(in crate::app::codebase) fn lock_rows(facts: &CodebaseFacts, params: &Params
             continue;
         }
         denials += 1;
+        requesters.extend(denial.contenders.iter().cloned());
         for key in params.rollup.keys(&denial.files) {
             let row = rows.entry(key).or_default();
             row.denials += 1;
@@ -63,6 +68,7 @@ pub(in crate::app::codebase) fn lock_rows(facts: &CodebaseFacts, params: &Params
         rows,
         reservations,
         denials,
+        requesters,
     }
 }
 
@@ -75,8 +81,26 @@ pub(in crate::app::codebase) fn lock_contention(facts: &CodebaseFacts, params: &
         rows,
         reservations,
         denials,
+        requesters,
     } = lock_rows(facts, params);
+    let groups = rows.len();
+    let placed = rows
+        .values()
+        .flat_map(|row| row.requesters.iter())
+        .collect::<BTreeSet<_>>()
+        .len();
+    let waits: usize = rows.values().map(|row| row.waits.len()).sum();
+    let waited_paths = rows.values().filter(|row| !row.waits.is_empty()).count();
+    let waited_below_support = rows
+        .values()
+        .filter(|row| {
+            let (contenders, requesters) = lock_tally(row);
+            !row.waits.is_empty() && contenders > 0 && requesters < params.min_support
+        })
+        .count();
     let (ranked, below_support) = rank(rows, params.min_support, lock_tally);
+    let coverage = ranking_coverage("requester", placed, groups, ranked.len(), below_support)
+        .excluding(NO_PATH, (requesters.len() - placed) as u64);
     let row_json = |path: &str, row: &LockRow| {
         merge(
             rate_fields(row.contenders.len(), row.requesters.len()),
@@ -105,6 +129,15 @@ pub(in crate::app::codebase) fn lock_contention(facts: &CodebaseFacts, params: &
             .cmp(&total_wait_ms(left))
             .then_with(|| left_path.cmp(right_path))
     });
+    // An episode is one task's wait on one path, so these groups do not overlap.
+    let mut wait_coverage = ranking_coverage(
+        "wait_episode",
+        waits,
+        waited_paths,
+        by_wait.len(),
+        waited_below_support,
+    );
+    wait_coverage.groups_overlap = false;
     let rows_by_wait: Vec<Value> = by_wait
         .into_iter()
         .take(ROW_LIMIT)
@@ -117,5 +150,7 @@ pub(in crate::app::codebase) fn lock_contention(facts: &CodebaseFacts, params: &
         "reservations": reservations,
         "denials": denials,
         "wait_time_recorded": true,
+        "coverage": coverage,
+        "wait_coverage": wait_coverage,
     })
 }

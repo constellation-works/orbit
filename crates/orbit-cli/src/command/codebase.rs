@@ -121,11 +121,12 @@ fn analytics_blocks(value: &Value) -> Vec<Block> {
     for ranking in PATH_RANKINGS {
         let section = &value[ranking.key];
         blocks.push(Block::prose(format!(
-            "\n{}: {} ÷ {} ({} below minimum support)",
+            "\n{}: {} ÷ {} ({} below minimum support)\n{}",
             ranking.label,
             ranking.numerator,
             ranking.denominator,
             count(&section["below_support"]),
+            coverage_line(&section["coverage"]),
         )));
         let mut table = rate_table("PATH");
         for (index, row) in rows(section).iter().take(TEXT_ROWS).enumerate() {
@@ -139,8 +140,9 @@ fn analytics_blocks(value: &Value) -> Vec<Block> {
 
     let coupling = &value["change_coupling"];
     blocks.push(Block::prose(format!(
-        "\nChange coupling: reserved together ÷ reserved either ({} pairs below minimum support)",
+        "\nChange coupling: reserved together ÷ reserved either ({} pairs below minimum support)\n{}",
         count(&coupling["below_support"]),
+        coverage_line(&coupling["coverage"]),
     )));
     let mut table = Table::new(vec![
         Column::new("#").number(),
@@ -239,8 +241,9 @@ fn regression_blocks(section: &Value) -> Vec<Block> {
     for (slice, heading) in [("crew", "CREW"), ("complexity", "COMPLEXITY")] {
         let rates = &section[format!("by_{slice}")];
         blocks.push(Block::prose(format!(
-            "\nRegressed done tasks by {slice} ({} below minimum support)",
+            "\nRegressed done tasks by {slice} ({} below minimum support)\n{}",
             count(&rates["below_support"]),
+            coverage_line(&rates["coverage"]),
         )));
         let mut table = rate_table(heading);
         for (index, row) in rows(rates).iter().enumerate() {
@@ -436,6 +439,43 @@ fn write_sites(out: &mut String, row: &Value) {
     }
 }
 
+/// A figure's coverage in one line: the records it counts of its population,
+/// what it left out and why, and the groups the payload does not list.
+fn coverage_line(coverage: &Value) -> String {
+    let reasons = |counts: &Value| {
+        counts
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter(|(_, count)| count.as_u64().unwrap_or(0) > 0)
+            .map(|(reason, value)| format!("{} {}", count(value), reason.replace('_', " ")))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let mut line = format!(
+        "  covers {} of {} {}s",
+        count(&coverage["counted"]),
+        count(&coverage["population"]),
+        text(&coverage["unit"]).replace('_', " "),
+    );
+    let excluded = reasons(&coverage["excluded"]);
+    if !excluded.is_empty() {
+        let _ = write!(line, " (left out: {excluded})");
+    }
+    let omitted = reasons(&coverage["groups_omitted"]);
+    if !omitted.is_empty() {
+        let _ = write!(
+            line,
+            " · {} groups found, not listed: {omitted}",
+            count(&coverage["groups"]),
+        );
+    }
+    if coverage["groups_overlap"] == true {
+        line.push_str(" · groups overlap, so they do not add up to a total");
+    }
+    line
+}
+
 fn selection_line(value: &Value) -> String {
     let mut line = format!(
         "window {} · minimum support {} · grouped by {} · {} tasks scanned · computed {}",
@@ -592,11 +632,12 @@ fn related_blocks(value: &Value) -> Vec<Block> {
     }
     vec![
         Block::text(format!(
-            "{}\n{}\n{} bulk tasks excluded; {} done tasks without a recorded landing",
+            "{}\n{}\n{} bulk tasks excluded; {} done tasks without a recorded landing\n{}",
             text(&value["path"]),
             selection_line(value),
             count(&value["excluded_large"]),
-            count(&value["unavailable_landed_tasks"])
+            count(&value["unavailable_landed_tasks"]),
+            coverage_line(&value["coverage"])
         )),
         Block::table(table),
     ]

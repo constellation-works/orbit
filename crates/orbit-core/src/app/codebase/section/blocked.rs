@@ -25,6 +25,14 @@ pub(in crate::app::codebase) struct BlockedRows<'a> {
     unclassified: usize,
     /// The event of each unclassified task's latest unclassified block.
     unclassified_events: BTreeMap<String, usize>,
+    /// Active tasks counted under at least one path.
+    placed: usize,
+    /// Active tasks that touched no path.
+    no_path: usize,
+    /// Tasks blocked in the window whose only blocks were no failure.
+    only_not_failures: usize,
+    /// Tasks blocked in the window.
+    blocked_tasks: usize,
 }
 
 /// Tasks that entered `blocked` in the window. A block the run failure
@@ -46,6 +54,10 @@ pub(in crate::app::codebase) fn blocked_rows<'a>(
     let mut base_conflict = 0;
     let mut not_failures = 0;
     let mut unclassified = 0;
+    let mut placed = 0;
+    let mut no_path = 0;
+    let mut only_not_failures = 0;
+    let mut blocked_tasks = 0;
     let mut unclassified_events: BTreeMap<String, usize> = BTreeMap::new();
     for task in &facts.tasks {
         let blocks: Vec<&Block> = task
@@ -56,6 +68,13 @@ pub(in crate::app::codebase) fn blocked_rows<'a>(
         if blocks.is_empty() && !params.within(task.updated_at) {
             continue;
         }
+        blocked_tasks += usize::from(!blocks.is_empty());
+        only_not_failures += usize::from(
+            !blocks.is_empty()
+                && blocks
+                    .iter()
+                    .all(|block| matches!(block.cause, BlockCause::NotFailure)),
+        );
         let mut task_causes = BTreeSet::new();
         let mut task_actors = BTreeSet::new();
         let mut run: Option<DateTime<Utc>> = None;
@@ -104,6 +123,11 @@ pub(in crate::app::codebase) fn blocked_rows<'a>(
         unclassified += usize::from(unknown.is_some());
         let mut touched = params.rollup.keys(&task.footprint);
         touched.extend(conflicts.keys().cloned());
+        if touched.is_empty() {
+            no_path += 1;
+        } else {
+            placed += 1;
+        }
         for key in touched {
             let row = rows.entry(key.clone()).or_default();
             row.tally.denominator += 1;
@@ -125,6 +149,10 @@ pub(in crate::app::codebase) fn blocked_rows<'a>(
         not_failures,
         unclassified,
         unclassified_events,
+        placed,
+        no_path,
+        only_not_failures,
+        blocked_tasks,
     }
 }
 
@@ -153,8 +181,15 @@ pub(in crate::app::codebase) fn blocked(facts: &CodebaseFacts, params: &Params) 
         not_failures,
         unclassified,
         unclassified_events,
+        placed,
+        no_path,
+        only_not_failures,
+        blocked_tasks,
     } = blocked_rows(facts, params);
+    let groups = rows.len();
     let (ranked, below_support) = rank_blocked(rows, params.min_support);
+    let coverage = ranking_coverage("active_task", placed, groups, ranked.len(), below_support)
+        .excluding(NO_PATH, no_path as u64);
     let rows: Vec<Value> = ranked
         .into_iter()
         .take(ROW_LIMIT)
@@ -185,6 +220,17 @@ pub(in crate::app::codebase) fn blocked(facts: &CodebaseFacts, params: &Params) 
     cause_rows
         .push(json!({ "cause": "unclassified", "kind": "unclassified", "tasks": unclassified }));
     cause_rows.push(json!({ "cause": "run_failure", "kind": "attributed", "tasks": attributed }));
+    // A task blocked more than once can count under several causes.
+    let causes_coverage = FigureCoverage::new(
+        "blocked_task",
+        (blocked_tasks - only_not_failures) as u64,
+        cause_rows.len() as u64,
+    )
+    .excluding("not_a_failure", only_not_failures as u64)
+    .overlapping();
+    let events_omitted = unclassified_events
+        .len()
+        .saturating_sub(UNCLASSIFIED_EVENT_LIMIT);
     let mut events: Vec<(String, usize)> = unclassified_events.into_iter().collect();
     events.sort_by(|(left_event, left), (right_event, right)| {
         right.cmp(left).then_with(|| left_event.cmp(right_event))
@@ -199,6 +245,9 @@ pub(in crate::app::codebase) fn blocked(facts: &CodebaseFacts, params: &Params) 
         "below_support": below_support,
         "causes": cause_rows,
         "unclassified_events": events,
+        "unclassified_events_omitted": events_omitted,
         "not_failures": not_failures,
+        "coverage": coverage,
+        "causes_coverage": causes_coverage,
     })
 }

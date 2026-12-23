@@ -4,6 +4,7 @@ use orbit_store::contract::{
     AuditActorAggregate, AuditAttributionAggregate, AuditToolAggregate, AuditToolModelAggregate,
     FailureIncidentQuery, FailureIncidentReport,
 };
+use orbit_types::telemetry::FigureCoverage;
 
 use super::event::{self, AuditPolicyDenialStats};
 use crate::app::run::JobRunListParams;
@@ -11,6 +12,9 @@ use crate::app::run::count_job_runs;
 use crate::app::run::list_job_run_durations;
 use crate::app::run::list_job_runs;
 use crate::{Core, JobRunState};
+
+/// Tools the duration ranking lists.
+const DURATION_ROW_LIMIT: usize = 8;
 
 const FAILED_RUN_STATES: [JobRunState; 3] = [
     JobRunState::Failed,
@@ -55,8 +59,11 @@ pub struct AuditSummary {
     pub actor_aggs: Vec<AuditActorAggregate>,
     /// Tool-call counts split by identity attribution.
     pub attribution_aggs: Vec<AuditAttributionAggregate>,
-    /// Top 8 slowest named tools with their p95 durations.
+    /// The slowest named tools with their p95 durations.
     pub duration_by_tool: Vec<AuditToolDuration>,
+    /// The window's audit events behind `duration_by_tool`, and the tools it
+    /// leaves out.
+    pub duration_coverage: FigureCoverage,
 }
 
 pub(super) fn read(
@@ -93,8 +100,20 @@ pub(super) fn read(
             .partial_cmp(&left.avg_duration_ms)
             .unwrap_or(std::cmp::Ordering::Equal)
     });
-    let mut duration_by_tool = Vec::with_capacity(8);
-    for tool in by_avg.iter().take(8) {
+    let named_events: i64 = by_avg.iter().map(|tool| tool.total).sum();
+    let all_events: i64 = tool_aggs.iter().map(|tool| tool.total).sum();
+    let duration_coverage = FigureCoverage::new(
+        "audit_event",
+        event_count(named_events),
+        by_avg.len() as u64,
+    )
+    .excluding("no_tool_name", event_count(all_events - named_events))
+    .omitting(
+        "row_limit",
+        by_avg.len().saturating_sub(DURATION_ROW_LIMIT) as u64,
+    );
+    let mut duration_by_tool = Vec::with_capacity(DURATION_ROW_LIMIT);
+    for tool in by_avg.iter().take(DURATION_ROW_LIMIT) {
         let p95 = event::audit_event_stats(runtime, Some(since), Some(tool.tool_name.clone()))
             .map(|stats| stats.p95_duration_ms)
             .unwrap_or(0);
@@ -119,7 +138,13 @@ pub(super) fn read(
         actor_aggs,
         attribution_aggs,
         duration_by_tool,
+        duration_coverage,
     })
+}
+
+/// A SQL `COUNT` or a sum of them, which is never negative.
+fn event_count(count: i64) -> u64 {
+    u64::try_from(count).unwrap_or(0)
 }
 
 fn count_failed_runs(core: &Core, since: DateTime<Utc>) -> Result<i64, OrbitError> {

@@ -164,11 +164,11 @@ pub use locate::{LookupError, RunLookup, admit_dashboard_replay};
 pub use logs::{LogFollower, LogSnapshot};
 pub use metrics::{
     ActivityCount, ActivityRole, BucketGranularity, BucketOutcomeRow, DoubleReadSummary,
-    JobOutcomeRow, JobRunReliability, KnowledgeStatsSummary, MIN_CONFIDENT_SAMPLE,
-    ManagedExecutionCost, MetricsWindow, NormalizedTokenSummary, OrchestrationBucketKind,
-    OrchestrationBucketSummary, OrchestrationModelSummary, OrchestrationSummary, OutcomeCounts,
-    Rate, RatioSummary, RecoveryReliability, ReliabilityWindow, RuntimeReliability, TaskTokenSpend,
-    TaskTokenTotals, TokenInputSummary,
+    JobOutcomeRow, JobRunReliability, KnowledgeCoverage, KnowledgeStatsSummary,
+    MIN_CONFIDENT_SAMPLE, ManagedExecutionCost, MetricsWindow, NormalizedTokenSummary,
+    OrchestrationBucketKind, OrchestrationBucketSummary, OrchestrationModelSummary,
+    OrchestrationSummary, OutcomeCounts, Rate, RatioSummary, RecoveryReliability,
+    ReliabilityWindow, RuntimeReliability, TaskTokenSpend, TaskTokenTotals, TokenInputSummary,
 };
 pub(crate) use orphan_adoption::{AdoptionAuthority, adopt_orphaned_deliveries};
 #[cfg(not(feature = "test-support"))]

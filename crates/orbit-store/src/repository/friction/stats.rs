@@ -12,7 +12,14 @@ use rusqlite::Connection;
 use std::collections::BTreeMap;
 
 use super::queries::encode_timestamp;
-use crate::contract::FrictionReportedCount;
+use crate::contract::{FrictionReportedCount, FrictionTagExclusions};
+
+/// Counts the records in `friction_records r` that no tag cell can hold.
+const TAG_EXCLUSION_COLUMNS: &str = "
+    COALESCE(SUM(NOT EXISTS (SELECT 1 FROM friction_record_tags t
+        WHERE t.workspace_id = r.workspace_id AND t.friction_id = r.friction_id)), 0),
+    COALESCE(SUM(TRIM(r.model) = '' AND EXISTS (SELECT 1 FROM friction_record_tags t
+        WHERE t.workspace_id = r.workspace_id AND t.friction_id = r.friction_id)), 0)";
 
 pub(super) fn status_counts(
     conn: &Connection,
@@ -107,6 +114,25 @@ pub(super) fn counts_by_tag_and_model(
     rows.map(|row| row.map_err(sqlite_store_error)).collect()
 }
 
+fn tag_exclusions_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<FrictionTagExclusions> {
+    Ok(FrictionTagExclusions {
+        untagged: row.get::<_, i64>(0)?.max(0) as u64,
+        tagged_without_model: row.get::<_, i64>(1)?.max(0) as u64,
+    })
+}
+
+/// Records the per-tag rate table cannot place, by reason.
+pub(super) fn tag_exclusions(
+    conn: &Connection,
+    workspace_id: &str,
+) -> Result<FrictionTagExclusions, OrbitError> {
+    conn.prepare_cached(&format!(
+        "SELECT {TAG_EXCLUSION_COLUMNS} FROM friction_records r WHERE r.workspace_id = ?1"
+    ))
+    .and_then(|mut statement| statement.query_row([workspace_id], tag_exclusions_row))
+    .map_err(sqlite_store_error)
+}
+
 pub(super) fn visible_counts(
     conn: &Connection,
     workspace_ids: &[String],
@@ -165,6 +191,18 @@ pub(super) fn visible_counts(
         .map_err(sqlite_store_error)?;
     counts.by_tag_and_model = rows
         .collect::<Result<Vec<_>, _>>()
+        .map_err(sqlite_store_error)?;
+    counts.tag_exclusions = conn
+        .prepare_cached(&format!(
+            "SELECT {TAG_EXCLUSION_COLUMNS} FROM friction_records r {IDENTITY_JOIN} WHERE {}",
+            predicate.sql,
+        ))
+        .and_then(|mut statement| {
+            statement.query_row(
+                rusqlite::params_from_iter(&predicate.params),
+                tag_exclusions_row,
+            )
+        })
         .map_err(sqlite_store_error)?;
     Ok(counts)
 }

@@ -128,10 +128,16 @@ fn codebase_cli_ranks_paths_and_lists_the_tasks_behind_a_count() {
         .get_output()
         .stdout
         .clone();
+    let text = String::from_utf8(text).unwrap();
+    assert!(text.contains("src/lib.rs [absent at HEAD]"));
+    // The text view prints the payload's own counts.
+    let coverage = &analytics["regressions"]["coverage"];
     assert!(
-        String::from_utf8(text)
-            .unwrap()
-            .contains("src/lib.rs [absent at HEAD]")
+        text.contains(&format!(
+            "covers {} of {} done tasks",
+            coverage["counted"], coverage["population"]
+        )),
+        "{text}"
     );
 
     // The human view lists the regressed task with the task that regressed it.
