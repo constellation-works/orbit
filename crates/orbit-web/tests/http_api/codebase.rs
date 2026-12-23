@@ -748,6 +748,66 @@ analytics_test!(codebase_block_causes_require_failure_evidence, |fixture| {
     assert_eq!(actual_causes, expected_causes);
 });
 
+// A task under two infrastructure causes counts under both cause rows, but
+// the blocks note reads distinct tasks, so it counts once there.
+analytics_test!(
+    codebase_blocked_infrastructure_tasks_count_each_task_once,
+    |fixture| {
+        let both = add(
+            &fixture,
+            "two infrastructure causes",
+            &["src/both.rs"],
+            vec![],
+        );
+        block_on_run_failure(
+            &fixture,
+            &both,
+            "jrun-sandbox",
+            "execution_failed",
+            "bwrap: No permissions to create new namespace",
+        );
+        block_on_run_failure(
+            &fixture,
+            &both,
+            "jrun-auth",
+            "execution_failed",
+            "HTTP 401 Unauthorized",
+        );
+        let auth = add(
+            &fixture,
+            "one infrastructure cause",
+            &["src/auth.rs"],
+            vec![],
+        );
+        block_on_run_failure(
+            &fixture,
+            &auth,
+            "jrun-auth-only",
+            "execution_failed",
+            "HTTP 401 Unauthorized",
+        );
+        let manual = add(&fixture, "manual block", &["src/manual.rs"], vec![]);
+        transition_and_return(
+            &fixture,
+            &manual,
+            "status_changed",
+            Some("needs investigation of sandbox authentication module".into()),
+            TaskStatus::Blocked,
+        );
+        let server = fixture.server(false);
+        let response = analytics(&server, "window=all&min_support=1");
+        let blocked = &response["blocked"];
+        let counts = cause_counts(blocked);
+        assert_eq!(counts["sandbox"], 1, "{blocked}");
+        assert_eq!(counts["auth"], 2, "{blocked}");
+        assert_eq!(counts["manual:system"], 1, "{blocked}");
+        assert_eq!(blocked["infrastructure_tasks"], 2, "{blocked}");
+        assert_eq!(blocked["manual_tasks"], 1, "{blocked}");
+        assert_eq!(blocked["causes_coverage"]["population"], 3, "{blocked}");
+        assert_eq!(blocked["causes_coverage"]["groups_overlap"], true);
+    }
+);
+
 // [ORB-16793] Every recorded cause of a block is classified from its event
 // and typed fields: a claimed leaf's settlement classes, run failure
 // handoffs naming `run=`, base conflicts (counted only on the paths they

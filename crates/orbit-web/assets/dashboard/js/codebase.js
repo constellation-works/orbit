@@ -461,11 +461,17 @@ function buildModel(data) {
   return { data, signals, index, multi, singles, regressedPaths, limit };
 }
 
+// Distinct tasks per block kind. The cause rows overlap (a task can count under
+// several), so the note reads these totals and never sums the rows.
 function causeTotals(data) {
   const blocked = section(data, "blocked");
   const causes = Array.isArray(blocked.causes) ? blocked.causes : [];
-  const byKind = (kind) => causes.filter((cause) => cause.kind === kind).reduce((sum, cause) => sum + (Number(cause.tasks) || 0), 0);
-  return { infrastructure: byKind("infrastructure"), manual: byKind("manual"), unclassified: byKind("unclassified") };
+  const unclassified = causes.find((cause) => cause.kind === "unclassified");
+  return {
+    infrastructure: Number(blocked.infrastructure_tasks) || 0,
+    manual: Number(blocked.manual_tasks) || 0,
+    unclassified: Number(unclassified?.tasks) || 0,
+  };
 }
 
 // Whether the payload carries lock waits. An older one does not, and the
@@ -796,8 +802,8 @@ function notesNode(model) {
     lines.push([`Regressed counts a done task against a path only where one of its regression links records a site under it. ${plural(unsited.tasks, "regressed task")} (${plural(unsited.links, "link")}) have no recorded sites and are not attributed to paths.`]);
   }
   const causes = causeTotals(data);
-  let blocks = `Blocks from infrastructure (${count(causes.infrastructure)}) and manual holds (${count(causes.manual)}) never count against paths.`;
-  if (causes.unclassified > 0) blocks += ` Neither do ${plural(causes.unclassified, "block")} with no recorded cause.`;
+  let blocks = `Tasks blocked by infrastructure (${count(causes.infrastructure)}) and manual holds (${count(causes.manual)}) never count against paths.`;
+  if (causes.unclassified > 0) blocks += ` Neither do ${plural(causes.unclassified, "task")} with no recorded cause.`;
   lines.push([blocks]);
   if (data.rollup === "crate") {
     lines.push(["At crate grouping nearly every crate clears the minimum, so most crates turn up under several signals. Group by file or directory to find hotspots."]);

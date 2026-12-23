@@ -33,6 +33,10 @@ pub(in crate::app::codebase) struct BlockedRows<'a> {
     only_not_failures: usize,
     /// Tasks blocked in the window.
     blocked_tasks: usize,
+    /// Tasks blocked in the window for at least one infrastructure cause.
+    infrastructure_tasks: usize,
+    /// Tasks blocked in the window by at least one manual actor.
+    manual_tasks: usize,
 }
 
 /// Tasks that entered `blocked` in the window. A block the run failure
@@ -58,6 +62,8 @@ pub(in crate::app::codebase) fn blocked_rows<'a>(
     let mut no_path = 0;
     let mut only_not_failures = 0;
     let mut blocked_tasks = 0;
+    let mut infrastructure_tasks = 0;
+    let mut manual_tasks = 0;
     let mut unclassified_events: BTreeMap<String, usize> = BTreeMap::new();
     for task in &facts.tasks {
         let blocks: Vec<&Block> = task
@@ -107,6 +113,9 @@ pub(in crate::app::codebase) fn blocked_rows<'a>(
                 }
             }
         }
+        // A task under two causes is one task here, unlike in the cause rows.
+        infrastructure_tasks += usize::from(!task_causes.is_empty());
+        manual_tasks += usize::from(!task_actors.is_empty());
         for cause in task_causes {
             *causes.entry(cause).or_default() += 1;
         }
@@ -153,6 +162,8 @@ pub(in crate::app::codebase) fn blocked_rows<'a>(
         no_path,
         only_not_failures,
         blocked_tasks,
+        infrastructure_tasks,
+        manual_tasks,
     }
 }
 
@@ -185,6 +196,8 @@ pub(in crate::app::codebase) fn blocked(facts: &CodebaseFacts, params: &Params) 
         no_path,
         only_not_failures,
         blocked_tasks,
+        infrastructure_tasks,
+        manual_tasks,
     } = blocked_rows(facts, params);
     let groups = rows.len();
     let (ranked, below_support) = rank_blocked(rows, params.min_support);
@@ -244,6 +257,8 @@ pub(in crate::app::codebase) fn blocked(facts: &CodebaseFacts, params: &Params) 
         "rows": rows,
         "below_support": below_support,
         "causes": cause_rows,
+        "infrastructure_tasks": infrastructure_tasks,
+        "manual_tasks": manual_tasks,
         "unclassified_events": events,
         "unclassified_events_omitted": events_omitted,
         "not_failures": not_failures,
