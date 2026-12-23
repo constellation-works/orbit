@@ -21,7 +21,7 @@ use std::sync::OnceLock;
 use super::schema::{DerivedArg, clap_arg, derive_args, input_from_matches};
 use crate::command::tool::ToolRunArgs;
 use crate::command::{CommandOut, Payload};
-use crate::help::fit_option_text;
+use crate::help::fit_option_texts;
 
 /// Longest summary a listing shows for a plugin group or verb. It stays below
 /// the longest built-in root row (68 characters), so a plugin row never
@@ -128,10 +128,9 @@ fn verb_command(verb: &PluginCliVerb) -> Command {
         },
         verb.tool_name,
     ));
-    for derived in derive_args(&verb.input_schema, &verb.positional) {
-        command = command.arg(fit_option_text(clap_arg(&derived)));
-    }
+    let derived = derive_args(&verb.input_schema, &verb.positional);
     command
+        .args(fit_option_texts(derived.iter().map(clap_arg).collect()))
         .arg(
             Arg::new("input")
                 .long("input")
