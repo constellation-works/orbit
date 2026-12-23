@@ -351,9 +351,12 @@ request; other decision answers stay with the operator.
 Orbit admits it only for a claimed or running attempt whose
 reservation has expired, with no merge intent to reconcile and no live run on
 the claiming host. A run on this host must be absent or finished. Another
-host cannot be asked, so its claim must also have recorded nothing since the
-reservation expired. Anything else is refused as `resident_claim_live` or
-`resident_claim_recovery_refused` and stays with the operator.
+host cannot be asked: it must not have reported the run alive in the last 15
+minutes, and the claim must have recorded nothing since its reservation
+expired. A `claim_stale` item with `detail.run_alive` wakes no resident cycle
+for `recover`; inspect the run instead. Anything else is refused as
+`resident_claim_live` or `resident_claim_recovery_refused` and stays with the
+operator.
 
 The recovered task's history note starts with the prefix
 `resident:<mandate>:<cycle>`, which names the mandate and cycle, followed by the
