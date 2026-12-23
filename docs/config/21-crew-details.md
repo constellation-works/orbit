@@ -474,6 +474,11 @@ reading without a `resets_at` stays live for the first usage-limit backoff inste
 limited model removes an older `error` row early; a reading at 100%, of another account,
 not covering the limited model, or older than the failure leaves it.
 
+A reading that names no model covers every model, except on Claude. Claude can report a
+model's window, such as `seven_day_opus`, only while that window is the limiting one. So a
+limit on a Claude model is covered only by a reading of that model, and a later snapshot
+that does not name the model's window neither removes nor ungates it.
+
 | Reading | Gates crews until |
 |---|---|
 | Exhausted | The end of its full lifetime, or until a newer reading of the same account below 100% covering its model removes an `error` row |

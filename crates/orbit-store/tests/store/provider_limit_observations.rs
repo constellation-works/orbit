@@ -290,6 +290,67 @@ fn a_usage_reading_retires_the_event_windows_it_no_longer_reports() {
     );
 }
 
+/// A failed run leaves a model's Claude window as an `error` row. Account-wide
+/// readings, complete or not, say nothing about that window; a reading naming
+/// it does. An account-wide failure is still cleared by them.
+#[test]
+fn only_a_reading_of_a_claude_model_window_clears_its_error() {
+    if !provider_limit_observations_isolated(
+        "only_a_reading_of_a_claude_model_window_clears_its_error",
+    ) {
+        return;
+    }
+    let root = tempfile::tempdir_in(test_env::canonical_temp_dir()).unwrap();
+    let store = Store::open(&root.path().join("orbit.db")).unwrap();
+
+    let opus_error = ProviderLimitObservation {
+        model: Some("opus".to_string()),
+        window: Some("seven_day_opus".to_string()),
+        ..observation("claude", at(14, 0), Some(at(23, 0)))
+    };
+    let account_error = observation("claude", at(14, 0), Some(at(23, 0)));
+    for error in [&opus_error, &account_error] {
+        store.write(|tx| tx.provider_limit().put(error)).unwrap();
+    }
+    let event = |model: Option<&str>, window: &str, minute| ProviderLimitObservation {
+        model: model.map(str::to_string),
+        window: Some(window.to_string()),
+        exhausted: false,
+        source: ProviderLimitSource::Event,
+        used_percent: Some(20.0),
+        ..observation("claude", at(14, minute), Some(at(23, 0)))
+    };
+    let errors = || {
+        store
+            .read()
+            .unwrap()
+            .provider_limit()
+            .list()
+            .unwrap()
+            .into_iter()
+            .filter(|limit| limit.source == ProviderLimitSource::Error)
+            .collect::<Vec<_>>()
+    };
+
+    store
+        .write(|tx| tx.provider_limit().put(&event(None, "five_hour", 10)))
+        .unwrap();
+    assert_eq!(errors(), std::slice::from_ref(&opus_error));
+    store
+        .write(|tx| {
+            tx.provider_limit()
+                .put_reading(&[event(None, "five_hour", 20)])
+        })
+        .unwrap();
+    assert_eq!(errors(), std::slice::from_ref(&opus_error));
+
+    let opus_reading = event(Some("opus"), "seven_day_opus", 30);
+    store
+        .write(|tx| tx.provider_limit().put_reading(&[opus_reading]))
+        .unwrap();
+    assert!(errors().is_empty());
+}
+
 /// A store from before the table gains it, with its v41 reading columns, on
 /// open without touching what it held, and records limits afterwards.
 #[test]

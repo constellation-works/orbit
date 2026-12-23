@@ -15,6 +15,7 @@ use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
 use orbit_types::telemetry::{ProviderLimitObservation, ProviderLimitSource};
 use orbit_types::workflow::ProviderCrewOutage;
+use orbit_types::workflow::activity_job::Provider;
 use rusqlite::{Connection, params};
 use std::marker::PhantomData;
 
@@ -103,8 +104,9 @@ impl<'a, 'tx> ProviderLimitRepository<'a, Tx<'tx>> {
     /// [ORB-25967] Replace one provider account's `event` observations with a
     /// complete usage reading taken at one instant: store each observation as
     /// [`Self::put`] does, and remove the account's `event` rows of that
-    /// provider that an older reading stored and this one no longer reports.
-    /// Older `error` observations of the same provider account covered by a
+    /// provider that an older reading stored and this one no longer reports,
+    /// except a model's Claude window, which the reading says nothing about
+    /// unless it names it. Older `error` observations of the same provider account covered by a
     /// newer gating reading below 100% (with no exhausted gating window
     /// covering them in the same reading) are removed; other `error`
     /// observations keep their own expiry. An empty reading changes nothing,
@@ -158,7 +160,8 @@ impl<'a, 'tx> ProviderLimitRepository<'a, Tx<'tx>> {
                 observation.model.as_deref().unwrap_or_default() == model
                     && observation.window.as_deref().unwrap_or_default() == window
             });
-            if reported {
+            let unnamed_model = !model.is_empty() && !account_windows_cover_models(&first.provider);
+            if reported || unnamed_model {
                 continue;
             }
             let mut bound: Vec<&dyn rusqlite::ToSql> =
@@ -400,11 +403,19 @@ fn is_exhausted_gating_reading(observation: &ProviderLimitObservation) -> bool {
                 .is_some_and(|used| !used.is_finite() || used >= 100.0))
 }
 
-/// Whether a reading scoped to `reading_model` (`None` = whole account) covers
-/// an `error` observation scoped to `limited_model` (`""` = whole account).
-fn reading_model_covers(reading_model: Option<&str>, limited_model: &str) -> bool {
+/// Whether `provider`'s account-wide windows, and its silence about a model's
+/// window, say anything about that model. Claude may name a model's window only
+/// as the limiting one of an event, so its other events say nothing about it.
+fn account_windows_cover_models(provider: &str) -> bool {
+    provider != Provider::Claude.as_str()
+}
+
+/// Whether a reading of `provider` scoped to `reading_model` (`None` = whole
+/// account) covers an `error` observation scoped to `limited_model` (`""` =
+/// whole account).
+fn reading_model_covers(provider: &str, reading_model: Option<&str>, limited_model: &str) -> bool {
     match reading_model {
-        None => true,
+        None => limited_model.is_empty() || account_windows_cover_models(provider),
         Some(reading_model) => {
             !limited_model.is_empty()
                 && limited_model
@@ -464,7 +475,7 @@ fn clear_covered_errors(
         } else {
             observations.iter().any(|observation| {
                 is_exhausted_gating_reading(observation)
-                    && reading_model_covers(observation.model.as_deref(), &err_model)
+                    && reading_model_covers(provider, observation.model.as_deref(), &err_model)
             })
         };
         if blocked_by_exhausted {
@@ -477,7 +488,7 @@ fn clear_covered_errors(
                     && (if err_model.is_empty() && complete_reading {
                         true
                     } else {
-                        reading_model_covers(observation.model.as_deref(), &err_model)
+                        reading_model_covers(provider, observation.model.as_deref(), &err_model)
                     })
             })
             .map(|observation| stamp(observation.observed_at))

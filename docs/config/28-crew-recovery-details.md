@@ -151,8 +151,10 @@ stream-json --verbose --include-partial-messages`, and the runner drops its redu
   currently limiting window if absent there.
 - A non-empty `unifiedWindows` snapshot in which every entry (and any top-level
   limiting window absent from it) parses cleanly replaces that account's earlier
-  `event` readings, removing windows it no longer reports. An event with only the
-  limiting window, or with an unreadable entry, removes nothing.
+  `event` readings, removing windows it no longer reports, except `seven_day_opus` and
+  `seven_day_sonnet`: those may be named only as the limiting window, so a snapshot
+  without one keeps it. An event with only the limiting window, or with an unreadable
+  entry, removes nothing.
 - `seven_day_opus` and `seven_day_sonnet` carry their model.
 - An overage window is recorded with `gating` off.
 
