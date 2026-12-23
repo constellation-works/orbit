@@ -2,7 +2,7 @@
 title: Resident Consensus — Overview
 owner: claude
 created_date: 2026-12-05
-updated_date: 2026-12-20
+updated_date: 2026-12-23
 status: Deprecated
 feature: resident-consensus
 doc_role: overview

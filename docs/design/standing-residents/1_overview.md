@@ -2,7 +2,7 @@
 title: Standing Residents — Overview
 owner: claude
 created_date: 2026-12-05
-updated_date: 2026-12-20
+updated_date: 2026-12-23
 status: Accepted
 stage: shipped
 next: "—"

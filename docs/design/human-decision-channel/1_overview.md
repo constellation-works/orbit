@@ -2,7 +2,7 @@
 title: Human Decision Channel — Overview
 owner: claude
 created_date: 2026-10-24
-updated_date: 2026-12-20
+updated_date: 2026-12-23
 last_validated: 2026-12-20
 status: Accepted
 stage: shipped

@@ -2,7 +2,7 @@
 title: Human decision channel — Decisions
 owner: claude
 created_date: 2026-11-07
-updated_date: 2026-12-20
+updated_date: 2026-12-23
 last_validated: 2026-12-20
 status: Accepted
 feature: human-decision-channel
