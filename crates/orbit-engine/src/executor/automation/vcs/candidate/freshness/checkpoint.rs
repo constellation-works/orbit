@@ -145,7 +145,7 @@ pub(super) fn recovery_checkpoint_lookup<
 /// The certified recovery checkpoint for `head_sha`, or `None` if there is
 /// none — whether because nothing matches at all or because the only match
 /// carries no host certificate. Both are equally untrusted for a caller that
-/// has no redo fallback of its own (see `resume.rs`'s identity checks); only
+/// has no redo fallback of its own (see `failure_handoff.rs`'s identity checks); only
 /// [`super::rebase_recovery::recovered_rewrite`] needs the finer distinction, via
 /// [`recovery_checkpoint_lookup`] directly.
 pub(in crate::executor::automation::vcs) fn recovered_head_checkpoint<
