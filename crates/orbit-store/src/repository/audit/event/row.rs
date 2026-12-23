@@ -1,7 +1,9 @@
 //! Row hydration shared by every audit-event query.
 
 use orbit_types::plugin::PluginProvenance;
-use orbit_types::telemetry::{AuditEvent, AuditEventStatus};
+use orbit_types::telemetry::{
+    AuditEvent, AuditEventStatus, AuditOwnerFinding, AuditOwnerResolution,
+};
 use orbit_types::tool::{McpCapability, McpTransport};
 use std::collections::BTreeSet;
 
@@ -19,7 +21,7 @@ pub(crate) const AUDIT_EVENT_COLUMNS: &str = "id, execution_id, timestamp, comma
      job_run_id, activity_id, step_index, trace_id, caller_ip, \
      self_reported_actor, plugin_name, plugin_version, plugin_manifest_digest, \
      plugin_grants, plugin_secrets, plugin_secret_updates, brokered, peer_pid, \
-     session_model, decision_json, plugin_binding";
+     session_model, decision_json, plugin_binding, owner_finding, owner_note";
 
 pub(crate) fn audit_event_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AuditEvent> {
     let ts_raw: String = row.get(2)?;
@@ -108,7 +110,25 @@ pub(crate) fn audit_event_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<
         plugin_binding: row
             .get::<_, Option<String>>(47)?
             .and_then(|raw| serde_json::from_str(&raw).ok()),
+        owner_resolution: owner_resolution_from_row(row)?,
     })
+}
+
+/// The owner's finding and note are written together, only on a row that
+/// settled a call Orbit did not see finish.
+fn owner_resolution_from_row(
+    row: &rusqlite::Row<'_>,
+) -> rusqlite::Result<Option<AuditOwnerResolution>> {
+    let Some(finding_raw) = row.get::<_, Option<String>>(48)? else {
+        return Ok(None);
+    };
+    let finding = finding_raw
+        .parse::<AuditOwnerFinding>()
+        .map_err(|error| invalid_text(48, &finding_raw, error))?;
+    Ok(Some(AuditOwnerResolution {
+        finding,
+        note: row.get::<_, Option<String>>(49)?.unwrap_or_default(),
+    }))
 }
 
 /// The three plugin columns are written together, so a row either names a

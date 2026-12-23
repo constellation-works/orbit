@@ -251,7 +251,8 @@ unmeasured.
   permits the wall-clock bound, never a dead-owner assertion. Pending rows without a recorded
   pid wait for the bound; running rows without an owner count as stopped. Only host-local run
   rows are probed. This detects dead owners before reconciliation records `Interrupted`, and
-  live owners past `run_stuck_after_minutes`, but misses live wedged processes inside the bound.
+  live owners past `run_stuck_after_minutes`, but misses live wedged processes inside the bound, except a run
+  stalled on its own memory limit ([memory stalls](specs/attention-item.md#memory-stalls)).
   These are existing platform paths, not a new heartbeat or process-control implementation.
   A run that declares a deadline (a drain's stamped/extended window, or an explicit input
   deadline/timeout) is instead bounded by that deadline: it reads as stuck only past the
@@ -262,7 +263,8 @@ unmeasured.
   the non-repairing inspection behind `orbit.drain.claims`. Unsettled claims qualify on expired
   reservation, absent/terminal host-local bound run, unresolved merge intent or invalidated
   landing. A bound remote run's absence from the owner's store proves nothing and is not a
-  diagnostic. `since` is the inspection's last event time (`updated_at`). Advice says
+  diagnostic; that machine's recent report that the run is alive replaces recovery advice with
+  inspecting the run. `since` is the inspection's last event time (`updated_at`). Advice says
   “possibly stale”; recovery is never called. `needs` uses exact tool keys `reason`,
   `request_key`, `expected_phase`, and `status` (operator chooses a lifecycle-valid status);
   the observed phase is exposed in `detail.phase`, not invented in the proposed input.

@@ -3,17 +3,18 @@
 //! Each case resolves an executor's sandbox through the runtime's public
 //! `Dispatch::resolve_executor_sandbox` against the default policy, then
 //! compiles a render-only Bubblewrap plan through `orbit-exec`:
-//! write anchors prepared for a managed worktree, runtime grants passed as
-//! descriptor authority, elided host entries, the agent mask (plugin trees and `clock.env`) mounted
-//! last. The golden pins both
-//! layers: the resolved `read`/`modify` rules and the argv Bubblewrap gets.
+//! write anchors prepared for a managed worktree, the host cache grant passed
+//! as descriptor authority, elided host entries, the agent mask (plugin trees
+//! and `clock.env`) mounted last. The golden pins both layers: the resolved
+//! `read`/`modify` rules and the argv Bubblewrap gets.
 //!
 //! The cases: a leaf worker in its managed worktree, a reviewer from an
 //! inspection checkout (no source or workspace writes), and a leaf worker
 //! whose host cache store is a symlink out of the global root (the redirected
 //! store must not reach the plan).
 //! The goldens use an absent lexical index. A second fixture indexes a task
-//! and checks the scope of the database and sidecar mounts for all three cases.
+//! and checks that no case mounts the database, a sidecar or their directory
+//! writable: no Orbit store is granted to a sandbox.
 //!
 //! Resolution is platform-gated, so these goldens are Linux-only. The compiled
 //! SBPL for the same policy shapes is pinned beside the `orbit-exec`
@@ -43,7 +44,6 @@ use orbit_exec::{
 };
 use orbit_types::workflow::{ExecutorDef, ExecutorSandboxKind, ExecutorType};
 use std::io::Read;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -165,7 +165,7 @@ impl Fixture {
         normalize(&self.root, &(lines.join("\n") + "\n"))
     }
 
-    fn check_populated_index_mounts(&self) {
+    fn check_populated_index_is_never_mounted_writable(&self) {
         add_task(
             &self.runtime,
             TaskAddParams {
@@ -181,7 +181,7 @@ impl Fixture {
             let metadata = std::fs::metadata(&path)
                 .unwrap_or_else(|error| panic!("writable setup did not create {name}: {error}"));
             assert!(metadata.is_file(), "{name} must be a regular file");
-            (path, metadata)
+            path
         });
         let index = self
             .runtime
@@ -197,20 +197,24 @@ impl Fixture {
         for case in CASES {
             let (_, cwd, sandbox) = self.resolve(case);
             let plan = bwrap_plan(&sandbox, cwd);
-            for (path, metadata) in &index_files {
-                let mount = plan
-                    .mount_evidence()
-                    .iter()
-                    .find(|mount| mount.destination == *path)
-                    .unwrap_or_else(|| panic!("{case} lacks a writable descriptor for {path:?}"));
-                assert_eq!(
-                    (mount.device, mount.inode),
-                    (metadata.dev(), metadata.ino()),
-                    "{case} must bind the index file opened by fixture setup at {path:?}",
+            for path in &index_files {
+                assert!(
+                    !sandbox
+                        .runtime_write_authority
+                        .iter()
+                        .any(|grant| path.starts_with(&grant.path)),
+                    "{case} must not pin {path:?} as runtime write authority",
+                );
+                assert!(
+                    !plan
+                        .mount_evidence()
+                        .iter()
+                        .any(|mount| mount.destination == *path),
+                    "{case} must not bind {path:?} by descriptor",
                 );
             }
 
-            for protected in [state, &sibling, &outside] {
+            for protected in index_files.iter().chain([state, &sibling, &outside]) {
                 assert!(
                     !plan.args.windows(3).any(|args| {
                         matches!(args[0].as_str(), "--bind" | "--bind-try" | "--bind-fd")
@@ -279,7 +283,7 @@ fn render_resolved_sandboxes_in_a_pinned_environment() {
             std::fs::write(output.join(format!("{case}.txt")), text).expect("write case");
         }
     } else {
-        fixture.check_populated_index_mounts();
+        fixture.check_populated_index_is_never_mounted_writable();
     }
 }
 

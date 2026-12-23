@@ -2489,18 +2489,18 @@ if dependency_matches -n '\.review\(\)|ReviewRepository' \
   fail=1
 fi
 
-# [ORB-24097] `vcs::conventions` is the lower owner of the shared task
+# [ORB-24097] `vcs::commit::convention` is the lower owner of the shared task
 # projections; it must not name `pr` or `delivery`, and the named commit/handoff
 # consumers must read the projections from conventions, not PR rendering.
 # Unrelated PR operations in those consumers stay legal.
 vcs_src="$repo_root/crates/orbit-engine/src/executor/automation/vcs"
-if dependency_matches -n '\bpr\b' "$vcs_src/conventions.rs" ||
-  ! super_chains_into "$vcs_src" conventions.rs 'delivery' named-path; then
+if dependency_matches -n '\bpr\b' "$vcs_src/commit/convention.rs" ||
+  ! super_chains_into "$vcs_src" commit/convention.rs 'delivery' named-path; then
   echo "orbit-engine vcs conventions must not reference pr or delivery; it owns the shared task projections"
   fail=1
 fi
 projection_names='meaningful_execution_summary|render_acceptance_criteria|task_url|is_placeholder_execution_summary'
-for consumer in handoff.rs commit/actions.rs commit/summary.rs commit/already/resolved.rs; do
+for consumer in commit/handoff.rs candidate/commit_action.rs commit/summary.rs commit/already/resolved.rs; do
   if dependency_matches -n "\b(pr|delivery|body)::(${projection_names})\b|\b(pr|delivery)::\*|\b(pr|delivery)::body::\b" "$vcs_src/$consumer" ||
     dependency_matches -n -U "\b(pr|delivery)::\{[^}]*\b(${projection_names})\b" "$vcs_src/$consumer" ||
     dependency_matches -n -U "\b(pr|delivery)::body::\{[^}]*\b(${projection_names})\b" "$vcs_src/$consumer"; then
@@ -2512,12 +2512,12 @@ done
 vcs_path='crate::executor::automation::vcs'
 # Shared hosted-check handling sits below landing. Scan Rust identifiers and
 # use trees so the word landing in unchanged evidence and docs is not an edge.
-# Delivery, base and claim must consume checks directly, never through landing.
+# Delivery and claim must consume checks directly, never through landing.
 if ! super_chains_into "$vcs_src" checks "$vcs_path::delivery::landing|delivery::landing" named-path; then
   echo "orbit-engine vcs checks must not reference landing"
   fail=1
 fi
-for consumer in delivery base candidate/claim; do
+for consumer in delivery candidate/claim; do
   if ! super_chains_into "$vcs_src" "$consumer" "$vcs_path::delivery::landing::checks|delivery::landing::checks" named-path; then
     echo "orbit-engine vcs ${consumer} must consume checks directly, not delivery::landing::checks"
     fail=1
@@ -2587,7 +2587,7 @@ fi
 
 # [ORB-25493] The PR model sits below candidate resume and delivery. Claim
 # also has its own local delivery module, so resolve its other paths by root.
-for consumer in checks base candidate/publication.rs candidate/claim/published.rs candidate/resume; do
+for consumer in checks candidate/publication.rs candidate/claim/published.rs candidate/resume; do
   if ! module_paths_into "$vcs_src" "$consumer" delivery; then
     echo "orbit-engine vcs ${consumer} must not name delivery; read the PR model from pr"
     fail=1
@@ -2596,11 +2596,11 @@ done
 # Candidate may observe the PR and perform a scoped publication. It cannot
 # call back into delivery, review or landing, including via a crate re-export.
 candidate_forbidden="$vcs_path::*|vcs::*|crate::review_gate|crate::landing_wait_gate_cleared|review_skip_decision|run_review_skip_guard"
-for higher in base delivery review review_gate review_skip interrupted_review deferred_sandbox; do
+for higher in delivery review review_gate review_skip deferred_sandbox; do
   candidate_forbidden+="|$vcs_path::$higher|vcs::$higher"
 done
 if ! super_chains_into "$vcs_src" candidate "$candidate_forbidden" named-path; then
-  echo "orbit-engine vcs candidate must not depend on base, delivery, landing or review"
+  echo "orbit-engine vcs candidate must not depend on delivery, landing or review"
   fail=1
 fi
 # Delivery decides what lands. It asks worktree or candidate for a Git fact and
@@ -3515,8 +3515,10 @@ if ! super_chains_into "$common_src" security 'crate::test_env' named-path; then
   fail=1
 fi
 # A crate-root re-export would give either module's items a `crate::Name`
-# spelling that the two checks above cannot trace back to it.
-if dependency_matches -nU '^\s*(pub(\([^)]*\))?\s+)?use\s[^;]*\b(fs|test_env)\b' "$common_src/lib.rs"; then
+# spelling that the two checks above cannot trace back to it. A root `use` whose
+# path starts at the standard library (`use std::fs as std_fs;`, `use std::{fs,
+# io};`) names the external crate, not the local module, so it is not one.
+if dependency_matches -nUP '^\s*(pub(\([^)]*\))?\s+)?use\s+(?!(::\s*)?(std|core|alloc)\s*::)[^;]*\b(fs|test_env)\b' "$common_src/lib.rs"; then
   echo "orbit-common lib.rs must not re-export fs or test_env at the crate root"
   fail=1
 fi

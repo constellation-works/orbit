@@ -1,6 +1,6 @@
-//! Entry points for one tool call: where it arrived from, the audit flag its
-//! dispatch leaves on the thread (owned by `app::exec`), and the context used
-//! for recovery hints.
+//! Entry points for one tool call: where it arrived from, the audit hand-off
+//! its dispatch leaves on the thread (owned by `app::exec`), and the context
+//! used for recovery hints.
 
 use orbit_tools::ToolContext;
 use orbit_types::tool::ToolSessionContext;
@@ -8,11 +8,15 @@ use orbit_types::tool::ToolSessionContext;
 use crate::adapter::command::dispatch::audit::managed_run_context;
 use crate::adapter::command::dispatch::callback::read_activity_tool_policy_from_env;
 
-// The settlement marker is the command chokepoint's; the tool entry sets it
-// after persisting its row. Re-exported so the dispatch siblings and the
-// `adapter::command` path keep resolving.
-pub(super) use crate::app::exec::mark_tool_audit_recorded;
-pub use crate::app::exec::take_tool_audit_recorded;
+// The invocation's audit hand-off is the command chokepoint's; the tool entry
+// starts it and marks its row recorded or owed. Re-exported so the dispatch
+// siblings and the `adapter::command` path keep resolving.
+pub use crate::app::exec::{
+    InvocationRow, audit_write_warning, take_owed_audit_warning, take_tool_audit_recorded,
+};
+pub(super) use crate::app::exec::{
+    begin_tool_invocation, mark_tool_audit_owed, mark_tool_audit_recorded,
+};
 
 /// Where a tool invocation arrived from. Captured in the audit row so a single
 /// audit table can attribute tool calls back to their origin (CLI vs MCP).
@@ -31,6 +35,26 @@ impl ToolEntryPoint {
         match self {
             ToolEntryPoint::Cli => "run",
             ToolEntryPoint::Mcp => "run-mcp",
+        }
+    }
+}
+
+/// A plugin backend's host route carries the entry point its nested `orbit`
+/// received a call at, so the host audits the call under it.
+impl From<ToolEntryPoint> for orbit_tools::plugin::HostRouteEntryPoint {
+    fn from(entry_point: ToolEntryPoint) -> Self {
+        match entry_point {
+            ToolEntryPoint::Cli => Self::Cli,
+            ToolEntryPoint::Mcp => Self::Mcp,
+        }
+    }
+}
+
+impl From<orbit_tools::plugin::HostRouteEntryPoint> for ToolEntryPoint {
+    fn from(entry_point: orbit_tools::plugin::HostRouteEntryPoint) -> Self {
+        match entry_point {
+            orbit_tools::plugin::HostRouteEntryPoint::Cli => Self::Cli,
+            orbit_tools::plugin::HostRouteEntryPoint::Mcp => Self::Mcp,
         }
     }
 }

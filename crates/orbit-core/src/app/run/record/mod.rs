@@ -140,7 +140,8 @@ pub(crate) use reconcile::{
 };
 pub(crate) use reconcile::{
     provider_evidence_allows_orphan_finalization, reconcile_stale_job_run,
-    reconcile_stale_job_runs, reconcile_stale_job_runs_on_open,
+    reconcile_stale_job_run_by_id, reconcile_stale_job_runs, reconcile_stale_job_runs_on_open,
+    stale_job_run_candidates,
 };
 pub use reconcile::{
     reconcile_stale_owned_reservations_for_files, release_stale_task_reservations,

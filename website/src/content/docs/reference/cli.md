@@ -190,7 +190,7 @@ Each `orbit gc` command reports what it would remove; `--confirm` removes it.
 | `orbit gc worktrees` | Job-run worktrees whose task has settled. `--reclaim` removes only `worktree.reclaim` paths and keeps the checkout. |
 | `orbit gc tmp` | This checkout's scratch contents (`.orbit/tmp/`), when no job runs are active. |
 | `orbit gc deployments` | Deployment directories, executable backups, and store backups beyond the newest `--keep <n>` (default 2) of each. |
-| `orbit gc audit` | Audit rows older than `retention.audit_days`. |
+| `orbit gc audit` | Audit rows older than `retention.audit_days`; with `--confirm`, first deletes audit reservations whose row exists and marks unresolved those whose call's process ended. Reservations are never pruned. |
 | `orbit gc runs` | Pipeline state of terminal runs older than `retention.runs_days` (run and step rows stay), plus old backlog forecasts. See [Backlog forecast retention](#backlog-forecast-retention). |
 | `orbit gc journal` | Applied task commit journal rows older than 14 days, except each task's newest. |
 
@@ -207,6 +207,7 @@ least 90 days old per model version 9 and later.
 | `orbit job list` \| `show\|run <job_id>` \| `replay\|resume <run_id>` | List and show [job definitions](/concepts/activities-jobs/), run one, replay a run from step 0, or resume an interrupted run from its checkpoints. |
 | `orbit tool list` \| `show\|run <name>` \| `doctor [name]` | List, inspect, run, and health-check registered tools. `run --input '<json>'` passes the tool input. |
 | `orbit tool add <path>` \| `remove\|enable\|disable <name>` | Register, remove, enable, or disable an external tool. |
+| `orbit tool call-state [--key <key>]` | Inside a run, show what the host recorded for its tool calls, by the key a lost answer named. |
 | `orbit script list` \| `show\|grant\|revoke\|history <name>` | Grant and inspect the [workspace scripts](/reference/job-scripts/) a job step may run. Editing a script makes its grant stale. |
 
 ### Fleet notices
@@ -224,6 +225,7 @@ least 90 days old per model version 9 and later.
 | `orbit attention` | [List what waits on an operator](/how-to/attention/): pilot holds, blocked tasks, failed runs, open decisions, review waits, red CI, and more. `--all` reads every workspace and host. |
 | `orbit attention wait --since <cursor>` | Block until the attention list changes, with no model turn. `--timeout` defaults to `30m`. See [Wait for attention changes](#wait-for-attention-changes). |
 | `orbit audit list\|stats` \| `show <id>` \| `export --output <file>` \| `prune --older-than <duration> --confirm` | Query, export, and prune the audit event log. |
+| `orbit audit resolve <execution_id> --finding <made\|not-made\|partial> --note <text>` | Operator only: settle an unresolved call, or one with an unknown step, with what you found it did. |
 | `orbit log tail` | Print recent lines of the unified Orbit log feed. `-f` follows it. |
 | `orbit doctor` | Check workspace health: config, database, disk, indexes, locks, and runs. `--problems` prints failures and warnings only; `--fix-*` flags run opt-in repairs. |
 | `orbit doctor providers` | Show each executor's provider CLI, sandbox readiness, and usage limits. |
@@ -310,7 +312,7 @@ See [Schedule recurring work](/how-to/recurring-work/).
 | `orbit mcp listen [addr]` | Serve the same surface on a TCP socket, `127.0.0.1:7879` by default. |
 | `orbit web serve` | Serve the [dashboard](/how-to/dashboard/) on `127.0.0.1:7878`. `--operator` grants operator capability for governed controls. |
 | `orbit web connect <ssh-host>` | Open a remote host's dashboard over an SSH tunnel. |
-| `orbit web open` | [Enrol a browser](/how-to/dashboard/#enrol-a-browser) to write on this host's operator dashboard. `--no-open` prints the ticket URL, `--host <name>` uses a trusted host, and `--reset` revokes enrolled browsers. |
+| `orbit web open` | [Enrol a browser](/how-to/dashboard/#enrol-a-browser) to write on this host's dashboard. `--no-open` prints the ticket URL, `--host <name>` uses a trusted host, and `--reset` revokes enrolled browsers. |
 
 ## Advanced
 

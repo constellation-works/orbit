@@ -82,3 +82,31 @@ pub(super) fn interactive_terminal() -> bool {
     use std::io::IsTerminal;
     std::io::stdin().is_terminal() && std::io::stderr().is_terminal()
 }
+
+/// Kernel confinement follows an executable across environment changes.
+/// A confined child cannot serve as the operator for a human decision.
+pub fn process_is_confined() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        // SAFETY: This read-only prctl operation takes four zero arguments.
+        unsafe { libc::prctl(libc::PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) != 0 }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        // SAFETY: Matches the system sandbox query ABI.
+        unsafe extern "C" {
+            fn sandbox_check(
+                pid: libc::pid_t,
+                operation: *const libc::c_char,
+                filter_type: libc::c_int,
+                ...
+            ) -> libc::c_int;
+        }
+        // SAFETY: A null operation queries only this process with no filters.
+        unsafe { sandbox_check(libc::getpid(), std::ptr::null(), 0) != 0 }
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        true
+    }
+}

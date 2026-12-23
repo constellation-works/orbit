@@ -89,6 +89,14 @@ const DESTINATION_CAPABILITY_REFUSED_PREFIX: &str = "destination capability refu
 const COMPLETION_DEADLINE_REASON: &str =
     "workflow prerequisite evidence is unavailable (completion deadline expired)";
 
+/// Message prefix of a bounded source-inspection fetch that ran past its
+/// deadline. The engine's `fetch_within` wraps the process timeout as
+/// `source inspection: {error}`, and the typed `SourceInspectionFetchTimeout`
+/// displays that text bare, so the audit row keeps this prefix rather than a
+/// typed code. `orbit-types` cannot depend on the engine, so the classifier
+/// test pins the rendered message.
+const SOURCE_INSPECTION_FETCH_TIMEOUT_PREFIX: &str = "source inspection: process timed out after ";
+
 /// Classifies one failed audit row. A deferral wins outright, then a
 /// failure-only diagnostic surface, then denial status; otherwise the
 /// `OrbitError`-derived markers decide whether this was a documented negative
@@ -149,6 +157,9 @@ pub fn classify_failure(
         return FailureClass::Expected;
     }
     if is_baseline_red_hold(&message) {
+        return FailureClass::Expected;
+    }
+    if is_source_inspection_fetch_timeout_hold(&message) {
         return FailureClass::Expected;
     }
     if DENIAL_MARKERS.iter().any(|marker| message.contains(marker))
@@ -485,6 +496,25 @@ fn is_baseline_red_hold(message: &str) -> bool {
         rest = tail.trim_start();
     }
     true
+}
+
+/// True when the held source-inspection fetch timeout leads the failure: the
+/// bounded full-ancestry fetch ran past its deadline before the provider
+/// started, so the run holds (`source_inspection_fetch_timeout`) for a later
+/// admission instead of failing. [ORB-40576] The prefix must lead once the
+/// dispatch wrappers are stripped, so a copy quoted after another failure's
+/// own text, such as a plugin's stderr, is not the hold.
+fn is_source_inspection_fetch_timeout_hold(message: &str) -> bool {
+    let mut rest = message.trim_start();
+    loop {
+        if rest.starts_with(SOURCE_INSPECTION_FETCH_TIMEOUT_PREFIX) {
+            return true;
+        }
+        let Some(tail) = strip_dispatch_wrapper(rest) else {
+            return false;
+        };
+        rest = tail.trim_start();
+    }
 }
 
 /// The text after one wrapper the job dispatcher adds around an action's error,

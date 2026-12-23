@@ -13,13 +13,13 @@ use super::reviewed::reviewed_head_sha;
 use crate::context::{HostEnvironment, Recovery, ReviewGate, ReviewLandingRequest, RunLifecycle};
 use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::task_update::{authorization_note, complete_tasks};
+use crate::executor::automation::vcs::commit::handoff::{HandoffContext, load_handoff_context};
 use crate::executor::automation::vcs::delivery::auto_fix::AutoFix;
 use crate::executor::automation::vcs::delivery::completion_hold::{
     ChangedPaths, CompletionHoldCheck, evaluate_completion_hold, pull_request_changed_paths,
     record_completion_hold,
 };
-use crate::executor::automation::vcs::handoff::{HandoffContext, load_handoff_context};
-use crate::executor::automation::vcs::unmet_criteria::{
+use crate::executor::automation::vcs::delivery::unmet_criteria::{
     completion_preflight_bubblewrap, landed_pull_request_evidence,
 };
 

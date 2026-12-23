@@ -112,9 +112,14 @@ operator does outside the pipeline. On the CLI, an operator's move to any
 status skips the table and its plan, review, evidence and verdict gates, so
 `--status done` from `proposed` works without `--force`.
 
-In the dashboard, **Done** uses the normal completion gates for human-crew
-tasks too. When the task has active runs of its own, one confirmation lists
-them and lets you cancel them; Orbit applies the closure after they settle.
+In the dashboard, **Done** on a human-crew task still runs the completion
+gates: an open approval decision, owed post-deploy criteria, unapplied
+mutation proposals, or a `resolves` target in another workspace refuses it.
+A task with no active run of its own then skips the review-only rule and the
+completion-evidence check, so it can go from `proposed` to `done` with an
+empty execution summary. When the task has active runs of its own, the
+ordinary transition and evidence rules apply. One confirmation lists those
+runs and lets you cancel them; Orbit applies the closure after they settle.
 Closing a task does not merge a pull request.
 
 Two limits stay in force:

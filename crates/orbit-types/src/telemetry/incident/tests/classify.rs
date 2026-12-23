@@ -600,6 +600,72 @@ fn baseline_red_holds_are_expected_but_a_quoted_marker_stays_unexpected() {
 }
 
 #[test]
+fn source_inspection_fetch_timeout_holds_are_expected_but_quoted_text_stays_unexpected() {
+    // [ORB-40576] A bounded full-ancestry fetch that ran past its deadline holds
+    // the run (`source_inspection_fetch_timeout`). The audit row keeps the message
+    // the typed error renders: `fetch_within` wraps the process timeout as
+    // `source inspection: {error}`, and `SourceInspectionFetchTimeout` displays it
+    // bare. The command shape follows the recorded excerpt.
+    let timeout = "source inspection: process timed out after 120000ms: git -c \
+                   core.hooksPath=/dev/null fetch --quiet --no-tags /srv/orbit/repo 0123abcd \
+                   in /srv/orbit/repo/.orbit/tmp/inspection";
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(timeout),
+        ),
+        FailureClass::Expected,
+        "a source-inspection fetch timeout is a documented hold even when its audit row has failure status"
+    );
+
+    for wrapped in [
+        format!("execution failed: {timeout}"),
+        format!(
+            "execution failed: v2 job dispatch: deterministic action `candidate_validate` \
+             failed: execution failed: {timeout}"
+        ),
+    ] {
+        assert_eq!(
+            classify_failure(
+                "job run-pipeline-worker",
+                AuditEventStatus::Failure,
+                Some(&wrapped),
+            ),
+            FailureClass::Expected,
+            "a dispatched source-inspection fetch timeout is a documented hold: {wrapped}"
+        );
+    }
+
+    // The prefix quoted after another failure's own text, a bare process
+    // timeout, or a different source-inspection failure stays unexpected.
+    for quoted in [
+        format!("execution failed: plugin tool 'pilot.refresh' exited with 1: {timeout}"),
+        format!(
+            "execution failed: deterministic action `candidate_validate` failed: \
+             execution failed: required check exited 2; {timeout}"
+        ),
+        format!("cli subprocess exited with code 1\nstderr tail:\n{timeout}"),
+        "process timed out after 120000ms: git fetch --quiet --no-tags /srv/orbit/repo \
+         in /srv/orbit/repo"
+            .to_string(),
+        "source inspection: git -c core.hooksPath=/dev/null fetch --quiet --no-tags \
+         /srv/orbit/repo failed: fatal: unable to access the remote"
+            .to_string(),
+    ] {
+        assert_eq!(
+            classify_failure(
+                "job run-pipeline-worker",
+                AuditEventStatus::Failure,
+                Some(&quoted),
+            ),
+            FailureClass::Unexpected,
+            "a quoted or non-timeout source-inspection failure stays unexpected: {quoted}"
+        );
+    }
+}
+
+#[test]
 fn decision_lookup_misses_are_expected_but_quoted_codes_stay_unexpected() {
     // A documented decision-lookup miss renders as `{code}: {message}`.
     let request_not_found = "request_not_found: no decision request `req-abc` in this \

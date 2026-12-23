@@ -12,6 +12,7 @@ pub mod locks;
 mod open;
 mod persistence;
 pub mod recovery_authority;
+mod report;
 mod reservation_history;
 pub mod stores;
 pub mod task_access;
@@ -26,6 +27,7 @@ use crate::base::Base;
 use crate::base::role::Role;
 
 pub use open::StateAccess;
+pub use report::{AuditRowReporter, ReportConnect, ReportDelivery, ReportKey};
 
 /// The layer an operation that reads or writes a record runs against.
 #[derive(Clone)]
@@ -45,6 +47,10 @@ pub struct Stored {
     /// span more than one workspace. Absent on a standalone runtime, which
     /// then answers only for its own checkout [ORB-11027].
     pub(crate) workspace_catalog: Option<Arc<dyn catalog::WorkspaceCatalog>>,
+    /// How this process reaches its run's broker to report an audit row.
+    /// Supplied by composition; absent, a process beside a broker records
+    /// no row and says so.
+    pub(crate) audit_row_reporter: Option<AuditRowReporter>,
     /// Outcome of the [ORB-10012] workspace-layout pre-flight that ran when
     /// this runtime opened (empty `applied` when the layout was already
     /// current). Surfaced by `orbit migrate`.
@@ -80,6 +86,7 @@ impl Stored {
             task_route: TaskRoute::for_role(base.role(), None),
             write_free: false,
             workspace_catalog: None,
+            audit_row_reporter: None,
             layout_report: Arc::new(layout_report),
             #[cfg(any(test, feature = "test-support"))]
             transition_read_hook: Arc::new(std::sync::Mutex::new(None)),

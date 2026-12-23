@@ -162,7 +162,11 @@ scored whole-backlog total.
 
 The **Calibration** card rolls the same history into hit rates: **Task
 hours**, **Task cost**, **Task tokens**, and **Whole backlog** time to drain,
-each with its share under p50, share under p90, and scored count. When stored
+each with its share under p50, share under p90, and scored count. A forecast
+whose p90 lies beyond the 90-day horizon still has its p50 scored. It is left
+out of the share under p90, and the scored count says how many samples are
+**without p90**. A line under the table says how many stored snapshots have a
+drain p50 only. When stored
 snapshots withhold whole-backlog totals because some tasks are unforecastable,
 the card also lists **Schedulable subset** (or **Subset baseline** when
 regression follow-up was withheld). Opening **Calibration detail** separates
@@ -173,6 +177,9 @@ same observed totals, including regression follow-ups. Subset series score
 only the schedulable tasks and their filed regression fixes (never counting
 unforecastable tasks as drained) and settle at the same 90-day cutoff under
 model 9 and later; earlier models settle once the subset has no pending tasks.
+No drain result is shown before then, even when the p50 has already passed. A
+forecast that has not drained by the cutoff has no drain time to score: read
+each drain rate beside the **not drained** count in **Calibration detail**.
 When a forecast has no adjusted prediction, it stays unscored and only the
 baseline or subset baseline counts.
 

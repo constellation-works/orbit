@@ -78,9 +78,17 @@ BLOCKING_PRIORITIES = {"high", "critical"}
 RESOLVED_STATUSES = {"done", "rejected"}
 
 PREP_EVIDENCE = "release-prep-evidence.json"
-PREP_TITLE_RE = re.compile(r"Prepare v(\d+)\.(\d+)\.(\d+) release")
 PREP_TAGS = {"release", "no-diff-expected"}
-PREP_CONTEXT = {"file:CHANGELOG.md", "file:Cargo.toml", "file:Cargo.lock", "file:npm/package.json"}
+# The release runbook's context selectors (RELEASING.md section 6). A canonical
+# task, created or reused, must carry all of them; extra owner selectors are fine.
+PREP_CONTEXT = {
+    "file:CHANGELOG.md", "file:Cargo.toml", "file:Cargo.lock",
+    "file:desktop/Cargo.toml", "file:desktop/Cargo.lock",
+    "file:npm/package.json", "file:server.json",
+    "file:plugin/.claude-plugin/plugin.json", "file:plugin/.codex-plugin/plugin.json",
+    "file:plugin/plugin.json", "file:plugin/mcp.json", "file:plugin/.mcp.json",
+    "file:scripts/release/smoke-npm-install.sh", "file:scripts/plugins/smoke-plugin-install.sh",
+}
 OPEN_STATUSES = {"backlog", "proposed", "in-progress", "review", "blocked"}
 
 
@@ -1219,23 +1227,25 @@ def judge_prep(request):
     if version != expected:
         unavailable("version-mismatch", f"the handoff names {version!r}; the pinned survey gives {expected}")
 
+    # Only the pinned version's tasks are eligible: an open task left over for
+    # another version must not displace them, however low its ID.
+    title = f"Prepare v{version} release"
     canonical = sorted(
         (task for task in request["tasks"]["tagged"]
-         if PREP_TITLE_RE.fullmatch(task.get("title", "")) and task.get("status") in OPEN_STATUSES),
+         if task.get("title") == title and task.get("status") in OPEN_STATUSES),
         key=task_id_order,
     )
     if not canonical:
-        unavailable("handoff-missing", "no open canonical preparation task exists")
+        unavailable("handoff-missing", f"no open canonical `{title}` task exists")
     chosen = canonical[0]
     if body.get("canonical_task_id") != chosen["id"]:
         unavailable("handoff-mismatch",
                     f"the handoff names {body.get('canonical_task_id')!r}, not the canonical {chosen['id']}")
-    if chosen["title"] != f"Prepare v{version} release":
-        unavailable("handoff-mismatch", f"the canonical task is `{chosen['title']}`")
     if not PREP_TAGS.issubset(chosen.get("tags", [])):
         unavailable("handoff-mismatch", "the canonical task lacks its required tags")
-    if not PREP_CONTEXT.issubset(chosen.get("context_files", [])):
-        unavailable("handoff-mismatch", "the canonical task lacks its release selectors")
+    missing = sorted(PREP_CONTEXT - set(chosen.get("context_files", [])))
+    if missing:
+        unavailable("handoff-mismatch", f"the canonical task lacks release selectors: {missing}")
     description = chosen.get("description", "")
     if trusted["source_revision"] not in description or version not in description:
         unavailable("handoff-mismatch", "the canonical task does not record its revision and version")

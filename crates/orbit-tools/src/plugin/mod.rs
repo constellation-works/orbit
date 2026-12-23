@@ -42,10 +42,12 @@ pub use build::{
 // context never names this module.
 pub use crate::context::{BrokerCall, BrokerSessions, BrokeredCaller, PluginProgramGrants};
 pub use callback::{
-    CallbackResolution, HostRouteOutcome, ORBIT_PLUGIN_CALLBACK_ENV, ORBIT_PLUGIN_CALLBACK_FD_ENV,
-    ORBIT_PLUGIN_ENV, PluginCallbackIdentity, PluginCallbackSession, forward_host_routed_callback,
-    is_host_routed_callback_tool, recheck_run_binding_on_host_route, resolve_plugin_callback,
-    resolve_plugin_callback_session, retired_callback_credential,
+    CallbackHolder, CallbackResolution, HostRouteCall, HostRouteEntryPoint, HostRouteOutcome,
+    HostRoutedCall, ORBIT_PLUGIN_CALLBACK_ENV, ORBIT_PLUGIN_CALLBACK_FD_ENV, ORBIT_PLUGIN_ENV,
+    PluginCallbackIdentity, PluginCallbackSession, answering_host_routed_callback, callback_holder,
+    confined_callback_holder, forward_host_routed_callback, is_decision_callback_tool,
+    is_invocation_key, recheck_run_binding_on_host_route, report_on_host_route,
+    resolve_plugin_callback, resolve_plugin_callback_session, retired_callback_credential,
     stale_plugin_callback_session_count, unidentified_plugin_child,
 };
 pub use envelope::{

@@ -99,6 +99,100 @@ pub mod test_support {
         pub use orbit_automation::checkpoint::{commit_state, initialize, stall};
     }
 
+    /// Stands between a run's caller and its broker: every request reaches the
+    /// broker, and the broker's whole answer is read, so the host has finished
+    /// with it; the answers a fixture picks are then dropped instead of passed
+    /// back, as an answer lost in transit after the host acted.
+    #[cfg(unix)]
+    pub mod broker_relay {
+        use serde_json::Value;
+        use std::io::{Read, Write};
+        use std::os::unix::net::{UnixListener, UnixStream};
+        use std::path::Path;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::Duration;
+
+        /// Relays from a listening socket to a broker until dropped.
+        pub struct AnswerDroppingRelay {
+            stop: Arc<AtomicBool>,
+        }
+
+        impl AnswerDroppingRelay {
+            /// Listen at `listen` and relay to the broker at `broker`, dropping the
+            /// answer to each request `drop_answer` picks.
+            pub fn start(listen: &Path, broker: &Path, drop_answer: fn(&Value) -> bool) -> Self {
+                let listener = UnixListener::bind(listen)
+                    .unwrap_or_else(|error| panic!("bind relay at {}: {error}", listen.display()));
+                listener
+                    .set_nonblocking(true)
+                    .unwrap_or_else(|error| panic!("relay listener: {error}"));
+                let broker = broker.to_path_buf();
+                let stop = Arc::new(AtomicBool::new(false));
+                let stopped = Arc::clone(&stop);
+                std::thread::spawn(move || {
+                    while !stopped.load(Ordering::Relaxed) {
+                        let Ok((mut caller, _)) = listener.accept() else {
+                            std::thread::sleep(Duration::from_millis(5));
+                            continue;
+                        };
+                        if caller.set_nonblocking(false).is_err() {
+                            continue;
+                        }
+                        let Some(request) = read_frame(&mut caller) else {
+                            continue;
+                        };
+                        let dropped = serde_json::from_slice::<Value>(&request)
+                            .is_ok_and(|request| drop_answer(&request));
+                        let Ok(mut host) = UnixStream::connect(&broker) else {
+                            continue;
+                        };
+                        write_frame(&mut host, &request);
+                        if let Some(answer) = read_frame(&mut host)
+                            && !dropped
+                        {
+                            write_frame(&mut caller, &answer);
+                        }
+                    }
+                });
+                Self { stop }
+            }
+
+            /// An ordinary call: a request that names no `kind`.
+            pub fn call(request: &Value) -> bool {
+                request.get("kind").is_none()
+            }
+
+            /// An invocation report.
+            pub fn report(request: &Value) -> bool {
+                request["kind"] == "invocation_report"
+            }
+        }
+
+        impl Drop for AnswerDroppingRelay {
+            fn drop(&mut self) {
+                self.stop.store(true, Ordering::Relaxed);
+            }
+        }
+
+        fn read_frame(stream: &mut UnixStream) -> Option<Vec<u8>> {
+            let mut header = [0u8; 4];
+            stream.read_exact(&mut header).ok()?;
+            let mut body = vec![0u8; usize::try_from(u32::from_be_bytes(header)).ok()?];
+            stream.read_exact(&mut body).ok()?;
+            Some(body)
+        }
+
+        fn write_frame(stream: &mut UnixStream, body: &[u8]) {
+            let Ok(length) = u32::try_from(body.len()) else {
+                return;
+            };
+            let _ = stream
+                .write_all(&length.to_be_bytes())
+                .and_then(|()| stream.write_all(body));
+        }
+    }
+
     #[cfg(unix)]
     use crate::adapter::command::RunDispatch;
     use crate::app::routine::{SweepContext, run_sweep_pass};
@@ -178,7 +272,8 @@ pub mod test_support {
     pub use crate::unit::landing::with_landing_retry_reservation_hook;
     pub use crate::unit::managed_asset::with_auto_task_manifest_read_hook;
     pub use crate::unit::pull_drain::{
-        deliver_recorded_pull_settlements, pending_pull_settlements, settle_orphaned_pulls,
+        deliver_recorded_pull_settlements, pending_pull_settlements, report_live_claimed_leaves,
+        settle_orphaned_pulls,
     };
     pub use crate::unit::workspace_auto::with_post_forecast_checkpoint;
     /// Fail the next drain pass's release of its unadmitted gap-fit reservations.
@@ -309,6 +404,60 @@ pub mod test_support {
             .plugin_broker(&run_id, std::sync::Arc::new(dispatch))?;
         broker.bind_anchor(PeerAnchor::Ancestor(peer));
         Ok(broker)
+    }
+
+    /// [`start_test_run_broker`] for an agent run of `allowed` tools on
+    /// `task_id`, whose sandbox is `worktree`: the record the step runner
+    /// builds, for a fixture that cannot name the engine's types.
+    #[cfg(unix)]
+    pub fn start_test_agent_run_broker(
+        runtime: &crate::runtime::Run,
+        run_id: &str,
+        task_id: &str,
+        allowed: &[&str],
+        worktree: &std::path::Path,
+    ) -> Result<PluginBroker, orbit_common::OrbitError> {
+        let mut envelope = orbit_engine::test_support::managed_run_envelope(run_id, Some(task_id));
+        envelope.extend(
+            [
+                ("ORBIT_AGENT_NAME", "codex".to_string()),
+                ("ORBIT_TASK_ACTOR_KIND", "agent".to_string()),
+                ("ORBIT_ACTIVITY_TOOLS", allowed.join(",")),
+            ]
+            .map(|(name, value)| (name.to_string(), value)),
+        );
+        start_test_run_broker(
+            runtime,
+            orbit_engine::PluginBrokerRun {
+                run_id: run_id.into(),
+                job_run_id: Some(run_id.into()),
+                task_id: Some(task_id.into()),
+                activity_name: "agent_implement".into(),
+                agent_name: Some("codex".into()),
+                model_name: None,
+                workspace: None,
+                allowed_tools: allowed.iter().map(ToString::to_string).collect(),
+                tool_deny_policy: None,
+                caller: orbit_tools::plugin::BrokeredCaller {
+                    worktree: worktree.to_path_buf(),
+                    fs_profile: orbit_types::policy::ResolvedFsProfile {
+                        name: "broker-test".into(),
+                        read: vec!["/**".into()],
+                        modify: vec![format!("{}/**", worktree.display())],
+                    },
+                    proc_allowed_programs: Vec::new(),
+                    proc_disallowed_programs: None,
+                },
+                envelope,
+            },
+        )
+    }
+
+    /// The socket `broker` listens on, for a fixture that cannot name the
+    /// engine's broker handle.
+    #[cfg(unix)]
+    pub fn broker_socket(broker: &PluginBroker) -> std::path::PathBuf {
+        orbit_engine::PluginBrokerHandle::socket_path(broker).to_path_buf()
     }
 
     /// A claimed leaf's call to its owner on the host's own channel, the one

@@ -7,13 +7,13 @@ use std::ops::ControlFlow;
 use super::context::PollContext;
 use super::state::{ObservedPoll, PollDriver, RecoveryFlow, RedBaseStep};
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
-use crate::executor::automation::vcs::base::refresh::{
-    self as base_refresh, BaseRefreshOwner, RefreshStep,
-};
 use crate::executor::automation::vcs::checks::{self};
 use crate::executor::automation::vcs::delivery::auto_fix::{
     AutoFix, BlockedStopReason, BlockedVerdict, blocked_verdict, failed_no_edit_rerun,
     hold_auto_fix_stop, stopped,
+};
+use crate::executor::automation::vcs::delivery::base::refresh::{
+    self as base_refresh, BaseRefreshOwner, RefreshStep,
 };
 use crate::executor::automation::vcs::delivery::complete::absent_check_runs::AbsentCheckRunPoll;
 use crate::executor::automation::vcs::delivery::complete::conflict::is_blocked_merge_state;

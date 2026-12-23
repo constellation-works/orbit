@@ -296,6 +296,21 @@ impl WorkerScopeCgroup {
             memory_bytes: current.saturating_sub(file).saturating_add(shmem),
         })
     }
+
+    /// Percent of the last five minutes in which every runnable task in the
+    /// scope was stalled on memory (`memory.pressure` `full avg300`), or
+    /// `None` when the kernel keeps no pressure stall information or the
+    /// cgroup is gone.
+    pub(crate) fn memory_full_avg300(&self) -> Option<f64> {
+        std::fs::read_to_string(self.directory().join("memory.pressure"))
+            .ok()?
+            .lines()
+            .find_map(|line| line.strip_prefix("full "))?
+            .split_whitespace()
+            .find_map(|field| field.strip_prefix("avg300="))?
+            .parse()
+            .ok()
+    }
 }
 
 /// One reading of a worker scope's resource counters.

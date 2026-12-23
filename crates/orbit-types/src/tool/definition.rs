@@ -37,6 +37,12 @@ pub struct ToolSessionContext {
     /// JSON arguments and initialize metadata cannot grant this provenance.
     #[serde(skip)]
     pub worker_host_call: bool,
+    /// The key the caller gave a call its run's broker carries, forwarded
+    /// with a claimed worker's call to its owner, which claims it in its own
+    /// store. Set only by the runtime from a broker request, and by an
+    /// owner's server from a worker-bound call's metadata.
+    #[serde(skip)]
+    pub call_key: Option<String>,
     /// Legacy caller-supplied workspace address. This value is deliberately
     /// untrusted until an adapter/runtime resolves it to [`Self::workspace_id`].
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -144,6 +150,7 @@ impl ToolSessionContext {
             agent_session: AgentSessionMetadata::default(),
             worker_invocation: None,
             worker_host_call: false,
+            call_key: None,
             workspace: None,
             workspace_id,
             caller_machine_id: machine_id.clone(),

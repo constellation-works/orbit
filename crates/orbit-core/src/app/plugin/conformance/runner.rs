@@ -473,6 +473,9 @@ fn run_case(
         binding,
         backend: backend.clone(),
     };
+    // No `orbit_host`: the backend's session is minted under a disposable
+    // global root that records no installed plugin, so no nested `orbit`
+    // call of its is admitted and there is nothing for a host to run.
     let context = ToolContext {
         env: env.clone(),
         cwd: Some(workspace_root.to_string_lossy().into_owned()),

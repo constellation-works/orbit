@@ -12,13 +12,15 @@ use super::merge_quota::record_unsent_merge;
 use super::poll::state::DriveScope;
 use crate::context::{HostEnvironment, RunLifecycle};
 use crate::executor::automation::input::input_string_field;
+use crate::executor::automation::vcs::commit::handoff::load_handoff_context;
 use crate::executor::automation::vcs::commit::squash_merge_fields;
 use crate::executor::automation::vcs::delivery::merge::{MergeStrategy, PermittedMerge};
-use crate::executor::automation::vcs::handoff::load_handoff_context;
+use crate::executor::automation::vcs::delivery::unmet_criteria::{
+    PreflightBubblewrap, require_bubblewrap_before_merge,
+};
 use crate::executor::automation::vcs::operations::completion_deadline::now_ms;
 use crate::executor::automation::vcs::pr::answer::ReviewedMergeOutcome;
 use crate::executor::automation::vcs::pr::{self, ReadView};
-use crate::executor::automation::vcs::unmet_criteria::PreflightBubblewrap;
 
 /// The provider response from a merge request plus any preflight Bubblewrap
 /// coverage verified for that exact head.
@@ -210,15 +212,14 @@ pub(super) fn request_merge<H: RunLifecycle + HostEnvironment + ?Sized>(
         .map(|task| task.id.clone())
         .collect::<Vec<_>>();
     let head = reviewed_head_sha.or_else(|| input["published_head_sha"].as_str());
-    let bubblewrap =
-        crate::executor::automation::vcs::unmet_criteria::require_bubblewrap_before_merge(
-            host,
-            &scope.observation.pull_requests,
-            &context.workspace_path,
-            pr_number,
-            head,
-            &task_ids,
-        )?;
+    let bubblewrap = require_bubblewrap_before_merge(
+        host,
+        &scope.observation.pull_requests,
+        &context.workspace_path,
+        pr_number,
+        head,
+        &task_ids,
+    )?;
     let auto = auto && bubblewrap.is_none();
     let reviewed_head_sha = if bubblewrap.is_some() {
         head

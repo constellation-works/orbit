@@ -25,6 +25,11 @@ impl Base {
         &self.env
     }
 
+    /// The process that owns this runtime's stores, when this one does not.
+    pub fn store_host(&self) -> Option<&super::StoreHost> {
+        self.store_host.as_ref()
+    }
+
     /// Whether the composition layer opened this runtime for a workspace the
     /// caller named explicitly, rather than one discovered from the cwd.
     pub fn workspace_explicitly_selected(&self) -> bool {

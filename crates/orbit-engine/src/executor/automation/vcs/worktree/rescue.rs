@@ -65,6 +65,73 @@ pub(super) struct CandidateSnapshot {
     pub(super) tree: String,
 }
 
+/// The ref a stopped run's candidate is kept under, for `run_id`.
+pub fn rescue_candidate_ref(run_id: &str) -> Result<String, OrbitError> {
+    let plain = !run_id.is_empty()
+        && !run_id.starts_with('.')
+        && !run_id.ends_with(".lock")
+        && !run_id.contains("..")
+        && run_id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'));
+    if !plain {
+        return Err(OrbitError::InvalidInput(format!(
+            "rescue candidate: run '{run_id}' does not name a plain ref"
+        )));
+    }
+    Ok(format!("refs/orbit/rescue/{run_id}"))
+}
+
+/// Point [`rescue_candidate_ref`] at `commit` in the local repository.
+pub(in crate::executor::automation::vcs) fn pin_rescue_candidate(
+    process_env: &dyn VcsEnvironment,
+    workspace_path: &Path,
+    run_id: &str,
+    commit: &str,
+) -> Result<(), OrbitError> {
+    let rescue_ref = rescue_candidate_ref(run_id)?;
+    git_output(
+        process_env,
+        workspace_path,
+        &["update-ref", &rescue_ref, commit],
+    )
+    .map(|_| ())
+}
+
+/// Write the tree that `HEAD` plus every uncommitted change would commit, and
+/// name it. Git stages the changes in a scratch index, so this can add blobs
+/// and trees to the object database. No ref, file or entry of the checkout's
+/// own index changes.
+pub(in crate::executor::automation::vcs) fn working_tree(
+    process_env: &dyn VcsEnvironment,
+    checkout: &Path,
+) -> Result<String, OrbitError> {
+    working_tree_snapshot(process_env, checkout, None)
+}
+
+/// Refuse when the real index holds a version of a path the working-tree
+/// snapshot `tree` does not. Worktree GC refuses this same ambiguity: one tree
+/// cannot be the recovery of both versions, and a ref that named only the
+/// working tree would drop the staged one.
+pub(in crate::executor::automation::vcs) fn refuse_distinct_staged_candidate(
+    process_env: &dyn VcsEnvironment,
+    workspace_path: &Path,
+    head: &str,
+    tree: &str,
+) -> Result<(), OrbitError> {
+    // The same comparison worktree GC uses. An index that matches HEAD has no
+    // unique staged state: an ordinary unstaged edit.
+    let staged = index_changed_paths(process_env, workspace_path, head)?;
+    if staged.is_empty() || !snapshot_drops_staged(process_env, workspace_path, &staged, tree)? {
+        return Ok(());
+    }
+    Err(OrbitError::Execution(
+        "staged paths differ from the working candidate; a single commit cannot preserve both \
+         versions, so no rescue ref was written and the branch, index and files are unchanged"
+            .to_string(),
+    ))
+}
+
 /// Snapshot the candidate through a scratch index, leaving the worktree's own
 /// index and files untouched. The error is why GC cannot vouch for a
 /// snapshot: content a tree cannot carry (a nested repository, submodule
@@ -125,7 +192,7 @@ pub(super) fn candidate_snapshot(
 /// differs from `tree`. One tree cannot recover both versions. An empty
 /// staged set is not a conflict, and the tree is not compared: that is the
 /// short-circuit worktree GC used before this helper existed.
-pub(in crate::executor::automation::vcs) fn snapshot_drops_staged(
+fn snapshot_drops_staged(
     process_env: &dyn VcsEnvironment,
     worktree: &Path,
     staged_against_head: &BTreeSet<Vec<u8>>,
@@ -139,7 +206,7 @@ pub(in crate::executor::automation::vcs) fn snapshot_drops_staged(
 
 /// Paths whose real index entries differ from a tree. NUL-delimited bytes
 /// preserve arbitrary Git path names, and disabling renames checks both ends.
-pub(in crate::executor::automation::vcs) fn index_changed_paths(
+fn index_changed_paths(
     process_env: &dyn VcsEnvironment,
     worktree: &Path,
     tree: &str,

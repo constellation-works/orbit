@@ -14,6 +14,19 @@
   },
   {
     "surface": "cli_command",
+    "operation": "audit resolve",
+    "required_any": [
+      "operator"
+    ],
+    "verdicts": {
+      "operator_terminal": "allow",
+      "agent_session": "deny",
+      "remote_agent_session": "deny",
+      "replica": "deny"
+    }
+  },
+  {
+    "surface": "cli_command",
     "operation": "decision answer",
     "required_any": [
       "operator"
@@ -1258,6 +1271,20 @@
   {
     "surface": "tool",
     "operation": "orbit.drain.claim.effort",
+    "required_any": [
+      "agent",
+      "operator"
+    ],
+    "verdicts": {
+      "operator_terminal": "allow",
+      "agent_session": "allow",
+      "remote_agent_session": "allow",
+      "replica": "allow"
+    }
+  },
+  {
+    "surface": "tool",
+    "operation": "orbit.drain.claim.observe",
     "required_any": [
       "agent",
       "operator"

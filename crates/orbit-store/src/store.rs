@@ -47,10 +47,16 @@ use rusqlite::{Connection, TransactionBehavior};
 use std::path::Path;
 
 use crate::Store;
-use crate::contract::{AuditEventInsertParams, AuditInvocationFields};
+use crate::contract::{
+    AuditCallKey, AuditEventInsertParams, AuditInvocationFields, AuditReservationParams,
+};
 use crate::driver::sqlite::host::read_pool::ReadGuard;
 use crate::repository::admission_load::AdmissionLoadRepository;
-use crate::repository::audit::{AuditEventRepository, V2AuditRepository};
+use crate::repository::audit::event::{complete_reserved_at_path, reserve_at_path};
+use crate::repository::audit::{
+    AuditCallKeyRepository, AuditEventRepository, AuditReservationRepository, AuditStepRepository,
+    CallerReportRepository, V2AuditRepository,
+};
 use crate::repository::automation::AutomationRepository;
 use crate::repository::backlog_forecast::BacklogForecastRepository;
 use crate::repository::codebase_fact::{AgentFactRepository, CodebaseFactRepository};
@@ -67,7 +73,9 @@ use crate::repository::notice::NoticeRepository;
 use crate::repository::plugin::PluginRepository;
 use crate::repository::provider_limit::ProviderLimitRepository;
 use crate::repository::reliability::ReliabilityRepository;
-use crate::repository::resource_usage::{ResourceUsageRepository, WorkerResourceLimitRepository};
+use crate::repository::resource_usage::{
+    ResourceUsageRepository, RunMemoryPressureRepository, WorkerResourceLimitRepository,
+};
 use crate::repository::retention::RetentionRepository;
 use crate::repository::review::ReviewRepository;
 use crate::repository::routine::RoutineRepository;
@@ -92,6 +100,28 @@ impl Snapshot<'_> {
     /// Read-only access to command audit-event records in this snapshot.
     pub fn audit_event(&self) -> AuditEventRepository<'_, Self> {
         AuditEventRepository::for_snapshot(self)
+    }
+
+    /// Read-only access to audit reservations in this snapshot.
+    pub fn audit_reservation(&self) -> AuditReservationRepository<'_, Self> {
+        AuditReservationRepository::for_snapshot(self)
+    }
+
+    /// Read-only access to the keys callers claimed for their calls, in this
+    /// snapshot.
+    pub fn audit_call_key(&self) -> AuditCallKeyRepository<'_, Self> {
+        AuditCallKeyRepository::for_snapshot(self)
+    }
+
+    /// Read-only access to the reports a run's caller made, in this snapshot.
+    pub fn caller_report(&self) -> CallerReportRepository<'_, Self> {
+        CallerReportRepository::for_snapshot(self)
+    }
+
+    /// Read-only access to the commit steps reserved tool calls recorded, in
+    /// this snapshot.
+    pub fn audit_step(&self) -> AuditStepRepository<'_, Self> {
+        AuditStepRepository::for_snapshot(self)
     }
 
     /// Read-only access to v2 workflow audit-envelope records in this snapshot.
@@ -215,6 +245,11 @@ impl Snapshot<'_> {
         WorkerResourceLimitRepository::for_snapshot(self)
     }
 
+    /// Read-only access to runs stalled on their memory limit in this snapshot.
+    pub fn run_memory_pressure(&self) -> RunMemoryPressureRepository<'_, Self> {
+        RunMemoryPressureRepository::for_snapshot(self)
+    }
+
     /// Read-only access to host-local installed-plugin records in this snapshot.
     pub fn plugin(&self) -> PluginRepository<'_, Self> {
         PluginRepository::for_snapshot(self)
@@ -260,6 +295,29 @@ impl Tx<'_> {
     /// Read-write access to command audit-event records inside this transaction.
     pub fn audit_event(&self) -> AuditEventRepository<'_, Self> {
         AuditEventRepository::for_tx(self)
+    }
+
+    /// Read-write access to audit reservations inside this transaction.
+    pub fn audit_reservation(&self) -> AuditReservationRepository<'_, Self> {
+        AuditReservationRepository::for_tx(self)
+    }
+
+    /// Read-write access to the keys callers claim for their calls, inside
+    /// this transaction.
+    pub fn audit_call_key(&self) -> AuditCallKeyRepository<'_, Self> {
+        AuditCallKeyRepository::for_tx(self)
+    }
+
+    /// Read-write access to the reports a run's caller made, inside this
+    /// transaction.
+    pub fn caller_report(&self) -> CallerReportRepository<'_, Self> {
+        CallerReportRepository::for_tx(self)
+    }
+
+    /// Read-write access to reserved tool calls' commit steps and the owner's
+    /// resolution of an unresolved call, inside this transaction.
+    pub fn audit_step(&self) -> AuditStepRepository<'_, Self> {
+        AuditStepRepository::for_tx(self)
     }
 
     /// Read-write access to v2 workflow audit-envelope records inside this transaction.
@@ -382,6 +440,11 @@ impl Tx<'_> {
         WorkerResourceLimitRepository::for_tx(self)
     }
 
+    /// Read-write access to runs stalled on their memory limit inside this transaction.
+    pub fn run_memory_pressure(&self) -> RunMemoryPressureRepository<'_, Self> {
+        RunMemoryPressureRepository::for_tx(self)
+    }
+
     /// Read-write access to host-local installed-plugin records inside this transaction.
     pub fn plugin(&self) -> PluginRepository<'_, Self> {
         PluginRepository::for_tx(self)
@@ -399,37 +462,6 @@ impl Tx<'_> {
 }
 
 impl Store {
-    /// Open one consistent read view (`BEGIN DEFERRED`) over the host store.
-    ///
-    /// File-backed stores use the read-only connection pool (`query_only=ON`);
-    /// in-memory stores borrow the writer connection, so callers must not open
-    /// a [`Snapshot`] while already inside [`Store::write`].
-    pub fn read(&self) -> Result<Snapshot<'_>, OrbitError> {
-        let conn = self.read_connection()?;
-        conn.execute_batch("BEGIN DEFERRED")
-            .map_err(sqlite_store_error)?;
-        Ok(Snapshot { conn })
-    }
-
-    /// Execute `op` inside one `IMMEDIATE` write transaction.
-    ///
-    /// Commits when `op` returns `Ok`, rolls back on `Err` or unwind, and
-    /// refuses writes on forward-compatible read-only handles. This is the
-    /// only place a [`Tx`] is created.
-    pub fn write<T, F>(&self, op: F) -> Result<T, OrbitError>
-    where
-        F: FnOnce(&Tx<'_>) -> Result<T, OrbitError>,
-    {
-        #[cfg(feature = "test-support")]
-        before_write_hook::run();
-        self.with_transaction_behavior(TransactionBehavior::Immediate, |store_tx| {
-            let tx = Tx {
-                transaction: store_tx,
-            };
-            op(&tx)
-        })
-    }
-
     /// Append one audit row at `path` outside [`Store::write`].
     ///
     /// Named second write path for audit lines that cannot share an ordinary
@@ -446,5 +478,66 @@ impl Store {
         invocation: AuditInvocationFields<'_>,
     ) -> Result<(), OrbitError> {
         crate::repository::audit::event::append_at_path(path, params, invocation)
+    }
+
+    /// Record a mutating tool call's audit reservation at `path` through the
+    /// narrow connection of [`Store::append_audit_event_at_path`], for the
+    /// same callers, claiming `call_key` for it in the same transaction.
+    pub fn reserve_audit_at_path(
+        path: &Path,
+        reservation: &AuditReservationParams,
+        call_key: Option<&AuditCallKey>,
+    ) -> Result<(), OrbitError> {
+        reserve_at_path(path, reservation, call_key)
+    }
+
+    /// Append a reserved call's audit row and delete its reservation at
+    /// `path` in one transaction, through the narrow connection of
+    /// [`Store::append_audit_event_at_path`].
+    pub fn complete_reserved_audit_at_path(
+        path: &Path,
+        params: &AuditEventInsertParams,
+        invocation: AuditInvocationFields<'_>,
+    ) -> Result<(), OrbitError> {
+        complete_reserved_at_path(path, params, invocation)
+    }
+
+    /// Open one consistent read view (`BEGIN DEFERRED`) over the host store.
+    ///
+    /// File-backed stores use the read-only connection pool (`query_only=ON`);
+    /// in-memory stores borrow the writer connection, so callers must not open
+    /// a [`Snapshot`] while already inside [`Store::write`].
+    pub fn read(&self) -> Result<Snapshot<'_>, OrbitError> {
+        let conn = self.read_connection()?;
+        conn.execute_batch("BEGIN DEFERRED")
+            .map_err(sqlite_store_error)?;
+        Ok(Snapshot { conn })
+    }
+
+    /// Execute `op` inside one `IMMEDIATE` write transaction.
+    ///
+    /// Commits when `op` returns `Ok`, rolls back on `Err` or unwind, and
+    /// refuses writes on forward-compatible read-only handles. This is the
+    /// only place a [`Tx`] is created. A reserved tool call's step names
+    /// the code that called this.
+    #[track_caller]
+    pub fn write<T, F>(&self, op: F) -> Result<T, OrbitError>
+    where
+        F: FnOnce(&Tx<'_>) -> Result<T, OrbitError>,
+    {
+        #[cfg(feature = "test-support")]
+        before_write_hook::run();
+        self.with_transaction_behavior(TransactionBehavior::Immediate, |store_tx| {
+            let tx = Tx {
+                transaction: store_tx,
+            };
+            op(&tx)
+        })
+    }
+
+    /// The file this store opened, for a diagnostic that names it; `None`
+    /// for an in-memory store or when SQLite cannot say.
+    pub fn database_path(&self) -> Option<std::path::PathBuf> {
+        self.task_commit_database_path().ok()
     }
 }

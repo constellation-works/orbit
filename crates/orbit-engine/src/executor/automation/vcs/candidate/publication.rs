@@ -16,15 +16,15 @@ use crate::executor::automation::input::{
     canonicalize_existing_dir, input_string_field, required_job_run_id,
 };
 use crate::executor::automation::vcs::commit::final_recovery_publication_lease;
+use crate::executor::automation::vcs::commit::handoff::{
+    FAILED_HANDOFF_ACTOR, FailedHandoffPhase, HandoffContext, comment_already_recorded,
+    completed_task_ids_from_input, ensure_executing_run_not_terminal, executing_git_run,
+    forge_hold_operation_id, load_handoff_context, record_failed_handoff,
+};
 use crate::executor::automation::vcs::git::{
     self, GitTimeoutBudget, GitTimeoutBudgetGuard, RemoteBranchProbe, direct_remote_target,
     fetch_remote_base, git_output, git_success, normalize_base_branch, pre_push_remote_branch,
     verify_direct_remote_target,
-};
-use crate::executor::automation::vcs::handoff::{
-    FAILED_HANDOFF_ACTOR, FailedHandoffPhase, HandoffContext, comment_already_recorded,
-    completed_task_ids_from_input, ensure_executing_run_not_terminal, executing_git_run,
-    forge_hold_operation_id, load_handoff_context, record_failed_handoff,
 };
 use crate::executor::automation::vcs::operations;
 use crate::executor::automation::vcs::pr::{PrMergeState, classify_pr_state, read_pr_status};

@@ -146,7 +146,7 @@ pub(crate) fn published_candidate_matches(
 
 /// The governed alternative to comparing a published candidate against setup.
 /// Unknown HEADs still go through the unchanged immutable-pin refusal.
-pub(super) fn final_recovery_published_candidate<
+pub(in crate::executor::automation::vcs) fn final_recovery_published_candidate<
     H: RunLifecycle + RuntimeHostRunSettings + ?Sized,
 >(
     host: &H,

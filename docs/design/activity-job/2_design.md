@@ -647,11 +647,12 @@ and requires inspection. It never reconstructs success from the agent's result.
 #### Recovery authority is host-only
 
 `PipelineState.rebase_recovery_checkpoints` lives in the run row of
-`<global>/orbit.db`, and a managed leaf holds modify grants on that database and
-its WAL/SHM sidecars so `orbit.task.*` and audit tools keep working inside the
-sandbox. Those grants also cover the recovery rows, so the rows are progress
-data, not authority: a leaf can write bytes that look exactly like a host
-checkpoint, and authenticating them against the same store proves nothing.
+`<global>/orbit.db`. The rows are progress data, not authority. A managed leaf
+once held modify grants on that database and its WAL/SHM sidecars, so it could
+write bytes that looked exactly like a host checkpoint, and authenticating them
+against the same store proved nothing. A leaf now holds no grant on any Orbit
+store: its `orbit.task.*` and audit calls reach the host through the run's
+broker. The separate certificate below stays the record a resume trusts.
 
 After [F2026-09-063], the record a resume trusts is a separate certificate the
 host writes to `<global>/state/recovery-authority/authority.db`. That root
@@ -660,9 +661,9 @@ subtree deny for it after every convenience grant, alongside the Git-metadata
 denies. The subtree form covers the database together with its `-wal` and `-shm`
 sidecars, and Bubblewrap binds the root read-only, so it is unwritable through
 its own path, unreachable through a symlink alias a leaf builds in its worktree,
-and unrenameable as a mountpoint. Removing the `orbit.db` grants was rejected as
-the fix: it would break admitted leaf writes without making the remaining
-evidence authentic.
+and unrenameable as a mountpoint. Removing the `orbit.db` grants alone was
+rejected as that fix: at the time it would have broken admitted leaf writes
+without making the remaining evidence authentic.
 
 The trusted root is established before any filesystem effect. The configured
 global root must be absolute and traversal-free and must already exist; it is
@@ -1876,7 +1877,7 @@ After [ORB-10464] / [Workflow admission verifies dependency delivery into the pi
 
 After [T20260508-3], generated one-task PR bodies render the task contract first: `## Task`, optional collapsed `## Execution Summary`, `## Validation`, then `## Branch Freshness`. The task section includes the task link, description, and plain-bullet acceptance criteria so reviewers can see the requested work beside the implementation summary. Multi-task callers keep the legacy `## Tasks` plus files-changed layout until those paths are retired.
 
-After [ORB-10644] / [Delivery fails closed against a base branch that can no longer carry work to the landing branch](./4_decisions.md#delivery-fails-closed-against-a-base-branch-that-can-no-longer-carry-work-to-the-landing-branch), `pr_open` and `pr_promote` also ask whether the base itself can still carry the work. The base name flows from `input.base_branch` through `prepare_branch` and `sync_base` untouched, and `resolve_worktree_start_point` is satisfied by any `origin/<base>` that resolves, so a base that merged and was deleted — or was restored to its pre-merge tip — still passed every check while the merge never reached the branch work lands on. A base is refused when either (a) the repository has an `origin` remote and the base branch is gone from it, or (b) an `input.landing_branch` is declared, differs from the base, and the base carries nothing that branch does not already have: the pinned `base_sha` is a strict ancestor of the landing tip, or the base has at most 25 unique commits and every one is already delivered there under its task marker. The marker probe keeps a base with more than 25 unique commits live rather than scanning an unbounded history. Distinct base and landing branches at the same SHA stay live: a freshly created stacked base has no work of its own to have landed yet, so it must accept its first delivery. Test (b) reuses the same `[ORB-NNNNN]` marker rule as §8.10, lifted into `vcs::delivery_marker` so the dependency gate and the base gate share one definition; the pinned `base_sha` is the subject and only the landing branch is resolved live. The refusal is recorded as the `obsolete-base` handoff phase and names the stale base, the landing branch, the marker that already landed, and a recovery path. Ordinary non-stacked delivery is unaffected — with no `landing_branch`, or with it equal to the base, only the remote-existence probe runs — and `input.base_obsolescence: 'ignore'` disables the gate for a base deliberately kept off `origin` or one whose commits repeat an already-landed task id.
+After [ORB-10644] / [Delivery fails closed against a base branch that can no longer carry work to the landing branch](./4_decisions.md#delivery-fails-closed-against-a-base-branch-that-can-no-longer-carry-work-to-the-landing-branch), `pr_open` and `pr_promote` also ask whether the base itself can still carry the work. The base name flows from `input.base_branch` through `prepare_branch` and `sync_base` untouched, and `resolve_worktree_start_point` is satisfied by any `origin/<base>` that resolves, so a base that merged and was deleted — or was restored to its pre-merge tip — still passed every check while the merge never reached the branch work lands on. A base is refused when either (a) the repository has an `origin` remote and the base branch is gone from it, or (b) an `input.landing_branch` is declared, differs from the base, and the base carries nothing that branch does not already have: the pinned `base_sha` is a strict ancestor of the landing tip, or the base has at most 25 unique commits and every one is already delivered there under its task marker. The marker probe keeps a base with more than 25 unique commits live rather than scanning an unbounded history. Distinct base and landing branches at the same SHA stay live: a freshly created stacked base has no work of its own to have landed yet, so it must accept its first delivery. Test (b) reuses the same `[ORB-NNNNN]` marker rule as §8.10, lifted into `vcs::commit::delivery_marker` so the dependency gate and the base gate share one definition; the pinned `base_sha` is the subject and only the landing branch is resolved live. The refusal is recorded as the `obsolete-base` handoff phase and names the stale base, the landing branch, the marker that already landed, and a recovery path. Ordinary non-stacked delivery is unaffected — with no `landing_branch`, or with it equal to the base, only the remote-existence probe runs — and `input.base_obsolescence: 'ignore'` disables the gate for a base deliberately kept off `origin` or one whose commits repeat an already-landed task id.
 
 Clean-tree completion bypasses `pr_open`: the commit checkpoint verifies the applicable `no-diff-expected`, `no-diff.json`, or `already-landed.json` route described in §4.1.1, and the seeded pipeline takes `promote_no_diff` (`pr_promote` with `no_diff_expected: true`) without creating a PR or stamping a GitHub PR ref. A verified `finding-invalid.json` report (`verified_finding_invalid`) also sets `skipped_no_diff_expected`, but its task was already rejected at `commit`, so `promote_no_diff`, `complete_no_diff` and the local pipeline's `mark_review` and `complete_tasks` skip it [ORB-19635]. `pr_open` itself refuses a prepared branch with zero commits ahead of the pinned base, or any commits behind it. For a candidate with commits, the preceding `git_push` checkpoint publishes the branch, `pr_open` creates or reuses the PR, and `pr_promote` records its ref and moves participating tasks to `review`. `pr_created: false` on a normal `pr_open` output means it reused a PR.
 
@@ -1944,7 +1945,8 @@ repair-commit receipt and generic-resume/source-repair rules remain separate.
 An implementer response that fails only its output contract is corrected inside the
 implement step before any of that (ORB-24143). When an agent-loop `agent_implement` step succeeds
 but a response field has the wrong shape (a bare file name in `task_artifacts` or
-`no_diff_artifacts`, malformed `unfiled_findings` or `regression_from`) and carries no
+`no_diff_artifacts`, malformed `unfiled_findings`, `regression_from`,
+`unmet_criteria` or `owed_criteria`) and carries no
 blocker, the engine dispatches the same activity once more with `input.contract_correction`
 (`field`, the refusal text and the bounded `refused_value`) and audits
 `step.contract_correction` with the field. The activity's instruction tells that invocation the

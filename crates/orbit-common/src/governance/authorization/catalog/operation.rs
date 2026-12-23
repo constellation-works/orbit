@@ -361,6 +361,15 @@ pub const GOVERNED_OPERATIONS: &[GovernedOperation] = &[
                     overwrites an effort the claim holds",
     },
     GovernedOperation {
+        id: "orbit.drain.claim.observe",
+        surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
+        allowed: &[McpCapability::Agent, McpCapability::Operator],
+        rationale: "a leaf observation is a diagnostic about a live claim; the claim journal \
+                    accepts it only from the machine the claim's bound run executes on, and it \
+                    changes no claim, task, run or reservation",
+    },
+    GovernedOperation {
         id: "orbit.drain.receipt.lookup",
         surface: OperationSurface::Tool,
         consensus: ConsensusList::NoApproval,
@@ -621,6 +630,13 @@ pub const GOVERNED_OPERATIONS: &[GovernedOperation] = &[
         consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "pruning permanently deletes audit history",
+    },
+    GovernedOperation {
+        id: "audit resolve",
+        surface: OperationSurface::CliCommand,
+        consensus: ConsensusList::NoApproval,
+        allowed: &[McpCapability::Operator],
+        rationale: "settling a call writes its one final audit row as the owner's finding",
     },
     GovernedOperation {
         id: "gc worktrees",

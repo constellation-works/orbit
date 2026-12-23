@@ -4,13 +4,16 @@
 
 mod attribution;
 mod auto_fix;
+mod base;
 mod body;
 mod complete;
 mod completion_hold;
 pub(in crate::executor::automation::vcs) mod draft_recovery;
+mod failure;
 mod gate;
 mod head_lag;
 mod infrastructure;
+pub(in crate::executor::automation::vcs) mod interrupted_review;
 mod labels;
 mod landing;
 mod local;
@@ -20,6 +23,7 @@ mod promote;
 mod recovery;
 mod review_retry;
 mod screenshots;
+mod unmet_criteria;
 mod workflow_failure;
 
 pub(in crate::executor::automation) use attribution::ship_done_attribution;
@@ -31,6 +35,8 @@ pub(crate) use complete::forge_observation_hold_message;
 pub(in crate::executor::automation) use complete::pr_complete;
 pub(crate) use completion_hold::{ChangedPaths, evaluate_completion_hold, record_completion_hold};
 pub use completion_hold::{candidate_commit_completion_hold, candidate_completion_hold};
+pub use failure::paths_have_unresolved_adoption_conflicts;
+pub(in crate::executor::automation) use failure::pr_failure_handoff;
 pub(in crate::executor::automation::vcs) use gate::{
     BlockedCheckWait, UnreportedChecks, checked_pr_state, confirm_merge_base,
 };
@@ -46,3 +52,7 @@ pub(in crate::executor::automation::vcs) use open::{
 pub(in crate::executor::automation) use promote::pr_promote;
 pub(crate) use recovery::{CompletionRecoveryChecks, completion_recovery_checks};
 pub(in crate::executor::automation::vcs) use review_retry::{ReviewCiRetryStep, recover_review_ci};
+pub(crate) use unmet_criteria::{
+    record_implementer_unmet_criteria, record_met_by_pipeline, record_unmet_criteria_hold,
+    unmet_criteria_settlement,
+};

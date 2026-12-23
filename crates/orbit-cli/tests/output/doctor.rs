@@ -372,10 +372,17 @@ fn bare_doctor_startup_observes_registry_independently_of_path() {
             .expect("downgrade");
         let lagging = ledger(&reg);
         assert_eq!(lagging.len(), applied.len() - 1, "{case}");
-        let parsed = rows(&bare(&fx, root));
-        let rt = expect_status(&parsed, "runtime", "error");
-        msg_has(rt, "requires a writable migration");
-        fix_has(rt, "orbit task list");
+        let out = bare(&fx, root);
+        let report = rows(&out);
+        assert!(
+            !report
+                .iter()
+                .any(|row| row["check"] == "runtime" && row["status"] == "error"),
+            "{case}: {report:?}"
+        );
+        let warned = combined(&out);
+        has(&warned, "task registry migration is pending");
+        has(&warned, "orbit migrate --confirm");
         assert_eq!(ledger(&reg), lagging, "{case}: must not migrate");
         if !phrase {
             let marker = fx.ws().join("state/layout.version");
@@ -384,6 +391,16 @@ fn bare_doctor_startup_observes_registry_independently_of_path() {
             let _ = bare(&fx, None);
             assert_eq!(read_str(&marker).trim(), "0", "layout untouched");
         }
+        // The pre-ledger shape no read-only open can use.
+        db(&reg)
+            .execute_batch(
+                "DROP TABLE schema_meta; DROP TABLE task_action_keys; PRAGMA user_version = 5",
+            )
+            .expect("pre-ledger registry");
+        let parsed = rows(&bare(&fx, root));
+        let rt = expect_status(&parsed, "runtime", "error");
+        msg_has(rt, "requires writable additive setup");
+        fix_has(rt, "orbit migrate --confirm");
         for nm in ["index.sqlite", "index.sqlite-wal", "index.sqlite-shm"] {
             drop(fs::remove_file(tasks.join(nm)));
         }

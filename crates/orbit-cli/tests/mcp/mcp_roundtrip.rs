@@ -7,6 +7,8 @@
 
 mod desktop;
 mod internal_drain;
+#[cfg(unix)]
+mod lost_reply;
 mod permalink_url;
 mod plugins;
 mod provenance;
@@ -120,6 +122,26 @@ impl McpWorkspace {
         task_prefix: &str,
     ) -> Self {
         let temp = tempdir().expect("tempdir");
+        Self::init_in(temp, workspace_name, extra_workspace_args, task_prefix)
+    }
+
+    /// A workspace whose host can bind a run's broker socket, however long the
+    /// temporary directory's own path is.
+    #[cfg(unix)]
+    fn init_for_broker() -> Self {
+        let root = orbit_common::test_env::short_socket_temp_dir(
+            "home/.orbit/state/plugin-broker/0000000000000000/broker.sock",
+        );
+        let temp = tempfile::tempdir_in(root).expect("short tempdir");
+        Self::init_in(temp, "mcp-roundtrip", &[], "TST")
+    }
+
+    fn init_in(
+        temp: TempDir,
+        workspace_name: &str,
+        extra_workspace_args: &[&str],
+        task_prefix: &str,
+    ) -> Self {
         let home = temp.path().join("home");
         let work = temp.path().join("work");
         std::fs::create_dir_all(&home).expect("create home");
@@ -4383,6 +4405,43 @@ fn local_federation_row() {
     assert_no_ssh(&ssh_log, "local federated routing must not spawn SSH");
 }
 
+/// A successful read still returns its document when the audit sink fails.
+/// Both server compositions must deliver the warning only on that response.
+fn read_audit_warning_reaches_the_client_once() {
+    let workspace = McpWorkspace::init();
+    let mut direct = workspace.serve();
+    let mut federated = federated_client(&workspace);
+    let listed = federated.call_tool_ok("orbit_workspace_list", json!({}));
+    let selector = listed["workspaces"][0]["selector"].as_str().unwrap();
+    let db = Connection::open(workspace.home.join(".orbit/orbit.db")).unwrap();
+    for (client, input) in [
+        (&mut direct, json!({})),
+        (&mut federated, json!({"workspace": selector})),
+    ] {
+        let expected = client.call_tool_ok("orbit_task_list", input.clone());
+        db.execute_batch(
+            "CREATE TRIGGER refuse_read_audit BEFORE INSERT ON audit_events
+             WHEN NEW.tool_name = 'orbit.task.list'
+             BEGIN SELECT RAISE(ABORT, 'fixture audit refusal'); END;",
+        )
+        .unwrap();
+        let result = client.call_tool("orbit_task_list", input.clone());
+        db.execute_batch("DROP TRIGGER refuse_read_audit").unwrap();
+        assert_eq!(result["isError"], false, "{result}");
+        assert_eq!(result["structuredContent"], expected);
+        assert!(
+            result["_meta"]["orbit"]["audit_warning"]
+                .as_str()
+                .is_some_and(|warning| warning.contains("audit")),
+            "missing warning for {input}: {result}"
+        );
+        assert!(!result.to_string().contains("fixture audit refusal"));
+        let next = client.call_tool("orbit_task_list", input);
+        assert_eq!(next["isError"], false, "{next}");
+        assert!(next["_meta"]["orbit"]["audit_warning"].is_null(), "{next}");
+    }
+}
+
 /// ORB-11048: in-process federation must preserve the outer MCP call's audit
 /// evidence while retaining the accepting server's trusted session fields.
 fn direct_and_federated_local_calls_record_equivalent_audit_contexts() {
@@ -5128,10 +5187,10 @@ fn readonly_state_mount_keeps_cli_and_mcp_reads_observational() {
         orbit_ok(ro().args(rooted_tool_run(name, &canonical_root, input)));
     }
 
-    // `TaskUpdateParams` has no workspace selector, so `--root canonical_root`
-    // is the only routing this mutation gets: it always lands in the unbound
-    // canonical partition (`UNBOUND_DATA_DIR_PARTITION_ID`), not the checkout's
-    // bound workspace. The denial below must therefore name that partition.
+    // A mutating call reserves its audit record before it runs, so on this
+    // mount the first write refused is the reservation in the canonical audit
+    // database, for the CLI and the MCP route alike. The denial must name
+    // that database and say it is not writable; nothing ran.
     let unpersisted = json!({ "id": task_id, "execution_summary": "must not persist" });
     let unpersisted = merged(unpersisted, json!({ "model": "codex" }));
     let mutation = ro()
@@ -5142,7 +5201,7 @@ fn readonly_state_mount_keeps_cli_and_mcp_reads_observational() {
         ))
         .output()
         .expect("attempt task mutation through the read-only mount");
-    assert_readonly_mutation_failed("CLI", &canonical_root, &mutation);
+    assert_readonly_reservation_refused("CLI", &canonical_root, &mutation);
 
     let mut child = ro();
     child.args(["mcp", "serve"]);
@@ -5164,14 +5223,10 @@ fn readonly_state_mount_keeps_cli_and_mcp_reads_observational() {
         client.call_tool_ok("orbit_search", search)["mode"],
         "lexical"
     );
-    // Unlike the CLI mutation, this one lands in the session's workspace. Its
-    // partition exists, so the runtime opens it observationally and the
-    // storage itself refuses the write.
     let mutation = client.call_tool_err("orbit_task_update", unpersisted);
-    assert_readonly_diagnostic(
+    assert_audit_database_not_writable(
         "MCP",
         &canonical_root,
-        "ws_mcp-roundtrip",
         mutation["message"].as_str().unwrap_or_default(),
     );
     drop(client);
@@ -5284,7 +5339,7 @@ fn readonly_orbit_command_scrubs_inherited_managed_run_authority() {
     .output()
     .expect("attempt task mutation with ambient managed-run authority present");
 
-    assert_readonly_mutation_failed("CLI", &canonical_root, &mutation);
+    assert_readonly_reservation_refused("CLI", &canonical_root, &mutation);
     assert_eq!(
         snapshot_fixture_state(&[&sentinel_registry_root]),
         sentinel_before,
@@ -5610,6 +5665,47 @@ fn assert_readonly_mutation_failed(
         canonical_root,
         "ws_unbound-data-dir",
         &stderr(output),
+    );
+}
+
+/// A mutation on a read-only state mount is refused at its audit reservation,
+/// before the tool runs.
+#[cfg(target_os = "linux")]
+fn assert_readonly_reservation_refused(
+    label: &str,
+    canonical_root: &Path,
+    output: &std::process::Output,
+) {
+    assert!(
+        !output.status.success(),
+        "{label} mutation unexpectedly succeeded"
+    );
+    assert_audit_database_not_writable(label, canonical_root, &stderr(output));
+}
+
+/// The refusal names the canonical audit database it could not write, a real
+/// file under the protected root, and asks for it to be made writable rather
+/// than retried.
+#[cfg(target_os = "linux")]
+fn assert_audit_database_not_writable(label: &str, canonical_root: &Path, diagnostic: &str) {
+    let database = canonical_root.join("orbit.db");
+    assert!(
+        database.is_file(),
+        "{label}: {} must exist",
+        database.display()
+    );
+    let database = utf8(&database);
+    assert!(
+        diagnostic.contains(database),
+        "{label} diagnostic must name the audit database {database}: {diagnostic}"
+    );
+    assert!(
+        diagnostic.contains("is not writable") && diagnostic.contains("Nothing was changed"),
+        "{label} diagnostic must say the database is not writable and nothing ran: {diagnostic}"
+    );
+    assert!(
+        !diagnostic.contains("can be retried"),
+        "{label} diagnostic must not advise a retry: {diagnostic}"
     );
 }
 
@@ -6136,7 +6232,10 @@ fn federated_local_destinations() {
         "federated_mcp_serve_lists_and_routes_local_workspaces_without_destinations",
         local_federation_row,
     );
-    rows!(direct_and_federated_local_calls_record_equivalent_audit_contexts);
+    rows!(
+        direct_and_federated_local_calls_record_equivalent_audit_contexts,
+        read_audit_warning_reaches_the_client_once
+    );
 }
 
 #[test]

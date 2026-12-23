@@ -368,6 +368,64 @@ fn command_past_its_timeout_is_killed_with_its_process_group() {
     );
 }
 
+/// Call a tool through the audited MCP dispatch, as an operator session,
+/// so a mutating call is reserved and records its steps.
+fn run_audited_as_operator(runtime: &Run, tool: &str, input: Value) -> Result<Value, OrbitError> {
+    orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
+        runtime,
+        tool,
+        input,
+        None,
+        None,
+        ToolEntryPoint::Mcp,
+        ToolSessionContext {
+            effective_capabilities: [McpCapability::Operator].into(),
+            ..Default::default()
+        },
+    )
+    .map(|outcome| outcome.value)
+}
+
+/// The child process the newest dispatched call of `tool` recorded before
+/// starting it, with its outcome and receipt. The step belongs to the
+/// dispatched call, whose row is not the tool's own `command.exec` row.
+fn child_process_step(
+    runtime: &Run,
+    tool: &str,
+) -> (
+    String,
+    orbit_store::contract::AuditStepOutcome,
+    Option<String>,
+) {
+    let events =
+        orbit_core::app::audit::list_audit_events(runtime.stored(), None, None, None, None, 200)
+            .expect("read audit events");
+    let snapshot = runtime
+        .stored()
+        .stores()
+        .host_store()
+        .read()
+        .expect("read the host store");
+    let call = events
+        .iter()
+        .find(|event| event.tool_name.as_deref() == Some(tool) && event.command == "tool")
+        .expect("the dispatched call is audited");
+    let children: Vec<_> = snapshot
+        .audit_step()
+        .list(&call.execution_id)
+        .expect("list the call's steps")
+        .into_iter()
+        .filter(|step| step.kind == "child_process")
+        .collect();
+    assert_eq!(children.len(), 1, "one child process: {children:?}");
+    let child = children.into_iter().next().expect("one child process");
+    (
+        child.target.unwrap_or_default(),
+        child.outcome,
+        child.receipt,
+    )
+}
+
 /// The newest `command.exec` audit row.
 fn command_exec_audit_event(runtime: &Run) -> orbit_types::telemetry::AuditEvent {
     orbit_core::app::audit::list_audit_events(runtime.stored(), None, None, None, None, 200)
@@ -427,6 +485,77 @@ fn spawn_failure_audit_records_failure_with_a_message() {
         .expect("failure has a message");
     assert!(message.contains("spawn"), "{message}");
     assert!(!message.contains('\n'), "{message}");
+}
+
+/// A dispatched call's child process is a step of that call: recorded
+/// before it starts and settled by its exit, a kill at the deadline or a
+/// failure to start.
+fn a_dispatched_calls_child_is_a_step_settled_by_its_exit() {
+    use orbit_store::contract::AuditStepOutcome;
+
+    let _env = unmanaged_tool_env_guard();
+    let (_root, runtime, repo_root) = test_runtime();
+    let token = acquire_claim(&runtime, "claude");
+    let exec = |argv: Value, timeout_ms: u64| {
+        run_audited_as_operator(
+            &runtime,
+            "orbit.command.exec",
+            json!({
+                "argv": argv,
+                "working_directory": repo_root.display().to_string(),
+                "claim_token": token,
+                "timeout_ms": timeout_ms,
+                "model": "claude",
+            }),
+        )
+    };
+
+    exec(json!(["sh", "-c", "exit 3"]), 10_000).expect("a non-zero exit is a result");
+    assert_eq!(
+        child_process_step(&runtime, "orbit.command.exec"),
+        (
+            format!(
+                "sh in {}",
+                std::fs::canonicalize(&repo_root)
+                    .expect("canonical repo root")
+                    .display()
+            ),
+            AuditStepOutcome::Committed,
+            Some("exited with code 3".to_string()),
+        )
+    );
+    exec(json!(["sh", "-c", "sleep 30"]), 300).expect("a timed-out command is a result");
+    assert_eq!(
+        child_process_step(&runtime, "orbit.command.exec")
+            .2
+            .as_deref(),
+        Some("killed at its timeout")
+    );
+    exec(json!(["orbit-no-such-program-for-audit"]), 10_000)
+        .expect_err("a missing program fails to spawn");
+    let (_, outcome, receipt) = child_process_step(&runtime, "orbit.command.exec");
+    assert_eq!(outcome, AuditStepOutcome::Aborted);
+    assert!(
+        receipt
+            .as_deref()
+            .is_some_and(|receipt| receipt.starts_with("not started")),
+        "{receipt:?}"
+    );
+
+    run_audited_as_operator(
+        &runtime,
+        "proc.spawn",
+        json!({ "program": "sh", "args": ["-c", "exit 4"], "model": "claude" }),
+    )
+    .expect("a non-zero exit is a result");
+    assert_eq!(
+        child_process_step(&runtime, "proc.spawn"),
+        (
+            "sh".to_string(),
+            AuditStepOutcome::Committed,
+            Some("exited with code 4".to_string()),
+        )
+    );
 }
 
 fn zero_timeout_is_refused_before_the_command_runs() {
@@ -1014,6 +1143,7 @@ crate::scenario_table!(
     secret_argv_reaches_child_but_is_redacted_in_the_audit_record,
     completed_command_audit_records_its_real_exit_code_and_duration,
     spawn_failure_audit_records_failure_with_a_message,
+    a_dispatched_calls_child_is_a_step_settled_by_its_exit,
     working_directory_in_a_sibling_checkout_is_refused,
     zero_timeout_is_refused_before_the_command_runs,
     invalid_input_refusal_records_redacted_arguments,

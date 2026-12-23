@@ -76,9 +76,9 @@ A scan of `ff30cf1259` found about 29,600 of 81,400 production lines outside the
 | `completion_deadline` | `operations` |
 | `remote_probe` | `git` |
 
-`landing` moved in [ORB-39854] and `completion_hold` in [ORB-39855]. The placement task has moved `completion_deadline` and `remote_probe`, and moves everything else. In particular, `completion_deadline`, `handoff` and `retry_lineage` must not go into `delivery`. `operations`, `candidate` and `commit` use them, and none of those may import `delivery`.
+`landing` moved in [ORB-39854] and `completion_hold` in [ORB-39855]. The placement task has moved all the others. `conventions` is now `commit::convention`, because the naming rule asks for the singular. In particular, `completion_deadline`, `handoff` and `retry_lineage` must not go into `delivery`. `operations`, `candidate` and `commit` use them, and none of those may import `delivery`.
 
-These stay at the root as **entry points** for Core, the action dispatcher and the job executor: `admission`, `cleanup`, `deferral_probe`, `deferred_sandbox`, `owed_criteria`, `review_gate` and `review_skip`. An entry point may use any subject. No subject may import one. Three modules do today: `base/refresh.rs`, `failure/ownership.rs` and `failure/review_gate.rs` call `review_gate`. They need `git::revision`, `uncommitted_paths` and `commit_reviewer_repairs`. Move the last two into `commit` and let `review_gate` re-export them.
+These stay at the root as **entry points** for Core, the action dispatcher and the job executor: `admission`, `cleanup`, `deferral_probe`, `deferred_sandbox`, `owed_criteria`, `review_gate` and `review_skip`. An entry point may use any subject. No subject may import one. Three modules did: `base/refresh.rs`, `failure/ownership.rs` and `failure/review_gate.rs` called `review_gate` for `git::revision`, `uncommitted_paths` and `commit_reviewer_repairs`. The last two are now in `commit`, with `commits_between`, which `commit_reviewer_repairs` uses. `review_gate` re-exports all three.
 
 A path that moves can drop out of the operator's completion hold rules, which match by path. Each PR that moves files checks those rules and reports any path that needs updating.
 
@@ -125,7 +125,7 @@ This table is the complete allowlist of direct production dependencies between V
 | 6 | review | candidate, validation, pr | Immutable facts only |
 | 7 | delivery | candidate, review, pr, worktree, commit, checks, operations | Pinned change, decision, merge or local integration, deadlines and refusal codes |
 
-`delivery` may not use `git` or `validation`. When it needs a Git fact, such as whether one commit contains another, it asks `candidate` or `worktree`. [ORB-39854] removed those imports from `delivery` and `landing`, and the dependency guard keeps them out. [ORB-39855] removed the one in `completion_hold`, which now reads the changed paths through a `worktree::Checkout`. The placement task removes the rest from the modules moving in.
+`delivery` may not use `git` or `validation`. When it needs a Git fact, such as whether one commit contains another, it asks `candidate` or `worktree`. [ORB-39854] removed those imports from `delivery` and `landing`, and the dependency guard keeps them out. [ORB-39855] removed the one in `completion_hold`, which now reads the changed paths through a `worktree::Checkout`. The placement task removed the rest from `failure`, `base` and `interrupted_review` before it moved them in.
 
 ```mermaid
 flowchart TD
@@ -161,7 +161,7 @@ Dashed edges carry immutable values only. Core supplies the concrete adapters fr
 
 ### Breaking the two cycles
 
-Two groups of modules import each other today. The placement task breaks both. Each step below names the import that closes a loop.
+Two groups of modules imported each other. The placement task broke both. Each step below names the import that closed a loop.
 
 **`operations`, `git`, `remote_probe` and `completion_deadline`** (done)
 
@@ -170,13 +170,13 @@ Two groups of modules import each other today. The placement task breaks both. E
 3. `completion_deadline` and `operations` use each other. Move the deadline into `operations`.
 4. `git/integration.rs` takes `orbit_committer_identity` from `commit`. The function needs nothing from `commit`, so move it into `git`.
 
-**`candidate`, `commit`, `resume`, `absorbed`, `conventions` and `handoff`**
+**`candidate`, `commit`, `resume`, `absorbed`, `conventions` and `handoff`** (done)
 
-1. `commit`, `handoff` and others read implementer results through `candidate::claim`: `implementer_summary`, `carries_implementer_output`, `carries_no_diff_artifacts` and `import_implementation_evidence`. Move these readers into `commit`.
+1. `commit` and `handoff` read implementer results through `candidate::claim`: `implementer_summary` and `carries_implementer_output`. Move these two readers into `commit`, with `handoff`. `carries_no_diff_artifacts` and `import_implementation_evidence` stay in `candidate::claim`. Only the commit action used them from `commit`, and step 4 moves it into `candidate`.
 2. `conventions` imports `BranchFreshness` to print a list. Move `render_freshness_list` into `candidate`, and have the caller pass the finished text.
 3. `commit/checkpoint.rs` uses `resume::retry_chain_to`, and `candidate` uses `resume::ensure_retry_descends_from`. Both only walk retry lineage. Move them into `commit` with `retry_lineage`.
-4. The commit action asks `resume::commit_head_matches_failure_handoff`, whose answer needs `candidate`. Move the action's entry point, `commit/actions.rs`, into `candidate`. It is also the only file in `commit` that uses `worktree`. The rest of `commit` stays below.
-5. Move what is left of `resume`, and all of `absorbed`, into `candidate`.
+4. The commit action asks `resume::commit_head_matches_failure_handoff`, whose answer needs `candidate`. Move the action's entry point, `commit/actions.rs`, into `candidate` as `commit_action`. It is also the only file in `commit` that uses `worktree`. The rest of `commit` stays below.
+5. Move what is left of `resume` into `candidate` as `failure_handoff`, because `candidate::resume` already names another subject. Move all of `absorbed` there too.
 
 For example, delivery can request a candidate validation and read the candidate's summary. It cannot import validation or receive a validation service through an alias. Validation accepts a path and revision so it never needs a worktree handle. A PR check that needs a base update reports the observation. Delivery asks the candidate to refresh and then requests a fresh observation.
 

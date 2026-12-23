@@ -16,17 +16,18 @@ use super::rebase_recovery::{
 use crate::context::RuntimeHostRunSettings;
 use crate::context::{HostEnvironment, Recovery, ReviewGate, RunLifecycle, VcsEnvironment};
 use crate::executor::automation::input::{input_string_field, required_input_string};
-use crate::executor::automation::vcs::absorbed::{
+use crate::executor::automation::vcs::candidate::absorbed::{
     AbsorbedReason, AbsorbedRefusal, verify_absorbed_candidate,
 };
 use crate::executor::automation::vcs::candidate::candidate_validate;
+use crate::executor::automation::vcs::commit::handoff::{
+    FailedHandoffPhase, HandoffContext, executing_git_run, load_handoff_context,
+    record_failed_handoff,
+};
 use crate::executor::automation::vcs::git::{
     self, GitTimeoutBudget, GitTimeoutBudgetGuard, commit_sha, git_command_success,
-    git_failure_error, git_output, orbit_committer_identity, resolve_worktree_start_point,
-};
-use crate::executor::automation::vcs::handoff::{
-    FailedHandoffPhase, HandoffContext, executing_git_run, load_handoff_context,
-    rebase_in_progress, record_failed_handoff,
+    git_failure_error, git_output, orbit_committer_identity, rebase_in_progress,
+    resolve_worktree_start_point,
 };
 
 /// Branch, checkpoint, and process-scoped committer for one onto-base rewrite.

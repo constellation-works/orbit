@@ -1,3 +1,4 @@
+mod audited;
 pub(super) mod bubblewrap_coverage;
 #[cfg(unix)]
 mod pr_forge;

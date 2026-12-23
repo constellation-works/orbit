@@ -34,12 +34,27 @@ pub(super) const OPENED_WORKSPACE_RUNTIME_LOG: &str = "opened a workspace runtim
 /// Writable opens and observation opens stay in separate maps. An observation
 /// runtime does not reconcile stale runs or repair tasks; publishing it into
 /// the writable map would make a later ordinary tool skip that reconciliation.
+///
+/// Where another process owns the stores (beside a run's broker, or below a
+/// confined plugin backend) nothing is kept: every open there is write-free,
+/// and a write-free view does not see what that host commits later, so each
+/// call opens its own.
 pub(super) struct WorkspaceRuntimeCache {
+    reopen_per_call: bool,
     writable: Mutex<HashMap<String, CachedRuntime>>,
     observation: Mutex<HashMap<String, CachedRuntime>>,
 }
 
 impl WorkspaceRuntimeCache {
+    /// An empty cache for a server running with `env` over `global_root`.
+    pub(super) fn for_host(env: &orbit_common::Env, global_root: &Path) -> Self {
+        Self {
+            reopen_per_call: orbit_core::app::workspace::StoreHost::of(env, global_root).is_some(),
+            writable: Mutex::new(HashMap::new()),
+            observation: Mutex::new(HashMap::new()),
+        }
+    }
+
     /// Reuse the writable runtime already built for `selected`, or build one
     /// and keep it.
     ///
@@ -52,7 +67,14 @@ impl WorkspaceRuntimeCache {
         host_plugins: Vec<InstalledPlugin>,
         build: impl FnOnce() -> Result<Core, OrbitError>,
     ) -> Result<Arc<Core>, OrbitError> {
-        resolve_kind(&self.writable, global_root, selected, host_plugins, build)
+        resolve_kind(
+            self.reopen_per_call,
+            &self.writable,
+            global_root,
+            selected,
+            host_plugins,
+            build,
+        )
     }
 
     /// Reuse the observation core already built for `selected`, or build
@@ -65,21 +87,13 @@ impl WorkspaceRuntimeCache {
         build: impl FnOnce() -> Result<Core, OrbitError>,
     ) -> Result<Arc<Core>, OrbitError> {
         resolve_kind(
+            self.reopen_per_call,
             &self.observation,
             global_root,
             selected,
             host_plugins,
             build,
         )
-    }
-}
-
-impl Default for WorkspaceRuntimeCache {
-    fn default() -> Self {
-        Self {
-            writable: Mutex::new(HashMap::new()),
-            observation: Mutex::new(HashMap::new()),
-        }
     }
 }
 
@@ -108,12 +122,18 @@ impl CachedRuntime {
 }
 
 fn resolve_kind(
+    reopen_per_call: bool,
     entries: &Mutex<HashMap<String, CachedRuntime>>,
     global_root: &Path,
     selected: &ResolvedWorkspaceSelection,
     host_plugins: Vec<InstalledPlugin>,
     build: impl FnOnce() -> Result<Core, OrbitError>,
 ) -> Result<Arc<Core>, OrbitError> {
+    // A write-free view opened beside a run's broker reads only what the
+    // run's host had committed when it opened, so each call opens its own.
+    if reopen_per_call {
+        return build().map(Arc::new);
+    }
     let stamp = RegisteredRuntimeStamp::read_with_host_plugins(
         global_root,
         &selected.checkout,

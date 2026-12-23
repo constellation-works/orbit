@@ -17,13 +17,14 @@ use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::Store;
 use crate::driver::file::task_bundle::{
-    EnvelopeSettlement, ManifestBlobReadFailure, PENDING_WRITE_FILE_NAME, append_jsonl_rows,
-    check_envelope_pending_write, cleanup_partial_bundle_best_effort, is_unpublished_stub,
-    publish_envelope, read_artifact_manifest_at, read_bundle_at, read_bundle_lightweight_at,
-    read_comments_at, read_envelope_at, read_events_at, read_search_docs_at,
-    read_verified_manifest_blob, recover_pending_write, write_bundle_at,
-    write_bundle_with_inline_artifacts_at,
+    BundleWriteLedger, EnvelopeSettlement, ManifestBlobReadFailure, PENDING_WRITE_FILE_NAME,
+    PendingWriteGuard, append_jsonl_rows, check_envelope_pending_write,
+    cleanup_partial_bundle_best_effort, is_unpublished_stub, publish_envelope,
+    read_artifact_manifest_at, read_bundle_at, read_bundle_lightweight_at, read_comments_at,
+    read_envelope_at, read_events_at, read_search_docs_at, read_verified_manifest_blob,
+    recover_pending_write, write_bundle_at, write_bundle_with_inline_artifacts_at,
 };
 use crate::driver::file::task_bundle::{bundle_lock_target, bundle_writer_holds};
 use crate::driver::file::yaml::write_yaml_durable_with;
@@ -75,6 +76,11 @@ pub(crate) struct TaskBundleCreateResult {
 pub(crate) struct TaskBundleStoreV2 {
     pub(crate) registry: TaskRegistryStore,
     pub(crate) workspace_id: String,
+    /// The host store that gives this partition's bundle writes their
+    /// generations and steps and keeps their receipts. Without it the store
+    /// can read, and settle a leftover write that holds no call's step, but
+    /// cannot begin a write.
+    ledger: Option<Store>,
 }
 
 impl TaskBundleStoreV2 {
@@ -82,7 +88,15 @@ impl TaskBundleStoreV2 {
         Self {
             registry,
             workspace_id,
+            ledger: None,
         }
+    }
+
+    /// This store, with `ledger` keeping its writes' generations, steps and
+    /// receipts.
+    pub(crate) fn with_ledger(mut self, ledger: Store) -> Self {
+        self.ledger = Some(ledger);
+        self
     }
 
     /// Read one registered bundle on the lightweight listing path while holding
@@ -106,6 +120,45 @@ impl TaskBundleStoreV2 {
             };
             op(bundle).map(Some)
         })
+    }
+
+    /// Begin a recorded multi-file write to `task_id`'s bundle. Call under
+    /// its write lock.
+    #[track_caller]
+    pub(crate) fn begin_pending_write(
+        &self,
+        task_id: &str,
+    ) -> Result<PendingWriteGuard<'_>, OrbitError> {
+        PendingWriteGuard::begin(
+            &self.bundle_path(task_id)?,
+            task_id,
+            self.required_ledger(task_id)?,
+        )
+    }
+
+    /// [`Self::begin_pending_write`] for an artifact write, which commits at
+    /// the artifact manifest.
+    #[track_caller]
+    pub(crate) fn begin_manifest_write(
+        &self,
+        task_id: &str,
+    ) -> Result<PendingWriteGuard<'_>, OrbitError> {
+        PendingWriteGuard::begin_manifest(
+            &self.bundle_path(task_id)?,
+            task_id,
+            self.required_ledger(task_id)?,
+        )
+    }
+
+    /// Publish `envelope` as `task_id`'s `task.yaml` within `pending`'s write.
+    pub(crate) fn publish_pending_envelope(
+        &self,
+        pending: &mut PendingWriteGuard<'_>,
+        task_id: &str,
+        envelope: &TaskEnvelopeV2,
+    ) -> Result<(), OrbitError> {
+        validate_envelope_for(task_id, envelope)?;
+        pending.publish_envelope(envelope)
     }
 
     pub(crate) fn bundle_path(&self, task_id: &str) -> Result<PathBuf, OrbitError> {
@@ -189,7 +242,7 @@ impl TaskBundleStoreV2 {
         // A queued writer may resume after deletion. Check under the stable
         // lock before any helper can create parent directories.
         read_envelope_at(&bundle_dir)?;
-        recover_pending_write(&bundle_dir)?;
+        recover_pending_write(&bundle_dir, self.ledger())?;
         Ok(BundleWriteHold { _lock: lock })
     }
 
@@ -469,6 +522,11 @@ impl TaskBundleStoreV2 {
             return Err(OrbitError::Store(format!(
                 "task {task_id} has both a canonical bundle and a deletion tombstone; retained both for repair"
             )));
+        }
+        // A leftover write is settled, its receipt stored, before its journal
+        // goes with the bundle; one that cannot be keeps the bundle.
+        if exists {
+            recover_pending_write(bundle_dir, self.ledger())?;
         }
         // Rename publishes deletion before any destructive cleanup. The whole
         // bundle survives registry failure, and a cleanup failure stays outside
@@ -758,6 +816,21 @@ impl TaskBundleStoreV2 {
             &self.bundle_path(task_id)?.join(TASK_COMMENTS_FILE_NAME),
             comments,
         )
+    }
+
+    fn required_ledger(&self, task_id: &str) -> Result<&dyn BundleWriteLedger, OrbitError> {
+        self.ledger().ok_or_else(|| {
+            OrbitError::Store(format!(
+                "a write to task {task_id} needs the host store to record it; this task store \
+                 was opened without one"
+            ))
+        })
+    }
+
+    fn ledger(&self) -> Option<&dyn BundleWriteLedger> {
+        self.ledger
+            .as_ref()
+            .map(|store| store as &dyn BundleWriteLedger)
     }
 }
 

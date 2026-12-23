@@ -23,7 +23,9 @@ cannot regenerate them.
 | `~/.orbit/orbit.db` | Audit events, job runs and checkpoints, reservations, routine state, and friction records. |
 | `~/.orbit/frictions/workspaces/<ws-id>/` | Published legacy friction record tree kept as import and rollback evidence after SQLite migration. |
 | `~/.orbit/resources/` | The YAML you wrote. `orbit init` reseeds the shipped defaults. |
+| `~/.orbit/state/plugin-secrets/`, `~/.orbit/state/plugins/` | [Plugin secret values](/how-to/plugins/#set-secrets) and each plugin's own state. |
 | `<repo>/.orbit/config.yaml`, `config.toml` | Workspace identity and settings. |
+| `<repo>/.orbit/auto_tasks/`, `<repo>/.orbit/routines/` | Auto-task and routine definitions: the ones you wrote and what you enabled. |
 | `<repo>/.orbit/frictions/` | Workspace friction tag taxonomy (`tags.yaml` — preserve customized tags) and legacy import/rollback records. |
 | `<repo>/.orbit/resources/` | Workspace overrides for activities, jobs, executors and policies. |
 | `<repo>/.orbit/state/audit/blobs/` | Captured output that rows in `orbit.db` point to. Keep it with `orbit.db`. |

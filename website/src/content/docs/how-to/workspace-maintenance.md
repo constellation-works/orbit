@@ -107,8 +107,19 @@ workspace behind the installed binary's defaults.
 ## Inspect and apply migrations
 
 Orbit versions two things: the SQLite store schema and the workspace layout
-in `.orbit/`. Pending migrations apply automatically when an Orbit command
-opens the workspace, so you rarely run them yourself.
+in `.orbit/`. A command that writes to the workspace applies its pending
+migrations when it opens the workspace, so you rarely run them yourself.
+
+A report does not apply them. `orbit config show`, for example, opens the
+workspace without changing it. When a migration is pending, the report leaves
+it unapplied and prints this warning on stderr:
+
+```text
+warning: a host store migration is pending and this report left it unapplied; run `orbit migrate --confirm` to apply it
+```
+
+The subject names the pending migration: `workspace layout`, `task registry`
+or `host store`. To see the full list and apply it:
 
 ```bash
 orbit migrate              # list pending migrations; nonzero exit if any
@@ -454,6 +465,13 @@ When `remove` keeps a task partition and the checkout is gone, `orbit doctor
 reclaims the partition only when the checkout is absent beneath a populated,
 readable immediate parent that has no checkout entry. Restore any offline
 volume first.
+
+An incomplete bundle inventory overrides checkout evidence. A partition whose
+bundles cannot be read completely stays put, with its binding, even when its
+checkout is confirmed gone: `remove` reports it as `task bundle count unknown`,
+and doctor lists it as a partition that could not be read completely. Restore
+read access to the partition, then run doctor again. The checkout-parent rule below applies only to a partition
+whose inventory reads completely.
 
 If the parent is empty, missing or unreadable, or absence cannot otherwise be
 confirmed, doctor reports the partition as unreachable and preserves it and its

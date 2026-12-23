@@ -15,6 +15,13 @@ impl crate::Stored {
         self
     }
 
+    /// Attach how this process reports an audit row to its run's broker.
+    /// Composition supplies it; the stores layer names no broker.
+    pub fn with_audit_row_reporter(mut self, reporter: super::AuditRowReporter) -> Self {
+        self.audit_row_reporter = Some(reporter);
+        self
+    }
+
     pub fn upsert_executor_def(
         &self,
         def: &orbit_types::workflow::ExecutorDef,

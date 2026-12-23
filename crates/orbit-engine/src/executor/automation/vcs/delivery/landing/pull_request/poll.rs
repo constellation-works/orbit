@@ -10,9 +10,9 @@ use std::time::Duration;
 
 use crate::context::retry_wait::fixed_wait as sleep;
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, VcsEnvironment};
-use crate::executor::automation::vcs::base::refresh::RefreshStep;
 use crate::executor::automation::vcs::checks::{CheckRecovery, failed_checks};
 use crate::executor::automation::vcs::delivery::UnreportedChecks;
+use crate::executor::automation::vcs::delivery::base::refresh::RefreshStep;
 use crate::executor::automation::vcs::delivery::completion_hold::pull_request_changed_paths;
 use crate::executor::automation::vcs::delivery::landing::intent::LandingView;
 use crate::executor::automation::vcs::delivery::landing::observe::{adopt_base_update, pin_for};
@@ -25,6 +25,7 @@ use crate::executor::automation::vcs::delivery::landing::record::{
 use crate::executor::automation::vcs::delivery::landing::run::{
     LandingBudget, LandingPass, quota_failure, transport_failure,
 };
+use crate::executor::automation::vcs::delivery::unmet_criteria::PreflightBubblewrap;
 use crate::executor::automation::vcs::operations::completion_deadline::now_ms;
 use crate::executor::automation::vcs::pr::answer::{
     PullRequestStatus, read_pr_status, read_pr_status_before, read_pr_status_final,
@@ -37,7 +38,6 @@ use crate::executor::automation::vcs::pr::{
     diagnostics, read_commit_check_runs,
 };
 use crate::executor::automation::vcs::review::{OwedHostedChecks, Requirements};
-use crate::executor::automation::vcs::unmet_criteria::PreflightBubblewrap;
 use crate::executor::automation::vcs::worktree::Checkout;
 use crate::executor::automation::vcs::worktree::{has_origin, refresh_from_origin};
 

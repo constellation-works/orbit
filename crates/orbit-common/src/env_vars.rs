@@ -384,7 +384,8 @@ env_vars! {
         "Unset.",
     );
     const ORBIT_PLUGIN_BROKER: orbit_plugin_broker = (
-        "Socket path for a managed plugin broker.",
+        "Socket path of the run's host broker inside an agent's run. Tool calls go to the host \
+         through it, and a plain command that changes state is refused.",
         "Unset.",
     );
     const ORBIT_PLUGIN_CALLBACK: orbit_plugin_callback = (

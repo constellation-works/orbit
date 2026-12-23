@@ -278,6 +278,7 @@ impl WarningRow<'_> {
                     Denominator {
                         units: self.settled,
                         min_support: MIN_SETTLED,
+                        withheld: None,
                     },
                 )
             })

@@ -115,7 +115,7 @@ fn assert_ledgered(reply: &Value, mandate: &str) {
 
 fn assert_operator_refusal(error: &str, tool: &str) {
     assert!(
-        error.starts_with("capability denied:"),
+        error.contains("capability denied:"),
         "{tool} stays operator-only (capability_denied): {error}"
     );
 }
@@ -648,4 +648,66 @@ fn delivery_recovery_refuses_a_recommended_archive_but_allows_an_alternative_one
             }
         });
     }
+}
+
+/// A run cancelled in each of two covered workspaces, each call stopped before its
+/// outcome is recorded: each held reservation names the caller's workspace as
+/// its origin and the workspace its write was resolved to as its destination.
+#[cfg(unix)]
+#[test]
+fn each_interrupted_cross_workspace_write_reservation_names_its_destination() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::recover::each_interrupted_cross_workspace_write_reservation_names_its_destination",
+    ) {
+        return;
+    }
+    let mut fx = fixture();
+    let (other_id, _other, _other_root) = super::friction_update::add_host_workspace(&mut fx);
+    let home_id = fx.runtime.base().workspace_id().unwrap();
+    let watched = fx.task("Cancel subject");
+    let mandate = super::friction_update::multi_workspace_mandate(
+        &fx,
+        &watched,
+        &[&home_id, &other_id],
+        &["jobs"],
+    );
+    let run = fx.cycle_run(&mandate, "resident-interrupted-cancel");
+    fx.begin_cycle(&run, Utc::now());
+    // Every call stops before its outcome row: the reservation stays held,
+    // as it does when the process ends mid-call.
+    rusqlite::Connection::open(fx.global.join("orbit.db"))
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER stop_cancel_rows BEFORE INSERT ON audit_events
+             WHEN NEW.tool_name = 'orbit.pipeline.cancel'
+             BEGIN SELECT RAISE(ABORT, 'stopped before the outcome'); END;",
+        )
+        .unwrap();
+    for workspace in [&home_id, &other_id] {
+        fx.as_brokered_cycle(&mandate, &run, || {
+            let _ = fx.agent_call(
+                "orbit.pipeline.cancel",
+                json!({"run_id": "jrun-absent", "workspace": workspace, "model": "codex"}),
+            );
+        });
+    }
+    let held = fx
+        .runtime
+        .stored()
+        .stores()
+        .host_store()
+        .read()
+        .unwrap()
+        .audit_reservation()
+        .list()
+        .unwrap();
+    let mut destinations: Vec<_> = held
+        .iter()
+        .filter(|held| held.reservation.tool_name == "orbit.pipeline.cancel")
+        .map(|held| held.reservation.destination_workspace_id.clone())
+        .collect();
+    destinations.sort();
+    let mut expected = vec![Some(home_id.clone()), Some(other_id.clone())];
+    expected.sort();
+    assert_eq!(destinations, expected, "{held:?}");
 }

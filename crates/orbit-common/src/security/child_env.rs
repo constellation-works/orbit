@@ -201,6 +201,17 @@ fn is_privilege_bearing_orbit_name(name: &str) -> bool {
     name.starts_with("ORBIT_") && !is_orbit_envelope_name(name)
 }
 
+/// Whether `name` says who a process is or acts for in Orbit's terms: any
+/// `ORBIT_` name, envelope or privilege-bearing, and the reserved task
+/// identity names ([`TASK_IDENTITY_ENV_VARS`]).
+///
+/// A host that runs a call for a managed run removes every such name from its
+/// own environment and puts the run's in their place, so the call is decided
+/// for the run and never for the host process.
+pub fn is_orbit_identity_name(name: &str) -> bool {
+    name.starts_with("ORBIT_") || TASK_IDENTITY_ENV_VARS.contains(&name)
+}
+
 /// The environment an allowlist-governed agent subprocess is launched with:
 /// [`AGENT_SUBPROCESS_BASELINE_VARS`], the configured `pass` names, the
 /// `extras` a provider declares it requires, and the named Orbit execution

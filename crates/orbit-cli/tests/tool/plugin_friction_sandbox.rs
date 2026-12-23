@@ -1,9 +1,9 @@
-//! A confined plugin callback writes a friction record through `orbit tool run`.
+//! A confined plugin callback files a friction record through `orbit tool run`.
 //!
 //! The child is the default Landlock sandbox. Its grant is the `orbit.friction`
-//! family, not a directory create on the host root. Before each call the test
-//! removes `orbit.db-wal` and `orbit.db-shm`, which is the rotation a confined
-//! child cannot repair itself.
+//! family, and no store: the host that spawned the backend writes the record.
+//! Before each call the test removes `orbit.db-wal` and `orbit.db-shm`, a
+//! rotation the confined child can neither repair nor needs repaired.
 #![cfg(target_os = "linux")]
 
 use assert_cmd::cargo::cargo_bin_cmd;
@@ -21,7 +21,8 @@ const CHILD_TIMEOUT: Duration = Duration::from_secs(120);
 const NAMESPACE: &str = "frictionbox";
 
 /// Runs the friction add its tool name selects, or reports whether the host
-/// paths a plugin must not own are writable from inside the sandbox.
+/// paths and stores a plugin must not own are writable from inside the
+/// sandbox.
 const BACKEND: &str = r#"#!/bin/sh
 cat >/dev/null
 st="$ORBIT_PLUGIN_STATE"
@@ -50,6 +51,13 @@ case "$ORBIT_TOOL_NAME" in
       report plugins_write sh -c 'mkdir "$HOME/.orbit/plugins/pwn"'
       report callbacks_list ls "$HOME/.orbit/state/plugin-callbacks"
       report callbacks_read cat "$HOME/.orbit/state/plugin-callbacks/sibling.json"
+      report db_write sh -c 'printf x >> "$HOME/.orbit/orbit.db"'
+      report wal_write sh -c 'printf x >> "$HOME/.orbit/orbit.db-wal"'
+      report shm_write sh -c 'printf x >> "$HOME/.orbit/orbit.db-shm"'
+      report tasks_write sh -c 'printf x > "$HOME/.orbit/tasks/pwn"'
+      report audit_write sh -c 'printf x > "$HOME/.orbit/state/audit/pwn"'
+      report logs_write sh -c 'printf x > "$HOME/.orbit/state/logs/pwn"'
+      report frictions_write sh -c 'printf x > "$ORBIT_WORKSPACE_ROOT/.orbit/frictions/pwn"'
     } >"$st/status"
     ;;
 esac
@@ -236,11 +244,12 @@ fn assert_friction_write(call: &Callback, title: &str) {
     );
 }
 
-/// The confined callback writes a friction row after the WAL sidecars are
-/// removed, writes again after they are removed once more, and still cannot
-/// write the host paths the sandbox keeps closed.
+/// The confined callback files a friction record after the WAL sidecars are
+/// removed, and again after they are removed once more: its host writes both.
+/// The backend itself can write neither the stores the record went to nor
+/// the host paths the sandbox keeps closed.
 #[test]
-fn a_confined_plugin_callback_writes_a_friction_record_under_landlock() {
+fn a_confined_plugin_callback_files_a_friction_record_through_its_host_under_landlock() {
     let probe = orbit_exec::probe_landlock();
     if !probe.available {
         #[expect(
@@ -279,6 +288,19 @@ fn a_confined_plugin_callback_writes_a_friction_record_under_landlock() {
         "host list is missing a confined write: {list}"
     );
 
+    // Each store or its directory exists, so a denied write is the sandbox's
+    // answer and not a missing parent's. The sidecars are gone once the last
+    // host command closes the database: writing one would create it.
+    let stores = [
+        host.home.join(".orbit/tasks"),
+        host.home.join(".orbit/state/audit"),
+        host.home.join(".orbit/state/logs"),
+        host.work.join(".orbit/frictions"),
+    ];
+    for store in &stores {
+        std::fs::create_dir_all(store).expect("store directory");
+    }
+    assert!(host.home.join(".orbit/orbit.db").is_file(), "orbit.db");
     let probe = host.callback("probe");
     for label in [
         "config_write=denied",
@@ -287,6 +309,13 @@ fn a_confined_plugin_callback_writes_a_friction_record_under_landlock() {
         "plugins_write=denied",
         "callbacks_list=denied",
         "callbacks_read=denied",
+        "db_write=denied",
+        "wal_write=denied",
+        "shm_write=denied",
+        "tasks_write=denied",
+        "audit_write=denied",
+        "logs_write=denied",
+        "frictions_write=denied",
     ] {
         assert!(
             probe.status.contains(label),
@@ -298,4 +327,8 @@ fn a_confined_plugin_callback_writes_a_friction_record_under_landlock() {
         !host.home.join(".orbit/plugins/pwn").exists(),
         "the probe created a plugin directory"
     );
+    for store in stores {
+        let written = store.join("pwn");
+        assert!(!written.exists(), "the probe wrote {}", written.display());
+    }
 }

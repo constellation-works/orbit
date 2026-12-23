@@ -5,12 +5,13 @@
 //! branch, the index or a file.
 
 use orbit_common::OrbitError;
+use orbit_types::workflow::automation::SourceRevision;
 use std::path::Path;
 
 use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::git::{
-    commit_sha, fetch_remote_base, git_command_success, git_output, git_output_raw, is_ancestor,
-    slug,
+    self, BINARY_PATCH_DIFF_ARGS, commit_sha, fetch_remote_base, git_command_success, git_output,
+    git_output_bytes, git_output_paths, git_output_raw, is_ancestor, slug,
 };
 
 /// The commit the checkout is on.
@@ -46,6 +47,22 @@ pub(in crate::executor::automation::vcs) fn attached_branch(
     .ok()
 }
 
+/// The branch the checkout is on, or an empty name when it is detached.
+pub(in crate::executor::automation::vcs) fn current_branch(
+    process_env: &dyn VcsEnvironment,
+    checkout: &Path,
+) -> Result<String, OrbitError> {
+    git_output(process_env, checkout, &["branch", "--show-current"])
+}
+
+/// Whether the checkout has a rebase in progress.
+pub(in crate::executor::automation::vcs) fn rebase_in_progress(
+    process_env: &dyn VcsEnvironment,
+    checkout: &Path,
+) -> Result<bool, OrbitError> {
+    git::rebase_in_progress(process_env, checkout)
+}
+
 /// The commit `reference` names, verified to be a commit.
 pub(in crate::executor::automation::vcs) fn commit_at(
     process_env: &dyn VcsEnvironment,
@@ -53,6 +70,69 @@ pub(in crate::executor::automation::vcs) fn commit_at(
     reference: &str,
 ) -> Result<String, OrbitError> {
     commit_sha(process_env, repo, reference)
+}
+
+/// The tree of the commit `reference` names, verified to be a tree.
+pub(in crate::executor::automation::vcs) fn tree_at(
+    process_env: &dyn VcsEnvironment,
+    repo: &Path,
+    reference: &str,
+) -> Result<String, OrbitError> {
+    git_output(
+        process_env,
+        repo,
+        &["rev-parse", "--verify", &format!("{reference}^{{tree}}")],
+    )
+}
+
+/// The commit `reference` names, with its tree.
+pub(in crate::executor::automation::vcs) fn revision_at(
+    process_env: &dyn VcsEnvironment,
+    repo: &Path,
+    reference: &str,
+) -> Result<SourceRevision, OrbitError> {
+    git::revision(process_env, repo, reference)
+}
+
+/// The full message of `commit`, untrimmed.
+pub(in crate::executor::automation::vcs) fn commit_message(
+    process_env: &dyn VcsEnvironment,
+    repo: &Path,
+    commit: &str,
+) -> Result<String, OrbitError> {
+    git_output_raw(
+        process_env,
+        repo,
+        &["log", "-1", "--format=%B", "--end-of-options", commit],
+    )
+}
+
+/// The messages of at most `limit` commits after `from` up to `to`, newest
+/// first. Blank messages are left out.
+pub(in crate::executor::automation::vcs) fn commit_messages(
+    process_env: &dyn VcsEnvironment,
+    repo: &Path,
+    from: &str,
+    to: &str,
+    limit: usize,
+) -> Result<Vec<String>, OrbitError> {
+    let raw = git_output_raw(
+        process_env,
+        repo,
+        &[
+            "log",
+            "--no-color",
+            "--format=%B%x00",
+            &format!("--max-count={limit}"),
+            &format!("{from}..{to}"),
+        ],
+    )?;
+    Ok(raw
+        .split('\0')
+        .map(str::trim)
+        .filter(|message| !message.is_empty())
+        .map(str::to_string)
+        .collect())
 }
 
 /// Whether `reference` names a commit in this repository.
@@ -141,6 +221,36 @@ pub(in crate::executor::automation::vcs) fn paths_changed_since_fork(
     })
 }
 
+/// The paths that differ between `from` and `to`. A rename is listed as its
+/// deletion and its addition.
+pub(in crate::executor::automation::vcs) fn paths_between(
+    process_env: &dyn VcsEnvironment,
+    repo: &Path,
+    from: &str,
+    to: &str,
+) -> Result<Vec<String>, OrbitError> {
+    git_output_paths(
+        process_env,
+        repo,
+        &["diff", "--no-renames", "--name-only", "-z", from, to],
+    )
+}
+
+/// A binary patch from `from` to `to`, limited to `pathspecs`.
+pub(in crate::executor::automation::vcs) fn binary_patch(
+    process_env: &dyn VcsEnvironment,
+    repo: &Path,
+    from: &str,
+    to: &str,
+    pathspecs: &[String],
+) -> Result<Vec<u8>, OrbitError> {
+    let mut args = vec!["diff"];
+    args.extend_from_slice(BINARY_PATCH_DIFF_ARGS);
+    args.extend([from, to, "--"]);
+    args.extend(pathspecs.iter().map(String::as_str));
+    git_output_bytes(process_env, repo, &args)
+}
+
 /// The names of the files directly in `directory` at `revision`; an empty
 /// `directory` is the repository root.
 pub(in crate::executor::automation::vcs) fn files_in_directory(
@@ -173,12 +283,35 @@ pub(in crate::executor::automation::vcs) fn file_at(
     git_output_raw(process_env, repo, &["show", &format!("{revision}:{path}")])
 }
 
+/// The bytes of the file at `path` in the checkout's `HEAD`, or `None` when
+/// `HEAD` has no such path.
+pub(in crate::executor::automation::vcs) fn committed_file(
+    process_env: &dyn VcsEnvironment,
+    checkout: &Path,
+    path: &str,
+) -> Result<Option<Vec<u8>>, OrbitError> {
+    let spec = format!("HEAD:{path}");
+    if !git_command_success(process_env, checkout, &["cat-file", "-e", &spec])? {
+        return Ok(None);
+    }
+    git_output_bytes(process_env, checkout, &["cat-file", "blob", &spec]).map(Some)
+}
+
+/// Whether the repository has an `origin` remote. Failing to run Git is an
+/// error.
+pub(in crate::executor::automation::vcs) fn find_origin(
+    process_env: &dyn VcsEnvironment,
+    repo: &Path,
+) -> Result<bool, OrbitError> {
+    git_command_success(process_env, repo, &["remote", "get-url", "origin"])
+}
+
 /// Whether the repository has an `origin` remote. Unreadable counts as no.
 pub(in crate::executor::automation::vcs) fn has_origin(
     process_env: &dyn VcsEnvironment,
     repo: &Path,
 ) -> bool {
-    git_command_success(process_env, repo, &["remote", "get-url", "origin"]).unwrap_or(false)
+    find_origin(process_env, repo).unwrap_or(false)
 }
 
 /// The `owner/name` that `origin` names, when it names one.
@@ -186,9 +319,16 @@ pub(in crate::executor::automation::vcs) fn origin_repository(
     process_env: &dyn VcsEnvironment,
     repo: &Path,
 ) -> Option<String> {
-    git_output(process_env, repo, &["remote", "get-url", "origin"])
-        .ok()
-        .and_then(|url| slug(&url))
+    find_origin_repository(process_env, repo).ok().flatten()
+}
+
+/// The `owner/name` that `origin` names, when it names one. A missing or
+/// unreadable `origin` is an error.
+pub(in crate::executor::automation::vcs) fn find_origin_repository(
+    process_env: &dyn VcsEnvironment,
+    repo: &Path,
+) -> Result<Option<String>, OrbitError> {
+    git_output(process_env, repo, &["remote", "get-url", "origin"]).map(|url| slug(&url))
 }
 
 /// Refresh the remote-tracking ref of `branch` from `origin`.

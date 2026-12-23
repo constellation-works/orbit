@@ -57,9 +57,11 @@ impl LexicalStore {
         })
     }
 
+    /// A read that writes nothing, not even the WAL sidecars a plain
+    /// read-only connection creates: where this identity cannot create files
+    /// beside the index, it reads the published main file instead.
     pub fn open_read_only(path: &Path) -> Result<Self, OrbitError> {
-        let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-            .map_err(err)?;
+        let conn = orbit_common::storage::sqlite::open_existing_read_only(path)?;
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
             fts_queries: Arc::new(AtomicU64::new(0)),

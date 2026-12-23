@@ -588,7 +588,7 @@ fn rows(
                 provisional: Some(row.provisional),
                 tallies: row.tallies,
                 stats,
-                escaped_regressions_fallback: None,
+                escaped_regressions_support: None,
                 expected: None,
                 denominators: BTreeMap::new(),
                 sample_units,
