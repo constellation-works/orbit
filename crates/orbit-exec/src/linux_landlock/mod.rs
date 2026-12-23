@@ -1,26 +1,22 @@
 //! Linux Landlock confinement for plugin backends.
 //!
-//! The plugin boundary carries explicit read and write roots, read denies and
-//! exclusions, and an optional TCP denial. The kernel ruleset applies those
-//! grants between `fork` and `exec`, so the child and its descendants inherit
-//! the same confinement. See [`LandlockBoundary`] and [`workspace`] for how
-//! grants are compiled while preserving the requested read restrictions.
+//! `cw-sandbox` compiles a boundary into grants, builds the kernel ruleset
+//! and applies it between `fork` and `exec`, so the child and its descendants
+//! inherit the same confinement. Orbit decides here what goes in: the host
+//! paths every confined child may read ([`host`]), the child's environment
+//! and the wording of a refusal. See [`LandlockBoundary`].
 
 mod boundary;
-mod grants;
 mod host;
 mod probe;
-#[cfg(target_os = "linux")]
-mod ruleset;
 mod spawn;
-mod workspace;
 
 pub use boundary::{LandlockBoundary, linux_landlock_boundary_grants};
-pub use grants::{LandlockPathGrant, grants_read};
+pub use cw_sandbox::landlock::{
+    NETWORK_ABI as NETWORK_LANDLOCK_ABI, PathGrant as LandlockPathGrant,
+    WRITE_ABI as WRITE_LANDLOCK_ABI, grants_read, probe as probe_landlock,
+};
 pub(crate) use host::{RESOLVER_FILES, RUNTIME_DIRS, RUNTIME_FILES, TRUST_DIRS};
-pub use probe::{NETWORK_LANDLOCK_ABI, WRITE_LANDLOCK_ABI, probe_landlock};
-#[cfg(target_os = "linux")]
-pub(crate) use ruleset::{abi_version, restrict_child_tcp_connect_to_port};
 pub use spawn::spawn_under_linux_landlock_boundary;
 
 #[cfg(test)]

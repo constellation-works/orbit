@@ -214,11 +214,9 @@ impl OutputSink for BuildLogSink {
     }
 }
 
-/// Spawn `command` (the sandbox wrapper) and supervise it. `guard` holds what
-/// the wrapper needs until it ends (a ruleset descriptor).
-pub(super) fn run<G>(
+/// Spawn `command` (the sandbox wrapper) and supervise it.
+pub(super) fn run(
     command: Command,
-    guard: G,
     request: &BuildPhaseRequest<'_>,
     log: &mut BuildLog,
 ) -> Result<BuildPhaseEnd, OrbitError> {
@@ -233,7 +231,7 @@ pub(super) fn run<G>(
         grace: crate::supervision::TERMINATION_GRACE_PERIOD,
         limits: None,
     };
-    Ok(run_phase(command, guard, &phase, log)?.end)
+    Ok(run_phase(command, &phase, log)?.end)
 }
 
 /// The CPU and open-file limits to set, each clamped to the hard limit this
@@ -265,9 +263,8 @@ fn clamped_limits(limits: ProcessLimits) -> (libc::rlimit, libc::rlimit) {
     )
 }
 
-pub(super) fn run_phase<G>(
+pub(super) fn run_phase(
     mut command: Command,
-    guard: G,
     request: &Phase<'_>,
     log: &mut BuildLog,
 ) -> Result<PhaseRun, OrbitError> {
@@ -367,8 +364,6 @@ pub(super) fn run_phase<G>(
         }),
     });
     *log = std::mem::take(&mut *shared.lock().unwrap_or_else(|error| error.into_inner()));
-    // The ruleset descriptor remains live until the child and its pipes end.
-    drop(guard);
     let outcome = outcome?;
     let mut end = if outcome.timed_out {
         BuildPhaseEnd::TimedOut

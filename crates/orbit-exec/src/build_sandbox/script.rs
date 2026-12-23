@@ -579,7 +579,7 @@ pub fn probe_script_sandbox_network(network: ScriptSandboxNetwork) -> Result<(),
     #[cfg(target_os = "linux")]
     {
         if let ScriptSandboxNetwork::TcpPort(port) = network {
-            let abi = crate::linux_landlock::abi_version();
+            let abi = cw_sandbox::landlock::abi();
             if abi < crate::NETWORK_LANDLOCK_ABI {
                 return Err(format!(
                     "network `https` needs Landlock ABI {} to confine TCP to port {port}; this \
@@ -683,15 +683,12 @@ pub fn run_script_sandboxed(
         };
         command.args(wrapper_args);
         // The ruleset is applied in the child before `exec`, so it binds the
-        // launcher, Bubblewrap and the script alike; the descriptor lives
-        // until the run ends.
-        let ruleset = match spec.network {
-            ScriptSandboxNetwork::TcpPort(port) => Some(
-                crate::linux_landlock::restrict_child_tcp_connect_to_port(&mut command, port)?,
-            ),
-            ScriptSandboxNetwork::None | ScriptSandboxNetwork::Any => None,
-        };
-        supervise_script(command, ruleset, &request, request.launcher_env)
+        // launcher, Bubblewrap and the script alike.
+        if let ScriptSandboxNetwork::TcpPort(port) = spec.network {
+            cw_sandbox::landlock::tcp_connect_only(&mut command, port)
+                .map_err(crate::sandbox_error::sandbox_error)?;
+        }
+        supervise_script(command, &request, request.launcher_env)
     }
     #[cfg(target_os = "macos")]
     {
@@ -707,7 +704,7 @@ pub fn run_script_sandboxed(
         super::script_macos::probe().map_err(OrbitError::PolicyDenied)?;
         // `sandbox-exec` passes its environment to the script unchanged, so
         // the wrapper's environment is the script's own.
-        supervise_script(command, (), &request, request.env)
+        supervise_script(command, &request, request.env)
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
@@ -723,9 +720,8 @@ pub fn run_script_sandboxed(
 /// limits. `wrapper_env` is the environment the wrapper process starts
 /// with.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn supervise_script<G>(
+fn supervise_script(
     command: std::process::Command,
-    guard: G,
     request: &ScriptSandboxRequest<'_>,
     wrapper_env: &[(String, String)],
 ) -> Result<ScriptSandboxRun, OrbitError> {
@@ -742,7 +738,7 @@ fn supervise_script<G>(
     };
     let mut log = super::supervise::BuildLog::with_cap(SCRIPT_LOG_CAP_BYTES);
     let started = std::time::Instant::now();
-    let run = super::supervise::run_phase(command, guard, &phase, &mut log)?;
+    let run = super::supervise::run_phase(command, &phase, &mut log)?;
     Ok(ScriptSandboxRun {
         end: match run.end {
             super::BuildPhaseEnd::Exited(code) => ScriptRunEnd::Exited(code),

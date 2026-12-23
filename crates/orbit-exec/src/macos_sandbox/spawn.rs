@@ -66,7 +66,7 @@ pub fn spawn_under_macos_sandbox(
         use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
-    crate::process::attach_inherited_fds(&mut command, inherited_fds);
+    crate::process::attach_inherited_fds(&mut command, inherited_fds)?;
 
     let child = command.spawn().map_err(|err| {
         OrbitError::Execution(format!(

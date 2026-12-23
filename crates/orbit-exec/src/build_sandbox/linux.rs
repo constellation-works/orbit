@@ -147,7 +147,7 @@ pub(super) fn probe(fetch: bool) -> Result<super::BuildSandboxProbe, String> {
         ));
     }
     let landlock_abi = if fetch {
-        let abi = crate::linux_landlock::abi_version();
+        let abi = cw_sandbox::landlock::abi();
         if abi < crate::NETWORK_LANDLOCK_ABI {
             return Err(format!(
                 "spec.build.fetch needs Landlock ABI {} to confine TCP to port {}; this kernel \
@@ -171,13 +171,13 @@ pub(super) fn probe(fetch: bool) -> Result<super::BuildSandboxProbe, String> {
     })
 }
 
-/// The Bubblewrap command for one phase, and the Landlock ruleset descriptor
-/// a `fetch` phase's child applies before `exec` (kept alive until spawn).
+/// The Bubblewrap command for one phase. A `fetch` phase's child applies a
+/// Landlock ruleset before `exec`, which the command holds.
 #[cfg(target_os = "linux")]
 pub(super) fn command(
     env: &orbit_common::Env,
     request: &super::BuildPhaseRequest<'_>,
-) -> Result<(std::process::Command, Option<std::os::fd::OwnedFd>), orbit_common::OrbitError> {
+) -> Result<std::process::Command, orbit_common::OrbitError> {
     let bwrap = crate::bwrap_path().ok_or_else(|| {
         orbit_common::OrbitError::PolicyDenied(format!(
             "trusted Bubblewrap not available at {}",
@@ -191,14 +191,9 @@ pub(super) fn command(
         request.argv,
         request.cwd,
     ));
-    let ruleset = match request.sandbox.network {
-        BuildPhaseNetwork::None => None,
-        BuildPhaseNetwork::Https => {
-            Some(crate::linux_landlock::restrict_child_tcp_connect_to_port(
-                &mut command,
-                super::PLUGIN_BUILD_FETCH_PORT,
-            )?)
-        }
-    };
-    Ok((command, ruleset))
+    if request.sandbox.network == BuildPhaseNetwork::Https {
+        cw_sandbox::landlock::tcp_connect_only(&mut command, super::PLUGIN_BUILD_FETCH_PORT)
+            .map_err(crate::sandbox_error::sandbox_error)?;
+    }
+    Ok(command)
 }

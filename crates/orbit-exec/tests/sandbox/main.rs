@@ -12,6 +12,7 @@
 mod apply_probe;
 mod audit_support;
 mod build_sandbox;
+mod crate_parity;
 #[cfg(target_os = "linux")]
 #[path = "../support/git.rs"]
 mod git_test_support;

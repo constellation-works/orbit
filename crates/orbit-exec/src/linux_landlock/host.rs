@@ -31,7 +31,7 @@ use orbit_common::fs::path::find_in_colon_path;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use super::{LandlockPathGrant, workspace};
+use super::LandlockPathGrant;
 
 /// System directories a dynamically linked program executes out of.
 pub(crate) const RUNTIME_DIRS: &[&str] = &[
@@ -321,7 +321,7 @@ fn push_tool_state(grants: &mut Vec<LandlockPathGrant>, path: &Path) {
         return;
     };
     let credentials = top_level_credential_files(&canonical);
-    if let Ok(carved) = workspace::carve_out(&canonical, &credentials) {
+    if let Ok(carved) = cw_sandbox::landlock::carve_out(&canonical, &credentials) {
         grants.extend(carved);
     }
 }

@@ -1,15 +1,14 @@
 //! Compiling the explicit plugin boundary's grants and requested rights.
 
+use cw_sandbox::landlock::{Boundary, Extra, Notice};
 use orbit_common::OrbitError;
 use orbit_common::tracing;
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use super::grants::dedupe;
-use super::probe::{LandlockProbeOutcome, MINIMUM_LANDLOCK_ABI, RulesetScope};
 use super::spawn::child_environment;
-use super::{LandlockPathGrant, host, workspace};
+use super::{LandlockPathGrant, host};
 use crate::runner::ExecRequest;
+use crate::sandbox_error::sandbox_error;
 
 /// Device nodes a confined writer opens for output. `/dev/null` is what a
 /// shell's `>/dev/null` needs; `/dev/tty` is what an interactive program
@@ -98,210 +97,50 @@ pub fn linux_landlock_boundary_grants(
     boundary: &LandlockBoundary,
 ) -> Result<Vec<LandlockPathGrant>, OrbitError> {
     let environment = child_environment(env, req);
-    // A denied tree that does not exist yet is still carved out: its
-    // ancestors get no grant, so a directory created there after spawn — a
-    // second plugin's first `state/plugins/<ns>` while a long-lived backend
-    // runs — has no readable ancestor either.
-    let denied: BTreeSet<PathBuf> = boundary
-        .read_denies
-        .iter()
-        .map(|path| crate::path_identity::physical_with_missing_tail(path))
-        .collect();
     // The host grants follow the child's environment, which can name a
     // denied tree or one above it (`$GH_CONFIG_DIR`, `$ORBIT_ROOT`). Grants
-    // are a union, so they are carved here too or they would reopen it.
+    // are a union, so they are carved too or they would reopen it.
     let host_grants = host::host_read_grants(&environment);
-    let (excluded, held) = read_exclusion_paths(
-        &boundary.read_exclusions,
-        boundary
-            .read
+    let mut uncarved = host::program_grants(&req.program, &environment);
+    uncarved.extend(
+        WRITABLE_DEVICES
             .iter()
-            .chain(&boundary.write)
-            .chain(&boundary.write_files)
-            .chain(host_grants.iter().map(|grant| &grant.path)),
-    )?;
-    if !held.is_empty() {
-        tracing::warn!(
-            target: "orbit.sandbox.landlock",
-            exclusions = held.join(" ").as_str(),
-            "landlock holds these read exclusions for the paths they match at spawn; a name they \
-             match that is created afterwards is not carved out",
-        );
+            .map(Path::new)
+            .filter(|path| path.exists())
+            .map(|path| LandlockPathGrant::write_file(path.to_path_buf())),
+    );
+    let compiled = Boundary {
+        read: boundary.read.clone(),
+        read_denies: boundary.read_denies.clone(),
+        read_exclusions: boundary.read_exclusions.clone(),
+        write: boundary.write.clone(),
+        write_files: boundary.write_files.clone(),
     }
-    // A read root strictly inside a read deny is the boundary re-allowing
-    // that one tree or file: a plugin's own state under `state/plugins`, its
-    // callback record, its grant witness. A write root beneath one keeps its
-    // read; every other write root inside a restriction is write-only.
-    let reallowed: BTreeSet<PathBuf> = boundary
-        .read
-        .iter()
-        .map(|root| crate::path_identity::physical_with_missing_tail(root))
-        .filter(|root| {
-            denied
-                .iter()
-                .any(|deny| root != deny && root.starts_with(deny))
-        })
-        .collect();
-    let mut grants = workspace::carve_out_grants(host_grants, &denied, &excluded)?;
-    grants.extend(host::program_grants(&req.program, &environment));
-    for device in WRITABLE_DEVICES {
-        let path = Path::new(device);
-        if path.exists() {
-            grants.push(LandlockPathGrant::write_file(path.to_path_buf()));
-        }
+    .grants(Extra {
+        carved: &host_grants,
+        uncarved: &uncarved,
+    })
+    .map_err(sandbox_error)?;
+    for notice in &compiled.notices {
+        warn_of(notice);
     }
-    for root in &boundary.read {
-        let Some(path) = existing_canonical(root) else {
-            continue;
-        };
-        if excluded.iter().any(|excluded| path.starts_with(excluded)) {
-            continue;
-        }
-        grants.extend(workspace::carve_out_boundary(&path, &denied, &excluded)?);
-    }
-    for root in &boundary.write {
-        // The same resolution the grant was validated under, materialised
-        // without following a link out of it: the rule binds the inode the
-        // check decided on, so compiling the boundary cannot widen it
-        // [ORB-12799].
-        let path = crate::path_identity::create_write_root(root)?;
-        warn_if_write_overlaps_read_restriction(&path, &denied, &excluded, &reallowed);
-        grants.extend(workspace::carve_out_write(
-            &path, &denied, &excluded, &reallowed,
-        )?);
-    }
-    for file in &boundary.write_files {
-        let Some(path) = existing_canonical(file) else {
-            continue;
-        };
-        // `symlink_metadata` on the pre-canonical name, then the canonical
-        // path for the rule: an alias inside the boundary is resolved away,
-        // and one that stands for a directory or a device is dropped.
-        let Ok(metadata) = std::fs::symlink_metadata(file) else {
-            continue;
-        };
-        if !metadata.is_file() {
-            continue;
-        }
-        warn_if_write_overlaps_read_restriction(&path, &denied, &excluded, &reallowed);
-        grants.extend(workspace::carve_out_write(
-            &path, &denied, &excluded, &reallowed,
-        )?);
-    }
-    Ok(dedupe(grants))
+    Ok(compiled.grants)
 }
 
-/// A write grant includes read. Say so when that read is carved back out
-/// because the path meets a read deny or a caller read exclusion.
-fn warn_if_write_overlaps_read_restriction(
-    path: &Path,
-    denied: &BTreeSet<PathBuf>,
-    excluded: &BTreeSet<PathBuf>,
-    reallowed: &BTreeSet<PathBuf>,
-) {
-    if workspace::write_read_is_carved(path, denied, excluded, reallowed) {
-        tracing::warn!(
+/// Log what the compiled boundary holds less tightly than it reads.
+fn warn_of(notice: &Notice) {
+    match notice {
+        Notice::ExclusionsHeldAtCompile { rules } => tracing::warn!(
+            target: "orbit.sandbox.landlock",
+            exclusions = rules.join(" ").as_str(),
+            "landlock holds these read exclusions for the paths they match at spawn; a name they \
+             match that is created afterwards is not carved out",
+        ),
+        Notice::WriteReadCarved { path } => tracing::warn!(
             target: "orbit.sandbox.landlock",
             root = %path.display(),
             "landlock write path overlaps a read deny or caller read exclusion; that subtree \
              stays writable but is not granted read",
-        );
+        ),
     }
-}
-
-/// The paths [`LandlockBoundary::read_exclusions`] names now: an exact or
-/// subtree rule's own path, present or not, and every existing match of a
-/// wildcard rule that can reach one of `granted`: every path the ruleset
-/// carves with this set, the host runtime and tool state grants included
-/// [ORB-20350]. A wildcard rule whose literal prefix shares no line of
-/// descent with any of those paths carves nothing, so its tree is not
-/// walked.
-///
-/// Also returns, as the caller wrote them, the wildcard rules held at spawn:
-/// the spawn-time warning names them in that spelling, never in the
-/// resolved one.
-fn read_exclusion_paths<'a, 'r>(
-    rules: &'r [String],
-    granted: impl IntoIterator<Item = &'a PathBuf>,
-) -> Result<(BTreeSet<PathBuf>, Vec<&'r str>), OrbitError> {
-    let roots: Vec<PathBuf> = granted
-        .into_iter()
-        .map(|root| crate::path_identity::physical_with_missing_tail(root))
-        .collect();
-    let mut excluded = BTreeSet::new();
-    let mut wildcard = Vec::new();
-    let mut as_written = Vec::new();
-    for rule in rules {
-        let body = rule.strip_suffix("/**").unwrap_or(rule);
-        if body.contains(['*', '?']) {
-            let (directory, tail) = resolve_wildcard_exclusion(rule)?;
-            if roots
-                .iter()
-                .any(|root| root.starts_with(&directory) || directory.starts_with(root))
-            {
-                wildcard.push((directory, tail));
-                as_written.push(rule.as_str());
-            }
-        } else {
-            excluded.insert(crate::path_identity::physical_with_missing_tail(Path::new(
-                body,
-            )));
-        }
-    }
-    if !wildcard.is_empty() {
-        excluded.extend(crate::linux_sandbox::existing_glob_matches_beneath(
-            &wildcard,
-        )?);
-    }
-    Ok((excluded, as_written))
-}
-
-/// Split a wildcard exclusion rule at the last `/` before its first
-/// wildcard into its physical directory and the tail from that `/` on.
-///
-/// The granted roots are physical, so the directory is resolved too: a rule
-/// written through a symbolic link names the same tree. From here the
-/// directory is a path, never glob text again, so a `*`, `?` or byte that is
-/// not UTF-8 in its resolved name is itself. Only the tail is matched as a
-/// glob, against each path below the directory.
-pub(super) fn resolve_wildcard_exclusion(rule: &str) -> Result<(PathBuf, String), OrbitError> {
-    let literal = &rule[..rule.find(['*', '?']).unwrap_or(rule.len())];
-    let Some(slash) = literal.rfind('/') else {
-        return Err(OrbitError::InvalidInput(format!(
-            "landlock read exclusion `{rule}` must contain `/` before its first wildcard"
-        )));
-    };
-    let directory = crate::path_identity::physical_with_missing_tail(Path::new(if slash == 0 {
-        "/"
-    } else {
-        &literal[..slash]
-    }));
-    Ok((directory, rule[slash..].to_owned()))
-}
-
-/// Validate requested plugin rights before compiling grants, which can create
-/// a missing write root, and before attempting to spawn the child.
-pub(super) fn plugin_scope(
-    probe: &LandlockProbeOutcome,
-    boundary: &LandlockBoundary,
-) -> Result<RulesetScope, OrbitError> {
-    if !probe.available {
-        return Err(OrbitError::PolicyDenied(format!(
-            "the plugin sandbox requires Linux Landlock ABI {MINIMUM_LANDLOCK_ABI} or later ({})",
-            probe.detail
-        )));
-    }
-    let scope = RulesetScope {
-        confine_writes: true,
-        deny_tcp: boundary.deny_tcp,
-    };
-    scope.require_abi(probe.abi)?;
-    Ok(scope)
-}
-
-/// A read root that is absent grants nothing; the caller's diagnostic names
-/// it when a read fails, and creating it would be a write the grant never
-/// made.
-fn existing_canonical(path: &Path) -> Option<PathBuf> {
-    path.canonicalize().ok()
 }

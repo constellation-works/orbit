@@ -33,7 +33,6 @@ use std::path::PathBuf;
 
 #[cfg(test)]
 use mask::host_alias;
-use rules::expand_rules;
 #[cfg(all(test, target_os = "linux"))]
 use spawn::inherit_mount_sources;
 
@@ -74,19 +73,7 @@ pub use root::render_test_host_entries;
 /// ([`crate::linux_landlock::LandlockBoundary::read_exclusions`]) and the
 /// write roots a brokered backend may keep.
 pub fn existing_glob_matches(rules: &[String]) -> Result<BTreeSet<PathBuf>, OrbitError> {
-    expand_rules(rules)
-}
-
-/// Every existing path that each `(directory, tail)` rule matches: the
-/// directory is walked as a path and only the tail, which starts with `/`,
-/// is matched as a glob against each path below it. The plugin backend's
-/// boundary uses it for a wildcard read exclusion whose directory it has
-/// already resolved physically, so the resolved name is never reread as
-/// glob syntax and keeps every byte.
-pub(crate) fn existing_glob_matches_beneath(
-    rules: &[(PathBuf, String)],
-) -> Result<BTreeSet<PathBuf>, OrbitError> {
-    rules::expand_beneath(rules)
+    cw_sandbox::rule::expand(rules).map_err(crate::sandbox_error::expansion_error)
 }
 
 #[cfg(test)]

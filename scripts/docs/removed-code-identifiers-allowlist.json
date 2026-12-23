@@ -2198,5 +2198,60 @@
     "identifier": "consensus_lease",
     "doc": "docs/runbooks/RB-48-version-ledgers-and-migrations.md",
     "reason": "Names the retired SQLite table dropped by breaking store schema v116 (`remove_consensus_lease`), not the removed `Store::consensus_lease` repository method."
+  },
+  {
+    "identifier": "ACCESS_NET_BIND_TCP",
+    "doc": "docs/design/policy-sandbox/2_design.md",
+    "reason": "The kernel's own name for the Landlock right, which cw-sandbox now sets."
+  },
+  {
+    "identifier": "ACCESS_NET_CONNECT_TCP",
+    "doc": "docs/design/policy-sandbox/2_design.md",
+    "reason": "The kernel's own name for the Landlock right, which cw-sandbox now sets."
+  },
+  {
+    "identifier": "dedupe",
+    "doc": "crates/orbit-core/assets/skills/orbit-setup/references/auto-tasks-authoring.md",
+    "reason": "The auto-task field, unrelated to the Landlock grant helper removed here."
+  },
+  {
+    "identifier": "dedupe",
+    "doc": "docs/design/_archived/application-approvals/2_design.md",
+    "reason": "The auto-task field, unrelated to the Landlock grant helper removed here."
+  },
+  {
+    "identifier": "dedupe",
+    "doc": "docs/design/auto-tasks/1_overview.md",
+    "reason": "The auto-task field, unrelated to the Landlock grant helper removed here."
+  },
+  {
+    "identifier": "dedupe",
+    "doc": "docs/design/auto-tasks/2_design.md",
+    "reason": "The auto-task field, unrelated to the Landlock grant helper removed here."
+  },
+  {
+    "identifier": "dedupe",
+    "doc": "plugin/skills/orbit-setup/references/auto-tasks-authoring.md",
+    "reason": "The auto-task field, unrelated to the Landlock grant helper removed here."
+  },
+  {
+    "identifier": "dedupe",
+    "doc": "website/src/content/docs/reference/auto-task-yaml.md",
+    "reason": "The auto-task field, unrelated to the Landlock grant helper removed here."
+  },
+  {
+    "identifier": "ruleset",
+    "doc": "docs/design-patterns/test_strategy.md",
+    "reason": "Part of the test module path linux_landlock::tests::ruleset, which stays; only a test helper of that name was removed."
+  },
+  {
+    "identifier": "ruleset",
+    "doc": "docs/development/hosted-ci.md",
+    "reason": "Part of the test module path linux_landlock::tests::ruleset, which stays; only a test helper of that name was removed."
+  },
+  {
+    "identifier": "write_file",
+    "doc": "docs/design/auditability/2_design.md",
+    "reason": "A provider's edit tool, unrelated to the Landlock grant constructor removed here."
   }
 ]

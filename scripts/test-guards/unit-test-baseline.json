@@ -665,8 +665,7 @@
         "linux_sandbox/tests/wrapper.rs::a_user_writable_or_symlinked_bundled_copy_is_refused_before_spawn",
         "linux_sandbox/tests/wrapper.rs::only_root_owned_unwritable_non_setuid_entries_qualify",
         "linux_sandbox/tests/wrapper.rs::only_the_two_fixed_paths_are_trusted_wrappers",
-        "macos_sandbox/tests/probe.rs::only_exit_71_with_sandbox_apply_can_skip_a_test",
-        "tests/process.rs::a_descriptor_on_a_remapped_number_is_lifted_above_every_target"
+        "macos_sandbox/tests/probe.rs::only_exit_71_with_sandbox_apply_can_skip_a_test"
       ]
     },
     "orbit-mcp": {
