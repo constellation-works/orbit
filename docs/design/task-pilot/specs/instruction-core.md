@@ -212,7 +212,7 @@ sentence or two in the instruction. "Holds" is whether the finding holds promoti
 | Artifacts | 5 | #5901 | Tools | none | no | Lane row |
 | Friction criteria | 4 | #5901 | Authority | none | no | Lane row |
 | Native OS | 29 | #5901, ORB-17996, ORB-24982 | Host | `required_os` | routes | Row: a criterion that needs execution on one OS; cite the OS word in the criterion or one verified `cfg` gate. Several OSes: recommend separate tasks |
-| Repository-required validation | 27 | ORB-24982, ORB-28557 | Host | `required_os` | routes | Row: a tag-triggered check the guide says one OS alone can run, with both guide lines cited, unless a route hands the evidence to the owner |
+| Repository-required validation | 17 | ORB-24982, ORB-28557 | Host | `required_os` | routes | Row: a tag-triggered CodeQL run only Linux can produce, with both guide lines cited, unless a route hands the evidence to the owner |
 | Sandbox deferral | 7 | #5901 | Host | `utility_warnings` | yes | Row |
 | Owner machine | 15 | ORB-21398, ORB-22621 | Host | `required_machine` | routes | Row: evidence the claimed-workspace bridge cannot reach; routing grants no authority |
 | Post-deploy | 8 | #5901 | Host | `post_deploy` | no | Row: only the deployed build can evidence it; a measurement the candidate can repeat is ordinary |
