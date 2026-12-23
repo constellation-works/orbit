@@ -909,7 +909,7 @@
       "properties": {
         "repilot": {
           "type": "boolean",
-          "description": "Repilot."
+          "description": "Request one new pilot after the update (operator only)."
         },
         "id": {
           "type": "string",
@@ -949,7 +949,7 @@
           "items": {
             "type": "object"
           },
-          "description": "Resident: partial criteria."
+          "description": "Resident only: accept held partial criteria as [{criterion, reason, follow_up (task ID or none), follow_up_reason}]."
         },
         "archive_superseded": {
           "type": "string",
@@ -1091,7 +1091,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Selectors (empty clears)."
+          "description": "Replaces the whole list; resend existing selectors to keep them. Empty clears."
         },
         "allow_missing_context": {
           "type": "boolean",
@@ -1110,7 +1110,7 @@
         },
         "request_id": {
           "type": "string",
-          "description": "Use guarded update: 'verdict','complete','comment','status'; no ordinary update."
+          "description": "Optional retry-safe id for a guarded write (verdict, comment, status); needs expected_revision. Omit for an ordinary update."
         },
         "expected_revision": {
           "type": "string",
@@ -1126,7 +1126,7 @@
         },
         "delivery_pr": {
           "type": "integer",
-          "description": "Operator: manual PR, with delivery_head and no spec or run edit."
+          "description": "Operator only: link a hand-opened PR as the delivery; needs delivery_head, and no description, criteria, run or artifact edit."
         },
         "delivery_head": {
           "type": "string",
