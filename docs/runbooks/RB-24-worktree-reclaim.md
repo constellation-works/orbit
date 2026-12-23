@@ -90,6 +90,15 @@ Runs without matching output are skipped before collection and Git queries, even
 
 Reclamation is best effort: a failure is reported and later passes can retry. Active runs, including another active run sharing a checkout, are protected.
 
+### Failed removals
+
+A worktree GC selects but cannot inspect or remove is reported as `failed:<error>` beside its path, and the sweep continues with the others. The command still exits 0 and the scheduled run still succeeds, so read the counts:
+
+- `orbit gc worktrees` ends with `removed=` (`would_remove=` in a dry run), `kept=` and `failed=`; JSON output and the `reap` step carry the same three fields.
+- `orbit run show <gc-run>` counts them too and prints one `Failed worktree:` line with the path and error for each.
+
+A dry run checks only which worktrees are selected, so a removal it lists can still fail with `--confirm`. Before measuring and removing a selected directory, a deleting sweep restores the owner's read, write and search access to the directories inside it, without following symlinks.
+
 ## Safety gates before any deletion
 
 Every deletion must pass all of these gates:

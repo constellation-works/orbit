@@ -14,6 +14,8 @@ spec:
     retained with the reason in `detail`. When a terminal worktree is
     retained, reclaim its declared worktree.reclaim paths after registration,
     worker, symlink and Git content checks, and report `retained_bytes`.
+    A removal that fails is reported as `failed:<error>`, counted in `failed`,
+    and does not stop the others.
     Collection never runs a checkout-authored command. When
     `scratch_older_than_hours` is set, also prune the checkout's `.orbit/tmp`
     scratch directory of top-level entries untouched for that long, skipping
@@ -44,6 +46,12 @@ spec:
       dry_run:
         type: boolean
       bytes_reclaimed:
+        type: integer
+      removed:
+        type: integer
+      kept:
+        type: integer
+      failed:
         type: integer
       reports:
         type: array

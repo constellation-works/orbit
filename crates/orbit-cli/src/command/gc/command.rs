@@ -311,7 +311,24 @@ impl ExecuteCore for WorktreeGcArgs {
             }
         }
         if !result.reports.is_empty() {
-            lines.push(format!("total_bytes_reclaimed={}", result.bytes_reclaimed));
+            lines.push(format!(
+                "{}={} kept={} failed={} total_bytes_reclaimed={}",
+                if result.dry_run {
+                    "would_remove"
+                } else {
+                    "removed"
+                },
+                result.removed,
+                result.kept,
+                result.failed,
+                result.bytes_reclaimed
+            ));
+            if result.dry_run {
+                lines.push(
+                    "Dry run: only the selection was checked; a removal can still fail with --confirm."
+                        .to_string(),
+                );
+            }
         }
         Ok(Payload::blocks(doc, vec![Block::text(lines.join("\n"))]).into())
     }

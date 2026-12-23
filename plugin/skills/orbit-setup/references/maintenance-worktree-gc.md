@@ -126,8 +126,15 @@ A status lookup failing without a transport error is
 owner is down. The pull drain also reclaims each settled leaf's `target/` on its
 next pass, so follower disk does not depend on this schedule.
 
-Removal first restores owner access to read-only directories inside the
-worktree (a test fixture can leave one), so Git can delete the whole tree.
+A deleting sweep first restores owner access to read-only or unsearchable
+directories inside the worktree (a test fixture can leave one), without
+following symlinks, so the tree can be measured and deleted whole.
+
+A selected worktree that still cannot be removed is reported as
+`failed:<error>` and the sweep continues; the command exits 0 and the scheduled
+run succeeds. Output counts `failed` apart from `removed` and `kept`, and
+`orbit run show <gc-run>` prints a `Failed worktree:` line with each path and
+error. A dry run checks only the selection.
 
 A directory under the worktree root that Git does not list as a worktree is
 never removed (`skipped:not_registered_worktree`), unless it is the leftover of
