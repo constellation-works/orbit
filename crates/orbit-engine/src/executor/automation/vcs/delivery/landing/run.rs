@@ -358,14 +358,15 @@ fn held_target(pass: &LandingPass) -> String {
 
 /// How a held run resumes once its stop is recorded. Only a pull request's
 /// stop carries the typed waiting gate the owner sweep reads; every other
-/// delivery waits for an explicit retry.
-fn recorded_stop_recovery(pass: &LandingPass) -> &'static str {
+/// delivery waits for an explicit retry. A pull request with no automatic
+/// attempt left gets nothing here: recording its stop says so.
+fn recorded_stop_recovery(pass: &LandingPass) -> Option<&'static str> {
     match &pass.candidate.delivery {
-        HandoffDelivery::PullRequest { .. } => {
+        HandoffDelivery::PullRequest { .. } => (!pass.automatic_retries_spent).then_some(
             "the owner waiting-gate sweep will re-observe the forge and retry the handoff \
-             once it recovers, or you can use Retry landing or `orbit task retry-handoff`"
-        }
-        _ => "retry the handoff with Retry landing or `orbit task retry-handoff`",
+             once it recovers, or you can use Retry landing or `orbit task retry-handoff`",
+        ),
+        _ => Some("retry the handoff with Retry landing or `orbit task retry-handoff`"),
     }
 }
 
@@ -380,7 +381,10 @@ pub(super) fn hold_forge_unavailable<H: ReviewGate + ?Sized>(
     held: &str,
     error: OrbitError,
 ) -> OrbitError {
-    let reason = format!("{held}; {}", recorded_stop_recovery(pass));
+    let reason = match recorded_stop_recovery(pass) {
+        Some(recovery) => format!("{held}; {recovery}"),
+        None => held.to_string(),
+    };
     match hold_pr(
         host,
         pass,
