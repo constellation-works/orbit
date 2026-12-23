@@ -224,8 +224,15 @@ fn friction_rates_state_untagged_multi_tag_and_unattributed_records() {
                 let coverage = &stats["coverage"];
                 assert_eq!(stats["total"], 4, "{query}: {stats}");
 
+                // Every listed row is a group, so the listed count is the row count.
+                // The known families with no record are rows too.
+                let rows = stats["by_family"].as_object().unwrap();
+                assert!(
+                    rows.values().any(|row| row["frictions"] == 0),
+                    "{query}: {stats}"
+                );
                 let by_family = &coverage["by_family"];
-                assert_reconciles(by_family, 1);
+                assert_reconciles(by_family, rows.len());
                 assert_eq!(by_family["population"], stats["total"]);
                 assert_eq!(by_family["excluded"], json!({"no_model": 1}));
                 assert_eq!(
@@ -245,7 +252,7 @@ fn friction_rates_state_untagged_multi_tag_and_unattributed_records() {
                 assert_eq!((tagged, &by_tag["counted"]), (3, &json!(2)));
 
                 let done = &coverage["tasks_done"];
-                assert_reconciles(done, 1);
+                assert_reconciles(done, rows.len());
                 assert_eq!(done["population"], 2);
                 assert_eq!(
                     done["excluded"],
