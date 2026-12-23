@@ -8,7 +8,7 @@ tags: [operations, jobs, runs, recovery]
 paths: ["crates/orbit-core/src/app/run/**", "crates/orbit-cli/src/command/run/**"]
 related_features: [activity-job]
 related_artifacts: []
-last_validated: 2026-12-22
+last_validated: 2026-12-23
 created_date: 2026-12-10
 ---
 
@@ -188,7 +188,7 @@ Orbit refuses the link unless all of these hold:
 - The forge reports the pull request open or merged in this workspace's repository, at exactly the stated head.
 - The pull request targets the task's delivery branch: the base branch of the task's run, else the workspace base branch. No input names another base, so a link cannot move a delivery to another branch.
 
-A task mention, a URL, a branch name or a comment links nothing. The link is one `manual_delivery_linked` history entry naming the workspace, repository, pull request, head, head branch, base, the task's run (or that it had none), the task's specification digest and how its writer held operator authority. Linking the same delivery again records nothing. Linking another head or pull request records a new entry naming the one it replaced.
+A task mention, a URL, a branch name or a comment links nothing. The link is one `manual_delivery_linked` history entry naming the workspace, repository, pull request, head, head branch, base, the task's run (or that it had none), the task's specification digest and how its writer held operator authority. Linking the same delivery again records nothing only when the existing link is unchanged and still stands. Linking another head or pull request — or the same head after the link has gone stale — records a new entry naming the one it replaced.
 
 ### What a linked task needs before it settles
 
@@ -196,7 +196,7 @@ Everything under [What a task needs before it settles](#what-a-task-needs-before
 
 - The linked pull request merged in the linked repository, from the linked head branch, at exactly the linked head, into the linked base. A merge of any other head does not settle the task, even after a clean base refresh. Review the merged head, then link it.
 - The link still stands. It goes stale when the task's description or acceptance criteria change, a run is bound to the task afterwards, the task leaves `blocked`, `in-progress` and `review`, the task's delivery branch changes, or the workspace's repository changes. The refusal names the reason. Link the delivered head again.
-- The forge proves the required checks on the merged head: a readable policy and no failed, pending, unreported, skipped or neutral required check. A repository that requires no checks settles without one. Missing check evidence keeps the task open.
+- The forge proves the required checks on the merged head: a readable policy and no failed, pending, unreported, skipped or neutral required check. Where the base branch requires no checks and the forge flags none required, every check reported on the merged head is treated as required and must pass; only a head reporting no check settles without one. Missing check evidence keeps the task open.
 - Any review Orbit requires covers the merged head. See [A link is not a review](#a-link-is-not-a-review).
 - No completion hold or open decision request stands. [Unmet criteria](#unmet-criteria-and-settlement) and post-deploy criteria hold as for any task.
 

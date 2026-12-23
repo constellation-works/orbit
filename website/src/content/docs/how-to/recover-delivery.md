@@ -603,8 +603,11 @@ The link checks these before it writes:
 
 The same command cannot also change the task's description, acceptance
 criteria or run, or attach artifacts. Make those changes in an earlier update,
-then link in a second one. Linking the same head again records nothing.
-Linking another head or pull request records a new link and names the one it
+then link in a second one. Linking the same head again records nothing only
+when the existing link is unchanged and still stands. If the link has gone
+stale — for example, the description or acceptance criteria changed since it
+was recorded — linking the same head again records a new link. Linking
+another head or pull request likewise records a new link and names the one it
 replaces.
 
 ### When the linked task settles
@@ -627,9 +630,11 @@ The task settles only when all of these hold:
   acceptance criteria change, a run is bound to the task afterwards, the task
   leaves `blocked`, `in-progress` or `review`, the delivery branch changes, or
   the workspace's repository changes. Link the delivered head again.
-- The forge reports every required check on the merged head as passed. A
-  repository that requires no checks settles without one. Missing or unreadable
-  check evidence keeps the task open.
+- The forge reports every required check on the merged head as passed. Where
+  the base branch requires no checks and the forge flags none required, every
+  check reported on the merged head must still pass; only a head reporting no
+  check settles without one. Missing or unreadable check evidence keeps the
+  task open.
 - Any review Orbit requires covers the merged head. A comment that says the
   head was reviewed does not count.
 - No completion hold or open decision request stands. Unmet acceptance criteria
@@ -659,5 +664,11 @@ Orbit closes the matching pull requests when:
 - the task goes from active work back to `backlog` or `someday`, unless a later
   run can still continue the pull request;
 - a newer delivery attempt for the task opens its own pull request.
+
+The first three cases are terminal and requeue closures: they happen only for
+a task with a recorded pull request or an accepted follower pull request.
+Linking a pull request you opened by hand records only a history entry, not a
+recorded pull request, so when no run published a pull request for the task,
+those transitions close nothing.
 
 Starting a run, or blocking the task, closes nothing.
