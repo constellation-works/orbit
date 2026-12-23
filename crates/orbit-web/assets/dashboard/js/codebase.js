@@ -463,8 +463,9 @@ function buildModel(data) {
 
 // Distinct tasks per block kind. The cause rows overlap (a task can count under
 // several), so the note never sums them. An older payload omits the distinct
-// totals: a kind with no row is exactly zero, one row is exactly its tasks, and
-// two or more overlapping rows give null, which the note names without a count.
+// totals: one row is exactly its tasks, and two or more overlapping rows give
+// null, which the note names without a count. No row is zero only when the
+// payload shows the server classifies the kind (see distinctTasks).
 function causeTotals(data) {
   const blocked = section(data, "blocked");
   const causes = Array.isArray(blocked.causes) ? blocked.causes : [];
@@ -477,11 +478,14 @@ function causeTotals(data) {
 }
 
 // One block kind's distinct task count, or null when the payload omits it and
-// its rows overlap.
+// its rows overlap, or when it has no row for the kind and nothing shows the
+// server classifies it. `not_failures` first arrives with the manual-hold
+// classification (v0.30.0): a payload without it never counted manual holds,
+// so a missing manual row there is unknown, not zero.
 function distinctTasks(blocked, causes, kind, field) {
   if (Number.isFinite(blocked[field])) return blocked[field];
   const rows = causes.filter((cause) => cause.kind === kind);
-  if (rows.length === 0) return 0;
+  if (rows.length === 0) return Number.isFinite(blocked.not_failures) ? 0 : null;
   if (rows.length === 1 && Number.isFinite(rows[0].tasks)) return rows[0].tasks;
   return null;
 }
