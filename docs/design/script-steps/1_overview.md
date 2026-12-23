@@ -2,7 +2,7 @@
 title: Script Steps — Overview
 owner: claude
 created_date: 2026-10-27
-updated_date: 2026-11-28
+updated_date: 2026-12-23
 last_validated: 2026-11-21
 status: Draft
 stage: building
@@ -35,6 +35,9 @@ missing, stale or insufficient grant, applies a human or registered-channel answ
 digest-bound grant, and adds the dashboard Scripts view with its operator-only grant
 action. Phase 5 ([ORB-21301]) honours `network: https` and `network: any` grants and
 `env_pass` on Linux, and redacts each passed value from everything the run keeps.
+Outside the phases, [ORB-34929] added `script` operator acts: an approved decision
+request runs a saved script once, and "Grant and run" grants it first
+([operator acts §4.1](../operator-act/2_design.md)).
 This doc is the design deliverable of [ORB-19294]. It reverses the removal recorded in
 [The v2 shell activity surface is removed, not sandboxed](../activity-job/4_decisions.md#the-v2-shell-activity-surface-is-removed-not-sandboxed)
 ([ORB-00374]) by taking the alternative that decision recorded and set aside:
@@ -265,7 +268,7 @@ The mechanisms, walkthroughs and open questions are in [2_design.md](./2_design.
 | Why the removal of the shell surface is reversed | [2_design.md](./2_design.md#why-orb-00374-is-reversed) | [ORB-00374] |
 | Relation to `local_shell` | [2_design.md](./2_design.md#relation-to-local_shell) | [ORB-11294] |
 | Reference form and manifest loading | [2_design.md §1](./2_design.md#1-reference-form) | [ORB-19983], [ORB-23140] |
-| Authority outside the workspace YAML | [2_design.md §2](./2_design.md#2-authority-outside-the-workspace-yaml) | [ORB-19983], [ORB-21299] |
+| Authority outside the workspace YAML | [2_design.md §2](./2_design.md#2-authority-outside-the-workspace-yaml) | [ORB-19983], [ORB-21299], [ORB-34929] |
 | Sandbox and capabilities | [2_design.md §3](./2_design.md#3-sandbox-and-capabilities) | [ORB-19985], [ORB-21298], [ORB-21301] |
 | I/O contract and files | [2_design.md §4](./2_design.md#4-io-contract) | [ORB-20866], [ORB-21297] |
 | Audit and composition | [2_design.md §5–6](./2_design.md#5-audit) | [ORB-19985] |
@@ -284,6 +287,7 @@ The mechanisms, walkthroughs and open questions are in [2_design.md](./2_design.
 - [ORB-21297] — phase 3 part (Linux): declared `files.inputs` bound read-only at `in/<as>` and recorded with their SHA-256, and the `attach_script_files` action.
 - [ORB-21298] — phase 3 part (macOS): the `macos-sandbox-script-v1` profile, `RLIMIT_CPU` and `RLIMIT_NOFILE` on both platforms, grant-time and pre-spawn root probes with TCC reporting, nested-sandbox refusal, `strict` refusing on macOS, and the doctor `script-sandbox` row.
 - [ORB-21301] — phase 5 (Linux): `network: https` and `any` grants, `env_pass`, and redaction of passed values.
+- [ORB-34929] — added `script` operator acts, which run a saved script once and can grant it on the same press.
 - [ORB-00374] — removed the v2 `shell` activity instead of sandboxing it; this doc takes its retrofit alternative.
 - [ORB-00363] — found that the shell allowlist came from the YAML it guarded.
 - [ORB-11294] — restored `local_shell` as a deterministic action; the Bearing and

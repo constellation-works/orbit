@@ -4,9 +4,9 @@ type: design
 title: "MCP Session Context — Design"
 owner: codex
 created_date: 2026-05-21
-updated_date: 2026-11-20
-last_validated: 2026-11-20
-status: Implemented
+updated_date: 2026-12-23
+last_validated: 2026-12-23
+status: Accepted
 feature: mcp-session-context
 doc_role: design
 tags: ["mcp-session-context", "mcp", "workspace", "audit"]
@@ -31,13 +31,17 @@ related_artifacts: []
 | trace_id | MCP adapter | Fresh correlation ID for one tools/call |
 | orchestrator | The server's launch binding | Crew name attributed to tasks the session creates; never an authorization or execution input |
 | effective_capabilities | Serving process startup mode | Complete session grants used by Core authorization and tools/list filtering; never client-supplied |
-| origin_session_id | MCP adapter | Server-minted ID stable for one MCP session and used for audit correlation |
+| origin_session_id | Native agent session, else MCP adapter | ID stable for one MCP session, used for audit correlation. It is the Claude, Codex or Gemini session ID when the launch environment has one, else server-minted; an SSH session takes the one its caller forwards [ORB-33362] |
 | mcp_call_id | Federated call boundary | Destination/tool/request correlation ID used when a remote outcome is unknown [ORB-14656] |
 | worker_invocation | Managed Orbit runtime | Validated task/claim/run binding carried through the runtime session, not editable job input [ORB-12496] |
 | worker_host_call | Runtime or destination SSH launch path | Marks an internal worker projection; initialize metadata and tool arguments cannot set it |
 | self_reported_actor | Initialize metadata | Normalized self-claim for audit only; it does not authenticate the caller |
+| agent_session (formation_room, seat, provider, model) | Launch environment and initialize metadata | Record attribution only. An announced room or seat wins over the launch value; a launch provider or model wins over the announced one [ORB-33362] |
+| mcp_client_name | Initialize `clientInfo.name` | Self-reported client name. It grants nothing; a destination uses it to keep a reserved input, such as attention's `candidate_read`, to the client documented to send it [ORB-21171] |
+| write_surface, write_caller | Initialize metadata, SSH sessions only | Surface (`cli`, `mcp`, `web`) and caller forwarded across a hop, for attributing task writes [ORB-26919] |
+| call_key | Runtime, or a worker-bound call's metadata | Key of one claimed worker call, which the owner reserves so the call's outcome can be looked up |
 
-Clients cannot populate trusted fields through initialize metadata or tool JSON. Initialize accepts a workspace selector under _meta.orbit.workspace (plus the compatibility spelling _meta["orbit.workspace"]) and an untrusted self-reported actor claim; caller/process/transport/correlation fields remain server-owned.
+Clients cannot populate trusted fields through initialize metadata or tool JSON. Initialize accepts a workspace selector under _meta.orbit.workspace (plus the compatibility spelling _meta["orbit.workspace"]) and untrusted claims: the self-reported actor, the client name and the `_meta.orbit` attribution fields `formation_room`, `seat`, `provider` and `model`. An SSH session also accepts the forwarded `origin_session_id`, `write_surface` and `write_caller`. Caller, process, transport and trace fields remain server-owned. The [auditability design](../auditability/2_design.md) owns how records store this attribution.
 
 A session may also be bound at launch: `orbit mcp serve --workspace <selector>` seeds the trusted envelope's workspace before any client connects. That binding is decided by whoever wrote the launch configuration, not by the connecting client, but it is still only a selector — it is resolved against the registry on every call and overridden by an explicit per-call workspace.
 
@@ -49,11 +53,11 @@ A local server derives caller and process identity from its own host identity. I
 
 Remote mode starts one child:
 
-    ssh -T -- <host> "orbit mcp serve --remote-caller-machine-id '<label>'"
+    ssh -T -F <orbit-ssh-config> -- <host> "orbit mcp serve --remote-caller-machine-id '<label>'"
 
-SSH inherits stdin, stdout, and stderr. Orbit does not parse or rewrite MCP in the proxy. The hidden caller argument marks the accepting session as ssh-mcp; its value remains audit metadata. The remote server derives its own process identity and may record the source address exposed by SSH_CONNECTION.
+The generated config includes the user's SSH config and lets one OpenSSH control connection per destination be reused for 60 seconds [ORB-15800]. SSH inherits stdin, stdout, and stderr. Orbit does not parse or rewrite MCP in the proxy. The hidden caller argument marks the accepting session as ssh-mcp; its value remains audit metadata. The remote server derives its own process identity and may record the source address exposed by SSH_CONNECTION.
 
-The stdio modes do not use a TCP listener or a reusable network session. The separate `orbit mcp listen` command accepts TCP connections, creates an independent `OrbitToolServer` session for each peer, and records the peer address as `caller_ip`; it binds loopback by default and admits only a peer whose uid matches the server uid, refusing differing, missing, ambiguous, or unreadable peer uids before any read [ORB-23052]; it serves agent authority unchanged [ORB-10690] [ORB-10806]. The federated stdio mux is another distinct mode: it routes workspace calls to configured local or SSH destinations and routes task IDs through the configured task-prefix table [ORB-11009].
+The stdio modes use no TCP listener, and no MCP session outlives its client. The separate `orbit mcp listen` command accepts TCP connections, creates an independent `OrbitToolServer` session for each peer, and records the peer address as `caller_ip`; it binds loopback by default and admits only a peer whose uid matches the server uid, refusing differing, missing, ambiguous, or unreadable peer uids before any read [ORB-23052]; it serves agent authority unchanged [ORB-10690] [ORB-10806]. The federated stdio mux is another distinct mode: it routes workspace calls to configured local or SSH destinations and routes task IDs through the configured task-prefix table [ORB-11009].
 
 ## 3. Workspace resolution
 
@@ -68,7 +72,7 @@ Steps 2 and 3 are one session field, resolved once at initialize: an announced w
 
 Process cwd is not an MCP fallback. The server resolves the selector against its registry, opens the selected local runtime, writes the resolved workspace_id into context, and normalizes an explicit workspace argument to the selected checkout path before Core dispatch.
 
-For Codex, `orbit mcp init` writes `env_vars` on the local `[mcp_servers.orbit]` entry. The list forwards the managed binding names `ORBIT_MANAGED_RUN_CONTEXT`, `ORBIT_RUN_ID`, `ORBIT_SESSION_ID`, `ORBIT_WORKSPACE`, and `ORBIT_REGISTRY_ROOT`, the agent identity names `ORBIT_AGENT_NAME` and `ORBIT_AGENT_MODEL`, and the policy names `ORBIT_TASK_ACTOR_KIND`, `ORBIT_ACTIVITY_TOOLS`, `ORBIT_ACTIVITY_TOOL_POLICY`, `ORBIT_ACTIVITY_TOOLS_DENY`, `ORBIT_ACTIVITY_NAME`, `ORBIT_ACTIVITY_DEADLINE_UNIX_MS`, `ORBIT_ACTIVITY_FS_PROFILE`, `ORBIT_PROC_ALLOWED_PROGRAMS`, `ORBIT_PROC_PROGRAM_POLICY`, and `ORBIT_PROC_DISALLOWED_PROGRAMS`, the activity toolset name `ORBIT_ACTIVITY_MCP_TOOLSETS` [ORB-20450], the timeout and build-budget names `ORBIT_ACTIVITY_TIMEOUT_MS` and `ORBIT_ACTIVITY_BUILD_BUDGET_DIR`, and the plugin broker locator `ORBIT_PLUGIN_BROKER`, from Codex's environment [ORB-13268] [ORB-13269] [ORB-13315] [ORB-13316] [ORB-13317]. The broker locator names a socket and grants nothing: the broker authenticates each connection by the kernel's peer identity against the run it serves, so forwarding it lets a nested server reach brokered tools (the claimed before-PR review bridge among them) without widening authority. A managed Codex launch overrides that list and supplies a complete enabled orbit MCP entry: `command` is the selected `ORBIT_BIN` and `args` are `mcp serve`. This works when the user's Codex config has no orbit entry and does not put managed envelope values in argv. A job run exports `ORBIT_RUN_ID`; a source inspection exports `ORBIT_SESSION_ID` instead. Either identity, together with the managed marker, allows `ORBIT_WORKSPACE` to bind the nested server. The forwarded identity and activity names make the nested server record agent attribution and use the same tool policy (allowlist, or deny-mode disallow list), filesystem profile, process program policy, and `proc.spawn` timeout budget (the activity's deadline) as the managed run. The selector remains subject to registry resolution and per-call override.
+For Codex, `orbit mcp init` writes `env_vars` on the local `[mcp_servers.orbit]` entry. The list forwards the managed binding names `ORBIT_MANAGED_RUN_CONTEXT`, `ORBIT_RUN_ID`, `ORBIT_SESSION_ID`, `ORBIT_WORKSPACE`, and `ORBIT_REGISTRY_ROOT`, the agent identity names `ORBIT_AGENT_NAME`, `ORBIT_AGENT_MODEL` and `ORBIT_AGENT_CREW` [ORB-33362], and the policy names `ORBIT_TASK_ACTOR_KIND`, `ORBIT_ACTIVITY_TOOLS`, `ORBIT_ACTIVITY_TOOL_POLICY`, `ORBIT_ACTIVITY_TOOLS_DENY`, `ORBIT_ACTIVITY_NAME`, `ORBIT_ACTIVITY_DEADLINE_UNIX_MS`, `ORBIT_ACTIVITY_FS_PROFILE`, `ORBIT_PROC_ALLOWED_PROGRAMS`, `ORBIT_PROC_PROGRAM_POLICY`, and `ORBIT_PROC_DISALLOWED_PROGRAMS`, the activity toolset name `ORBIT_ACTIVITY_MCP_TOOLSETS` [ORB-20450], the timeout and build-budget names `ORBIT_ACTIVITY_TIMEOUT_MS` and `ORBIT_ACTIVITY_BUILD_BUDGET_DIR`, and the plugin broker locator `ORBIT_PLUGIN_BROKER`, from Codex's environment [ORB-13268] [ORB-13269] [ORB-13315] [ORB-13316] [ORB-13317]. The broker locator names a socket and grants nothing: the broker authenticates each connection by the kernel's peer identity against the run it serves, so forwarding it lets a nested server reach brokered tools (the claimed before-PR review bridge among them) without widening authority. A managed Codex launch overrides that list and supplies a complete enabled orbit MCP entry: `command` is the selected `ORBIT_BIN` and `args` are `mcp serve`. This works when the user's Codex config has no orbit entry and does not put managed envelope values in argv. A job run exports `ORBIT_RUN_ID`; a source inspection exports `ORBIT_SESSION_ID` instead. Either identity, together with the managed marker, allows `ORBIT_WORKSPACE` to bind the nested server. The forwarded identity and activity names make the nested server record agent attribution and use the same tool policy (allowlist, or deny-mode disallow list), filesystem profile, process program policy, and `proc.spawn` timeout budget (the activity's deadline) as the managed run. The selector remains subject to registry resolution and per-call override.
 
 Global tools do not require a workspace selector.
 
@@ -76,7 +80,7 @@ orbit.task.show and orbit.task.artifact action get [ORB-23280] are the ID-resolv
 
 ## 4. Adapter and tool surface
 
-OrbitToolServer holds one context for its stdio session. Initialize may replace the workspace selector and the untrusted self-reported actor claim. For every tools/call, the adapter clones the session context and mints one fresh trace_id without writing it back.
+OrbitToolServer holds one context for its stdio session. Initialize may replace the workspace selector and the untrusted claims listed in §1. For every tools/call, the adapter clones the session context and mints one fresh trace_id without writing it back.
 
 tools/list is derived from the authoritative host and its validated result is cached per session/selector. Each definition carries a ToolSchema, one McpToolScope (Global or WorkspaceRequired) and, for a plugin tool that declares one, its own input schema, which is advertised as written instead of the schema derived from the ToolSchema parameters ([plugins §4.2](../plugins/2_design.md#42-execution-protocol)). Scope controls only workspace-selector injection and server dispatch; it is not authorization metadata.
 
@@ -120,6 +124,7 @@ Capability authorization is no longer deferred: Core's tool chokepoint authorize
 - [ORB-13316] — moved shipped activities to the deny-list tool policy.
 - [ORB-13317] — added process-program deny-list policy for shipped activities.
 - [ORB-12496] — carried runtime-owned worker invocation bindings through coordination sessions.
+- [ORB-15800] — reused SSH connections for destination sessions.
 - [ORB-14656] — made malformed federated replies surface an unknown outcome with call identity.
 - [ORB-20234] — added opt-in MCP toolsets.
 - [ORB-20382] — hid agent invocation from operator sessions.
@@ -130,5 +135,8 @@ Capability authorization is no longer deferred: Core's tool chokepoint authorize
 - [ORB-23279] — selected the default and operator MCP tool profiles for `orbit mcp serve`.
 - [ORB-23280] — consolidated MCP tool families behind action fields, including `orbit.task.artifact` action `get` and `orbit.friction` actions `add` and `update`.
 - [ORB-20450] — added `ORBIT_ACTIVITY_MCP_TOOLSETS` to the documented Codex `env_vars` list.
+- [ORB-21171] — federated `orbit attention` across workspaces and hosts.
+- [ORB-26919] — attributed operator task writes by surface and caller.
+- [ORB-33362] — added session attribution to the context and made every record name who made it.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
