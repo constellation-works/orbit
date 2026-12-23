@@ -448,6 +448,7 @@
         "app/task/tests/base_revision.rs::unreadable_run_state_does_not_pin_the_base_to_head",
         "app/task/tests/baseline_hold.rs::one_unreadable_history_does_not_abort_the_baseline_hold_tick",
         "app/task/tests/batch_prepare.rs::automatic_batch_stops_hydrating_once_max_tasks_are_selected",
+        "app/task/tests/fields_result.rs::a_write_never_silently_drops_a_selected_sidecar",
         "app/task/tests/finding_verification.rs::unparseable_or_unsupported_newest_verdict_revives_no_older_verdict",
         "app/task/tests/human_format.rs::a_verify_sentence_does_not_satisfy_the_verify_command",
         "app/task/tests/lifecycle.rs::guarded_update_writes_every_legal_edge_and_refuses_every_other_one",

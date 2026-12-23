@@ -632,6 +632,23 @@ pub struct ClaimInspection {
     pub leaf_observation: Option<LeafObservation>,
 }
 
+impl ClaimInspection {
+    /// The executing machine's report of the bound run, while it still speaks
+    /// for that run at `now`.
+    #[must_use]
+    pub fn fresh_leaf_observation(
+        &self,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> Option<&LeafObservation> {
+        let bound = self.bound_run.as_ref()?;
+        self.leaf_observation.as_ref().filter(|observation| {
+            observation.machine_id == bound.machine_id
+                && observation.run_id == bound.run_id
+                && observation.fresh(now)
+        })
+    }
+}
+
 /// What the machine executing a claimed leaf last reported about it: that the
 /// run's worker is alive, and whether it is stalled on its own memory limit.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

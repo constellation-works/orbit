@@ -329,8 +329,9 @@ the record on the executing follower.
 | Antigravity | `invalid model selection` because the model is not a known model, or because `--effort` is not supported for it |
 
 - Antigravity gives the `--effort` reason for a retired model invoked with an effort. It
-  gives the same reason for a listed model that takes no effort, so that crew is excluded
-  too until it runs without one.
+  gives the same reason for a listed model that takes no effort, so every crew on that
+  model and account is excluded; the exclusion ends on a newer verified success of that
+  model or after 12 hours.
 - An effort that conflicts with the model, any other terminal error, and a successful answer
   that quotes a refusal record nothing.
 - The step ends at once, with error code `muse_model_access_refused` or

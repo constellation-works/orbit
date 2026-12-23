@@ -241,8 +241,10 @@ can show the claim abandoned:
 - its reservation has expired on the owner's clock;
 - the claiming host reports no live run. A claim executed on this host needs its bound run
   absent from the local job store or terminal (or no bound run). The owner has no route to
-  ask another host about its runs, so that host counts as unreachable, and the claim must
-  then have recorded no event since its reservation expired;
+  ask another host about its runs, but that host reports a leaf that outlives its
+  reservation: a report of the bound run received within 15 minutes is a live run.
+  Without one the host counts as unreachable, and the claim must then have recorded no
+  event since its reservation expired;
 - the target status is `blocked` or `backlog`.
 
 A refusal answers `resident_claim_live` (reservation current, or evidence of a live run)

@@ -59,6 +59,7 @@ mod escalation_triage_step;
 mod executor_host_os_limit;
 mod experiment_port;
 mod external_merge;
+mod fields_result;
 mod final_recovery;
 mod finding_verification;
 mod grant;
@@ -562,6 +563,7 @@ pub use dispatch::{admit, admit_dashboard, admit_malformed_dashboard, exec};
 pub use external_merge::{
     ExternalMergeSettlement, ExternalMergeSettlementProfile, ManualDeliveryBind,
 };
+pub use fields_result::TaskFieldsResultPolicy;
 pub use input::parse_task_hold;
 pub use list_result::{TaskListResultPolicy, TaskListResultProfile};
 pub use params::{TaskAddParams, TaskUpdateParams};

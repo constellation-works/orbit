@@ -6,9 +6,10 @@
 //! carries no handoff or merge intent, and the claiming host reports no live
 //! run for it. A run on this machine is read from the local job store. The
 //! owner has no route to ask another host about its runs, so a remote host
-//! counts as unreachable, and then the claim must also have recorded no event
-//! since its reservation lapsed: a live leaf that reported anything since
-//! keeps the claim. Every other recovery stays the operator's.
+//! counts as unreachable unless it recently reported the bound run alive, and
+//! then the claim must also have recorded no event since its reservation
+//! lapsed: a live leaf that reported anything since keeps the claim. Every
+//! other recovery stays the operator's.
 
 use chrono::{DateTime, Utc};
 use orbit_common::{ClaimRefusalKind, OrbitError};
@@ -147,9 +148,19 @@ pub fn abandoned_claim_evidence(
             RESIDENT_CLAIM_LIVE,
             format!("claim '{claim_id}' is bound to run `{run_id}`, still {state} on this host"),
         )),
-        // No owner route reaches another host's runs, so the claiming host
-        // is unreachable from here. Anything its leaf reported after the
-        // reservation lapsed is evidence of life.
+        // No owner route reaches another host's runs, but that host reports
+        // a leaf that outlives its reservation. The report records no claim
+        // event, so it is read on its own.
+        ClaimingHostRun::Remote if claim.fresh_leaf_observation(now).is_some() => Err(refused(
+            RESIDENT_CLAIM_LIVE,
+            format!(
+                "host `{}` recently reported the run of claim '{claim_id}' alive",
+                claim.claim.executed_on.machine_id
+            ),
+        )),
+        // Without a current report the claiming host is unreachable from
+        // here. Anything its leaf recorded after the reservation lapsed is
+        // evidence of life.
         ClaimingHostRun::Remote if claim_time(&claim.updated_at)? > expires_at => Err(refused(
             RESIDENT_CLAIM_LIVE,
             format!(

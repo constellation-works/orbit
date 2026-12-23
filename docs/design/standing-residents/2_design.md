@@ -111,7 +111,7 @@ Three reasons start a cycle. A wake the resident plans itself (`next_wake`) is u
 | Right | Tools it grants | Attention kinds that wake |
 |---|---|---|
 | `dispatch` | `orbit.workflow` `ship`, `orbit.task.recover` `repilot` / `requeue`, `orbit.task.update` to `in-progress` | `blocked`, `pilot_warning`, `pilot_hold` (`pilot_assessment_stale` only) |
-| `recover` | `orbit.task.recover` `resume_delivery` / `recover_claim`, `orbit.drain.claims` (read) | `blocked`, `claim_stale`, `review_delivery_stalled` (`conflict` only), `review_waiting` (quota-held `delivery_hold` only) |
+| `recover` | `orbit.task.recover` `resume_delivery` / `recover_claim`, `orbit.drain.claims` (read) | `blocked`, `claim_stale` (not while `detail.run_alive`), `review_delivery_stalled` (`conflict` only), `review_waiting` (quota-held `delivery_hold` only) |
 | `refresh` | `orbit.workflow` `refresh` | `review_delivery_stalled` (`failed_checks` or `landing_stopped`) |
 | `merge` | `orbit.workflow` `land`, `orbit.task.update` to `done` (no open PR) | `review_waiting` (`approval` only), `review_delivery_stalled` (`landing_stopped` with `base_green: true`) |
 | `answer_triage` | `orbit.decision.answer` (final-recovery `block_triage`, low-risk, recommended) | `blocked` with folded `block_triage` (`refs.decision_id`, no `detail.plugin`), or unfolded `decision_open` (`gate: block_triage`) |

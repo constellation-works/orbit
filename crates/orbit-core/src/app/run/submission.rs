@@ -1,6 +1,5 @@
 use super::{Command, Operation};
 use crate::app::run::auto_drain_submission_receipt;
-use crate::app::run::cancel_job_run_with_options_and_policy;
 use crate::app::run::extend_drain_window;
 use crate::app::run::list_job_catalog_with_last_run;
 use crate::app::run::resolve_ship_mode;
@@ -16,7 +15,7 @@ use crate::app::run::{
 };
 use crate::app::run::{
     DrainAdmissionsStopResult, DrainWindowExtensionChange, DrainWorkerLimitChange,
-    JobRunCancelResult,
+    JobRunCancelOptions, JobRunCancelRequest, JobRunCancelResult,
 };
 use crate::{
     AutoDrainRequest, DrainAdmissionsStopRequest, DrainWindowExtensionRequest,
@@ -51,15 +50,13 @@ impl<'a> Command<'a, JobRunCancelResult> {
             operation: Operation::command("run", "cancel")
                 .target(Some("job_run"), Some(id.to_owned())),
             flow: Box::new(move |core| {
-                let result = cancel_job_run_with_options_and_policy(
-                    core.run()?,
-                    id,
-                    "cli",
-                    "run_cancel",
+                let result = JobRunCancelRequest::new(JobRunCancelOptions {
                     reason,
                     force,
                     block,
-                )?;
+                    queued_only: false,
+                })?
+                .run(core.run()?, id, "cli", "run_cancel")?;
                 let exit_code = i32::from(
                     !result.unstopped_leaves.is_empty() || !result.unstopped_children.is_empty(),
                 );

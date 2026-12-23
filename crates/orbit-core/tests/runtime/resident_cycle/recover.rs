@@ -711,3 +711,102 @@ fn each_interrupted_cross_workspace_write_reservation_names_its_destination() {
     expected.sort();
     assert_eq!(destinations, expected, "{held:?}");
 }
+
+/// A run is host-local execution, so an operator cancels one on a replica
+/// checkout; a resident's rights cover owned workspaces, so its call for the
+/// same run is refused before the cycle ledgers or records anything.
+#[cfg(unix)]
+#[test]
+fn a_replica_run_is_cancelled_for_an_operator_and_refused_for_a_resident() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::recover::a_replica_run_is_cancelled_for_an_operator_and_refused_for_a_resident",
+    ) {
+        return;
+    }
+    use orbit_core::runtime::workspace::catalog::FederatedWorkspaceTarget;
+
+    let mut fx = fixture();
+    let (other_id, other, _other_root) = super::friction_update::add_host_workspace(&mut fx);
+    let home_id = fx.runtime.base().workspace_id().unwrap();
+    let watched = fx.task("Replica cancel subject");
+    let mandate = super::friction_update::multi_workspace_mandate(
+        &fx,
+        &watched,
+        &[&home_id, &other_id],
+        &["jobs"],
+    );
+    let cycle = fx.cycle_run(&mandate, "resident-replica-cancel");
+    fx.begin_cycle(&cycle, Utc::now());
+
+    // The covered workspace is now a replica of another machine's.
+    let replica =
+        orbit_core::runtime::with_coordination_write_owner(other, Some("owner-machine".into()));
+    let target = |rt: &Run, id: &str| FederatedWorkspaceTarget {
+        workspace_id: id.into(),
+        name: rt.base().workspace_label(),
+        repo_root: rt.base().paths().repo_root.clone(),
+    };
+    let catalog = super::drain_status_read::HostWorkspaces::new(
+        vec![target(&fx.runtime, &home_id), target(&replica, &other_id)],
+        vec![fx.runtime.clone(), replica.clone()],
+    );
+    fx.runtime = orbit_core::runtime::with_workspace_catalog(fx.runtime.clone(), catalog);
+
+    let jobs = orbit_core::runtime::JobRuns::shared(
+        replica.stored().sqlite_store().unwrap(),
+        other_id.clone(),
+    );
+    let run = jobs
+        .insert_job_run("task_pr_pipeline", 1, Utc::now(), None, None)
+        .unwrap()
+        .run_id;
+    let state = || jobs.get_job_run(&run).unwrap().unwrap().state;
+    let cancel_records = || {
+        fx.db()
+            .query_row(
+                "SELECT COUNT(*) FROM audit_events WHERE tool_name LIKE 'pipeline.run.cancel%'",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap()
+    };
+    let input = json!({"run_id": run, "confirm": true, "workspace": other_id});
+
+    let refused = fx.as_brokered_shipped_cycle(&mandate, &cycle, || {
+        fx.agent_call("orbit.pipeline.cancel", input.clone())
+            .unwrap_err()
+    });
+    assert!(refused.contains("owner-machine"), "{refused}");
+    assert_eq!(state(), JobRunState::Pending);
+    assert_eq!(cancel_records(), 0);
+    assert!(
+        super::friction_update::cycle_action_rows(&fx, &mandate, &cycle).is_empty(),
+        "a refused cancel takes no action key"
+    );
+
+    let operator = |input: Value| {
+        call(
+            &replica,
+            "orbit.pipeline.cancel",
+            input,
+            McpCapability::Operator,
+        )
+    };
+    // The tool offers neither an unconfirmed cancel nor the wider options.
+    let unconfirmed = operator(json!({"run_id": run})).unwrap_err();
+    assert!(unconfirmed.contains("confirm"), "{unconfirmed}");
+    for option in ["force", "block", "reason", "queued_only"] {
+        let mut wider = json!({"run_id": run, "confirm": true});
+        wider[option] = json!(true);
+        let error = operator(wider).unwrap_err();
+        assert!(error.contains(option), "{error}");
+    }
+    assert_eq!(state(), JobRunState::Pending);
+
+    let cancelled = operator(json!({"run_id": run, "confirm": true})).unwrap();
+    assert_eq!(cancelled["outcome"], "cancelled", "{cancelled}");
+    assert_eq!(cancelled["previous_state"], "pending", "{cancelled}");
+    assert_eq!(cancelled["source"], "orbit.pipeline.cancel", "{cancelled}");
+    assert!(cancelled["actor"].is_string(), "{cancelled}");
+    assert_eq!(state(), JobRunState::Cancelled);
+}

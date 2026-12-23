@@ -166,16 +166,12 @@ impl RuntimeAttention<'_> {
         &self,
         inspection: &'c ClaimInspection,
     ) -> Option<&'c LeafObservation> {
-        let bound = inspection.bound_run.as_ref()?;
-        let observation = inspection.leaf_observation.as_ref()?;
+        let observation = inspection.fresh_leaf_observation(self.now)?;
         (matches!(
             inspection.claim.phase,
             ExecutionClaimPhase::Claimed | ExecutionClaimPhase::Running
-        ) && bound.machine_id != self.host.machine_id
-            && observation.machine_id == bound.machine_id
-            && observation.run_id == bound.run_id
-            && observation.fresh(self.now))
-        .then_some(observation)
+        ) && observation.machine_id != self.host.machine_id)
+            .then_some(observation)
     }
 }
 

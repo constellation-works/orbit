@@ -1321,6 +1321,56 @@ fn cancel_task_leaf_requeues_by_default_and_block_is_explicit(fx: &Fixture) {
     }
 }
 
+/// A run is host-local execution, so a follower cancels its own, though the
+/// same checkout refuses the owner's task writes.
+fn cancel_stops_a_run_on_a_replica_checkout(fx: &Fixture) {
+    use orbit_registry::workspace_registry::{
+        load_registry_from, registry_path_for, save_registry_to,
+    };
+    let global = fx.home.join(".orbit");
+    orbit_registry::ensure_machine_identity(&orbit_common::Env::capture(), &global, || {
+        Ok(orbit_registry::NewMachineIdentity {
+            name: "follower".into(),
+            task_prefix: "FW".into(),
+        })
+    })
+    .unwrap();
+    let path = registry_path_for(&global);
+    let mut registry = load_registry_from(&path).unwrap();
+    let owner = Some("hm_fixture_remote".to_string());
+    registry.workspaces[0].owner_machine_id = owner.clone();
+    registry.checkouts[0].role = Some(orbit_types::workspace::WorkspaceCheckoutRole::Replica);
+    registry.checkouts[0].owner_machine_id = owner;
+    save_registry_to(&registry, &path).unwrap();
+
+    let refused = fx.failure(&[
+        "task",
+        "add",
+        "--title",
+        "Owner write",
+        "--complexity",
+        "low",
+        "--json",
+    ]);
+    contains(&refused.to_string(), "hm_fixture_remote");
+
+    let rid = "jrun-20261005-0434-3";
+    fx.insert_run(rid, LEAF_PR, "pending", None, None);
+    let unconfirmed = fx.run_orbit(&["run", "cancel", rid, "--json"]);
+    assert!(!unconfirmed.status.success(), "{unconfirmed:?}");
+    assert_eq!(fx.run_state(rid), "pending");
+    let res = fx.cancel(rid);
+    assert_fields(
+        &res,
+        json!({"outcome": "cancelled", "previous_state": "pending"}),
+    );
+    assert!(
+        res.get("actor").is_none(),
+        "the CLI omits attribution: {res}"
+    );
+    assert_eq!(fx.run_state(rid), "cancelled");
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn linux_start_identity_without_ps_matches_pre_change_owner_tokens() {
@@ -2711,6 +2761,10 @@ fn run_observation_contracts_2() {
         (
             stringify!(cancel_task_leaf_requeues_by_default_and_block_is_explicit),
             cancel_task_leaf_requeues_by_default_and_block_is_explicit,
+        ),
+        (
+            stringify!(cancel_stops_a_run_on_a_replica_checkout),
+            cancel_stops_a_run_on_a_replica_checkout,
         ),
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         (
