@@ -451,6 +451,35 @@ fn bare_doctor_startup_observes_registry_independently_of_path() {
     }
 }
 
+/// An absent store file is first-time setup: the runtime row's remedy names
+/// `orbit task list`, the step that creates it, and never the registry migration.
+#[test]
+fn bare_doctor_names_first_time_setup_for_an_absent_store() {
+    child_guard!(bare_doctor_names_first_time_setup_for_an_absent_store);
+    let cases: [(&str, &str, [&str; 2]); 2] = [
+        ("host-store", "orbit.db", ["orbit.db-wal", "orbit.db-shm"]),
+        (
+            "task-registry",
+            "tasks/index.sqlite",
+            ["tasks/index.sqlite-wal", "tasks/index.sqlite-shm"],
+        ),
+    ];
+    for (case, store, sidecars) in cases {
+        let fx = Fx::new();
+        fx.ok("workspace init --name first-time-setup");
+        fx.ok("task list");
+        let global = fx.global();
+        for nm in std::iter::once(store).chain(sidecars) {
+            drop(fs::remove_file(global.join(nm)));
+        }
+        let parsed = rows(&fx.run_env(&[], "doctor --json"));
+        let rt = expect_status(&parsed, "runtime", "error");
+        let remedy = rt["remediation"].as_str().unwrap_or_default();
+        assert!(remedy.contains("orbit task list"), "{case}: {rt}");
+        assert!(!remedy.contains("migrate"), "{case}: {rt}");
+    }
+}
+
 /// ORB-16351: `clock-unit: ok` requires an enabled, active systemd timer.
 #[cfg(target_os = "linux")]
 #[test]
