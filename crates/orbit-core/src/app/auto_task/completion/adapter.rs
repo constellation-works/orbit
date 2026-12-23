@@ -1,6 +1,7 @@
 //! Run the granted completion adapter and read its verdict.
 
 use orbit_automation::condition::CheckedAutoTaskStep;
+use orbit_common::process::Launch;
 use orbit_engine::activity_job::script_stdout_output;
 use orbit_engine::{ScriptStepEnd, ScriptStepRequest, ScriptStepRun};
 use orbit_types::task::Task;
@@ -119,5 +120,5 @@ fn run_completion_adapter(runtime: &Run, request: &ScriptStepRequest) -> ScriptS
     if let Some(ran) = super::test_support::completion_adapter_run(request) {
         return ran;
     }
-    run_script_step(runtime, request)
+    run_script_step(runtime, request, Launch::plain())
 }

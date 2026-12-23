@@ -1,5 +1,6 @@
 //! Sandbox launch, environment and scratch lifecycle for a script attempt.
 
+use orbit_common::process::Launch;
 use orbit_common::security::redaction::{
     argv_redactor, redact_all_and_home, redact_secret_values_text,
     redact_secret_values_with_redactor,
@@ -86,6 +87,7 @@ pub(super) struct RunPlan<'a> {
     pub(super) launcher: &'a [String],
     pub(super) launcher_env: &'a [(String, String)],
     pub(super) stdin: Vec<u8>,
+    pub(super) launch: Launch<'a>,
     pub(super) record: &'a mut ScriptExecutionRecord,
 }
 
@@ -139,6 +141,7 @@ pub(super) fn run_in_scratch(plan: RunPlan<'_>) -> Result<ScriptStepRan, Refusal
         launcher,
         launcher_env,
         stdin,
+        launch,
         record,
     } = plan;
     let asset = &snapshot.asset;
@@ -244,6 +247,7 @@ pub(super) fn run_in_scratch(plan: RunPlan<'_>) -> Result<ScriptStepRan, Refusal
                 .limits
                 .scratch_max_bytes
                 .min(ceilings.scratch_max_bytes),
+            launch,
         },
     )
     .map_err(|error| {

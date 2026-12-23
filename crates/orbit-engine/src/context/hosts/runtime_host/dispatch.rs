@@ -1,4 +1,5 @@
 use orbit_common::OrbitError;
+use orbit_common::process::Launch;
 use orbit_tools::ToolContext;
 use orbit_types::workflow::{
     DeferralProbe, ExperimentActivityOverlay, NamespaceProbe, PilotNotesResolution, TagInstruction,
@@ -59,10 +60,11 @@ pub trait Dispatch: Send + Sync {
     /// refusal (no grant, a stale grant, a request beyond the grant, a
     /// follower without a follower grant, a host without the profile)
     /// spawns nothing. A host without the capability refuses every step
-    /// with `script_sandbox_unavailable`.
+    /// with `script_sandbox_unavailable`. The spawn goes through `launch`.
     fn run_script_step(
         &self,
         request: &crate::context::ScriptStepRequest,
+        launch: Launch<'_>,
     ) -> crate::context::ScriptStepRun;
 
     /// Run one attempt of an approved `free_form` line the host handed
@@ -70,12 +72,13 @@ pub trait Dispatch: Send + Sync {
     /// profile, a cleared environment and no stdin. Every refusal (a run
     /// the approval did not start, a directory no longer registered, a
     /// checkout not at `at_head`) spawns nothing. A host without the
-    /// capability refuses every line.
+    /// capability refuses every line. The spawn goes through `launch`.
     fn run_script_line(
         &self,
         run_id: &str,
         step_id: &str,
         line: &crate::context::ScriptStepLine,
+        launch: Launch<'_>,
     ) -> crate::context::ScriptStepRun;
 
     /// Load the approved `script` or `free_form` act of decision request

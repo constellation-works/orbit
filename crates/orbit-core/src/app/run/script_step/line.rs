@@ -36,6 +36,7 @@
 //! set `acts.council_runs = "host"`.
 
 use orbit_common::fs::git::{CheckoutGit, CurrentBranchStatus, current_branch, run_git};
+use orbit_common::process::Launch;
 use orbit_common::security::redaction::{
     argv_redactor, redact_all_and_home, redact_secret_values_text,
     redact_secret_values_with_redactor,
@@ -486,13 +487,14 @@ pub(crate) fn run_script_line(
     run_id: &str,
     step_id: &str,
     line: &ScriptStepLine,
+    launch: Launch<'_>,
 ) -> ScriptStepRun {
     let mut record = ScriptExecutionRecord {
         digest: line.digest.clone(),
         platform: Some(std::env::consts::OS.to_string()),
         ..ScriptExecutionRecord::default()
     };
-    match prepare_and_run(rt, run_id, step_id, line, &mut record) {
+    match prepare_and_run(rt, run_id, step_id, line, launch, &mut record) {
         Ok(ran) => ScriptStepRun::Ran(Box::new(ran)),
         Err(refusal) => {
             tracing::warn!(
@@ -517,6 +519,7 @@ fn prepare_and_run(
     run_id: &str,
     step_id: &str,
     line: &ScriptStepLine,
+    launch: Launch<'_>,
     record: &mut ScriptExecutionRecord,
 ) -> Result<ScriptStepRan, Refusal> {
     let base = rt.base();
@@ -649,6 +652,7 @@ fn prepare_and_run(
                 cwd: &cwd.path,
                 timeout,
                 passed: &composed.passed,
+                launch,
             },
             record,
         )?;
@@ -680,6 +684,7 @@ fn prepare_and_run(
         cwd: &cwd.path,
         env: &composed.vars,
         timeout,
+        launch,
     })
     .map_err(|error| {
         let what = if line.allowed.is_some() {

@@ -6,6 +6,7 @@
 //! never re-running the script to mint a replacement.
 
 use chrono::{Duration, Utc};
+use orbit_common::process::Launch;
 use orbit_engine::test_support::impl_test_host;
 use orbit_engine::{
     AutoTaskAdmission, AutoTaskObservation, AutoTaskReadiness, AutoTaskStepRequest, DispatchError,
@@ -91,7 +92,11 @@ impl ScriptBranchHost {
 
 impl_test_host! {
     impl Dispatch for ScriptBranchHost {
-        fn run_script_step(&self, request: &ScriptStepRequest) -> ScriptStepRun {
+        fn run_script_step(
+            &self,
+            request: &ScriptStepRequest,
+            _launch: Launch<'_>,
+        ) -> ScriptStepRun {
             self.scripts.lock().expect("scripts").push(request.clone());
             let outputs = if request.step_id == "shoot" {
                 let set = kept_set(&request.run_id, &request.step_id);

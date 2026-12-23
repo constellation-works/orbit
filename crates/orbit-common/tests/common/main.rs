@@ -21,6 +21,8 @@ mod pricing;
 #[cfg(unix)]
 #[path = "mechanisms/process.rs"]
 mod process;
+#[cfg(unix)]
+mod process_launch;
 #[path = "mechanisms/security.rs"]
 mod security;
 #[cfg(feature = "sqlite")]

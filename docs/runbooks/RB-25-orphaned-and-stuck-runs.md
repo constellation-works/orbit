@@ -126,7 +126,7 @@ Cancellation is truthful about the race with completion. A run that reached a te
 It cancels a job run that has not reached a terminal state. It is the primary remediation for a stuck `pending` run with no live worker. Orphan reconciliation also clears those on workspace open. It does four things:
 
 1. Signals the owner process of a running run (TERM, then KILL).
-2. Stops the agent processes the run still has open.
+2. Stops the agent processes and the shell and script step processes the run still has open.
 3. Releases the run's task reservations.
 4. Finalizes the run as `cancelled`.
 
@@ -136,16 +136,18 @@ Cancellation signals the run's owner process group only when the owner leads tha
 
 It then stops every agent process the run's audit trail still shows open. `provider processes stopped: N` counts the requested run's own agents, and each cascaded child run stops its own. Agents run in their own process groups, so the owner signal alone never reaches them.
 
+It also stops the process of every shell step and script step the audit trail still shows open, with everything that process started in its own process group. Such a process gets TERM first and 2 seconds to clean up, then KILL. The count above leaves these out. The record is a `step.process.started` event, written before the process runs its program, and `step.process.finished` closes it, so `orbit run events <run_id> --type step.process.started` lists the PIDs. A run whose worker is older than this record leaves none: look for its leftovers by hand. A process that moved itself into a session or process group of its own is not found either.
+
 A process is signalled only while its recorded start token still matches, so a recycled pid is left alone. One whose identity cannot be verified is never signalled.
 
 These make cancellation fail and keep the run non-terminal, with its reservation and claim retained, even if the owner already stopped:
 
-- unreadable provider audit evidence;
-- unknown provider liveness;
+- unreadable audit evidence of either kind of process;
+- unknown liveness;
 - an unverified identity; or
-- an agent surviving SIGKILL.
+- a process surviving SIGKILL.
 
-Restore readable evidence or confirm the provider has exited, then retry cancellation.
+Restore readable evidence or confirm the process has exited, then retry cancellation.
 
 ### Cancel a drain
 

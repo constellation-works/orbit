@@ -292,11 +292,15 @@ where
         None
     };
 
-    // Provider CLIs run in their own process groups, so the owner signal
-    // above never reaches them. Stop the ones this run still has open
-    // before its reservations are released, or the agent keeps editing
-    // the worktree under a run that reports `cancelled`.
-    let providers_stopped = match stop_run_provider_processes(rt.stored(), &run) {
+    // Provider CLIs and the children of shell and script steps run in their
+    // own process groups, so the owner signal above never reaches them. Stop
+    // the ones this run still has open before its reservations are released,
+    // or they keep editing the worktree under a run that reports `cancelled`.
+    // Both are tried before either failure is reported.
+    let steps_stopped = stop_run_step_processes(rt.stored(), &run);
+    let stopped = stop_run_provider_processes(rt.stored(), &run)
+        .and_then(|providers| steps_stopped.map(|()| providers));
+    let providers_stopped = match stopped {
         Ok(stopped) => stopped,
         Err(error) => {
             log_best_effort(
@@ -476,6 +480,37 @@ fn stop_run_provider_processes(rt: &Stored, run: &JobRun) -> Result<usize, Orbit
         }
     }
     Ok(stopped)
+}
+
+/// Stop the children of shell and script steps `run` still has open on its
+/// audit trail. They run in process groups of their own, as provider children
+/// do, and the same failures keep the cancellation from succeeding.
+#[cfg(unix)]
+fn stop_run_step_processes(rt: &Stored, run: &JobRun) -> Result<(), OrbitError> {
+    let processes = rt.open_step_processes(&run.run_id).map_err(|error| {
+        OrbitError::RunProviderTeardownUnconfirmed {
+            pid: None,
+            reason: format!("could not read step process evidence: {error}"),
+        }
+    })?;
+    for process in processes {
+        if stop_provider_process(process.pid, process.pid_start_time.as_deref())?
+            == ProviderStop::Unverified
+        {
+            return Err(OrbitError::RunProviderTeardownUnconfirmed {
+                pid: Some(process.pid),
+                reason: "liveness or identity of a shell or script step's process could not be \
+                         verified; no signal sent"
+                    .to_string(),
+            });
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn stop_run_step_processes(_rt: &Stored, _run: &JobRun) -> Result<(), OrbitError> {
+    Ok(())
 }
 
 #[cfg(not(unix))]

@@ -9,6 +9,7 @@
 //! `script.execution` audit entry.
 
 use orbit_agent::loop_engine::InMemorySink;
+use orbit_common::process::Launch;
 use orbit_engine::activity_job::{
     ScriptLoadError, V2ActivityCatalog, V2ScriptCatalog, load_job_asset, load_script_asset,
     resolve_job_target_refs, resolve_job_target_refs_with_scripts,
@@ -111,7 +112,11 @@ impl ScriptedRunHost {
 
 impl_test_host! {
     impl Dispatch for ScriptedRunHost {
-        fn run_script_step(&self, request: &ScriptStepRequest) -> ScriptStepRun {
+        fn run_script_step(
+            &self,
+            request: &ScriptStepRequest,
+            _launch: Launch<'_>,
+        ) -> ScriptStepRun {
             self.requests.lock().unwrap().push(request.clone());
             ScriptStepRun::Ran(Box::new(ScriptStepRan {
                 end: self.end,
