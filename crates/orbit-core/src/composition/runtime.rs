@@ -265,8 +265,12 @@ pub(super) fn prepare(
             None
         }
     };
-    let layout_report =
-        observe_or_upgrade_layout(shared_root, write_free || scope == LayoutScope::Host)?;
+    // A host read selects no workspace, so it neither reads nor refuses the
+    // layout stamp under `shared_root` (the global root).
+    let layout_report = match scope {
+        LayoutScope::Workspace => observe_or_upgrade_layout(shared_root, write_free)?,
+        LayoutScope::Host => orbit_store::migrate::layout::LayoutUpgradeReport::default(),
+    };
     // The admission recorded the authority before the layout changed and
     // fenced other first adoptions until now.
     drop(authority);
