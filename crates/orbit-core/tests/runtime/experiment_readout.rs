@@ -11,12 +11,16 @@ use orbit_core::app::experiment::{
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::Run;
+use orbit_engine::{RunLifecycle, TaskAutomationUpdate};
 use orbit_store::contract::{
     ExperimentAssignment, ExperimentEventRow, ExperimentWrite, ExperimentWriteOutcome,
     InvocationInsertParams,
 };
-use orbit_types::task::{TaskComplexity, TaskStatus, TaskType};
+use orbit_types::task::{TaskComplexity, TaskDecision, TaskHistoryEntry, TaskStatus, TaskType};
 use orbit_types::telemetry::{InvocationTrace, TokenUsage, ToolCallTrace};
+use orbit_types::workflow::{
+    PR_AUTO_FIX_OUT_OF_RUN_EVENT, PrAutoFixBlocker, PrAutoFixOutOfRunStart,
+};
 use serde_json::json;
 
 #[test]
@@ -404,6 +408,92 @@ fn readout_leaves_interactive_assignments_out_of_the_treated_population() {
         readout.enrollment.unreadable, 0,
         "an excluded task is not an unreadable one"
     );
+}
+
+/// A failed-checks start outside the run counts its head once, whether it is
+/// typed or only a legacy note; a held hand-back with no blocker counts none.
+#[test]
+fn readout_counts_failed_check_heads_of_typed_and_legacy_out_of_run_starts() {
+    if !super::dispatch_admission::isolated(
+        "experiment_readout::readout_counts_failed_check_heads_of_typed_and_legacy_out_of_run_starts",
+    ) {
+        return;
+    }
+    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let global = root.path().join("home/.orbit");
+    let workspace = root.path().join("repo/.orbit");
+    std::fs::create_dir_all(&global).unwrap();
+    std::fs::create_dir_all(&workspace).unwrap();
+    std::fs::write(
+        workspace.join("config.toml"),
+        "[experiments]\nenabled = true\n",
+    )
+    .unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
+    let actor = ExperimentActor {
+        actor: "readout-test".into(),
+        reason: None,
+    };
+    let experiment = experiment::create_experiment(
+        runtime.stored(),
+        "failed-check-heads",
+        ExperimentDefinitionInput {
+            arms: Some(json!([{"name":"typed","control":true},{"name":"legacy"}])),
+            primary_metric: Some("failed_checks".into()),
+            ..Default::default()
+        },
+        actor.clone(),
+    )
+    .unwrap();
+    experiment::change_experiment(&runtime, &experiment.id, ExperimentChange::Start, actor)
+        .unwrap();
+    for arm in ["typed", "legacy"] {
+        let task_id = enroll_arm_task(&runtime, &experiment.id, arm, TaskComplexity::Low);
+        let entry = |head: &str, blocker: Option<PrAutoFixBlocker>| {
+            let start = PrAutoFixOutOfRunStart {
+                pr_number: "7".into(),
+                head_sha: head.into(),
+                blocker,
+                hold_code: blocker
+                    .is_none()
+                    .then(|| "delivery_evidence_stale".to_string()),
+                source_run_id: "jrun-stopped".into(),
+                resumed_run_id: "jrun-resumed".into(),
+                drain_run_id: None,
+            };
+            TaskHistoryEntry::new(Utc::now(), "system", PR_AUTO_FIX_OUT_OF_RUN_EVENT)
+                .with_note(Some(serde_json::to_string(&start).unwrap()))
+                .with_decision(
+                    (arm == "typed").then_some(TaskDecision::PrAutoFixOutOfRunStart(start)),
+                )
+        };
+        let failed = Some(PrAutoFixBlocker::FailedChecks);
+        orbit_core::test_support::EngineHost::new(&runtime)
+            .apply_task_automation_update(
+                &task_id,
+                TaskAutomationUpdate {
+                    append_history: vec![
+                        entry("red", failed),
+                        entry("red", failed),
+                        entry("held", None),
+                    ],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        task::archive_task_as_operator(&runtime, &task_id, false).unwrap();
+    }
+
+    let readout = experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
+    let metric = readout
+        .metrics
+        .iter()
+        .find(|metric| metric.metric == "failed_checks")
+        .unwrap();
+    assert_eq!(metric.arms.len(), 2);
+    for arm in &metric.arms {
+        assert_eq!(arm.estimate.mean, Some(1.0), "{}", arm.arm);
+    }
 }
 
 /// Creates a backlog task of `complexity` and enrolls it in `arm_name`.

@@ -16,9 +16,9 @@ use crate::task::{
 use crate::workflow::handoff::ExternalMergeSettlementEvidence;
 use crate::workflow::{
     BaselineHoldVerdict, BaselineRedHold, FlakyValidation, HeldCandidate, KnownRedValidation,
-    MergeQuotaRecoveryRecord, PostDeployOwed, PostDeployResult, PreservedPublication,
-    SourceRepairAdmission, SourceRepairLink, SourceRepairReconciliation, TransientInfraBlock,
-    TransientInfraRequeue,
+    MergeQuotaRecoveryRecord, PostDeployOwed, PostDeployResult, PrAutoFixOutOfRunStart,
+    PreservedPublication, SourceRepairAdmission, SourceRepairLink, SourceRepairReconciliation,
+    TransientInfraBlock, TransientInfraRequeue,
 };
 
 macro_rules! emit_public_task_decision {
@@ -407,6 +407,12 @@ pub enum TaskDecision {
     /// Read it through [`MergeQuotaRecoveryRecord::from_history_entry`], which
     /// decodes legacy notes only when no decision is recorded.
     MergeQuotaRecovery(MergeQuotaRecoveryRecord),
+    /// An auto-fix a drain or the dashboard started outside the delivery run,
+    /// recorded on
+    /// [`PR_AUTO_FIX_OUT_OF_RUN_EVENT`](crate::workflow::PR_AUTO_FIX_OUT_OF_RUN_EVENT).
+    /// Read it through [`PrAutoFixOutOfRunStart::from_entry`], which decodes
+    /// legacy notes only when no decision is recorded.
+    PrAutoFixOutOfRunStart(PrAutoFixOutOfRunStart),
 }
 }
 

@@ -47,6 +47,10 @@ pub const PR_AUTO_FIX_CREWS_KEY: &str = "workflow.purpose_crews.auto_fix";
 /// History event recording one bounded wait for a throttled log read.
 pub const PR_AUTO_FIX_READ_DEFERRED_EVENT: &str = "pr_auto_fix_read_deferred";
 
+/// History event recording one out-of-run auto-fix a drain or the dashboard
+/// started.
+pub const PR_AUTO_FIX_OUT_OF_RUN_EVENT: &str = "pr_auto_fix_out_of_run";
+
 /// One no-edit check repair, as recorded in task history. The repair attempt
 /// that produced it already spent one auto-fix attempt for the head; the
 /// rerun it triggers additionally reserves the head's shared CI rerun budget.
@@ -313,6 +317,79 @@ impl PrAutoFixBlocker {
             Self::LandingReview => "landing_review",
         }
     }
+}
+
+/// One out-of-run auto-fix, recorded on [`PR_AUTO_FIX_OUT_OF_RUN_EVENT`] as
+/// [`TaskDecision::PrAutoFixOutOfRunStart`] beside the same fields as a JSON
+/// note.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrAutoFixOutOfRunStart {
+    /// The pull request handed back to its delivery.
+    pub pr_number: String,
+    /// The head it was handed back on.
+    pub head_sha: String,
+    /// The blocker a repair resumed delivery for; absent for a held
+    /// hand-back with no blocker on the pull request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocker: Option<PrAutoFixBlocker>,
+    /// The delivery hold a held hand-back resumed completion from
+    /// (`held`); absent for a repair of a stopped leaf.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hold_code: Option<String>,
+    /// The stopped delivery run that was resumed.
+    pub source_run_id: String,
+    /// The run the resume started.
+    pub resumed_run_id: String,
+    /// The drain that started it; absent for a dashboard start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drain_run_id: Option<String>,
+}
+
+impl PrAutoFixOutOfRunStart {
+    /// Decode a [`PR_AUTO_FIX_OUT_OF_RUN_EVENT`] history entry; `Ok(None)`
+    /// for another event.
+    ///
+    /// A matching decision is authoritative even when the note disagrees. The
+    /// JSON note is read only from an entry with no decision, written before
+    /// the decision existed.
+    ///
+    /// # Errors
+    ///
+    /// The entry is this event but carries another decision, or carries no
+    /// decision and no readable note.
+    pub fn from_entry(
+        entry: &TaskHistoryEntry,
+    ) -> Result<Option<Self>, PrAutoFixOutOfRunStartError> {
+        if entry.event != PR_AUTO_FIX_OUT_OF_RUN_EVENT {
+            return Ok(None);
+        }
+        match &entry.decision {
+            Some(TaskDecision::PrAutoFixOutOfRunStart(start)) => Ok(Some(start.clone())),
+            Some(_) => Err(PrAutoFixOutOfRunStartError::MismatchedDecision),
+            None => {
+                let note = entry
+                    .note
+                    .as_deref()
+                    .ok_or(PrAutoFixOutOfRunStartError::MissingNote)?;
+                Ok(Some(serde_json::from_str(note)?))
+            }
+        }
+    }
+}
+
+/// Why a [`PR_AUTO_FIX_OUT_OF_RUN_EVENT`] history entry is unreadable.
+#[derive(Debug, thiserror::Error)]
+pub enum PrAutoFixOutOfRunStartError {
+    /// The entry carries a decision of another kind, so its note may not
+    /// stand in for it.
+    #[error("out-of-run auto-fix history carries a mismatched decision")]
+    MismatchedDecision,
+    /// The entry carries neither a decision nor a note.
+    #[error("out-of-run auto-fix history carries no record")]
+    MissingNote,
+    /// The note of an entry with no decision is not this record.
+    #[error("out-of-run auto-fix history note is unreadable: {0}")]
+    Note(#[from] serde_json::Error),
 }
 
 /// One admitted repair dispatch, as recorded in task history.

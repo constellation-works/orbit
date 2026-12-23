@@ -9,11 +9,15 @@ use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::test_support::fixture_store;
 use orbit_core::test_support::fixture_store::contract::InvocationInsertParams;
 use orbit_types::task::{
-    TaskComplexity, TaskEventRowV2, TaskRelation, TaskRelationType, TaskStatus, TaskType,
+    TaskComplexity, TaskDecision, TaskEventRowV2, TaskHistoryEntry, TaskRelation, TaskRelationType,
+    TaskStatus, TaskType,
 };
 use orbit_types::telemetry::{InvocationTrace, TokenUsage, ToolCallTrace};
 use orbit_types::workflow::PipelineState;
 use orbit_types::workflow::{JobRunState, JobRunStep, JobTargetType};
+use orbit_types::workflow::{
+    PR_AUTO_FIX_OUT_OF_RUN_EVENT, PrAutoFixBlocker, PrAutoFixOutOfRunStart,
+};
 use serde_json::{Value, json};
 
 use super::support::{Fixture, isolated, json_ok};
@@ -1042,6 +1046,66 @@ fn delivery_friction_lists_done_crews_for_non_history_families() {
             assert_eq!(filtered["available_crews"], expected);
             assert_eq!(filtered["done"]["total"], 1, "the crew filter narrows done");
             assert_eq!(filtered["done"]["unfiltered_total"], 3);
+        },
+    );
+}
+
+/// A failed-checks start outside the run is one failed head whether it is
+/// typed or only a legacy note; a held hand-back with no blocker is none.
+#[test]
+fn delivery_friction_counts_typed_and_legacy_out_of_run_failed_heads() {
+    isolated(
+        "metrics_trends::delivery_friction_counts_typed_and_legacy_out_of_run_failed_heads",
+        || {
+            use orbit_core::test_support::fixture_engine::{RunLifecycle, TaskAutomationUpdate};
+            let fixture = Fixture::new();
+            let task = add_crewed_task(&fixture, "sol");
+            let entry = |head: &str, blocker: Option<PrAutoFixBlocker>, typed: bool| {
+                let start = PrAutoFixOutOfRunStart {
+                    pr_number: "7".into(),
+                    head_sha: head.into(),
+                    blocker,
+                    hold_code: blocker
+                        .is_none()
+                        .then(|| "delivery_evidence_stale".to_string()),
+                    source_run_id: "jrun-stopped".into(),
+                    resumed_run_id: "jrun-resumed".into(),
+                    drain_run_id: None,
+                };
+                TaskHistoryEntry::new(Utc::now(), "system", PR_AUTO_FIX_OUT_OF_RUN_EVENT)
+                    .with_note(Some(serde_json::to_string(&start).unwrap()))
+                    .with_decision(typed.then_some(TaskDecision::PrAutoFixOutOfRunStart(start)))
+            };
+            let failed = Some(PrAutoFixBlocker::FailedChecks);
+            orbit_core::test_support::EngineHost::new(&fixture.runtime)
+                .apply_task_automation_update(
+                    &task,
+                    TaskAutomationUpdate {
+                        append_history: vec![
+                            entry("typed-head", failed, true),
+                            entry("legacy-head", failed, false),
+                            // The same head in both shapes is one occurrence.
+                            entry("typed-head", failed, false),
+                            entry("typed-held", None, true),
+                            entry("legacy-held", None, false),
+                            entry("conflict-head", Some(PrAutoFixBlocker::Conflict), true),
+                        ],
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+
+            let server = fixture.server(false);
+            let response = json_ok(server.get(&format!(
+                "/api/diagnostics/delivery_friction?since=24h&families=failed_ci&{WS}"
+            )));
+            let family = &response["families"][0];
+            assert_eq!(family["total"]["count"], 2, "{response}");
+            assert_eq!(
+                family["total"]["breakdown"],
+                json!({"pr_head": 2}),
+                "{response}"
+            );
         },
     );
 }
