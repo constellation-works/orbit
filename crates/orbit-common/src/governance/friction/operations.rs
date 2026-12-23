@@ -686,14 +686,14 @@ fn seeded_friction_tags() -> String {
 
 fn add_tags_description() -> String {
     format!(
-        "Friction tags (default: other); unknown tags refused, see `orbit friction tags`. Defaults: {}.",
+        "Friction tags (default: other); unknown tags refused, see `orbit friction tags`; defaults: {}.",
         seeded_friction_tags()
     )
 }
 
 fn update_tags_description() -> String {
     format!(
-        "Replacement friction tags; unknown tags refused, see `orbit friction tags`. Defaults: {}.",
+        "Replacement friction tags; unknown tags refused, see `orbit friction tags`; defaults: {}.",
         seeded_friction_tags()
     )
 }
