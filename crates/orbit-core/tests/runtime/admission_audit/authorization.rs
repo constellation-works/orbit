@@ -166,6 +166,17 @@ fn grant_changes_and_denied_calls_share_the_authorization_audit_predicate() {
     let denials =
         orbit_core::app::audit::audit_denials_by_operation(runtime.stored(), None).unwrap();
     assert_eq!(denials, vec![("orbit.auto_task.update".to_string(), 1)]);
+    // Both rows stay on record; the statistics count the one refused call.
+    let denied_rows = events
+        .iter()
+        .filter(|event| event.status == orbit_types::telemetry::AuditEventStatus::Denied)
+        .count();
+    assert_eq!(denied_rows, 2, "{events:#?}");
+    for tool in [None, Some("orbit.auto_task.update".to_string())] {
+        let stats =
+            orbit_core::app::audit::audit_event_stats(runtime.stored(), None, tool).unwrap();
+        assert_eq!(stats.denied_count, 1, "{stats:?}");
+    }
     assert_eq!(
         task::get_task(runtime.stored(), &task.id)
             .unwrap()

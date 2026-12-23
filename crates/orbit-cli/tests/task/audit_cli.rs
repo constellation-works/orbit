@@ -1016,6 +1016,7 @@ fn audit_cli_reports_on_an_older_host_store_name_the_migration() {
         .execute_batch(
             "DELETE FROM schema_meta
                  WHERE key LIKE 'migration.v%' AND key >= 'migration.v0114';
+             DROP TABLE plugin_load_refusals;
              DROP TABLE run_memory_pressure;
              DROP TABLE audit_call_keys;
              DROP TABLE audit_steps;

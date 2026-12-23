@@ -476,7 +476,32 @@ printf '{{"ok":true,"output":{{"result":"%s"}}}}\n' "$result"
                 |row| row.get(0),
             )
             .expect("audit query");
-        assert!(denied > 0, "the refused row is in the audit trail");
+        assert_eq!(
+            denied, 1,
+            "one audit row, however many processes met the refusal"
+        );
+        let stats = host.ok(&["audit", "stats", "--json"]);
+        let stats: Value = serde_json::from_slice(&stats.stdout).expect("audit stats JSON");
+        let refusal = &stats["plugin_load_refusals"][0];
+        assert_eq!(refusal["plugin"], "loose", "{stats}");
+        assert!(refusal["refused_loads"].as_i64() > Some(1), "{stats}");
+        assert!(refusal["ended_at"].is_null(), "{stats}");
+        // Doctor exits nonzero for unrelated rows on a bare host.
+        let doctor = host.run(&["doctor", "--format", "json"], &[]);
+        let doctor: Value = serde_json::from_slice(&doctor.stdout).expect("doctor JSON");
+        let row = doctor
+            .as_array()
+            .expect("doctor rows")
+            .iter()
+            .find(|row| row["check"] == "plugin-load")
+            .expect("plugin-load row");
+        assert_eq!(row["status"], "warning", "{row}");
+        assert!(
+            row["message"].as_str().is_some_and(
+                |message| message.contains("'loose'") && message.contains("refused since")
+            ),
+            "{row}"
+        );
 
         // The one command that records authority makes the same set effective.
         host.ok(&["plugin", "enable", "loose", "--grant", "unsandboxed"]);

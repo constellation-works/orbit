@@ -711,3 +711,8 @@ v121 run_memory_pressure
 + ["index","sqlite_autoindex_run_memory_pressure_1","run_memory_pressure",null]
 + ["table","run_memory_pressure","run_memory_pressure","CREATE TABLE run_memory_pressure (\n            workspace_id TEXT NOT NULL,\n            run_id TEXT NOT NULL,\n            stalled_since TEXT,\n            observed_at TEXT,\n            report_attempted_at TEXT,\n            reported_stall INTEGER NOT NULL DEFAULT 0,\n            PRIMARY KEY (workspace_id, run_id),\n            FOREIGN KEY (workspace_id, run_id) REFERENCES job_runs(workspace_id, run_id)\n                ON DELETE CASCADE\n        )"]
 
+v122 plugin_load_refusals
++ ["index","idx_plugin_load_refusals_open","plugin_load_refusals","CREATE UNIQUE INDEX idx_plugin_load_refusals_open\n            ON plugin_load_refusals (plugin_name, check_name, message, claim_json)\n            WHERE ended_at IS NULL"]
++ ["index","sqlite_autoindex_plugin_load_refusals_1","plugin_load_refusals",null]
++ ["table","plugin_load_refusals","plugin_load_refusals","CREATE TABLE plugin_load_refusals (\n            execution_id TEXT PRIMARY KEY,\n            plugin_name TEXT NOT NULL,\n            check_name TEXT NOT NULL,\n            message TEXT NOT NULL,\n            claim_json TEXT NOT NULL,\n            first_seen_at TEXT NOT NULL,\n            last_seen_at TEXT NOT NULL,\n            refused_loads INTEGER NOT NULL DEFAULT 1,\n            ended_at TEXT\n        )"]
+

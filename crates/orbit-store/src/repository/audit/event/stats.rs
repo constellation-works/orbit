@@ -7,6 +7,19 @@ use rusqlite::{Connection, params};
 
 use super::{param_refs, since_tool_filter, where_clause};
 
+/// An authorization row whose refusal the refused call's own row repeats: the
+/// row names that call's execution id, and that call was itself denied. Reads
+/// `denial`, the `audit_events` row under test.
+const REPEATED_BY_ITS_CALL: &str = "denial.command = 'authorization' \
+     AND EXISTS ( \
+         SELECT 1 FROM audit_events AS refused_call \
+         WHERE refused_call.execution_id = CASE WHEN json_valid(denial.arguments_json) \
+                 THEN json_extract(denial.arguments_json, '$.dispatch_execution_id') END \
+           AND refused_call.status = 'denied')";
+
+/// Row counts and durations for the window. Every count is of rows except the
+/// denied one, which counts a refused call once although it leaves both an
+/// authorization row and its own.
 pub(super) fn stats(
     conn: &Connection,
     since: Option<&DateTime<Utc>>,
@@ -20,10 +33,10 @@ pub(super) fn stats(
          COUNT(*), \
          COALESCE(SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END), 0), \
          COALESCE(SUM(CASE WHEN status = 'failure' THEN 1 ELSE 0 END), 0), \
-         COALESCE(SUM(CASE WHEN status = 'denied' THEN 1 ELSE 0 END), 0), \
+         COALESCE(SUM(CASE WHEN status = 'denied' AND NOT ({REPEATED_BY_ITS_CALL}) THEN 1 ELSE 0 END), 0), \
          COALESCE(AVG(duration_ms), 0.0), \
          COALESCE(MAX(duration_ms), 0) \
-         FROM audit_events {where_clause}"
+         FROM audit_events AS denial {where_clause}"
     );
 
     let param_refs = param_refs(&param_values);

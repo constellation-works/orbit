@@ -313,6 +313,7 @@ pub use repository::landed_diff::LandedDiffRepository;
 pub use repository::local_pull::LocalPullRepository;
 pub use repository::notice::NoticeRepository;
 pub use repository::plugin::PluginRepository;
+pub use repository::plugin_load_refusal::PluginLoadRefusalRepository;
 pub use repository::policy_def::PolicyDefRepository;
 pub use repository::provider_limit::ProviderLimitRepository;
 pub use repository::reliability::ReliabilityRepository;

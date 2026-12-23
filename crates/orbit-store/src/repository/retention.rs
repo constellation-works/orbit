@@ -37,6 +37,7 @@ use crate::contract::{
 use crate::driver::sqlite::codec::{stamp, unsigned};
 use crate::repository::audit::step::HELD_BY_PREPARED_STEP;
 use crate::repository::audit::{call_key, step};
+use crate::repository::plugin_load_refusal;
 use crate::store::{Snapshot, Tx};
 
 /// Rows read per blob-reference chunk. Each chunk is its own read, so a scan
@@ -165,6 +166,7 @@ impl<'a, 'tx> RetentionRepository<'a, Tx<'tx>> {
                 // A pruned row takes its call's steps and key claim with it.
                 step::delete_steps_of(self.conn, &pruned)?;
                 call_key::delete_claims_of(self.conn, &pruned)?;
+                plugin_load_refusal::delete_ended_before(self.conn, &cutoff)?;
                 Ok(pruned.len())
             }
             AuditRetentionTable::CallerReport => self

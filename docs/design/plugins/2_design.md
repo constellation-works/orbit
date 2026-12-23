@@ -2,7 +2,7 @@
 title: Plugins — Design
 owner: claude
 created_date: 2026-09-20
-updated_date: 2026-12-22
+updated_date: 2026-12-23
 last_validated: 2026-12-09
 status: Accepted
 feature: plugins
@@ -427,7 +427,7 @@ plugin that is not installed or lacks requested grants gets its tools registered
 **The recorded grant set is tamper-evident.** `orbit plugin enable` and an upgrading `--grant`
 write an integrity value over the authorized set to `~/.orbit/plugins/.grants/<ns>.json`. The
 loader refuses a row whose grants do not match it: no tools, a `doctor` finding, and a `denied`
-audit row per load pass. The value is
+audit row when the refusal begins (§4.4). The value is
 `sha256("orbit.plugin.grants.v1\n<ns>\n<enabled|disabled>\n<sorted grants>")` — a plain
 digest, not a MAC, because the child can read the whole global root. What bounds an attacker
 is the write boundary: `orbit_tools` makes no Orbit store writable and never `plugins/` (the
@@ -1280,8 +1280,14 @@ granting no ancestor of a denied path and granting each allowed sibling in its o
 
 ### 4.4 Audit and provenance
 
-- A plugin refused for mismatched grants is audited at load as `plugin.load` / `denied` with
-  the claimed grant set (§3).
+- A plugin whose record is refused at load (grants, install path or build record) is audited
+  as `plugin.load` / `denied` with the claimed grant set (§3). Only the load pass that first
+  meets a refusal writes the row. Later passes in any process add to its count and last-seen
+  time in `plugin_load_refusals`, whose `execution_id` names that row. Another plugin, check,
+  message or claim writes its own row at once. A pass that finds the plugin no longer refused
+  ends its refusals, so the same refusal returning later writes a new row. While a refusal
+  stands, the `plugin-load` row of `orbit doctor` warns, and through it `host_unhealthy` in
+  `orbit attention`. `orbit audit stats` lists refusals met in its window.
 - Every call goes through the audited dispatch with `ToolEntryPoint` plus
   `plugin: {name, version, manifest_digest}`, where `manifest_digest` is the SHA-256 of the
   `plugin.yaml` bytes loaded for that call.

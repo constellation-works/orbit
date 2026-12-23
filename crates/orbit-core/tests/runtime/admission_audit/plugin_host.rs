@@ -538,10 +538,122 @@ fn invalid_namespace_diagnostic_quotes_the_recorded_name_in_its_remove_command()
     );
 }
 
+/// A standing refusal is one audit row however many load passes meet it, with
+/// its span and count beside it. Another plugin, another reason, or the same
+/// reason after the plugin loaded again is a new row.
+fn a_standing_refusal_is_one_audit_row_and_counts_its_repeats() {
+    let temp =
+        tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).expect("tempdir");
+    let global_root = temp.path().join("global");
+    let orbit_dir = temp.path().join("repo/.orbit");
+    std::fs::create_dir_all(&orbit_dir).expect("create orbit dir");
+    let path = global_root.join("orbit.db");
+    let store = Store::open(&path).expect("open store");
+    for name in ["a", "b"] {
+        write_plugin(&plugin_install_path(&global_root, name, "1.0.0"), name, "");
+        record_authorized_grants(&global_root, name, true, &[]).expect("authorize fixture");
+        store
+            .write(|tx| tx.plugin().put(&record(&global_root, name)))
+            .expect("record the install");
+    }
+    let claim = |name: &str, grants: &[&str]| {
+        let mut row = record(&global_root, name);
+        row.grants = grants.iter().map(ToString::to_string).collect();
+        store
+            .write(|tx| tx.plugin().put(&row))
+            .expect("rewrite the plugin row");
+    };
+    // Each pass opens the store afresh, as another process does.
+    let load = || {
+        let store = Store::open(&path).expect("reopen store");
+        load_host_plugins(
+            &orbit_common::Env::capture(),
+            &global_root,
+            &orbit_dir,
+            &store,
+            &mut ToolRegistry::new(),
+            &std::collections::BTreeMap::new(),
+        );
+    };
+    let rows = || {
+        let mut rows = store
+            .read()
+            .and_then(|snapshot| {
+                snapshot.audit_event().list(&AuditEventFilter {
+                    status: Some(AuditEventStatus::Denied),
+                    ..Default::default()
+                })
+            })
+            .expect("read denied audit events");
+        rows.reverse();
+        rows
+    };
+    let refusals = || {
+        store
+            .read()
+            .and_then(|snapshot| snapshot.plugin_load_refusal().seen_since(None))
+            .expect("read refusals")
+    };
+
+    load();
+    assert!(rows().is_empty() && refusals().is_empty());
+
+    claim("a", &["fs"]);
+    for _ in 0..5 {
+        load();
+    }
+    let first = rows();
+    assert_eq!(first.len(), 1, "{first:?}");
+    let standing = refusals();
+    assert_eq!(standing.len(), 1, "{standing:?}");
+    assert_eq!(standing[0].execution_id, first[0].execution_id);
+    assert_eq!(standing[0].refused_loads, 5);
+    assert!(standing[0].first_seen_at < standing[0].last_seen_at);
+    assert_eq!(standing[0].ended_at, None);
+
+    // Another plugin, then another claim by the first.
+    claim("b", &["fs"]);
+    load();
+    assert_eq!(rows().len(), 2);
+    claim("a", &["fs", "network"]);
+    load();
+    assert_eq!(rows().len(), 3);
+    // Then another reason for the same claim.
+    std::fs::remove_file(global_root.join("plugins/.grants/a.json")).expect("drop the witness");
+    load();
+    load();
+    assert_eq!(rows().len(), 4);
+
+    // Loading again ends every refusal of `a` and leaves `b` standing.
+    record_authorized_grants(&global_root, "a", true, &[]).expect("authorize again");
+    claim("a", &[]);
+    load();
+    for refusal in refusals() {
+        assert_eq!(
+            refusal.ended_at.is_some(),
+            refusal.reason.plugin_name == "a",
+            "{refusal:?}"
+        );
+    }
+    claim("a", &["fs"]);
+    load();
+    let last = rows();
+    assert_eq!(last.len(), 5, "a refusal that returns is a new one");
+    assert_eq!(last[0], first[0], "an existing row is never rewritten");
+
+    // A prune drops what ended and keeps what stands.
+    store
+        .write(|tx| tx.audit_event().prune(&chrono::Utc::now()))
+        .expect("prune");
+    assert!(refusals().iter().all(|refusal| refusal.ended_at.is_none()));
+    assert_eq!(refusals().len(), 2);
+}
+
 // Related boundary scenarios share the isolated table fixture.
 crate::scenario_table!(
     a_tampered_manifest_claiming_another_plugins_namespace_cannot_displace_its_active_tool_scenarios,
     a_tampered_manifest_claiming_another_plugins_namespace_cannot_displace_its_active_tool,
+    a_standing_refusal_is_one_audit_row_and_counts_its_repeats,
     fs_write_covering_the_plugin_root_is_refused_at_registration,
     fs_write_traversal_to_a_protected_global_path_is_refused_at_registration,
     tampered_host_disabled_rows_are_never_loaded_by_inactive_job_owner,

@@ -2,8 +2,9 @@ use clap::Args;
 use orbit_core::Core;
 use orbit_core::app::audit::{
     AuditReservationState, AuditStep, AuditStepOutcome, Command, HeldAuditCall,
-    HeldAuditReservation, Outcome, exec,
+    HeldAuditReservation, Outcome, PluginLoadRefusal, exec,
 };
+use orbit_types::plugin::escape_terminal_control;
 use orbit_types::telemetry::AuditStats;
 use serde_json::{Value, json};
 
@@ -28,6 +29,7 @@ impl ExecuteCore for AuditStatsArgs {
             policy_denials,
             reservations,
             held_calls,
+            plugin_refusals,
         } = exec(
             core,
             Command::Stats {
@@ -40,7 +42,7 @@ impl ExecuteCore for AuditStatsArgs {
         };
 
         let text = format!(
-            "Total:             {}\nSuccess:           {}\nFailure:           {}\nDenied:            {}\nAvg duration (ms): {:.1}\nP95 duration (ms): {}\nMax duration (ms): {}\nCaller reports:    {} (not included above){}{}{}",
+            "Total:             {}\nSuccess:           {}\nFailure:           {}\nDenied:            {}\nAvg duration (ms): {:.1}\nP95 duration (ms): {}\nMax duration (ms): {}\nCaller reports:    {} (not included above){}{}{}{}",
             stats.total,
             stats.success_count,
             stats.failure_count,
@@ -52,10 +54,12 @@ impl ExecuteCore for AuditStatsArgs {
             denied_operations_section(&policy_denials.by_operation),
             reservations_section(&reservations),
             held_calls_section(&held_calls),
+            plugin_refusals_section(&plugin_refusals),
         );
         let mut doc = stats_to_json(&stats, &policy_denials.by_operation);
         doc["reservations"] = reservations_to_json(&reservations);
         doc["held_calls"] = held_calls_to_json(&held_calls);
+        doc["plugin_load_refusals"] = plugin_refusals_to_json(&plugin_refusals);
         Ok(Payload::detail(doc, text).into())
     }
 }
@@ -64,8 +68,8 @@ impl ExecuteCore for AuditStatsArgs {
 /// governed operation was refused in scope.
 ///
 /// Uses the dashboard's canonical capability/policy decisions, including v2
-/// policy events. Raw `Denied:` above retains every forensic audit row, so it
-/// also includes coordination/protocol refusals and duplicate entry-point rows.
+/// policy events. `Denied:` above also counts coordination and protocol
+/// refusals and refused plugin loads.
 fn denied_operations_section(denied_by_operation: &[(String, i64)]) -> String {
     use std::fmt::Write as _;
 
@@ -216,6 +220,57 @@ fn held_calls_section(held_calls: &[HeldAuditCall]) -> String {
         let _ = write!(section, "\n    {}", steps_text(&held.steps));
     }
     section
+}
+
+/// Plugins this host refused to load, or an empty string when none was. A
+/// refusal leaves one audit row however many processes met it; this is how
+/// many did, and for how long.
+fn plugin_refusals_section(refusals: &[PluginLoadRefusal]) -> String {
+    use std::fmt::Write as _;
+
+    let mut section = String::new();
+    if refusals.is_empty() {
+        return section;
+    }
+    let _ = write!(section, "\nRefused plugins:   {}", refusals.len());
+    for refusal in refusals {
+        let _ = write!(
+            section,
+            "\n  {}  {}  {} load(s) from {} to {}  {}\n    {}",
+            escape_terminal_control(&refusal.reason.plugin_name),
+            refusal.reason.check_name,
+            refusal.refused_loads,
+            refusal.first_seen_at.to_rfc3339(),
+            refusal.last_seen_at.to_rfc3339(),
+            if refusal.ended_at.is_some() {
+                "ended"
+            } else {
+                "standing"
+            },
+            refusal.reason.message,
+        );
+    }
+    section
+}
+
+fn plugin_refusals_to_json(refusals: &[PluginLoadRefusal]) -> Value {
+    Value::Array(
+        refusals
+            .iter()
+            .map(|refusal| {
+                json!({
+                    "plugin": refusal.reason.plugin_name,
+                    "check": refusal.reason.check_name,
+                    "message": refusal.reason.message,
+                    "execution_id": refusal.execution_id,
+                    "first_seen_at": refusal.first_seen_at,
+                    "last_seen_at": refusal.last_seen_at,
+                    "refused_loads": refusal.refused_loads,
+                    "ended_at": refusal.ended_at,
+                })
+            })
+            .collect(),
+    )
 }
 
 fn steps_to_json(steps: &[AuditStep]) -> Value {

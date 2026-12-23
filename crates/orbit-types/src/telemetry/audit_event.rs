@@ -262,9 +262,13 @@ impl AuditEvent {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct AuditStats {
+    /// Audit rows in scope.
     pub total: i64,
     pub success_count: i64,
     pub failure_count: i64,
+    /// Refusals in scope, a refused tool call counted once. Such a call can
+    /// leave two rows (the authorization decision and the call), so the three
+    /// counts can add up to less than `total`.
     pub denied_count: i64,
     pub avg_duration_ms: f64,
     pub p95_duration_ms: i64,

@@ -35,7 +35,7 @@ pub use orbit_runtime::audit::reservation::{
     AuditReservationState, AuditStepOutcome, HeldAuditCall, HeldAuditReservation,
 };
 pub use orbit_runtime::context::ActorIdentity;
-pub use orbit_store::contract::{AuditStep, CallerReport, V2AuditEventFilter};
+pub use orbit_store::contract::{AuditStep, CallerReport, PluginLoadRefusal, V2AuditEventFilter};
 pub use orbit_store::{
     AuditToolAggregate, AuditToolModelAggregate, InvocationInsertParams, InvocationQuery,
     InvocationRecord,
@@ -183,7 +183,7 @@ pub enum Outcome {
     Exported(Vec<AuditEvent>),
     /// Aggregate audit statistics and policy-denial counts.
     Stats {
-        /// Raw forensic event statistics.
+        /// Event statistics, a refused tool call counted once.
         stats: AuditStats,
         /// Canonical capability/policy denial counts.
         policy_denials: AuditPolicyDenialStats,
@@ -193,6 +193,9 @@ pub enum Outcome {
         /// Calls that completed while a step of theirs has no receipt,
         /// oldest first. Not narrowed by the window.
         held_calls: Vec<HeldAuditCall>,
+        /// Plugins refused at load that a load pass met in the window,
+        /// oldest first. Empty when a tool filter is set.
+        plugin_refusals: Vec<PluginLoadRefusal>,
     },
     /// Count of pruned audit rows.
     Pruned(usize),
@@ -303,6 +306,15 @@ impl App for AuditApp {
                     policy_denials,
                     reservations: rt.held_audit_reservations()?,
                     held_calls: rt.calls_held_by_unknown_steps()?,
+                    plugin_refusals: match tool {
+                        Some(_) => Vec::new(),
+                        None => rt
+                            .stores()
+                            .host_store()
+                            .read()?
+                            .plugin_load_refusal()
+                            .seen_since(since.as_ref())?,
+                    },
                 })
             })?,
             Command::Prune {
