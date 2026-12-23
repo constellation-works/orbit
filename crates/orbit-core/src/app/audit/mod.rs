@@ -51,6 +51,9 @@ pub use event::{
     audit_policy_denial_stats, list_audit_events, list_audit_events_by_ids,
     list_audit_events_filtered, list_audit_events_with_kind,
 };
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use summary::after_incident_scan_hook::with_change_after_incident_scan;
 
 /// The longest owner's note an audit row keeps.
 const OWNER_NOTE_MAX_BYTES: usize = 2000;

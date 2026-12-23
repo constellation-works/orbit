@@ -65,6 +65,7 @@ mod attention_provider;
 mod attention_wait;
 mod audit_commit_report;
 mod audit_owner_resolution;
+mod audit_summary_snapshot;
 #[path = "auto_task_job_step/mod.rs"]
 mod auto_task_job_steps;
 mod auto_task_update;
