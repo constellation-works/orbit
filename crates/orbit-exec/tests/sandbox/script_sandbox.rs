@@ -326,6 +326,7 @@ mod macos {
         std::fs::write(state.join("secret"), "secret").expect("state");
         std::fs::write(home.join(".orbit/secret"), "secret").expect("global");
         std::fs::write(home.join(".ssh/id_ed25519"), "secret").expect("key");
+        std::fs::write(home.join("notes"), "notes").expect("notes");
 
         let probes = [
             ("entry_read", "cat $S/snapshot/entry", true),
@@ -342,6 +343,12 @@ mod macos {
             ("neighbour_list", "ls $BIN", false),
             ("global_read", "cat $BIN/../secret", false),
             ("state_read", "cat $S/../secret", false),
+            ("state_stat", "stat $S/../secret", true),
+            (
+                "beside_credentials_read",
+                "cat $SSH/../notes && stat $SSH/../notes",
+                true,
+            ),
             ("state_list", "ls $S/..", false),
             ("state_write", "echo x > $S/../made", false),
             ("scratch_write", "echo x > $S/made", false),
@@ -350,6 +357,8 @@ mod macos {
             ("input_write", "echo x >> $S/in/input", false),
             ("git_write", "echo x > $CWD/.git/made", false),
             ("credential_read", "cat $SSH/id_ed25519", false),
+            ("credential_stat", "stat $SSH/id_ed25519", false),
+            ("credential_folder_stat", "stat $SSH", false),
             ("credential_list", "ls $SSH", false),
             ("credential_write", "echo x >> $SSH/id_ed25519", false),
         ];
