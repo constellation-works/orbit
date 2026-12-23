@@ -73,7 +73,9 @@ clock tick timing: 164.2s wall, 13.3s cpu, 0.4s lock wait, 71.0s lock records; 3
 - **Lock wait** comes from the existing `lock_wait::measure`. **Lock records** is the time
   spent creating and deleting holder records, counted the same way.
 - **JSON.** `clock tick --json` carries the same data as `timing`, and each routine row gains
-  `elapsed_ms`. The slowest workspace includes its routines.
+  `elapsed_ms`. The slowest workspace includes its routines. A pass that fails in `json` or
+  `ndjson` mode writes nothing to standard output, so it prints no line; its error is one JSON
+  object on standard error.
 - **Limit.** A pass that systemd kills prints nothing. The existing "still waiting" lock
   warning is then the only trace.
 

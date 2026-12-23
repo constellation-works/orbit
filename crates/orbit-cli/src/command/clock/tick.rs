@@ -16,6 +16,7 @@ use std::path::Path;
 
 use crate::command::{Block, CommandOut, Payload};
 use crate::output::common::render::emit_failure_line;
+use crate::output::common::sink::OutputMode;
 
 #[derive(Args)]
 #[command(
@@ -53,6 +54,7 @@ impl ClockTickArgs {
         root_override: Option<&Path>,
         workspace_selector: Option<&str>,
         env: &Env,
+        output_mode: OutputMode,
     ) -> CommandOut {
         let options = SweepOptions {
             dry_run: self.dry_run,
@@ -79,8 +81,8 @@ impl ClockTickArgs {
             Ok(outcome) => outcome,
             Err(error) => {
                 // A failed pass has no report to render, but still says where
-                // its time went.
-                emit_failure_line(&timer.timing(0).to_string());
+                // its time went to a human reader and the scheduler's log.
+                emit_failure_line(&timer.timing(0).to_string(), output_mode);
                 return Err(error);
             }
         };
