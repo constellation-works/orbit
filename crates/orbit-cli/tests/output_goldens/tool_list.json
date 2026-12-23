@@ -3966,7 +3966,7 @@
       },
       {
         "name": "note",
-        "description": "Status note.",
+        "description": "Status-change note; requires `status`. Otherwise use `comment`.",
         "param_type": "string",
         "required": false
       },
