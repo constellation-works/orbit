@@ -46,9 +46,9 @@ a re-sync from the template.
 
 An added line that names an item through an inline `crate::` path of three or more
 segments after `crate` (`crate::a::b::Item`) fails this gate on its own. The finding
-cites this repository's style guard, not an STD-12 rule, until the canon adopts one.
-It tells the author to import the item with `use`, or to reach a sibling module
-through `super::`. Exempt: a `use` item (including `pub use`), a `pub(in crate::…)`
+cites STD-12 R28, a SHOULD that the vendored checker leaves to review and this gate
+refuses on added lines. It tells the author to import the item with `use`, or to reach a
+sibling module through `super::`. Exempt: a `use` item (including `pub use`), a `pub(in crate::…)`
 restriction, a doc comment or other comment, an intra-doc link, a string literal,
 a path inside `macro_rules!` or a macro invocation (`path!(…)`), and a same-line
 comment `style-guard: inline-crate-path:` whose reason is at least two words.
@@ -403,8 +403,8 @@ def new_findings(base, head):
     return fresh
 
 
-# Cite this repository's style guard until the canon adopts the rule; then cite that STD-12 rule.
-INLINE_RULE = "style-guard"
+# STD-12 R28. The vendored checker leaves it to review; this gate refuses added lines.
+INLINE_RULE = "R28"
 # A single colon may sit between a JSON field or a type and the path
 # (`"gates":crate::…`, `value:crate::…`), with or without a space. `::` is a
 # path separator, so it does not open a new `crate::` root. `$` and `#` keep
@@ -586,7 +586,7 @@ def inline_message(path_text):
     return (
         f"inline `{path_text}` names an item; import it with `use`, "
         f"or reach a sibling module through `super::` "
-        f"(this repository's style guard)"
+        f"(STD-12 R28)"
     )
 
 

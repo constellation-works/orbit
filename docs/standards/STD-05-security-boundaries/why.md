@@ -67,6 +67,8 @@ Browsers omit `Origin` on same-origin `GET`, so only a `Host` check stops a read
 
 **R21.** *Candidate S5.* ORB-12767: the plugin loader never verified `manifest_digest`. Grants recorded by name applied to whatever `plugin.yaml` was on disk, and audit rows attested a digest that did not run. ORB-12803: plugin sync installed an unverified source identity and reported a mismatched pin as satisfied. Consent given to one set of bytes has to stop applying when the bytes change. Orbit now registers a plugin with a rewritten manifest as inactive, and its diagnostic names both digests.
 
+Binding the digest to the named file alone leaves the grant open to everything else that shapes the run. A user-writable interpreter or loader can be swapped behind an approved script, and a source re-read after verification can hand over different bytes from the ones checked. Either way, consent given to one set of bytes applies to another. Covering every execution-determining input, and running only what was verified, closes both. An interpreter in a location the user cannot write is trusted by location, so a system update does not invalidate every grant.
+
 **R22.** *Candidate S5.* A name is a key only if it is unique:
 - ORB-12804: colliding plugin definition names overwrote another plugin's seeded schedules.
 - ORB-12787: a plugin's skill directory was linked into the provider's skills directory without a namespace, so a plugin with no grants replaced Orbit's own skill for every workspace on the host.

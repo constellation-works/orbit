@@ -3,11 +3,11 @@ id: STD-01-cli-surface
 title: CLI surface — command grammar, inputs and effects, output modes, errors, help, and golden-tested public surfaces
 summary: Normative rules for any constellation CLI's user-facing surface — noun-verb grammar, honoring every input or rejecting it, read-only commands that never write, human vs `--json` output, stdout/stderr split, tables, color/TTY, errors and exit codes, help, goldens, deprecation, no internal IDs; adopt at a pinned version in every new CLI.
 tags: [standard, cli, errors, ux]
-version: 7
+version: 8
 status: active
 concern: "Does the command surface keep its contract with scripts and people: grammar, inputs, output modes, exit codes, help, and the stability of what callers depend on?"
 created_date: 2026-09-26
-updated_date: 2026-12-13
+updated_date: 2026-12-22
 last_validated: 2026-09-26
 related: [STD-02-architecture-and-errors, STD-03-concurrency-and-process-safety, STD-04-testing-and-verification, STD-05-security-boundaries]
 binds:
@@ -96,16 +96,18 @@ This standard is a directory. This file holds the binding text: the rules, where
 
 ### Help and public-surface stability
 
-- **R22.** Every command and every flag MUST have help text that says what it does. A flag's help states its default and its allowed values. A command whose use is not obvious SHOULD end its help with an `Examples:` section.
+- **R22.** Every command and every flag MUST have help text that says what it does. A flag and its help text MUST fit together on one line of at most 100 columns. The text says only what the flag does, its allowed values and its default, each once: a list of values that the parser adds is not repeated in the words. Where the allowed values alone do not fit, they are listed once under a heading of their own on the same page, and the flag's line names that heading. A longer explanation, such as what `auto` does when output is piped, belongs in the usage document. For example: `--format <FORMAT>  auto, table or json [default: $TOOL_FORMAT, else auto]`. A command whose use is not obvious SHOULD end its help with an `Examples:` section.
 - **R23.** User-facing text MUST NOT contain internal tracker identifiers (task, issue, friction, or decision-record numbers) or real record IDs. User-facing text means help, examples, error messages, output prose, and tool or MCP descriptions. Use placeholders such as `<id>` or `FYYYY-MM-NNN`. Code comments, commit messages, and design docs may cite tracker IDs.
 - **R24.** The public surface MUST be golden-tested. The rendered `--help` of every command and the machine output of representative commands are checked-in fixtures, compared byte for byte in CI. They are regenerated only through an explicit update switch, and the diff is reviewed in the PR. Fixtures MUST be captured from the surface as it ships: the built binary, or the fully assembled parser including anything grafted on at startup.
 - **R25.** Each command, flag, help string, environment variable and configuration key MUST be declared in exactly one place. The parser, `--help`, and every other surface (JSON schema, MCP or tool definition, generated docs) are derived from that declaration. No flag name, help string, environment variable name or configuration key is copied by hand into a second place. Each environment variable a program reads is one documented constant that states its meaning, its default and the flag it overrides, if any. The environment is read only through those constants, and the table of environment variables in the usage doc is generated from that list.
 - **R35.** Command names, flag names, accepted values, and config keys are public surface. Renaming or removing one, or changing what it means, is a breaking change. A removed or renamed flag or config key MUST stay accepted for at least one release, either as an alias of its replacement or as an ignored no-op. Each use prints a stderr warning that names it and its replacement, if there is one. After that release, it is rejected as a usage error (exit `2`) or a config load error naming the key. It is never silently ignored. The removal is recorded in the changelog.
 - **R36.** Help, schemas, tool definitions, and docs MUST advertise only commands, parameters, and values that a runtime path actually implements. A parameter that is advertised but not wired through to the code that should act on it is a defect, not a placeholder. Where a surface is derived from a declaration (R25), a test proves that each advertised operation, and each parameter, reaches its implementation. Minimum compliant form for a small CLI: clap derive, with every field read by the command body (an unused field shows up in review, or as dead code), and no hand-written help that names flags the parser lacks.
+- **R41.** A help page that lists more than seven commands MUST show every one of them under a short group heading, not in one flat list. This holds at every level, for a noun's page as for the root's. The groups follow what the reader is trying to do, in the order the work is done, and each holds at most seven commands; the shared `Setup` group (R42) is exempt from that limit. A heading SHOULD be a single word (`Find`, `Records`, `Upkeep`) and MUST NOT be a sentence. The parser's generated `help` entry is not counted. A page with seven commands or fewer stays flat. Machine output does not change.
+- **R42.** The setup commands that constellation CLIs share MUST look the same on every tool's main help page. They stand under the heading `Setup`, the first on the page, in this order: `init`, `update`, `config`, the tool's own setup commands, `completions`, `help`. Their descriptions, with `<Tool>` as the tool's name, are: for `init`, "Set up <Tool>: <what it creates>"; for `update`, "Install a <Tool> release and bring its files up to date"; for `config`, "Show or update <Tool> configuration"; for `completions`, "Print shell completions"; for `help`, the parser's own text. A tool leaves out what it does not have; this rule adds, renames and removes no command. `mcp`, and a command that only another program runs, are not setup commands. On a main page short enough to stay flat (R41), these commands come first, in the same order and with the same descriptions, without the heading.
 
 ## Applies to
 
-- `cli` — R1–R40 (every rule; R26 is phrased for clap and holds trivially for a parser without global arguments)
+- `cli` — R1–R42 (every rule; R26 is phrased for clap and holds trivially for a parser without global arguments)
 - `service` — R29, R30, R32, R36, R39, R40 (any write surface, read tool, id-emitting surface, error surface, or advertised schema, such as an HTTP API or an MCP tool, not only a CLI)
 
 ## Deviations

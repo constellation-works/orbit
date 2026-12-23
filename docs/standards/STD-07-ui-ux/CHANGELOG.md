@@ -29,3 +29,5 @@ Version history of [STD-07](STD-07.md). Adopting repos pin the `version:` in its
 - **Editorial (2026-11-29, version unchanged):** frontmatter `summary` double-quoted so the block parses as YAML; the words are unchanged.
 - **Editorial (2026-11-29, version unchanged):** lines that named the owner by name now say "the owner", so the canon names no person now that it is vendored into public repositories (canon design §14 step 8; chief, g-9, under canon-wording, ORB-30750).
 - **Editorial (2026-12-09, version unchanged):** Private host names replaced with their roles, so the canon names no private machine now that it is vendored into public repositories (ORB-34219).
+- **v21 (2026-12-19):** R49 (an action the operator is likely to take, or one whose omission costs them, stays in view; only optional, rare, harmless actions and extra information fold behind a disclosure) (scribe standard-48, FR-0208)
+- **v22 (2026-12-23):** adds R50 (a UI change is checked in the states it can affect, and a change to a shared style or state in the other elements that use it) (FR-0138, ORB-33319) (ORB-23686, ORB-23877, ORB-24194, ORB-24111, ORB-24113)
