@@ -912,6 +912,13 @@ spec:
       - Title: `Test Orbit's git_rebase recovery`; criteria: `Add regression
         coverage using a disposable repository.` This is about Orbit's own
         `git_rebase` tests; do not emit a holding finding for those references.
+
+    - **Auto-task definitions.** Writing or changing an auto-task definition,
+      including a named auto-task's prompt or template, is unavailable to the
+      implementation lane: `orbit.auto_task` is disallowed there. Hold such a
+      criterion as an operator handoff even when it names no tool: return a
+      `utility_warnings` object with `holds_promotion: true` that names the
+      criterion and the definition. Never recommend relaxing the disallow list.
     <!-- pilot-feasibility-rules:end -->
 
     - **Tool feasibility.** A criterion is infeasible when it needs a tool over
