@@ -81,6 +81,12 @@ struct ClaimedRetry<'a> {
     /// The host data root; empty keeps no completed-job log cache.
     data_root: PathBuf,
     waits: Mutex<Vec<Value>>,
+    /// Lose the policy read made just before the merge to the network.
+    lose_final_policy_read: bool,
+    /// The merge-method lookup ran, so the next policy read is that one.
+    merge_method_read: std::sync::atomic::AtomicBool,
+    /// The evidence of each recorded stop.
+    stops: Mutex<Vec<Value>>,
 }
 
 impl_test_host! { impl Dispatch for ClaimedRetry<'_> {} }
@@ -99,6 +105,26 @@ impl_test_host! {
                 )
                 .unwrap();
                 return Ok(json!({"landed_commit":self.context.candidate.candidate.commit}));
+            }
+            if operation == "pr.merge_capabilities" {
+                self.merge_method_read
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            if self.lose_final_policy_read
+                && self
+                    .merge_method_read
+                    .load(std::sync::atomic::Ordering::SeqCst)
+                && operation == "pr.required_checks"
+                && input["policy_rest_only"] == true
+            {
+                return Err(orbit_common::OrbitError::PrivateVcs(Box::new(
+                    orbit_common::PrivateVcsFailure {
+                        operation: operation.into(),
+                        class: orbit_common::PrivateVcsFailureClass::TransientObservation,
+                        message: "net/http: TLS handshake timeout".into(),
+                        read_throttle: None,
+                    },
+                )));
             }
             HostEnvironment::run_private_vcs_operation(self.inner, operation, input)
         }
@@ -137,6 +163,9 @@ impl_test_host! {
 
         fn record_handoff_landing(&self, update: &orbit_engine::HandoffLandingUpdate) -> Res<()> {
             locked(&self.steps).push(update.step.clone());
+            if matches!(update.step, orbit_engine::HandoffLandingStep::Stop { .. }) {
+                locked(&self.stops).push(serde_json::from_str(&update.evidence).unwrap());
+            }
             Ok(())
         }
 
@@ -532,12 +561,16 @@ fn claimed<'a>(fx: &Fixture, host: &'a DeliveryHost) -> ClaimedRetry<'a> {
             workspace_path: fx.repo.clone(),
             owed_hosted_checks: vec![],
             automatic_repair_spent: false,
+            automatic_retries_spent: false,
             operator_approved: false,
             owner_distributed_completion_done: false,
         },
         steps: Mutex::default(),
         data_root: PathBuf::new(),
         waits: Mutex::default(),
+        lose_final_policy_read: false,
+        merge_method_read: Default::default(),
+        stops: Mutex::default(),
     }
 }
 
@@ -584,6 +617,54 @@ fn first_dependency_failure_reruns_before_claimed_landing_repair() {
                     .any(|entry| entry.event == CI_RERUN_RESERVED_EVENT)
             );
             assert!(pr_auto_fix_attempts(&host.history(TASK_ID), "42").is_empty());
+        },
+    );
+}
+
+/// A rerun is an external write, so the run's own transport retry is ruled
+/// out; the lost read must still leave a waiting gate and no merge intent.
+#[test]
+fn a_final_base_read_lost_after_a_rerun_holds_behind_the_forge_gate() {
+    isolated(
+        "ci_rerun::a_final_base_read_lost_after_a_rerun_holds_behind_the_forge_gate",
+        |sandbox| {
+            let (fx, host, _) = fixture(sandbox);
+            let mut claimed = claimed(&fx, &host);
+            claimed.lose_final_policy_read = true;
+            let error = with_completion_clock(|| {
+                execute_deterministic_action(
+                    &claimed,
+                    "handoff_land",
+                    &json!({}),
+                    &json!({"handoff_id":"handoff-retry","task_id":TASK_ID,"run_id":RUN_ID,
+                        "max_wait_seconds":30,"poll_interval_seconds":5}),
+                    false,
+                    &HashMap::new(),
+                    None,
+                )
+            })
+            .expect_err("the lost read refuses the merge")
+            .to_string();
+            assert!(
+                error.contains("base policy could not be read again"),
+                "{error}"
+            );
+            assert_eq!(
+                fx.forge_lines("retry-sends"),
+                vec!["run rerun 700 --failed"]
+            );
+            assert_eq!(
+                locked(&claimed.steps).as_slice(),
+                [orbit_engine::HandoffLandingStep::Stop { repairable: false }],
+                "no merge intent was recorded"
+            );
+            let stops = locked(&claimed.stops);
+            assert_eq!(
+                stops[0]["waiting_gate"], "forge_observation_unavailable",
+                "{}",
+                stops[0]
+            );
+            assert!(!fx.forge.join("retry-merged").exists());
         },
     );
 }

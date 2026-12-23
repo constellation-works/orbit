@@ -21,7 +21,7 @@ mod base_guard;
 mod configured_gate;
 mod state;
 
-pub(in crate::executor::automation::vcs) use base_guard::confirm_merge_base;
+pub(in crate::executor::automation::vcs) use base_guard::{MergeBaseRefusal, confirm_merge_base};
 pub(in crate::executor::automation::vcs::delivery) use state::UNSETTLED_BLOCKED_POLLS;
 pub(in crate::executor::automation::vcs) use state::{
     BlockedCheckWait, UnreportedChecks, checked_pr_state, hold_for_owed_hosted_checks,
