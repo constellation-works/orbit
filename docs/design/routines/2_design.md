@@ -2,7 +2,7 @@
 title: Routines — Design
 owner: claude
 created_date: 2026-07-03
-updated_date: 2026-12-22
+updated_date: 2026-12-23
 last_validated: 2026-11-25
 status: Implemented
 feature: routines
@@ -972,8 +972,9 @@ compatibility alias remains a spelling of it, so an installed unit still invokin
 `orbit clock tick`. The retired `ship_sweep` routine and `orbit run ship-sweep` command are
 unrelated to it.
 
-**Approved in part, not built.** [Scheduler pass](./specs/scheduler-pass.md) defines how a pass is
-timed, puts cron routines first and defers other work one workspace at a time [ORB-40365].
+**Approved in part; slice 1 built.** [Scheduler pass](./specs/scheduler-pass.md) defines how a pass is
+timed, puts cron routines first and defers other work one workspace at a time [ORB-40365]. Its
+slice 1, the timing line on every pass, is built [ORB-40838]; slices 2 to 4 are not built yet.
 
 The shipped clock, delivery/state evaluation and replica-local exceptions are
 complete: [ORB-12237] consolidated the clock, [ORB-11330] and [ORB-11331]
@@ -1276,5 +1277,6 @@ owner. Delivery and state admission still require the consumer's owner machine.
 - [ORB-28185] kept workspace-scoped tick peer collision discovery observational and write-free.
 - [ORB-34938] added the `act_requested` state trigger and the seeded, disabled `act_council` routine.
 - [ORB-40365] proposes a timed, reordered scheduler pass that serves deferred workspaces first.
+- [ORB-40838] built slice 1 of that split: one timing line per scheduler pass.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
