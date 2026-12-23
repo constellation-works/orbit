@@ -974,3 +974,102 @@ fn audit_cli_lists_a_completed_call_held_by_an_unknown_effect_until_resolved() {
     let stats = fixture.json(&["audit", "stats", "--json"]);
     assert_eq!(stats["held_calls"], json!([]), "{stats}");
 }
+
+#[test]
+fn audit_cli_reports_on_an_older_host_store_name_the_migration() {
+    const TEST: &str = "audit_cli::audit_cli_reports_on_an_older_host_store_name_the_migration";
+    if run_in_child(TEST, |_| {}) {
+        return;
+    }
+    let fixture = Fixture::new();
+    let store = Connection::open(fixture.root.join("orbit.db")).unwrap();
+    let schema_objects = || -> Vec<String> {
+        store
+            .prepare(
+                "SELECT sql FROM sqlite_master WHERE sql IS NOT NULL
+                 UNION ALL SELECT key FROM schema_meta WHERE key LIKE 'migration.v%'
+                 ORDER BY 1",
+            )
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    };
+
+    // Behind only by a migration the audit queries do not need: still reported.
+    store
+        .execute(
+            "DELETE FROM schema_meta WHERE key = (SELECT max(key) FROM schema_meta
+             WHERE key LIKE 'migration.v%')",
+            [],
+        )
+        .unwrap();
+    for args in [&["audit", "list"][..], &["audit", "stats"]] {
+        let output = fixture.command(args).assert().success();
+        let stderr = String::from_utf8_lossy(&output.get_output().stderr);
+        assert!(stderr.contains("orbit migrate --confirm"), "{stderr}");
+    }
+
+    // The audit schema as release 0.61.1 left it, at version 113.
+    store
+        .execute_batch(
+            "DELETE FROM schema_meta
+                 WHERE key LIKE 'migration.v%' AND key >= 'migration.v0114';
+             DROP TABLE run_memory_pressure;
+             DROP TABLE audit_call_keys;
+             DROP TABLE audit_steps;
+             DROP TABLE task_bundle_generations;
+             DROP TABLE caller_reports;
+             DROP TABLE audit_reservations;
+             ALTER TABLE audit_events DROP COLUMN owner_finding;
+             ALTER TABLE audit_events DROP COLUMN owner_note;",
+        )
+        .unwrap();
+    let older = schema_objects();
+    let export = fixture.home.join("audit.jsonl");
+    for args in [
+        &["audit", "list"][..],
+        &["audit", "list", "--reported"],
+        &["audit", "show", "1"],
+        &["audit", "export", "--output", export.to_str().unwrap()],
+        &["audit", "stats"],
+    ] {
+        let output = fixture.command(args).assert().failure();
+        let stderr = String::from_utf8_lossy(&output.get_output().stderr);
+        assert!(!stderr.contains("no such"), "orbit {args:?}: {stderr}");
+        let refusal: Vec<&str> = stderr
+            .lines()
+            .filter(|line| !line.starts_with("warning:"))
+            .collect();
+        assert!(
+            matches!(refusal[..], [line] if line.contains("orbit migrate --confirm")),
+            "orbit {args:?}: {stderr}"
+        );
+        assert_eq!(schema_objects(), older, "orbit {args:?} migrated the store");
+    }
+
+    for args in [
+        &["audit", "list", "--json"][..],
+        &["audit", "stats", "--json"],
+    ] {
+        let output = fixture.command(args).assert().failure();
+        let stderr = String::from_utf8_lossy(&output.get_output().stderr);
+        let start = stderr.find('{').expect("JSON error");
+        let error: Value = serde_json::from_str(&stderr[start..]).unwrap();
+        let message = error["error"].as_str().unwrap();
+        assert!(
+            message.contains("orbit migrate --confirm") && !message.contains("no such"),
+            "orbit {args:?}: {stderr}"
+        );
+    }
+    assert_eq!(schema_objects(), older, "a report migrated the store");
+
+    fixture
+        .command(&["migrate", "--confirm"])
+        .assert()
+        .success();
+    for args in [&["audit", "list"][..], &["audit", "stats"]] {
+        fixture.command(args).assert().success();
+    }
+}
