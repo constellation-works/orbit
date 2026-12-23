@@ -20,6 +20,11 @@ use crate::attention_host_fleet::{Gate, HostFleet, StalledWorkspace, setup_flagg
 const CONFIG: &str =
     "[workflow]\ndefault_crew = \"sol\"\n\n[crews.sol]\nprovider = \"codex\"\nmodel = \"test\"\n";
 
+/// The read deadline of the stalled-workspace rows. It sits far above a granted
+/// read's worst case, so a granted read answers inside it even when its open is
+/// slow; the stalled read is held at its gate, so it still reaches the deadline.
+const STALLED_READ_DEADLINE: Duration = Duration::from_secs(2);
+
 /// A host whose `stalled` workspace holds its read at a gate, with a grant
 /// minted over `granted` while the gate is open.
 struct StalledGrant {
@@ -81,7 +86,7 @@ impl StalledGrant {
             &self.token,
             input,
             "1s",
-            Duration::from_millis(100),
+            STALLED_READ_DEADLINE,
         );
         set_released(&self.gate, true);
         outcome
@@ -541,13 +546,29 @@ fn a_stalled_ungranted_workspace_beside_a_granted_answer_is_denied() {
 }
 
 /// A granted workspace that stalls beside a granted one that answers is a
-/// timed-out read the wait keeps polling, not a refusal (ORB-41029).
+/// timed-out read the wait keeps polling, not a refusal (ORB-41029). The granted
+/// read answers, and the stalled one is named only in `degraded`.
 fn a_stalled_granted_workspace_beside_a_granted_answer_is_not_denied() {
     let grant = StalledGrant::new(&["granted", "slow"], "slow", &["granted", "slow"]);
     let outcome = grant
         .wait(json!({"since": grant.cursor, "workspace": ["ws_granted", "ws_slow"]}))
         .expect("a timed-out granted workspace must not be refused");
     assert_eq!(outcome.status, AttentionWaitStatus::TimedOut, "{outcome:?}");
+    let response = outcome.response.expect("a timed-out poll returns its read");
+    let echoed = response["filters"]["workspace"].as_array().unwrap();
+    assert_eq!(
+        echoed.len(),
+        1,
+        "only the granted workspace answered: {response}"
+    );
+    assert_eq!(echoed[0]["id"], "ws_granted", "{response}");
+    let degraded = response["degraded"].as_array().unwrap();
+    assert!(
+        degraded.iter().any(|entry| {
+            entry["scope"] == "workspace:ws_slow" && entry["code"] == "source_timeout"
+        }),
+        "the stalled workspace must be reported as source_timeout: {response}"
+    );
 }
 
 crate::scenario_table!(
