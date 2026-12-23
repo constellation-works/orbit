@@ -127,7 +127,7 @@ class GuardrailTests(unittest.TestCase):
         for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
                     "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
                     "NEXTEST_SHARDS", "NEXTEST_PARTITIONS", "GUARD_TEST_NICE_ATTEMPTED",
-                    "CI_SELF_TESTS", "CI_TEST_SCOPE", "CI_TEST_BASE",
+                    "CI_SELF_TESTS", "CI_TEST_SCOPE", "CI_TEST_BASE", "GITHUB_BASE_REF",
                     "RUSTC_WORKSPACE_WRAPPER", "ORBIT_COMMAND_EVIDENCE_DIR",
                     "ORBIT_COMMAND_EVIDENCE_INVOCATION"):
             self.env.pop(key, None)
@@ -591,6 +591,62 @@ done
                 self.assertEqual((self.guard_counts / "test-release-promotion.py.count")
                                  .read_text().splitlines(), ["call"])
                 self.assert_self_tests(True, mode=mode, changed=["docs/runbooks/RB-15-release.md"])
+
+    def test_only_a_promotion_pull_request_moves_the_release_diff_guards_off_main(self):
+        """A promoted release tag already passed on agent-main, so against main the two
+        diff guards would judge the whole release again. Every other pull request into
+        main, hotfixes included, keeps its base, and every other guard runs either way."""
+        self.prepare_ci()
+        promoting = ("check-source-style-diff.py", "check-removed-code-identifiers.py")
+        guards = [self.scripts / script_path(name)
+                  for name in (*promoting, "check-removed-dashboard-labels.py")]
+        for guard in guards:
+            self.write_executable(
+                guard, f'#!/bin/bash\nprintf "%s" "$CI_TEST_BASE" > "$GUARD_TEST_CALLS/{guard.name}"\n')
+        self.init_ci_git()
+
+        def commit(parent, message):
+            return self.git("commit-tree", f"{parent}^{{tree}}", "-p", parent, "-m", message).stdout.strip()
+
+        release = self.git("rev-parse", "HEAD").stdout.strip()
+        marked = commit(release, "marked, not released")
+        unreleased = commit(marked, "after the tags")
+        self.git("update-ref", "refs/remotes/origin/agent-main", unreleased)
+        main = commit(self.base, "previous promotion")
+        hotfix = commit(main, "hotfix")
+        self.git("tag", "-a", "v1.2.3", "-m", "release", release)
+        self.git("tag", "checkpoint", marked)
+        self.git("tag", "-a", "v1.2.4", "-m", "hotfix release", hotfix)
+
+        def run(mode, head, base_ref):
+            self.git("checkout", "-q", "--detach", head)
+            result = self.run_guard(
+                "ci-guardrails.sh", mode,
+                env_overrides={"CI_TEST_BASE": main, "CI_SELF_TESTS": "changed",
+                               "GITHUB_BASE_REF": base_ref})
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            bases = {guard.name: (self.guard_calls / guard.name).read_text() for guard in guards}
+            return bases, {call.name for call in self.guard_calls.iterdir()}, result.stdout
+
+        cases = (
+            ("release tag on agent-main", release, "main", True),
+            ("release tag, pull request into agent-main", release, "agent-main", False),
+            ("release tag, not a pull request", release, "", False),
+            ("untagged agent-main commit", unreleased, "main", False),
+            ("agent-main commit with another tag", marked, "main", False),
+            ("tagged hotfix off agent-main", hotfix, "main", False),
+        )
+        for mode in ("--guards-core", "--static"):
+            for name, head, base_ref, promoted in cases:
+                with self.subTest(mode=mode, case=name):
+                    bases, ran, output = run(mode, head, base_ref)
+                    expected = dict.fromkeys(bases, main)
+                    if promoted:
+                        expected.update(dict.fromkeys(promoting, head))
+                    self.assertEqual(bases, expected)
+                    self.assertEqual("promotes v1.2.3" in output, promoted, output)
+                    if promoted:
+                        self.assertEqual(ran, run(mode, head, "")[1])
 
     def test_fast_deleted_and_renamed_inputs_run_self_tests(self):
         self.prepare_ci()

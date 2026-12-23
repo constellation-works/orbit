@@ -800,6 +800,26 @@ if [[ "$static" == false && "$checks" == false ]]; then
   exclusive_lane_pid=$!
 fi
 
+# A promotion pull request into main (RELEASING.md step 10b) carries a release
+# tag's commit whose checks already passed on agent-main. Against main, the
+# source-style and removed-identifier guards would judge the whole release as
+# one new change, so they take that commit as their own base instead. Every
+# other pull request, hotfixes included, keeps CI_TEST_BASE. GitHub sets
+# GITHUB_BASE_REF only for pull requests, whose jobs check out the PR head with
+# full history and tags.
+diff_guard_base="${CI_TEST_BASE:-}"
+if [[ "$checks" == false && "${GITHUB_BASE_REF:-}" == main ]] &&
+  git merge-base --is-ancestor HEAD refs/remotes/origin/agent-main 2>/dev/null; then
+  release_tag_pattern='^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
+  while IFS= read -r tag; do
+    if [[ "$tag" =~ $release_tag_pattern ]]; then
+      diff_guard_base="$(git rev-parse --verify 'HEAD^{commit}')"
+      echo "ci-guardrails: this pull request into main promotes $tag; check-source-style-diff.py and check-removed-code-identifiers.py use base $diff_guard_base (the promoted commit), not main"
+      break
+    fi
+  done < <(git tag --points-at HEAD)
+fi
+
 if [[ "$checks" == false ]]; then
 guard_pool_started=$SECONDS
 (
@@ -860,12 +880,12 @@ guard_pool_started=$SECONDS
   run_guard "$repo_root/scripts/rust-style/check-rust-module-order.py"
   run_guard "$repo_root/scripts/architecture/check-too-many-arguments.py"
   run_guard "$repo_root/scripts/rust-style/check-rust-source-order.py" --check-baseline
-  run_guard "$repo_root/scripts/rust-style/check-source-style-diff.py"
+  CI_TEST_BASE="$diff_guard_base" run_guard "$repo_root/scripts/rust-style/check-source-style-diff.py"
   run_guard "$repo_root/scripts/architecture/check-architecture-map.py"
   run_guard "$repo_root/scripts/ci/check-workflow-yaml.py"
   run_guard "$repo_root/scripts/test-guards/check-test-shell-waits.py"
   run_guard "$repo_root/scripts/docs/check-removed-dashboard-labels.py"
-  run_guard "$repo_root/scripts/docs/check-removed-code-identifiers.py"
+  CI_TEST_BASE="$diff_guard_base" run_guard "$repo_root/scripts/docs/check-removed-code-identifiers.py"
   run_guard "$repo_root/scripts/test-guards/check-test-child-runners.py"
   run_guard "$repo_root/scripts/codeql/check-codeql-production-paths.py"
   run_guard "$repo_root/scripts/codeql/check-codeql-extension-schema.py"
