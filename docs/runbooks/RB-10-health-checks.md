@@ -44,11 +44,11 @@ Doctor opens the workspace write-free and upgrades no workspace layout before au
 
 ### If the workspace stores cannot open
 
-`orbit init` and `orbit workspace init` do not create the workspace stores. What `orbit doctor` does depends on why the open failed.
+`orbit init` creates the host store database (`~/.orbit/orbit.db`), and `orbit workspace init` creates the task registry (`~/.orbit/tasks/index.sqlite`). Either file can still be missing, for example on a host where neither command ran or after a file was removed. What `orbit doctor` does depends on why the open failed.
 
 | Store state | What `orbit doctor` does | Next step |
 |---|---|---|
-| Stores were never created | Reports a `runtime` error row and leaves the stores untouched | Run an ordinary command such as `orbit task list` once, then rerun `orbit doctor` |
+| A store file is missing (`orbit.db` or `tasks/index.sqlite`) | Reports a `runtime` error row and leaves the stores untouched | Run `orbit task list` once from writable storage to create the missing store, then rerun `orbit doctor` |
 | A supported store owes a migration, such as an older ledger | Runs every check, warns that a migration is pending and leaves the stores untouched | Run `orbit migrate --confirm` |
 | The task registry predates its ledger and lacks task action keys | Reports a `runtime` error row and leaves the stores untouched | Run `orbit migrate --confirm`, then rerun `orbit doctor` |
 | A store uses a schema newer than this binary supports | Fails with the store's own error; a read-only or writable open cannot migrate it | Upgrade the selected Orbit executable |
