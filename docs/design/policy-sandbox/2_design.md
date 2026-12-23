@@ -4,7 +4,7 @@ type: design
 title: "Policy & Sandboxing — Design"
 owner: claude
 created_date: 2026-04-26
-updated_date: 2026-12-18
+updated_date: 2026-12-22
 last_validated: 2026-11-25
 status: Draft
 feature: policy-sandbox
@@ -46,7 +46,7 @@ The shipped default expresses the versioned Orbit boundary as an ordered `.orbit
 2. **Normalization.** Trim, convert backslashes, strip leading `./`, reject absolute, `~`, and parent-traversal rules, then compile the narrow glob syntax to regex.
 3. **Deny injection.** Append `denyRead` to `read` as negated rules. Walk `denyModify` in order: ordinary entries append as negated rules, while `!<path>` entries are host exceptions. An exception is intersected with the selected profile, so an empty/read-only profile gains nothing and profile negative rules still narrow the result.
 
-Rules are text: a sandbox launch whose workspace root is not valid UTF-8 is refused.
+Rules are text: a sandbox launch is refused when its workspace root is not valid UTF-8 or contains `*` or `?`, which filesystem rules read as wildcards. Both checks apply to the root as given and to its real path, resolved through any links including a tail that does not exist yet. The refusal asks the operator to rename or move the folder. A profile's own rules keep their wildcards.
 
 The implicit `unrestricted` profile appears only when an activity omitted `fsProfile:` and the policy did not define `unrestricted`. A real profile with that name shadows the fallback.
 
