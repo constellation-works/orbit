@@ -447,6 +447,8 @@ fn an_unreadable_protection_or_rules_read_refuses_landing() {
                 &[
                     "required-check policy for 'agent-main' could not be read",
                     "refusing to land",
+                    // A server error is a lost read: completion may resume it.
+                    "completion_observation_unavailable",
                 ],
                 "protection 500",
             );
@@ -467,6 +469,8 @@ fn an_unreadable_protection_or_rules_read_refuses_landing() {
                 &[
                     "required-check policy for 'agent-main' could not be read",
                     "refusing to land",
+                    // A server error is a lost read: completion may resume it.
+                    "completion_observation_unavailable",
                 ],
                 "rules 500",
             );

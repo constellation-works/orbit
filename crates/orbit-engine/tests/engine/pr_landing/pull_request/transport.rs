@@ -42,6 +42,11 @@ const REQUIRED_READ: &str = "isRequired(pullRequestNumber";
 
 const MERGE_WRITE: &str = "pulls/42/merge";
 
+/// The first provider call of the verdict's required-check policy read.
+const POLICY_READ: &str = "rules/branches/agent-main";
+
+const REST_RATE_LIMIT: &str = "gh: API rate limit exceeded for user ID 270255973. (HTTP 403)";
+
 const INTENT: &str = "accepted-fixture:42";
 
 /// The intent id of the second merge request after one base-modified refusal.
@@ -327,6 +332,111 @@ fn owner_landing_re_polls_a_blocked_merge_state_after_required_checks_pass() {
                     "{evidence}"
                 );
             });
+        },
+    );
+}
+
+/// The verdict on a mergeable head reads the base's required-check policy. A
+/// read lost to the network or to quota says nothing about the candidate: it
+/// merges nothing and holds on the gate the owner sweep re-observes. A
+/// permission or not-found answer stops without that gate.
+#[test]
+fn a_lost_verdict_policy_read_holds_for_the_owner_sweep_and_a_refused_one_does_not() {
+    isolated(
+        "landing_transport::a_lost_verdict_policy_read_holds_for_the_owner_sweep_and_a_refused_one_does_not",
+        |sandbox| {
+            let gate_of = |host: &AcceptedLanding| {
+                let evidence = host
+                    .updates
+                    .lock()
+                    .unwrap()
+                    .last()
+                    .unwrap()
+                    .evidence
+                    .clone();
+                let LandingStopEvidence::OwnerRefusal(refusal) =
+                    LandingStopEvidence::parse(&evidence)
+                else {
+                    panic!("the stop records an owner landing refusal: {evidence}");
+                };
+                assert!(evidence.contains("required-check policy"), "{evidence}");
+                refusal.waiting_gate
+            };
+            let cleared = |host: &AcceptedLanding| {
+                orbit_engine::test_support::with_vcs_retry_wait(
+                    |_| {},
+                    || {
+                        orbit_engine::landing_wait_gate_cleared(
+                            host,
+                            &host.context,
+                            LandingWaitGate::ForgeObservationUnavailable,
+                        )
+                    },
+                )
+                .unwrap()
+            };
+
+            for (fault, backoffs) in [(TLS, &[20, 60][..]), (REST_RATE_LIMIT, &[][..])] {
+                in_fresh_row(sandbox, |row| {
+                    let (fx, host) = faulty_landing(row, POLICY_READ, fault, true);
+
+                    let (outcome, waits) = land(&host);
+
+                    let error = outcome.expect_err("an unread policy does not land");
+                    assert!(
+                        matches!(
+                            error,
+                            OrbitError::DeliveryRefused {
+                                refusal: DeliveryRefusal::ForgeObservationUnavailable,
+                                ..
+                            }
+                        ),
+                        "{fault}: {error}"
+                    );
+                    assert_eq!(waits, backoffs, "{fault}");
+                    assert_eq!(calls(&fx, POLICY_READ), backoffs.len() + 1, "{fault}");
+                    assert!(mutations(&fx).is_empty(), "{fault}: no merge");
+                    assert_eq!(
+                        steps(&host),
+                        [HandoffLandingStep::Stop { repairable: false }]
+                    );
+                    assert_eq!(
+                        gate_of(&host),
+                        Some(LandingWaitGate::ForgeObservationUnavailable)
+                    );
+                    assert!(!cleared(&host), "{fault}: the policy is still unread");
+
+                    fs::remove_file(fx.forge.join("fault-match")).unwrap();
+                    assert!(cleared(&host), "{fault}: the sweep wakes the landing");
+                    host.updates.lock().unwrap().clear();
+
+                    let (outcome, _) = land(&host);
+
+                    assert_eq!(outcome.expect("the read recovered")["phase"], "landed");
+                    assert_eq!(mutations(&fx), "merge\n");
+                });
+            }
+
+            for refusal in [
+                "gh: Not Found (HTTP 404)",
+                "gh: Resource not accessible by integration (HTTP 403)",
+            ] {
+                in_fresh_row(sandbox, |row| {
+                    let (fx, host) = faulty_landing(row, POLICY_READ, refusal, true);
+
+                    let (outcome, waits) = land(&host);
+
+                    outcome.expect_err("a refused policy read stops the landing");
+                    assert!(waits.is_empty(), "{refusal}: {waits:?}");
+                    assert_eq!(calls(&fx, POLICY_READ), 1, "{refusal}");
+                    assert!(mutations(&fx).is_empty(), "{refusal}: no merge");
+                    assert_eq!(
+                        steps(&host),
+                        [HandoffLandingStep::Stop { repairable: false }]
+                    );
+                    assert_eq!(gate_of(&host), None, "{refusal}: the sweep leaves it");
+                });
+            }
         },
     );
 }

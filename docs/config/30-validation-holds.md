@@ -155,6 +155,8 @@ The owner's landing also holds this way when GitHub rate-limits its failed-check
 
 If the task store stays locked while that stop is written, no stop or waiting gate is recorded, so the sweep cannot re-observe the forge. The dispatched attempt remains open until its job is terminal; the owner's landing outbox then opens the next attempt without the waiting-gate probe or retry backoff, and an operator can use **Retry landing** / `orbit task retry-handoff` to retry sooner.
 
+A landing is held this way too when its verdict cannot read the required-check evidence or the base's required-check policy: a transport failure or exhausted GitHub quota there is not a refusal of the candidate. A permission or not-found answer stops the landing with no waiting gate.
+
 ### `delivery_origin_unavailable`
 
 `worktree_setup` could not reach origin during pre-admission base fetch while every task being admitted was still in backlog, including a fetch-lock wait whose bounded origin probe confirms a transport outage. The run is held without changing those tasks; a later admission retries after origin recovers. If any task is already in progress, the outage follows ordinary run failure handling (or claim settlement for a claimed leaf) instead of a hold with no generic resume path.
