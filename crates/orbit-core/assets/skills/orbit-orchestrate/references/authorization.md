@@ -48,9 +48,9 @@ submit review-only, or use a local shadow store. See [tool-surface-routing.md](.
 `orbit run auto --approve-proposed` (MCP `approve_proposed: true`) separately
 (default-off) lets the drain approve qualifying `proposed` tasks into the
 backlog every pass, including ones filed mid-window. Use it only when promotion
-was authorized too. Not combinable with `--pull`. `no-auto-approve` keeps a
-task out of every automatic approval, the CI sweep's included; `no-drain` also
-opts it out of this drain's.
+was authorized too. Not combinable with `--pull`. `no-auto-approve` and
+`no-drain` each block every automatic promotion authority: this drain's approval
+and the CI sweep's admission. `no-drain` also keeps the task out of drains.
 
 `orbit run auto --auto-fix` separately (default-off) lets the drain repair
 failed required checks and merge conflicts on its PRs and hand back eligible
