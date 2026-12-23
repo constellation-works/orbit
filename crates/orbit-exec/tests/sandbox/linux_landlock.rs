@@ -942,7 +942,9 @@ fn a_wildcard_read_exclusion_beneath_a_symlink_loop_is_refused() {
         "expected InvalidInput for the symlink loop, got: {error:?}"
     );
     assert!(
-        error.to_string().contains("must exist and resolve canonically"),
+        error
+            .to_string()
+            .contains("must exist and resolve canonically"),
         "the error should preserve the canonicalization failure: {error}"
     );
 }
