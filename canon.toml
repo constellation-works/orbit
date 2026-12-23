@@ -96,6 +96,30 @@ kind = "waiver"
 scope = "policy YAML decoder split across units"
 
 [[adopt.deviation]]
+rule = "STD-02@21 §R58"
+decision = "docs/design/orbit-core/4_decisions.md"
+kind = "waiver"
+scope = "existing domain units' parent re-exports of child and descendant items, until restructured"
+
+[[adopt.deviation]]
+rule = "STD-02@21 §R59"
+decision = "docs/design/orbit-core/4_decisions.md"
+kind = "waiver"
+scope = "public free-function operations in existing domain units, until restructured"
+
+[[adopt.deviation]]
+rule = "STD-02@21 §R60"
+decision = "docs/design/orbit-core/4_decisions.md"
+kind = "waiver"
+scope = "existing domain units that keep or receive a universal host or context, until restructured"
+
+[[adopt.deviation]]
+rule = "STD-02@21 §R61"
+decision = "docs/design/orbit-core/4_decisions.md"
+kind = "waiver"
+scope = "existing split units without a checked per-subdomain import table, until restructured"
+
+[[adopt.deviation]]
 rule = "STD-02@14 §R10"
 decision = "docs/design/github-app-auth/4_decisions.md"
 kind = "waiver"
