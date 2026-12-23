@@ -35,17 +35,18 @@ pub mod test_process;
 
 pub use env::Env;
 pub use error::{
-    ArtifactOrigin, ArtifactOriginMode, BoundWorkspace, BoundWorkspaceRemedy, CandidateAbsorbed,
-    ClaimRefusalKind, ConflictedFile, DecisionRefusalCode, DependencyNotDelivered,
-    ForceOverridableKind, ForceOverridableRefusal, ForgePushHoldFailure, GithubCoreQuotaHold,
-    HostRegistryCode, JSON_RPC_INVALID_PARAMS_CODE, LOCK_BUSY_ERROR_CODE, McpErrorSurface,
-    NotFoundKind, NoticeRefusalCode, OUTCOME_UNKNOWN_ERROR_CODE, OrbitError, PrivateVcsFailure,
-    PrivateVcsFailureClass, ProviderReadThrottle, REQUEUE_REASON_REQUIRED_MESSAGE,
-    RecoverableVcsConflict, RemoteToolCode, ResidentCheckpointRefused, RunBindingRefusalCode,
-    SourceRepairAuthorityRefusal, SourceRepairReaderText, SourceRepairRunStateRefusal,
-    SqliteContention, StorageLayer, TaskPilotRefusalCode, UnknownWorkspaceSelector,
-    UpgradeAdmissionRefusal, UpgradeAdmissionRefusalKind, WorkflowEvidenceUnavailable,
-    WorkspaceClaimHeld, is_lock_busy_message, source_repair_reader_text,
+    ArtifactOrigin, ArtifactOriginMode, ArtifactPayloadFault, BoundWorkspace, BoundWorkspaceRemedy,
+    CandidateAbsorbed, ClaimRefusalKind, ConflictedFile, DecisionRefusalCode,
+    DependencyNotDelivered, ForceOverridableKind, ForceOverridableRefusal, ForgePushHoldFailure,
+    GithubCoreQuotaHold, HostRegistryCode, JSON_RPC_INVALID_PARAMS_CODE, LOCK_BUSY_ERROR_CODE,
+    McpErrorSurface, NotFoundKind, NoticeRefusalCode, OUTCOME_UNKNOWN_ERROR_CODE, OrbitError,
+    PrivateVcsFailure, PrivateVcsFailureClass, ProviderReadThrottle,
+    REQUEUE_REASON_REQUIRED_MESSAGE, RecoverableVcsConflict, RemoteToolCode,
+    ResidentCheckpointRefused, RunBindingRefusalCode, SourceRepairAuthorityRefusal,
+    SourceRepairReaderText, SourceRepairRunStateRefusal, SqliteContention, StorageLayer,
+    TaskPilotRefusalCode, UnknownWorkspaceSelector, UpgradeAdmissionRefusal,
+    UpgradeAdmissionRefusalKind, WorkflowEvidenceUnavailable, WorkspaceClaimHeld,
+    is_lock_busy_message, source_repair_reader_text,
 };
 pub use model::pricing::derive_cost_usd;
 pub use tracing;

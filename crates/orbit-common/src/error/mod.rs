@@ -14,12 +14,12 @@ pub use classification::{
     is_lock_busy_message,
 };
 pub use kinds::{
-    ArtifactOrigin, ArtifactOriginMode, BoundWorkspace, BoundWorkspaceRemedy, CandidateAbsorbed,
-    ClaimRefusalKind, ConflictedFile, DecisionRefusalCode, DependencyNotDelivered,
-    ForceOverridableKind, ForceOverridableRefusal, ForgePushHoldFailure, FrictionNotLocal,
-    GithubCoreQuotaHold, HostRegistryCode, NotFoundKind, NoticeRefusalCode, PrivateVcsFailure,
-    PrivateVcsFailureClass, ProviderReadThrottle, RecoverableVcsConflict, RemoteToolCode,
-    ResidentCheckpointRefused, RunBindingRefusalCode, SourceRepairAuthorityRefusal,
+    ArtifactOrigin, ArtifactOriginMode, ArtifactPayloadFault, BoundWorkspace, BoundWorkspaceRemedy,
+    CandidateAbsorbed, ClaimRefusalKind, ConflictedFile, DecisionRefusalCode,
+    DependencyNotDelivered, ForceOverridableKind, ForceOverridableRefusal, ForgePushHoldFailure,
+    FrictionNotLocal, GithubCoreQuotaHold, HostRegistryCode, NotFoundKind, NoticeRefusalCode,
+    PrivateVcsFailure, PrivateVcsFailureClass, ProviderReadThrottle, RecoverableVcsConflict,
+    RemoteToolCode, ResidentCheckpointRefused, RunBindingRefusalCode, SourceRepairAuthorityRefusal,
     SourceRepairRunStateRefusal, SqliteContention, StorageLayer, TaskPilotRefusalCode,
     UnknownWorkspaceSelector, UpgradeAdmissionRefusal, UpgradeAdmissionRefusalKind,
     WorkflowEvidenceUnavailable, WorkspaceClaimHeld,
