@@ -20,6 +20,74 @@ use crate::attention_host_fleet::{Gate, HostFleet, StalledWorkspace, setup_flagg
 const CONFIG: &str =
     "[workflow]\ndefault_crew = \"sol\"\n\n[crews.sol]\nprovider = \"codex\"\nmodel = \"test\"\n";
 
+/// A host whose `stalled` workspace holds its read at a gate, with a grant
+/// minted over `granted` while the gate is open.
+struct StalledGrant {
+    _root: tempfile::TempDir,
+    runtime: Run,
+    gate: Gate,
+    token: String,
+    cursor: String,
+}
+
+impl StalledGrant {
+    fn new(names: &[&str], stalled: &str, granted: &[&str]) -> Self {
+        let (root, home) = setup_flagged_home();
+        let gate = Gate::default();
+        set_released(&gate, true);
+        let catalog = Arc::new(HostFleet {
+            targets: names
+                .iter()
+                .map(|name| FederatedWorkspaceTarget {
+                    workspace_id: format!("ws_{name}"),
+                    name: (*name).into(),
+                    repo_root: root.path().join("repo"),
+                })
+                .collect(),
+            runtime: home.clone(),
+            cost_ms: AtomicU64::new(0),
+            stalled: Some(StalledWorkspace {
+                selector: format!("ws_{stalled}"),
+                gate: Arc::clone(&gate),
+            }),
+            stalled_doctor: None,
+            fail_selector: None,
+        });
+        let runtime = orbit_core::runtime::with_workspace_catalog(home, catalog);
+        let workspaces: Vec<String> = granted.iter().map(|name| format!("ws_{name}")).collect();
+        let minted = attention(
+            &runtime,
+            json!({"wait_grant": true, "workspace": workspaces}),
+            session(&[McpCapability::Agent]),
+        )
+        .unwrap();
+        Self {
+            _root: root,
+            runtime,
+            gate,
+            token: minted["wait_grant"]["token"].as_str().unwrap().to_owned(),
+            cursor: minted["cursor"]["next"].as_str().unwrap().to_owned(),
+        }
+    }
+
+    /// One wait over `input`, with the stalled read held for its whole length.
+    fn wait(
+        &self,
+        input: Value,
+    ) -> Result<orbit_core::app::attention::AttentionWaitOutcome, OrbitError> {
+        set_released(&self.gate, false);
+        let outcome = wait_with_workspace_timeout_for_test(
+            &core_for_command(self.runtime.clone()),
+            &self.token,
+            input,
+            "1s",
+            Duration::from_millis(100),
+        );
+        set_released(&self.gate, true);
+        outcome
+    }
+}
+
 fn session(capabilities: &[McpCapability]) -> ToolSessionContext {
     ToolSessionContext {
         effective_capabilities: capabilities.iter().copied().collect(),
@@ -459,6 +527,29 @@ fn a_timed_out_workspace_read_is_retried_not_denied() {
     )));
 }
 
+/// An omitted-selector wait reads the whole host. The granted workspace
+/// answers while the ungranted one stalls past the read timeout, so the
+/// stalled workspace is named only in `degraded`: the wait must refuse that
+/// poll, not return it (ORB-41029).
+fn a_stalled_ungranted_workspace_beside_a_granted_answer_is_denied() {
+    let grant = StalledGrant::new(&["granted", "ungranted"], "ungranted", &["granted"]);
+    let outcome = grant.wait(json!({"since": grant.cursor}));
+    assert!(
+        matches!(&outcome, Err(OrbitError::CapabilityDenied(_))),
+        "a stalled workspace outside the grant must be refused: {outcome:?}"
+    );
+}
+
+/// A granted workspace that stalls beside a granted one that answers is a
+/// timed-out read the wait keeps polling, not a refusal (ORB-41029).
+fn a_stalled_granted_workspace_beside_a_granted_answer_is_not_denied() {
+    let grant = StalledGrant::new(&["granted", "slow"], "slow", &["granted", "slow"]);
+    let outcome = grant
+        .wait(json!({"since": grant.cursor, "workspace": ["ws_granted", "ws_slow"]}))
+        .expect("a timed-out granted workspace must not be refused");
+    assert_eq!(outcome.status, AttentionWaitStatus::TimedOut, "{outcome:?}");
+}
+
 crate::scenario_table!(
     attention_wait,
     shell_without_a_session_grant_is_refused,
@@ -468,4 +559,6 @@ crate::scenario_table!(
     expired_grants_are_still_pruned_and_refused,
     concurrent_mints_all_succeed,
     a_timed_out_workspace_read_is_retried_not_denied,
+    a_stalled_ungranted_workspace_beside_a_granted_answer_is_denied,
+    a_stalled_granted_workspace_beside_a_granted_answer_is_not_denied,
 );
