@@ -16,10 +16,10 @@
 //!   plugin backend is confined by.
 //!
 //! The cases: a leaf worker writing its managed worktree, a write deny nested
-//! below a re-allow, a reviewer with no source writes, a plugin backend, the provider credential carve-out, and a
-//! global runtime store redirected by a symlink. A redirected store compiles
-//! to its target on both platforms: that is why the runtime resolver must
-//! drop one before compiling.
+//! below a re-allow, a reviewer with no source writes, a plugin backend, the
+//! provider credential carve-out, and a global runtime store redirected by a
+//! symlink. A redirected store compiles to its target on both platforms: that
+//! is why the runtime resolver must drop one before compiling.
 //!
 //! More cases render the install-time plugin build profile, one per phase
 //! (`plugin_build_fetch`, `plugin_build_offline`), through
