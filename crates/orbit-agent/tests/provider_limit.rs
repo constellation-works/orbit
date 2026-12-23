@@ -691,3 +691,64 @@ fn muse_usage_windows_use_last_allowance_and_keep_valid_partial_windows() {
         readings
     );
 }
+
+#[test]
+fn claude_usage_snapshot_completeness_tracks_unified_windows() {
+    use serde_json::json;
+    let now = Utc.with_ymd_and_hms(2026, 12, 23, 0, 39, 0).unwrap();
+    let check = |info: serde_json::Value| {
+        let frame = json!({"type": "rate_limit_event", "rate_limit_info": info}).to_string();
+        provider_usage_snapshot(Provider::Claude, frame.as_bytes(), None, now)
+    };
+
+    let complete = check(json!({
+        "status": "allowed",
+        "rateLimitType": "seven_day",
+        "unifiedWindows": {
+            "five_hour": {"utilization": 0.1, "resetsAt": 1_798_000_000},
+            "seven_day": {"utilization": 0.12, "resetsAt": 1_798_207_200},
+        }
+    }));
+    assert!(complete.complete);
+    assert_eq!(complete.observations.len(), 2);
+
+    let limiting_only = check(json!({
+        "status": "allowed",
+        "rateLimitType": "seven_day",
+        "utilization": 0.12,
+        "resetsAt": 1_798_207_200,
+    }));
+    assert!(!limiting_only.complete);
+    assert_eq!(limiting_only.observations.len(), 1);
+
+    let empty_unified = check(json!({
+        "status": "allowed",
+        "rateLimitType": "seven_day",
+        "utilization": 0.12,
+        "unifiedWindows": {},
+    }));
+    assert!(!empty_unified.complete);
+    assert_eq!(empty_unified.observations.len(), 1);
+
+    let unreadable_entry = check(json!({
+        "status": "allowed",
+        "rateLimitType": "five_hour",
+        "unifiedWindows": {
+            "five_hour": {"utilization": 0.1, "resetsAt": 1_798_000_000},
+            "seven_day": {"resetsAt": 1_798_207_200},
+        }
+    }));
+    assert!(!unreadable_entry.complete);
+    assert_eq!(unreadable_entry.observations.len(), 1);
+
+    let unreadable_absent_limiting = check(json!({
+        "status": "allowed",
+        "rateLimitType": "seven_day_opus",
+        "unifiedWindows": {
+            "five_hour": {"utilization": 0.1, "resetsAt": 1_798_000_000},
+            "seven_day": {"utilization": 0.12, "resetsAt": 1_798_207_200},
+        }
+    }));
+    assert!(!unreadable_absent_limiting.complete);
+    assert_eq!(unreadable_absent_limiting.observations.len(), 2);
+}

@@ -335,11 +335,12 @@ fn record_usage_snapshot(
         observation.crew = crew.map(str::to_string);
         observation.account = account.map(str::to_string);
     }
-    // [ORB-25967] agy's `/usage` reports every window of the account, so a
-    // window or scope it no longer reports is gone, not merely unchanged.
-    // [ORB-26000] Only when every known bucket was readable: a still-present
-    // bucket with an unreadable field keeps its previous reading.
-    if provider == Provider::Antigravity && complete {
+    // [ORB-25967] When a provider reports every window of the account (agy's
+    // `/usage` or Claude's `unifiedWindows`), a window or scope it no longer
+    // reports is gone, not merely unchanged.
+    // [ORB-26000] Only when every reported entry was readable: a still-present
+    // window with an unreadable field keeps its previous reading.
+    if complete {
         if let Err(error) = host.record_provider_usage_reading(&observations) {
             tracing::warn!(
                 provider = provider.as_str(),

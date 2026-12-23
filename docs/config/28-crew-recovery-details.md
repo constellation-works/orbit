@@ -149,6 +149,10 @@ stream-json --verbose --include-partial-messages`, and the runner drops its redu
 
 - Each `unifiedWindows` entry (`five_hour`, `seven_day`, …) is recorded, plus the
   currently limiting window if absent there.
+- A non-empty `unifiedWindows` snapshot in which every entry (and any top-level
+  limiting window absent from it) parses cleanly replaces that account's earlier
+  `event` readings, removing windows it no longer reports. An event with only the
+  limiting window, or with an unreadable entry, removes nothing.
 - `seven_day_opus` and `seven_day_sonnet` carry their model.
 - An overage window is recorded with `gating` off.
 

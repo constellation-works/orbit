@@ -385,6 +385,7 @@ certifies the repaired head as both the original head and publication lease.
 - `a_codex_run_records_the_window_its_own_rollout_reports`
 - `a_claude_stream_records_both_windows_and_projects_as_its_result_alone`
 - `a_claude_rate_limit_event_marks_rejected_and_overage_windows`
+- `a_claude_unified_windows_event_replaces_earlier_event_readings_only_when_complete`
 
 ### `recovery_evidence::recovery_evidence_contracts_1`
 
