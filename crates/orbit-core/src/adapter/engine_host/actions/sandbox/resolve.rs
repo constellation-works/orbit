@@ -2,7 +2,7 @@ use orbit_common::Env;
 #[cfg(target_os = "macos")]
 use orbit_common::fs::physical::canonicalize_existing_prefix;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-use orbit_common::fs::physical::physical_with_missing_tail;
+use orbit_common::fs::physical::{physical_with_missing_tail, refuse_unnameable_root};
 use orbit_engine::{DispatchError, ResolvedSandbox};
 use orbit_types::policy::{ResolvedFsProfile, UNRESTRICTED_FS_PROFILE, WorkspaceWriteScope};
 use orbit_types::workflow::ExecutorSandboxKind;
@@ -88,6 +88,13 @@ fn resolve_executor_sandbox_on_with_env(
         return Err(DispatchError::CliInvocationPermanent(
             sandbox_unavailable_message(provider, kind, host_os),
         ));
+    }
+    // The cache grant, the recovery deny and the mask below are all built from
+    // the global root. `off` builds no rules.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    if kind != ExecutorSandboxKind::Off {
+        refuse_unnameable_root("global Orbit folder", &runtime.base().paths().global_dir)
+            .map_err(|error| DispatchError::CliInvocationPermanent(error.to_string()))?;
     }
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     let recovery_checkout =
@@ -450,24 +457,7 @@ pub(super) fn resolve_fs_profile_absolute(
         .effective_profile(profile_name)?;
     let given = workspace_override.unwrap_or(&runtime.paths().repo_root);
     let workspace_root = physical_with_missing_tail(given);
-    // Rules are text and read `*` and `?` as wildcards, so a root that text
-    // cannot name exactly, or whose own path holds a wildcard, gets none. The
-    // path as given and the real path both count. Rules that a profile writes
-    // keep their wildcards.
-    for root in [given, workspace_root.as_path()] {
-        let Some(text) = root.to_str() else {
-            return Err(orbit_common::OrbitError::PolicyDenied(format!(
-                "workspace root `{}` is not valid UTF-8, so no filesystem rule can name it",
-                root.display()
-            )));
-        };
-        if text.contains(['*', '?']) {
-            return Err(orbit_common::OrbitError::PolicyDenied(format!(
-                "workspace root `{text}` contains `*` or `?`, which filesystem rules read as \
-                 wildcards; rename or move the folder"
-            )));
-        }
-    }
+    refuse_unnameable_root("workspace root", given)?;
     let workspace_str = workspace_root.to_string_lossy().into_owned();
 
     let profile = ResolvedFsProfile {

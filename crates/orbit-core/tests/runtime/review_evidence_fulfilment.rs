@@ -1254,6 +1254,48 @@ fn an_admitted_codeql_script_without_the_executable_bit_is_refused_before_spawn(
     assert_still_held(&fixture, "non-executable codeql script");
 }
 
+/// The CodeQL sandbox may write its evidence checkout only, so a checkout whose
+/// path holds a rule wildcard is refused before anything is created there.
+#[test]
+fn an_evidence_checkout_must_be_nameable_by_rules() {
+    if !super::dispatch_admission::isolated(
+        "review_evidence_fulfilment::an_evidence_checkout_must_be_nameable_by_rules",
+    ) {
+        return;
+    }
+    let probe = orbit_exec::probe_bwrap();
+    if !probe.available {
+        orbit_exec::report_bwrap_deferral(
+            "an_evidence_checkout_must_be_nameable_by_rules",
+            &probe.detail,
+        );
+        return;
+    }
+    let (fixture, _hold) = held(Stub::Clean, CODEQL);
+    configure_job(&fixture, 1, None);
+    let star = fixture._root.path().join("star*");
+    std::fs::create_dir(&star).unwrap();
+    let checkouts = fixture
+        .runtime
+        .base()
+        .paths()
+        .state_dir
+        .join("recovery-checkouts");
+    std::os::unix::fs::symlink(&star, &checkouts).unwrap();
+    let (_, output) = fulfil_once(&fixture);
+    assert_eq!(output["fulfilled"], false, "{output}");
+    let detail = output["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("CodeQL evidence checkout")
+            && detail.contains("read as wildcards")
+            && detail.contains("rename or move the folder"),
+        "{detail}"
+    );
+    assert_eq!(std::fs::read_dir(&star).unwrap().count(), 0, "{output}");
+    assert!(stub_runs(&fixture).is_empty(), "the script never ran");
+    assert_still_held(&fixture, "a checkout no rule can name");
+}
+
 /// Like [`held`], but the candidate commits the stub without the executable
 /// bit, as a `curl -o` download saved at 100644 would.
 fn held_non_executable(stub: Stub, command: &str) -> (Fixture, ReviewEvidenceHold) {
