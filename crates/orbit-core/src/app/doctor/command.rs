@@ -165,6 +165,9 @@ pub(crate) const WORKSPACE_PROBES: &[DoctorProbe] = &[
     DoctorProbe::one("tracked-orbit-files", |probe| {
         doctor_check_tracked_orbit_files(probe.runtime.base())
     }),
+    DoctorProbe::one("plugin-load", |probe| {
+        doctor_check_plugin_load(probe.runtime.host())
+    }),
     DoctorProbe::one("plugin-builds", |probe| {
         doctor_check_plugin_builds(probe.runtime.host())
     }),

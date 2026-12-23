@@ -92,7 +92,7 @@ pub fn audit_denials_by_operation(
 }
 
 /// Shared policy-denial population for the dashboard and audit CLI.
-/// Raw `AuditStats::denied_count` remains the forensic row count.
+/// `AuditStats::denied_count` also counts coordination and protocol refusals.
 pub fn audit_policy_denial_stats(
     rt: &Stored,
     since: Option<&DateTime<Utc>>,

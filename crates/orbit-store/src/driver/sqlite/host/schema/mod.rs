@@ -47,6 +47,7 @@ mod learnings_index;
 mod lease_notices;
 mod notices;
 mod operation_grants;
+mod plugin_load_refusal;
 mod plugins;
 mod provider_account_limit_observations;
 mod provider_crew_outages;
@@ -1083,6 +1084,12 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         name: "run_memory_pressure",
         compat: MigrationCompatibility::Additive,
         apply: run_memory_pressure::apply_run_memory_pressure,
+    },
+    Migration {
+        version: 122,
+        name: "plugin_load_refusals",
+        compat: MigrationCompatibility::Additive,
+        apply: plugin_load_refusal::apply_plugin_load_refusals,
     },
 ];
 
