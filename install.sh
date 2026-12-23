@@ -6,6 +6,11 @@ REPO="${ORBIT_INSTALL_REPO:-constellation-works/orbit}"
 BINARY_NAME="orbit"
 CHECKSUM_FILE="orbit-checksums.txt"
 CHECKSUM_SIGNATURE_FILE="orbit-checksums.txt.sig"
+# Holds the release's own version and a newline. The signed checksum list names
+# it, which ties the list to one release.
+VERSION_FILE="orbit-version.txt"
+# The newest release whose checksum list does not name VERSION_FILE.
+LAST_UNNAMED_VERSION="0.62.0"
 INSTALL_DIR="${ORBIT_INSTALL_DIR:-$HOME/.orbit/bin}"
 
 log() {
@@ -25,9 +30,27 @@ need_cmd() {
   command -v "$1" >/dev/null 2>&1 || fail "required command not found: $1"
 }
 
+# Print where a redirect from the https address $1 leads, read from the response
+# headers wget saved in $2. Anything but https is refused.
+https_redirect() {
+  next="$(awk 'tolower($1) == "location:" { next_url = $2 } END { print next_url }' "$2" | tr -d '\r')"
+  case "$next" in
+    [Hh][Tt][Tt][Pp][Ss]://*) printf '%s\n' "$next" ;;
+    //*) printf 'https:%s\n' "$next" ;;
+    /*) printf '%s%s\n' "$(printf '%s\n' "$1" | awk -F/ '{ print $1 "//" $3 }')" "$next" ;;
+    *) fail "refusing a redirect from https to ${next:-an unnamed address}" ;;
+  esac
+}
+
 download() (
   url="$1"
   destination="$2"
+
+  # A download that starts on https may only be redirected to https.
+  case "$url" in
+    [Hh][Tt][Tt][Pp][Ss]://*) https_only=true ;;
+    *) https_only=false ;;
+  esac
 
   if command -v curl >/dev/null 2>&1; then
     downloader=curl
@@ -42,8 +65,10 @@ download() (
   while :; do
     rc=0
     retry=false
+    set --
     if [ "$downloader" = curl ]; then
-      status="$(curl -fsSL --connect-timeout 10 --speed-time 30 --speed-limit 1 \
+      [ "$https_only" = false ] || set -- --proto-redir '=https'
+      status="$(curl -fsSL "$@" --connect-timeout 10 --speed-time 30 --speed-limit 1 \
         -w '%{http_code}' "$url" -o "$destination")" || rc=$?
       [ "$rc" -ne 0 ] || return 0
       case "$status" in
@@ -58,11 +83,25 @@ download() (
     else
       # Wget's exit 8 covers every HTTP error: inspect the final status so
       # permanent 4xx failures do not get retried. Disable its own retries.
-      wget --tries=1 --timeout=30 --server-response -O "$destination" "$url" \
-        2>"$destination.download.err" || rc=$?
-      [ "$rc" -ne 0 ] || return 0
+      # Wget cannot limit redirects to https, so those are followed here.
+      [ "$https_only" = false ] || set -- --max-redirect=0
+      current_url="$url"
+      redirects=0
+      while :; do
+        rc=0
+        wget --tries=1 --timeout=30 "$@" --server-response -O "$destination" "$current_url" \
+          2>"$destination.download.err" || rc=$?
+        [ "$rc" -ne 0 ] || return 0
+        status="$(awk '/HTTP\/[0-9.]+ [0-9]+/ { code=$2 } END { print code }' "$destination.download.err")"
+        case "$https_only/$status" in
+          true/30[12378]) ;;
+          *) break ;;
+        esac
+        [ "$redirects" -lt 10 ] || fail "too many redirects for ${url}"
+        redirects=$((redirects + 1))
+        current_url="$(https_redirect "$current_url" "$destination.download.err")" || return 1
+      done
       cat "$destination.download.err" >&2
-      status="$(awk '/HTTP\/[0-9.]+ [0-9]+/ { code=$2 } END { print code }' "$destination.download.err")"
       case "$status" in
         429 | 5[0-9][0-9]) retry=true ;;
         4[0-9][0-9]) retry=false ;;
@@ -219,6 +258,85 @@ compute_sha256() {
   fail "sha256sum, shasum, or openssl is required to verify downloads"
 }
 
+# A release version such as 0.63.0 or 0.63.0-rc.1, on one line.
+is_version() {
+  printf '%s\n' "$1" | awk '
+    NR == 1 { valid = /^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$/ }
+    NR > 1 { valid = 0 }
+    END { exit !valid }'
+}
+
+# Succeed when version $1 is newer than version $2, ordered as `orbit update`
+# orders them: a pre-release comes before the release it leads to.
+version_newer() {
+  LC_ALL=C awk -v left="$1" -v right="$2" '
+    BEGIN {
+      left_pre = right_pre = ""
+      if (cut = index(left, "-")) { left_pre = substr(left, cut + 1); left = substr(left, 1, cut - 1) }
+      if (cut = index(right, "-")) { right_pre = substr(right, cut + 1); right = substr(right, 1, cut - 1) }
+      split(left, l, "."); split(right, r, ".")
+      for (i = 1; i <= 3; i++) if (l[i] + 0 != r[i] + 0) exit !(l[i] + 0 > r[i] + 0)
+      if (left_pre == "" || right_pre == "") exit !(left_pre == "" && right_pre != "")
+      left_count = split(left_pre, l, "."); right_count = split(right_pre, r, ".")
+      for (i = 1; i <= left_count && i <= right_count; i++) {
+        left_number = l[i] ~ /^[0-9]+$/; right_number = r[i] ~ /^[0-9]+$/
+        if (left_number != right_number) exit !right_number
+        if (left_number && l[i] + 0 != r[i] + 0) exit !(l[i] + 0 > r[i] + 0)
+        if (!left_number && l[i] "" != r[i] "") exit !(l[i] "" > r[i] "")
+      }
+      exit !(left_count > right_count)
+    }'
+}
+
+# The version an Orbit program reports. Only its first line is
+# `orbit <version>`; later lines carry build identity. Every line is read so the
+# program never meets a closed pipe.
+program_version() {
+  "$1" --version 2>/dev/null | awk 'NR == 1 { print $NF }'
+}
+
+# Tie the signed checksum list to the release that was asked for, before
+# anything it lists is unpacked, run or installed. Sets PROGRAM_VERSION_REQUIRED
+# when only the unpacked program can show its version.
+verify_release_version() {
+  PROGRAM_VERSION_REQUIRED=""
+  repeated="$(awk 'NF > 1 { name = $2; sub(/^.*\//, "", name); sub(/^\*/, "", name); if (seen[name]++) { print name; exit } }' "$CHECKSUM_PATH")"
+  [ -z "$repeated" ] || fail "${CHECKSUM_FILE} lists ${repeated} more than once"
+
+  version_path="${TMP_DIR}/${VERSION_FILE}"
+  listed_sha="$(awk -v asset="$VERSION_FILE" '$2 == asset { print $1 }' "$CHECKSUM_PATH")"
+
+  if [ -n "$REQUESTED_VERSION" ]; then
+    if [ -z "$listed_sha" ]; then
+      if version_newer "$REQUESTED_VERSION" "$LAST_UNNAMED_VERSION"; then
+        fail "${CHECKSUM_FILE} for Orbit ${REQUESTED_VERSION} does not list ${VERSION_FILE}, so its release cannot be confirmed"
+      fi
+      PROGRAM_VERSION_REQUIRED="$REQUESTED_VERSION"
+      return
+    fi
+    printf '%s\n' "$REQUESTED_VERSION" > "$version_path"
+    [ "$(compute_sha256 "$version_path")" = "$listed_sha" ] \
+      || fail "${CHECKSUM_FILE} belongs to another release than the requested Orbit ${REQUESTED_VERSION}"
+    return
+  fi
+
+  [ -n "$listed_sha" ] \
+    || fail "${CHECKSUM_FILE} does not list ${VERSION_FILE}, so its release cannot be confirmed. Set ORBIT_VERSION to install ${LAST_UNNAMED_VERSION} or older"
+  download "${BASE_URL}/${VERSION_FILE}" "$version_path"
+  [ "$(compute_sha256 "$version_path")" = "$listed_sha" ] || fail "checksum verification failed for ${VERSION_FILE}"
+  release_version="$(cat "$version_path")"
+  is_version "$release_version" || fail "${VERSION_FILE} does not hold a release version"
+
+  installed="${INSTALL_DIR}/${BINARY_NAME}"
+  [ -x "$installed" ] || return 0
+  installed_version="$(program_version "$installed")" || installed_version=""
+  if ! is_version "$installed_version"; then
+    warn "could not read the version of ${installed}; installing Orbit ${release_version} over it"
+  elif version_newer "$installed_version" "$release_version"; then
+    fail "refusing to replace Orbit ${installed_version} with the older release ${release_version}. Set ORBIT_VERSION=${release_version} to install it anyway"
+  fi
+}
+
 validate_archive_members() {
   archive_path="$1"
   member_list="${TMP_DIR}/archive-members.txt"
@@ -312,6 +430,12 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+REQUESTED_VERSION="${ORBIT_VERSION:-}"
+REQUESTED_VERSION="${REQUESTED_VERSION#v}"
+if [ -n "${ORBIT_VERSION:-}" ] && ! is_version "$REQUESTED_VERSION"; then
+  fail "ORBIT_VERSION must be a release version such as 0.63.0, not '${ORBIT_VERSION}'"
+fi
+
 if [ -n "${ORBIT_INSTALL_BASE_URL:-}" ]; then
   BASE_URL="${ORBIT_INSTALL_BASE_URL%/}"
   VERSION_LABEL="${ORBIT_VERSION:-custom}"
@@ -332,6 +456,7 @@ log "Downloading Orbit ${VERSION_LABEL} for ${TARGET}..."
 download "${BASE_URL}/${CHECKSUM_FILE}" "$CHECKSUM_PATH"
 download "${BASE_URL}/${CHECKSUM_SIGNATURE_FILE}" "$SIGNATURE_PATH"
 verify_checksum_signature "$CHECKSUM_PATH" "$SIGNATURE_PATH"
+verify_release_version
 download "${BASE_URL}/${ARCHIVE_NAME}" "$ARCHIVE_PATH"
 
 EXPECTED_SHA="$(awk -v asset="$ARCHIVE_NAME" '$2 == asset { print $1 }' "$CHECKSUM_PATH")"
@@ -348,6 +473,11 @@ validate_archive_members "$ARCHIVE_PATH"
 tar -xzf "$ARCHIVE_PATH" -C "$TMP_DIR" "$BINARY_NAME"
 [ ! -L "${TMP_DIR}/${BINARY_NAME}" ] || fail "release archive member is a symlink: ${BINARY_NAME}"
 [ -f "${TMP_DIR}/${BINARY_NAME}" ] || fail "release archive did not contain ${BINARY_NAME}"
+if [ -n "$PROGRAM_VERSION_REQUIRED" ]; then
+  unpacked_version="$(program_version "${TMP_DIR}/${BINARY_NAME}")" || unpacked_version=""
+  [ "$unpacked_version" = "$PROGRAM_VERSION_REQUIRED" ] \
+    || fail "the downloaded program reports version ${unpacked_version:-(none)}, not the requested Orbit ${PROGRAM_VERSION_REQUIRED}; nothing was replaced"
+fi
 
 install -m 755 "${TMP_DIR}/${BINARY_NAME}" "${INSTALL_DIR}/${BINARY_NAME}"
 
@@ -371,10 +501,7 @@ case "$TARGET" in
     # the manifest signature and digest itself before installing anything.
     if [ -n "${ORBIT_INSTALL_BASE_URL:-}" ] && [ -z "${ORBIT_UPDATE_RELEASE_DIR:-}" ]; then
       BWRAP_ASSET="$(resolve_bwrap_asset)"
-      # Only the first line is `orbit <version>`; later lines carry build
-      # identity. Read every line to the end so the binary never meets a
-      # closed pipe.
-      INSTALLED_VERSION="$("${INSTALL_DIR}/${BINARY_NAME}" --version | awk 'NR == 1 { print $NF }')"
+      INSTALLED_VERSION="$(program_version "${INSTALL_DIR}/${BINARY_NAME}")"
       MIRROR_DIR="${TMP_DIR}/release-mirror/v${INSTALLED_VERSION#v}"
       mkdir -p "$MIRROR_DIR"
       cp "$CHECKSUM_PATH" "$SIGNATURE_PATH" "$MIRROR_DIR/"

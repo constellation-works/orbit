@@ -29,6 +29,10 @@ orbit init
 CLIs, links Orbit's skills into your agents, and on Linux prepares the
 sandbox.
 
+The npm install downloads the Orbit program for your platform. It checks that
+the download is signed by Orbit and belongs to the same version as the npm
+package, and otherwise stops without changing an installed Orbit.
+
 ## Shell completions
 
 To install Orbit's zsh completions, save the generated script in a completion
