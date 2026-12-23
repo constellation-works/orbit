@@ -123,3 +123,80 @@ fn only_the_confined_muse_lane_may_write_muse_state_roots() {
     assert!(text.contains(&grant("/Users/test/xdg-data/muse")));
     assert!(!text.contains(&grant("/Users/test/.config/muse")));
 }
+
+/// A provider that keeps its login in the user keychain directory gets that
+/// directory again after the default denies, under the real sandbox: it can be
+/// looked at, listed and read, and not written. The directory is a stand-in.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_reallowed_keychain_directory_can_be_looked_at_and_read() {
+    if super::audit_support::run_isolated(
+        "macos_provider::a_reallowed_keychain_directory_can_be_looked_at_and_read",
+    ) {
+        return;
+    }
+    if !orbit_exec::macos_sandbox_test_guard(
+        &orbit_common::Env::capture(),
+        "a_reallowed_keychain_directory_can_be_looked_at_and_read",
+    ) {
+        return;
+    }
+    let fixture = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("home");
+    let home = fixture.path().canonicalize().expect("physical home");
+    let workspace = home.join("repo");
+    for (folder, file) in [("Library/Keychains", "login"), (".ssh", "key")] {
+        std::fs::create_dir_all(home.join(folder)).expect("stand-in folder");
+        std::fs::write(home.join(folder).join(file), "stand-in").expect("stand-in file");
+    }
+    std::fs::create_dir(&workspace).expect("workspace");
+    let rules = format!("{}/**", workspace.display());
+    let resolved = profile("default", &[&rules], &[&rules]);
+    let probes = [
+        ("folder_stat", "stat $H/Library/Keychains"),
+        ("folder_list", "ls $H/Library/Keychains"),
+        ("file_stat", "stat $H/Library/Keychains/login"),
+        ("file_read", "cat $H/Library/Keychains/login"),
+        ("file_write", "echo x >> $H/Library/Keychains/login"),
+        ("other_stat", "stat $H/.ssh/key"),
+        ("other_read", "cat $H/.ssh/key"),
+    ];
+    let mut script = format!("H='{}'\n", home.display());
+    for (name, probe) in probes {
+        script.push_str(&format!(
+            "if ( {probe} ) >/dev/null 2>&1; then echo {name}=yes; else echo {name}=no; fi\n"
+        ));
+    }
+    for (provider, open) in [("claude", 4), ("codex", 0)] {
+        let profile_text = compile_with_env(
+            &resolved,
+            provider,
+            EnvOverrides {
+                home: home.to_str(),
+                ..Default::default()
+            },
+        );
+        let child = orbit_exec::spawn_under_macos_sandbox(orbit_exec::MacosSandboxSpawnRequest {
+            profile_text: &profile_text,
+            program: "/bin/bash",
+            args: &["-c".to_string(), script.clone()],
+            env: &[("PATH".to_string(), "/usr/bin:/bin".to_string())],
+            cwd: Some(&workspace),
+            stdin: std::process::Stdio::null(),
+            stdout: std::process::Stdio::piped(),
+            stderr: std::process::Stdio::piped(),
+            inherited_fds: &[],
+        })
+        .expect("spawn the probe");
+        let (stdout, stderr) = super::macos_sandbox::wait_bounded(child);
+        let expected: Vec<String> = probes
+            .iter()
+            .enumerate()
+            .map(|(index, (name, _))| format!("{name}={}", if index < open { "yes" } else { "no" }))
+            .collect();
+        assert_eq!(
+            stdout.lines().collect::<Vec<_>>(),
+            expected,
+            "{provider}: {stderr}"
+        );
+    }
+}
