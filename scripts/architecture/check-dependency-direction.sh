@@ -1550,7 +1550,8 @@ def run_vcs_reexport_paths(args, out, err):
     The VCS root, `executor::automation` and the crate root re-export items of
     the subjects, so the path names no subject. Follow each binding to the
     subject that owns it. An item the VCS root defines itself belongs to no
-    subject, and a subject may not use it either.
+    subject, and a subject may not use it either. A glob import of any module on
+    the way to a refused path would bring the item in unnamed, so print those too.
     """
     src, subject, allowed = pathlib.Path(args[0]), args[1], set(args[2].split())
     automation = ("crate", "executor", "automation")
@@ -1600,6 +1601,7 @@ def run_vcs_reexport_paths(args, out, err):
     for binding in exported:
         if owners_of(binding) - allowed - {subject}:
             blocked.add("::".join(binding))
+            blocked.update("::".join((*binding[:end], "*")) for end in range(1, len(binding)))
             if binding[:4] == vcs:
                 blocked.add("::".join(binding[3:]))
     print("|".join(sorted(blocked)), file=out)
@@ -2086,15 +2088,21 @@ done
 # live, so starting another from here would put two runs on one task.
 # Every `submit_` name `app::run` exports starts a run, so read those from its
 # exports; the other ways to start, resume or launch one are listed here.
-# `claims` holds the host's own insertion.
+# `claims` holds the host's own insertion. A glob import of either module, or of
+# one above it, would bring those names in unseen.
 recovery_host='adapter/engine_host/runtime_host'
-run_starts="crate::adapter::engine_host::runtime_host::claims::insert_job_run|crate::app::run::*"
+run_starts='crate::app::*|crate::app::run::*|crate::adapter::*|crate::adapter::engine_host::*'
+run_starts+='|crate::adapter::engine_host::runtime_host::*'
+run_starts+='|crate::adapter::engine_host::runtime_host::claims::*'
+run_starts+='|crate::adapter::engine_host::runtime_host::claims::insert_job_run'
 for name in \
   adopt_orphaned_deliveries auto_resume_forge_held_runs \
-  auto_resume_upgrade_interrupted_runs repair_out_of_run_pull_requests \
+  auto_resume_upgrade_interrupted_runs execute_pipeline_run_worker \
+  repair_out_of_run_pull_requests \
   replay_job_run replay_job_run_with_claim run_job_v2_from_yaml \
   run_standing_drain_keeper_tick spawn_claimed_leaf_worker start_task_pr_auto_fix \
-  $(grep -oE '\bsubmit_[a-z_]+' "$core_src/app/run/mod.rs" | sort -u); do
+  wake_parked_job_runs \
+  $(grep -oE '\bsubmit_[a-z0-9_]+' "$core_src/app/run/mod.rs" | sort -u); do
   run_starts+="|crate::app::run::${name}"
 done
 for callback in \

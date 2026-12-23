@@ -2093,8 +2093,15 @@ class RelativeImportTests(unittest.TestCase):
                 f"pub use vcs::{{{subject}_item as {subject}_action}};\n" for subject in subjects),
             "../../../lib.rs": "".join(
                 f"pub use executor::automation::vcs::{subject}_item as {subject}_root;\n"
-                for subject in subjects),
+                for subject in subjects)
+            # As in the engine, `crate::git` also carries an item of operations.
+            + "pub mod git {\n    pub use crate::executor::automation::vcs::git::*;\n"
+              "    pub use crate::executor::automation::vcs::operations_item;\n}\n",
         }
+        # Each brings a re-exporting module's items, or the module itself, in unnamed.
+        globs = ("use super::super::*;", "use super::super::super::*;", f"use {path}::*;",
+                 "use crate::executor::automation::*;", "use crate::executor::*;",
+                 "use crate::executor::automation as actions;\nuse actions::*;", "use crate::*;")
 
         def shapes(used):
             return (
@@ -2118,11 +2125,18 @@ class RelativeImportTests(unittest.TestCase):
             refused = [source for other in subjects if other not in (subject, *allowed)
                        for source in shapes(other)]
             refused += [f"use super::super::{entry}::Probe;" for entry in dependency_guard_fixture.VCS_ENTRY_POINTS]
-            refused += [f"use {path}::root_item;", "use super::super::*;"]
+            refused += [f"use {path}::root_item;", *globs]
+            if "operations" not in (subject, *allowed):
+                refused += ["use crate::git::operations_item;", "use crate::git::*;"]
+            # The last line of a row is the import or use that must be reported.
             files[f"{subject}/refused.rs"] = "\n".join(refused) + "\n"
-            places += [(f"{subject}/refused.rs", line + 1) for line in range(len(refused))]
+            line = 0
+            for source in refused:
+                line += source.count("\n") + 1
+                places.append((f"{subject}/refused.rs", line))
             accepted[f"{subject}/allowed.rs"] = "\n".join(
                 [source for other in (subject, *allowed) for source in shapes(other)]
+                + (["use crate::git::*;"] if {"git", "operations"} <= set(allowed) else [])
                 + [f"// {path}::delivery::Probe", 'const NOTE: &str = "vcs::review_gate";']) + "\n"
             # Plant a refused import in every directory the subject has today, so a
             # file moved below any of them is still read.
@@ -2141,7 +2155,8 @@ class RelativeImportTests(unittest.TestCase):
         host = "adapter/engine_host/runtime_host"
         exports = {"app/run/mod.rs":
                    "pub(crate) use resume::{ResumePlan, submit_resume_run};\n"
-                   "pub use pipeline::{\n    execute_pipeline_run_worker, submit_ship_run,\n};\n"}
+                   "pub use pipeline::{\n    execute_pipeline_run_worker, submit_ship_run,\n"
+                   "    submit_v2_run, wake_parked_job_runs,\n};\n"}
         refused = (
             "use crate::app::run::submit_resume_run;",
             "use crate::app::run::{ResumePlan, submit_ship_run as ship};",
@@ -2149,13 +2164,20 @@ class RelativeImportTests(unittest.TestCase):
             "fn probe() { crate::app::run::submit_ship_run(); }",
             "fn probe() { crate::app::run::spawn_claimed_leaf_worker(); }",
             "use crate::app::run::start_task_pr_auto_fix;",
+            "use crate::app::run::submit_v2_run;",
+            "use crate::app::run::{execute_pipeline_run_worker};",
+            "fn probe() { crate::app::run::wake_parked_job_runs(); }",
             "use crate::app::run::*;",
+            "use crate::app::*;",
             f"use crate::{host.replace('/', '::')}::claims::insert_job_run;",
+            f"use crate::{host.replace('/', '::')}::claims::*;",
+            f"use crate::{host.replace('/', '::')}::*;",
         )
         accepted = (
             "use crate::app::run::{ResumePlan, admit_run_final_recovery, ensure_run_not_terminal};\n"
             "use crate::app::run;\n"
             "fn submit_resume_run() { run::apply_run_final_recovery(); }\n"
+            f"use crate::{host.replace('/', '::')}::claims::get_job_run;\n"
             "// crate::app::run::submit_resume_run starts a run.\n"
         )
         callbacks = ("host/recovery", "activity_tools", "auto_task", "checkpoints", "crew",
