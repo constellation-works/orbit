@@ -2,6 +2,9 @@
 
 Version history of [STD-01](STD-01.md). Adopting repos pin the `version:` in its frontmatter as `STD-01@<version>`; a version changes only when a rule is added, removed or changed in meaning.
 
+- **v8 (2026-12-22):** R22: a flag and its help text fit on one line of at most 100 columns, with the allowed values and the default given once; a value list too long for the line gets its own heading on the page, and longer explanation moves to the usage document (standard-56).
+  - Added R41: a help page with more than seven commands shows them under short headings, at most seven to a group, at every level; the shared Setup group is exempt from the limit (standard-54).
+  - Added R42: the setup commands the CLIs share stand first on the main help page under `Setup`, in one order and with one set of descriptions (standard-55).
 - **v7 (2026-12-13):** Added R39 (compact default with opt-in projection for read tools) moved verbatim from STD-08 §R5 on STD-08 dissolution (canon-structure step 8, ORB-33298; owner sign-off 2026-12-10). Receiving side: 19 adopter-standard pairs across STD-01, STD-02, STD-06 and STD-11 gain rules.
   - Added R40 (one-line plain errors with structured diagnostics kept out of the message and repeats collapsed) moved verbatim from STD-08 §R10 on STD-08 dissolution (ORB-33298) (ORB-25050, ORB-25101, ORB-29361).
   - Retired STD-08 Economy into STD-06@7 (§R17), STD-11@7 (§R29–§R30), STD-01@7 (§R39–§R40) and STD-02@16 (§R56), with R2 and R9 giving way to CP-4, R12 to CP-8, and R6–R8 relocated to Orbit's design rules (and R8 also to DM-01); forwarding map in canon.toml and last text preserved under docs/standards/retired/ (ORB-33298).

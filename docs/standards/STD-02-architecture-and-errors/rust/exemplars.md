@@ -26,3 +26,7 @@ Paths are relative to `codebases/orbit/`.
 - R22 — `Cargo.toml#workspace.lints.clippy`; `Makefile#ci-lint`; `scripts/ci/ci-guardrails.sh` (`cargo clippy --workspace --all-targets -- -D warnings`)
 - R23 — `deny.toml`; `scripts/release/cargo-deny.sh`; `Makefile#audit`
 - R35, R37–R38 — none yet: Orbit predates them and is listed under *Deviations* in [`STD-02.md`](../STD-02.md#deviations).
+- R58 — `docs/design-patterns/module_hierarchy.md#a-parent-controls-the-path`
+- R59 — `crates/orbit-engine/src/executor/automation/vcs/review/mod.rs#Gate`
+- R60 — `crates/orbit-engine/src/executor/automation/vcs/delivery/complete/observation.rs#Observation`; `docs/design-patterns/dependency_injection.md` for the pattern
+- R61 — `docs/design/vcs-domain/2_design.md#allowed-dependencies` declares the edges; `scripts/architecture/check-dependency-direction.sh#check_vcs_siblings` is the check

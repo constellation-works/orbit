@@ -1,13 +1,13 @@
 ---
 id: STD-02-architecture-and-errors
 title: Architecture and errors — layering, boundaries, typed errors, failure semantics, idiom and naming, logging, and test layout, as a common core with language subgroups
-summary: Normative structure and failure rules for constellation code projects — one definition per rule, deterministic obligations, acyclic layered units, pure operations over ports, persistence boundaries, documented unit maps, quarantined legacy code, subject-sliced applications, no in-process agent invocation, no boolean mode parameters, typed failure classification, verified error causes, exhaustive domain matches, load-time config validation, explicit unknown states, fail-closed vs fail-open, batch isolation, recovery and preconditions, lossless persisted shapes — plus a Rust subgroup for crate layout, visibility, thiserror/surface translation, panics, API naming, tracing, test layout and lint/supply-chain gates.
+summary: Normative structure and failure rules for constellation code projects — one definition per rule, deterministic obligations, acyclic layered units, pure operations over ports, persistence boundaries, documented unit maps, quarantined legacy code, subject-sliced applications, no in-process agent invocation, no boolean mode parameters, typed failure classification, verified error causes, exhaustive domain matches, load-time config validation, explicit unknown states, fail-closed vs fail-open, batch isolation, grouped figures that account for every record, recovery and preconditions, lossless persisted shapes — plus a Rust subgroup for crate layout, visibility, thiserror/surface translation, panics, API naming, tracing, test layout and lint/supply-chain gates.
 tags: [standard, errors, naming]
-version: 16
+version: 21
 status: active
 concern: "Is the code layered, are its boundaries and errors typed, and does it fail in a way a caller can act on?"
 created_date: 2026-09-26
-updated_date: 2026-12-13
+updated_date: 2026-12-23
 last_validated: 2026-09-26
 related: [STD-01-cli-surface, STD-03-concurrency-and-process-safety, STD-04-testing-and-verification, STD-05-security-boundaries]
 binds:
@@ -56,7 +56,7 @@ These rules bind new and changed code. An existing signature or name is brought 
 
 ### Errors and domain types
 
-- **R10.** *Typed errors per unit; classify from structure.* Each crate (single crate: each layer module whose callers branch on its failures) MUST define its own `thiserror`-derived error enum with variants callers can match; library code never returns `String`, `Box<dyn Error>` or `anyhow::Error`. Any code that classifies a failure, its own or a child process's, MUST decide from structured data — an error variant, an exit status, a supervisor's verdict, an `io::ErrorKind` or errno value — and MUST NOT match substrings of a message, stderr, a URL or an errno's text.
+- **R10.** *Typed errors per unit; classify from structure.* Each crate (single crate: each layer module whose callers branch on its failures) MUST define its own `thiserror`-derived error enum with variants callers can match; library code never returns `String`, `Box<dyn Error>` or `anyhow::Error`. Any code that classifies a failure, its own or a child process's, MUST decide from structured data — an error variant, an exit status, a supervisor's verdict, an `io::ErrorKind` or errno value — and MUST NOT match substrings of a message, stderr, a URL or an errno's text. Code that decides a record's state, identity or authority MUST use a structured field, a scoped and delimited marker, or a persisted identity belonging to that record. It MUST NOT infer that decision from a word in free text, a prefix where an exact shape is required, or a label rendered for people. A marker quoted inside a record is not the record's own marker.
 - **R26.** *Errors state verified causes, resolved inputs and a runnable remedy.* An error MUST assert only causes the code actually checked, and each failure mode MUST get its own error (variant and message), never a shared string that fits several. The message MUST carry the resolved inputs that decided the outcome: the path, scope, config layer or effective `PATH`. Any remedy it suggests MUST be safe and runnable from the surface where the error appears. How a surface presents the error is STD-01 §R19–R21.
 - **R27.** *Exhaustive matches on domain enums.* Code that branches on a domain enum the project owns (a status, outcome, kind or class) MUST name every variant, with no wildcard or default arm, so that adding a variant fails the build at every decision it affects. *Rust:* no `_ =>` or catch-all binding arm on an in-workspace enum; write a predicate as an exhaustive `match` rather than `matches!` whenever a new variant's answer is not obviously "no". A foreign `#[non_exhaustive]` enum still needs its wildcard. *Elsewhere:* TypeScript's `never` check, Python's `typing.assert_never`.
 - **R28.** *Configuration is validated at load.* Configuration and other operator-authored input MUST be validated when it is loaded: references resolved, numeric values checked against their bounds, and narrowing conversions checked (`try_from`, never `as`). A bad value is refused at load, naming the key, not discovered or silently wrapped at use time. Load and use go through the same validation function (R24).
@@ -69,6 +69,7 @@ These rules bind new and changed code. An existing signature or name is brought 
 - **R32.** *One bad item is isolated, reported and counted.* In a batch, scan, listing or aggregate, a failing item MUST be isolated and reported with its identity and cause while the remaining items proceed. It MUST NOT abort the whole operation, and it MUST NOT be folded into a success summary or total: a run over N items with k failures reports k failures. An operation declared all-or-nothing instead refuses as a whole before its first side effect (R34).
 - **R33.** *Recovery paths accept the states they exist to fix.* Resume, repair, recovery and cleanup paths MUST accept the partial, stale or half-applied states they were written for, and complete or undo them. They MUST NOT apply the forward path's strict preconditions and refuse. A state the path cannot identify with certainty is still refused, never guessed (STD-03 §R9).
 - **R34.** *Preconditions before the first side effect.* An operation MUST validate every input and prerequisite — ids, flags, executables, capabilities, registered actions — before its first durable side effect, so a rejected request leaves nothing behind. A dry-run or preflight MUST run the same checks, in the same order, through the same code as the real run.
+- **R57.** *A figure counts each record once and reports what it left out.* A count, total, rate or ranking over grouped, filtered or joined records MUST state its eligible population, count each record of that population once, under one group, and report how many records it left out and why (a filter, a join key with no partner, a missing grouping key), so that the groups plus the excluded count equal the population. An excluded record is its own count: never folded into a group, shown as zero or dropped without a trace. A figure whose groups overlap by design (a record credited to every contributor) MUST say so and MUST NOT present the sum of its groups as the total. A change to the key that records are grouped, pooled or joined by MUST be tested with a case that still reconciles to the total: a record whose key falls in two groups and a record whose join key has no partner. A value that cannot be obtained is R29 and an item that failed is R32; this rule covers a known, valid record that a filter, an overlapping key or a missing partner left out.
 
 ### Logging, contracts, and size
 
@@ -78,7 +79,7 @@ These rules bind new and changed code. An existing signature or name is brought 
 ## Applies to
 
 - `rust`: every rule in this file and in the [`rust/`](rust/rules.md) subgroup, in every constellation Rust project, whether a multi-crate workspace or a single-crate CLI; all gates in [Machine checks](checks.md) and [Rust machine checks](rust/checks.md).
-- `universal`: the common rules in this file — R24–R26, R29–R34, R36, R39–R47 and R54–R56, the classification clause of R10 and the lossless clause of R16 are language-neutral and bind any project; R27 and R28 wherever the language offers exhaustiveness checking and checked conversions.
+- `universal`: the common rules in this file — R24–R26, R29–R34, R36, R39–R47 and R54–R57, the classification and record-decision clauses of R10 and the lossless clause of R16 are language-neutral and bind any project; R27 and R28 wherever the language offers exhaustiveness checking and checked conversions.
 - `cli`: R7's two-crate default, R11 and R12's downstream-surface form, and R15's stream guard.
 - `service`: R29 (health checks), R31 and R32 bind hardest on long-running services.
 - `stateful`: R16, R33, R34 and R56 for anything that persists state or logs and audit records across runs; R40, R44 and R7's persistence crate for anything that persists it through a storage driver.
@@ -88,6 +89,8 @@ These rules bind new and changed code. An existing signature or name is brought 
 **Adopting v6.** R45–R47 and the v6 form of R7 bind the same way: a new project, and any restructuring of an existing one.
 
 **Adopting v7.** R43's gate binds a new project from its first commit. An existing project adds the gate in the change that re-pins it to v7 or later and completes its map there; until then the missing gate is a deviation (below).
+
+**Adopting v19.** The Rust rules R58–R61 bind a new project and any unit being restructured; a repo that adopted an earlier version records where it stands against them as a deviation (below) until it restructures, and is not required to restructure in order to re-pin.
 
 Out of scope, and optional for adopters: Orbit's per-crate stability tiers (`[package.metadata.orbit] stability`, `codebases/orbit/scripts/architecture/check-stability.sh`) and its product-identity marker (`codebases/orbit/ARCHITECTURE.md#product-identity`) are Orbit-specific mechanisms. A repo with external crate consumers can adopt a stability marker; nothing here requires it. Concurrency, async, locking, bounded channels and subprocess safety are STD-03.
 

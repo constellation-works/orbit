@@ -2,6 +2,7 @@
 
 Version history of [STD-04](STD-04.md). Adopting repos pin the `version:` in its frontmatter as `STD-04@<version>`; a version changes only when a rule is added, removed or changed in meaning.
 
+- **v7 (2026-12-18):** adds R33: a changed matcher, guard, exemption, normalizer or check is tested with its triggering input, a near variant and an unrelated input that keeps its outcome; R4 stands (F2026-12-003, FR-0136 from ORB-33319 rule B; ORB-38397) (ORB-23078, ORB-25157, ORB-25174, ORB-24278, ORB-24303, ORB-23342)
 - **v6 (2026-12-15):** Select CI by complete change scope on pull requests and integration pushes, retaining documentation, policy and release checks (scribe standard-51).
 - **v5 (2026-12-14):** Require platform-specific CI to bound stale work, retain exact release coverage and distinguish queue delay from runner time (F2026-12-028).
 - **v4 (2026-12-14):** Require distinct coverage and cost evidence for test changes and report CI test time (F2026-12-027).

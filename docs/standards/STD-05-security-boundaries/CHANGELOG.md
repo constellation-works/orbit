@@ -19,3 +19,4 @@ Version history of [STD-05](STD-05.md). Adopting repos pin the `version:` in its
   - Authenticate updates before execution (ORB-37209)
   - Feed missed defects back into review and testing (ORB-37206)
 - **v3 (2026-12-15):** Require regression coverage for every confirmed security defect and standards review for moderate or higher severity, recurring or cross-project issues.
+- **v4 (2026-12-17):** R21 names what the approved digest covers (every file staged or loaded with the approved one, and a user-writable interpreter or loader) and requires the operation to use the verified bytes, never a fresh read of the source. Its check adds an interpreter-swap test and a source-change-after-verification test.

@@ -17,7 +17,7 @@ The gate that enforces each common rule in [STD-02](STD-02.md), or `review-only`
 | R47 | review-only |
 | R54 | Chokepoint step in the dependency-direction check (R6), copyable from the Rust CLI template's `scripts/check-dependency-direction.sh` (constellation-works/rust-cli-template at e6bbd80, lines 333–340): fails when an `app/<subject>/mod.rs` does not forward to the chokepoint, when anything but the chokepoint calls `App::run`, when an `exec` or `execute` module sits under `app/` or under composition, or when the runtime unit imports composition or an application unit. For a project on the kit the runtime unit is the `cw-app` crate, so the last clause holds by the crate edge. The template's script has the first two clauses today; the other two are added to it before an adopter copies them. |
 | R55 | review-only; verify `tier` (`core` or `tertiary`) in `about.md`, and for `core` repositories reject imports, paths, schemas or environment variables belonging to another custom system |
-| R10 | review-only; an optional grep for `.contains(` on `stderr`, error `to_string()` or message values in classification code is a useful review aid |
+| R10 | review-only; an optional grep for `.contains(` on `stderr`, error `to_string()` or message values in classification code is a useful review aid; review state, identity and authority decisions for record ownership and exact scope, including quoted markers, prefix collisions and rendered labels |
 | R36 | Adoptable lint `clippy::fn_params_excessive_bools` with `max-fn-params-bools = 1` catches two or more `bool`s on one function; a single mode `bool` is review-only (at `0` the lint also fires on setters and other data `bool`s) |
 | R26 | review-only; a unit test per error constructor can assert that the resolved inputs appear in the message |
 | R27 | Adoptable lints `clippy::wildcard_enum_match_arm` and `clippy::match_wildcard_for_single_variants` (see [Adoptable additions](rust/checks.md#adoptable-additions-beyond-orbits-baseline)); not in Orbit's baseline |
@@ -28,6 +28,7 @@ The gate that enforces each common rule in [STD-02](STD-02.md), or `review-only`
 | R32 | A test with one poisoned item among good ones: the good items complete, the bad one is reported by identity, and the summary counts it as a failure |
 | R33 | A test per documented partial state that seeds it and asserts the recovery path completes or undoes it |
 | R34 | A test per rejected input asserting the fixture root is unchanged afterwards; dry-run/real-run code sharing is review-only |
+| R57 | review-only: a figure over grouped, filtered or joined records is checked for its stated population, its excluded count (including unmatched join keys) and that the groups plus the excluded count equal the population; a change to a grouping, pooling or join key ships a test with an overlapping key and a key with no join partner that asserts the parts still sum to the total. |
 | R16 | Round-trip tests on persisted fixtures (old document deserializes; removed key warns; write → read → write is byte-stable); grep ban on `serde(default = "…now")` |
 | R56 | review-only: a change that shortens a message must keep the full diagnostic in a field, and a change that drops a logged or audited field needs a stated reason. |
 
