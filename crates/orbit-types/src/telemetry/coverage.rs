@@ -28,6 +28,10 @@ pub struct FigureCoverage {
     pub groups: u64,
     /// The groups found but not listed, by reason.
     pub groups_omitted: BTreeMap<String, u64>,
+    /// Whether a cut source read left records that neither `counted` nor
+    /// `excluded` holds, so `population` is a floor. Absent when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub partial: bool,
 }
 
 impl FigureCoverage {
@@ -54,6 +58,14 @@ impl FigureCoverage {
     #[must_use]
     pub fn omitting(mut self, reason: &str, count: u64) -> Self {
         *self.groups_omitted.entry(reason.to_string()).or_default() += count;
+        self
+    }
+
+    /// Mark a population that is incomplete when `cut` says the source read
+    /// stopped short.
+    #[must_use]
+    pub fn partial_if(mut self, cut: bool) -> Self {
+        self.partial = cut;
         self
     }
 
