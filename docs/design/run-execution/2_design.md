@@ -13,10 +13,11 @@ tags: [run-execution]
 
 # Run execution boundaries
 
-A caller asks to repair an existing pull request. Core decides whether the caller still owns the task. The engine runs the steps. The host adapter carries each request to the authorized workspace. This page records the rules that keep those three apart, and the work still approved to finish them.
+A caller asks to repair an existing pull request. Core decides whether the caller still owns the task. The engine runs the steps. The host adapter carries each request to the authorized workspace. This page records the rules that keep those three apart, what was built to enforce them and what was dropped.
 
 - [Approved scope](#approved-scope)
 - [Boundaries](#boundaries)
+- [Where the code is](#where-the-code-is)
 - [Binding the target run](#binding-the-target-run)
 - [From a checkpoint to a PR observation](#from-a-checkpoint-to-a-pr-observation)
 - [Host adapter layout and interfaces](#host-adapter-layout-and-interfaces)
@@ -29,14 +30,14 @@ A caller asks to repair an existing pull request. Core decides whether the calle
 
 ## Approved scope
 
-The owner approved this design with a reduced scope on 2026-12-21 ([ORB-39838]). The first draft moved the job engine, the run application and the host adapter into new module trees. A review after the first 14 tasks found that most of what those moves protected was already in place, so they were dropped. [What was dropped](#what-was-dropped) lists each one and what it costs.
+The owner approved this design with a reduced scope on 2026-12-21 ([ORB-39838]). The first draft moved the job engine, the run application and the host adapter into new module trees. A review after the first 14 tasks found that most of what those moves protected was already in place, so they were dropped. [What was dropped](#what-was-dropped) lists each one and what it costs. The approved scope is built:
 
-| Work | Task | What it changes |
-| --- | --- | --- |
-| Write run state in one transaction | [ORB-39868] | Seeding, finishing and the cleanup report |
-| Settle a recovery inside one guarded write | [ORB-39865] | Final recovery, and the two pruning rules |
-| Probe what an unauthorized run can still do | [ORB-39858] | Nothing. It is read-only |
-| Verify what was built | [ORB-39875] | Nothing. It is read-only |
+| Work | Task | What it changed | Status |
+| --- | --- | --- | --- |
+| Write run state in one transaction | [ORB-39868] | Seeding, finishing and the cleanup report | Done |
+| Settle a recovery inside one guarded write | [ORB-39865] | Final recovery, and the two pruning rules | Done |
+| Probe what an unauthorized run can still do | [ORB-39858] | Nothing; it was read-only and found one gap | Done |
+| Verify what was built | [ORB-39875] | Nothing; it was read-only | Done |
 
 The version control half of the migration is in the [VCS design](../vcs-domain/2_design.md).
 
@@ -49,6 +50,21 @@ The version control half of the migration is in the [VCS design](../vcs-domain/2
 | [Host adapter](../../../crates/orbit-core/src/adapter/engine_host/mod.rs) | How does this operation reach the authorized workspace? | Host binding, protocol translation and typed results |
 
 Static dependencies point from Core to the engine. Inside Core, the run app owns the invocation trait and composition implements it. The app imports neither composition nor the adapter. Keep the existing [app order](../../architecture/orbit-core.md#app-order) and [crate boundaries](../../../ARCHITECTURE.md).
+
+## Where the code is
+
+The first draft's `job`, `activity` and `automation` trees in the engine, and its regrouped run application, were not built. [What was dropped](#what-was-dropped) gives the reasons. The work is in these places:
+
+| Concern | Path |
+| --- | --- |
+| Start and execute a run | [`app/run/exec/`](../../../crates/orbit-core/src/app/run/exec/mod.rs) and [`app/run/execution/`](../../../crates/orbit-core/src/app/run/execution/mod.rs) |
+| Resume planning | [`app/run/resume/`](../../../crates/orbit-core/src/app/run/resume/mod.rs) |
+| Final recovery | [`app/run/final_recovery.rs`](../../../crates/orbit-core/src/app/run/final_recovery.rs) |
+| Run state writes | [`stored/job_runs/state.rs`](../../../crates/orbit-runtime/src/stored/job_runs/state.rs) in `orbit-runtime` |
+| Composition | [`composition/execution.rs`](../../../crates/orbit-core/src/composition/execution.rs) |
+| Host adapter | [`adapter/engine_host/`](../../../crates/orbit-core/src/adapter/engine_host/mod.rs) |
+| Job executor and activity dispatch | [`activity_job/`](../../../crates/orbit-engine/src/activity_job/mod.rs) in the engine |
+| Deterministic actions and VCS | [`executor/automation/`](../../../crates/orbit-engine/src/executor/automation/mod.rs) in the engine |
 
 ## Binding the target run
 
@@ -67,7 +83,7 @@ The engine entry takes `&dyn RuntimeHost`. Preflight and repair callers use the 
 
 ## From a checkpoint to a PR observation
 
-The [completion driver](../../../crates/orbit-engine/src/executor/automation/vcs/delivery/complete/drive.rs) borrows a `pr::ReadView` from the run-bound host and keeps it across polls ([ORB-39841]). The view can only read. Core sends the request through the [forge transport](../../../crates/orbit-core/src/adapter/engine_host/automation/version_control/forge/transport.rs), which selects the quota class and decodes JSON ([ORB-39849]). The [status view](../../../crates/orbit-engine/src/executor/automation/vcs/pr/status.rs) interprets the answer, review evaluates it, and delivery decides how to proceed. The [VCS design](../vcs-domain/2_design.md#assembling-a-resumed-completion) covers the remaining step, which gives completion its two readers and nothing wider.
+The [completion driver](../../../crates/orbit-engine/src/executor/automation/vcs/delivery/complete/drive.rs) borrows a `pr::ReadView` from the run-bound host and keeps it across polls ([ORB-39841]), beside a Git reader for the checkout ([ORB-39855]). Neither can write. Core sends the request through the [forge transport](../../../crates/orbit-core/src/adapter/engine_host/automation/version_control/forge/transport.rs), which selects the quota class and decodes JSON ([ORB-39849]). The [status view](../../../crates/orbit-engine/src/executor/automation/vcs/pr/status.rs) interprets the answer, review evaluates it, and delivery decides how to proceed. The driver still holds the host for repairs, refreshes and merges. The [VCS design](../vcs-domain/2_design.md#assembling-a-resumed-completion) lists the reads that stay on it.
 
 The [test that republishes twice](../../../crates/orbit-core/tests/runtime/orphan_adoption/out_of_run_auto_fix.rs) checks the state a resumed run starts from. It asserts that B reuses steps 0 to 7 for PR 85, that step 8 is the next one, and that the published head is `ddd3`. Its substitute worker only waits until the fixture ends, so step 8 never runs there (clarified in [ORB-39881]). It is not an end-to-end check of this path.
 
@@ -91,19 +107,21 @@ The adapter returns a typed refusal or uncertain effect without retrying it. It 
 
 | Consumer | Receives | Does not receive |
 | --- | --- | --- |
-| PR status poll | A PR read view | Publication and merge |
+| Completion observation | A Git reader for the checkout and a PR read view | Git writes, publication and merge |
 | Validation | A path and revision, a command port and an evidence port | Git writes, publication and merge |
-| Candidate publication | A pinned identity, a scoped checkout, validation and a publisher | Merge and settlement |
+| Candidate publication | A pinned identity, a scoped checkout, validation and a Git writer | Merge and settlement |
 | VCS review | Immutable identity, evidence, status and requirements | Every port, including reads and clocks |
 | Local landing | Checkout facts and a bound Git integration | Forge publication and merge |
 | PR landing | A reviewed identity, the decision and the PR merge operation | The raw forge client |
 | Job executor and action dispatcher | The whole host | Nothing is withheld |
 
+Types enforce this for completion observation, validation and VCS review. Candidate publication and the two landing routes bind the listed port for their effect, but their functions still take the host.
+
 A reader cannot return a writer. Only an admitted owner gets a landing operation. The [Core forge adapter](../../../crates/orbit-core/src/adapter/engine_host/automation/version_control/forge/mod.rs) rechecks the owner role at the merge, and both publication and merge require a [live bound run](../../../crates/orbit-core/src/adapter/engine_host/runtime_host/host/private_vcs.rs). Every merge keeps its [requested and outcome audit records](../../../crates/orbit-core/src/app/task/external_merge/merge_audit.rs). A lost response permits observation and reconciliation only.
 
-The last row is a known gap. Narrowing those two consumers was dropped. [ORB-39858] checks instead whether an unbound, cancelled or finished run can still act through agent, shell, script or tool calls. File a fix for each hole it finds.
+The last row is a known gap. Narrowing those two consumers was dropped. [ORB-39858] checked instead whether an unbound, cancelled or finished run can still act through agent, shell, script or tool calls. It found one gap: a cancelled run's shell child that ignores SIGTERM keeps running ([ORB-40292], open). The shell and tool cases were run on macOS. The agent and script cases, and Linux as a whole, were only read in the code.
 
-A host callback for recovery may record or settle a recovery. It must not start a run, resume one or re-enter a command. The one decision that starts a run is `resume_run`. When a live run applies it, Core [refuses it](../../../crates/orbit-core/src/app/run/final_recovery.rs) and the task escalates with the reason ([ORB-40548]). The blocked-task backstop and the owner of a settled claim apply decisions outside a live run and may still use it. [ORB-39856] will guard what the callback files import. That guard cannot see a run started through the shared applier, so the refusal has its own test.
+A host callback for recovery may record or settle a recovery. It must not start a run, resume one or re-enter a command. The one decision that starts a run is `resume_run`. When a live run applies it, Core [refuses it](../../../crates/orbit-core/src/app/run/final_recovery.rs) and the task escalates with the reason ([ORB-40548]). The blocked-task backstop and the owner of a settled claim apply decisions outside a live run and may still use it. The [dependency guard](../../../scripts/architecture/check-dependency-direction.sh) refuses an import in the callback files that would start a run ([ORB-39856]). That guard cannot see a run started through the shared applier, so the refusal has its own test.
 
 ## Selecting a resume route
 
@@ -128,13 +146,13 @@ Run state is one stored document with many writers. While a run is going, the en
 
 **Ordinary step progress carries no expected version.** If a step had to match the version it last saw, an operator's stop or a steering note would make the next normal step fail as stale. A version check is allowed only when seeding a new run or settling a recovery, and it compares only the fields that decision used.
 
-Three writes in [`finalize.rs`](../../../crates/orbit-core/src/app/run/exec/finalize.rs) still read first and write later. [ORB-39868] moves each into one transaction:
+The three writes in [`finalize.rs`](../../../crates/orbit-core/src/app/run/exec/finalize.rs) that once read first and wrote later are single transactions ([ORB-39868]):
 
-| Write | What a gap could erase today |
+| Write | What it preserves |
 | --- | --- |
 | Seeding a new run | A stop, limit, window change or cancellation recorded before the worker seeds |
-| Recording the final result | Any change made while the run finishes |
-| Recording the worktree cleanup report | Any change made after the run finishes |
+| Recording the final result | Changes made while the run finishes, and the state recorded by a writer that finished it first |
+| Recording the worktree cleanup report | Changes made after the run finishes |
 
 ### Which run changes
 
@@ -163,14 +181,14 @@ For a decision that changes a task, record the intent first, then apply the effe
 
 ## Evidence before landing
 
-[ORB-39854], [ORB-39865] and [ORB-39868] each need an independent review of the exact commit and a full Linux test run. The [VCS design](../vcs-domain/2_design.md#acceptance-and-compatibility) lists the cases for the first.
+[ORB-39854], [ORB-39865] and [ORB-39868] each landed after an independent review of the exact commit and a full Linux test run. The [VCS design](../vcs-domain/2_design.md#acceptance-and-compatibility) records the cases for the first.
 
-| Task | Show |
+| Task | Shown |
 | --- | --- |
-| [ORB-39868] | A stop, limit or window change written in the middle of each of the three updates survives. A stop before startup holds. A replacement worker continues from its own progress, repeats no step and does not write to the source run. State saved by the current release still loads |
-| [ORB-39865] | Of two different decisions made at once, one is kept and the other is refused with no rewind. A crash before or after the task effect gives one admission and one effect. Both pruning methods keep what the table above says |
-| [ORB-39858] | What each kind of call did for an unbound, cancelled and finished run, with the revision tested |
-| [ORB-39875] | The approved scope only, with each gap reported rather than closed by assumption |
+| [ORB-39868] | A control written while a run is seeded or finished survives. A late worker acts only when it made the final transition. Resume planning, step progress and the stored format did not change |
+| [ORB-39865] | Of two different decisions, one is kept and the other is refused with no rewind. The existing crash tests before and after the task effect pass. A contract test covers what both pruning methods keep |
+| [ORB-39858] | What each kind of call did for an unbound, cancelled and finished run, recorded on the task |
+| [ORB-39875] | No push, pull request or merge is repeated, and the source run is unchanged. The full suite was not run on the exact commit checked |
 
 Preserve command, audit, error and stored formats throughout.
 
@@ -178,6 +196,7 @@ Preserve command, audit, error and stored formats throughout.
 
 | Task | Planned change | Why it was dropped | What is lost |
 | --- | --- | --- | --- |
+| [ORB-39858] | Isolate sandbox and activity invocation behind their own ports | A read-only probe looks for the defect first | Activity calls are not split into narrow ports |
 | [ORB-39857] | Give each action handler only its own ports | The [dispatcher](../../../crates/orbit-engine/src/executor/automation/mod.rs) is already one typed match in a short file | A handler can reach more of the host than it needs |
 | [ORB-39859] | Join the action and activity dispatchers | It only connected two other dropped changes | Nothing by itself |
 | [ORB-39863] | Move resume planning into the engine | It moved working rules. Most resume fixes are in source repair, which it did not touch | Core keeps reading checkpoint contents |
@@ -186,43 +205,47 @@ Preserve command, audit, error and stored formats throughout.
 | [ORB-39869] | Unify launch and replacement worker entry | [ORB-39846] already did it | Nothing found |
 | [ORB-39871] | Put recovery behind its own module | The one case found where a recovery callback starts a run was fixed on its own in [ORB-40548] | A separate recovery module |
 | [ORB-39872] | Make run observation read-only | Showing a run also settles dead workers, on purpose | A tidier folder |
-| [ORB-39873] | Move `executor/automation` and `activity_job` to new paths | Mostly renames across hundreds of files that change every day | Folder names do not show the boundaries |
+| [ORB-39873] | Move `executor/automation` and `activity_job` to new paths, and retire broad host access and old paths | Mostly renames across hundreds of files that change every day | Folder names do not show the boundaries, and older hosts can still use the private operation route |
 
-[ORB-39862] was folded into [ORB-39865], and [ORB-39874] into [ORB-39856]. The full earlier proposal is in this file's git history at `ff30cf1259`.
+[ORB-39862] was folded into [ORB-39865], and [ORB-39874] into [ORB-39856]. The separate seed, progress and recovery types of [ORB-39862] were not built, because the reduced scope needed only the two pruning methods and the guarded recovery write. The full earlier proposal is in this file's git history at `ff30cf1259`.
 
 ## Concerns and honest limitations
 
-- The strongest argument for the dropped work is that narrowing access found real defects in the version control half. The [ORB-39858] probe looks for the same kind of defect without the rebuild. If it finds several, reopen the question.
+- The strongest argument for the dropped work is that narrowing access found real defects in the version control half. The [ORB-39858] probe looked for the same kind of defect without the rebuild and found one, in process cancellation ([ORB-40292]). If more appear, reopen the question.
 - The gaps in [how run state is written](#how-run-state-is-written) and in recovery were found by reading the code. No incident has been traced to them.
-- A guard checks imports. It cannot see a callback that reaches a forbidden action through an allowed type, so review still has to.
+- The recovery guard checks imports and not calls. A method call that starts a run, or a callback that reaches a forbidden action through an allowed type, passes it, so review still has to.
+- No test has two workers racing to start the same run.
+- Core's `external_merge` landing route was [out of scope](../vcs-domain/2_design.md#landing-routes).
 
 ## Task References
 
-- [ORB-39838] — tracks the migration of run execution and VCS, and records the approved scope.
-- [ORB-39841] — isolated PR status observation behind `pr::ReadView`.
-- [ORB-39845] — defined the admitted run execution port.
-- [ORB-39846] — bound one host to each invocation and gave both start paths one entry.
-- [ORB-39849] — separated forge transport, publication and audited merge.
-- [ORB-39854] — routes owner-only landing.
-- [ORB-39856] — guards the dependency rules.
+- [ORB-39838] — tracked the migration of run execution and VCS, and records the approved scope; done.
+- [ORB-39841] — isolated PR status observation behind `pr::ReadView`; done.
+- [ORB-39845] — defined the admitted run execution port; done.
+- [ORB-39846] — bound one host to each invocation and gave both start paths one entry; done.
+- [ORB-39849] — separated forge transport, publication and audited merge; done.
+- [ORB-39854] — moved landing under delivery for its owner-only routes; done.
+- [ORB-39855] — gave completion its two readers; done.
+- [ORB-39856] — guarded the dependency rules; done.
 - [ORB-39857] — proposed typed action handlers; dropped.
-- [ORB-39858] — probes what an unauthorized run can still do.
+- [ORB-39858] — probed what an unauthorized run can still do, in place of isolating activity invocation; done.
 - [ORB-39859] — proposed wiring activity dispatch into job steps; dropped.
 - [ORB-39862] — proposed separate seed, progress and recovery types; folded into [ORB-39865].
 - [ORB-39863] — proposed an engine resume planner; dropped.
 - [ORB-39864] — proposed separate job lifecycle and pipeline ports; dropped.
-- [ORB-39865] — settles a recovery inside one guarded write.
+- [ORB-39865] — settled a recovery inside one guarded write; done.
 - [ORB-39866] — proposed a job executor built from ports; dropped.
 - [ORB-39867] — proposed separate catalog and admission modules; dropped.
-- [ORB-39868] — writes seeding, finishing and cleanup in single transactions.
-- [ORB-39869] — proposed one launch entry; already done.
+- [ORB-39868] — wrote seeding, finishing and cleanup in single transactions; done.
+- [ORB-39869] — proposed one launch entry; dropped, because [ORB-39846] had done it.
 - [ORB-39870] — proposed separate submission and resume workflows; dropped.
 - [ORB-39871] — proposed a recovery module; dropped.
 - [ORB-39872] — proposed read-only run observation; dropped.
 - [ORB-39873] — proposed moving the engine's modules; dropped.
 - [ORB-39874] — proposed boundary guards; folded into [ORB-39856].
-- [ORB-39875] — verifies what was built.
-- [ORB-39881] — clarified what the PR 85 resume fixture exercises.
-- [ORB-40548] — refuses `resume_run` when a live run applies its own recovery.
+- [ORB-39875] — verified what was built; done.
+- [ORB-39881] — clarified what the PR 85 resume fixture exercises; done.
+- [ORB-40292] — stops a cancelled run's shell child that ignores SIGTERM; open.
+- [ORB-40548] — refuses `resume_run` when a live run applies its own recovery; done.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
