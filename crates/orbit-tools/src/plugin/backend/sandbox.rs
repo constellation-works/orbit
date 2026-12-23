@@ -31,9 +31,9 @@ pub struct PluginSandboxProfile {
     /// rule cannot bind an inode that is not there.
     pub(crate) write_folders: Vec<WriteFolder>,
     /// Writable single files, granted only where one already exists as a
-    /// regular file. Kept apart from [`Self::write_folders`] so a named store file
-    /// is never created as a directory, and so neither platform widens a
-    /// leaf grant into its parent tree.
+    /// regular file. Kept apart from the write folders so a named store file is
+    /// never created as a directory, and so neither platform widens a leaf
+    /// grant into its parent tree.
     pub write_files: Vec<PathBuf>,
     /// Manifest requests are strict: unlike optional host store files, they
     /// must still be safe, present and resolve to the same granted file
@@ -41,7 +41,7 @@ pub struct PluginSandboxProfile {
     pub(crate) manifest_write_files: Vec<super::write_file::ManifestWriteFile>,
     /// Roots beneath which the host may materialize an absent granted write
     /// directory: the selected workspace, this plugin's state tree, and every
-    /// directory the host itself added to [`Self::write_folders`] for the
+    /// directory the host itself added to the write folders for the
     /// `orbit_tools` grant. Other grants can name existing host paths, but
     /// creating those paths is never part of spawning a plugin.
     ///

@@ -14,7 +14,10 @@ use super::*;
 /// A folder outside the host scratch folders, which a macOS profile leaves
 /// writable whatever the plugin was granted.
 fn fixture_root() -> (tempfile::TempDir, PathBuf) {
-    let temp = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("tempdir");
+    let parent = env!("CARGO_TARGET_TMPDIR");
+    // Cargo creates it, a runner of prebuilt tests does not.
+    std::fs::create_dir_all(parent).expect("fixture parent");
+    let temp = tempfile::tempdir_in(parent).expect("tempdir");
     let root = temp.path().canonicalize().expect("canonical root");
     for name in ["plugin", "workspace", "plain", "other", "star*"] {
         std::fs::create_dir(root.join(name)).expect("fixture dir");
