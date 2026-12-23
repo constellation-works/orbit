@@ -89,7 +89,8 @@ not here has nothing to add to `orbit <command> --help`, which also lists the ac
 
 ## `orbit update`
 
-- `--version <VERSION>`: Install this exact release (for example 0.19.0) instead of the newest published one.
+- `--version <VERSION>`: Install this exact release after 0.62.0 instead of the newest published one. Releases up to
+  0.62.0 are refused: their signed checksum list does not name their version.
 - `--allow-downgrade`: Permit installing a release older than the running one, if it can still open this workspace's
   state.
 - `--candidate <PATH>`: With --preflight: the executable an installer will rename over this one. Live processes that

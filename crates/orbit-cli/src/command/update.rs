@@ -35,7 +35,7 @@ use crate::command::{CommandOut, Payload};
                   skill reference `cli-command-help-details.md`."
 )]
 pub struct UpdateCommand {
-    /// Install this exact release, e.g. 0.19.0, instead of the newest
+    /// Install this exact release after 0.62.0 instead of the newest published
     #[arg(long, value_name = "VERSION", conflicts_with = "local_candidate")]
     pub version: Option<String>,
     /// Report the available release without downloading or replacing anything
