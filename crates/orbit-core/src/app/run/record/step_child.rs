@@ -7,7 +7,10 @@
 //! names, so the group is bound before the worker is signalled.
 
 use orbit_common::OrbitError;
-use orbit_common::process::identity::{PidNamespaceScope, pid_namespace_scope};
+use orbit_common::process::identity::{
+    PidNamespaceScope, ProcessLiveness, pid_namespace_scope, probe_process_liveness,
+    process_is_alive, token_is_from_another_boot,
+};
 use orbit_common::process::signal::{BoundProcess, process_group_members};
 use std::io;
 use std::thread;
@@ -116,9 +119,13 @@ impl StepGroup {
                 group.adopt()?;
                 Ok(Some(group))
             }
-            Ok(None) if group_left_behind(pid) => Err(incomplete(pid, false, false)),
-            Ok(None) => Ok(None),
-            Err(_) => Err(unverified()),
+            // A process of another user cannot be bound, but its start time may
+            // still prove that it is not the child.
+            Err(_) if probe_process_liveness(pid, token) != ProcessLiveness::Exited => {
+                Err(unverified())
+            }
+            _ if group_left_behind(pid, token) => Err(incomplete(pid, false, false)),
+            _ => Ok(None),
         }
     }
 
@@ -146,7 +153,7 @@ impl StepGroup {
         self.members
             .iter()
             .all(|(_, member)| matches!(member.is_alive(), Ok(false)))
-            && !group_left_behind(self.leader)
+            && !group_left_behind(self.leader, None)
     }
 
     /// The leader last, so that it can still reap its children.
@@ -224,13 +231,15 @@ impl StepGroup {
     }
 }
 
-/// Whether the group `leader` led still runs without it.
+/// Whether the group that `leader` led still runs. The caller knows that the
+/// leader is gone; `token` is its recorded start identity.
 ///
-/// A living process with that number is another one, started after the whole
-/// group had gone: the kernel gives out no number that a group still uses.
-pub(super) fn group_left_behind(leader: u32) -> bool {
-    process_group_is_alive(leader as libc::pid_t)
-        && !matches!(BoundProcess::bind(leader, None), Ok(Some(_)))
+/// A group from another boot is gone. So is one whose number a living process
+/// has: the kernel gives out no number that a group still uses.
+pub(super) fn group_left_behind(leader: u32, token: Option<&str>) -> bool {
+    !token.is_some_and(token_is_from_another_boot)
+        && process_group_is_alive(leader as libc::pid_t)
+        && !process_is_alive(leader)
 }
 
 fn incomplete(leader: u32, signalled: bool, leader_alive: bool) -> OrbitError {

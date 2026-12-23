@@ -150,11 +150,16 @@ These make cancellation fail and keep the run non-terminal, with its reservation
 
 Restore readable evidence or confirm the process has exited, then retry cancellation.
 
-Orbit does not signal a group whose leader is gone, because nothing proves any more whose group it is. Orphan reconciliation leaves the run open for the same reason. List the group with the `pgid` from the error, check that the processes belong to the step, and stop them by PID:
+Orbit does not signal a group whose leader is gone, because nothing proves any more whose group it is. Orphan reconciliation leaves the run open for the same reason. List the group with the `pgid` from the error:
 
 ```bash
 ps -axo pid,pgid,lstart,command | awk -v group=<pgid> '$2 == group'
 ```
+
+Compare each command and start time with the step: `orbit run events <run_id> --type step.process.started` shows when its process started.
+
+- **They are the step's.** Stop them by PID and cancel again.
+- **They are not.** The number was given to another program after the step's group had ended. Do not stop them. The run can be cancelled, and orphan reconciliation closes it, once they have ended. No command closes it earlier. If the run cannot wait, restart the host as a last resort.
 
 ### Cancel a drain
 

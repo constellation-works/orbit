@@ -611,7 +611,9 @@ where
         let liveness = match provider_probe(process.pid, token) {
             // Its programs may go on in the group it led.
             #[cfg(unix)]
-            ProcessLiveness::Exited if group_left_behind(process.pid) => ProcessLiveness::Alive,
+            ProcessLiveness::Exited if group_left_behind(process.pid, token) => {
+                ProcessLiveness::Alive
+            }
             liveness => liveness,
         };
         (liveness, token)

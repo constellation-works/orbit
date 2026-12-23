@@ -16,6 +16,8 @@ pub(crate) struct StepProcessRecord<'a> {
     /// thread, which has none of its own.
     parents: Vec<String>,
     open: Mutex<Option<u32>>,
+    /// Why the last record failed.
+    failure: Mutex<Option<String>>,
 }
 
 impl<'a> StepProcessRecord<'a> {
@@ -24,24 +26,34 @@ impl<'a> StepProcessRecord<'a> {
             audit,
             parents: audit.parent_stack_snapshot()?,
             open: Mutex::new(None),
+            failure: Mutex::new(None),
         })
     }
 
     /// Record the child `pid`. An error means that no cancel could find it, so
     /// it must not run.
     pub(crate) fn record(&self, pid: u32) -> io::Result<()> {
-        // A start that is tried again leaves its first child behind, ended.
-        self.finish();
+        let stored = self.store(pid);
+        *self
+            .failure
+            .lock()
+            .unwrap_or_else(|failure| failure.into_inner()) = stored.as_ref().err().cloned();
+        stored.map_err(io::Error::other)
+    }
+
+    fn store(&self, pid: u32) -> Result<(), String> {
         let _parents = self
             .audit
             .install_parent_stack(self.parents.clone())
-            .map_err(io::Error::other)?;
+            .map_err(|error| error.to_string())?;
+        // A start that is tried again leaves its first child behind, ended.
+        self.finish();
         self.audit
             .emit_stored(V2AuditEventKind::StepProcessStarted {
                 pid,
                 pid_start_time: process_start_identity_token(pid),
             })
-            .map_err(io::Error::other)?;
+            .map_err(|error| error.to_string())?;
         *self.open.lock().unwrap_or_else(|open| open.into_inner()) = Some(pid);
         Ok(())
     }
@@ -55,6 +67,21 @@ impl<'a> StepProcessRecord<'a> {
         if let Some(pid) = open {
             self.audit
                 .emit_lossy(V2AuditEventKind::StepProcessFinished { pid });
+        }
+    }
+
+    /// Close the record of a step that has ended. The error is that of a record
+    /// that failed: the audit store was at fault then and not the step's
+    /// program, which never ran, so another attempt may succeed.
+    pub(crate) fn close(self) -> Result<(), String> {
+        let failure = self
+            .failure
+            .lock()
+            .unwrap_or_else(|failure| failure.into_inner())
+            .take();
+        match failure {
+            Some(error) => Err(format!("the step's process was not recorded: {error}")),
+            None => Ok(()),
         }
     }
 }

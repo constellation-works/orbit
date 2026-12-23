@@ -214,6 +214,15 @@ fn cancel_stops_the_child_of_a_shell_step() {
             a_program_without_its_shell_and_worker_keeps_the_run_open,
         ),
         (
+            "a_number_another_user_has_now_is_not_the_child",
+            a_number_another_user_has_now_is_not_the_child,
+        ),
+        #[cfg(target_os = "linux")]
+        (
+            "a_group_recorded_before_a_restart_is_gone",
+            a_group_recorded_before_a_restart_is_gone,
+        ),
+        (
             "a_shell_child_that_stops_on_sigterm_may_clean_up",
             a_shell_child_that_stops_on_sigterm_may_clean_up,
         ),
@@ -249,10 +258,10 @@ fn a_program_that_outlives_its_shell_is_stopped(fx: &Fixture) {
     assert_cancel_stops_the_child(fx, &run_id, &marks);
 }
 
-/// With the shell gone before the cancel, nothing proves whose program is
-/// left, so it gets no signal and the run is not reported as over.
-fn a_program_without_its_shell_and_worker_keeps_the_run_open(fx: &Fixture) {
-    let (run_id, marks) = start_shell_step(fx, "headless_group", ABANDONING);
+/// Start a shell step and kill its worker and its shell, so that only the
+/// program the shell waited for is left.
+fn start_headless_group(fx: &Fixture, job: &str) -> (String, Marks) {
+    let (run_id, marks) = start_shell_step(fx, job, ABANDONING);
     let worker: libc::pid_t = fx
         .db()
         .query_row(
@@ -276,6 +285,74 @@ fn a_program_without_its_shell_and_worker_keeps_the_run_open(fx: &Fixture) {
             std::thread::sleep(Duration::from_millis(20));
         }
     }
+    (run_id, marks)
+}
+
+/// Change what the audit trail recorded about the child of `run_id`.
+fn rewrite_record(fx: &Fixture, run_id: &str, field: &str, value: &dyn rusqlite::ToSql) {
+    let changed = fx
+        .db()
+        .execute(
+            "UPDATE v2_audit_events SET payload_json = json_set(payload_json, ?1, ?2)
+             WHERE run_id = ?3 AND event_type = 'step.process.started'",
+            params![field, value, run_id],
+        )
+        .expect("rewrite the record");
+    assert_eq!(changed, 1, "one child recorded");
+}
+
+/// The number of the step's child may name another user's process by now. That
+/// process cannot be bound, but its start time tells that it is not the child.
+fn a_number_another_user_has_now_is_not_the_child(fx: &Fixture) {
+    let (run_id, marks) = start_headless_group(fx, "reused_number");
+    drop(marks);
+    // SAFETY: neither call takes a pointer, and signal 0 is only a check.
+    let foreign = (2..100_000).find(|&pid| unsafe {
+        libc::getpgid(pid) == pid
+            && libc::kill(pid, 0) == -1
+            && std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    });
+    // Root may signal every process, so there is none like that.
+    let Some(foreign) = foreign else {
+        return;
+    };
+    rewrite_record(fx, &run_id, "$.pid", &foreign);
+    // macOS shows another user's process to `ps` only.
+    #[cfg(target_os = "macos")]
+    std::os::unix::fs::symlink("/bin/ps", fx.home.join("empty-bin/ps")).expect("ps");
+
+    let result = fx.cancel(&run_id);
+    assert_eq!(result["final_state"], "cancelled", "{result}");
+}
+
+/// A record from before the host restarted: its group cannot be left, so one
+/// that has the number now is another one and does not hold the run open.
+#[cfg(target_os = "linux")]
+fn a_group_recorded_before_a_restart_is_gone(fx: &Fixture) {
+    let (run_id, marks) = start_headless_group(fx, "earlier_boot");
+    let token: String = fx
+        .db()
+        .query_row(
+            "SELECT json_extract(payload_json, '$.pid_start_time') FROM v2_audit_events
+             WHERE run_id = ?1 AND event_type = 'step.process.started'",
+            [&run_id],
+            |row| row.get(0),
+        )
+        .expect("the start identity");
+    let running = fs::read_to_string("/proc/sys/kernel/random/boot_id").expect("boot id");
+    let earlier = token.replace(running.trim(), "00000000-0000-4000-8000-000000000000");
+    assert_ne!(token, earlier, "the identity names its boot");
+    rewrite_record(fx, &run_id, "$.pid_start_time", &earlier);
+
+    let result = fx.cancel(&run_id);
+    assert_eq!(result["final_state"], "cancelled", "{result}");
+    assert!(marks.running(), "a program of another group was stopped");
+}
+
+/// With the shell gone before the cancel, nothing proves whose program is
+/// left, so it gets no signal and the run is not reported as over.
+fn a_program_without_its_shell_and_worker_keeps_the_run_open(fx: &Fixture) {
+    let (run_id, marks) = start_headless_group(fx, "headless_group");
 
     let failure = fx.failure(&["run", "cancel", &run_id, "--confirm", "--json"]);
     contains(&failure.to_string(), "leader_alive=false, group_alive=true");

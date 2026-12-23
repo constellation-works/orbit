@@ -40,5 +40,5 @@ pub use token::{
     STABLE_TOKEN_PREFIX, STABLE_TOKEN_PREFIX_V1, STABLE_TOKEN_PREFIX_V3, current_pid_namespace,
     is_stable_token, pid_namespace_scope, probe_process_start_identity,
     probe_process_start_identity_for_token, process_start_identity_token, stable_tokens_match,
-    token_pid_namespace, token_start_identity,
+    token_is_from_another_boot, token_pid_namespace, token_start_identity,
 };

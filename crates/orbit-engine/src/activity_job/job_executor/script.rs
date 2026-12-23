@@ -149,11 +149,10 @@ pub(super) fn run_script_act_target(
                 &line,
                 Launch::recorded(&|pid| process.record(pid)),
             );
-            drop(process);
-            (
-                settle_script_attempt(step, LINE_LABEL, "the approved line", attempt, ctx),
-                true,
-            )
+            let settled = close_step_process(&step.id, process).and_then(|()| {
+                settle_script_attempt(step, LINE_LABEL, "the approved line", attempt, ctx)
+            });
+            (settled, true)
         }
     };
     ctx.host
@@ -206,7 +205,7 @@ fn run_script_request(
     let attempt = ctx
         .host
         .run_script_step(request, Launch::recorded(&|pid| process.record(pid)));
-    drop(process);
+    close_step_process(&step.id, process)?;
     settle_script_attempt(step, &script, &format!("script `{script}`"), attempt, ctx)
 }
 
@@ -215,6 +214,14 @@ fn step_process<'a>(
     ctx: &'a ExecCtx<'_, impl ?Sized>,
 ) -> Result<StepProcessRecord<'a>, DispatchError> {
     StepProcessRecord::new(&ctx.audit)
+        .map_err(|error| DispatchError::JobExecution(format!("step `{step_id}`: {error}")))
+}
+
+/// A failed record is an error of the store. It must not pass for the refusal
+/// that the host reports for a script it could not start.
+fn close_step_process(step_id: &str, process: StepProcessRecord<'_>) -> Result<(), DispatchError> {
+    process
+        .close()
         .map_err(|error| DispatchError::JobExecution(format!("step `{step_id}`: {error}")))
 }
 
