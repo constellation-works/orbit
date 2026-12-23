@@ -14,6 +14,7 @@ Upgrade every machine that shares an Orbit store or workspace at the same time. 
 - **Dashboard writes need enrolment**: a dashboard started without `--operator` no longer takes changes from a browser or script that is not enrolled -> enrol it with a ticket from `orbit web open` (GHSA-q559-2f23-3m8c)
 - **Commands inside an agent run**: `orbit` commands that change something, `orbit audit export`, `orbit task export` and `orbit run trace` are refused inside a sandboxed run -> use the tool call the error names, where there is one (GHSA-x4j2-c54h-v36q)
 - **Plugin tool calls**: a sandboxed plugin backend can no longer call `orbit.pipeline.wait` or another plugin's tools -> remove those calls from the plugin (GHSA-x4j2-c54h-v36q)
+- **Plugins that start Orbit**: a sandboxed plugin backend that runs `orbit` itself now also needs file descriptor 4 -> keep descriptors 3 and 4 open in the backend and its children (GHSA-x4j2-c54h-v36q)
 - **Resident consensus removed**: `orbit consensus`, held calls, leaders, quorum, disputes and elections removed -> residents raise act requests, which the act council or the operator releases ([ORB-38938])
 - **`[consensus]` config table**: the table is ignored with a warning -> delete it from config files ([ORB-38939])
 - **Path leases removed**: the listener, REST routes and dashboard page are gone -> no replacement; task locks stay ([ORB-38956])

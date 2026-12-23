@@ -2,7 +2,7 @@
 title: Plugins — Design
 owner: claude
 created_date: 2026-09-20
-updated_date: 2026-12-21
+updated_date: 2026-12-22
 last_validated: 2026-12-09
 status: Accepted
 feature: plugins
@@ -641,8 +641,10 @@ ORBIT_ALLOWED_TOOLS=orbit.task.show,orbit.search  ORBIT_PROC_ALLOWED_PROGRAMS=gi
 ```
 
 `ORBIT_PLUGIN_CALLBACK_FD` names the inherited descriptor carrying this backend's host-issued
-callback credential; its value is `3`, and the value itself is not a credential. Keep descriptor
-3 open in the backend and any descendant that needs callbacks. The host no longer issues
+callback credential; its value is `3`, and the value itself is not a credential. Descriptor `4`
+is the route on which the host runs a confined backend's calls; no variable names it. Keep
+both open in the backend and any descendant that needs callbacks: without `3` the credential
+is lost, without `4` a call the host must run is refused. The host no longer issues
 an environment token as a callback credential. `ORBIT_PLUGIN_CALLBACK` carries only a
 non-secret marker: without a valid descriptor it causes refusal, including after an
 unsandboxed descendant detaches from its original process tree. It grants no authority.
@@ -952,7 +954,8 @@ For ordinary clients, MCP `tools/call` takes the same selectors. A host-qualifie
 **Credential binding.** The descriptor must hold a current session record whose token names
 the same device and inode in the host-owned session directory; a forged file is no credential.
 The descriptor survives `setsid`, `exec` and a cleared environment when the backend keeps it
-open. `ORBIT_PLUGIN_CALLBACK_FD` selects the descriptor number, defaulting to 3.
+open. `ORBIT_PLUGIN_CALLBACK_FD` selects the descriptor number, defaulting to 3. The host
+route below is always descriptor 4.
 
 **The host runs a confined backend's calls.** A confined backend's process tree is granted
 no Orbit store (§4.3), so its nested `orbit` changes none. The registration split that
@@ -1066,6 +1069,7 @@ matches a record, rejecting pid reuse.
 `state/plugin-callbacks/` (§4.3), so a caller that cannot is inside a plugin sandbox and, with
 no valid descriptor, is refused on both entry points. Clearing the child environment
 (`env -i`) retains identity when fd 3 stays open; closing that descriptor loses the credential.
+A confined backend also needs fd 4, its host route.
 Identity never reads another process's `environ`.
 
 ### 4.3 Sandboxing
