@@ -32,8 +32,20 @@ EMPTY_APP_ORDER = "# orbit-core\n\n## App order\n\n| App | Tier | Names |\n|---|
 
 VCS = "crates/orbit-engine/src/executor/automation/vcs"
 
+# Every subject of the VCS dependency table has a row, so each must exist.
+VCS_SUBJECTS = (
+    "candidate", "checks", "commit", "delivery", "git", "operations", "pr", "review",
+    "validation", "worktree",
+)
+# The modules beside them that wire subjects together. No subject may use one.
+VCS_ENTRY_POINTS = (
+    "admission", "cleanup", "deferral_probe", "deferred_sandbox", "owed_criteria",
+    "review_gate", "review_skip",
+)
+
 # Directories the architecture scan walks, even in a small manifest fixture.
 SCAN_DIRECTORIES = (
+    *(f"{VCS}/{subject}" for subject in VCS_SUBJECTS),
     # The orbit-common error-to-fs and security-to-test_env guards.
     "crates/orbit-common/src/error",
     "crates/orbit-common/src/security",
@@ -106,16 +118,7 @@ SCAN_DIRECTORIES = (
     "crates/orbit-store/src/driver/sqlite",
     "crates/orbit-store/src/repository/task_bundle",
     # VCS scan roots and representative siblings of PR and worktree.
-    f"{VCS}/admission",
-    f"{VCS}/checks",
-    f"{VCS}/pr",
-    f"{VCS}/review",
     f"{VCS}/candidate/claim",
-    f"{VCS}/delivery",
-    f"{VCS}/landing",
-    f"{VCS}/operations",
-    f"{VCS}/git",
-    f"{VCS}/worktree",
     f"{VCS}/validation/baseline",
     f"{VCS}/validation/command",
     f"{VCS}/validation/evidence",
@@ -150,13 +153,22 @@ SCAN_FILES = (
     "crates/orbit-core/src/unit/tag_instruction.rs",
     # The run app's re-exports name what `job::run` may not reach [ORB-24781].
     "crates/orbit-core/src/app/run/mod.rs",
+    # The Core files the engine calls back while a run is recovering.
+    *(f"crates/orbit-core/src/adapter/engine_host/runtime_host/{module}.rs" for module in (
+        "host/recovery", "activity_tools", "auto_task", "checkpoints", "crew",
+        "invocation", "recovery", "recovery_evidence",
+    )),
+    # The VCS rows resolve names these three files re-export to their subject.
+    "crates/orbit-engine/src/lib.rs",
+    "crates/orbit-engine/src/executor/automation/mod.rs",
+    f"{VCS}/mod.rs",
     # The vcs conventions guard scans these engine files directly [ORB-24097].
     f"{VCS}/validation/mod.rs",
     f"{VCS}/commit/convention.rs",
     f"{VCS}/commit/handoff.rs",
     f"{VCS}/commit/delivery_marker.rs",
-    # Distinguish a sibling from the local worktree::cleanup module.
-    f"{VCS}/cleanup.rs",
+    # Siblings no subject may use. One shares its name with worktree::cleanup.
+    *(f"{VCS}/{entry}.rs" for entry in VCS_ENTRY_POINTS),
     f"{VCS}/candidate/commit_action.rs",
     f"{VCS}/commit/summary.rs",
     f"{VCS}/commit/already/resolved.rs",
