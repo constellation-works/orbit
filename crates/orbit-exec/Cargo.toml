@@ -20,6 +20,7 @@ doctest = false
 test-support = []
 
 [dependencies]
+cw-sandbox.workspace = true
 orbit-common = { path = "../orbit-common" }
 orbit-types = { path = "../orbit-types" }
 regex.workspace = true
