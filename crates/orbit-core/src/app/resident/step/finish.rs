@@ -148,6 +148,7 @@ fn resolve_synthesized_checkpoint_error(
 /// `PipelineState.resident_checkpoint_refusal` was persisted as a typed record.
 /// Live checkpoint refusals never enter this parser; they carry typed
 /// [`OrbitError::ResidentCheckpointRefused`] directly into run state.
+// compat-until: 2027-01-09 (34eee7f13d, ORB-35373)
 fn legacy_checkpoint_refusal_from_audit_error_text(
     cycle: &str,
     raw_error: &str,
