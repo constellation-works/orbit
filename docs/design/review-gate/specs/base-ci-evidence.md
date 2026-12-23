@@ -183,7 +183,8 @@ Two rules of the claim path stay in force:
 - **Operator approval.** An operator who approved the handoff already accepted its shortfall, so
   `CompleteLanding` holds nothing for it. External settlement follows `CompleteLanding`,
   through the same `owner_policy_unmet_hold` function. Post-deploy criteria and every other
-  fence still hold.
+  fence still hold. Approval accepts only a shortfall that can be read: settlement of a stopped
+  handoff refuses an unreadable report, in core and in the store.
 
 A stopped landing may never have reached the owner's `completion.hold` rules. A shortfall that
 settlement would discharge, by evidence or by an approval, therefore meets those rules on the

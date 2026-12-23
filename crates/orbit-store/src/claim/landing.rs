@@ -583,10 +583,11 @@ impl TaskCoordination {
     /// landing job completes it.
     ///
     /// The task's unmet-criteria report is weighed here, as `history` holds it
-    /// in this commit, against the evidence the owner observed. Standing
-    /// authority follows [`Self::complete_landing_attempt`]: an operator's
-    /// approval accepted the shortfall. Revoked authority observes nothing.
-    /// Returns the criteria the evidence met, to record with the settlement.
+    /// in this commit, against the evidence the owner observed. An unreadable
+    /// report is refused under any authority. Otherwise standing authority
+    /// follows [`Self::complete_landing_attempt`]: an operator's approval
+    /// accepted the shortfall. Revoked authority observes nothing. Returns the
+    /// criteria the evidence met, to record with the settlement.
     pub(super) fn check_external_merge_settlement(
         &self,
         auth: &ClaimInvocation,
@@ -659,6 +660,10 @@ impl TaskCoordination {
         }
         if PostDeployRecord::read(history)?.is_some_and(|record| !record.outstanding().is_empty()) {
             return Err(invalid("the task owes acceptance criteria after deploy"));
+        }
+        // An approval accepts a shortfall that can be read, not an unreadable report.
+        if let Err(reason) = UnmetCriteriaReport::current_unmet(history) {
+            return Err(invalid(&format!("held for review: {reason}")));
         }
         let CriteriaSettlement { hold, met, .. } = if revoked {
             UnmetCriteriaReport::settle_unmet(history, &[])

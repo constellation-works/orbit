@@ -585,9 +585,9 @@ pub(in crate::app::task::external_merge) fn handed_off_criteria_hold(
 /// names runnable routes back to work with their plan and preservation
 /// prerequisites; an unreadable report on an unclaimed task returns only
 /// the unreadability reason. Only the criteria `observed` does not meet
-/// hold, and only they are named. Nothing holds a stopped handoff an operator
-/// approved: that approval accepted its shortfall, as the owner landing
-/// treats it.
+/// hold, and only they are named. An operator's approval of a stopped handoff
+/// accepted the shortfall it could read, as the owner landing treats it, so
+/// only an unreadable report holds one.
 fn unmet_criteria_hold(
     history: &[TaskHistoryEntry],
     task_id: &str,
@@ -596,13 +596,11 @@ fn unmet_criteria_hold(
     blocked_recovery: Option<&BlockedRecoveryContext>,
     observed: &[ObservedEvidence],
 ) -> Option<String> {
-    if revoked.is_some_and(|handoff| handoff.operator_approved) {
-        return None;
-    }
     let current = UnmetCriteriaReport::current_unmet(history)
         .map(|report| report.and_then(|report| report.settle_with(observed).remaining));
     match current {
         Ok(None) => None,
+        Ok(Some(_)) if revoked.is_some_and(|handoff| handoff.operator_approved) => None,
         Ok(Some(report)) => Some(match revoked {
             Some(revoked) => format!(
                 "held for review: the implementer of run {} handed off {}; {}",

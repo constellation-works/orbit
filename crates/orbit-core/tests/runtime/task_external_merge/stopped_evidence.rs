@@ -33,6 +33,7 @@ crate::scenario_table!(
 crate::scenario_table!(
     stopped_approval,
     an_approved_stopped_handoff_settles_with_its_shortfall,
+    an_approval_does_not_accept_an_unreadable_report,
     a_fence_still_holds_an_approved_shortfall,
     a_withdrawn_approval_accepts_nothing,
     a_report_that_changes_before_the_write_is_weighed_in_it
@@ -329,6 +330,28 @@ fn an_approved_stopped_handoff_settles_with_its_shortfall() {
         met(&fx, &handoff.task).is_empty(),
         "an accepted shortfall is not recorded met"
     );
+}
+
+fn an_approval_does_not_accept_an_unreadable_report() {
+    let unmet = json!([{"criterion": 1, "status": "unmet", "reason": "not delivered"}]);
+    let (fx, handoff) = merged(Authority::ApprovedStopped, "", unmet);
+    append_event(
+        &fx,
+        &handoff.task,
+        TaskHistoryEntry::new(Utc::now(), "system", UNMET_CRITERIA_REPORTED_EVENT)
+            .with_note(Some("not json".into())),
+    );
+    assert_held(
+        &fx,
+        &handoff,
+        &["held for review", "unreadable"],
+        "unreadable",
+    );
+    let error = settle_through_store(&fx, &handoff, "unreadable", Vec::new())
+        .expect_err("an unreadable report was accepted")
+        .to_string();
+    assert!(error.contains("unreadable"), "{error}");
+    review_handed_off(&fx, &handoff, "unreadable");
 }
 
 fn a_fence_still_holds_an_approved_shortfall() {

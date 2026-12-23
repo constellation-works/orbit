@@ -169,7 +169,20 @@ pub(super) fn stopped_handoff_evidence(
     }
     let owed = match report {
         Ok(Some(report)) if !handoff.operator_approved => report.owed_kinds(),
-        _ => return Ok(Some(Vec::new())),
+        Ok(_) => return Ok(Some(Vec::new())),
+        Err(reason) => {
+            return Err(refuse(
+                MergeSettlementRefusalCode::UnmetCriteriaHeld,
+                format!(
+                    "held for review: {reason}; {}",
+                    recover_handed_off_claim_hint(
+                        &handoff.claim_id,
+                        "blocked",
+                        "to diagnose, or `--status done` to accept it",
+                    ),
+                ),
+            ));
+        }
     };
 
     let mut evidence = vec![merged_evidence(landing)];

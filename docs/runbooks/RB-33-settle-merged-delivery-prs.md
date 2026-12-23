@@ -431,7 +431,8 @@ Whether a report still holds a merged handoff depends on its completion authorit
 
 **The landing stopped, with authority intact.** `orbit task settle-merged <task-id>` or the owner's pass observes `merged`, `required_checks` and `bubblewrap_tests` when the report owes them, and settles once nothing remains. If the refusal names a missing, skipped or failed check, run or fix that check on the merged head where you can, then settle again. These still hold the task:
 
-- a criterion that is `unmet`, names no `owed_to` or owes `base_ci`, and a report that cannot be read, unless an operator approved the handoff;
+- a criterion that is `unmet`, names no `owed_to` or owes `base_ci`, unless an operator approved the handoff;
+- a report that cannot be read, approved or not;
 - a merge whose code differs from the accepted work;
 - an open operator decision, an outstanding post-deploy measurement, or a recorded completion hold;
 - a `completion.hold` rule that matches the accepted diff, even after an approval. Review the change, then complete the task with the `recover-claim` command in the refusal.
