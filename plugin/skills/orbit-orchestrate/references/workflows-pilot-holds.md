@@ -51,8 +51,9 @@ with `orbit.task.artifact` action `get` (`id` and `path`); older receipts hold t
 assessment JSON inline. Compare it with the readiness hold: after re-pilot, confirm the
 condition is gone from both. A standalone pilot does not promote a task.
 
-`no-auto-approve`
-prevents automatic promotion; `no-drain` also opts out of drain-window approval.
+`no-auto-approve` and `no-drain` each block every automatic promotion authority:
+drain-window approval and CI-sweep admission. `no-drain` also keeps the task out
+of drains.
 Neither a tag change nor a pilot request is evidence a condition is satisfied.
 
 ### Owner/operator-only acceptance evidence
