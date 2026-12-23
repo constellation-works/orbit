@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shlex
 import socket
 import sys
 from pathlib import Path
@@ -23,6 +24,14 @@ def run_builtins(repo: Path, orbit_bin: str, temp: Path, env: dict, candidate_id
     root = temp / "home/.orbit"
     work = temp / "workspace"
     other = temp / "other-workspace"
+
+    def fixture_halt(command, label, evidence):
+        halt = f"fixture setup failed: {label} exited {evidence.get('exit_code')} ({shlex.join(command)})"
+        detail = str(evidence.get("stderr") or "").strip()
+        if detail:
+            halt += f": {detail}"
+        return halt + "; later built-in scenarios depend on disposable workspace fixtures"
+
     for path in (work, other):
         path.mkdir()
         for argv in (["git", "init", "-q", "-b", "main"], ["git", "add", "README.md"]):
@@ -30,12 +39,12 @@ def run_builtins(repo: Path, orbit_bin: str, temp: Path, env: dict, candidate_id
                 (path / "README.md").write_text("fixture\n")
             evidence = observe_local_command(run(argv, cwd=path, env=env))
             if evidence["exit_code"] != 0:
-                raise RuntimeError(f"fixture setup failed: {evidence}")
-        evidence = observe_local_command(run(
-            ["git", "-c", "user.name=Orbit QA", "-c", "user.email=qa@example.invalid",
-             "commit", "-qm", "fixture"], cwd=path, env=env))
+                return results, fixture_halt(argv, f"git {argv[1]}", evidence)
+        commit = ["git", "-c", "user.name=Orbit QA", "-c", "user.email=qa@example.invalid",
+                  "commit", "-qm", "fixture"]
+        evidence = observe_local_command(run(commit, cwd=path, env=env))
         if evidence["exit_code"] != 0:
-            raise RuntimeError(f"fixture commit failed: {evidence}")
+            return results, fixture_halt(commit, "git commit", evidence)
 
     def checked(scenario, argv, cwd, assertions, validator, *, accept_nonzero=False):
         probe = scenario_sandbox_probe(scenario, temp, env, repo, sandbox_probes)
@@ -49,7 +58,7 @@ def run_builtins(repo: Path, orbit_bin: str, temp: Path, env: dict, candidate_id
         failure = None
         try:
             validator(evidence)
-        except (AssertionError, KeyError, OSError, TypeError, ValueError) as error:
+        except (AssertionError, AttributeError, KeyError, OSError, TypeError, ValueError) as error:
             failure = str(error)
         add_result(results, scenario, finalize_result(evidence, assertions, candidate_id, failure,
                                                        accept_nonzero=accept_nonzero))
