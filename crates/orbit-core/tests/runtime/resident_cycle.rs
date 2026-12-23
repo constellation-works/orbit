@@ -65,8 +65,9 @@ const CONFIG: &str = "[workflow]\ndefault_crew = \"sol\"\n\n\
      [crews.gem]\nprovider = \"gemini\"\nmodel = \"test\"\n\n\
      [crews.dk]\nkind = \"human\"\ndescription = \"Daniel's own work\"\n";
 
-const TOOL_ENV: [&str; 11] = [
+const TOOL_ENV: [&str; 12] = [
     "ORBIT_OPERATOR",
+    "ORBIT_WORKSPACE",
     "ORBIT_PLUGIN_BROKER",
     "ORBIT_MANAGED_RUN_CONTEXT",
     "ORBIT_RUN_ID",
@@ -91,6 +92,10 @@ struct Fixture {
     /// The cycle run `as_cycle_agent` is serving, whose notice writes carry
     /// its activity binding.
     cycle_run: std::cell::RefCell<Option<String>>,
+    /// The `ORBIT_WORKSPACE` selector the cycle's envelope carries, as a
+    /// dispatch sets it for a registered workspace; unset unless a test
+    /// needs the nested client to tell another opened workspace from its own.
+    managed_workspace: std::cell::RefCell<Option<String>>,
 }
 
 impl Fixture {
@@ -116,10 +121,12 @@ impl Fixture {
         socket: Option<&str>,
         body: impl FnOnce() -> T,
     ) -> T {
+        let workspace = self.managed_workspace.borrow().clone();
         let vars = [
             ("ORBIT_MANAGED_RUN_CONTEXT", Some("1")),
             ("ORBIT_RUN_ID", Some(run_id)),
             ("ORBIT_PLUGIN_BROKER", socket),
+            ("ORBIT_WORKSPACE", workspace.as_deref()),
         ];
         self.with_tool_env(&vars, body)
     }
@@ -872,6 +879,7 @@ fn fixture_at(repo_dir: &str) -> Fixture {
         runtime,
         jobs,
         cycle_run: Default::default(),
+        managed_workspace: Default::default(),
     }
 }
 
