@@ -157,7 +157,7 @@ fn regression_trailers_on_task_batch_and_finalize_paths() {
         author_email: "implementer@orbit.invalid".to_string(),
         message: bundled.clone(),
     }];
-    let squash = squash_merge_message(&tasks, &config, 12, &inner).render();
+    let squash = squash_merge_message(&tasks, &config, 12, &inner, &[]).render();
     assert_eq!(
         squash.matches("Orchestrated-By:").count(),
         1,

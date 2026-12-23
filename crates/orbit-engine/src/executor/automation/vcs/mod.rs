@@ -36,7 +36,7 @@ pub(crate) use commit::{
 };
 pub(crate) use commit::{
     RecoveryCommit, RecoveryCommitRefusal, RecoveryCommitRequest, commit_recovery_repair,
-    persist_uncommitted_diff_artifact,
+    persist_uncommitted_diff_artifact, record_repairs,
 };
 pub use commit::{
     capture_uncommitted_diff, compose_squash_merge_message, validate_claim_new_paths,

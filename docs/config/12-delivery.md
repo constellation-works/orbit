@@ -375,6 +375,8 @@ A bundle whose IDs would leave the summary under 16 characters drops IDs from th
 
 One blank line follows the subject, then prose paragraphs. The first is the full title, when the subject cut or rewrote it. Next comes `commit.body_template`, or the `## Summary` section of the execution summary. Without that section, Orbit uses the first prose paragraph of the execution summary.
 
+A squash message adds one paragraph when automatic recovery repaired the candidate after its first commit. It names each repaired step and up to 25 files each repair changed, because the text above it predates the repair. A repair that changed no file adds nothing.
+
 A bundle lists `- <ID>: <summary>` per task. A reviewer repair names the repaired findings and the changed paths.
 
 ### Trailers

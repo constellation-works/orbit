@@ -20,6 +20,7 @@ mod published_replay;
 mod recovery;
 mod regression;
 mod repair;
+mod repair_record;
 pub(super) mod retry_lineage;
 mod scope;
 mod squash;
@@ -56,6 +57,8 @@ pub(crate) use recovery::{
 pub(super) use regression::resolve_regression_landed_commits;
 pub(super) use repair::reviewer_repair_identities;
 pub use repair::{commit_reviewer_repairs, commits_between, uncommitted_paths};
+pub(crate) use repair_record::record_repairs;
+pub(super) use repair_record::{repair_commits, with_repair_entries};
 pub use scope::validate_claim_new_paths;
 pub(super) use scope::{
     NewPathPolicy, WideningProvenance, attribute_candidate_paths, task_candidate_paths,

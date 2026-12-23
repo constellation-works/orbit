@@ -595,6 +595,7 @@
         "executor/automation/vcs/commit/tests/message.rs::regression_trailers_disabled_by_setting",
         "executor/automation/vcs/commit/tests/message.rs::regression_trailers_on_task_batch_and_finalize_paths",
         "executor/automation/vcs/commit/tests/message.rs::regression_trailers_two_relations_in_order_and_missing_evidence",
+        "executor/automation/vcs/commit/tests/repair_record.rs::each_repair_is_recorded_once_even_after_a_rebase",
         "executor/automation/vcs/delivery/auto_fix/tests/runner_or_network.rs::dns_rustup_metadata_failure_holds_auto_fix_and_a_cancelled_job_stays_unheld",
         "executor/automation/vcs/delivery/failure/tests/conflict.rs::crafted_conflict_path_stays_inside_one_list_item",
         "executor/automation/vcs/delivery/failure/tests/conflict.rs::ordinary_conflict_paths_render_as_before",

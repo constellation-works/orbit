@@ -24,9 +24,9 @@ use crate::executor::automation::vcs::commit::{
     commit_author_for_tasks, commit_recovery_repair_with_writer, delivery_commit_message,
     empty_stage_error, ensure_durable_execution_summary, ensure_named_branch,
     final_recovery_published_candidate, finding_invalid, head_descends_from_pin,
-    head_matches_final_recovery, head_matches_settled_review, resolve_regression_landed_commits,
-    staged_changed_files, tagged_no_diff, task_candidate_paths, validate_pinned_head,
-    verify_clean_tree,
+    head_matches_final_recovery, head_matches_settled_review, record_repairs,
+    resolve_regression_landed_commits, staged_changed_files, tagged_no_diff, task_candidate_paths,
+    validate_pinned_head, verify_clean_tree,
 };
 use crate::executor::automation::vcs::git::{LocalReader, ReadView, git_output};
 use crate::executor::automation::vcs::worktree::resolve_shared_worktree_path;
@@ -437,6 +437,14 @@ where
             ),
             RecoveryCommit::Committed { commit_sha, .. } => ("performed", true, commit_sha),
         };
+        if let Some(base_sha) = base_sha.as_deref() {
+            record_repairs(
+                host,
+                &workspace_path,
+                &format!("{base_sha}..{commit_sha}"),
+                std::slice::from_ref(&task.id),
+            )?;
+        }
         attribute_candidate_paths(
             host,
             WideningProvenance {
@@ -479,7 +487,16 @@ where
         // mutation performed while erroring.
         if head_moved {
             // Child pipelines already advanced HEAD. There is a diff to
-            // deliver; it just is not sitting uncommitted.
+            // deliver; it just is not sitting uncommitted. Final recovery may
+            // have replaced the summary after its repair was recorded.
+            if let Some(base_sha) = base_sha.as_deref() {
+                record_repairs(
+                    host,
+                    &workspace_path,
+                    &format!("{base_sha}..HEAD"),
+                    std::slice::from_ref(&task.id),
+                )?;
+            }
             return Ok(already_committed_result(&task.id, base_sha.as_deref()));
         }
         if (no_diff_expected || allow_empty) && !claimed {
