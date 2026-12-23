@@ -1293,3 +1293,134 @@ spec:
     assert!(profile.read.contains(&read_deny), "{:?}", profile.read);
     assert!(profile.modify.contains(&modify), "{:?}", profile.modify);
 }
+
+/// A run started in a subfolder outside the checkout gets the read denies at
+/// every `.git` folder above its start, as well as at the start, but never at
+/// the home folder or above it.
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_read_denies_reach_every_git_folder_above_the_start() {
+    if !super::isolate(
+        module_path!(),
+        "macos_read_denies_reach_every_git_folder_above_the_start",
+    ) {
+        return;
+    }
+
+    use orbit_types::workflow::ExecutorSandboxKind;
+    use std::collections::BTreeSet;
+
+    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir())
+        .expect("create tempdir");
+    let base = root.path().canonicalize().expect("canonical root");
+    let home = base.join("home");
+    let global = home.join(".orbit");
+    let checkout = base.join("repo");
+    let orbit = checkout.join(".orbit");
+    let policies = orbit.join("resources/policies");
+    std::fs::create_dir_all(&global).expect("global orbit dir");
+    std::fs::create_dir_all(&policies).expect("workspace policy dir");
+    std::fs::write(
+        policies.join("default.yaml"),
+        r#"schemaVersion: 2
+kind: Policy
+metadata:
+  name: default
+spec:
+  denyRead:
+    - "**/.env"
+  denyModify: []
+  fsProfiles:
+    implementer:
+      read:
+        - ./**
+      modify:
+        - ./**
+    reviewer:
+      read:
+        - ./**
+      modify: []
+"#,
+    )
+    .expect("write workspace policy");
+    let env = orbit_common::Env::from_vars(
+        std::env::vars_os()
+            .filter(|(name, _)| name != "HOME")
+            .chain([("HOME".into(), home.clone().into_os_string())]),
+    );
+    let runtime = orbit_core::composition::from_resolved_roots(&env, &global, &orbit, &orbit)
+        .expect("build runtime");
+    seed_executor(
+        &runtime,
+        "claude",
+        Some(ExecutorSandboxKind::MacosSandboxExec),
+    );
+    let resolve = |profile: &str, start: &std::path::Path| {
+        std::fs::create_dir_all(start).expect("start folder");
+        EngineHost::new(&runtime)
+            .resolve_executor_sandbox("claude", Some(profile), Some(start))
+            .expect("resolve the sandbox")
+            .expect("the executor declares a sandbox")
+            .fs_profile
+    };
+    // The folders under the fixture that the `.env` deny is anchored at.
+    let anchors = |read: &[String]| -> BTreeSet<std::path::PathBuf> {
+        read.iter()
+            .filter_map(|rule| rule.strip_prefix('!')?.strip_suffix("/**/.env"))
+            .map(std::path::PathBuf::from)
+            .filter(|folder| folder.starts_with(&base))
+            .collect()
+    };
+    let allows = |rules: &[String]| -> Vec<String> {
+        rules
+            .iter()
+            .filter(|rule| !rule.starts_with('!'))
+            .cloned()
+            .collect()
+    };
+    let git = |folder: &std::path::Path| {
+        std::fs::create_dir_all(folder.join(".git")).expect("git folder");
+    };
+
+    // Outside the home folder: a repository inside a worktree.
+    let tree = base.join("elsewhere/tree");
+    let nested = tree.join("vendor/nested");
+    let start = nested.join("sub");
+    let before = resolve("implementer", &start);
+    git(&tree);
+    git(&nested);
+    for profile in ["implementer", "reviewer"] {
+        let resolved = resolve(profile, &start);
+        assert_eq!(
+            anchors(&resolved.read),
+            BTreeSet::from([
+                checkout.clone(),
+                start.clone(),
+                nested.clone(),
+                tree.clone()
+            ]),
+            "{profile}: {:?}",
+            resolved.read
+        );
+    }
+    let after = resolve("implementer", &start);
+    assert_eq!(allows(&after.read), allows(&before.read));
+    assert_eq!(allows(&after.modify), allows(&before.modify));
+
+    // A start at the root of a worktree keeps the anchors it had.
+    assert_eq!(
+        anchors(&resolve("implementer", &tree).read),
+        BTreeSet::from([checkout.clone(), tree.clone()])
+    );
+
+    // A dotfiles repository in the home folder does not count; a worktree
+    // below the home folder does.
+    git(&home);
+    let below_home = home.join("work/tree");
+    let start = below_home.join("sub");
+    git(&below_home);
+    assert_eq!(
+        anchors(&resolve("implementer", &start).read),
+        BTreeSet::from([checkout.clone(), start.clone(), below_home])
+    );
+}
