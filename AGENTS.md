@@ -41,7 +41,7 @@ Reserve `main` for releases and hotfixes. Task PRs target `agent-main`; hotfixes
 - Default to `pub(crate)`, `.workspace = true` deps, bounded channels, typed `thiserror` variants.
 - Prefer the fewest moving parts: delete dead code and stale docs together; compatibility only for an external contract or persisted format.
 - Past ~800 lines, split a file with more than one responsibility along those; don't scatter closely related code.
-- Greppable names and the skill-doc sync command: [code rules](docs/agents/code-rules.md).
+- Greppable names, the skill-doc sync command and footprint companions (files a plan must declare): [code rules](docs/agents/code-rules.md).
 - Never expose internal task/friction IDs in user-facing output, CLI help (Clap renders `///`) or MCP text.
 - User-facing CLI help/errors, MCP descriptions and UI text must stand alone: no source-tree paths or repo docs, only verified published docs or installed resources. Contributor docs and user-workspace paths like `.orbit/tmp/` may cite source paths.
 
