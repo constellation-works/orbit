@@ -5,12 +5,14 @@ import contextlib
 import ctypes
 import errno
 import importlib.util
+import inspect
 import io
 import hashlib
 import json
 import os
 from pathlib import Path
 import runpy
+import shutil
 import signal
 import struct
 import subprocess
@@ -20,22 +22,47 @@ import time
 from unittest import mock
 
 
-# Every stand-in driver loads the harness under test the same way.
+def bindings(qa, name):
+    """The harness modules that bind `name`: its owner and every module that imports it."""
+    found = [module for module in (qa, *qa.MODULES) if hasattr(module, name)]
+    assert found, f"no harness module binds {name}"
+    return found
+
+
+def override(qa, name, value):
+    """Replace a harness name for all the code that uses it, whichever module that is in."""
+    for module in bindings(qa, name):
+        setattr(module, name, value)
+
+
+@contextlib.contextmanager
+def overridden(qa, name, value):
+    """`override` for the length of a with block."""
+    previous = [(module, getattr(module, name)) for module in bindings(qa, name)]
+    override(qa, name, value)
+    try:
+        yield
+    finally:
+        for module, original in previous:
+            setattr(module, name, original)
+
+
+# Every stand-in driver loads the harness under test, and overrides it, the same way.
 LOAD_QA = '''
-import importlib.util, json, sys
+import contextlib, importlib.util, json, sys
 from pathlib import Path
 spec = importlib.util.spec_from_file_location("qa", sys.argv[1])
 qa = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(qa)
-'''
+''' + "\n".join(inspect.getsource(function) for function in (bindings, override, overridden))
 
-STUB_SOURCE = ('qa.candidate_source = lambda *_: {"candidate_id": "fixture-candidate", "head": "a" * 40,\n'
-               '                                "status": [], "changed_paths": [], "diff_sha256": "fixture"}\n')
+STUB_SOURCE = ('override(qa, "candidate_source", lambda *_: {"candidate_id": "fixture-candidate", "head": "a" * 40,\n'
+               '         "status": [], "changed_paths": [], "diff_sha256": "fixture"})\n')
 
 STUB_REPOSITORY = '''
 repo = Path(sys.argv[2])
 qa.__file__ = str(repo / "scripts/qa/test-qa-full-sweep.py")
-qa.validate_inventory = lambda *_: ([], {"cli": []})
+override(qa, "validate_inventory", lambda *_: ([], {"cli": []}))
 ''' + STUB_SOURCE
 
 RUN_MAIN = '''
@@ -47,23 +74,23 @@ qa.main()
 DRIVER = LOAD_QA + STUB_REPOSITORY + '''
 _mode = json.loads((repo / "mode.json").read_text())
 if not _mode.startswith("builtin-"):
-    qa.run_builtins = lambda *_: ([], None)
+    override(qa, "run_builtins", lambda *_: ([], None))
 if _mode == "local-cleanup-unverified":
     _real_run = qa.run
     def _run_with_unverified_cleanup(*args, **kwargs):
         _evidence = _real_run(*args, **kwargs)
         _evidence["cleanup_verified"] = False
         return _evidence
-    qa.run = _run_with_unverified_cleanup
+    override(qa, "run", _run_with_unverified_cleanup)
 if _mode == "local-supervisor-lost":
-    qa._PROCESS_SUPERVISOR = "import os, sys; os.close(int(sys.argv[1]))"
+    override(qa, "_PROCESS_SUPERVISOR", "import os, sys; os.close(int(sys.argv[1]))")
 if _mode == "local-scan-denied":
     # Every process-table listing is refused, in the supervisor and here.
-    qa._PROCESS_SUPERVISOR = PROC_DENIAL + qa._PROCESS_SUPERVISOR
+    override(qa, "_PROCESS_SUPERVISOR", PROC_DENIAL + qa._PROCESS_SUPERVISOR)
     exec(PROC_DENIAL)
 qa.platform.system = lambda: "Darwin"
-qa.inspect_browser_capability = lambda *_: ({"command": ["probe"], "exit_code": 0,
-                                            "stdout": "fixture browser", "stderr": ""}, "fixture browser")
+override(qa, "inspect_browser_capability", lambda *_: ({"command": ["probe"], "exit_code": 0,
+         "stdout": "fixture browser", "stderr": ""}, "fixture browser"))
 ''' + RUN_MAIN
 
 CARGO = '''
@@ -221,7 +248,10 @@ def shell_orbit(path):
 
 
 def copy_harness(repo, harness):
+    """Copy the entry point and the modules it loads."""
     (repo / "scripts/qa/test-qa-full-sweep.py").write_bytes(harness.read_bytes())
+    shutil.copytree(harness.with_name("full_sweep"), repo / "scripts/qa/full_sweep",
+                    ignore=shutil.ignore_patterns("__pycache__"))
 
 
 def write_inventory(repo, inventory):
@@ -352,10 +382,10 @@ def scratch_cleanup_race_self_test(harness, scratch):
 # controlled observation (no browser starts), while the candidate version and
 # builtin setup run for real and are then marked unverified after exit zero.
 AUXILIARY_CLEANUP_DRIVER = LOAD_QA + STUB_REPOSITORY + '''
-qa.cargo_inventory_errors = lambda *_, **__: []
+override(qa, "cargo_inventory_errors", lambda *_, **__: [])
 _mode = json.loads((repo / "mode.json").read_text())
 if _mode["target"] != "builtin-setup":
-    qa.run_builtins = lambda *_: ([], None)
+    override(qa, "run_builtins", lambda *_: ([], None))
 _real_run = qa.run
 def _observed_run(argv, **kwargs):
     if _mode["target"] == "browser-probe" and argv[:1] == ["node"]:
@@ -372,7 +402,7 @@ def _observed_run(argv, **kwargs):
         evidence["cleanup_verified"] = False
         evidence["outcome"] = "FAIL"
     return evidence
-qa.run = _observed_run
+override(qa, "run", _observed_run)
 ''' + RUN_MAIN
 
 
@@ -414,10 +444,10 @@ def sweep_entrypoint(repo, harness):
     entrypoint = repo / "scripts/qa/test-qa-full-sweep.py"
     entrypoint.write_text(LOAD_QA.replace("sys.argv[1]", repr(str(harness))) + '''
 qa.__file__ = __file__
-qa.validate_inventory = lambda *_: ([], {"cli": []})
-qa.cargo_inventory_errors = lambda *_, **__: []
-qa.candidate_source = lambda *_: {"candidate_id": "fixture", "head": "a" * 40,
-                                  "status": [], "changed_paths": [], "diff_sha256": "fixture"}
+override(qa, "validate_inventory", lambda *_: ([], {"cli": []}))
+override(qa, "cargo_inventory_errors", lambda *_, **__: [])
+override(qa, "candidate_source", lambda *_: {"candidate_id": "fixture", "head": "a" * 40,
+         "status": [], "changed_paths": [], "diff_sha256": "fixture"})
 qa.main()
 ''')
     return entrypoint
@@ -549,7 +579,7 @@ def discovery_cleanup_self_test(harness, scratch):
                         if kind == "metadata" else "fixture::case: test\n" if kind == "listing" else "Usage: orbit fixture\n")
                 return {"command": argv, "exit_code": 0, "stdout": text, "stderr": "",
                         "output_truncated": False, "cleanup_verified": kind != target}
-            with mock.patch.object(qa, "run", fake_run), mock.patch.object(tempfile, "tempdir", tmp), \
+            with overridden(qa, "run", fake_run), mock.patch.object(tempfile, "tempdir", tmp), \
                  contextlib.redirect_stdout(output), contextlib.redirect_stderr(diagnostics):
                 if target == "help":
                     try:
@@ -580,7 +610,7 @@ def discovery_cleanup_self_test(harness, scratch):
         ]:
             qa._LOCAL_COMMAND_CLEANUP.clear()
             diagnostics = io.StringIO()
-            with mock.patch.object(qa, "run", lambda argv, **kwargs: {**unobserved, **change, "command": argv}), \
+            with overridden(qa, "run", lambda argv, **kwargs: {**unobserved, **change, "command": argv}), \
                  mock.patch.object(tempfile, "tempdir", tmp), contextlib.redirect_stderr(diagnostics):
                 errors = qa.cargo_inventory_errors(Path(tmp), inventory, observation_refused=refused)
             assert (not errors) is accepted, (change, refused, errors)
@@ -647,7 +677,7 @@ def load_harness(harness, name="qa_observation_control"):
 def scripted_table(qa, namespace):
     """Read identities from a scripted libproc, on any host."""
     isdir = os.path.isdir
-    with mock.patch.object(qa, "_DARWIN_PROC", namespace), \
+    with overridden(qa, "_DARWIN_PROC", namespace), \
          mock.patch("os.path.isdir", lambda path: path != "/proc" and isdir(path)):
         yield
 
@@ -699,8 +729,8 @@ def observation_rejection_self_test(harness, scratch):
             return table
 
         with scripted_table(qa, fake_darwin_proc(qa._DARWIN_PROC_TABLE, processes)), \
-             mock.patch.object(qa, "_proc_snapshot", seen_then_refused), \
-             mock.patch.object(qa, "_pidfd_supported", lambda: True), \
+             overridden(qa, "_proc_snapshot", seen_then_refused), \
+             overridden(qa, "_pidfd_supported", lambda: True), \
              mock.patch.object(os, "pidfd_open", create=True) as pidfd, \
              mock.patch.object(os, "kill") as kill:
             settlement = qa.settle_detached_workers_under(root, deadline_s=0, kill_grace_s=0)
@@ -714,7 +744,8 @@ def observation_rejection_self_test(harness, scratch):
 GAP_CHECK_DRIVER = '''
 import runpy, sys
 from pathlib import Path
-qa = runpy.run_path(sys.argv[1])["load_harness"](sys.argv[2])
+regression = runpy.run_path(sys.argv[1])
+qa, override = regression["load_harness"](sys.argv[2]), regression["override"]
 probe, planted = Path(sys.argv[3]), sys.argv[4]
 
 def observing():
@@ -728,9 +759,9 @@ def other():
         raise AssertionError("planted failure")
 
 qa.platform.system = lambda: "Darwin"
-qa._HARNESS_PATH = probe
-qa.validate_inventory = lambda *_: ([], {"cli": []})
-qa.cargo_inventory_errors = lambda *_, **__: []
+override(qa, "_HARNESS_PATH", probe)
+override(qa, "validate_inventory", lambda *_: ([], {"cli": []}))
+override(qa, "cargo_inventory_errors", lambda *_, **__: [])
 qa.self_test_cases = lambda: [("observing_case", True, observing), ("other_case", False, other)]
 sys.argv = [sys.argv[2], "--repo-root", str(Path.cwd()), "--check"]
 qa.main()
@@ -778,7 +809,7 @@ def observation_gap_self_test(harness, scratch):
         entrypoint = sweep_entrypoint(repo, harness)
         entrypoint.write_text(entrypoint.read_text().replace(
             "qa.main()", "qa.platform.system = lambda: 'Darwin'\n"
-            "qa._HARNESS_PATH = Path(__import__('os').environ['QA_PLANTED_PROBE'])\nqa.main()"))
+            "override(qa, '_HARNESS_PATH', Path(__import__('os').environ['QA_PLANTED_PROBE']))\nqa.main()"))
         binary = shell_orbit(repo / "orbit")
         for scenario in ("healthy", "refused", "failed", "empty", "truncated"):
             output = repo / f".orbit/tmp/{scenario}.json"
@@ -900,7 +931,8 @@ def evidence_regression_self_test(harness, scratch):
                 if mode == "hosted-listing":
                     execution["stdout"] = "boundary::contracts: test\n1 test, 0 benchmarks"
                 identified = [listing, repo / "scripts/qa/qa-full-sweep-inventory.json",
-                              repo / "scripts/qa/test-qa-full-sweep.py", workflow]
+                              repo / "scripts/qa/test-qa-full-sweep.py", workflow,
+                              *sorted((repo / "scripts/qa/full_sweep").glob("*.py"))]
                 hosted = {
                     "schema_version": 1, "evidence_type": "orbit-macos-platform", "platform": "macos",
                     "source_revision": "a" * 40, "command": native["command"], "outcome": "PASS",
@@ -1403,14 +1435,14 @@ def injected_run(argv, **kwargs):
         if mode == "builtin-timeout":
             return real_run(argv, **{**kwargs, "timeout": 0})
         if mode == "builtin-lost-result":
-            with mock.patch.object(qa, "_PROCESS_SUPERVISOR",
-                                   "import os, sys; os.close(int(sys.argv[1]))"):
+            with overridden(qa, "_PROCESS_SUPERVISOR",
+                            "import os, sys; os.close(int(sys.argv[1]))"):
                 return real_run(argv, **kwargs)
         if mode == "builtin-unverified-cleanup":
             with mock.patch("os.killpg", side_effect=PermissionError("fixture cleanup refusal")):
                 return real_run(argv, **kwargs)
     return real_run(argv, **kwargs)
-qa.run = injected_run
+override(qa, "run", injected_run)
 if mode.startswith("builtin-wire-") and mode != "builtin-wire-valid":
     # A wire row varies only `mcp serve` and `search reindex`, which keep the real
     # supervisor and fixture process. The other fixture CLI commands answer in
@@ -1435,7 +1467,7 @@ if mode.startswith("builtin-wire-") and mode != "builtin-wire-valid":
                 "stderr": stderr.getvalue(), "outcome": "FAIL", "output_truncated": False,
                 "cleanup_verified": True, "detached_workers": [], "open_descendants": 0,
                 "subreaper": False}
-    qa.run = answer_in_process
+    override(qa, "run", answer_in_process)
 """
         driver.write_text(DRIVER.replace("qa.main()", hook + "\nqa.main()", 1))
         orbit = script(repo / "bin/orbit", r"""
@@ -1643,7 +1675,7 @@ def builtins(*args):
     (repo / "builtin-invoked").write_text("ran")
     return ([{"scenario": "fixture-builtin", "outcome": "PASS",
               "assertions": ["fixture-builtins-ran"], "candidate_id": "fixture-candidate"}], None)
-qa.run_builtins = builtins
+override(qa, "run_builtins", builtins)
 qa.main()
 ''', 1))
         orbit = repo / "bin/orbit"
@@ -1698,9 +1730,9 @@ def retired_cases_orphan_proof_self_test(harness, scratch):
     with fixture_repo(scratch, "retired-cases", cargo=CARGO, orbit=FAKE_ORBIT) as repo:
         driver = repo / "driver.py"
         driver.write_text(DRIVER.replace(
-            'qa.validate_inventory = lambda *_: ([], {"cli": []})',
-            'qa.source_contracts = lambda *_: '
-            '{kind: set() for kind in ["cli", "job", "activity", "mcp", "api", "dashboard"]}'
+            'override(qa, "validate_inventory", lambda *_: ([], {"cli": []}))',
+            'override(qa, "source_contracts", lambda *_: '
+            '{kind: set() for kind in ["cli", "job", "activity", "mcp", "api", "dashboard"]})'
         ))
         report_path = repo / ".orbit/tmp/report.json"
         retired = {"retired": "old::admission",
@@ -1942,7 +1974,7 @@ def native_recorder_prefix_self_test(harness, scratch):
 
         driver = repo / "status-driver.py"
         driver.write_text(LOAD_QA + '''
-import os, signal, time
+import os, select, signal, time
 from unittest import mock
 mode = sys.argv[2]
 real_run = qa.run
@@ -1951,8 +1983,8 @@ def injected_run(*args, **kwargs):
         kwargs["timeout"] = 0
     if mode == "lost-result":
         # Close the result pipe without a status; no command child is started.
-        with mock.patch.object(qa, "_PROCESS_SUPERVISOR",
-                               "import os, sys; os.close(int(sys.argv[1]))"):
+        with overridden(qa, "_PROCESS_SUPERVISOR",
+                        "import os, sys; os.close(int(sys.argv[1]))"):
             return real_run(*args, **kwargs)
     if mode in ("unreadable-result", "unfinished-result", "incomplete-result", "invalid-workers"):
         payload = {"exit_code": 0, "detached_workers": [], "open_descendants": 0, "subreaper": False,
@@ -1965,7 +1997,7 @@ def injected_run(*args, **kwargs):
         if mode != "unfinished-result" and mode != "unreadable-result":
             raw += "\\n"
         program = "import os, sys; os.write(int(sys.argv[1]), " + repr(raw.encode()) + "); os.close(int(sys.argv[1]))"
-        with mock.patch.object(qa, "_PROCESS_SUPERVISOR", program):
+        with overridden(qa, "_PROCESS_SUPERVISOR", program):
             return real_run(*args, **kwargs)
     if mode in ("missing-result-timeout", "delayed-result"):
         # A real no-command supervisor waits for owner cancellation. Model a
@@ -1983,7 +2015,7 @@ def injected_run(*args, **kwargs):
                         "json.dumps(dict(exit_code=0, detached_workers=[], open_descendants=0, subreaper=False, "
                         "observation_complete=True, observation_errors=[])).encode() + bytes([10])); ")
         program += "os.close(int(sys.argv[1]))"
-        real_select = qa.select.select
+        real_select = select.select
         calls = 0
         def settlement_select(read, write, error, timeout):
             nonlocal calls
@@ -1997,7 +2029,7 @@ def injected_run(*args, **kwargs):
             if mode == "delayed-result" and timeout < 16:
                 return [], [], []
             return real_select(read, write, error, timeout)
-        with mock.patch.object(qa, "_PROCESS_SUPERVISOR", program), mock.patch.object(qa.select, "select", settlement_select):
+        with overridden(qa, "_PROCESS_SUPERVISOR", program), mock.patch.object(select, "select", settlement_select):
             return real_run(*args, **{**kwargs, "timeout": 0})
     if mode == "unverified-cleanup":
         # Closing the owner pipe still lets the supervisor sweep and join its
@@ -2013,11 +2045,11 @@ def injected_run(*args, **kwargs):
         os.environ["TMPDIR"] = str(settle_root)
         if kwargs.get("env") is not None:
             kwargs["env"]["TMPDIR"] = str(settle_root)
-        with mock.patch.object(qa, "settle_detached_workers_under",
-                                side_effect=OSError("fixture settlement refusal")):
+        with overridden(qa, "settle_detached_workers_under",
+                        mock.Mock(side_effect=OSError("fixture settlement refusal"))):
             return real_run(*args, **kwargs)
     return real_run(*args, **kwargs)
-qa.run = injected_run
+override(qa, "run", injected_run)
 sys.argv = [sys.argv[1], *sys.argv[3:]]
 qa.main()
 ''')
@@ -2114,11 +2146,11 @@ _os.readlink = _denied_readlink
 
 DENIAL_DRIVER = LOAD_QA + """
 # Keep the bounded waits short; the refusal, not a deadline, is under test.
-qa._PROCESS_SUPERVISOR = (PROC_DENIAL + qa._PROCESS_SUPERVISOR
-                          .replace("REAP_TERM_SECONDS = 10\\n", "REAP_TERM_SECONDS = 0.5\\n")
-                          .replace("REAP_KILL_GRACE_SECONDS = 5\\n", "REAP_KILL_GRACE_SECONDS = 0.5\\n"))
+override(qa, "_PROCESS_SUPERVISOR", PROC_DENIAL + qa._PROCESS_SUPERVISOR
+         .replace("REAP_TERM_SECONDS = 10\\n", "REAP_TERM_SECONDS = 0.5\\n")
+         .replace("REAP_KILL_GRACE_SECONDS = 5\\n", "REAP_KILL_GRACE_SECONDS = 0.5\\n"))
 real_settle = qa.settle_detached_workers_under
-qa.settle_detached_workers_under = lambda root, deadline_s=10, kill_grace_s=5: real_settle(root, 0.5, 0.5)
+override(qa, "settle_detached_workers_under", lambda root, deadline_s=10, kill_grace_s=5: real_settle(root, 0.5, 0.5))
 exec(PROC_DENIAL)
 sys.argv = [sys.argv[1], *sys.argv[2:]]
 qa.main()

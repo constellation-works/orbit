@@ -14,6 +14,28 @@ spec:
         as: qa-full-sweep-inventory.json
       - from: scripts/qa/test-qa-full-sweep.py
         as: test-qa-full-sweep.py
+      - from: scripts/qa/full_sweep/__init__.py
+        as: __init__.py
+      - from: scripts/qa/full_sweep/builtin_scenarios.py
+        as: builtin_scenarios.py
+      - from: scripts/qa/full_sweep/capabilities.py
+        as: capabilities.py
+      - from: scripts/qa/full_sweep/contract_self_tests.py
+        as: contract_self_tests.py
+      - from: scripts/qa/full_sweep/darwin_observation.py
+        as: darwin_observation.py
+      - from: scripts/qa/full_sweep/evidence.py
+        as: evidence.py
+      - from: scripts/qa/full_sweep/inventory.py
+        as: inventory.py
+      - from: scripts/qa/full_sweep/native_evidence.py
+        as: native_evidence.py
+      - from: scripts/qa/full_sweep/process.py
+        as: process.py
+      - from: scripts/qa/full_sweep/process_self_tests.py
+        as: process_self_tests.py
+      - from: scripts/qa/full_sweep/supervisor.py
+        as: supervisor.py
       - from: scripts/release/check_npm_package.py
         as: check_npm_package.py
       - from: scripts/ci/check-ci-macos.sh

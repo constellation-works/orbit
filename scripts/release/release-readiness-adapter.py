@@ -215,13 +215,6 @@ def judge_native_rows(request, scenario, rows):
     owner's artifact authority has bound its exact digest."""
     name = scenario["id"]
     inputs = Path(os.environ["ORBIT_SCRIPT_IN"])
-    source_files = {
-        path: inputs / Path(path).name
-        for path in (
-            "scripts/ci/check-ci-macos.sh", "scripts/qa/qa-full-sweep-inventory.json",
-            "scripts/qa/test-qa-full-sweep.py", ".github/workflows/ci-macos.yml",
-        )
-    }
     for row in rows:
         if row.get("evidence_type") != NATIVE_CLAIM:
             unavailable("platform-evidence-missing", f"{name} has a row that is not a native certificate claim")
@@ -229,7 +222,9 @@ def judge_native_rows(request, scenario, rows):
         if row.get("certificate_assertions") != certificate.get("assertions"):
             unavailable("assertions-mismatch", f"{name} claims assertions its certificate does not carry")
     try:
-        validate_native = load_harness()["validate_hosted_macos_evidence"]
+        harness = load_harness()
+        source_files = {path: inputs / Path(path).name for path in harness["NATIVE_SOURCE_PATHS"]}
+        validate_native = harness["validate_hosted_macos_evidence"]
         report = artifact_json(request, QA_REPORT)
         candidate = {"head": report["candidate"]["source_revision"],
                      "status": report["source_state"]["status"]}

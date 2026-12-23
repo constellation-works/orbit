@@ -5,7 +5,7 @@ summary: Mint, execute, recover, and judge Orbit's workspace-local complete pre-
 reader: "an operator or agent running or judging Orbit's full pre-release QA sweep"
 question: "how do I mint, run, recover and judge Orbit's full pre-release QA sign-off?"
 tags: [operations, qa, release, automation]
-paths: [".orbit/auto_tasks/qa-full-sweep.yaml", "scripts/qa/qa-full-sweep*", "scripts/qa/test-qa-full-sweep.py", "crates/orbit-core/assets/auto_tasks/qa-full-sweep.yaml"]
+paths: [".orbit/auto_tasks/qa-full-sweep.yaml", "scripts/qa/qa-full-sweep*", "scripts/qa/test-qa-full-sweep.py", "scripts/qa/full_sweep/*", "crates/orbit-core/assets/auto_tasks/qa-full-sweep.yaml"]
 related_features: [auto-tasks, activity-job, dashboard, task-publication]
 related_artifacts: [ORB-12010, ORB-15327, ORB-25434, ORB-25557, F2026-11-348]
 last_validated: 2026-12-04
@@ -38,7 +38,7 @@ orbit auto-task show qa-full-sweep --format json
 
 `qa-full-sweep` is an **auto-task** (a saved task template) that runs Orbit's workspace-local pre-release sign-off. Its enablement, schedule and **crew** (the named provider and model that run a task) are live owner settings. Read them with `orbit auto-task show qa-full-sweep` instead of assuming them from this page.
 
-The rest of this procedure covers this workspace's owner-managed definition and QA **harness** (`scripts/qa/qa-full-sweep.sh` and `scripts/qa/test-qa-full-sweep.py`). See [Tell the workspace-local sweep from the shipped default](#tell-the-workspace-local-sweep-from-the-shipped-default) for how it differs from Orbit's generic default.
+The rest of this procedure covers this workspace's owner-managed definition and QA **harness** (`scripts/qa/qa-full-sweep.sh` and `scripts/qa/test-qa-full-sweep.py`, which loads the modules in `scripts/qa/full_sweep/`). See [Tell the workspace-local sweep from the shipped default](#tell-the-workspace-local-sweep-from-the-shipped-default) for how it differs from Orbit's generic default.
 
 ### Mint one sweep task
 

@@ -141,6 +141,7 @@ FILE_READERS = (
     (Path("scripts/qa/qa-full-sweep-inventory.json"), ()),
     # review_baseline_hold executes the sweep and its imported npm validator.
     (Path("scripts/qa/test-qa-full-sweep.py"), ("orbit-core",)),
+    (Path("scripts/qa/full_sweep"), ("orbit-core",)),
     (Path("scripts/release/check_npm_package.py"), ("orbit-core",)),
     # [ORB-21420] Read only by scripts/test-guards/unit-test-inventory.py --check, a
     # repository guard every CI guardrails run executes. No Cargo test reads it.

@@ -24,6 +24,17 @@ CERTIFICATE = "macos-platform-evidence.json"
 IDENTITY_PATHS = (
     "scripts/ci/check-ci-macos.sh", "scripts/qa/qa-full-sweep-inventory.json",
     "scripts/qa/test-qa-full-sweep.py", ".github/workflows/ci-macos.yml",
+    "scripts/qa/full_sweep/__init__.py",
+    "scripts/qa/full_sweep/builtin_scenarios.py",
+    "scripts/qa/full_sweep/capabilities.py",
+    "scripts/qa/full_sweep/contract_self_tests.py",
+    "scripts/qa/full_sweep/darwin_observation.py",
+    "scripts/qa/full_sweep/evidence.py",
+    "scripts/qa/full_sweep/inventory.py",
+    "scripts/qa/full_sweep/native_evidence.py",
+    "scripts/qa/full_sweep/process.py",
+    "scripts/qa/full_sweep/process_self_tests.py",
+    "scripts/qa/full_sweep/supervisor.py",
 )
 RELEASING = ROOT / "RELEASING.md"
 RELEASE_PREP_EXAMPLE = ROOT / "docs/development/examples/release-readiness/auto_tasks/release-prep.yaml"
@@ -887,6 +898,8 @@ class NativeReadinessRegression(unittest.TestCase):
         for entry in manifest["spec"]["files"]["inputs"]:
             target = cls.inputs / entry["as"]
             shutil.copyfile(ROOT / entry["from"], target)
+        modules = {str(path.relative_to(ROOT)) for path in (ROOT / "scripts/qa/full_sweep").glob("*.py")}
+        assert modules <= set(IDENTITY_PATHS), "a harness module has no source identity"
         inventory_bytes = (cls.inputs / "qa-full-sweep-inventory.json").read_bytes()
         inventory = json.loads(inventory_bytes)
         cls.native_scenario = next(s for s in inventory["scenarios"] if s.get("capability") == "macos")

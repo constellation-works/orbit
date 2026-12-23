@@ -473,6 +473,7 @@ exit "${GUARD_TEST_MACOS_EXIT:-0}"
         self.metadata.write_text(json.dumps(metadata))
         readers = {
             "scripts/qa/test-qa-full-sweep.py": self.core_dependents,
+            "scripts/qa/full_sweep/process.py": self.core_dependents,
             "scripts/ci/ci-test-affected.py": self.core_dependents,
             "scripts/release/check_npm_package.py": self.core_dependents,
             "crates/orbit-core/assets/executors/codex.yaml": self.core_dependents,
