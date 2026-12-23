@@ -35,6 +35,11 @@ pub enum DeliveryRefusal {
     /// authorized repair is admitted: the run has no recovery checkpoint, or
     /// its one conflict refresh already ran. The task stays in review.
     CompletionConflict,
+    /// A `completion.hold` rule matched the accepted candidate during an owner
+    /// landing under `workflow.distributed_completion = "done"`. The landing
+    /// stopped unmerged with the hold recorded, leaving the task in review for
+    /// a person to approve.
+    CompletionHeld,
     /// Required reviews or checks remain unsatisfied, without a red check.
     RequirementsUnsatisfied,
     /// Failed checks require the base's own result before candidate recovery.
@@ -124,6 +129,7 @@ impl DeliveryRefusal {
             "delivery_task_not_promotable" => Some(Self::TaskNotPromotable),
             "delivery_landing_conflict" => Some(Self::LandingConflict),
             "delivery_completion_conflict" => Some(Self::CompletionConflict),
+            "delivery_completion_held" => Some(Self::CompletionHeld),
             "delivery_requirements_unsatisfied" => Some(Self::RequirementsUnsatisfied),
             "delivery_base_checks_pending" => Some(Self::BaseChecksPending),
             "delivery_completion_budget_expired" => Some(Self::CompletionBudgetExpired),
@@ -166,6 +172,7 @@ impl DeliveryRefusal {
             Self::TaskNotPromotable => "delivery_task_not_promotable",
             Self::LandingConflict => "delivery_landing_conflict",
             Self::CompletionConflict => "delivery_completion_conflict",
+            Self::CompletionHeld => "delivery_completion_held",
             Self::RequirementsUnsatisfied => "delivery_requirements_unsatisfied",
             Self::BaseChecksPending => "delivery_base_checks_pending",
             Self::CompletionBudgetExpired => "delivery_completion_budget_expired",
@@ -223,6 +230,14 @@ impl DeliveryRefusal {
                 )
                 .into()
             }
+            Self::CompletionHeld => concat!(
+                "Review the held candidate. Merge the pull request if it is still open, or ",
+                "land the local candidate, then approve the task ",
+                "(orbit task update <task-id> --approve, or in the dashboard). Retrying the ",
+                "landing re-evaluates completion.hold and holds again until the candidate or ",
+                "rules change. Do not resume this held run."
+            )
+            .into(),
             Self::RequirementsUnsatisfied => {
                 "Satisfy the named gate. A stopped authorized owner landing with typed waiting_gate evidence resumes automatically after a fresh observation confirms the gate cleared, for at most three retries with 60/120/240-second minimum backoffs; explicit retries count toward that ceiling. Use Retry landing or orbit task retry-handoff for other stops and after the automatic retry budget is exhausted. Other deliveries need a new attempt.".into()
             }

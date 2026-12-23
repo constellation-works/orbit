@@ -58,6 +58,7 @@ An `--auto-fix` drain pass (or dashboard **Fix PR**) hands a `review` task held 
 | `delivery_task_not_promotable` | The task's current status refuses promotion. |
 | `delivery_landing_conflict` | Owner landing requires a conflict repair with fresh validation and a new handoff. |
 | `delivery_completion_conflict` | [Details](#delivery_completion_conflict) |
+| `delivery_completion_held` | [Details](#delivery_completion_held) |
 | `delivery_merge_in_progress` | [Details](#delivery_merge_in_progress) |
 | `delivery_merge_quota_unsent` | [Details](#delivery_merge_quota_unsent) |
 | `base_chase_exhausted` | [Details](#base_chase_exhausted) |
@@ -96,6 +97,12 @@ If check recovery was unsuccessful and the no-edit rerun is not spent, configure
 ### `delivery_completion_conflict`
 
 Completion found the pull request's branch in merge conflict and no authorized repair is admitted (the run has no recovery checkpoint, or its one conflict refresh already ran). The task stays in review. Repair the conflict or rebase the branch onto its base, then start a new delivery attempt.
+
+### `delivery_completion_held`
+
+An owner landing under `workflow.distributed_completion = "done"` matched a `[[completion.hold]]` rule against the accepted candidate's diff or task before merging or landing anything. Orbit records the `completion_held` history entry, system comment and non-repairable landing stop, leaves the pull request open and unmerged (or the local branch unlanded) and the task in `review`, and ends the landing run `held` rather than `failed`.
+
+Review the held candidate, merge the pull request if it is still open (or land the local candidate), and approve the task (`orbit task update <id> --approve`, or in the dashboard). Retrying the landing re-evaluates `completion.hold` and holds again until the candidate or rules change. This hold is not handed back by `--auto-fix` and the held run is not resumed.
 
 ### `delivery_merge_in_progress`
 
