@@ -337,10 +337,9 @@ spec:
     - Take argument names from each tool's schema (`orbit tool show <tool>`
       prints it); before task, GitHub-run or search calls, read Step 1 of the
       Orbit skill's `references/task-execution-steps.md`.
-    - To attach a file, write it under `.orbit/tmp/` and call
-      `orbit.task.artifact` action `put` with `id`, `source_path` (the local
-      file) and `path` (the artifact name). Names starting with `review-` in
-      any case are reserved for the review gate, except `review-report.json`.
+    - To attach a file, write it under `.orbit/tmp/` and `put` it with
+      `orbit.task.artifact`. Names starting with `review-` in any case are
+      reserved for the review gate, except `review-report.json`.
 
     Terminal-task guard
 
@@ -380,12 +379,11 @@ spec:
        `orbit.task.show`, then send `orbit.task.update` the deduplicated union
        of ALL existing selectors plus yours (`allow_missing_context: true` for
        a file you will create): the list replaces the old one, so never send
-       additions alone. A source-repair run (an operator-admitted repair of
-       an already published PR) is bound to its admitted scope, so
-       `orbit.task.update` refuses its `context_files` edits: when refused,
-       resend the summary or comment without `context_files` and keep your
-       changes; the delivery commit widens the selectors over them. Revert
-       accidental edits. Never delete unrelated material as cleanup.
+       additions alone. If `orbit.task.update` refuses a `context_files` edit
+       (a source-repair run keeps its admitted scope), resend the summary or
+       comment without it and keep your changes; delivery widens the
+       selectors over them. Revert accidental edits. Never delete unrelated
+       material as cleanup.
     5. Follow the workspace guide for repository practices and preserve
        compatibility. A tool being available does not prove it is installed
        or permit global installs, policy bypass or secret access.
@@ -455,10 +453,9 @@ spec:
     - Run builds and tests that take minutes in the provider's native shell
       session (for Codex, exec_command/write_stdin) or another long-running
       transport the lane provides, keeping sandboxing and build-budget
-      admission. `proc.spawn` caps `timeout_ms` at the activity's remaining
-      budget (default ceiling 45 min) and reports `timeout_ceiling_ms`; its
-      timeout on cargo or make is never a blocker: rerun through the
-      long-running transport and wait, including for build-budget admission.
+      admission. A `proc.spawn` timeout on a build or test is never a
+      blocker: rerun it through the long-running transport and wait,
+      including for build-budget admission.
     - A sandbox or runner denial (such as EPERM) proves neither a defect nor
       correctness. Try safe in-scope alternatives without bypassing policy
       and record the exact command, denial and uncertainty. Return success
