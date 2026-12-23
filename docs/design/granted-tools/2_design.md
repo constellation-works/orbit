@@ -2,7 +2,7 @@
 title: Granted Tools — Design
 owner: claude
 created_date: 2026-10-25
-updated_date: 2026-11-28
+updated_date: 2026-12-23
 last_validated: 2026-11-20
 status: Accepted
 feature: granted-tools
@@ -66,6 +66,12 @@ operator authority, following the field-level authorization pattern of
   default it is a settings field and does not fork the body. The check is on
   the write call: the definition file itself is per-user checkout state, and
   a hand edit of it is not authority-checked.
+- **Act floor.** A council-approved `orbit` act runs with operator capability by
+  delegation, so the act floor (`ACT_PRESENT_FLOOR` in
+  [`floor.rs`](../../../crates/orbit-common/src/governance/floor.rs)) keeps any call
+  that carries `granted_tools` on `orbit.task.add`, `orbit.task.update`,
+  `orbit.auto_task.add` or `orbit.auto_task.update` with the operator, whatever the
+  `[acts]` table says. No council approval can set or clear a grant [ORB-38945].
 - **Change window.** An operator may change the grant freely while the
   task is pre-dispatch (no run, claim or worktree exists for it). Once an
   attempt is dispatched, the grant is frozen for that attempt: widening it
@@ -419,5 +425,6 @@ differently), and phase 5 is the only one that can change live state.
 - [ORB-18550] — phase 6: surfaces, runbook notes, and this doc to Accepted.
 - [ORB-18641] — the preserved-worktree refusal in the grant change window.
 - [ORB-22215] — added `orbit.run` action `show` to the `agent_implement` deny lists; it stays always operator-only through the default-mutating rule and the governed-row recheck.
+- [ORB-38945] — put `granted_tools` writes on the act floor, so a council-approved `orbit` act cannot set or clear a grant.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

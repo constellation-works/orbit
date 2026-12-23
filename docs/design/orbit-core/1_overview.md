@@ -2,9 +2,9 @@
 title: Orbit Core — Overview
 owner: codex
 created_date: 2026-07-04
-updated_date: 2026-12-18
+updated_date: 2026-12-23
 last_validated: 2026-12-14
-status: Implemented
+status: Accepted
 stage: shipped
 next: "—"
 feature: orbit-core
@@ -157,7 +157,7 @@ access handles used by Core: a `TaskV2Store`, `TaskCoordination`, the task
 document, history, artifact and reservation repositories, the lexical index,
 job runs, executor and policy `FileStore`s, and the host SQLite `Store`. Core
 uses these stores and repositories directly; for example, executor definition
-reads and writes go through a `FileStore` and its `executor_def` repository.
+reads and writes go through a `FileStore` and its `executor_def` repository. The hand-maintained delegation layer that once wrapped these handles was removed [ORB-10355] in favor of direct typed backend access.
 These handles are internal, not an external SDK surface. Outer crates use
 the owning application APIs. Runtime exposes
 mechanisms; coordination across stores or side effects belongs to the owning
@@ -490,7 +490,7 @@ and calls to auto_tasks-owned inherent methods, UFCS forms included, so the
 port methods keep distinct names.
 
 `tag_instructions` sits outside the chain but above `task` [ORB-22289]. Task
-reads commit-pinned repository files through its own `task::base_revision`
+reads commit-pinned repository files through its own `task::base_revision` [ORB-23421]
 (`run_base_revision`, which reads the recorded worktree base through
 `TaskRunReadPort::stored_run_state`, `workspace_base_revision`, `commit_at`,
 `list_blob_paths_at` and `read_blob_at`), and the guard's `task` upper-module
@@ -531,7 +531,7 @@ keeps what writes or changes state: the supervisor's exit observation and
 amendment, signal-sender capture, scope creation, placement and teardown,
 and the definition snapshot writer. The guard refuses a path, grouped tree
 or `super::` chain from production code under `app/run/record` that names
-`app::run::pipeline` or a name `app/run/mod.rs` re-exports from it; the
+`app::run::pipeline` or a name `app/run/mod.rs` re-exports from it (a grouped `use` tree is read to its semicolon [ORB-24832]); the
 names are derived from that file, so a new export is covered without being
 listed. Row shapes, audit tool names, the exit-record JSON and the snapshot
 layout are unchanged. The pipeline and its tests use the snapshot path exported by `app::run`.
@@ -578,7 +578,7 @@ the best-effort warn-on-failure log. The closure tick, dedupe keys, revision
 checks, owner fencing and closure timing stay in notice. The guard refuses
 `app/task` flow paths referencing `app::notice`, outside the dispatch-surface files.
 
-The evolution app (the capability-gap ledger) and its task port were removed in [ORB-33314].
+The evolution app (the capability-gap ledger) and its task port were removed in [ORB-33314]; [ORB-23018] had routed task's post-commit checkpoint cost projection through that port.
 
 The remaining back-edges among the modules outside the chain (`resident`,
 `experiment`, `codebase`) and the rest of the application still keep the
@@ -634,5 +634,9 @@ the lower modules’ direct edges into `landing`.
 - [ORB-24548] — kept `task` from naming `backlog_forecast`; `BacklogForecastHistory` and the budget override are reached directly from `backlog_forecast` (the root export was later removed; the surface export is `app::drain`).
 - [ORB-28450] — deleted the `application/` tree, so its modules and `contracts` are now `app/`, `unit/` and `migrate/`.
 - [ORB-28456] — retired the exception ratchet to the hard `app_order.py check-order` and `check-names` gate.
+- [ORB-28395] — emptied the kernel's `ApplicationPort`, so a kernel mechanism that needs a use case's answer takes it as an argument.
+- [ORB-28440] — moved the job pipelines and catalog into `app::run`, with the pipeline at `app/run/pipeline`.
+- [ORB-30484] — moved the experiment and drain reads that crew selection uses into `unit::crew_pool`, which owns its two ports.
+- [ORB-31022] — declared a total order over every app and subsystem unit, the order `app_order.py` checks.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
