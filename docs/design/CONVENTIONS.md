@@ -3,7 +3,7 @@ title: Design Doc Conventions
 type: context
 summary: "How feature design docs are laid out, named, staged and kept current under docs/design/."
 owner: daniel
-updated_date: 2026-12-18
+updated_date: 2026-12-23
 last_validated: 2026-11-28
 status: Accepted
 created_date: 2026-04-21
@@ -11,7 +11,7 @@ created_date: 2026-04-21
 
 # Design Doc Conventions
 
-Conventions that feature leads follow when writing and maintaining design docs under `docs/design/<feature>/`. The goal is a set of feature folders that read as one coherent documentation system regardless of which agent authored them. The scaffold and `stage` rules are required by [STD-06@7](../standards/STD-06-design-docs-and-feature-tracking/STD-06.md); §11 says which of them the generator enforces and which are review-only.
+Conventions that feature leads follow when writing and maintaining design docs under `docs/design/<feature>/`. The goal is a set of feature folders that read as one coherent documentation system regardless of which agent authored them. The scaffold and `stage` rules are required by [STD-06@8](../standards/STD-06-design-docs-and-feature-tracking/STD-06.md); §11 says which of them the generator enforces and which are review-only.
 
 This doc is itself the source of truth for the conventions. When a convention changes, update this doc and then update existing feature folders to match — do not silently diverge.
 
@@ -19,13 +19,13 @@ This doc is itself the source of truth for the conventions. When a convention ch
 
 ## 1. Folder Layout (per feature)
 
-Every feature folder carries the [STD-06@7](../standards/STD-06-design-docs-and-feature-tracking/STD-06.md) §R2 scaffold: an overview, a design and a decisions doc from the start, with an optional vision doc.
+Every feature folder carries the [STD-06@8](../standards/STD-06-design-docs-and-feature-tracking/STD-06.md) §R2 scaffold: an overview, a design and a decisions doc from the start, with an optional vision doc. A feature whose direction is not yet settled should keep a vision; elsewhere it is optional. A vision draws the high-level picture of where the work is heading. It must not hold sections on the intended audience, non-goals, a definition of done, the smallest proof or the signals that would change course: those belong in the overview or the design.
 
 ```
 docs/design/<feature>/
 ├── 1_overview.md       required — what and why; the entry doc that carries `stage` and `next`
 ├── 2_design.md         required — current mechanisms and contracts
-├── 3_vision.md         optional — forward-looking
+├── 3_vision.md         optional — forward-looking; keep one while the direction is unsettled
 ├── 4_decisions.md      required — titled decisions; may hold no entry until one clears the admission test (§4a)
 ├── specs/              optional folder
 │   └── <mechanism>.md  one mechanism per file
@@ -46,7 +46,7 @@ cp -r docs/design/_templates/full docs/design/<feature>
 mv docs/design/<feature>/specs/_mechanism.md docs/design/<feature>/specs/<mechanism>.md
 ```
 
-Delete `3_vision.md`, `specs/` or `references/` when the feature has no use for them.
+Delete `3_vision.md`, `specs/` or `references/` when the feature has no use for them — but a feature whose direction is not yet settled should keep its vision.
 
 ### The project design
 
@@ -96,7 +96,7 @@ The generated feature board in [`docs/design/FEATURES.md`](./FEATURES.md) reads 
 |------|------------------------------|
 | **1_overview.md** | Elevator paragraph · §1 Motivation · §2 Core Concepts · §3 At a Glance (table: concern → file → task) · Task References |
 | **2_design.md** | Scope paragraph · mechanism sections (variable count, numbered) · §N Concerns & Honest Limitations (mandatory last section) · Task References |
-| **3_vision.md** | Scope paragraph · §1 Open Questions (numbered) · §2 Prior Work (subsections by category) · §3 What May Be Distinctive · §4 References (Orbit-internal + External) · Task References |
+| **3_vision.md** | Scope paragraph · §1 Where This Is Heading · §2 Open Questions (numbered) · §3 References (Orbit-internal + External) · Task References |
 | **4_decisions.md** | Scope explainer · titled entries, each with Recorded provenance · `Principles:` · Context · Decision · Consequences (incl. `Cost:`) |
 
 Every numbered doc ends with a **Task References** section listing only the task IDs cited in that doc, plus the line:
@@ -179,10 +179,10 @@ A spec is **prescriptive**. It names invariants ("writes do not fall back"), fai
 
 ## 7. Status Lifecycle (per doc)
 
-`status` records only the doc's approval, as [STD-06@7](../standards/STD-06-design-docs-and-feature-tracking/STD-06.md) §R4 requires. Delivery is not a status: whether the feature is built is the entry doc's `stage` (§2). A shipped feature's docs therefore stay `Accepted`; `stage: shipped` in `1_overview.md` records the delivery. A doc that still reads `status: Implemented` predates this rule; set it to `Accepted` when the doc is next edited.
+`status` records only the doc's approval, as [STD-06@8](../standards/STD-06-design-docs-and-feature-tracking/STD-06.md) §R4 requires. Delivery is not a status: whether the feature is built is the entry doc's `stage` (§2). A shipped feature's docs therefore stay `Accepted`; `stage: shipped` in `1_overview.md` records the delivery. A doc that still reads `status: Implemented` predates this rule; set it to `Accepted` when the doc is next edited.
 
 - **Draft** — pre-first-review. Owner is still shaping it.
-- **Accepted** — reviewed, approved, load-bearing. It stays `Accepted` after the feature ships. A feature on hold keeps it too and sets `stage: parked` (STD-06@7 §R14).
+- **Accepted** — reviewed, approved, load-bearing. It stays `Accepted` after the feature ships. A feature on hold keeps it too and sets `stage: parked` (STD-06@8 §R14).
 - **Deprecated** — superseded or retired. The doc is kept for history, is not authoritative, and lives under [`_archived/`](./_archived/README.md).
 
 A feature that is gone for good (nothing worth keeping as reference) may still be deleted outright in the retiring change, with inbound links fixed; git history preserves the old docs. Live docs that must mention a deleted feature name the decision and its task ID in plain text instead of linking to the deleted folder.
@@ -228,28 +228,28 @@ A feature that is gone for good (nothing worth keeping as reference) may still b
 
 ## 11. Enforcement
 
-Two kinds of rule apply. The generator gate is mechanical. Everything else is review-only: reviewers check it against this doc and [STD-06@7](../standards/STD-06-design-docs-and-feature-tracking/STD-06.md) when a change touches it.
+Two kinds of rule apply. The generator gate is mechanical. Everything else is review-only: reviewers check it against this doc and [STD-06@8](../standards/STD-06-design-docs-and-feature-tracking/STD-06.md) when a change touches it.
 
 **Generator gate.** `make ci-guards` runs `scripts/docs/generate-doc-indexes.sh --check`, and `make docs-index` regenerates the same output. Git visibility scopes the gate. Git sees a file when it is tracked, or untracked and not Git-ignored, and sees a folder when at least one file in it is. The generator fails when:
 
-- a folder directly under `docs/design/`, other than `_templates/` and `_archived/`, that Git sees has no `1_overview.md` (STD-06@7 §R2). This is the discovery rule. A folder Git does not see is local-only and exempt: every file in it is Git-ignored, or it holds no file. The generator skips it, so it needs no overview and never reaches the board. A Git-visible folder whose `1_overview.md` is Git-ignored but present passes this check, and the stage check below skips it.
-- a `1_overview.md` that Git sees (tracked, or untracked and not ignored) has a `stage` that is missing or not one of `idea`, `designing`, `building`, `shipped` or `parked` (STD-06@7 §R5). This overview stage check is separate from the discovery rule above. It runs only on overviews Git sees, so Git-ignored overviews skip it.
+- a folder directly under `docs/design/`, other than `_templates/` and `_archived/`, that Git sees has no `1_overview.md` (STD-06@8 §R2). This is the discovery rule. A folder Git does not see is local-only and exempt: every file in it is Git-ignored, or it holds no file. The generator skips it, so it needs no overview and never reaches the board. A Git-visible folder whose `1_overview.md` is Git-ignored but present passes this check, and the stage check below skips it.
+- a `1_overview.md` that Git sees (tracked, or untracked and not ignored) has a `stage` that is missing or not one of `idea`, `designing`, `building`, `shipped` or `parked` (STD-06@8 §R5). This overview stage check is separate from the discovery rule above. It runs only on overviews Git sees, so Git-ignored overviews skip it.
 - an `_archived/` folder has no top-level Markdown file.
-- `docs/design/FEATURES.md` or `docs/INDEX.md` is stale against what the generator renders (STD-06@7 §R9).
+- `docs/design/FEATURES.md` or `docs/INDEX.md` is stale against what the generator renders (STD-06@8 §R9).
 - `git ls-files` fails under `docs/`, so Git's view of the docs tree is unknown. The generator then exits before it renders or writes either file, in write mode and in `--check` mode alike.
 
 The generator checks nothing else about feature folders. A missing `next` or `owner` renders as `—` on the board, and a missing `2_design.md` or `4_decisions.md` is not reported.
 
 **Review-only rules.** No gate checks these. Reviewers check them when a change touches them:
 
-- the rest of the scaffold: `2_design.md` and `4_decisions.md` in every feature folder, no top-level file beyond the four numbered files, and no `README.md`, roadmap, changelog or tutorial (§1; STD-06@7 §R2, §R3);
-- frontmatter fields and their values (§2; STD-06@7 §R4), and `next` (§2; STD-06@7 §R6);
-- `stage` and `next` changing in the same change that moves the feature, and body text that does not contradict `stage` (§2; STD-06@7 §R7, §R8);
-- decision entries admitted through exactly one door, with a `Cost:` line, a `**Principles:**` line naming the deciding principles and any tradeoff, and title links that resolve (§4; STD-06@7 §R10, §R11, §R16);
+- the rest of the scaffold: `2_design.md` and `4_decisions.md` in every feature folder, no top-level file beyond the four numbered files, and no `README.md`, roadmap, changelog or tutorial (§1; STD-06@8 §R2, §R3);
+- frontmatter fields and their values (§2; STD-06@8 §R4), and `next` (§2; STD-06@8 §R6);
+- `stage` and `next` changing in the same change that moves the feature, and body text that does not contradict `stage` (§2; STD-06@8 §R7, §R8);
+- decision entries admitted through exactly one door, with a `Cost:` line, a `**Principles:**` line naming the deciding principles and any tradeoff, and title links that resolve (§4; STD-06@8 §R10, §R11, §R16);
 - public design docs not quoting a person's chat words, with approvals recorded as facts (role or owner, date and decision) (§R15);
 - a task or design-doc note for each new prompt, brief, record, comment, report or tool output that names its readers, what each reader uses it for, and its size at steady state and after realistic repetition (§R17);
-- the feature tag on each task (STD-06@7 §R12), and a Task References list in each numbered doc (§3; STD-06@7 §R13);
-- archiving (§7; STD-06@7 §R14).
+- the feature tag on each task (STD-06@8 §R12), and a Task References list in each numbered doc (§3; STD-06@8 §R13);
+- archiving (§7; STD-06@8 §R14).
 
 **Lints not yet built.** Five checks would make some review-only rules mechanical. None exists today. Each would be optional and never blocking:
 
@@ -261,5 +261,5 @@ The generator checks nothing else about feature folders. A missing `next` or `ow
 
 Check 4 also gives a maintenance signal worth acting on: a Door 1 entry whose paths no longer exist has stopped explaining live code and is a demotion candidate.
 
-Until those exist, cross-review and author judgment are the quality mechanism. When one agent reviews the other's docs, the reviewer treats this doc as a checklist and gives feedback on deviations. A justified departure from an STD-06 rule is recorded as a decision in the feature's design docs, citing `STD-06@7 §Rn` and listing the deviation under `[[adopt.deviation]]` in `canon.toml`.
+Until those exist, cross-review and author judgment are the quality mechanism. When one agent reviews the other's docs, the reviewer treats this doc as a checklist and gives feedback on deviations. A justified departure from an STD-06 rule is recorded as a decision in the feature's design docs, citing `STD-06@8 §Rn` and listing the deviation under `[[adopt.deviation]]` in `canon.toml`.
 
