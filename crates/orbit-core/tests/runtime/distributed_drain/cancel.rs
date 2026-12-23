@@ -6,7 +6,8 @@ use orbit_engine::HostEnvironment;
 
 use super::*;
 
-/// A dead owner cannot authorize releasing a live provider's ownership.
+/// A dead owner cannot authorize releasing the ownership of a live provider,
+/// or of the live child of a shell or script step.
 /// Corrupting one audit row deterministically fails the actual store read while
 /// leaving cancellation audit writes available; no timing race is needed.
 #[cfg(unix)]
@@ -21,19 +22,25 @@ fn cancellation_retains_claim_and_reservation_until_provider_teardown_is_confirm
     use orbit_common::process::identity::{ProcessLiveness, probe_process_liveness};
     use orbit_store::contract::V2AuditEventInsertParams;
 
+    const PROVIDER: &str = "cli_invocation_process";
     let cases = vec![
-        (None, false),
-        (Some("legacy-unversioned"), false),
-        (None, true),
+        (PROVIDER, None, false),
+        (PROVIDER, Some("legacy-unversioned"), false),
+        (PROVIDER, None, true),
+        ("step_process_started", None, false),
     ];
     #[cfg(target_os = "linux")]
     let cases = {
         let mut cases = cases;
-        cases.push((Some("ps-lstart-utc-v2:pidns=foreign:provider-start"), false));
+        cases.push((
+            PROVIDER,
+            Some("ps-lstart-utc-v2:pidns=foreign:provider-start"),
+            false,
+        ));
         cases
     };
 
-    for (identity, audit_fault) in cases {
+    for (kind, identity, audit_fault) in cases {
         let pair = Pair::new(1);
         let drain = pair.run_drain();
         let mut owner = std::process::Command::new("true").spawn().unwrap();
@@ -50,13 +57,16 @@ fn cancellation_retains_claim_and_reservation_until_provider_teardown_is_confirm
         let pid = provider.0.id();
         let event_id = "cancel-provider";
         let payload = json!({
+            "schemaVersion": 1,
+            "event_type": "fixture",
+            "agent_identity": "fixture",
             "event_id": event_id,
             "ts": Utc::now().to_rfc3339(),
             "run_id": leaf,
             "parent_event_id": "provider-invocation",
             "step_id": "agent_implement",
             "provider": "codex",
-            "body_kind": "cli_invocation_process",
+            "body_kind": kind,
             "pid": pid,
             "pid_start_time": identity,
         });
@@ -94,7 +104,7 @@ fn cancellation_retains_claim_and_reservation_until_provider_teardown_is_confirm
                 pair.follower.stored().collect_run_provider_processes(&leaf),
                 Err(OrbitError::Store(_))
             ));
-        } else {
+        } else if kind == PROVIDER {
             let processes = pair
                 .follower
                 .stored()

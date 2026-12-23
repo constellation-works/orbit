@@ -59,6 +59,8 @@ mod rescue_candidate;
 mod root_cause;
 mod standing_drain;
 mod state_write;
+#[cfg(unix)]
+mod step_child;
 mod step_recovery;
 mod types;
 mod window_extension;

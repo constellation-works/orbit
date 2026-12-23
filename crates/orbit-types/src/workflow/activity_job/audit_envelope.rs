@@ -81,6 +81,8 @@ pub const V2_AUDIT_BODY_KIND_EVENT_TYPES: &[(&str, &str)] = &[
         "experiment_overlay_applied",
         "activity.experiment_overlay_applied",
     ),
+    ("step_process_started", "step.process.started"),
+    ("step_process_finished", "step.process.finished"),
     ("cli_invocation_started", "cli.invocation.started"),
     ("cli_invocation_process", "cli.invocation.process"),
     ("cli_invocation_activity", "cli.invocation.activity"),
@@ -503,6 +505,19 @@ pub enum V2AuditEventKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pid_start_time: Option<String>,
     },
+    /// The child process of a shell or script step exists and has not run its
+    /// program yet. `step.process.finished` with the same `pid` closes it; an
+    /// open one tells a cancel what is left to stop.
+    StepProcessStarted {
+        pid: u32,
+        /// As for `cli.invocation.process`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pid_start_time: Option<String>,
+    },
+    /// The child of a `step.process.started` has ended, however it ended.
+    StepProcessFinished {
+        pid: u32,
+    },
     /// [ORB-13899] The provider child produced output since the previous
     /// observation. Emitted at most once per supervision interval while the
     /// child runs, and only when its stdout grew, so the event time is the
@@ -644,6 +659,8 @@ impl V2AuditEventKind {
             }
             V2AuditEventKind::CliInvocationStarted { .. } => "cli.invocation.started",
             V2AuditEventKind::CliInvocationProcess { .. } => "cli.invocation.process",
+            V2AuditEventKind::StepProcessStarted { .. } => "step.process.started",
+            V2AuditEventKind::StepProcessFinished { .. } => "step.process.finished",
             V2AuditEventKind::CliInvocationActivity { .. } => "cli.invocation.activity",
             V2AuditEventKind::CliInvocationStoppedDescendant { .. } => {
                 "cli.invocation.stopped_descendant"

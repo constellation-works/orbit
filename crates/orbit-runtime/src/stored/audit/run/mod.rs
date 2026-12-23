@@ -9,11 +9,13 @@ pub mod logs;
 mod outcome;
 mod projection;
 mod scripts;
+mod step_child;
 mod trail;
 
 pub use body::{RunTrailBody, RunTrailRecoveryDecision, RunTrailScriptExecution};
 pub use outcome::AuditStepOutcome;
 pub use scripts::RunScriptExecution;
+pub use step_child::OpenStepProcess;
 pub use trail::{
     MAX_RECOVERY_ATTEMPTS, RECOVERY_FETCH_PER_RUN, RunAuditEvent, RunAuditStep, RunAuditView,
     RunCliInvocationRecord, RunExecutionProgress, RunProviderProcess, RunRecoveryAttempt,

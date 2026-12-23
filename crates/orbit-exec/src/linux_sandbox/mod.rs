@@ -47,7 +47,7 @@ pub use probe::{
     bwrap_deferral_notice, bwrap_path, bwrap_program_for_audit, probe_bwrap, probe_bwrap_fresh,
     report_bwrap_deferral,
 };
-pub use spawn::spawn_under_linux_bwrap;
+pub use spawn::{launch_under_linux_bwrap, spawn_under_linux_bwrap};
 pub use types::{
     BwrapProbeOutcome, LINUX_STABLE_BUILD_MOUNT, LINUX_STABLE_WORKSPACE_MOUNT, LinuxBwrapCommand,
     LinuxBwrapMask, LinuxBwrapMountAuthority, LinuxBwrapPlan, LinuxBwrapPostRunGuard,

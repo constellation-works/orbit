@@ -198,6 +198,7 @@ fn a_granted_root_missing_at_run_time_refuses_before_spawn() {
     } = Dispatch::run_script_step(
         &orbit_core::test_support::EngineHost::new(&fixture.runtime),
         &request(),
+        orbit_common::process::Launch::plain(),
     )
     else {
         panic!("an untrusted interpreter must refuse")
@@ -224,6 +225,7 @@ fn a_granted_root_missing_at_run_time_refuses_before_spawn() {
     } = Dispatch::run_script_step(
         &orbit_core::test_support::EngineHost::new(&fixture.runtime),
         &request(),
+        orbit_common::process::Launch::plain(),
     )
     else {
         panic!("a step whose granted root is gone must refuse");
@@ -339,6 +341,7 @@ fn a_granted_read_root_replaced_with_a_fifo_refuses_before_spawn() {
     } = Dispatch::run_script_step(
         &orbit_core::test_support::EngineHost::new(&fixture.runtime),
         &request(),
+        orbit_common::process::Launch::plain(),
     )
     else {
         panic!("a step whose granted read root became a FIFO must refuse");
@@ -384,6 +387,7 @@ fn strict_containment_refuses_every_script_step_on_macos() {
     } = Dispatch::run_script_step(
         &orbit_core::test_support::EngineHost::new(&fixture.runtime),
         &request(),
+        orbit_common::process::Launch::plain(),
     )
     else {
         panic!("strict containment must refuse a macOS script step");

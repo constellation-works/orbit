@@ -164,6 +164,7 @@ fn declared_inputs_are_read_only_at_in_and_recorded_with_their_digests() {
     let run = Dispatch::run_script_step(
         &orbit_core::test_support::EngineHost::new(&fixture.runtime),
         &request(input.clone()),
+        orbit_common::process::Launch::plain(),
     );
     let ran = match run {
         ScriptStepRun::Refused {
@@ -220,6 +221,7 @@ fn declared_inputs_are_read_only_at_in_and_recorded_with_their_digests() {
     let ScriptStepRun::Ran(again) = Dispatch::run_script_step(
         &orbit_core::test_support::EngineHost::new(&fixture.runtime),
         &request(input),
+        orbit_common::process::Launch::plain(),
     ) else {
         panic!("second attempt refused");
     };
@@ -250,6 +252,7 @@ fn a_missing_or_out_of_bounds_input_refuses_before_spawn_naming_it() {
         let run = Dispatch::run_script_step(
             &orbit_core::test_support::EngineHost::new(&fixture.runtime),
             &request(json!({"brief": brief, "library": library})),
+            orbit_common::process::Launch::plain(),
         );
         let ScriptStepRun::Refused {
             code,
@@ -288,6 +291,7 @@ fn an_input_from_an_ungranted_root_refuses_naming_it() {
     let run = Dispatch::run_script_step(
         &orbit_core::test_support::EngineHost::new(&fixture.runtime),
         &request(json!({"path": elsewhere.display().to_string()})),
+        orbit_common::process::Launch::plain(),
     );
     let ScriptStepRun::Refused { code, message, .. } = run else {
         panic!("an ungranted root must refuse");

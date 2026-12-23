@@ -70,6 +70,7 @@ mod macos {
             stdin: Vec::new(),
             timeout: Duration::from_secs(30),
             scratch_cap_bytes: u64::MAX,
+            launch: orbit_common::process::Launch::plain(),
         }
     }
 
@@ -718,6 +719,7 @@ fn a_script_runs_under_its_cpu_and_open_file_limits() {
             stdin: Vec::new(),
             timeout: Duration::from_secs(37),
             scratch_cap_bytes: u64::MAX,
+            launch: orbit_common::process::Launch::plain(),
         },
     )
     .expect("run the script");
@@ -947,6 +949,7 @@ fn missing_host_program_and_failed_script_launch_report_accurate_diagnostics() {
         cwd: &cwd,
         env: &[],
         timeout: Duration::from_secs(10),
+        launch: orbit_common::process::Launch::plain(),
     })
     .expect_err("a missing host program must fail to start");
     let host_message = match &host_error {
@@ -1023,6 +1026,7 @@ fn missing_host_program_and_failed_script_launch_report_accurate_diagnostics() {
             stdin: Vec::new(),
             timeout: Duration::from_secs(10),
             scratch_cap_bytes: u64::MAX,
+            launch: orbit_common::process::Launch::plain(),
         },
     )
     .expect_err("a script with an unstartable launcher/cwd must fail to start");

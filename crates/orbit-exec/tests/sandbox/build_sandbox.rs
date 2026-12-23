@@ -435,6 +435,7 @@ mod script_linked_worktree {
             stdin: Vec::new(),
             timeout: Duration::from_secs(60),
             scratch_cap_bytes: 64 * 1024 * 1024,
+            launch: orbit_common::process::Launch::plain(),
         };
         let run =
             run_script_sandboxed(&orbit_common::Env::capture(), request).expect("run the script");
@@ -803,6 +804,7 @@ fn script_profile_preserves_masks_with_overlapping_grant() {
             stdin: vec![],
             timeout: Duration::from_secs(20),
             scratch_cap_bytes: u64::MAX,
+            launch: orbit_common::process::Launch::plain(),
         },
     )
     .expect("run script");
@@ -907,6 +909,7 @@ fn script_read_root_under_masked_global_root_starts_and_keeps_state_hidden() {
             stdin: vec![],
             timeout: Duration::from_secs(20),
             scratch_cap_bytes: u64::MAX,
+            launch: orbit_common::process::Launch::plain(),
         },
     )
     .expect("run script");
@@ -1029,6 +1032,7 @@ fn script_inputs_are_read_only_at_in_and_never_expose_masked_state() {
             stdin: vec![],
             timeout: Duration::from_secs(20),
             scratch_cap_bytes: u64::MAX,
+            launch: orbit_common::process::Launch::plain(),
         },
     )
     .expect("run script");
@@ -1174,6 +1178,7 @@ fn script_network_grants_reach_only_what_they_allow() {
                 stdin: vec![],
                 timeout: Duration::from_secs(30),
                 scratch_cap_bytes: u64::MAX,
+                launch: orbit_common::process::Launch::plain(),
             },
         )
         .expect("run script");

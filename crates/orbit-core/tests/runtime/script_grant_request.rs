@@ -321,6 +321,7 @@ fn stored_script_grant_timeout_checks() {
                 workspace_path: None,
                 timeout_seconds: None,
             },
+            orbit_common::process::Launch::plain(),
         )
         else {
             panic!("the grant gate must refuse before sandbox supervision");
