@@ -20,9 +20,9 @@ spec:
     changed files or the task's complexity, type or tags holds a completion
     done run before it merges: the PR stays ready, the tasks stay in review
     with the rule and match recorded, and the output names them as held. If
-    the auto_fix watch of a held pull request then fails, the output is still
-    held and adds the failure as watch_error; a refusal of authority and a
-    failure that Orbit repairs or retries itself still fail the step. A
+    the auto_fix watch of a held pull request then ends in a delivery refusal
+    or a timeout, the output is still held and adds the failure as
+    watch_error; every other failure still fails the step. A
     task whose implementer handed off an acceptance criterion unmet or partly
     met stays in review after the merge with the reason recorded, except a
     partial whose `owed_to` evidence (`required_checks` or `merged`) completion

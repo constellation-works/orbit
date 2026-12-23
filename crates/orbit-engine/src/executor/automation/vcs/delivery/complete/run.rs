@@ -3,8 +3,7 @@
 use orbit_common::OrbitError;
 use orbit_types::task::{SECURITY_STATE_REVIEW_TAG, requires_security_state_review};
 use orbit_types::workflow::{
-    CompletionHold, DeliveryRefusal, RunCompletion, is_owner_route_unavailable,
-    is_pr_auto_fix_check_repair, run_completion,
+    CompletionHold, DeliveryRefusal, RunCompletion, is_pr_auto_fix_check_repair, run_completion,
 };
 use serde_json::{Value, json};
 
@@ -375,12 +374,11 @@ where
 }
 
 /// Report a failed watch of a held pull request: the hold is the outcome and
-/// the watch error is secondary to it. Only a refused delivery, a plain
-/// execution failure and a timeout count as a failed watch. Every other error
-/// still fails this step: a refusal of authority or containment must stop the
-/// run, and an error the engine routes itself (a repair handoff, an absorbed
-/// candidate, an unavailable owner or forge) must reach that route. The step
-/// evaluates the hold again when it reruns.
+/// the watch error is secondary to it. Only a typed delivery refusal and a
+/// timeout count as a failed watch. Every other error still fails this step,
+/// a plain execution failure included: that text also carries refused
+/// publications and failures that the engine routes to a repair or a retry.
+/// The step evaluates the hold again when it reruns.
 fn held_watch_failure(
     error: OrbitError,
     unmerged: Value,
@@ -395,11 +393,7 @@ fn held_watch_failure(
         OrbitError::Execution(message) if is_pr_auto_fix_check_repair(&message) => {
             Err(OrbitError::Execution(format!("{advice} {message}")))
         }
-        OrbitError::Execution(ref message) if is_owner_route_unavailable(None, Some(message)) => {
-            Err(error)
-        }
         OrbitError::DeliveryRefused { .. }
-        | OrbitError::Execution(_)
         | OrbitError::ExecutionTimeout { .. }
         | OrbitError::ProcessTimeout { .. }
         | OrbitError::GitDeadlineExhausted => {

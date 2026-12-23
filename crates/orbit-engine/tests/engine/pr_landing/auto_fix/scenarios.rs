@@ -1597,13 +1597,14 @@ fn completion_hold_outlasts_a_failed_watch() {
     );
 }
 
-/// A hold covers only a failed watch. A policy refusal while the watch
-/// publishes a repair still fails the step and names itself.
+/// A hold covers only a watch that ends in a typed delivery refusal or a
+/// timeout. A refusal, a failed validation and a lost push of a repair that
+/// the watch publishes still fail the step and name themselves.
 #[test]
-fn completion_hold_does_not_cover_a_policy_refusal() {
+fn completion_hold_does_not_cover_a_refused_repair() {
     auto_fix_table(
-        "auto_fix::completion_hold_does_not_cover_a_policy_refusal",
-        "required_dirty required_revision",
+        "auto_fix::completion_hold_does_not_cover_a_refused_repair",
+        "required_dirty required_revision validation_failed push_drift",
         |case, row| {
             let (fx, host) = auto_fix_resume_fixture(row);
             host.set_completion_hold_rules(vec![orbit_types::workflow::CompletionHoldRule {
@@ -1614,13 +1615,15 @@ fn completion_hold_does_not_cover_a_policy_refusal() {
             fs::write(fx.repo.join("repair.txt"), "repair\n").unwrap();
             git(&fx.repo, &["add", "repair.txt"]);
             git(&fx.repo, &["commit", "-m", "admitted repair"]);
-            let expected = repair_validation_case(&fx, &host, case).expect(case);
+            let expected = repair_validation_case(&fx, &host, case).unwrap_or("23");
             fx.script_checks(&["success"]);
             let remote_before = fx.remote_tip(BRANCH);
             let mut input = auto_fix_input(&fx);
             input["completion"] = json!("done");
             let error = resume_completion(&fx, &host, input).expect_err(case);
-            assert!(error.contains("policy denied"), "{case}: {error}");
+            if case.starts_with("required_") {
+                assert!(error.contains("policy denied"), "{case}: {error}");
+            }
             assert!(error.contains(expected), "{case}: {error}");
             assert!(
                 host.history(TASK_ID)
