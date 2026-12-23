@@ -56,6 +56,7 @@ fn unsigned_tampered_or_unlisted_binaries_are_refused() {
     unsigned.publish_assets(VERSION, &[(asset().as_str(), BINARY)], false);
     let error = stage(&unsigned).expect_err("an unsigned manifest is refused");
     assert!(error.contains("signature verification failed"), "{error}");
+    assert!(!error.contains("publishes no signed"), "{error}");
 
     let tampered = Fixture::new(VERSION);
     tampered.publish_assets(VERSION, &[(asset().as_str(), BINARY)], true);
@@ -66,6 +67,7 @@ fn unsigned_tampered_or_unlisted_binaries_are_refused() {
     .expect("tamper with the published binary");
     let error = stage(&tampered).expect_err("a mismatched binary is refused");
     assert!(error.contains("checksum verification failed"), "{error}");
+    assert!(!error.contains("publishes no signed"), "{error}");
 
     // A release published before Orbit shipped Bubblewrap lists no entry.
     let unlisted = Fixture::new(VERSION);
