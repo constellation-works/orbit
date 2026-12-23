@@ -2,7 +2,7 @@
 title: Architecture Restructure — Decisions
 owner: claude
 created_date: 2026-11-25
-updated_date: 2026-12-19
+updated_date: 2026-12-23
 last_validated: 2026-12-19
 status: Accepted
 feature: architecture-restructure
@@ -565,6 +565,7 @@ Five of the 396 findings were unsatisfiable: a type written twice under opposite
 
 **Recorded:** 2026-12-20 · [ORB-39476]
 **Code anchors:** `scripts/rust-style/check-source-style-diff.py`, `scripts/rust-style/test-check-source-style-diff.py`
+**Principles:** CP-8: a rule a machine can see becomes a gate.
 
 ### Context
 
@@ -575,6 +576,8 @@ Implementers name an item with a fully qualified path at the use site (`crate::e
 `check-source-style-diff.py` refuses an added line that names an item with `crate::` followed by three or more segments, outside a `use` item. The finding tells the author to import the item with `use`, or to reach a sibling module through `super::`. It cites this repository's style guard, not an STD-12 number, until the canon adopts the rule.
 
 A `use` or `pub use` item, a `pub(in crate::…)` restriction, a doc comment, an intra-doc link, any other comment, a string literal, a path inside `macro_rules!`, a macro invocation (`path!(…)`), and a same-line comment `style-guard: inline-crate-path:` with a reason of at least two words are exempt. A line already at the merge base is not reported, including across a rename that leaves the line unchanged. Two segments after `crate` (`crate::module::Item`) are not this rule.
+
+**Superseded in part 2026-12-23.** [ORB-40622] The canon adopted the rule as STD-12@13 R28 on 2026-12-22, and this repository vendors it, so the finding and its comment now name STD-12 R28. What the guard accepts and refuses is unchanged. R28 is a SHOULD that a reviewer checks, and the guard still refuses added lines. R28 asks for a comment with the reason where an inline path stays; the guard keeps its fixed form, `style-guard: inline-crate-path:`, so existing comments stay valid.
 
 ## Pass A moves raise the baseline's `&OrbitRuntime` count until Pass B
 
@@ -705,6 +708,7 @@ No command, tool or HTTP output, grant, audit row shape or audit-row count is in
 - [ORB-37910] — moved dashboard proposal-capture admission into the task app.
 - [ORB-37943] — updated the Retained boundaries entry after the proposal-capture move.
 - [ORB-38956] — removed path leases (PR #15364, 2026-12-19), retiring `lease-tokens.db` from decision 6.
+- [ORB-40622] — vendored STD-12@13 and made the inline crate path finding cite R28.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
 
