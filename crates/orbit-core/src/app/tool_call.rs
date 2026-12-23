@@ -95,7 +95,7 @@ pub(crate) trait ToolInvocationPort {
 
     /// [`Self::run_tool_command_with_session`] for a host-credentialed read
     /// whose input names the repository it reads, made of a workspace the use
-    /// case opened itself.
+    /// case opened itself, or for the auth probe ahead of such reads.
     fn run_named_repository_read(
         &self,
         name: &str,

@@ -6,12 +6,12 @@ use std::path::Path;
 use std::time::Instant;
 
 use super::{AttentionCandidates, AttentionSourceContext, ProviderRead, Subject, item};
+use crate::app::attention::behind_broker;
 use crate::app::run::ReviewDeliverySource;
 use crate::app::run::StalledReviewDelivery;
 use crate::app::run::stalled_review_deliveries;
 use crate::app::task;
 use crate::app::tool_call::ToolInvocationPort;
-use crate::runtime::Base;
 use crate::runtime::task_pr_forge::{
     ReviewDelivery, fresh_review_delivery, store_review_delivery_answer,
 };
@@ -91,13 +91,6 @@ pub(super) fn read_stalled_reviews(
     result
         .timings
         .insert(KIND.as_str().into(), started.elapsed().as_micros());
-}
-
-/// Whether this caller reaches host-credentialed reads through a plugin
-/// broker: a sandboxed agent, which holds no forge credentials of its own.
-/// Tool dispatch forwards such a caller's `github.*` reads by the same test.
-fn behind_broker(runtime: &Base) -> bool {
-    cfg!(unix) && runtime.env().orbit_plugin_broker().is_some()
 }
 
 /// One pull request's observation, read through `github.pr.delivery` under the

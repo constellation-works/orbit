@@ -216,10 +216,19 @@ These reads are the exception to a read-only call staying in the nested process 
 opened in another workspace: that process holds no credential to run one. The nested `orbit`
 forwards it naming the opened workspace, whether the tool input named it or the adapter selected
 it (`--workspace`), and the broker refuses it with `serves only this run's workspace`, so it is
-never answered from the run's own repository. One read is not opened in another workspace:
-`orbit.attention`'s `github.pr.delivery` read of a covered workspace names that workspace's
-repository in its input, so it is forwarded without a workspace and the broker reads the named
-repository.
+never answered from the run's own repository. Two `orbit.attention` reads of a covered workspace
+are not opened in another workspace. Each names that workspace's repository in its input, so it is
+forwarded without a workspace and the broker reads the named repository:
+
+- `review_delivery_stalled`: `github.pr.delivery`.
+- `ci_red`: `github.run.list`, for the base branch listing and each per-workflow history read,
+  after a `github.auth.status` probe, which reads no repository and is forwarded the same way.
+
+A sandboxed `ci_red` read names the repository for the caller's own workspace too, pinned to
+github.com (`repo: github.com/<owner>/<repo>`), and refuses an answer whose run URLs belong to
+another repository. A workspace whose `origin` is not a recognized github.com repository degrades
+`ci_red` to `source_unavailable` without a provider call, so the broker never infers one from its
+own checkout. A caller without a broker lists runs from the workspace's checkout.
 
 **Managed notice writes.** Nested CLI and MCP calls forward `orbit.notice.post` and
 `orbit.notice.close` to the activity's broker. The broker checks its activity policy and

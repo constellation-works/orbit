@@ -44,6 +44,7 @@ use super::tool_call;
 use crate::Core;
 use crate::app::DashboardOrigin;
 use crate::app::resident;
+use crate::runtime::Base;
 use query::{
     ATTENTION_AGE_BUMP_HOURS, ATTENTION_CI_CACHE_SECONDS, ATTENTION_RUN_STUCK_AFTER_MINUTES,
     ATTENTION_RUN_WINDOW_HOURS, ATTENTION_SOURCE_TIMEOUT_SECONDS,
@@ -235,6 +236,13 @@ pub fn annotate_next_writes(core: &Core, envelope: &mut Value) -> Result<(), cra
 /// Run one attention command: authorize it, audit it and return its outcome.
 pub fn exec(core: &Core, command: Command) -> Result<Outcome, crate::Error> {
     exec::run::<AttentionApp>(core, command)
+}
+
+/// Whether this caller reaches host-credentialed reads through a plugin
+/// broker: a sandboxed agent, which holds no forge credentials of its own.
+/// Tool dispatch forwards such a caller's `github.*` reads by the same test.
+fn behind_broker(runtime: &Base) -> bool {
+    cfg!(unix) && runtime.env().orbit_plugin_broker().is_some()
 }
 
 #[cfg(test)]
