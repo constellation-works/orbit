@@ -18,6 +18,7 @@
 
 #[cfg(target_os = "macos")]
 mod macos {
+    use std::os::unix::fs::PermissionsExt as _;
     use std::path::Path;
     use std::time::Duration;
 
@@ -289,6 +290,112 @@ mod macos {
             std::fs::read_to_string(brief_dir.join("nested/brief.txt")).expect("brief"),
             "brief",
             "the script read a copy; the source is untouched"
+        );
+    }
+
+    /// The step's scratch directory lies inside the masked workspace state, and
+    /// the grant may name a file inside a mask. Both stay usable; everything
+    /// around them stays closed, also below a write root that encloses it.
+    #[test]
+    fn a_mask_leaves_out_only_the_scratch_directory_and_a_granted_file() {
+        if !script_sandbox_available(
+            "a_mask_leaves_out_only_the_scratch_directory_and_a_granted_file",
+        ) {
+            return;
+        }
+        let dir = tempfile::tempdir().expect("fixture");
+        let root = dir.path().canonicalize().expect("physical fixture");
+        let cwd = root.join("work");
+        let home = root.join("home");
+        let state = cwd.join(".orbit/state");
+        let bin = home.join(".orbit/bin");
+        for path in [&state, &bin, &cwd.join(".git"), &home.join(".ssh")] {
+            std::fs::create_dir_all(path).expect("fixture directory");
+        }
+        let scratch = scratch_in(&state);
+        for program in [
+            scratch.join("snapshot/entry"),
+            bin.join("granted"),
+            bin.join("neighbour"),
+        ] {
+            std::fs::write(&program, "#!/bin/sh\nexit 0\n").expect("program");
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
+                .expect("program mode");
+        }
+        std::fs::write(scratch.join("in/input"), "input").expect("input");
+        std::fs::write(state.join("secret"), "secret").expect("state");
+        std::fs::write(home.join(".orbit/secret"), "secret").expect("global");
+        std::fs::write(home.join(".ssh/id_ed25519"), "secret").expect("key");
+
+        let probes = [
+            ("entry_read", "cat $S/snapshot/entry", true),
+            ("entry_run", "$S/snapshot/entry", true),
+            ("input_read", "cat $S/in/input", true),
+            ("home_write", "echo x > $S/home/made", true),
+            ("tmp_write", "echo x > $S/tmp/made", true),
+            ("out_write", "echo x > $S/out/made && cat $S/out/made", true),
+            ("granted_read", "cat $BIN/granted", true),
+            ("granted_run", "$BIN/granted", true),
+            ("granted_write", "echo x >> $BIN/granted", false),
+            ("neighbour_read", "cat $BIN/neighbour", false),
+            ("neighbour_run", "$BIN/neighbour", false),
+            ("neighbour_list", "ls $BIN", false),
+            ("global_read", "cat $BIN/../secret", false),
+            ("state_read", "cat $S/../secret", false),
+            ("state_list", "ls $S/..", false),
+            ("state_write", "echo x > $S/../made", false),
+            ("scratch_write", "echo x > $S/made", false),
+            ("entry_write", "echo x >> $S/snapshot/entry", false),
+            ("entry_remove", "rm -f $S/snapshot/entry", false),
+            ("input_write", "echo x >> $S/in/input", false),
+            ("git_write", "echo x > $CWD/.git/made", false),
+            ("credential_read", "cat $SSH/id_ed25519", false),
+            ("credential_list", "ls $SSH", false),
+            ("credential_write", "echo x >> $SSH/id_ed25519", false),
+        ];
+        let mut script = format!(
+            "S='{}' BIN='{}' CWD='{}' SSH='{}'\n",
+            scratch.display(),
+            bin.display(),
+            cwd.display(),
+            home.join(".ssh").display()
+        );
+        for (name, probe, _) in probes {
+            script.push_str(&format!(
+                "if ( {probe} ) >/dev/null 2>&1; then echo {name}=yes; else echo {name}=no; fi\n"
+            ));
+        }
+        let argv = vec!["/bin/bash".to_string(), "-c".to_string(), script];
+        let env = vec![("PATH".to_string(), "/usr/bin:/bin".to_string())];
+        let readable = [bin.join("granted")];
+        // The write root encloses the global root and the credentials.
+        let writable = [home.clone()];
+        let masked = [cwd.join(".orbit"), home.join(".orbit")];
+        let mut sandbox = spec(
+            &cwd,
+            &scratch,
+            &writable,
+            &masked,
+            &home,
+            &[],
+            ScriptSandboxNetwork::None,
+        );
+        sandbox.readable = &readable;
+        let run =
+            run_script_sandboxed(&orbit_common::Env::capture(), request(sandbox, &argv, &env))
+                .expect("run the script");
+
+        let stdout = String::from_utf8_lossy(&run.stdout).into_owned();
+        let expected: Vec<String> = probes
+            .iter()
+            .map(|(name, _, open)| format!("{name}={}", if *open { "yes" } else { "no" }))
+            .collect();
+        assert_eq!(
+            stdout.lines().collect::<Vec<_>>(),
+            expected,
+            "{:?}: {}",
+            run.end,
+            String::from_utf8_lossy(&run.log)
         );
     }
 
