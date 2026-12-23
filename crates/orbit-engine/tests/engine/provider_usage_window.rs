@@ -1148,6 +1148,164 @@ fn a_claude_rate_limit_event_marks_rejected_and_overage_windows() {
     );
 }
 
+/// [ORB-40666] A Claude `rate_limit_event` carrying a complete `unifiedWindows`
+/// snapshot removes earlier `event` readings of the same account for windows it
+/// no longer reports. A limiting-window-only event, or one with an unreadable
+/// `unifiedWindows` entry, removes none. Another account's rows stay untouched.
+fn a_claude_unified_windows_event_replaces_earlier_event_readings_only_when_complete() {
+    let store = orbit_store::Store::open_in_memory().unwrap();
+    let result = CLAUDE_STREAM.lines().last().unwrap();
+    let earlier = "2026-12-21T20:48:00Z".parse().unwrap();
+    let reset = Some("2026-12-25T14:00:00Z".parse().unwrap());
+    let seed =
+        |account: Option<&str>, window: &str, used: f64, gating: bool| ProviderLimitObservation {
+            provider: "claude".to_string(),
+            account: account.map(str::to_string),
+            model: None,
+            window: Some(window.to_string()),
+            exhausted: false,
+            source: ProviderLimitSource::Event,
+            resets_at: reset,
+            observed_at: earlier,
+            run_id: Some("old-run".to_string()),
+            crew: Some("opus".to_string()),
+            detail: "status=allowed".to_string(),
+            used_percent: Some(used),
+            window_minutes: Some(10080),
+            gating,
+            partial: false,
+        };
+    for obs in [
+        seed(None, "five_hour", 60.0, true),
+        seed(None, "seven_day_overage_included", 95.0, false),
+        seed(
+            Some("other-account"),
+            "seven_day_overage_included",
+            80.0,
+            false,
+        ),
+    ] {
+        store.write(|tx| tx.provider_limit().put(&obs)).unwrap();
+    }
+
+    let run = |event: Value| {
+        let stdout = format!("{event}\n{result}");
+        let (outcome, limits) = dispatch_into_store(
+            store.clone(),
+            "claude",
+            Provider::Claude,
+            &stdout,
+            &[],
+            DispatchOptions {
+                stderr: "",
+                exit_code: 0,
+                prelude: "",
+                before: "",
+                launcher: None,
+                conversation_ref: None,
+            },
+        );
+        assert!(outcome.success, "{:?}", outcome.message);
+        limits
+    };
+    let rows = |limits: &[ProviderLimitObservation]| {
+        let mut out: Vec<_> = limits
+            .iter()
+            .map(|r| {
+                (
+                    r.account.as_deref().unwrap_or("").to_string(),
+                    r.window.as_deref().unwrap_or("").to_string(),
+                    r.used_percent,
+                )
+            })
+            .collect();
+        out.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        out
+    };
+
+    // 1. Limiting-window-only event (no `unifiedWindows`) updates its window
+    //    and removes no earlier event readings.
+    let limiting_only = json!({
+        "type": "rate_limit_event",
+        "rate_limit_info": {
+            "status": "allowed",
+            "resetsAt": 1_798_207_200,
+            "rateLimitType": "five_hour",
+            "utilization": 0.25,
+        },
+    });
+    assert_eq!(
+        rows(&run(limiting_only)),
+        [
+            ("".into(), "five_hour".into(), Some(25.0)),
+            ("".into(), "seven_day_overage_included".into(), Some(95.0)),
+            (
+                "other-account".into(),
+                "seven_day_overage_included".into(),
+                Some(80.0)
+            ),
+        ],
+        "limiting-window-only event must remove none"
+    );
+
+    // 2. Event with an unreadable `unifiedWindows` entry updates readable
+    //    entries and removes no earlier event readings.
+    let partial_unified = json!({
+        "type": "rate_limit_event",
+        "rate_limit_info": {
+            "status": "allowed",
+            "resetsAt": 1_798_207_200,
+            "rateLimitType": "five_hour",
+            "unifiedWindows": {
+                "five_hour": { "utilization": 0.3, "resetsAt": 1_798_207_200 },
+                "seven_day": { "resetsAt": 1_798_207_200 },
+            },
+        },
+    });
+    assert_eq!(
+        rows(&run(partial_unified)),
+        [
+            ("".into(), "five_hour".into(), Some(30.0)),
+            ("".into(), "seven_day_overage_included".into(), Some(95.0)),
+            (
+                "other-account".into(),
+                "seven_day_overage_included".into(),
+                Some(80.0)
+            ),
+        ],
+        "unreadable unifiedWindows entry must remove none"
+    );
+
+    // 3. Complete `unifiedWindows` event replaces the account's earlier event
+    //    readings, removing `seven_day_overage_included` for the default login
+    //    while keeping `other-account`'s row.
+    let complete_unified = json!({
+        "type": "rate_limit_event",
+        "rate_limit_info": {
+            "status": "allowed",
+            "resetsAt": 1_798_207_200,
+            "rateLimitType": "seven_day",
+            "unifiedWindows": {
+                "five_hour": { "utilization": 0.35, "resetsAt": 1_798_207_200 },
+                "seven_day": { "utilization": 0.12, "resetsAt": 1_798_207_200 },
+            },
+        },
+    });
+    assert_eq!(
+        rows(&run(complete_unified)),
+        [
+            ("".into(), "five_hour".into(), Some(35.0)),
+            ("".into(), "seven_day".into(), Some(12.0)),
+            (
+                "other-account".into(),
+                "seven_day_overage_included".into(),
+                Some(80.0)
+            ),
+        ],
+        "complete unifiedWindows event removes unreported windows of the same account only"
+    );
+}
+
 fn grok_completes_without_querying_billing() {
     let home = tempfile::tempdir().unwrap();
     let curl = home.path().join("curl");
@@ -1510,6 +1668,10 @@ fn usage_window_contracts_1() {
             (
                 "a_claude_rate_limit_event_marks_rejected_and_overage_windows",
                 a_claude_rate_limit_event_marks_rejected_and_overage_windows,
+            ),
+            (
+                "a_claude_unified_windows_event_replaces_earlier_event_readings_only_when_complete",
+                a_claude_unified_windows_event_replaces_earlier_event_readings_only_when_complete,
             ),
             (
                 "a_failed_envelope_that_exits_zero_keeps_its_invocation_usage",

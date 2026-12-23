@@ -265,22 +265,25 @@ fn window_model(window: &str) -> Option<String> {
 }
 
 /// The usage windows the last `rate_limit_event` on `stdout` reports, one
-/// observation per window, read at `now`.
+/// observation per window, read at `now`, plus whether the event carried a
+/// complete `unifiedWindows` snapshot.
 ///
 /// `unifiedWindows` is preferred: it tracks every subscription window on each
-/// event. The top-level window, which names the window currently limiting,
-/// adds a reading only for a window `unifiedWindows` lacks. A window without
-/// a `utilization` records nothing.
+/// event. When it is non-empty and every entry in it (and any top-level
+/// limiting window absent from it) parses cleanly, `complete` is `true` so
+/// the host can retire earlier event readings for windows no longer reported.
+/// An event with only the top-level limiting window, or with an unreadable
+/// entry, returns `complete = false` so no earlier window is removed.
 pub(crate) fn claude_usage_windows(
     stdout: &[u8],
     now: DateTime<Utc>,
-) -> Vec<ProviderLimitObservation> {
+) -> (Vec<ProviderLimitObservation>, bool) {
     let Some(info) = top_level_frames(stdout)
         .filter(|(_, frame)| frame.get("type").and_then(Value::as_str) == Some("rate_limit_event"))
         .filter_map(|(_, frame)| frame.get("rate_limit_info")?.as_object().cloned())
         .last()
     else {
-        return Vec::new();
+        return (Vec::new(), false);
     };
     let status = info.get("status").and_then(Value::as_str);
     let limiting = info.get("rateLimitType").and_then(Value::as_str);
@@ -314,15 +317,28 @@ pub(crate) fn claude_usage_windows(
     };
 
     let unified = info.get("unifiedWindows").and_then(Value::as_object);
-    let mut readings: Vec<_> = unified
-        .into_iter()
-        .flatten()
-        .filter_map(|(window, fields)| reading(window, fields.as_object()?))
-        .collect();
+    let mut complete = unified.is_some_and(|windows| !windows.is_empty());
+    let mut readings = Vec::new();
+    if let Some(windows) = unified {
+        for (window, fields) in windows {
+            if let Some(parsed) = fields
+                .as_object()
+                .and_then(|fields| reading(window, fields))
+            {
+                readings.push(parsed);
+            } else {
+                complete = false;
+            }
+        }
+    }
     if let Some(window) = limiting
         && !unified.is_some_and(|windows| windows.contains_key(window))
     {
-        readings.extend(reading(window, &info));
+        if let Some(parsed) = reading(window, &info) {
+            readings.push(parsed);
+        } else {
+            complete = false;
+        }
     }
-    readings
+    (readings, complete)
 }
