@@ -17,6 +17,7 @@ use crate::context::{HandoffLandingContext, HostEnvironment, ReviewGate, RunLife
 use crate::executor::automation::ci::bounded_u64;
 use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::operations::completion_deadline::now_ms;
+use crate::executor::automation::vcs::operations::pr_merge_attribution;
 
 /// Budget for waiting out required checks on a pull request before the attempt
 /// stops. The same shape `pr_complete` uses, so operators tune one thing.
@@ -163,10 +164,7 @@ pub fn handoff_land<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
             Ok(context) => context,
             Err(error) => return Err(hold_unloaded_context(&handoff_id, passes, error)),
         };
-        let pass = LandingPass::new(
-            context,
-            crate::executor::automation::vcs::pr_merge_attribution(input),
-        );
+        let pass = LandingPass::new(context, pr_merge_attribution(input));
         let error = match land(host, &pass, input, &budget) {
             Ok(landed) => return Ok(landed),
             Err(error) => error,
