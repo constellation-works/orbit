@@ -268,6 +268,47 @@ fn a_successful_command_whose_report_gets_no_answer_exits_cleanly_with_one_warni
     );
 }
 
+/// Inspecting a mutating tool the host runs invokes nothing, so the host
+/// takes each inspection's report, which names the tool as its target.
+#[cfg(unix)]
+#[test]
+fn inspecting_a_mutating_tool_beside_a_run_broker_leaves_one_report_without_a_warning() {
+    let run = RunHost::prepare();
+    let (_broker, socket) = run.start_broker("inspected-tool");
+
+    for subcommand in ["show", "doctor"] {
+        let inspected = orbit(
+            &run.home,
+            &run.work,
+            Some(&socket),
+            &["tool", subcommand, "orbit.task.add"],
+        );
+        let stderr = String::from_utf8_lossy(&inspected.stderr);
+        assert!(inspected.status.success(), "{subcommand}: {stderr}");
+        assert!(!stderr.contains("warning:"), "{subcommand}: {stderr}");
+    }
+
+    let reports: Vec<(String, String, Option<String>, String)> = run
+        .audit_db()
+        .prepare("SELECT subcommand, status, tool_name, target_id FROM caller_reports ORDER BY id")
+        .expect("prepare")
+        .query_map([], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })
+        .expect("query")
+        .collect::<Result<_, _>>()
+        .expect("reports");
+    let expected = |subcommand: &str| {
+        (
+            subcommand.to_string(),
+            "success".to_string(),
+            None,
+            "orbit.task.add".to_string(),
+        )
+    };
+    assert_eq!(reports, [expected("show"), expected("doctor")]);
+}
+
 /// A plain command refused beside a run's broker is reported to the run's
 /// host once, as the refusal, and leaves no audit row of its own.
 #[cfg(unix)]
