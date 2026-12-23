@@ -1,6 +1,7 @@
 //! Sibling tests for `host.rs`: one broken plugin must not take the
 //! runtime, the built-ins, or another plugin down with it (design §4.9).
 
+use orbit_core::app::doctor::doctor_report_probes;
 use orbit_core::runtime::plugin::grants::{record_authorized_grants, verify_install_path};
 use orbit_core::runtime::plugin::host::{PluginHostLoad, RegisteredPlugin, load_host_plugins};
 use orbit_core::runtime::plugin::paths::plugin_install_path;
@@ -10,6 +11,8 @@ use orbit_tools::ToolRegistry;
 use orbit_types::plugin::{InstalledPlugin, PluginDisabledLayer, PluginStatus};
 use orbit_types::telemetry::AuditEventStatus;
 use std::path::Path;
+
+use crate::attention_host_health::NoHost;
 
 fn write_plugin(root: &Path, name: &str, requires: &str) {
     write_plugin_verb(root, name, "hello", requires);
@@ -669,6 +672,31 @@ fn a_standing_refusal_is_one_audit_row_and_counts_its_repeats() {
     let built = rows();
     assert_eq!(built.len(), 7, "another build is another claim: {built:?}");
     assert_eq!(built[5].error_message, built[6].error_message);
+
+    // Both builds still stand; doctor reports the installed one, not the
+    // older one refused in the same words.
+    let runtime = orbit_core::composition::from_roots(&global_root, &orbit_dir).expect("runtime");
+    let probe = doctor_report_probes()
+        .find(|probe| probe.name == "plugin-load")
+        .expect("the doctor reports plugin loads");
+    let doctor = probe.run(&runtime, &orbit_common::Env::capture(), false, &NoHost);
+    let message = &doctor[0].message;
+    let standing = refusals();
+    let active = standing
+        .iter()
+        .rfind(|refusal| refusal.reason.plugin_name == "a" && refusal.ended_at.is_none())
+        .expect("the installed build's refusal stands");
+    let span = format!(
+        "(refused since {}, last at {}, {} load(s))",
+        active.first_seen_at.to_rfc3339(),
+        active.last_seen_at.to_rfc3339(),
+        active.refused_loads
+    );
+    let row = message
+        .lines()
+        .find(|line| line.contains(&active.reason.message))
+        .expect("doctor names the refusal");
+    assert!(row.ends_with(&span), "{row} lacks {span}");
 
     // A prune drops what ended and keeps what stands.
     store
