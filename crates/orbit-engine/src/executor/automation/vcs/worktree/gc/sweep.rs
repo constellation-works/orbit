@@ -120,6 +120,13 @@ impl WorktreeGcReport {
     fn removes_directory(&self) -> bool {
         self.action.starts_with("removed") || self.action == "would_remove"
     }
+
+    /// Whether this sweep reclaimed rebuildable output, or a dry run would:
+    /// declared paths inside a checkout that stays, or a host validation
+    /// target.
+    fn reclaims_output(&self) -> bool {
+        matches!(self.action.as_str(), "reclaimed" | "would_reclaim")
+    }
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -128,7 +135,11 @@ pub struct WorktreeGcResult {
     pub bytes_reclaimed: u64,
     /// Reports whose directory was removed, or would be in a dry run.
     pub removed: usize,
-    /// Reports whose directory was retained.
+    /// Reports whose rebuildable output was reclaimed, or would be in a dry
+    /// run: a checkout that stays, or a host validation target.
+    pub reclaimed: usize,
+    /// Reports that had nothing removed or reclaimed as a whole and did not
+    /// fail. A kept checkout may still list reclaimed paths in `reclaim`.
     pub kept: usize,
     /// Reports whose inspection or removal failed; each `action` carries the
     /// error after `failed:`.
@@ -332,6 +343,7 @@ pub(super) fn collect<H: HostEnvironment + ?Sized>(
     reports.sort_by(|left, right| left.path.cmp(&right.path));
     let bytes_reclaimed = reports.iter().map(|report| report.bytes_reclaimed).sum();
     let removed = reports.iter().filter(|r| r.removes_directory()).count();
+    let reclaimed = reports.iter().filter(|r| r.reclaims_output()).count();
     let failed = reports
         .iter()
         .filter(|report| report.action.starts_with("failed:"))
@@ -340,7 +352,8 @@ pub(super) fn collect<H: HostEnvironment + ?Sized>(
         dry_run: !options.delete,
         bytes_reclaimed,
         removed,
-        kept: reports.len() - removed - failed,
+        reclaimed,
+        kept: reports.len() - removed - reclaimed - failed,
         failed,
         reports,
     })

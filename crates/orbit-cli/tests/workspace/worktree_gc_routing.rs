@@ -58,6 +58,12 @@ struct Workspace {
     orbit_dir: PathBuf,
 }
 
+/// The `removed`, `reclaimed`, `kept` and `failed` counts of a worktree GC
+/// result or `reap` step output.
+fn summary_counts(result: &Value) -> [Option<u64>; 4] {
+    ["removed", "reclaimed", "kept", "failed"].map(|key| result[key].as_u64())
+}
+
 fn reclaim_dry_run_reports_pattern_bytes_doctor_warns_and_confirm_preserves_the_checkout() {
     let temp = tempdir().unwrap();
     let home = temp.path().join("home");
@@ -109,6 +115,19 @@ fn reclaim_dry_run_reports_pattern_bytes_doctor_warns_and_confirm_preserves_the_
     let dry = run_json(&repo, &home, &["gc", "worktrees", "--reclaim", "--json"]);
     assert_eq!(dry["dry_run"], true);
     assert_eq!(dry["bytes_reclaimed"], 11 * 1024 * 1024 * 1024u64 + 8);
+    assert_eq!(summary_counts(&dry), [0, 1, 0, 0].map(Some), "{dry}");
+    let preview = command(&repo, &home)
+        .args(["gc", "worktrees", "--reclaim"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let preview = String::from_utf8(preview).unwrap();
+    assert!(
+        preview.contains("would_remove=0 would_reclaim=1 kept=0 failed=0"),
+        "{preview}"
+    );
     let paths = dry["reports"][0]["reclaim"].as_array().unwrap();
     assert!(
         paths.iter().any(|path| path["pattern"] == "target"
@@ -161,12 +180,32 @@ fn reclaim_dry_run_reports_pattern_bytes_doctor_warns_and_confirm_preserves_the_
     let applied: Value = serde_json::from_slice(&output).unwrap();
     assert_eq!(applied["dry_run"], false);
     assert_eq!(applied["bytes_reclaimed"], dry["bytes_reclaimed"]);
+    assert_eq!(
+        summary_counts(&applied),
+        [0, 1, 0, 0].map(Some),
+        "{applied}"
+    );
     assert!(!worktree.join("target").exists());
     assert!(!worktree.join(".orbit/tmp/codeql-fixture").exists());
     assert!(worktree.join(".git").exists());
     assert_eq!(
         fs::read_to_string(worktree.join(".orbit/tmp/evidence.json")).unwrap(),
         "evidence"
+    );
+    fs::create_dir_all(worktree.join("target")).unwrap();
+    fs::write(worktree.join("target/output"), "rebuilt").unwrap();
+    let confirmed = command(&repo, &home)
+        .env("ORBIT_OPERATOR", "1")
+        .args(["gc", "worktrees", "--reclaim", "--confirm"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let confirmed = String::from_utf8(confirmed).unwrap();
+    assert!(
+        confirmed.contains("removed=0 reclaimed=1 kept=0 failed=0"),
+        "{confirmed}"
     );
 }
 
@@ -962,7 +1001,7 @@ fn failed_removals_are_named_and_the_rest_removed() {
 
     let preview = stdout(&["gc", "worktrees", "--older-than-hours", "0"]);
     assert!(
-        preview.contains("would_remove=3 kept=0 failed=0"),
+        preview.contains("would_remove=3 would_reclaim=0 kept=0 failed=0"),
         "{preview}"
     );
     assert!(
@@ -981,7 +1020,7 @@ fn failed_removals_are_named_and_the_rest_removed() {
         "{failure}"
     );
     assert!(
-        confirmed.contains("removed=2 kept=0 failed=1"),
+        confirmed.contains("removed=2 reclaimed=0 kept=0 failed=1"),
         "{confirmed}"
     );
     assert!(refused.exists() && !sealed.exists() && !clean.exists());
@@ -1011,7 +1050,10 @@ fn failed_removals_are_named_and_the_rest_removed() {
         .as_str()
         .unwrap_or_else(|| panic!("no run_id: {fired}"));
     let shown = stdout(&["run", "show", run_id]);
-    assert!(shown.contains("removed=0 kept=0 failed=1"), "{shown}");
+    assert!(
+        shown.contains("removed=0 reclaimed=0 kept=0 failed=1"),
+        "{shown}"
+    );
     let failure = shown
         .lines()
         .find(|line| line.starts_with("Failed worktree:"))
@@ -1031,6 +1073,11 @@ fn worktree_gc_contracts() {
         ("reclaim_dry_run_reports_pattern_bytes_doctor_warns_and_confirm_preserves_the_checkout", reclaim_dry_run_reports_pattern_bytes_doctor_warns_and_confirm_preserves_the_checkout as fn()),
         ("routine_dispatch_ignores_ambient_orbit_root_and_reaps_only_the_owning_workspaces_worktree", routine_dispatch_ignores_ambient_orbit_root_and_reaps_only_the_owning_workspaces_worktree as fn()),
         ("direct_gc_cli_previews_refuses_dirty_and_reclaims_only_the_selected_worktree", direct_gc_cli_previews_refuses_dirty_and_reclaims_only_the_selected_worktree as fn()),
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        (
+            "full_sweeps_count_reclaimed_host_targets_apart_from_kept",
+            host_output::full_sweeps_count_reclaimed_host_targets_apart_from_kept as fn(),
+        ),
         #[cfg(unix)]
         (
             "failed_removals_are_named_and_the_rest_removed",

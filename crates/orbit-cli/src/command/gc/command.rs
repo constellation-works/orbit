@@ -311,14 +311,15 @@ impl ExecuteCore for WorktreeGcArgs {
             }
         }
         if !result.reports.is_empty() {
+            let (removed, reclaimed) = if result.dry_run {
+                ("would_remove", "would_reclaim")
+            } else {
+                ("removed", "reclaimed")
+            };
             lines.push(format!(
-                "{}={} kept={} failed={} total_bytes_reclaimed={}",
-                if result.dry_run {
-                    "would_remove"
-                } else {
-                    "removed"
-                },
+                "{removed}={} {reclaimed}={} kept={} failed={} total_bytes_reclaimed={}",
                 result.removed,
+                result.reclaimed,
                 result.kept,
                 result.failed,
                 result.bytes_reclaimed
