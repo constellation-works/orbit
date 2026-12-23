@@ -68,9 +68,10 @@ A task minted by an [auto-task](/concepts/scheduling/#auto-task) enters
 ### Transition rules
 
 `orbit task update`, the dashboard and the `orbit.task.update` tool all check
-a status change against one table. The one exception is an operator's move of
+a status change against one table, with two exceptions: an operator's move of
 a [human-crew](/reference/config/#human-crews) task, covered under
-[Human-crew tasks](#human-crew-tasks) below:
+[Human-crew tasks](#human-crew-tasks) below, and approval of a `review` task,
+covered in the next rule:
 
 | From | Allowed targets |
 |---|---|
@@ -86,8 +87,13 @@ a [human-crew](/reference/config/#human-crews) task, covered under
 
 Three rules sit on top of the table:
 
-- **`done` needs evidence.** It is reachable only from `review`, with a
-  non-empty `execution_summary` or a `job_run_id` whose run succeeded.
+- **`done` needs evidence on an ordinary move.** By that route it is
+  reachable only from `review`, with a non-empty `execution_summary` or a
+  `job_run_id` whose run succeeded. **Approve** on a `review` task is the
+  exception: it completes the task as `done` without that evidence check,
+  though the completion gates still apply — owed post-deploy criteria,
+  unapplied mutation proposals, and a `resolves` target in another workspace
+  refuse it.
 - **`done` and `archived` are terminal.** A regression in delivered work gets
   a new task with a `regression_from` relation. The old task stays closed.
 - **Starting work needs a plan.** Moving to `in-progress` from any status
