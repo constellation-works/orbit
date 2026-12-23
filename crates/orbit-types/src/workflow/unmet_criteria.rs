@@ -784,9 +784,7 @@ pub fn is_nextest_identity(identity: &str) -> bool {
         return false;
     };
     !binary.is_empty()
-        && binary.bytes().all(|byte| {
-            byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b':' | b'.' | b'/')
-        })
+        && binary.chars().all(is_binary_id_char)
         && test.split("::").all(|part| {
             !part.is_empty()
                 && part
@@ -795,9 +793,14 @@ pub fn is_nextest_identity(identity: &str) -> bool {
         })
 }
 
+/// Whether `c` may appear in a nextest binary ID.
+fn is_binary_id_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | ':' | '.' | '/')
+}
+
 /// Whether `text` names the test path of nextest identity `identity` as a
-/// whole path: not as part of a longer one, except after its own binary ID
-/// (`binary-id::path`).
+/// whole path: not as part of a longer one, except after its own whole binary
+/// ID (`binary-id::path` or `binary-id path`).
 fn names_test(text: &str, identity: &str) -> bool {
     let Some((binary, path)) = identity.split_once(' ') else {
         return false;
@@ -806,9 +809,16 @@ fn names_test(text: &str, identity: &str) -> bool {
     text.match_indices(path).any(|(start, _)| {
         let before = &text[..start];
         let after = &text[start + path.len()..];
-        let starts = match before.strip_suffix("::") {
-            Some(prefix) => prefix.ends_with(binary),
-            None => !before.ends_with(in_name),
+        let starts = if let Some(prefix) = before.strip_suffix("::") {
+            ends_with_binary_id(prefix, binary)
+        } else if let Some(prefix) = before
+            .strip_suffix(' ')
+            .filter(|prefix| prefix.ends_with(binary))
+        {
+            // A longer binary ID ending in `binary` is another binary.
+            ends_with_binary_id(prefix, binary)
+        } else {
+            !before.ends_with(in_name)
         };
         let ends = !after.starts_with(in_name)
             && !after
@@ -816,6 +826,13 @@ fn names_test(text: &str, identity: &str) -> bool {
                 .is_some_and(|rest| rest.starts_with(in_name));
         starts && ends
     })
+}
+
+/// Whether `text` ends with `binary` as a whole binary ID, not as the tail of
+/// a longer one such as `other-orbit-web::http_api` for `orbit-web::http_api`.
+fn ends_with_binary_id(text: &str, binary: &str) -> bool {
+    text.strip_suffix(binary)
+        .is_some_and(|head| !head.ends_with(is_binary_id_char))
 }
 
 /// The note of an [`UNMET_CRITERIA_HELD_EVENT`]: the hold's `reason` and the
