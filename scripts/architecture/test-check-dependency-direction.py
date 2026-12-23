@@ -2169,6 +2169,7 @@ class RelativeImportTests(unittest.TestCase):
             "fn probe() { crate::app::run::wake_parked_job_runs(); }",
             "use crate::app::run::*;",
             "use crate::app::*;",
+            "use crate::*;",
             f"use crate::{host.replace('/', '::')}::claims::insert_job_run;",
             f"use crate::{host.replace('/', '::')}::claims::*;",
             f"use crate::{host.replace('/', '::')}::*;",

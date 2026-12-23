@@ -2091,7 +2091,7 @@ done
 # `claims` holds the host's own insertion. A glob import of either module, or of
 # one above it, would bring those names in unseen.
 recovery_host='adapter/engine_host/runtime_host'
-run_starts='crate::app::*|crate::app::run::*|crate::adapter::*|crate::adapter::engine_host::*'
+run_starts='crate::*|crate::app::*|crate::app::run::*|crate::adapter::*|crate::adapter::engine_host::*'
 run_starts+='|crate::adapter::engine_host::runtime_host::*'
 run_starts+='|crate::adapter::engine_host::runtime_host::claims::*'
 run_starts+='|crate::adapter::engine_host::runtime_host::claims::insert_job_run'
