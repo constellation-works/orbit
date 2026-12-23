@@ -263,6 +263,7 @@ impl VersionHits {
 }
 
 /// Pre-model-9 settlement state accumulated while walking a cohort's tasks.
+// compat-until: 2026-11-25 (5fb3c292a0, ORB-18688)
 pub(super) struct LegacyCohort {
     pub(super) excluded: Excluded,
     pub(super) pending: u64,

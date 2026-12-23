@@ -222,6 +222,7 @@ pub(super) fn resident_brief(
     }
     // Sort after all sources have contributed. Legacy request comments lack
     // raised_at in their brief entry, so use the comment's timestamp for them.
+    // compat-until: 2027-01-17 (a52ccbc915, ORB-38668)
     open_requests.sort_by(|a, b| {
         let priority = |entry: &Value| match entry["state"].as_str() {
             Some("open") => 0,

@@ -316,6 +316,7 @@ pub(crate) fn standing_drain_keeper_breaker(
         states: vec![JobRunState::Failed, JobRunState::Interrupted],
         created_since: hand_start,
         // Old paused records may have no known hand start.
+        // compat-until: 2027-01-09 (a6b42c22a2, ORB-35113)
         recency_since: hand_start.is_none().then_some(now - BREAKER_WINDOW),
         order_by: JobRunOrder::Recency,
         limit: Some(BREAKER_SCAN_LIMIT),

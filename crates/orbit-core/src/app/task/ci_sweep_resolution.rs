@@ -355,6 +355,7 @@ pub(crate) fn ci_failure_check(row: &CiFailureRow) -> Option<CiFailureCheck> {
 
 /// Older typed identities kept the supplying run and job IDs, with their
 /// names in the original sweep brief. A single supplying job is unambiguous.
+// compat-until: 2027-01-08 (f3e480fcd1, ORB-34704)
 fn legacy_check(task: &Task, identity: &CiFailureIdentity) -> Option<CiFailureCheck> {
     let [source] = identity.sources.as_slice() else {
         return None;

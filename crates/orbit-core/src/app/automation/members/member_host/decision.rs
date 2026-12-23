@@ -214,6 +214,7 @@ impl Host<'_> {
     /// Migrate legacy task-keyed `decision_requested` member state to
     /// request-id keys and retire closed requests before `absorb` folds
     /// `page`.
+    // compat-until: 2027-01-16 (4bffe0a501, ORB-38274)
     pub(super) fn prepare_decision_members(
         &self,
         members: &mut MemberState,
