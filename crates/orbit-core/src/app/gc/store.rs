@@ -361,6 +361,10 @@ pub fn gc_audit(
         });
     }
     if apply {
+        // Ended plugin load refusals go once per pass, not with the audit
+        // batches above, so a pass whose audit rows all sit inside the
+        // cutoff still prunes them.
+        store.write(|tx| tx.retention().delete_ended_refusals_before(cutoff))?;
         // The steps the task registry and the recovery authority keep go
         // with their calls' final rows, pruned above.
         rt.prune_store_audit_steps(&cutoff)?;

@@ -166,7 +166,6 @@ impl<'a, 'tx> RetentionRepository<'a, Tx<'tx>> {
                 // A pruned row takes its call's steps and key claim with it.
                 step::delete_steps_of(self.conn, &pruned)?;
                 call_key::delete_claims_of(self.conn, &pruned)?;
-                plugin_load_refusal::delete_ended_before(self.conn, &cutoff)?;
                 Ok(pruned.len())
             }
             AuditRetentionTable::CallerReport => self
@@ -187,6 +186,13 @@ impl<'a, 'tx> RetentionRepository<'a, Tx<'tx>> {
                      WHERE workspace_id = ?1 AND ts < ?2 LIMIT ?3)",
             ),
         }
+    }
+
+    /// Delete the plugin load refusals that ended before `cutoff`, in one
+    /// statement. A standing refusal stays, however old. It is not a batch
+    /// of audit rows: the caller runs it once per pass.
+    pub fn delete_ended_refusals_before(&self, cutoff: DateTime<Utc>) -> Result<(), OrbitError> {
+        plugin_load_refusal::delete_ended_before(self.conn, &cutoff.to_rfc3339())
     }
 
     /// Drop the pipeline state of at most `limit` runs
