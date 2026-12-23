@@ -9,7 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::attribution;
 use super::shadow::shadow_decisions;
 use super::{
-    AccuracySelection, ErrorSummary, ForecastAccuracy, ForecastPair, OffsetAccuracy, WorstMiss,
+    AccuracySelection, CoveredDeliveriesUnderRate, ErrorSummary, ForecastAccuracy, ForecastPair,
+    OffsetAccuracy, WorstMiss,
 };
 use crate::host::resource::forecast::ACCURACY_OFFSETS;
 
@@ -82,6 +83,11 @@ pub(crate) fn forecast_accuracy(
                 measured_memory_bytes: host.memory_bytes,
                 attributed_cpu_cores: attributed.map(|load| load.0),
                 attributed_memory_bytes: attributed.map(|load| load.1),
+                covered_deliveries: record
+                    .covered_deliveries
+                    .as_ref()
+                    .map(|deliveries| deliveries.len() as u64),
+                memory_terms: point.memory_terms,
             });
         }
     }
@@ -136,12 +142,8 @@ pub(crate) fn forecast_accuracy(
                         pair.attributed_cpu_cores.unwrap_or_default(),
                     )
                 }),
-                attributed_memory: summarize(&attributed, |pair| {
-                    (
-                        pair.forecast_memory_bytes as f64,
-                        pair.attributed_memory_bytes.unwrap_or_default(),
-                    )
-                }),
+                attributed_memory: summarize(&attributed, attributed_memory),
+                attributed_memory_by_covered_deliveries: by_covered_deliveries(&attributed),
             }
         })
         .collect();
@@ -202,6 +204,35 @@ fn delivery_observed_whole(
     end: DateTime<Utc>,
 ) -> bool {
     delivery.started_at < minute_at && delivery.finished_at.is_none_or(|finished| finished >= end)
+}
+
+/// An attributed pair's forecast and measured memory.
+fn attributed_memory(pair: &ForecastPair) -> (f64, f64) {
+    (
+        pair.forecast_memory_bytes as f64,
+        pair.attributed_memory_bytes.unwrap_or_default(),
+    )
+}
+
+/// The memory under-rate of `attributed`, per number of covered deliveries.
+fn by_covered_deliveries(attributed: &[&ForecastPair]) -> Vec<CoveredDeliveriesUnderRate> {
+    let mut cohorts: BTreeMap<u64, Vec<&ForecastPair>> = BTreeMap::new();
+    for &pair in attributed {
+        // An attributed pair always records its cohort.
+        if let Some(count) = pair.covered_deliveries {
+            cohorts.entry(count).or_default().push(pair);
+        }
+    }
+    cohorts
+        .into_iter()
+        .map(|(covered_deliveries, pairs)| CoveredDeliveriesUnderRate {
+            covered_deliveries,
+            paired: pairs.len() as u64,
+            under_rate: summarize(&pairs, attributed_memory)
+                .under_rate
+                .unwrap_or_default(),
+        })
+        .collect()
 }
 
 fn summarize(

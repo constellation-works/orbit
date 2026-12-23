@@ -41,6 +41,7 @@ mod types;
 
 pub(crate) use report::forecast_accuracy;
 pub use types::{
-    ACCURACY_FORECASTS_KEPT, AccuracySelection, DEFAULT_ACCURACY_FORECASTS, DrainLimiters,
-    DrainShadowDecisions, ErrorSummary, ForecastAccuracy, ForecastPair, OffsetAccuracy, WorstMiss,
+    ACCURACY_FORECASTS_KEPT, AccuracySelection, CoveredDeliveriesUnderRate,
+    DEFAULT_ACCURACY_FORECASTS, DrainLimiters, DrainShadowDecisions, ErrorSummary,
+    ForecastAccuracy, ForecastPair, OffsetAccuracy, WorstMiss,
 };
