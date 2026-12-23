@@ -114,8 +114,6 @@ Other crates reach VCS only through the names the [crate root](../../crates/orbi
 | `CheckState`, `classify_rollup_context`, `classify_owed_rollup_context` | `orbit-runtime` | Classifying hosted checks |
 | Every other re-exported VCS name | `orbit-core` | Claims, worktree collection, admission, baseline holds, completion holds and private operations |
 
-`WorktreeGcRecovery` and `WorktreeReclaimReport` stay exported because `orbit-cli` reads the `recovery` and `reclaim` fields of a worktree GC report.
-
 ### Recovery callbacks
 
 The engine calls `orbit-core` back through the `Recovery` trait while a run is still live. The callbacks are in `crates/orbit-core/src/adapter/engine_host/runtime_host/host/recovery.rs` and seven modules in `crates/orbit-core/src/adapter/engine_host/runtime_host/`: `activity_tools`, `auto_task`, `checkpoints`, `crew`, `invocation`, `recovery` and `recovery_evidence`. The guard refuses an import there that submits, resumes, replays or launches a run. If a recovery decides to resume a run, [the host](../../crates/orbit-core/src/app/run/final_recovery.rs) refuses that while the failed run is live and escalates instead.
