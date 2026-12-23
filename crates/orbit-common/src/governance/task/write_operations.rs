@@ -593,7 +593,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
             free_text(both(
                 "note",
                 ParamType::String,
-                "Status note.",
+                "Status-change note; requires `status`. Otherwise use `comment`.",
                 CliArgKind::flag("note"),
                 "Note recorded on the status history entry (with `--status` or `--approve`)",
             )),

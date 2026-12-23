@@ -226,12 +226,12 @@ function wireDockTabDismiss(group) {
   window.addEventListener("keydown", (event) => {
     if (["Shift", "Control", "Alt", "Meta"].includes(event.key)) return;
     const tabs = [...group.querySelectorAll(".dock-seg")];
-    // Any other key shows a clicked tab's reveal (:focus-visible).
-    if (event.key !== "Escape") {
+    // A key that is not a dismissing Escape shows a clicked tab's reveal
+    // (:focus-visible), so the tab's pointer focus no longer exempts it.
+    if (event.key !== "Escape" || event.isComposing) {
       for (const tab of tabs) delete tab.dataset.pointerFocus;
       return;
     }
-    if (event.isComposing) return;
     let consumed = false;
     for (const tab of tabs) {
       // The states dock.css shows the bubble in; a hidden dock shows none.
@@ -242,6 +242,10 @@ function wireDockTabDismiss(group) {
       tab.classList.remove("is-revealed");
       tab.dataset.revealDismissed = "true";
     }
+    // This Escape turns :focus-visible on for a clicked tab as well, so the
+    // exemption ends here too: a later Escape, with that label then visible,
+    // must be consumed.
+    for (const tab of tabs) delete tab.dataset.pointerFocus;
     if (!consumed) return;
     event.preventDefault();
     event.stopPropagation();
