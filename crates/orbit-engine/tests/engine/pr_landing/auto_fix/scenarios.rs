@@ -1500,6 +1500,98 @@ fn completion_hold_reevaluated_for_repaired_heads() {
     );
 }
 
+/// A recorded hold stays the outcome when the auto-fix watch of the held pull
+/// request fails: the error is reported after it. A repair handoff still fails
+/// the step, so the repair runs, and names the hold first.
+#[test]
+fn completion_hold_outlasts_a_failed_watch() {
+    auto_fix_table(
+        "auto_fix::completion_hold_outlasts_a_failed_watch",
+        "draft closed repair watched unwatched unheld_draft",
+        |case, row| {
+            // The repair row needs a candidate with readable failed-check logs.
+            let (fx, host, changed) = if case == "repair" {
+                let (fx, host) = docs_only_pr(row);
+                let log = "error: source failure\n --> src/contract:1:1\n";
+                plant_head_and_base_ci(&fx, log, ("success", log));
+                fx.script_checks(&["failure"]);
+                (fx, host, "README.md")
+            } else {
+                let (fx, host) = opened_review(row);
+                (fx, host, FEATURE)
+            };
+            match case {
+                "draft" | "unheld_draft" => {
+                    fx.script_checks(&["success"]);
+                    fs::write(fx.forge.join("pr-draft"), "").unwrap();
+                }
+                "closed" => fx.script_checks(&["closed"]),
+                "watched" | "unwatched" => fx.script_checks(&["success"]),
+                _ => {}
+            }
+            if case != "unheld_draft" {
+                host.set_completion_hold_rules(vec![orbit_types::workflow::CompletionHoldRule {
+                    name: Some("changed-paths".into()),
+                    paths: vec![changed.into()],
+                    ..Default::default()
+                }]);
+            }
+            let mut input = fx.complete_ungated_input();
+            input["auto_fix"] = json!(case != "unwatched");
+            let result = action(&host, "pr_complete", &input);
+            match case {
+                "unheld_draft" => {
+                    assert_refusal(
+                        &result.unwrap_err(),
+                        DeliveryRefusal::PullRequestDraft,
+                        case,
+                    );
+                }
+                "repair" => {
+                    let message = result.unwrap_err().to_string();
+                    assert!(is_check_repair(&message), "{case}: {message}");
+                    let hold = message.find("(rule changed-paths)").expect(case);
+                    let repair = message.find("pr_auto_fix_check_repair").expect(case);
+                    assert!(hold < repair, "{case}: {message}");
+                    assert_eq!(repair_attempts(&host).len(), 1, "{case}");
+                }
+                _ => {
+                    let output = result.expect(case);
+                    assert_eq!(output["held_task_ids"], json!([TASK_ID]), "{case}");
+                    assert_eq!(output["completed_task_ids"], json!([]), "{case}");
+                    assert_eq!(output["completion_hold"]["rule"], "changed-paths", "{case}");
+                    assert_eq!(output["completion_hold"]["matched"], FEATURE, "{case}");
+                    assert_eq!(output["merge"]["merged"], false, "{case}");
+                    let code = match case {
+                        "draft" => Some(DeliveryRefusal::PullRequestDraft.error_code()),
+                        "closed" => Some(DeliveryRefusal::PullRequestClosed.error_code()),
+                        _ => None,
+                    };
+                    let Some(code) = code else {
+                        assert!(output.get("watch_error").is_none(), "{case}: {output}");
+                        assert!(output.get("advice").is_none(), "{case}: {output}");
+                        let reason = if case == "watched" {
+                            "auto_fix_mergeable"
+                        } else {
+                            "completion_held"
+                        };
+                        assert_eq!(output["merge"]["reason"], reason, "{case}");
+                        assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, case);
+                        return;
+                    };
+                    assert_eq!(output["watch_error"]["code"], code, "{case}: {output}");
+                    let message = output["watch_error"]["message"].as_str().expect(case);
+                    let advice = output["advice"].as_str().expect(case);
+                    let decision = advice.find("A person must decide this hold").expect(case);
+                    let failure = advice.find(message).expect(case);
+                    assert!(decision < failure, "{case}: {advice}");
+                }
+            }
+            assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, case);
+        },
+    );
+}
+
 // CI API answers belong to the same bare-remote head read by the forge.
 // Unlike a scripted green status, source_contract evaluates the published tree.
 pub(super) fn ci_answer(host: &DeliveryHost, operation: &str, input: &Value) -> Option<Value> {

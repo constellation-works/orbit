@@ -455,6 +455,7 @@ A rule holds when **any** of its fields matches. Write one rule per reason so ea
 - The task gets a comment and a `completion_held` history entry naming the rule and the match. For example: `held for review: paths .github/workflows/** matched .github/workflows/ci.yml (rule ci-workflows)`.
 - `orbit task show` prints the hold as `Completion Hold:`. The JSON record carries it as `completion_hold` while the task is still in review. It has `rule`, `field`, `pattern`, `matched`, `run_id`, and `matched_task_id` when another task of a bundle matched. The dashboard shows it under **Held for review** and in the task history.
 - The `complete_pr` step succeeds. Its output names the tasks in `held_task_ids` with the `completion_hold`. Nothing is completed or reported as failed.
+- With `--auto-fix`, the step still watches a held pull request. If that watch fails, for example because the pull request is a draft or was closed, the step still succeeds as held. Its output adds `watch_error`, with the failure's `code` and `message`, and `advice`, which states the hold first. Decide the hold before acting on the watch error. A failure that hands the pull request to check or conflict repair still fails the step, so the repair runs.
 - The `task_complete` transition itself also refuses a task whose complexity, type or tags match a rule, so no completion route reaches `done` past it.
 
 ### Holds on other routes
