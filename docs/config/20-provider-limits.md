@@ -128,7 +128,7 @@ The `<gate-deadline>` depends on the reading:
 | Reading | Gate deadline |
 |---|---|
 | A ledger budget reading | Its spend expiry |
-| An exhausted reading | Its lifetime (an `error` row is removed earlier once a newer reading of the same account below 100% covers the limited model) |
+| An exhausted reading | Its lifetime (an `error` row is removed earlier once a newer reading of the same account below 100% covers the limited model; a Claude model's limit is [covered only by a reading of that model](21-crew-details.md#how-long-a-reading-gates)) |
 | A stored reading that is not exhausted | At most six hours after `observed_at` |
 
 The wait lifts by itself at the next admission pass after the gate deadline, or sooner

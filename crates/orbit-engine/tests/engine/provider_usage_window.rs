@@ -1150,8 +1150,9 @@ fn a_claude_rate_limit_event_marks_rejected_and_overage_windows() {
 
 /// [ORB-40666] A Claude `rate_limit_event` carrying a complete `unifiedWindows`
 /// snapshot removes earlier `event` readings of the same account for windows it
-/// no longer reports. A limiting-window-only event, or one with an unreadable
-/// `unifiedWindows` entry, removes none. Another account's rows stay untouched.
+/// no longer reports, except a model's window. A limiting-window-only event, or
+/// one with an unreadable `unifiedWindows` entry, removes none. Another
+/// account's rows stay untouched.
 fn a_claude_unified_windows_event_replaces_earlier_event_readings_only_when_complete() {
     let store = orbit_store::Store::open_in_memory().unwrap();
     let result = CLAUDE_STREAM.lines().last().unwrap();
@@ -1304,6 +1305,44 @@ fn a_claude_unified_windows_event_replaces_earlier_event_readings_only_when_comp
         ],
         "complete unifiedWindows event removes unreported windows of the same account only"
     );
+
+    // 4. A model window named only as the limiting one is not retired by a
+    //    later complete snapshot that does not name it.
+    let rejected_opus = json!({
+        "type": "rate_limit_event",
+        "rate_limit_info": {
+            "status": "rejected",
+            "resetsAt": 1_798_207_200,
+            "rateLimitType": "seven_day_opus",
+            "utilization": 1.0,
+            "unifiedWindows": {
+                "five_hour": { "utilization": 0.4, "resetsAt": 1_798_207_200 },
+                "seven_day": { "utilization": 0.2, "resetsAt": 1_798_207_200 },
+            },
+        },
+    });
+    run(rejected_opus);
+    let allowed_five_hour = json!({
+        "type": "rate_limit_event",
+        "rate_limit_info": {
+            "status": "allowed",
+            "resetsAt": 1_798_207_200,
+            "rateLimitType": "five_hour",
+            "unifiedWindows": {
+                "five_hour": { "utilization": 0.45, "resetsAt": 1_798_207_200 },
+                "seven_day": { "utilization": 0.21, "resetsAt": 1_798_207_200 },
+            },
+        },
+    });
+    let limits = run(allowed_five_hour);
+    let opus = limits
+        .iter()
+        .find(|limit| limit.window.as_deref() == Some("seven_day_opus"))
+        .expect("the exhausted model window is kept");
+    assert_eq!(opus.model.as_deref(), Some("opus"));
+    assert_eq!(opus.used_percent, Some(100.0));
+    assert!(opus.exhausted && opus.gating);
+    assert_eq!(opus.resets_at, DateTime::from_timestamp(1_798_207_200, 0));
 }
 
 fn grok_completes_without_querying_billing() {
