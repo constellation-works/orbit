@@ -74,7 +74,8 @@ reservation. An ended process proves neither that the change was made nor that i
 no outcome is ever recorded for a leftover reservation: `orbit gc audit --confirm` deletes one
 whose row exists and otherwise marks it unresolved (`unresolved_at`) once its process is known
 to have ended, and keeps it. `orbit audit stats` lists pending and unresolved reservations and
-`orbit doctor` counts them; nothing re-runs the call. Read-only calls, and global calls that
+`orbit doctor` counts them, except one of a built-in read-only tool with no recorded step, left by an
+older Orbit; nothing re-runs the call. Read-only calls, and global calls that
 only record an error already in hand, make no reservation, except that every call of a plugin
 that declares a rotatable secret does, because its backend may store a new one.
 While a reserved call runs, each commit it makes on its thread to `orbit.db`, the task registry

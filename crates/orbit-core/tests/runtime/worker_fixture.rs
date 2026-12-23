@@ -5,6 +5,8 @@ use std::io::Write;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use super::dispatch_admission::PressureProbe;
+
 const WAIT_TEST: &str = "worker_fixture::wait_for_release";
 
 const PATH_ENV: &str = "ORBIT_TEST_WORKER_WAIT_PATH";
@@ -404,7 +406,7 @@ fn released_workers_exiting_around_the_kill_deadline_are_not_forced_kills() {
         .unwrap();
         let runtime = orbit_core::runtime::with_host_resource_probe(
             orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap(),
-            crate::dispatch_admission::PressureProbe::calm(),
+            PressureProbe::calm(),
         );
         let marker = root.path().join("worker-release");
         let mut owned = install_owned_workers(&marker, repo.clone());
@@ -526,7 +528,7 @@ fn a_held_pre_handshake_worker_keeps_its_workspace_through_an_assertion_unwind()
     let marker = root_path.join("worker-release");
     let runtime = orbit_core::runtime::with_host_resource_probe(
         orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap(),
-        crate::dispatch_admission::PressureProbe::calm(),
+        PressureProbe::calm(),
     );
 
     let mut held = None;
@@ -634,7 +636,7 @@ fn an_unwritable_release_marker_still_settles_and_keeps_the_workspace() {
     std::fs::create_dir(&marker).unwrap();
     let runtime = orbit_core::runtime::with_host_resource_probe(
         orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap(),
-        crate::dispatch_admission::PressureProbe::calm(),
+        PressureProbe::calm(),
     );
 
     let mut owned = install_owned_workers_with_identity_gate(&marker, repo.clone(), &gate_addr);
@@ -727,7 +729,7 @@ impl CallerWorkspace {
         .unwrap();
         let runtime = orbit_core::runtime::with_host_resource_probe(
             orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap(),
-            crate::dispatch_admission::PressureProbe::calm(),
+            PressureProbe::calm(),
         );
         Self {
             root,

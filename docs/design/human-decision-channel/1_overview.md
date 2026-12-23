@@ -1,5 +1,6 @@
 ---
 title: Human Decision Channel — Overview
+id: DS-38
 owner: claude
 created_date: 2026-10-24
 updated_date: 2026-12-23

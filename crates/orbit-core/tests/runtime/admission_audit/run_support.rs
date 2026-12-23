@@ -3,6 +3,8 @@ use orbit_core::runtime::Run;
 use orbit_types::workflow::JobRun;
 use tempfile::tempdir_in;
 
+use super::store_support;
+
 pub(crate) fn test_runtime() -> (tempfile::TempDir, Run) {
     let root = tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).expect("create tempdir");
     let global_root = root.path().join("global");
@@ -16,7 +18,7 @@ pub(crate) fn test_runtime() -> (tempfile::TempDir, Run) {
 }
 
 pub(crate) fn insert_pending_run(runtime: &Run, job_id: &str) -> JobRun {
-    crate::admission_audit::store_support::jobs(runtime)
+    store_support::jobs(runtime)
         .insert_job_run(
             job_id,
             1,

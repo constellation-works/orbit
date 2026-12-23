@@ -5,6 +5,7 @@ pub mod backoff;
 pub mod bounded;
 pub mod build;
 pub mod build_budget;
+pub mod cpu;
 pub mod identity;
 pub mod jitter;
 mod launch;

@@ -167,7 +167,8 @@ A session spends a turn per poll. To spend none ([ORB-25277]), mint a wait grant
    `4` while repeated workspace-level provider failures with changing diagnostic text keep polling.
 
 A shell with no grant, an expired grant or a scope outside the grant is refused with
-`capability_denied`.
+`capability_denied`. A workspace outside the grant is refused whether it is named in `filters.workspace`
+or only in a workspace-scoped `degraded` entry, which is how a timed-out workspace is reported.
 
 ## Cost
 

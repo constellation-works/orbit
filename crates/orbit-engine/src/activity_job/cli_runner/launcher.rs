@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 
-use super::spawn::SpawnError;
+use crate::sandbox_spawn::SpawnError;
 
 /// Conventional `$HOME` bin directories searched when a provider launcher
 /// is not on the inherited `PATH`, and backfilled into a spawned agent's

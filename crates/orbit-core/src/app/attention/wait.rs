@@ -12,6 +12,7 @@ use orbit_common::protocol::tool_input::parse_duration_seconds;
 use orbit_tools::ToolContext;
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use serde_json::Value;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use super::wait_grant::AttentionWaitScope;
@@ -185,22 +186,72 @@ pub fn wait_with_grant(
     interval: Option<&str>,
 ) -> Result<AttentionWaitOutcome, OrbitError> {
     let runtime = core.run()?;
+    wait_within_grant(
+        &runtime.base().global_root(),
+        token,
+        input,
+        timeout,
+        interval,
+        &mut |input, session_context| {
+            ToolInvocationPort::run_tool_with_context(
+                runtime,
+                "orbit.attention",
+                input,
+                ToolContext {
+                    session_context,
+                    ..Default::default()
+                },
+            )
+        },
+    )
+}
+
+/// [`wait_with_grant`] with a chosen workspace read deadline, so a test can
+/// stall a read without waiting out the production one.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn wait_with_workspace_timeout_for_test(
+    core: &Core,
+    token: &str,
+    input: Value,
+    timeout: &str,
+    workspace_read_timeout: Duration,
+) -> Result<AttentionWaitOutcome, OrbitError> {
+    let runtime = core.run()?;
+    wait_within_grant(
+        &runtime.base().global_root(),
+        token,
+        input,
+        timeout,
+        None,
+        &mut |input, session_context| {
+            super::query::query_with_workspace_timeout_for_test(
+                runtime.clone(),
+                input,
+                &session_context,
+                workspace_read_timeout,
+            )
+        },
+    )
+}
+
+/// The wait with every `read` held inside the grant `token` names.
+fn wait_within_grant(
+    global_root: &Path,
+    token: &str,
+    input: Value,
+    timeout: &str,
+    interval: Option<&str>,
+    read: &mut dyn FnMut(Value, ToolSessionContext) -> Result<Value, OrbitError>,
+) -> Result<AttentionWaitOutcome, OrbitError> {
     wait_for_attention_delta(input, timeout, interval, &mut |input| {
-        let scope = AttentionWaitScope::redeem(&runtime.base().global_root(), token)?;
+        let scope = AttentionWaitScope::redeem(global_root, token)?;
         scope.check_input(&input)?;
         let session_context = ToolSessionContext {
             effective_capabilities: [McpCapability::Agent].into(),
             ..ToolSessionContext::default()
         };
-        let response = ToolInvocationPort::run_tool_with_context(
-            runtime,
-            "orbit.attention",
-            input,
-            ToolContext {
-                session_context,
-                ..Default::default()
-            },
-        )?;
+        let response = read(input, session_context)?;
         scope.check_response(&response)?;
         Ok(response)
     })

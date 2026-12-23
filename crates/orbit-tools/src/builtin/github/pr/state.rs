@@ -29,6 +29,7 @@ github::gh_tool! {
             false,
         ),
     ];
+    execution_kind: ReadOnly;
     request: |ctx, input| {
         orbit_common::protocol::tool_input::reject_unknown_tool_fields(
             input,

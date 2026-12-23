@@ -1,12 +1,13 @@
 ---
 title: Standing Drain — Overview
+id: DS-65
 owner: claude
 created_date: 2026-11-19
-updated_date: 2026-11-28
+updated_date: 2026-12-23
 last_validated: 2026-11-20
 status: Draft
-stage: building
-next: "Phases 1 (intent and surfaces) and 2 (the opt-in keeper) are built; enabling the keeper is Daniel's; next is the deploy hold, ORB-25992"
+stage: shipped
+next: "Enabling the keeper is Daniel's decision; the deploy hold (ORB-25992) is someday work"
 feature: standing-drain
 doc_role: overview
 type: design
@@ -17,7 +18,7 @@ related_features: [distributed-drain, routines, resident-orchestrator]
 
 # Standing Drain — Overview
 
-The standing drain is an opt-in keeper that submits a new owner drain when the newest one has ended, a `backlog` or `proposed` task is waiting and nobody has paused it. It adds no admission logic: a keeper-started drain behaves exactly like `orbit run auto` with the same flags. The deploy hold that would carry it across an update is planned for phase 3 ([ORB-25992]) and is not built. Until then, an update's `orbit run auto --stop` records a pause, so the shipped keeper stays idle after the update until someone starts a drain.
+The standing drain is an opt-in keeper that submits a new owner drain when the newest one has ended, a `backlog` or `proposed` task is waiting and nobody has paused it. It adds no admission logic: a keeper-started drain behaves exactly like `orbit run auto` with the same flags. The deploy hold that would carry it across an update is filed as someday work ([ORB-25992]) and is not built. Until then, an update's `orbit run auto --stop` records a pause, so the shipped keeper stays idle after the update until someone starts a drain.
 
 ## 1. Motivation
 
@@ -143,7 +144,7 @@ The mechanisms are in [2_design.md](./2_design.md); decisions that qualify are k
 - **Owner drain.** The `workspace_auto_pipeline` run an operator starts with `orbit run auto --for <window>`, at most 24 h; the keeper restarts one after it ends, when the Keeper conditions below hold.
 - **Keeper.** Shipped in phase 2 ([ORB-25991]) and off by default. On the owner's clock tick, after upgrade resume, it submits one drain through the same path as `orbit run auto` when all of these hold: `workflow.standing_drain.enabled` is set; the drain intent is `on`; no drain is pending, running or held; the newest drain ended at least `min_resubmit_interval` ago (default 10 min); a `backlog` or `proposed` task is waiting; and the crash breaker is closed. The keeper checks only these conditions, not each task's admission eligibility, which the drain's admission ladder still applies. A skip reason is audited as `drain.keeper.skip` when it changes: `intent_off` (no hand start has recorded an intent yet), `intent_paused`, `drain_live`, `drain_held` (the newest drain is in the held state), `min_resubmit_interval`, `no_work` or `breaker_open`. The breaker opens once `max_failed_resubmits` (default 3) keeper drains fail or are interrupted within an hour of each other, and stays open until a hand start.
 - **Drain intent.** The durable per-workspace state `off`, `on` or `paused { by, at, reason }`; a stop pauses it and a hand start sets it back to `on`, so a window ending or a crash never pauses.
-- **Deploy hold (planned, phase 3, [ORB-25992]; not built).** Designed as the hold a deploy sets before its admission stop and the updater clears when the install finishes, so the next tick starts a drain on the new binary; a hold past the deploy budget would expire and raise an attention item. The shipped keeper reads no hold. The stop an update runs (`orbit run auto --stop`) records a pause, as any stop does, so until phase 3 the keeper stays idle after an update until a person starts a drain.
+- **Deploy hold (someday work, phase 3, [ORB-25992]; not built).** Designed as the hold a deploy sets before its admission stop and the updater clears when the install finishes, so the next tick starts a drain on the new binary; a hold past the deploy budget would expire and raise an attention item. The shipped keeper reads no hold. The stop an update runs (`orbit run auto --stop`) records a pause, as any stop does, so until phase 3 the keeper stays idle after an update until a person starts a drain.
 - **Admission ladder.** The unchanged pilot, approval, concurrency, budget and crew-health checks; the keeper never admits a task outside it.
 
 ## 3. At a Glance
@@ -164,6 +165,8 @@ The mechanisms are in [2_design.md](./2_design.md); decisions that qualify are k
 - [ORB-25866] — made a running drain re-read its configured crew pools while it runs.
 - [ORB-25893] — followed up the live pool re-read for crews removed from a running drain's pools.
 - [ORB-19698] — made update-orbit.sh hold drain admissions for the wait itself, the deploy hold this scope relies on.
+- [ORB-25991] — built phase 2, the opt-in keeper, which is off by default.
+- [ORB-25992] — filed phase 3, the deploy hold, as someday work; it is not built.
 - [ORB-26010] — corrected this scope's account of the existing dispatch routes.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

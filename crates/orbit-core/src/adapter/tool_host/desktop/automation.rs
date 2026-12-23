@@ -11,6 +11,7 @@ use crate::app::auto_task::AutoTaskToggleProfile;
 use crate::app::auto_task::{
     auto_task_listing_state, auto_task_toggle_command, project_auto_task_listing_row,
 };
+use crate::app::automation;
 use crate::app::routine::{
     FireField, RoutineField, checkout_routine_statuses, edit_checkout_routine_trigger,
     toggle_checkout_routine,
@@ -258,7 +259,7 @@ pub(in crate::adapter::tool_host) fn control(
             let d = auto_task_toggle_command(runtime, &name, boolean(&input, "enabled")?, profile)?
                 .into_definition(&name)?;
             json!({"enabled":d.enabled,
-                "effective_enabled":crate::app::automation::auto_task_enabled(runtime.base(), &d)})
+                "effective_enabled":automation::auto_task_enabled(runtime.base(), &d)})
         }
         ("job", "run") => {
             let r = submit_no_input_catalog_job_run(runtime, &name, Some("desktop"), trigger)?;

@@ -604,6 +604,8 @@ where
                 Err(OrbitError::CapabilityDenied(_) | OrbitError::PolicyDenied(_))
             ),
         )),
+        // A routine control says which routine it was asked to change.
+        _ if name == "orbit.routine.control" => routine_control_arguments(&refused_input),
         _ => None,
     };
 
@@ -951,6 +953,18 @@ fn reservation_target(input: &Value) -> String {
         target.push_str(pair);
     }
     target
+}
+
+/// The `arguments_json` of a routine control call that names a routine: its
+/// action, the routine and the requested `enabled` state, redacted. `None`
+/// for a call that names none, such as `list`.
+fn routine_control_arguments(input: &Value) -> Option<String> {
+    input.get("name")?;
+    let fields: serde_json::Map<String, Value> = ["action", "name", "enabled"]
+        .into_iter()
+        .filter_map(|field| Some((field.to_string(), input.get(field)?.clone())))
+        .collect();
+    Some(refused_arguments_json(Value::Object(fields)))
 }
 
 /// The `arguments_json` of a denied registered-tool call: the family action

@@ -1,8 +1,9 @@
 ---
 title: "Scope: explore briefs from task-pilot"
+id: DS-41
 owner: claude
 created_date: 2026-10-25
-updated_date: 2026-11-27
+updated_date: 2026-12-23
 last_validated: 2026-11-07
 status: Deprecated
 feature: explore-brief

@@ -2438,7 +2438,7 @@ fn required_validation_cleans_its_python_cache_with_readonly_trash(sandbox: &Pat
     host.require_commands(&[r#"unset PYTHONDONTWRITEBYTECODE
 python3 -c 'from pathlib import Path
 import orbit_validation_fixture as fixture
-cache = Path(fixture.__cached__)
+cache = Path(fixture.__spec__.cached)
 assert fixture.answer == 42 and cache.is_file(), cache
 print(cache)'"#]);
 

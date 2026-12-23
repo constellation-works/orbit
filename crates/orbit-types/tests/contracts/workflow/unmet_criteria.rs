@@ -205,6 +205,65 @@ fn a_criterion_names_a_test_only_by_its_whole_path() {
 }
 
 #[test]
+fn a_binary_id_is_matched_whole_before_the_test_path() {
+    for (identity, criterion, named) in [
+        // A longer binary ID that ends in the identity's binary names another crate.
+        (
+            NAMED_TEST,
+            "orbit-web::http_api::friction_writes::shared_reads",
+            true,
+        ),
+        (
+            NAMED_TEST,
+            "orbit-web::http_api friction_writes::shared_reads",
+            true,
+        ),
+        (NAMED_TEST, "friction_writes::shared_reads", true),
+        (
+            NAMED_TEST,
+            "other-orbit-web::http_api::friction_writes::shared_reads",
+            false,
+        ),
+        (
+            NAMED_TEST,
+            "other-orbit-web::http_api friction_writes::shared_reads",
+            false,
+        ),
+        // A module segment that equals a binary name is not a binary ID.
+        (
+            "cli friction_writes::shared_reads",
+            "cli friction_writes::shared_reads",
+            true,
+        ),
+        (
+            "cli friction_writes::shared_reads",
+            "cli::friction_writes::shared_reads",
+            true,
+        ),
+        (
+            "cli friction_writes::shared_reads",
+            "orbit-cli::cli::friction_writes::shared_reads",
+            false,
+        ),
+        (
+            "cli friction_writes::shared_reads",
+            "orbit-cli::cli friction_writes::shared_reads",
+            false,
+        ),
+        ("bar test_x", "bar test_x", true),
+        ("bar test_x", "foo::bar::test_x", false),
+    ] {
+        let output = owed_to_base_ci(named_tests(&[identity]));
+        let checked = check_new(&output, &[criterion]);
+        assert_eq!(
+            checked.is_ok(),
+            named,
+            "`{criterion}` against `{identity}`: {checked:?}"
+        );
+    }
+}
+
+#[test]
 fn a_criterion_owed_to_base_ci_holds_whatever_was_observed() {
     // A report stored before the proof was required stays readable.
     for (note, lacks) in [

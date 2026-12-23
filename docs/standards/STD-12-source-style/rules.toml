@@ -235,3 +235,12 @@ refs = ["standard-35", "ORB-30673", "ORB-30596", "ORB-30794"]
 check = "portable"
 script = "checks/source_style.py"
 subgroup = "rust"
+
+[R28]
+state = "live"
+cluster = "Rust profile"
+added = { version = 13, date = "2026-12-22" }
+origin = "direction"
+refs = ["standard-52"]
+check = "review"
+subgroup = "rust"

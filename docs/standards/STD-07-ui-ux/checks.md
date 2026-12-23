@@ -43,6 +43,7 @@ The principles (P1–P8) have no gate of their own. They are checked through the
 | R34 | `ui.text-occlusion` where it reaches SVG text; otherwise review-only, with the densest real dataset |
 | R35 | review-only at 768px and 1440px. A candidate for a `ui.chart-text-scale` rule (compare the computed size of SVG `text` with the page's body and muted text) |
 | R36 | review-only: read the ranked column down each tied group |
+| R49 | review-only |
 | R37 | review-only: compare the control with the previous release in the PR's screenshots |
 | R38 | review-only at 768px and 1440px. A candidate for a `ui.early-wrap` rule (for a wrapping flex row of controls, fail when it has more than one line and its first line plus the next item would fit its column plus the empty space beside it; also fail when a row that fits its column sits in a row of its own above the neighbouring column) |
 | R39 | review-only at 375px, 768px and 1440px, and at a side panel's narrowest width: check peer button heights and computed font size stay equal without premature label shortening or unreadable type. Candidates for `ui.header-wrap` (more than one line box) and `ui.premature-shrink` (shrunk where full size fits) |
@@ -56,3 +57,4 @@ The principles (P1–P8) have no gate of their own. They are checked through the
 | R44 | review-only: open each dismissible surface, press Esc and confirm it closes; confirm its close button reads "esc" and its accessible name names what it closes |
 | R45 | review-only: in each view, prose (descriptions, comment bodies, reasons, messages) uses the step below the strongest text colour, and no title shares a colour with the prose under it |
 | R26 | review-only: the fix task quotes the correction and names the rule, or the friction it filed |
+| R50 | review-only: the change says in which states it was checked, and names the other elements that use a style or state it changes |

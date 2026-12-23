@@ -1036,6 +1036,9 @@ pub(super) fn serve_fixture() {
         install_selection_barrier(parties.parse().expect("selection barrier parties"));
     }
     let root = PathBuf::from(std::env::var_os(FIXTURE_ROOT).expect("fixture root"));
+    // The server child is its own entry point. An agent sandbox confines this
+    // process, which decision answering would otherwise refuse.
+    orbit_core::runtime::Base::install_fixture_process_confinement(false);
     // Ordinary fixtures launch a harmless stub; replay fixtures execute only
     // their disposable sleep job through the real worker.
     if std::env::var("ORBIT_HTTP_REPLAY_WORKER").as_deref() == Ok("1") {

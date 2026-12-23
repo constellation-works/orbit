@@ -475,8 +475,8 @@ impl Commands {
                 let (subcommand, target_id, toggle) = match &command.command {
                     RoutineSubcommand::List(_) => ("list", None, None),
                     RoutineSubcommand::Show(_) => ("show", None, None),
-                    RoutineSubcommand::Pause(_) => ("pause", None, None),
-                    RoutineSubcommand::Resume(_) => ("resume", None, None),
+                    RoutineSubcommand::Pause(args) => ("pause", Some(args.name.as_str()), None),
+                    RoutineSubcommand::Resume(args) => ("resume", Some(args.name.as_str()), None),
                     RoutineSubcommand::Init(_) => ("init", None, None),
                     RoutineSubcommand::Breaker(args) => ("breaker", Some(args.name()), None),
                     RoutineSubcommand::Enable(args) => {
@@ -516,6 +516,10 @@ impl Commands {
                                 BesideRunBroker::Refused { tool: None }
                             }
                         });
+                operation.audit_without_runtime = matches!(
+                    command.command,
+                    RoutineSubcommand::Pause(_) | RoutineSubcommand::Resume(_)
+                );
                 // `list`/`show` only read scheduler state (STD-01 §R31), and
                 // `init` without `--install-clock` only reads the machine
                 // identity; pin those read-only so they never record the

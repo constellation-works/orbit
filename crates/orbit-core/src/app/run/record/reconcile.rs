@@ -351,6 +351,19 @@ pub(crate) fn stale_job_run_candidates(stored: &Stored) -> Result<Vec<String>, O
         .collect())
 }
 
+/// Whether some workspace in this host's store has a pending or running run of
+/// `job_id` whose worker is not conclusively gone. Reads only: an orphaned row,
+/// left to the usual reconciliation, does not count as live.
+pub(crate) fn job_live_on_host(rt: &Stored, job_id: &str) -> Result<bool, OrbitError> {
+    Ok(rt
+        .sqlite_store()?
+        .read()?
+        .job_run()
+        .list_active_in_all_workspaces(job_id)?
+        .iter()
+        .any(|run| stale_job_run_diagnostic(run).is_none()))
+}
+
 /// Reconcile the one run `run_id` names, rereading it first, when
 /// [`stale_job_run_finalizable`] still accepts it; whether it was changed.
 pub(crate) fn reconcile_stale_job_run_by_id(rt: &Run, run_id: &str) -> Result<bool, OrbitError> {

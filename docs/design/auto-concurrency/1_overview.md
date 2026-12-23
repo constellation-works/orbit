@@ -1,8 +1,9 @@
 ---
 title: Auto-concurrency — Overview
+id: DS-30
 owner: claude
 created_date: 2026-10-11
-updated_date: 2026-12-03
+updated_date: 2026-12-23
 last_validated: 2026-12-03
 status: Draft
 stage: shipped

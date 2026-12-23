@@ -6,6 +6,7 @@
 use orbit_common::Env;
 use orbit_common::OrbitError;
 use orbit_common::fs::git::{GIT_CHECKOUT_TIMEOUT, GIT_LOCAL_TIMEOUT, GIT_REMOTE_TIMEOUT};
+use orbit_common::fs::physical::refuse_unnameable_root;
 use orbit_common::security::child_env::upsert_env;
 use orbit_common::security::redaction::redact_all;
 use orbit_common::text::{ceil_char_boundary, floor_char_boundary};
@@ -181,8 +182,10 @@ pub(super) fn create_evidence_checkout(
     checkout_id: &str,
     commit: &str,
 ) -> Result<PathBuf, OrbitError> {
-    super::fulfil::remove_evidence_checkout(rt, checkout_id)?;
     let path = recovery_checkout_path(&rt.paths().state_dir, checkout_id)?;
+    // The sandbox's one write rule is this path.
+    refuse_unnameable_root("CodeQL evidence checkout", &path)?;
+    super::fulfil::remove_evidence_checkout(rt, checkout_id)?;
     orbit_common::fs::io::create_private_dir_all(&path).map_err(|error| {
         OrbitError::Execution(format!(
             "create evidence checkout {}: {error}",

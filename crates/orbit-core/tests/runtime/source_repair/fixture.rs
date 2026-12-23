@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use tempfile::TempDir;
 
+use crate::dispatch_admission::PressureProbe;
 use crate::fixture_template::TreeTemplate;
 
 /// Config a fixture adds: `workflow` lines inside `[workflow]`, and `crews`
@@ -387,7 +388,7 @@ impl Fixture {
                         },
                     )
                     .unwrap(),
-                    crate::dispatch_admission::PressureProbe::calm(),
+                    PressureProbe::calm(),
                 )
             } else {
                 orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap()

@@ -127,9 +127,10 @@ and refusal flags; `delivery_mutations_refused`: hold-only.
 
 ### GitHub tag, pull-request and check reads
 
-`github.tag.list`, `github.pr.state`, `github.pr.delivery` and
-`github.ref.checks` are read-only; a sandboxed agent's broker runs them on the
-host with its credential.
+Every `github.*` read tool (`github.auth.status`, `github.pr.delivery`,
+`github.pr.list`, `github.pr.state`, `github.ref.checks`, `github.run.list`,
+`github.run.logs`, `github.run.view`, `github.tag.list`) is read-only; a
+sandboxed agent's broker runs them on the host with its credential.
 
 - `github.tag.list` with `name` answers `found` for that exact tag, never a
   prefix match; without `name` it lists up to `limit` tags.

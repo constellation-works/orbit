@@ -6,6 +6,7 @@ use orbit_types::telemetry::AuditEventStatus;
 use std::path::Path;
 
 use super::plugin_fixture::{PluginFixture, PluginSpecFixture};
+use super::store_support;
 
 #[cfg(unix)]
 fn enter_fake_git_install_child(test: &str) -> bool {
@@ -260,7 +261,7 @@ fn upgrade_broadens_a_templated_fs_default_only_when_the_resolved_root_grows() {
         diagnostic.contains(&parent.display().to_string()),
         "the widening report names the broader root: {diagnostic}"
     );
-    let row = crate::admission_audit::store_support::plugins(&fixture.runtime)
+    let row = store_support::plugins(&fixture.runtime)
         .read()
         .and_then(|snapshot| snapshot.plugin().get("demo"))
         .expect("read row")

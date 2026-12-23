@@ -2,9 +2,10 @@
 summary: "User Interface — Overview"
 type: design
 title: "User Interface — Overview"
+id: DS-04
 owner: gemini
 created_date: 2026-04-26
-updated_date: 2026-12-16
+updated_date: 2026-12-23
 last_validated: 2026-12-05
 status: Draft
 stage: shipped

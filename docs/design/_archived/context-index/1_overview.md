@@ -1,8 +1,9 @@
 ---
 title: "Context Index — Overview"
+id: DS-63
 owner: claude
 created_date: 2026-11-14
-updated_date: 2026-12-19
+updated_date: 2026-12-23
 last_validated: 2026-11-15
 status: Deprecated
 feature: context-index

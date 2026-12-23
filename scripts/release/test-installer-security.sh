@@ -610,8 +610,9 @@ done
 if tool_path="$(command -v wget)"; then
   ln -s "$tool_path" "$https_dir/wget-only/wget"
 fi
-# wget2 exits 0 and saves nothing for a redirect it does not follow. BusyBox
-# wget has no --max-redirect and follows every redirect, http ones included.
+# wget2 exits 0 and saves nothing for a redirect it does not follow and for a
+# 429, and exits 8 for other HTTP errors. BusyBox wget has no --max-redirect and
+# follows every redirect, http ones included.
 {
   printf '#!%s\n' "$(command -v node)"
   cat <<'NODE'
@@ -632,7 +633,7 @@ if (busybox) {
 }
 
 const get = (url) => require(`node:${url.protocol.slice(0, -1)}`).get(url, (res) => {
-  console.log(`HTTP response ${res.statusCode} [${url}]`);
+  console.log(`HTTP ${res.statusCode >= 400 ? 'ERROR ' : ''}response ${res.statusCode} [${url}]`);
   res.resume();
   if (res.headers.location) {
     const next = new URL(res.headers.location, url);
@@ -640,7 +641,7 @@ const get = (url) => require(`node:${url.protocol.slice(0, -1)}`).get(url, (res)
       || (args.includes('--https-only') && next.protocol !== 'https:');
     return refused ? process.exit(0) : get(next);
   }
-  if (res.statusCode !== 200) process.exit(8);
+  if (res.statusCode !== 200) process.exit(res.statusCode === 429 && !busybox ? 0 : 8);
   res.pipe(fs.createWriteStream(args[args.indexOf('-O') + 1]));
 });
 get(new URL(args.at(-1)));
@@ -648,6 +649,10 @@ NODE
 } > "$https_dir/wget2-only/wget"
 cp "$https_dir/wget2-only/wget" "$https_dir/busybox-only/wget"
 chmod 755 "$https_dir/wget2-only/wget" "$https_dir/busybox-only/wget"
+# Record the retry delays instead of waiting them out.
+mkdir -p "$https_dir/sleep-stub"
+printf '#!/bin/sh\nprintf "%%s\\n" "$1" >> "$ORBIT_TEST_SLEEPS"\n' > "$https_dir/sleep-stub/sleep"
+chmod 755 "$https_dir/sleep-stub/sleep"
 ROOT="$ROOT" RELEASE_DIR="$new_release" TRUSTED_KEYS_FILE="$TRUSTED_KEYS_FILE" HTTPS_DIR="$https_dir" node <<'NODE'
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
@@ -662,11 +667,19 @@ const serve = (res, name) => {
   return res.end(fs.readFileSync(file));
 };
 let plainRequests = 0;
+// Requests received over https during one install, counted per file.
+const requests = new Map();
 const plain = http.createServer((req, res) => { plainRequests += 1; serve(res, req.url); });
 const secure = https.createServer({
   key: fs.readFileSync(path.join(dir, 'key.pem')), cert: fs.readFileSync(path.join(dir, 'cert.pem')),
 }, (req, res) => {
   const [, route, name] = req.url.split('/');
+  const seen = (requests.get(name) || 0) + 1;
+  requests.set(name, seen);
+  // flaky-N answers N once for each file; always-N never stops.
+  const [, mode, code] = route.match(/^(flaky|always)-(\d+)$/) || [];
+  if (mode === 'always' || (mode === 'flaky' && seen === 1)) return res.writeHead(Number(code)).end();
+  if (mode) return serve(res, name);
   const target = {
     'to-http': `http://127.0.0.1:${plain.address().port}/${name}`,
     'to-https': `https://127.0.0.1:${secure.address().port}/to-path/${name}`,
@@ -679,10 +692,14 @@ const listen = (server) => new Promise((resolve) => { server.listen(0, '127.0.0.
 
 async function install(downloader, route) {
   const installDir = path.join(dir, `install-${downloader}-${route}`);
+  const sleepLog = `${installDir}.sleeps`;
+  const toolPath = downloader === 'curl' ? process.env.PATH : path.join(dir, `${downloader}-only`);
+  requests.clear();
   const child = spawn('/bin/sh', [path.join(process.env.ROOT, 'install.sh')], {
     env: {
       ...process.env,
-      ...(downloader === 'curl' ? {} : { PATH: path.join(dir, `${downloader}-only`) }),
+      PATH: `${path.join(dir, 'sleep-stub')}${path.delimiter}${toolPath}`,
+      ORBIT_TEST_SLEEPS: sleepLog,
       CURL_CA_BUNDLE: path.join(dir, 'cert.pem'), WGETRC: path.join(dir, 'wgetrc'),
       SYSTEM_WGET2RC: path.join(dir, 'wgetrc'),
       NODE_EXTRA_CA_CERTS: path.join(dir, 'cert.pem'),
@@ -696,7 +713,9 @@ async function install(downloader, route) {
   let output = '';
   for (const stream of [child.stdout, child.stderr]) stream.on('data', (chunk) => { output += chunk; });
   const status = await new Promise((resolve) => { child.on('close', resolve); });
-  return { status, output, installed: fs.existsSync(path.join(installDir, 'orbit')) };
+  const sleeps = fs.existsSync(sleepLog) ? fs.readFileSync(sleepLog, 'utf8').trim().split('\n') : [];
+  return { status, output, sleeps, counts: [...requests.values()],
+    installed: fs.existsSync(path.join(installDir, 'orbit')) };
 }
 
 (async () => {
@@ -710,6 +729,22 @@ async function install(downloader, route) {
     const refused = await install(downloader, 'to-http');
     if (refused.status === 0 || refused.installed || plainRequests !== 0) {
       throw new Error(`${downloader} followed a redirect from https to http: ${refused.output}`);
+    }
+    if (refused.sleeps.length !== 0 || refused.counts.join() !== '1'
+      || (downloader === 'wget2' && !/redirects are followed only to https/.test(refused.output))) {
+      throw new Error(`${downloader} did not refuse an http redirect at once: ${refused.output}`);
+    }
+    for (const code of [429, 503]) {
+      const recovered = await install(downloader, `flaky-${code}`);
+      if (recovered.status !== 0 || !recovered.installed || recovered.counts.some((count) => count !== 2)
+        || recovered.sleeps.some((delay) => delay !== '4') || recovered.sleeps.length !== recovered.counts.length) {
+        throw new Error(`${downloader} did not retry one ${code} and install: ${recovered.output}`);
+      }
+      const exhausted = await install(downloader, `always-${code}`);
+      if (exhausted.status === 0 || exhausted.installed || exhausted.counts.join() !== '4'
+        || exhausted.sleeps.join() !== '4,8,16' || /redirect/i.test(exhausted.output)) {
+        throw new Error(`${downloader} did not give up on a lasting ${code} after four attempts: ${exhausted.output}`);
+      }
     }
   }
   for (const route of ['to-https', 'to-http']) {

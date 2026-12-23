@@ -3,11 +3,11 @@ title: Orbit — Overview
 id: DS-00
 owner: claude
 created_date: 2026-12-06
-updated_date: 2026-12-18
+updated_date: 2026-12-23
 last_validated: 2026-12-07
 status: Draft
 stage: building
-next: "Owner reviews the vision; ids for the feature designs follow the STD-06 amendment."
+next: "Owner reviews the vision."
 feature: 0-orbit
 doc_role: overview
 type: design

@@ -147,7 +147,7 @@ Some normal workflow tasks produce durable side effects through Orbit rather tha
 
 **Recorded:** 2026-08-08 19:11:08.591438Z · [ORB-10472]
 **Superseded for managed `orbit.auto_task.*` writes by:** [Broker managed auto-task writes to the host definition root](#broker-managed-auto-task-writes-to-the-host-definition-root). Definitions later became gitignored per-user state; direct CLI worktree edits remain local.
-**Paths:** `crates/orbit-core/src/app/auto_task/**`, `crates/orbit-engine/src/activity_job/workspace.rs`
+**Paths:** `crates/orbit-core/src/app/auto_task/**`, `crates/orbit-engine/src/activity_job/workspace/`
 
 ### Context
 Auto-task definition CRUD used the shared Orbit root even when a workflow executor was assigned a linked worktree. That let a refresh expose tracked dirt in the registered primary checkout while unrelated implementation guards were sampling it. The alternatives were to tolerate auto_tasks drift in the integrity guard or to make tracked definition mutation worktree-local.

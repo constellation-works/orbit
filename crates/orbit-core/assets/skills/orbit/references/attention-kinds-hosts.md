@@ -1,6 +1,6 @@
 # Operator attention: host, fleet and provider kinds
 
-The attention kinds for hosts, fleet notices, residents, routines, the standing-drain keeper and provider limits, and runs stalled on memory. Review waits, red CI, friction and runtime kinds are in [attention-kinds.md](attention-kinds.md).
+The attention kinds for hosts, fleet notices, residents, routines, the standing-drain keeper and provider limits, and runs stalled on memory. Review waits, friction and runtime kinds are in [attention-kinds.md](attention-kinds.md); red CI is in [attention-kinds-ci.md](attention-kinds-ci.md).
 
 Contents:
 

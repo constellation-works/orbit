@@ -17,6 +17,7 @@ use orbit_types::task::{
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use std::path::Path;
 
+use crate::confined_answer::defer_confined_answer;
 use crate::isolated_cli_fixture::Fixture;
 
 #[test]
@@ -105,6 +106,13 @@ fn decision_cli_missing_request_has_structured_code() {
         vec!["decision", "show", "missing-request", "--json"],
         vec!["decision", "answer", "missing-request", "approve", "--json"],
     ] {
+        if args[1] == "answer"
+            && defer_confined_answer(
+                "decision_cli::decision_cli_missing_request_has_structured_code",
+            )
+        {
+            return;
+        }
         let output = fixture
             .command(&args)
             .env("ORBIT_OPERATOR", "1")
@@ -372,6 +380,10 @@ fn decision_cli_lists_shows_and_answers_a_raised_request() {
         "a refused answer writes no comment"
     );
 
+    if defer_confined_answer("decision_cli::decision_cli_lists_shows_and_answers_a_raised_request")
+    {
+        return;
+    }
     // The operator (a scripted one uses the audited override) answers.
     let output = fixture
         .command(&[
@@ -523,6 +535,11 @@ fn decision_raise_cli_raises_lists_and_completes_on_answer() {
     assert_eq!(open["open_decisions"][0]["risk_tier"], "reversible");
     assert_eq!(open["open_decisions"][0]["category"], raised["category"]);
 
+    if defer_confined_answer(
+        "decision_cli::decision_raise_cli_raises_lists_and_completes_on_answer",
+    ) {
+        return;
+    }
     fixture
         .command(&["decision", "answer", &request_id, "1", "--json"])
         .env("ORBIT_OPERATOR", "1")
@@ -789,6 +806,9 @@ fn decision_channel_cli_registers_submits_and_revokes() {
     let invalid: serde_json::Value = serde_json::from_slice(&invalid.stderr).unwrap();
     assert_eq!(invalid["code"], "token_invalid", "{invalid}");
 
+    if defer_confined_answer("decision_cli::decision_channel_cli_registers_submits_and_revokes") {
+        return;
+    }
     // The operator tests the channel through the governed submit; a
     // scripted (non-terminal) operator uses the audited override, like
     // every other governed operation.
@@ -1144,6 +1164,10 @@ fn decision_cli_shows_and_answers_a_script_grant_request() {
         assert!(plain.contains(&expected), "want {expected:?}: {plain}");
     }
 
+    if defer_confined_answer("decision_cli::decision_cli_shows_and_answers_a_script_grant_request")
+    {
+        return;
+    }
     fixture
         .command(&["decision", "answer", &request_id, "grant", "--json"])
         .env("ORBIT_OPERATOR", "1")

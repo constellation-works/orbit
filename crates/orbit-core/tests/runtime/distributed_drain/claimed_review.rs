@@ -208,19 +208,6 @@ impl ReviewedLeaf {
         }
     }
 
-    pub(super) fn admit_review(&mut self) -> Value {
-        let admission = orbit_core::test_support::EngineHost::new(&self.bound)
-            .run_deterministic(
-                "review_gate_admit",
-                &json!({}),
-                &self.gate_input,
-                ToolContext::default(),
-            )
-            .expect("review admitted");
-        self.gate_input["admission"] = admission.clone();
-        admission
-    }
-
     /// The reviewer's work: its fix in the worktree, when it made one, and
     /// its report, persisted through the leaf's binding as the reviewer's
     /// tool call is.
@@ -356,50 +343,6 @@ impl ReviewedLeaf {
         .map(|_| ())
     }
 
-    /// A reviewer on a host that cannot run `command` reports everything
-    /// else checked and names a Linux CodeQL run of it as the evidence owed.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-    fn reviewer_holds_for(&self, attempt_id: &str, command: &str) {
-        let report = ReviewReport {
-            external_evidence: vec![ReviewEvidenceRequirement {
-                kind: ReviewEvidenceKind::CodeQl,
-                name: "Rust CodeQL (Linux)".into(),
-                command: command.into(),
-                artifact: "evidence/codeql-rust-linux.json".into(),
-                os: None,
-                hosted_check: None,
-            }],
-            schema_version: REVIEW_CONTRACT_VERSION,
-            attempt_id: attempt_id.into(),
-            verdict: ReviewVerdict::Incomplete,
-            summary: "Checked the change; the Linux CodeQL run is owed.".into(),
-            findings: Vec::new(),
-            validation: [
-                ("V1", "make ci-fast", ValidationOutcome::Passed),
-                ("V2", command, ValidationOutcome::NotRun),
-            ]
-            .into_iter()
-            .map(|(id, command, outcome)| ReviewValidation {
-                id: Some(id.into()),
-                command: command.into(),
-                outcome,
-                role: ValidationRole::Required,
-                note: None,
-                check: None,
-                control: None,
-                sources: Vec::new(),
-                mutation_target: Vec::new(),
-                repaired_blob: Default::default(),
-                deferred: Vec::new(),
-                baseline: None,
-            })
-            .collect(),
-            retired_validation: Vec::new(),
-            escalation: Some("a Linux CodeQL run is owed".into()),
-        };
-        self.put_report(&report);
-    }
-
     /// The leaf's worker ends held, as the executor ends a run whose gate
     /// settled into an evidence hold.
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -483,6 +426,56 @@ impl ReviewedLeaf {
             json!({"id": self.task, "path": REVIEW_MANIFEST_ARTIFACT}),
         )
         .map_err(|error| error.to_string())
+    }
+
+    pub(super) fn owner_artifact(&self, path: &str) -> Option<Vec<u8>> {
+        task::get_task_artifact(self.pair.wire.owner.stored(), &self.task, path)
+            .unwrap()
+            .map(|artifact| artifact.content)
+    }
+
+    /// A reviewer on a host that cannot run `command` reports everything
+    /// else checked and names a Linux CodeQL run of it as the evidence owed.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    fn reviewer_holds_for(&self, attempt_id: &str, command: &str) {
+        let report = ReviewReport {
+            external_evidence: vec![ReviewEvidenceRequirement {
+                kind: ReviewEvidenceKind::CodeQl,
+                name: "Rust CodeQL (Linux)".into(),
+                command: command.into(),
+                artifact: "evidence/codeql-rust-linux.json".into(),
+                os: None,
+                hosted_check: None,
+            }],
+            schema_version: REVIEW_CONTRACT_VERSION,
+            attempt_id: attempt_id.into(),
+            verdict: ReviewVerdict::Incomplete,
+            summary: "Checked the change; the Linux CodeQL run is owed.".into(),
+            findings: Vec::new(),
+            validation: [
+                ("V1", "make ci-fast", ValidationOutcome::Passed),
+                ("V2", command, ValidationOutcome::NotRun),
+            ]
+            .into_iter()
+            .map(|(id, command, outcome)| ReviewValidation {
+                id: Some(id.into()),
+                command: command.into(),
+                outcome,
+                role: ValidationRole::Required,
+                note: None,
+                check: None,
+                control: None,
+                sources: Vec::new(),
+                mutation_target: Vec::new(),
+                repaired_blob: Default::default(),
+                deferred: Vec::new(),
+                baseline: None,
+            })
+            .collect(),
+            retired_validation: Vec::new(),
+            escalation: Some("a Linux CodeQL run is owed".into()),
+        };
+        self.put_report(&report);
     }
 
     /// The reviewer, started in the leaf and not yet finished, as the
@@ -590,10 +583,17 @@ impl ReviewedLeaf {
         (artifacts, certificate)
     }
 
-    pub(super) fn owner_artifact(&self, path: &str) -> Option<Vec<u8>> {
-        task::get_task_artifact(self.pair.wire.owner.stored(), &self.task, path)
-            .unwrap()
-            .map(|artifact| artifact.content)
+    pub(super) fn admit_review(&mut self) -> Value {
+        let admission = orbit_core::test_support::EngineHost::new(&self.bound)
+            .run_deterministic(
+                "review_gate_admit",
+                &json!({}),
+                &self.gate_input,
+                ToolContext::default(),
+            )
+            .expect("review admitted");
+        self.gate_input["admission"] = admission.clone();
+        admission
     }
 }
 
@@ -988,7 +988,8 @@ fn a_claimed_review_held_for_linux_codeql_is_fulfilled_by_the_owner() {
         return;
     }
     use std::os::unix::fs::PermissionsExt;
-    let command = "scripts/codeql-rust-local.sh --ram 16384 codeql/rust-queries:codeql-suites/rust-security-extended.qls";
+    let command = "scripts/codeql-rust-local.sh --ram 16384 \
+        codeql/rust-queries:codeql-suites/rust-security-extended.qls";
     let mut leaf = ReviewedLeaf::admit();
     let root = leaf.pair._root.path().to_path_buf();
     let origin = root.join("origin.git");
@@ -1364,7 +1365,9 @@ fn a_claimed_reviewers_manifest_read_needs_the_owners_active_claim() {
             ledger.attempts[0]
                 .reviewer_running
                 .as_ref()
-                .is_some_and(|running| running.run_id == leaf.leaf && Utc::now() < running.deadline),
+                .is_some_and(|running| {
+                    running.run_id == leaf.leaf && Utc::now() < running.deadline
+                }),
             "{case}: the follower still records the reviewer running"
         );
 

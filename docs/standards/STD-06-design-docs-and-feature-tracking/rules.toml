@@ -9,8 +9,9 @@ check = "review"
 state = "live"
 cluster = "Where designs live"
 added = "unknown"
+changed = { version = 8, date = "2026-12-19" }
 origin = "direction"
-refs = ["standard-31", "standard-32"]
+refs = ["standard-31", "standard-32", "standard-44", "FR-0213"]
 check = "review"
 
 [R3]
@@ -57,6 +58,14 @@ added = "unknown"
 origin = "incident"
 refs = ["constellation-works/orbit#6242"]
 check = "review"
+
+[R18]
+state = "live"
+cluster = "Frontmatter and stage"
+added = { version = 8, date = "2026-12-19" }
+origin = "direction"
+refs = ["standard-45", "FR-0209"]
+check = "local"
 
 [R9]
 state = "live"

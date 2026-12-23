@@ -127,6 +127,26 @@ fn routine_command_results_survive_failure_and_resume_without_becoming_completed
         json!({"action": "show", "workspace":selector,"id":resumed_id,"view":"bounded"}),
     );
     assert_command_result(&historical["run"]["steps"], 0, "success");
+
+    // The audit row of a control call says which routine it switched off.
+    client.call_tool_ok(
+        "orbit_routine_control",
+        json!({"workspace":selector,"action":"toggle","name":"command-result",
+            "expected_enabled":true,"enabled":false,"target":"job:command-result"}),
+    );
+    let arguments: String = workspace
+        .store()
+        .query_row(
+            "SELECT arguments_json FROM audit_events
+             WHERE tool_name = 'orbit.routine.control' AND arguments_json IS NOT NULL",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&arguments).unwrap(),
+        json!({"action":"toggle","name":"command-result","enabled":false})
+    );
 }
 
 fn assert_command_result(steps: &Value, exit_code: i32, state: &str) {

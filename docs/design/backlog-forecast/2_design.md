@@ -142,8 +142,8 @@ with empty selectors made the whole workspace unavailable.
 Stored read path [ORB-19615], with no model version change: the default
 read serves the newest stored forecast instead of recomputing it.
 
-- **Persisted fields.** A row the sweep-tick write or a canonical live read
-  stores keeps its `result_json` quantiles, which scoring reads, and adds
+- **Persisted fields.** A row the owner clock's forecast run or a canonical
+  live read stores keeps its `result_json` quantiles, which scoring reads, and adds
   `result_json.snapshot`: the whole response as computed at store time,
   including `calibration`, `coverage`, `proposed_coverage`, `assumptions`,
   `arrivals`, `backlog`, `if_approved` and `forecast.task_predictions`. Its
@@ -167,7 +167,11 @@ read serves the newest stored forecast instead of recomputing it.
   a row only when the existing 60-minute check would accept one anyway,
   through the same transaction, so it never replaces or bypasses the newest
   row and the hourly cadence calibration relies on is unchanged. The hourly
-  refresh is the existing owner sweep-tick write; there is no second writer.
+  refresh is the owner clock's write; there is no second writer.
+- **Scheduled write** [ORB-40855]. The scheduler pass computes no forecast. It
+  submits one detached `backlog_forecast_pipeline` run for a due workspace,
+  which computes and stores it ([when a run is
+  submitted](../../architecture/orbit-clock.md#hourly-forecast-run)).
 - **Dashboard.** Analytics › Forecast's header shows the forecast's source and
   age (`Stored 23 min ago` or `Live`) beside a Refresh control that sends
   `refresh=1`. The Accuracy tab's Stored forecasts section, under Details,
@@ -565,7 +569,7 @@ A null time quantile can mean a non-draining tail, absent history or unavailable
 
 ### Storage, version policy and scoring
 
-Retain `backlog_forecasts` (introduced by store migration v62) behind `BacklogForecastRepository` (`Snapshot::backlog_forecast()` / `Tx::backlog_forecast()`). Store canonical snapshots only: default lookback, no concurrency override, exogenous arrivals off, selected live execution-host evidence. Non-canonical reads, empty cohorts or absent history do not write. Owner sweep-clock and canonical reads share the immediate transaction's at-most-one-row/workspace/60-minutes check. Check the latest row before loading history/simulating on repeated ticks. A write failure only logs; follower scheduled replicas never write owner snapshots. Rework is part of the new canonical model, not an exogenous-arrivals toggle.
+Retain `backlog_forecasts` (introduced by store migration v62) behind `BacklogForecastRepository` (`Snapshot::backlog_forecast()` / `Tx::backlog_forecast()`). Store canonical snapshots only: default lookback, no concurrency override, exogenous arrivals off, selected live execution-host evidence. Non-canonical reads, empty cohorts or absent history do not write. Owner sweep-clock forecast runs and canonical reads share the immediate transaction's at-most-one-row/workspace/60-minutes check. Check the latest row before submitting a run and again before loading history/simulating in it. A write failure only logs; follower scheduled replicas never write owner snapshots. Rework is part of the new canonical model, not an exogenous-arrivals toggle.
 
 Persist the additive response inputs and per-task predictions: snapshot status/dependencies/footprint hash, phase/review basis, start distributions, completion probabilities, riskiness estimator version and expected synthetic work. Store the factor manifest alongside numeric `model_version`; old rows lacking these fields remain readable under their original measure. Do not rewrite old predictions with today's risk, policy or task metadata.
 
@@ -699,5 +703,6 @@ The implementation tasks below implement this scope. Scheduling tasks sharing th
 - [ORB-40494] — scores each quantile a forecast has, so a numeric p50 alone makes a series scorable and a missing p90 is neither a hit nor a miss (model stays 26).
 - [ORB-40565] — documents the p50-only baseline calibration and the subset validity requirement.
 - [ORB-40566] — keeps invalid p50-only subsets out of the Accuracy tab's scorable snapshot counts.
+- [ORB-40855] — computes the scheduled forecast in a run of its own instead of the scheduler pass.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

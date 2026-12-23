@@ -6,6 +6,7 @@
 //! so timeouts never pile up overlapping work or lose track of which phase
 //! stalled while longer-budget joiners keep the read alive.
 
+use orbit_common::OrbitError;
 use orbit_common::security::redaction::redact_all;
 use orbit_types::tool::ToolSessionContext;
 use serde_json::{Value, json};
@@ -15,6 +16,8 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use super::source::{newest_red_candidates, parse_time, value_string};
+use crate::app::attention::behind_broker;
+use crate::app::task;
 use crate::app::tool_call::ToolInvocationPort;
 use crate::runtime::Run;
 
@@ -526,6 +529,53 @@ pub(super) fn call_provider(
     }
 }
 
+/// One `github.*` read for a workspace's CI. `repository` is that workspace's,
+/// set behind a plugin broker: the host then runs `gh`, so the read is
+/// forwarded as one of a named repository, whichever workspace was opened.
+/// Without it `gh` runs from the workspace's own checkout.
+fn forge_read(
+    tools: &impl ToolInvocationPort,
+    session: &ToolSessionContext,
+    repository: Option<&str>,
+    name: &str,
+    input: Value,
+) -> Result<Value, OrbitError> {
+    match repository {
+        Some(_) => tools.run_named_repository_read(name, input, session.clone()),
+        None => tools.run_tool_command_with_session(name, input, None, None, session.clone()),
+    }
+}
+
+/// One `github.run.list` page. A named `repository` is pinned to github.com,
+/// so the broker never infers one from its own checkout, and an answer
+/// holding any other repository's run is refused.
+fn list_runs(
+    tools: &impl ToolInvocationPort,
+    session: &ToolSessionContext,
+    repository: Option<&str>,
+    mut input: Value,
+) -> Result<Value, OrbitError> {
+    if let Some(repository) = repository {
+        input["repo"] = json!(format!("github.com/{repository}"));
+    }
+    let listed = forge_read(tools, session, repository, "github.run.list", input)?;
+    if let Some(repository) = repository {
+        let own = format!("https://github.com/{repository}/");
+        let foreign = listed["runs"].as_array().into_iter().flatten().any(|run| {
+            !run["url"]
+                .as_str()
+                .and_then(|url| url.get(..own.len()))
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(&own))
+        });
+        if foreign {
+            return Err(OrbitError::Execution(
+                "CI run repository mismatch or unavailable".into(),
+            ));
+        }
+    }
+    Ok(listed)
+}
+
 fn run_provider_worker(args: ProviderWorkerArgs) {
     let ProviderWorkerArgs {
         mut guard,
@@ -536,13 +586,25 @@ fn run_provider_worker(args: ProviderWorkerArgs) {
         branch,
         head,
     } = args;
+    let repository = if behind_broker(runtime.base()) {
+        let Some(repository) = task::origin_repository(&runtime.base().paths().repo_root) else {
+            guard.finish(Err(
+                "Cannot identify the workspace GitHub repository (phase=auth)".to_string(),
+            ));
+            return;
+        };
+        Some(repository)
+    } else {
+        None
+    };
+    let repository = repository.as_deref();
     let auth_started = Instant::now();
-    let auth = match runtime.run_tool_command_with_session(
+    let auth = match forge_read(
+        &runtime,
+        &session,
+        repository,
         "github.auth.status",
         json!({}),
-        None,
-        None,
-        session.clone(),
     ) {
         Ok(auth) => auth,
         Err(error) => {
@@ -588,12 +650,11 @@ fn run_provider_worker(args: ProviderWorkerArgs) {
     }
 
     let list_started = Instant::now();
-    let listed = match runtime.run_tool_command_with_session(
-        "github.run.list",
+    let listed = match list_runs(
+        &runtime,
+        &session,
+        repository,
         json!({"branch": branch, "limit": CI_BRANCH_RUN_LIMIT}),
-        None,
-        None,
-        session.clone(),
     ) {
         Ok(listed) => listed,
         Err(error) => {
@@ -669,17 +730,16 @@ fn run_provider_worker(args: ProviderWorkerArgs) {
             state.history_started_at = Some(step_started);
             state.history_attempted = history.attempted;
         }
-        let step_result = runtime.run_tool_command_with_session(
-            "github.run.list",
+        let step_result = list_runs(
+            &runtime,
+            &session,
+            repository,
             json!({
                 "branch": branch,
                 "workflow": id,
                 "status": "completed",
                 "limit": CI_BRANCH_RUN_LIMIT,
             }),
-            None,
-            None,
-            session.clone(),
         );
         let step_ms = millis_u64(step_started.elapsed());
         history.history_ms = history.history_ms.saturating_add(step_ms);

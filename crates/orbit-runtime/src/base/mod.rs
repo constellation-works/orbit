@@ -38,6 +38,11 @@ pub use environment::BaseEnvironment;
 pub use open::OrbitRuntimeRoots;
 pub use store_host::StoreHost;
 
+/// The confinement observation for every runtime a fixture process opens, for
+/// a server that opens its runtimes itself.
+#[cfg(any(test, feature = "test-support"))]
+static FIXTURE_PROCESS_CONFINEMENT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
 #[cfg(test)]
 mod tests;
 
@@ -118,6 +123,13 @@ pub struct Base {
 }
 
 impl Base {
+    /// Supply that observation for the rest of this process. The first call
+    /// wins.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn install_fixture_process_confinement(confined: bool) {
+        let _ = FIXTURE_PROCESS_CONFINEMENT.set(confined);
+    }
+
     pub fn with_coordination_write_owner(mut self, owner: Option<String>) -> Self {
         self.role = self
             .role
@@ -133,14 +145,17 @@ impl Base {
 
     /// Whether the decision is made for a confined caller. A base serving a
     /// brokered caller ([`Base::serving_caller`]) always is, though the host
-    /// process running the call is not. Only standalone test fixtures supply
-    /// a confinement observation.
+    /// process running the call is not. Only test fixtures supply a
+    /// confinement observation.
     pub fn decision_process_confined(&self) -> bool {
         if self.caller_working_directory.is_some() {
             return true;
         }
         #[cfg(any(test, feature = "test-support"))]
-        if let Some(value) = self.fixture_confinement {
+        if let Some(value) = self
+            .fixture_confinement
+            .or_else(|| FIXTURE_PROCESS_CONFINEMENT.get().copied())
+        {
             return value;
         }
         orbit_common::governance::authorization::process_is_confined()

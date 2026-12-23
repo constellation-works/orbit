@@ -810,3 +810,90 @@ fn a_replica_run_is_cancelled_for_an_operator_and_refused_for_a_resident() {
     assert!(cancelled["actor"].is_string(), "{cancelled}");
     assert_eq!(state(), JobRunState::Cancelled);
 }
+
+/// A job, cancel or recovery write takes its target from its input's
+/// `workspace`. Opened in another covered workspace without one, it was
+/// applied to the cycle's home workspace (ORB-40924).
+#[cfg(unix)]
+#[test]
+fn a_write_opened_in_another_workspace_without_a_named_target_never_reaches_home() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::recover::a_write_opened_in_another_workspace_without_a_named_target_never_reaches_home",
+    ) {
+        return;
+    }
+    let mut fx = fixture();
+    let (other_id, other, _other_root) = super::friction_update::add_host_workspace(&mut fx);
+    orbit_core::bootstrap::init::init_workspace_at_root(
+        &orbit_common::Env::capture(),
+        &fx.global,
+        orbit_core::bootstrap::init::InitOptions {
+            global_only: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    orbit_core::test_support::install_substitute_pipeline_worker(["sh", "-c", "exit 0"]);
+    let home_id = fx.runtime.base().workspace_id().unwrap();
+    fx.managed_workspace.replace(Some(home_id.clone()));
+    let task = blocked_task(&fx, "Home's held delivery");
+    let mandate = super::friction_update::multi_workspace_mandate(
+        &fx,
+        &task,
+        &[&home_id, &other_id],
+        &["jobs", "recover"],
+    );
+    let cycle = fx.cycle_run(&mandate, "resident-opened-elsewhere");
+    fx.begin_cycle(&cycle, Utc::now());
+    let pending = || {
+        fx.jobs
+            .insert_job_run("task_pr_pipeline", 1, Utc::now(), None, None)
+            .unwrap()
+            .run_id
+    };
+    let (run, named_run) = (pending(), pending());
+    let invoke = json!({"job_name": "task_pilot_pipeline", "input": {"task_ids": [task]}});
+    let cancel = json!({"run_id": run, "confirm": true});
+    let resume = json!({"id": task, "run_id": "jrun-unobserved", "diagnosis": "Repair it"});
+
+    fx.as_brokered_shipped_cycle(&mandate, &cycle, || {
+        for (tool, input) in [
+            ("orbit.pipeline.invoke", &invoke),
+            ("orbit.pipeline.cancel", &cancel),
+            ("orbit.task.resume_delivery", &resume),
+        ] {
+            let error = call(&other, tool, input.clone(), McpCapability::Agent).expect_err(tool);
+            assert!(
+                error.contains("serves only this run's workspace") && error.contains(&other_id),
+                "{tool} names the selector it refused: {error}"
+            );
+        }
+    });
+    assert_eq!(fx.run_state(&run), "pending");
+    assert_eq!(pilot_runs(&fx), 0);
+    assert!(
+        super::friction_update::cycle_action_rows(&fx, &mandate, &cycle).is_empty(),
+        "a refused write takes no action key"
+    );
+
+    // Named in the input from elsewhere, or opened at home with no name, the
+    // write reaches home.
+    fx.as_brokered_shipped_cycle(&mandate, &cycle, || {
+        let mut named = json!({"run_id": named_run, "confirm": true});
+        named["workspace"] = json!(home_id);
+        call(&other, "orbit.pipeline.cancel", named, McpCapability::Agent).unwrap();
+        for (tool, input) in [
+            ("orbit.pipeline.invoke", invoke.clone()),
+            ("orbit.pipeline.cancel", cancel.clone()),
+        ] {
+            fx.agent_call(tool, input).expect(tool);
+        }
+        let error = fx
+            .agent_call("orbit.task.resume_delivery", resume.clone())
+            .unwrap_err();
+        assert!(error.contains("source run missing"), "{error}");
+    });
+    assert_eq!(fx.run_state(&named_run), "cancelled");
+    assert_eq!(fx.run_state(&run), "cancelled");
+    assert_eq!(pilot_runs(&fx), 1);
+}

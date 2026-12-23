@@ -21,6 +21,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
+use super::dispatch_admission::PressureProbe;
+
 const LEAF_JOB: &str = "task_auto_pipeline";
 
 struct LocalDrainFixture {
@@ -73,7 +75,7 @@ impl LocalDrainFixture {
         let runtime = orbit_core::runtime::with_automation_machine_identity(
             orbit_core::runtime::with_host_resource_probe(
                 orbit_core::composition::from_roots(&global, &workspace).unwrap(),
-                crate::dispatch_admission::PressureProbe::calm(),
+                PressureProbe::calm(),
             ),
             Some("fixture-machine".into()),
         );

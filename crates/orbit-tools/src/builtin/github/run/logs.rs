@@ -118,6 +118,13 @@ impl Tool for GithubRunLogsTool {
         )
     }
 
+    /// Reads GitHub. Its one write is a masked, atomically published copy of a
+    /// completed log under the data root, which only this tool reads
+    /// (`log_cache.rs`): an interrupted call leaves no change to reconcile.
+    fn execution_kind(&self) -> crate::ToolExecutionKind {
+        crate::ToolExecutionKind::ReadOnly
+    }
+
     fn execute(&self, ctx: &crate::ToolContext, input: Value) -> Result<Value, OrbitError> {
         let requests = self.requests(ctx, &input)?;
         let max_bytes = crate::builtin::github::bounded_limit(

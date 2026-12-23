@@ -125,8 +125,10 @@ Notes that bind implementations:
   preserved only for the exact same `(base_branch, head_sha)` alongside explicit
   `source_unavailable` degradation, never substituted for another head. On the
   workspace owner, a workspace with no recognisable remote contributes no `ci_red`
-  and no degradation. When the 100-run branch listing is full
-  and a workflow pending on the current head has no completed result in that listing,
+  and no degradation. A sandboxed caller's listing names the workspace's own github.com
+  repository; one it cannot identify degrades as `source_unavailable`
+  ([agent call broker](../../plugins/specs/agent-call-broker.md) §3). When the 100-run branch
+  listing is full and a workflow pending on the current head has no completed result in that listing,
   the source issues one filtered follow-up per such workflow — completed runs for
   that workflow's numeric provider id on the base branch — within the same 10-second
   source deadline, then recomputes candidates over the combined runs. A usable

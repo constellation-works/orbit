@@ -20,6 +20,7 @@ use orbit_types::plugin::{
 use std::path::Path;
 
 use super::plugin_fixture::PluginFixture;
+use super::store_support;
 
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 
@@ -151,7 +152,7 @@ esac
 
 fn assert_nothing_installed(fixture: &PluginFixture) {
     assert!(
-        crate::admission_audit::store_support::plugins(&fixture.runtime)
+        store_support::plugins(&fixture.runtime)
             .read()
             .and_then(|snapshot| snapshot.plugin().list())
             .expect("list plugin rows")
@@ -948,7 +949,7 @@ fn a_drifted_pin_still_applies_enabled_false() {
             .get("demo"),
         Some(&false)
     );
-    let installed = crate::admission_audit::store_support::plugins(&fixture.runtime)
+    let installed = store_support::plugins(&fixture.runtime)
         .read()
         .and_then(|snapshot| snapshot.plugin().get("demo"))
         .expect("read the row")
@@ -997,7 +998,7 @@ fn a_fresh_install_that_does_not_satisfy_its_pin_is_not_enabled() {
         outcomes[0].message.contains("records no build"),
         "{outcomes:?}"
     );
-    let installed = crate::admission_audit::store_support::plugins(&fixture.runtime)
+    let installed = store_support::plugins(&fixture.runtime)
         .read()
         .and_then(|snapshot| snapshot.plugin().get("demo"))
         .expect("read the row")
@@ -1086,7 +1087,7 @@ pub(super) fn build_record(outputs: Vec<PluginBuildOutputRecord>) -> PluginBuild
 }
 
 fn stored_build(fixture: &PluginFixture) -> Option<PluginBuildRecord> {
-    crate::admission_audit::store_support::plugins(&fixture.runtime)
+    store_support::plugins(&fixture.runtime)
         .read()
         .and_then(|snapshot| snapshot.plugin().get("demo"))
         .expect("read the row")
@@ -1095,14 +1096,14 @@ fn stored_build(fixture: &PluginFixture) -> Option<PluginBuildRecord> {
 
 /// Record `build` on the row and in its witness, as a consented install does.
 pub(super) fn attach_build(fixture: &PluginFixture, build: &PluginBuildRecord) {
-    let mut installed = crate::admission_audit::store_support::plugins(&fixture.runtime)
+    let mut installed = store_support::plugins(&fixture.runtime)
         .read()
         .and_then(|snapshot| snapshot.plugin().get("demo"))
         .expect("read the row")
         .expect("the plugin is installed");
     installed.build = Some(build.clone());
     record_build_witness(&fixture.global_root, "demo", Some(build)).expect("write the witness");
-    crate::admission_audit::store_support::plugins(&fixture.runtime)
+    store_support::plugins(&fixture.runtime)
         .write(|tx| tx.plugin().put(&installed))
         .expect("record the build");
 }

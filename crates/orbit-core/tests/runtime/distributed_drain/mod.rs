@@ -127,6 +127,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use tempfile::TempDir;
 
+use super::dispatch_admission::PressureProbe;
+use super::fixture_template::TreeTemplate;
+
 const OWNER: &str = "hm_owner";
 
 const FOLLOWER: &str = "hm_follower";
@@ -179,6 +182,66 @@ impl Pair {
             .map(|(n, crew)| backlog_task(&owner, &owner_repo, &format!("src/f{n}.rs"), *crew))
             .collect();
         Self::follower_of(Arc::new(root), owner, owner_repo, tasks, FOLLOWER)
+    }
+
+    /// A replica follower `machine` routed to `owner`.
+    fn follower_of(
+        root: Arc<TempDir>,
+        owner: Run,
+        owner_repo: PathBuf,
+        tasks: Vec<String>,
+        machine: &str,
+    ) -> Self {
+        let workspace_id = owner.base().workspace_id().unwrap();
+        let wire = Arc::new(Wire {
+            owner,
+            caller: machine.to_string(),
+            calls: Mutex::default(),
+            lose: Mutex::default(),
+            task_reads: Mutex::default(),
+            task_reads_fail: Mutex::default(),
+            task_reads_remote_error: Mutex::default(),
+            unreachable: Mutex::default(),
+            protocol: Mutex::default(),
+            fingerprint: Mutex::default(),
+            gateless: Mutex::default(),
+            refuse_settle: Mutex::default(),
+            leaf_run_override: Mutex::default(),
+            predates_late_effort: Mutex::default(),
+            late_effort_rpc_refusal: Mutex::default(),
+            observe_handoffs: Mutex::default(),
+            local: Mutex::default(),
+            prefix_hosts: Mutex::default(),
+            by_id_reads: Mutex::default(),
+            reject_unknown_unmet_criteria: Mutex::default(),
+            before_settle: Mutex::default(),
+            before_pull: Mutex::default(),
+        });
+        let (follower, follower_repo) = open_runtime(root.path(), machine);
+        let follower = orbit_core::runtime::with_drain_owner_transport(
+            orbit_core::runtime::with_coordination_write_owner(follower, Some(OWNER.into())),
+            wire.clone(),
+        );
+        let follower_jobs = orbit_core::runtime::JobRuns::shared(
+            follower.stored().sqlite_store().unwrap(),
+            follower.base().workspace_id().unwrap(),
+        );
+        launchable_providers(&follower);
+        Self {
+            _root: root,
+            wire,
+            owner_repo,
+            follower,
+            follower_repo,
+            follower_jobs,
+            destination: json!({
+                "owner_machine_id": OWNER,
+                "owner_workspace_id": workspace_id,
+                "selector": format!("{OWNER}/{workspace_id}"),
+                "execution_machine_id": machine,
+            }),
+            tasks,
+        }
     }
 
     /// An owner with one backlog task per entry of `crews`, in that order,
@@ -283,66 +346,6 @@ impl Pair {
             self.tasks.clone(),
             machine,
         )
-    }
-
-    /// A replica follower `machine` routed to `owner`.
-    fn follower_of(
-        root: Arc<TempDir>,
-        owner: Run,
-        owner_repo: PathBuf,
-        tasks: Vec<String>,
-        machine: &str,
-    ) -> Self {
-        let workspace_id = owner.base().workspace_id().unwrap();
-        let wire = Arc::new(Wire {
-            owner,
-            caller: machine.to_string(),
-            calls: Mutex::default(),
-            lose: Mutex::default(),
-            task_reads: Mutex::default(),
-            task_reads_fail: Mutex::default(),
-            task_reads_remote_error: Mutex::default(),
-            unreachable: Mutex::default(),
-            protocol: Mutex::default(),
-            fingerprint: Mutex::default(),
-            gateless: Mutex::default(),
-            refuse_settle: Mutex::default(),
-            leaf_run_override: Mutex::default(),
-            predates_late_effort: Mutex::default(),
-            late_effort_rpc_refusal: Mutex::default(),
-            observe_handoffs: Mutex::default(),
-            local: Mutex::default(),
-            prefix_hosts: Mutex::default(),
-            by_id_reads: Mutex::default(),
-            reject_unknown_unmet_criteria: Mutex::default(),
-            before_settle: Mutex::default(),
-            before_pull: Mutex::default(),
-        });
-        let (follower, follower_repo) = open_runtime(root.path(), machine);
-        let follower = orbit_core::runtime::with_drain_owner_transport(
-            orbit_core::runtime::with_coordination_write_owner(follower, Some(OWNER.into())),
-            wire.clone(),
-        );
-        let follower_jobs = orbit_core::runtime::JobRuns::shared(
-            follower.stored().sqlite_store().unwrap(),
-            follower.base().workspace_id().unwrap(),
-        );
-        launchable_providers(&follower);
-        Self {
-            _root: root,
-            wire,
-            owner_repo,
-            follower,
-            follower_repo,
-            follower_jobs,
-            destination: json!({
-                "owner_machine_id": OWNER,
-                "owner_workspace_id": workspace_id,
-                "selector": format!("{OWNER}/{workspace_id}"),
-                "execution_machine_id": machine,
-            }),
-            tasks,
-        }
     }
 
     /// Point the follower's `provider` at `command`, as an operator's
@@ -1291,8 +1294,8 @@ fn open_runtime(root: &Path, machine: &str) -> (Run, PathBuf) {
 /// The empty bare repository each fixture checkout copies to its `.git`, so
 /// Git discovery stops there instead of reaching a surrounding checkout.
 /// It is initialized once per process; every checkout owns its copy.
-fn git_boundary() -> &'static crate::fixture_template::TreeTemplate {
-    static TEMPLATE: OnceLock<crate::fixture_template::TreeTemplate> = OnceLock::new();
+fn git_boundary() -> &'static TreeTemplate {
+    static TEMPLATE: OnceLock<TreeTemplate> = OnceLock::new();
     TEMPLATE.get_or_init(|| {
         let scratch = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
         let init = crate::git_test_support::command()
@@ -1305,7 +1308,7 @@ fn git_boundary() -> &'static crate::fixture_template::TreeTemplate {
             "initialize fixture Git discovery boundary: {}",
             String::from_utf8_lossy(&init.stderr)
         );
-        crate::fixture_template::TreeTemplate::capture(scratch.path())
+        TreeTemplate::capture(scratch.path())
     })
 }
 
@@ -1315,10 +1318,7 @@ fn git_boundary() -> &'static crate::fixture_template::TreeTemplate {
 /// roots, goes through here; a test of throttling installs its own probe and
 /// drives the pressure.
 fn calm_host(runtime: Run) -> Run {
-    orbit_core::runtime::with_host_resource_probe(
-        runtime,
-        crate::dispatch_admission::PressureProbe::calm(),
-    )
+    orbit_core::runtime::with_host_resource_probe(runtime, PressureProbe::calm())
 }
 
 /// An approved owner task scoped to `file`, ready for admission, on `crew`

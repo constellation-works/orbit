@@ -1323,6 +1323,59 @@ function placePinnedInfoHint(hint) {
   hint.style.setProperty("--hint-tip-top", `${top}px`);
 }
 
+const COVERAGE_REASONS = {
+  no_tool_name: "with no tool name",
+  diagnostic_surface: "from failure-only diagnostic surfaces",
+  denied: "denied",
+  not_callable: "from tools with no callable calls",
+  no_unexpected_failure: "from tools with no unexpected failure",
+  no_success: "from tools with no successful call",
+  below_minimum_calls: "from tools with under 5 comparable calls",
+  other_outcome: "denied or failed as expected",
+  not_scanned: "not read by the capped incident scan",
+  tool_not_scanned: "from tools with failed or denied events the capped incident scan did not read",
+  no_path: "naming no path",
+  no_run: "without a run",
+  large_footprint: "over the file cap",
+  single_path: "naming one path",
+  no_recorded_landing: "with no recorded landing",
+  bulk_change: "over the file cap",
+  path_not_changed: "that did not change this file",
+  changed_alone: "that changed only this file",
+  row_limit: "past the row limit",
+  below_support: "below minimum support",
+  nothing_to_rank: "with nothing to rank",
+  no_failure: "with no failure or denial",
+};
+
+function coverageReasons(counts) {
+  return Object.entries(counts || {})
+    .filter(([, value]) => Number(value) > 0)
+    .map(([reason, value]) => `${Number(value).toLocaleString("en-US")} ${COVERAGE_REASONS[reason] || reason.replaceAll("_", " ")}`)
+    .join(", ");
+}
+
+// What a grouped figure covers, from the API's coverage record: the records
+// counted of the population, the ones left out by reason, the groups not
+// listed, and whether groups share records. Empty without a coverage record.
+export function figureCoverageText(coverage, groupNoun = "groups") {
+  if (!coverage || coverage.population == null) return "";
+  const number = (value) => (Number(value) || 0).toLocaleString("en-US");
+  const unit = String(coverage.unit || "record").replaceAll("_", " ");
+  const parts = [`Covers ${number(coverage.counted)} of ${number(coverage.population)} ${unit}s.`];
+  const excluded = coverageReasons(coverage.excluded);
+  if (excluded) parts.push(`Left out: ${excluded}.`);
+  const omitted = coverageReasons(coverage.groups_omitted);
+  if (omitted) parts.push(`${number(coverage.groups)} ${groupNoun} found; not listed: ${omitted}.`);
+  if (coverage.groups_overlap) parts.push(`One ${unit} can count under several ${groupNoun}, so they do not add up to a total.`);
+  return parts.join(" ");
+}
+
+// Groups that qualify for a ranking but fall past its row limit.
+export function groupsPastLimit(coverage) {
+  return Number(coverage?.groups_omitted?.row_limit) || 0;
+}
+
 export function pinnedInfoHint(text, { trigger = null, preserveAction = false, id = null, label = null } = {}) {
   // STD-07 R41: a button trigger gets no bubble; the text is its accessible
   // description. Non-button triggers (links, truncated labels) keep theirs.

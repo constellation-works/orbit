@@ -2,8 +2,8 @@
 title: Federated MCP — Decisions
 owner: grok
 created_date: 2026-08-23
-updated_date: 2026-11-27
-last_validated: 2026-11-05
+updated_date: 2026-12-23
+last_validated: 2026-12-23
 status: Draft
 feature: federated-mcp
 doc_role: decisions
@@ -183,7 +183,9 @@ Tier 2: bind the Tier 1 caller row to the SSH key through a root-managed `author
 
 **Recorded:** 2026-09 · [ORB-12564]
 
-**Code anchors:** `crates/orbit-mcp/src/remote/proxy.rs::remote_serve_command`, `crates/orbit-mcp/src/remote/identity.rs::mcp_server_identity`, `crates/orbit-mcp/src/remote/legacy.rs`, `crates/orbit-common/src/governance/authorization/env.rs::agent_context_declared`
+**Principles:** CP-1 over CP-4: a ceiling the caller can rewrite is documentation, not a boundary, so the file is removed rather than kept as a cheaper optional ceiling. CP-7: the multi-tenant machinery that only made that ceiling real is cut.
+
+**Code anchors:** `crates/orbit-mcp/src/remote/proxy.rs::remote_serve_command`, `crates/orbit-mcp/src/remote/identity.rs::mcp_server_identity`, `crates/orbit-common/src/governance/authorization/env.rs::agent_context_declared`
 
 ### Context
 
@@ -203,7 +205,7 @@ Three rules make that operational:
 
 What is kept is what actually describes something the destination can observe: capability class (`control_plane` / `execute`) and workspace scope describe the checkout, not the caller; the `authorization` audit rows; and `orbit mcp listen` staying agent-only. A later peer user-id check admits only this server's user and still does not promote that session to operator.
 
-Rejected alternative: **fix the propagation and keep the file as an optional ceiling.** It would have satisfied the immediate bug while leaving every destination a setup step, a doctor row, and a silent-downgrade failure mode for a ceiling nothing can enforce. Also rejected: **a compatibility window** in which a present callers file still caps a session. A file that sometimes decides is worse than one that never does; migration is instead one `warn!` at startup and a `orbit doctor` row telling the operator to delete it.
+Rejected alternative: **fix the propagation and keep the file as an optional ceiling.** It would have satisfied the immediate bug while leaving every destination a setup step, a doctor row, and a silent-downgrade failure mode for a ceiling nothing can enforce. Also rejected: **a compatibility window** in which a present callers file still caps a session. A file that sometimes decides is worse than one that never does, so a leftover `~/.orbit/mcp-callers.toml` is inert: it is neither warned about nor reported by `orbit doctor` or at startup.
 
 This is the same rationale as [ORB-12563] on the dashboard: an authorization statement that the actor can rewrite is documentation, not a boundary, and pricing it as a boundary distorts everything built on top.
 
@@ -219,6 +221,8 @@ This is the same rationale as [ORB-12563] on the dashboard: an authorization sta
 
 **Recorded:** 2026-11 · [ORB-21263]
 
+**Principles:** CP-7 and CP-3: the default toolset is split into capability toolsets, each tool in exactly one, placed by one table. CP-1: a role is placement, never permission, so no argv can widen authority through it. CP-5: each role's tool and token budget is checked in CI.
+
 **Code anchors:** `crates/orbit-types/src/tool/mcp_toolset.rs::McpRole`, `crates/orbit-tools/src/mcp/toolsets.rs::builtin_mcp_toolset`, `crates/orbit-mcp/src/toolset.rs::with_mcp_toolsets`, `crates/orbit-mcp/src/remote/proxy.rs::remote_surface_args`
 
 ### Context
@@ -230,7 +234,7 @@ Every `orbit mcp serve` advertised the always-on default toolset, about 40 built
 **Split the default toolset into capability toolsets, put every tool in exactly one, and define roles as named sets of toolsets in one place.** `orbit mcp serve --role <role>` (or the global `machine.mcp.role`) serves the role's toolsets plus the always-on discovery `core`; `--toolset` adds to it. The prescriptive contract is [specs/mcp-roles.md](./specs/mcp-roles.md).
 
 1. **A role is placement, not permission.** It limits what MCP lists and dispatches, exactly as a disabled toolset already did. Operator-only tools still need operator capability under every role, and `orbit tool run`, activities and plugin callbacks see every tool. Making a role grant anything would have created a second authorization axis that a launch argv could widen.
-2. **No role means today's surface.** Without `--role` or `machine.mcp.role` the advertised list is byte-identical to the pre-role default, so running long-lived MCP clients keep working. Changing the default role is a separate decision, after the 30-day compatibility window.
+2. **No role means the default tier.** The role is `--role`, else `operator` under `--operator`, else `machine.mcp.role`. With none of the three set, the advertised list is `core` plus the default tier (`tasks-read`, `tasks-write`, `search`); `--operator` alone serves the `operator` role instead. That is narrower than the pre-role surface, which advertised twelve toolsets, so the list is not byte-identical to it [ORB-23279]; `--toolset` adds back any other toolset. Changing the default role is a separate decision, after the 30-day compatibility window.
 3. **Placement is one table.** Builtin MCP tools are placed by name in one table; a tool missing from it makes MCP definition building fail, so no tool ships unplaced. Plugin tools fall back to `plugins`; a manifest-declared toolset is deferred because it would be a persisted manifest contract and would let a plugin place itself in a role's surface.
 4. **Size is budgeted.** Each role has a recorded tool-count and approximate-token budget, checked in CI, so a role's surface cannot quietly grow.
 
@@ -238,9 +242,9 @@ Rejected alternative: **a `resident` add-on toolset for the resident orchestrato
 
 ### Consequences
 
-- `--toolset default` and `machine.mcp.toolsets = ["default"]` still name the pre-role surface, now the default tier.
+- `--toolset default` and `machine.mcp.toolsets = ["default"]` name the default tier (`tasks-read`, `tasks-write`, `search`), not the pre-role surface.
 - `orbit tool list` reports a toolset for every tool, `local` for those no server lists.
-- `--mode remote` forwards `--role` to the destination; a destination older than roles refuses a role argv, so roles over remote mode need both hosts on a release that has them (hosts deploy in lockstep). Without a role the remote argv is unchanged.
+- `--mode remote` forwards `--role` to the destination; a destination older than roles refuses a role argv, so roles over remote mode need both hosts on a release that has them (hosts deploy in lockstep). Without a role the remote argv still carries `--remote-surface` (the hidden routing flag, always sent) and a `--toolset` list of the toolsets beyond the default tier (`default` when there are none), but never `--role`.
 - Cost: moving a tool between toolsets changes every role that serves either, which the role budgets and the role roundtrip tests surface in review.
 
 ## Routed calls reuse the transport, never what a destination said
@@ -282,5 +286,6 @@ The rule forbids carrying anything a destination *said* from one call to the nex
 - [ORB-21263] — MCP roles and the toolset split
 - [ORB-24377] — routed calls reuse an idle SSH MCP session per destination
 - [ORB-24631] — re-land of that pool with reuse health checks and per-destination parking
+- [ORB-23279] — narrowed/replaced the 12-toolset pre-role default surface with the core and operator tool profiles for `orbit mcp serve`
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

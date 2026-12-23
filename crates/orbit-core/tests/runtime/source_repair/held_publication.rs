@@ -17,6 +17,7 @@ use orbit_types::workflow::{
 };
 
 use super::*;
+use crate::external_merge_fixture;
 
 const REQUEUE_ROUTE: &str = "`orbit.task.recover` action `requeue`";
 
@@ -641,7 +642,7 @@ fn settled_claim_history_keeps_the_requeue_route() {
     orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &state).unwrap();
     block_fixture_task(&f);
     for phase in ["failed", "revoked", "landed"] {
-        crate::external_merge_fixture::Fixture::insert_claim(
+        external_merge_fixture::Fixture::insert_claim(
             &f.runtime,
             &f.task,
             &format!("jrun-settled-{phase}"),
@@ -660,12 +661,7 @@ fn settled_claim_history_keeps_the_requeue_route() {
     assert!(refused.contains(REQUEUE_ROUTE), "{refused}");
 
     // An unsettled claim for the same task keeps the original refusal.
-    crate::external_merge_fixture::Fixture::insert_claim(
-        &f.runtime,
-        &f.task,
-        "jrun-unsettled",
-        "running",
-    );
+    external_merge_fixture::Fixture::insert_claim(&f.runtime, &f.task, "jrun-unsettled", "running");
     let message = operator_resume_delivery_refusal(&f);
     assert!(message.contains("active execution claim"), "{message}");
     assert!(!message.contains(REQUEUE_ROUTE), "{message}");
