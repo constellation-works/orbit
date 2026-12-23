@@ -181,6 +181,66 @@ impl Pair {
         Self::follower_of(Arc::new(root), owner, owner_repo, tasks, FOLLOWER)
     }
 
+    /// A replica follower `machine` routed to `owner`.
+    fn follower_of(
+        root: Arc<TempDir>,
+        owner: Run,
+        owner_repo: PathBuf,
+        tasks: Vec<String>,
+        machine: &str,
+    ) -> Self {
+        let workspace_id = owner.base().workspace_id().unwrap();
+        let wire = Arc::new(Wire {
+            owner,
+            caller: machine.to_string(),
+            calls: Mutex::default(),
+            lose: Mutex::default(),
+            task_reads: Mutex::default(),
+            task_reads_fail: Mutex::default(),
+            task_reads_remote_error: Mutex::default(),
+            unreachable: Mutex::default(),
+            protocol: Mutex::default(),
+            fingerprint: Mutex::default(),
+            gateless: Mutex::default(),
+            refuse_settle: Mutex::default(),
+            leaf_run_override: Mutex::default(),
+            predates_late_effort: Mutex::default(),
+            late_effort_rpc_refusal: Mutex::default(),
+            observe_handoffs: Mutex::default(),
+            local: Mutex::default(),
+            prefix_hosts: Mutex::default(),
+            by_id_reads: Mutex::default(),
+            reject_unknown_unmet_criteria: Mutex::default(),
+            before_settle: Mutex::default(),
+            before_pull: Mutex::default(),
+        });
+        let (follower, follower_repo) = open_runtime(root.path(), machine);
+        let follower = orbit_core::runtime::with_drain_owner_transport(
+            orbit_core::runtime::with_coordination_write_owner(follower, Some(OWNER.into())),
+            wire.clone(),
+        );
+        let follower_jobs = orbit_core::runtime::JobRuns::shared(
+            follower.stored().sqlite_store().unwrap(),
+            follower.base().workspace_id().unwrap(),
+        );
+        launchable_providers(&follower);
+        Self {
+            _root: root,
+            wire,
+            owner_repo,
+            follower,
+            follower_repo,
+            follower_jobs,
+            destination: json!({
+                "owner_machine_id": OWNER,
+                "owner_workspace_id": workspace_id,
+                "selector": format!("{OWNER}/{workspace_id}"),
+                "execution_machine_id": machine,
+            }),
+            tasks,
+        }
+    }
+
     /// An owner with one backlog task per entry of `crews`, in that order,
     /// each on its own file and on the named crew, and a replica follower
     /// routed to it. The follower can launch every provider it configures,
@@ -283,66 +343,6 @@ impl Pair {
             self.tasks.clone(),
             machine,
         )
-    }
-
-    /// A replica follower `machine` routed to `owner`.
-    fn follower_of(
-        root: Arc<TempDir>,
-        owner: Run,
-        owner_repo: PathBuf,
-        tasks: Vec<String>,
-        machine: &str,
-    ) -> Self {
-        let workspace_id = owner.base().workspace_id().unwrap();
-        let wire = Arc::new(Wire {
-            owner,
-            caller: machine.to_string(),
-            calls: Mutex::default(),
-            lose: Mutex::default(),
-            task_reads: Mutex::default(),
-            task_reads_fail: Mutex::default(),
-            task_reads_remote_error: Mutex::default(),
-            unreachable: Mutex::default(),
-            protocol: Mutex::default(),
-            fingerprint: Mutex::default(),
-            gateless: Mutex::default(),
-            refuse_settle: Mutex::default(),
-            leaf_run_override: Mutex::default(),
-            predates_late_effort: Mutex::default(),
-            late_effort_rpc_refusal: Mutex::default(),
-            observe_handoffs: Mutex::default(),
-            local: Mutex::default(),
-            prefix_hosts: Mutex::default(),
-            by_id_reads: Mutex::default(),
-            reject_unknown_unmet_criteria: Mutex::default(),
-            before_settle: Mutex::default(),
-            before_pull: Mutex::default(),
-        });
-        let (follower, follower_repo) = open_runtime(root.path(), machine);
-        let follower = orbit_core::runtime::with_drain_owner_transport(
-            orbit_core::runtime::with_coordination_write_owner(follower, Some(OWNER.into())),
-            wire.clone(),
-        );
-        let follower_jobs = orbit_core::runtime::JobRuns::shared(
-            follower.stored().sqlite_store().unwrap(),
-            follower.base().workspace_id().unwrap(),
-        );
-        launchable_providers(&follower);
-        Self {
-            _root: root,
-            wire,
-            owner_repo,
-            follower,
-            follower_repo,
-            follower_jobs,
-            destination: json!({
-                "owner_machine_id": OWNER,
-                "owner_workspace_id": workspace_id,
-                "selector": format!("{OWNER}/{workspace_id}"),
-                "execution_machine_id": machine,
-            }),
-            tasks,
-        }
     }
 
     /// Point the follower's `provider` at `command`, as an operator's
