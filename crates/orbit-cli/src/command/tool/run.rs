@@ -213,7 +213,11 @@ impl ToolRunArgs {
                 &self.name,
             )?
         };
-        if let Some(warning) = workspace_binding.forward_warning.as_deref() {
+        // The entry already raised the warning of the selector that opened
+        // this runtime, and holds it in a machine mode until success.
+        if let Some(warning) = workspace_binding.forward_warning.as_deref()
+            && orbit_core::app::workspace::workspace_forward_warning(core) != Some(warning)
+        {
             eprintln!("warning: {warning}");
         }
         let (core, binding) = match workspace_binding.core.as_ref() {
