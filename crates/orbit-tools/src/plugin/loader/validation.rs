@@ -98,7 +98,8 @@ pub fn validate_loaded_plugin(
 /// allowed there. Paths that need `{{workspace}}` are rendered against a
 /// synthetic root here, so validation and registration can enforce the
 /// workspace-relative rule before a concrete workspace is selected. Call time
-/// repeats the check against the real workspace root.
+/// repeats the check against the real workspace root. A write folder whose path
+/// contains `*` or `?` is refused here too.
 pub fn refuse_covering_fs_write_roots(
     spec: &PluginBackendSpec,
     workspace_root: Option<&Path>,
@@ -121,6 +122,10 @@ pub fn refuse_covering_fs_write_roots(
     ] {
         for (index, absolute) in paths.iter().enumerate() {
             let field = format!("spec.permissions.fs.{kind}[{index}]");
+            if !exact_file {
+                let declared = declared.get(index).map(String::as_str).unwrap_or_default();
+                refuse_wildcard_write_folder(&field, declared, absolute)?;
+            }
             let check = if exact_file {
                 fs_write_file_covers
             } else {

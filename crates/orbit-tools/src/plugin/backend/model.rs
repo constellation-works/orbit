@@ -492,6 +492,36 @@ pub(super) fn render_root_list(
         .collect()
 }
 
+/// The spelling of `path`, as given or as resolved, that holds `*` or `?`.
+pub(super) fn wildcard_spelling(path: &Path) -> Option<PathBuf> {
+    [path.to_path_buf(), physical_with_missing_tail(path)]
+        .into_iter()
+        .find(|path| path.to_string_lossy().contains(['*', '?']))
+}
+
+/// Refuse an `fs.write` folder that a macOS rule would read as a pattern.
+///
+/// The rule is written from the resolved path as text, so a folder named
+/// `out?` would also open its sibling `outX`. Linux binds the one folder, and
+/// refuses the entry too: one manifest means the same on both.
+pub(crate) fn refuse_wildcard_write_folder(
+    field: &str,
+    declared: &str,
+    folder: &Path,
+) -> Result<(), PluginManifestError> {
+    match wildcard_spelling(folder) {
+        None => Ok(()),
+        Some(folder) => Err(PluginManifestError::new(
+            field,
+            format!(
+                "'{declared}' names the folder `{}`, whose path contains `*` or `?`; filesystem \
+                 rules read them as wildcards, and a write entry must name one exact folder",
+                folder.display()
+            ),
+        )),
+    }
+}
+
 /// Narrow the manifest's rendered request to what the operator granted.
 ///
 /// `granted` is `None` for the manifest-request shorthand (`--grant fs`), and

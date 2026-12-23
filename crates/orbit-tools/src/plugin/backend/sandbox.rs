@@ -188,6 +188,16 @@ impl Sandbox for PluginSandboxProfile {
                 }
             }
         }
+        // A link in a write folder's path can change after the profile is built,
+        // and the macOS rule is written from where it leads now.
+        for root in &self.write {
+            refuse_wildcard_write_folder(
+                "spec.permissions.fs.write",
+                &root.to_string_lossy(),
+                root,
+            )
+            .map_err(super::execution::plugin_refusal)?;
+        }
         // A plugin's state is host-owned and always readable to that plugin,
         // even without an fs.write grant. Materialize it before any backend
         // launch so its parent never has to be created inside the sandbox.
