@@ -2,7 +2,7 @@
 title: Review Gate — Design
 owner: codex
 created_date: 2026-09-21
-updated_date: 2026-12-13
+updated_date: 2026-12-22
 last_validated: 2026-11-27
 status: Implemented
 feature: review-gate
@@ -2048,6 +2048,10 @@ operator's decision; `orbit config show` reports the rules a workspace has set.
 tightening on revert rate (a possible follow-up once escaped-regression data is
 per window).
 
+**Approved in part, not built.** [Base CI evidence](./specs/base-ci-evidence.md) defines how a
+partial criterion owed to `base_ci` names its proof and how settlement checks it
+[ORB-39797].
+
 ## 7. Delivery coverage
 
 Delivery observation asks the host store for passed certificates whose final
@@ -2327,5 +2331,6 @@ candidate is the handed-off head. External pushes and rebases remain stale.
 - [ORB-14360] — supplied the prose-named required record later recorded as a concrete script invocation, cited for validation-record identity matching.
 - [ORB-14521] — supplied the reviewer repair that deleted a conjunct from an untouched production file, cited for mutation-target scope.
 - [ORB-18099] — seeded before-landing review into PR-route workspaces at init, cited for the candidate-ref evidence example.
+- [ORB-39797] — proposed the evidence rules for criteria owed to base CI.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
