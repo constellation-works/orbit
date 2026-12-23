@@ -52,7 +52,7 @@ Doctor opens the workspace write-free and upgrades no workspace layout before au
 | A supported store owes a migration, such as an older ledger | Runs every check, warns that a migration is pending and leaves the stores untouched | Run `orbit migrate --confirm` |
 | The task registry predates its ledger and lacks task action keys | Reports a `runtime` error row and leaves the stores untouched | Run `orbit migrate --confirm`, then rerun `orbit doctor` |
 | A store uses a schema newer than this binary supports | Fails with the store's own error; a read-only or writable open cannot migrate it | Upgrade the selected Orbit executable |
-| The task registry is missing while task partitions remain (lost, not uncreated), whether or not `orbit.db` is also missing | Reports a `runtime` error row without naming `orbit task list` | Follow the [registry-loss recovery procedure](../design/task-migration/1_overview.md#recovering-a-lost-task-registry) |
+| The task registry is missing while task partitions remain (lost, not uncreated), whether or not `orbit.db` is also missing | Reports a `runtime` error row whose message warns against `orbit task list` as recovery: running it recreates the registry empty and does not recover the tasks | Follow the [registry-loss recovery procedure](../design/task-migration/1_overview.md#recovering-a-lost-task-registry) |
 | Workspace job definitions are not installed yet | Opens and reports `pull-protocol` and `pull-gates` as `skipped` | Run `orbit init` |
 
 Only the `--fix-*` repairs, `--remove-graph`, and `doctor admission-receipts --compact` open the writable runtime.
@@ -170,7 +170,7 @@ A bundle held mid-write by a live writer is not audited and is marked `audit inc
 Pre-ledger task registries behave as follows:
 
 - Schema version 5 with task action keys is readable, so the audit runs.
-- A missing registry warns and says any writable Orbit command creates it.
+- A missing registry never reaches this audit: doctor reports a single `runtime` error row. When task partitions remain, its message warns against `orbit task list`; otherwise its remediation names `orbit task list` to create the store.
 - An older ledger, version 5 without task action keys, or version 6 warns as an audit failure. Open it once from writable storage, then rerun `orbit doctor`.
 - A pre-ledger schema newer than version 6 is refused and names an upgrade without writing the registry.
 
