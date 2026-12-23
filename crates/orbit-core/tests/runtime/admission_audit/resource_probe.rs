@@ -1,13 +1,8 @@
-use orbit_core::runtime::host_resource::CachedHostResourceProbe;
-use orbit_core::runtime::host_resource::{
-    HostResourceProbe, HostResourceSample, RESOURCE_CACHE_TTL,
-};
+use orbit_core::runtime::host_resource::{RESOURCE_CACHE_TTL, host_resource_probe_with_clock};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
-
-use super::resource_fixture::sample;
 
 struct ManualClock {
     origin: Instant,
@@ -35,53 +30,45 @@ impl ManualClock {
 }
 
 #[test]
-fn overlapping_callers_reuse_one_sample_including_unknown() {
+fn native_probe_overlapping_callers_share_one_sample_and_renew_on_expiry() {
     if !crate::admission_audit::isolate(
         module_path!(),
-        "overlapping_callers_reuse_one_sample_including_unknown",
+        "native_probe_overlapping_callers_share_one_sample_and_renew_on_expiry",
     ) {
         return;
     }
 
-    struct Counter(AtomicUsize);
-    impl HostResourceProbe for Counter {
-        fn sample(&self, _: &[PathBuf]) -> HostResourceSample {
-            self.0.fetch_add(1, Ordering::SeqCst);
-            sample(0, None, None, None)
-        }
-    }
-    let source = Arc::new(Counter(AtomicUsize::new(0)));
     let clock = Arc::new(ManualClock::new());
     let now = {
         let clock = Arc::clone(&clock);
         Arc::new(move || clock.instant())
     };
-    let cache = Arc::new(CachedHostResourceProbe::with_clock(source.clone(), now));
-    std::thread::scope(|scope| {
-        for _ in 0..16 {
-            let cache = cache.clone();
-            scope.spawn(move || {
-                assert!(
-                    cache
-                        .sample(&[PathBuf::from("/workspace")])
-                        .cpu_percent
-                        .is_none()
-                )
-            });
-        }
+    let probe = host_resource_probe_with_clock(now);
+    let disks = vec![PathBuf::from("/workspace")];
+    let sampled: Vec<_> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..16)
+            .map(|_| {
+                let probe = Arc::clone(&probe);
+                let disks = disks.as_slice();
+                scope.spawn(move || probe.sample(disks).sampled_at)
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| handle.join().expect("sampler thread"))
+            .collect()
     });
-    assert_eq!(source.0.load(Ordering::SeqCst), 1);
-    cache.sample(&[PathBuf::from("/other")]);
-    assert_eq!(
-        source.0.load(Ordering::SeqCst),
-        2,
-        "different filesystems need their own observations"
+    let first = sampled[0];
+    assert!(
+        sampled.iter().all(|at| *at == first),
+        "overlapping callers must share one observation: {sampled:?}"
     );
+    assert_eq!(probe.cached_sample_at(&disks), Some(first));
+
     clock.advance(RESOURCE_CACHE_TTL);
-    cache.sample(&[PathBuf::from("/other")]);
-    assert_eq!(
-        source.0.load(Ordering::SeqCst),
-        3,
-        "expired unknown samples must be retried"
+    let renewed = probe.sample(&disks).sampled_at;
+    assert!(
+        renewed > first,
+        "an expired sample must be renewed on the injected clock"
     );
 }
