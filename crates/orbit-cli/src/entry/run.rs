@@ -96,7 +96,7 @@ pub(crate) fn run(env: orbit_common::Env) {
         Ok(command::host_route::Preflight::Local) => {}
         Ok(command::host_route::Preflight::Remote(result)) => {
             let json_error_preference = operation.json_error_preference;
-            finish_command(result, &sink, json_error_preference, None, &mut || {});
+            finish_command(result, &sink, json_error_preference, None, None, &mut || {});
             return;
         }
         Err(error) => {
@@ -208,18 +208,22 @@ pub(crate) fn run(env: orbit_common::Env) {
                 &mut generation,
             ),
         );
-        if audit_without_runtime
+        // The row is written before the result renders; its refusal reaches
+        // stderr through `finish_command`, so a JSON error stays one object.
+        let audit_failure = if audit_without_runtime
             && let Some(meta) = &audit_meta
             && let Ok(global_root) = resolved.global_root()
-            && let Err(failure) = orbit_core::app::record_runtime_free_audit(
+        {
+            orbit_core::app::record_runtime_free_audit(
                 &env,
                 global_root,
                 meta,
                 result.as_ref().err(),
             )
-        {
-            eprintln!("{failure}");
-        }
+            .err()
+        } else {
+            None
+        };
         // A machine-mode clock hold summary waits for a pass that exits 0 (see
         // `pin_generation`); `ready` runs only for a result that rendered.
         let succeeded = result.as_ref().is_ok_and(|output| output.exit_code() == 0);
@@ -233,7 +237,14 @@ pub(crate) fn run(env: orbit_common::Env) {
                 print_clock_hold_summary(root, &env);
             }
         };
-        finish_command(result, &sink, json_error_preference, None, &mut ready);
+        finish_command(
+            result,
+            &sink,
+            json_error_preference,
+            None,
+            audit_failure,
+            &mut ready,
+        );
         return;
     };
 
@@ -250,7 +261,14 @@ pub(crate) fn run(env: orbit_common::Env) {
             if let Some(degraded) = doctor_degraded
                 .and_then(|report| report(&cli.command, &env, root_override.as_deref(), &err))
             {
-                finish_command(degraded, &sink, json_error_preference, None, &mut || {});
+                finish_command(
+                    degraded,
+                    &sink,
+                    json_error_preference,
+                    None,
+                    None,
+                    &mut || {},
+                );
                 return;
             }
             if let (Some(meta), Ok(global_root)) = (
@@ -322,7 +340,7 @@ fn dispatch_command(
             eprintln!("warning: {warning}");
         }
     };
-    finish_command(result, sink, json_error_preference, audit, &mut warn);
+    finish_command(result, sink, json_error_preference, audit, None, &mut warn);
 }
 
 fn pin_generation(

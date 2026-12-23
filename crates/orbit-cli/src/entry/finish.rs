@@ -40,6 +40,10 @@ pub(super) fn refuse_plugin_child_cli(
 /// resolved (spec §3). A rendering failure is a command failure — a payload
 /// that could not be serialized must not exit `0`.
 ///
+/// `written_audit_failure` is the refusal of an invocation row the caller wrote
+/// before rendering (a command with no runtime). It is reported like a scope's
+/// own failure: a JSON error carries it as `audit_warning`.
+///
 /// `ready` is handed to the renderer, which calls it once the output can no
 /// longer fail to start. It is never called for a failed command.
 pub(super) fn finish_command(
@@ -47,6 +51,7 @@ pub(super) fn finish_command(
     sink: &OutputSink,
     json_error_preference: Option<bool>,
     audit: Option<InvocationAuditScope>,
+    written_audit_failure: Option<AuditWriteFailure>,
     ready: &mut dyn FnMut(),
 ) {
     let exit_code = result
@@ -65,15 +70,17 @@ pub(super) fn finish_command(
     });
     // logging::exit uses process::exit, which does not run destructors. Persist
     // the complete render/stream outcome and duration before any exit below.
-    let audit_failure = audit.and_then(|audit| {
-        audit
-            .settle(
-                rendered.as_ref().copied(),
-                exit_code,
-                audit_message.as_deref(),
-            )
-            .err()
-    });
+    let audit_failure = audit
+        .and_then(|audit| {
+            audit
+                .settle(
+                    rendered.as_ref().copied(),
+                    exit_code,
+                    audit_message.as_deref(),
+                )
+                .err()
+        })
+        .or(written_audit_failure);
     if let Err(err) = rendered {
         report_error(&err, sink, json_error_preference, audit_failure.as_ref());
         orbit_common::observability::logging::exit(1);
