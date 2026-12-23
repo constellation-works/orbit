@@ -19,16 +19,19 @@ use crate::routines::due::{
     DueDecision, due_decision_with_grace, natural_slot_grace_for_cadence, parse_cron,
 };
 use crate::routines::loader::{LoadedRoutine, RoutineCollection};
+use crate::routines::pass_start::PassStartLog;
 
 /// Report reason of a fire an operator's breaker bypass dispatched.
 pub(super) const BREAKER_BYPASS_FIRE_REASON: &str = "breaker_bypass";
 
 /// What this pass read before judging any routine.
-struct PassSeen {
+struct PassSeen<'a> {
     /// Host-local pauses, keyed by routine name.
     pauses: BTreeMap<String, RoutinePauseRecord>,
     /// The pass as the history holds it.
     span: RoutinePassSpan,
+    /// When passes started, including any the history has nothing for.
+    starts: &'a PassStartLog,
 }
 
 /// The dispatch-agnostic core of one sweep pass: outcome-sync
@@ -84,7 +87,12 @@ pub fn run_sweep_core_timed(
         let pauses = store.read()?.routine().pauses()?;
         let breakers = store.read()?.routine().breakers()?;
         let span = record_pass(store, collection, &pauses, options, now_utc)?;
-        (PassSeen { pauses, span }, breakers)
+        let seen = PassSeen {
+            pauses,
+            span,
+            starts: &collection.pass_start_log,
+        };
+        (seen, breakers)
     };
 
     let mut reports = Vec::new();
@@ -171,7 +179,7 @@ fn bypass_fire(
     store: &orbit_store::Store,
     routine: &LoadedRoutine,
     dispatch: &dyn RoutineDispatch,
-    seen: &PassSeen,
+    seen: &PassSeen<'_>,
     options: SweepOptions,
     now_utc: DateTime<Utc>,
 ) -> Result<RoutineSweepReport, OrbitError> {
@@ -209,7 +217,7 @@ fn sweep_routine(
     store: &orbit_store::Store,
     routine: &LoadedRoutine,
     dispatch: &dyn RoutineDispatch,
-    seen: &PassSeen,
+    seen: &PassSeen<'_>,
     options: SweepOptions,
     now_utc: DateTime<Utc>,
 ) -> Result<RoutineSweepReport, OrbitError> {
@@ -337,6 +345,7 @@ fn sweep_routine(
                         natural_slot_grace,
                         include_through: false,
                         pass: &seen.span,
+                        starts: seen.starts,
                     },
                     options.dry_run,
                 )?;
@@ -397,6 +406,7 @@ fn sweep_routine(
                     natural_slot_grace,
                     include_through: true,
                     pass: &seen.span,
+                    starts: seen.starts,
                 },
                 options.dry_run,
             )?;

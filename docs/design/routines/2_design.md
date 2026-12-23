@@ -1050,8 +1050,18 @@ pause controls use `routine_*` tables (`crates/orbit-store/src/repository/routin
   pass. A missed slot is recorded long after its time, so its reason is read from here. The
   first pass at or after the slot decides it when that pass started within the grace. If it
   did not, the spans on both sides of the gap must agree: both off, both not loaded, or
-  neither (`no pass in time`). Anything else is `reason not known`. Dry runs and
-  `--workspace` passes are not recorded; a pass held for a host shutdown is.
+  neither (`no pass in time`, unless the start log below shows a pass in time). Anything else
+  is `reason not known`. Dry runs and `--workspace` passes are not recorded; a pass held for a
+  host shutdown is.
+- **pass start log** — `~/.orbit/state/routine-pass-starts.json`: when passes started, as
+  spans with no gap longer than the natural-slot grace, kept 90 days. A pass writes it as soon
+  as it holds the sweep lock, before anything that can fail, so one that errors or dies before
+  recording what it saw still counts as started. A host-wide `orbit clock tick` that fails
+  before reaching the sweep takes the lock to log its start too. It is a file rather than a
+  table so that a pass which cannot open the store is covered. A failed pass adds nothing to
+  `routine_pass_spans`: it turns `no pass in time` into `reason not known` and never hides a
+  reason both sides of the gap agree on. An unreadable log is kept, reported, and treated as
+  possibly holding a start at any time. A tick refused by upgrade admission starts no pass.
 - **sweep lock** — a `flock(2)` file lock (`~/.orbit/state/routine-sweep.lock`) rather
   than a table: the OS releases it on process death, so a crashed sweep never wedges the
   next pass and no lock-staleness logic is needed.
