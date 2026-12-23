@@ -825,10 +825,11 @@ independent work to nextest instead of hiding it behind one serial test.
 The CI priority filter covers the whole family; the exact-once partition
 proof still derives its set from the actual test listing. No row is retired.
 The guardrail fixture runner executes every case once with at most four
-workers, each with its own root, environment and result. Its five rendezvous,
+workers, each with its own root, environment and result. Its seven rendezvous,
 relative-timing and lane-ordering controls run serially before those workers.
-Named-case invocations retain unittest's serial runner; the bare class name does
-not. Errors, failures, unexpected successes and an empty or lost case set determine
+Any command-line argument, such as a named case or the bare class name,
+hands the run to unittest's serial runner; no argument runs the fixture runner.
+Errors, failures, unexpected successes and an empty or lost case set determine
 the exit status;
 skips remain visible and, as under unittest, do not fail the run.
 
