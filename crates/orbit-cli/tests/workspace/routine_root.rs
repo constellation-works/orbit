@@ -788,7 +788,9 @@ fn routine_pause_rejects_unknown_names_and_reports_json_for_known_ones() {
 }
 
 /// A pause or resume whose audit row the store refuses still succeeds with its
-/// own result, and stderr names the failed audit write as other commands do.
+/// own result, and stderr names the failed audit write as other commands do. A
+/// refused pause in a machine mode leaves stderr one JSON error object that
+/// carries the failed write as `audit_warning` (STD-01 R19).
 fn routine_pause_and_resume_warn_when_their_audit_row_cannot_be_written() {
     let fixture = Fixture::initialized();
     let root_arg = fixture.root.to_string_lossy().into_owned();
@@ -821,7 +823,11 @@ fn routine_pause_and_resume_warn_when_their_audit_row_cannot_be_written() {
             .env("ORBIT_RUN_ID", "routine-root-test")
             .env("ORBIT_REGISTRY_ROOT", &fixture.root);
     };
-    for (subcommand, paused) in [("pause", true), ("resume", false)] {
+    for (subcommand, paused, format) in [
+        ("pause", true, "json"),
+        ("resume", false, "json"),
+        ("pause", true, "table"),
+    ] {
         let mut command = cargo_bin_cmd!("orbit");
         test_env::clear_inherited_authority(|name| {
             command.env_remove(name);
@@ -835,15 +841,24 @@ fn routine_pause_and_resume_warn_when_their_audit_row_cannot_be_written() {
                 subcommand,
                 &fixture.routine_name,
                 "--format",
-                "json",
+                format,
             ])
             .assert()
             .success()
             .get_output()
             .clone();
-        let result: Value = serde_json::from_slice(&output.stdout).expect("routine control JSON");
-        assert_eq!(result["paused"], paused, "{subcommand}: {result}");
-        assert_eq!(result["changed"], true, "{subcommand}: {result}");
+        if format == "json" {
+            let result: Value =
+                serde_json::from_slice(&output.stdout).expect("routine control JSON");
+            assert_eq!(result["paused"], paused, "{subcommand}: {result}");
+            assert_eq!(result["changed"], true, "{subcommand}: {result}");
+        } else {
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                stdout.contains(&format!("paused '{}' on this host", fixture.routine_name)),
+                "`routine {subcommand}` in {format} mode keeps its result on stdout:\n{stdout}"
+            );
+        }
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
             stderr.contains("warning: failed to write audit event")
@@ -869,6 +884,54 @@ fn routine_pause_and_resume_warn_when_their_audit_row_cannot_be_written() {
         .stderr(predicates::str::contains(
             "warning: failed to write audit event",
         ));
+
+    // In a machine mode the same refusal leaves stdout empty and stderr one
+    // JSON error object, with the failed audit write as `audit_warning`.
+    for format in ["json", "ndjson"] {
+        let mut refused_machine = cargo_bin_cmd!("orbit");
+        test_env::clear_inherited_authority(|name| {
+            refused_machine.env_remove(name);
+        });
+        routed(&mut refused_machine);
+        let output = refused_machine
+            .args([
+                "--root",
+                &root_arg,
+                "routine",
+                "pause",
+                "no-such-routine",
+                "--format",
+                format,
+            ])
+            .assert()
+            .failure()
+            .get_output()
+            .clone();
+        assert!(
+            output.stdout.is_empty(),
+            "{format}: stdout must stay empty:\n{}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap_or_else(|parse| {
+            panic!(
+                "{format}: stderr must be one JSON object ({parse}):\n{}",
+                String::from_utf8_lossy(&output.stderr)
+            )
+        });
+        assert!(
+            error["error"]
+                .as_str()
+                .is_some_and(|message| message.contains("no routine named 'no-such-routine'")),
+            "{format}: {error}"
+        );
+        assert!(
+            error["audit_warning"].as_str().is_some_and(|warning| {
+                warning.contains("failed to write audit event")
+                    && warning.contains("injected audit write failure")
+            }),
+            "{format}: the audit write failure must be in audit_warning: {error}"
+        );
+    }
 }
 
 /// `routine enable`/`disable` select a routine host-wide but audit under the
