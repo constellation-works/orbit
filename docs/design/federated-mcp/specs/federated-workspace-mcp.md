@@ -30,7 +30,7 @@ Without this contract, an implementation will key selectors on renameable `host_
 
 ## Destination membership file
 
-Remote federated membership is the machine-global host file `~/.orbit/hosts.toml`, written by `orbit host add` and owned by host-registry ([host-commands](../../host-registry/specs/host-commands.md), [ORB-14448]). It is not part of workspace `config.toml` or `workspaces.json`. Each entry supplies the `ssh` target and `machine_id` the mux routes by; its `name` is a host-registry field the mux reads for display and to resolve a `host` argument of `orbit.decision.raise`, never to route a selector, and `task_prefix` builds the task-ID routing table the mux uses for id-only task calls. Local workspaces require no entry: federated serve always includes the accepting machine. A missing file or an empty `hosts` list is a valid local-only configuration.
+Remote federated membership is the machine-global host file `~/.orbit/hosts.toml`, written by `orbit host add` and owned by host-registry ([host-commands](../../host-registry/specs/host-commands.md), [ORB-14448]). It is not part of workspace `config.toml` or `workspaces.json`. Each entry supplies the `ssh` target and `machine_id` the mux routes by; its `name` is a host-registry field the mux reads for display and to resolve a `host` argument of `orbit.attention` and `orbit.decision.raise`, never to route a selector, and `task_prefix` builds the task-ID routing table the mux uses for id-only task calls. Local workspaces require no entry: federated serve always includes the accepting machine. A missing file or an empty `hosts` list is a valid local-only configuration.
 
 ```toml
 schema_version = 1
