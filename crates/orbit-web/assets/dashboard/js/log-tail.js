@@ -198,10 +198,11 @@ function syncDockTabReveals(head, group) {
 }
 
 // Touch has no hover and a tap need not focus a button, so a tap holds the
-// reveal for a moment. Escape dismisses it until the pointer or focus leaves.
+// reveal for a moment.
 function wireDockTabReveal(tab) {
   let timer = 0;
   tab.addEventListener("pointerdown", (event) => {
+    tab.dataset.pointerFocus = "true";
     if (event.pointerType === "mouse") return;
     window.clearTimeout(timer);
     delete tab.dataset.revealDismissed;
@@ -211,15 +212,40 @@ function wireDockTabReveal(tab) {
     timer = window.setTimeout(() => tab.classList.remove("is-revealed"), DOCK_TAB_TOUCH_REVEAL_MS);
   });
   const restore = () => { delete tab.dataset.revealDismissed; };
-  tab.addEventListener("blur", restore);
+  tab.addEventListener("blur", () => {
+    delete tab.dataset.pointerFocus;
+    restore();
+  });
   tab.addEventListener("mouseleave", restore);
-  tab.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape" || !tab.dataset.reveal || tab.dataset.revealDismissed) return;
+}
+
+// Escape dismisses a shown reveal until the pointer or focus leaves its tab.
+// A hovered or tapped tab need not hold focus, so the key is taken at the
+// window, ahead of the focused control, and only while a reveal is on screen.
+function wireDockTabDismiss(group) {
+  window.addEventListener("keydown", (event) => {
+    if (["Shift", "Control", "Alt", "Meta"].includes(event.key)) return;
+    const tabs = [...group.querySelectorAll(".dock-seg")];
+    // Any other key shows a clicked tab's reveal (:focus-visible).
+    if (event.key !== "Escape") {
+      for (const tab of tabs) delete tab.dataset.pointerFocus;
+      return;
+    }
+    if (event.isComposing) return;
+    let consumed = false;
+    for (const tab of tabs) {
+      // The states dock.css shows the bubble in; a hidden dock shows none.
+      if (!tab.matches("[data-reveal]:not([data-reveal-dismissed])") || !tab.matches(":hover, :focus-visible, .is-revealed") || !tab.getClientRects().length) continue;
+      // This Escape itself turns :focus-visible on for a clicked tab, whose
+      // reveal was not on screen: keep it hidden and let the key through.
+      if (tab.matches(":hover, .is-revealed") || !tab.dataset.pointerFocus) consumed = true;
+      tab.classList.remove("is-revealed");
+      tab.dataset.revealDismissed = "true";
+    }
+    if (!consumed) return;
     event.preventDefault();
     event.stopPropagation();
-    tab.classList.remove("is-revealed");
-    tab.dataset.revealDismissed = "true";
-  });
+  }, true);
 }
 
 function wireDockTabFit() {
@@ -489,6 +515,7 @@ function wireDockModeToggle() {
     btn.addEventListener("click", () => chooseDockMode(btn.dataset.mode));
     wireDockTabReveal(btn);
   }
+  wireDockTabDismiss(toggle);
   // Arrow keys move between the segments, matching the window selectors;
   // Home and End jump to the first and last, as a tablist promises.
   toggle.addEventListener("keydown", (event) => {
