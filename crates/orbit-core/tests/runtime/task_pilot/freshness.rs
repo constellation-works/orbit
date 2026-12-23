@@ -12,6 +12,7 @@ use orbit_types::workflow::automation::members::SourceSensitivity;
 
 use super::races::apply_input;
 use super::*;
+use crate::dispatch_admission::PressureProbe;
 
 pub(super) fn apply_explicit_pilot_assessment(workspace: &Workspace, task: &Task, warning: bool) {
     let prepared = workspace.prepare(&[&task.id]);
@@ -316,7 +317,7 @@ fn bind_pr_ship_mode(workspace: &mut Workspace) {
                 },
             )
             .unwrap(),
-            crate::dispatch_admission::PressureProbe::calm(),
+            PressureProbe::calm(),
         ),
         Some("fixture-machine".into()),
     );

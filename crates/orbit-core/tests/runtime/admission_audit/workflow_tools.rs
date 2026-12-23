@@ -10,6 +10,7 @@ use orbit_types::workflow::JobRunState;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
+use super::store_support;
 use super::tool_support::{managed_tool_env_guard, run_tool_as_operator, test_runtime};
 
 /// The default-named ship job. Loaded from the *global* orbit root, so a
@@ -52,13 +53,13 @@ spec:
 /// direction. `resume` requires an interrupted/failed/timed-out source.
 fn seed_failed_run(runtime: &Run) -> String {
     let now = Utc::now();
-    let run = crate::admission_audit::store_support::jobs(runtime)
+    let run = store_support::jobs(runtime)
         .insert_job_run(SHIP_JOB, 1, now, Some(json!({"mode": "pr"})), None)
         .expect("insert source run");
-    crate::admission_audit::store_support::jobs(runtime)
+    store_support::jobs(runtime)
         .mark_job_run_running(&run.run_id, now, std::process::id())
         .expect("start source run");
-    crate::admission_audit::store_support::jobs(runtime)
+    store_support::jobs(runtime)
         .finalize_job_run(&run.run_id, JobRunState::Failed, now, Some(0))
         .expect("finalize source run");
     run.run_id
@@ -124,10 +125,10 @@ fn seed_v2_event(
 }
 
 fn seed_running_run(runtime: &Run) -> String {
-    let run = crate::admission_audit::store_support::jobs(runtime)
+    let run = store_support::jobs(runtime)
         .insert_job_run("task_auto_pipeline", 1, Utc::now(), None, None)
         .expect("insert run");
-    crate::admission_audit::store_support::jobs(runtime)
+    store_support::jobs(runtime)
         .mark_job_run_running(&run.run_id, Utc::now(), std::process::id())
         .expect("start run");
     run.run_id
@@ -302,7 +303,7 @@ fn mcp_run_show_rejects_a_recycled_pid_and_refuses_to_judge_a_foreign_namespace(
 /// output tail held no message keeps the earlier message but moves the time.
 fn mcp_run_show_reports_a_running_invocations_latest_message() {
     let (_root, runtime, _repo_root) = test_runtime();
-    let run = crate::admission_audit::store_support::jobs(&runtime)
+    let run = store_support::jobs(&runtime)
         .insert_job_run(
             "agent_invoke_pipeline", // Legacy stored identity; no shipped job is required to read it.
             1,
@@ -311,7 +312,7 @@ fn mcp_run_show_reports_a_running_invocations_latest_message() {
             None,
         )
         .expect("insert run");
-    crate::admission_audit::store_support::jobs(&runtime)
+    store_support::jobs(&runtime)
         .mark_job_run_running(&run.run_id, Utc::now(), std::process::id())
         .expect("start run");
     let run_id = run.run_id;
@@ -402,7 +403,7 @@ fn workflow_auto_stop_records_the_calling_surface_as_drain_intent_source() {
             )
             .expect("stop with no live drain still pauses");
 
-        let intent = crate::admission_audit::store_support::jobs(&runtime)
+        let intent = store_support::jobs(&runtime)
             .drain_intent()
             .expect("read drain intent")
             .expect("a hand stop records an intent");

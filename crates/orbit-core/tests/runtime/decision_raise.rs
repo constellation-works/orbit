@@ -27,6 +27,7 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 use tempfile::TempDir;
 
+use super::scenarios::Outcome;
 use crate::git_test_support;
 
 const CONFIG: &str = "[workflow]\ndefault_crew = \"sol\"\n\n\
@@ -158,7 +159,7 @@ fn raise_input(task: &str, question: &str) -> Value {
 }
 
 #[cfg(target_os = "linux")]
-fn managed_raise_keeps_shared_root_read_only() -> crate::scenarios::Outcome {
+fn managed_raise_keeps_shared_root_read_only() -> Outcome {
     use orbit_engine::Dispatch;
 
     use orbit_exec::{LinuxBwrapMountAuthority, LinuxBwrapSpawnRequest};
@@ -209,7 +210,7 @@ fn managed_raise_keeps_shared_root_read_only() -> crate::scenarios::Outcome {
                 .is_empty(),
             "the refused raise must leave no request"
         );
-        return crate::scenarios::Outcome::Passed;
+        return Outcome::Passed;
     }
     // Bubblewrap replaces /tmp; keep the fixture and executable visible.
     let root = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
@@ -357,7 +358,7 @@ fn managed_raise_keeps_shared_root_read_only() -> crate::scenarios::Outcome {
         "a sandboxed raise that bypasses the run's broker must leave no request on the host"
     );
     assert!(!fx.repo.join(".orbit/unlisted-file").exists());
-    crate::scenarios::Outcome::Passed
+    Outcome::Passed
 }
 
 #[cfg(target_os = "linux")]

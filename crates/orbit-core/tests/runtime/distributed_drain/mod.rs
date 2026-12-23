@@ -127,6 +127,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use tempfile::TempDir;
 
+use super::dispatch_admission::PressureProbe;
+use super::fixture_template::TreeTemplate;
+
 const OWNER: &str = "hm_owner";
 
 const FOLLOWER: &str = "hm_follower";
@@ -1291,8 +1294,8 @@ fn open_runtime(root: &Path, machine: &str) -> (Run, PathBuf) {
 /// The empty bare repository each fixture checkout copies to its `.git`, so
 /// Git discovery stops there instead of reaching a surrounding checkout.
 /// It is initialized once per process; every checkout owns its copy.
-fn git_boundary() -> &'static crate::fixture_template::TreeTemplate {
-    static TEMPLATE: OnceLock<crate::fixture_template::TreeTemplate> = OnceLock::new();
+fn git_boundary() -> &'static TreeTemplate {
+    static TEMPLATE: OnceLock<TreeTemplate> = OnceLock::new();
     TEMPLATE.get_or_init(|| {
         let scratch = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
         let init = crate::git_test_support::command()
@@ -1305,7 +1308,7 @@ fn git_boundary() -> &'static crate::fixture_template::TreeTemplate {
             "initialize fixture Git discovery boundary: {}",
             String::from_utf8_lossy(&init.stderr)
         );
-        crate::fixture_template::TreeTemplate::capture(scratch.path())
+        TreeTemplate::capture(scratch.path())
     })
 }
 
@@ -1315,10 +1318,7 @@ fn git_boundary() -> &'static crate::fixture_template::TreeTemplate {
 /// roots, goes through here; a test of throttling installs its own probe and
 /// drives the pressure.
 fn calm_host(runtime: Run) -> Run {
-    orbit_core::runtime::with_host_resource_probe(
-        runtime,
-        crate::dispatch_admission::PressureProbe::calm(),
-    )
+    orbit_core::runtime::with_host_resource_probe(runtime, PressureProbe::calm())
 }
 
 /// An approved owner task scoped to `file`, ready for admission, on `crew`
