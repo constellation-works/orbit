@@ -1453,10 +1453,12 @@ fn assert_named_guard_cache_ignores_stale_evidence() {
     );
 }
 
-// The step error names each failed guard and its first non-advisory
-// diagnostic line, not the last guards' timings. Leading `warning:` and
-// `canon check: notice:` lines are skipped in favor of the fatal finding,
-// falling back to the first line only when every line is advisory.
+// The step error names each failed guard and one of its diagnostic lines, not
+// the last guards' timings: its first `canon check: FAIL:` line, which
+// `canon.baseline` allowances print before, else its first non-advisory line.
+// Leading `warning:` and `canon check: notice:` lines are skipped in favor of
+// the fatal finding, falling back to the first line only when every line is
+// advisory.
 #[cfg(unix)]
 fn assert_named_guard_failure_names_guard_and_first_diagnostic() {
     let root = tempfile::tempdir_in(canonical_temp_dir()).unwrap();
@@ -1466,6 +1468,14 @@ fn assert_named_guard_failure_names_guard_and_first_diagnostic() {
     let fatal = "STD-11 §R10: tool-surface-pilot.md names no reader";
     let advisory_warning = "warning: STD-09 §R34: guides naming no reader or no question: 29";
     let advisory_notice = "canon check: notice: baseline can be lowered";
+    // check.sh prints every finding, allowed ones included, before the FAIL
+    // line that names the finding over its baseline allowance.
+    let allowed = "STD-12 §R13 crates/orbit-store/src/bundle_io/mod.rs:7: 108 characters, over 100";
+    let over_allowance = concat!(
+        "canon check: FAIL: STD-12 §R27 crates/orbit-store/src/bundle_io/mod.rs: ",
+        "3 findings, canon.baseline allows 2",
+    );
+    let advisory_only = "warning: STD-09 §R40: advisory line with no fatal finding";
     let stderr = guard_stderr(&[
         (
             "check-architecture-ratchet.py",
@@ -1479,6 +1489,13 @@ fn assert_named_guard_failure_names_guard_and_first_diagnostic() {
             "0.3",
             true,
         ),
+        (
+            "check-vendored-canon.sh",
+            &format!("{allowed}\n{over_allowance}"),
+            "0.4",
+            true,
+        ),
+        ("check-advisory-only.sh", advisory_only, "0.2", true),
         ("check-z.sh", "", "0.1", false),
     ]);
     fs::write(repo.join("guard.err"), stderr).unwrap();
@@ -1508,6 +1525,17 @@ fn assert_named_guard_failure_names_guard_and_first_diagnostic() {
     );
     assert!(!message.contains(advisory_warning), "{message}");
     assert!(!message.contains(advisory_notice), "{message}");
+    assert!(
+        message.contains(&format!(
+            "check-vendored-canon.sh (exit 1): {over_allowance}"
+        )),
+        "the FAIL line is reported instead of the allowed finding printed before it: {message}"
+    );
+    assert!(!message.contains(allowed), "{message}");
+    assert!(
+        message.contains(&format!("check-advisory-only.sh (exit 1): {advisory_only}")),
+        "a guard with only advisory lines still names its first line: {message}"
+    );
 }
 
 /// Findings large enough that the stored validation log keeps only a head and

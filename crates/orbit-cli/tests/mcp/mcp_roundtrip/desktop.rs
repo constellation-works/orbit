@@ -200,7 +200,24 @@ fn desktop_writes_reconcile_after_restart_and_reject_stale_or_implicit_destinati
             message.contains("limt") && message.contains(mode),
             "{error}"
         );
+        assert!(
+            !message.contains("invalid input: invalid input:"),
+            "mode refusal must carry one invalid input prefix: {error}"
+        );
     }
+
+    let bogus = client.call_tool_err(
+        "orbit_task_show",
+        json!({"workspace":selector,"id":id,"view":"bounded","bogus":true}),
+    );
+    assert_eq!(bogus["code"], "invalid_input", "{bogus}");
+    assert!(bogus["did_you_mean"].is_null(), "{bogus}");
+    let message = bogus["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("invalid input: unknown field 'bogus'. Valid values: ")
+            && message.ends_with("; not accepted with view: bounded; drop it"),
+        "a refusal without a suggestion keeps one prefix and the mode clause: {bogus}"
+    );
 
     let bounded = client.call_tool_ok(
         "orbit_task_show",

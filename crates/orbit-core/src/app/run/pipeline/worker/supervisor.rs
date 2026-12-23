@@ -84,6 +84,7 @@ pub mod worker_scope_hook {
 use chrono::DateTime;
 use orbit_common::env_vars;
 use orbit_store::Store;
+use orbit_store::contract::{AuditEffect, AuditEffectReceipt};
 use orbit_types::workflow::OPERATOR_STOPPED_ERROR_CODE;
 use std::sync::Arc;
 
@@ -283,7 +284,9 @@ impl PipelineWorkerSupervisor {
     ///
     /// The startup observer is started *before* the process so every
     /// successfully spawned worker has a parent-side path that can terminalize
-    /// a pre-claim exit.
+    /// a pre-claim exit. Inside a reserved call the start is recorded as an
+    /// effect of that call, by its run id, before the process is spawned; the
+    /// worker's own commits are another process's and stay under the run.
     pub(crate) fn spawn_process(
         &self,
         run_id: &str,
@@ -339,8 +342,17 @@ impl PipelineWorkerSupervisor {
         if self.host.worker_bound() {
             command.env(env_vars::ORBIT_WORKER_CONTEXT_REQUIRED, "1");
         }
-        let child = command
-            .spawn()
+        let child = self
+            .store
+            .run_audit_effect(
+                AuditEffect::WorkerRun,
+                &format!("run {run_id}"),
+                || command.spawn(),
+                |spawned| match spawned {
+                    Ok(child) => AuditEffectReceipt::Made(format!("started as pid {}", child.id())),
+                    Err(error) => AuditEffectReceipt::NotMade(format!("not started: {error}")),
+                },
+            )?
             .map_err(|error| OrbitError::Execution(format!("spawn pipeline worker: {error}")))?;
         let child_pid = child.id();
         if let Err(error) = self.host.register_worker_process(child_pid) {

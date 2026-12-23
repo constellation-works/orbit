@@ -123,7 +123,8 @@ export function describeProviderReading(reading, now = Date.now()) {
     name: scope || sub, sub: scope ? sub : '', label: scope ? `${scope} · ${sub}` : sub,
     order: WINDOW_ORDER[reading.window] ?? 2, used, value,
     fill: used != null ? Math.max(0, Math.min(100, used)) : exhausted ? 100 : 0,
-    severity, stale: age.stale, ageLabel: age.label, gatingOff, noGate: gatingOff || reading.gating === false,
+    severity, stale: age.stale, ageLabel: age.label, gatingOff, gating: reading.gating !== false,
+    noGate: gatingOff || reading.gating === false,
     gate, limit, gated, crews: Array.isArray(reading.crews) ? reading.crews : [],
     until: reading.until || null, observedAt: reading.observed_at || null,
     resetsAt: reading.resets_at || null, partial: reading.partial === true,
@@ -141,14 +142,17 @@ const accountLabel = pressure => pressure.account ? `${pressure.provider}/${pres
 const sharesDefaultLogin = pressure => pressure?.shares_default_login === true;
 
 /// Readings grouped by account when pressure is available, otherwise by
-/// provider and scope for older hosts. A group takes its worst reading's
-/// severity (then the more used window), and is stale or gating off only when
-/// every one of its readings is, since each window also flags itself. The host
-/// marks per-model crews of one shared credential with `shares_default_login`;
-/// only those readings and pressures fold into the provider's row. Any other
-/// account with no reading is its own row (`no usage reported`), even when
-/// that provider already has one, and a row never takes a pressure from a
-/// different account than the readings it shows.
+/// provider and scope for older hosts. A group's headline reading is chosen
+/// from fresh readings when any exist (else all readings), and from gating
+/// windows within those when any exist (else all in that pool), taking the
+/// worst severity (then the more used window). A group is stale or gating off
+/// only when every one of its readings is; each older window still flags
+/// itself as `old` in the detail dialog. The host marks per-model crews of one
+/// shared credential with `shares_default_login`; only those readings and
+/// pressures fold into the provider's row. Any other account with no reading
+/// is its own row (`no usage reported`), even when that provider already has
+/// one, and a row never takes a pressure from a different account than the
+/// readings it shows.
 function providerGroups(described, pressures) {
   const sharing = new Set((pressures || []).filter(sharesDefaultLogin).map(accountLabel));
   const groups = new Map();
@@ -173,9 +177,17 @@ function providerGroups(described, pressures) {
     }
   }
   const byUsage = (a, b) => (b.used ?? -1) - (a.used ?? -1) || a.order - b.order;
+  const byHeadlineOrder = (a, b) =>
+    Number(a.stale) - Number(b.stale)
+    || Number(!a.gating) - Number(!b.gating)
+    || byUsage(a, b);
   return [...groups].map(([provider, items]) => {
-    items.sort(byUsage);
-    const worst = items.reduce((a, b) => RANK[b.severity] > RANK[a.severity] ? b : a, items[0] || null);
+    items.sort(byHeadlineOrder);
+    const fresh = items.filter(item => !item.stale);
+    const current = fresh.length ? fresh : items;
+    const gating = current.filter(item => item.gating);
+    const headlinePool = gating.length ? gating : current;
+    const worst = headlinePool.reduce((a, b) => RANK[b.severity] > RANK[a.severity] ? b : a, headlinePool[0] || null);
     return {
       provider, items, worst,
       pressure: pressureFor(provider, pressures),
@@ -221,10 +233,10 @@ function pillFor(group) {
     const base = until ? `gated until ${formatDateTime(until)}` : 'gated';
     // A reading can be stale by date while its gate is still active; keep the
     // active gate visible with the age label.
-    if (group.stale) return { tone: 'critical', text: `${base} · ${group.items[0].ageLabel}` };
+    if (group.stale) return { tone: 'critical', text: `${base} · ${(group.worst || group.items[0]).ageLabel}` };
     return { tone: 'critical', text: base };
   }
-  if (group.stale) return { tone: 'stale', text: `stale · ${group.items[0].ageLabel}` };
+  if (group.stale) return { tone: 'stale', text: `stale · ${(group.worst || group.items[0]).ageLabel}` };
   if (group.gatingOff) return { tone: 'off', text: 'gating off' };
   return {
     tone: group.severity,
@@ -648,8 +660,9 @@ function bindOnce() {
     if (event.key !== 'Tab' || !ui.anchor) return;
     const active = document.activeElement;
     // The pressure explainer hint sits between Close and Pin in DOM order, so
-    // the cycle runs chip → Close → hint → Pin → chip. Tab on the hint itself
-    // moves on naturally (Pin is next), as does Shift+Tab (Close is previous).
+    // Tab runs chip → Close → hint → Pin → whatever follows the chip. Tab on the
+    // hint itself moves on naturally (Pin is next), as does Shift+Tab (Close is
+    // previous).
     const hint = ui.pressureHint?.isConnected ? ui.pressureHint : null;
     if (event.shiftKey) {
       if (active === ui.closeButton) {
@@ -665,7 +678,8 @@ function bindOnce() {
       if (hint) hint.focus?.();
       else ui.pinButton?.focus?.();
     } else if (active === ui.pinButton) {
-      event.preventDefault?.();
+      // The dialog sits at the end of the body. Hand focus back to its chip and
+      // leave the event alone, so the browser's own Tab carries on from there.
       focusQuietly(ui.anchor);
     }
   });

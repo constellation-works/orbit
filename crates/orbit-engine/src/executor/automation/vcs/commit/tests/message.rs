@@ -6,14 +6,14 @@ use orbit_types::workflow::{TrailerKey, collect_trailers};
 
 use super::test_support::task_with_file;
 use crate::context::PrConfig;
-use crate::executor::automation::vcs::attribution::{
+use crate::executor::automation::vcs::commit::attribution::{
     orchestration_trailer, orchestration_trailer_value,
 };
+use crate::executor::automation::vcs::commit::delivery_marker::delivery_markers;
 use crate::executor::automation::vcs::commit::message::{
     InnerCommit, RegressionLandedCommit, RegressionLandedCommits, delivery_commit_message,
     squash_merge_message,
 };
-use crate::executor::automation::vcs::delivery_marker::delivery_markers;
 
 const LANDED_SHA: &str = "5cac195ba9abcdef0123456789abcdef01234567";
 
@@ -157,7 +157,7 @@ fn regression_trailers_on_task_batch_and_finalize_paths() {
         author_email: "implementer@orbit.invalid".to_string(),
         message: bundled.clone(),
     }];
-    let squash = squash_merge_message(&tasks, &config, 12, &inner).render();
+    let squash = squash_merge_message(&tasks, &config, 12, &inner, &[]).render();
     assert_eq!(
         squash.matches("Orchestrated-By:").count(),
         1,

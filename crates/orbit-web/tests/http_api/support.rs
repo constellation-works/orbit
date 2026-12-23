@@ -46,7 +46,7 @@ struct ServerFeatures {
     operator: bool,
     resources: bool,
     replay_worker: bool,
-    /// Enrol the fixture's browser once an operator server is ready. Enrolling
+    /// Enrol the fixture's browser once the server is ready. Enrolling
     /// needs a readable press key, so a server booted without one turns it off.
     enrol_browser: bool,
 }
@@ -57,8 +57,8 @@ pub(super) struct Server {
     log: tempfile::NamedTempFile,
     client: Client,
     pub(super) origin: String,
-    /// The press token this fixture enrolled with on an operator server, so
-    /// its writes pass the press gate the way an enrolled browser's do.
+    /// The press token this fixture enrolled with, so its writes pass the press
+    /// gate the way an enrolled browser's do.
     press_token: Option<String>,
 }
 
@@ -79,8 +79,8 @@ impl Server {
         self.process.0.id()
     }
 
-    /// A request from the fixture's enrolled browser: on an operator server an
-    /// unsafe method carries the press token.
+    /// A request from the fixture's enrolled browser: an unsafe method carries
+    /// the press token.
     pub(super) fn request(&self, method: &str, path: &str) -> RequestBuilder {
         let request = self.unenrolled_request(method, path);
         match &self.press_token {
@@ -89,6 +89,11 @@ impl Server {
             }
             _ => request,
         }
+    }
+
+    /// The enrolled browser's press token, for a request written by hand.
+    pub(super) fn press_token(&self) -> &str {
+        self.press_token.as_deref().expect("an enrolled browser")
     }
 
     /// A request from a client that holds no press token.
@@ -802,12 +807,13 @@ fn spawn_server_from(
                 .send()
                 .is_ok_and(|response| response.status().is_success())
         {
-            if operator && enrol_browser {
-                let home = env
-                    .iter()
-                    .rev()
-                    .find(|(key, _)| *key == "HOME")
-                    .map_or(root, |(_, value)| Path::new(value));
+            let home = env
+                .iter()
+                .rev()
+                .find(|(key, _)| *key == "HOME")
+                .map_or(root, |(_, value)| Path::new(value));
+            // A server whose home does not exist holds no press key.
+            if enrol_browser && home.is_dir() {
                 server.press_token = Some(enrol(&server, home));
             }
             return server;
@@ -822,7 +828,7 @@ fn spawn_server_from(
     }
 }
 
-/// Enrol the fixture's browser on the operator server `server`, whose home is
+/// Enrol the fixture's browser on `server`, whose home is
 /// `home`: mint a ticket under the host's press key and trade it, as a browser
 /// opening a ticket URL does.
 fn enrol(server: &Server, home: &Path) -> String {
@@ -1149,6 +1155,7 @@ pub(super) fn rewind_retention_analytics(fixture: &Fixture) {
                 .execute_batch(
                     "DROP TABLE IF EXISTS agent_executions;
              DROP TABLE IF EXISTS worker_resource_limits;
+             DROP TABLE IF EXISTS run_memory_pressure;
              DROP TABLE IF EXISTS assistance_attempts;
              DROP TABLE IF EXISTS assistance_slots;
              DROP TABLE IF EXISTS assistance_budgets;

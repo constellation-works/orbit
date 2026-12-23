@@ -1,0 +1,97 @@
+name: Security review trial
+
+# Records what a "Security review" gate would decide for each pull request.
+# It blocks nothing: the status it posts is always a success, and the decision
+# is in its text. docs/development/hosted-ci.md explains the trial.
+#
+# GitHub blocks `pull_request_target` on public repositories by default, so this
+# uses `pull_request`. GitHub takes this file from the pull request, but the
+# script always comes from the default branch, and the pull request is read
+# through the API. Never check out or run its code here.
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, labeled, unlabeled, edited]
+    branches: [agent-main, main]
+
+permissions: {}
+
+jobs:
+  # Every workflow on `pull_request` reads the live state first and skips its
+  # jobs for a closed or merged pull request. An unreadable state counts as
+  # open. The step cannot fail the job, for the reason given below.
+  pr-state:
+    name: Live PR state for the trial
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      pull-requests: read
+    outputs:
+      state: ${{ steps.state.outputs.state }}
+      changed_files: ${{ steps.state.outputs.changed_files }}
+    steps:
+      - name: Read live PR state
+        id: state
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          if outputs="$(gh api --method GET 'repos/{owner}/{repo}/pulls/${{ github.event.pull_request.number }}' --jq '
+            (if .merged == true then "state=merged"
+              elif .state == "open" or .state == "closed" then "state=" + .state
+              else error("Unexpected pull request state") end),
+            (if (.changed_files | type) == "number"
+              then "changed_files=" + (.changed_files | tostring)
+              else "changed_files=" end)
+          ')" && [ -n "$outputs" ]; then
+            printf '%s\n' "$outputs" >> "$GITHUB_OUTPUT"
+          else
+            printf '%s\n' 'state=unknown' 'changed_files=' >> "$GITHUB_OUTPUT"
+            echo "::warning::Live PR state unavailable; continuing CI without a live state."
+          fi
+
+  # The job must not share a name with "Security review" or with the posted
+  # status, because GitHub would report its success under that name.
+  record:
+    name: Record trial decision
+    needs: pr-state
+    if: ${{ !cancelled() && (needs.pr-state.outputs.state == 'open' || needs.pr-state.outputs.state == 'unknown') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # A cancelled or failed check can stop a delivery that waits on other
+    # checks. So runs queue without replacing each other, and no step can fail
+    # the job.
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+      queue: max
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: write
+    # `edited` also fires for titles and bodies; only a new base matters. A
+    # pull request from a fork gets a token that cannot post a status.
+    steps:
+      - name: Check out the default branch's script
+        if: ${{ github.event.pull_request.head.repo.full_name == github.repository && (github.event.action != 'edited' || github.event.changes.base) }}
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: scripts/ci/security-review-trial.py
+          sparse-checkout-cone-mode: false
+
+      - name: Record the decision
+        if: ${{ github.event.pull_request.head.repo.full_name == github.repository && (github.event.action != 'edited' || github.event.changes.base) }}
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 -I scripts/ci/security-review-trial.py record --repo "$GITHUB_REPOSITORY" --pr "$PR_NUMBER" --run-url "$RUN_URL"

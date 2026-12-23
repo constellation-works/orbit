@@ -53,7 +53,7 @@ An authenticated same-PR continuation may link its verified target when this key
 
 ### Name the logins that author Orbit's PRs
 
-`pr.delivery_authors` decides which PRs count as Orbit-authored. Orbit uses it to [close PRs](#find-out-which-pull-requests-orbit-closes). It also uses it to settle a task from its delivery PR merged outside Orbit. See [stuck job runs](../runbooks/RB-33-settle-merged-delivery-prs.md#a-delivery-pull-request-merged-outside-orbit).
+`pr.delivery_authors` is the delivery-login test for which PRs count as Orbit-authored. Orbit uses it to [close PRs](#find-out-which-pull-requests-orbit-closes) and to settle a task from its delivery PR merged outside Orbit. See [stuck job runs](../runbooks/RB-33-settle-merged-delivery-prs.md#a-delivery-pull-request-merged-outside-orbit). For that login test, authorship is decided by login alone: a PR you opened by hand under a delivery login counts as Orbit-authored — by default, your own `gh` login — and Orbit may close it when it also passes the [branch and body tests](#which-prs-orbit-may-close). It settles its task only after an operator [links it](../runbooks/RB-33-settle-merged-delivery-prs.md#a-pull-request-you-opened-by-hand). An accepted follower handoff is the second way in: its PR needs no listed login, but closure still requires the branch and body tests, and delivery requires the handoff's recorded landing branch.
 
 Empty means the login `gh` is authenticated as on this machine. Add a follower's login if it opens PRs this owner has not accepted as a handoff. A follower is another machine that pulls work from this one, the owner. See the [distributed drain runbook](../runbooks/RB-39-owner-landing.md).
 
@@ -268,7 +268,7 @@ A `body` input supplied to `pr_open` is published with account-mention protectio
 
 ## Find out which pull requests Orbit closes
 
-Orbit closes a task's open Orbit-authored PRs when they can no longer deliver it. These are its delivery PRs and its `[BLOCKED]` preservation PRs. A `[BLOCKED]` PR is the one a failure handoff opens to keep a blocked task's candidate. Human PRs, other tasks' PRs and merged PRs are never touched, and Orbit never deletes a branch.
+Orbit closes a task's open Orbit-authored PRs when they can no longer deliver it. These are its delivery PRs and its `[BLOCKED]` preservation PRs. A `[BLOCKED]` PR is the one a failure handoff opens to keep a blocked task's candidate. Human-opened PRs are not exempt: a PR opened by hand under a delivery login (by default your own `gh` login) counts as Orbit-authored under the login test and may be closed when it passes the [three tests](#which-prs-orbit-may-close). That third test also admits the delivery PR of an accepted follower handoff, by its recorded PR number, even when the follower's login is not listed. Other tasks' PRs and merged PRs are never touched, and Orbit never deletes a branch.
 
 ### Which PRs Orbit may close
 
@@ -298,7 +298,7 @@ The closing comment names the landing. That is the done note, such as `delivered
 
 ### One open PR per task
 
-A task keeps one open delivery PR. When a run's `pr_open`, or a failure handoff, creates a PR, it closes the task's other open PRs that pass the same three tests. Its comment reads `Superseded by #N`, with the new PR. Reusing an existing PR closes nothing more.
+A task keeps one open delivery PR. When a run's `pr_open`, or a failure handoff, creates a PR, it closes the task's other open PRs that pass the same branch and body tests and whose author is a delivery login. An accepted follower PR from an unlisted login does not qualify here; the terminal and requeue closures above still apply to it. Its comment reads `Superseded by #N`, with the new PR. Reusing an existing PR closes nothing more.
 
 Without `pr.delivery_authors`, the author test uses the author of the PR the run just created. The `closed_stale_pull_requests` output of the step lists each close. A failed close is listed there too, and the step still succeeds.
 
@@ -375,6 +375,8 @@ A bundle whose IDs would leave the summary under 16 characters drops IDs from th
 
 One blank line follows the subject, then prose paragraphs. The first is the full title, when the subject cut or rewrote it. Next comes `commit.body_template`, or the `## Summary` section of the execution summary. Without that section, Orbit uses the first prose paragraph of the execution summary.
 
+A squash message adds one paragraph when automatic recovery repaired the candidate after its first commit. It names each repaired step and up to 25 files each repair changed, because the text above it predates the repair. A repair that changed no file adds nothing.
+
 A bundle lists `- <ID>: <summary>` per task. A reviewer repair names the repaired findings and the changed paths.
 
 ### Trailers
@@ -429,7 +431,7 @@ committer_email = "committer@example.org"
 
 - Every configured value must be a single bare ASCII email address (plus-addressed addresses such as GitHub noreply addresses are supported). Surrounding ASCII spaces are trimmed. Control characters, including tabs and line breaks, are rejected first. Blank values, display names, angle brackets, whitespace inside the address, multiple addresses, and malformed local or domain parts are rejected before any Git write. Any valid address is accepted, including one under `@orbit.local`; Orbit itself never writes that domain.
 - Unset keys keep `<role>@orbit.invalid` and the dynamic `orbit[<model>]` label.
-- `commit.committer_email` maps to Orbit's own role (`orbit`): it is every workflow commit's committer, and it is also the author, as `orbit <committer email>`, of multi-implementer bundle commits (with each distinct implementer as a `Co-authored-by` trailer), of implementer commits with no resolved model, and of Orbit-authored detached snapshots. A delivery rebase onto an advanced base, and the continuation of a resolved rebase conflict, keep each rewritten commit's original author and record this committer. Those Git commands pass the committer only to that process and leave the repository's Git user name and email unchanged.
+- `commit.committer_email` maps to Orbit's own role (`orbit`): it is every workflow commit's committer, and it is also the author, as `orbit <committer email>`, of multi-implementer bundle commits (with each distinct implementer as a `Co-authored-by` trailer), of implementer commits with no resolved model, and of Orbit-authored detached snapshots. A delivery rebase onto an advanced base, and the continuation of a resolved rebase conflict, keep each rewritten commit's original author and record this committer. Those Git commands pass the committer only to that process and leave the repository's Git user name and email unchanged. A local delivery that publishes after the remote moved merges the moved head into the local base. That merge is a new commit, so this identity is both its author and its committer, whether or not the repository has a Git user.
 - A step-recovery repair keeps the recovery role even without a resolved model: `orbit[<recovery model>] <recovery email>`, or `orbit <recovery email>` when the model is absent. `commit.recovery_email` sets that address. Orbit still commits it under its committer identity.
 - Roles may share the same email address. Reviewer repair ownership still requires exact parent lineage, the attempt's `Orbit-Review-Attempt` trailer, the admitted reviewer's `orbit[<model>]` author name, and Orbit's committer identity; an email match alone never grants ownership.
 - No `@orbit.local` address is written by default. Legacy addresses are recognised in reviewer repair ownership and in squash messages (below). A reviewer repair is the reviewer's own when its author is `orbit[<model>]` with the configured `commit.reviewer_email`, the default `reviewer@orbit.invalid`, or the older `<family>-reviewer@orbit.local`, and its committer is the configured `commit.committer_email`, the default `orbit@orbit.invalid`, or the older `orbit <orbit@orbit.local>`.

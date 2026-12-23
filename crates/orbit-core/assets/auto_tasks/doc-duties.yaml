@@ -63,13 +63,20 @@ template:
        explicitly in the execution summary and the ledger `notes`; do not fall
        back silently.
     4. Escalate repeat skips. A candidate whose two most recent carried rows
-       both have outcome `skipped` or `partial` is not selected. List it in the
+       both have outcome `skipped` or `partial` is held, unless a completed
+       escalation answers them: a task from
+       `orbit tool run orbit.task.list --input '{"status":["done"],"tag":["doc-duties-escalation"],"limit":10000,"fields":["id","created_at","context_files"],"model":"<agent-family>"}'`
+       naming `file:<path>` in `context_files`, with `created_at` at or after
+       the newest row's `attempted_at` (if absent: `created_at` date on or
+       after `attempted_on`). Such a path stays a candidate, with no new
+       escalation for those rows.
+       A held candidate is not selected. List it in the
        execution summary as needing its own task (for example section-by-section
        validation of an oversized document) with both reasons. Optionally file
        that task: first search `orbit tool run orbit.search --input '{"query":"<the path>","kind":"task","all":true,"model":"<agent-family>"}'`
        and skip the path when an open task already names it, then
        `orbit tool run orbit.task.add --input '{"title":"Validate <path> section by section","description":"<why it was skipped, with the ledger reasons>","acceptance_criteria":["<observable outcome>"],"complexity":"medium","type":"chore","tags":["docs","doc-duties-escalation"],"context_files":["file:<path>"],"relations":[{"type":"spawned_from","target":"<this task ID>"}],"priority":"low","workspace":"<current workspace path>","model":"<agent-family>"}'`.
-       A later `clean` or `fixed` row for the path ends the escalation.
+       A newer `skipped` or `partial` row holds a released path again.
     5. Sort the remaining candidates by ordering date, oldest first, breaking
        ties by relative path. Take at most six. If no candidates have a usable
        date, explain why in the execution summary and finish without a diff.
@@ -115,11 +122,12 @@ template:
 
     Write `.orbit/tmp/doc-duties-ledger.json` and attach it with
     `orbit tool run orbit.task.artifact --input '{"action":"put","id":"<this task ID>","source_path":".orbit/tmp/doc-duties-ledger.json","path":"doc-duties-ledger.json","model":"<agent-family>"}'`.
-    Its shape is `{"schema_version":2,"run_date":"YYYY-MM-DD","head":"<full HEAD commit SHA>","notes":"<optional, for example that no prior ledger was readable>","documents":[{"path":"<repo-relative path>","attempted_on":"YYYY-MM-DD","outcome":"clean|fixed|partial|skipped","reason":"<required unless clean or fixed>","ordering_date":"YYYY-MM-DD","ordering_source":"ledger|frontmatter|git"}],"state":{"<repo-relative path>":[{"attempted_on":"YYYY-MM-DD","outcome":"clean|fixed|partial|skipped","reason":"<as above>"}]}}`.
+    Its shape is `{"schema_version":2,"run_date":"YYYY-MM-DD","head":"<full HEAD commit SHA>","notes":"<optional, for example that no prior ledger was readable>","documents":[{"path":"<repo-relative path>","attempted_on":"YYYY-MM-DD","attempted_at":"YYYY-MM-DDTHH:MM:SSZ","outcome":"clean|fixed|partial|skipped","reason":"<required unless clean or fixed>","ordering_date":"YYYY-MM-DD","ordering_source":"ledger|frontmatter|git"}],"state":{"<repo-relative path>":[{"attempted_on":"YYYY-MM-DD","attempted_at":"YYYY-MM-DDTHH:MM:SSZ","outcome":"clean|fixed|partial|skipped","reason":"<as above>"}]}}`.
     Include one `documents` row per selected document, in selection order, and
     attach the ledger even when every document was skipped. `attempted_on` is
-    today's date for every selected document regardless of outcome: it is what
-    moves a skipped document to the back of the queue. Documents held back by
+    today's date for every selected document, moving a skipped one to the back
+    of the queue. `attempted_at` is `date -u +%Y-%m-%dT%H:%M:%SZ` output at
+    ledger write; never backfill carried rows. Documents held back by
     the repeat-skip rule are not selected and get no `documents` row.
     `state` is the step 2 carried state after this run: for each selected
     document, put its new row first and keep only the two newest rows for that
@@ -138,7 +146,7 @@ template:
   acceptance_criteria:
   - Up to six candidates were selected oldest first by latest ledger attempt date, then `last_validated` frontmatter, then git last-touched date, with ties broken by path; a missing ledger is stated explicitly.
   - Every selected document has an outcome of `clean`, `fixed`, `partial` or `skipped`, and a `skipped` or `partial` document gives a reason.
-  - A document whose two most recent ledger outcomes are skipped or partial was not selected and is reported as needing a dedicated task.
+  - A document whose two most recent ledger outcomes are skipped or partial, with no completed escalation since, was not selected and is reported as needing a dedicated task.
   - No frontmatter or last_validated key was added to a document that lacked it; existing last_validated keys were updated only for `clean` or `fixed` documents.
   - A versioned `doc-duties-ledger.json` artifact records one row per selected document and carries each path's two latest attempts forward in `state`, and the execution summary records the batch, checks, changes, and unverified claims, including clean no-diff batches with validated no-diff evidence.
   task_type: chore

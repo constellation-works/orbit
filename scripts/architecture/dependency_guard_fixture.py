@@ -34,6 +34,9 @@ VCS = "crates/orbit-engine/src/executor/automation/vcs"
 
 # Directories the architecture scan walks, even in a small manifest fixture.
 SCAN_DIRECTORIES = (
+    # The orbit-common error-to-fs and security-to-test_env guards.
+    "crates/orbit-common/src/error",
+    "crates/orbit-common/src/security",
     "crates/orbit-core/src/app/agent",
     "crates/orbit-core/src/app/experiment",
     "crates/orbit-core/src/app/review/gate",
@@ -107,7 +110,6 @@ SCAN_DIRECTORIES = (
     f"{VCS}/checks",
     f"{VCS}/pr",
     f"{VCS}/review",
-    f"{VCS}/base",
     f"{VCS}/candidate/claim",
     f"{VCS}/delivery",
     f"{VCS}/landing",
@@ -130,6 +132,8 @@ SCAN_DIRECTORIES = (
 # Single-file modules scanned directly. tag_instruction is
 # named without the .rs suffix in the upper-module list [ORB-23019].
 SCAN_FILES = (
+    # The orbit-common crate-root re-export check reads this file.
+    "crates/orbit-common/src/lib.rs",
     "crates/orbit-core/src/app/task/add.rs",
     "crates/orbit-core/src/app/task/mutation_audit.rs",
     "crates/orbit-core/src/app/task/mutation_proposal.rs",
@@ -148,12 +152,12 @@ SCAN_FILES = (
     "crates/orbit-core/src/app/run/mod.rs",
     # The vcs conventions guard scans these engine files directly [ORB-24097].
     f"{VCS}/validation/mod.rs",
-    f"{VCS}/conventions.rs",
-    f"{VCS}/handoff.rs",
-    f"{VCS}/delivery_marker.rs",
+    f"{VCS}/commit/convention.rs",
+    f"{VCS}/commit/handoff.rs",
+    f"{VCS}/commit/delivery_marker.rs",
     # Distinguish a sibling from the local worktree::cleanup module.
     f"{VCS}/cleanup.rs",
-    f"{VCS}/commit/actions.rs",
+    f"{VCS}/candidate/commit_action.rs",
     f"{VCS}/commit/summary.rs",
     f"{VCS}/commit/already/resolved.rs",
     f"{VCS}/candidate/publication.rs",
@@ -181,10 +185,10 @@ CONFIG_FILES = (
 CONFIG_DIRECTORIES = ("crew", "operation", "provider_limit", "layering", "registry")
 
 # The orbit-web module-direction scan [ORB-25492].
-WEB_DIRECTORIES = ("state", "lease")
+WEB_DIRECTORIES = ("state", "lease", "api/workspaces")
 WEB_FILES = (
     "projections.rs", "connect.rs", "host_api_error.rs", "host_tunnels.rs",
-    "health.rs", "assets.rs", "shutdown.rs", "runtime_memo.rs",
+    "health.rs", "assets.rs", "shutdown.rs", "runtime_memo.rs", "api/helpers.rs",
 )
 
 # The orbit-tools guard enumerates consumers of builtin, checks mcp and

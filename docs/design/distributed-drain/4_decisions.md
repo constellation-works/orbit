@@ -248,7 +248,7 @@ uncertain still parks the task in `blocked`, now with a diagnosis and a named hu
 ## Requests identify admissions and claims identify attempts
 
 **Recorded:** 2026-09 · design-review revision of the contract authored by [ORB-12488].
-**Code anchors:** `crates/orbit-core/src/runtime/task/locks/`, `crates/orbit-engine/src/executor/automation/vcs/handoff.rs::load_handoff_context`
+**Code anchors:** `crates/orbit-core/src/runtime/task/locks/`, `crates/orbit-engine/src/executor/automation/vcs/commit/handoff.rs::load_handoff_context`
 
 ### Context
 
@@ -709,7 +709,7 @@ is off on the Mac by design.
 ## No-diff-expected work does not hold context locks
 
 **Recorded:** 2026-10-06 · [ORB-14247]
-**Paths:** `crates/orbit-core/src/runtime/task/locks/`, `crates/orbit-core/src/unit/admission/backlog_exclusion/`, `crates/orbit-engine/src/executor/automation/vcs/commit/actions.rs`
+**Paths:** `crates/orbit-core/src/runtime/task/locks/`, `crates/orbit-core/src/unit/admission/backlog_exclusion/`, `crates/orbit-engine/src/executor/automation/vcs/candidate/commit_action.rs`
 
 ### Context
 

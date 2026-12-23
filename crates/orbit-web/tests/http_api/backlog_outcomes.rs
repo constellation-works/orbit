@@ -485,12 +485,12 @@ fn whole_forecast_baseline_scores_without_filling_withheld_adjusted_totals() {
             for metric in ["time_to_drain_hours", "tokens", "usd"] {
                 assert_eq!(
                     level["pre_regression_baseline"][metric],
-                    json!({"n": 1, "under_p50": 0.0, "under_p90": 1.0}),
+                    json!({"n": 1, "under_p50": 0.0, "under_p90": 1.0, "without_p90": 0}),
                     "{body}"
                 );
                 assert_eq!(
                     level["adjusted"][metric],
-                    json!({"n": 0, "under_p50": null, "under_p90": null}),
+                    json!({"n": 0, "under_p50": null, "under_p90": null, "without_p90": 0}),
                     "{body}"
                 );
                 assert_eq!(
@@ -539,12 +539,12 @@ fn whole_forecast_baseline_scores_without_filling_withheld_adjusted_totals() {
             for metric in ["time_to_drain_hours", "tokens", "usd"] {
                 assert_eq!(
                     level["adjusted"][metric],
-                    json!({"n": 1, "under_p50": 1.0, "under_p90": 1.0}),
+                    json!({"n": 1, "under_p50": 1.0, "under_p90": 1.0, "without_p90": 0}),
                     "{body}"
                 );
                 assert_eq!(
                     level["pre_regression_baseline"][metric],
-                    json!({"n": 1, "under_p50": 0.0, "under_p90": 1.0}),
+                    json!({"n": 1, "under_p50": 0.0, "under_p90": 1.0, "without_p90": 0}),
                     "{body}"
                 );
                 assert_eq!(level[metric], level["adjusted"][metric]);
@@ -1327,9 +1327,9 @@ fn mature_model10_cohort_keeps_retry_slot_hours_outside_the_sample_window() {
             // the outcome sample.
             let expected = json!({
                 "measure": "attempt_work_hours",
-                "current": {"n": 1, "under_p50": 0.0, "under_p90": 0.0},
+                "current": {"n": 1, "under_p50": 0.0, "under_p90": 0.0, "without_p90": 0},
                 "legacy_measure": "delivery_hours",
-                "legacy": {"n": 1, "under_p50": 1.0, "under_p90": 1.0},
+                "legacy": {"n": 1, "under_p50": 1.0, "under_p90": 1.0, "without_p90": 0},
                 "episodes": {},
             });
             let (default, default_body) = hour_calibration(30);
@@ -1433,12 +1433,12 @@ fn an_in_origin_review_repair_keeps_the_measured_origin_spend_scorable() {
             let level = &calibration["forecast_level"]["adjusted"];
             assert_eq!(
                 level["usd"],
-                json!({"n": 1, "under_p50": 0.0, "under_p90": 1.0}),
+                json!({"n": 1, "under_p50": 0.0, "under_p90": 1.0, "without_p90": 0}),
                 "{calibration}"
             );
             assert_eq!(
                 level["tokens"],
-                json!({"n": 1, "under_p50": 0.0, "under_p90": 1.0}),
+                json!({"n": 1, "under_p50": 0.0, "under_p90": 1.0, "without_p90": 0}),
                 "{calibration}"
             );
 
@@ -1898,12 +1898,12 @@ fn schedulable_subset_scores_without_baseline_substitution_or_unforecastable_dra
             );
             assert_eq!(
                 level["schedulable_subset"]["time_to_drain_hours"],
-                json!({"n": 1, "under_p50": 1.0, "under_p90": 1.0}),
+                json!({"n": 1, "under_p50": 1.0, "under_p90": 1.0, "without_p90": 0}),
                 "baseline subset must not fill adjusted subset: {level}"
             );
             assert_eq!(
                 level["pre_regression_baseline_schedulable_subset"]["time_to_drain_hours"],
-                json!({"n": 1, "under_p50": 0.0, "under_p90": 0.0}),
+                json!({"n": 1, "under_p50": 0.0, "under_p90": 0.0, "without_p90": 0}),
                 "{level}"
             );
             assert_eq!(level["subset_settled"], 2);
@@ -2035,6 +2035,147 @@ fn unscorable_snapshots_expose_count_and_reason_without_awaiting_settlement() {
                 assert_eq!(row["scored_whole"], false, "{row}");
                 assert_eq!(row["scored_subset"], false, "{row}");
             }
+        },
+    );
+}
+
+#[test]
+fn p50_only_subset_snapshots_score_the_p50_and_count_the_missing_p90() {
+    isolated(
+        "backlog_outcomes::p50_only_subset_snapshots_score_the_p50_and_count_the_missing_p90",
+        || {
+            let fixture = Fixture::new();
+            let version = forecast(&fixture)["model_version"].as_u64().unwrap() as u32;
+            let now = Utc::now();
+            let at = now - Duration::days(100);
+            let delivered = dated_task(
+                &fixture,
+                TaskStatus::Done,
+                &[
+                    (at, TaskStatus::InProgress),
+                    (at + Duration::hours(2), TaskStatus::Done),
+                ],
+            );
+            invocation_model(
+                &fixture,
+                &delivered,
+                at + Duration::hours(2),
+                1,
+                1.0,
+                "claude-opus-4-7",
+            );
+            let open = |title: &str, status| {
+                task::add_task(
+                    &fixture.runtime,
+                    TaskAddParams {
+                        title: title.into(),
+                        complexity: TaskComplexity::Medium,
+                        status: Some(status),
+                        ..Default::default()
+                    },
+                )
+                .unwrap()
+                .id
+                .to_string()
+            };
+            let held = open("Held out of the drain", TaskStatus::Backlog);
+            let waiting = open("Still waiting", TaskStatus::Backlog);
+            let someday = open("Someday", TaskStatus::Someday);
+            let unknown = json!({"p50": null, "p90": null});
+            let store = |when, subset_p50: Option<f64>, tasks: Value| {
+                let subset_tasks = tasks.as_array().unwrap().len() - 1;
+                let mut result = json!({
+                    "time_to_drain_hours": unknown, "tokens": unknown, "usd": unknown,
+                    "schedulable_subset": {
+                        "tasks": subset_tasks, "of": subset_tasks + 1,
+                        "time_to_drain_hours": {"p50": subset_p50, "p90": null},
+                        "tokens": unknown, "usd": unknown,
+                    },
+                });
+                // Both baseline quantiles would be missed, so borrowing them
+                // for the adjusted p90 would show in its rate.
+                if subset_p50.is_some() {
+                    result["pre_regression_baseline"] = json!({
+                        "schedulable_subset": {
+                            "tasks": subset_tasks, "of": subset_tasks + 1,
+                            "time_to_drain_hours": {"p50": 0.5, "p90": 1.5},
+                            "tokens": unknown, "usd": unknown,
+                        },
+                    });
+                }
+                assert!(
+                    record_backlog_forecast(
+                        fixture.runtime.stored(),
+                        StoredBacklogForecast {
+                            workspace_id: String::new(),
+                            forecast_at: when,
+                            model_version: version,
+                            inputs_json: "{}".into(),
+                            result_json: result.to_string(),
+                            tasks_json: tasks.to_string(),
+                        },
+                        Duration::minutes(1),
+                    )
+                    .unwrap()
+                );
+            };
+            let outside = json!(
+                {"id": someday, "complexity": "medium", "unforecastable": "someday", "forecast": {}}
+            );
+            let with_held = json!([
+                {"id": delivered, "complexity": "medium", "forecast": {}},
+                {"id": held, "complexity": "medium", "drain_hold": "no_drain", "forecast": {}},
+                outside,
+            ]);
+            // Oldest first so the hourly throttle admits each snapshot:
+            // neither quantile, a missed p50, a met p50, and a young snapshot
+            // whose open task is already past its p50.
+            store(at - Duration::hours(2), None, with_held.clone());
+            store(at - Duration::hours(1), Some(1.0), with_held.clone());
+            store(at, Some(4.0), with_held);
+            store(
+                now - Duration::days(1),
+                Some(0.5),
+                json!([
+                    {"id": waiting, "complexity": "medium", "forecast": {}},
+                    outside,
+                ]),
+            );
+
+            let body = forecast(&fixture);
+            let calibration = &body["calibration"];
+            let level = &calibration["forecast_level"];
+            // The met and missed p50s settle; the young snapshot adds nothing.
+            assert_eq!(
+                level["schedulable_subset"]["time_to_drain_hours"],
+                json!({"n": 2, "under_p50": 0.5, "under_p90": null, "without_p90": 2}),
+                "{level}"
+            );
+            assert_eq!(level["subset_settled"], 2, "{level}");
+            assert_eq!(level["subset_not_drained"], 0, "{level}");
+            assert_eq!(
+                level["pre_regression_baseline_schedulable_subset"]["time_to_drain_hours"],
+                json!({"n": 2, "under_p50": 0.0, "under_p90": 0.0, "without_p90": 0}),
+                "{level}"
+            );
+            assert_eq!(
+                calibration["unscorable_reasons"],
+                json!({"no_schedulable_quantiles": 1}),
+                "{calibration}"
+            );
+
+            let rows = calibration["forecasts"].as_array().unwrap();
+            let young = &rows[0];
+            assert_eq!(young["provisional"], true, "{young}");
+            assert_eq!(young["scored_subset"], false, "{young}");
+            assert!(young["subset_actual"].is_null(), "{young}");
+            for row in &rows[..3] {
+                let series = row["scorable_series"].as_array().unwrap();
+                assert!(series.contains(&json!("schedulable_subset")), "{row}");
+                assert!(row["unscorable_reason"].is_null(), "{row}");
+            }
+            assert_eq!(rows[3]["scorable_series"], json!([]), "{body}");
+            assert_eq!(rows[3]["unscorable_reason"], "no_schedulable_quantiles");
         },
     );
 }

@@ -10,21 +10,20 @@ use super::mutation::record_completion_mutation;
 use super::poll::state::{DriveScope, WaitBudget};
 use crate::context::{HostEnvironment, Recovery, ReviewGate, RunLifecycle, VcsEnvironment};
 use crate::executor::automation::vcs::candidate::{
-    Repair, push_batch_changes, remote_branch_sha, require_clean_checkout,
+    BaseMerge, Repair, push_batch_changes, refreshed_base_tip, remote_branch_sha,
+    require_clean_checkout,
 };
 use crate::executor::automation::vcs::checks::BaseTipOutcome;
 use crate::executor::automation::vcs::delivery::auto_fix::{
     AutoFix, hold_auto_fix_stop, record_landed_repair, record_published_repair,
     reserve_base_refresh, stopped,
 };
-use crate::executor::automation::vcs::git::commit_sha;
-use crate::executor::automation::vcs::git::{
-    base_sync_mode_from_input, git_output, git_run, git_success, is_ancestor,
-    resolve_worktree_start_point,
-};
+use crate::executor::automation::vcs::delivery::complete::observation::Observation;
 use crate::executor::automation::vcs::pr::DeliveryPin;
-use crate::executor::automation::vcs::pr::answer::{
-    PullRequestStatus, read_pr_status, read_pr_status_before,
+use crate::executor::automation::vcs::pr::StatusQuery;
+use crate::executor::automation::vcs::pr::answer::PullRequestStatus;
+use crate::executor::automation::vcs::worktree::{
+    commit_at, commit_tree, commit_with_parents, head_commit, is_contained_in,
 };
 
 /// The pinned identities and refs for one base refresh.
@@ -80,28 +79,15 @@ fn verify_refresh(
     merged_tree: &str,
 ) -> Result<(), OrbitError> {
     let workspace = Path::new(refresh.workspace_path);
-    let parents = git_output(
-        env,
-        workspace,
-        &["rev-list", "--parents", "-n", "1", refreshed_head],
-    )
-    .map_err(|error| stopped(refresh.pr_number, &error.to_string()))?;
-    let mut commits = parents.split_whitespace();
-    if commits.next() != Some(refreshed_head)
-        || commits.next() != Some(refresh.previous_head)
-        || commits.next() != Some(refresh.base_head)
-        || commits.next().is_some()
-    {
+    let commits = commit_with_parents(env, workspace, refreshed_head)
+        .map_err(|error| stopped(refresh.pr_number, &error.to_string()))?;
+    if commits != [refreshed_head, refresh.previous_head, refresh.base_head] {
         return Err(stopped(
             refresh.pr_number,
             "the refreshed head does not merge the diagnosed base",
         ));
     }
-    let tree = git_output(
-        env,
-        workspace,
-        &["rev-parse", &format!("{refreshed_head}^{{tree}}")],
-    )?;
+    let tree = commit_tree(env, workspace, refreshed_head)?;
     if tree != merged_tree {
         return Err(stopped(
             refresh.pr_number,
@@ -123,7 +109,7 @@ where
     H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + ?Sized,
 {
     let workspace = Path::new(refresh.workspace_path);
-    if commit_sha(env, workspace, refresh.base_ref)? != refresh.base_head {
+    if commit_at(env, workspace, refresh.base_ref)? != refresh.base_head {
         return Err(hold_auto_fix_stop(
             stopped(
                 refresh.pr_number,
@@ -161,57 +147,30 @@ where
         refresh.previous_head,
         "the candidate checkout",
     )?;
-    if is_ancestor(env, workspace, refresh.base_head, refresh.previous_head)? {
+    if is_contained_in(env, workspace, refresh.base_head, refresh.previous_head)? {
         return Ok(BaseRefresh::AlreadyUpToDate);
     }
-    let merge = git_run(
+    let merge = BaseMerge {
         env,
-        workspace,
-        &[
-            "merge-tree",
-            "--write-tree",
-            "--name-only",
-            "-z",
-            "--no-messages",
-            refresh.previous_head,
-            refresh.base_head,
-        ],
-    )
-    .map_err(|error| stopped(refresh.pr_number, &error.to_string()))?;
-    if !merge.success {
-        if merge.exit_code == Some(1) {
-            return Ok(BaseRefresh::Conflicting);
-        }
-        return Err(stopped(
-            refresh.pr_number,
-            &format!("cannot check the base merge: {}", merge.stderr),
-        ));
-    }
-    let tree = merge.stdout.split('\0').next().unwrap_or_default().trim();
+        checkout: workspace,
+        head: refresh.previous_head,
+        base: refresh.base_head,
+    };
+    let Some(tree) = merge
+        .check()
+        .map_err(|error| stopped(refresh.pr_number, &error.to_string()))?
+    else {
+        return Ok(BaseRefresh::Conflicting);
+    };
     record_completion_mutation(host, input, "base_refresh_merge")?;
-    let merged = git_run(
-        env,
-        workspace,
-        &["merge", "--no-ff", "--no-edit", refresh.base_head],
-    )
-    .map_err(|error| stopped(refresh.pr_number, &error.to_string()))?;
-    if !merged.success {
-        if merged.exit_code == Some(1) {
-            git_success(env, workspace, &["merge", "--abort"]).map_err(|error| {
-                stopped(
-                    refresh.pr_number,
-                    &format!("cannot abort the conflicted base merge: {error}"),
-                )
-            })?;
-            return Ok(BaseRefresh::Conflicting);
-        }
-        return Err(stopped(
-            refresh.pr_number,
-            &format!("cannot merge the diagnosed base: {}", merged.stderr),
-        ));
+    if !merge
+        .apply()
+        .map_err(|error| stopped(refresh.pr_number, &error.to_string()))?
+    {
+        return Ok(BaseRefresh::Conflicting);
     }
-    let refreshed_head = git_output(env, workspace, &["rev-parse", "HEAD"])?;
-    verify_refresh(env, refresh, &refreshed_head, tree)?;
+    let refreshed_head = head_commit(env, workspace)?;
+    verify_refresh(env, refresh, &refreshed_head, &tree)?;
     validate_refreshed_candidate(host, env, input, refresh, &refreshed_head)?;
     Ok(BaseRefresh::Validated(refreshed_head))
 }
@@ -219,6 +178,7 @@ where
 /// Publish the exact validated merge after rechecking the PR and its base.
 fn publish_refreshed_candidate<H>(
     host: &H,
+    observation: &Observation<'_>,
     env: &dyn VcsEnvironment,
     input: &Value,
     refresh: &RefreshContext<'_>,
@@ -233,10 +193,12 @@ where
         .pr_number
         .parse::<u64>()
         .map_err(|_| stopped(refresh.pr_number, "invalid pull request number"))?;
-    let status = match deadline_ms {
-        Some(deadline) => read_pr_status_before(host, workspace, refresh.pr_number, deadline),
-        None => read_pr_status(host, workspace, refresh.pr_number),
-    }?;
+    let status = observation.pull_requests.status(StatusQuery {
+        workspace,
+        number: refresh.pr_number,
+        deadline_ms,
+        final_pass: false,
+    })?;
     if status.state.as_deref() != Some("OPEN") || status.number != Some(number) {
         return Err(stopped(
             refresh.pr_number,
@@ -306,18 +268,8 @@ where
     let base_branch = evidence.branch();
     let workspace = scope.workspace();
     let env = host.run_settings().execution.delivery.clone();
-    let base_ref = resolve_worktree_start_point(
-        &env,
-        workspace,
-        base_branch,
-        base_sync_mode_from_input(input)?,
-    )?;
-    let observed_base = git_output(
-        &env,
-        workspace,
-        &["rev-parse", "--verify", &format!("{base_ref}^{{commit}}")],
-    )?;
-    if observed_base != expected_base {
+    let base = refreshed_base_tip(&env, workspace, input, base_branch)?;
+    if base.commit != expected_base {
         return Err(hold_auto_fix_stop(
             stopped(
                 pr_number,
@@ -331,7 +283,7 @@ where
         pr_number,
         source_branch: &candidate.source_branch,
         base_branch,
-        base_ref: &base_ref,
+        base_ref: &base.reference,
         previous_head: from,
         base_head: expected_base,
     };
@@ -345,6 +297,7 @@ where
     }
     publish_refreshed_candidate(
         host,
+        scope.observation,
         &env,
         input,
         &refresh,

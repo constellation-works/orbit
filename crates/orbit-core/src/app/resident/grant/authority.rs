@@ -1,8 +1,10 @@
 //! Granting, narrowing, workspace validation and authority history.
 
 use chrono::{DateTime, Utc};
-use orbit_common::OrbitError;
-use orbit_types::task::{DecisionRequest, TaskArtifact, TaskHistoryEntry, TaskStatus};
+use orbit_common::{DecisionRefusalCode, OrbitError};
+use orbit_types::task::{
+    DecisionBinding, DecisionRequest, TaskArtifact, TaskHistoryEntry, TaskStatus,
+};
 use orbit_types::workflow::{
     RESIDENT_MANDATE_ARTIFACT, RESIDENT_TAG, RESIDENT_VIA_NARROWING, RESIDENT_VIA_OPERATOR,
     ResidentAuthority, ResidentAuthorityChange, ResidentAuthorityEntry, ResidentMandate,
@@ -348,4 +350,40 @@ fn dedup_workspaces(workspaces: &[String]) -> Vec<String> {
 
 pub(super) fn invalid(message: impl Into<String>) -> OrbitError {
     OrbitError::InvalidInput(message.into())
+}
+
+/// The refusal for an answer that cannot apply to its request as it stands.
+/// Nothing is applied and the request stays open.
+pub(in crate::app::resident) fn not_applicable(why: String) -> OrbitError {
+    OrbitError::decision_refused(
+        DecisionRefusalCode::AnswerNotApplicable,
+        format!("{why}; nothing was applied and the request stays open"),
+    )
+}
+
+/// Refuse a `resident_authority` answer unless its request is bound to the
+/// authority revision just read. `subject` names what changed in the
+/// superseded refusal: `the authority` for a mandate, `resident.default_rights`
+/// for the default-rights grant.
+pub(in crate::app::resident) fn ensure_request_bound_to_authority(
+    request: &DecisionRequest,
+    authority: &ResidentAuthority,
+    subject: &str,
+) -> Result<(), OrbitError> {
+    let DecisionBinding::ResidentAuthority { revision } = request.binding else {
+        return Err(not_applicable(format!(
+            "decision request `{}` is not bound to an authority revision",
+            request.id
+        )));
+    };
+    if revision != authority.revision {
+        return Err(OrbitError::decision_refused(
+            DecisionRefusalCode::RequestSuperseded,
+            format!(
+                "{subject} changed since decision request `{}` was raised; nothing was applied",
+                request.id
+            ),
+        ));
+    }
+    Ok(())
 }

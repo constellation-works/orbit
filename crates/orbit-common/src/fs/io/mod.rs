@@ -15,6 +15,7 @@
 //! `orbit-common`.
 
 mod atomic;
+mod beneath;
 mod lock;
 mod private;
 
@@ -24,6 +25,8 @@ pub use super::file_lock::{
     acquire_exclusive_file_lock_with_report_scope, hold_step, probe_file_lock,
     read_file_lock_holder, try_acquire_exclusive_file_lock,
 };
+pub use crate::error::is_readonly_or_access_error;
+pub(crate) use crate::error::write_access_error_message;
 pub(crate) use atomic::DURABLE_SYNC_HOLDS;
 pub use atomic::{
     RELAXED_DURABILITY_ENV, StagedTextFile, atomic_write_bytes, atomic_write_private_bytes,
@@ -34,6 +37,8 @@ pub use atomic::{
     sync_file_data, sync_parent_dir, write_new_private_text, write_private_bytes_beneath,
     write_private_text_beneath, write_text_with_parent,
 };
+#[cfg(unix)]
+pub use beneath::open_read_only_beneath;
 pub use lock::{
     HeldFileLock, hold_exclusive_file_lock_options, try_with_exclusive_file_lock,
     with_exclusive_file_lock, with_exclusive_file_lock_options, with_shared_file_lock,
@@ -48,13 +53,12 @@ pub use private::fail_next_private_dir_mode;
 pub(crate) use private::set_private_file_permissions;
 pub use private::{
     PrivateDirError, PrivateFilePathRefusal, apply_no_follow_flags, create_private_dir,
-    create_private_dir_all, create_private_dir_chain, is_readonly_or_access_error,
-    open_read_only_no_follow, private_file_path_refusal,
+    create_private_dir_all, create_private_dir_chain, open_read_only_no_follow,
+    private_file_path_refusal,
 };
 pub(crate) use private::{
     append_private_file, create_new_private_file, open_private_file,
     open_read_only_no_follow_with_path, set_private_file_permissions_for_open_file,
-    write_access_error_message,
 };
 #[cfg(all(unix, feature = "sqlite"))]
 pub(crate) use private::{

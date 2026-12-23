@@ -10,14 +10,19 @@ mod summary;
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::protocol::tool_input::{parse_duration_seconds, parse_since_with};
+use orbit_common::security::redaction::redact_all;
+use orbit_store::contract::AuditOwnerResolved;
 use orbit_store::contract::FailureIncidentQuery;
+use orbit_store::migrate::compiled_compatibility;
 use orbit_types::telemetry::incident::FailureIncidentReport;
 use orbit_types::telemetry::{AuditEvent, AuditStats};
+use orbit_types::telemetry::{AuditOwnerFinding, AuditOwnerResolution};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use super::exec::{self, App, Operation};
 use crate::Core;
+use crate::runtime::Stored;
 
 pub use denial::{DenialKind, DenialsReport};
 pub use event::{
@@ -26,8 +31,11 @@ pub use event::{
 };
 pub use summary::{AuditSummary, AuditToolDuration};
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.
+pub use orbit_runtime::audit::reservation::{
+    AuditReservationState, AuditStepOutcome, HeldAuditCall, HeldAuditReservation,
+};
 pub use orbit_runtime::context::ActorIdentity;
-pub use orbit_store::contract::V2AuditEventFilter;
+pub use orbit_store::contract::{AuditStep, CallerReport, V2AuditEventFilter};
 pub use orbit_store::{
     AuditToolAggregate, AuditToolModelAggregate, InvocationInsertParams, InvocationQuery,
     InvocationRecord,
@@ -44,6 +52,9 @@ pub use event::{
     list_audit_events_filtered, list_audit_events_with_kind,
 };
 
+/// The longest owner's note an audit row keeps.
+const OWNER_NOTE_MAX_BYTES: usize = 2000;
+
 /// One audit or process-log command.
 pub enum Command {
     /// List audit events for CLI or HTTP pagination.
@@ -52,6 +63,16 @@ pub enum Command {
         columns: Box<AuditListingColumns>,
         /// Surface-specific pagination and post-filter profile.
         profile: AuditListingProfile,
+    },
+    /// List the reports a run's caller made of calls that ran in the caller,
+    /// newest first. They are kept apart from the audit events.
+    ListReports {
+        /// Optional lower timestamp cutoff.
+        since: Option<DateTime<Utc>>,
+        /// Optional canonical tool filter.
+        tool: Option<String>,
+        /// Maximum reports returned.
+        limit: usize,
     },
     /// Show one audit event.
     Show {
@@ -80,6 +101,18 @@ pub enum Command {
         older_than: String,
         /// Whether `--confirm` was passed (also gates command authorization).
         confirm: bool,
+    },
+    /// Settle a mutating call with what the owner found it did: an
+    /// unresolved call's one final row is written as the owner's finding,
+    /// never as an outcome Orbit observed, and a completed call whose effect
+    /// has no receipt gets the finding on its row. Operator only.
+    Resolve {
+        /// The call's audit execution id, as its held reservation shows it.
+        execution_id: String,
+        /// What the owner found the call did.
+        finding: AuditOwnerFinding,
+        /// What the owner checked. Required; redacted before it is stored.
+        note: String,
     },
     /// Compute the dashboard audit summary read model.
     Summary {
@@ -142,6 +175,8 @@ impl LogTailSession {
 pub enum Outcome {
     /// One page of audit events.
     Listed(AuditListingPage),
+    /// Caller reports, newest first.
+    ReportsListed(Vec<CallerReport>),
     /// One audit event.
     Shown(Box<AuditEvent>),
     /// Exported audit events.
@@ -152,9 +187,25 @@ pub enum Outcome {
         stats: AuditStats,
         /// Canonical capability/policy denial counts.
         policy_denials: AuditPolicyDenialStats,
+        /// Mutating calls whose audit reservation is still held, oldest
+        /// first: still running, or unresolved. Not narrowed by the window.
+        reservations: Vec<HeldAuditReservation>,
+        /// Calls that completed while a step of theirs has no receipt,
+        /// oldest first. Not narrowed by the window.
+        held_calls: Vec<HeldAuditCall>,
     },
     /// Count of pruned audit rows.
     Pruned(usize),
+    /// A call settled with the owner's finding.
+    Resolved {
+        /// The call's audit execution id.
+        execution_id: String,
+        /// The finding its final row carries.
+        finding: AuditOwnerFinding,
+        /// Whether this command wrote that row, or found the call already
+        /// settled with the same finding and changed nothing.
+        written: bool,
+    },
     /// Dashboard audit summary read model.
     Summary(Box<AuditSummary>),
     /// Dashboard denials read model.
@@ -184,7 +235,9 @@ impl App for AuditApp {
             // `orbit audit` emits no command-level invocation row (it would
             // audit reads of the audit log); authorization refusals still
             // write their own decision row.
-            Command::List { .. } => Operation::command("audit", "list").without_invocation_audit(),
+            Command::List { .. } | Command::ListReports { .. } => {
+                Operation::command("audit", "list").without_invocation_audit()
+            }
             Command::Show { .. } => Operation::command("audit", "show").without_invocation_audit(),
             Command::Export { .. } => {
                 Operation::command("audit", "export").without_invocation_audit()
@@ -198,6 +251,10 @@ impl App for AuditApp {
             Command::Prune { confirm: false, .. } => Operation::command("audit", "prune")
                 .without_command_row()
                 .without_invocation_audit(),
+            // Settling a call is an operator's act on the record, so it keeps
+            // its own invocation row naming who settled it.
+            Command::Resolve { execution_id, .. } => Operation::command("audit", "resolve")
+                .target(Some("audit_execution"), Some(execution_id.clone())),
             Command::Summary { .. } => {
                 Operation::command("audit", "summary").without_invocation_audit()
             }
@@ -219,33 +276,35 @@ impl App for AuditApp {
                 profile,
             } => {
                 columns.tool_name = normalize_tool_filter(columns.tool_name);
-                Outcome::Listed(event::audit_listing_page(
-                    core.stored()?,
-                    *columns,
-                    profile,
-                )?)
+                Outcome::Listed(report_read(core.stored()?, |rt| {
+                    event::audit_listing_page(rt, *columns, profile)
+                })?)
             }
-            Command::Show { id } => {
-                Outcome::Shown(Box::new(event::show_audit_event(core.stored()?, id)?))
+            Command::ListReports { since, tool, limit } => {
+                Outcome::ReportsListed(report_read(core.stored()?, |rt| {
+                    event::list_caller_reports(rt, since, normalize_tool_filter(tool), limit)
+                })?)
             }
-            Command::Export { since, tool } => Outcome::Exported(event::export_audit_events(
-                core.stored()?,
-                since,
-                normalize_tool_filter(tool),
-            )?),
-            Command::Stats { since, tool } => {
+            Command::Show { id } => Outcome::Shown(Box::new(report_read(core.stored()?, |rt| {
+                event::show_audit_event(rt, id)
+            })?)),
+            Command::Export { since, tool } => {
+                Outcome::Exported(report_read(core.stored()?, |rt| {
+                    event::export_audit_events(rt, since, normalize_tool_filter(tool))
+                })?)
+            }
+            Command::Stats { since, tool } => report_read(core.stored()?, |rt| {
                 let tool = normalize_tool_filter(tool);
-                let stats = event::audit_event_stats(core.stored()?, since, tool.clone())?;
-                let policy_denials = event::audit_policy_denial_stats_for_tool(
-                    core.stored()?,
-                    since.as_ref(),
-                    tool.as_deref(),
-                )?;
-                Outcome::Stats {
+                let stats = event::audit_event_stats(rt, since, tool.clone())?;
+                let policy_denials =
+                    event::audit_policy_denial_stats_for_tool(rt, since.as_ref(), tool.as_deref())?;
+                Ok(Outcome::Stats {
                     stats,
                     policy_denials,
-                }
-            }
+                    reservations: rt.held_audit_reservations()?,
+                    held_calls: rt.calls_held_by_unknown_steps()?,
+                })
+            })?,
             Command::Prune {
                 older_than,
                 confirm,
@@ -261,6 +320,22 @@ impl App for AuditApp {
                     ));
                 }
                 Outcome::Pruned(event::prune_audit_events(core.stored()?, &cutoff)?)
+            }
+            Command::Resolve {
+                execution_id,
+                finding,
+                note,
+            } => {
+                let note = owner_note(&note)?;
+                let resolved = core.stored()?.resolve_audit_reservation_by_owner(
+                    &execution_id,
+                    &AuditOwnerResolution { finding, note },
+                )?;
+                Outcome::Resolved {
+                    execution_id,
+                    finding,
+                    written: resolved == AuditOwnerResolved::Resolved,
+                }
             }
             Command::Summary {
                 since,
@@ -292,6 +367,50 @@ impl App for AuditApp {
             Command::LogTail { .. } => unreachable!("log tail uses stream admission"),
         })
     }
+}
+
+/// Run the store read of an `orbit audit` report. A report leaves a pending
+/// host-store migration unapplied, so its query can name a table or column the
+/// store does not have yet: that failure is answered with the command that
+/// applies the migration, in place of the database's own error.
+fn report_read<T>(
+    rt: &Stored,
+    read: impl FnOnce(&Stored) -> Result<T, OrbitError>,
+) -> Result<T, OrbitError> {
+    read(rt).map_err(|error| {
+        let older_schema = matches!(error, OrbitError::Store(_))
+            && rt
+                .sqlite_store()
+                .and_then(|store| store.schema_version())
+                .is_ok_and(|version| version < compiled_compatibility().store_schema.version);
+        if older_schema {
+            OrbitError::StoreWritableOpenOwed(
+                "this report cannot read the host store until it is migrated; \
+                 run `orbit migrate --confirm`, then retry"
+                    .to_string(),
+            )
+        } else {
+            error
+        }
+    })
+}
+
+/// The owner's note as its row stores it: trimmed, redacted, required and
+/// bounded.
+fn owner_note(note: &str) -> Result<String, OrbitError> {
+    let note = crate::redact_sensitive_env_text(&redact_all(note.trim()));
+    if note.is_empty() {
+        return Err(OrbitError::InvalidInput(
+            "say what you checked: --note is required to resolve a call".to_string(),
+        ));
+    }
+    if note.len() > OWNER_NOTE_MAX_BYTES {
+        return Err(OrbitError::InvalidInput(format!(
+            "the note is {} bytes; keep it to {OWNER_NOTE_MAX_BYTES}",
+            note.len()
+        )));
+    }
+    Ok(note)
 }
 
 /// Authorize, audit and run one audit command.

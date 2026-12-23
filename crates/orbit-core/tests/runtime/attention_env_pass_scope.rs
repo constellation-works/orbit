@@ -58,6 +58,10 @@ impl Host for ServiceHost {
         self.0.routine_statuses(env, global_root)
     }
 
+    fn store_opener(&self) -> orbit_core::app::routine::StoreOpener {
+        self.0.store_opener()
+    }
+
     fn crew_source_environment_warnings(
         &self,
         _global_root: &Path,

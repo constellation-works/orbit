@@ -9,10 +9,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::core::Core;
+use super::runtime::LayoutScope;
 use crate::ActorIdentity;
 use crate::adapter::tool_execution::execute_owner_coordination;
 use crate::app::exec::{Caller, Session};
 use crate::app::routine::DiscoveredWorkspaces;
+#[cfg(unix)]
+use crate::runtime::plugin::report_audit_row;
 use crate::runtime::run_input::managed_run_context_from_env;
 use crate::runtime::workspace::catalog::WorkspaceCatalog;
 use crate::runtime::{
@@ -61,7 +64,14 @@ impl Opening {
         task_prefix: Option<&str>,
     ) -> Result<Self, OrbitError> {
         super::runtime::bootstrap(env, &roots)?;
-        super::runtime::prepare(env, &roots, binding, StateAccess::Write, task_prefix)
+        super::runtime::prepare(
+            env,
+            &roots,
+            binding,
+            StateAccess::Write,
+            task_prefix,
+            LayoutScope::Workspace,
+        )
     }
 
     pub fn initialize_read_only(
@@ -69,15 +79,71 @@ impl Opening {
         roots: OrbitRuntimeRoots,
         binding: Option<WorkspaceRuntimeBinding>,
     ) -> Result<Self, OrbitError> {
-        super::runtime::prepare(env, &roots, binding, StateAccess::ReadOnly, None)
+        super::runtime::prepare(
+            env,
+            &roots,
+            binding,
+            StateAccess::ReadOnly,
+            None,
+            LayoutScope::Workspace,
+        )
     }
 
+    /// [`Self::initialize_read_only`] for a host read that selected no
+    /// checkout. Every runtime path stays at `global_root`, and no workspace
+    /// layout is admitted or upgraded there.
+    pub fn initialize_host_read_only(env: &Env, global_root: &Path) -> Result<Self, OrbitError> {
+        let roots = OrbitRuntimeRoots {
+            global_root: global_root.into(),
+            shared_root: global_root.into(),
+            local_root: global_root.into(),
+        };
+        super::runtime::prepare(
+            env,
+            &roots,
+            None,
+            StateAccess::ReadOnly,
+            None,
+            LayoutScope::Host,
+        )
+    }
+
+    /// [`Self::initialize_read_only`] for a report: a pending layout,
+    /// task-registry or host-store migration stays pending, the open is
+    /// write-free, and the core carries the warning that names it.
+    pub fn initialize_report(
+        env: &Env,
+        roots: OrbitRuntimeRoots,
+        binding: Option<WorkspaceRuntimeBinding>,
+    ) -> Result<Self, OrbitError> {
+        let pending = super::runtime::pending_migration(&roots);
+        let access = if pending.is_some() {
+            StateAccess::WriteFree
+        } else {
+            StateAccess::ReadOnly
+        };
+        let opening =
+            super::runtime::prepare(env, &roots, binding, access, None, LayoutScope::Workspace)?;
+        Ok(opening.map(|base| base.with_pending_migration_warning(pending)))
+    }
+
+    /// A write-free open for an inspection report, whose core carries the
+    /// warning that names a pending migration.
     pub fn initialize_observational(
         env: &Env,
         roots: OrbitRuntimeRoots,
         binding: Option<WorkspaceRuntimeBinding>,
     ) -> Result<Self, OrbitError> {
-        super::runtime::prepare(env, &roots, binding, StateAccess::WriteFree, None)
+        let pending = super::runtime::pending_migration(&roots);
+        let opening = super::runtime::prepare(
+            env,
+            &roots,
+            binding,
+            StateAccess::WriteFree,
+            None,
+            LayoutScope::Workspace,
+        )?;
+        Ok(opening.map(|base| base.with_pending_migration_warning(pending)))
     }
 
     pub fn unbound(
@@ -85,7 +151,14 @@ impl Opening {
         roots: &OrbitRuntimeRoots,
         task_prefix: Option<&str>,
     ) -> Result<Self, OrbitError> {
-        super::runtime::prepare(env, roots, None, StateAccess::Write, task_prefix)
+        super::runtime::prepare(
+            env,
+            roots,
+            None,
+            StateAccess::Write,
+            task_prefix,
+            LayoutScope::Workspace,
+        )
     }
 
     pub fn bound(
@@ -94,7 +167,14 @@ impl Opening {
         binding: WorkspaceRuntimeBinding,
         task_prefix: Option<&str>,
     ) -> Result<Self, OrbitError> {
-        super::runtime::prepare(env, roots, Some(binding), StateAccess::Write, task_prefix)
+        super::runtime::prepare(
+            env,
+            roots,
+            Some(binding),
+            StateAccess::Write,
+            task_prefix,
+            LayoutScope::Workspace,
+        )
     }
 
     pub fn bound_read_only(
@@ -102,7 +182,14 @@ impl Opening {
         roots: &OrbitRuntimeRoots,
         binding: WorkspaceRuntimeBinding,
     ) -> Result<Self, OrbitError> {
-        super::runtime::prepare(env, roots, Some(binding), StateAccess::ReadOnly, None)
+        super::runtime::prepare(
+            env,
+            roots,
+            Some(binding),
+            StateAccess::ReadOnly,
+            None,
+            LayoutScope::Workspace,
+        )
     }
 
     pub fn bound_observational(
@@ -310,6 +397,12 @@ impl Opening {
             self.layout.clone(),
         )?
         .with_automation_execution_location(self.location.clone());
+        // Where another process owns the stores, this one reports its audit
+        // rows to it.
+        #[cfg(unix)]
+        {
+            stored = stored.with_audit_row_reporter(report_audit_row);
+        }
         if let Some(catalog) = &self.catalog {
             stored = stored.with_workspace_catalog(catalog.clone());
         }

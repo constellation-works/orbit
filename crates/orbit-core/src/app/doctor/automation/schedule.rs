@@ -71,7 +71,7 @@ fn stale_routine_message(
         return Ok(None);
     }
     let report = host.routine_statuses(env, global_root)?;
-    let store = crate::composition::store_opener().open_read_only(&database)?;
+    let store = host.store_opener().open_read_only(&database)?;
     let now = chrono::Utc::now();
     let mut stale = Vec::new();
     for status in &report.statuses {

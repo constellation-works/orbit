@@ -16,8 +16,7 @@ use super::scope::{
 };
 use crate::app::notice::resident_cycle_mandate_of_run;
 use crate::app::resident::archive::refuse_archive_with_open_pull_request;
-use crate::app::resident::cycle::live_cycle_from_history;
-use crate::app::resident::due::cycle_grant;
+use crate::app::resident::cycle::live_run_grant;
 use crate::app::resident::resident_mandate_from_artifact;
 use crate::app::resident::shortfall::ACCEPT_SHORTFALL_FIELD;
 use crate::app::run::show_job_run_observed;
@@ -168,15 +167,12 @@ fn check_resident_cycle_grant_for(
     let ResidentCall { tool, input } = call;
     let task_id = resident_cycle_mandate_of_run(rt.stored(), run_id)?;
     let history = task::get_task_history(rt.stored(), &task_id)?;
-    let grant = live_cycle_from_history(&history)?
-        .filter(|live| live.run_id == run_id && live.expires_at > Utc::now())
-        .and_then(|live| cycle_grant(&history, &live.cycle))
-        .ok_or_else(|| {
-            refused(
-                "resident_cycle_stale",
-                "this run holds no live resident cycle; it may only read",
-            )
-        })?;
+    let grant = live_run_grant(&history, run_id, Utc::now())?.ok_or_else(|| {
+        refused(
+            "resident_cycle_stale",
+            "this run holds no live resident cycle; it may only read",
+        )
+    })?;
     let allowed =
         covered_workspaces_from_grant(rt.stored(), canonical_workspace_ids(rt.base())?, &grant);
     if cross_workspace {

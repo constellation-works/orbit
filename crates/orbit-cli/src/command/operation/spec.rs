@@ -18,16 +18,14 @@ use orbit_common::governance::operation::{Effect, OperationVerb};
 use orbit_common::governance::task::TaskVerb;
 use orbit_core::Core;
 use orbit_core::app::audit::ActorIdentity;
-use orbit_types::identity::{
-    normalize_agent_family_for_model, normalize_optional_attribution_label,
-};
 use serde_json::Value;
-use std::ffi::OsStr;
 use std::path::Path;
 
 use super::args::Invocation;
+use crate::command::tool::{ToolRunArgs, ToolRunBootstrap};
 use crate::command::{CommandOut, CommandOutput, Commands, ExecuteCore};
 use crate::entry::resolved::Resolved;
+use crate::plugin_cli::PluginGroupInvocation;
 
 pub use orbit_core::app::CommandMeta;
 
@@ -45,6 +43,10 @@ macro_rules! core_env_dispatch {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RuntimeNeed {
     Required,
+    /// Write under a writable generation pin, but open without stale-run
+    /// reconciliation: a command that stores its own record and promises to
+    /// leave every run as it was.
+    RequiredNoReconcile,
     /// An explicit tool input selector must bind before cwd-based bootstrap.
     SelectedWorkspace {
         selector: String,
@@ -53,6 +55,10 @@ pub enum RuntimeNeed {
     PipelineWorker,
     /// Read an existing workspace without stale-run reconciliation on open.
     ReadOnly,
+    /// A [`Self::ReadOnly`] report that must not migrate (STD-01 §R31): while
+    /// a layout, task-registry or host-store migration is pending it opens
+    /// write-free and names the command that applies it.
+    Report,
     /// Audit an existing workspace with a write-free open: no store or
     /// registry is created or migrated, and no layout upgraded, before the
     /// report runs (STD-01 §R31). A missing or outdated store fails the open
@@ -82,6 +88,25 @@ pub enum RuntimeNeed {
     UnusableToolInput {
         message: String,
     },
+}
+
+/// What a command may do when a run's broker address
+/// (`ORBIT_PLUGIN_BROKER`) is present: inside an agent's run, whose host owns
+/// the stores.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BesideRunBroker {
+    /// Refused, unless every root it would open is an explicit root that
+    /// shares nothing with the run's. `tool` names the tool call that does the
+    /// same through the broker, when one exists. The default, so a command
+    /// nobody classified is refused.
+    Refused { tool: Option<String> },
+    /// Refused whatever root it names: it changes host state outside any
+    /// Orbit root.
+    RefusedOnHost,
+    /// Only reads.
+    Reads,
+    /// Ends in a tool call the run's broker carries to the host.
+    Forwards,
 }
 
 pub struct DispatchContext<'a> {
@@ -188,6 +213,10 @@ pub struct CommandOperation {
     /// opts in here; the default is refusal, which is what keeps a newly
     /// added command closed rather than silently open.
     pub plugin_callback_entry_point: bool,
+    /// What this invocation may do beside a run's broker. An arm opts in to
+    /// [`BesideRunBroker::Reads`] or [`BesideRunBroker::Forwards`]; the
+    /// default refuses.
+    pub beside_run_broker: BesideRunBroker,
 }
 
 impl CommandOperation {
@@ -215,12 +244,28 @@ impl CommandOperation {
             json_error_preference,
             dispatch,
             plugin_callback_entry_point: false,
+            beside_run_broker: BesideRunBroker::Refused { tool: None },
         }
     }
 
     pub(super) fn with_task_owner_id(mut self, task_id: Option<String>) -> Self {
         self.task_owner_id = task_id;
         self
+    }
+
+    /// Declare what this invocation may do beside a run's broker.
+    pub(super) fn beside_run_broker(mut self, beside: BesideRunBroker) -> Self {
+        self.beside_run_broker = beside;
+        self
+    }
+
+    /// [`BesideRunBroker::Reads`] when `reads`, otherwise the default refusal.
+    pub(super) fn reads_when(self, reads: bool) -> Self {
+        if reads {
+            self.beside_run_broker(BesideRunBroker::Reads)
+        } else {
+            self
+        }
     }
 
     /// Mark this invocation as a path a plugin backend may use.
@@ -313,9 +358,14 @@ pub(super) fn registry_operation<V: OperationVerb>(
     dispatch: CommandDispatch,
 ) -> CommandOperation {
     let noun = V::noun();
-    let runtime_need = match invocation.spec.effect {
-        Effect::Read => RuntimeNeed::ReadOnly,
-        Effect::Write => RuntimeNeed::Required,
+    let (runtime_need, beside_run_broker) = match invocation.spec.effect {
+        Effect::Read => (RuntimeNeed::ReadOnly, BesideRunBroker::Reads),
+        Effect::Write => (
+            RuntimeNeed::Required,
+            BesideRunBroker::Refused {
+                tool: Some(invocation.spec.tool_name.to_string()),
+            },
+        ),
     };
     CommandOperation::new(
         runtime_need,
@@ -328,6 +378,7 @@ pub(super) fn registry_operation<V: OperationVerb>(
         None,
         dispatch,
     )
+    .beside_run_broker(beside_run_broker)
 }
 
 /// The operation for a registry-derived task verb: [`registry_operation`],
@@ -347,13 +398,13 @@ pub(super) fn task_operation(
     match invocation.spec.verb {
         TaskVerb::Lint if invocation.input.get("restore_pruned") != Some(&Value::Bool(true)) => {
             operation.runtime_need = RuntimeNeed::ReadOnly;
-        }
-        TaskVerb::ArtifactGet => {
-            operation.runtime_need = RuntimeNeed::TaskOwner {
-                task_id: invocation.target_id().unwrap_or_default().to_string(),
-            };
+            operation.beside_run_broker = BesideRunBroker::Reads;
         }
         TaskVerb::LocksList | TaskVerb::LocksReserve => {
+            // Listing releases expired reservations, so it writes.
+            operation.beside_run_broker = BesideRunBroker::Refused {
+                tool: Some(invocation.spec.tool_name.to_string()),
+            };
             if let Some(meta) = &mut operation.audit_meta {
                 meta.target_type = None;
                 meta.target_id = None;
@@ -369,7 +420,8 @@ pub(super) fn task_operation(
                     .map(ToOwned::to_owned);
             }
         }
-        TaskVerb::ArtifactPut
+        TaskVerb::ArtifactGet
+        | TaskVerb::ArtifactPut
         | TaskVerb::Add
         | TaskVerb::Update
         | TaskVerb::Lint
@@ -601,7 +653,14 @@ pub(super) fn browser_kit_operation(
         )),
         None,
         dispatch_browser_kit,
-    );
+    )
+    .beside_run_broker(match &command.command {
+        BrowserKitSubcommand::Status(_) => BesideRunBroker::Reads,
+        // The kit is installed for the host user, outside any Orbit root.
+        BrowserKitSubcommand::Install(_)
+        | BrowserKitSubcommand::Verify(_)
+        | BrowserKitSubcommand::Remove(_) => BesideRunBroker::RefusedOnHost,
+    });
     // `status` only reports the kit; every other verb writes kit state.
     if matches!(command.command, BrowserKitSubcommand::Status(_)) {
         operation.generation_pin_read_only = true;
@@ -621,7 +680,7 @@ pub(super) fn tool_operation(
             Some(args.name.clone()),
             Some("tool".to_string()),
             Some(args.name.clone()),
-            tool_run_actor_role(args, env),
+            "admin".to_string(),
             Some(false),
         ),
         ToolSubcommand::List(_) => ("list", None, None, None, "admin".to_string(), None),
@@ -673,27 +732,25 @@ pub(super) fn tool_operation(
             "admin".to_string(),
             None,
         ),
+        ToolSubcommand::CallState(args) => (
+            "call-state",
+            None,
+            Some("call_key".to_string()),
+            args.key.clone(),
+            "admin".to_string(),
+            None,
+        ),
     };
     let runtime_need = match &command.command {
-        ToolSubcommand::Run(args) => match args.bootstrap_route(env) {
-            Ok(crate::command::tool::ToolRunBootstrap::SelectedWorkspace(selector)) => {
-                RuntimeNeed::SelectedWorkspace { selector }
-            }
-            Ok(crate::command::tool::ToolRunBootstrap::TaskOwner(task_id)) => {
-                RuntimeNeed::TaskOwner { task_id }
-            }
-            Ok(crate::command::tool::ToolRunBootstrap::CwdWorkspace)
-                if args.name == "orbit.attention" =>
-            {
-                RuntimeNeed::HostReadOnly
-            }
-            Ok(crate::command::tool::ToolRunBootstrap::CwdWorkspace) => RuntimeNeed::Required,
-            Err(error) => RuntimeNeed::UnusableToolInput {
-                message: unusable_tool_input_message(error),
-            },
-        },
-        ToolSubcommand::List(_) => RuntimeNeed::ReadOnly,
-        _ => RuntimeNeed::Required,
+        ToolSubcommand::Run(args) => tool_call_runtime_need(args, env),
+        ToolSubcommand::List(_)
+        | ToolSubcommand::Show(_)
+        | ToolSubcommand::Doctor(_)
+        | ToolSubcommand::CallState(_) => RuntimeNeed::Report,
+        ToolSubcommand::Add(_)
+        | ToolSubcommand::Remove(_)
+        | ToolSubcommand::Enable(_)
+        | ToolSubcommand::Disable(_) => RuntimeNeed::Required,
     };
     let mut operation = CommandOperation::new(
         runtime_need,
@@ -710,48 +767,103 @@ pub(super) fn tool_operation(
         json_output,
         core_env_dispatch!(Tool),
     )
-    .plugin_callback_entry_point(matches!(&command.command, ToolSubcommand::Run(_)));
+    .plugin_callback_entry_point(matches!(&command.command, ToolSubcommand::Run(_)))
+    .beside_run_broker(match &command.command {
+        ToolSubcommand::Run(_) => BesideRunBroker::Forwards,
+        ToolSubcommand::List(_)
+        | ToolSubcommand::Show(_)
+        | ToolSubcommand::Doctor(_)
+        | ToolSubcommand::CallState(_) => BesideRunBroker::Reads,
+        ToolSubcommand::Add(_)
+        | ToolSubcommand::Remove(_)
+        | ToolSubcommand::Enable(_)
+        | ToolSubcommand::Disable(_) => BesideRunBroker::Refused { tool: None },
+    });
     if let ToolSubcommand::Run(args) = &command.command {
-        operation.claimed_owner_tool = match orbit_types::tool::tool_family(&args.name) {
-            Some(_) => args.parsed_input().is_ok_and(|input| {
-                orbit_types::tool::is_claimed_owner_tool(orbit_types::tool::tool_operation_name(
-                    &args.name, &input,
-                ))
-            }),
-            None => orbit_types::tool::is_claimed_owner_tool(&args.name),
-        };
+        operation.claimed_owner_tool = is_claimed_owner_call(args);
     }
     operation
 }
 
-pub(super) fn tool_run_actor_role(args: &crate::command::tool::ToolRunArgs, env: &Env) -> String {
-    let input_model = tool_run_input_identity(args);
-    let env_agent = env
-        .orbit_agent_name()
-        .and_then(OsStr::to_str)
-        .filter(|value| !value.trim().is_empty())
-        .map(ToOwned::to_owned);
-    let env_model = env
-        .orbit_agent_model()
-        .and_then(OsStr::to_str)
-        .filter(|value| !value.trim().is_empty())
-        .map(ToOwned::to_owned);
-    let has_input_identity = input_model.is_some();
-    let has_flag_identity = args.agent.is_some() || args.model.is_some();
-    let (agent, model) = if has_input_identity {
-        (None, input_model)
-    } else if has_flag_identity {
-        (args.agent.clone(), args.model.clone())
+/// The operation for `orbit <ns> <verb>`, the plugin spelling of
+/// `orbit tool run <ns>.<verb>`: the same runtime need, audit row and dispatch.
+/// `--explain` only prints that equivalent command, so it opens no workspace
+/// and pins the generation read-only.
+pub(super) fn plugin_group_operation(
+    invocation: &PluginGroupInvocation,
+    env: &Env,
+) -> CommandOperation {
+    let args = &invocation.tool_run;
+    let runtime_need = if let Some(message) = &invocation.input_error {
+        RuntimeNeed::UnusableToolInput {
+            message: message.clone(),
+        }
+    } else if invocation.explain {
+        match args.parsed_input() {
+            Ok(_) => RuntimeNeed::Forbidden,
+            Err(error) => RuntimeNeed::UnusableToolInput {
+                message: unusable_tool_input_message(error),
+            },
+        }
     } else {
-        (env_agent, env_model)
+        tool_call_runtime_need(args, env)
     };
-    let agent = normalize_agent_family_for_model(agent.as_deref(), model.as_deref())
-        .ok()
-        .flatten()
-        .or(agent);
+    let mut operation = CommandOperation::new(
+        runtime_need,
+        Some(CommandMeta {
+            command: "tool".to_string(),
+            subcommand: Some("run".to_string()),
+            tool_name: Some(args.name.clone()),
+            target_type: Some("tool".to_string()),
+            target_id: Some(args.name.clone()),
+            role: "admin".to_string(),
+            arguments_json: None,
+            job_run_id: None,
+        }),
+        Some(false),
+        |command, context| match command {
+            Commands::PluginGroup(invocation) => {
+                invocation.execute(|args| args.execute_with_env(context.core()?, context.env))
+            }
+            _ => dispatch_mismatch("PluginGroup"),
+        },
+    )
+    .plugin_callback_entry_point(true)
+    // It runs `orbit tool run`'s dispatch, which forwards the call.
+    .beside_run_broker(BesideRunBroker::Forwards);
+    operation.generation_pin_read_only = invocation.explain;
+    if !invocation.explain {
+        operation.claimed_owner_tool = is_claimed_owner_call(args);
+    }
+    operation
+}
 
-    normalize_optional_attribution_label(model.as_deref().or(agent.as_deref()), model.as_deref())
-        .unwrap_or_else(|| "agent".to_string())
+/// The runtime one tool call needs, chosen from its input.
+fn tool_call_runtime_need(args: &ToolRunArgs, env: &Env) -> RuntimeNeed {
+    match args.bootstrap_route(env) {
+        Ok(ToolRunBootstrap::SelectedWorkspace(selector)) => {
+            RuntimeNeed::SelectedWorkspace { selector }
+        }
+        Ok(ToolRunBootstrap::TaskOwner(task_id)) => RuntimeNeed::TaskOwner { task_id },
+        Ok(ToolRunBootstrap::CwdWorkspace) if args.name == "orbit.attention" => {
+            RuntimeNeed::HostReadOnly
+        }
+        Ok(ToolRunBootstrap::CwdWorkspace) => RuntimeNeed::Required,
+        Err(error) => RuntimeNeed::UnusableToolInput {
+            message: unusable_tool_input_message(error),
+        },
+    }
+}
+
+fn is_claimed_owner_call(args: &ToolRunArgs) -> bool {
+    match orbit_types::tool::tool_family(&args.name) {
+        Some(_) => args.parsed_input().is_ok_and(|input| {
+            orbit_types::tool::is_claimed_owner_tool(orbit_types::tool::tool_operation_name(
+                &args.name, &input,
+            ))
+        }),
+        None => orbit_types::tool::is_claimed_owner_tool(&args.name),
+    }
 }
 
 fn unusable_tool_input_message(error: OrbitError) -> String {
@@ -759,17 +871,4 @@ fn unusable_tool_input_message(error: OrbitError) -> String {
         OrbitError::InvalidInput(message) => message,
         other => other.to_string(),
     }
-}
-
-fn tool_run_input_identity(args: &crate::command::tool::ToolRunArgs) -> Option<String> {
-    // Share `parsed_input`'s single read. A second `read_to_string` here would
-    // retry an unreadable `--input-file` while building the audit role.
-    let Ok(Value::Object(map)) = args.parsed_input() else {
-        return None;
-    };
-    map.get("model")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(ToOwned::to_owned)
 }

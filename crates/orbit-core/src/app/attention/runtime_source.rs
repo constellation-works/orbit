@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
+use super::run_memory::MEMORY_PRESSURE_CAUSE;
 use super::source::{
     AttentionCandidates, AttentionSourceContext, SharedOpenTasks, attention_reason, attention_task,
     workspace_degraded,
@@ -31,21 +32,21 @@ const RUNTIME_KINDS: [AttentionKind; 3] = [
     AttentionKind::ClaimStale,
 ];
 
-struct RuntimeAttention<'a> {
-    runtime: &'a Host,
-    workspace: &'a AttentionWorkspace,
-    host: &'a AttentionHost,
-    now: DateTime<Utc>,
-    tasks: BTreeMap<String, Task>,
+pub(super) struct RuntimeAttention<'a> {
+    pub(super) runtime: &'a Host,
+    pub(super) workspace: &'a AttentionWorkspace,
+    pub(super) host: &'a AttentionHost,
+    pub(super) now: DateTime<Utc>,
+    pub(super) tasks: BTreeMap<String, Task>,
     /// Run-referenced tasks outside the shared open slice whose registry
     /// status is terminal, so a failed run for a settled task stays
     /// suppressed as it was when this map held every task.
     terminal_tasks: BTreeSet<String>,
-    claims: Vec<ClaimInspection>,
+    pub(super) claims: Vec<ClaimInspection>,
 }
 
 impl RuntimeAttention<'_> {
-    fn item(
+    pub(super) fn item(
         &self,
         kind: AttentionKind,
         refs: Value,
@@ -83,7 +84,12 @@ impl RuntimeAttention<'_> {
         }
     }
 
-    fn finish(&self, mut item: AttentionItem, state: Value, high: bool) -> AttentionItem {
+    pub(super) fn finish(
+        &self,
+        mut item: AttentionItem,
+        state: Value,
+        high: bool,
+    ) -> AttentionItem {
         let aged = super::ATTENTION_AGE_BUMP_HOURS.iter().any(|hours| {
             item.age_seconds
                 .is_some_and(|age| age >= u64::from(*hours) * 3600)
@@ -376,7 +382,7 @@ impl RuntimeAttention<'_> {
                     AttentionKind::RunStuck
                         if matches!(run.state, JobRunState::Running | JobRunState::Pending) =>
                     {
-                        let since = run.started_at.unwrap_or(run.scheduled_at);
+                        let mut since = run.started_at.unwrap_or(run.scheduled_at);
                         let bound =
                             Duration::minutes(i64::from(super::ATTENTION_RUN_STUCK_AFTER_MINUTES));
                         let steps = self.recorded_steps(run);
@@ -410,6 +416,9 @@ impl RuntimeAttention<'_> {
                             && owner_liveness == RunOwnerLiveness::Stopped
                         {
                             "dead_owner"
+                        } else if let Some(stalled) = self.memory_stalled_since(&run.run_id)? {
+                            since = stalled;
+                            MEMORY_PRESSURE_CAUSE
                         } else {
                             let (deadline, last_progress) = self.run_stuck_bounds(run, &steps);
                             declared_deadline = deadline;
@@ -515,6 +524,9 @@ impl RuntimeAttention<'_> {
                 });
                 let reason = failure.map(str::to_owned).unwrap_or_else(|| match cause {
                     Some("dead_owner") => "Recorded run owner process is gone".into(),
+                    Some(MEMORY_PRESSURE_CAUSE) => {
+                        self.memory_stall_reason(&run.run_id, self.host, since)
+                    }
                     Some(_) => "Run exceeds the configured wall-clock bound".into(),
                     None => format!("Run ended {}", run.state),
                 });
@@ -613,7 +625,7 @@ impl RuntimeAttention<'_> {
                 "task_id": claim.task_id,
                 "state": "active",
             });
-            let next = AttentionNext {
+            let recover = AttentionNext {
                 // Operator-only, except for a resident cycle holding
                 // `recover` once the reservation expired with no live run.
                 summary: "Recover the possibly stale claim after inspection (needs an operator, \
@@ -646,6 +658,21 @@ impl RuntimeAttention<'_> {
                     also: vec![],
                 }],
             };
+            // A reservation can run out under a run that is still working, and
+            // recovering the claim would discard that work.
+            let live_run = if diagnostics.contains("reservation_expired") {
+                self.live_bound_run(inspection)?
+            } else {
+                None
+            };
+            let next = match &live_run {
+                Some(run) => {
+                    let mut inspect = self.inspect_run_next(run);
+                    inspect.also.extend(recover.also);
+                    inspect
+                }
+                None => recover,
+            };
             let mut refs = json!({"claim_id": claim.claim_id, "task_id": claim.task_id});
             if let Some(bound) = &inspection.bound_run {
                 refs["run_id"] = json!(bound.run_id);
@@ -654,9 +681,34 @@ impl RuntimeAttention<'_> {
                 "Claim possibly stale: {}",
                 diagnostics.iter().copied().collect::<Vec<_>>().join(", ")
             );
-            let item = self.item(AttentionKind::ClaimStale, refs, parse_claim_time(&inspection.updated_at)?, &reason,
-                json!({"phase": claim.phase, "diagnostics": diagnostics, "reservation_expires_at": claim.reservation_expires_at}), next);
-            items.push(self.finish(item, json!({"claim_id": claim.claim_id, "phase": claim.phase, "diagnostics": diagnostics}), true));
+            let reason = if live_run.is_some() {
+                format!("{reason}; its run is still alive")
+            } else {
+                reason
+            };
+            let mut detail = json!({
+                "phase": claim.phase,
+                "diagnostics": diagnostics,
+                "reservation_expires_at": claim.reservation_expires_at,
+            });
+            let mut state = json!({
+                "claim_id": claim.claim_id,
+                "phase": claim.phase,
+                "diagnostics": diagnostics,
+            });
+            if live_run.is_some() {
+                detail["run_alive"] = json!(true);
+                state["run_alive"] = json!(true);
+            }
+            let item = self.item(
+                AttentionKind::ClaimStale,
+                refs,
+                parse_claim_time(&inspection.updated_at)?,
+                &reason,
+                detail,
+                next,
+            );
+            items.push(self.finish(item, state, true));
         }
         Ok(items)
     }
@@ -845,7 +897,12 @@ pub(super) fn read_runtime_attention(
             }
         } else {
             match &runs {
-                Ok(runs) => sources.run_items(kind, runs, &folded),
+                Ok(runs) => sources.run_items(kind, runs, &folded).map(|mut items| {
+                    if kind == AttentionKind::RunStuck {
+                        items.extend(sources.remote_memory_stalls(&folded));
+                    }
+                    items
+                }),
                 Err(error) => Err(OrbitError::Store(error.to_string())),
             }
         };

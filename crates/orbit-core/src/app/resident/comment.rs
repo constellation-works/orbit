@@ -10,7 +10,7 @@ use orbit_types::workflow::{
 };
 use serde_json::{Value, json};
 
-use super::cycle::live_cycle_from_history;
+use super::cycle::{cycle_lease_holds, live_cycle_from_history};
 use super::due::checkpoints;
 use super::{resident_mandate_ended, resident_mandate_from_artifact};
 use crate::app::run::get_job_run_backend;
@@ -63,7 +63,7 @@ pub(crate) fn validate_resident_comment_write(
         let live = live_cycle_from_history(&task::get_task_history(rt.stored(), &task.id)?)?;
         let live = live
             .as_ref()
-            .filter(|live| live.cycle == cycle && live.expires_at > Utc::now())
+            .filter(|live| live.cycle == cycle && cycle_lease_holds(live, Utc::now()))
             .ok_or_else(|| {
                 OrbitError::PolicyDenied(
                     "resident_cycle_stale: record is not for the mandate's live cycle".into(),
@@ -291,7 +291,7 @@ fn resolve_live_cycle_for_refusal(
     let live = live_cycle_from_history(&history)
         .ok()
         .flatten()
-        .filter(|live| live.expires_at > Utc::now())?;
+        .filter(|live| cycle_lease_holds(live, Utc::now()))?;
     if require_unwritten {
         let comments = task::get_task_comments(rt, task_id).ok()?;
         if checkpoints(task_id, &comments)

@@ -1,6 +1,7 @@
 mod attribution;
 mod check_annotations;
 mod ci;
+pub(super) mod completion_deadline;
 mod dependency_record;
 mod dispatch;
 mod emission;
@@ -11,6 +12,7 @@ mod input;
 mod pr;
 mod prerequisite;
 pub(super) mod process;
+mod publish;
 mod push_retry;
 pub(super) mod quota_scope;
 mod read_cache;
@@ -21,6 +23,7 @@ mod workflow_read;
 
 use ci::log_answer as ci_log_answer;
 use ci::rerun as ci_rerun;
+use push_retry::publish_branch_with;
 
 pub(crate) use crate::context::git::CANDIDATE_REF_PREFIX;
 pub(super) use attribution::Attribution;
@@ -46,7 +49,7 @@ pub(super) use pr::PR_LIST_OPEN_LIMIT;
 pub(super) use process::{
     GITHUB_TRANSIENT_ATTEMPTS, GITHUB_TRANSIENT_RETRY_DELAY, carry_class, is_transient,
 };
-pub(super) use push_retry::publish_branch_with;
+pub use publish::{HostWriter, publish_with};
 pub(crate) use push_retry::valid_candidate_ref;
 pub(super) use quota_scope::delivery_caller;
 pub use quota_scope::is_delivery_mutation as spends_delivery_reserve;

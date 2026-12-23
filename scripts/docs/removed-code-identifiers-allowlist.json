@@ -301,11 +301,6 @@
   },
   {
     "identifier": "crew_memory",
-    "doc": "crates/orbit-core/assets/skills/orbit-setup/references/maintenance-deprecated-keys.md",
-    "reason": "The deprecated crew_memory.enabled key remains recognized during its compatibility window."
-  },
-  {
-    "identifier": "crew_memory",
     "doc": "docs/design/_archived/crew-memory/2_design.md",
     "reason": "The archived crew-memory design documents the former crew_memory contract and the decision to retire it."
   },
@@ -328,16 +323,6 @@
     "identifier": "crew_memory",
     "doc": "docs/runbooks/RB-50-schema-migration-notes.md",
     "reason": "The v87 migration name is retained for upgrade and restore."
-  },
-  {
-    "identifier": "crew_memory",
-    "doc": "plugin/skills/orbit-setup/references/maintenance-deprecated-keys.md",
-    "reason": "The deprecated crew_memory.enabled key remains recognized during its compatibility window."
-  },
-  {
-    "identifier": "crew_memory",
-    "doc": "docs/config/15-validation.md",
-    "reason": "The deprecated crew_memory.enabled key remains recognized during its compatibility window."
   },
   {
     "identifier": "crew_memory_dream",

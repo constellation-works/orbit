@@ -1,4 +1,6 @@
-//! Workspace surface error type (`OrbitError`), structured refusal payloads, and error classification helpers; imports `fs` and `orbit-types`.
+//! Workspace surface error type (`OrbitError`), structured refusal payloads, and error
+//! classification helpers, including the lock-timeout evidence and read-only/access I/O
+//! classifiers that `fs` re-exports; imports `governance` and `orbit-types`.
 
 mod classification;
 mod conversions;
@@ -8,7 +10,8 @@ mod orbit_error;
 mod reader;
 
 pub use classification::{
-    JSON_RPC_INVALID_PARAMS_CODE, LOCK_BUSY_ERROR_CODE, is_lock_busy_message,
+    JSON_RPC_INVALID_PARAMS_CODE, LOCK_BUSY_ERROR_CODE, OUTCOME_UNKNOWN_ERROR_CODE,
+    is_lock_busy_message,
 };
 pub use kinds::{
     ArtifactOrigin, ArtifactOriginMode, BoundWorkspace, BoundWorkspaceRemedy, CandidateAbsorbed,
@@ -21,5 +24,7 @@ pub use kinds::{
     UnknownWorkspaceSelector, UpgradeAdmissionRefusal, UpgradeAdmissionRefusalKind,
     WorkflowEvidenceUnavailable, WorkspaceClaimHeld,
 };
+pub use kinds::{FileLockHolderInfo, FileLockTimeout, is_readonly_or_access_error};
+pub(crate) use kinds::{describe_shared_holders, write_access_error_message};
 pub use orbit_error::{McpErrorSurface, OrbitError, REQUEUE_REASON_REQUIRED_MESSAGE};
 pub use reader::{SourceRepairReaderText, source_repair_reader_text};

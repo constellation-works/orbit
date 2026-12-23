@@ -5,7 +5,7 @@ summary: Mint, execute, recover, and judge Orbit's workspace-local complete pre-
 reader: "an operator or agent running or judging Orbit's full pre-release QA sweep"
 question: "how do I mint, run, recover and judge Orbit's full pre-release QA sign-off?"
 tags: [operations, qa, release, automation]
-paths: [".orbit/auto_tasks/qa-full-sweep.yaml", "scripts/qa/qa-full-sweep*", "scripts/qa/test-qa-full-sweep.py", "crates/orbit-core/assets/auto_tasks/qa-full-sweep.yaml"]
+paths: [".orbit/auto_tasks/qa-full-sweep.yaml", "scripts/qa/qa-full-sweep*", "scripts/qa/test-qa-full-sweep.py", "scripts/qa/full_sweep/*", "crates/orbit-core/assets/auto_tasks/qa-full-sweep.yaml"]
 related_features: [auto-tasks, activity-job, dashboard, task-publication]
 related_artifacts: [ORB-12010, ORB-15327, ORB-25434, ORB-25557, F2026-11-348]
 last_validated: 2026-12-04
@@ -38,7 +38,7 @@ orbit auto-task show qa-full-sweep --format json
 
 `qa-full-sweep` is an **auto-task** (a saved task template) that runs Orbit's workspace-local pre-release sign-off. Its enablement, schedule and **crew** (the named provider and model that run a task) are live owner settings. Read them with `orbit auto-task show qa-full-sweep` instead of assuming them from this page.
 
-The rest of this procedure covers this workspace's owner-managed definition and QA **harness** (`scripts/qa/qa-full-sweep.sh` and `scripts/qa/test-qa-full-sweep.py`). See [Tell the workspace-local sweep from the shipped default](#tell-the-workspace-local-sweep-from-the-shipped-default) for how it differs from Orbit's generic default.
+The rest of this procedure covers this workspace's owner-managed definition and QA **harness** (`scripts/qa/qa-full-sweep.sh` and `scripts/qa/test-qa-full-sweep.py`, which loads the modules in `scripts/qa/full_sweep/`). See [Tell the workspace-local sweep from the shipped default](#tell-the-workspace-local-sweep-from-the-shipped-default) for how it differs from Orbit's generic default.
 
 ### Mint one sweep task
 
@@ -558,7 +558,7 @@ After the command exits, the supervisor records each worker's PID, process group
 
 Individual worker signals are identity-bound. On Linux, supervisor and harness open a `pidfd` for the observed incarnation and re-verify its start time. They signal only through that `pidfd`, never by numeric PID, so a replacement process is never signalled. On macOS or without `pidfd`, no numeric fallback runs: a found worker stays recorded as not exited and cleanup stays unverified.
 
-`process_self_test` (reached from `--check` and `--self-test`) asserts this contract on both hosts across the direct harness, embedded supervisor and detached-worker settlement. A replaced identity stays unsignalled, and an unchanged Linux identity signals only via `pidfd`. Non-Linux hosts record identity signals as unsupported and send nothing.
+`signal_identity_self_test` and `process_self_test` (reached from `--check` and `--self-test`) assert this contract on both hosts across the direct harness, embedded supervisor and detached-worker settlement. A replaced identity stays unsignalled, and an unchanged Linux identity signals only via `pidfd`. Non-Linux hosts record identity signals as unsupported and send nothing.
 
 `--check --static` skips those fixtures. The macOS workflow's `--record-native-command` lane does not run this self-test; macOS workers reach it through `make ci-fast` when script inputs change.
 
@@ -573,6 +573,22 @@ Process observation is three-valued: alive, gone or unknown. A denied or unparse
 Incomplete observation covers both a denied initial scan and lost visibility after finding a worker. It signals nothing it cannot identify, keeps known workers not exited and adds `observation incomplete` to command stderr. Cleanup stays unverified, the root is retained, and `scratch_cleanup.observation_complete` and its warning record the reason.
 
 The `dashboard-api-boundary` builtin runs its `web serve` probe under the same supervisor so a descendant holding an output pipe cannot stall the sweep. A refused teardown fails the row with unverified cleanup. Each assertion is judged alone: `/healthz` must answer `200` with body `ok`, one `/api/workspaces` row's `root` must equal the bound checkout, and a `/api/tasks` `items` row must carry the persisted task ID. An identifier elsewhere earns nothing.
+
+#### Refused process observation on macOS
+
+A macOS agent sandbox can refuse reads of a process outside the sweep, such as the working directory of another application of the same user. Supervision cannot rule that process out, so the whole table is unknown. Before `--check` or a sweep, the harness therefore runs `test-qa-full-sweep.py --probe-process-observation`, which reads the table once as supervision does. It exits 77 only for a permission refusal. A failed, empty or truncated listing, or a timeout, is a failed probe and not a capability gap: `--check` then skips no case, and a sweep records it and ends `INCOMPLETE`. Linux does not run the probe.
+
+| Command | When the probe is refused |
+|---|---|
+| `--check`, `--check --static` | Prints the probe command and error. Cases that need observation print `NOT_RUN`; the exit status follows the rest. |
+| `--self-test` | Runs every case, so the observation cases fail. |
+| Sweep | Records `process-observation` in `capability_gaps` and `findings`; `decision` is `INCOMPLETE`. |
+
+A failed probe (`FAIL`: failed, empty or truncated listing, or a timeout) is not a capability gap. A sweep records it in `findings` and retains its exact command, exit and error in the report's `process_observation_probe`, ends `INCOMPLETE`, and names no missing capability. A passing probe produces neither kind of finding.
+
+Under `--check` the read-only `cargo metadata` query is judged on its output when unreadable observation is its only cleanup defect. Its cleanup stays unverified and its scratch directory is kept. `--check --check-cargo-selections` runs build tools and still fails.
+
+A pass with `NOT_RUN` cases does not cover them. Run `--check` on Linux or an unsandboxed macOS host before relying on them. After a successful probe, a later refusal is a failure.
 
 #### Bounded reader and scratch retention
 

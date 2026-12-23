@@ -400,9 +400,12 @@ fn a_plugin_child_cannot_manage_plugin_secrets() {
             args.join(" ")
         );
         let stderr = stderr_of(&output);
-        let error: serde_json::Value = serde_json::from_str(stderr.trim()).unwrap_or_else(|err| {
-            panic!("`orbit {}` JSON error ({err}): {stderr}", args.join(" "))
-        });
+        // This child holds a session and no route to a host, so the report
+        // of its refusal has nowhere to go and says so on its own line.
+        let error: serde_json::Value = stderr
+            .lines()
+            .find_map(|line| serde_json::from_str(line).ok())
+            .unwrap_or_else(|| panic!("`orbit {}` JSON error: {stderr}", args.join(" ")));
         assert_eq!(
             error["code"],
             "policy_denied",
@@ -505,15 +508,63 @@ fn a_plugin_child_remote_host_flag_is_refused_before_ssh_with_a_warning() {
     );
 }
 
+/// The `orbit <ns> <verb>` spelling is a tool call too, so the same authority
+/// check refuses it before it can be delivered.
+#[test]
+fn a_plugin_child_remote_selector_on_a_plugin_verb_is_refused_before_ssh_with_a_warning() {
+    let base = DisposableCliFixture::new("plugin-verb-host", "child-fixture-ws");
+    let source = base.home.join("probe-source/.orbit-plugin");
+    std::fs::create_dir_all(source.join("bin")).expect("plugin source");
+    std::fs::write(source.join("bin/backend.sh"), "#!/bin/sh\n").expect("plugin backend");
+    std::fs::write(
+        source.join("plugin.yaml"),
+        "schemaVersion: 2\nkind: Plugin\nmetadata: { name: probe, version: 0.1.0, description: Probe. }\n\
+         spec:\n  backend: { type: exec, command: bin/backend.sh }\n  tools:\n    \
+         - { name: status, description: Report., execution_kind: read_only, mcp_scope: workspace }\n",
+    )
+    .expect("plugin manifest");
+    let source = source.parent().expect("source root");
+    // Install before the callback credential is open: a child that inherits it
+    // is the plugin backend, which may not manage plugins.
+    let added = base.orbit(&[
+        "plugin",
+        "add",
+        source.to_str().expect("utf8 source"),
+        "--enable",
+    ]);
+    assert!(added.status.success(), "{}", stderr_of(&added));
+
+    assert_remote_callback_refused_for(
+        PluginChildFixture::from_base(base),
+        &[
+            "probe",
+            "status",
+            "--workspace",
+            "hm_1111111111111111/ws_remote",
+        ],
+        "probe.status",
+        "hm_1111111111111111/ws_remote",
+    );
+}
+
 #[test]
 fn a_plugin_child_remote_task_id_is_refused_before_ssh_with_a_warning() {
     assert_remote_callback_refused(&[], "orbit.task.show", r#"{"id":"REM-1"}"#, "REM-1");
 }
 
 fn assert_remote_callback_refused(flags: &[&str], tool: &str, input: &str, destination: &str) {
+    let args = [&["tool", "run", tool, "--input", input], flags].concat();
+    assert_remote_callback_refused_for(PluginChildFixture::new(), &args, tool, destination);
+}
+
+fn assert_remote_callback_refused_for(
+    fixture: PluginChildFixture,
+    args: &[&str],
+    tool: &str,
+    destination: &str,
+) {
     use std::os::unix::fs::PermissionsExt;
 
-    let fixture = PluginChildFixture::new();
     let global = fixture.root.clone();
     std::fs::write(
         global.join("hosts.toml"),
@@ -542,8 +593,7 @@ task_prefix = "REM"
     .unwrap();
     let output = fixture
         .command_without_root()
-        .args(["tool", "run", tool, "--input", input])
-        .args(flags)
+        .args(args)
         .env("PATH", path)
         .env("SSH_SENTINEL", &sentinel)
         .env("RUST_LOG", "warn")
@@ -569,16 +619,24 @@ task_prefix = "REM"
             && message.contains(destination),
         "callback must name cause and destination: {stderr}"
     );
-    let log = std::fs::read_to_string(global.join("state/logs/orbit.jsonl")).unwrap();
-    let warning = log
+    // A confined backend's child writes no log file: its host owns the
+    // feed, and the warning is the child's stderr.
+    let warning = stderr
         .lines()
-        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-        .find(|row| row["level"] == "WARN" && row["fields"]["workspace"] == destination)
-        .unwrap_or_else(|| panic!("missing callback warning: {log}"));
-    assert_eq!(warning["fields"]["plugin"], "graph");
-    assert_eq!(warning["fields"]["tool"], tool);
-    assert_eq!(warning["fields"]["code"], "policy_denied");
-    assert_eq!(warning["fields"]["message"], message);
+        .find(|line| line.contains(" WARN ") && line.contains(message))
+        .unwrap_or_else(|| panic!("missing callback warning: {stderr}"));
+    for field in [
+        "plugin=\"graph\"".to_string(),
+        format!("tool=\"{tool}\""),
+        format!("workspace=\"{destination}\""),
+        "code=\"policy_denied\"".to_string(),
+    ] {
+        assert!(warning.contains(&field), "missing {field}: {warning}");
+    }
+    assert!(
+        !global.join("state/logs/orbit.jsonl").exists(),
+        "a confined plugin child wrote the host's log"
+    );
 }
 
 /// A real Landlock boundary denies the second checkout's store. Refuse it
@@ -667,10 +725,10 @@ fn a_confined_callback_to_another_local_workspace_is_refused_before_store_open()
         fixture.base.work.join(".orbit"),
         other.join(".orbit"),
     ]));
+    // No Orbit root is writable, as in the profile the host compiles.
     let boundary = LandlockBoundary {
         read,
         read_denies: vec![other.join(".orbit")],
-        write: vec![fixture.root.clone(), fixture.base.work.join(".orbit")],
         ..Default::default()
     };
     // The same checkout must still reach the ordinary callback allowlist.
@@ -728,16 +786,18 @@ fn a_confined_callback_to_another_local_workspace_is_refused_before_store_open()
             error["error"].as_str().unwrap().contains("second-local-ws"),
             "{stderr}"
         );
+        // The warning is the child's stderr: it writes no log file.
+        assert!(
+            stderr.lines().any(|line| line.contains(" WARN ")
+                && line.contains("code=\"callback_workspace_outside_sandbox\"")
+                && line.contains("plugin=graph")
+                && line.contains("tool=\"orbit.task.list\"")),
+            "{stderr}"
+        );
     }
-    let log = std::fs::read_to_string(fixture.root.join("state/logs/orbit.jsonl")).unwrap();
     assert!(
-        log.lines()
-            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-            .any(|row| row["level"] == "WARN"
-                && row["fields"]["code"] == "callback_workspace_outside_sandbox"
-                && row["fields"]["plugin"] == "graph"
-                && row["fields"]["tool"] == "orbit.task.list"),
-        "{log}"
+        !fixture.root.join("state/logs/orbit.jsonl").exists(),
+        "a confined plugin child wrote the host's log"
     );
 
     // A host-issued unconfined profile retains the existing local route;

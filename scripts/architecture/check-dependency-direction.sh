@@ -1544,10 +1544,57 @@ def run_validation_facade_paths(args, out, err):
     return 0
 
 
+def run_forecast_codebase_uses(args, out, err):
+    """Allow task_riskiness_model in unit/backlog_forecast only as the one import and call in assembly.rs."""
+    core_src = pathlib.Path(args[0])
+    target = core_src / "unit/backlog_forecast"
+    if not target.exists():
+        print(f"dependency scan path missing: {target}", file=err)
+        return 1
+    assembly = target / "assembly.rs"
+    import_re = re.compile(r"^use crate::app::codebase::task_riskiness_model;$")
+    call_re = re.compile(r"^\s+let risk_model = task_riskiness_model\(runtime\)\?;$")
+    symbol = "task_riskiness_model"
+    hits = []
+    for path, _ in production_files(target, core_src):
+        entry = get_file(path)
+        source = entry["source"]
+        lines = entry["lines"]
+        for name, start in get_raw_tokens(entry):
+            if raw_segment_name(name) == symbol:
+                number = source.count("\n", 0, start) + 1
+                hits.append((path, number, lines[number - 1]))
+    if not hits:
+        return 0
+    imports = []
+    calls = []
+    unexpected = []
+    for hit in hits:
+        path, _, text = hit
+        if path == assembly and import_re.match(text):
+            imports.append(hit)
+        elif path == assembly and call_re.match(text):
+            calls.append(hit)
+        else:
+            unexpected.append(hit)
+    for path, number, text in unexpected:
+        print(f"{path}:{number}:{text}", file=out)
+    if len(imports) != 1 or len(calls) != 1:
+        for path, number, text in imports[1:] + calls[1:]:
+            print(f"{path}:{number}:{text}", file=out)
+        if not imports:
+            print(f"{assembly}: missing `use crate::app::codebase::task_riskiness_model;`", file=out)
+        if not calls:
+            print(f"{assembly}: missing `let risk_model = task_riskiness_model(runtime)?;`", file=out)
+        return 1
+    return 1 if unexpected else 0
+
+
 HANDLERS = {
     "validation_facade_paths": run_validation_facade_paths,
     "super_chains_into": run_super_chains_into,
     "module_paths_into": run_module_paths_into,
+    "forecast_codebase_uses": run_forecast_codebase_uses,
 }
 
 
@@ -1807,9 +1854,9 @@ done
 
 # [ORB-31629] The host and doctor apps name the browser kit through `orbit-exec`.
 # `crate::bootstrap::browser_kit` is a `test-support` fixture alias, so a production
-# path through it is the reversed `app -> bootstrap` edge. Only that path is
-# checked here: their other `crate::bootstrap` and `crate::composition` imports are
-# outside this change.
+# path through it is the reversed `app -> bootstrap` edge. The host app's other
+# `crate::bootstrap` and `crate::composition` imports stay outside this check; the
+# doctor app's composition path is checked below [ORB-40290].
 for kit_app in host doctor; do
   if [[ ! -d "$core_src/app/$kit_app" ]]; then
     echo "dependency scan path missing: $core_src/app/$kit_app" >&2
@@ -1820,6 +1867,14 @@ for kit_app in host doctor; do
     fail=1
   fi
 done
+
+# [ORB-40290] The doctor app receives its store opener through `app::doctor::Host`,
+# which the composition tier implements. No production path in it names
+# `crate::composition`; the `crate::Core` the app is allowed stays accepted.
+if ! super_chains_into "$core_src/app" doctor 'crate::composition' named-path; then
+  echo "orbit-core app::doctor must receive its store opener through app::doctor::Host, not crate::composition"
+  fail=1
+fi
 
 # Skill owns discovery flows; bootstrap may call the skill app, never the reverse.
 if ! super_chains_into "$core_src" "app/skill" 'crate::bootstrap' named-path; then
@@ -2235,12 +2290,13 @@ if ! super_chains_into "$core_src" app/review 'crate::app::codebase' named-path;
 fi
 
 # [ORB-22287] `app::codebase` sits outside the order. The forecast's one
-# authorized edge into it is `crate::app::codebase::task_riskiness_model(runtime)`
-# in `assembly.rs`, whose returned model answers `forecast_regression_prior`.
-# Any other path into `app::codebase` (an import, a grouped tree, an alias or a
-# `super::` chain), or any path from `app::codebase` back into
-# the forecast, is a new edge.
-forecast_codebase_allowed='/backlog_forecast/assembly\.rs:[0-9]+:\s+let risk_model = crate::app::codebase::task_riskiness_model\(runtime\)\?;$'
+# authorized edge into it is `use crate::app::codebase::task_riskiness_model;`
+# and its sole call `let risk_model = task_riskiness_model(runtime)?;` in
+# `assembly.rs`, whose returned model answers `forecast_regression_prior`.
+# Any other path into `app::codebase` (an inline path, a grouped tree, an
+# alias, a re-export or a `super::` chain), any second use in `assembly.rs`, or
+# any path from `app::codebase` back into the forecast, is a new edge.
+forecast_codebase_allowed='/backlog_forecast/assembly\.rs:[0-9]+:use crate::app::codebase::task_riskiness_model;$'
 forecast_codebase_paths="$(super_chains_into "$core_src" unit/backlog_forecast 'crate::app::codebase' named-path)" ||
   forecast_codebase_status=$?
 forecast_codebase_unallowed="$(printf '%s\n' "$forecast_codebase_paths" | rg -v -- "$forecast_codebase_allowed" | rg -v '^$' || true)"
@@ -2248,7 +2304,11 @@ forecast_codebase_unallowed="$(printf '%s\n' "$forecast_codebase_paths" | rg -v 
 if { [[ "${forecast_codebase_status:-0}" -ne 0 ]] && [[ -z "$forecast_codebase_paths" ]]; } ||
   [[ -n "$forecast_codebase_unallowed" ]]; then
   [[ -n "$forecast_codebase_unallowed" ]] && printf '%s\n' "$forecast_codebase_unallowed"
-  echo "orbit-core backlog_forecast may reach app::codebase only through crate::app::codebase::task_riskiness_model(runtime) in assembly.rs"
+  echo "orbit-core backlog_forecast may reach app::codebase only through use crate::app::codebase::task_riskiness_model; in assembly.rs"
+  fail=1
+fi
+if ! worker_call forecast_codebase_uses "$core_src"; then
+  echo "orbit-core backlog_forecast must use task_riskiness_model only as the single authorized import and call in assembly.rs"
   fail=1
 fi
 if [[ ! -d "$core_src/app/codebase" ]]; then
@@ -2429,18 +2489,18 @@ if dependency_matches -n '\.review\(\)|ReviewRepository' \
   fail=1
 fi
 
-# [ORB-24097] `vcs::conventions` is the lower owner of the shared task
+# [ORB-24097] `vcs::commit::convention` is the lower owner of the shared task
 # projections; it must not name `pr` or `delivery`, and the named commit/handoff
 # consumers must read the projections from conventions, not PR rendering.
 # Unrelated PR operations in those consumers stay legal.
 vcs_src="$repo_root/crates/orbit-engine/src/executor/automation/vcs"
-if dependency_matches -n '\bpr\b' "$vcs_src/conventions.rs" ||
-  ! super_chains_into "$vcs_src" conventions.rs 'delivery' named-path; then
+if dependency_matches -n '\bpr\b' "$vcs_src/commit/convention.rs" ||
+  ! super_chains_into "$vcs_src" commit/convention.rs 'delivery' named-path; then
   echo "orbit-engine vcs conventions must not reference pr or delivery; it owns the shared task projections"
   fail=1
 fi
 projection_names='meaningful_execution_summary|render_acceptance_criteria|task_url|is_placeholder_execution_summary'
-for consumer in handoff.rs commit/actions.rs commit/summary.rs commit/already/resolved.rs; do
+for consumer in commit/handoff.rs candidate/commit_action.rs commit/summary.rs commit/already/resolved.rs; do
   if dependency_matches -n "\b(pr|delivery|body)::(${projection_names})\b|\b(pr|delivery)::\*|\b(pr|delivery)::body::\b" "$vcs_src/$consumer" ||
     dependency_matches -n -U "\b(pr|delivery)::\{[^}]*\b(${projection_names})\b" "$vcs_src/$consumer" ||
     dependency_matches -n -U "\b(pr|delivery)::body::\{[^}]*\b(${projection_names})\b" "$vcs_src/$consumer"; then
@@ -2449,16 +2509,17 @@ for consumer in handoff.rs commit/actions.rs commit/summary.rs commit/already/re
   fi
 done
 
+vcs_path='crate::executor::automation::vcs'
 # Shared hosted-check handling sits below landing. Scan Rust identifiers and
 # use trees so the word landing in unchanged evidence and docs is not an edge.
-# Delivery, base and claim must consume checks directly, never through landing.
-if ! super_chains_into "$vcs_src" checks landing named-path; then
+# Delivery and claim must consume checks directly, never through landing.
+if ! super_chains_into "$vcs_src" checks "$vcs_path::delivery::landing|delivery::landing" named-path; then
   echo "orbit-engine vcs checks must not reference landing"
   fail=1
 fi
-for consumer in delivery base candidate/claim; do
-  if ! super_chains_into "$vcs_src" "$consumer" 'landing::checks' named-path; then
-    echo "orbit-engine vcs ${consumer} must consume checks directly, not landing::checks"
+for consumer in delivery candidate/claim; do
+  if ! super_chains_into "$vcs_src" "$consumer" "$vcs_path::delivery::landing::checks|delivery::landing::checks" named-path; then
+    echo "orbit-engine vcs ${consumer} must consume checks directly, not delivery::landing::checks"
     fail=1
   fi
 done
@@ -2472,11 +2533,10 @@ module_paths_into() {
 
 # [ORB-25311] Keep the existing path-segment bans on higher workflows, even
 # through re-exports.
-if ! module_paths_into "$vcs_src" pr 'delivery|checks|landing|base|push|claim|candidate'; then
+if ! module_paths_into "$vcs_src" pr 'delivery|checks|base|push|claim|candidate'; then
   echo "orbit-engine vcs pr must not name higher delivery workflows"
   fail=1
 fi
-vcs_path='crate::executor::automation::vcs'
 # Discover both file and directory siblings so new subjects are denied by
 # default. Resolve paths from the VCS root to allow worktree::cleanup and
 # orbit_types::workflow::handoff even when a sibling shares their name.
@@ -2527,7 +2587,7 @@ fi
 
 # [ORB-25493] The PR model sits below candidate resume and delivery. Claim
 # also has its own local delivery module, so resolve its other paths by root.
-for consumer in checks base candidate/publication.rs candidate/claim/published.rs candidate/resume; do
+for consumer in checks candidate/publication.rs candidate/claim/published.rs candidate/resume; do
   if ! module_paths_into "$vcs_src" "$consumer" delivery; then
     echo "orbit-engine vcs ${consumer} must not name delivery; read the PR model from pr"
     fail=1
@@ -2536,11 +2596,17 @@ done
 # Candidate may observe the PR and perform a scoped publication. It cannot
 # call back into delivery, review or landing, including via a crate re-export.
 candidate_forbidden="$vcs_path::*|vcs::*|crate::review_gate|crate::landing_wait_gate_cleared|review_skip_decision|run_review_skip_guard"
-for higher in base delivery landing review review_gate review_skip interrupted_review deferred_sandbox; do
+for higher in delivery review review_gate review_skip deferred_sandbox; do
   candidate_forbidden+="|$vcs_path::$higher|vcs::$higher"
 done
 if ! super_chains_into "$vcs_src" candidate "$candidate_forbidden" named-path; then
-  echo "orbit-engine vcs candidate must not depend on base, delivery, landing or review"
+  echo "orbit-engine vcs candidate must not depend on delivery, landing or review"
+  fail=1
+fi
+# Delivery decides what lands. It asks worktree or candidate for a Git fact and
+# candidate for a validated revision, so neither tool is its own to run.
+if ! super_chains_into "$vcs_src" delivery "$vcs_path::git|vcs::git|crate::git|$vcs_path::validation|vcs::validation|crate::validation" named-path; then
+  echo "orbit-engine vcs delivery must ask worktree or candidate, not git or validation"
   fail=1
 fi
 
@@ -2711,6 +2777,18 @@ if ! module_paths_into "$web_src" host_tunnels.rs state; then
 fi
 if ! module_paths_into "$web_src" host_api_error.rs 'api|serve|state|host_tunnels'; then
   echo "orbit-web host_api_error.rs must not name api, serve, state or host_tunnels"
+  fail=1
+fi
+
+# [ORB-40291] Inside orbit-web api, the shared helpers sit below the handlers
+# that import them, and task handlers read workspace identity and ownership
+# from workspaces, never the reverse.
+if ! module_paths_into "$web_src" api/helpers.rs routines; then
+  echo "orbit-web api/helpers.rs must not name routines; shared responses belong in helpers"
+  fail=1
+fi
+if ! super_chains_into "$web_src" api/workspaces 'crate::api::tasks' named-path; then
+  echo "orbit-web api/workspaces must not name api::tasks; tasks reads workspace identity from workspaces"
   fail=1
 fi
 
@@ -3422,6 +3500,28 @@ for layer in base stored host; do
     fail=1
   fi
 done
+
+# orbit-common: `error` sits below `fs`, and `security` below the test helpers.
+# Lock-timeout evidence and access classification live in `error`, and the
+# scoped-environment counter in `env`. A `crate::` path, grouped tree, alias,
+# re-export or `super::` chain into the forbidden module restores the edge.
+common_src="$repo_root/crates/orbit-common/src"
+if ! super_chains_into "$common_src" error 'crate::fs' named-path; then
+  echo "orbit-common error must not name fs"
+  fail=1
+fi
+if ! super_chains_into "$common_src" security 'crate::test_env' named-path; then
+  echo "orbit-common security must not name test_env"
+  fail=1
+fi
+# A crate-root re-export would give either module's items a `crate::Name`
+# spelling that the two checks above cannot trace back to it. A root `use` whose
+# path starts at the standard library (`use std::fs as std_fs;`, `use std::{fs,
+# io};`) names the external crate, not the local module, so it is not one.
+if dependency_matches -nUP '^\s*(pub(\([^)]*\))?\s+)?use\s+(?!(::\s*)?(std|core|alloc)\s*::)[^;]*\b(fs|test_env)\b' "$common_src/lib.rs"; then
+  echo "orbit-common lib.rs must not re-export fs or test_env at the crate root"
+  fail=1
+fi
 
 # orbit-mcp keeps tool-name translation below both the adapter and error
 # renderer. Neither shared leaf may reach back into its consumers.

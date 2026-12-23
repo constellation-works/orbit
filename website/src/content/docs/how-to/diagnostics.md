@@ -80,6 +80,29 @@ orbit audit list --since 30m --status failure --limit 100 --json
 orbit audit list --since 30m --status denied --limit 100 --json
 ```
 
+A mutating tool call reserves its audit record before it runs. If the
+reservation cannot be written, the call is refused before it runs, nothing
+changes, and the error names the audit database: a busy or locked one can
+clear by itself, so the call can be retried; a read-only one must be made
+writable first. A reservation stays pending while its process is alive,
+which can outlast a call that finished without recording its row. A call
+whose process ends before its
+outcome is recorded leaves the reservation, and whether its change was made
+is not known: `orbit audit stats` lists it as unresolved, `orbit doctor`
+warns about it, and `orbit gc audit --confirm` marks it. Each names the
+call's tool and its target, the ids its input named. Check the named
+call's effect yourself; Orbit records no outcome for it and never runs it
+again.
+
+Inside an agent's run, a nested `orbit` writes no audit row itself. It
+reports each call it made locally to the run's host, which keeps the report
+under the run, apart from the audit log: `orbit audit list --reported` lists
+them. A report is what the agent's process said, not proof of what happened,
+and Orbit never acts on one. No audit listing, export or total includes
+reports; `audit stats` prints their count on its own line. A call that runs
+in the agent's process reserves nothing, so if that process ends first,
+nothing is reported.
+
 The audit log is host-wide too. The global `--workspace` selector does not
 filter it; only `--workspace-id` does. Run an unscoped query as well: a
 failure before Orbit resolved the workspace has no workspace ID.
@@ -107,6 +130,51 @@ For calls across machines, `audit list` also filters by `--caller-machine`,
 `--process-machine`, `--transport local|ssh-mcp`, `--capability`,
 `--origin-session`, `--mcp-call` and `--lease`. In an event, `role` is
 authenticated; `self_reported_actor` is an unverified claim by the caller.
+
+### Settle a call with no recorded outcome
+
+Settle a call when `orbit audit stats` lists it as unresolved, or as having an
+unknown step, and you have checked what the call did. Settling records your
+finding in the audit log. Orbit does not run the call again.
+
+List the calls. The text output shows unresolved calls under `Reserved calls`
+and calls with an unknown step under `Calls with an unknown step`. The JSON
+output holds them in `reservations` and `held_calls`:
+
+```bash
+orbit audit stats
+orbit audit stats --json
+```
+
+Each line gives the call's time, tool and execution ID, and its target when it
+has one. The steps under a call show what Orbit recorded before the call ended.
+A step with no receipt does not show whether its change was made, so check the
+change itself.
+
+Then settle the call with the finding that matches what you found:
+
+```bash
+EXECUTION_ID='replace-with-the-execution-id'
+orbit audit resolve "$EXECUTION_ID" --finding made \
+  --note 'Checked the task record: the status change is present.'
+```
+
+| Finding | Use it when |
+|---|---|
+| `made` | The whole change was made. |
+| `not-made` | None of the change was made. |
+| `partial` | Part of the change was made. Name the part in `--note`. |
+
+`--note` is required. Write what you checked to reach the finding.
+
+- For a call with no recorded outcome, Orbit writes your finding as the call's
+  final audit row. `made` writes a success row; `not-made` and `partial` write a
+  failure row. For a call that completed with an unknown step, Orbit marks the
+  call's existing row instead.
+- `orbit audit show` prints the finding and your note, labelled as not observed
+  by Orbit, so no reader mistakes it for a recorded outcome.
+- A call that is already settled stays as it was. A second `resolve` reports
+  the finding already recorded and changes nothing.
 
 ## Inspect and preserve the evidence
 

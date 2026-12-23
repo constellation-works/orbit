@@ -31,7 +31,7 @@ super::gh_tool! {
     parameters: [
         super::tool_param(
             "branch",
-            "Branch whose head commit is checked (for example main)",
+            "Branch name whose head commit is checked (for example main), not a commit SHA",
             "string",
             true,
         ),
@@ -43,6 +43,7 @@ super::gh_tool! {
         ),
     ];
     execute: |ctx, input| {
+        reject_commit_ref(&input)?;
         orbit_common::protocol::tool_input::reject_unknown_tool_fields(
             &input,
             &["branch", "repo"],
@@ -76,6 +77,26 @@ fn branch(input: &Value) -> Result<String, OrbitError> {
         )));
     }
     Ok(branch.to_string())
+}
+
+/// Refuses `ref` when it holds a commit SHA. The tool reads branch heads only,
+/// so the generic unknown-field hint (`did you mean 'branch'?`) would send the
+/// same SHA under another key. Name the route for one commit instead.
+fn reject_commit_ref(input: &Value) -> Result<(), OrbitError> {
+    let Some(reference) = input.get("ref").and_then(Value::as_str) else {
+        return Ok(());
+    };
+    let looks_like_sha = (7..=64).contains(&reference.len())
+        && reference.bytes().all(|byte| byte.is_ascii_hexdigit());
+    if looks_like_sha {
+        return Err(OrbitError::InvalidInput(
+            "unknown field 'ref': this tool reads a branch head only, and a commit SHA is not a \
+             branch. For one commit, call github.run.list with `commit` set to the full SHA, \
+             then github.run.view"
+                .into(),
+        ));
+    }
+    Ok(())
 }
 
 /// The GraphQL read of the branch's head, classic contexts and rollup.

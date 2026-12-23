@@ -28,11 +28,14 @@ use std::marker::PhantomData;
 
 use crate::contract::{
     AuditActorAggregate, AuditAttributionAggregate, AuditEventFilter, AuditEventInsertParams,
-    AuditInvocationFields, AuditRoleAggregate, AuditToolAggregate, AuditToolModelAggregate,
+    AuditInvocationFields, AuditReservationParams, AuditRoleAggregate, AuditToolAggregate,
+    AuditToolModelAggregate,
 };
 use crate::store::{Snapshot, Tx};
 
-pub(crate) use insert::append_at_path;
+pub(crate) use insert::{
+    append_at_path, complete_reserved_at_path, insert_on_connection, reserve_at_path,
+};
 pub(crate) use row::{AUDIT_EVENT_COLUMNS, audit_event_from_row};
 
 type SqlParams = Vec<Box<dyn ToSql>>;
@@ -89,6 +92,16 @@ impl<Access> AuditEventRepository<'_, Access> {
         queries::execution_exists(self.conn, execution_id)
     }
 
+    /// Whether the call that made `reservation` already wrote its row. A row
+    /// under the same execution id from another tool, entry point, process or
+    /// host does not count.
+    pub fn completes_reservation(
+        &self,
+        reservation: &AuditReservationParams,
+    ) -> Result<bool, OrbitError> {
+        queries::completes_reservation(self.conn, reservation)
+    }
+
     /// Audit rows matching `filter`, newest first.
     pub fn list(&self, filter: &AuditEventFilter) -> Result<Vec<AuditEvent>, OrbitError> {
         queries::list(self.conn, filter)
@@ -102,6 +115,14 @@ impl<Access> AuditEventRepository<'_, Access> {
     /// One audit row by its database id.
     pub fn get(&self, id: i64) -> Result<Option<AuditEvent>, OrbitError> {
         queries::get(self.conn, id)
+    }
+
+    /// The final rows of calls with a step that has no receipt, oldest
+    /// first: whether that step's change was made is unknown, so the row
+    /// and its steps are kept from pruning until the step settles or the
+    /// owner records what they found.
+    pub fn held_by_unknown_steps(&self) -> Result<Vec<AuditEvent>, OrbitError> {
+        queries::held_by_unknown_steps(self.conn)
     }
 
     /// Requested audit rows, newest first, optionally scoped to a workspace.

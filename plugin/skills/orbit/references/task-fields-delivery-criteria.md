@@ -87,7 +87,8 @@ That refusal is specific to Orbit's own landing. Ordinary settlement of a pull
 request already merged outside Orbit does not re-read the checks on the merged
 head: its evidence is the verified merge plus any recorded native-landing
 proof whose pull request, head and merge commit match. Refreshing the checks
-on the forge therefore cannot satisfy a `required_checks` hold there.
+on the forge therefore cannot satisfy a `required_checks` hold there. A PR an
+operator linked by hand is different: its settlement reads those checks.
 
 Without that recorded proof the criterion stays held (the merge stands) until
 an operator approval or release path above applies. An exact native retry

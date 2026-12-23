@@ -8,10 +8,12 @@ use std::rc::Rc;
 use super::*;
 
 #[derive(Default)]
-struct ReaderProbe {
+pub(super) struct ReaderProbe {
+    /// How often the host was asked for its pull request reader.
+    pub(super) pr_binds: Mutex<usize>,
     observe_calls: Mutex<usize>,
     read_calls: Mutex<usize>,
-    private_ops: Mutex<Vec<String>>,
+    pub(super) private_ops: Mutex<Vec<String>>,
     private_inputs: Mutex<Vec<(String, Value)>>,
 }
 
@@ -57,11 +59,13 @@ impl orbit_engine::pr::Reader for FailingBoundReader<'_> {
     }
 }
 
-struct CustomPrReaderHost<'a> {
-    inner: &'a DeliveryHost,
-    reader: &'a dyn orbit_engine::pr::Reader,
-    probe: &'a ReaderProbe,
-    deny_mutations: bool,
+pub(super) struct CustomPrReaderHost<'a> {
+    pub(super) inner: &'a DeliveryHost,
+    pub(super) reader: &'a dyn orbit_engine::pr::Reader,
+    /// `None` leaves Git reads to the engine's own reader.
+    pub(super) git: Option<&'a dyn orbit_engine::git::Reader>,
+    pub(super) probe: &'a ReaderProbe,
+    pub(super) deny_mutations: bool,
 }
 
 orbit_engine::test_support::impl_test_host! {
@@ -84,8 +88,24 @@ orbit_engine::test_support::impl_test_host! {
 
 orbit_engine::test_support::impl_test_host! {
     impl HostEnvironment for CustomPrReaderHost<'_> {
+        fn git_reader(&self) -> Option<&dyn orbit_engine::git::Reader> {
+            self.git
+        }
+
         fn pr_reader(&self) -> Option<&dyn orbit_engine::pr::Reader> {
+            *self.probe.pr_binds.lock().unwrap() += 1;
             Some(self.reader)
+        }
+
+        fn hosted_bubblewrap_tests(
+            &self,
+            repo: &std::path::Path,
+            number: u64,
+            head: &str,
+            final_pass: bool,
+        ) -> Res<Option<orbit_types::workflow::ObservedEvidence>> {
+            self.inner
+                .hosted_bubblewrap_tests(repo, number, head, final_pass)
         }
 
         fn pr_publisher(
@@ -646,7 +666,10 @@ fn plant_configured_policy(fx: &Fixture) {
     );
 }
 
-fn complete_through_custom_host(fx: &Fixture, host: &CustomPrReaderHost<'_>) -> Res<Value> {
+pub(super) fn complete_through_custom_host(
+    fx: &Fixture,
+    host: &CustomPrReaderHost<'_>,
+) -> Res<Value> {
     let mut input = fx.complete_ungated_input();
     input["max_wait_seconds"] = json!(30);
     execute_deterministic_action(
@@ -688,6 +711,7 @@ fn status_only_pr_reader_uses_private_reads_without_hiding_bound_failures_or_gra
                 let host = CustomPrReaderHost {
                     inner: &inner,
                     reader: &reader,
+                    git: None,
                     probe: &probe,
                     deny_mutations: false,
                 };
@@ -729,6 +753,7 @@ fn status_only_pr_reader_uses_private_reads_without_hiding_bound_failures_or_gra
                 let host = CustomPrReaderHost {
                     inner: &inner,
                     reader: &reader,
+                    git: None,
                     probe: &probe,
                     deny_mutations: false,
                 };
@@ -770,6 +795,7 @@ fn status_only_pr_reader_uses_private_reads_without_hiding_bound_failures_or_gra
                 let host = CustomPrReaderHost {
                     inner: &inner,
                     reader: &reader,
+                    git: None,
                     probe: &probe,
                     deny_mutations: true,
                 };
@@ -803,6 +829,7 @@ fn status_only_pr_reader_uses_private_reads_without_hiding_bound_failures_or_gra
                 let host = CustomPrReaderHost {
                     inner: &inner,
                     reader: &reader,
+                    git: None,
                     probe: &probe,
                     deny_mutations: true,
                 };

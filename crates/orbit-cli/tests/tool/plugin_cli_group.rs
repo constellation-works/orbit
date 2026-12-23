@@ -351,6 +351,71 @@ fn derived_plugin_groups_expand_tilde_roots_and_anchor_relative_roots() {
 }
 
 #[test]
+fn a_derived_group_routes_its_input_before_it_opens_a_workspace() {
+    if !orbit_exec::macos_sandbox_test_guard(
+        &orbit_common::Env::capture(),
+        "a_derived_group_routes_its_input_before_it_opens_a_workspace",
+    ) {
+        return;
+    }
+    let fixture = Fixture::new();
+    fixture.install_shapes();
+    fixture.run("plugin enable shapes");
+    let outside = fixture._temp.path().join("outside");
+    crate::git_repo::init(&outside);
+    let from_outside = |line: &str| {
+        let mut command = fixture.op(line);
+        command.current_dir(&outside);
+        command
+    };
+
+    // The input's `workspace` picks the workspace from a foreign checkout, and
+    // the envelope identity outranks the input's self-reported `model`.
+    from_outside(
+        r#"shapes recommend --input {"query":"q","workspace":"plugin-cli","model":"grok"}"#,
+    )
+    .env("ORBIT_AGENT_NAME", "codex")
+    .env("ORBIT_AGENT_MODEL", "codex")
+    .assert()
+    .success();
+    let roles: Vec<String> = Connection::open(fixture.home.join(".orbit/orbit.db"))
+        .expect("audit database")
+        .prepare("SELECT role FROM audit_events WHERE tool_name = 'shapes.recommend'")
+        .expect("audit query")
+        .query_map([], |row| row.get(0))
+        .expect("audit roles")
+        .collect::<Result<_, _>>()
+        .expect("audit roles");
+    assert_eq!(roles, ["codex"]);
+
+    // Under a generation this binary may not write, none of these needs to.
+    let _generation = orbit_common::fs::generation::GenerationGuard::acquire(
+        &orbit_common::Env::capture(),
+        &fixture.home.join(".orbit"),
+        &"a".repeat(64),
+    )
+    .expect("hold foreign generation");
+    let explained = from_outside("shapes recommend roots --explain --format json").success_json();
+    assert_eq!(explained["input"]["query"], "roots");
+    for (line, reported) in [
+        ("shapes recommend --input {bad", "invalid JSON input"),
+        (
+            "shapes recommend --input-file missing.json",
+            "cannot read input file",
+        ),
+        (
+            "shapes recommend roots --filters-json {bad",
+            "--filters-json",
+        ),
+    ] {
+        from_outside(line)
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains(reported));
+    }
+}
+
+#[test]
 fn a_derived_group_is_the_same_operation_and_result_as_tool_run() {
     if !orbit_exec::macos_sandbox_test_guard(
         &orbit_common::Env::capture(),

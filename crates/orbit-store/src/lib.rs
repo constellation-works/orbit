@@ -75,6 +75,7 @@ pub mod test_support {
     pub use crate::claim::fallback_hook::with_repair_owner_fallback_elapsed;
     pub use crate::repository::recovery_authority::seed_legacy_authority_certificate;
     pub use crate::repository::task_bundle::lock_timeout_hook::with_task_commit_lock_timeout;
+    pub use crate::store::before_write_hook::with_change_before_next_write;
 
     /// Snapshot of thread-local store diagnostic counters on one thread, used
     /// to carry worker-thread counts back to a calling thread.
@@ -200,8 +201,10 @@ pub mod test_support {
 
     /// Arm the next `PendingWriteGuard::finish` on `bundle_dir` to run `hook`.
     ///
-    /// `finish` marks the guard committed, runs the hook, then removes
-    /// `.pending-write.yaml`. The hook therefore always sees the journal on disk.
+    /// `finish` commits the write (a write that did not publish a changed
+    /// envelope moves its journal's phase to committed), runs the hook, then
+    /// stores the write's receipt and removes `.pending-write.yaml`. The hook
+    /// therefore always sees the journal on disk.
     ///
     /// The arm is thread-local: only a `finish` on the calling thread can take
     /// it. The supplied `bundle_dir` is canonicalized when arming, falling back
@@ -213,10 +216,10 @@ pub mod test_support {
     /// thread replaces an arm that has not fired, dropping that hook unrun.
     ///
     /// A matching finish does not guarantee an envelope rewrite. `finish` also
-    /// runs while `task.yaml` still holds its pre-image: when the expected-status
-    /// check fails in `write_task_history`, and on the no-publish branches of
-    /// `write_task_history` and `update_task_document`. A hook that must observe
-    /// the post-rename state has to check the envelope bytes itself.
+    /// runs while `task.yaml` still holds its pre-image, on the no-publish
+    /// branches of `write_task_history` and `update_task_document`. A hook that
+    /// must observe the post-rename state has to check the envelope bytes
+    /// itself.
     pub fn pause_next_pending_write_finish(
         bundle_dir: std::path::PathBuf,
         hook: impl FnOnce() + 'static,
@@ -285,11 +288,15 @@ pub use driver::file::policy_def_store::PolicyDefDirs;
 pub use driver::file::session_log_store::SessionLogDir;
 pub use driver::file::task_bundle::bundle_io::is_unpublished_stub;
 pub use driver::file::workspace_binding::workspace_id_for_orbit_dir;
+pub use driver::sqlite::commit_step::AuditStepScope;
 pub use driver::sqlite::host::connection::Store;
 pub(crate) use driver::sqlite::host::connection::StoreTx;
 pub use file_store::{AutoTaskStore, FileSnapshot, FileStore, FileTx};
 pub use repository::admission_load::AdmissionLoadRepository;
-pub use repository::audit::{AuditEventRepository, V2AuditRepository};
+pub use repository::audit::{
+    AuditCallKeyRepository, AuditEventRepository, AuditReservationRepository, AuditStepRepository,
+    CallerReportRepository, V2AuditRepository,
+};
 pub use repository::auto_task::AutoTaskWriteRepository;
 pub use repository::automation::AutomationRepository;
 pub use repository::backlog_forecast::BacklogForecastRepository;
@@ -309,7 +316,9 @@ pub use repository::plugin::PluginRepository;
 pub use repository::policy_def::PolicyDefRepository;
 pub use repository::provider_limit::ProviderLimitRepository;
 pub use repository::reliability::ReliabilityRepository;
-pub use repository::resource_usage::{ResourceUsageRepository, WorkerResourceLimitRepository};
+pub use repository::resource_usage::{
+    ResourceUsageRepository, RunMemoryPressureRepository, WorkerResourceLimitRepository,
+};
 pub use repository::retention::{RetentionRepository, visit_blob_reference_text};
 pub use repository::review::ReviewRepository;
 pub use repository::script_grant::ScriptGrantRepository;

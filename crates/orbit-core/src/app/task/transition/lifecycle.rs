@@ -251,11 +251,10 @@ pub fn task_status_transition_required_field(
 
     match target {
         TaskStatus::InProgress if in_progress_transition_requires_plan(task.status) => {
-            let plan = task.plan.trim();
-            if plan.is_empty() || plan == UNAUTHORED_TASK_PLAN_PLACEHOLDER {
-                Ok(Some("plan"))
-            } else {
+            if has_execution_plan(&task.plan) {
                 Ok(None)
+            } else {
+                Ok(Some("plan"))
             }
         }
         TaskStatus::Done
@@ -525,9 +524,16 @@ fn completion_evidence_present(
         .is_some_and(|run| run.state == JobRunState::Success))
 }
 
-pub(crate) fn ensure_task_has_execution_plan(id: &str, plan: &str) -> Result<(), OrbitError> {
+/// Whether `plan` is an execution plan: not blank and not the unauthored
+/// placeholder. The one predicate the in-progress lifecycle gate, the source
+/// repair admission and the landing stop's options all read.
+pub(crate) fn has_execution_plan(plan: &str) -> bool {
     let normalized = plan.trim();
-    if normalized.is_empty() || normalized == UNAUTHORED_TASK_PLAN_PLACEHOLDER {
+    !(normalized.is_empty() || normalized == UNAUTHORED_TASK_PLAN_PLACEHOLDER)
+}
+
+pub(crate) fn ensure_task_has_execution_plan(id: &str, plan: &str) -> Result<(), OrbitError> {
+    if !has_execution_plan(plan) {
         return Err(OrbitError::InvalidInput(format!(
             "task '{id}' requires a non-empty execution plan before transitioning to in-progress; \
              set `plan` with `orbit.task.update` ({{\"id\":\"{id}\",\"plan\":\"<plan>\"}})"

@@ -16,17 +16,18 @@ use crate::executor::automation::input::{
     canonicalize_existing_dir, input_string_field, required_job_run_id,
 };
 use crate::executor::automation::vcs::commit::final_recovery_publication_lease;
-use crate::executor::automation::vcs::git::{
-    self, GitTimeoutBudget, GitTimeoutBudgetGuard, direct_remote_target, fetch_remote_base,
-    git_output, git_success, normalize_base_branch, verify_direct_remote_target,
-};
-use crate::executor::automation::vcs::handoff::{
+use crate::executor::automation::vcs::commit::handoff::{
     FAILED_HANDOFF_ACTOR, FailedHandoffPhase, HandoffContext, comment_already_recorded,
     completed_task_ids_from_input, ensure_executing_run_not_terminal, executing_git_run,
     forge_hold_operation_id, load_handoff_context, record_failed_handoff,
 };
+use crate::executor::automation::vcs::git::{
+    self, GitTimeoutBudget, GitTimeoutBudgetGuard, RemoteBranchProbe, direct_remote_target,
+    fetch_remote_base, git_output, git_success, normalize_base_branch, pre_push_remote_branch,
+    verify_direct_remote_target,
+};
+use crate::executor::automation::vcs::operations;
 use crate::executor::automation::vcs::pr::{PrMergeState, classify_pr_state, read_pr_status};
-use crate::executor::automation::vcs::remote_probe::{RemoteBranchProbe, pre_push_remote_branch};
 use crate::executor::automation::vcs::worktree::Checkout;
 use crate::executor::automation::vcs::worktree::merge_remote_head_into_base;
 use crate::executor::automation::vcs::worktree::resolve_shared_worktree_path;
@@ -48,6 +49,20 @@ enum PushDecision {
 enum PreservedRepair {
     Ref(String),
     Unpushed(String),
+}
+
+/// Delete the published `branch` once its pull request merged. Best effort: a
+/// repository that deletes merged branches itself has already removed it.
+pub(in crate::executor::automation::vcs) fn delete_merged_branch(
+    process_env: &dyn VcsEnvironment,
+    workspace: &Path,
+    branch: &str,
+) {
+    let _ = git::git_command_success(
+        process_env,
+        workspace,
+        &["push", "origin", "--delete", branch],
+    );
 }
 
 /// Publish candidate changes while preserving the remote head and push evidence.
@@ -72,7 +87,7 @@ pub fn push_batch_changes<H: RunLifecycle + ReviewGate + HostEnvironment + ?Size
     };
 
     let executing = executing_git_run(host, input)?;
-    let fallback = git::HostWriter::new(host);
+    let fallback = operations::HostWriter::new(host);
     let writer = host.git_writer(executing.as_deref())?.unwrap_or(&fallback);
     match push_with_writer(host, input, &workspace_path, writer, executing.as_deref()) {
         Ok(output) => {
@@ -232,7 +247,7 @@ pub(in crate::executor::automation::vcs) fn push_batch_changes_inner<
     workspace_path: &Path,
 ) -> Result<Value, OrbitError> {
     let executing = executing_git_run(host, input)?;
-    let fallback = git::HostWriter::new(host);
+    let fallback = operations::HostWriter::new(host);
     let writer = host.git_writer(executing.as_deref())?.unwrap_or(&fallback);
     push_with_writer(host, input, workspace_path, writer, executing.as_deref())
 }

@@ -1164,8 +1164,9 @@ fn generation_admission_refuses_fifos_at_lock_files_without_blocking() {
         let root = temp.path().to_path_buf();
         let fifo = root.join(lock_name);
         let c_fifo = CString::new(fifo.as_os_str().as_bytes()).expect("fifo cstring");
-        // SAFETY: `c_fifo` is a valid NUL-terminated path for the call's duration.
         assert_eq!(
+            // SAFETY: `c_fifo` is a valid, NUL-terminated path and remains
+            // alive for the call.
             unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o600) },
             0,
             "mkfifo failed: {}",

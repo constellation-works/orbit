@@ -257,8 +257,9 @@ never falls through to `workflow.default_crew`, which is usually the most expens
 and often on the same provider.
 
 A claimed leaf on a follower keeps the owner's type-pool crew. The exception is a
-verified Muse model refusal for that crew on the follower. The follower then draws from
-the type and tier named in the snapshot's crew source.
+verified [model refusal](07-crew-recovery.md#when-an-account-cannot-use-a-model) for that
+crew on the follower. The follower then draws from the type and tier named in the
+snapshot's crew source.
 
 ## Effort
 
@@ -702,12 +703,17 @@ credential is its own chip.
   with neutral `×1` pressure. Raw observations, standalone Claude and Codex,
   readiness, doctor, gates and scheduling keep every window.
 - A login with no reading stays its own chip, reading `no usage reported`.
+- Each login's chip and summary row pick their headline from fresh readings before stale
+  ones, and from gating windows before non-gating ones (falling back when a login only
+  has stale or non-gating readings). A login whose only readings are stale still shows
+  its headline marked `old`.
 - The strip shows the pressure beside the readings.
 
 Open a provider chip to see its dialog. It lists that login's usage windows and resets,
-including the binding window. When a reset is known, its relative time appears in the
-window row, and its absolute time in the reset label's tooltip. On narrow bars, open the
-summary chip to see a dialog listing every login with its worst window.
+including the binding window, with fresh gating windows first and any older reading
+marked `old`. When a reset is known, its relative time appears in the window row, and
+its absolute time in the reset label's tooltip. On narrow bars, open the summary chip
+to see a dialog listing every login with its worst window.
 
 The Settings › Crews **Limit** column shows the tightest window, the used percent, the
 reset, and a `gated` badge. It shows `gating off` when the provider's gate is off.

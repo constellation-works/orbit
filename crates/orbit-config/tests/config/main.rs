@@ -309,7 +309,7 @@ include!("task_types.rs");
 
 include!("provider_limit.rs");
 
-include!("retired_crew_memory_key.rs");
+include!("retired_agent_corpus_table.rs");
 
 include!("retired_system_crew.rs");
 

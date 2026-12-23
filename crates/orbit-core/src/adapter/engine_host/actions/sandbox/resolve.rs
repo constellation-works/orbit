@@ -1,4 +1,6 @@
 use orbit_common::Env;
+#[cfg(target_os = "macos")]
+use orbit_common::fs::physical::canonicalize_existing_prefix;
 use orbit_engine::{DispatchError, ResolvedSandbox};
 use orbit_types::policy::{ResolvedFsProfile, UNRESTRICTED_FS_PROFILE, WorkspaceWriteScope};
 use orbit_types::workflow::ExecutorSandboxKind;
@@ -8,12 +10,9 @@ use std::path::PathBuf;
 #[cfg(target_os = "linux")]
 use super::provider_state::append_linux_provider_state_roots;
 #[cfg(target_os = "linux")]
-use super::runtime_grants::{
-    append_linux_codex_side_write_roots, append_linux_runtime_write_roots,
-};
+use super::runtime_grants::append_linux_runtime_write_roots;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use super::worktree::{active_worktree_root, recovery_checkout_root};
-use crate::adapter::engine_host::runtime_host::agent::agent_provider_config;
 use crate::runtime::Base;
 use crate::runtime::Stored;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -121,8 +120,13 @@ fn resolve_executor_sandbox_on_with_env(
                 // inspection checkout, so their read grants must follow that
                 // checkout. Recovery also needs its own checkout-relative
                 // grants and denies. Other profiles stay anchored at the
-                // registered workspace, whose read denies also cover the
-                // managed worktrees beneath it.
+                // registered workspace.
+                //
+                // A run also reads the registered checkout, so its read denies
+                // apply under every profile. A run working elsewhere gets them
+                // for its own place too: the directory it starts in for reviewer
+                // and recovery runs and for one started outside the checkout,
+                // or the managed worktree holding that directory.
                 let profile_root = if fs_profile == Some("reviewer") || recovery_checkout.is_some()
                 {
                     subprocess_cwd
@@ -137,6 +141,12 @@ fn resolve_executor_sandbox_on_with_env(
                     })
                 };
                 let (mut resolved, mut workspace_write_scope) = resolve_profile(profile_root)?;
+                if let Some(own) = profile_root
+                    && canonicalize_existing_prefix(own)
+                        != canonicalize_existing_prefix(&runtime.base().paths().repo_root)
+                {
+                    append_read_denies(&mut resolved, resolve_profile(None)?.0.read);
+                }
                 // A writer from the active managed worktree takes its `modify`
                 // rules from that worktree, as on Linux: the profile's grants
                 // and every policy deny, `**/.env` included, then apply inside
@@ -148,30 +158,32 @@ fn resolve_executor_sandbox_on_with_env(
                         subprocess_cwd.and_then(|cwd| active_worktree_root(runtime.base(), cwd))
                 {
                     let (worktree_profile, worktree_scope) = resolve_profile(Some(&worktree))?;
+                    append_read_denies(&mut resolved, worktree_profile.read);
                     resolved.modify = worktree_profile.modify;
                     workspace_write_scope = worktree_scope;
+                } else if profile_root.is_none()
+                    && let Some(own) = subprocess_cwd
+                    && !canonicalize_existing_prefix(own).starts_with(canonicalize_existing_prefix(
+                        &runtime.base().paths().repo_root,
+                    ))
+                {
+                    append_read_denies(&mut resolved, resolve_profile(Some(own))?.0.read);
                 }
                 // Same boundary as linux-bwrap: an activity profile with an
                 // empty modify surface stays a non-writer of the source tree
-                // and the primary workspace. Every positive entry below compiles
-                // to an SBPL write allow, so Codex side roots and workspace
-                // `.orbit` stores are gated on the profile itself. Provider
-                // state directories come from the SBPL compiler and global
-                // Orbit runtime stores stay available.
+                // and the primary workspace, and gets no host cache. Provider
+                // state directories come from the SBPL compiler. No Orbit
+                // store is granted to any profile: the run's broker makes
+                // every store change on the host.
                 let grants_workspace_modify =
                     resolved.modify.iter().any(|rule| !rule.starts_with('!'));
                 if grants_workspace_modify {
-                    append_codex_side_write_roots(runtime.base(), provider, &mut resolved)?;
+                    append_host_cache_write_root(runtime.base(), &mut resolved);
                 }
-                append_orbit_child_runtime_write_roots(
-                    runtime.base(),
-                    grants_workspace_modify,
-                    &mut resolved,
-                );
                 // A profile anchored at the registered checkout names its live
                 // host-clock stores in the policy carve-outs. Deny them after
-                // the Codex side roots and runtime grants from every cwd; a
-                // worktree anchor keeps the carve-outs on its own `.orbit`.
+                // the host cache grant from every cwd; a worktree anchor keeps
+                // the carve-outs on its own `.orbit`.
                 deny_registered_checkout_host_stores(runtime.base(), &mut resolved);
                 append_terminal_denies(
                     runtime.base(),
@@ -208,25 +220,15 @@ fn resolve_executor_sandbox_on_with_env(
                         })?;
                 // Runtime and provider conveniences must not turn an activity
                 // profile with an empty modify surface into a workspace writer.
-                // Besides violating that profile, workspace re-allows make a
-                // direct Bubblewrap invocation unable to enforce global
-                // non-subtree denies such as `**/.env` for paths created after
-                // spawn. Provider state and global Orbit runtime roots remain
-                // available below; neither overlaps workspace-relative denies.
+                // Provider state roots remain available below and overlap no
+                // workspace-relative deny. No Orbit store is granted to any
+                // profile: the run's broker makes every store change on the
+                // host.
                 let grants_workspace_modify =
                     resolved.modify.iter().any(|rule| !rule.starts_with('!'));
                 let mut runtime_write_authority = Vec::new();
-                if grants_workspace_modify {
-                    append_linux_codex_side_write_roots(
-                        runtime.base(),
-                        provider,
-                        &mut resolved,
-                        &mut runtime_write_authority,
-                    )?;
-                }
                 append_linux_runtime_write_roots(
                     runtime.base(),
-                    subprocess_cwd,
                     grants_workspace_modify,
                     &mut resolved,
                     &mut runtime_write_authority,
@@ -235,8 +237,7 @@ fn resolve_executor_sandbox_on_with_env(
                 // A worktree cwd absolutizes the versioned exceptions under
                 // that worktree. The registered checkout does not: the same
                 // carve-outs would grant its live host-clock stores. No grant
-                // above reaches those stores from a worktree cwd: Codex side
-                // roots and runtime grants are path-shaped stores only.
+                // above reaches those stores from a worktree cwd.
                 if anchored_at_registered_checkout(runtime.base(), subprocess_cwd) {
                     deny_registered_checkout_host_stores(runtime.base(), &mut resolved);
                 }
@@ -265,6 +266,15 @@ fn resolve_executor_sandbox_on_with_env(
             }
         }
     }
+}
+
+/// Add the read denies among `rules`, resolved against another directory, to
+/// `resolved`.
+#[cfg(target_os = "macos")]
+fn append_read_denies(resolved: &mut ResolvedFsProfile, rules: Vec<String>) {
+    resolved
+        .read
+        .extend(rules.into_iter().filter(|rule| rule.starts_with('!')));
 }
 
 /// Append recovery and Git denies after every OS-specific convenience grant.
@@ -353,8 +363,9 @@ fn sandbox_unavailable_message(provider: &str, kind: ExecutorSandboxKind, host_o
 /// file from the sandboxed process. Also hide authenticated SSH control
 /// sockets under the invoking user's home, independent of the runtime root.
 ///
-/// Every sandboxed launch gets the mask, whether or not its run's broker then
-/// binds: a broker that fails costs the run its plugin calls, never the mask.
+/// Every sandboxed launch gets the mask, and the mask is laid before the run's
+/// broker starts: a broker that cannot start refuses the launch, and one that
+/// stops serving mid-run costs the run its Orbit calls, never the mask.
 /// A host that cannot lay the mask refuses the launch rather than start the
 /// agent with the trees readable.
 ///
@@ -400,16 +411,16 @@ pub(super) fn resolve_fs_profile_absolute(
         .policy_engine()
         .def()
         .effective_profile(profile_name)?;
-    let workspace_root = workspace_override
-        .unwrap_or(&runtime.paths().repo_root)
-        .canonicalize()
-        .unwrap_or_else(|_| {
-            workspace_override.map_or_else(
-                || runtime.paths().repo_root.clone(),
-                std::path::Path::to_path_buf,
-            )
-        });
-    let workspace_str = workspace_root.display().to_string();
+    let given = workspace_override.unwrap_or(&runtime.paths().repo_root);
+    let workspace_root = given.canonicalize().unwrap_or_else(|_| given.to_path_buf());
+    // Rules are text, so a root that text cannot name exactly gets none.
+    let (Some(_), Some(workspace_str)) = (given.to_str(), workspace_root.to_str()) else {
+        return Err(orbit_common::OrbitError::PolicyDenied(format!(
+            "workspace root `{}` is not valid UTF-8, so no filesystem rule can name it",
+            given.display()
+        )));
+    };
+    let workspace_str = workspace_str.to_string();
 
     let profile = ResolvedFsProfile {
         name: resolved.name,
@@ -428,188 +439,35 @@ pub(super) fn resolve_fs_profile_absolute(
     Ok((profile, workspace_scope))
 }
 
-/// Codex's `--add-dir` side roots from the runtime provider config, as
-/// absolute paths. Each OS grants them only as runtime stores, through
-/// [`side_root_store`].
-pub(super) fn codex_side_write_roots(
-    runtime: &Base,
-    provider: &str,
-) -> Result<Vec<PathBuf>, DispatchError> {
-    // Codex is the only `backend: cli` provider that ships its own writable
-    // root surface (`--add-dir` fed from `writable_dirs_json`). Claude and
-    // Gemini have no analogous CLI flag — their startup-time writes are
-    // confined to their state directories, which `compile_macos_sandbox_profile`
-    // already grants via the per-provider state-dir allowances. If a future
-    // provider gains a side-root surface, add a sibling appender. See
-    // T20260428-14.
-    if provider != "codex" {
-        return Ok(Vec::new());
-    }
-
-    let config = agent_provider_config(runtime);
-    let Some(raw_dirs) = config.get("writable_dirs_json") else {
-        return Ok(Vec::new());
-    };
-    let writable_dirs: Vec<String> = serde_json::from_str(raw_dirs).map_err(|err| {
-        DispatchError::CliInvocationFailed(format!(
-            "parse codex writable_dirs_json for sandbox: {err}"
-        ))
-    })?;
-
-    let workspace_root = runtime
-        .paths()
-        .repo_root
-        .canonicalize()
-        .unwrap_or_else(|_| runtime.paths().repo_root.clone());
-    let workspace_str = workspace_root.display().to_string();
-    Ok(writable_dirs
-        .iter()
-        .filter_map(|dir| absolutize_side_write_root(&workspace_str, dir))
-        .map(PathBuf::from)
-        .collect())
-}
-
-/// The runtime root holding side root `dir` as one of its stores, and the
-/// store's path below that root.
+/// Let a profile that may modify its workspace write the host build cache,
+/// the language-neutral seam shared across worktrees. Not an Orbit store and
+/// not a shared Cargo target directory. [ORB-11259]
 ///
-/// A bare directory rule grants its whole subtree under both the Bubblewrap
-/// mount compiler and the SBPL `subpath` compiler, so a runtime root itself,
-/// or anything outside the runtime roots, is never a store: granting it would
-/// open host config, the `orbit` binary, the host clock's stores and other
-/// runs' worktrees. [ORB-14538]
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(super) fn side_root_store<'a>(roots: &[&'a Path], dir: &Path) -> Option<(&'a Path, String)> {
-    let store = roots
-        .iter()
-        .filter_map(|root| {
-            let relative = dir.strip_prefix(root).ok()?;
-            let named = relative.components().next().is_some()
-                && relative
-                    .components()
-                    .all(|part| matches!(part, std::path::Component::Normal(_)));
-            named.then_some((*root, relative.to_str()?.to_string()))
-        })
-        .max_by_key(|(root, _)| root.as_os_str().len());
-    if store.is_none() {
-        tracing::warn!(
-            side_root = %dir.display(),
-            "skipping a Codex side-write root that is not an Orbit runtime store"
-        );
-    }
-    store
-}
-
-/// macOS grant for Codex's side roots: each one as a contained runtime store.
+/// It is the only runtime root an agent sandbox may write. No Orbit store is
+/// granted: a nested Orbit process reads the stores and sends every change to
+/// the run's broker, where the host makes it under the run's recorded
+/// identity, so a sandboxed process cannot write a task, decision or audit
+/// record directly. The cache must stay inside the global root after symlink
+/// resolution.
 #[cfg(any(target_os = "macos", all(target_os = "linux", test)))]
-pub(super) fn append_codex_side_write_roots(
-    runtime: &Base,
-    provider: &str,
-    resolved: &mut ResolvedFsProfile,
-) -> Result<(), DispatchError> {
-    let global_root = canonical_or_lexical(&runtime.paths().global_dir);
-    let workspace_orbit = canonical_or_lexical(&runtime.paths().orbit_dir);
-    for dir in codex_side_write_roots(runtime, provider)? {
-        let Some((root, relative)) = side_root_store(&[&global_root, &workspace_orbit], &dir)
-        else {
-            continue;
-        };
-        let Some(store) = contained_runtime_store(root, &relative) else {
-            continue;
-        };
-        // Append even when the root already appears earlier: SBPL is
-        // last-match-wins, and these host-owned roots must land after
-        // policy-derived denies such as `.orbit/**`.
-        resolved.modify.push(format!("{}/**", store.display()));
-    }
-    Ok(())
-}
-
-/// Allow the nested Orbit processes launched by provider CLIs to initialize
-/// only the runtime stores they need while staying inside the outer sandbox.
-///
-/// Gemini, Antigravity, and Claude do not have a codex-style `--add-dir` side
-/// channel, but their MCP/tool calls still execute `orbit ...` as a
-/// sandbox-inherited child.
-/// Those child processes initialize global logs/audit/databases/tasks plus the
-/// workspace stores exposed by activity tool allowlists.
-///
-/// Inventory boundary: this list follows currently activity-exposed Orbit write
-/// tools. Registered-but-not-exposed stores such as ADRs and graph write roots
-/// stay denied until the corresponding tools are added to those activity
-/// allowlists. Keep the grants path-shaped instead of re-allowing the whole
-/// home directory or workspace `.orbit` tree.
-///
-/// Global runtime stores are granted when they resolve inside the global root.
-/// The host cache and workspace stores also require `grants_workspace_modify`,
-/// so a read-only activity profile never becomes a primary-workspace writer.
-/// The one exception is the workspace lexical index (`state/semantic.db*`):
-/// it rides with the global task store, because a read-only profile lane that
-/// writes tasks through nested Orbit tools (the resident cycle) indexes each
-/// task it saves, and the grant names only the database and its sidecars,
-/// never `state/**` [ORB-24077]. Every store must stay inside its runtime root
-/// after symlink resolution.
-#[cfg(any(target_os = "macos", all(target_os = "linux", test)))]
-pub(super) fn append_orbit_child_runtime_write_roots(
-    runtime: &Base,
-    grants_workspace_modify: bool,
-    resolved: &mut ResolvedFsProfile,
-) {
+pub(super) fn append_host_cache_write_root(runtime: &Base, resolved: &mut ResolvedFsProfile) {
     let global_root = runtime
         .paths()
         .global_dir
         .canonicalize()
         .unwrap_or_else(|_| runtime.paths().global_dir.clone());
-    let workspace_orbit = runtime
-        .paths()
-        .orbit_dir
-        .canonicalize()
-        .unwrap_or_else(|_| runtime.paths().orbit_dir.clone());
-    for (relative, suffix) in [
-        ("state/logs", "/**"),
-        ("state/audit", "/**"),
-        ("orbit.db", "*"),
-        ("tasks", "/**"),
-    ] {
-        append_contained_runtime_modify_root(&global_root, relative, suffix, resolved);
-    }
-    append_contained_runtime_modify_root(&workspace_orbit, "state/semantic.db", "*", resolved);
-
-    if !grants_workspace_modify {
-        return;
-    }
-
-    // Language-neutral host cache seam shared across worktrees. Not an
-    // activity-tool store and not a shared Cargo target directory.
-    // Implementer-only, as on Linux. [ORB-11259]
-    append_contained_runtime_modify_root(&global_root, "cache", "/**", resolved);
-    for (relative, suffix) in [
-        ("tasks", "/**"),
-        ("frictions", "/**"),
-        ("state/audit", "/**"),
-        ("state/logs", "/**"),
-    ] {
-        append_contained_runtime_modify_root(&workspace_orbit, relative, suffix, resolved);
-    }
-}
-
-/// Match the SBPL compiler's physical path identity before granting a store,
-/// including missing descendants of existing symlinked ancestors. Drop an
-/// unresolved link as well: it could acquire an outside target before the
-/// compiler resolves the rule. Safe stores need not exist yet.
-#[cfg(any(target_os = "macos", all(target_os = "linux", test)))]
-fn append_contained_runtime_modify_root(
-    root: &Path,
-    relative: &str,
-    suffix: &str,
-    resolved: &mut ResolvedFsProfile,
-) {
-    if let Some(physical) = contained_runtime_store(root, relative) {
-        append_unique_modify_root(resolved, format!("{}{suffix}", physical.display()));
+    if let Some(physical) = contained_runtime_store(&global_root, "cache") {
+        append_unique_modify_root(resolved, format!("{}/**", physical.display()));
     }
 }
 
 /// The physical path of runtime store `relative`, or `None` when its
 /// containment in `root` cannot be established.
+///
+/// Matches the SBPL compiler's physical path identity, including missing
+/// descendants of existing symlinked ancestors. An unresolved link is dropped
+/// as well: it could acquire an outside target before the compiler resolves
+/// the rule. A safe store need not exist yet.
 #[cfg(any(target_os = "macos", all(target_os = "linux", test)))]
 fn contained_runtime_store(root: &Path, relative: &str) -> Option<PathBuf> {
     let physical = orbit_common::fs::physical::physical_with_missing_tail(&root.join(relative));
@@ -716,7 +574,7 @@ fn anchored_at_registered_checkout(runtime: &Base, subprocess_cwd: Option<&Path>
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(target_os = "linux")]
 fn canonical_or_lexical(path: &Path) -> PathBuf {
     path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
 }
@@ -738,25 +596,6 @@ pub(super) fn append_unique_modify_root(resolved: &mut ResolvedFsProfile, root: 
     if !resolved.modify.iter().any(|entry| entry == &root) {
         resolved.modify.push(root);
     }
-}
-
-fn absolutize_side_write_root(workspace_root: &str, path: &str) -> Option<String> {
-    let trimmed = path.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let absolute = if PathBuf::from(trimmed).is_absolute() {
-        PathBuf::from(trimmed)
-    } else {
-        let trimmed = trimmed.trim_start_matches("./");
-        if trimmed.is_empty() || trimmed == "." {
-            PathBuf::from(workspace_root)
-        } else {
-            PathBuf::from(workspace_root).join(trimmed)
-        }
-    };
-    let normalized = absolute.canonicalize().unwrap_or(absolute);
-    Some(normalized.display().to_string())
 }
 
 fn absolutize_rule(workspace_root: &str, rule: &str) -> String {

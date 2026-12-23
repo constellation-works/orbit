@@ -4,7 +4,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use super::private::{create_private_dir_all, write_access_error_message};
+use super::private::create_private_dir_all;
+use super::write_access_error_message;
 use crate::fs::file_lock::{
     FileLockOptions, LockReportScope, acquire_exclusive_file_lock, acquire_shared_file_lock,
     try_acquire_exclusive_file_lock,

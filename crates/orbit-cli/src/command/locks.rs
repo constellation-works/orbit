@@ -92,7 +92,17 @@ impl ExecuteCore for LocksContentionArgs {
 
 pub(crate) fn render(verb: TaskVerb, value: Value) -> CommandOut {
     match verb {
-        TaskVerb::LocksList => Ok(Payload::detail(value.clone(), format_task_locks(&value)).into()),
+        TaskVerb::LocksList => {
+            // Both sections of the listing: task surfaces, then reservations.
+            let records = ["by_task", "by_reservation"]
+                .into_iter()
+                .filter_map(|key| value[key].as_array())
+                .flatten()
+                .cloned()
+                .collect();
+            let text = format_task_locks(&value);
+            Ok(Payload::detail(value, text).with_records(records).into())
+        }
         TaskVerb::LocksRelease => Ok(Payload::document(value).into()),
         TaskVerb::LocksReserve => {
             let exit_code = if value["reserved"].as_bool().unwrap_or(false) {

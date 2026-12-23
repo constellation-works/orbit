@@ -116,6 +116,8 @@ pub(super) fn reserve_landing_retry(
     let prior = attempt::landing_attempt(rt.stored(), &request.handoff_id)?
         .ok_or_else(|| super::attempt::missing_attempt(&request.handoff_id))?;
     // Reconcile the prior owner-local job, never the immutable foreign leaf.
+    // Refuse on a live job whatever the request expects: that job can still
+    // move the attempt into the expected state during the observation below.
     if receipt.is_none() && dispatch::landing_job_is_live(rt.stored(), &prior)? {
         // A same-key caller may have reserved and attached between our
         // receipt peek and this job read. Resolve that receipt; an

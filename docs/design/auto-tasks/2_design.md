@@ -2,7 +2,7 @@
 title: Auto-tasks — Design
 owner: claude
 created_date: 2026-07-12
-updated_date: 2026-12-04
+updated_date: 2026-12-21
 last_validated: 2026-11-08
 status: Accepted
 feature: auto-tasks
@@ -452,12 +452,23 @@ predecessor read the run's tool scope refuses, is stated explicitly instead
 of falling back to prose. Outcomes are the same `clean`/`fixed`/`partial`/`skipped`;
 a file over 800 lines is taken alone or as recorded line ranges and is not
 `clean` until every range is checked; two `skipped`/`partial` outcomes in a
-row hold the file back for a dedicated task; and a clean batch is a
+row hold the file back for a dedicated task (`doc-duties` applies the same
+hold to documents); and a clean batch is a
 successful no-diff run. The ledger is attached on every run, including
 all-skipped ones. Carry-forward across real instances is confirmed
 post-deploy on the owner host, from the second minted instance's `state`;
 the definition itself is proven by loading and seeding it through the
 existing loader.
+
+Only the rolling run writes ledger rows and it never selects a held path, so
+the escalation task's completion releases the hold, for both definitions. A
+`done` task tagged `<definition>-escalation` that names `file:<path>` releases
+it when its `created_at` is at or after the newest row's `attempted_at`, and no
+second escalation is filed for those rows. The creation time is used because it
+never moves, and an escalation is filed after the rows it answers. A released
+path that is `skipped` or `partial` again, even on the same day, is held again.
+A row without `attempted_at` carries only `attempted_on`, so it is compared by
+date and a same-day escalation releases it.
 
 Unlike `doc-duties`, which locks `dir:docs` plus the tracked top-level
 `README.md`, `CONTRIBUTING.md`, `AGENTS.md`, `SECURITY.md`, `ARCHITECTURE.md`

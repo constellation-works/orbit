@@ -160,6 +160,10 @@ The guard applies only when a layout migration is pending. Opening a current
   authority) and a fresh explicit-root data directory record or match their own authority
   and keep working.
 
+A host read that selects no registered checkout, such as `orbit workspace list` or
+  `orbit workspace show` outside any workspace, neither checks nor upgrades a workspace
+  layout. An old layout stamp in `~/.orbit` does not refuse it, and needs no adoption.
+
 To recover from a refusal that names a recorded authority, run the command under that
 authority: the same home directory, `--root` or `ORBIT_ROOT`. Admission there waits for
 incompatible clients to quiesce, as described below.

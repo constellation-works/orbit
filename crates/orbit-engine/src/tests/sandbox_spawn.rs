@@ -1,5 +1,3 @@
-#![allow(missing_docs)]
-
 use orbit_types::policy::ResolvedFsProfile;
 use orbit_types::workflow::ExecutorSandboxKind;
 
@@ -64,4 +62,17 @@ fn prepare_sandbox_for_dispatch_records_macos_trusted_wrapper_metadata() {
         prepared.metadata.trusted_wrapper.as_deref(),
         Some(orbit_exec::sandbox_exec_program_for_audit())
     );
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn post_run_guard_seam_restores_outer_scope_on_nested_drop() {
+    crate::sandbox_spawn::with_post_run_guard_without_user_namespace(|| {
+        assert!(crate::sandbox_spawn::post_run_guard_without_user_namespace_for_tests());
+        crate::sandbox_spawn::with_post_run_guard_without_user_namespace(|| {
+            assert!(crate::sandbox_spawn::post_run_guard_without_user_namespace_for_tests());
+        });
+        assert!(crate::sandbox_spawn::post_run_guard_without_user_namespace_for_tests());
+    });
+    assert!(!crate::sandbox_spawn::post_run_guard_without_user_namespace_for_tests());
 }

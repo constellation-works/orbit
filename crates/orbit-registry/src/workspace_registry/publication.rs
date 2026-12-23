@@ -97,7 +97,7 @@ pub fn rebind_publication_by_id(
         .position(|binding| binding.workspace_id == workspace_id)
         .ok_or_else(|| {
             publication_error(format!(
-                "workspace '{workspace_id}' has no publication binding"
+                "workspace '{workspace_id}' has no publication binding; run `orbit workspace publication bind` first"
             ))
         })?;
     let binding = build_binding(

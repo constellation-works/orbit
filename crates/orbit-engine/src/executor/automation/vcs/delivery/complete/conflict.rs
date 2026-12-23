@@ -10,12 +10,9 @@ use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::candidate::Repair;
 use crate::executor::automation::vcs::candidate::push_batch_changes;
 use crate::executor::automation::vcs::candidate::{
-    branch_freshness_against_ref, rebase_pr_branch, remote_branch_sha,
+    BaseTip, branch_freshness_against_ref, rebase_pr_branch, refreshed_base_tip, remote_branch_sha,
 };
 use crate::executor::automation::vcs::delivery::auto_fix::{AutoFix, admit, stopped};
-use crate::executor::automation::vcs::git::{
-    base_sync_mode_from_input, commit_sha, resolve_worktree_start_point,
-};
 use crate::executor::automation::vcs::pr::answer::PullRequestStatus;
 
 pub(super) fn re_review_on_conflict(input: &Value) -> bool {
@@ -173,16 +170,14 @@ where
         });
     }
 
-    let base_ref = resolve_worktree_start_point(
+    let BaseTip {
+        reference: base_ref,
+        commit: observed_base_sha,
+    } = refreshed_base_tip(
         &host.run_settings().execution.delivery,
         workspace,
+        input,
         &base,
-        base_sync_mode_from_input(input)?,
-    )?;
-    let observed_base_sha = commit_sha(
-        &host.run_settings().execution.delivery,
-        workspace,
-        &base_ref,
     )?;
     if let Some(pinned) = input_string_field(input, "landed_repair_base_sha")
         && pinned != observed_base_sha

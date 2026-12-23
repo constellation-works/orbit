@@ -106,7 +106,14 @@ fn close_runs(rt: &Stored, task: &Task) -> Result<Vec<String>, OrbitError> {
     Ok(ids)
 }
 
-fn local_claim_for_close(rt: &Run, task: &Task) -> Result<Option<ClaimInspection>, OrbitError> {
+/// The unsettled claim this machine holds on `task` and may close with it. A
+/// claim another machine holds refuses with what the owner recorded about it.
+fn local_claim_for_close(
+    rt: &Run,
+    task: &Task,
+    target: TaskStatus,
+    merge: Option<&task::ObservedHandoffMerge>,
+) -> Result<Option<ClaimInspection>, OrbitError> {
     let Some(claim) = task::inspect_task_execution_claims(rt.stored(), &task.id)?
         .into_iter()
         .find(|entry| entry.claim.phase.protects_footprint())
@@ -123,9 +130,12 @@ fn local_claim_for_close(rt: &Run, task: &Task) -> Result<Option<ClaimInspection
         rt.stored().automation_machine_identity() == Some(bound.machine_id.as_str())
     });
     let Some(bound) = bound else {
-        return Err(OrbitError::InvalidInput(
-            "Stop the claimed run on its host and wait for the claim to settle before retrying."
-                .into(),
+        return Err(task::foreign_claim_close_refusal(
+            rt.stored(),
+            task,
+            &claim,
+            target,
+            merge,
         ));
     };
     let Some(run) = TaskJob(rt).stored_job_run(&bound.run_id)? else {
@@ -213,6 +223,8 @@ pub(in crate::app::task) fn close_from_dashboard(
         status: Some(request.status),
         ..Default::default()
     };
+    // A foreign handoff's merge is read from the forge before the task lock.
+    let merge = task::observe_foreign_handoff_merge(rt, id)?;
     let (lock, runs, claim) = task::with_task_comment_write_locked(rt.stored(), id, || {
         let lock = if request.confirmed_runs.is_some() {
             Some(try_close_lock(rt.stored(), id)?.ok_or_else(|| {
@@ -225,7 +237,7 @@ pub(in crate::app::task) fn close_from_dashboard(
             None
         };
         let task = read_close_task(rt.stored(), id, request.expected_status)?;
-        let claim = local_claim_for_close(rt, &task)?;
+        let claim = local_claim_for_close(rt, &task, request.status, merge.as_ref())?;
         if claim.is_some() && request.execution_summary.is_some() {
             return Err(OrbitError::InvalidInput(
                 "Save completion evidence on the task after its claim settles, then retry closure."

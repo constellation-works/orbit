@@ -8,13 +8,12 @@ use std::collections::BTreeMap;
 
 use super::screenshots::Screenshots;
 use crate::context::PrConfig;
-use crate::executor::automation::vcs::attribution::orchestration_trailer;
-use crate::executor::automation::vcs::candidate::BranchFreshness;
-use crate::executor::automation::vcs::conventions::{
-    TaskValues, meaningful_execution_summary, render_acceptance_criteria, render_freshness_list,
-    task_url,
+use crate::executor::automation::vcs::candidate::{BranchFreshness, render_freshness_list};
+use crate::executor::automation::vcs::commit::attribution::orchestration_trailer;
+use crate::executor::automation::vcs::commit::convention::{
+    TaskValues, meaningful_execution_summary, render_acceptance_criteria, task_url,
 };
-use crate::executor::automation::vcs::forge_text;
+use crate::executor::automation::vcs::commit::forge_text;
 
 pub(super) const GITHUB_PR_BODY_BYTE_LIMIT: usize = 65_536;
 
@@ -56,10 +55,11 @@ pub(super) fn build_batch_pr_body(
 ) -> Result<RenderedBody, OrbitError> {
     let conventions = &pr_config.conventions;
     let (mut body, missing_required) = if let [task] = tasks {
+        let freshness_list = render_freshness_list(freshness);
         let values = TaskValues {
             task,
             pr_config,
-            freshness: Some(freshness),
+            freshness: Some(&freshness_list),
         };
         let (body, missing) = match inputs.template {
             Some(template) => render_template_body(template, &values, inputs)?,

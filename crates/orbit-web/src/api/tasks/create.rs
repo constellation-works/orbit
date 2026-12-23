@@ -4,16 +4,16 @@ use axum::extract::rejection::JsonRejection;
 use axum::extract::{RawQuery, State};
 use axum::response::{IntoResponse, Json, Response};
 use orbit_common::OrbitError;
-use orbit_common::security::release::sha256_hex;
 use orbit_core::app::task::{
     self, DashboardAction, DashboardOperation, Outcome, ProposedTaskInput,
 };
 use serde_json::{Value, json};
 
 use crate::api::routines::dashboard_caller;
+use crate::api::workspaces::binding_token;
 use crate::api::write_caller::WebWriteCaller;
 use crate::api::{bad_request, blocking};
-use crate::state::{DashboardState, WsCore, WsEntry};
+use crate::state::{DashboardState, WsCore};
 
 /// Message and stable code for the environmental refusal when the frozen
 /// destination is not an active registered workspace. This state can change
@@ -22,24 +22,6 @@ use crate::state::{DashboardState, WsCore, WsEntry};
 const WORKSPACE_UNAVAILABLE_MESSAGE: &str = "select an active registered workspace";
 
 const WORKSPACE_UNAVAILABLE_CODE: &str = "workspace_unavailable";
-
-/// Content identity of the exact registered destination, stable across server
-/// restarts. Snapshot generation is checked separately within each request.
-pub(in crate::api) fn binding_token(entry: &WsEntry) -> Option<String> {
-    let binding = entry.binding.as_ref()?;
-    let bytes = serde_json::to_vec(&json!({
-        "workspace": binding.logical_workspace_id,
-        "partition": binding.task_partition_id,
-        "owner": binding.owner_machine_id,
-        "role": binding.checkout_role,
-        "repo_root": binding.repo_root,
-        "orbit_dir": entry.orbit_dir,
-        "ship_mode": binding.ship_mode,
-        "base_branch": binding.base_branch,
-    }))
-    .ok()?;
-    Some(sha256_hex(&bytes))
-}
 
 pub(in crate::api) async fn create_proposal(
     State(state): State<DashboardState>,

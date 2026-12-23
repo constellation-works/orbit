@@ -22,6 +22,7 @@ This page covers how those jobs run, what narrows or skips them, how caches and 
 - [How builds, lints, and profiles behave in CI](#how-builds-lints-and-profiles-behave-in-ci)
 - [How hosted CI caches dependencies and workspace outputs](#how-hosted-ci-caches-dependencies-and-workspace-outputs)
 - [Measure the 400-second CI budget after a merge](#measure-the-400-second-ci-budget-after-a-merge)
+- [Read the security review trial](#read-the-security-review-trial)
 
 ## How a pull request run splits across jobs
 
@@ -43,7 +44,7 @@ On open pull requests, `.github/workflows/ci.yml` splits the full `make ci` gate
 
 Each PR-triggered workflow starts with a checkout-free `Live PR state` job holding only `pull-requests: read`. If the live API read reports `merged` or `closed`, build and analysis jobs skip under unchanged check names, which GitHub treats as passing.
 
-In `ci.yml`, `desktop.yml`, and `website-check.yml`, an API or projection error publishes `unknown` with a warning and admits the build jobs. A PR that closes after the gate reads `open` can still finish.
+In `ci.yml`, `desktop.yml`, `website-check.yml`, and `security-review-record.yml`, an API or projection error publishes `unknown` with a warning and admits the build jobs. A PR that closes after the gate reads `open` can still finish.
 
 The event payload never supplies fallback state. Stale closed or merged data could suppress a reopened PR's required checks, and stale open data is not a live read. Push, scheduled, and manual runs skip this gate, so `agent-main`, `main`, and CodeQL runs still cover merged changes.
 
@@ -274,7 +275,7 @@ Cargo metadata cannot see a test reading files from another crate or from the re
 | `crates/orbit-web/assets/dashboard/vendor` | `orbit-mcp` (compiles in vendored dashboard scripts without depending on `orbit-web`) |
 | `crates/orbit-engine/tests/engine/pr_landing/fixtures/base-refresh-forge.sh`, `crates/orbit-tools/tests/fixtures/plugins`, `crates/orbit-agent/tests/provider_invocation/fixtures` | `orbit-core`, `orbit-cli`, and `orbit-engine` respectively |
 | `.github/workflows/{ci,ci-macos,website-check,codeql}.yml`, `scripts/build-budget.py`, `scripts/ci-await-jobs.py`, `scripts/release/release-readiness-adapter.py`, `docs/development/examples/release-readiness/scripts/release-readiness.yaml` | `orbit-engine` |
-| `scripts/ci/ci-test-affected.py`, `scripts/qa/test-qa-full-sweep.py`, `scripts/release/check_npm_package.py`, `docs/design/auto-tasks/1_overview.md`, `docs/README.md` | `orbit-core` |
+| `scripts/ci/ci-test-affected.py`, `scripts/qa/test-qa-full-sweep.py`, `scripts/qa/full_sweep/`, `scripts/release/check_npm_package.py`, `docs/design/auto-tasks/1_overview.md`, `docs/README.md` | `orbit-core` |
 | `docs/config/01-environment.md`, `docs/development/qa.md`, `website/src/content/docs/reference/config.md`, `plugin/hooks/`, `server.json` | `orbit-cli` |
 | Guard baselines/allowlists (listed below), `scripts/qa/qa-full-sweep-inventory.json`, `plugin/evals/`, and the `scripts/ux-rules/` files above | None (`()`; runs `ALWAYS_RUN` alone) |
 
@@ -591,3 +592,28 @@ python3 scripts/ci/ci-p90.py --limit 20 --budget-seconds 400
 ```
 
 Report executed, skipped, cancelled, and missing counts, executed failures, and separate runner queue wait without subtracting queue wait from the 400 s Check budget.
+
+## Read the security review trial
+
+`.github/workflows/security-review-record.yml` records what a required security review would decide for each pull request to `agent-main` or `main`. It blocks nothing and is not a required check. It posts a passing status named `Security review (trial)` whose text starts with `Would pass` or `Would hold`, then names the target branch and the reason.
+
+It would hold a pull request in these cases:
+
+- it changes a path in `PATHS` in `scripts/ci/security-review-trial.py`, which copies the workspace's security path hold rule. A moved file counts under its old and new path;
+- it has the `security` label. The hold stays on that commit after the label is removed, and a new push is decided again;
+- GitHub's file list could not be read in full. The next event reads it again.
+
+It records nothing for a pull request from a fork, whose token cannot post a status, or while a pull request has a merge conflict, because GitHub then starts no `pull_request` workflow. It also records nothing for a pull request that closed or merged before its jobs started.
+
+To set the answers beside what merged, use the time the trial landed as the start:
+
+```bash
+python3 scripts/ci/security-review-trial.py compare --since 2026-12-22T00:00
+```
+
+Keep these properties when changing the workflow:
+
+- **Its token can post statuses.** The script comes from the default branch, not the pull request, and reads the pull request through the API. Never check out or run pull request code in it. GitHub does take the workflow file itself from the pull request, so a change to that file needs a security review.
+- **It uses `pull_request`.** GitHub blocks `pull_request_target` on public repositories by default: such a run ends in a startup failure and posts nothing.
+- **Its job must always pass.** A failed or cancelled check can stop a delivery that is waiting on other checks. No step can fail the job, and runs for one pull request queue instead of replacing each other.
+- **It hides a missing CI run.** Delivery re-requests checks when a pushed head has no workflow run at all, and this run counts as one. Such a head waits for its normal limit instead.

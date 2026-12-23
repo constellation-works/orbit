@@ -4,12 +4,12 @@ use thiserror::Error;
 use super::serde::*;
 use crate::error::{
     ArtifactOrigin, CandidateAbsorbed, ClaimRefusalKind, DecisionRefusalCode,
-    DependencyNotDelivered, ForceOverridableRefusal, ForgePushHoldFailure, FrictionNotLocal,
-    HostRegistryCode, NotFoundKind, NoticeRefusalCode, PrivateVcsFailure, RecoverableVcsConflict,
-    RemoteToolCode, ResidentCheckpointRefused, RunBindingRefusalCode, SourceRepairAuthorityRefusal,
-    SourceRepairRunStateRefusal, SqliteContention, StorageLayer, TaskPilotRefusalCode,
-    UnknownWorkspaceSelector, UpgradeAdmissionRefusal, WorkflowEvidenceUnavailable,
-    WorkspaceClaimHeld,
+    DependencyNotDelivered, FileLockTimeout, ForceOverridableRefusal, ForgePushHoldFailure,
+    FrictionNotLocal, HostRegistryCode, NotFoundKind, NoticeRefusalCode, PrivateVcsFailure,
+    RecoverableVcsConflict, RemoteToolCode, ResidentCheckpointRefused, RunBindingRefusalCode,
+    SourceRepairAuthorityRefusal, SourceRepairRunStateRefusal, SqliteContention, StorageLayer,
+    TaskPilotRefusalCode, UnknownWorkspaceSelector, UpgradeAdmissionRefusal,
+    WorkflowEvidenceUnavailable, WorkspaceClaimHeld,
 };
 use crate::governance::authorization::AuthorizationDenial;
 
@@ -155,6 +155,19 @@ pub enum OrbitError {
         /// Stable refusal classification for transport and audit.
         code: RunBindingRefusalCode,
         /// Reader-facing explanation of the refusal.
+        message: String,
+    },
+    /// A caller's call key was already claimed for a call in the same run and
+    /// workspace, so this call did not run. Never retryable: the first call
+    /// is the account of that key.
+    #[error("{message}")]
+    CallKeyClaimed {
+        /// Whether this request named the same tool and input as the call
+        /// that claimed the key; otherwise the key is bound to another call.
+        reused: bool,
+        /// The execution id of the call that claimed the key.
+        execution_id: String,
+        /// Reader-facing explanation, naming that call and its state.
         message: String,
     },
     /// The owner's pull request contract differs from this executor's build.
@@ -474,7 +487,7 @@ pub enum OrbitError {
     /// Structured lock and holder fields let callers diagnose contention
     /// without parsing the display message.
     #[error("{0}")]
-    FileLockTimeout(Box<crate::fs::io::FileLockTimeout>),
+    FileLockTimeout(Box<FileLockTimeout>),
     /// A persistence operation failed without a narrower typed storage cause.
     #[error("store error: {0}")]
     Store(String),

@@ -208,7 +208,17 @@ impl RoutineListArgs {
                 error.source_workspace, path, error.message
             );
         }
-        Ok(Payload::detail_table(doc, table).into())
+        // The rows the table lists, in its order. Load errors are not rows;
+        // they are on stderr above.
+        let records = ["routines", "retired", "owner_only"]
+            .into_iter()
+            .filter_map(|key| doc[key].as_array())
+            .flatten()
+            .cloned()
+            .collect();
+        Ok(Payload::detail_table(doc, table)
+            .with_records(records)
+            .into())
     }
 }
 

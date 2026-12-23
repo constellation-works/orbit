@@ -88,7 +88,7 @@ The owner, not the run, supplies the task, run, definition digest, source revisi
 |---|---|---|---|
 | `qa-full-sweep` | Every required scenario, forecast scenario and capability gap has passing evidence for this clean candidate | — | Anything missing, stale, dirty, failed or run against another inventory |
 | `security-review` | Continuous coverage from a verified baseline (or full review when missing/unrelated) through the pinned candidate, all four areas and five trust boundaries verified with cited evidence, prior misses guarded, and all findings linked | An open high or critical finding, including a duplicate | Missing survey/evidence, incomplete range, broken chain, old head, missing/unrelated baseline without full review, incomplete outcome, boundary/prior-miss gap, omitted finding, or unverified task reference |
-| `release-prep` | Open canonical `Prepare v<X.Y.Z> release` task selected deterministically and matching the owner's pinned commit survey and derived version | A busy-board or nothing-to-release probe | Missing canonical task or trusted pinned survey, or a handoff disagreeing with the survey |
+| `release-prep` | Open canonical `Prepare v<X.Y.Z> release` task selected deterministically and matching the owner's pinned commit survey and derived version | A busy-board or nothing-to-release probe | Missing canonical task, its tags or runbook selectors, or trusted pinned survey, or a handoff disagreeing with the survey |
 
 ### Security-review rules
 
@@ -114,6 +114,10 @@ Scribe and Formation adopt the exact same `release-readiness/v1` `security-revie
 
 The canonical `Prepare v<X.Y.Z> release` task is read back with the commit survey. Its tag, commit range and breaking classification must equal the owner's independently verified pinned survey (Git at the pinned revision plus owner task records in the trusted input). The version must derive from that survey.
 
+Only open tasks titled `Prepare v<X.Y.Z> release` for that derived version are eligible, and the numerically smallest task ID among them is canonical. An open task for another version is neither selected nor updated.
+
+The task must also carry the `release` and `no-diff-expected` tags and all fourteen release runbook selectors from [RELEASING.md section 6](../../../../RELEASING.md#6-create-the-orbit-task); the adapter's `PREP_CONTEXT` and the example's instructions name the same set. A reused task that still has an earlier, smaller footprint is `unavailable` (`handoff-mismatch`) until the probe adds the missing selectors and keeps the task's own tags and selectors.
+
 A probe that found a busy board or nothing to release is still a successful task, not accepted preparation. It holds the step and adds nothing to accepted-result history. It keeps its `auto-task:release-prep` exemption and single canonical task, and sets no version, tag or release.
 
 <a id="when-a-step-stays-unavailable"></a>
@@ -125,7 +129,7 @@ A step holds, and times out at its expiry, until each requirement below is in pl
 - The definition exists, is enabled and declares the contract the step requires.
 - The adapter manifest is installed with a current grant.
 - This host can start a script sandbox. A process already inside a sandbox cannot, so an agent run does not exercise the adapter launch.
-- `python3` is available and every declared manifest input is in the checkout: the inventory, QA harness, its `check_npm_package.py` helper, the macOS check script and the macOS workflow.
+- `python3` is available and every declared manifest input is in the checkout: the inventory, QA harness, its `scripts/qa/full_sweep/` modules and `check_npm_package.py` helper, the macOS check script and the macOS workflow.
 - Each manifest input mounts directly under `$ORBIT_SCRIPT_IN` by its plain basename (such as `ci-macos.yml`). The adapter maps these flat mounts to repository paths recorded in native evidence to verify source digests and required execution commands.
 - The required Mac, Linux, browser and other capability evidence exists for this revision.
 - Accepted-result history is readable. Orbit reports a corrupt file rather than treating it as empty, and leaves it in place for inspection.

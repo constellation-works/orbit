@@ -234,9 +234,7 @@ fn corpus_fts_has_inline_columns(conn: &Connection) -> Result<bool, OrbitError> 
     .map_err(store_error)
 }
 
-// pub(crate) widened for tests/ layout under ORB-00230; test reaches via
-// sibling `tests/schema.rs` (see docs/design-patterns/test_layout.md).
-pub(crate) fn table_exists(conn: &Connection, table: &str) -> Result<bool, OrbitError> {
+pub(super) fn table_exists(conn: &Connection, table: &str) -> Result<bool, OrbitError> {
     conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
         [table],

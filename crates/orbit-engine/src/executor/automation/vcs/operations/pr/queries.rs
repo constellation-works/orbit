@@ -3,12 +3,15 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 use crate::context::VcsEnvironment;
-use crate::executor::automation::vcs::completion_deadline::Deadline;
-use crate::executor::automation::vcs::operations::DEFAULT_TIMEOUT_MS;
+use crate::context::retry_wait::fixed_wait;
+use crate::executor::automation::vcs::operations::completion_deadline::Deadline;
 use crate::executor::automation::vcs::operations::input::{optional_string, required_string};
 use crate::executor::automation::vcs::operations::prerequisite::encoded;
 use crate::executor::automation::vcs::operations::process::{
     execute_with_transient_retry, execute_with_transient_retry_accepting,
+};
+use crate::executor::automation::vcs::operations::{
+    DEFAULT_TIMEOUT_MS, GITHUB_TRANSIENT_RETRY_DELAY,
 };
 
 /// Maximum number of open pull requests one `pr.list_open` call requests.
@@ -454,7 +457,8 @@ pub(in crate::executor::automation::vcs::operations) fn pr_required_checks(
         pullRequest(number:$pr){headRefOidBASE_FIELDS commits(last:1){nodes{commit{oid \
         statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{__typename \
         ... on CheckRun{databaseId name status conclusion isRequired(pullRequestNumber:$pr) \
-        checkSuite{app{databaseId} workflowRun{workflow{databaseId name}}}} \
+        checkSuite{app{databaseId} \
+        workflowRun{databaseId workflow{databaseId name}}}} \
         ... on StatusContext{context state isRequired(pullRequestNumber:$pr)}}}} \
         checkSuites(first:100){pageInfo{hasNextPage} nodes{app{databaseId} \
         workflowRun{workflow{databaseId name}} checkRuns(first:100,filterBy:{\
@@ -660,9 +664,7 @@ fn execute_gh_json(
             attempt,
             "retrying PR required-checks read after an unavailable response"
         );
-        crate::executor::automation::vcs::remote_probe::fixed_wait(
-            crate::executor::automation::vcs::operations::GITHUB_TRANSIENT_RETRY_DELAY,
-        );
+        fixed_wait(GITHUB_TRANSIENT_RETRY_DELAY);
         attempt += 1;
     }
 }

@@ -8,8 +8,11 @@ use crate::activity_job::job_executor::*;
 use crate::context::{
     FinalRecoveryApplication, FinalRecoveryApplied, TaskAutomationUpdate, VcsEnvironment,
 };
-use crate::executor::automation::vcs::absorbed::AbsorbedCandidate;
+use crate::executor::automation::vcs::candidate::absorbed::AbsorbedCandidate;
 use crate::executor::automation::vcs::git::{git_output, is_ancestor};
+use crate::executor::automation::vcs::{
+    ChangedPaths, evaluate_completion_hold, record_completion_hold,
+};
 
 /// Hand the host a `complete_no_diff` for a verified absorbed candidate's
 /// covering commit, as the decision no agent needed to make.
@@ -104,11 +107,7 @@ pub(super) fn conclude(
     let applied = ctx.host.apply_final_recovery(&ctx.run_id, application);
     if let (Some(Some(hold)), Ok(FinalRecoveryApplied::Settled { .. })) = (&hold, &applied)
         && let Err(error) =
-            crate::executor::automation::vcs::completion_hold::record_completion_hold(
-                ctx.host,
-                std::slice::from_ref(&application.task_id),
-                hold,
-            )
+            record_completion_hold(ctx.host, std::slice::from_ref(&application.task_id), hold)
     {
         tracing::warn!(
             target: "orbit.engine.job_executor",
@@ -218,10 +217,10 @@ fn completion_hold(
         return None;
     }
     let evaluated = ctx.host.get_task(&application.task_id).and_then(|task| {
-        crate::executor::automation::vcs::completion_hold::evaluate_completion_hold(
+        evaluate_completion_hold(
             rules,
             std::slice::from_ref(&task),
-            &crate::executor::automation::vcs::completion_hold::ChangedPaths::NoDiff,
+            &ChangedPaths::NoDiff,
             &ctx.run_id,
         )
     });

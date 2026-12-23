@@ -25,11 +25,9 @@ use serde_json::{Value, json};
 
 use crate::context::{HostEnvironment, RunLifecycle, TaskActivityUpdate};
 use crate::executor::automation::input::{input_string_field, required_job_run_id};
-use crate::executor::automation::vcs::completion_hold::{
-    ChangedPaths, evaluate_completion_hold, record_completion_hold,
-};
-use crate::executor::automation::vcs::unmet_criteria::{
-    record_met_by_pipeline, record_unmet_criteria_hold, unmet_criteria_settlement,
+use crate::executor::automation::vcs::{
+    ChangedPaths, evaluate_completion_hold, record_completion_hold, record_met_by_pipeline,
+    record_unmet_criteria_hold, unmet_criteria_settlement,
 };
 
 /// Apply the guarded completion transition to every task named by the input.

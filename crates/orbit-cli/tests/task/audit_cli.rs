@@ -726,7 +726,31 @@ fn audit_cli_family_action_tool_filters_normalize_list_export_and_stats() {
         )
         .unwrap();
     }
+    for (key, tool) in [
+        ("report-add", "orbit.friction.add"),
+        ("report-list", "orbit.friction.list"),
+    ] {
+        db.execute(
+            "INSERT INTO caller_reports (
+                execution_id, timestamp, report_scope, report_key, command, tool_name,
+                role, status, exit_code, duration_ms, working_directory, pid
+            ) VALUES (?1, ?2, 'jrun-1', ?1, 'tool', ?3, 'codex', 'failure', 1, 5, ?4, 1234)",
+            params![key, &now, tool, fixture.repo.to_str().unwrap()],
+        )
+        .unwrap();
+    }
     drop(db);
+
+    let reported =
+        |tool: &str| fixture.json(&["audit", "list", "--reported", "--tool", tool, "--json"]);
+    assert_eq!(
+        reported("orbit.friction:add"),
+        reported("orbit.friction.add")
+    );
+    assert_eq!(
+        reported("orbit.friction:add").as_array().map(Vec::len),
+        Some(1)
+    );
 
     let list_family = fixture.json(&["audit", "list", "--tool", "orbit.friction:add", "--json"]);
     let list_operation = fixture.json(&["audit", "list", "--tool", "orbit.friction.add", "--json"]);
@@ -818,4 +842,234 @@ fn audit_cli_family_action_tool_filters_normalize_list_export_and_stats() {
     assert_eq!(stats_unknown["total"], 0);
     assert_eq!(stats_unknown["policy_denied_count"], 0);
     assert_eq!(stats_unknown["denied_by_operation"], json!([]));
+}
+
+#[test]
+fn audit_cli_resolve_is_the_operators_and_settles_only_a_held_call() {
+    let fixture = Fixture::new();
+    let resolve = ["audit", "resolve", "no-such-call", "--finding", "made"];
+    let refused = fixture
+        .command(&[&resolve[..], &["--note", "checked the bundle"]].concat())
+        .assert()
+        .failure()
+        .get_output()
+        .stderr
+        .clone();
+    let refused = String::from_utf8_lossy(&refused);
+    assert!(
+        refused.contains("operator"),
+        "only an operator settles a call: {refused}"
+    );
+
+    let unknown = fixture
+        .command(&[&resolve[..], &["--note", "checked the bundle"]].concat())
+        .env("ORBIT_OPERATOR", "1")
+        .assert()
+        .failure()
+        .get_output()
+        .stderr
+        .clone();
+    let unknown = String::from_utf8_lossy(&unknown);
+    assert!(
+        unknown.contains("no call with execution id 'no-such-call'"),
+        "{unknown}"
+    );
+    let blank = fixture
+        .command(&[&resolve[..], &["--note", "  "]].concat())
+        .env("ORBIT_OPERATOR", "1")
+        .assert()
+        .failure()
+        .get_output()
+        .stderr
+        .clone();
+    assert!(
+        String::from_utf8_lossy(&blank).contains("--note is required"),
+        "a finding needs what the owner checked"
+    );
+    let settled = fixture.command_events("audit", "resolve");
+    assert!(
+        settled.iter().all(|row| row["status"] != "success"),
+        "no attempt here settled anything: {settled:?}"
+    );
+}
+
+/// A completed call whose effect has no receipt is listed by `audit stats`
+/// with that step, and the operator's finding settles it once.
+#[test]
+fn audit_cli_lists_a_completed_call_held_by_an_unknown_effect_until_resolved() {
+    let fixture = Fixture::new();
+    let added = fixture
+        .task_events()
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["subcommand"] == "add")
+        .cloned()
+        .expect("the fixture's task add is audited");
+    let execution_id = added["execution_id"].as_str().unwrap().to_string();
+    let db = Connection::open(fixture.root.join("orbit.db")).unwrap();
+    db.execute(
+        "INSERT INTO audit_steps
+             (execution_id, step, recorded_at, kind, code_path, target, outcome)
+         VALUES (?1, 1000, ?2, 'pull_request_close', 'audited.rs:1', 'pull request #7', 'prepared')",
+        params![execution_id, chrono::Utc::now().to_rfc3339()],
+    )
+    .unwrap();
+    drop(db);
+
+    let stats = fixture.json(&["audit", "stats", "--json"]);
+    let held = stats["held_calls"].as_array().unwrap();
+    assert_eq!(held.len(), 1, "{stats}");
+    assert_eq!(held[0]["execution_id"], execution_id.as_str());
+    let unknown: Vec<_> = held[0]["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|step| step["outcome"] == "prepared")
+        .collect();
+    assert_eq!(unknown.len(), 1, "{stats}");
+    assert_eq!(unknown[0]["kind"], "pull_request_close");
+    assert_eq!(unknown[0]["receipt"], Value::Null);
+    let text = fixture
+        .command(&["audit", "stats"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let text = String::from_utf8_lossy(&text);
+    assert!(
+        text.contains("Calls with an unknown step: 1")
+            && text.contains("pull_request_close pull request #7 (unknown, no receipt)"),
+        "{text}"
+    );
+
+    let resolve = |finding: &str| {
+        fixture
+            .command(&[
+                "audit",
+                "resolve",
+                &execution_id,
+                "--finding",
+                finding,
+                "--note",
+                "pull request #7 is still open",
+            ])
+            .env("ORBIT_OPERATOR", "1")
+            .assert()
+    };
+    let resolved = resolve("not-made").success().get_output().stdout.clone();
+    assert!(
+        String::from_utf8_lossy(&resolved).starts_with(&format!("Resolved {execution_id}")),
+        "{}",
+        String::from_utf8_lossy(&resolved)
+    );
+    let again = resolve("not-made").success().get_output().stdout.clone();
+    assert!(
+        String::from_utf8_lossy(&again).contains("already resolved"),
+        "{}",
+        String::from_utf8_lossy(&again)
+    );
+    resolve("made").failure();
+    let stats = fixture.json(&["audit", "stats", "--json"]);
+    assert_eq!(stats["held_calls"], json!([]), "{stats}");
+}
+
+#[test]
+fn audit_cli_reports_on_an_older_host_store_name_the_migration() {
+    const TEST: &str = "audit_cli::audit_cli_reports_on_an_older_host_store_name_the_migration";
+    if run_in_child(TEST, |_| {}) {
+        return;
+    }
+    let fixture = Fixture::new();
+    let store = Connection::open(fixture.root.join("orbit.db")).unwrap();
+    let schema_objects = || -> Vec<String> {
+        store
+            .prepare(
+                "SELECT sql FROM sqlite_master WHERE sql IS NOT NULL
+                 UNION ALL SELECT key FROM schema_meta WHERE key LIKE 'migration.v%'
+                 ORDER BY 1",
+            )
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    };
+
+    // Behind only by a migration the audit queries do not need: still reported.
+    store
+        .execute(
+            "DELETE FROM schema_meta WHERE key = (SELECT max(key) FROM schema_meta
+             WHERE key LIKE 'migration.v%')",
+            [],
+        )
+        .unwrap();
+    for args in [&["audit", "list"][..], &["audit", "stats"]] {
+        let output = fixture.command(args).assert().success();
+        let stderr = String::from_utf8_lossy(&output.get_output().stderr);
+        assert!(stderr.contains("orbit migrate --confirm"), "{stderr}");
+    }
+
+    // The audit schema as release 0.61.1 left it, at version 113.
+    store
+        .execute_batch(
+            "DELETE FROM schema_meta
+                 WHERE key LIKE 'migration.v%' AND key >= 'migration.v0114';
+             DROP TABLE run_memory_pressure;
+             DROP TABLE audit_call_keys;
+             DROP TABLE audit_steps;
+             DROP TABLE task_bundle_generations;
+             DROP TABLE caller_reports;
+             DROP TABLE audit_reservations;
+             ALTER TABLE audit_events DROP COLUMN owner_finding;
+             ALTER TABLE audit_events DROP COLUMN owner_note;",
+        )
+        .unwrap();
+    let older = schema_objects();
+    let export = fixture.home.join("audit.jsonl");
+    for args in [
+        &["audit", "list"][..],
+        &["audit", "list", "--reported"],
+        &["audit", "show", "1"],
+        &["audit", "export", "--output", export.to_str().unwrap()],
+        &["audit", "stats"],
+    ] {
+        let output = fixture.command(args).assert().failure();
+        let stderr = String::from_utf8_lossy(&output.get_output().stderr);
+        assert!(!stderr.contains("no such"), "orbit {args:?}: {stderr}");
+        let refusal: Vec<&str> = stderr
+            .lines()
+            .filter(|line| !line.starts_with("warning:"))
+            .collect();
+        assert!(
+            matches!(refusal[..], [line] if line.contains("orbit migrate --confirm")),
+            "orbit {args:?}: {stderr}"
+        );
+        assert_eq!(schema_objects(), older, "orbit {args:?} migrated the store");
+    }
+
+    for args in [
+        &["audit", "list", "--json"][..],
+        &["audit", "stats", "--json"],
+    ] {
+        let output = fixture.command(args).assert().failure();
+        let stderr = String::from_utf8_lossy(&output.get_output().stderr);
+        let start = stderr.find('{').expect("JSON error");
+        let error: Value = serde_json::from_str(&stderr[start..]).unwrap();
+        let message = error["error"].as_str().unwrap();
+        assert!(
+            message.contains("orbit migrate --confirm") && !message.contains("no such"),
+            "orbit {args:?}: {stderr}"
+        );
+    }
+    assert_eq!(schema_objects(), older, "a report migrated the store");
+
+    fixture
+        .command(&["migrate", "--confirm"])
+        .assert()
+        .success();
+    for args in [&["audit", "list"][..], &["audit", "stats"]] {
+        fixture.command(args).assert().success();
+    }
 }

@@ -103,6 +103,31 @@ pub fn finalize_job_run_with_reservation_cleanup_and_diagnostic(
     release_reason: TaskReservationReleaseReason,
     diagnostic: Option<(&str, &str)>,
 ) -> Result<bool, OrbitError> {
+    finalize_job_run_transition(
+        rt,
+        run_id,
+        state,
+        finished_at,
+        duration_ms,
+        release_reason,
+        diagnostic,
+    )
+    .map(|outcome| outcome != JobRunFinalization::Missing)
+}
+
+/// [`finalize_job_run_with_reservation_cleanup_and_diagnostic`], reporting
+/// whether this call made the transition. A caller with effects of its own
+/// must own the transition: the state alone cannot tell it from another
+/// writer that reached the same one first.
+pub(in crate::app::run) fn finalize_job_run_transition(
+    rt: &Run,
+    run_id: &str,
+    state: JobRunState,
+    finished_at: DateTime<Utc>,
+    duration_ms: Option<u64>,
+    release_reason: TaskReservationReleaseReason,
+    diagnostic: Option<(&str, &str)>,
+) -> Result<JobRunFinalization, OrbitError> {
     let outcome = rt.stored().stores().jobs().finalize_job_run_with_outcome(
         run_id,
         state,
@@ -137,7 +162,7 @@ pub fn finalize_job_run_with_reservation_cleanup_and_diagnostic(
             diagnostic,
         );
     }
-    Ok(outcome != JobRunFinalization::Missing)
+    Ok(outcome)
 }
 
 /// The cleanup a run's terminal write owes, for a caller whose own atomic

@@ -53,7 +53,7 @@ commands. What it costs and what it returns:
   it needs it.
 - **The commit trailer is one Orbit does not read.** The mod adds `Task: <id>`. Delivery
   finds a task's commits by `[<id>]` in the subject or an `Orbit-Task: <id>` trailer
-  (`vcs/delivery_marker.rs`), so `Task:` links nothing.
+  (`vcs/commit/delivery_marker.rs`), so `Task:` links nothing.
 - **Its tests do not run in CI.** `claude plugin test` needs Claude Code, which no CI job has.
 
 A second, personal mod (462 lines with its tests) does one thing: it draws `ORB-123` in

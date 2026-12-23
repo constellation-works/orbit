@@ -1,10 +1,13 @@
 //! Resolving the base a pull request is compared against.
 
+use orbit_common::OrbitError;
+use serde_json::Value;
 use std::path::Path;
 
 use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::git::{
-    base_sync_mode_from_input, commit_sha, git_output, resolve_worktree_start_point,
+    BaseSyncMode, base_sync_mode_from_input, commit_sha, git_output, normalize_base_branch,
+    resolve_worktree_start_point,
 };
 
 /// A pull request's base as observed now.
@@ -32,11 +35,63 @@ pub(in crate::executor::automation::vcs) enum PrBaseError {
     Fork { head: String, reason: String },
 }
 
+/// A base ref and the commit it names now.
+pub(in crate::executor::automation::vcs) struct BaseTip {
+    pub(in crate::executor::automation::vcs) reference: String,
+    pub(in crate::executor::automation::vcs) commit: String,
+}
+
+/// How this run reads its base: from `origin`, or the local branch alone.
+pub(in crate::executor::automation::vcs) fn base_sync(
+    input: &Value,
+) -> Result<BaseSyncMode, OrbitError> {
+    base_sync_mode_from_input(input)
+}
+
+/// The branch name `base` stands for, without its `origin/` prefix.
+pub(in crate::executor::automation::vcs) fn base_branch_name(
+    base: &str,
+) -> Result<String, OrbitError> {
+    normalize_base_branch(base)
+}
+
+/// The ref to compare `base` through, refreshed as this run's sync mode asks.
+pub(in crate::executor::automation::vcs) fn refreshed_base_ref(
+    process_env: &dyn VcsEnvironment,
+    workspace: &Path,
+    input: &Value,
+    base: &str,
+) -> Result<String, OrbitError> {
+    resolve_worktree_start_point(process_env, workspace, base, base_sync(input)?)
+}
+
+/// [`refreshed_base_ref`] with the commit it names.
+pub(in crate::executor::automation::vcs) fn refreshed_base_tip(
+    process_env: &dyn VcsEnvironment,
+    workspace: &Path,
+    input: &Value,
+    base: &str,
+) -> Result<BaseTip, OrbitError> {
+    let reference = refreshed_base_ref(process_env, workspace, input, base)?;
+    let commit = commit_sha(process_env, workspace, &reference)?;
+    Ok(BaseTip { reference, commit })
+}
+
+/// The commit where `head` forked from `base_ref`.
+pub(in crate::executor::automation::vcs) fn fork_point(
+    process_env: &dyn VcsEnvironment,
+    workspace: &Path,
+    head: &str,
+    base_ref: &str,
+) -> Result<String, OrbitError> {
+    git_output(process_env, workspace, &["merge-base", head, base_ref])
+}
+
 /// Resolve a pull request base tip and, when requested, its fork from the head.
 pub(in crate::executor::automation::vcs) fn resolve_pr_base(
     process_env: &dyn VcsEnvironment,
     workspace: &Path,
-    input: &serde_json::Value,
+    input: &Value,
     base_name: &str,
     head: Option<&str>,
 ) -> Result<PrBase, PrBaseError> {

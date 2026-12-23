@@ -26,6 +26,7 @@ mod notice_source;
 mod provider;
 pub(super) mod query;
 mod routine_source;
+mod run_memory;
 mod runtime_source;
 mod source;
 mod stale_base_source;

@@ -347,16 +347,49 @@ fn resolved_observation_path(path: &Path) -> Result<PathBuf, OrbitError> {
 /// read-only data directory (STD-01 §R31). Access is the identity's effective
 /// access, not the directory's mode bits: a directory with write bits set can
 /// still be read-only to it.
+///
+/// Some confinement answers no access check. Under a Landlock ruleset the
+/// kernel still reports the directory writable and denies the create itself,
+/// so SQLite's refusal to make the sidecars shows only at the first read.
+/// That read is made here, and a store it finds unwritable is opened through
+/// [`open_observational`] like any other.
 pub fn open_existing_read_only(path: &Path) -> Result<Connection, OrbitError> {
+    open_existing_with_currency(path).map(|opened| opened.connection)
+}
+
+/// [`open_existing_read_only`], keeping the currency of the connection it
+/// opened.
+fn open_existing_with_currency(path: &Path) -> Result<OpenedConnection, OrbitError> {
     // A missing database fails the plain open below with SQLite's own error;
     // `open_existing_store_read_only` names it instead.
     if path.is_file()
         && (directory_is_effectively_read_only(path) || filesystem_is_read_only(path)?)
     {
-        return open_observational(path).map(|opened| opened.connection);
+        return open_observational(path);
     }
-    Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .map_err(super::errors::sqlite_store_error)
+    let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(super::errors::sqlite_store_error)?;
+    if first_read_is_denied_a_write(&connection) {
+        drop(connection);
+        return open_observational(path);
+    }
+    Ok(OpenedConnection {
+        connection,
+        read_only: true,
+        currency: ObservationCurrency::Live,
+    })
+}
+
+/// Whether `connection`'s first read fails because SQLite may not write
+/// beside the database: the sidecars a WAL-mode read needs cannot be made,
+/// or the ones there cannot be initialized. Any other outcome, a busy
+/// database included, is left to the caller's own first query.
+fn first_read_is_denied_a_write(connection: &Connection) -> bool {
+    connection
+        .query_row("SELECT count(*) FROM sqlite_schema", [], |row| {
+            row.get::<_, i64>(0)
+        })
+        .is_err_and(|error| is_readonly_or_access_sqlite_error(&error))
 }
 
 /// [`open_existing_read_only`] for a named store: a database file that does
@@ -365,8 +398,12 @@ pub fn open_existing_read_only(path: &Path) -> Result<Connection, OrbitError> {
 /// created. Only absence is classified so: a file that exists but cannot be
 /// read or parsed keeps SQLite's own error, which a writable open does not
 /// repair. A path whose existence cannot be determined (for example a parent
-/// directory denied to this identity) is left to SQLite as well.
-pub fn open_existing_store_read_only(path: &Path, store: &str) -> Result<Connection, OrbitError> {
+/// directory denied to this identity) is left to SQLite as well. The result
+/// says whether the connection stays current with later commits.
+pub fn open_existing_store_read_only(
+    path: &Path,
+    store: &str,
+) -> Result<OpenedConnection, OrbitError> {
     if matches!(path.try_exists(), Ok(false)) {
         return Err(OrbitError::StoreWritableOpenOwed(format!(
             "the {store} '{}' does not exist, and an observation never creates it. Run `orbit \
@@ -374,7 +411,7 @@ pub fn open_existing_store_read_only(path: &Path, store: &str) -> Result<Connect
             path.display()
         )));
     }
-    open_existing_read_only(path)
+    open_existing_with_currency(path)
 }
 
 /// Whether the executing identity cannot create files beside `path`, which is

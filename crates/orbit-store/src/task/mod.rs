@@ -10,6 +10,7 @@
 //! The `relations` module owns relation construction and replacement helpers.
 
 mod artifacts;
+mod audit_step;
 mod bundle_stamp;
 mod creation_grant;
 mod crud;
@@ -91,7 +92,8 @@ impl TaskV2Store {
         workspace_id: String,
         coordination: Arc<TaskCommitBoundary>,
     ) -> Self {
-        let bundle_store = TaskBundleStoreV2::new(registry.clone(), workspace_id.clone());
+        let bundle_store = TaskBundleStoreV2::new(registry.clone(), workspace_id.clone())
+            .with_ledger(coordination.store().clone());
         Self {
             registry,
             bundle_store,

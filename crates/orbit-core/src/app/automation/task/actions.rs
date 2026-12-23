@@ -5,6 +5,7 @@ use orbit_automation::delivery::evidence::{EvidenceFacts, MIN_RATIONALE_CHARS};
 use orbit_automation::delivery::{ActionOutcome, digest, evidence};
 use orbit_automation::{AutomationError, DeferredReason};
 use orbit_common::{NotFoundKind, OrbitError};
+use orbit_engine::WORKFLOW_RUN_FAILED_EVENT;
 use orbit_types::task::{
     CrewSource, DERIVED_EXECUTION_SUMMARY_PREFIX, Task, TaskHistoryEntry, TaskStatus,
 };
@@ -225,21 +226,20 @@ fn blocked_run_stopped(runtime: &Stored, task: &Task) -> Result<bool, Automation
 }
 
 /// Whether the task's latest status transition is the block its coupled
-/// run's failure wrote (`workflow_run_failed` naming `run_id`). Only the
-/// latest transition counts: a later move — a requeue, a resume, an
-/// operator's block — supersedes the failure's block.
+/// run's failure wrote (`WORKFLOW_RUN_FAILED_EVENT` attributed to `run_id`
+/// through `transition_run_id`, the typed decision). Only the latest
+/// transition counts: a later move — a requeue, a resume, an operator's
+/// block — supersedes the failure's block. Shared by every reader that asks
+/// whether a run's failure is what blocks its task.
 pub(crate) fn blocked_by_failed_run(history: &[TaskHistoryEntry], run_id: &str) -> bool {
     history
         .iter()
         .rev()
         .find(|entry| entry.to_status.is_some())
         .is_some_and(|entry| {
-            entry.event == "workflow_run_failed"
+            entry.event == WORKFLOW_RUN_FAILED_EVENT
                 && entry.to_status == Some(TaskStatus::Blocked)
-                && entry
-                    .note
-                    .as_deref()
-                    .is_some_and(|note| note.contains(&format!("run_id={run_id},")))
+                && entry.transition_run_id() == Some(run_id)
         })
 }
 

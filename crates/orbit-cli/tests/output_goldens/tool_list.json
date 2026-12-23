@@ -112,7 +112,7 @@
     "parameters": [
       {
         "name": "branch",
-        "description": "Branch whose head commit is checked (for example main)",
+        "description": "Branch name whose head commit is checked (for example main), not a commit SHA",
         "param_type": "string",
         "required": true
       },
@@ -127,7 +127,7 @@
   },
   {
     "name": "github.run.list",
-    "description": "List recent GitHub Actions workflow runs with each run's reported head SHA. Filter by branch, workflow, status/conclusion, and event.",
+    "description": "List recent GitHub Actions workflow runs with each run's reported head SHA. Filter by branch, workflow, status/conclusion, event, creation date (`created`), and head commit (`commit`).",
     "enabled": true,
     "active": true,
     "status": "active",
@@ -158,6 +158,18 @@
         "required": false
       },
       {
+        "name": "created",
+        "description": "Restrict to runs created on a date or within a range, in GitHub search syntax (for example 2026-01-31, >=2026-01-01 or 2026-01-01..2026-01-07)",
+        "param_type": "string",
+        "required": false
+      },
+      {
+        "name": "commit",
+        "description": "Restrict to runs for one head commit, given as its full SHA",
+        "param_type": "string",
+        "required": false
+      },
+      {
         "name": "limit",
         "description": "Maximum runs to return (default 20, capped at 100)",
         "param_type": "integer",
@@ -174,7 +186,7 @@
   },
   {
     "name": "github.run.logs",
-    "description": "Read a bounded excerpt of one GitHub Actions run's logs — failed steps by default, or the full log — plus runner checkout evidence. Source limits, step mapping and job-log recovery: the orbit skill's tool-surface-registry.md reference, section `GitHub run logs`.",
+    "description": "Read a bounded excerpt of one GitHub Actions run's logs — failed steps by default, or the full log; latest attempt or `attempt` — plus runner checkout evidence. Source limits, step mapping and job-log recovery: the orbit skill's tool-surface-registry.md reference, section `GitHub run logs`.",
     "enabled": true,
     "active": true,
     "status": "active",
@@ -190,6 +202,12 @@
         "name": "job",
         "description": "Numeric job ID to narrow the log to one job",
         "param_type": "string",
+        "required": false
+      },
+      {
+        "name": "attempt",
+        "description": "Run attempt to read, a positive integer; omit for the latest attempt. With `job`, the job must belong to that attempt",
+        "param_type": "integer",
         "required": false
       },
       {
@@ -245,7 +263,7 @@
   },
   {
     "name": "github.run.view",
-    "description": "Inspect one GitHub Actions workflow run: its reported head SHA, event, branch, and every job with its URL, steps, and conclusions. Unsuccessful jobs and steps are also collected separately.",
+    "description": "Inspect one GitHub Actions workflow run: its reported head SHA, event, branch, and every job with its URL, steps, and conclusions. Unsuccessful jobs and steps are also collected separately. Reads the latest attempt unless `attempt` names another.",
     "enabled": true,
     "active": true,
     "status": "active",
@@ -256,6 +274,12 @@
         "description": "Numeric workflow-run ID; pass the `run_id` returned by `github.run.list` or `github.run.view` as `run`",
         "param_type": "string",
         "required": true
+      },
+      {
+        "name": "attempt",
+        "description": "Run attempt to read, a positive integer; omit for the latest attempt",
+        "param_type": "integer",
+        "required": false
       },
       {
         "name": "repo",
@@ -1256,6 +1280,35 @@
     "mcp_toolset": "local"
   },
   {
+    "name": "orbit.drain.claim.observe",
+    "description": "Report that a claimed leaf is still running on this machine, and whether it is stalled on its own memory limit (diagnostic only). Rules: the orbit skill's tool-surface-registry-drain.md reference, section `Distributed drain tools`.",
+    "enabled": true,
+    "active": true,
+    "status": "active",
+    "builtin": true,
+    "parameters": [
+      {
+        "name": "claim_id",
+        "description": "The claimed or running claim whose leaf runs on this machine.",
+        "param_type": "string",
+        "required": true
+      },
+      {
+        "name": "run_id",
+        "description": "The leaf run bound to that claim.",
+        "param_type": "string",
+        "required": true
+      },
+      {
+        "name": "memory_stalled_since",
+        "description": "RFC 3339 time the run's sustained stall on its own memory limit began, read from this machine's own records. Omitted when the run is not stalled, which clears an earlier report.",
+        "param_type": "string",
+        "required": false
+      }
+    ],
+    "mcp_toolset": "local"
+  },
+  {
     "name": "orbit.drain.claim.settle",
     "description": "Settle an execution claim on the owner (accept handoff to review, record failure to blocked, or release to backlog). Rules and replay: the orbit skill's tool-surface-registry-drain.md reference, section `Distributed drain tools`.",
     "enabled": true,
@@ -1905,7 +1958,7 @@
       },
       {
         "name": "tags",
-        "description": "add: Friction taxonomy tags (default: other); update: Replacement friction taxonomy tags.",
+        "description": "add: Friction tags (default: other); unknown tags refused, see `orbit friction tags`; defaults: automation, build, docs, history-diverged, lifecycle, naming, other, policy, skill-guidance, tooling; update: Replacement tags; defaults: automation, build, docs, history-diverged, lifecycle, naming, other, policy, skill-guidance, tooling.",
         "param_type": "string_list",
         "required": false
       },
@@ -3792,7 +3845,7 @@
   },
   {
     "name": "orbit.task.update",
-    "description": "Update a task and return its JSON; rules: installed Orbit skill `references/task-fields-*.md`.",
+    "description": "Update a task; rules: Orbit skill `references/task-fields-*.md`.",
     "enabled": true,
     "active": true,
     "status": "active",
@@ -3800,7 +3853,7 @@
     "parameters": [
       {
         "name": "repilot",
-        "description": "Trigger repilot.",
+        "description": "Repilot.",
         "param_type": "boolean",
         "required": false
       },
@@ -3824,61 +3877,61 @@
       },
       {
         "name": "acceptance_criteria",
-        "description": "New criteria.",
+        "description": "Criteria.",
         "param_type": "string_list",
         "required": false
       },
       {
         "name": "dependencies",
-        "description": "New dependency IDs (empty clears).",
+        "description": "Dependencies (empty clears).",
         "param_type": "string_list",
         "required": false
       },
       {
         "name": "relations",
-        "description": "New relations.",
+        "description": "Relations.",
         "param_type": "object_array",
         "required": false
       },
       {
         "name": "accept_shortfall",
-        "description": "Resident: accept partial criteria.",
+        "description": "Resident: partial criteria.",
         "param_type": "object_array",
         "required": false
       },
       {
         "name": "archive_superseded",
-        "description": "Resident: superseding commit or task.",
+        "description": "Resident: superseding SHA/task.",
         "param_type": "string",
         "required": false
       },
       {
         "name": "tags",
-        "description": "New tags.",
+        "description": "Tags.",
         "param_type": "string_list",
         "required": false
       },
       {
         "name": "hold",
-        "description": "Hold; {} releases.",
+        "description": "Hold; {} releases/removes no-drain.",
         "param_type": "object",
         "required": false
       },
       {
         "name": "granted_tools",
-        "description": "New granted tools (empty clears).",
+        "description": "Granted tools (empty clears).",
         "param_type": "string_list",
         "required": false
       },
       {
         "name": "requires_labels",
-        "description": "New host labels (empty clears).",
+        "description": "Host labels (empty clears).",
         "param_type": "string_list",
         "required": false
       },
       {
         "name": "not_before",
-        "description": "Earliest start RFC 3339 (empty clears).",
+        "description": "Start RFC 3339 (empty clears).",
         "param_type": "string",
         "required": false
       },
@@ -3955,7 +4008,7 @@
       },
       {
         "name": "source_task_id",
-        "description": "Source bug ID.",
+        "description": "Source ID.",
         "param_type": "string",
         "required": false
       },
@@ -3979,7 +4032,7 @@
       },
       {
         "name": "comment",
-        "description": "Comment to append.",
+        "description": "Comment.",
         "param_type": "string",
         "required": false
       },
@@ -3991,7 +4044,7 @@
       },
       {
         "name": "job_run_id",
-        "description": "Job run ID.",
+        "description": "Run ID.",
         "param_type": "string",
         "required": false
       },
@@ -4020,13 +4073,13 @@
       },
       {
         "name": "context_files",
-        "description": "Selectors (replaces; empty clears).",
+        "description": "Selectors (empty clears).",
         "param_type": "string_list",
         "required": false
       },
       {
         "name": "allow_missing_context",
-        "description": "Allow selectors for new files.",
+        "description": "Allow new-file selectors.",
         "param_type": "boolean",
         "required": false
       },
@@ -4044,13 +4097,13 @@
       },
       {
         "name": "request_id",
-        "description": "Retry-safe; selects guarded update ('verdict', 'complete'; 'comment'; or 'status' edits). Omit for an ordinary update.",
+        "description": "Use guarded update: 'verdict','complete','comment','status'; no ordinary update.",
         "param_type": "string",
         "required": false
       },
       {
         "name": "expected_revision",
-        "description": "Snapshot revision.",
+        "description": "Revision.",
         "param_type": "string",
         "required": false
       },
@@ -4062,8 +4115,20 @@
       },
       {
         "name": "complete",
-        "description": "Complete accepted review.",
+        "description": "Complete review.",
         "param_type": "boolean",
+        "required": false
+      },
+      {
+        "name": "delivery_pr",
+        "description": "Operator: manual PR, with delivery_head and no spec or run edit.",
+        "param_type": "integer",
+        "required": false
+      },
+      {
+        "name": "delivery_head",
+        "description": "Full PR head SHA.",
+        "param_type": "string",
         "required": false
       }
     ],

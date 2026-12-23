@@ -5,7 +5,7 @@ summary: Find out why the review gate blocked, held or requeued a task, decide h
 reader: "an operator whose task the review gate has blocked, held or requeued"
 question: "why did review stop this task, and how do I move it on?"
 tags: [operations, review-gate, delivery]
-paths: ["crates/orbit-core/src/app/review/**", "crates/orbit-core/src/app/run/resume/source_repair/**", "crates/orbit-core/assets/jobs/task_pr_pipeline.yaml", "crates/orbit-core/assets/jobs/task_claimed_pr_pipeline.yaml", "crates/orbit-engine/src/executor/automation/vcs/failure/handoff.rs", "crates/orbit-engine/src/executor/automation/vcs/failure/ownership.rs"]
+paths: ["crates/orbit-core/src/app/review/**", "crates/orbit-core/src/app/run/resume/source_repair/**", "crates/orbit-core/assets/jobs/task_pr_pipeline.yaml", "crates/orbit-core/assets/jobs/task_claimed_pr_pipeline.yaml", "crates/orbit-engine/src/executor/automation/vcs/delivery/failure/handoff.rs", "crates/orbit-engine/src/executor/automation/vcs/delivery/failure/ownership.rs"]
 related_features: [review-gate]
 related_artifacts: ["ORB-13989", "ORB-13992", "ORB-14194", "ORB-14849", "ORB-22808"]
 last_validated: 2026-11-27
@@ -612,7 +612,7 @@ Auto-fix completion uses a separate repair-admission policy: a source failure ge
 
 The merge gate still requires the latest required results on the head being merged to pass, even when GitHub reports it as mergeable.
 
-- A flaky or base-suspect classification never clears a red required check. Only a later passing run of that check on the same head or the repaired head does.
+- A flaky or base-suspect classification never clears a red required check. Only a passing rerun of the failed workflow run, or a pass on the repaired or new head, clears it. A pass from a separate workflow run on the same head does not clear it; the merge gate refuses and names both runs, and a new commit runs the check again.
 - A skipped or neutral required result counts as passed only when the head's complete check history shows no failed run of that check, such as a docs-only change whose required job never ran. Orbit matches the job name, workflow identity and app identity; an unresolved identity holds the result, while a failure from a different workflow or app does not.
 - Remaining suspicion records are written once per head, check and signature across base-tip changes.
 

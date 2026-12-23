@@ -13,6 +13,8 @@ use crate::adapter::command::list_tools;
 use crate::adapter::command::remove_tool;
 use crate::adapter::command::run_tool_dry_run_with_session_context;
 use crate::adapter::command::show_tool;
+#[cfg(unix)]
+use crate::runtime::plugin::broker::call_state;
 
 impl Outcome {
     /// Extract the listed tools.
@@ -126,6 +128,10 @@ impl App for ToolApp {
             Command::CliWorkspaceBinding => {
                 Operation::dashboard_read("tool", "cli-workspace-binding")
             }
+            Command::CallState { key } => Operation::command("tool", "call-state")
+                .target(Some("call_key"), key.clone())
+                .audit_role("admin")
+                .without_command_row(),
         }
     }
 
@@ -160,6 +166,7 @@ impl App for ToolApp {
                 Outcome::Done
             }
             Command::Doctor { .. } => Outcome::Diagnosed(doctor(core.host()?)?),
+            Command::CallState { key } => Outcome::Executed(run_call_state(core, key.as_deref())?),
             Command::DryRun {
                 name,
                 input,
@@ -253,5 +260,30 @@ fn cli_workspace_binding(runtime: &crate::runtime::Run) -> CliWorkspaceBinding {
 fn unexpected_outcome(expected: &str) -> crate::Error {
     OrbitError::Execution(format!(
         "tool command answered an outcome other than {expected}"
+    ))
+}
+
+/// What the run's host recorded for this run's keyed calls, asked of the
+/// run's broker. Outside a run no call is keyed: its record is the audit log.
+#[cfg(unix)]
+fn run_call_state(core: &Core, key: Option<&str>) -> Result<Value, crate::Error> {
+    let Some(socket) = core.base().env().orbit_plugin_broker() else {
+        return Err(OrbitError::InvalidInput(
+            "`orbit tool call-state` reads the keyed calls of the run this process belongs to, \
+             through that run's broker, and ORBIT_PLUGIN_BROKER is not set here. A call made \
+             outside a run is recorded in the audit log: see `orbit audit`"
+                .to_string(),
+        ));
+    };
+    let cwd = std::env::current_dir()?;
+    call_state(std::path::Path::new(socket), key, &cwd)
+}
+
+/// No run broker exists off Unix, so no call is keyed.
+#[cfg(not(unix))]
+fn run_call_state(_core: &Core, _key: Option<&str>) -> Result<Value, crate::Error> {
+    Err(OrbitError::InvalidInput(
+        "`orbit tool call-state` reads a run's keyed calls, which exist only on Unix hosts"
+            .to_string(),
     ))
 }

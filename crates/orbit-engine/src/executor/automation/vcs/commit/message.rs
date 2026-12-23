@@ -10,10 +10,11 @@ use orbit_types::workflow::{
 };
 use std::collections::BTreeMap;
 
+use super::attribution::orchestration_trailer_value;
 use super::author::GitAuthor;
+use super::convention::{TaskValues, meaningful_execution_summary};
+use super::repair_record::{RepairCommit, repair_paragraph};
 use crate::context::PrConfig;
-use crate::executor::automation::vcs::attribution::orchestration_trailer_value;
-use crate::executor::automation::vcs::conventions::{TaskValues, meaningful_execution_summary};
 
 /// The summary of the commit that keeps a stopped reviewer's edits; its
 /// subject is `<type>: partial reviewer repairs preserved [ID]`.
@@ -24,7 +25,7 @@ const PARTIAL_REPAIR_SUMMARY: &str = "partial reviewer repairs preserved";
 /// commit id; composition abbreviates it. Absent from the map when no landed
 /// commit could be resolved, which omits only the `Fixes:` line.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct RegressionLandedCommit {
+pub(in crate::executor::automation::vcs) struct RegressionLandedCommit {
     pub sha: String,
     pub subject: String,
 }
@@ -47,7 +48,7 @@ fn commit_type_for(tasks: &[Task]) -> CommitType {
 
 /// The message of a commit delivering `tasks`: one task's work, or a bundle
 /// (finalize) committing several. `co_authors` become `Co-authored-by`.
-pub(super) fn delivery_commit_message(
+pub(in crate::executor::automation::vcs) fn delivery_commit_message(
     tasks: &[Task],
     pr_config: &PrConfig,
     landed: &RegressionLandedCommits,
@@ -67,18 +68,21 @@ pub(super) fn delivery_commit_message(
 /// subject and body from task state, trailers collected from `inner`
 /// commits (a recovery or review commit contributes only its trailers), and
 /// one `Co-authored-by` per distinct inner author. Identities Orbit wrote
-/// before the one scheme are rewritten to it.
+/// before the one scheme are rewritten to it. `repairs` that changed files
+/// follow the body as one paragraph, since task text predates them.
 pub(super) fn squash_merge_message(
     tasks: &[Task],
     pr_config: &PrConfig,
     pr_number: u64,
     inner: &[InnerCommit],
+    repairs: &[RepairCommit],
 ) -> CommitMessage {
     let mut message = if tasks.is_empty() {
         inner_commit_parts(inner, pr_number)
     } else {
         delivery_parts(tasks, pr_config, Some(pr_number))
     };
+    message.body.extend(repair_paragraph(repairs));
     message.trailers.extend(
         tasks
             .iter()

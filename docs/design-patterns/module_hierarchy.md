@@ -2,7 +2,7 @@
 type: pattern
 summary: "Keep public paths predictable by exposing each subject through its owning parent."
 created_date: 2026-12-19
-updated_date: 2026-12-19
+updated_date: 2026-12-21
 last_validated: 2026-12-19
 ---
 
@@ -67,4 +67,4 @@ Apply the same reasoning among siblings. A parent can coordinate two children th
 2. Rename a private implementation file mentally. Which callers would have to change?
 3. Trace each cross-module type, call and callback to its owner. Check direct edges for cycles and shortcuts, including those hidden by aliases.
 
-[Host resources](../../crates/orbit-runtime/src/host/resource/mod.rs) illustrates both choices. It exposes `forecast` and `profile` as subjects while exposing `HostResourceMonitor` from a private file. The [VCS proposal](../design/vcs-domain/2_design.md#allowed-dependencies) applies the pattern to eight domains. Its particular dependency table is local to that proposal.
+[Host resources](../../crates/orbit-runtime/src/host/resource/mod.rs) illustrates both choices. It exposes `forecast` and `profile` as subjects while exposing `HostResourceMonitor` from a private file. The [VCS design](../design/vcs-domain/2_design.md#allowed-dependencies) applies the pattern to ten domains. Its particular dependency table is local to that design.

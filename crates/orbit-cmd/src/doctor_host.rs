@@ -4,19 +4,17 @@
 
 use orbit_common::{Env, OrbitError};
 use orbit_core::app::doctor::{
-    BrowserKit, Host, KitProblem, OrphanTaskStoreRemoval, TaskStorePartition, TaskStorePartitions,
-    UnreachableTaskStorePartition, WorkspaceDoctorResult,
+    BrowserKit, Host, KitProblem, OrphanTaskStoreRemoval, TaskStorePartitions,
+    WorkspaceDoctorResult,
 };
 use orbit_core::app::host::KitLayout;
 use orbit_core::app::host::browser_kit;
-use orbit_core::app::routine::RoutineStatusReport;
+use orbit_core::app::routine::{RoutineStatusReport, StoreOpener};
 use orbit_types::identity::CrewEnvVar;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::task_store::{
-    UnclaimedPartition, inspect_task_store_partitions, remove_unclaimed_task_stores,
-};
+use crate::task_store::{inspect_task_store_partitions, remove_unclaimed_task_stores};
 
 /// The composition tier's doctor host reads.
 pub(crate) struct DoctorHost;
@@ -51,6 +49,10 @@ impl Host for DoctorHost {
         global_root: &Path,
     ) -> Result<RoutineStatusReport, OrbitError> {
         crate::registry_routines::routine_statuses(env, global_root)
+    }
+
+    fn store_opener(&self) -> StoreOpener {
+        orbit_core::app::workspace::store_opener()
     }
 
     fn crew_source_environment_warnings(
@@ -89,26 +91,7 @@ impl Host for DoctorHost {
         &self,
         global_root: &Path,
     ) -> Result<Option<TaskStorePartitions>, OrbitError> {
-        let partition = |partition: UnclaimedPartition| TaskStorePartition {
-            path: partition.path,
-            task_bundles: partition.task_bundles,
-        };
-        Ok(
-            inspect_task_store_partitions(global_root)?.map(|partitions| TaskStorePartitions {
-                scanned: partitions.scanned,
-                removable: partitions.removable.into_iter().map(partition).collect(),
-                stale: partitions.stale.into_iter().map(partition).collect(),
-                unowned: partitions.unowned.into_iter().map(partition).collect(),
-                unreachable: partitions
-                    .unreachable
-                    .into_iter()
-                    .map(|unreachable| UnreachableTaskStorePartition {
-                        partition: partition(unreachable.partition),
-                        reason: unreachable.reason,
-                    })
-                    .collect(),
-            }),
-        )
+        inspect_task_store_partitions(global_root)
     }
 
     fn remove_unclaimed_task_stores(

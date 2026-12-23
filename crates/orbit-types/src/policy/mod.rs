@@ -9,7 +9,9 @@ mod timestamp;
 
 pub use error::PolicyError;
 pub use fs_rules::CompiledFsRules;
-pub use glob::{compile_glob_regex, join_normal_components, match_glob, normalize_glob_path};
+pub use glob::{
+    compile_glob_regex, join_normal_components, match_glob, normalize_glob_path, render_glob_path,
+};
 pub use policy_def::{
     DEFAULT_POLICY_NAME, FsCheckResult, FsOperation, FsProfile, PolicyDef, ResolvedFsProfile,
     UNRESTRICTED_FS_PROFILE, WorkspaceWriteScope,

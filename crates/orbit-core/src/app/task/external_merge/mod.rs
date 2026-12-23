@@ -56,6 +56,22 @@
 //! the base branch the task's delivery run was submitted against, else the
 //! workspace base branch.
 //!
+//! A pull request opened by hand carries none of those proofs, so it
+//! settles a task only through an operator's link ([`manual_link`]): a task
+//! update stating `delivery_pr` and `delivery_head` records the workspace,
+//! repository, pull request, exact head, base, run lineage and the writer's
+//! authority in history. Only a caller holding operator capability writes
+//! it (the operator's own command, or a session the operator served with
+//! operator authority), never over a delivery Orbit recorded, and only for
+//! a pull request into the task's own delivery branch. The sweep and the
+//! targeted settlement then require the linked pull request merged at
+//! exactly that head into that base, a link that still stands (same
+//! repository, run, delivery branch and task contract, never shelved
+//! since), passing required checks on the merged head, and any review the
+//! workspace or the task requires covering that head: a link is no review.
+//! The link is read for settlement only: landing, refresh and closure never
+//! act on the linked pull request.
+//!
 //! The write is Orbit's own: `done` with a landing note naming the PR, its
 //! merge time and commit, recorded in history as
 //! [`crate::app::task::EXTERNAL_MERGE_SETTLED_EVENT`]. It starts no
@@ -94,11 +110,13 @@
 
 mod auto_land;
 mod candidate;
+mod close_refusal;
 mod entry;
 mod handoff;
 mod interrupted;
 mod land;
 mod landing_stop;
+mod manual_link;
 mod merge_audit;
 mod merge_base;
 mod model;
@@ -115,6 +133,9 @@ use refusal::refused;
 
 pub use auto_land::land_completion_authorized_tasks;
 pub(crate) use candidate::delivery_target_branch;
+pub(crate) use close_refusal::{
+    ObservedHandoffMerge, foreign_claim_close_refusal, observe_foreign_handoff_merge,
+};
 pub(crate) use entry::settle_externally_merged_task_as;
 pub use entry::{settle_externally_merged_task, settle_externally_merged_tasks};
 pub use land::land_task_pull_request;
@@ -122,6 +143,11 @@ pub(crate) use land::{
     incomplete_required_checks_reason, open_recorded_pull_requests, preflight_handoff_landing,
 };
 pub(crate) use landing_stop::{LandingStops, STALLED_REVIEW_AFTER};
+pub use manual_link::ManualDeliveryBind;
+pub(crate) use manual_link::{
+    ObservedManualDelivery, ensure_link_update_keeps_its_terms, manual_delivery_link_entry,
+    observe_manual_delivery,
+};
 pub(crate) use merge_audit::{
     PullRequestMergeAttribution, audited_forge_merge, audited_private_vcs_merge,
 };

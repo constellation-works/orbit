@@ -446,11 +446,11 @@ under both runtimes, because the read-only open still binds the checkout's
 replica owner.
 
 `effect` gives the default, not the whole answer. The task arm shows what else
-the CLI's runtime choice depends on: `task artifact get` binds the workspace
-that owns the task ID (`RuntimeNeed::TaskOwner`), `task show` stays read-only
-and resolves that owner through `task_owner_id`, and `task lint` needs the full
-runtime only with `--restore-pruned`. For the migrated task
-verbs both overrides live in `task_operation`
+the CLI's runtime choice depends on: `task show` and `task artifact get` stay
+read-only and resolve the workspace that owns the task ID through
+`task_owner_id`, and `task lint` needs the full runtime only with
+`--restore-pruned`. For the migrated task verbs both facts live in
+`task_operation`
 ([spec.rs](../../../crates/orbit-cli/src/command/operation/spec.rs)), the task
 noun's CLI table around `registry_operation`. `lint` declares `Write`, because
 `--restore-pruned` writes, and the table opens the read-only runtime without

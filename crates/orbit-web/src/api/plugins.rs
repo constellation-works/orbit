@@ -50,8 +50,8 @@ use serde_json::{Value, json};
 use std::ffi::OsStr;
 use std::path::Path as FsPath;
 
-use super::routines::{action_capability, authorization_denied, authorized_caller};
-use super::{blocking, not_found, validate_id};
+use super::routines::{action_capability, authorized_caller};
+use super::{authorization_denied, blocking, not_found, validate_id};
 use crate::plugin_page::{ActionBinding, CallRefused, ConfirmationRefused};
 use crate::state::{CachedWs, DashboardState, WsCore};
 

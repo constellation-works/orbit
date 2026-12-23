@@ -868,6 +868,20 @@ fn final_recovery_repair_commit_gets_a_fresh_before_pr_review() {
             && message.contains("Orbit-Recovery-Activity: decide"),
         "host adoption keeps recovery provenance: {message}"
     );
+    // Adoption and the rerun commit step both see the repair; one entry.
+    let summary = task::get_task(fixture.runtime.stored(), &fixture.task_id)
+        .unwrap()
+        .execution_summary;
+    assert!(
+        summary.starts_with("Outcome: success\nChanges: repaired candidate behavior."),
+        "{summary}"
+    );
+    assert_eq!(summary.matches("## Repair ").count(), 1, "{summary}");
+    assert!(
+        summary.contains(&format!("in commit `{}`", repair.head_sha))
+            && summary.ends_with("- `candidate.txt`"),
+        "{summary}"
+    );
 }
 
 fn final_recovery_commits_a_landing_review_repair_with_unsettled_admission() {
@@ -905,12 +919,18 @@ fn final_recovery_persists_repair_evidence_without_task_write_tools() {
         outcome.success,
         "repair evidence must survive the final-recovery tool denial: {outcome:?}"
     );
-    assert_eq!(
-        task::get_task(fixture.runtime.stored(), &fixture.task_id)
-            .unwrap()
-            .execution_summary,
-        "Outcome: success\nChanges: repaired candidate with evidence."
+    // The replacement summary is persisted after the repair commit; the rerun
+    // commit step appends the repair's entry to it.
+    let summary = task::get_task(fixture.runtime.stored(), &fixture.task_id)
+        .unwrap()
+        .execution_summary;
+    assert!(
+        summary.starts_with(
+            "Outcome: success\nChanges: repaired candidate with evidence.\n\n## Repair "
+        ),
+        "{summary}"
     );
+    assert_eq!(summary.matches("## Repair ").count(), 1, "{summary}");
     let artifact = task::get_task_artifact(
         fixture.runtime.stored(),
         &fixture.task_id,
@@ -955,8 +975,8 @@ fn attach_prior_evidence(fixture: &Fixture) -> String {
 }
 
 /// Runs one resume that carries repair evidence and must be refused. Asserts
-/// that it escalated and that the task kept its prior summary and artifacts,
-/// then returns the escalation's diagnosis.
+/// that it escalated and that the task kept its prior summary and artifacts
+/// (a repair already committed may append its own entry), then returns the escalation's diagnosis.
 fn refused_evidence_escalation(repair: &'static str) -> String {
     let fixture = failing_fixture();
     let prior_summary = attach_prior_evidence(&fixture);
@@ -970,12 +990,13 @@ fn refused_evidence_escalation(repair: &'static str) -> String {
     let Some(FinalRecoveryDecision::Escalate { diagnosis, .. }) = &checkpoint.decision else {
         panic!("{repair}: a refused resume escalates: {checkpoint:?}");
     };
-    assert_eq!(
-        task::get_task(fixture.runtime.stored(), &fixture.task_id)
-            .unwrap()
-            .execution_summary,
-        prior_summary,
-        "{repair}: the refused evidence must not replace the task summary"
+    let summary = task::get_task(fixture.runtime.stored(), &fixture.task_id)
+        .unwrap()
+        .execution_summary;
+    let appended = summary.strip_prefix(&prior_summary);
+    assert!(
+        appended.is_some_and(|text| text.is_empty() || text.starts_with("\n\n## Repair ")),
+        "{repair}: the refused evidence must not replace the task summary: {summary}"
     );
     assert_eq!(
         task::get_task_artifact(

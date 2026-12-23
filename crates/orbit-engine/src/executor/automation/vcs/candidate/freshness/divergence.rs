@@ -7,7 +7,8 @@ use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::git::{
     BaseSyncMode, commit_sha, git_output, resolve_worktree_start_point,
 };
-use crate::executor::automation::vcs::remote_probe::{exact_remote_branch_sha, remote_ref_output};
+use crate::executor::automation::vcs::git::{exact_remote_branch_sha, remote_ref_output};
+use crate::executor::automation::vcs::operations::completion_deadline::Deadline;
 
 #[derive(Debug, Clone)]
 pub(in crate::executor::automation::vcs) struct BranchFreshness {
@@ -15,6 +16,16 @@ pub(in crate::executor::automation::vcs) struct BranchFreshness {
     pub(in crate::executor::automation::vcs) head_ref: String,
     pub(in crate::executor::automation::vcs) commits_behind: u64,
     pub(in crate::executor::automation::vcs) commits_ahead: u64,
+}
+
+/// The freshness list a pull request body shows.
+pub(in crate::executor::automation::vcs) fn render_freshness_list(
+    freshness: &BranchFreshness,
+) -> String {
+    format!(
+        "- Base ref: `{}`\n- Head ref: `{}`\n- Behind base: {}\n- Ahead of base: {}",
+        freshness.base_ref, freshness.head_ref, freshness.commits_behind, freshness.commits_ahead
+    )
 }
 
 pub(in crate::executor::automation::vcs) fn original_base_sha(
@@ -110,6 +121,30 @@ pub(in crate::executor::automation::vcs) fn remote_branch_sha(
         "branch freshness",
     )?;
     Ok(exact_remote_branch_sha(&probe.stdout, branch))
+}
+
+/// [`remote_branch_sha`] as one read bounded by the completion deadline.
+/// Expiry is the typed refusal, and a timed-out read is not repeated.
+pub(in crate::executor::automation::vcs) fn remote_branch_sha_within(
+    process_env: &dyn VcsEnvironment,
+    repo_root: &Path,
+    branch: &str,
+    deadline: Deadline,
+    label: &str,
+) -> Result<Option<String>, OrbitError> {
+    let remote = deadline.execute(
+        process_env,
+        "git",
+        vec![
+            "ls-remote".into(),
+            "--heads".into(),
+            "origin".into(),
+            format!("refs/heads/{branch}"),
+        ],
+        repo_root,
+        label,
+    )?;
+    Ok(exact_remote_branch_sha(&remote.stdout, branch))
 }
 
 fn parse_divergence_count(

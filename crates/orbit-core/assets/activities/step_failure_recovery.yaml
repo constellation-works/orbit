@@ -178,7 +178,8 @@ spec:
     completed work when it cannot. Recovery is the durable state you change
     (worktree, branch, task record, PR) plus your decision file. Only the
     decision file admits or refuses the attempt; your final result decides
-    nothing.
+    nothing. Load the `orbit` skill, or read its files under
+    `$ORBIT_REGISTRY_ROOT/skills/orbit/`; do not search the disk for them.
 
     Hard rules:
     - Never add, rename, retarget or remove a Git remote, and never write

@@ -209,7 +209,7 @@ These commands own a separate session. The gate forwards graceful SIGTERM shutdo
 
 ## Check whether a failure is pre-existing
 
-A failure is pre-existing when the same command also fails on the unmodified base. Replay it soon after the candidate run, since fixture deadlines depend on host load.
+A failure is pre-existing when the same tests also fail with the same errors on the unmodified base. A test that fails only on the candidate, or with a different error, belongs to the change. When the environment stops the affected tests from reaching their assertions on both sides, the gate is `not_run`, not pre-existing. Replay it soon after the candidate run, since fixture deadlines depend on host load.
 
 1. Extract the base under `.orbit/tmp/`, for example `git archive <base> | tar -x -C .orbit/tmp/base`.
 2. Refresh the extracted files' timestamps.
@@ -344,13 +344,14 @@ A claim already admitted keeps the list its admission captured, which is never r
 
 ## Checks that do not run on your pull request
 
-Three workflows run outside the required PR checks. None of their checks is required.
+Four workflows run outside the required PR checks. None of their checks is required.
 
 | Workflow | When it runs | Check names |
 |---|---|---|
 | macOS (`ci-macos.yml`) | `agent-main` and `main` pushes | `macOS Clippy (informational)` and `macOS Sandbox` |
 | CodeQL (`codeql.yml`) | `main` pushes, and daily on `agent-main` | `Analyze (actions)`, `Analyze (javascript-typescript)` and `Analyze (rust)` |
 | Website | Pull requests that change `website/**`, `CHANGELOG.md` or the website workflow, and `main` pushes with the same paths | `Check and build` |
+| Security review trial (`security-review-record.yml`) | Pull request events on `agent-main` and `main`; [it blocks nothing](hosted-ci.md#read-the-security-review-trial) | `Record trial decision`, and the status `Security review (trial)` |
 
 The macOS and CodeQL workflows do not run on pull requests. GitHub's hosted-runner concurrency was the merge bottleneck. A failure there becomes a repair task, as a CodeQL alert does.
 

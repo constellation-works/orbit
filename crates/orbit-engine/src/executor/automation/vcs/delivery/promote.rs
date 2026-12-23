@@ -5,14 +5,14 @@ use serde_json::{Value, json};
 use super::attribution::pr_review_attribution;
 use crate::context::{HostEnvironment, RunLifecycle, TaskAutomationUpdate, VcsEnvironment};
 use crate::executor::automation::input::{input_string_field, required_input_string};
-use crate::executor::automation::vcs::base::obsolescence::ensure_base_can_still_land;
+use crate::executor::automation::vcs::commit::handoff::{
+    FailedHandoffPhase, HandoffContext, load_handoff_context, record_failed_handoff,
+};
 use crate::executor::automation::vcs::commit::{
     verified_clean_tree_checkpoint, verify_clean_tree_handoff,
 };
-use crate::executor::automation::vcs::git::commit_sha;
-use crate::executor::automation::vcs::handoff::{
-    FailedHandoffPhase, HandoffContext, load_handoff_context, record_failed_handoff,
-};
+use crate::executor::automation::vcs::delivery::base::obsolescence::ensure_base_can_still_land;
+use crate::executor::automation::vcs::worktree::commit_at;
 
 pub(in crate::executor::automation) fn pr_promote<H: RunLifecycle + HostEnvironment + ?Sized>(
     host: &H,
@@ -134,7 +134,7 @@ fn ensure_promotable_base(
         Some(base_sha) => base_sha,
         None => {
             let base_ref = input_string_field(input, "base_ref").unwrap_or_else(|| base.clone());
-            commit_sha(process_env, &context.workspace_path, &base_ref)?
+            commit_at(process_env, &context.workspace_path, &base_ref)?
         }
     };
     ensure_base_can_still_land(

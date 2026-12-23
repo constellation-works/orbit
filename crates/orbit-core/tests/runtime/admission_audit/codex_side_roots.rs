@@ -1,19 +1,26 @@
-//! Codex managed-checkout side roots through the exported provider config and sandbox resolver.
+//! Codex managed-checkout side roots through the exported provider config and
+//! sandbox resolver: the Codex CLI still receives them, and the OS sandbox
+//! mirrors none, so no profile writes an Orbit store.
 
 use orbit_core::adapter::engine_host::EngineHost;
 use orbit_core::app::task;
 use orbit_engine::{Dispatch, HostEnvironment};
 #[cfg(target_os = "linux")]
-use orbit_exec::{compile_linux_bwrap_argv, prepare_linux_bwrap_write_grants};
+use orbit_exec::prepare_linux_bwrap_write_grants;
 
+#[cfg(target_os = "linux")]
+use super::engine_support::render_bwrap_plan;
 use super::engine_support::{runtime_with_workspace_config, seed_executor};
 #[cfg(target_os = "macos")]
 use super::sandbox_resolve::last_compiled_file_write_allows_under;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use super::sandbox_resolve::orbit_store_paths;
 
 const CODEX_WORKSPACE_WRITE: &str = "[execution.codex]\nsandbox = \"workspace-write\"\n";
 
-/// Host state a workspace-write Codex run must not reach, the runtime stores
-/// it must, and the two non-registered cwds it runs from. [ORB-14538]
+/// Host state a workspace-write Codex run must not reach, the Orbit stores
+/// it must not reach either, the host cache a writer keeps, and the two
+/// non-registered cwds it runs from. [ORB-14538]
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 struct CodexSideRootFixture {
     #[cfg(target_os = "macos")]
@@ -21,7 +28,8 @@ struct CodexSideRootFixture {
     worktree: std::path::PathBuf,
     recovery: std::path::PathBuf,
     protected: Vec<std::path::PathBuf>,
-    granted: Vec<std::path::PathBuf>,
+    stores: Vec<std::path::PathBuf>,
+    cache: std::path::PathBuf,
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -63,12 +71,8 @@ impl CodexSideRootFixture {
             file(global.join("workspaces.json")),
             file(global.join("resources/crew.yaml")),
         ];
-        let granted = vec![
-            orbit.join("tasks/ORB-1.yaml"),
-            orbit.join("state/job-runs/run.yaml"),
-            global.join("tasks/ORB-1.yaml"),
-            global.join("cache/artifact"),
-        ];
+        let stores = orbit_store_paths(runtime);
+        let cache = global.join("cache/artifact");
         #[cfg(target_os = "macos")]
         let root = orbit_common::fs::physical::physical_with_missing_tail(
             runtime
@@ -84,12 +88,14 @@ impl CodexSideRootFixture {
             worktree,
             recovery,
             protected,
-            granted,
+            stores,
+            cache,
         }
     }
 }
 
-/// The side roots must be in play, or the reachability assertions are vacuous.
+/// The Codex CLI must still be handed its side roots, or the assertion that
+/// the OS sandbox mirrors none of them is vacuous.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn assert_codex_side_roots_configured(runtime: &orbit_core::runtime::Run) {
     let config = HostEnvironment::agent_provider_config(&EngineHost::new(runtime));
@@ -135,13 +141,14 @@ fn bwrap_argv_writes(args: &[String], path: &std::path::Path) -> bool {
 /// recovery checkout used to receive the registered `.orbit` and the global
 /// `~/.orbit` as bare side roots, which Bubblewrap binds as whole subtrees:
 /// the host clock's stores, other runs' worktrees, global config and the
-/// `orbit` binary were writable. Only the runtime stores may be.
+/// `orbit` binary were writable. The sandbox now mirrors no side root: the
+/// run writes its own checkout and the host cache, and no Orbit store.
 #[cfg(target_os = "linux")]
 #[test]
-fn linux_codex_side_roots_from_a_managed_checkout_reach_only_runtime_stores() {
+fn linux_codex_side_roots_from_a_managed_checkout_reach_no_orbit_store() {
     if !crate::admission_audit::isolate(
         module_path!(),
-        "linux_codex_side_roots_from_a_managed_checkout_reach_only_runtime_stores",
+        "linux_codex_side_roots_from_a_managed_checkout_reach_no_orbit_store",
     ) {
         return;
     }
@@ -166,16 +173,9 @@ fn linux_codex_side_roots_from_a_managed_checkout_reach_only_runtime_stores() {
             cwd.display()
         );
         prepare_linux_bwrap_write_grants(&resolved.fs_profile, cwd).expect("prepare grants");
-        let plan = compile_linux_bwrap_argv(
-            &orbit_common::Env::capture(),
-            &resolved.fs_profile,
-            "/bin/true",
-            &[],
-            Some(cwd),
-            resolved.managed_worktree,
-        )
-        .expect("compile Codex sandbox");
-        for path in &fixture.protected {
+        let plan = render_bwrap_plan(&resolved.fs_profile, cwd, resolved.managed_worktree)
+            .expect("compile Codex sandbox");
+        for path in fixture.protected.iter().chain(&fixture.stores) {
             assert!(
                 !bwrap_argv_writes(&plan.args, path),
                 "Codex from {} must not write {}: {:?}",
@@ -184,7 +184,7 @@ fn linux_codex_side_roots_from_a_managed_checkout_reach_only_runtime_stores() {
                 resolved.fs_profile.modify
             );
         }
-        for path in fixture.granted.iter().chain([&cwd.join("src/lib.rs")]) {
+        for path in [&fixture.cache, &cwd.join("src/lib.rs")] {
             assert!(
                 bwrap_argv_writes(&plan.args, path),
                 "Codex from {} must keep writing {}: {:?}",
@@ -197,7 +197,7 @@ fn linux_codex_side_roots_from_a_managed_checkout_reach_only_runtime_stores() {
 }
 
 /// Seed one indexed task so the lexical database and its WAL sidecars exist
-/// as the real SQLite file set a sandbox grant must lease. Returns the
+/// as the real SQLite file set a sandbox must leave read-only. Returns the
 /// canonical semantic.db path.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn seed_indexed_task(runtime: &orbit_core::runtime::Run) -> std::path::PathBuf {
@@ -220,18 +220,17 @@ fn seed_indexed_task(runtime: &orbit_core::runtime::Run) -> std::path::PathBuf {
 }
 
 /// [ORB-24077] A resident cycle runs under the read-only `reviewer` profile
-/// (`modify: []`) yet writes tasks through nested Orbit tools: the global
-/// task store is granted to every sandboxed lane, so its task writes landed
-/// while the workspace lexical index stayed read-only and every write warned
-/// `search indexing failed ... readonly database`. The resolved Linux
-/// sandbox must grant `state/semantic.db` and its sidecars alongside the
-/// task store — and nothing else in `state/`.
+/// (`modify: []`) yet writes tasks through nested Orbit tools. Those writes
+/// and the indexing that follows each one now happen on the host, through
+/// the run's broker: the resolved Linux sandbox grants neither the lexical
+/// index and its sidecars, nor the task store, nor any other Orbit store,
+/// nor the implementer's host cache.
 #[cfg(target_os = "linux")]
 #[test]
-fn linux_reviewer_profile_grants_only_the_lexical_index_in_workspace_state() {
+fn linux_reviewer_profile_grants_neither_the_lexical_index_nor_any_orbit_store() {
     if !crate::admission_audit::isolate(
         module_path!(),
-        "linux_reviewer_profile_grants_only_the_lexical_index_in_workspace_state",
+        "linux_reviewer_profile_grants_neither_the_lexical_index_nor_any_orbit_store",
     ) {
         return;
     }
@@ -251,12 +250,9 @@ fn linux_reviewer_profile_grants_only_the_lexical_index_in_workspace_state() {
         .expect("descriptor");
     prepare_linux_bwrap_write_grants(&resolved.fs_profile, &fixture.worktree)
         .expect("prepare grants");
-    let plan = compile_linux_bwrap_argv(
-        &orbit_common::Env::capture(),
+    let plan = render_bwrap_plan(
         &resolved.fs_profile,
-        "/bin/true",
-        &[],
-        Some(&fixture.worktree),
+        &fixture.worktree,
         resolved.managed_worktree,
     )
     .expect("compile reviewer sandbox");
@@ -265,20 +261,29 @@ fn linux_reviewer_profile_grants_only_the_lexical_index_in_workspace_state() {
         let path = std::path::PathBuf::from(format!("{}{suffix}", semantic_db.display()));
         assert!(path.exists(), "seeded index file set carries {suffix:?}");
         assert!(
-            bwrap_argv_writes(&plan.args, &path),
-            "a reviewer-profile lane that writes tasks must index them: {} stays \
+            !bwrap_argv_writes(&plan.args, &path),
+            "a reviewer-profile lane indexes through the run's broker: {} must stay \
              read-only in {:?}",
             path.display(),
             resolved.fs_profile.modify
         );
     }
+    assert!(
+        resolved.runtime_write_authority.is_empty(),
+        "a read-only profile pins no runtime write root: {:?}",
+        resolved.runtime_write_authority
+    );
     let state = semantic_db.parent().expect("state dir");
     let source = fixture.worktree.join("src/lib.rs");
     let other_state = state.join("auto-tasks.json");
-    for path in fixture.protected.iter().chain([&source, &other_state]) {
+    for path in fixture.protected.iter().chain(&fixture.stores).chain([
+        &fixture.cache,
+        &source,
+        &other_state,
+    ]) {
         assert!(
             !bwrap_argv_writes(&plan.args, path),
-            "the lexical-index grant must not widen to {}: {:?}",
+            "a reviewer-profile lane must not write {}: {:?}",
             path.display(),
             resolved.fs_profile.modify
         );
@@ -286,13 +291,14 @@ fn linux_reviewer_profile_grants_only_the_lexical_index_in_workspace_state() {
 }
 
 /// [ORB-14538] The full macOS resolution from a managed worktree or a
-/// recovery checkout keeps the same boundary under SBPL `subpath` semantics.
+/// recovery checkout keeps the same boundary under SBPL `subpath` semantics:
+/// its own checkout and the host cache, and no Orbit store.
 #[cfg(target_os = "macos")]
 #[test]
-fn macos_codex_side_roots_from_a_managed_checkout_reach_only_runtime_stores() {
+fn macos_codex_side_roots_from_a_managed_checkout_reach_no_orbit_store() {
     if !crate::admission_audit::isolate(
         module_path!(),
-        "macos_codex_side_roots_from_a_managed_checkout_reach_only_runtime_stores",
+        "macos_codex_side_roots_from_a_managed_checkout_reach_no_orbit_store",
     ) {
         return;
     }
@@ -317,7 +323,7 @@ fn macos_codex_side_roots_from_a_managed_checkout_reach_only_runtime_stores() {
             "codex",
         )
         .expect("compile Codex profile");
-        for path in &fixture.protected {
+        for path in fixture.protected.iter().chain(&fixture.stores) {
             let physical = orbit_common::fs::physical::physical_with_missing_tail(path);
             assert!(
                 !last_compiled_file_write_allows_under(&sbpl, &physical, &fixture.root),
@@ -326,7 +332,7 @@ fn macos_codex_side_roots_from_a_managed_checkout_reach_only_runtime_stores() {
                 physical.display()
             );
         }
-        for path in fixture.granted.iter().chain([&cwd.join("src/lib.rs")]) {
+        for path in [&fixture.cache, &cwd.join("src/lib.rs")] {
             let physical = orbit_common::fs::physical::physical_with_missing_tail(path);
             assert!(
                 last_compiled_file_write_allows_under(&sbpl, &physical, &fixture.root),
@@ -338,15 +344,15 @@ fn macos_codex_side_roots_from_a_managed_checkout_reach_only_runtime_stores() {
     }
 }
 
-/// [ORB-24077] The macOS reviewer-profile boundary behind the same resident
-/// warning: `state/semantic.db*` writable beside the global task store, the
-/// source tree and every other workspace state path still denied.
+/// [ORB-24077] The macOS reviewer-profile boundary for the same resident
+/// lane: `state/semantic.db*`, the task store, every other Orbit store, the
+/// host cache, the source tree and every other workspace state path denied.
 #[cfg(target_os = "macos")]
 #[test]
-fn macos_reviewer_profile_grants_only_the_lexical_index_in_workspace_state() {
+fn macos_reviewer_profile_grants_neither_the_lexical_index_nor_any_orbit_store() {
     if !crate::admission_audit::isolate(
         module_path!(),
-        "macos_reviewer_profile_grants_only_the_lexical_index_in_workspace_state",
+        "macos_reviewer_profile_grants_neither_the_lexical_index_nor_any_orbit_store",
     ) {
         return;
     }
@@ -375,8 +381,8 @@ fn macos_reviewer_profile_grants_only_the_lexical_index_in_workspace_state() {
         let path = std::path::PathBuf::from(format!("{}{suffix}", semantic_db.display()));
         let physical = orbit_common::fs::physical::physical_with_missing_tail(&path);
         assert!(
-            last_compiled_file_write_allows_under(&sbpl, &physical, &fixture.root),
-            "a reviewer-profile lane that writes tasks must index them: {} stays \
+            !last_compiled_file_write_allows_under(&sbpl, &physical, &fixture.root),
+            "a reviewer-profile lane indexes through the run's broker: {} must stay \
              read-only:\n{sbpl}",
             physical.display()
         );
@@ -384,11 +390,15 @@ fn macos_reviewer_profile_grants_only_the_lexical_index_in_workspace_state() {
     let state = semantic_db.parent().expect("state dir");
     let source = fixture.worktree.join("src/lib.rs");
     let other_state = state.join("auto-tasks.json");
-    for path in fixture.protected.iter().chain([&source, &other_state]) {
+    for path in fixture.protected.iter().chain(&fixture.stores).chain([
+        &fixture.cache,
+        &source,
+        &other_state,
+    ]) {
         let physical = orbit_common::fs::physical::physical_with_missing_tail(path);
         assert!(
             !last_compiled_file_write_allows_under(&sbpl, &physical, &fixture.root),
-            "the lexical-index grant must not widen to {}:\n{sbpl}",
+            "a reviewer-profile lane must not write {}:\n{sbpl}",
             physical.display()
         );
     }

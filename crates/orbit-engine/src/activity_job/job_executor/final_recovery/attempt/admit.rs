@@ -16,7 +16,9 @@ use crate::activity_job::job_executor::{
 use crate::context::{
     FinalRecoveryAdmission, FinalRecoveryAdmissionRequest, FinalRecoveryApplication,
 };
-use crate::executor::automation::vcs::absorbed::{AbsorbedRefusal, verify_absorbed_candidate};
+use crate::executor::automation::vcs::candidate::absorbed::{
+    AbsorbedRefusal, verify_absorbed_candidate,
+};
 use crate::executor::automation::vcs::git::git_output;
 
 /// A failure admitted for final recovery: what the phases below read.
@@ -347,8 +349,8 @@ fn skip_reason(
             UnrepairableFailure::ProviderUnavailable => {
                 "the provider could not be used on this host; the candidate was not judged"
             }
-            UnrepairableFailure::MuseModelAccessRefused => {
-                "Muse refused access to the selected model"
+            UnrepairableFailure::ModelAccessRefused => {
+                "the provider refused access to the selected model"
             }
             UnrepairableFailure::ProviderRefusal => {
                 "the provider's content policy refused the turn; the candidate was not judged"

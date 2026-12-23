@@ -557,7 +557,8 @@ fn resident_show_json(
     let latest_checkpoint_at = latest_checkpoint_pair.as_ref().map(|(at, _)| *at);
     let latest_checkpoint = latest_checkpoint_pair
         .map(|(_, checkpoint)| view::to_json(&ResidentComment::Checkpoint(Box::new(checkpoint))));
-    let live_cycle = cycle::live_cycle_from_history(history)?.filter(|live| live.expires_at > now);
+    let live_cycle =
+        cycle::live_cycle_from_history(history)?.filter(|live| cycle::cycle_lease_holds(live, now));
     let (state, reason) = view.state();
     let mut value = json!({
         "task_id": view.task.id,

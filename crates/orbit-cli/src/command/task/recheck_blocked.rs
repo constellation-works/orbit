@@ -144,32 +144,102 @@ impl ExecuteCore for TaskRecheckBlockedArgs {
                 blocked.failed_step_id
             )
         }));
-        if !transient.is_empty() {
-            lines.push(format!(
-                "{} transient-infra-blocked task(s); {} returned to backlog",
-                transient.len(),
-                transient_requeued.len()
-            ));
-        }
-        lines.push(if found.is_empty() {
-            "no task is blocked by a missing provider launcher".to_string()
-        } else if self.confirm {
-            format!(
-                "{} infra-blocked task(s); {} returned to backlog",
-                found.len(),
-                requeued.len()
-            )
-        } else if cleared > 0 {
-            format!(
-                "{} infra-blocked task(s); {cleared} cleared — run with --confirm to return them to backlog",
-                found.len()
-            )
-        } else {
-            format!(
-                "{} infra-blocked task(s); none cleared — install the launcher (see `orbit doctor providers`) and re-run",
-                found.len()
-            )
-        });
+        let transient_cleared = transient
+            .iter()
+            .filter(|blocked| blocked.cleared && !blocked.exhausted && blocked.held.is_none())
+            .count();
+        lines.extend(summary_lines(
+            BlockClassSummary {
+                found: found.len(),
+                cleared,
+                requeued: requeued.len(),
+            },
+            BlockClassSummary {
+                found: transient.len(),
+                cleared: transient_cleared,
+                requeued: transient_requeued.len(),
+            },
+            self.confirm,
+        ));
         Ok(Payload::detail(doc, lines.join("\n")).into())
+    }
+}
+
+/// Counts for one recheck-block class, for its closing summary line.
+struct BlockClassSummary {
+    found: usize,
+    cleared: usize,
+    requeued: usize,
+}
+
+/// Closing summary lines covering both block classes: with neither class
+/// found and no `--confirm`, one line says so; otherwise one line per
+/// class, and under `--confirm` each class reports its numeric counts.
+fn summary_lines(
+    infra: BlockClassSummary,
+    transient: BlockClassSummary,
+    confirm: bool,
+) -> Vec<String> {
+    if infra.found == 0 && transient.found == 0 && !confirm {
+        return vec![
+            "no task is blocked by a missing provider launcher or transient infrastructure"
+                .to_string(),
+        ];
+    }
+    vec![
+        transient_summary_line(&transient, confirm),
+        infra_summary_line(&infra, confirm),
+    ]
+}
+
+fn infra_summary_line(infra: &BlockClassSummary, confirm: bool) -> String {
+    if infra.found == 0 {
+        return if confirm {
+            "0 infra-blocked task(s); 0 returned to backlog".to_string()
+        } else {
+            "no task is blocked by a missing provider launcher".to_string()
+        };
+    }
+    if confirm {
+        format!(
+            "{} infra-blocked task(s); {} returned to backlog",
+            infra.found, infra.requeued
+        )
+    } else if infra.cleared > 0 {
+        format!(
+            "{} infra-blocked task(s); {} cleared — run with --confirm to return them to backlog",
+            infra.found, infra.cleared
+        )
+    } else {
+        format!(
+            "{} infra-blocked task(s); none cleared — install the launcher (see `orbit doctor providers`) and re-run",
+            infra.found
+        )
+    }
+}
+
+fn transient_summary_line(transient: &BlockClassSummary, confirm: bool) -> String {
+    if transient.found == 0 {
+        return if confirm {
+            "0 transient-infra-blocked task(s); 0 returned to backlog".to_string()
+        } else {
+            "no task is blocked by transient infrastructure".to_string()
+        };
+    }
+    if confirm {
+        format!(
+            "{} transient-infra-blocked task(s); {} returned to backlog",
+            transient.found, transient.requeued
+        )
+    } else if transient.cleared > 0 {
+        format!(
+            "{} transient-infra-blocked task(s); {} cleared — run with --confirm to return them to backlog",
+            transient.found, transient.cleared
+        )
+    } else {
+        format!(
+            "{} transient-infra-blocked task(s); none cleared",
+            transient.found
+        )
     }
 }

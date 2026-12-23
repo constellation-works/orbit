@@ -122,7 +122,12 @@ fn write_settlement_as_checked(
         ),
         None => {
             let observed;
-            let pre_merge = if candidate.interrupted_completion || landing.replacement.is_some() {
+            // A manually linked delivery passes the same independent gates:
+            // the link names the delivery, it never stands for its review.
+            let pre_merge = if candidate.interrupted_completion
+                || landing.replacement.is_some()
+                || landing.manual_link.is_some()
+            {
                 observed = super::interrupted::merged_landing_evidence(
                     rt,
                     &candidate.task,
@@ -476,6 +481,18 @@ fn write_external_merge_settlement_checked(
         if let Some(rescue) = rescue {
             check_recovered_merge(rt.stored(), &task, rescue, landing)?;
         }
+        if let Some(linked) = delivery.and_then(|d| d.manual_link.as_ref()) {
+            // The link is the settlement's only authority: it must still
+            // stand, unchanged, when the task is written.
+            let standing = super::manual_link::standing_manual_link(rt, &task)
+                .map_err(|reason| refusal::refused(id, &reason))?;
+            if standing.as_ref() != Some(linked) {
+                return Err(refusal::refused(
+                    id,
+                    "its manual delivery link changed after the merge was matched",
+                ));
+            }
+        }
         if let Some(hold) = settlement_hold_detail(rt, id, task.status, None, &evidence) {
             // The merge is verified: record what it proves, keep the task in
             // its status for the criteria it does not.
@@ -631,6 +648,9 @@ fn landing_note(
             )
         })
         .unwrap_or_default();
+    let replacement = delivery
+        .and_then(|d| d.manual_link.as_ref())
+        .map_or(replacement, |linked| linked.landing_clause());
     let refresh = delivery
         .and_then(|d| d.refreshed_from.as_deref())
         .map(|published| {

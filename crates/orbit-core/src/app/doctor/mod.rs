@@ -12,7 +12,9 @@
 //! holding `.orbit`, search-index coverage, leftover lock
 //! files from crashed holders, orphaned `running`/`pending` job runs, task
 //! reservations whose owner or terminal task association is conclusively
-//! inactive, task
+//! inactive, mutating tool calls whose audit reservation is still held (still
+//! running after a short age, or unresolved because their process ended
+//! before recording an outcome), task
 //! relation/dependency targets that no longer resolve in the registry
 //! (grandfathered relations that block index rebuilds — ORB-10305), and
 //! unpublished `ORB-*` stub directories that never received `task.yaml`
@@ -45,6 +47,7 @@
 
 mod activity_catalog;
 mod artifact;
+mod audit_reservation;
 mod automation;
 mod browser_kit;
 mod command;
@@ -102,7 +105,7 @@ pub use command::{
 };
 pub use host::{
     BrowserKit, CrewSourceWarnings, Host, KitProblem, TaskStorePartition, TaskStorePartitions,
-    UnreachableTaskStorePartition,
+    UnreachableTaskStorePartition, UnreadableTaskStorePartition,
 };
 pub use permission::repair_state_directory_permissions;
 pub use provider_telemetry::{ToolTelemetry, ToolTelemetryStatus};

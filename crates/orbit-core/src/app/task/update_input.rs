@@ -15,7 +15,9 @@ use orbit_types::task::{
 use serde_json::Value;
 
 use crate::app::task::input::{parse_task_hold, parse_update_not_before};
-use crate::app::task::{ContextCreationAuthorization, TaskUpdateAuthority, TaskUpdateParams};
+use crate::app::task::{
+    ContextCreationAuthorization, ManualDeliveryBind, TaskUpdateAuthority, TaskUpdateParams,
+};
 
 /// Surface-parsed fields for a partial task update, before assessed-complexity,
 /// `force`-requires-`status`, schedule, and hold normalization.
@@ -86,6 +88,9 @@ pub(crate) struct TaskToolUpdateCaller {
     pub(crate) upsert_artifacts: Vec<TaskArtifact>,
     /// Discard a preserved candidate (`orbit task update --discard-candidate`).
     pub(crate) discard_candidate: bool,
+    /// Link a manually opened delivery pull request (`delivery_pr` and
+    /// `delivery_head`), for a caller admitted as an operator.
+    pub(crate) manual_delivery: Option<ManualDeliveryBind>,
     /// Trusted artifact origin derived from the tool session.
     pub(crate) trusted_artifact_origin: Option<ExecutionLocation>,
     /// Resident-cycle shortfall acceptance record.
@@ -176,6 +181,7 @@ pub(crate) fn assemble_task_update_params(
         context_creation: ContextCreationAuthorization::default(),
         upsert_artifacts: tool.upsert_artifacts,
         discard_candidate: tool.discard_candidate,
+        manual_delivery: tool.manual_delivery,
         // Accepting findings is recorded only by the derived decision answer,
         // never from task-update input.
         finding_acceptance: None,

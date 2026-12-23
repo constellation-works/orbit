@@ -66,7 +66,7 @@ The check downloads no release archive and does not converge workspace state.
 
 1. Resolve the target version — the newest published release, or the one `--version` names.
 
-2. Refuse an installation Orbit's own installer does not own. An npm, Homebrew, `cargo install`, or checkout build is reported with the command that *does* upgrade it, before anything is downloaded.
+2. Refuse an installation Orbit's own installer does not own, before anything is downloaded. An npm, Homebrew, or checkout build is reported with the command that *does* upgrade it. A `cargo install` copy has no verified upgrade command: the report says how to switch to an npm or Homebrew install, which starts by removing the Cargo copy.
 
    A Homebrew install names the fully qualified canonical formula, `constellation-works/tap/orbit`, rather than an ambiguous `brew upgrade orbit`.
 

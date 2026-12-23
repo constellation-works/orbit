@@ -299,7 +299,7 @@ timeout_seconds = 1800
 |---|---|---|---|
 | `line` | required | A pattern (below) | The line it approves |
 | `cwd` | required | An absolute path with no `.` or `..` | The directory the line runs in, compared with the act's directory exactly |
-| `branch` | unset | A branch name | The branch the checkout must be on, clean |
+| `branch` | unset | A branch name | The branch the checkout must be on, clean: no tracked change and no untracked, non-ignored file. Orbit reads this in process and starts no program, so a checkout with submodules always waits, and so does one with a file marked assume-unchanged or skip-worktree, or where a changed or just-written file uses an external `filter` driver |
 | `by` | `resident` | `resident`, `any` | `resident`: a caller holding a resident mandate in the checkout's workspace. `any`: any caller that may raise an act there |
 | `approval` | `none` | `none`, `single`, `quorum`, `all` | `none`: the entry is your standing consent. Otherwise the raise waits for your press; no council approves a pre-approved line yet |
 | `timeout_seconds` | unset | 1 to 3600 | Seconds a matched line may run |
@@ -607,8 +607,8 @@ Every read still checks GitHub first under the caller's current credential and c
 
 | Read mode | Cache key | Verification before hit or store |
 |---|---|---|
-| Job-scoped (`job` given) | Resolved host and repo (from status answer's `url`, never request `repo` text or `{owner}/{repo}`), run, job, scope | One `gh api` status check must succeed and report the job completed for this run |
-| Run-scoped | Resolved host and repo, run, run attempt, scope | One `gh api` status and attempt check; miss binds `--attempt` and re-checks completed attempt before storing so a rerun never overwrites an earlier attempt |
+| Job-scoped (`job` given) | Resolved host and repo (from status answer's `url`, never request `repo` text or `{owner}/{repo}`), run, job, scope, chosen `attempt` if any | One `gh api` status check must succeed and report the job completed for this run; with `attempt`, a first check must also place the job in that attempt |
+| Run-scoped | Resolved host and repo, run, run attempt (the chosen `attempt`, else the latest), scope | One `gh api` status and attempt check; miss binds `--attempt` and re-checks completed attempt before storing so a rerun never overwrites an earlier attempt |
 | Job-log fallback (`job_api_log`) | Resolved host and repo, run, job (not scope; separate from run-scoped entry) | Same `gh api` job status check; caches whole completed job log when run-scoped read is empty, incomplete or returns an invalid zip |
 
 Fallback reads keep the selection, excerpt and redaction rules of an uncached fallback read, and still report the job and its `job_api_log` source.

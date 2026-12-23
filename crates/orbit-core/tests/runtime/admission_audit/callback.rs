@@ -201,9 +201,11 @@ fn plugin_callback_allowlist_ignores_forged_or_unset_env() {
     let session = bind_live_callback_session(&runtime);
     let _credential = present_callback_descriptor(&session);
 
+    // A granted call runs on the host that minted the session, so each
+    // dispatch is made the way that host answers the child's routed call.
     let run = |allowed_tools: Option<&str>, tool: &str| {
         set_plugin_callback_env("callback", allowed_tools);
-        dispatch_cli(&runtime, tool)
+        session.answer_routed_call(|| dispatch_cli(&runtime, tool))
     };
 
     run(None, "orbit.task.list").expect("unset env still admits a recorded tool");
@@ -319,6 +321,10 @@ fn plugin_callback_cannot_exceed_the_spawning_callers_ceiling() {
         bind_live_callback_session_with_ceiling(&runtime, &["orbit.task.list".to_string()]);
     let _credential = present_callback_descriptor(&session);
     shed_child_restrictions();
+    // The host that minted the session answers each call the child routes.
+    let dispatch_entry = |runtime: &Run, tool: &str, entry_point: ToolEntryPoint| {
+        session.answer_routed_call(|| dispatch_entry(runtime, tool, entry_point))
+    };
 
     for entry_point in [ToolEntryPoint::Cli, ToolEntryPoint::Mcp] {
         dispatch_entry(&runtime, "orbit.task.list", entry_point)
@@ -382,6 +388,10 @@ fn plugin_callback_ceiling_keeps_permitted_actions_of_a_family() {
     let session = bind_live_callback_session_with_ceiling(&runtime, &ceiling);
     let _credential = present_callback_descriptor(&session);
     shed_child_restrictions();
+    // The host that minted the session answers each call the child routes.
+    let dispatch_decision_action = |runtime: &Run, action: &str, entry_point: ToolEntryPoint| {
+        session.answer_routed_call(|| dispatch_decision_action(runtime, action, entry_point))
+    };
 
     for entry_point in [ToolEntryPoint::Cli, ToolEntryPoint::Mcp] {
         dispatch_decision_action(&runtime, "list", entry_point)

@@ -1,7 +1,7 @@
 ---
 type: context
 summary: "Architecture map for orbit-common: what it owns, main modules, dependencies and entry points."
-last_validated: 2026-12-20
+last_validated: 2026-12-21
 tags: [architecture, orbit-common]
 created_date: 2026-11-08
 ---
@@ -21,7 +21,7 @@ created_date: 2026-11-08
 - Depends on (internal, production): `orbit-types`.
 - Depended on by: all other workspace crates except `orbit-types`.
 
-Enforced by `scripts/architecture/check-dependency-direction.sh`; table in `ARCHITECTURE.md`.
+Enforced by `scripts/architecture/check-dependency-direction.sh`; table in `ARCHITECTURE.md`. The same script keeps two module edges out: `error` never names `fs`, and `security` never names `test_env`.
 
 ## Entry points
 
@@ -31,10 +31,10 @@ Design intent: [docs/design/orbit-core/](../../docs/design/orbit-core/) — this
 
 ## Ownership by module
 
-- `env`: `Env`, the immutable snapshot each binary's `main` takes once with `Env::capture()` and passes to composition. The snapshot supplies run-time names and the full list for child environments. Common path, authorization, logging and child-process helpers receive it from their callers.
+- `env`: `Env`, the immutable snapshot each binary's `main` takes once with `Env::capture()` and passes to composition. The snapshot supplies run-time names and the full list for child environments. Common path, authorization, logging and child-process helpers receive it from their callers. `env` also counts the live scoped test environments: `test_env` guards update the count and `security` redaction reads it.
 - `env_vars`: Names and reference entries for the fixed environment variables Orbit reads, with typed accessors on `Env`. Test hooks are available in tests and `test-support` builds. Debug CLI builds also expose the durability, image digest and JSONL fixture hooks.
-- `error`: Workspace surface error type (`OrbitError`), structured refusal payloads, and error classification helpers; imports `fs`, `governance`, and `orbit-types`.
-- `fs`: Shared filesystem, locking, path-safety, atomic I/O, Git, glob, and selector primitives; `fs::path` also owns global-root path identities shared by runtime storage and sandbox boundaries; `fs::descriptor` tells a failure caused by running out of file descriptors from any other, for surfaces that word it plainly; imports `env`, `env_vars`, `error`, `process`, and `orbit-types`.
+- `error`: Workspace surface error type (`OrbitError`), structured refusal payloads, and error classification helpers, including the lock-timeout evidence and read-only/access I/O classifiers that `fs` re-exports; imports `governance` and `orbit-types`.
+- `fs`: Shared filesystem, locking, path-safety, atomic I/O, Git, glob, and selector primitives; `fs::path` also owns global-root path identities shared by runtime storage and sandbox boundaries; `fs::descriptor` tells a failure caused by running out of file descriptors from any other, for surfaces that word it plainly; `fs::file_lock` and `fs::io` re-export the lock-timeout evidence and access classifiers that `error` owns; imports `env`, `env_vars`, `error`, `process`, and `orbit-types`.
 - `governance`: Shared operation registries, capability authorization, tool schemas, and governance specs; imports `env`, `env_vars`, `error`, `protocol`, and `orbit-types`.
 - `migration`: Forward-only schema migrations for YAML artifacts; imports `error`.
 - `model`: Shared model pricing tables and cost-lookup helpers; imports `orbit-types` only.
@@ -42,9 +42,9 @@ Design intent: [docs/design/orbit-core/](../../docs/design/orbit-core/) — this
 - `observability`: Tracing subscriber setup, log rotation, and audit execution IDs; imports `env`, `fs`, and `security`.
 - `process`: Bounded child-process execution, process-group supervision, build-budget admission, and signal helpers; imports `env`, `env_vars`, `error`, `fs`, `security`, `text`, and `orbit-types`.
 - `protocol`: Canonical JSON ordering, YAML codecs, and shared tool-input parsing; imports `error`, `text`, and `orbit-types`.
-- `security`: Secret redaction, child-environment allowlisting, token minting, and release signature verification; imports `env`, `env_vars`, `error`, `fs`, `process`, `test_env`, and `orbit-types`.
+- `security`: Secret redaction, child-environment allowlisting, token minting, and release signature verification; imports `env`, `env_vars`, `error`, `fs`, `process`, and `orbit-types`.
 - `storage`: Content-addressed blob storage, sweep helpers, timestamps, state compatibility records, and SQLite utilities including the shared migration ledger; imports `error`, `fs`, and `security`.
-- `test_env`: Ambient-process isolation and validation helpers for re-executed child tests; imports `env`, `env_vars`, `fs`, `process`, `security`, and `orbit-types`.
+- `test_env`: Ambient-process isolation and validation helpers for re-executed child tests; its scoped environment guards report to the count in `env`; imports `env`, `env_vars`, `fs`, `process`, `security`, and `orbit-types`.
 - `test_fixtures`: Frozen model-name constants for deterministic tests; imports `std` only.
 - `test_process`: Bounded `ETXTBSY` retries for launching freshly written executables (`retry_executable_busy`, and `retry_executable_busy_when` for wrapped errors) on every target; imports `std` only.
 - `text`: UTF-8-safe byte-index bounding, Unicode-scalar edit-distance helpers, and the shared per-character case fold (`unicode_lower`) used by friction tag matching. It lowercases each character and maps final sigma `ς` to `σ`, so friction tag filters treat `Σ`, `σ` and `ς` as equal; imports `std` only.

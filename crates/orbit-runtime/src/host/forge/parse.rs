@@ -58,6 +58,31 @@ pub(super) fn merged_pull_request_from_json(entry: &Value) -> Option<MergedPullR
     })
 }
 
+/// The identity fields of an open or merged entry. An entry missing its
+/// number, URL, head branch, full head commit or base branch identifies
+/// nothing, so it is refused rather than guessed at.
+pub(super) fn pull_request_identity_from_json(
+    entry: &Value,
+    merged: bool,
+) -> Option<PullRequestIdentity> {
+    let non_empty = |name: &str| {
+        entry
+            .get(name)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+    };
+    Some(PullRequestIdentity {
+        number: entry.get("number")?.as_u64()?,
+        url: non_empty("url")?,
+        head_branch: non_empty("headRefName")?,
+        head_sha: non_empty("headRefOid").filter(|sha| is_full_commit_id(sha))?,
+        base_branch: non_empty("baseRefName")?,
+        merged,
+    })
+}
+
 pub(super) fn open_pull_request_document(
     env: &orbit_common::Env,
     repo_root: &Path,

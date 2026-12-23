@@ -129,7 +129,14 @@ template:
        An excluded file is not selected and gets no ledger row; name the files
        skipped this way, with the holding task, in the assessment rationale.
     5. Hold repeat skips. A candidate whose two most recent carried rows
-       both have outcome `skipped` or `partial` is not selected. List it in the
+       both have outcome `skipped` or `partial` is held, unless a completed
+       escalation answers those rows. List completed escalations with
+       `orbit tool run orbit.task.list --input '{"status":["done"],"tag":["comment-hygiene-escalation"],"limit":10000,"fields":["id","created_at","context_files"],"model":"<agent-family>"}'`.
+       One answers a path when its `context_files` name `file:<path>` and its
+       `created_at` is at or after the newest row's `attempted_at` (if absent:
+       `created_at` date on or after `attempted_on`). That path stays a
+       candidate. An earlier escalation, even same-day, releases nothing.
+       A held candidate is not selected. List it in the
        assessment rationale as needing its own task (for example range-by-range
        checking of an oversized file) with both reasons. The executing run
        files that task from the carried state, after the ledger is attached
@@ -220,7 +227,7 @@ template:
 
     Write `.orbit/tmp/comment-hygiene-ledger.json` and attach it with
     `orbit tool run orbit.task.artifact --input '{"action":"put","id":"<this task ID>","source_path":".orbit/tmp/comment-hygiene-ledger.json","path":"comment-hygiene-ledger.json","model":"<agent-family>"}'`.
-    Its shape is `{"schema_version":2,"run_date":"YYYY-MM-DD","head":"<full HEAD commit SHA>","notes":"<optional, for example that no prior ledger was readable>","files":[{"path":"<repo-relative path>","attempted_on":"YYYY-MM-DD","outcome":"clean|fixed|partial|skipped","reason":"<required unless clean or fixed>","checked_through":"<full commit SHA this check covers>","lines":123,"ranges_checked":[[1,800]],"ranges_total":[[1,1200]]}],"state":{"<repo-relative path>":[{"attempted_on":"YYYY-MM-DD","outcome":"clean|fixed|partial|skipped","reason":"<as above>","checked_through":"<full commit SHA>","ranges_checked":[[1,800]],"ranges_total":[[1,1200]]}]}}`.
+    Its shape is `{"schema_version":2,"run_date":"YYYY-MM-DD","head":"<full HEAD commit SHA>","notes":"<optional, for example that no prior ledger was readable>","files":[{"path":"<repo-relative path>","attempted_on":"YYYY-MM-DD","attempted_at":"YYYY-MM-DDTHH:MM:SSZ","outcome":"clean|fixed|partial|skipped","reason":"<required unless clean or fixed>","checked_through":"<full commit SHA this check covers>","lines":123,"ranges_checked":[[1,800]],"ranges_total":[[1,1200]]}],"state":{"<repo-relative path>":[{"attempted_on":"YYYY-MM-DD","attempted_at":"YYYY-MM-DDTHH:MM:SSZ","outcome":"clean|fixed|partial|skipped","reason":"<as above>","checked_through":"<full commit SHA>","ranges_checked":[[1,800]],"ranges_total":[[1,1200]]}]}}`.
     `checked_through` is the HEAD commit the check was made against (the
     ledger `head`), recorded on every row so the next run can drop unchanged
     files. `ranges_checked` and `ranges_total` appear only for a file checked
@@ -229,7 +236,9 @@ template:
     `files` row per selected file, in selection order, and attach the ledger
     even when every file was skipped. `attempted_on` is today's date for
     every selected file regardless of outcome: it is what moves a skipped
-    file to the back of the queue. Files held back by the repeat-skip rule or
+    file to the back of the queue. `attempted_at` is the output of
+    `date -u +%Y-%m-%dT%H:%M:%SZ` at ledger write; never add it to carried
+    rows. Files held back by the repeat-skip rule or
     another task's footprint are not selected and get no `files` row.
     `state` is the step 2 carried state after this run: for each selected
     file, put its new row first and keep only the two newest rows for that
@@ -250,16 +259,19 @@ template:
     ## Escalate repeat skips
 
     After the ledger is attached, file a dedicated task for each path in the
-    new `state` whose two newest rows both have outcome `skipped` or `partial`.
+    new `state` whose two newest rows both have outcome `skipped` or `partial`,
+    except a path that a completed escalation answers (step 5, against the new
+    newest row): it gets no further escalation for the same rows.
     First search `orbit tool run orbit.search --input '{"query":"<the path>","kind":"task","all":true,"model":"<agent-family>"}'`
     and skip the path when an open task already names it, then
     `orbit tool run orbit.task.add --input '{"title":"Check comments in <path> range by range","description":"<why it was skipped, with the ledger reasons>","acceptance_criteria":["<observable outcome>"],"complexity":"medium","type":"chore","tags":["comment-hygiene","comment-hygiene-escalation"],"context_files":["file:<path>"],"relations":[{"type":"spawned_from","target":"<this task ID>"}],"priority":"low","workspace":"<current workspace path>","model":"<agent-family>"}'`.
-    Name every filed task in the execution summary. A later `clean` or `fixed`
-    row for the path ends the escalation.
+    Name every filed task in the execution summary. A released path that is
+    `skipped` or `partial` again has newer rows, so it is held again and may
+    get a new escalation.
   acceptance_criteria:
   - At most six files and about 1,500 lines were selected, ordered changed-since-last-check first (oldest check first) then never-checked (oldest git date first), ties by path; files unchanged since a `clean`/`fixed` check and files in an open or in-progress task's footprint were not selected, and a missing or unreadable ledger is stated explicitly.
   - Every selected file has an outcome of `clean`, `fixed`, `partial` or `skipped`; a file over 800 lines was taken alone or as recorded ranges and is not `clean` until every range is checked; a `skipped` or `partial` file gives a reason.
-  - A file whose two most recent ledger outcomes are `skipped` or `partial` was not selected and is reported as needing a dedicated task.
+  - A file whose two most recent ledger outcomes are `skipped` or `partial`, with no completed escalation created on or after the latest attempt, was not selected and is reported as needing a dedicated task.
   - The diff changes only comments and doc comments — everything outside them is byte-identical — confirmed before handoff by the method the execution summary names, and real defects revealed by stale comments were filed as deduplicated tasks (at most two, `spawned_from` this task) instead of being fixed in place.
   - This task was prepared before admission — its `context_files` were set to exactly the selected `file:` selectors while it was still `proposed`, before any execution claim — and the run read them back before editing, edited only files they name, and quotes them in the execution summary; an unprepared run (no selectors at read-back) edited nothing and finished no-diff.
   - A versioned `comment-hygiene-ledger.json` artifact records one row per selected file (outcome, date and `checked_through` commit) and carries each path's two latest attempts forward in `state`, and the execution summary records the batch, checks, changes and limits, including clean no-diff batches with validated no-diff evidence.

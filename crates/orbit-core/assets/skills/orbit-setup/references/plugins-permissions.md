@@ -81,11 +81,15 @@ Callbacks are the only way back into Orbit. The backend gets its per-call sessio
 on file descriptor 3, inherited by descendants; `ORBIT_PLUGIN` and `ORBIT_ALLOWED_TOOLS`
 inform the child but are not the gate. `orbit tool run` and MCP tools/call verify the
 descriptor against the host-owned record and refuse anything beyond its effective tool
-ceiling. A closed descriptor is refused; changing environment variables or `setsid`
-cannot expand access.
+ceiling.
+
+The host runs a sandboxed backend's calls over file descriptor 4. A call with either
+descriptor closed is refused; changing environment variables or `setsid` cannot expand
+access.
 
 The retired environment token and process
-ancestry never authorize callbacks; backends must preserve the descriptor.
+ancestry never authorize callbacks. Keep descriptors 3 and 4 open in the backend and in
+any child that calls `orbit`.
 
 A notice post is a callback with a second gate: who posts. Listing
 `orbit.notice.post` under `permissions.orbit_tools` lets the backend reach

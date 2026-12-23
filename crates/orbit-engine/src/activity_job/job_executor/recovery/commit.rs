@@ -15,6 +15,7 @@ use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::git::{git_command_success, git_output, is_ancestor};
 use crate::executor::automation::vcs::{
     RecoveryCommit, RecoveryCommitRefusal, RecoveryCommitRequest, commit_recovery_repair,
+    record_repairs,
 };
 
 /// The final-recovery file repair the host may commit: the failed step, the
@@ -140,7 +141,14 @@ pub(in crate::activity_job::job_executor) fn commit_recovery_repair_after_commit
             if let Some(evidence) = bound.get("ci_repair_evidence") {
                 super::check_scope::record(ctx, &task_ids, evidence, &commit_sha, &paths)?;
             }
-            Ok(())
+            // From the pinned base when known, so a repair an interrupted
+            // attempt committed but did not record is recorded here too.
+            let range = match checkpoint.get("base_sha").and_then(Value::as_str) {
+                Some(base) => format!("{base}..{commit_sha}"),
+                None => format!("{commit_sha}^!"),
+            };
+            record_repairs(ctx.host, request.workspace_path, &range, &task_ids)
+                .map_err(|error| RecoveryCommitRefusal::Uncommittable(error.to_string()))
         }
         Err(refusal) => {
             tracing::warn!(

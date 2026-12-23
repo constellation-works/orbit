@@ -9,23 +9,24 @@ use serde_json::{Value, json};
 use super::merge::tagged_candidate_requires_pr_review;
 use crate::context::{HostEnvironment, RunLifecycle};
 use crate::executor::automation::input::canonicalize_existing_dir;
-use crate::executor::automation::vcs::git::{GitTimeoutBudget, GitTimeoutBudgetGuard, Integration};
-use crate::executor::automation::vcs::handoff::executing_git_run;
-use crate::executor::automation::vcs::worktree::{Batch, BatchResult, require_run_id};
+use crate::executor::automation::vcs::commit::handoff::executing_git_run;
+use crate::executor::automation::vcs::worktree::{
+    Batch, BatchResult, integration_grant, integration_time_budget, require_run_id,
+};
 
 pub(super) fn merge_batch_worktree_into_base<H: RunLifecycle + HostEnvironment + ?Sized>(
     host: &H,
     input: &Value,
     batch_tasks: &[Task],
 ) -> Result<Value, OrbitError> {
-    let _timeout_budget = GitTimeoutBudgetGuard::install(GitTimeoutBudget::from_input(input)?);
+    let _timeout_budget = integration_time_budget(input)?;
     let run_id = require_run_id(input, "merge_batch_worktree_into_base")?;
     let settings = host.run_settings();
     let repo_root = canonicalize_existing_dir(settings.repo_root()?, "repo_root")?;
     let env = &settings.execution.delivery;
     let batch = Batch::open(env, repo_root, run_id, input)?;
     let executing = executing_git_run(host, input)?;
-    let integration = Integration::bind(
+    let integration = integration_grant(
         host,
         env,
         EngineDeterministicAction::GitMerge,

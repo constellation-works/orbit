@@ -15,8 +15,8 @@ use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use crate::context::{HostEnvironment, PrConfig, RunLifecycle, VcsEnvironment};
-use crate::executor::automation::vcs::git::git_run_bytes;
+use crate::context::{HostEnvironment, PrConfig, RunLifecycle};
+use crate::executor::automation::vcs::commit::write_evidence_tree;
 use crate::executor::automation::vcs::operations;
 
 /// Image width for a capture at most this many pixels wide: a phone-sized
@@ -97,7 +97,7 @@ fn publish<H: HostEnvironment + ?Sized>(
             )
         })
         .collect::<Vec<_>>();
-    let tree_sha = write_tree(
+    let tree_sha = write_evidence_tree(
         &host.run_settings().execution.delivery,
         workspace_path,
         &files,
@@ -229,57 +229,6 @@ fn parse_name(file: &str) -> Option<(&str, &str, u32, Phase)> {
     let width = width.parse().ok().filter(|width| *width > 0)?;
     let (view, theme) = rest.rsplit_once('-')?;
     (!view.is_empty() && !theme.is_empty()).then_some((view, theme, width, phase))
-}
-
-/// Write `files` as blobs and return the tree holding exactly each at its
-/// relative path (`screenshots/<file>`).
-fn write_tree(
-    process_env: &dyn VcsEnvironment,
-    workspace_path: &Path,
-    files: &[(String, &[u8])],
-) -> Result<String, OrbitError> {
-    let mut entries: BTreeMap<String, Vec<(String, &[u8])>> = BTreeMap::new();
-    let mut blobs = String::new();
-    for (path, content) in files {
-        match path.split_once('/') {
-            Some((directory, rest)) => entries
-                .entry(directory.to_string())
-                .or_default()
-                .push((rest.to_string(), content)),
-            None => {
-                let blob = git_stdin(
-                    process_env,
-                    workspace_path,
-                    &["hash-object", "-w", "--stdin"],
-                    content,
-                )?;
-                blobs.push_str(&format!("100644 blob {blob}\t{path}\n"));
-            }
-        }
-    }
-    for (directory, children) in entries {
-        let tree = write_tree(process_env, workspace_path, &children)?;
-        blobs.push_str(&format!("040000 tree {tree}\t{directory}\n"));
-    }
-    git_stdin(process_env, workspace_path, &["mktree"], blobs.as_bytes())
-}
-
-/// Run a local object-writing Git command over `stdin`; its trimmed output.
-fn git_stdin(
-    process_env: &dyn VcsEnvironment,
-    workspace_path: &Path,
-    args: &[&str],
-    stdin: &[u8],
-) -> Result<String, OrbitError> {
-    let outcome = git_run_bytes(process_env, workspace_path, args, Some(stdin))?;
-    if !outcome.success || outcome.timed_out {
-        return Err(OrbitError::Execution(format!(
-            "pr_open: git {} failed writing the screenshot evidence tree: {}",
-            args.join(" "),
-            outcome.stderr.trim()
-        )));
-    }
-    Ok(String::from_utf8_lossy(&outcome.stdout).trim().to_string())
 }
 
 /// One row per view, width and theme, views in name order and wider

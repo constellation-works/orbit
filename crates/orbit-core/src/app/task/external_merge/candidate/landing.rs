@@ -17,6 +17,7 @@ use crate::app::port;
 use crate::app::port::TaskReview;
 use crate::app::task;
 use crate::app::task::ensure_post_deploy_criteria_met;
+use crate::app::task::external_merge::manual_link;
 use crate::app::task::external_merge::model::BacklogDelivery;
 use crate::app::task::external_merge::persistence::owner_publication_revision;
 use crate::app::task::external_merge::refusal::refused;
@@ -123,13 +124,18 @@ pub(in crate::app::task::external_merge) fn delivery_merge_checked(
     authors: &OnceCell<Vec<String>>,
 ) -> Result<Option<DeliveryLanding>, SweepMergeError> {
     let task = &candidate.task;
-    let recorded = candidate.pr_numbers();
+    let recorded = candidate.settlement_pr_numbers();
     let mut matching = merged
         .iter()
         .filter(|merged| recorded.contains(&merged.pull.number))
         .peekable();
     if matching.peek().is_none() {
         return Ok(None);
+    }
+    if let Some(linked) = &candidate.manual_link {
+        // The operator's link is the only proof a hand-opened pull request
+        // has: it never falls through to the delivery-identity match.
+        return manual_link::linked_delivery_merge(&task.id, linked, matching);
     }
     if matches!(
         candidate.backlog_delivery,
@@ -546,6 +552,16 @@ fn blocked_unmet_criteria_remedy(task_id: &str, context: &BlockedRecoveryContext
         ),
     };
     format!("{in_progress_remedy} or {backlog_remedy}")
+}
+
+/// [`unmet_criteria_hold`] for `task`, whose stopped or revoked `handoff` still
+/// holds its claim, before any landing evidence is observed.
+pub(in crate::app::task::external_merge) fn handed_off_criteria_hold(
+    history: &[TaskHistoryEntry],
+    task: &Task,
+    handoff: &RevokedHandoff,
+) -> Option<String> {
+    unmet_criteria_hold(history, &task.id, task.status, Some(handoff), None, &[])
 }
 
 /// Why the newest unmet-criteria report holds settlement, or `None` when it

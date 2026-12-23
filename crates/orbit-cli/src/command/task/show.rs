@@ -21,6 +21,7 @@ use std::fmt::Write as _;
 use super::output::{
     format_task_history_event, is_human_visible_history_event, warn_unresolved_crew,
 };
+use super::pilot_comment::terminal_safe_text;
 use super::support::attach_bound_workspace_identity;
 use crate::command::{Block, CommandOut, Payload};
 use crate::output::common::color::{Domain, bold, dimmed, text};
@@ -72,27 +73,45 @@ fn record(input: &Map<String, Value>, shown: Shown) -> CommandOut {
     let field = |key: &str| task.get(key).and_then(Value::as_str);
     let list = |key: &str| task.get(key).map(strings).unwrap_or_default();
     let mut out = String::new();
-    let _ = writeln!(out, "{} {}", bold("ID:"), field("id").unwrap_or_default());
+    let _ = writeln!(
+        out,
+        "{} {}",
+        bold("ID:"),
+        terminal_safe_text(field("id").unwrap_or_default())
+    );
     if let Some(url) = field("url") {
-        let _ = writeln!(out, "{} {url}", bold("URL:"));
+        let _ = writeln!(out, "{} {}", bold("URL:"), terminal_safe_text(url));
     }
     if let Some(owner) = &owner {
-        let _ = writeln!(out, "{} {}", bold("Workspace:"), owner.label());
+        let _ = writeln!(
+            out,
+            "{} {}",
+            bold("Workspace:"),
+            terminal_safe_text(&owner.label())
+        );
     }
     if let Some(parent_id) = field("parent_id") {
-        let _ = writeln!(out, "{} {}", bold("Parent Task:"), parent_id);
+        let _ = writeln!(
+            out,
+            "{} {}",
+            bold("Parent Task:"),
+            terminal_safe_text(parent_id)
+        );
     }
     let _ = writeln!(
         out,
         "{} {}",
         bold("Title:"),
-        field("title").unwrap_or_default()
+        terminal_safe_text(field("title").unwrap_or_default())
     );
     let _ = writeln!(
         out,
         "{} {}",
         bold("Status:"),
-        text(field("status").unwrap_or_default(), Domain::TaskStatus)
+        text(
+            &terminal_safe_text(field("status").unwrap_or_default()),
+            Domain::TaskStatus
+        )
     );
     if let Some(run) = run_summary(run, task) {
         let _ = writeln!(out, "{run}");
@@ -105,10 +124,18 @@ fn record(input: &Map<String, Value>, shown: Shown) -> CommandOut {
         out,
         "{} {}",
         bold("Priority:"),
-        text(field("priority").unwrap_or_default(), Domain::Priority)
+        text(
+            &terminal_safe_text(field("priority").unwrap_or_default()),
+            Domain::Priority
+        )
     );
     if let Some(complexity) = field("complexity") {
-        let _ = writeln!(out, "{} {}", bold("Complexity:"), complexity);
+        let _ = writeln!(
+            out,
+            "{} {}",
+            bold("Complexity:"),
+            terminal_safe_text(complexity)
+        );
     }
     if let Some(readiness) = task.get("readiness").and_then(readiness_text) {
         let _ = writeln!(out, "{} {readiness}", bold("Readiness:"));
@@ -117,22 +144,27 @@ fn record(input: &Map<String, Value>, shown: Shown) -> CommandOut {
         out,
         "{} {}",
         bold("Type:"),
-        field("type").unwrap_or_default()
+        terminal_safe_text(field("type").unwrap_or_default())
     );
     if let Some(description) = field("description").filter(|value| !value.is_empty()) {
-        let _ = writeln!(out, "{} {}", bold("Description:"), description);
+        let _ = writeln!(
+            out,
+            "{} {}",
+            bold("Description:"),
+            terminal_safe_text(description)
+        );
     }
     let criteria = list("acceptance_criteria");
     if !criteria.is_empty() {
         let _ = writeln!(out, "{}", bold("Acceptance Criteria:"));
         for criterion in criteria {
-            let _ = writeln!(out, "  - {}", criterion);
+            let _ = writeln!(out, "  - {}", terminal_safe_text(criterion));
         }
     }
     if !list("dependencies").is_empty() {
         let _ = writeln!(out, "{}", bold("Dependencies:"));
         for dependency in list("resolved_dependencies") {
-            let _ = writeln!(out, "  - {}", dependency);
+            let _ = writeln!(out, "  - {}", terminal_safe_text(dependency));
         }
     }
     let relations = task
@@ -176,13 +208,15 @@ fn record(input: &Map<String, Value>, shown: Shown) -> CommandOut {
             let _ = writeln!(
                 out,
                 "  - {}: {} [{}]{}",
-                relation
-                    .get("type")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default(),
-                target,
-                status,
-                regression
+                terminal_safe_text(
+                    relation
+                        .get("type")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                ),
+                terminal_safe_text(target),
+                terminal_safe_text(&status),
+                terminal_safe_text(&regression)
             );
         }
     }
@@ -207,7 +241,12 @@ fn record(input: &Map<String, Value>, shown: Shown) -> CommandOut {
     }
     let tags = list("tags");
     if !tags.is_empty() {
-        let _ = writeln!(out, "{} {}", bold("Tags:"), tags.join(", "));
+        let _ = writeln!(
+            out,
+            "{} {}",
+            bold("Tags:"),
+            terminal_safe_text(&tags.join(", "))
+        );
     }
     if let Some(hold) = task.get("hold").and_then(hold_text) {
         let _ = writeln!(out, "{} {hold}", bold("Hold:"));
@@ -221,12 +260,16 @@ fn record(input: &Map<String, Value>, shown: Shown) -> CommandOut {
                 os.get("state").and_then(Value::as_str),
                 Some("unresolved" | "conflict")
             ) {
-            os.get("describe")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string()
+            terminal_safe_text(
+                os.get("describe")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default(),
+            )
         } else {
-            format!("no host until retagged ({})", invalid.join(", "))
+            format!(
+                "no host until retagged ({})",
+                terminal_safe_text(&invalid.join(", "))
+            )
         };
         let _ = writeln!(out, "{} {runs_on}", bold("Runs on:"));
     }
@@ -236,11 +279,11 @@ fn record(input: &Map<String, Value>, shown: Shown) -> CommandOut {
             out,
             "{} {}",
             bold("Requires Labels:"),
-            requires_labels.join(", ")
+            terminal_safe_text(&requires_labels.join(", "))
         );
     }
     if let Some(wait) = task.get("placement_wait").and_then(Value::as_str) {
-        let _ = writeln!(out, "{} {wait}", bold("Placement:"));
+        let _ = writeln!(out, "{} {}", bold("Placement:"), terminal_safe_text(wait));
     }
     let required_tools = list("required_tools");
     if !required_tools.is_empty() {
@@ -248,7 +291,7 @@ fn record(input: &Map<String, Value>, shown: Shown) -> CommandOut {
             out,
             "{} {}",
             bold("Required Tools:"),
-            required_tools.join(", ")
+            terminal_safe_text(&required_tools.join(", "))
         );
     }
     let granted_tools = list("granted_tools");
@@ -257,7 +300,7 @@ fn record(input: &Map<String, Value>, shown: Shown) -> CommandOut {
             out,
             "{} {}",
             bold("Granted Tools:"),
-            granted_tools.join(", ")
+            terminal_safe_text(&granted_tools.join(", "))
         );
     }
     let external_refs = task
@@ -283,19 +326,35 @@ fn record(input: &Map<String, Value>, shown: Shown) -> CommandOut {
             };
             match external_ref.get("url").and_then(Value::as_str) {
                 Some(url) => {
-                    let _ = writeln!(out, "  - {}: {} [{}]", part("system"), part("id"), url);
+                    let _ = writeln!(
+                        out,
+                        "  - {}: {} [{}]",
+                        terminal_safe_text(part("system")),
+                        terminal_safe_text(part("id")),
+                        terminal_safe_text(url)
+                    );
                 }
                 None => {
-                    let _ = writeln!(out, "  - {}: {}", part("system"), part("id"));
+                    let _ = writeln!(
+                        out,
+                        "  - {}: {}",
+                        terminal_safe_text(part("system")),
+                        terminal_safe_text(part("id"))
+                    );
                 }
             }
         }
     }
     if let Some(plan) = field("plan").filter(|value| !value.is_empty()) {
-        let _ = writeln!(out, "{} {}", bold("Plan:"), plan);
+        let _ = writeln!(out, "{} {}", bold("Plan:"), terminal_safe_text(plan));
     }
     if let Some(summary) = field("execution_summary").filter(|value| !value.is_empty()) {
-        let _ = writeln!(out, "{} {}", bold("Execution Summary:"), summary);
+        let _ = writeln!(
+            out,
+            "{} {}",
+            bold("Execution Summary:"),
+            terminal_safe_text(summary)
+        );
     }
     let comments = sidecar::<TaskComment>(task.get("comments"))?;
     if !comments.is_empty() {
@@ -307,7 +366,12 @@ fn record(input: &Map<String, Value>, shown: Shown) -> CommandOut {
     out.push_str(&pilot_notes_block(task.get("pilot_notes")));
     let context_files = list("context_files");
     if !context_files.is_empty() {
-        let _ = writeln!(out, "{} {}", bold("Context:"), context_files.join(", "));
+        let _ = writeln!(
+            out,
+            "{} {}",
+            bold("Context:"),
+            terminal_safe_text(&context_files.join(", "))
+        );
     }
     let creator = task
         .get("actor")
@@ -324,7 +388,12 @@ fn record(input: &Map<String, Value>, shown: Shown) -> CommandOut {
     ] {
         if let Some(actor) = &creator {
             if key == "created_by" {
-                let _ = writeln!(out, "{} {actor}", bold(label));
+                let _ = writeln!(
+                    out,
+                    "{} {}",
+                    bold(label),
+                    terminal_safe_text(&actor.to_string())
+                );
                 continue;
             }
             if key == "created_by_model" && actor.model.as_deref() == field(key) {
@@ -334,10 +403,16 @@ fn record(input: &Map<String, Value>, shown: Shown) -> CommandOut {
         let Some(value) = field(key) else { continue };
         match field("orchestrator_model_source").filter(|_| key == "orchestrator_model") {
             Some(source) => {
-                let _ = writeln!(out, "{} {} ({source})", bold(label), value);
+                let _ = writeln!(
+                    out,
+                    "{} {} ({})",
+                    bold(label),
+                    terminal_safe_text(value),
+                    terminal_safe_text(source)
+                );
             }
             None => {
-                let _ = writeln!(out, "{} {}", bold(label), value);
+                let _ = writeln!(out, "{} {}", bold(label), terminal_safe_text(value));
             }
         }
     }
@@ -385,13 +460,28 @@ fn record(input: &Map<String, Value>, shown: Shown) -> CommandOut {
     if pr.is_none()
         && let Some(pr_status) = field("pr_status")
     {
-        let _ = writeln!(out, "{} {}", bold("PR Status:"), pr_status);
+        let _ = writeln!(
+            out,
+            "{} {}",
+            bold("PR Status:"),
+            terminal_safe_text(pr_status)
+        );
     }
     if let Some(review) = task.get("review") {
-        let _ = writeln!(out, "{} {}", bold("Review:"), review);
+        let _ = writeln!(
+            out,
+            "{} {}",
+            bold("Review:"),
+            terminal_safe_text(&review.to_string())
+        );
     }
     if let Some(source_task_id) = field("source_task_id") {
-        let _ = writeln!(out, "{} {}", bold("Source Task:"), source_task_id);
+        let _ = writeln!(
+            out,
+            "{} {}",
+            bold("Source Task:"),
+            terminal_safe_text(source_task_id)
+        );
     }
     for (label, key) in [
         ("Scheduled:", "not_before"),
@@ -441,7 +531,12 @@ fn run_summary(run: Option<Option<JobRun>>, task: &Map<String, Value>) -> Option
     let machine = task_machine
         .or(run_machine)
         .unwrap_or_else(|| "unknown host".to_string());
-    Some(format!("Run: {run_id} on {machine} ({state})"))
+    Some(format!(
+        "Run: {} on {} ({})",
+        terminal_safe_text(run_id),
+        terminal_safe_text(&machine),
+        terminal_safe_text(&state)
+    ))
 }
 
 fn location_label(location: &Value) -> Option<String> {
@@ -476,7 +571,11 @@ fn pr_summary(task: &Map<String, Value>) -> Option<String> {
         .get("pr_status")
         .and_then(Value::as_str)
         .unwrap_or("unknown");
-    Some(format!("PR: #{number} ({state})"))
+    Some(format!(
+        "PR: #{} ({})",
+        terminal_safe_text(number),
+        terminal_safe_text(state)
+    ))
 }
 
 /// Unwrap a one-field projection to its bare value, for the CLI's
@@ -510,7 +609,7 @@ fn fields_text(value: &Value, fields: &[&str]) -> Result<String, OrbitError> {
         if index > 0 {
             text.push('\n');
         }
-        let _ = writeln!(text, "{} {}", bold("Field:"), field);
+        let _ = writeln!(text, "{} {}", bold("Field:"), terminal_safe_text(field));
         write_field(value.get(*field).unwrap_or(&Value::Null), field, &mut text)?;
     }
     Ok(text)
@@ -532,7 +631,7 @@ fn write_field(value: &Value, field: &str, text: &mut String) -> Result<(), Orbi
         }
         "acceptance_criteria" => {
             for criterion in strings(value) {
-                let _ = writeln!(text, "- {}", criterion);
+                let _ = writeln!(text, "- {}", terminal_safe_text(criterion));
             }
         }
         "dependencies"
@@ -543,12 +642,12 @@ fn write_field(value: &Value, field: &str, text: &mut String) -> Result<(), Orbi
         | "requires_labels"
         | "context_files" => {
             for item in strings(value) {
-                let _ = writeln!(text, "{}", item);
+                let _ = writeln!(text, "{}", terminal_safe_text(item));
             }
         }
         "relations" => {
             for relation in value.as_array().map_or(&[][..], Vec::as_slice) {
-                let _ = writeln!(text, "{}", relation);
+                let _ = writeln!(text, "{}", terminal_safe_text(&relation.to_string()));
             }
         }
         "readiness" => {
@@ -575,11 +674,10 @@ fn write_field(value: &Value, field: &str, text: &mut String) -> Result<(), Orbi
             }
         }
         _ => match value {
-            Value::String(value) => text.push_str(value),
+            Value::String(value) => text.push_str(&terminal_safe_text(value)),
             Value::Null => {}
-            value => {
-                let _ = write!(text, "{value}");
-            }
+            // JSON encoding escapes C0 controls but leaves DEL and C1 raw.
+            value => text.push_str(&terminal_safe_text(&value.to_string())),
         },
     }
     Ok(())
@@ -589,10 +687,10 @@ fn hold_text(value: &Value) -> Option<String> {
     let field = |name| value.get(name)?.as_str();
     Some(format!(
         "{} — release when {} (set by {} at {})",
-        field("reason")?,
-        field("until")?,
-        field("set_by")?,
-        field("set_at")?,
+        terminal_safe_text(field("reason")?),
+        terminal_safe_text(field("until")?),
+        terminal_safe_text(field("set_by")?),
+        terminal_safe_text(field("set_at")?),
     ))
 }
 
@@ -617,10 +715,10 @@ fn readiness_text(readiness: &Value) -> Option<String> {
         let _ = write!(
             text,
             "\n  - {} [{}{waived}]: {} Fix: {}.",
-            part("code"),
-            part("severity"),
-            part("message"),
-            part("fix")
+            terminal_safe_text(part("code")),
+            terminal_safe_text(part("severity")),
+            terminal_safe_text(part("message")),
+            terminal_safe_text(part("fix"))
         );
     }
     Some(text)
@@ -640,12 +738,16 @@ fn artifact_label(artifact: &Value) -> String {
         .or_else(|| artifact.get("size"))
         .and_then(Value::as_u64)
         .unwrap_or_default();
-    let mut label = format!("{} ({}, {size} bytes)", part("path"), part("media_type"));
+    let mut label = format!(
+        "{} ({}, {size} bytes)",
+        terminal_safe_text(part("path")),
+        terminal_safe_text(part("media_type"))
+    );
     if let Some(actor) = artifact
         .get("actor")
         .and_then(crate::output::common::record_actor::read_actor)
     {
-        let _ = write!(label, " · {actor}");
+        let _ = write!(label, " · {}", terminal_safe_text(&actor.to_string()));
     }
     label
 }
@@ -664,15 +766,12 @@ fn pilot_notes_block(notes: Option<&Value>) -> String {
     let _ = writeln!(out, "{}", bold("Pilot notes:"));
     for note in notes {
         let part = |key: &str| note.get(key).and_then(Value::as_str).unwrap_or_default();
-        let text: String = part("text")
-            .chars()
-            .filter(|character| !character.is_control() || matches!(character, '\n' | '\t'))
-            .collect();
+        let text = terminal_safe_text(part("text"));
         let mut lines = text.lines();
         let _ = writeln!(
             out,
             "  - {}: {}",
-            part("label"),
+            terminal_safe_text(part("label")),
             lines.next().unwrap_or_default()
         );
         for line in lines {
@@ -683,10 +782,12 @@ fn pilot_notes_block(notes: Option<&Value>) -> String {
 }
 
 fn comment_line(comment: &TaskComment) -> String {
-    let writer = comment
-        .actor
-        .as_deref()
-        .map_or_else(|| comment.by.clone(), ToString::to_string);
+    let writer = terminal_safe_text(
+        &comment
+            .actor
+            .as_deref()
+            .map_or_else(|| comment.by.clone(), ToString::to_string),
+    );
     format!(
         "{} {}: {}",
         dimmed(&format!("[{}]", short_utc(comment.at))),
@@ -698,37 +799,41 @@ fn comment_line(comment: &TaskComment) -> String {
 fn history_line(entry: &TaskHistoryEntry) -> String {
     let stamp = dimmed(&format!("[{}]", short_utc(entry.at)));
     let provenance = match (entry.surface, entry.caller.as_deref()) {
-        (Some(surface), Some(caller)) => format!(" [{surface} · {caller}]"),
-        (Some(surface), None) => format!(" [{surface}]"),
-        (None, Some(caller)) => format!(" [{caller}]"),
-        (None, None) => String::new(),
-    };
-    let writer = entry
-        .actor
-        .as_deref()
-        .map_or_else(|| entry.by.clone(), ToString::to_string);
-    match &entry.note {
-        Some(note) => {
-            let summary = history_note_summary(note);
+        (Some(surface), Some(caller)) => {
             format!(
-                "{stamp} {}{provenance}: {} ({summary})",
-                writer,
-                format_task_history_event(entry)
+                " [{} · {}]",
+                terminal_safe_text(&surface.to_string()),
+                terminal_safe_text(caller)
             )
         }
-        None => format!(
-            "{stamp} {}{provenance}: {}",
-            writer,
-            format_task_history_event(entry)
-        ),
+        (Some(surface), None) => {
+            format!(" [{}]", terminal_safe_text(&surface.to_string()))
+        }
+        (None, Some(caller)) => format!(" [{}]", terminal_safe_text(caller)),
+        (None, None) => String::new(),
+    };
+    let writer = terminal_safe_text(
+        &entry
+            .actor
+            .as_deref()
+            .map_or_else(|| entry.by.clone(), ToString::to_string),
+    );
+    let event = terminal_safe_text(&format_task_history_event(entry));
+    match &entry.note {
+        Some(note) => {
+            let summary = terminal_safe_text(&history_note_summary(note));
+            format!("{stamp} {}{provenance}: {} ({summary})", writer, event)
+        }
+        None => format!("{stamp} {}{provenance}: {}", writer, event),
     }
 }
 
 /// The words after `Next:` on a task show. Local and routed text both use this.
 pub(crate) fn next_step_text(next: &Value) -> String {
     let part = |key: &str| next.get(key).and_then(Value::as_str).unwrap_or_default();
-    let requeue = part("requeue_command");
+    let requeue = terminal_safe_text(part("requeue_command"));
     if let Some(resume) = next.get("resume_command").and_then(Value::as_str) {
+        let resume = terminal_safe_text(resume);
         return format!(
             "run `{resume}` to retry the failed work, or move the task back to backlog with `{requeue}`"
         );
@@ -748,13 +853,13 @@ pub(crate) fn final_recovery_text(record: &Value) -> String {
     let part = |key: &str| record.get(key).and_then(Value::as_str).unwrap_or_default();
     let mut text = format!(
         "{} ({}) by run {} at {}",
-        part("decision"),
-        part("outcome"),
-        part("run_id"),
+        terminal_safe_text(part("decision")),
+        terminal_safe_text(part("outcome")),
+        terminal_safe_text(part("run_id")),
         timestamp(part("at"))
     );
-    let fault = part("fault");
-    let evidence = part("fault_evidence");
+    let fault = terminal_safe_text(part("fault"));
+    let evidence = terminal_safe_text(part("fault_evidence"));
     if !fault.is_empty() && (fault != "unknown" || !evidence.is_empty()) {
         text.push_str(&format!("\n  Fault: {fault}"));
         if !evidence.is_empty() {
@@ -771,15 +876,15 @@ pub(crate) fn completion_hold_text(hold: &Value) -> String {
     let part = |key: &str| hold.get(key).and_then(Value::as_str).unwrap_or_default();
     let task = match part("matched_task_id") {
         "" => String::new(),
-        id => format!(" (bundled task {id})"),
+        id => format!(" (bundled task {})", terminal_safe_text(id)),
     };
     format!(
         "held for review: {} {} matched {}{task} (rule {}, run {})",
-        part("field"),
-        part("pattern"),
-        part("matched"),
-        part("rule"),
-        part("run_id")
+        terminal_safe_text(part("field")),
+        terminal_safe_text(part("pattern")),
+        terminal_safe_text(part("matched")),
+        terminal_safe_text(part("rule")),
+        terminal_safe_text(part("run_id"))
     )
 }
 
@@ -797,10 +902,10 @@ pub(crate) fn owed_criteria_lines(owed: &Value) -> Vec<String> {
                     .get("criterion")
                     .and_then(Value::as_u64)
                     .unwrap_or_default(),
-                part("state"),
-                part("host"),
-                part("command"),
-                part("target")
+                terminal_safe_text(part("state")),
+                terminal_safe_text(part("host")),
+                terminal_safe_text(part("command")),
+                terminal_safe_text(part("target"))
             )
         })
         .collect()
@@ -816,7 +921,7 @@ fn sidecar<T: serde::de::DeserializeOwned>(value: Option<&Value>) -> Result<Vec<
 }
 
 fn timestamp(value: &str) -> String {
-    short_utc_str(value)
+    terminal_safe_text(&short_utc_str(value))
 }
 
 fn strings(value: &Value) -> Vec<&str> {

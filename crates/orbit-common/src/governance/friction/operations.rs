@@ -676,10 +676,21 @@ fn update_title_cli_help() -> String {
     )
 }
 
+fn seeded_friction_tags() -> String {
+    super::DEFAULT_FRICTION_TAGS
+        .iter()
+        .map(|(tag, _)| *tag)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 fn add_tags_description() -> String {
-    "Friction taxonomy tags (default: other).".to_string()
+    format!(
+        "Friction tags (default: other); unknown tags refused, see `orbit friction tags`; defaults: {}.",
+        seeded_friction_tags()
+    )
 }
 
 fn update_tags_description() -> String {
-    "Replacement friction taxonomy tags.".to_string()
+    format!("Replacement tags; defaults: {}.", seeded_friction_tags())
 }

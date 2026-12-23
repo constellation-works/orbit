@@ -260,6 +260,13 @@ pub(crate) use external_merge::{
     land_task_pull_request, refresh_task_pull_request, settle_externally_merged_task,
     settle_externally_merged_tasks, settle_recovered_claim_merge,
 };
+pub(crate) use external_merge::{
+    ObservedHandoffMerge, foreign_claim_close_refusal, observe_foreign_handoff_merge,
+};
+pub(crate) use external_merge::{
+    ObservedManualDelivery, ensure_link_update_keeps_its_terms, manual_delivery_link_entry,
+    observe_manual_delivery,
+};
 pub(crate) use external_merge::{offer_completion_wait, pending_operator_merge};
 pub(crate) use final_recovery::wait::{RecoveryWait, recovery_wait, recovery_wait_in};
 pub(crate) use final_recovery::{
@@ -282,7 +289,9 @@ pub(crate) use finding_verification::{
 pub(crate) use finding_verification::{FindingVerdict, VerdictSource};
 pub(crate) use finding_verification::{draw_finding_verifier, reject_invalid_finding};
 pub(crate) use grant::{refuse_run_bound_tool_names, validate_granted_tools};
-pub(crate) use handoff_claim::landing_claim;
+pub(crate) use handoff_claim::{
+    StoppedLanding, landing_claim, observe_stopped_landing, retry_handoff_command,
+};
 pub(crate) use helpers::{
     SYSTEM_ACTOR_LABEL, TaskAttributionInput, assemble_task_attribution,
     authoritative_recovery_outcome, effective_actor_label,
@@ -485,11 +494,12 @@ pub(crate) use transition::{
     ensure_post_deploy_criteria_met, ensure_resolves_are_workspace_local,
     ensure_status_change_allowed, ensure_task_can_enter_workflow_as_system,
     ensure_task_can_enter_workflow_honouring_schedule, ensure_task_has_execution_plan,
-    guard_open_approval_decision, in_progress_transition_requires_plan, is_operator_rescue_close,
-    live_local_run_owning, live_local_run_owning_except, reject_blocked_task_for_triage_decision,
-    reject_task_with_identity, run_deferred_approval_effects, start_task_as_system,
-    task_status_transition_allowed, task_status_transition_required_field,
-    transition_task_to_backlog_with_identity, workflow_admissible_statuses,
+    guard_open_approval_decision, has_execution_plan, in_progress_transition_requires_plan,
+    is_operator_rescue_close, live_local_run_owning, live_local_run_owning_except,
+    reject_blocked_task_for_triage_decision, reject_task_with_identity,
+    run_deferred_approval_effects, start_task_as_system, task_status_transition_allowed,
+    task_status_transition_required_field, transition_task_to_backlog_with_identity,
+    workflow_admissible_statuses,
 };
 #[cfg(not(feature = "test-support"))]
 pub(crate) use transition::{
@@ -549,7 +559,9 @@ pub use contract::{
 };
 pub use create::TaskCreateInput;
 pub use dispatch::{admit, admit_dashboard, admit_malformed_dashboard, exec};
-pub use external_merge::{ExternalMergeSettlement, ExternalMergeSettlementProfile};
+pub use external_merge::{
+    ExternalMergeSettlement, ExternalMergeSettlementProfile, ManualDeliveryBind,
+};
 pub use input::parse_task_hold;
 pub use list_result::{TaskListResultPolicy, TaskListResultProfile};
 pub use params::{TaskAddParams, TaskUpdateParams};

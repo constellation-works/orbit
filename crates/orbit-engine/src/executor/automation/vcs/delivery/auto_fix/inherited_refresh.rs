@@ -25,8 +25,8 @@ use crate::executor::automation::vcs::candidate::{PrBase, resolve_pr_base};
 use crate::executor::automation::vcs::checks::{
     self, CheckReadGap, DeferredLogRead, InheritedFailure, verify_refreshed_head_from_base,
 };
-use crate::executor::automation::vcs::git::{git_output, slug};
 use crate::executor::automation::vcs::pr::answer::read_pr_status;
+use crate::executor::automation::vcs::worktree::origin_repository;
 
 /// What the base-inherited refresh step decided for one failed head.
 pub(in crate::executor::automation::vcs::delivery) enum InheritedRefresh {
@@ -112,13 +112,8 @@ pub(in crate::executor::automation::vcs::delivery) fn refresh_inherited_failure<
         Err(CheckReadGap::Deferred(deferred)) => return Ok(InheritedRefresh::Deferred(deferred)),
         Err(CheckReadGap::Unavailable(why)) => return hold(why),
     };
-    let Some(repository) = git_output(
-        &host.run_settings().execution.delivery,
-        workspace,
-        &["remote", "get-url", "origin"],
-    )
-    .ok()
-    .and_then(|url| slug(&url)) else {
+    let Some(repository) = origin_repository(&host.run_settings().execution.delivery, workspace)
+    else {
         return hold("the origin repository cannot be named".to_string());
     };
     let reservation = PrBaseUpdateReservation {
@@ -207,6 +202,9 @@ pub(in crate::executor::automation::vcs::delivery) fn refresh_inherited_failure<
         Ok(PullRequestRefreshOutcome::Refused { reason }) => hold(format!(
             "the base refresh was refused: {reason}; the head is unchanged"
         )),
+        Ok(PullRequestRefreshOutcome::ClosedAfterRequest { reason }) => {
+            hold(format!("the base refresh was accepted, but {reason}"))
+        }
         Err(error) => {
             // The write may have applied with its reply lost. Only a verified
             // base-only head counts as refreshed; anything else holds.

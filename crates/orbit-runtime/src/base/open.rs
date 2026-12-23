@@ -255,12 +255,14 @@ impl Base {
             },
         );
         let role = super::role::Role::resolve(binding.as_ref(), worker_invocation.map(Arc::new));
+        let store_host = super::StoreHost::of(env, &paths.global_dir);
         Ok(Self {
             paths,
             policy,
             settings,
             env: env.clone(),
             environment: Arc::new(super::BaseEnvironment::resolve(env)),
+            store_host,
             plugins: Arc::new(runtime_config.plugins.clone()),
             plugin_enablement: Arc::new(runtime_config.plugin_enablement.clone()),
             config_loader,
@@ -274,8 +276,12 @@ impl Base {
             unregistered_write_owner: None,
             native_record_session: None,
             workspace_forward_warning: None,
+            pending_migration_warning: None,
             composition_snapshot: None,
             ci_failure_time: None,
+            caller_working_directory: None,
+            #[cfg(any(test, feature = "test-support"))]
+            fixture_confinement: None,
             delivery_repository: Arc::default(),
             _temp_dir: temp_dir.map(Arc::new),
         })

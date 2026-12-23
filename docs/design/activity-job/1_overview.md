@@ -131,7 +131,7 @@ workspace auto run still treats a required child workflow failure as a parent fa
 | CLI agent runtime path | `crates/orbit-engine/src/activity_job/cli_runner/mod.rs` | [T20260419-0104] |
 | `fsProfile` enforcement | `crates/orbit-policy`, `tool_context_for_activity`, CLI describe/get surfaces | [T20260419-0503] |
 | Delivery-leaf job ids and membership predicates (one owner for store, runtime, engine and core) | `crates/orbit-types/src/workflow/job.rs` | [ORB-24042] |
-| Shared task projections for delivery conventions, PR rendering, commit and handoff admission (owned by the lower conventions module) | `crates/orbit-engine/src/executor/automation/vcs/conventions.rs` | [ORB-24097] |
+| Shared task projections for delivery conventions, PR rendering, commit and handoff admission (owned by the lower convention module) | `crates/orbit-engine/src/executor/automation/vcs/commit/convention.rs` | [ORB-24097] |
 | Shared hosted-check evidence, classification, rerun planning and recovery for landing, PR auto-fix/completion, base refresh and claim | `crates/orbit-engine/src/executor/automation/vcs/checks/` | [ORB-25310] |
 | PR read model (provider answers, merge-state classification, delivery pin, bounded diagnostics, source-repair identity comparison). Order: `operations < pr < candidate_resume < delivery` | `crates/orbit-engine/src/executor/automation/vcs/pr/` | [ORB-25311], [ORB-25493] |
 | Seeded reference activities and pipeline jobs | `crates/orbit-core/assets/activities/`, `crates/orbit-core/assets/jobs/` | [T20260419-2347], [T20260419-0622-3], [T20260419-0623] |
@@ -141,7 +141,7 @@ workspace auto run still treats a required child workflow failure as a parent fa
 ## Task References
 
 - **[ORB-24042]** — Give the delivery-leaf job ids one owner in `orbit-types`.
-- **[ORB-24097]** — Cut delivery conventions' dependency on PR rendering: `vcs::conventions` owns the shared task projections; PR rendering, commit admission and handoff admission consume that owner.
+- **[ORB-24097]** — Cut delivery conventions' dependency on PR rendering: `vcs::commit::convention` owns the shared task projections; PR rendering, commit admission and handoff admission consume that owner.
 - **[ORB-25310]** — Lift shared hosted-check handling out of landing into `vcs::checks`: landing, PR, base and claim consume it directly. The remaining `checks → pr` read-model dependency is cut by [ORB-25311].
 - **[ORB-25311]** — Move the PR read model to `vcs::pr_answers`. The order is `operations < pr_answers < checks < pr < landing`, `pr_answers < base, push, claim`, and `pr_answers < candidate_resume < pr`. Callers import the read model from `pr_answers` directly; `pr` re-exports none of it.
 - **[ORB-25493]** — Move the source-repair identity comparison into `vcs::pr_answers` so candidate resume reads it there and no longer names `pr`. `pr` still calls candidate resume for publication admission. The order is `pr_answers < candidate_resume < pr`.

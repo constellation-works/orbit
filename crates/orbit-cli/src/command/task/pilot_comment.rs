@@ -13,17 +13,30 @@ use orbit_types::workflow::ResidentComment;
 
 use crate::output::common::timestamp::short_utc;
 
+/// Strip terminal control characters (C0/C1, including ESC and DEL) other
+/// than newline and tab from stored text before it reaches a terminal.
+/// Comments are agent-written and may relay untrusted text, so a raw escape
+/// sequence must never be able to rewrite or hide what `task show` prints;
+/// the JSON projection keeps the stored text byte-exact.
+pub(crate) fn terminal_safe_text(value: &str) -> String {
+    value
+        .chars()
+        .filter(|character| !character.is_control() || matches!(character, '\n' | '\t'))
+        .collect()
+}
+
 /// The readable form of a task comment for human `task show` output: a pilot
 /// receipt's summary, a resident record's summary, else the stored message.
 /// Machine projections (`--json`) keep the stored message unchanged.
 pub(super) fn comment_presentation(comment: &TaskComment) -> String {
-    if let Some(view) = comment.pilot_comment_view() {
-        return view.summary;
-    }
-    if let Some(summary) = resident_comment_summary(&comment.message) {
-        return summary;
-    }
-    comment.message.clone()
+    let presentation = if let Some(view) = comment.pilot_comment_view() {
+        view.summary
+    } else if let Some(summary) = resident_comment_summary(&comment.message) {
+        summary
+    } else {
+        comment.message.clone()
+    };
+    terminal_safe_text(&presentation)
 }
 
 /// A concise human summary of a recognized resident record, or `None` when

@@ -10,6 +10,7 @@
 //! run with no confinement to carry the caller's restrictions. The
 //! non-brokered profile is untouched.
 
+use orbit_types::policy::render_glob_path;
 use regex::Regex;
 
 use super::*;
@@ -50,6 +51,8 @@ impl PluginBackendSpec {
         caller.restrict(&mut ctx);
         self.enforce_programs(&ctx, &self.provenance.name)?;
 
+        // Before the profile expands anything from the worktree's name.
+        let worktree = anchorable_worktree(&caller.worktree)?;
         let mut profile = self.sandbox_profile(process_env, Some(&caller.worktree))?;
         if profile.unsandboxed {
             return Err(OrbitError::PolicyDenied(format!(
@@ -58,7 +61,6 @@ impl PluginBackendSpec {
                 self.provenance.name
             )));
         }
-        let worktree = physical_with_missing_tail(&caller.worktree);
         let read_rules = CallerRules::anchor(&worktree, &caller.fs_profile.read)?;
         let modify_rules = CallerRules::anchor(&worktree, &caller.fs_profile.modify)?;
         let state_dir = physical_with_missing_tail(&profile.state_dir);
@@ -167,10 +169,11 @@ struct CallerRules {
 }
 
 impl CallerRules {
-    /// Anchor `rules` at `worktree`. An absolute rule — a runtime root the
-    /// host appended — is kept as written.
+    /// Anchor `rules` at `worktree`. A rule that is already absolute carries
+    /// real names, from the worktree or a runtime root the host resolved, so
+    /// it is kept as written: off Windows a backslash in it is part of a name.
     fn anchor(worktree: &Path, rules: &[String]) -> Result<Self, OrbitError> {
-        let worktree = worktree.to_string_lossy().replace('\\', "/");
+        let worktree = render_glob_path(worktree);
         let worktree = worktree.trim_end_matches('/');
         let rules = rules
             .iter()
@@ -178,7 +181,11 @@ impl CallerRules {
                 let (negated, body) = rule
                     .strip_prefix('!')
                     .map_or((false, rule.as_str()), |body| (true, body));
-                let mut body = body.replace('\\', "/");
+                let mut body = if body.starts_with('/') && !cfg!(windows) {
+                    body.to_string()
+                } else {
+                    body.replace('\\', "/")
+                };
                 while let Some(stripped) = body.strip_prefix("./") {
                     body = stripped.to_string();
                 }
@@ -206,7 +213,7 @@ impl CallerRules {
 
     /// Last matching rule wins; a path no rule matches is not allowed.
     fn allows(&self, path: &Path) -> bool {
-        let path = path.to_string_lossy().replace('\\', "/");
+        let path = render_glob_path(path);
         self.rules
             .iter()
             .rev()
@@ -254,10 +261,7 @@ impl CallerRules {
             }
             for file in files {
                 let file = physical_with_missing_tail(file);
-                if rule
-                    .matcher
-                    .is_match(&file.to_string_lossy().replace('\\', "/"))
-                {
+                if rule.matcher.is_match(&render_glob_path(&file)) {
                     out.push(file.to_string_lossy().into_owned());
                 }
             }
@@ -275,7 +279,7 @@ impl CallerRules {
     /// root there would hand the backend what the agent may not read.
     fn excludes_at_or_above(&self, path: &Path) -> bool {
         path.ancestors().any(|ancestor| {
-            let ancestor = ancestor.to_string_lossy().replace('\\', "/");
+            let ancestor = render_glob_path(ancestor);
             self.exclusions()
                 .any(|rule| rule.matcher.is_match(&ancestor))
         })
@@ -306,6 +310,25 @@ struct CallerRule {
     /// The absolute pattern, in the profile's glob grammar.
     pattern: String,
     matcher: Regex,
+}
+
+/// The physical worktree the caller's rules are anchored at.
+///
+/// A rule cannot spell a name that is not UTF-8 text, so an exclusion anchored
+/// there would name nothing. The name as given counts too: the plugin's own
+/// `{{workspace}}` roots are rendered from it.
+fn anchorable_worktree(given: &Path) -> Result<PathBuf, OrbitError> {
+    let physical = physical_with_missing_tail(given);
+    for path in [given, &physical] {
+        if path.to_str().is_none() {
+            return Err(OrbitError::PolicyDenied(format!(
+                "the worktree `{}` has a name that is not UTF-8 text, so the calling agent's \
+                 filesystem rules cannot be anchored at it",
+                path.display()
+            )));
+        }
+    }
+    Ok(physical)
 }
 
 /// The path an exact or `<path>/**` pattern names; `None` for a pattern with

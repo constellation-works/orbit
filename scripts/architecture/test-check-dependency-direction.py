@@ -1829,9 +1829,9 @@ class RelativeImportTests(unittest.TestCase):
         vcs = self.root / "crates/orbit-engine/src/executor/automation/vcs"
         self.check_rows([
             ("checks/probe.rs", source + "\n") for source in (
-                "use super::super::landing::Probe;",
-                "use crate::executor::automation::vcs::{landing::Probe};",
-                "use super::super::{git::Probe, landing::{Other}};",
+                "use super::super::delivery::landing::Probe;",
+                "use crate::executor::automation::vcs::{delivery::landing::Probe};",
+                "use super::super::{git::Probe, delivery::landing::{Other}};",
             )
         ], rejected=True, base=vcs)
         self.check_rejected_exact_rows(vcs, [
@@ -1841,31 +1841,30 @@ class RelativeImportTests(unittest.TestCase):
         ])
         consumers = (
             ("delivery", "super::super::"),
-            ("base", "super::super::"),
+            ("delivery/base", "super::super::super::"),
             ("candidate/claim", "super::super::super::"),
         )
         self.check_rows([
             (f"{consumer}/probe.rs", source.replace("super::super::", parent) + "\n")
             for consumer, parent in consumers
             for source in (
-                "use super::super::landing::checks::Probe;",
-                "fn probe() { super::super::landing::checks::read(); }",
-                "use super::super::{landing::{checks::Probe}};",
-                "use super::super::landing::{ /* note */ checks::Probe};",
-                "use super::super::landing as l;\nuse l::checks::Probe;",
-                "use super::super::{landing as l};\nuse l::{checks::Probe};",
-                "use crate::executor::automation::vcs::landing as l;\nfn probe() { l::checks::read(); }",
-                "use super::super::landing::{self as l};\nuse l::checks::Probe;",
-                "use super::super::landing as l;\nuse l as m;\nuse m::checks::Probe;",
+                "use super::super::delivery::landing::checks::Probe;",
+                "fn probe() { super::super::delivery::landing::checks::read(); }",
+                "use super::super::{delivery::landing::{checks::Probe}};",
+                "use super::super::delivery::landing::{ /* note */ checks::Probe};",
+                "use super::super::delivery::landing as l;\nuse l::checks::Probe;",
+                "use super::super::{delivery::landing as l};\nuse l::{checks::Probe};",
+                "use crate::executor::automation::vcs::delivery::landing as l;\nfn probe() { l::checks::read(); }",
+                "use super::super::delivery::landing::{self as l};\nuse l::checks::Probe;",
+                "use super::super::delivery::landing as l;\nuse l as m;\nuse m::checks::Probe;",
             )
         ], rejected=True, base=vcs)
         self.check_rows([
             ("checks/probe.rs", "use super::super::pr::Probe;\n"
              "// landing::checks is the retired path.\n"
              'const EVIDENCE: &str = "the landing waits";\n'),
-            *[(f"{consumer}/probe.rs", "use super::super::checks::Probe;\n"
-               "use super::super::landing as l;\nuse l::Probe as Other;\n")
-              for consumer in ("delivery", "base")],
+            ("delivery/probe.rs", "use super::super::checks::Probe;\n"
+             "use super::super::delivery::landing as l;\nuse l::Probe as Other;\n"),
             # Candidate cannot import landing, even under an alias.
             ("candidate/claim/probe.rs", "use super::super::super::checks::Probe;\n"
              "use super::super::super::pr as p;\nuse p::Probe as Other;\n"),
@@ -1880,7 +1879,7 @@ class RelativeImportTests(unittest.TestCase):
         above = (
             "use super::delivery::Probe;",
             "use super::checks::Probe;",
-            "use super::landing::Probe;",
+            "use super::delivery::landing::Probe;",
             "use super::base::Probe;",
             "use super::push::Probe;",
             "use super::claim::Probe;",
@@ -1891,7 +1890,8 @@ class RelativeImportTests(unittest.TestCase):
             "pub(in crate::executor::automation::vcs::delivery) fn previous() {}",
             "use super::super::git::Probe;",
             "use super::super::{operations::Key, worktree::Probe};",
-            "use crate::executor::automation::vcs::handoff::Probe;",
+            "use crate::executor::automation::vcs::commit::handoff::Probe;",
+            "use crate::executor::automation::vcs::cleanup::Probe;",
             "use crate::executor::automation::{vcs::{commit as changed}};",
             "use crate::executor::automation::vcs as repo;\nuse repo::git::Probe;",
             "mod inner { use super::super::super::r#git::Probe; }",
@@ -1902,9 +1902,9 @@ class RelativeImportTests(unittest.TestCase):
         outside_worktree = (
             "use super::super::delivery::Probe;",
             "use super::super::{git::Reader, admission::Probe};",
-            "use crate::executor::automation::{vcs::{handoff as changed}};",
+            "use crate::executor::automation::{vcs::{commit::handoff as changed}};",
             "use crate::executor::automation::vcs as repo;\nuse repo::{operations::Key};",
-            "use super::super::delivery_marker as evidence;",
+            "use super::super::commit::delivery_marker as evidence;",
             "use super::super::cleanup::remove;",
             "mod inner { use super::super::super::r#pr::Probe; }",
             "use super::super::*;",
@@ -1956,17 +1956,26 @@ class RelativeImportTests(unittest.TestCase):
                for layer in ("evidence", "command", "baseline")
                for peer in ("adapter", "flaky", "host", "judgment", "log", "scope", "scratch_target")]
             + [(consumer, source + "\n")
-               for consumer in ("checks/probe.rs", "base/probe.rs", "candidate/resume/probe.rs")
+               for consumer in ("checks/probe.rs", "candidate/resume/probe.rs")
                for source in named_delivery]
             + [("candidate/claim/probe.rs", "use super::super::super::delivery::Probe;\n"),
-               ("candidate/validate.rs", "use super::super::landing::Probe;\n"),
+               ("candidate/validate.rs", "use super::super::delivery::landing::Probe;\n"),
                ("candidate/checkout.rs", "use crate::review_gate as gate;\n"),
                ("candidate/checkout.rs", "use super::super::review::Gate;\n"),
                ("candidate/checkout.rs", "use crate::review_skip_decision as skip;\n"),
-               ("candidate/checkout.rs", "use super::super::base::chase;\n"),
+               ("candidate/checkout.rs", "use super::super::delivery::base::chase;\n"),
                ("candidate/checkout.rs", "use super::super::*;\n"),
                ("candidate/checkout.rs", "use crate::landing_wait_gate_cleared as cleared;\n"),
-               ("candidate/freshness/probe.rs", "use crate::executor::automation::vcs as root;\nuse root::delivery::Probe;\n")],
+               ("candidate/freshness/probe.rs", "use crate::executor::automation::vcs as root;\nuse root::delivery::Probe;\n")]
+            + [("delivery/probe.rs", "use super::super::git::Probe;\n"),
+               ("delivery/landing/probe.rs", "use super::super::super::{worktree, git::{Probe as Tool}};\n"),
+               ("delivery/probe.rs", "use crate::git::Reader;\n"),
+               ("delivery/probe.rs", "use crate::executor::automation::vcs as root;\nuse root::git::Probe;\n"),
+               ("delivery/probe.rs", "fn probe() { crate::executor::automation::vcs::git::read(); }\n"),
+               ("delivery/base/probe.rs", "use super::super::super::git::Probe;\n"),
+               ("delivery/failure/probe.rs", "use super::super::super::git::Probe;\n"),
+               ("delivery/complete/probe.rs", "use super::super::super::validation::Probe;\n"),
+               ("delivery/probe.rs", "use crate::validation::CommandPort;\n")],
             rejected=True, base=vcs, shared={
                 "validation/mod.rs": (
                     "mod adapter; mod flaky; mod host; mod judgment; mod log; mod scope; "
@@ -2019,7 +2028,10 @@ class RelativeImportTests(unittest.TestCase):
              "use super::super::pr::PullRequestStatus;\n"
              "fn keep(pr: u64) { let _ = pr; }\n"
              'const KEY: &str = "pr";\n'),
-            ("base/probe.rs", "fn keep() { let pr = 1; let _ = pr; }\n"),
+            ("delivery/probe.rs",
+             "use super::super::{candidate::BaseMerge, worktree::head_commit};\n"
+             "// crate::executor::automation::vcs::git::read\n"
+             'const NOTE: &str = "vcs::git validation";\n'),
             ("candidate/claim/probe.rs", "use super::delivery::repository;\n"),
             ("candidate/resume/probe.rs",
              "use super::super::super::pr::identity::mismatches;\n"
@@ -2129,6 +2141,21 @@ class RelativeImportTests(unittest.TestCase):
             ("../app/host/sandbox.rs",
              "use crate::bootstrap::linux_sandbox_host::BwrapSource;\n"),
             ("../app/doctor/note.rs", "// crate::bootstrap::browser_kit was the old path.\n"),
+        ], rejected=False)
+
+    def test_doctor_names_no_composition_path(self):
+        # [ORB-40290] The doctor app receives its store opener through
+        # `app::doctor::Host`, so no production path in it names
+        # `crate::composition`. `crate::Core` stays accepted.
+        self.check_rows([
+            ("../app/doctor/store_opener_probe.rs",
+             "fn open() {\n    let _ = crate::composition::store_opener();\n}\n"),
+            ("../app/doctor/store_opener/nested/mod.rs",
+             "use crate::composition::store_opener;\n"),
+        ], rejected=True)
+        self.check_rows([
+            ("../app/doctor/store_opener_note.rs",
+             "use crate::Core;\n"),
         ], rejected=False)
 
     def test_update_reaches_the_authority_ledger_through_its_unit(self):
@@ -2586,8 +2613,12 @@ class RelativeImportTests(unittest.TestCase):
     def test_forecast_codebase_edge_is_exactly_the_authorized_call(self):
         core_src = self.root / "crates/orbit-core/src"
         codebase = "pub(crate) fn task_riskiness_model(rt: &OrbitRuntime) {}\n"
-        allowed = ("fn assemble(runtime: &OrbitRuntime) {\n"
-                   "    let risk_model = crate::app::codebase::task_riskiness_model(runtime)?;\n}\n")
+        allowed = (
+            "use crate::app::codebase::task_riskiness_model;\n"
+            "// task_riskiness_model mentioned in a comment stays ignored.\n"
+            "fn assemble(runtime: &OrbitRuntime) {\n"
+            "    let risk_model = task_riskiness_model(runtime)?;\n}\n"
+        )
         self.check_files({
             "app/codebase/risk.rs": codebase,
             "unit/backlog_forecast/assembly.rs": allowed,
@@ -2595,9 +2626,61 @@ class RelativeImportTests(unittest.TestCase):
         for relative, source in (
             ("unit/backlog_forecast/assembly.rs",
              "fn assemble(runtime: &OrbitRuntime) {\n"
+             "    let risk_model = crate::app::codebase::task_riskiness_model(runtime)?;\n}\n"),
+            ("unit/backlog_forecast/assembly.rs",
+             "fn assemble(runtime: &OrbitRuntime) {\n"
              "    crate::app::codebase::other_codebase_function(runtime);\n}\n"),
             ("unit/backlog_forecast/projection.rs", allowed),
             ("unit/backlog_forecast/assembly.rs", "use crate::app::codebase::Probe;\n"),
+            ("unit/backlog_forecast/assembly.rs",
+             "use crate::app::codebase::task_riskiness_model as risk_fn;\n"
+             "fn assemble(runtime: &OrbitRuntime) {\n"
+             "    let risk_model = risk_fn(runtime)?;\n}\n"),
+            ("unit/backlog_forecast/assembly.rs",
+             "use crate::app::codebase::{task_riskiness_model};\n"
+             "fn assemble(runtime: &OrbitRuntime) {\n"
+             "    let risk_model = task_riskiness_model(runtime)?;\n}\n"),
+            ("unit/backlog_forecast/assembly.rs",
+             "pub use crate::app::codebase::task_riskiness_model;\n"
+             "fn assemble(runtime: &OrbitRuntime) {\n"
+             "    let risk_model = task_riskiness_model(runtime)?;\n}\n"),
+            ("unit/backlog_forecast/assembly.rs",
+             "mod inner {\n"
+             "    use crate::app::codebase::task_riskiness_model;\n"
+             "    fn assemble(runtime: &OrbitRuntime) {\n"
+             "        let risk_model = task_riskiness_model(runtime)?;\n"
+             "    }\n}\n"),
+            ("unit/backlog_forecast/assembly.rs",
+             "use crate::app::codebase::task_riskiness_model; // extra\n"
+             "fn assemble(runtime: &OrbitRuntime) {\n"
+             "    let risk_model = task_riskiness_model(runtime)?;\n}\n"),
+            ("unit/backlog_forecast/assembly.rs",
+             "use crate::app::codebase::task_riskiness_model;\n"),
+            ("unit/backlog_forecast/assembly.rs",
+             "use crate::app::codebase::task_riskiness_model;\n"
+             "fn assemble(runtime: &OrbitRuntime) {\n"
+             "    let risk_model = task_riskiness_model(runtime)?;\n"
+             "    let extra = task_riskiness_model(runtime)?;\n}\n"),
+            ("unit/backlog_forecast/assembly.rs",
+             "use crate::app::codebase::task_riskiness_model;\n"
+             "fn assemble(runtime: &OrbitRuntime) {\n"
+             "    let risk_model = task_riskiness_model(runtime)?;\n}\n"
+             "fn second(runtime: &OrbitRuntime) {\n"
+             "    let risk_model = task_riskiness_model(runtime)?;\n}\n"),
+            ("unit/backlog_forecast/assembly.rs",
+             "use crate::app::codebase::task_riskiness_model;\n"
+             "fn assemble(other: &OrbitRuntime) {\n"
+             "    let risk_model = task_riskiness_model(other)?;\n}\n"),
+            ("unit/backlog_forecast/assembly.rs",
+             "use crate::app::codebase::task_riskiness_model;\n"
+             "fn assemble(runtime: &OrbitRuntime) {\n"
+             "    let f = task_riskiness_model;\n"
+             "    let risk_model = f(runtime)?;\n}\n"),
+            ("unit/backlog_forecast/assembly.rs",
+             "use crate::app::codebase::task_riskiness_model;\n"
+             "pub use self::task_riskiness_model;\n"
+             "fn assemble(runtime: &OrbitRuntime) {\n"
+             "    let risk_model = task_riskiness_model(runtime)?;\n}\n"),
             ("unit/backlog_forecast/assembly.rs",
              "use crate::app::{codebase as risk};\n"),
             ("unit/backlog_forecast/assembly.rs",
@@ -2609,6 +2692,13 @@ class RelativeImportTests(unittest.TestCase):
             with self.subTest(relative=relative, source=source):
                 self.check_files({"app/codebase/risk.rs": codebase, relative: source},
                                  rejected=True, base=core_src)
+        # Another forecast file referencing the imported symbol is also rejected.
+        self.check_files({
+            "app/codebase/risk.rs": codebase,
+            "unit/backlog_forecast/assembly.rs": allowed,
+            "unit/backlog_forecast/projection.rs":
+                "use super::assembly::task_riskiness_model;\n",
+        }, rejected=True, base=core_src)
 
     def test_codebase_parent_module_aliases_are_rejected(self):
         core = self.root / "crates/orbit-core/src"
@@ -2705,7 +2795,13 @@ class RelativeImportTests(unittest.TestCase):
         ):
             with self.subTest(rows=rows):
                 self.check_rows(rows, rejected=True)
-        # The forecast's exact-line allowance never applies to review.
+        # The forecast's exact-import allowance never applies to review.
+        self.check_rows([
+            ("../app/review/admission.rs",
+             "use crate::app::codebase::task_riskiness_model;\n"
+             "fn probe(runtime: &OrbitRuntime) {\n"
+             "    let risk_model = task_riskiness_model(runtime)?;\n}\n"),
+        ], rejected=True)
         self.check_rows([
             ("../app/review/admission.rs",
              "fn probe(runtime: &OrbitRuntime) {\n"
@@ -4580,6 +4676,58 @@ class RelativeImportTests(unittest.TestCase):
             for relative in ("../app/run/tests/worker.rs", "../app/run/tests.rs")
         }, rejected=False)
 
+    def test_common_error_cannot_name_fs(self):
+        src = self.root / "crates/orbit-common/src"
+        self.check_rows([(relative, source + "\n") for relative, source in (
+            ("error/probe.rs", "use crate::fs::io::FileLockTimeout;"),
+            ("error/probe.rs", "pub use crate::fs::file_lock::FileLockHolderInfo;"),
+            ("error/probe.rs", "use crate::{env::Env, fs::{io::is_readonly_or_access_error}};"),
+            ("error/probe.rs", "use crate::fs as filesystem;"),
+            ("error/kind/probe.rs", "use super::super::super::fs::io::FileLockTimeout;"),
+            ("error/probe.rs", "fn probe() { crate::fs::io::is_readonly_or_access_error; }"),
+        )], rejected=True, base=src)
+        self.check_rows([(relative, source + "\n") for relative, source in (
+            ("error/probe.rs", "use crate::error::FileLockTimeout;"),
+            ("error/probe.rs", "use std::fs;"),
+            ("error/probe.rs", "// use crate::fs::io::FileLockTimeout;"),
+        )], rejected=False, base=src)
+
+    def test_common_security_cannot_name_test_env(self):
+        src = self.root / "crates/orbit-common/src"
+        self.check_rows([(relative, source + "\n") for relative, source in (
+            ("security/probe.rs", "fn probe() { crate::test_env::scoped_env_active(); }"),
+            ("security/probe.rs", "pub(crate) use crate::test_env::scoped_env_active;"),
+            ("security/probe.rs", "use crate::{env::Env, test_env::{scoped}};"),
+            ("security/redaction/probe.rs", "use super::super::super::test_env::scoped;"),
+        )], rejected=True, base=src)
+        self.check_rows([(relative, source + "\n") for relative, source in (
+            ("security/probe.rs", "fn probe() { crate::env::scoped_env_active(); }"),
+            ("security/probe.rs", "// crate::test_env was the old owner."),
+        )], rejected=False, base=src)
+
+    def test_common_root_cannot_reexport_fs_or_test_env(self):
+        src = self.root / "crates/orbit-common/src"
+        for source in (
+            "pub use fs::io::FileLockTimeout;\n",
+            "pub(crate) use crate::test_env::scoped;\n",
+            "pub use {\n    env::Env,\n    fs::io::FileLockTimeout,\n};\n",
+            "pub use crate::fs as filesystem;\n",
+            "pub use self::test_env::*;\n",
+            "pub use std::fs as std_fs;\npub use fs::io::FileLockTimeout;\n",
+        ):
+            with self.subTest(source=source):
+                self.check_files({"lib.rs": source}, rejected=True, base=src)
+        # A local `fs` module beside a standard-library alias or group is legal:
+        # the external path names std, not the crate-root `fs` module.
+        self.check_files(
+            {"lib.rs": "pub mod fs;\npub mod test_env;\npub use env::Env;\n"},
+            rejected=False, base=src)
+        self.check_files(
+            {"lib.rs": "pub mod fs;\npub mod test_env;\n"
+                       "use std::fs as std_fs;\n"
+                       "pub(crate) use ::std::{fs as std_fs_group, io};\n"},
+            rejected=False, base=src)
+
     def test_config_registry_cannot_name_resolved(self):
         snapshot = "registry/settings/snapshot.rs"
         self.check_rows([(snapshot, source + "\n") for source in (
@@ -4804,6 +4952,38 @@ class RelativeImportTests(unittest.TestCase):
             self.assertNotIn("dependency direction guard passed", result.stdout)
         finally:
             missing.write_text("")
+
+    def test_orbit_web_api_helpers_and_workspaces_direction(self):
+        # [ORB-40291] api/helpers never names routines, and production code
+        # under api/workspaces never names api::tasks. A missing root fails closed.
+        web = self.root / "crates/orbit-web/src"
+        self.check_rejected_exact_rows(web, [
+            ("api/helpers.rs", "fn probe() { super::routines::authorization_denied(); }\n", 1),
+            ("api/helpers.rs", "use super::{routines};\n", 1),
+            ("api/workspaces/list.rs", "fn probe() { crate::api::tasks::create::binding_token(); }\n", 1),
+            ("api/workspaces/list.rs", "use crate::{api::{tasks::create}};\n", 1),
+            ("api/workspaces/list.rs", "use super::super::tasks::create;\n", 1),
+        ])
+        self.check_files({
+            "api/helpers.rs": "// super::routines is the handler side.\n",
+            "api/workspaces/list.rs": (
+                "use crate::api::blocking;\n"
+                "// crate::api::tasks reads workspace identity from here.\n"
+                'const NOTE: &str = "crate::api::tasks";\n'
+            ),
+        }, rejected=False, base=web)
+        for relative in ("api/helpers.rs", "api/workspaces"):
+            target = web / relative
+            parked = web / "parked"
+            target.rename(parked)
+            try:
+                result = self.run_guard()
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("dependency scan path missing", result.stderr)
+                self.assertIn(relative, result.stderr)
+                self.assertNotIn("dependency direction guard passed", result.stdout)
+            finally:
+                parked.rename(target)
 
 
 class RunnerReportingTests(unittest.TestCase):
@@ -5265,8 +5445,8 @@ def run_cases_concurrently():
 
 
 if __name__ == "__main__":
-    if len(sys.argv) > 1:
-        # Named cases or unittest options keep the standard serial runner.
-        unittest.main()
-    else:
+    # The bare class name selects the whole class, so it takes the same concurrent
+    # runner as no argument. A named case or a unittest option keeps the serial runner.
+    if sys.argv[1:] in ([], ["RelativeImportTests"]):
         sys.exit(run_cases_concurrently())
+    unittest.main()

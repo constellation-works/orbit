@@ -93,6 +93,8 @@ fn gc_discovers_registered_checkout_with_legacy_git() {
         "{error}"
     );
     assert!(worktree.exists());
+    // SAFETY: the isolated child runs only this test with one test thread, so
+    // no other test thread observes the environment change.
     unsafe {
         std::env::set_var("PATH", old_path);
     }
@@ -401,6 +403,8 @@ fn gc_bounds_worktree_listing_and_keeps_exact_path_bytes() {
     }
     impl Drop for CaptureLimitGuard {
         fn drop(&mut self) {
+            // SAFETY: the isolated child runs only this test with one test
+            // thread, so no other test thread observes the environment change.
             unsafe {
                 match &self.0 {
                     Some(prev) => std::env::set_var("ORBIT_EXEC_OUTPUT_CAPTURE_LIMIT_BYTES", prev),

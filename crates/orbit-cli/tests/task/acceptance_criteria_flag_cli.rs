@@ -1,6 +1,3 @@
-#![allow(missing_docs)]
-#![allow(clippy::expect_used, clippy::unwrap_used)]
-
 //! `--acceptance-criteria` sets the criteria on `task` and `auto-task` alike,
 //! and the older `--criterion` spelling still sets them on both.
 

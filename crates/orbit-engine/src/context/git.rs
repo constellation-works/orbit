@@ -8,10 +8,28 @@ use std::path::Path;
 /// The namespace a carried candidate ref lives under on `origin`.
 pub(crate) const CANDIDATE_REF_PREFIX: &str = "refs/orbit/candidates/";
 
-/// Local repository facts. Status preserves NULs and non-UTF-8 path bytes.
+/// Repository facts. Status preserves NULs and non-UTF-8 path bytes.
 pub trait Reader: Send + Sync {
     fn revision(&self, workspace: &Path, reference: &str) -> Result<String, OrbitError>;
     fn status(&self, workspace: &Path) -> Result<Vec<u8>, OrbitError>;
+
+    /// The paths `head` changes since it forked from `base`. A rename lists
+    /// both its paths.
+    fn changed_paths(
+        &self,
+        workspace: &Path,
+        base: &str,
+        head: &str,
+    ) -> Result<Vec<String>, OrbitError>;
+
+    /// The commit `origin` reports for exactly `reference`, or `None` when it
+    /// has no such ref. `purpose` names the caller in a failure.
+    fn remote_ref(
+        &self,
+        workspace: &Path,
+        reference: &str,
+        purpose: &str,
+    ) -> Result<Option<String>, OrbitError>;
 }
 
 /// A lease can require that the remote ref is absent.
@@ -158,8 +176,9 @@ pub struct IntegrationRequest<'a> {
     pub(crate) workspace: &'a Path,
     pub(crate) step: IntegrationStep<'a>,
     pub(crate) timeout_ms: u64,
-    /// `(name, email)` applied as the committer when `step` rebases. Other
-    /// steps leave it empty.
+    /// `(name, email)` for a step that records a commit: applied as the
+    /// committer when `step` rebases, and as author and committer when it
+    /// merges. Other steps leave it empty.
     pub(crate) committer: Option<(&'a str, &'a str)>,
 }
 
@@ -179,27 +198,35 @@ impl<'a> IntegrationRequest<'a> {
         &self.step
     }
 
+    /// The process-scoped identity of a step that records a commit. A rebase
+    /// keeps each picked commit's author, so it sets only the committer. A
+    /// merge creates a new commit, so Orbit is its author too. Neither writes
+    /// repository Git identity.
+    fn commit_identity_env(&self) -> Result<Vec<(&'static str, &'a str)>, OrbitError> {
+        let (sets_author, subject) = match self.step {
+            IntegrationStep::Rebase(_) => (false, "rebasing a delivery candidate"),
+            IntegrationStep::MergeRemote { .. } => (true, "merging a remote delivery base"),
+            _ => return Ok(Vec::new()),
+        };
+        let Some((name, email)) = self.committer else {
+            return Err(OrbitError::Execution(format!(
+                "{subject} requires the workspace committer identity"
+            )));
+        };
+        let mut overrides = vec![("GIT_COMMITTER_NAME", name), ("GIT_COMMITTER_EMAIL", email)];
+        if sets_author {
+            overrides.extend([("GIT_AUTHOR_NAME", name), ("GIT_AUTHOR_EMAIL", email)]);
+        }
+        Ok(overrides)
+    }
+
     pub fn execute(
         self,
         env: &orbit_common::Env,
     ) -> Result<orbit_exec::git::Outcome<String>, OrbitError> {
-        let overrides;
-        let extra: &[(&str, &str)] = if matches!(self.step, IntegrationStep::Rebase(_)) {
-            // Keep the picked commit's author. The committer is process-scoped
-            // and does not change repository Git identity.
-            let Some((name, email)) = self.committer else {
-                return Err(OrbitError::Execution(
-                    "rebasing a delivery candidate requires the workspace committer identity"
-                        .to_string(),
-                ));
-            };
-            overrides = [("GIT_COMMITTER_NAME", name), ("GIT_COMMITTER_EMAIL", email)];
-            &overrides
-        } else {
-            &[]
-        };
+        let overrides = self.commit_identity_env()?;
         orbit_exec::git::Command::new(env, self.workspace, &self.step.args(), self.timeout_ms)
-            .run(extra)
+            .run(&overrides)
     }
 }
 

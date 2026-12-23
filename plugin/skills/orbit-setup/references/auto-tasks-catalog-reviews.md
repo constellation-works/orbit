@@ -173,8 +173,15 @@ For ongoing selection and reconciliation, follow [Seeding policy](configuration-
   Selection orders by latest attempt, then `last_validated` frontmatter, then
   git last-touched date, so a skipped document rotates to the back. A document
   whose two latest attempts were `skipped` or `partial` is held back and
-  reported as needing its own task. A batch already accurate is a successful
-  no-diff run with validated no-diff evidence.
+  reported as needing its own task.
+
+  A completed `doc-duties-escalation` task for that path, created after the
+  latest attempt, releases the hold. A later `skipped` or `partial` attempt,
+  even on the same day, holds it again. A ledger row with no `attempted_at`
+  time is compared by date, so a same-day task releases it.
+
+  A batch already accurate is a successful no-diff run with validated no-diff
+  evidence.
 
   Its template declares seven selectors: `dir:docs`, `README.md`,
   `CONTRIBUTING.md`, `AGENTS.md`, `SECURITY.md`, `ARCHITECTURE.md` and
@@ -200,6 +207,8 @@ For ongoing selection and reconciliation, follow [Seeding policy](configuration-
   `clean`/`fixed` check is not re-read, files in an open task's footprint are
   skipped, and two `skipped`/`partial` outcomes in a row escalate to a
   dedicated task.
+
+  Completing that task releases the hold, as for `doc-duties`.
 
   Its diff is comment-only (everything outside comments and doc comments stays
   byte-identical); a stale comment revealing a real defect is filed as a task

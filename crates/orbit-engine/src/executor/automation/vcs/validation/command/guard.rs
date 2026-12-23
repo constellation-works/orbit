@@ -149,26 +149,17 @@ impl GuardReport {
         ))
     }
 
-    /// Each failed guard with its first non-advisory diagnostic line, for the
-    /// step error. Advisory `warning:` and `canon check: notice:` lines are
-    /// skipped so a fatal finding is reported; when every line is advisory
-    /// the first line is kept.
+    /// Each failed guard with one diagnostic line, for the step error: see
+    /// `shown_diagnostic`.
     pub(super) fn describe(&self) -> String {
         const SHOWN: usize = 8;
         let mut parts: Vec<String> = self
             .failed
             .iter()
             .take(SHOWN)
-            .map(|guard| {
-                match guard
-                    .lines
-                    .iter()
-                    .find(|line| !is_advisory_diagnostic(line))
-                    .or(guard.lines.first())
-                {
-                    Some(first) => format!("{} (exit {}): {first}", guard.name, guard.exit),
-                    None => format!("{} (exit {}): no diagnostic line", guard.name, guard.exit),
-                }
+            .map(|guard| match shown_diagnostic(&guard.lines) {
+                Some(line) => format!("{} (exit {}): {line}", guard.name, guard.exit),
+                None => format!("{} (exit {}): no diagnostic line", guard.name, guard.exit),
             })
             .collect();
         if self.failed.len() > SHOWN {
@@ -195,6 +186,29 @@ fn stdout_names_unattributed_failure(stdout: &str, failed: &[FailedGuard]) -> bo
         let lower = line.to_ascii_lowercase();
         (lower.contains("error:") || lower.contains("failed")) && !attributed.contains(line)
     })
+}
+
+/// The diagnostic line the step error shows for one failed guard. A
+/// `canon check: FAIL:` line comes first: `docs/standards/check.sh` prints
+/// every finding, including those its `canon.baseline` allows, before the
+/// comparison, so the first line is not necessarily the failure. Otherwise
+/// the first non-advisory line, and the first line when every line is advisory.
+fn shown_diagnostic(lines: &[String]) -> Option<&String> {
+    lines
+        .iter()
+        .find(|line| is_canon_failure(line))
+        .or_else(|| lines.iter().find(|line| !is_advisory_diagnostic(line)))
+        .or_else(|| lines.first())
+}
+
+/// A `canon check: FAIL:` line names a failure `docs/standards/check.sh`
+/// reports: a finding with no baseline entry or over its baseline allowance,
+/// or a vendored-standards integrity failure (a checksum, lock or managed-block
+/// mismatch, or an unlisted file), which it reports before any baseline check.
+fn is_canon_failure(line: &str) -> bool {
+    line.trim_start()
+        .to_ascii_lowercase()
+        .starts_with("canon check: fail:")
 }
 
 /// Advisory diagnostics carry no failure: a leading `warning:` or

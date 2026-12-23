@@ -15,8 +15,8 @@ use orbit_types::task::{TaskArtifact, TaskComplexity, TaskOrigin};
 use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::workflow::{
     RESIDENT_AUTHORITY_CHANGED_EVENT, RESIDENT_MANDATE_ARTIFACT, RESIDENT_MANDATE_SCHEMA,
-    RESIDENT_TAG, RESIDENT_VIA_DEFAULT_RIGHTS, ResidentAuthority, ResidentCadence,
-    ResidentContinuity, ResidentMandate, ResidentRight, ResidentWatch,
+    RESIDENT_TAG, RESIDENT_VIA_DEFAULT_RIGHTS, ResidentCadence, ResidentContinuity,
+    ResidentMandate, ResidentRight, ResidentWatch,
 };
 use serde_json::{Value, json};
 
@@ -26,6 +26,7 @@ use super::{
 };
 use crate::app::resident::assignment::finish_resident_mandate_attachment;
 use crate::app::resident::default_right::DefaultRightsGrant;
+use crate::app::resident::grant::read_authority;
 use crate::app::task::{self, TaskAddParams};
 use crate::runtime::audit::system::{
     AuditRunAttribution, SystemAuditEvent, record_system_audit_event,
@@ -172,26 +173,8 @@ impl ResidentSeats<'_> {
         }
 
         match self.open_seat_shift(seat, tomorrow_start, now, tz) {
-            Ok((task_id, rights, authority_revision)) => {
-                if let Some(error) = self.witness_completed_grant(
-                    &mut doc,
-                    seat,
-                    &seat.crew,
-                    tomorrow_start,
-                    &SeatCompletedGrant {
-                        task_id: task_id.clone(),
-                        rights: rights.clone(),
-                        authority_revision,
-                    },
-                )? {
-                    return self.record_open_failure(seat, &mut doc, now, tomorrow_start, error);
-                }
-                self.mark_opening_finished(&mut doc, seat, &task_id)?;
-                Ok(ResidentKeeperDecision::Opened {
-                    seat: seat.seat.clone(),
-                    task_id,
-                    rights,
-                })
+            Ok(grant) => {
+                self.complete_opening(&mut doc, seat, &seat.crew, tomorrow_start, now, grant)
             }
             Err(error) => self.record_open_failure(seat, &mut doc, now, tomorrow_start, error),
         }
@@ -245,8 +228,8 @@ impl ResidentSeats<'_> {
             .get(&seat.seat)
             .and_then(|record| record.completed_grant.as_ref())
             .filter(|grant| grant.task_id == task_id)
-            .map(|grant| (grant.rights.clone(), grant.authority_revision));
-        let (rights, authority_revision) = if let Some(finished) = recorded {
+            .cloned();
+        let grant = if let Some(finished) = recorded {
             // The grant step finished, even if it wrote nothing. Do not run
             // it again: defaults changed since then apply only to future shifts.
             finished
@@ -256,31 +239,17 @@ impl ResidentSeats<'_> {
             landed
         } else {
             match DefaultRightsGrant(self.0).grant(&task_id) {
-                Ok(grant) => (grant.authority.rights, grant.authority.revision),
+                Ok(grant) => SeatCompletedGrant {
+                    task_id: task_id.clone(),
+                    rights: grant.authority.rights,
+                    authority_revision: grant.authority.revision,
+                },
                 Err(error) => {
                     return self.record_open_failure(seat, doc, now, deadline, error);
                 }
             }
         };
-        if let Some(error) = self.witness_completed_grant(
-            doc,
-            seat,
-            &live.mandate.crew,
-            deadline,
-            &SeatCompletedGrant {
-                task_id: task_id.clone(),
-                rights: rights.clone(),
-                authority_revision,
-            },
-        )? {
-            return self.record_open_failure(seat, doc, now, deadline, error);
-        }
-        self.mark_opening_finished(doc, seat, &task_id)?;
-        Ok(ResidentKeeperDecision::Opened {
-            seat: seat.seat.clone(),
-            task_id,
-            rights,
-        })
+        self.complete_opening(doc, seat, &live.mandate.crew, deadline, now, grant)
     }
 
     /// Rights already written with `via: default_rights`, when the opening's
@@ -288,13 +257,9 @@ impl ResidentSeats<'_> {
     fn landed_default_rights(
         &self,
         task_id: &str,
-    ) -> Result<Option<(Vec<ResidentRight>, u64)>, OrbitError> {
+    ) -> Result<Option<SeatCompletedGrant>, OrbitError> {
         let history = task::get_task_history(self.0.stored(), task_id)?;
-        let authority = ResidentAuthority::from_history(&history).map_err(|error| {
-            OrbitError::Execution(format!(
-                "the mandate's authority record is unreadable, so it cannot change: {error}"
-            ))
-        })?;
+        let authority = read_authority(&history)?;
         if let Some(grant) = authority
             .granted
             .iter()
@@ -311,12 +276,12 @@ impl ResidentSeats<'_> {
                         "the opening grant is missing from authority history".into(),
                     )
                 })?;
-            let at_grant = ResidentAuthority::from_history(&history[..end]).map_err(|error| {
-                OrbitError::Execution(format!(
-                    "the mandate's authority record is unreadable, so it cannot change: {error}"
-                ))
-            })?;
-            Ok(Some((at_grant.rights, at_grant.revision)))
+            let at_grant = read_authority(&history[..end])?;
+            Ok(Some(SeatCompletedGrant {
+                task_id: task_id.to_string(),
+                rights: at_grant.rights,
+                authority_revision: at_grant.revision,
+            }))
         } else {
             Ok(None)
         }
@@ -365,6 +330,30 @@ impl ResidentSeats<'_> {
         })
     }
 
+    /// Finish an opening once its grant is complete. Both paths end here: a
+    /// new shift passes its seat's crew and shift end, and an interrupted
+    /// opening its live mandate's crew and deadline. A failed witness is
+    /// recorded as the open failure; otherwise the opening is marked finished.
+    fn complete_opening(
+        &self,
+        doc: &mut SeatStateDocument,
+        seat: &ConfiguredSeat,
+        crew: &str,
+        deadline: DateTime<Utc>,
+        now: DateTime<Utc>,
+        grant: SeatCompletedGrant,
+    ) -> Result<ResidentKeeperDecision, OrbitError> {
+        if let Some(error) = self.witness_completed_grant(doc, seat, crew, deadline, &grant)? {
+            return self.record_open_failure(seat, doc, now, deadline, error);
+        }
+        self.mark_opening_finished(doc, seat, &grant.task_id)?;
+        Ok(ResidentKeeperDecision::Opened {
+            seat: seat.seat.clone(),
+            task_id: grant.task_id,
+            rights: grant.rights,
+        })
+    }
+
     /// Record that a finished grant must not run again, with two witnesses:
     /// the seat-state receipt and the success audit. The receipt goes first so
     /// a keeper that exits during the audit still leaves the grant decision
@@ -380,9 +369,15 @@ impl ResidentSeats<'_> {
         deadline: DateTime<Utc>,
         grant: &SeatCompletedGrant,
     ) -> Result<Option<OrbitError>, OrbitError> {
-        let (task_id, rights, revision) = (&grant.task_id, &grant.rights, grant.authority_revision);
-        let receipt = self.remember_completed_grant(doc, seat, task_id, rights, revision);
-        let audit = self.record_opening_success(seat, crew, task_id, deadline, rights, revision);
+        let receipt = self.remember_completed_grant(doc, seat, grant);
+        let audit = self.record_opening_success(
+            seat,
+            crew,
+            &grant.task_id,
+            deadline,
+            &grant.rights,
+            grant.authority_revision,
+        );
         receipt?;
         Ok(audit.err())
     }
@@ -392,18 +387,12 @@ impl ResidentSeats<'_> {
         &self,
         doc: &mut SeatStateDocument,
         seat: &ConfiguredSeat,
-        task_id: &str,
-        rights: &[ResidentRight],
-        authority_revision: u64,
+        grant: &SeatCompletedGrant,
     ) -> Result<(), OrbitError> {
         doc.seats
             .entry(seat.seat.clone())
             .or_default()
-            .completed_grant = Some(SeatCompletedGrant {
-            task_id: task_id.to_string(),
-            rights: rights.to_vec(),
-            authority_revision,
-        });
+            .completed_grant = Some(grant.clone());
         self.save_state_doc(doc)
     }
 
@@ -472,14 +461,14 @@ impl ResidentSeats<'_> {
 
     /// Perform the three writes of a shift opening: tagged assignment,
     /// `resident/mandate.json` carrying `seat`, and the grant from
-    /// `resident.default_rights`.
+    /// `resident.default_rights`, which is returned as the completed grant.
     fn open_seat_shift<Tz: TimeZone>(
         &self,
         seat: &ConfiguredSeat,
         deadline: DateTime<Utc>,
         now: DateTime<Utc>,
         tz: &Tz,
-    ) -> Result<(String, Vec<ResidentRight>, u64), OrbitError> {
+    ) -> Result<SeatCompletedGrant, OrbitError> {
         let rt = self.0;
         rt.stored().ensure_coordination_task_write_permitted()?;
         if !self.workspace_is_owned(&seat.seat)? {
@@ -573,7 +562,11 @@ impl ResidentSeats<'_> {
             return Err(error);
         }
         let grant = DefaultRightsGrant(rt).grant(&task.id)?;
-        Ok((task.id, grant.authority.rights, grant.authority.revision))
+        Ok(SeatCompletedGrant {
+            task_id: task.id,
+            rights: grant.authority.rights,
+            authority_revision: grant.authority.revision,
+        })
     }
 
     fn record_keeper_open_audit(

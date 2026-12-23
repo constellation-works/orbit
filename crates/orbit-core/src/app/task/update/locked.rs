@@ -77,6 +77,13 @@ pub(super) fn update_task_applied(
         StatusAuthority::Lifecycle | StatusAuthority::Forced
     ) && !context.system_writer;
     let discarded = params.discard_candidate;
+    // A manual delivery link reads the forge before the task lock.
+    let manual_delivery = (params.manual_delivery.as_ref())
+        .map(|bind| {
+            task::ensure_link_update_keeps_its_terms(id, &params)?;
+            task::observe_manual_delivery(rt, id, bind)
+        })
+        .transpose()?;
     let mut provenance = task::current_task_write_provenance().unwrap_or_default();
     if provenance.actor.is_none() {
         let actor = match context.calling_run_id.as_deref() {
@@ -108,11 +115,11 @@ pub(super) fn update_task_applied(
         task::with_task_write_provenance(provenance, || {
             if operator_comment {
                 task::with_task_comment_write_locked(rt.stored(), id, || {
-                    update_task_locked(rt, id, params, context)
+                    update_task_locked(rt, id, params, context, manual_delivery)
                 })
             } else {
                 task::with_task_write_locked(rt.stored(), id, || {
-                    update_task_locked(rt, id, params, context)
+                    update_task_locked(rt, id, params, context, manual_delivery)
                 })
             }
         })
@@ -242,6 +249,7 @@ pub(super) fn update_task_locked(
     id: &str,
     mut params: TaskUpdateParams,
     context: TaskUpdateContext,
+    manual_delivery: Option<task::ObservedManualDelivery>,
 ) -> Result<LockedTaskUpdate, OrbitError> {
     let TaskUpdateContext {
         status_note,
@@ -614,6 +622,19 @@ pub(super) fn update_task_locked(
         )?
     {
         append_history.push(result);
+    }
+    if let Some(observed) = &manual_delivery {
+        append_history.extend(task::manual_delivery_link_entry(
+            rt,
+            &task,
+            observed,
+            requested_status.unwrap_or(task.status),
+            if system_writer {
+                SYSTEM_ACTOR_LABEL
+            } else {
+                &effective_label
+            },
+        )?);
     }
     if let Some(history) = crew_redraw_history {
         append_history.push(history);

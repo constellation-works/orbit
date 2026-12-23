@@ -8,6 +8,8 @@
 // Integration fixtures unwrap setup invariants.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+orbit_common::isolate_test_process!();
+
 #[path = "../support/bound_server.rs"]
 mod bound_server;
 #[path = "../support/child_guard.rs"]
@@ -19,6 +21,7 @@ mod fixture_crew;
 #[path = "../support/generation_fixture.rs"]
 mod generation_fixture;
 mod generation_participation;
+mod generation_pin;
 #[path = "../support/git_repo.rs"]
 mod git_repo;
 #[cfg(unix)]

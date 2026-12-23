@@ -17,6 +17,10 @@ const KNOWN_BUCKET_IDS: &[&str] = &[
     "gemini-argon-wtu-weekly",
 ];
 
+/// The model families that draw on Antigravity's shared third-party quota
+/// pool (`3p-*`), apart from Gemini's.
+pub const ANTIGRAVITY_THIRD_PARTY_FAMILIES: [&str; 2] = ["claude", "gpt"];
+
 /// Model scopes of the shared "Gemini Models" group when the reading gives
 /// Argon its own bucket. agy 1.5.13's `/usage` group description lists Gemini 4
 /// Neon, Carbon, Hydrogen, Orchestrator (Neon) and Gemini 3.8 Flash in it, and
@@ -141,8 +145,8 @@ fn reading(bucket: &Value, separate_argon: bool) -> Option<Reading<'_>> {
             },
             300,
         ),
-        ("3p-weekly", "weekly") => (&["claude", "gpt"], 10080),
-        ("3p-5h", "5h") => (&["claude", "gpt"], 300),
+        ("3p-weekly", "weekly") => (&ANTIGRAVITY_THIRD_PARTY_FAMILIES, 10080),
+        ("3p-5h", "5h") => (&ANTIGRAVITY_THIRD_PARTY_FAMILIES, 300),
         ("gemini-argon-wtu-weekly", "weekly") => (&["argon"], 10080),
         _ => return None,
     };

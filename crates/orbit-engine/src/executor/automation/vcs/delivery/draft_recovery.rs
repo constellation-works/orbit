@@ -11,7 +11,7 @@ use serde_json::json;
 
 use super::body;
 use crate::context::{HostEnvironment, PrConfig, RunLifecycle, TaskAutomationUpdate};
-use crate::executor::automation::vcs::handoff::HandoffContext;
+use crate::executor::automation::vcs::commit::handoff::HandoffContext;
 use crate::executor::automation::vcs::pr::answer::PullRequestStatus;
 use crate::executor::automation::vcs::pr::{Publication, prepare_publication, publish, read_view};
 

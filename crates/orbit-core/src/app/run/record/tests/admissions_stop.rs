@@ -146,17 +146,18 @@ fn admissions_stop_initialization_refuses_concurrent_terminalization() {
                     .state,
                 terminal
             );
-            let state = app::run::read_run_state(runtime.stored(), &run.run_id)
-                .unwrap()
-                .unwrap();
+            let state = app::run::read_run_state(runtime.stored(), &run.run_id).unwrap();
+            let Some(mut checkpoint) = checkpoint else {
+                assert_eq!(state, None, "a refused control stores nothing");
+                continue;
+            };
+            let state = state.expect("the worker's checkpoint survives the refusal");
             assert!(
                 !state.admissions_stopped(),
                 "a terminal drain must receive no new control"
             );
-            if let Some(mut checkpoint) = checkpoint {
-                checkpoint.compact_for_terminal(terminal);
-                assert_worker_checkpoint_preserved(&state, &checkpoint);
-            }
+            checkpoint.compact_for_terminal(terminal);
+            assert_worker_checkpoint_preserved(&state, &checkpoint);
         }
     }
 }

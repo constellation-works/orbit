@@ -13,17 +13,15 @@ use serde_json::{Value, json};
 use std::path::Path;
 use std::time::Duration;
 
+use crate::context::retry_wait::fixed_wait;
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, TaskAutomationUpdate};
 use crate::executor::automation::vcs::candidate::publication_admission;
-use crate::executor::automation::vcs::git::git_output;
-use crate::executor::automation::vcs::handoff::HandoffContext;
+use crate::executor::automation::vcs::commit::handoff::HandoffContext;
+use crate::executor::automation::vcs::git::{exact_remote_ref_sha, git_output, remote_ref_output};
 use crate::executor::automation::vcs::operations;
 use crate::executor::automation::vcs::pr::answer::read_pr_status;
 use crate::executor::automation::vcs::pr::identity;
 use crate::executor::automation::vcs::pr::identity::mismatches;
-use crate::executor::automation::vcs::remote_probe::{
-    exact_remote_ref_sha, fixed_wait, remote_ref_output,
-};
 
 const OBSERVED: &str = "source_repair_publication_observed";
 

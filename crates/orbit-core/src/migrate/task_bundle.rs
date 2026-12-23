@@ -92,7 +92,11 @@ pub fn export_tasks(
     selection: ExportSelection,
     out_path: &Path,
 ) -> Result<ExportOutcome, OrbitError> {
-    let registry = open_task_registry(rt)?;
+    // Export only reads the registry, so it works on a read-only root. A
+    // registry that cannot be opened that way (missing, or needing a writable
+    // migration) takes the ordinary writable open.
+    let registry = TaskRegistryStore::open_read_only(&task_registry_path(&rt.global_root()))
+        .or_else(|_| open_task_registry(rt))?;
     let workspace_id = resolve_migration_workspace(rt, workspace_id)?;
     store_task::export_tasks(&registry, &workspace_id, selection, out_path, Utc::now())
 }
@@ -177,8 +181,11 @@ pub fn unindexed_task_bundle_count(rt: &Stored) -> Result<usize, OrbitError> {
 /// writer holds is named in [`RelationAudit::skipped`], not audited.
 ///
 /// Observational: the registry is opened read-only, so auditing never
-/// creates, hardens or migrates it. A missing or older registry is an
-/// error naming the setup it needs.
+/// creates, hardens or migrates it. A missing registry is an error naming
+/// the setup it needs, and so is one `TaskRegistryStore::open_read_only`
+/// refuses: a pre-ledger registry that lacks the task action keys or has an
+/// unrecognized shape, or a newer one its compatibility record refuses. An
+/// older ledgered registry is read as it stands.
 pub fn audit_dangling_relations(
     rt: &Base,
     workspace_id: Option<&str>,

@@ -35,6 +35,7 @@ struct ToolsetFilteredHost {
     inner: Arc<dyn McpHost>,
     selection: McpToolsetSelection,
     surface: Mutex<Option<Arc<FilteredSurface>>>,
+    take_audit_warning: fn() -> Option<String>,
 }
 
 impl ToolsetFilteredHost {
@@ -178,6 +179,20 @@ impl McpHost for ToolsetFilteredHost {
         self.inner.call_tool(name, input, session_context)
     }
 
+    fn call_tool_with_audit_warning(
+        &self,
+        name: &str,
+        input: Value,
+        context: ToolSessionContext,
+    ) -> Result<(Value, Option<String>), OrbitError> {
+        // Bracket the whole call on its blocking thread. An inner host may
+        // sit behind a claimed-owner bridge or a local federated route.
+        let _ = (self.take_audit_warning)();
+        let result = self.call_tool(name, input, context);
+        let warning = (self.take_audit_warning)();
+        result.map(|value| (value, warning))
+    }
+
     fn call_internal_drain(
         &self,
         name: &str,
@@ -238,10 +253,21 @@ pub fn with_mcp_toolsets(
     inner: Arc<dyn McpHost>,
     selection: McpToolsetSelection,
 ) -> Arc<dyn McpHost> {
+    with_mcp_toolsets_and_audit(inner, selection, || None)
+}
+
+/// Serve the selected tools and collect the local dispatch's audit warning
+/// on the worker that ran the call. The reader takes and clears the warning.
+pub fn with_mcp_toolsets_and_audit(
+    inner: Arc<dyn McpHost>,
+    selection: McpToolsetSelection,
+    take_audit_warning: fn() -> Option<String>,
+) -> Arc<dyn McpHost> {
     Arc::new(ToolsetFilteredHost {
         inner,
         selection,
         surface: Mutex::new(None),
+        take_audit_warning,
     })
 }
 

@@ -65,7 +65,8 @@ pub(super) fn emit_denied_ancestor_pins(
     out: &mut String,
 ) -> Result<(), OrbitError> {
     let writable = writable_rule_anchors(rules)?;
-    let scratch_roots: Vec<PathBuf> = scratch_roots
+    // A set, since two spellings of one scratch root resolve to one directory.
+    let scratch_roots: std::collections::BTreeSet<PathBuf> = scratch_roots
         .iter()
         .map(|root| crate::path_identity::physical_with_missing_tail(Path::new(root)))
         .collect();
@@ -105,13 +106,14 @@ pub(super) fn emit_denied_ancestor_pins(
         };
         // Only matches under a writable directory can be moved, so search the
         // glob's root when it is writable and otherwise only the positive
-        // `modify` roots beneath it. Host scratch beneath it is not searched.
-        let search_roots: Vec<PathBuf> = if is_writable(&root) {
-            vec![root.clone()]
+        // `modify` roots and the host scratch roots at or beneath it.
+        let search_roots: std::collections::BTreeSet<PathBuf> = if is_writable(&root) {
+            std::iter::once(root.clone()).collect()
         } else {
             writable
                 .iter()
                 .map(|(writable_root, _)| writable_root)
+                .chain(&scratch_roots)
                 .filter(|writable_root| writable_root.starts_with(&root))
                 .cloned()
                 .collect()
@@ -320,12 +322,45 @@ pub fn append_macos_network_access(profile: &mut String, access: MacosNetworkAcc
 /// last-match-wins the denial is final: no earlier `modify` grant, runtime
 /// re-allow or provider carve-out reaches back into these trees. Each path is
 /// resolved physically first, because Seatbelt matches the kernel's
-/// `/private/var` path even when a caller supplied `/var`.
+/// `/private/var` path even when a caller supplied `/var`. The existing
+/// directories above each tree are pinned first (see `emit_mask_pins`).
 pub fn append_macos_subpath_mask(profile: &mut String, subpaths: &[PathBuf]) {
-    for path in subpaths {
-        let physical = crate::path_identity::physical_with_missing_tail(path);
-        emit_subpath_mask(&physical.display().to_string(), profile);
+    let masked = physical_paths(subpaths);
+    emit_mask_pins(masked.iter().map(PathBuf::as_path), profile);
+    for path in &masked {
+        emit_subpath_mask(&path.display().to_string(), profile);
     }
+}
+
+fn physical_paths(paths: &[PathBuf]) -> Vec<PathBuf> {
+    paths
+        .iter()
+        .map(|path| crate::path_identity::physical_with_missing_tail(path))
+        .collect()
+}
+
+/// Deny writes to each existing directory above a masked path, so the path
+/// keeps the name its mask is written for.
+///
+/// A mask is not told what the profile it joins grants, so every ancestor is
+/// pinned, writable or not: the clause changes nothing for one that no rule
+/// grants. The host scratch roots and what is above them are left out, since
+/// they sit in directories no profile grants. The clause covers the directory
+/// entry itself, and names beneath it keep the answer of their own rules.
+pub(super) fn emit_mask_pins<'a>(masked: impl Iterator<Item = &'a Path>, out: &mut String) {
+    let mut pins = std::collections::BTreeSet::new();
+    for path in masked {
+        collect_existing_ancestor_pins(
+            path.ancestors().skip(1),
+            |entry| {
+                !HOST_SCRATCH_WRITE_ROOTS
+                    .iter()
+                    .any(|scratch| Path::new(scratch).starts_with(entry))
+            },
+            &mut pins,
+        );
+    }
+    emit_literal_write_denies(pins, out);
 }
 
 /// Deny every read and write of exactly the files in `files` in a compiled
@@ -334,13 +369,14 @@ pub fn append_macos_subpath_mask(profile: &mut String, subpaths: &[PathBuf]) {
 /// The single-file counterpart of [`append_macos_subpath_mask`], appended
 /// last for the same reason. A file that does not exist yet is denied all the
 /// same, so one created during the run stays hidden. Each path is resolved
-/// physically first, as for the subpath mask.
+/// physically first and what holds it is pinned, as for the subpath mask.
 pub fn append_macos_file_mask(profile: &mut String, files: &[PathBuf]) {
-    for path in files {
-        let physical = crate::path_identity::physical_with_missing_tail(path);
+    let masked = physical_paths(files);
+    emit_mask_pins(masked.iter().map(PathBuf::as_path), profile);
+    for path in &masked {
         profile.push_str(&format!(
             "(deny file-read* file-write* (literal \"{}\"))\n",
-            sbpl_filter::sbpl_escape(&physical.display().to_string())
+            sbpl_filter::sbpl_escape(&path.display().to_string())
         ));
     }
 }

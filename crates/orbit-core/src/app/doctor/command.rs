@@ -27,7 +27,7 @@ pub(crate) const WORKSPACE_PROBES: &[DoctorProbe] = &[
         super::retired_config::doctor_check_retired_scripts(probe.runtime.base())
     }),
     DoctorProbe::one("database", |probe| {
-        doctor_check_database(probe.runtime.base(), probe.deep)
+        doctor_check_database(probe.runtime.base(), probe.deep, probe.host)
     }),
     DoctorProbe::one("disk-space", |probe| {
         doctor_check_disk_space(probe.runtime.base())
@@ -53,6 +53,9 @@ pub(crate) const WORKSPACE_PROBES: &[DoctorProbe] = &[
     }),
     DoctorProbe::one("task-reservations", |probe| {
         doctor_check_task_reservations(probe.runtime.stored())
+    }),
+    DoctorProbe::one("audit-reservations", |probe| {
+        super::audit_reservation::doctor_check_audit_reservations(probe.runtime.stored())
     }),
     DoctorProbe::one("task-relations", |probe| {
         doctor_check_task_relations(probe.runtime.base())

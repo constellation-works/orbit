@@ -116,33 +116,19 @@ impl JobRuns {
         params: &JobRunStepParams,
         held_cause: Option<orbit_types::workflow::HeldStepCause>,
     ) -> Result<bool, OrbitError> {
-        self.store.write(|tx| {
-            let runs = tx.job_run();
-            if !runs.exists(&self.workspace_id, run_id)? {
-                return Ok(false);
-            }
-            params.state.validate_step_state()?;
-            let step = JobRunStep {
-                held_cause,
-                lock_wait_ms: params.lock_wait_ms,
-                step_index: params.step_index as u32,
-                target_type: params.target_type,
-                target_id: params.target_id.clone(),
-                started_at: Some(params.started_at),
-                finished_at: Some(params.finished_at),
-                duration_ms: params.duration_ms,
-                exit_code: params.exit_code,
-                agent_response_json: params.agent_response_json.clone(),
-                state: params.state,
-                error_code: params.error_code.clone(),
-                // The store's `error_code` column is the typed code's
-                // storage; parse it into its typed form at this boundary.
-                failure_code: params.error_code.as_deref().map(StepFailureCode::parse),
-                error_message: params.error_message.as_deref().map(redact_all),
-            };
-            runs.put_step(&self.workspace_id, run_id, &step)?;
-            Ok(true)
-        })
+        self.record_step(run_id, params, held_cause, false)
+    }
+
+    /// [`Self::complete_job_run_step_with_cause`] only while the run has not
+    /// ended, checked in the same transaction. `false` when it has, so a late
+    /// worker adds no step to a run another writer finished.
+    pub fn complete_live_job_run_step(
+        &self,
+        run_id: &str,
+        params: &JobRunStepParams,
+        held_cause: Option<orbit_types::workflow::HeldStepCause>,
+    ) -> Result<bool, OrbitError> {
+        self.record_step(run_id, params, held_cause, true)
     }
 
     /// Record the run's resolved crew and, for a bound run, stamp that crew
@@ -331,6 +317,45 @@ impl JobRuns {
                 .ok_or_else(|| OrbitError::not_found(NotFoundKind::JobRun, run_id.to_string()))?;
             runs.delete(&self.workspace_id, run_id)?;
             Ok(run.job_id)
+        })
+    }
+
+    fn record_step(
+        &self,
+        run_id: &str,
+        params: &JobRunStepParams,
+        held_cause: Option<orbit_types::workflow::HeldStepCause>,
+        live_only: bool,
+    ) -> Result<bool, OrbitError> {
+        self.store.write(|tx| {
+            let runs = tx.job_run();
+            let Some(state) = runs.get_state(&self.workspace_id, run_id)? else {
+                return Ok(false);
+            };
+            if live_only && state.is_terminal() {
+                return Ok(false);
+            }
+            params.state.validate_step_state()?;
+            let step = JobRunStep {
+                held_cause,
+                lock_wait_ms: params.lock_wait_ms,
+                step_index: params.step_index as u32,
+                target_type: params.target_type,
+                target_id: params.target_id.clone(),
+                started_at: Some(params.started_at),
+                finished_at: Some(params.finished_at),
+                duration_ms: params.duration_ms,
+                exit_code: params.exit_code,
+                agent_response_json: params.agent_response_json.clone(),
+                state: params.state,
+                error_code: params.error_code.clone(),
+                // The store's `error_code` column is the typed code's
+                // storage; parse it into its typed form at this boundary.
+                failure_code: params.error_code.as_deref().map(StepFailureCode::parse),
+                error_message: params.error_message.as_deref().map(redact_all),
+            };
+            runs.put_step(&self.workspace_id, run_id, &step)?;
+            Ok(true)
         })
     }
 }

@@ -1,13 +1,15 @@
 //! Completion contracts, invocation telemetry and output projection.
 
 use orbit_agent::{
-    ParsedStdout, assign_recorded_tool_calls, latest_assistant_message,
-    muse_terminal_rejects_model, normalize_cli_stdout, project_cli_response,
-    provider_long_prompt_requests,
+    ParsedStdout, antigravity_terminal_error_diagnostic, antigravity_terminal_rejects_model,
+    assign_recorded_tool_calls, latest_assistant_message, muse_terminal_rejects_model,
+    normalize_cli_stdout, project_cli_response, provider_long_prompt_requests,
 };
 use orbit_common::security::redaction::redact_all_json;
 use orbit_types::workflow::activity_job::Provider;
-use orbit_types::workflow::{MUSE_MODEL_ACCESS_OUTPUT_KEY, MuseModelAccess};
+use orbit_types::workflow::{
+    LEGACY_MUSE_MODEL_ACCESS_OUTPUT_KEY, PROVIDER_MODEL_ACCESS_OUTPUT_KEY, ProviderModelAccess,
+};
 use serde_json::Value;
 
 use super::ProviderExit;
@@ -34,7 +36,9 @@ use crate::context::{HostEnvironment, Recovery, ReviewGate, RunLifecycle};
 /// so a new Orbit key cannot be offered as the agent's answer.
 const ORBIT_OWNED_STEP_OUTPUT_KEYS: &[&str] = &[
     DECLARED_FAILURE_EVIDENCE_KEY,
-    MUSE_MODEL_ACCESS_OUTPUT_KEY,
+    PROVIDER_MODEL_ACCESS_OUTPUT_KEY,
+    // Still read from older records, so an agent must not write it.
+    LEGACY_MUSE_MODEL_ACCESS_OUTPUT_KEY,
     "build_budget_waits",
     "timed_out",
     "stalled",
@@ -140,6 +144,26 @@ fn insert_orbit_owned_output(
         "step-output key `{key}` is written without being reserved"
     );
     output.insert(key.to_string(), value);
+}
+
+/// The provider's own terminal error when it refuses `model`, the model this
+/// run invoked. A successful terminal never does, whatever its answer quotes.
+fn model_refusal_diagnostic(
+    provider: Provider,
+    terminal: &ProviderTerminal,
+    protocol_bytes: &[u8],
+    model: &str,
+) -> Option<String> {
+    match provider {
+        Provider::Muse => terminal
+            .muse_failure
+            .clone()
+            .filter(|_| muse_terminal_rejects_model(protocol_bytes, model)),
+        Provider::Antigravity => antigravity_terminal_rejects_model(protocol_bytes, model)
+            .then(|| antigravity_terminal_error_diagnostic(provider, protocol_bytes))
+            .flatten(),
+        _ => None,
+    }
 }
 
 /// Decide the step outcome from the provider's exit and its stdout envelope,
@@ -266,14 +290,14 @@ where
         redaction,
     );
     let terminal = ProviderTerminal::read(&provider, provider_enum, &stdout, redaction);
-    let muse_model_refused = terminal.muse_failure.is_some()
-        && !timed_out
-        && !stalled
-        && sandbox_write_diagnostic.is_none()
-        && model
-            .as_deref()
-            .is_some_and(|model| muse_terminal_rejects_model(stdout.protocol_bytes(), model));
-    let success = decision::succeeded(spec, exit_success, &terminal, &envelope);
+    let model_refusal = model
+        .as_deref()
+        .filter(|_| !timed_out && !stalled && sandbox_write_diagnostic.is_none())
+        .and_then(|model| {
+            model_refusal_diagnostic(provider_enum, &terminal, stdout.protocol_bytes(), model)
+        });
+    let model_refused = model_refusal.is_some();
+    let success = !model_refused && decision::succeeded(spec, exit_success, &terminal, &envelope);
     let continuation_request =
         decision::continuation_request(spec, exit_success, &terminal, &envelope);
     let response_correction_request = decision::response_correction_request(
@@ -393,7 +417,7 @@ where
         timeout_seconds,
         duration,
         terminal: &terminal,
-        muse_model_refused,
+        model_refusal: model_refusal.as_deref(),
         sandbox_write_diagnostic: &sandbox_write_diagnostic,
         print_timeout,
         envelope: &envelope,
@@ -451,19 +475,20 @@ where
     } else {
         Value::Null
     };
-    if provider_enum == Provider::Muse
+    if ProviderModelAccess::is_reported_by(provider_enum)
         && let Some(model) = &model
-        && (muse_model_refused || (success && envelope.response_valid))
+        && (model_refused || (success && envelope.response_valid))
     {
         insert_orbit_owned_output(
             &mut output,
-            MUSE_MODEL_ACCESS_OUTPUT_KEY,
-            serde_json::json!(MuseModelAccess {
+            PROVIDER_MODEL_ACCESS_OUTPUT_KEY,
+            serde_json::json!(ProviderModelAccess {
+                provider: provider_enum,
                 model: model.clone(),
                 crew_account: spec.crew_account.clone(),
                 started_at,
                 finished_at,
-                refused: muse_model_refused,
+                refused: model_refused,
             }),
         );
     }

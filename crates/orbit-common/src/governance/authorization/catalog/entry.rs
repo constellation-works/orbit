@@ -7,6 +7,12 @@ use std::collections::BTreeSet;
 /// tool chokepoint checks it beside the write's own row.
 pub const TASK_GRANT_TOOLS_OPERATION_ID: &str = "orbit.task.grant_tools";
 
+/// The governed operation an `orbit.task.update` whose input links a manually
+/// opened pull request (`delivery_pr` and `delivery_head`)
+/// additionally requires. It names no tool; the tool chokepoint checks it
+/// beside the write's own row and the handler records the decision.
+pub const TASK_LINK_DELIVERY_OPERATION_ID: &str = "orbit.task.link_delivery";
+
 /// The resident authority operation. An unidentified local CLI caller reaches
 /// it as an agent, so its widening becomes a request the human answers.
 pub const RESIDENT_GRANT_OPERATION_ID: &str = "orbit.resident.grant";

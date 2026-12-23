@@ -64,7 +64,7 @@ use crate::unit::authority_ledger::{
 use crate::unit::store_opener::StoreOpener;
 
 /// Record of the authority protecting a workspace, relative to its `.orbit`.
-const AUTHORITY_RECORD: &str = "state/generation-authority.json";
+pub(crate) const AUTHORITY_RECORD: &str = "state/generation-authority.json";
 
 /// Lock serializing record and ledger writes with the layout upgrades they
 /// authorize, relative to the workspace `.orbit`.
@@ -193,7 +193,7 @@ pub(crate) fn verify_workspace_layout_authority(
     shared_root: &Path,
     opener: StoreOpener,
 ) -> Result<(), OrbitError> {
-    verify_installed_binary_keeps_state(env, global_root, shared_root, opener)?;
+    verify_installed_binary_keeps_state(env, global_root, Some(shared_root), opener)?;
     layout_authority_standing(&authority_root(global_root)?, shared_root).map(|_| ())
 }
 
@@ -209,7 +209,7 @@ pub(crate) fn admit_workspace_layout_authority(
 ) -> Result<LayoutAuthorityAdmission, OrbitError> {
     // A build that is not the installed orbit may not migrate past it, even
     // under the authority protecting the workspace [ORB-20262].
-    verify_installed_binary_keeps_state(env, global_root, shared_root, opener)?;
+    verify_installed_binary_keeps_state(env, global_root, Some(shared_root), opener)?;
     let process = authority_root(global_root)?;
     let standing = layout_authority_standing(&process, shared_root)?;
     let pending = match standing {

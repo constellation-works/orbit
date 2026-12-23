@@ -27,6 +27,9 @@ pub fn audit_event_stats(
     let durations = audit.durations(since.as_ref(), tool.as_deref())?;
 
     let p95_duration_ms = compute_p95(&durations);
+    let caller_reports = snapshot
+        .caller_report()
+        .count(since.as_ref(), tool.as_deref())?;
 
     Ok(AuditStats {
         total,
@@ -36,6 +39,7 @@ pub fn audit_event_stats(
         avg_duration_ms,
         p95_duration_ms,
         max_duration_ms,
+        caller_reports,
     })
 }
 
@@ -78,6 +82,7 @@ pub fn audit_denials_by_operation(
         "orbit.workspace.claim.release",
         "orbit.drain.claim.settle",
         "orbit.drain.claim.effort",
+        "orbit.drain.claim.observe",
     ];
     rt.stores()
         .host_store()

@@ -5,8 +5,8 @@ use std::path::Path;
 
 use super::support::{api, unreadable};
 use crate::context::VcsEnvironment;
-use crate::executor::automation::vcs::completion_deadline::Deadline;
 use crate::executor::automation::vcs::operations::MAX_WORKFLOW_SOURCE_BYTES;
+use crate::executor::automation::vcs::operations::completion_deadline::Deadline;
 use crate::executor::automation::vcs::operations::input::{number, same, text};
 
 pub(in crate::executor::automation::vcs::operations) fn workflow(

@@ -10,7 +10,7 @@ doc_role: design
 type: design
 summary: Shipped review contract (before_pr deprecated but honoured; off/before_landing recommended) with captured policy, exact-head enforcement, lineage budgets and delivery coverage; the selective before-landing rules that shipped default off were removed.
 tags: [review-gate, review-policy, automation, delivery, operations]
-paths: ["crates/orbit-config/src/operation/**", "crates/orbit-core/src/app/review/**", "crates/orbit-core/src/app/automation/after_landing.rs", "crates/orbit-store/src/repository/review/**", "crates/orbit-automation/src/review/**", "crates/orbit-engine/src/executor/automation/vcs/review_gate.rs", "crates/orbit-engine/src/executor/automation/vcs/review/**", "crates/orbit-store/src/task/artifacts.rs", "crates/orbit-store/src/claim/lifecycle/**", "crates/orbit-config/src/completion_hold.rs", "crates/orbit-engine/src/executor/automation/vcs/completion_hold.rs"]
+paths: ["crates/orbit-config/src/operation/**", "crates/orbit-core/src/app/review/**", "crates/orbit-core/src/app/automation/after_landing.rs", "crates/orbit-store/src/repository/review/**", "crates/orbit-automation/src/review/**", "crates/orbit-engine/src/executor/automation/vcs/review_gate.rs", "crates/orbit-engine/src/executor/automation/vcs/review/**", "crates/orbit-store/src/task/artifacts.rs", "crates/orbit-store/src/claim/lifecycle/**", "crates/orbit-config/src/completion_hold.rs", "crates/orbit-engine/src/executor/automation/vcs/delivery/completion_hold.rs"]
 related_features: [automation-triggers, activity-job, auditability]
 related_artifacts: [ORB-11333, ORB-11528, ORB-11545, ORB-13890, ORB-13896, ORB-13989, ORB-13992, ORB-14192, ORB-14849, ORB-20087, ORB-20099, ORB-22808, ORB-23322, ORB-34688, ORB-34907]
 ---
@@ -2009,7 +2009,7 @@ its `git_merge` step — the fast-forward is that route's merge, and
 worktree candidate, so a held candidate never reaches the base, the push or
 completion. An owner's landing of a claimed leaf under
 `workflow.distributed_completion = "done"` ([ORB-23365],
-`vcs/landing/record.rs::completion_hold_stop`) decides them against the
+`vcs/delivery/landing/record.rs::completion_hold_stop`) decides them against the
 accepted candidate: a pull request on its first still-unmerged observation,
 with the candidate's objects fetched from its source branch so
 `pull_request_changed_paths` can read the diff; a local candidate against
@@ -2036,11 +2036,12 @@ record projects the hold as `completion_hold` while the task is still in the
 review it was held in; `orbit task show` prints it as `Completion Hold:`, and
 the dashboard shows it under **Held for review** and in the task history.
 
-**Worked example.** Orbit's own workspace holds CI workflows, release and
-installer files, store migrations, sandbox and credential code, and `xhard`
-tasks; the rules are listed in
-[configuration reference](../../config/11-review.md#completionhold--keep-risky-completions-in-review).
-The on-call applies them to the owner's workspace config after this ships.
+**Worked example.** The [configuration reference](../../config/11-review.md#completionhold--keep-risky-completions-in-review)
+gives an example set of rules for a repository like Orbit's: CI workflows,
+release and installer files, store migrations, sandbox and credential code,
+and `xhard` tasks. It is an example to adapt, not a setting Orbit applies. The
+built-in default is no rules, and whether a workspace sets any is the
+operator's decision; `orbit config show` reports the rules a workspace has set.
 
 **Out of scope.** Approval tiers, a model-based risk classifier, and automatic
 tightening on revert rate (a possible follow-up once escaped-regression data is

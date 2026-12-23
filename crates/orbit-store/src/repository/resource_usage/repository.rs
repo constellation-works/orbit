@@ -1,7 +1,8 @@
 //! Concrete repositories for per-minute run and host resource history
 //! (`run_resource_minutes`, `host_resource_minutes`), admission pass forecasts
-//! (`admission_forecasts`) and watchdog breach evidence
-//! (`worker_resource_limits`).
+//! (`admission_forecasts`), watchdog breach evidence
+//! (`worker_resource_limits`) and runs stalled on their own memory limit
+//! (`run_memory_pressure`).
 //!
 //! Reached only through [`Snapshot::resource_usage`] / [`Tx::resource_usage`]
 //! and [`Snapshot::worker_resource_limit`] / [`Tx::worker_resource_limit`].
@@ -20,7 +21,8 @@ use crate::contract::{
     AdmissionForecastPoint, AdmissionForecastRecord, CPU_ACCOUNTING_LINUX, CPU_ACCOUNTING_MACOS,
     CPU_ACCOUNTING_MACOS_TREE_ONLY, DeliveryRunInterval, DeliveryRunResources,
     DeliveryRunsFreshness, DeliveryRunsLoad, HostResourceMinute, ResourceHistoryKeep,
-    ResourceMinutesTable, ResourceRetentionRow, RunResourceMinute, WorkerResourceLimitEvidence,
+    ResourceMinutesTable, ResourceRetentionRow, RunMemoryPressure, RunResourceMinute,
+    WorkerResourceLimitEvidence,
 };
 use crate::driver::sqlite::codec::{
     RUN_MINUTE_COLUMNS, host_minutes, run_minute_from_row, stamp, unsigned,
@@ -519,6 +521,112 @@ impl<Access> WorkerResourceLimitRepository<'_, Access> {
             params![workspace_id, run_id],
             |row| decode(0, &row.get::<_, String>(0)?),
         ).optional().map_err(sqlite_store_error)
+    }
+}
+
+/// Concrete repository of runs stalled on their own memory limit, scoped to a
+/// [`Snapshot`] (read-only) or a [`Tx`] (read-write).
+pub struct RunMemoryPressureRepository<'a, Access> {
+    conn: &'a Connection,
+    _access: PhantomData<&'a Access>,
+}
+
+impl<'a, 's> RunMemoryPressureRepository<'a, Snapshot<'s>> {
+    pub(crate) fn for_snapshot(snapshot: &'a Snapshot<'s>) -> Self {
+        Self {
+            conn: snapshot.connection(),
+            _access: PhantomData,
+        }
+    }
+}
+
+impl<'a, 'tx> RunMemoryPressureRepository<'a, Tx<'tx>> {
+    pub(crate) fn for_tx(tx: &'a Tx<'tx>) -> Self {
+        Self {
+            conn: tx.connection(),
+            _access: PhantomData,
+        }
+    }
+
+    /// Record the run's stall as its worker observed it at `observed_at`, or
+    /// that it has none.
+    pub fn observe(
+        &self,
+        workspace_id: &str,
+        run_id: &str,
+        stalled_since: Option<DateTime<Utc>>,
+        observed_at: DateTime<Utc>,
+    ) -> Result<(), OrbitError> {
+        self.conn
+            .execute(
+                "INSERT INTO run_memory_pressure
+                     (workspace_id, run_id, stalled_since, observed_at)
+                 VALUES (?1, ?2, ?3, ?4) ON CONFLICT (workspace_id, run_id)
+                 DO UPDATE SET stalled_since = excluded.stalled_since,
+                               observed_at = excluded.observed_at",
+                params![
+                    workspace_id,
+                    run_id,
+                    stalled_since.map(stamp),
+                    stamp(observed_at)
+                ],
+            )
+            .map(|_| ())
+            .map_err(sqlite_store_error)
+    }
+
+    /// Record an attempt to report the run to its claim's owner. `accepted`
+    /// is whether the accepted report named a stall, absent when the owner
+    /// did not accept it.
+    pub fn record_report(
+        &self,
+        workspace_id: &str,
+        run_id: &str,
+        attempted_at: DateTime<Utc>,
+        accepted: Option<bool>,
+    ) -> Result<(), OrbitError> {
+        self.conn
+            .execute(
+                "INSERT INTO run_memory_pressure
+                     (workspace_id, run_id, report_attempted_at, reported_stall)
+                 VALUES (?1, ?2, ?3, COALESCE(?4, 0)) ON CONFLICT (workspace_id, run_id)
+                 DO UPDATE SET report_attempted_at = excluded.report_attempted_at,
+                               reported_stall = COALESCE(?4, reported_stall)",
+                params![workspace_id, run_id, stamp(attempted_at), accepted],
+            )
+            .map(|_| ())
+            .map_err(sqlite_store_error)
+    }
+}
+
+impl<Access> RunMemoryPressureRepository<'_, Access> {
+    /// One run's record, or `None` when it never stalled nor was reported.
+    pub fn get(
+        &self,
+        workspace_id: &str,
+        run_id: &str,
+    ) -> Result<Option<RunMemoryPressure>, OrbitError> {
+        self.conn
+            .query_row(
+                "SELECT stalled_since, observed_at, report_attempted_at, reported_stall
+                 FROM run_memory_pressure WHERE workspace_id = ?1 AND run_id = ?2",
+                params![workspace_id, run_id],
+                |row| {
+                    let at = |column: usize| {
+                        row.get::<_, Option<String>>(column)?
+                            .map(|text| crate::parse_timestamp_column(&text, column))
+                            .transpose()
+                    };
+                    Ok(RunMemoryPressure {
+                        stalled_since: at(0)?,
+                        observed_at: at(1)?,
+                        report_attempted_at: at(2)?,
+                        reported_stall: row.get(3)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(sqlite_store_error)
     }
 }
 

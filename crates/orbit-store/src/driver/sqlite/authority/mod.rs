@@ -6,7 +6,10 @@ pub mod schema;
 
 use orbit_common::OrbitError;
 use rusqlite::{Connection, OpenFlags};
+use std::panic::Location;
 use std::path::Path;
+
+use crate::driver::sqlite::commit_step::{self, AUTHORITY_COMMIT_STEP};
 
 /// File name of the host-only recovery authority SQLite database.
 pub const FILE_NAME: &str = "authority.db";
@@ -65,16 +68,28 @@ impl AuthorityDb {
     }
 
     /// Run `body` in one `BEGIN IMMEDIATE` transaction, so a check and the
-    /// write it guards are atomic against every other host connection.
+    /// write it guards are atomic against every other host connection. When
+    /// a reserved tool call records steps on this thread and `body` changed a
+    /// row, the call's step is inserted in the same transaction, naming the
+    /// writer that called in.
+    #[track_caller]
     pub(crate) fn immediate<T>(
         &self,
         action: &str,
         body: impl FnOnce(&Connection) -> Result<T, OrbitError>,
     ) -> Result<T, OrbitError> {
+        let writer = Location::caller();
         self.connection
             .execute_batch("BEGIN IMMEDIATE")
             .map_err(|error| authority_error(action, error))?;
+        let changes_before = self.connection.total_changes();
         let outcome = body(&self.connection).and_then(|value| {
+            commit_step::record_store_step(
+                &self.connection,
+                changes_before,
+                AUTHORITY_COMMIT_STEP,
+                writer,
+            )?;
             self.connection
                 .execute_batch("COMMIT")
                 .map_err(|error| authority_error(action, error))

@@ -4,7 +4,6 @@
 //! `<role>@orbit.invalid` when unset, from
 //! [`orbit_types::workflow::orbit_identity_with_emails`].
 
-use orbit_common::OrbitError;
 use orbit_types::task::Task;
 use orbit_types::workflow::{
     CommitEmails, CommitRole, Trailer, TrailerKey, orbit_identity_with_emails,
@@ -12,7 +11,7 @@ use orbit_types::workflow::{
 use std::collections::BTreeSet;
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(super) struct GitAuthor {
+pub(in crate::executor::automation::vcs) struct GitAuthor {
     name: String,
     email: String,
 }
@@ -26,7 +25,7 @@ impl GitAuthor {
     }
 
     /// Orbit itself: every workflow commit's committer, and author fallback.
-    pub(super) fn orbit(emails: &CommitEmails) -> Self {
+    pub(in crate::executor::automation::vcs) fn orbit(emails: &CommitEmails) -> Self {
         role_author(CommitRole::Orbit, None, emails)
     }
 
@@ -50,21 +49,6 @@ impl GitAuthor {
     pub(super) fn co_author_trailer(&self) -> Trailer {
         Trailer::new(TrailerKey::CoAuthoredBy, self.spec())
     }
-}
-
-/// The process-scoped committer for one workflow Git write: `orbit` and the
-/// configured `commit.committer_email`, or `orbit@orbit.invalid` when unset.
-///
-/// Callers pass the pair as `GIT_COMMITTER_NAME` and `GIT_COMMITTER_EMAIL`
-/// on that command only. A rebase keeps the picked commit's author, so
-/// callers do not set `GIT_AUTHOR_*` and do not write repository Git identity.
-pub(crate) fn orbit_committer_identity(
-    emails: &CommitEmails,
-) -> Result<(String, String), OrbitError> {
-    emails
-        .validate()
-        .map_err(|error| OrbitError::InvalidInput(error.to_string()))?;
-    Ok(orbit_identity_with_emails(CommitRole::Orbit, None, emails))
 }
 
 /// The identity a role commits under, as `GitAuthor`.
@@ -134,7 +118,7 @@ pub(super) fn git_author_for_task(task: &Task, emails: &CommitEmails) -> Option<
 
 /// The author and co-authors of a commit delivering `tasks`: their one
 /// implementer, or Orbit with every distinct implementer as a co-author.
-pub(super) fn commit_author_for_tasks(
+pub(in crate::executor::automation::vcs) fn commit_author_for_tasks(
     tasks: &[Task],
     emails: &CommitEmails,
 ) -> (Option<GitAuthor>, Vec<GitAuthor>) {

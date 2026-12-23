@@ -1,12 +1,12 @@
 use orbit_common::OrbitError;
-use orbit_types::policy::{ResolvedFsProfile, WorkspaceWriteScope};
+use orbit_types::policy::{ResolvedFsProfile, WorkspaceWriteScope, render_glob_path};
 use regex::Regex;
 use std::collections::{BTreeMap, BTreeSet};
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-use super::write_grants::{compile_rule_regex, render_glob_path};
+use super::write_grants::compile_rule_regex;
 
 /// The existing paths each glob rule body matches, keyed by that body.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -296,7 +296,7 @@ pub(super) fn expand_each_rule<'a>(
             let mut canonical: Option<MatchTarget> = None;
             for (rule, regex, display_root) in &matchers {
                 if regex.is_match(&rendered)
-                    || regex.is_match(&render_glob_path(&display_root.join(relative)))
+                    || regex.is_match(&render_glob_path(&join_below(display_root, relative)))
                 {
                     let path = match &canonical {
                         Some(path) => path,
@@ -461,6 +461,16 @@ fn walk_children(root: &Path, out: &mut Vec<PathBuf>) -> Result<(), OrbitError> 
         }
     }
     Ok(())
+}
+
+/// `base` extended by `rest`. Joining an empty `rest` would add a trailing
+/// slash, which names a different path to a matcher and cannot name a file.
+pub(super) fn join_below(base: &Path, rest: &Path) -> PathBuf {
+    if rest.as_os_str().is_empty() {
+        base.to_path_buf()
+    } else {
+        base.join(rest)
+    }
 }
 
 pub(super) fn canonical_existing(path: &Path, label: &str) -> Result<PathBuf, OrbitError> {

@@ -60,6 +60,19 @@ fn closed_listing_is_bounded_filtered_and_summarised() {
     let id = |value: &Value| value["id"].as_str().unwrap().to_string();
     let (price_id, cache_id, train_id) = (id(&price), id(&cache), id(&train));
     assert_eq!(price["recommended"], "1", "{price}");
+    let worker = fx
+        .operator()
+        .map_host(|host| host.with_fixture_confinement(true));
+    let refusal = task::answer_decision_request_as_human(
+        &worker,
+        &price_id,
+        "1",
+        None,
+        "human:operator".into(),
+        None,
+    )
+    .expect_err("a confined caller must leave this question open");
+    assert!(refusal.to_string().contains("unconfined operator"));
     let operator = fx.operator();
     task::answer_decision_request_as_human(
         &operator,

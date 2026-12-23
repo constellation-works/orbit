@@ -855,25 +855,24 @@ fn ci_dependency_only_aggregate_folds_into_failed_sibling() {
     let b3 = format!(
         "orbit-dependency-evidence:{{\"dependencies\":[{{\"conclusion\":\"success\",\"job_name\":\"Test partition 2\"}}]}}\n{tail}"
     );
+    // Each row varies the aggregate's log and whether the failed sibling is
+    // present. The failed dependency in `df` is absent from the snapshot.
     let cases = [
-        ("own_error", own.as_str(), true, true, 2, 0),
-        ("non_failed_dep", &df, true, true, 2, 0),
-        ("malformed_json", &b1, false, true, 1, 0),
-        ("empty_deps", &b2, false, true, 1, 0),
-        ("success_dep", &b3, false, true, 1, 0),
+        ("own_error", own.as_str(), true, 2),
+        ("failed_dep_absent_from_snapshot", &df, true, 2),
+        ("malformed_json", &b1, false, 1),
+        ("empty_deps", &b2, false, 1),
+        ("success_dep", &b3, false, 1),
     ];
-    for (label, log, with_sib, sib_inv, filed_cnt, def_cnt) in cases {
+    for (label, log, with_sib, filed_cnt) in cases {
         let (_root, rt, c) = operator_fixture("");
         let mut runs = vec![named_failure(log, 0, &c[0], 4242, AGG_JOB, agg_step)];
         if with_sib {
-            runs.push(sib(&c[0], sib_inv));
+            runs.push(sib(&c[0], true));
         }
         let out = file(&rt, runs);
         assert_filed(&out, filed_cnt, label);
         assert_eq!(out["folded_count"], 0, "{label}: {out}");
-        if def_cnt > 0 {
-            assert_eq!(out["deferred_count"], def_cnt, "{label}: {out}");
-        }
     }
     {
         // A waiter whose named sibling is uninvestigated is held with it: with

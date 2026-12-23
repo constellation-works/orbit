@@ -11,8 +11,8 @@
 //!
 //! A nested sandbox apply refusal skips visibly, as in `macos_sandbox`.
 
-#![allow(missing_docs)]
-#![allow(clippy::expect_used, clippy::print_stdout, clippy::unwrap_used)]
+// The probe reports its verdicts on stdout for the parent test to read.
+#![allow(clippy::print_stdout)]
 #![cfg(target_os = "macos")]
 
 use orbit_exec::{

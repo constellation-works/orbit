@@ -2,6 +2,54 @@
 
 ## Unreleased
 
+## 0.62.0 - 2026-12-22
+
+Upgrade every machine that shares an Orbit store or workspace at the same time. 0.62.0 moves the store from schema 113 to 120 and the workspace layout from 12 to 13. Orbit 0.61.1 and older refuse to open them afterwards, and there is no way back without a backup. Let running agents finish, or stop them, before you upgrade. Afterwards, run `orbit migrate --confirm` in each workspace: `orbit audit list` and `orbit audit stats` fail with a database error until the store has moved.
+
+### Breaking
+
+- **Store schema 120**: path leases and the consensus lease are dropped from the store, and older binaries refuse it -> upgrade every host that shares a store together ([ORB-38956])
+- **Workspace layout 13**: task history records resumed cleanup in a form older binaries cannot read -> upgrade every host that shares a workspace together ([ORB-38232])
+- **Typed task history**: history gains typed entries that 0.61.1 and older cannot decode -> upgrade every reader first; Rust callers handle the new `TaskDecision` variants, including `Unknown` ([ORB-39473])
+- **Dashboard writes need enrolment**: a dashboard started without `--operator` no longer takes changes from a browser or script that is not enrolled -> enrol it with a ticket from `orbit web open` (GHSA-q559-2f23-3m8c)
+- **Commands inside an agent run**: `orbit` commands that change something, `orbit audit export`, `orbit task export` and `orbit run trace` are refused inside a sandboxed run -> use the tool call the error names, where there is one (GHSA-x4j2-c54h-v36q)
+- **Plugin tool calls**: a sandboxed plugin backend can no longer call `orbit.pipeline.wait` or another plugin's tools -> remove those calls from the plugin (GHSA-x4j2-c54h-v36q)
+- **Plugins that start Orbit**: a sandboxed plugin backend that runs `orbit` itself now also needs file descriptor 4 -> keep descriptors 3 and 4 open in the backend and its children (GHSA-x4j2-c54h-v36q)
+- **Resident consensus removed**: `orbit consensus`, held calls, leaders, quorum, disputes and elections removed -> residents raise act requests, which the act council or the operator releases ([ORB-38938])
+- **`[consensus]` config table**: the table is ignored with a warning -> delete it from config files ([ORB-38939])
+- **Path leases removed**: the listener, REST routes and dashboard page are gone -> no replacement; task locks stay ([ORB-38956])
+- **NDJSON lists**: `--format ndjson` printed one envelope line on twelve lists, including `routine list`, `task eligible` and `search` -> read one record per line, or use `--json` for the envelope ([ORB-40408])
+- **`orbit agents rank` and `vision-probe`**: both commands removed -> use the dashboard's rank view or `GET /api/agents/rank`; `vision-probe` has no replacement ([ORB-38959])
+- **`orbit sweep` and `orbit skill`**: `orbit sweep` removed -> use `orbit clock tick`; `orbit skill list`, `show` and `doctor` removed -> use `orbit doctor` ([ORB-38958])
+- **`orbit.decision.plugin_raise`**: tool removed -> call `orbit.decision` with action `raise` and a task ([ORB-38960])
+- **Typed delivery refusals**: `DeliveryRefused` and `JobRunStep` gain cause fields -> Rust callers use `..` in patterns and supply `cause` or `held_cause` in constructors ([ORB-37307])
+
+### Security
+
+Upgrade to 0.62.0. Each advisory names the affected versions and what to do until you have upgraded.
+
+- **Agent sandbox and Orbit's records**: Sandboxed runs and plugins can no longer write Orbit's own records, and a change is recorded before it is made. Upgrade every host, then review your custom tools, plugins and settings. (GHSA-x4j2-c54h-v36q)
+- **Dashboard**: Every dashboard takes changes only from a browser you enrolled. Upgrade, then enrol other browsers and scripts with `orbit web open`. (GHSA-q559-2f23-3m8c)
+- **Hidden files on macOS**: Rules that hide files now apply in the repository folder as well as in the folder a run starts in. Upgrade. (GHSA-6w23-x79f-9q3j)
+- **Custom deny rules on macOS**: Custom deny rules now cover every file and folder they name. Upgrade. (GHSA-g9q6-r8xm-vq44)
+- **Read restrictions on macOS**: Files and folders hidden from runs and plugins stay protected inside writable folders. Upgrade. (GHSA-w5g3-9494-qp2x)
+- **Private `/tmp` on Linux**: The sandbox shows Git data from the host's `/tmp` only after checking it. Upgrade. (GHSA-hr24-3984-9952)
+- **File names on Linux**: Filesystem rules now match the real file name. Upgrade. (GHSA-cqg2-5785-662r)
+- **Plugin reads on Linux**: Plugin tools enforce every wildcard read exclusion. Upgrade. (GHSA-hxrw-4wfr-vcx5)
+- **Required checks**: Orbit waits for every check that classic branch protection requires before it merges. Upgrade. (GHSA-qxfv-4rmw-6qg4)
+- **Council approval**: Granting extra tools to a task or auto-task stays with the operator. Upgrade, and review tool grants if `acts.machine_approval` was `on`. (GHSA-p7xq-3hf9-cmx3)
+- **Plugin commands**: Commands Orbit prints for a plugin now quote their arguments. Upgrade before you paste one. (GHSA-wwv3-7f7m-c3hv)
+
+A sandboxed run is refused when the full path of Orbit's data folder is longer than 54 bytes on macOS or 58 bytes on Linux; set a shorter `ORBIT_ROOT`. With the default `~/.orbit`, that leaves 47 or 51 bytes for your home folder. On Linux, a run is also refused when a hidden file or folder, or a mount inside it, can be reached through another mount.
+
+### Highlights
+
+- **Shell completion**: `orbit completions` prints a completion script for bash, zsh or fish. ([ORB-38096])
+- **Your own pull requests**: Link a pull request you opened by hand to its task. After the merge, Orbit settles eligible tasks once the required checks and reviews pass. ([ORB-40093])
+- **Git email addresses**: Set the email that Orbit uses for implementer, reviewer, recovery and committer in a workspace's commits. ([ORB-39996])
+- **Reasons for skipped tasks**: For backlog tasks a run recorded as excluded, `orbit run show` displays the reason and any recorded remedy. ([ORB-40533])
+- **Reports only read**: When a report such as `orbit config show` finds a pending migration, it leaves the older workspace untouched and names the command to run. ([ORB-40570])
+
 ## 0.61.1 - 2026-12-17
 
 0.61.0 was tagged but never published: its GitHub Release failed and it never reached npm. 0.61.1 is the first installable release with the 0.61.0 changes. If you upgrade from 0.60.x, read the [0.61.0 section](https://github.com/constellation-works/orbit/blob/v0.61.1/CHANGELOG.md#0610---2026-12-17) first: it lists 20 breaking changes, the highlights and corrections.

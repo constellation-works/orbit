@@ -14,13 +14,12 @@ use super::rebase_recovery::{RecoveredRewrite, ensure_clean_for_rewrite, recover
 use crate::context::RuntimeHostRunSettings;
 use crate::context::{RebaseRecoveryAttemptScope, Recovery, ReviewGate, RunLifecycle};
 use crate::executor::automation::input::required_input_string;
-use crate::executor::automation::vcs::completion_deadline::now_ms;
-use crate::executor::automation::vcs::git::commit_sha;
-use crate::executor::automation::vcs::git::{GitDeadlineGuard, git_output};
-use crate::executor::automation::vcs::handoff::{
-    FailedHandoffPhase, HandoffContext, load_handoff_context, rebase_in_progress,
-    record_failed_handoff,
+use crate::executor::automation::vcs::commit::handoff::{
+    FailedHandoffPhase, HandoffContext, load_handoff_context, record_failed_handoff,
 };
+use crate::executor::automation::vcs::git::{GitDeadlineGuard, git_output};
+use crate::executor::automation::vcs::git::{commit_sha, rebase_in_progress};
+use crate::executor::automation::vcs::operations::completion_deadline::now_ms;
 
 const PREPARE: &str = "prepare_branch";
 

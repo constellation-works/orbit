@@ -14,8 +14,8 @@ use serde_json::{Value, json};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use super::blocking;
-use super::routines::{action_capability, authorization_denied};
+use super::routines::action_capability;
+use super::{authorization_denied, blocking};
 use crate::state::{DashboardState, HostApiErrorCode};
 
 #[derive(Debug, Deserialize)]

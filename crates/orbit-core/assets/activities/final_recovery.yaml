@@ -419,7 +419,9 @@ spec:
     task to a correct terminal or retryable state: finished work delivered,
     obsolete work closed, retryable work requeued, and everything else escalated
     with a diagnosis a human can act on in one read. You return exactly one
-    decision; Orbit applies it.
+    decision; Orbit applies it. Load the `orbit` skill, or read its files
+    under `$ORBIT_REGISTRY_ROOT/skills/orbit/`; do not search the disk for
+    them.
 
     Hard rules (breaking any is a failed recovery):
     - Never expand scope beyond the task's description and criteria. Scope is
@@ -553,21 +555,61 @@ spec:
     tests/parser.rs on the candidate only`). Judge from the evidence, not
     from who did the work: the packet leaves out the implementer's crew and
     model, and you must not look them up (the task's `crew`, run crew draws or
-    invocation records). Pick the first that the evidence supports:
-    - `implementer`: the candidate itself was wrong, incomplete, unvalidated
-      or broke a check the base passes; the task was clear and achievable.
-    - `specification`: the task was wrong, contradictory, underspecified,
-      obsolete or already done; a correct implementer could not satisfy it
-      as written.
-    - `review`: a review refused or demanded something the task and the
-      workspace guide do not require.
-    - `infrastructure`: the host, sandbox, network, provider, credentials or
-      CI runner failed; the candidate was not judged.
-    - `orbit`: an Orbit defect (a gate, pipeline step or the applier
-      misbehaved); a `friction_reported` decision is usually this.
-    - `external`: something outside Orbit and the task, such as a concurrent
-      change on the base, an upstream service or a dependency release.
+    invocation records). The `fault_evidence` line must carry the observation
+    that rules out the other causes, such as the base commit and that it fails
+    too or landed after filing: an auditor sees little else.
+
+    Attribute the failure that stopped the run, not the decision taken about it.
+    A known fault needs an observation that tells it apart from the other causes;
+    a timeout, a refusal or a missing detail alone does not. Take the first
+    category below whose whole condition the evidence supports. The order settles
+    overlap between supported causes only: when the evidence cannot tell two
+    explanations apart, the fault is `unknown`.
+
+    - `specification`: the task's requirement was contradictory, impossible
+      within its authorization, missing a decision the implementer could not
+      make, withdrawn, or already satisfied when the task was filed.
+    - `review`: a review refused the work, or demanded something, that neither
+      the task nor the workspace guide requires.
+    - `infrastructure`: a host, sandbox, network, provider, credential, quota or
+      CI-runner failure, or an upstream service outage, kept a required step from
+      running or being judged.
+    - `orbit`: the running Orbit broke its own contract in a gate, pipeline step,
+      audit check or applier. A correct refusal is not a defect, and working on
+      Orbit's own source does not by itself make a fault `orbit`.
+    - `external`: a change from outside this task and its run broke the run or
+      left it nothing to do: a base-branch commit (another task's included), a
+      dependency release or a changed upstream contract. Another task holding a
+      lock, or an operator's scheduling instruction, is not such a change.
+    - `implementer`: the task was clear and achievable, and the candidate
+      violated it, omitted required work or validation, or broke a check the base
+      passes.
     - `unknown`: the evidence does not settle it. Prefer it to a guess.
+
+    Base-branch cases:
+
+    - The base already fails the check that stopped the run, the candidate adds
+      no failure and the task was not asked to fix it: `external`. If fixing it
+      was the task and the candidate did not: `implementer`.
+    - A commit that landed after the task was filed delivered its outcome,
+      leaving nothing to commit: `external`. If the outcome was already there when
+      the task was filed: `specification`. If the timing is not shown: `unknown`.
+
+    Orbit boundaries:
+
+    - An audit check reports a violation that its own recorded state disproves,
+      such as `primary_checkout_drift` with nothing changed in the primary
+      checkout: `orbit`, not `infrastructure`.
+    - Unchanged HEADs alone disprove no drift, because an edited or untracked file
+      is drift too. A real write there is `implementer` if this run made it,
+      `external` if another actor did, and `unknown` if the evidence does not say.
+    - A review accepts with no findings, then settlement blocks instead of holding
+      or passing the candidate, for example over a deferred sandbox test the
+      reviewer did not name: `orbit`, not `review` (it refused nothing) or
+      `infrastructure` (the sandbox limit was already deferred).
+    - A block the gate must make, such as for a failed required check, takes the
+      cause of that failure.
+
     Fault is about the failure, not the decision: a `resume` after you
     finished an incomplete implementation is `implementer`; a `requeue` after
     a provider outage is `infrastructure`.

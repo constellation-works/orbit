@@ -14,8 +14,8 @@ use crate::contract::{
     ImportAction, ImportConflictPolicy, ImportOutcome, ImportedTask, TaskMigrationManifest,
 };
 use crate::driver::file::task_bundle::{
-    TaskBundleV2, bundle_lock_target, read_bundle_at, replace_bundle_at, write_bundle_at,
-    write_bundle_with_artifacts_at,
+    TaskBundleV2, bundle_lock_target, read_bundle_at, recover_pending_write, replace_bundle_at,
+    write_bundle_at, write_bundle_with_artifacts_at,
 };
 use crate::repository::task_index::{
     RegisterWorkspaceParams, TaskBundleBinding, TaskRegistryStore, parse_orb_task_number,
@@ -460,11 +460,19 @@ pub(crate) fn commit_import(
         for replacement in &to_overwrite {
             let staged = &replacement.staged;
             // Readers and writers of this bundle coordinate on the same sibling
-            // lock file, which outlives the directory swap.
+            // lock file, which outlives the directory swap. A leftover write is
+            // settled before its journal goes with the old bundle. Import has no
+            // host store, so a journal holding a call's step, whose receipt
+            // needs one, refuses the import until an ordinary write settles it.
             with_exclusive_file_lock(
                 &bundle_lock_target(&replacement.bundle_dir),
                 "task migration import",
-                || replace_bundle_at(&replacement.bundle_dir, &staged.bundle, &staged.staging_dir),
+                || {
+                    if replacement.bundle_dir.try_exists()? {
+                        recover_pending_write(&replacement.bundle_dir, None)?;
+                    }
+                    replace_bundle_at(&replacement.bundle_dir, &staged.bundle, &staged.staging_dir)
+                },
             )?;
             if replacement.register_binding {
                 pending_bindings.push((staged.source_id.clone(), replacement.bundle_dir.clone()));

@@ -2,7 +2,7 @@ use chrono::Utc;
 use orbit_common::OrbitError;
 
 use super::codec::{
-    CLAIM, HANDOFF_SETTLEMENT, LATE_LEAF_CREW, LATE_LEAF_EFFORT, LATE_LEAF_MODEL,
+    CLAIM, HANDOFF_SETTLEMENT, LATE_LEAF_CREW, LATE_LEAF_EFFORT, LATE_LEAF_MODEL, LEAF_OBSERVATION,
     LEAF_RUN_EVIDENCE, STATE,
 };
 use super::late_effort::{attach_late_leaf_crew, attach_late_leaf_effort, attach_late_leaf_model};
@@ -153,6 +153,12 @@ impl TaskCoordination {
             .into_iter()
             .map(|row| (row.row_id, row.payload_json))
             .collect();
+        let observations: std::collections::BTreeMap<_, _> = self
+            .boundary
+            .task_coordination_rows(self.boundary.workspace_id(), LEAF_OBSERVATION)?
+            .into_iter()
+            .map(|row| (row.row_id, row.payload_json))
+            .collect();
         self.boundary
             .task_coordination_rows_with_related_payload(CLAIM, STATE)?
             .into_iter()
@@ -173,6 +179,9 @@ impl TaskCoordination {
                 }
                 if let Some(payload) = evidence.get(&state.claim.claim_id) {
                     state.leaf_run_evidence = Some(decode(payload)?);
+                }
+                if let Some(payload) = observations.get(&state.claim.claim_id) {
+                    state.leaf_observation = Some(decode(payload)?);
                 }
                 Ok(state)
             })
@@ -235,6 +244,11 @@ impl TaskCoordination {
             .task_coordination_row(LEAF_RUN_EVIDENCE, &claim_id)?
             .map(|row| decode(&row.payload_json))
             .transpose()?;
+        state.leaf_observation = self
+            .boundary
+            .task_coordination_row(LEAF_OBSERVATION, &claim_id)?
+            .map(|row| decode(&row.payload_json))
+            .transpose()?;
         Ok(state)
     }
 }
@@ -285,6 +299,7 @@ fn claim_state_from_payload(
                 leaf_run_evidence: None,
                 late_leaf_effort: None,
                 late_leaf_model: None,
+                leaf_observation: None,
             }
         }
     };

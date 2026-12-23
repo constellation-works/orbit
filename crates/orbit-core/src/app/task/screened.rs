@@ -29,6 +29,8 @@ use crate::app::task::{
 use crate::runtime::Base;
 use crate::runtime::Run;
 use crate::runtime::Stored;
+use crate::runtime::resolve_existing_root_traversal;
+use crate::runtime::resolve_global_root;
 use crate::runtime::run_input::managed_run_context_run_id_from_env;
 
 /// How a surface's task write screens its `context_files`, and the managed
@@ -131,7 +133,8 @@ pub struct TaskUpdateIdentity {
 /// Create a task for an operator or agent surface.
 ///
 /// Missing files with an existing parent receive a durable creation grant;
-/// the explicit screen option also accepts other missing selectors.
+/// the explicit screen option also accepts other missing selectors. A
+/// managed run may not create a `backlog` task in its own registry.
 pub fn add_task_screened(
     rt: &Run,
     params: TaskAddParams,
@@ -152,6 +155,7 @@ pub(crate) fn add_task_screened_guarded(
     digest: Option<&str>,
 ) -> Result<ScreenedTaskWrite, OrbitError> {
     rt.stored().ensure_coordination_task_write_permitted()?;
+    refuse_live_backlog_create(rt.base(), params.status, screen)?;
     admit_regression_sites(rt.base(), Some(&mut params.relations), None)?;
     params.context_creation = if screen.allow_missing_context {
         task::authorize_missing_context(rt.base(), &params.context_files)?
@@ -517,6 +521,35 @@ fn write_screened_update(
         context_files_unverified,
         resident_mandate_attachment,
     })
+}
+
+/// Refuse a `backlog` create that a managed run sends to its own registry,
+/// where a drain would start the task unreviewed. A `--root` elsewhere opens
+/// its own registry, so a scratch reproduction stays allowed. Host steps
+/// that file into the backlog on purpose use the unscreened writes.
+fn refuse_live_backlog_create(
+    rt: &Base,
+    status: Option<TaskStatus>,
+    screen: &TaskWriteScreen,
+) -> Result<(), OrbitError> {
+    let Some(run_id) = screen.owner_run_id() else {
+        return Ok(());
+    };
+    if status != Some(TaskStatus::Backlog)
+        || resolve_existing_root_traversal(rt.global_root())
+            != resolve_existing_root_traversal(resolve_global_root(rt.env())?)
+    {
+        return Ok(());
+    }
+    Err(OrbitError::PolicyDenied(format!(
+        "managed run '{run_id}' cannot create a `backlog` task in its own live registry: \
+         workspace '{}' at {}, where a drain can start it unreviewed. File it with the \
+         `orbit.task.add` tool, which creates it as `proposed`. For a scratch \
+         reproduction, use an isolated root: pass the same `--root <scratch-dir>` to \
+         `orbit init`, `orbit workspace init` and `orbit task add`",
+        rt.workspace_id()?,
+        rt.paths().repo_root.display(),
+    )))
 }
 
 /// Canonicalize and validate the `regression.sites` of `relations`,

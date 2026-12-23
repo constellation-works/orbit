@@ -8,25 +8,25 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 use super::{evidence, followup, lookup, superseded, template};
+use crate::context::retry_wait;
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
 use crate::executor::automation::input::{input_string_field, required_input_string};
-use crate::executor::automation::vcs::base::obsolescence::ensure_base_can_still_land;
 use crate::executor::automation::vcs::candidate::branch_freshness_against_ref;
 use crate::executor::automation::vcs::candidate::{publication_admission, verify_publication};
+use crate::executor::automation::vcs::commit::forge_text;
+use crate::executor::automation::vcs::commit::handoff::{
+    FailedHandoffPhase, HandoffContext, claimed_attempt_summary, ensure_executing_run_not_terminal,
+    load_handoff_context, record_failed_handoff,
+};
+use crate::executor::automation::vcs::delivery::base::obsolescence::ensure_base_can_still_land;
 use crate::executor::automation::vcs::delivery::body::{
     BodyInputs, GITHUB_PR_BODY_BYTE_LIMIT, bound_pr_body, bound_pr_body_preserving_tail,
     build_batch_pr_body, pr_title, render_flaky_section, render_known_red_section,
 };
 use crate::executor::automation::vcs::delivery::{draft_recovery, labels, screenshots};
-use crate::executor::automation::vcs::forge_text;
-use crate::executor::automation::vcs::git::git_output;
-use crate::executor::automation::vcs::handoff::{
-    FailedHandoffPhase, HandoffContext, ensure_executing_run_not_terminal, load_handoff_context,
-    record_failed_handoff,
-};
 use crate::executor::automation::vcs::operations;
 use crate::executor::automation::vcs::pr::{Publication, ReadView, prepare_publication, read_view};
-use crate::executor::automation::vcs::remote_probe;
+use crate::executor::automation::vcs::worktree::{head_branch, paths_changed_since_fork};
 
 /// Inputs for [`open_or_reuse_unchecked`].
 pub(in crate::executor::automation::vcs) struct UncheckedPrRequest<'a> {
@@ -70,8 +70,7 @@ pub(in crate::executor::automation) fn pr_open<
     // A claimed attempt's summary reaches the owner only at handoff.
     // Never use a previous attempt's fields to satisfy this run's PR.
     if let [task] = context.tasks.as_mut_slice()
-        && let Some(summary) =
-            crate::executor::automation::vcs::handoff::claimed_attempt_summary(host, input, task)
+        && let Some(summary) = claimed_attempt_summary(host, input, task)
     {
         task.execution_summary = summary.unwrap_or_default();
     }
@@ -118,10 +117,9 @@ fn open_or_reuse_pr<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
     let base = required_input_string(input, "base").map_err(invalid_prepare)?;
     let base_ref = required_input_string(input, "base_ref").map_err(invalid_prepare)?;
     let base_sha = required_input_string(input, "base_sha").map_err(invalid_prepare)?;
-    let current_branch = git_output(
+    let current_branch = head_branch(
         &host.run_settings().execution.delivery,
         &context.workspace_path,
-        &["rev-parse", "--abbrev-ref", "HEAD"],
     )
     .map_err(invalid_prepare)?;
     if current_branch.trim() != head {
@@ -171,16 +169,14 @@ fn open_or_reuse_pr<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
             )),
         )));
     }
-    let diff_output = git_output(
+    let changed_paths = paths_changed_since_fork(
         &host.run_settings().execution.delivery,
         &context.workspace_path,
-        &["diff", "--name-only", &format!("{base_sha}...{head}")],
+        base_sha,
+        head,
     )
     .map_err(invalid_prepare)?;
-    let changed_files = diff_output
-        .lines()
-        .filter(|line| !line.is_empty())
-        .collect::<Vec<_>>();
+    let changed_files = changed_paths.iter().map(String::as_str).collect::<Vec<_>>();
 
     let publication = publication_admission(host, input)
         .map_err(|e| Box::new((FailedHandoffPhase::PrLookup, e)))?;
@@ -421,7 +417,7 @@ fn open_or_reuse_pr<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
                             head,
                             "reconciling pull request creation after a transient GitHub failure"
                         );
-                        remote_probe::fixed_wait(operations::GITHUB_TRANSIENT_RETRY_DELAY);
+                        retry_wait::fixed_wait(operations::GITHUB_TRANSIENT_RETRY_DELAY);
                         attempt += 1;
                         continue;
                     }

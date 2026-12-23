@@ -11,8 +11,7 @@ use super::grant::{
     ensure_named_workspaces_in_scope, refuse_act_routed_job, refused, require_right,
 };
 use crate::app::notice::resident_cycle_mandate_of_run;
-use crate::app::resident::cycle::live_cycle_from_history;
-use crate::app::resident::due::cycle_grant;
+use crate::app::resident::cycle::live_run_grant;
 use crate::app::run::show_job_run_observed;
 use crate::app::task;
 use crate::runtime::authorization::is_drain_claims_read;
@@ -65,18 +64,36 @@ pub(super) struct ResidentCall<'a> {
     pub(super) input: &'a Value,
 }
 
-/// Route a brokered write to the named, covered owner on this host.
-/// Check the home grant before opening any other workspace.
-pub(crate) fn resident_write_workspace(
+/// Where a brokered write that may reach another covered workspace goes,
+/// resolved read-only before it is reserved.
+pub(crate) struct ResidentWriteDestination {
+    /// The destination's workspace id, as its reservation names it.
+    workspace_id: String,
+    /// The covered workspace to open, or `None` for the run's own.
+    covered: Option<FederatedWorkspaceTarget>,
+}
+
+impl ResidentWriteDestination {
+    /// The destination's workspace id, as its reservation names it.
+    pub(crate) fn workspace_id(&self) -> &str {
+        &self.workspace_id
+    }
+}
+
+/// Resolve, without opening or writing anything, where a brokered write goes:
+/// `None` when the input names no workspace, so it writes the run's own.
+/// Checks the home grant, the right and the mandate's coverage; a selector
+/// that resolves to no single covered owner on this host is refused.
+pub(crate) fn resolve_resident_write_destination(
     rt: &Run,
     run_id: &str,
     tool: &str,
     right: ResidentRight,
     input: &Value,
-) -> Result<Run, OrbitError> {
+) -> Result<Option<ResidentWriteDestination>, OrbitError> {
     let Some(selector) = orbit_common::protocol::tool_input::optional_string(input, "workspace")?
     else {
-        return Ok(rt.clone());
+        return Ok(None);
     };
     let (home_ids, grant) = live_cycle_home_grant_local(rt.stored(), run_id)
         .ok_or_else(|| refused("resident_cycle_stale", "no live resident cycle"))?;
@@ -86,7 +103,10 @@ pub(crate) fn resident_write_workspace(
     refuse_act_routed_job(tool, input)?;
     require_right(&grant, tool, right)?;
     if in_home {
-        return Ok(rt.clone());
+        return Ok(Some(ResidentWriteDestination {
+            workspace_id: rt.base().workspace_id()?,
+            covered: None,
+        }));
     }
     let catalog = rt
         .stored()
@@ -105,7 +125,45 @@ pub(crate) fn resident_write_workspace(
             format!("workspace `{selector}` is outside the resident mandate's authority"),
         ));
     }
-    let stored = catalog.open(target)?;
+    Ok(Some(ResidentWriteDestination {
+        workspace_id: target.workspace_id.clone(),
+        covered: Some(target.clone()),
+    }))
+}
+
+/// Open the workspace a brokered write goes to, resolving it again inside the
+/// call: refused unless it is the destination `reserved` names, so a registry
+/// that changed since the reservation cannot send the write elsewhere.
+pub(crate) fn open_resident_write_destination(
+    rt: &Run,
+    run_id: &str,
+    tool: &str,
+    right: ResidentRight,
+    input: &Value,
+    reserved: Option<&str>,
+) -> Result<Run, OrbitError> {
+    let destination = resolve_resident_write_destination(rt, run_id, tool, right, input)?;
+    let resolved = destination
+        .as_ref()
+        .map(ResidentWriteDestination::workspace_id);
+    if resolved != reserved {
+        return Err(refused(
+            "resident_scope_refused",
+            format!(
+                "the write resolves to workspace {} now, not the reserved {}",
+                resolved.unwrap_or("(the run's own)"),
+                reserved.unwrap_or("(the run's own)")
+            ),
+        ));
+    }
+    let Some(target) = destination.and_then(|destination| destination.covered) else {
+        return Ok(rt.clone());
+    };
+    let catalog = rt
+        .stored()
+        .workspace_catalog()
+        .ok_or_else(|| refused("resident_scope_refused", "no registered workspace catalog"))?;
+    let stored = catalog.open(&target)?;
     Run::open(stored.with_workspace_catalog(catalog.clone()))
 }
 
@@ -199,10 +257,7 @@ pub(in crate::app::resident) fn live_cycle_home_grant_local(
     task::inspect_live_execution_claims(rt).ok()?;
     let task_id = resident_cycle_mandate_of_run(rt, run_id).ok()?;
     let history = task::get_task_history(rt, &task_id).ok()?;
-    let grant = live_cycle_from_history(&history)
-        .ok()?
-        .filter(|live| live.run_id == run_id && live.expires_at > Utc::now())
-        .and_then(|live| cycle_grant(&history, &live.cycle))?;
+    let grant = live_run_grant(&history, run_id, Utc::now()).ok()??;
     Some((canonical_workspace_ids(rt.base()).ok()?, grant))
 }
 

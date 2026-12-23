@@ -12,10 +12,9 @@ use orbit_types::workflow::DeliveryRefusal;
 use serde_json::{Value, json};
 use std::path::Path;
 
-use crate::context::HostEnvironment;
 use crate::executor::automation::vcs::operations;
+use crate::executor::automation::vcs::pr::ReadView;
 use crate::executor::automation::vcs::pr::answer::RequiredChecks;
-use crate::executor::automation::vcs::pr::read_view;
 
 /// The base branch, its tip and its required-check policy, as one mergeable
 /// verdict read them.
@@ -47,8 +46,8 @@ fn policy_of(document: &Value) -> Value {
 /// Read the pull request's base, its tip and its policy again, and refuse
 /// unless all three match `evidence`. A missing verdict, an unreported tip
 /// or a failed read refuses: none can show the base is unchanged.
-pub(in crate::executor::automation::vcs) fn confirm_merge_base<H: HostEnvironment + ?Sized>(
-    host: &H,
+pub(in crate::executor::automation::vcs) fn confirm_merge_base(
+    view: &ReadView<'_>,
     workspace: &Path,
     pr: &str,
     evidence: Option<&MergeBaseEvidence>,
@@ -77,7 +76,7 @@ pub(in crate::executor::automation::vcs) fn confirm_merge_base<H: HostEnvironmen
     if let Some(deadline_ms) = deadline_ms {
         input["deadline_ms"] = json!(deadline_ms);
     }
-    let current = read_view(host)
+    let current = view
         .required_checks(input.clone())
         .and_then(|answer| RequiredChecks::from_response(&answer))
         .map_err(|error| refuse(format!("base could not be read again ({error})")))?;
@@ -97,7 +96,7 @@ pub(in crate::executor::automation::vcs) fn confirm_merge_base<H: HostEnvironmen
     input["policy_rest_only"] = json!(true);
     input["base_branch"] = json!(evidence.base);
     input[operations::FINAL_PASS_FIELD] = json!(true);
-    let policy = read_view(host)
+    let policy = view
         .required_checks(input)
         .map_err(|error| refuse(format!("base policy could not be read again ({error})")))?;
     if policy_of(&policy) != evidence.policy {

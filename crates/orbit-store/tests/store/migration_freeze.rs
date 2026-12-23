@@ -278,7 +278,8 @@ fn path_lease_removal_drops_notices_and_leaves_reservation_rows() {
     )
     .unwrap();
     conn.execute_batch(
-        "CREATE TABLE lease_notices (
+        "DROP TABLE run_memory_pressure;
+         CREATE TABLE lease_notices (
              seq INTEGER PRIMARY KEY AUTOINCREMENT,
              workspace_id TEXT,
              workspace_orbit_dir TEXT NOT NULL,
@@ -335,8 +336,8 @@ fn path_lease_removal_drops_notices_and_leaves_reservation_rows() {
 }
 
 /// A v114 store holding a stale `consensus_lease` row migrates through v115
-/// and v116, drops the `consensus_lease` table, records schema v116, and
-/// reopens idempotently.
+/// and v116, drops the `consensus_lease` table, and reopens idempotently at
+/// the newest schema.
 #[test]
 fn consensus_lease_removal_migrates_from_v114_and_drops_lease_row() {
     if !migration_freeze_isolated("consensus_lease_removal_migrates_from_v114_and_drops_lease_row")
@@ -365,6 +366,7 @@ fn consensus_lease_removal_migrates_from_v114_and_drops_lease_row() {
          );
          CREATE INDEX lease_notices_workspace_seq ON lease_notices(workspace_id, seq);
          CREATE INDEX lease_notices_dir_seq ON lease_notices(workspace_orbit_dir, seq);
+         DROP TABLE run_memory_pressure;
          CREATE TABLE consensus_lease (
              id INTEGER PRIMARY KEY CHECK (id = 1),
              seat TEXT NOT NULL,
@@ -390,6 +392,7 @@ fn consensus_lease_removal_migrates_from_v114_and_drops_lease_row() {
             .pending
             .iter()
             .map(|entry| (entry.version, entry.name))
+            .take(2)
             .collect::<Vec<_>>(),
         [(115, "remove_path_leases"), (116, "remove_consensus_lease"),]
     );

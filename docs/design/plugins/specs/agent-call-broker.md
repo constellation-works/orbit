@@ -11,7 +11,7 @@ paths: ["crates/orbit-core/src/adapter/engine_host/actions/sandbox/**", "crates/
 related_features: [policy-sandbox, plugins]
 related_artifacts: [ORB-13038, ORB-13008, ORB-13009, ORB-14017, ORB-14194, F2026-09-230]
 created_date: 2026-09-26
-updated_date: 2026-12-12
+updated_date: 2026-12-21
 last_validated: 2026-11-15
 ---
 
@@ -98,8 +98,9 @@ to be spawned from outside the agent sandbox.
 
 The former in-sandbox path had two more defects, even before a deny was added. Neither agent
 profile grants writes to `state/plugins/` or `state/plugin-secrets/`
-(`append_linux_runtime_write_roots` and `append_orbit_child_runtime_write_roots` in
-`crates/orbit-core/src/adapter/engine_host/actions/sandbox/`). So an agent-initiated call
+(`append_linux_runtime_write_roots` and `append_host_cache_write_root` in
+`crates/orbit-core/src/adapter/engine_host/actions/sandbox/` grant the host cache and no
+Orbit store). So an agent-initiated call
 cannot:
 
 - create a missing `{{plugin_state}}` or write to it, even when the backend holds an `fs.write`
@@ -147,8 +148,41 @@ agent sandbox (bwrap / sandbox-exec)            host: run-pipeline-worker proces
 
 **Rule.** Inside an agent sandbox that has a broker, a plugin tool call is never run in-process.
 The nested `orbit` sends it to the broker, and the broker is the only party that reads the
-plugin's secrets or spawns its backend. Built-in tools run in the nested `orbit` unless their
-operation has a host route described below.
+plugin's secrets or spawns its backend. Built-in tools with a host route described below keep
+that route.
+
+**Ordinary built-ins.** Every other agent-facing registered tool also runs on the host, through
+the same broker, so the call is decided for the run the broker authenticated and not by the
+nested process's environment. The host runs it on a copy of its runtime whose Orbit identity
+names (every `ORBIT_` name and the reserved task identity names) are replaced by the run's own
+envelope, recorded in `PluginBrokerRun` when the step runner built the agent's environment, and
+whose working directory is the request's checked `cwd`. That copy decides for a confined caller,
+as the nested process would, although the host process is not confined. A run whose envelope
+does not describe a managed run gets no ordinary call. `ORBIT_OPERATOR` and the broker locator
+never reach that copy, whatever the run recorded. Names outside Orbit's, such as the forge
+credentials a `gh` read needs, stay the host's. The call is admitted only if the tool is
+agent-facing and active, the run's activity policy allows it, and it is not one of the tools the
+caller always runs itself (`runs_in_caller`, decided from the tool's registration, not its
+name): `proc.spawn`, which must start its program inside the caller's sandbox;
+`orbit.pipeline.wait`, which can block for up to a day and would hold one of the broker's call
+slots for that time (only its sleeping loop runs in the caller: each status check is a
+`pipeline_wait_check` request the host answers, §4.3); and every external tool the operator
+registered, which has no sandbox of its own and relies on the caller's. A plugin tool is not
+one of them, since its backend gets its own sandbox wherever the call runs. The broker refuses
+a name nothing on the host registered.
+A call on a resident cycle's host route below is ordinary when the run is not a cycle: a decision
+raise, a workflow action, a recovery verb, a job invocation or cancellation, a configuration
+write, an auto-task definition edit, a drain observation or a move to `done` from any other run
+is decided by the run's agent capability, as in process. A cycle's own calls keep their routes.
+The nested `orbit` keeps the caller-side tools, a claimed worker's coordination calls (routed as described
+below), a call the owner makes for a remote worker, and a read-only call its adapter opened in a
+workspace other than the run's own (an id-routed `orbit.task.show` or `orbit.task.artifact.get`,
+or any read naming another workspace), which keeps the policy the nested process applies to it.
+A write opened in another workspace is forwarded naming that workspace, and the broker refuses
+it. In a run bound to a claim, a coordination tool outside the owner calls is refused
+too: the claim's owner holds the task's records, not this host. A `cwd` under the Linux sandbox's working-directory alias (`/tmp/orbit-workspace`) is refused
+with a message naming the run's worktree, because the host cannot tell which directory the
+alias bound. This changes where a call runs, not what the sandbox may write.
 
 **Host-credentialed reads.** One exception among built-ins is a closed list of read-only
 GitHub tools: `github.auth.status`, `github.pr.delivery`, `github.pr.list`, `github.pr.state`,
@@ -402,7 +436,7 @@ existing host seam (`RuntimeHost`) and not through a new crate dependency.
 
 **Which calls it serves.** Every call a sandboxed nested `orbit` makes to a tool whose
 registration is a plugin backend, plus the host-credentialed reads above, the claimed
-worker's owner calls above and the guarded
+worker's owner calls above, the ordinary built-ins above and the guarded
 resident actions (`orbit.workflow` action `ship`, `orbit.decision` action `raise`, `orbit.workflow` actions `land` and `refresh`, `orbit.task.recover` actions `repilot`, `requeue` and `resume_delivery`, and
 the move to `done` via `orbit.task.update`) below. That covers `orbit tool run <ns>.<verb>`, its
 `orbit <ns> <verb>` spelling, and `tools/call` on an agent's `orbit mcp serve`. Tool listing,
@@ -436,7 +470,7 @@ dashboard, host MCP servers, and an operator's shell.
   below.
 - A path longer than `sun_path` allows (108 bytes on Linux, 104 on macOS) is not shortened by
   moving it to `/tmp`. Bubblewrap gives the agent a private `/tmp`, and macOS agents can write
-  to the shared temporary roots. The broker is reported unavailable instead (§7). Standard
+  to the shared temporary roots. The launch is refused instead (§7). Standard
   global roots (`~/.orbit`) are far below the limit.
 - The client checks that the server runs as its own UID (`SO_PEERCRED` / `getpeereid`) before
   it sends anything.
@@ -473,9 +507,11 @@ the reason. Nothing reveals whether the socket belongs to a live run.
 
 - `run_cli_backend` asks the host for a broker through `RuntimeHost::start_plugin_broker`
   only when the provider runs under `linux-bwrap` or `macos-sandbox-exec`. It exports
-  `ORBIT_PLUGIN_BROKER` only when the socket bound, and drops any value the environment
-  allowlist forwarded. A bind failure (symlinked or foreign-owned directory, over-long path,
-  `EACCES`) is a warning naming the cause, and the step runs without the variable.
+  `ORBIT_PLUGIN_BROKER` for the bound socket and drops any value the environment allowlist
+  forwarded. A bind failure (symlinked or foreign-owned directory, over-long path, `EACCES`)
+  refuses the launch with the cause, and so does a run with no worktree to confine a brokered
+  backend to: the sandbox grants no Orbit store, so a provider without its broker could
+  change no Orbit record.
 - The broker listens before the provider is spawned. Connections that arrive before the host
   has identified the sandbox wait up to 10 seconds for it. On Linux the anchor is the PID
   namespace of the leader found beneath the spawned `bwrap`; on macOS it is the spawned
@@ -502,8 +538,11 @@ progress does not extend it. Expired or teardown-cancelled reads close without d
 or a reply. Reads check shutdown between socket waits capped at 50 ms (subject to OS scheduling).
 
 ```text
-request:  {"schema_version":1,"tool":"pulsar.post","input":{…},"cwd":"…","workspace":…|null,
-           "entry_point":"cli"|"mcp","dry_run":false}
+request:  {"schema_version":1,
+           "kind":"call"|"pipeline_wait_check"|"invocation_report"|"call_state",
+           "tool":"pulsar.post",
+           "input":{…},"cwd":"…","workspace":…|null,"entry_point":"cli"|"mcp","dry_run":false,
+           "call_key":"…"}
 response: {"schema_version":1,"ok":true,"output":{…}}
           {"schema_version":1,"ok":false,"error":{"code":…,"message":…,"retryable":…,"detail":…}}
 ```
@@ -515,6 +554,107 @@ broker's own dispatch record and is never read from the request or the client's 
 run ID, task ID, the activity's allowlist, the filesystem profile and the tool ceiling.
 Consequently `context.task_id` and `context.job_run_id` (2_design.md §4.2 "Call identity")
 are authenticated for brokered calls; ordinary host calls remain host-attested.
+
+A request without `kind` is a `call`. A `pipeline_wait_check` makes one status check of an
+`orbit.pipeline.wait` whose loop runs in a sandboxed caller, because the host owns run state.
+Its tool is `orbit.pipeline.wait` and its input is `{"run_ids", "timeout_seconds", "first",
+"deadline_passed"}`. The host checks the `cwd`, the workspace and the tool's gates as for a
+call, and checks the whole input, `first` and `deadline_passed` included, before it writes
+anything. The check reads only stored run state and answers `{"settled": false}` or
+`{"settled": true, "result": …}` with the wait's answer. While an awaited run is unsettled, the
+host first runs its own maintenance: a read-only pass lists the runs a stale-run pass would
+finalize, and each is finalized under its own audit reservation, through the same reserve and
+complete path as a tool call, as the internal operation `orbit.run.stale_finalize`, with the
+host's role, the run as its target and the waiting run as its correlation. A run whose
+reservation cannot be made is left as it is and logged, and the check is still answered. A wait settles when every awaited
+run is settled or `deadline_passed` is set; at the deadline an active run reads as `timeout`.
+The first check writes the wait's `pipeline.wait.started` record, and a settled check writes
+`pipeline.wait.finished`. Both name the run's agent identity. A check writes no invocation row:
+the caller's one row covers the whole wait. Between checks the caller sleeps and holds no
+broker slot. A busy broker is retried at the next poll, except at the deadline, when the busy
+error ends the wait. A broker that is gone ends the wait with `plugin_broker_unavailable`.
+The caller never answers from its own reading of the stores. A caller without a broker keeps
+the in-process wait.
+
+An `invocation_report` records one invocation the caller observed and the host did not run: a
+call that runs in the caller (an external tool, a read, the wait's own invocation), a failure
+the caller met before the host answered (a busy or missing broker), a plain command refused
+beside the broker (§6.3), or a command whose runtime did not open there. Its tool is `orbit.invocation.report` and its input holds only what
+the caller observed: `command`, `subcommand`, `tool_name`, `target_type`, `target_id`,
+`status`, `exit_code`, `duration_ms`, `error_message` and `arguments_json`, and a `key`: the
+caller's key for the invocation, 1 to 128 ASCII letters, digits, `-` or `_`. Any other field,
+an identity field among them, refuses the report. The host checks the `cwd` as for a call,
+bounds and redacts the text again, and stamps everything else from its own dispatch record: a
+new execution id, the time, the workspace, task, run, activity and role, its own pid and host,
+and the caller's peer pid. The host stores the report in `caller_reports`, apart from the audit
+rows, at most once per run and key: the run is the broker's run id from its own dispatch record,
+which every broker has, an inspection run without a job run included. A report whose key is
+already stored for the run answers `already_stored` and changes nothing. A success is accepted for a
+plain command, a tool registered to run in the caller and a read-only tool; for a mutating tool
+the host runs, or a name it does not know, only a failure or denial is. A report never reserves,
+completes or deletes an audit reservation.
+
+The caller makes one key per invocation. Every writer that may report the invocation (the tool
+dispatch, the command's guard and the command line's scope) sends the same key, and each tool
+dispatch starts a new one. The client waits at most 10 seconds in all for a report. When the
+invocation it reports already found the broker unavailable, or an earlier send of the same
+report was not delivered or lost its answer, the report still tries, but briefly: at most
+500 ms to connect and 2 seconds in all. A resend of a report whose answer was lost is stored
+once, under its key. A report that fails is a warning: `audit report not delivered` when the
+host has none (a busy, absent or refusing broker), `audit report delivery unknown` when it was
+sent and its answer lost, so the host may hold it. A command line prints it on stderr; an MCP
+call that succeeded carries it in the result's `_meta.orbit.audit_warning`, never in the
+tool's document. Direct and locally routed MCP calls return only the warning summary.
+Store and transport diagnostics stay local. The next call starts with a clear warning state.
+
+A `call` may carry a `call_key`: 16 to 64 ASCII letters, digits, `-` or `_`. The nested client
+makes one for each invocation from the OS random source and never sends a request twice. When
+the host reserves the call (a mutating call, §4.4), it claims the key in the reservation's
+transaction, in `orbit.db`'s `audit_call_keys`. The claim's scope is the broker as origin, the
+run id from the broker's own dispatch record and the run's workspace. It binds the tool and a
+`sha256:v2:` digest of the canonical JSON of the input, `cwd` and workspace as the request
+named them. A key already claimed in its scope refuses the call before it runs, and no row is
+written for it: `call_key_reused` when the tool and digest match, with the claiming call's
+state in the message, and `call_key_mismatch` otherwise. Neither is retryable, and each carries
+the claiming call's `execution_id` in its detail. A call the host does not reserve (a call
+refused before its reservation, or a read, unless its plugin may store a rotated secret)
+claims nothing. A claim stays while its call is reserved, and goes with the call's final row
+when audit retention prunes that row. A request without a key is an unkeyed call, as from a
+client that predates keys. A broker that predates them ignores the field.
+
+A claimed worker's call that the broker delivers to the task's owner carries the key on. An
+owner in the same process takes it with the call's session; a remote owner's routed
+`tools/call` carries it as `_meta.orbit.call_key`. The owner's MCP server takes that field only
+on a session bound to a worker at `initialize`, and refuses a malformed key before the call
+runs; on any other session it is ignored. The owner claims the key in its own `orbit.db` with
+the call's reservation, under origin `claim`, the binding's bound run and its owner workspace,
+bound to the tool and the call's input as the owner received it. A repeat is refused as above.
+An owner that predates keys ignores the field, so a lost owner reply from it stays unknown.
+
+When a keyed call's answer is lost, the client's error is `outcome_unknown`, with the id
+`broker:<tool>:key-<key>`, and names `orbit tool call-state --key <key>`. When the broker's own
+delivery lost its answer, as a claimed worker's owner reply can be, the broker answers with code
+`outcome_unknown`, never a plain failure; the client names the key in that error too, with the
+key as `call_key` in its payload. That command sends a
+`call_state` request: tool `orbit.call.state` and input `{"key": …|null}`. The host checks its
+`cwd` as for a call and answers from its store, outside any activity's tool policy. It returns
+the run's claim of that key, or the run's 50 newest claims, newest first. Each claim carries
+`key`, `tool`, `input_digest`, `claimed_at`, `execution_id` and `state`: `pending`,
+`unresolved`, `completed` (with its `status`, and its `owner_finding` when the operator settled
+it), `unsettled` (completed, with its `status`, but with a step that has no receipt, such as a
+remote owner's call whose answer was lost or a plugin call that timed out, so what that step
+did is unknown) or `unknown`. Only
+the run's own claims are read. Asked by key for a claimed worker's call that is `unsettled`,
+the host asks the owner with a host-owned `orbit.task.show` projection, `call_state`, naming the
+key. The owner answers from its claim under the worker's binding (the bound run and owner
+workspace), or `null` when it holds none. The answer adds it to the call as `owner`: the
+owner's claim with the same fields, `{"state":"unknown"}` for none, or
+`{"state":"unreachable","code":…}` when the owner could not be asked, which leaves the call
+unsettled. The listing without a key does not ask the owner. No claim means the outcome is
+unknown, so
+the caller checks the call's effect before repeating it. Two listed calls alike in tool and
+digest cannot be told apart. The answer comes from the store, not from the broker's memory, so a
+broker started again for the run gives the same one.
 
 `secret_updates` never leave the host. The broker applies them with the store's compare-and-swap
 exactly as the in-process host does and returns only `ok`/`output`/`error`. `entry_point` is a
@@ -529,19 +669,43 @@ ignore unknown fields keep working.
 ### 4.4 Execution and audit
 
 The broker runs the call through the same audited dispatch the in-process path uses. The audit
-row carries the usual plugin fields plus `brokered: true` and the peer PID. The nested `orbit`
-writes no dispatch row of its own for a call dispatched by the broker, including a dispatched
-failure. Listener refusals (`busy`, invalid or oversized requests) and missing or unusable
-responses are audited by the nested caller instead, as one failure row for CLI and MCP calls,
-including host-global plugin tools and host-credentialed reads. The CLI guard suppresses its
-row only after the runtime persists the caller's row or the broker owns the row. `mcp`
+row carries the usual plugin fields plus `brokered: true` and the peer PID. A forwarded call is
+audited by the host alone: the nested `orbit` reports nothing for a call dispatched by the
+broker, including a dispatched failure. Beside a broker the nested `orbit` writes no audit row
+of its own at all. Listener refusals (`busy`, invalid or oversized requests), missing or
+unusable responses, and every call that runs in the caller are sent to the host as one
+`invocation_report` each (§4.3), for CLI and MCP calls, including host-global plugin tools and
+host-credentialed reads. The CLI guard suppresses its row only after the report was delivered
+or the broker owns the row.
+
+A call that runs in the caller has no reservation; if its process ends first, no row is
+written. Only a call the host runs reserves its record, on the host, before it runs.
+
+Caller reports are evidence of what a caller said, not of what happened, so they are not audit
+rows: `audit_events` holds only what Orbit recorded, and no reader of it (the
+execution-exists and reservation-completion checks, the lock-denial trigger, listings,
+exports, statistics, the dashboard, wake checks and every recovery path) sees a report.
+`orbit audit list --reported` lists them; `orbit audit stats` and the dashboard summary carry
+their count on its own, as `caller_reports`, outside every other total. Audit retention prunes
+them by the same age as audit rows. `mcp`
 backends are kept per caller context inside the broker, as §4.2 of the scope describes for any
 runtime, and are reclaimed when the run ends.
 
-**Limits.** A broker runs at most four calls at once and queues at most sixteen more. Anything
+**Limits.** A broker runs at most four calls at once and queues at most sixteen more. No tool
+that waits on other work runs through it: `orbit.pipeline.wait` keeps its loop in the caller
+and sends only its status checks (§3, §4.3). Anything
 beyond that is refused with `plugin_broker_busy`, `retryable: true`. Each call's deadline is
 the backend's `timeout_ms`, capped at `PLUGIN_TIMEOUT_CEILING_MS`. The client waits for that
-deadline plus a fixed grace. If the client disconnects, the broker kills the backend's process
+deadline plus a fixed grace. Every exchange has one total deadline that covers connecting,
+sending, waiting in the broker's queue and reading the answer, so neither a full queue nor an
+answer that arrives a byte at a time can hold the caller past it: 610 seconds for a call, 10
+seconds for an invocation report (2 seconds once the broker was found unavailable or its answer
+did not come back), and for a wait status check what is left of the wait, but at least 5
+seconds. A `github.pr.delivery` read's own `deadline_ms` can end its exchange sooner. When that
+is the deadline that passed, before or after the request was sent, the error is
+`plugin_broker_unavailable` naming the spent review budget, not an unknown outcome, because
+the read changes nothing. The wait loop measures the time again after each check and sleeps
+only what is left of its poll interval and of the wait. If the client disconnects, the broker kills the backend's process
 group. A rotation the backend already reported is still applied, because it happened on the
 service side regardless.
 
@@ -552,21 +716,27 @@ service side regardless.
   own dispatch: run and job run ID, task ID, activity name, agent identity, workspace, the
   activity's allowlist or deny policy, and a `BrokeredCaller` (the worktree, the agent's
   resolved filesystem profile, its program allowlist or disallow list). A sandboxed run with
-  no worktree gets no broker, with a warning.
+  no worktree cannot have a broker, so its provider is not launched.
 - A worker parses the §4.3 request. `schema_version`, `tool`, an object `input` and an
   absolute `cwd` are required; `workspace` defaults to none, `entry_point` to `cli` and
   `dry_run` to false. A missing or invalid required field, or an invalid optional field,
   is `plugin_broker_invalid_request`; unrecognized fields are ignored.
 - The request is refused with `plugin_broker_refused` when its `cwd` does not resolve inside
   the run's worktree, it names a workspace other than the run's (the run's own workspace is accepted under any of its spellings: logical id, registered name or task-partition id; a run with no recorded workspace accepts none), it asks for a dry run (the
-  nested `orbit` answers those itself), or it names a tool outside the plugin tools, the
-  read-only `github.*` tools, `CLAIMED_OWNER_TOOLS` and a resident cycle's guarded ship, decision raise, landing, refresh, re-pilot, requeue, delivery recovery, job invocation, run cancellation, configuration write, auto-task definition add/update and move to `done`
-  (§3). Claimed-owner calls also pass
-  the claim-specific scope checks described above.
+  nested `orbit` answers those itself), or its `cwd` lies under the Linux sandbox's
+  working-directory alias. A tool the caller always runs itself (`proc.spawn`,
+  `orbit.pipeline.wait` and every external tool), a tool that is not agent-facing and active, and a tool outside the
+  run's activity policy are refused too (§3). Claimed-owner calls of a run bound to a claim
+  also pass the claim-specific scope checks described above; the same tools in a run without
+  a claim are ordinary built-ins.
 - `orbit.task.resume_delivery`, `orbit.pipeline.invoke` and `orbit.pipeline.cancel` use the
-  call's input `workspace` as their target, resolved by `resident_write_workspace`
-  (`crates/orbit-core/src/app/resident/guard/scope.rs`). A call that names no workspace stays in
-  the run's own workspace. The broker still verifies that `cwd` lies inside the run's worktree.
+  call's input `workspace` as their target. `resolve_resident_write_destination`
+  (`crates/orbit-core/src/app/resident/guard/scope.rs`) resolves it read-only before the call is
+  reserved, and the reservation records it as `destination_workspace_id` beside the run's own
+  workspace. Inside the call `open_resident_write_destination` resolves it again and refuses
+  the call if it no longer resolves to the reserved workspace. A selector that does not resolve
+  is refused before anything changes, and recorded as denied. A call that names no workspace
+  stays in the run's own workspace. The broker still verifies that `cwd` lies inside the run's worktree.
   Recovery requires `recover`, and invocation and cancellation require `jobs`. A direct
   `orbit.config.set`, `orbit.auto_task.add` or `orbit.auto_task.update` call is never authorized
   by the `config` or `auto_task` rights. The cycle raises either write as an `orbit` act through
@@ -585,6 +755,10 @@ service side regardless.
   contexts in two invocations cannot share a child. Within a pool, the existing workspace
   and allowed-tools session keys still separate callers, and CLI and MCP calls reuse the
   matching child.
+- An ordinary built-in runs through the registered-tool chokepoint on a runtime copy that
+  carries the run's envelope in place of the host's Orbit identity names and the checked `cwd`
+  as its working directory, so checks that read the environment, task context selectors and
+  nested audit rows see the run and its worktree. Its reservations are owned by the run.
 - A `github.*` read runs the built-in tool in the host process with the run's worktree as
   its workspace, so `gh` resolves the repository from the agent's checkout and reads the
   host's own config. It goes through the same audited dispatch, activity allowlist and
@@ -704,12 +878,21 @@ so the write intersection is computed when the ruleset is compiled. On macOS the
 is compiled into one SBPL profile. The compiler stays `compile_macos_sandbox_profile`, fed the
 intersected roots.
 
+**A brokered backend's own calls go to its host, which is the broker's process.** The broker
+serves the agent's nested `orbit`. It does not serve the backend it spawns: that backend's
+environment carries no broker address, and its profile grants no Orbit store. A backend
+holding `orbit_tools` reaches Orbit over its callback session's host route
+([2_design.md](../2_design.md) §4.2, "The host runs a confined backend's calls"), and the
+process at the other end is the one that spawned it, here the run's step runner. That
+process decides the call under the plugin's session, whose ceiling is already the
+intersection with the run's allowlist, runs it and writes its audit row.
+
 **As implemented.** `PluginBackendSpec::brokered_sandbox_profile` takes a `BrokeredCaller`: the
-run's worktree, the resolved profile the agent was sandboxed with (including the absolute
-runtime write roots the host appends for its nested `orbit`), and its `proc.spawn` allowlist.
+run's worktree, the resolved profile the agent was sandboxed with (including the host cache
+write root the host appends), and its `proc.spawn` allowlist.
 It returns the plugin profile with these changes:
 
-- A write root or store file is kept only if the caller's `modify` rules allow it, evaluated
+- A write root or write file is kept only if the caller's `modify` rules allow it, evaluated
   last-match-wins at that path. It is also dropped when an exact or subtree exclusion names a
   path beneath it, or a wildcard exclusion already matches one there. A kernel write grant
   cannot carve such a path out of a writable tree. Each drop is logged. Roots at or beneath
@@ -790,17 +973,21 @@ stable toolchain aliases too, and the audited argv is the same plan. The plan re
 when a tree is reachable through a second path: one of its own alias binds (a tree under the
 managed worktree would reappear under `/tmp/orbit-workspace`), or another host mount of the
 tree's filesystem listed in `/proc/self/mountinfo` whose path is confirmed by device and inode.
+It refuses as well when something mounted beneath a tree is reachable through a path outside it.
 Sandbox `off` and a bare fallback carry no mask.
 
 ### 6.3 Nested `orbit` behaviour inside a masked sandbox
 
-A broker-capable host masks every agent it sandboxes, and it exports `ORBIT_PLUGIN_BROKER` only
-when that run's broker actually bound (§7). A broker that fails to bind therefore costs the run
-its plugin calls, never the mask. A nested `orbit` detects that it is in a masked sandbox from
+A broker-capable host masks every agent it sandboxes, and it launches a sandboxed provider only
+when that run's broker actually bound (§7), exporting its address as `ORBIT_PLUGIN_BROKER`. A
+broker that stops serving mid-run costs the run its Orbit calls, never the mask. A nested
+`orbit` detects that it is in a masked sandbox from
 the sentinel on Linux, or from a permission error on the tree on macOS, *before* it spawns
 anything:
 
-- With `ORBIT_PLUGIN_BROKER` set, plugin tool calls go to the broker.
+- With `ORBIT_PLUGIN_BROKER` set, plugin tool calls go to the broker. A plain command
+  refuses to change state there: an agent changes Orbit records through `orbit tool run`
+  or MCP (see "Plain commands beside a broker" below).
 - Without it (the agent unset it, or a wrapper removed it), plugin tool calls are refused with
   `plugin_broker_unavailable`. The nested `orbit` never falls back to in-process execution:
   the mask hides the backend's state, and the secret store reads as empty. The
@@ -822,6 +1009,49 @@ anything:
   `--record-only` proceeds. `plugin show` adds a "State and secrets: not visible" line and
   `state_and_secrets_visible: false` in JSON. `plugin doctor` reports one informational row in
   place of its unset-secret checks.
+
+**Plain commands beside a broker.** With `ORBIT_PLUGIN_BROKER` set, the CLI checks each
+command before it resolves a workspace, pins a generation or opens a store. Each command leaf
+declares what it may do there, and a leaf that declares nothing is refused:
+
+- Reads run: list, show and status verbs, `gc` and `task recheck-blocked` without `--confirm`,
+  `doctor` without a repair or compaction flag, `migrate` without `--confirm`, `plugin sync
+  --dry-run` and the other plugin reads, `config` reads, `audit` list, show and stats, and
+  help and version output.
+  `run show`, `history`, `logs`, `events` and `settlements` run as with `--no-reconcile`, so
+  they read stored run state and settle nothing.
+- `orbit tool run`, its `orbit <ns> <verb>` spelling and `orbit mcp serve` run, because each
+  call they make goes through the dispatch that forwards it to the broker.
+- A registry-derived verb that writes, such as `orbit task update` or `orbit friction add`, is
+  refused, and the message names the tool call that does the same, for example `orbit tool run
+  orbit.friction --input '{"action":"add",…}'`. `orbit task locks list` is refused the same
+  way, because listing releases expired reservations.
+- Any other state-changing command is refused, and the message says the operator runs it
+  outside the run. Such a command still runs when `--root` or `ORBIT_ROOT` names an Orbit
+  root that shares no directory with the run's roots: the host-global root, `~/.orbit`, and
+  the workspace roots the checkout resolves to without an explicit root. Paths are compared
+  resolved.
+- A command that changes this host's installation (`init`, `workspace init`, `sync` and
+  `rebind`, `host` changes, `clock` changes, routine `pause`, `resume`, `init` and
+  `breaker`, `update`, `web`, `mcp init`, `remove` and `listen`, `skill link` and `unlink`,
+  browser-kit changes) is refused whatever root it names.
+
+The refusal is `policy_denied` and exits 1; it is reported to the host best effort (§4.3) and
+writes no row of its own. This check steers a command to the route that works; what a confined
+process may write is set by its sandbox profile, not by this check.
+
+**Stores beside a broker.** Every command that is not refused opens its stores write-free:
+the run's host owns them. Orbit decides this from the broker address in its own environment;
+nothing falls back to a writable open, and an unreadable store is an error, never an empty
+answer. Opening skips initialization, store and layout migration, the workspace catalog
+refresh and the generation takeover; it joins the host's generation without recording itself.
+The one exception is a command aimed at a root proven apart from the run's, above, which runs
+as it would outside the run. `orbit mcp serve` beside a broker opens a fresh write-free view
+for each call, so a long session reads what the host has committed since. The host keeps the
+stores it serves open for the whole run: the host store and the task registry
+open with its runtime, and the lexical index opens when the broker starts. SQLite keeps a WAL
+database's wal-index beside it while a connection is open, so a caller that cannot create one
+still reads the host's later commits, without a checkpoint.
 
 ### 6.4 Honest limits
 
@@ -849,9 +1079,10 @@ anything:
 | Situation | Behaviour |
 |---|---|
 | The host cannot prepare the mask (a tree is a link or foreign-owned, or reachable through a second mount) | The agent is not started. The step fails permanently, naming the path. |
-| The host cannot create the directory or bind the socket (path too long, `EACCES`, disk full) | The step still runs, with the mask applied and no `ORBIT_PLUGIN_BROKER`. Plugin calls fail with `plugin_broker_unavailable`, `retryable: false`, naming the cause. A broker failure costs plugin calls, never confidentiality. |
+| The host cannot create the directory or bind the socket (path too long, `EACCES`, disk full) | The agent is not started. The step fails, naming the cause, and may be retried. The sandbox grants no Orbit store, so a provider without its broker could change no Orbit record. |
+| The run has no worktree to confine a brokered backend to | The agent is not started. The step fails permanently. |
 | The executor runs unsandboxed (`sandbox: off`, bare fallback) | No mask and no broker. Plugin calls run in-process as they do today; the §1 non-goal covers this. |
-| The socket is gone or refuses the connection mid-run (step runner crashed or is shutting down) | `plugin_broker_unavailable`, `retryable: false`. The agent is being torn down anyway (`--die-with-parent`). |
+| The socket is gone or refuses the connection mid-run (step runner crashed or is shutting down) | `plugin_broker_unavailable`, `retryable: false`, for plugin and ordinary built-in calls alike; the nested `orbit` audits the failure and never runs the call itself. The agent is being torn down anyway (`--die-with-parent`). |
 | The broker is at its concurrency limit | `plugin_broker_busy`, `retryable: true`. |
 | Peer authentication fails | The connection is closed with no reply. The client reports `plugin_broker_unavailable` and the host logs the refusal. |
 | The client disconnects mid-call | The backend's process group is killed. A reported rotation is still applied. |

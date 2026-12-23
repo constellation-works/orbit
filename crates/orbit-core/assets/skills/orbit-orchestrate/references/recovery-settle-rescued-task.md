@@ -44,6 +44,27 @@ host-authenticated push replaced needs the same proof.
 A merged head with any other commit does not, unless it is such a replacement.
 An owed post-deploy measurement still needs the operator's met record.
 
+A PR opened by hand is not a delivery PR, whatever its branch or body says, and
+settlement refuses with `Orbit recorded no delivery pull request for it`. Only
+an operator links it, as part of the handoff: `orbit task update <task-id>
+--delivery-pr <number> --delivery-head <commit>`, or `orbit.task.update` with
+`delivery_pr` and `delivery_head` from a session served with `orbit mcp serve
+--operator` (alone or with the move to `review`).
+
+Any other session gets `capability_denied`: raise the refused update as an
+`orbit` act for the operator, and never set an authority variable. The PR must
+target the task's delivery branch; no input names another base.
+
+Once linked, the same pass and command settle the task from a merge of exactly
+that head, with a readable check policy and no failed, pending, unreported,
+skipped or neutral required check. A link is not a review: where the
+workspace, the run or a `security-state-review` tag requires Orbit's review,
+its certificate must cover the merged head, else the task stays open.
+
+A stale link (changed task contract, later run, shelved task) or another
+merged head refuses and asks for a new link. Orbit never merges, refreshes or
+closes a linked PR.
+
 When a replacement or interrupted completion is refused for check proof, rerun
 the checks on that exact merged head where they can run, then retry
 `orbit task settle-merged <task-id>` in the owning workspace once the evidence
@@ -56,8 +77,8 @@ unless observed pipeline evidence or an operator merge clears it: a refusal
 leaves the task in its current status (`review`, `blocked`, `in-progress` or
 eligible preserved `backlog`).
 
-Interrupted completions and replacements read fresh check evidence on the exact
-merged head.
+Interrupted completions, replacements and linked PRs read fresh check evidence
+on the exact merged head.
 
 On ordinary external-merge settlement (unclaimed tasks and rescued claims after
 recovery), verifying a merge with no matching recorded observations observes
@@ -192,10 +213,19 @@ History records `external_merge_settled` with a landing note naming the PR and
 merge commit
 ([settle merged delivery PRs](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-33-settle-merged-delivery-prs.md#a-delivery-pull-request-merged-outside-orbit)).
 
-Settling to `done` also closes the task's other open Orbit-authored delivery and
-preservation PRs, each with a `superseded by #N` comment naming the landing PR
-and a `pull_request_closed` history entry. Branches are kept; human PRs and other
-tasks' PRs stay open. Closure is best effort: if the forge fails, settlement
+Settling to `done` also closes the task's other open delivery and preservation PRs,
+each with a `superseded by #N` comment naming the landing PR and a
+`pull_request_closed` history entry. Closure keys on the author login, not on who
+opened the PR. A PR closes when all of these hold:
+
+- the task has a recorded delivery;
+- its head branch is `orbit/<TASK-ID>-…` and its body names the task;
+- its author is a delivery login (`pr.delivery_authors`, else the login this
+  machine's forge credentials act as), or it is an accepted follower handoff's PR.
+
+So a PR opened by hand under the delivery login closes too. The landing PR
+(`pull request #N` in its landing note), PRs under other logins and other tasks' PRs
+stay open. Branches are kept. Closure is best effort: if the forge fails, settlement
 stands and a warning is recorded. Check task history and closure warnings before
 closing a remaining stale PR by hand.
 

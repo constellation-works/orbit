@@ -10,6 +10,12 @@ use serde_json::{Value, json};
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 
+pub use orbit_tools::INVOCATION_REPORT_TOOL;
+
+/// The `tool` a call state read names. Nothing registers it, so a host
+/// that predates call keys refuses the read and never runs a tool for it.
+pub const CALL_STATE_TOOL: &str = "orbit.call.state";
+
 /// Protocol version every frame carries.
 pub(crate) const SCHEMA_VERSION: u64 = 1;
 
@@ -57,6 +63,35 @@ pub enum EntryPoint {
     Mcp,
 }
 
+/// What a request asks the broker for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RequestKind {
+    /// Run one tool call. A request that names no kind is one.
+    Call,
+    /// Answer one status check of an `orbit.pipeline.wait` whose loop runs in
+    /// the caller from stored run state. The host may first finalize a stale
+    /// run the wait is waiting on, as its own reserved act.
+    PipelineWaitCheck,
+    /// Store the caller's report of one invocation that ran in the caller,
+    /// as an audit row the host stamps with the run's identity.
+    InvocationReport,
+    /// Read what is known of the run's keyed calls: one, by its key, or the
+    /// newest when the input names none.
+    CallState,
+}
+
+impl RequestKind {
+    /// The request's `kind` spelling; a call sends none.
+    pub(crate) fn wire_name(self) -> Option<&'static str> {
+        match self {
+            Self::Call => None,
+            Self::PipelineWaitCheck => Some("pipeline_wait_check"),
+            Self::InvocationReport => Some("invocation_report"),
+            Self::CallState => Some("call_state"),
+        }
+    }
+}
+
 /// A version-1 request (design §4.3): only what the caller legitimately
 /// chooses. Nothing here decides the run, task, allowlist or profile, which
 /// come from the host's own dispatch record.
@@ -71,6 +106,71 @@ pub struct BrokerRequest {
     pub workspace: Option<String>,
     pub entry_point: EntryPoint,
     pub dry_run: bool,
+    /// The caller's key for this call, one per invocation and never sent
+    /// twice. The host claims it with the call's audit reservation, bound to
+    /// the run, the tool and this request, so a lost answer can be looked up
+    /// by it and a repeat under it never runs. A caller that sends none
+    /// makes an unkeyed call.
+    pub call_key: Option<String>,
+}
+
+/// What a caller reports about one invocation that ran in the caller: the
+/// `input` of an [`RequestKind::InvocationReport`] request. Only what the
+/// caller observed about its own call; the host stamps everything that
+/// identifies the caller (execution id, time, workspace, task, run,
+/// activity, step, role, pid and host) from the run's record and the
+/// authenticated peer. A report that names any other field is refused, not
+/// stored without it.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InvocationReport {
+    /// The caller's key for the invocation, the same from every writer that
+    /// may report it. The host keeps one report per run and key, so a report
+    /// sent again after its answer was lost is stored once.
+    pub key: String,
+    pub command: String,
+    #[serde(default)]
+    pub subcommand: Option<String>,
+    #[serde(default)]
+    pub tool_name: Option<String>,
+    #[serde(default)]
+    pub target_type: Option<String>,
+    #[serde(default)]
+    pub target_id: Option<String>,
+    pub status: orbit_types::telemetry::AuditEventStatus,
+    pub exit_code: i32,
+    pub duration_ms: i64,
+    /// Redacted and bounded by the caller; the host bounds and redacts it
+    /// again.
+    #[serde(default)]
+    pub error_message: Option<String>,
+    /// The call's arguments as the caller's row would store them; the host
+    /// bounds and redacts them again.
+    #[serde(default)]
+    pub arguments_json: Option<String>,
+}
+
+impl InvocationReport {
+    /// What the audit row `params` says about its invocation, under `key`.
+    /// Only what the caller observed travels.
+    pub fn of_audit_row(
+        params: &orbit_store::contract::AuditEventInsertParams,
+        key: String,
+    ) -> Self {
+        Self {
+            key,
+            command: params.command.clone(),
+            subcommand: params.subcommand.clone(),
+            tool_name: params.tool_name.clone(),
+            target_type: params.target_type.clone(),
+            target_id: params.target_id.clone(),
+            status: params.status,
+            exit_code: params.exit_code,
+            duration_ms: params.duration_ms,
+            error_message: params.error_message.clone(),
+            arguments_json: params.arguments_json.clone(),
+        }
+    }
 }
 
 /// Whether `code` is one the listener answers before dispatch, so no broker
@@ -119,9 +219,9 @@ pub(crate) fn error_response(code: &str, message: &str, retryable: bool) -> Vec<
 }
 
 /// Parse and validate a request body. `schema_version`, `tool`, `input` and
-/// an absolute `cwd` are required; `workspace` defaults to none,
-/// `entry_point` to `cli` and `dry_run` to false.
-pub fn parse_request(body: &[u8]) -> Result<BrokerRequest, String> {
+/// an absolute `cwd` are required; `kind` defaults to a call, `workspace` to
+/// none, `entry_point` to `cli` and `dry_run` to false.
+pub(crate) fn parse_request(body: &[u8]) -> Result<(RequestKind, BrokerRequest), String> {
     let request: Value =
         serde_json::from_slice(body).map_err(|error| format!("request is not JSON: {error}"))?;
     let object = request
@@ -136,6 +236,20 @@ pub fn parse_request(body: &[u8]) -> Result<BrokerRequest, String> {
             ));
         }
     }
+    let kind = match object.get("kind") {
+        None => RequestKind::Call,
+        Some(value) => match value.as_str() {
+            Some("call") => RequestKind::Call,
+            Some("pipeline_wait_check") => RequestKind::PipelineWaitCheck,
+            Some("invocation_report") => RequestKind::InvocationReport,
+            Some("call_state") => RequestKind::CallState,
+            _ => {
+                return Err("request `kind` must be \"call\", \"pipeline_wait_check\", \
+                            \"invocation_report\" or \"call_state\""
+                    .to_string());
+            }
+        },
+    };
     let tool = object
         .get("tool")
         .and_then(Value::as_str)
@@ -170,14 +284,27 @@ pub fn parse_request(body: &[u8]) -> Result<BrokerRequest, String> {
             .as_bool()
             .ok_or_else(|| "request `dry_run` must be a boolean".to_string())?,
     };
-    Ok(BrokerRequest {
-        tool: tool.to_string(),
-        input: input.clone(),
-        cwd,
-        workspace,
-        entry_point,
-        dry_run,
-    })
+    let call_key = match object.get("call_key") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(key)) if orbit_types::tool::is_call_key(key) => Some(key.clone()),
+        Some(_) => {
+            return Err(
+                "request `call_key` must be 16 to 64 letters, digits, `-` or `_`".to_string(),
+            );
+        }
+    };
+    Ok((
+        kind,
+        BrokerRequest {
+            tool: tool.to_string(),
+            input: input.clone(),
+            cwd,
+            workspace,
+            entry_point,
+            dry_run,
+            call_key,
+        },
+    ))
 }
 
 /// A call's result, rendered as the §4.3 success response.
@@ -292,6 +419,21 @@ pub(crate) fn call_error_response(error: &OrbitError, action_key: Option<&str>) 
         OrbitError::RunBindingRefused { code, message } => {
             return error_envelope(code.as_str(), message, false, Value::Null, action_key);
         }
+        // A key claimed twice keeps its code and names the call that claimed
+        // it, which is the account of that key.
+        OrbitError::CallKeyClaimed {
+            execution_id,
+            message,
+            ..
+        } => {
+            return error_envelope(
+                error.wire_code(),
+                message,
+                false,
+                json!({ "execution_id": execution_id }),
+                action_key,
+            );
+        }
         OrbitError::PolicyDenied(_)
         | OrbitError::CapabilityDenied(_)
         | OrbitError::CapabilityRefused(_)
@@ -310,6 +452,10 @@ pub(crate) fn call_error_response(error: &OrbitError, action_key: Option<&str>) 
         | OrbitError::UnknownWorkspaceSelector(_)
         | OrbitError::RequeueReasonRequired
         | OrbitError::ClaimRefused { .. } => INVALID_INPUT,
+        // The host's own delivery lost its answer, as a claimed worker's call
+        // to its owner can: the call may have run, so its caller checks its
+        // effect rather than reading a failure.
+        OrbitError::OutcomeUnknown { .. } => orbit_common::OUTCOME_UNKNOWN_ERROR_CODE,
         _ => CALL_FAILED,
     };
     error_envelope(code, &error.to_string(), false, Value::Null, action_key)

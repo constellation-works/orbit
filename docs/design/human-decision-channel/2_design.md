@@ -539,10 +539,13 @@ A backend reaches its `orbit.decision.digest` and `orbit.decision.submit`
 callbacks through a host route, sandboxed or not: when the call's ceiling
 admits either tool, the host passes the child one end of a socket pair beside its
 callback credential, and the child's nested `orbit` hands the call back over it
-instead of opening the store. The host answers only those two tools for the
-session it minted, through the same dispatch, ceiling, governed row and audit as
-any identified callback, so the §3.3 caller and channel binding checks run
-unchanged; a confined child itself still cannot read the store.
+instead of opening the store. The host answers them for the session it minted,
+through the same dispatch, ceiling, governed row and audit as any identified
+callback, so the §3.3 caller and channel binding checks run unchanged; a confined
+child itself still cannot read the store. For an unconfined backend these, with
+the plugin raise, are the only tools the host answers; a confined backend's
+every host-run call takes the same route
+([plugins §4.2](../plugins/2_design.md#42-execution-protocol)).
 
 ### 3.3 The submission tool and the apply step
 

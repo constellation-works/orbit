@@ -143,6 +143,103 @@ fn github_ref_checks_refusal_suggests_branch_not_repo() {
     }
 }
 
+/// A commit SHA in `ref` is refused without the `branch` hint, which would
+/// send the same SHA back under another key. The refusal says the tool reads a
+/// branch head only and names `github.run.list` with `commit` for one commit.
+#[test]
+fn github_ref_checks_refusal_names_run_list_for_a_commit_sha() {
+    let root = tempfile::tempdir().expect("fixture");
+    let home = root.path().join("home");
+    let work = root.path().join("work");
+    std::fs::create_dir_all(&home).expect("fixture home");
+    git_repo::init(&work);
+    orbit_command(&work, &home)
+        .args(["workspace", "init", "--name", "ref-checks-sha"])
+        .assert()
+        .success();
+
+    for sha in ["863e9dc06f588afa35d5c2ce57e144754c3d7e08", "863e9dc"] {
+        let input = json!({"ref": sha});
+        let output = orbit_command(&work, &home)
+            .args([
+                "tool",
+                "run",
+                "github.ref.checks",
+                "--input",
+                &input.to_string(),
+                "--json",
+            ])
+            .assert()
+            .failure()
+            .get_output()
+            .clone();
+        assert!(output.stdout.is_empty(), "{output:?}");
+        let error: Value = serde_json::from_slice(&output.stderr).expect("JSON tool error");
+        assert_eq!(error["code"], "invalid_input", "{error}");
+        assert!(error.get("did_you_mean").is_none(), "{error}");
+        let message = error["error"].as_str().unwrap_or_default();
+        assert!(message.contains("branch head"), "{error}");
+        assert!(message.contains("github.run.list"), "{error}");
+        assert!(message.contains("`commit`"), "{error}");
+    }
+}
+
+/// `github.pr.state` takes `number`. A caller who passes `pr` or `pr_number` is
+/// pointed at `number`, and the refusal stays strict: neither field is accepted
+/// in place of `number`. An unrelated field gets no `number` suggestion.
+#[test]
+fn github_pr_state_refusal_suggests_number_for_pr_fields() {
+    let root = tempfile::tempdir().expect("fixture");
+    let home = root.path().join("home");
+    let work = root.path().join("work");
+    std::fs::create_dir_all(&home).expect("fixture home");
+    git_repo::init(&work);
+    orbit_command(&work, &home)
+        .args(["workspace", "init", "--name", "pr-state-hints"])
+        .assert()
+        .success();
+
+    for (input, message, did_you_mean) in [
+        (
+            json!({"pr": "15613"}),
+            "invalid input: unknown field 'pr' (did you mean 'number'?)",
+            Some(json!(["number"])),
+        ),
+        (
+            json!({"pr_number": "15613", "repo": "owner/name"}),
+            "invalid input: unknown field 'pr_number' (did you mean 'number'?)",
+            Some(json!(["number"])),
+        ),
+        (
+            json!({"repository": "owner/name"}),
+            "invalid input: unknown field 'repository'. Valid values: number, repo",
+            None,
+        ),
+    ] {
+        let output = orbit_command(&work, &home)
+            .args([
+                "tool",
+                "run",
+                "github.pr.state",
+                "--input",
+                &input.to_string(),
+                "--json",
+            ])
+            .assert()
+            .failure()
+            .get_output()
+            .clone();
+        assert!(output.stdout.is_empty(), "{output:?}");
+        let error: Value = serde_json::from_slice(&output.stderr).expect("JSON tool error");
+        assert_eq!(error["code"], "invalid_input", "{error}");
+        match did_you_mean {
+            Some(expected) => assert_eq!(error["did_you_mean"], expected, "{error}"),
+            None => assert!(error.get("did_you_mean").is_none(), "{error}"),
+        }
+        assert_eq!(error["error"], message, "{error}");
+    }
+}
+
 /// `orbit.task.list` refuses `all` by name and names the two routes that list
 /// every status. The CLI `--all` flag stays a deprecated no-op: the CLI strips
 /// it before the operation parses its input.

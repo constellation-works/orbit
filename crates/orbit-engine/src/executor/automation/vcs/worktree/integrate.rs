@@ -1,10 +1,32 @@
 use orbit_common::OrbitError;
+use orbit_types::workflow::EngineDeterministicAction;
+use serde_json::Value;
 use std::path::Path;
 
 use super::merge::{checkout_holding_branch, ensure_base_checkout_ready};
+use crate::context::{HostEnvironment, VcsEnvironment};
 use crate::executor::automation::vcs::git::{
-    Integration, git_failure_error, git_timeout_error, merge_in_progress,
+    GitTimeoutBudget, GitTimeoutBudgetGuard, Integration, git_failure_error, git_timeout_error,
+    merge_in_progress,
 };
+
+/// Apply the Git time limits `input` sets until the returned guard is dropped.
+pub(in crate::executor::automation::vcs) fn integration_time_budget(
+    input: &Value,
+) -> Result<GitTimeoutBudgetGuard, OrbitError> {
+    GitTimeoutBudget::from_input(input).map(GitTimeoutBudgetGuard::install)
+}
+
+/// Ask the host for the grant that lets `action` move the local base on behalf
+/// of `run_id`. The host refuses a run that may not write.
+pub(in crate::executor::automation::vcs) fn integration_grant<'a, H: HostEnvironment + ?Sized>(
+    host: &'a H,
+    process_env: &'a dyn VcsEnvironment,
+    action: EngineDeterministicAction,
+    run_id: Option<&str>,
+) -> Result<Integration<'a>, OrbitError> {
+    Integration::bind(host, process_env, action, run_id)
+}
 
 /// Merge the commit a moved remote published on `base` into the local `base`
 /// branch, in the checkout that holds it.

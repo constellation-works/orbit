@@ -7,20 +7,20 @@ use std::ops::ControlFlow;
 use super::context::PollContext;
 use super::state::{ObservedPoll, PollDriver, RecoveryFlow, RedBaseStep};
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
-use crate::executor::automation::vcs::base::refresh::{
-    self as base_refresh, BaseRefreshOwner, RefreshStep,
-};
 use crate::executor::automation::vcs::checks::{self};
-use crate::executor::automation::vcs::completion_deadline::now_ms;
 use crate::executor::automation::vcs::delivery::auto_fix::{
     AutoFix, BlockedStopReason, BlockedVerdict, blocked_verdict, failed_no_edit_rerun,
     hold_auto_fix_stop, stopped,
+};
+use crate::executor::automation::vcs::delivery::base::refresh::{
+    self as base_refresh, BaseRefreshOwner, RefreshStep,
 };
 use crate::executor::automation::vcs::delivery::complete::absent_check_runs::AbsentCheckRunPoll;
 use crate::executor::automation::vcs::delivery::complete::conflict::is_blocked_merge_state;
 use crate::executor::automation::vcs::delivery::infrastructure::{
     self, InfrastructureOwner, InfrastructureStep,
 };
+use crate::executor::automation::vcs::operations::completion_deadline::now_ms;
 use crate::executor::automation::vcs::pr::PrMergeState;
 use crate::executor::automation::vcs::pr::answer::PullRequestStatus;
 
@@ -154,6 +154,7 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
             &InfrastructureOwner {
                 run_id: &run_id,
                 task_ids: self.scope.task_ids,
+                pull_requests: &self.scope.observation.pull_requests,
             },
             status,
             diagnose,
@@ -335,6 +336,7 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
                 &InfrastructureOwner {
                     run_id: &auto_fix.run_id,
                     task_ids: &auto_fix.task_ids,
+                    pull_requests: &self.scope.observation.pull_requests,
                 },
                 status,
                 diagnose,

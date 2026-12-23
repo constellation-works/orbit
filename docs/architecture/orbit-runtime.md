@@ -60,11 +60,14 @@ A function names the lowest layer its calls reach. `scripts/architecture/report-
 | Base | `unregistered_write_owner` | Only a declared owner restricts unregistered writes. |
 | Base | `native_record_session` | Attribution requires a native session ID and metadata. |
 | Base | `workspace_forward_warning` | Only an old workspace name produces a warning. |
+| Base | `store_host` | Only a process beside a run broker, or below a confined plugin backend, has another process that owns the stores. |
 | Base | `composition_snapshot` | Registry data can be supplied at open or resolved later. |
 | Base | `ci_failure_time` | The clock normally uses current UTC. Fixtures may pin it. |
+| Base | `caller_working_directory` | Only a runtime serving one call for another process, such as a run's broker, records that caller's directory; otherwise the process's own applies. |
 | Base | `_temp_dir` | Only temporary roots require an owned lifetime guard. |
 | Stored | `automation_execution_location` | A machine identity may be unknown. |
 | Stored | `workspace_catalog` | A checkout can be configured without a registry. Wider scopes then fail explicitly. |
+| Stored | `audit_row_reporter` | Composition supplies how a process beside a run's broker reports its audit rows, because the stores layer names no broker. Without it, such a process refuses the row rather than writing it locally. |
 | Stored | `transition_read_hook`, `transition_run_hook` | Test-only slots are empty until a fixture arms a race. |
 | Host | `admission_policy`, `executor_host_os` | Cache entries are empty until read and can be invalidated. |
 | Host | `admission_policy_snapshot`, `executor_host_os_snapshot` | Only a pinned admission pass freezes policy and executor declarations. |
@@ -95,6 +98,7 @@ The original context is split by capability. Configuration and policy belong to 
 | `composition_snapshot` | `Base` | data composition loaded at open; needs no store |
 | `_temp_dir` | `Base` | keeps an in-memory runtime's paths alive |
 | `write_free` | `Stored` | how the stores were opened |
+| `store_host` | `Base` | which other process owns the stores, decided from the environment and the callback credential before any store opens |
 | `workspace_catalog` | `Stored` | record reads that span workspaces |
 | `layout_report` | `Stored` | the layout pre-flight that ran when the stores opened |
 | `task_route` | `Stored` | task read routing, projection visibility and coordination write authority, chosen once from `Role` |

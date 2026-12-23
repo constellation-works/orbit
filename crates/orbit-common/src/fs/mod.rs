@@ -1,4 +1,6 @@
-//! Shared filesystem, locking, path-safety, atomic I/O, Git, glob, and selector primitives; imports `error`, `process`, and `orbit-types`.
+//! Shared filesystem, locking, path-safety, atomic I/O, Git, glob, and selector primitives;
+//! re-exports the lock-timeout evidence and access classifiers that `error` owns; imports `env`,
+//! `env_vars`, `error`, `process`, and `orbit-types`.
 
 pub mod archive;
 pub mod cwd;

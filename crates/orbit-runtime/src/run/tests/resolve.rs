@@ -332,6 +332,8 @@ mod git_spawns {
             "location override must force git authority"
         );
         // The next fixture needs real Git for its initial setup.
+        // SAFETY: the isolated child runs only this test with one test
+        // thread, so no other test thread observes the environment change.
         unsafe {
             std::env::remove_var("GIT_DIR");
         }

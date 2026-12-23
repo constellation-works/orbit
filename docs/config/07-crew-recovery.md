@@ -76,6 +76,14 @@ independently of the rules above. When the limit names a model and at least one 
 crews runs a model containing that name, ignoring case, only those crews are excluded.
 Otherwise all of them are.
 
+Antigravity's `Third-party quota reached` covers its non-Gemini models, so its Gemini
+crews stay usable. The limit names the family the run invoked, `claude` or `gpt`, and
+`claude` when the run passed no model. The two share the quota, so the hold excludes the
+account's `claude` and `gpt` crews, never its Gemini crews. When the account has neither,
+the run's crew is excluded instead. Orbit records both families as exhausted, and
+[delivery admission](20-provider-limits.md#stop-sending-work-to-an-account-near-its-limit)
+skips the other family too unless the account's gate is off.
+
 **Refusal.** A refusal is the provider's content policy, so it still excludes every crew
 of the provider, whatever the account.
 
@@ -211,7 +219,7 @@ Under `wait`, the task waits with `provider_backoff` instead of being redirected
 
 | Provider | Text that marks a usage limit |
 |---|---|
-| Antigravity | `Individual quota reached … Resets in 1h37m37s` |
+| Antigravity | `Individual quota reached … Resets in 1h37m37s`, or `Third-party quota reached … Resets in 130h28m28s` |
 | Gemini | `TerminalQuotaError` |
 | Codex | `You've hit your usage limit … try again at <time>`, as an `error` and `turn.failed` pair |
 | Claude | A `result` with `is_error: true` starting `You've hit your` or `You've reached your`, or a `rate_limit_event` with status `rejected` |
@@ -310,9 +318,24 @@ lapses.
 
 ## When an account cannot use a model
 
-When Muse's failed implementation terminal says the requested model is inaccessible, the
-run fails with the provider's diagnostic. Claimed leaves retain that diagnostic on the
-executing follower.
+A Muse or Antigravity implementation run fails with the provider's diagnostic when the
+provider's own failed terminal refuses the invoked model. Orbit records the refusal with
+the exact model, the provider account and this host. Claimed leaves keep the diagnostic and
+the record on the executing follower.
+
+| Provider | Terminal error that counts as a refusal |
+|---|---|
+| Muse | The requested model does not exist or the account lacks access |
+| Antigravity | `invalid model selection` because the model is not a known model, or because `--effort` is not supported for it |
+
+- Antigravity gives the `--effort` reason for a retired model invoked with an effort. It
+  gives the same reason for a listed model that takes no effort, so that crew is excluded
+  too until it runs without one.
+- An effort that conflicts with the model, any other terminal error, and a successful answer
+  that quotes a refusal record nothing.
+- The step ends at once, with error code `muse_model_access_refused` or
+  `antigravity_model_access_refused`. The run spends no retry, step recovery or final
+  recovery on it.
 
 ### On the owner
 
@@ -344,9 +367,21 @@ cancels it.
   runs. The typed `provider_model_access_hold` error names the model.
 - An explicit or legacy snapshot crew, and a run-input `crew`, keep their crew.
 
-Evidence stays where it was found. The owner's runs, another follower's leaves and
-evidence from another provider account never exclude a model on that follower. The
-follower's leaves never exclude one from owner-local admission.
+Evidence stays where it was found. In these admissions, the owner's runs, another
+follower's leaves and evidence from another provider account never exclude a model on that
+follower. The follower's leaves never exclude one from owner-local admission.
+
+### In the final-recovery draw
+
+The [final-recovery](26-final-recovery.md#which-members-the-draw-skips) draw skips every
+member whose exact model was refused on this host and account in the last 12 hours, net of
+a newer verified success. It reads all of this host's implementation runs, owner-local and
+claimed, for any task.
+
+- It draws from the remaining enabled members by weight.
+- With none left, no provider runs. The recovery returns no decision, and its diagnosis
+  names the refused models.
+- An activity with an explicit crew keeps it, and so does a run that already drew its crew.
 
 ## What a usage-limit failure records on this host
 

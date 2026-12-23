@@ -8,15 +8,14 @@ use std::path::Path;
 use super::{admission, ledger, verdict};
 use crate::context::{HostEnvironment, Recovery, ReviewGate, RunLifecycle};
 use crate::executor::automation::input::input_string_field;
-use crate::executor::automation::vcs::candidate::Repair;
-use crate::executor::automation::vcs::candidate::published_head_in_run;
-use crate::executor::automation::vcs::candidate::push_batch_changes;
-use crate::executor::automation::vcs::candidate::remote_branch_sha;
-use crate::executor::automation::vcs::git::commit_sha;
-use crate::executor::automation::vcs::git::{
-    base_sync_mode_from_input, git_output, resolve_worktree_start_point,
+use crate::executor::automation::vcs::candidate::{
+    Repair, fork_point, published_head_in_run, push_batch_changes, refreshed_base_ref,
+    remote_branch_sha,
 };
 use crate::executor::automation::vcs::pr::DeliveryPin;
+use crate::executor::automation::vcs::worktree::{
+    attached_branch, commit_at, commit_with_parents, is_contained_in,
+};
 
 /// What completion found on the branch before it read the pull request.
 pub(in crate::executor::automation::vcs::delivery) enum LocalRepair {
@@ -68,16 +67,11 @@ where
         return Ok(LocalRepair::None);
     }
     let env = host.run_settings().execution.delivery.clone();
-    let local = commit_sha(&env, workspace, "HEAD")?;
-    let branch = git_output(
-        &env,
-        workspace,
-        &["symbolic-ref", "--quiet", "--short", "HEAD"],
-    )
-    .ok();
+    let local = commit_at(&env, workspace, "HEAD")?;
+    let branch = attached_branch(&env, workspace);
     if local == authorized
         || branch.as_deref() != Some(head.as_str())
-        || !crate::executor::automation::vcs::git::is_ancestor(&env, workspace, authorized, &local)?
+        || !is_contained_in(&env, workspace, authorized, &local)?
     {
         return Ok(LocalRepair::None);
     }
@@ -91,15 +85,8 @@ where
             && row.head_sha == authorized
             && row.evidence["cause"] == "auto_fix_landed"
     }) {
-        let parents = git_output(
-            &env,
-            workspace,
-            &["rev-list", "--parents", "-n", "1", &local],
-        )?;
-        if parents
-            .split_whitespace()
-            .eq([local.as_str(), authorized, refresh.base_sha.as_str()])
-        {
+        let parents = commit_with_parents(&env, workspace, &local)?;
+        if parents == [local.as_str(), authorized, refresh.base_sha.as_str()] {
             return Ok(LocalRepair::None);
         }
     }
@@ -122,9 +109,8 @@ where
             "the completion step carries no base to validate against",
         )
     })?;
-    let base_ref =
-        resolve_worktree_start_point(&env, workspace, &base, base_sync_mode_from_input(input)?)?;
-    let base_sha = git_output(&env, workspace, &["merge-base", authorized, &base_ref])?;
+    let base_ref = refreshed_base_ref(&env, workspace, input, &base)?;
+    let base_sha = fork_point(&env, workspace, authorized, &base_ref)?;
     Repair {
         workspace: workspace_path,
         branch: &head,
