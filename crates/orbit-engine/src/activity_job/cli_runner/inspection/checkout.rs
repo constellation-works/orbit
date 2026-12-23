@@ -21,6 +21,7 @@ use orbit_common::fs::git::{
     GIT_BULK_COPY_TIMEOUT, GIT_CHECKOUT_TIMEOUT, GIT_LOCAL_TIMEOUT, GitCommandOutput,
 };
 use orbit_common::fs::io::atomic_write_text;
+use orbit_types::plugin::is_full_commit_id;
 use serde_json::Value;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io;
@@ -78,7 +79,7 @@ impl SourceInspection {
         let revision = value
             .as_str()
             .ok_or_else(|| permanent("inspection_revision must be a commit id"))?;
-        if !matches!(revision.len(), 40 | 64) || !revision.bytes().all(|b| b.is_ascii_hexdigit()) {
+        if !is_full_commit_id(revision) {
             return Err(permanent("inspection_revision must be a full commit id"));
         }
         if let Some(source_revision) = input.get("source_revision").and_then(Value::as_str)
@@ -333,7 +334,7 @@ pub fn is_source_inspection_checkout(
         return false;
     };
     let head = head.trim();
-    if !matches!(head.len(), 40 | 64) || !head.bytes().all(|b| b.is_ascii_hexdigit()) {
+    if !is_full_commit_id(head) {
         return false;
     }
     let git_dir_arg = format!("--git-dir={}", common.display());
@@ -571,7 +572,7 @@ fn missing_history_id(stderr: &str) -> Option<&str> {
             continue;
         };
         let id = token.trim_end_matches(|c: char| !c.is_ascii_hexdigit());
-        if matches!(id.len(), 40 | 64) && id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        if is_full_commit_id(id) {
             return Some(id);
         }
     }
