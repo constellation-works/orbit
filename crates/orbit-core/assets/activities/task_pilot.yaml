@@ -401,7 +401,7 @@ spec:
                       holds_promotion:
                         type: boolean
                       hold:
-                        enum: [sandboxed_git_metadata]
+                        enum: [sandboxed_git_metadata, footprint_unresolved]
             surface_warnings:
               description: >
                 Findings with explicit admission severity. Advisory observations
@@ -648,8 +648,9 @@ spec:
         `disposition: "selectors"` with `context_files_after: []`,
         `confidence: "low"`, `evidence_gaps` naming each source in
         `hold_reasons`, and a holding `utility_warnings` object
-        (`holds_promotion: true`) naming those unreadable or missing sources so
-        apply persists an honest footprint hold with empty `context_files`.
+        (`holds_promotion: true`, `hold: "footprint_unresolved"`) naming those
+        unreadable or missing sources so apply persists an honest footprint hold
+        with empty `context_files`.
       For any other task-directed oldest-first batch without a host-computed
       payload, reconcile every predecessor source the task's selection contract
       requires within the bounded footprint lookup authority above before
@@ -1261,7 +1262,8 @@ spec:
       a footprint lookup the task directs failed, such as a predecessor ledger,
       artifact or related task that is missing or unreadable under your read
       authority. Name the unread source in `evidence_gaps`, and return a
-      `utility_warnings` object with `holds_promotion: true` naming it. The task
+      `utility_warnings` object with `holds_promotion: true` and
+      `hold: "footprint_unresolved"` naming it. The task
       stays held on that finding whatever its tier or selectors. Return
       `selectors` with the selectors of the identifiable repair that were
       verified at `source_revision`. Do not put the unverified oldest batch, or

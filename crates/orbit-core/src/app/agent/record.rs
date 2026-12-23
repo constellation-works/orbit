@@ -9,9 +9,9 @@ use chrono::{DateTime, Utc};
 use orbit_types::task::{
     FINAL_RECOVERY_DECIDED_EVENT, TaskDecision, TaskDocumentKind, TaskHistoryEntry, TaskStatus,
 };
+use orbit_types::workflow::handoff::LandingCompletedNote;
 use orbit_types::workflow::{RecoveryFault, TASK_BLOCKED_BY_AGENT_EVENT};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use crate::app::codebase::{BlockCause, SettledFailure, actor_kind, classify_block};
 
@@ -150,19 +150,22 @@ pub(in crate::app::agent) fn spec_blocker_kind(entry: &TaskHistoryEntry) -> Opti
         .then_some(kind)
 }
 
-/// A final-recovery escalation whose diagnosis cites the acceptance criteria.
-pub(in crate::app::agent) fn cites_criteria(entry: &TaskHistoryEntry) -> bool {
+/// A final-recovery escalation whose paired `final_recovery_decided` entry
+/// attributed the failure to the task's specification.
+pub(in crate::app::agent) fn cites_criteria(
+    entry: &TaskHistoryEntry,
+    history: &[TaskHistoryEntry],
+) -> bool {
     entry.event == FINAL_RECOVERY_ESCALATED_EVENT
-        && entry.note.as_deref().is_some_and(|note| {
-            let note = note.to_ascii_lowercase();
-            note.contains("criterion") || note.contains("criteria")
-        })
+        && recovery_fault(entry, history) == Some(RecoveryFault::Specification)
 }
 
 /// Whether the entry is a spec signal: an edit to what the task asks, or a
-/// block or escalation over its criteria.
-fn is_spec_signal(entry: &TaskHistoryEntry) -> bool {
-    spec_documents(entry).is_some() || spec_blocker_kind(entry).is_some() || cites_criteria(entry)
+/// block or escalation attributed to its specification.
+fn is_spec_signal(entry: &TaskHistoryEntry, history: &[TaskHistoryEntry]) -> bool {
+    spec_documents(entry).is_some()
+        || spec_blocker_kind(entry).is_some()
+        || cites_criteria(entry, history)
 }
 
 /// The cause a block or run exit records. `history` is the task's history,
@@ -178,7 +181,7 @@ pub(in crate::app::agent) fn block_cause(
     history: &[TaskHistoryEntry],
     settlements: &[SettledFailure],
 ) -> Cause {
-    if is_spec_signal(entry) {
+    if is_spec_signal(entry, history) {
         return Cause::Spec;
     }
     match classify_block(entry, settlements) {
@@ -248,7 +251,7 @@ pub(in crate::app::agent) fn restart_cause(
         .iter()
         .filter(|entry| since.is_none_or(|since| entry.at > since) && entry.at < at)
         .collect();
-    if span.iter().any(|entry| is_spec_signal(entry)) {
+    if span.iter().any(|entry| is_spec_signal(entry, history)) {
         return Cause::Spec;
     }
     span.iter()
@@ -284,26 +287,25 @@ pub(in crate::app::agent) fn blocked_pr(entry: &TaskHistoryEntry) -> Option<&str
         .filter(|number| !number.is_empty())
 }
 
-/// The pull request a done task landed through, when its history names it:
-/// the owner landing's delivery record, or the completion note.
+/// The pull request a done task landed through, when its history records a
+/// typed delivery decision or an owner `landing_completed` JSON record.
 pub(in crate::app::agent) fn landing_pr(history: &[TaskHistoryEntry]) -> Option<String> {
     history
         .iter()
         .rev()
         .filter(|entry| entry.to_status == Some(TaskStatus::Done))
         .find_map(|entry| {
-            let note = entry.note.as_deref()?;
-            if let Ok(record) = serde_json::from_str::<Value>(note)
-                && let Some(number) = record.pointer("/delivery/pr_number")
-            {
-                return number
-                    .as_str()
-                    .map(str::to_string)
-                    .or_else(|| number.as_u64().map(|number| number.to_string()));
+            match &entry.decision {
+                Some(TaskDecision::ExternalMergeSettled(evidence)) => {
+                    return evidence.is_valid().then(|| evidence.pr_number.to_string());
+                }
+                Some(TaskDecision::PullRequestDelivered(evidence)) => {
+                    return (evidence.pr_number > 0).then(|| evidence.pr_number.to_string());
+                }
+                Some(_) => return None,
+                None => {}
             }
-            let (_, rest) = note.split_once("pull request #")?;
-            let number = leading_digits(rest);
-            (!number.is_empty()).then(|| number.to_string())
+            LandingCompletedNote::pr_number_from_entry(entry)
         })
 }
 

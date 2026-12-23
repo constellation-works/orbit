@@ -237,66 +237,34 @@ pub(super) fn has_warning_entries(assessment: &Value) -> bool {
     })
 }
 
-/// The footprint hold in an applied assessment, if the apply boundary wrote
-/// one or the pilot declared the same unread source in a form applied
-/// assessments written before the marker was stamped for later-finishing
-/// predecessors still carry [ORB-22178].
+/// The structured unresolved-footprint hold in an applied assessment.
 pub(super) fn footprint_hold(assessment: &Value) -> Option<&Value> {
-    let gaps = assessment_evidence_gaps(assessment);
-    assessment
-        .get("utility_warnings")
-        .and_then(Value::as_array)?
-        .iter()
-        .find(|finding| declares_unresolved_footprint(finding, &gaps))
+    footprint_marker(assessment)
 }
 
-/// The host-stamped footprint marker in an applied assessment. Unlike
-/// [`footprint_hold`], this ignores the pilot's own unmarked declarations:
-/// only the apply boundary writes the marker, so admission of an already
-/// approved task acts on it alone.
+/// The structured footprint hold marker in an assessment (`hold:
+/// "footprint_unresolved"`).
 pub(super) fn footprint_marker(assessment: &Value) -> Option<&Value> {
     assessment
         .get("utility_warnings")
         .and_then(Value::as_array)?
         .iter()
-        .find(|finding| finding.get("hold").and_then(Value::as_str) == Some(FOOTPRINT_UNRESOLVED))
+        .find(|finding| declares_unresolved_footprint("utility_warnings", finding))
 }
 
-/// The assessment's `evidence_gaps` as plain strings, for the unread-source
-/// declaration check the apply boundary also makes.
-fn assessment_evidence_gaps(assessment: &Value) -> Vec<String> {
-    assessment
-        .get("evidence_gaps")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .map(str::to_string)
-        .collect()
-}
-
-/// Whether a finding is an unresolved-footprint hold. The host marker is
-/// this wrapper's fast path and is not part of
-/// [`text_declares_unresolved_footprint`], so apply can strip and restamp
-/// without the marker short-circuiting that pass. Otherwise the finding is
-/// the pilot declaration apply stamps, including on assessments written
-/// before the marker covered later-finishing predecessors [ORB-22178].
-fn declares_unresolved_footprint(finding: &Value, gaps: &[String]) -> bool {
-    if finding.get("hold").and_then(Value::as_str) == Some(FOOTPRINT_UNRESOLVED) {
-        return true;
-    }
-    text_declares_unresolved_footprint(
-        finding.get("holds_promotion").and_then(Value::as_bool) == Some(true),
-        warning_text(finding),
-        gaps,
-    )
+/// Whether a finding carries the structured `footprint_unresolved` hold field.
+fn declares_unresolved_footprint(field: &str, finding: &Value) -> bool {
+    field == "utility_warnings"
+        && finding.get("hold").and_then(Value::as_str) == Some(FOOTPRINT_UNRESOLVED)
 }
 
 /// Only surface and utility findings may explicitly be advisory. Legacy
-/// strings and malformed findings hold by default; prerequisite, conflict and
-/// deterministic validation findings cannot opt out through this flag.
+/// strings and malformed findings hold by default; prerequisite, conflict,
+/// typed hold and deterministic validation findings cannot opt out through
+/// this flag.
 pub(super) fn finding_holds_promotion(field: &str, finding: &Value) -> bool {
     declares_sandboxed_git_metadata(field, finding)
+        || declares_unresolved_footprint(field, finding)
         || !(matches!(field, "surface_warnings" | "utility_warnings")
             && finding.get("holds_promotion").and_then(Value::as_bool) == Some(false)
             && finding
@@ -330,38 +298,6 @@ pub(super) fn named_task_ids(text: &str) -> Vec<String> {
         .filter(|token| is_valid_orb_task_id(token))
         .map(str::to_string)
         .collect()
-}
-
-/// Whether already-extracted finding text declares an unread footprint
-/// source. `holds_promotion` and non-empty `gaps` are required. The text
-/// then either contains `unread` (ASCII case-insensitive) or names a whole
-/// task id that the joined gaps also contain. "ORB-1 must land before
-/// adjusting the footprint" declares nothing: the word "footprint" alone is
-/// not evidence, and a finding with no gap behind it stays an ordinary
-/// prerequisite.
-///
-/// Callers extract text first. Apply passes `finding.text` only; promotion
-/// passes [`warning_text`], so an evidence-only object keeps that caller's
-/// current handling. The host marker [`FOOTPRINT_UNRESOLVED`] is not read
-/// here.
-pub(super) fn text_declares_unresolved_footprint(
-    holds_promotion: bool,
-    text: Option<&str>,
-    gaps: &[String],
-) -> bool {
-    if !holds_promotion || gaps.is_empty() {
-        return false;
-    }
-    let Some(text) = text else {
-        return false;
-    };
-    if text.to_ascii_lowercase().contains("unread") {
-        return true;
-    }
-    let gaps_text = gaps.join(" ");
-    named_task_ids(text)
-        .iter()
-        .any(|id| gaps_text.contains(id.as_str()))
 }
 
 /// Whole task IDs named in one finding's text.
@@ -417,13 +353,12 @@ fn declares_undecided_consequential(finding: &Value) -> bool {
 fn holds_promotion(
     field: &str,
     finding: &Value,
-    gaps: &[String],
     dependencies: &[String],
     is_done: &dyn Fn(&str) -> bool,
 ) -> bool {
     finding_holds_promotion(field, finding)
         && (!PREREQUISITE_FIELDS.contains(&field)
-            || declares_unresolved_footprint(finding, gaps)
+            || declares_unresolved_footprint(field, finding)
             || declares_undecided_consequential(finding)
             || declares_sandboxed_git_metadata(field, finding)
             || blocked_by_holds_promotion(finding, dependencies, is_done))
@@ -474,7 +409,6 @@ pub(crate) fn promotion_findings<'a>(
             ));
         }
     }
-    let gaps = assessment_evidence_gaps(assessment);
     let warnings = WARNING_FIELDS
         .iter()
         .flat_map(|field| {
@@ -483,7 +417,7 @@ pub(crate) fn promotion_findings<'a>(
                 .and_then(Value::as_array)
                 .into_iter()
                 .flatten()
-                .filter(|value| holds_promotion(field, value, &gaps, dependencies, is_done))
+                .filter(|value| holds_promotion(field, value, dependencies, is_done))
                 .map(move |value| json!({ "field": field, "value": value }))
         })
         .collect();
@@ -501,7 +435,6 @@ pub(crate) fn warning_hold_findings(
     dependencies: &[String],
     is_done: &dyn Fn(&str) -> bool,
 ) -> Vec<DrainHoldFinding> {
-    let gaps = assessment_evidence_gaps(assessment);
     WARNING_FIELDS
         .iter()
         .flat_map(|field| {
@@ -510,7 +443,7 @@ pub(crate) fn warning_hold_findings(
                 .and_then(Value::as_array)
                 .into_iter()
                 .flatten()
-                .filter(|value| holds_promotion(field, value, &gaps, dependencies, is_done))
+                .filter(|value| holds_promotion(field, value, dependencies, is_done))
                 .filter_map(|value| {
                     finding_text(value).map(|text| DrainHoldFinding {
                         kind: (*field).to_string(),

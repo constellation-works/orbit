@@ -262,6 +262,7 @@ pub(super) fn update_task_locked(
 ) -> Result<LockedTaskUpdate, OrbitError> {
     let TaskUpdateContext {
         status_note,
+        status_decision,
         actor_override,
         agent,
         model,
@@ -798,6 +799,7 @@ pub(super) fn update_task_locked(
             crew_source: crew_source.clone(),
             status_event: status_event.clone(),
             status_note,
+            status_decision,
             append_history: append_history.clone(),
             append_comments: append_comments.clone(),
             expected_status: expected_status.map(|status| vec![status]),

@@ -28,7 +28,7 @@ use orbit_types::task::{
 };
 use orbit_types::workflow::activity_job::{
     SCRIPT_GRANT_TASK_TAG, ScriptGrantCapabilities, ScriptGrantRequest, ScriptHostRole,
-    script_grant_diff,
+    script_grant_diff, script_grant_script_tag,
 };
 
 use crate::app::task;
@@ -239,12 +239,12 @@ pub(crate) fn raise_script_grant_request(
 /// The open holder task for `script`'s grant requests, filed as a
 /// `someday` task when `create` is set and none exists.
 fn script_grant_holder(rt: &Run, script: &str, create: bool) -> Result<Option<Task>, OrbitError> {
-    let title = holder_title(script);
+    let script_tag = script_grant_script_tag(script);
     let found = task::list_task_metadata(rt.stored())?
         .into_iter()
         .find(|task| {
-            task.title == title
-                && task.tags.iter().any(|tag| tag == SCRIPT_GRANT_TASK_TAG)
+            task.tags.iter().any(|tag| tag == SCRIPT_GRANT_TASK_TAG)
+                && task.tags.iter().any(|tag| tag == &script_tag)
                 && holder_open(task)
         });
     if found.is_some() || !create {
@@ -253,7 +253,7 @@ fn script_grant_holder(rt: &Run, script: &str, create: bool) -> Result<Option<Ta
     let task = task::add_task(
         rt,
         TaskAddParams {
-            title,
+            title: holder_title(script),
             description: format!(
                 "Holds the `script_grant` decision requests Orbit raises when a job step refuses script `{script}` for a missing, stale or insufficient grant. \
                  Each request names the digest, the requested and granted capabilities and the diff against the last granted bytes. \
@@ -266,6 +266,7 @@ fn script_grant_holder(rt: &Run, script: &str, create: bool) -> Result<Option<Ta
             )],
             tags: vec![
                 SCRIPT_GRANT_TASK_TAG.to_string(),
+                script_tag,
                 "script-steps".to_string(),
             ],
             status: Some(TaskStatus::Someday),
@@ -610,7 +611,8 @@ pub fn grant_script_from_dashboard(
         .ok_or_else(|| OrbitError::Execution(format!("script `{name}` grant was not recorded")))
 }
 
-/// The title of a script's holder task; with the tag it identifies it.
+/// Display title of a script's holder task; lookup matches its
+/// `script-grant:<script>` tag.
 fn holder_title(script: &str) -> String {
     format!("Script grant requests: `{script}`")
 }

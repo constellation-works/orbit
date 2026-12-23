@@ -402,6 +402,40 @@ use that warning; `orbit config get` and `set` reject the key, and
 - Cost: a retired key that keeps loading cannot fail a deploy, so a stale
   file is noticed only by its warning.
 
+## Retain `legacy_check` CI sweep brief fallback through its 30-day compatibility window
+
+**Recorded:** 2026-12-23 · [ORB-40898]
+**Principles:** CP-2 over CP-3: CI repair tasks filed before `ORB-34704` landed still reside in the backlog during the 30-day compatibility window, so removing the fallback early would prevent automatic retirement of supported tasks.
+**Code anchors:** `crates/orbit-core/src/app/task/ci_sweep_resolution.rs::legacy_check`
+
+### Context
+
+`STD-02@21 §R10` requires record identity to come from structured fields rather
+than prose or headings. `ORB-34704` (`f3e480fcd1`, landed 2026-12-09) added
+structured `CiFailureIdentity.checks` to newly filed CI repair tasks and kept
+`legacy_check` (`compat-until: 2027-01-08`) solely to resolve single-job CI
+repair tasks filed before `f3e480fcd1` whose typed identity carries `sources`
+without `checks`.
+
+### Decision
+
+Retain `legacy_check` through its declared 30-day compatibility window
+(`compat-until: 2027-01-08`, per [Compatibility paths expire on a 30-day,
+release-gated window](#compatibility-paths-expire-on-a-30-day-release-gated-window))
+and record it as a time-bounded deviation from `STD-02@21 §R10` in
+`canon.toml`. Once the window closes and no supported pre-`ORB-34704` CI
+repair record remains open without `checks`, delete `legacy_check` and remove
+this deviation from `canon.toml`.
+
+### Consequences
+
+- Open pre-`ORB-34704` single-job CI repair tasks continue to retire when the
+  integration branch is green during the 30-day compatibility window.
+- New CI repair tasks always carry typed `CiFailureIdentity.checks` and never
+  reach `legacy_check`.
+- Cost: one quarantined heading parser stays in `ci_sweep_resolution.rs` until
+  2027-01-08, requiring a follow-up removal pass after expiry.
+
 ## Task References
 
 - [ORB-11994] removed task checkout projections that older binaries could recreate.
@@ -414,5 +448,6 @@ use that warning; `orbit config get` and `set` reject the key, and
 - [ORB-15823] absorbed and froze automation, review and local-pull feature ledgers.
 - [ORB-15824] moved recovery authority onto its own versioned schema ledger.
 - [ORB-34659] recorded warn-and-load for retired config keys and warned in standalone admission.
+- [ORB-40898] recorded the time-bounded STD-02@21 §R10 waiver for `legacy_check` through 2027-01-08.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
