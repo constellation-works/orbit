@@ -1,0 +1,235 @@
+//! Cancelling a run also stops the child process of its step.
+
+use orbit_common::test_env::create_fixture_fifo;
+use std::fs::{File, OpenOptions};
+use std::io::{ErrorKind, Read as _};
+use std::os::unix::fs::OpenOptionsExt as _;
+use std::process::Stdio;
+use std::time::{Duration, Instant};
+
+use super::*;
+
+const WAIT: Duration = Duration::from_secs(30);
+
+/// A child that ignores SIGTERM. It and the program it waits for hold the
+/// writing end of `alive` for as long as they run.
+const STUBBORN: &str = r#"trap '' TERM
+exec 3>"$MARKS/alive"
+echo up >&3
+/bin/cat "$MARKS/hold""#;
+
+/// A child that writes `cleaned` when SIGTERM ends it.
+const POLITE: &str = r#"trap 'echo done > "$MARKS/cleaned"; exit 0' TERM
+exec 3>"$MARKS/alive"
+echo up >&3
+/bin/cat "$MARKS/hold" &
+wait"#;
+
+/// What a step's child shares with the test.
+struct Marks {
+    folder: PathBuf,
+    alive: File,
+    /// Keeps the child waiting. It ends when the test does, so a failed
+    /// assertion leaves nothing behind.
+    _hold: File,
+}
+
+impl Marks {
+    fn new(fx: &Fixture, job: &str) -> Self {
+        let folder = fx.home.with_file_name(format!("marks-{job}"));
+        fs::create_dir(&folder).expect("marks folder");
+        let folder = folder.canonicalize().expect("marks folder");
+        for name in ["alive", "hold"] {
+            create_fixture_fifo(&folder.join(name)).expect("fifo");
+        }
+        let alive = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(folder.join("alive"))
+            .expect("open alive");
+        let hold = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(folder.join("hold"))
+            .expect("open hold");
+        Self {
+            folder,
+            alive,
+            _hold: hold,
+        }
+    }
+
+    /// Whether the child has written that it runs.
+    fn started(&self) -> bool {
+        (&self.alive)
+            .read(&mut [0; 16])
+            .is_ok_and(|bytes| bytes > 0)
+    }
+
+    /// Whether any process of the step still runs.
+    fn running(&self) -> bool {
+        match (&self.alive).read(&mut [0; 16]) {
+            Ok(bytes) => bytes > 0,
+            Err(error) => {
+                assert_eq!(error.kind(), ErrorKind::WouldBlock, "{error}");
+                true
+            }
+        }
+    }
+}
+
+fn orbit(fx: &Fixture, args: &[&str]) -> std::process::Command {
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_orbit"));
+    clear_std_authority(&mut command);
+    command
+        .args(args)
+        .current_dir(&fx.work)
+        .env("HOME", &fx.home)
+        .env("USERPROFILE", &fx.home)
+        .env("PATH", fx.home.join("empty-bin"))
+        .stdin(Stdio::null());
+    command
+}
+
+/// Start `job` with the one step `step` and return its run once the step's
+/// child runs.
+fn start_job(fx: &Fixture, job: &str, step: &str, marks: &Marks) -> String {
+    fx.write_job(
+        &format!("{job}.yaml"),
+        &format!(
+            "schemaVersion: 2\nkind: Job\nmetadata:\n  name: {job}\nspec:\n  state: enabled\n\
+             \x20 kind: workflow\n  steps:\n    - id: step\n{step}"
+        ),
+    );
+    let started = orbit(fx, &["job", "run", job])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .expect("start the run");
+    assert!(started.success(), "{job} was not started: {started}");
+    let run_id: String = fx
+        .db()
+        .query_row(
+            "SELECT run_id FROM job_runs WHERE job_id = ?1",
+            [job],
+            |row| row.get(0),
+        )
+        .expect("the run");
+    let deadline = Instant::now() + WAIT;
+    while !marks.started() {
+        assert!(
+            Instant::now() < deadline,
+            "the step's child never ran: {}",
+            fx.text(&["run", "show", &run_id, "--json"])
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    run_id
+}
+
+fn start_shell_step(fx: &Fixture, job: &str, script: &str) -> (String, Marks) {
+    let marks = Marks::new(fx, job);
+    let script =
+        format!("MARKS='{}'\n{script}", marks.folder.display()).replace('\n', "\n            ");
+    let step = format!(
+        "      spec:\n        type: deterministic\n        action: local_shell\n        config:\n\
+         \x20         shell: /bin/sh\n          script: |\n            {script}\n"
+    );
+    (start_job(fx, job, &step, &marks), marks)
+}
+
+/// As [`start_shell_step`], for a workspace script the operator granted.
+/// `None` where this host has no script sandbox.
+fn start_script_step(fx: &Fixture, job: &str, script: &str) -> Option<(String, Marks)> {
+    #[cfg(target_os = "linux")]
+    {
+        let probe = orbit_exec::probe_bwrap();
+        if !probe.available {
+            orbit_exec::report_bwrap_deferral(job, &probe.detail);
+            return None;
+        }
+    }
+    let marks = Marks::new(fx, job);
+    fs::write(
+        fx.work.join(format!("{job}.sh")),
+        format!("MARKS='{}'\n{script}\n", marks.folder.display()),
+    )
+    .expect("script entry");
+    let scripts = fx.work.join(".orbit/resources/scripts");
+    fs::create_dir_all(&scripts).expect("scripts folder");
+    fs::write(
+        scripts.join(format!("{job}.yaml")),
+        format!(
+            "schemaVersion: 1\nkind: Script\nmetadata:\n  name: {job}\nspec:\n\
+             \x20 description: Fixture.\n  entry: {job}.sh\n  interpreter: [/bin/sh]\n"
+        ),
+    )
+    .expect("script manifest");
+    let root = marks.folder.to_str().expect("utf-8 path");
+    let granted = orbit(fx, &["script", "grant", job, "--write-root", root])
+        .env("ORBIT_OPERATOR", "1")
+        .output()
+        .expect("grant the script");
+    assert!(granted.status.success(), "{granted:?}");
+    let step = format!("      target: script:{job}\n");
+    Some((start_job(fx, job, &step, &marks), marks))
+}
+
+fn assert_cancel_stops_the_child(fx: &Fixture, run_id: &str, marks: &Marks) {
+    assert!(marks.running(), "the child ended before the cancel");
+    let result = fx.cancel(run_id);
+    assert_eq!(result["final_state"], "cancelled", "{result}");
+    assert!(
+        !marks.running(),
+        "the step's child outlived its cancelled run: {result}"
+    );
+}
+
+#[test]
+fn cancel_stops_the_child_of_a_shell_step() {
+    if !isolated_run_observation(
+        "run_observation::cancel_children::cancel_stops_the_child_of_a_shell_step",
+    ) {
+        return;
+    }
+    run_rows(&[
+        (
+            "a_shell_child_that_ignores_sigterm_is_stopped",
+            a_shell_child_that_ignores_sigterm_is_stopped as fn(&Fixture),
+        ),
+        (
+            "a_shell_child_that_stops_on_sigterm_may_clean_up",
+            a_shell_child_that_stops_on_sigterm_may_clean_up,
+        ),
+    ]);
+}
+
+#[test]
+fn cancel_stops_the_child_of_a_script_step() {
+    if !isolated_run_observation(
+        "run_observation::cancel_children::cancel_stops_the_child_of_a_script_step",
+    ) {
+        return;
+    }
+    run_rows(&[(
+        "a_script_that_ignores_sigterm_is_stopped",
+        a_script_that_ignores_sigterm_is_stopped as fn(&Fixture),
+    )]);
+}
+
+fn a_shell_child_that_ignores_sigterm_is_stopped(fx: &Fixture) {
+    let (run_id, marks) = start_shell_step(fx, "stubborn_shell", STUBBORN);
+    assert_cancel_stops_the_child(fx, &run_id, &marks);
+}
+
+fn a_shell_child_that_stops_on_sigterm_may_clean_up(fx: &Fixture) {
+    let (run_id, marks) = start_shell_step(fx, "polite_shell", POLITE);
+    assert_cancel_stops_the_child(fx, &run_id, &marks);
+    assert!(marks.folder.join("cleaned").exists(), "no time to clean up");
+}
+
+fn a_script_that_ignores_sigterm_is_stopped(fx: &Fixture) {
+    if let Some((run_id, marks)) = start_script_step(fx, "stubborn_script", STUBBORN) {
+        assert_cancel_stops_the_child(fx, &run_id, &marks);
+    }
+}

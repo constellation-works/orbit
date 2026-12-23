@@ -8,6 +8,8 @@ mod admission_forecast;
 mod agent_invoke;
 mod auth_exclusions;
 mod build_budget;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod cancel_children;
 mod capacity_backoff;
 mod drain_window;
 #[cfg(target_os = "macos")]
