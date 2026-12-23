@@ -37,6 +37,7 @@ LINUX_BUNDLES = (
 DESKTOP_BUNDLES = (MACOS_BUNDLE, *LINUX_BUNDLES)
 APPLE_SECRETS = ("APPLE_CERTIFICATE", "APPLE_CERTIFICATE_PASSWORD", "APPLE_SIGNING_IDENTITY",
                  "APPLE_ID", "APPLE_PASSWORD", "APPLE_TEAM_ID")
+CLI_VERSION = "orbit-version.txt"
 DESKTOP_VERSION = "orbit-desktop-version.txt"
 DESKTOP_MANIFEST = "orbit-desktop-checksums.txt"
 DESKTOP_SIGNATURE = DESKTOP_MANIFEST + ".sig"
@@ -377,6 +378,70 @@ class ReleaseWorkflowTests(unittest.TestCase):
             self.assertEqual(digest, hashlib.sha256((remote / name).read_bytes()).hexdigest(),
                              f"signed manifest must authenticate published {name}")
         self.assertEqual((remote / DESKTOP_VERSION).read_text(), f"{version}\n")
+
+    def prepare_cli_candidate(self, tag="v1.2.3", version_file=None):
+        """Run prepare-release's checksum step over placeholder build assets."""
+        step = next(step for step in self.jobs["prepare-release"]["steps"]
+                    if step.get("name") == "Generate checksums")
+        checkout = Path(tempfile.mkdtemp(dir=self.root))
+        (checkout / "install.sh").write_text("installer\n")
+        dist = checkout / "dist"
+        dist.mkdir()
+        names = re.search(r"expected_assets=\((.*?)\)", step["run"], re.S)[1].split()
+        for name in [*names, "bubblewrap-1.tar.xz", "libcap-1.tar.xz"]:
+            if name != CLI_VERSION:
+                (dist / name).write_bytes(f"built {name}".encode())
+        if version_file is not None:
+            (dist / CLI_VERSION).write_text(version_file)
+        path = self.env["PATH"]
+        if shutil.which("sha256sum", path=path) is None:
+            # The job runs on Linux; a Mac may only have shasum.
+            tools = checkout / "tools"
+            tools.mkdir()
+            (tools / "sha256sum").write_text('#!/bin/sh\nexec shasum -a 256 "$@"\n')
+            (tools / "sha256sum").chmod(0o755)
+            path = f"{tools}{os.pathsep}{path}"
+        result = self.run_script(step, cwd=checkout, GITHUB_REF_NAME=tag, PATH=path)
+        return checkout, result
+
+    def check_signed_version(self, checkout, tag):
+        step = next(step for step in self.jobs["verify-install"]["steps"]
+                    if step.get("name") == "Check the signed release version")
+        return self.run_script(step, cwd=checkout, GITHUB_REF_NAME=tag)
+
+    def test_cli_candidate_signs_the_tag_version(self):
+        checkout, result = self.prepare_cli_candidate()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((checkout / "dist" / CLI_VERSION).read_bytes(), b"1.2.3\n")
+        entries = [line.split() for line in
+                   (checkout / "dist/orbit-checksums.txt").read_text().splitlines()]
+        self.assertEqual([digest for digest, name in entries if name == CLI_VERSION],
+                         [hashlib.sha256(b"1.2.3\n").hexdigest()])
+        result = self.check_signed_version(checkout, "v1.2.3")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_cli_candidate_refuses_a_version_other_than_the_tag(self):
+        for text in ("1.2.2\n", "1.2.3", "1.2.3\n\n"):
+            with self.subTest(text=text):
+                checkout, result = self.prepare_cli_candidate(version_file=text)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("does not match the release tag", result.stderr)
+                self.assertFalse((checkout / "dist/orbit-checksums.txt").exists())
+
+        # verify-install reads the signed list: another version, no entry and
+        # a second entry all fail.
+        checkout, result = self.prepare_cli_candidate()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        manifest = checkout / "dist/orbit-checksums.txt"
+        signed = manifest.read_text()
+        entry = next(line for line in signed.splitlines(True) if CLI_VERSION in line)
+        for tag, listing in (("v1.2.4", signed), ("v1.2.3", signed.replace(entry, "")),
+                             ("v1.2.3", signed + entry)):
+            with self.subTest(tag=tag, entries=listing.count(CLI_VERSION)):
+                manifest.write_text(listing)
+                result = self.check_signed_version(checkout, tag)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("does not name the release tag's version", result.stderr)
 
     def test_desktop_fresh_and_complete_publication(self):
         self.prepare_desktop()

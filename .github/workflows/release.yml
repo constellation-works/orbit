@@ -442,6 +442,14 @@ jobs:
           ls -lh dist
           (
             cd dist
+            # The signed list names the release it belongs to.
+            if [ ! -f orbit-version.txt ]; then
+              printf '%s\n' "${GITHUB_REF_NAME#v}" > orbit-version.txt
+            fi
+            printf '%s\n' "${GITHUB_REF_NAME#v}" | cmp -s - orbit-version.txt || {
+              echo "release version file does not match the release tag" >&2
+              exit 1
+            }
             expected_assets=(
               install.sh
               orbit-aarch64-apple-darwin.tar.gz
@@ -454,6 +462,7 @@ jobs:
               orbit-bwrap-aarch64-linux.buildinfo
               orbit-bwrap-NOTICE.txt
               orbit-bwrap-build.sh
+              orbit-version.txt
             )
             for asset in "${expected_assets[@]}"; do
               [ -s "$asset" ] || {
@@ -532,6 +541,18 @@ jobs:
           version="$("$RUNNER_TEMP/bin/orbit" --version)"
           test "${version%%$'\n'*}" = "orbit ${GITHUB_REF_NAME#v}"
           "$RUNNER_TEMP/bin/orbit" search --help
+
+      # install.sh above verified the signature of this list.
+      - name: Check the signed release version
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected="$(printf '%s\n' "${GITHUB_REF_NAME#v}" | shasum -a 256 | awk '{ print $1 }')"
+          signed="$(awk '$2 == "orbit-version.txt" { print $1 }' dist/orbit-checksums.txt)"
+          [ "$signed" = "$expected" ] || {
+            echo "signed checksum list does not name the release tag's version exactly once" >&2
+            exit 1
+          }
 
   publish-release:
     name: Publish GitHub release

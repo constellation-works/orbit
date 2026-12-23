@@ -141,8 +141,8 @@ Homebrew formula inputs pass through environment variables and are validated bef
 | Job | What it does |
 |---|---|
 | `build-release` | Builds four platform CLI tarballs. |
-| `prepare-release` | Checks required assets and signs the combined checksum manifest. |
-| `verify-install` | Installs the signed candidate and matches its version to the tag on each supported CLI target. |
+| `prepare-release` | Checks required assets, writes `orbit-version.txt` (the tag's version, so the signed list names its release) and signs the combined checksum manifest. |
+| `verify-install` | Installs the signed candidate and matches its version and the signed `orbit-version.txt` entry to the tag on each supported CLI target. |
 | `publish-release` | Rechecks the signed assets and tag commit before creating the GitHub Release. An existing release stops publication. |
 | `build-bundled-bwrap` | Builds static bundled Bubblewrap for Linux hosts missing `bwrap` or `--bind-fd` ([RB-11-linux-sandbox.md](RB-11-linux-sandbox.md)). |
 | `bump-homebrew-tap` | Updates the Homebrew tap on stable tags; skipped by design when `prerelease` is not `false`. |
