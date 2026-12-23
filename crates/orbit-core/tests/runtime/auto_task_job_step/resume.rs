@@ -34,6 +34,8 @@ pub(super) fn resumed_children_keep_their_invocation_and_admit_on_both_routes() 
                 Err(error) => panic!("substitute worker: {error}"),
             }
         };
+        // macOS accepted sockets inherit the listener's non-blocking mode.
+        socket.set_nonblocking(false).unwrap();
         socket
             .set_read_timeout(Some(WaitDuration::from_secs(10)))
             .unwrap();

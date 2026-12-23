@@ -101,16 +101,39 @@ struct Workspace {
 }
 
 impl Workspace {
+    const FIXTURE_CONFIG: &str = concat!(
+        "[crews.fixture]\n",
+        "model = \"fixture-model\"\n",
+        "provider = \"codex\"\n",
+        "backend = \"cli\"\n",
+        "[workflow]\n",
+        "default_crew = \"fixture\"\n",
+    );
+
     fn new() -> Self {
-        Self::with_config(
-            "[crews.fixture]\nmodel = \"fixture-model\"\nprovider = \"codex\"\nbackend = \"cli\"\n[workflow]\ndefault_crew = \"fixture\"\n",
+        Self::with_config(Self::FIXTURE_CONFIG)
+    }
+
+    /// `new`, rooted short enough for a run's broker socket
+    /// (`home/.orbit/state/plugin-broker/<token>/broker.sock`) to fit
+    /// `sun_path` however long the temporary directory's own path is.
+    fn new_for_broker_socket() -> Self {
+        Self::with_config_in(
+            Self::FIXTURE_CONFIG,
+            orbit_common::test_env::short_socket_temp_dir(
+                "home/.orbit/state/plugin-broker/0000000000000000/broker.sock",
+            ),
         )
     }
 
     /// `new`, with `config` as the workspace crew registry.
     fn with_config(config: &str) -> Self {
+        Self::with_config_in(config, orbit_common::test_env::bulk_write_temp_dir())
+    }
+
+    fn with_config_in(config: &str, parent: PathBuf) -> Self {
         crate::scenarios::require_isolated_mutable_fixture("task_pilot::Workspace::with_config");
-        let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+        let root = TempDir::new_in(parent).unwrap();
         let global = root.path().join("home/.orbit");
         let repo = root.path().join("repo");
         std::fs::create_dir_all(&global).unwrap();
