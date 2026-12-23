@@ -972,7 +972,7 @@ compatibility alias remains a spelling of it, so an installed unit still invokin
 `orbit clock tick`. The retired `ship_sweep` routine and `orbit run ship-sweep` command are
 unrelated to it.
 
-**Proposed, not built.** [Scheduler pass](./specs/scheduler-pass.md) defines how a pass is
+**Approved in part, not built.** [Scheduler pass](./specs/scheduler-pass.md) defines how a pass is
 timed, puts cron routines first and defers other work one workspace at a time [ORB-40365].
 
 The shipped clock, delivery/state evaluation and replica-local exceptions are

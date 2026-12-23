@@ -1,10 +1,10 @@
 ---
 type: design
-summary: "How a scheduler pass is timed, ordered and cut short so that no routine slot is lost to slow maintenance, and where the forecast and index repair go; proposed, not built"
+summary: "How a scheduler pass is timed, ordered and cut short so that no routine slot is lost to slow maintenance, and where the forecast and index repair go; slices 1 to 4 approved, 5 to 7 not, none built"
 last_validated: 2026-12-22
 title: Spec — Scheduler pass
 owner: claude
-status: Draft
+status: Accepted
 feature: routines
 tags: [routines, scheduler, performance, spec]
 related_features: [routines, auto-tasks, backlog-forecast, task-artifacts]
@@ -19,6 +19,10 @@ A pass of `orbit clock tick` evaluates cron routines first, because only they ca
 slot. Everything else is done in turns, one workspace at a time. No turn starts once the
 pass is old enough to endanger the next slot, and the next pass resumes at the workspace
 that was due. Every pass prints where its time went.
+
+**Approval.** The operator approved slices 1 to 4 of the [build split](#7-build-split) on
+2026-12-22, recorded on [ORB-40365]. Slices 5 to 7 are not approved; they are decided after
+slice 2.
 
 Nothing here is built. Statements about current behavior were checked at `cc55a9dd65`.
 
@@ -234,15 +238,15 @@ example of a refused rebuild need another cause, such as a relation cycle.
 
 Each slice lands by itself.
 
-| Slice | Contents | Needs |
-|---|---|---|
-| 1 | Timing line and `timing` in JSON | — |
-| 2 | One quiet and one busy hour of scheduled passes measured on the same host, recorded on [ORB-40365] | 1, released |
-| 3 | Forecast in its own run | 1 |
-| 4 | Index accepts a missing target | 1 |
-| 5 | Cron routines first, then workspace turns, without a turn limit | 2 |
-| 6 | Turn limit and resume hint | 5 |
-| 7 | The largest remaining cost that slice 2 shows | 2 |
+| Slice | Contents | Needs | Approval |
+|---|---|---|---|
+| 1 | Timing line and `timing` in JSON | — | Approved |
+| 2 | One quiet and one busy hour of scheduled passes measured on the same host, recorded on [ORB-40365] | 1, released | Approved |
+| 3 | Forecast in its own run | 1 | Approved |
+| 4 | Index accepts a missing target | 1 | Approved |
+| 5 | Cron routines first, then workspace turns, without a turn limit | 2 | Not approved, decided after slice 2 |
+| 6 | Turn limit and resume hint | 5 | Not approved, decided after slice 2 |
+| 7 | The largest remaining cost that slice 2 shows | 2 | Not approved, decided after slice 2 |
 
 Slices 1, 5 and 6 update [orbit-clock](../../../architecture/orbit-clock.md) and
 [RB-10](../../../runbooks/RB-10-health-checks.md). Slice 3 updates the forecast design.
