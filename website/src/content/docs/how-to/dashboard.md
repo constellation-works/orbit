@@ -90,6 +90,7 @@ When the host owns one active workspace, it opens automatically. If a sole owned
 | Rail | Shows |
 |---|---|
 | **[Tasks](/how-to/dashboard/tasks/#tasks)** | Tasks, with the ones waiting on you first. The right dock holds **Drain**, **[Notices](#notices)**, **[Residents](/how-to/dashboard/runs/#residents)**, and a live **Log**. |
+| **Attention** | What [needs attention](/how-to/attention/) in the selected scope, including other registered hosts: the `orbit attention` items. |
 | **Drain** | Only in windows 1315px wide or narrower, where it opens the dock's Drain tab in place of the task list. |
 | **[Jobs](/how-to/dashboard/runs/#runs-and-errors)** | **History** (runs, opening on the ones pending or running now, with run detail) and **Catalogue** (jobs you can run by hand). |
 | **Health** | What is broken now: **Incidents** (grouped failures, with **Events** and **Errors** tabs) and **Doctor**. |
@@ -203,6 +204,7 @@ orbit web open
 | `--no-open` | Print the ticket URL instead of opening a browser. Works once within five minutes. |
 | `--host <NAME>` | Use a name in `machine.web.trusted_hosts`, for a browser arriving [over Tailscale Serve](#open-it-over-tailscale-serve). |
 | `--port <N>` | The dashboard's port. Default `7878`. |
+| `--bind <IP>` | The loopback address the dashboard listens on. Default `127.0.0.1`; pass `::1` if you served with `--host ::1`. |
 | `--reset` | Replace the press key first. Every enrolled browser must enrol again. |
 
 To enrol a phone or another device, open **Observe › Fleet › Remote access** in an enrolled browser and choose **Add a browser**. It shows a ticket URL as text and as a code to scan, good once within five minutes. The URL uses the host's [trusted Tailscale Serve name](/how-to/dashboard/access/#open-it-over-tailscale-serve); with none set, it opens only on that host. With another host selected, the ticket comes from that host.
