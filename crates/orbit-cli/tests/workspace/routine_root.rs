@@ -787,6 +787,90 @@ fn routine_pause_rejects_unknown_names_and_reports_json_for_known_ones() {
     assert_home_empty(&fixture.home);
 }
 
+/// A pause or resume whose audit row the store refuses still succeeds with its
+/// own result, and stderr names the failed audit write as other commands do.
+fn routine_pause_and_resume_warn_when_their_audit_row_cannot_be_written() {
+    let fixture = Fixture::initialized();
+    let root_arg = fixture.root.to_string_lossy().into_owned();
+    let database = orbit_config::resolved_audit_db_path(
+        &orbit_common::Env::capture(),
+        &orbit_config::ConfigRoots::global_only(&fixture.root),
+    )
+    .expect("audit database path");
+    rusqlite::Connection::open(database)
+        .expect("open audit database")
+        .execute_batch(
+            "CREATE TRIGGER injected_routine_control_audit_failure
+             BEFORE INSERT ON audit_events
+             WHEN NEW.command = 'routine'
+               AND NEW.subcommand IN ('pause', 'resume')
+             BEGIN
+                 SELECT RAISE(ABORT, 'injected audit write failure');
+             END;",
+        )
+        .expect("install audit failure trigger");
+
+    // The same managed-run routing `run_json` gives `--root`: the global root,
+    // where the runtime-free audit row goes, is the fixture root.
+    let routed = |command: &mut assert_cmd::Command| {
+        command
+            .current_dir(&fixture.repo)
+            .env("HOME", &fixture.home)
+            .env("USERPROFILE", &fixture.home)
+            .env("ORBIT_MANAGED_RUN_CONTEXT", "1")
+            .env("ORBIT_RUN_ID", "routine-root-test")
+            .env("ORBIT_REGISTRY_ROOT", &fixture.root);
+    };
+    for (subcommand, paused) in [("pause", true), ("resume", false)] {
+        let mut command = cargo_bin_cmd!("orbit");
+        test_env::clear_inherited_authority(|name| {
+            command.env_remove(name);
+        });
+        routed(&mut command);
+        let output = command
+            .args([
+                "--root",
+                &root_arg,
+                "routine",
+                subcommand,
+                &fixture.routine_name,
+                "--format",
+                "json",
+            ])
+            .assert()
+            .success()
+            .get_output()
+            .clone();
+        let result: Value = serde_json::from_slice(&output.stdout).expect("routine control JSON");
+        assert_eq!(result["paused"], paused, "{subcommand}: {result}");
+        assert_eq!(result["changed"], true, "{subcommand}: {result}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("warning: failed to write audit event")
+                && stderr.contains("injected audit write failure"),
+            "`routine {subcommand}` must warn about its unwritten audit row:\n{stderr}"
+        );
+    }
+
+    // A refused control still fails with its own error, and its audit row is
+    // reported the same way.
+    let mut refused = cargo_bin_cmd!("orbit");
+    test_env::clear_inherited_authority(|name| {
+        refused.env_remove(name);
+    });
+    routed(&mut refused);
+    refused
+        .args(["--root", &root_arg, "routine", "pause", "no-such-routine"])
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains(
+            "no routine named 'no-such-routine'",
+        ))
+        .stderr(predicates::str::contains(
+            "warning: failed to write audit event",
+        ));
+}
+
 /// `routine enable`/`disable` select a routine host-wide but audit under the
 /// workspace the command runs in, so a routine of another workspace is refused
 /// without a write and a routine of the invoking workspace is audited there.
@@ -1911,6 +1995,10 @@ fn routine_command_contracts_1() {
         (
             "routine_pause_rejects_unknown_names_and_reports_json_for_known_ones",
             routine_pause_rejects_unknown_names_and_reports_json_for_known_ones as fn(),
+        ),
+        (
+            "routine_pause_and_resume_warn_when_their_audit_row_cannot_be_written",
+            routine_pause_and_resume_warn_when_their_audit_row_cannot_be_written as fn(),
         ),
         (
             "plugin_seeded_definitions_whose_plugin_is_off_are_hidden_but_still_shown_by_name",
