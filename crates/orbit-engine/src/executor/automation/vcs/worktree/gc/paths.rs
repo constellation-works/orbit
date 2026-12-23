@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use super::sweep::{WorktreeGcOptions, WorktreeGcReport};
 use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::git::{git_command_success, git_output};
+use crate::executor::automation::vcs::worktree::cleanup::restore_owner_access;
 use crate::executor::automation::vcs::worktree::{WorktreeIdentity, resolve_shared_worktree_path};
 
 /// The names directly under the managed worktree root, read once so a sweep
@@ -200,6 +201,23 @@ pub(super) fn retained_bytes(path: &Path, options: &WorktreeGcOptions) -> Option
         .is_ok_and(|meta| meta.is_dir() && !meta.file_type().is_symlink())
         .then(|| directory_bytes(path).ok())
         .flatten()
+}
+
+/// The bytes removing `path` would free, for a directory the sweep has
+/// already decided to remove; zero unless it deletes or estimates.
+///
+/// A deleting sweep first restores owner access: a directory the owner cannot
+/// search fails this walk before the removal's own repair would run. A dry
+/// run changes no permissions.
+pub(super) fn removal_bytes(path: &Path, options: &WorktreeGcOptions) -> Result<u64, OrbitError> {
+    if options.delete {
+        restore_owner_access(path);
+    }
+    if options.delete || options.estimate_bytes {
+        directory_bytes(path)
+    } else {
+        Ok(0)
+    }
 }
 
 pub(super) fn directory_bytes(path: &Path) -> Result<u64, OrbitError> {

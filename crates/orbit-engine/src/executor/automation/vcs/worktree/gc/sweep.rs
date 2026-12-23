@@ -12,8 +12,8 @@ use super::classify::{SweepTaskLookups, classify_known};
 use super::host_targets::collect_host_targets;
 use super::leftovers::{parse_trash_directory, reclaim_trash_directory, worker_may_be_alive};
 use super::paths::{
-    WorktreeRootListing, on_disk_worktrees, retained_bytes, run_worktree_paths,
-    unresolvable_run_report,
+    WorktreeRootListing, attributed_task_ids, on_disk_worktrees, retained_bytes,
+    run_worktree_paths, unresolvable_run_report,
 };
 use super::reclaim::reclaim_patterns;
 use super::workers::{map_with_sweep_workers, sweep_scan_workers};
@@ -115,12 +115,24 @@ impl WorktreeGcReport {
             ..Self::blank(path)
         }
     }
+
+    /// Whether this sweep removed the directory, or a dry run would.
+    fn removes_directory(&self) -> bool {
+        self.action.starts_with("removed") || self.action == "would_remove"
+    }
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct WorktreeGcResult {
     pub dry_run: bool,
     pub bytes_reclaimed: u64,
+    /// Reports whose directory was removed, or would be in a dry run.
+    pub removed: usize,
+    /// Reports whose directory was retained.
+    pub kept: usize,
+    /// Reports whose inspection or removal failed; each `action` carries the
+    /// error after `failed:`.
+    pub failed: usize,
     pub reports: Vec<WorktreeGcReport>,
 }
 
@@ -262,9 +274,7 @@ pub(super) fn collect<H: HostEnvironment + ?Sized>(
         // validation output; one already gone leaves that output orphaned.
         let removed_worktrees = reports
             .iter()
-            .filter(|report| {
-                report.action.starts_with("removed") || report.action == "would_remove"
-            })
+            .filter(|report| report.removes_directory())
             .map(|report| report.path.clone())
             .collect::<BTreeSet<_>>();
         collect_host_targets(
@@ -321,9 +331,17 @@ pub(super) fn collect<H: HostEnvironment + ?Sized>(
 
     reports.sort_by(|left, right| left.path.cmp(&right.path));
     let bytes_reclaimed = reports.iter().map(|report| report.bytes_reclaimed).sum();
+    let removed = reports.iter().filter(|r| r.removes_directory()).count();
+    let failed = reports
+        .iter()
+        .filter(|report| report.action.starts_with("failed:"))
+        .count();
     Ok(WorktreeGcResult {
         dry_run: !options.delete,
         bytes_reclaimed,
+        removed,
+        kept: reports.len() - removed - failed,
+        failed,
         reports,
     })
 }
@@ -415,7 +433,9 @@ fn classify_candidate<H: HostEnvironment + ?Sized>(
             %error,
             "worktree GC failed to classify or remove a worktree; continuing the sweep"
         );
+        let task_ids = attributed_task_ids(run);
         WorktreeGcReport {
+            task_id: (!task_ids.is_empty()).then(|| task_ids.join(",")),
             action: format!("failed:{error}"),
             ..WorktreeGcReport::for_run(path, run)
         }

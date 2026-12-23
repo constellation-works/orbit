@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use super::paths::directory_bytes;
+use super::paths::removal_bytes;
 use super::sweep::{NOT_REGISTERED_REMEDY, WorktreeGcOptions, WorktreeGcReport};
 use crate::executor::automation::vcs::worktree::cleanup::{
     TRASH_DELETE_TIMEOUT_MS, remove_unregistered_directory,
@@ -73,11 +73,7 @@ pub(super) fn reclaim_failed_removal_leftover(
         report.action = "skipped:worker_alive".to_string();
         return Ok(report);
     }
-    let estimated_bytes = if options.delete || options.estimate_bytes {
-        directory_bytes(path)?
-    } else {
-        0
-    };
+    let estimated_bytes = removal_bytes(path, options)?;
     report.bytes_reclaimed = estimated_bytes;
     if !options.delete {
         report.action = "would_remove".to_string();
@@ -138,11 +134,7 @@ pub(super) fn reclaim_trash_directory(
         report.action = "skipped:deleter_alive".to_string();
         return Ok(report);
     }
-    report.bytes_reclaimed = if options.delete || options.estimate_bytes {
-        directory_bytes(path)?
-    } else {
-        0
-    };
+    report.bytes_reclaimed = removal_bytes(path, options)?;
     report.detail = Some(TRASH_DETAIL.to_string());
     if !options.delete {
         report.action = "would_remove".to_string();

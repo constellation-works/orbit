@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use super::leftovers::{is_failed_removal_leftover, reclaim_failed_removal_leftover};
 use super::parked::{Parked, parked_commits_survive, parked_hold};
-use super::paths::{attributed_task_ids, branch_name, directory_bytes, worktree_lock};
+use super::paths::{attributed_task_ids, branch_name, removal_bytes, worktree_lock};
 use super::reclaim::collect_build_output;
 use super::rescue::{delete_run_branch, rescue_dirty_worktree};
 use super::sweep::{
@@ -314,11 +314,7 @@ pub(super) fn classify_known<H: HostEnvironment + ?Sized>(
         }
     }
 
-    let estimated_bytes = if options.delete || options.estimate_bytes {
-        directory_bytes(path)?
-    } else {
-        0
-    };
+    let estimated_bytes = removal_bytes(path, options)?;
     if !options.delete {
         report.action = "would_remove".to_string();
         // Dry-run skips the recursive walk unless `estimate_bytes` is set;
