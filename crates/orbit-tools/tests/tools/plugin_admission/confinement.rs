@@ -720,7 +720,7 @@ fn a_write_folder_named_with_a_wildcard_is_refused() {
     let profile = ordinary
         .sandbox_profile(&orbit_common::Env::capture(), None)
         .expect("profile for an ordinary folder");
-    assert_eq!(profile.write, [data.clone()]);
+    assert_eq!(profile.write, std::slice::from_ref(&data));
     assert_eq!(
         profile.macos_fs_rules().modify,
         [format!("{}/**", data.display())]
