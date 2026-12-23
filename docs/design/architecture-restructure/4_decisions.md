@@ -2,8 +2,8 @@
 title: Architecture Restructure — Decisions
 owner: claude
 created_date: 2026-11-25
-updated_date: 2026-12-19
-last_validated: 2026-12-19
+updated_date: 2026-12-23
+last_validated: 2026-12-23
 status: Accepted
 feature: architecture-restructure
 doc_role: decisions
@@ -185,7 +185,7 @@ differential source-style gate.
 ## Ratchets first, and the surface boundary before the inside of core
 
 **Recorded:** 2026-11 · [ORB-28318]
-**Code anchors:** `scripts/architecture/architecture-ratchet-baseline.json`
+**Code anchors:** `scripts/architecture/check-architecture-ratchet.py`. The baseline it read, `scripts/architecture/architecture-ratchet-baseline.json`, was deleted by [ORB-36486] (`e97ce64964`) once no count was left.
 
 ### Context
 
@@ -205,7 +205,7 @@ The order is: ratchets, environment, store, the surface boundary, the inside of 
 **Recorded:** 2026-11-26 · [ORB-28969]
 
 The root and desktop workspaces use the template groups for
-[STD-12@4 §R20 and §R23](../../standards/STD-12-source-style/STD-12.md#rust-profile).
+[STD-12@4 §R20 and §R23](../../standards/STD-12-source-style/rust/rules.md#rust-profile).
 Clippy checks declarations, tests-last placement and local struct literals.
 The root production and folded test builds reject compiler warnings through
 [the Cargo diagnostic checker](../../../scripts/rust-style/check-rust-source-order.py).
@@ -329,7 +329,7 @@ accurate diagnostics need expansion, type resolution or another build:
 ## A worker's routed tool calls get their own path in `Run`
 
 **Recorded:** 2026-11 · [ORB-28393]
-**Code anchors:** `crates/orbit-runtime/src/run/transport.rs`, `crates/orbit-runtime/src/stored/task_access.rs`, `crates/orbit-runtime/src/base/role.rs`
+**Code anchors:** `crates/orbit-runtime/src/run/transport.rs`, `crates/orbit-runtime/src/stored/task_access/`, `crates/orbit-runtime/src/base/role.rs`
 
 ### Context
 
@@ -353,7 +353,7 @@ Routed tool calls do not go through the task access. `Run::claim_owner()` return
 ### Consequences
 
 - A flow that sends its owner a call takes `&Run`. One that only reads tasks still takes `&Stored`.
-- The engine still reads the invocation through `RuntimeHost::worker_invocation`: 18 calls in `orbit-engine` and the one implementation in `orbit-core`. The engine-host phase removes them, and `OrbitRuntime::worker_invocation` stays until then for that implementation and the drain tests.
+- When this was decided, the engine read the invocation through `RuntimeHost::worker_invocation`: 18 calls in `orbit-engine` and the one implementation in `orbit-core`, and `OrbitRuntime::worker_invocation` stayed for that implementation and the drain tests. That is no longer the code. [ORB-36486] (`e97ce64964`) removed those calls and methods; the engine reads a resolved `WorkerClaim`, and no `worker_invocation` method remains in `orbit-engine`, `orbit-core` or `orbit-runtime` (a test helper in `orbit-runtime` has the name).
 - Cost: each site that writes keeps a branch, the owner call for a worker and the local use case otherwise. One write access behind one type would remove the branch, and needs the callback this design deletes.
 - Cost: `held_by_owner()` and `is_worker()` are true in the same processes, so which of the two a site asks is a judgement made per site.
 
@@ -409,7 +409,7 @@ Three tiers of apps above a frame that names none: leaf apps, the core chain and
 
 ### Context
 
-[STD-12@4](../../standards/STD-12-source-style/STD-12.md#rust-profile) names what the stable formatter cannot check: blank lines, line width, `use` groups, `rustfmt::skip` reasons, impl adjacency, member order and `super::super`. The shared checker in `constellation-works/rust-cli-template` checks those rules, but it reads every tracked Rust file and has no diff mode. Orbit already has findings for every one of them, so a whole-repository failure would block every change.
+[STD-12@4](../../standards/STD-12-source-style/rust/rules.md#rust-profile) names what the stable formatter cannot check: blank lines, line width, `use` groups, `rustfmt::skip` reasons, impl adjacency, member order and `super::super`. The shared checker in `constellation-works/rust-cli-template` checks those rules, but it reads every tracked Rust file and has no diff mode. Orbit already has findings for every one of them, so a whole-repository failure would block every change.
 
 ### Decision
 
@@ -418,10 +418,14 @@ Three tiers of apps above a frame that names none: leaf apps, the core chain and
   not the digest of Orbit's checker at the time of the later path move. The checker was
   subsequently extended for STD-12@6 R12 and R27. Immediately before relocation, it was
   already 60,736 bytes with SHA-256
-  `f3345970f23a40f83690325b87295d7d37998ed9220ecfe14bcfa5cbd1284b10`. The current
-  checker is 60,749 bytes with SHA-256
-  `626e3dd521d9d68c9dd5e6c8b702cc7b14b89f1251c8b205219b9c51c1c1f487`; this live pin is
-  verified by `scripts/rust-style/check-source-style-diff.py`. The wrapper also pins
+  `f3345970f23a40f83690325b87295d7d37998ed9220ecfe14bcfa5cbd1284b10`. Until
+  [ORB-39956] (`fa6ecc964c`) split the checker into rule modules under
+  `scripts/rust-style/source_style/`, it was 60,749 bytes with SHA-256
+  `626e3dd521d9d68c9dd5e6c8b702cc7b14b89f1251c8b205219b9c51c1c1f487`. The live pin is
+  `scripts/rust-style/check-source-style.py`, 18,634 bytes with SHA-256
+  `606a4f8d1809b4e3a88593d66cacd9580e69fc929dd3e3a1b7eb59e604001b1e`;
+  `scripts/rust-style/check-source-style-diff.py` verifies it and the six
+  `source_style/` modules. The wrapper also pins
   `rustfmt.toml` and `desktop/rustfmt.toml` at SHA-256
   `a72f230180ccfaf10db0b4e339b9d9066d2a678174b3da29cd9c905ee92f2cc3` and fails if any
   pinned file changes.
@@ -579,7 +583,7 @@ A `use` or `pub use` item, a `pub(in crate::…)` restriction, a doc comment, an
 ## Pass A moves raise the baseline's `&OrbitRuntime` count until Pass B
 
 **Recorded:** 2026-11-27 · [ORB-29440] for [ORB-28427], landed at `4022037bf`
-**Code anchors:** `scripts/architecture/architecture-ratchet-baseline.json`, `scripts/architecture/check-architecture-ratchet.py`
+**Code anchors:** `scripts/architecture/check-architecture-ratchet.py`. The baseline, `scripts/architecture/architecture-ratchet-baseline.json`, was deleted by [ORB-36486] (`e97ce64964`).
 
 ### Context
 
@@ -587,7 +591,7 @@ The baseline for `orbit_runtime_ref_param_fns` is 1524, up from 1171 before [ORB
 
 ### Decision
 
-[ORB-28427] changed two entries of `scripts/architecture/architecture-ratchet-baseline.json`:
+[ORB-28427] changed two entries of `scripts/architecture/architecture-ratchet-baseline.json` (a file [ORB-36486] later deleted):
 
 | Count | Before (`a19679759`) | Landed (`4022037bf`) | At `f1df352b3` |
 | --- | ---: | ---: | ---: |
@@ -608,7 +612,8 @@ Other phase 5 landings also raised the count by hand; `git log -p -- scripts/arc
 ## Lint exemptions for test-support-only items keep the dead-code allow until a caller exists
 
 **Recorded:** 2026-11-27 · [ORB-29440] for [ORB-28427], landed at `4022037bf`
-**Code anchors:** `crates/orbit-core/src/app/crew_memory/proposal.rs::crew_memory_proposal_board`, `crates/orbit-core/src/app/crew_memory/space.rs::crew_memory_write`, `crates/orbit-core/src/app/crew_memory/record.rs::decide_proposal`, `crates/orbit-core/src/app/evolution/ledger.rs::reconcile_evolution_checkpoint`
+**Status (2026-12-23): removed.** No exemption is left. [ORB-32886] (`b5be46094e`) retired crew memory, and [ORB-33314] (`1d9013850d`) removed `orbit evolution`. `crates/orbit-core/src/app/crew_memory/` and `app/evolution/` no longer exist, so the 13 attributes and the table below went with them. The reasoning and table are kept as the 2026-11 record.
+**Code anchors (2026-11 locations, deleted):** `crates/orbit-core/src/app/crew_memory/proposal.rs::crew_memory_proposal_board`, `crates/orbit-core/src/app/crew_memory/space.rs::crew_memory_write`, `crates/orbit-core/src/app/crew_memory/record.rs::decide_proposal`, `crates/orbit-core/src/app/evolution/ledger.rs::reconcile_evolution_checkpoint`
 
 ### Context
 
@@ -616,7 +621,7 @@ The landing added 13 `#[cfg_attr(not(feature = "test-support"), allow(dead_code)
 
 ### Decision
 
-The 13 exemptions stay. Each is removed in the change that gives its item a non-test caller or deletes it; the table gives the condition per row. At `f1df352b3` all 13 are present at moved line numbers, none has been removed, and none has a non-test caller.
+The 13 exemptions stayed until their code was deleted. Each was to be removed in the change that gave its item a non-test caller or deleted it; the table gives the condition per row. At `f1df352b3` all 13 are present at moved line numbers, none has been removed, and none has a non-test caller.
 
 Verification: at `f1df352b3` each item name was searched with `rg -w` across `crates/`, and the table lists every caller found. Apart from the re-exports and the `match` arms that name `MemoryWriter::Operator`, the only callers outside each item's own file are integration tests under `crates/orbit-core/tests/`. The compiler was not run without the attributes, so this rests on the call graph and the cfg gates.
 
