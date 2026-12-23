@@ -184,10 +184,7 @@ fn latest_stop(history: &[TaskHistoryEntry], number: u64, head: &str) -> Option<
                 }
             }
             PR_AUTO_FIX_ADMITTED_EVENT => {
-                if entry
-                    .note
-                    .as_deref()
-                    .and_then(|note| serde_json::from_str::<PrAutoFixAttempt>(note).ok())
+                if PrAutoFixAttempt::from_entry(entry)
                     .is_some_and(|attempt| attempt.pr_number == pr)
                 {
                     return None;

@@ -744,11 +744,7 @@ fn history_occurrences(
                 continue;
             }
             let (pr_number, head_sha, blocker) = if entry.event == PR_AUTO_FIX_ADMITTED_EVENT {
-                let Some(Ok(attempt)) = entry
-                    .note
-                    .as_deref()
-                    .map(serde_json::from_str::<PrAutoFixAttempt>)
-                else {
+                let Some(attempt) = PrAutoFixAttempt::from_entry(entry) else {
                     continue;
                 };
                 let key = (

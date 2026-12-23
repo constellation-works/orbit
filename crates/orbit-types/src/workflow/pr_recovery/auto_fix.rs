@@ -392,7 +392,8 @@ pub enum PrAutoFixOutOfRunStartError {
     Note(#[from] serde_json::Error),
 }
 
-/// One admitted repair dispatch, as recorded in task history.
+/// One admitted repair dispatch, recorded on [`PR_AUTO_FIX_ADMITTED_EVENT`] as
+/// [`TaskDecision::PrAutoFixAdmitted`] beside the same fields as a JSON note.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrAutoFixAttempt {
     pub pr_number: String,
@@ -406,6 +407,26 @@ pub struct PrAutoFixAttempt {
     pub crew: String,
     /// The draw's source: the pool, or the fallback and filters it applied.
     pub crew_source: String,
+}
+
+impl PrAutoFixAttempt {
+    /// The attempt a [`PR_AUTO_FIX_ADMITTED_EVENT`] entry records.
+    ///
+    /// A matching decision is authoritative even when the note disagrees. The
+    /// JSON note is read only from an entry with no decision, written before
+    /// the decision existed. A decision of another kind or an unreadable
+    /// legacy note is not an attempt.
+    #[must_use]
+    pub fn from_entry(entry: &TaskHistoryEntry) -> Option<Self> {
+        if entry.event != PR_AUTO_FIX_ADMITTED_EVENT {
+            return None;
+        }
+        match &entry.decision {
+            Some(TaskDecision::PrAutoFixAdmitted(attempt)) => Some(attempt.clone()),
+            Some(_) => None,
+            None => serde_json::from_str(entry.note.as_deref()?).ok(),
+        }
+    }
 }
 
 /// One repaired head the watcher published, as recorded in task history.
@@ -560,14 +581,16 @@ pub fn pr_auto_fix_no_edit_reruns(
         .collect()
 }
 
-/// Every attempt recorded for `pr_number`, oldest first. An entry whose note
-/// does not parse is not an attempt.
+/// Every attempt recorded for `pr_number`, oldest first, as
+/// [`PrAutoFixAttempt::from_entry`] reads them.
 pub fn pr_auto_fix_attempts(
     history: &[TaskHistoryEntry],
     pr_number: &str,
 ) -> Vec<PrAutoFixAttempt> {
-    ledger_notes(history, PR_AUTO_FIX_ADMITTED_EVENT)
-        .filter(|attempt: &PrAutoFixAttempt| attempt.pr_number == pr_number)
+    history
+        .iter()
+        .filter_map(PrAutoFixAttempt::from_entry)
+        .filter(|attempt| attempt.pr_number == pr_number)
         .collect()
 }
 

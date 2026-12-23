@@ -19,7 +19,8 @@ use orbit_store::contract::{
 use orbit_types::task::{TaskComplexity, TaskDecision, TaskHistoryEntry, TaskStatus, TaskType};
 use orbit_types::telemetry::{InvocationTrace, TokenUsage, ToolCallTrace};
 use orbit_types::workflow::{
-    PR_AUTO_FIX_OUT_OF_RUN_EVENT, PrAutoFixBlocker, PrAutoFixOutOfRunStart,
+    PR_AUTO_FIX_ADMITTED_EVENT, PR_AUTO_FIX_BUDGET, PR_AUTO_FIX_OUT_OF_RUN_EVENT, PrAutoFixAttempt,
+    PrAutoFixBlocker, PrAutoFixOutOfRunStart,
 };
 use serde_json::json;
 
@@ -410,12 +411,13 @@ fn readout_leaves_interactive_assignments_out_of_the_treated_population() {
     );
 }
 
-/// A failed-checks start outside the run counts its head once, whether it is
-/// typed or only a legacy note; a held hand-back with no blocker counts none.
+/// A failed-checks attempt, or a start outside the run, counts its head once,
+/// whether it is typed or only a legacy note; a held hand-back with no blocker
+/// counts none.
 #[test]
-fn readout_counts_failed_check_heads_of_typed_and_legacy_out_of_run_starts() {
+fn readout_counts_failed_check_heads_of_typed_and_legacy_auto_fixes() {
     if !super::dispatch_admission::isolated(
-        "experiment_readout::readout_counts_failed_check_heads_of_typed_and_legacy_out_of_run_starts",
+        "experiment_readout::readout_counts_failed_check_heads_of_typed_and_legacy_auto_fixes",
     ) {
         return;
     }
@@ -467,6 +469,21 @@ fn readout_counts_failed_check_heads_of_typed_and_legacy_out_of_run_starts() {
                     (arm == "typed").then_some(TaskDecision::PrAutoFixOutOfRunStart(start)),
                 )
         };
+        let admitted = |head: &str, blocker: PrAutoFixBlocker| {
+            let attempt = PrAutoFixAttempt {
+                pr_number: "7".into(),
+                head_sha: head.into(),
+                blocker,
+                attempt: 1,
+                budget: PR_AUTO_FIX_BUDGET,
+                run_id: "jrun-delivery".into(),
+                crew: "fixer".into(),
+                crew_source: "pool".into(),
+            };
+            TaskHistoryEntry::new(Utc::now(), "system", PR_AUTO_FIX_ADMITTED_EVENT)
+                .with_note(Some(serde_json::to_string(&attempt).unwrap()))
+                .with_decision((arm == "typed").then_some(TaskDecision::PrAutoFixAdmitted(attempt)))
+        };
         let failed = Some(PrAutoFixBlocker::FailedChecks);
         orbit_core::test_support::EngineHost::new(&runtime)
             .apply_task_automation_update(
@@ -476,6 +493,8 @@ fn readout_counts_failed_check_heads_of_typed_and_legacy_out_of_run_starts() {
                         entry("red", failed),
                         entry("red", failed),
                         entry("held", None),
+                        admitted("admitted", PrAutoFixBlocker::FailedChecks),
+                        admitted("conflict", PrAutoFixBlocker::Conflict),
                     ],
                     ..Default::default()
                 },
@@ -492,7 +511,7 @@ fn readout_counts_failed_check_heads_of_typed_and_legacy_out_of_run_starts() {
         .unwrap();
     assert_eq!(metric.arms.len(), 2);
     for arm in &metric.arms {
-        assert_eq!(arm.estimate.mean, Some(1.0), "{}", arm.arm);
+        assert_eq!(arm.estimate.mean, Some(2.0), "{}", arm.arm);
     }
 }
 

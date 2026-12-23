@@ -16,9 +16,9 @@ use crate::task::{
 use crate::workflow::handoff::ExternalMergeSettlementEvidence;
 use crate::workflow::{
     BaselineHoldVerdict, BaselineRedHold, FlakyValidation, HeldCandidate, KnownRedValidation,
-    MergeQuotaRecoveryRecord, PostDeployOwed, PostDeployResult, PrAutoFixOutOfRunStart,
-    PreservedPublication, SourceRepairAdmission, SourceRepairLink, SourceRepairReconciliation,
-    TransientInfraBlock, TransientInfraRequeue,
+    MergeQuotaRecoveryRecord, PostDeployOwed, PostDeployResult, PrAutoFixAttempt,
+    PrAutoFixOutOfRunStart, PreservedPublication, SourceRepairAdmission, SourceRepairLink,
+    SourceRepairReconciliation, TransientInfraBlock, TransientInfraRequeue,
 };
 
 macro_rules! emit_public_task_decision {
@@ -413,6 +413,12 @@ pub enum TaskDecision {
     /// Read it through [`PrAutoFixOutOfRunStart::from_entry`], which decodes
     /// legacy notes only when no decision is recorded.
     PrAutoFixOutOfRunStart(PrAutoFixOutOfRunStart),
+    /// One admitted auto-fix repair dispatch, spent from the pull request's
+    /// budget, recorded on
+    /// [`PR_AUTO_FIX_ADMITTED_EVENT`](crate::workflow::PR_AUTO_FIX_ADMITTED_EVENT).
+    /// Read it through [`PrAutoFixAttempt::from_entry`], which decodes legacy
+    /// notes only when no decision is recorded.
+    PrAutoFixAdmitted(PrAutoFixAttempt),
 }
 }
 

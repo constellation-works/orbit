@@ -16,7 +16,8 @@ use orbit_types::telemetry::{InvocationTrace, TokenUsage, ToolCallTrace};
 use orbit_types::workflow::PipelineState;
 use orbit_types::workflow::{JobRunState, JobRunStep, JobTargetType};
 use orbit_types::workflow::{
-    PR_AUTO_FIX_OUT_OF_RUN_EVENT, PrAutoFixBlocker, PrAutoFixOutOfRunStart,
+    PR_AUTO_FIX_ADMITTED_EVENT, PR_AUTO_FIX_BUDGET, PR_AUTO_FIX_OUT_OF_RUN_EVENT, PrAutoFixAttempt,
+    PrAutoFixBlocker, PrAutoFixOutOfRunStart,
 };
 use serde_json::{Value, json};
 
@@ -1106,6 +1107,63 @@ fn delivery_friction_counts_typed_and_legacy_out_of_run_failed_heads() {
                 json!({"pr_head": 2}),
                 "{response}"
             );
+        },
+    );
+}
+
+/// An admitted repair counts once per head and blocker, and its failed head
+/// once, whether it is typed or only a legacy note.
+#[test]
+fn delivery_friction_counts_typed_and_legacy_admitted_attempts() {
+    isolated(
+        "metrics_trends::delivery_friction_counts_typed_and_legacy_admitted_attempts",
+        || {
+            use orbit_core::test_support::fixture_engine::{RunLifecycle, TaskAutomationUpdate};
+            let fixture = Fixture::new();
+            let task = add_crewed_task(&fixture, "sol");
+            let entry = |head: &str, blocker: PrAutoFixBlocker, typed: bool| {
+                let attempt = PrAutoFixAttempt {
+                    pr_number: "7".into(),
+                    head_sha: head.into(),
+                    blocker,
+                    attempt: 1,
+                    budget: PR_AUTO_FIX_BUDGET,
+                    run_id: "jrun-delivery".into(),
+                    crew: "fixer".into(),
+                    crew_source: "pool".into(),
+                };
+                TaskHistoryEntry::new(Utc::now(), "system", PR_AUTO_FIX_ADMITTED_EVENT)
+                    .with_note(Some(serde_json::to_string(&attempt).unwrap()))
+                    .with_decision(typed.then_some(TaskDecision::PrAutoFixAdmitted(attempt)))
+            };
+            let failed = PrAutoFixBlocker::FailedChecks;
+            orbit_core::test_support::EngineHost::new(&fixture.runtime)
+                .apply_task_automation_update(
+                    &task,
+                    TaskAutomationUpdate {
+                        append_history: vec![
+                            entry("typed-head", failed, true),
+                            entry("legacy-head", failed, false),
+                            // The same head in both shapes is one occurrence.
+                            entry("typed-head", failed, false),
+                            entry("typed-conflict", PrAutoFixBlocker::Conflict, true),
+                        ],
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+
+            let server = fixture.server(false);
+            for (family, breakdown) in [
+                ("auto_fix", json!({"failed_checks": 2, "conflict": 1})),
+                ("failed_ci", json!({"pr_head": 2})),
+            ] {
+                let response = json_ok(server.get(&format!(
+                    "/api/diagnostics/delivery_friction?since=24h&families={family}&{WS}"
+                )));
+                let total = &response["families"][0]["total"];
+                assert_eq!(total["breakdown"], breakdown, "{response}");
+            }
         },
     );
 }

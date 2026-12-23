@@ -6,7 +6,9 @@ use orbit_core::runtime::task_pr_forge::{
 };
 use orbit_engine::{RunLifecycle, TaskAutomationUpdate};
 use orbit_types::task::{ExternalRef, TaskHistoryEntry};
-use orbit_types::workflow::{CI_BASE_SUSPECT_EVENT, PR_AUTO_FIX_BASE_RED_EVENT, PrAutoFixBaseRed};
+use orbit_types::workflow::{
+    CI_BASE_SUSPECT_EVENT, PR_AUTO_FIX_ADMITTED_EVENT, PR_AUTO_FIX_BASE_RED_EVENT, PrAutoFixBaseRed,
+};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -301,10 +303,25 @@ fn base_holds_are_immediate_and_bound_to_the_current_head() {
 
     *forge.0.lock().unwrap() = ReviewDelivery::Open(ReviewDeliveryHead {
         head_sha: "a507dfa418a79bf69ec840499e87e1f3a05b8e5d".into(),
-        ..head
+        ..head.clone()
     });
     assert_eq!(attention(&runtime, &id), json!([]));
     assert_eq!(projection(&runtime, &id), None);
+
+    // An admitted repair of this pull request supersedes the hold.
+    *forge.0.lock().unwrap() = ReviewDelivery::Open(head);
+    for (pr_number, stopped) in [(PR + 1, true), (PR, false)] {
+        record(
+            &runtime,
+            &id,
+            PR_AUTO_FIX_ADMITTED_EVENT,
+            json!({"pr_number": pr_number.to_string(), "head_sha": HEAD,
+                "blocker": "failed_checks", "attempt": 1, "budget": 3,
+                "run_id": "jrun-repair", "crew": "fixer", "crew_source": "pool"})
+            .to_string(),
+        );
+        assert_eq!(projection(&runtime, &id).is_some(), stopped, "{pr_number}");
+    }
 }
 
 fn failed_delivery_clears_on_repaired_open_head() {

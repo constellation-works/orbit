@@ -14,7 +14,7 @@ use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_engine::RunLifecycle;
 use orbit_engine::{PrAutoFixAdmission, PrAutoFixRequest, TaskAutomationUpdate};
-use orbit_types::task::{TaskComplexity, TaskHistoryEntry};
+use orbit_types::task::{TaskComplexity, TaskDecision, TaskHistoryEntry};
 use orbit_types::workflow::{
     CrewPurpose, PR_AUTO_FIX_ADMITTED_EVENT, PR_AUTO_FIX_BUDGET, PR_AUTO_FIX_CREWS_KEY,
     PrAutoFixClaim, PrAutoFixDecision, decide_pr_auto_fix_settled, pr_auto_fix_attempts,
@@ -144,7 +144,10 @@ pub(crate) fn admit_pr_auto_fix(
                     TaskAutomationUpdate {
                         append_history: vec![
                             TaskHistoryEntry::new(Utc::now(), "system", PR_AUTO_FIX_ADMITTED_EVENT)
-                                .with_note(Some(note)),
+                                .with_note(Some(note))
+                                .with_decision(Some(TaskDecision::PrAutoFixAdmitted(
+                                    attempt.clone(),
+                                ))),
                         ],
                         ..TaskAutomationUpdate::default()
                     },

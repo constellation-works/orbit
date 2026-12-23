@@ -865,15 +865,61 @@ fn held_review_task_diagnosis_reaches_agent_prompt_and_spends_budget() {
     assert_eq!(reservations[0].attempt, 1);
     assert_eq!(reservations[0].binding.pull_request, "17");
 
-    // Verify PR budget decreased by 1 by persisting the remaining auto-fix
-    // attempts and driving the next admission through `admit_pr_auto_fix`.
+    // Verify PR budget decreased by 1 by spending the remaining attempts, one
+    // through `admit_pr_auto_fix` and the rest as notes written before the
+    // typed decision, then driving one more admission.
     assert_eq!(
         orbit_core::app::run::job_history(&f.runtime, "task_pr_pipeline")
             .unwrap()
             .len(),
         runs_before + 1
     );
-    let prior_attempts: Vec<_> = (0..(PR_AUTO_FIX_BUDGET - 1))
+    let admit = |head_sha: String| {
+        orbit_core::test_support::EngineHost::new(&f.runtime)
+            .admit_pr_auto_fix(&orbit_engine::PrAutoFixRequest {
+                run_id: repair_run_id.into(),
+                task_ids: vec![f.task.clone()],
+                pr_number: "17".into(),
+                head_sha,
+                blocker: orbit_types::workflow::PrAutoFixBlocker::FailedChecks,
+                allowed_crews: Value::Null,
+            })
+            .unwrap()
+    };
+    let earlier_head = "e".repeat(40);
+    let orbit_engine::PrAutoFixAdmission::Decided {
+        decision: orbit_types::workflow::PrAutoFixDecision::Admit(admitted),
+        source_repairs: 1,
+    } = admit(earlier_head.clone())
+    else {
+        panic!("two repairs remain after the source repair");
+    };
+    let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+    let recorded = history
+        .iter()
+        .rfind(|entry| entry.event == orbit_types::workflow::PR_AUTO_FIX_ADMITTED_EVENT)
+        .unwrap();
+    assert_eq!(
+        recorded.note.as_deref().unwrap(),
+        format!(
+            concat!(
+                r#"{{"pr_number":"17","head_sha":"{}","blocker":"failed_checks","attempt":{},"#,
+                r#""budget":{},"run_id":"{}","crew":"{}","crew_source":"{}"}}"#,
+            ),
+            earlier_head,
+            admitted.attempt,
+            admitted.budget,
+            repair_run_id,
+            admitted.crew,
+            admitted.crew_source
+        ),
+        "the note keeps the bytes written before the typed decision"
+    );
+    assert_eq!(
+        recorded.decision,
+        Some(orbit_types::task::TaskDecision::PrAutoFixAdmitted(admitted))
+    );
+    let legacy_attempts: Vec<_> = (0..(PR_AUTO_FIX_BUDGET - 2))
         .map(|i| orbit_types::task::TaskHistoryEntry {
             actor: None,
             at: Utc::now(),
@@ -904,21 +950,12 @@ fn held_review_task_diagnosis_reaches_agent_prompt_and_spends_budget() {
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
-                append_history: prior_attempts,
+                append_history: legacy_attempts,
                 ..Default::default()
             },
         )
         .unwrap();
-    let admission = orbit_core::test_support::EngineHost::new(&f.runtime)
-        .admit_pr_auto_fix(&orbit_engine::PrAutoFixRequest {
-            run_id: repair_run_id.into(),
-            task_ids: vec![f.task.clone()],
-            pr_number: "17".into(),
-            head_sha: f.head.clone(),
-            blocker: orbit_types::workflow::PrAutoFixBlocker::FailedChecks,
-            allowed_crews: Value::Null,
-        })
-        .unwrap();
+    let admission = admit(f.head.clone());
     assert!(
         matches!(
             admission,

@@ -1,8 +1,7 @@
 use chrono::{DateTime, Utc};
 use orbit_types::task::{Task, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::{
-    JobRun, JobRunState, PR_AUTO_FIX_ADMITTED_EVENT, PR_AUTO_FIX_PUSHED_EVENT, PrAutoFixAttempt,
-    PrAutoFixPush,
+    JobRun, JobRunState, PR_AUTO_FIX_PUSHED_EVENT, PrAutoFixAttempt, PrAutoFixPush,
 };
 
 use crate::runtime::run_input::carried_task_ids;
@@ -19,9 +18,8 @@ pub(super) fn latest_attempt(
     let pr_number = pr_number?;
     history
         .iter()
-        .filter(|entry| entry.event == PR_AUTO_FIX_ADMITTED_EVENT)
         .filter_map(|entry| {
-            let attempt: PrAutoFixAttempt = serde_json::from_str(entry.note.as_deref()?).ok()?;
+            let attempt = PrAutoFixAttempt::from_entry(entry)?;
             (attempt.pr_number == pr_number).then_some((attempt, entry.at))
         })
         .next_back()
