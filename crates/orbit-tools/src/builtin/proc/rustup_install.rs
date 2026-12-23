@@ -13,6 +13,7 @@
 
 use orbit_common::OrbitError;
 use orbit_common::env_vars;
+use orbit_common::fs::path::find_in_colon_path;
 use orbit_common::tracing;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -916,7 +917,7 @@ fn resolve_program(program: &str, env: &[(String, String)]) -> Option<PathBuf> {
         return fs::canonicalize(requested).ok();
     }
     let path = env_raw(env, env_vars::PATH)?;
-    std::env::split_paths(path).find_map(|dir| fs::canonicalize(dir.join(requested)).ok())
+    fs::canonicalize(find_in_colon_path(program, path)?).ok()
 }
 
 #[cfg(unix)]

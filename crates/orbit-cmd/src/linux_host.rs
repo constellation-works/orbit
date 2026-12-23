@@ -8,6 +8,7 @@
 //! [`BUNDLED_BWRAP_PATH`]; executors trust exactly those two paths.
 
 use orbit_common::OrbitError;
+use orbit_common::fs::path::is_executable_file;
 use orbit_common::{Env, env_vars};
 use orbit_core::app::host::{
     BUNDLED_BWRAP_PATH, BUNDLED_BWRAP_VERSION, BwrapProbeOutcome, BwrapSource, probe_bwrap_fresh,
@@ -16,6 +17,7 @@ use orbit_core::app::host::{
 use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 const PROFILE_SOURCE: &str = "/usr/share/apparmor/extra-profiles/bwrap-userns-restrict";
@@ -184,8 +186,7 @@ impl Host for RealHost<'_> {
     }
 
     fn has_command(&self, path: &str) -> bool {
-        fs::metadata(path)
-            .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
+        is_executable_file(Path::new(path))
     }
 
     fn authorize(&mut self, non_interactive: bool) -> Result<(), OrbitError> {
