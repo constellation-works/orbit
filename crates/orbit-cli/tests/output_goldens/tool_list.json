@@ -1958,7 +1958,7 @@
       },
       {
         "name": "tags",
-        "description": "add: Friction tags (default: other); unknown tags refused, see `orbit friction tags`; defaults: automation, build, docs, history-diverged, lifecycle, naming, other, policy, skill-guidance, tooling; update: Replacement friction tags; unknown tags refused, see `orbit friction tags`; defaults: automation, build, docs, history-diverged, lifecycle, naming, other, policy, skill-guidance, tooling.",
+        "description": "add: Friction tags (default: other); unknown tags refused, see `orbit friction tags`; defaults: automation, build, docs, history-diverged, lifecycle, naming, other, policy, skill-guidance, tooling; update: Replacement tags; defaults: automation, build, docs, history-diverged, lifecycle, naming, other, policy, skill-guidance, tooling.",
         "param_type": "string_list",
         "required": false
       },

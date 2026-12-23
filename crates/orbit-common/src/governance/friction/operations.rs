@@ -692,8 +692,5 @@ fn add_tags_description() -> String {
 }
 
 fn update_tags_description() -> String {
-    format!(
-        "Replacement friction tags; unknown tags refused, see `orbit friction tags`; defaults: {}.",
-        seeded_friction_tags()
-    )
+    format!("Replacement tags; defaults: {}.", seeded_friction_tags())
 }
