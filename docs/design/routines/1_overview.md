@@ -4,7 +4,7 @@ owner: claude
 created_date: 2026-07-03
 updated_date: 2026-12-23
 last_validated: 2026-11-25
-status: Implemented
+status: Accepted
 stage: building
 next: "Build scheduler pass slice 1, one timing line per pass [ORB-40838]; slices 2 to 4 follow."
 feature: routines
