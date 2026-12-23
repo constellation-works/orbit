@@ -1294,6 +1294,141 @@ spec:
     assert!(profile.modify.contains(&modify), "{:?}", profile.modify);
 }
 
+/// The global Orbit folder is held to the same check as the workspace root: as
+/// given or as resolved, a path that rules cannot name exactly gets no rules,
+/// and nothing is created under it.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn a_global_folder_must_be_nameable_by_rules() {
+    if !super::isolate(module_path!(), "a_global_folder_must_be_nameable_by_rules") {
+        return;
+    }
+
+    use orbit_types::workflow::ExecutorSandboxKind;
+    use std::path::Path;
+
+    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir())
+        .expect("create tempdir");
+    let parent = root.path().canonicalize().expect("canonical root");
+    let sandbox = if cfg!(target_os = "linux") {
+        ExecutorSandboxKind::LinuxBwrap
+    } else {
+        ExecutorSandboxKind::MacosSandboxExec
+    };
+    let repo = parent.join("repo");
+    std::fs::create_dir_all(repo.join(".orbit")).expect("workspace orbit dir");
+    let resolve = |global: &Path, kind: ExecutorSandboxKind, profile: &str| {
+        let runtime = orbit_core::composition::from_roots(global, &repo.join(".orbit"))
+            .expect("build runtime");
+        seed_executor(&runtime, "claude", Some(kind));
+        EngineHost::new(&runtime).resolve_executor_sandbox("claude", Some(profile), Some(&repo))
+    };
+    let folder = |name: &str| {
+        let folder = parent.join(name);
+        std::fs::create_dir(&folder).expect("global folder");
+        folder
+    };
+
+    let ordinary = folder("ordinary");
+    let star = folder("star*");
+    let ask = folder("ask?");
+    // A plain link to such a folder, and a link with such a name to a plain one.
+    let to_star = parent.join("to-star");
+    std::os::unix::fs::symlink(&star, &to_star).expect("link");
+    let named_link = parent.join("linked*");
+    std::os::unix::fs::symlink(&ordinary, &named_link).expect("link");
+    for global in [&star, &ask, &to_star, &named_link] {
+        for profile in ["implementer", "reviewer"] {
+            let error = resolve(global, sandbox, profile)
+                .map(|_| ())
+                .expect_err("no rule may name this folder")
+                .to_string();
+            assert!(
+                error.contains("global Orbit folder")
+                    && error.contains("read as wildcards")
+                    && error.contains("rename or move the folder"),
+                "{}: {error}",
+                global.display()
+            );
+        }
+        assert!(!global.join("cache").exists(), "{}", global.display());
+    }
+    resolve(&star, ExecutorSandboxKind::Off, "implementer").expect("no rules are built");
+
+    let resolved = resolve(&ordinary, sandbox, "implementer")
+        .expect("resolve with an ordinary global folder")
+        .expect("the executor declares a sandbox");
+    let cache = ordinary.join("cache").display().to_string();
+    assert!(
+        resolved
+            .fs_profile
+            .modify
+            .iter()
+            .any(|rule| rule.trim_end_matches("/**") == cache),
+        "{:?}",
+        resolved.fs_profile.modify
+    );
+    let mask = resolved.mask.expect("agent mask");
+    assert!(
+        mask.targets
+            .contains(&ordinary.join("state/decision-channels"))
+    );
+}
+
+/// The stores do not open under a global Orbit folder whose name is not valid
+/// UTF-8. One that is renamed so while Orbit runs gets no rules either.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_global_folder_must_stay_valid_utf8_to_resolve_a_sandbox() {
+    if !super::isolate(
+        module_path!(),
+        "a_global_folder_must_stay_valid_utf8_to_resolve_a_sandbox",
+    ) {
+        return;
+    }
+
+    use orbit_types::workflow::ExecutorSandboxKind;
+    use std::os::unix::ffi::OsStrExt;
+
+    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir())
+        .expect("create tempdir");
+    let parent = root.path().canonicalize().expect("canonical root");
+    let repo = parent.join("repo");
+    let ordinary = parent.join("ordinary");
+    let link = parent.join("global");
+    std::fs::create_dir_all(repo.join(".orbit")).expect("workspace orbit dir");
+    std::fs::create_dir(&ordinary).expect("global folder");
+    std::os::unix::fs::symlink(&ordinary, &link).expect("link");
+    let runtime =
+        orbit_core::composition::from_roots(&link, &repo.join(".orbit")).expect("build runtime");
+    seed_executor(&runtime, "claude", Some(ExecutorSandboxKind::LinuxBwrap));
+    let resolve = || {
+        EngineHost::new(&runtime).resolve_executor_sandbox(
+            "claude",
+            Some("implementer"),
+            Some(&repo),
+        )
+    };
+    resolve()
+        .expect("resolve through a link to an ordinary folder")
+        .expect("the executor declares a sandbox");
+
+    let unnamed = parent.join(std::ffi::OsStr::from_bytes(b"unnamed-\xff"));
+    std::fs::rename(&ordinary, &unnamed).expect("rename the global folder");
+    std::fs::remove_file(&link).expect("remove link");
+    std::os::unix::fs::symlink(&unnamed, &link).expect("link");
+    let error = resolve()
+        .map(|_| ())
+        .expect_err("no rule can name this folder")
+        .to_string();
+    assert!(
+        error.contains("global Orbit folder")
+            && error.contains("not valid UTF-8")
+            && error.contains("rename or move the folder"),
+        "{error}"
+    );
+}
+
 /// A run started in a subfolder outside the checkout gets the read denies at
 /// every `.git` folder above its start, as well as at the start, but never at
 /// the home folder or above it.
