@@ -1,7 +1,7 @@
 //! One line per argument: a flag, its text, its default and its values.
 //!
 //! Clap's `--help` puts an argument's text on the lines below it, so the
-//! `Arguments:` and `Options:` sections are rendered here and baked into each
+//! `Arguments:` and `Options:` sections are rendered here and printed by each
 //! command's help template. `-h` and `--help` therefore print the same rows;
 //! they still differ in the command's own description.
 //!
@@ -23,8 +23,11 @@ pub(crate) const LINE_COLUMNS: usize = 100;
 /// Indent of a text placed below its flag on a narrow terminal.
 const STACKED_INDENT: usize = 10;
 
-/// Tag in a grouped template that the rendered sections replace.
-pub(super) const SECTIONS_TAG: &str = "{argument-sections}";
+/// Template tag that prints the rendered sections. They cannot be template
+/// text: clap reads every brace there as part of a tag and has no escape. They
+/// are stored as the command's author instead, which clap prints without
+/// reading tags in it.
+pub(super) const SECTIONS_TAG: &str = "{author}";
 
 /// One argument row before layout.
 struct Row {
@@ -69,10 +72,10 @@ fn install_at(
     }
     let sections = argument_sections(&command, &args, width);
     let template = match grouped.iter().find(|(name, _)| *name == path) {
-        Some((_, template)) => template.replace(SECTIONS_TAG, &sections),
-        None => default_template(&command, &sections),
+        Some((_, template)) => template.clone(),
+        None => default_template(&command),
     };
-    command = command.help_template(template);
+    command = command.author(sections).help_template(template);
 
     let globals: Vec<Arg> = args.into_iter().filter(Arg::is_global_set).collect();
     let names: Vec<String> = command
@@ -88,14 +91,14 @@ fn install_at(
 }
 
 /// Clap's default page order around the rendered sections.
-fn default_template(command: &Command, sections: &str) -> String {
+fn default_template(command: &Command) -> String {
     let commands = if command.get_subcommands().any(|sub| !sub.is_hide_set()) {
         format!("{}\n{{subcommands}}\n\n", heading(command, "Commands"))
     } else {
         String::new()
     };
     format!(
-        "{{before-help}}{{about-with-newline}}\n{{usage-heading}} {{usage}}\n\n{commands}{sections}{{after-help}}"
+        "{{before-help}}{{about-with-newline}}\n{{usage-heading}} {{usage}}\n\n{commands}{SECTIONS_TAG}{{after-help}}"
     )
 }
 
@@ -136,13 +139,7 @@ fn argument_sections(command: &Command, args: &[Arg], width: usize) -> String {
         let rows = value_rows(&list.values, width);
         sections.push(format!("{}\n{rows}", heading(command, &list.title)));
     }
-    template_literal(&sections.join("\n\n"))
-}
-
-/// `text` as it can stand in a clap template, which reads braces as tags and
-/// has no escape for them. Only a plugin manifest's text holds any.
-fn template_literal(text: &str) -> String {
-    text.replace('{', "(").replace('}', ")")
+    sections.join("\n\n")
 }
 
 /// The values a row must state: none for a flag, for a hidden list, or when
