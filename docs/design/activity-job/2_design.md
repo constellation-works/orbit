@@ -1945,7 +1945,8 @@ repair-commit receipt and generic-resume/source-repair rules remain separate.
 An implementer response that fails only its output contract is corrected inside the
 implement step before any of that (ORB-24143). When an agent-loop `agent_implement` step succeeds
 but a response field has the wrong shape (a bare file name in `task_artifacts` or
-`no_diff_artifacts`, malformed `unfiled_findings` or `regression_from`) and carries no
+`no_diff_artifacts`, malformed `unfiled_findings`, `regression_from`,
+`unmet_criteria` or `owed_criteria`) and carries no
 blocker, the engine dispatches the same activity once more with `input.contract_correction`
 (`field`, the refusal text and the bounded `refused_value`) and audits
 `step.contract_correction` with the field. The activity's instruction tells that invocation the
