@@ -2056,7 +2056,6 @@ input.field-editor-input {
 .task-block-details { margin-top: var(--space-12); font-size: var(--text-sm); color: var(--fg-mute); }
 .task-block-details > summary { cursor: pointer; color: var(--fg-dim); }
 .task-block-diagnosis { margin: var(--space-6) 0 0; color: var(--fg-soft); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 16em; overflow: auto; }
-.task-block-details .task-attention-actions { margin-top: var(--space-8); }
 .decision-answered-list { display: grid; align-content: start; gap: var(--space-6); }
 .decision-answered { display: flex; flex-wrap: wrap; gap: var(--space-4) var(--space-10); font-size: var(--text-sm); }
 .decision-answered-option { font-weight: 600; color: var(--fg-strong); }
