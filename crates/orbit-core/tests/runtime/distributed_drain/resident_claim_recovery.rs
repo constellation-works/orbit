@@ -9,7 +9,7 @@ use orbit_core::app::review::{
     recover_claim_as_operator,
 };
 use orbit_core::app::task;
-use orbit_store::contract::ClaimWorkerUpdate;
+use orbit_store::contract::{ClaimWorkerUpdate, LeafObservation, RUN_OBSERVATION_TTL_MINUTES};
 
 use super::*;
 
@@ -60,6 +60,42 @@ fn an_expired_cross_host_claim_is_abandoned_and_a_reserved_one_is_live() {
         .to_string();
     assert!(error.contains("stale_claim"), "{error}");
     assert_eq!(pair.owner_claim(&claim)["claim"]["phase"], "running");
+}
+
+/// A follower's report records no claim event, so it is evidence of life on
+/// its own, and only until it ages out.
+#[test]
+fn a_fresh_remote_leaf_report_keeps_an_expired_claim_until_it_ages_out() {
+    let pair = Pair::new(1);
+    let drain = pair.run_drain();
+    let leaf = pair.running_leaf(&drain, 1);
+    let claim = claim_id(&pair, &leaf);
+    let owner = &pair.wire.owner;
+    let reported = after_reservation();
+    owner
+        .stored()
+        .stores()
+        .tasks()
+        .record_leaf_observation(
+            &claim,
+            &LeafObservation {
+                machine_id: FOLLOWER.into(),
+                run_id: leaf,
+                received_at: reported,
+                memory_stalled_since: None,
+            },
+        )
+        .unwrap();
+
+    let ttl = chrono::Duration::minutes(RUN_OBSERVATION_TTL_MINUTES);
+    let error = evidence(owner, &claim, reported + ttl - chrono::Duration::seconds(1))
+        .expect_err("the report still speaks for the run")
+        .to_string();
+    assert!(error.contains("resident_claim_live"), "{error}");
+    assert_eq!(
+        evidence(owner, &claim, reported + ttl).unwrap(),
+        "claiming_host_unreachable"
+    );
 }
 
 #[test]

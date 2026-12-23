@@ -14,12 +14,14 @@ use orbit_core::app::task::{self, FinalRecoveryCompletion, FinalRecoveryRequest}
 use orbit_core::runtime::workspace::catalog::{
     FederatedWorkspaceTarget, WorkspaceCatalog, WorkspaceScope,
 };
+use orbit_store::contract::{ExecutionClaimPhase, LeafObservation};
 use orbit_types::workflow::{JobRunState, RESIDENT_CYCLE_GRANTED_EVENT, ResidentCycleGrant};
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 
 use super::*;
+use crate::attention_observation::{expire_claim, seed_bound_claim};
 
 struct FreshWorkspaces {
     targets: Vec<FederatedWorkspaceTarget>,
@@ -505,6 +507,66 @@ fn would_wake_right_to_kind_mapping_and_covered_workspace_scope() {
     ];
     expected.sort();
     assert_eq!(kinds_and_tasks, expected, "{multi_shown}");
+}
+
+#[test]
+fn would_wake_skips_a_stale_claim_whose_run_is_alive() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::would_wake::would_wake_skips_a_stale_claim_whose_run_is_alive",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let watched = fx.task("Watched");
+    let mandate = fx.mandate(&watched);
+    fx.grant(&mandate, &["recover"]);
+    let now = Utc::now();
+    fx.complete_cycle_at(&mandate, "claim-wake-cycle-1", now);
+
+    // Two expired claims on another host; only one of them was just reported.
+    let [live, silent] = ["jrun-live-leaf", "jrun-silent-leaf"].map(|run_id| {
+        let task = fx.task(run_id);
+        seed_bound_claim(
+            &fx.runtime,
+            &task,
+            run_id,
+            ExecutionClaimPhase::Running,
+            "other-host",
+        );
+        expire_claim(&fx.runtime, &format!("claim-{run_id}"));
+        format!("claim-{run_id}")
+    });
+    fx.runtime
+        .stored()
+        .stores()
+        .tasks()
+        .record_leaf_observation(
+            &live,
+            &LeafObservation {
+                machine_id: "other-host".into(),
+                run_id: "jrun-live-leaf".into(),
+                received_at: now,
+                memory_stalled_since: None,
+            },
+        )
+        .unwrap();
+
+    evaluate_routine(
+        &fx.automation_runtime(),
+        &routine(),
+        false,
+        now + Duration::minutes(5),
+    )
+    .unwrap();
+    let shown = resident::show_resident_mandate(&fx.runtime, &mandate).unwrap();
+    let woken: Vec<&Value> = shown["would_wake"]["recent"][0]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["kind"] == "claim_stale")
+        .map(|item| &item["refs"]["claim_id"])
+        .collect();
+    assert_eq!(woken, [&json!(silent)], "{shown}");
 }
 
 #[test]
