@@ -8,6 +8,7 @@ use orbit_core::app::task;
 use orbit_core::app::task::TaskUpdateParams;
 use orbit_types::task::{
     CANDIDATE_DISCARDED_EVENT, DecisionAction, DecisionGate, DecisionRequest, DecisionRequestState,
+    TaskDecision,
 };
 use std::sync::Arc;
 
@@ -223,19 +224,54 @@ fn a_held_forge_observation_offers_the_resume_instead_of_a_requeue() {
     assert_eq!(held_snapshot(&f).1, after.1);
 
     // The named route applies: the resume continues the held run on its
-    // published candidate and readmits the task to its delivery.
+    // published candidate and readmits the task to its delivery. The worker it
+    // starts exits at once in this fixture and may block the task again before
+    // this read, so the readmission is read from its history entry, which the
+    // resume appends before it starts that worker. Later entries only append.
     let resumed =
         orbit_core::app::run::submit_resume_run(&f.runtime, run, Some("operator"), None).unwrap();
     let resumed =
         orbit_core::app::run::show_job_run_observed(f.runtime.stored(), &resumed.run_id).unwrap();
     assert_eq!(resumed.retry_source_run_id.as_deref(), Some(run.as_str()));
-    let task = task::get_task(f.runtime.stored(), &f.task).unwrap();
+    let history_after = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+    let readmission = history_after
+        .iter()
+        .rev()
+        .find(|entry| {
+            matches!(
+                entry.event.as_str(),
+                "resume_readmitted" | "resume_review_restored"
+            )
+        })
+        .unwrap_or_else(|| {
+            let events: Vec<_> = history_after
+                .iter()
+                .map(|entry| entry.event.as_str())
+                .collect();
+            panic!("the resume readmits the task; history events: {events:?}")
+        });
+    assert_eq!(readmission.from_status, Some(TaskStatus::Blocked));
     assert!(
-        matches!(task.status, TaskStatus::InProgress | TaskStatus::Review),
-        "the resume readmits the task: {}",
-        task.status
+        matches!(
+            readmission.to_status,
+            Some(TaskStatus::InProgress | TaskStatus::Review)
+        ),
+        "the resume readmits the task: {readmission:?}"
     );
-    assert_eq!(task.github_pr_number(), Some("17"));
+    assert!(
+        matches!(
+            &readmission.decision,
+            Some(TaskDecision::ResumeCoupling { resumed_run_id, .. })
+                if *resumed_run_id == resumed.run_id
+        ),
+        "the readmission names the resumed run: {readmission:?}"
+    );
+    assert_eq!(
+        task::get_task(f.runtime.stored(), &f.task)
+            .unwrap()
+            .github_pr_number(),
+        Some("17")
+    );
     assert_eq!(recorded_by_anyone(&f, CANDIDATE_DISCARDED_EVENT), 0);
 }
 

@@ -4,7 +4,7 @@ owner: claude
 created_date: 2026-07-03
 updated_date: 2026-12-23
 last_validated: 2026-11-25
-status: Implemented
+status: Accepted
 stage: building
 next: "Build scheduler pass slice 1, one timing line per pass [ORB-40838]; slices 2 to 4 follow."
 feature: routines
@@ -186,5 +186,6 @@ fragmentation this feature exists to end.
 - [ORB-23115] added the seeded `crew_memory_dream` routine, which mints nothing unless a memory experiment runs.
 - [ORB-27813] retired `crew_memory_dream` as a shipped default. Its job and activity were subsequently retired.
 - [ORB-40365] approved slices 1 to 4 of the scheduler pass build split; none are built yet.
+- [ORB-40838] prints one timing line per scheduler pass, slice 1 of the split approved in [ORB-40365]; not built yet.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

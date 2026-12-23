@@ -644,7 +644,7 @@ The implement step refuses the handoff, so the implementer can correct it, in th
 - The object is missing, or it appears with another kind.
 - `tests` is empty, or an entry is not an exact nextest identity.
 - `platform` is not `linux`. No other platform publishes per-test results.
-- A named test's path does not appear in the task's acceptance criteria.
+- A named test's path does not appear in the task's acceptance criteria. A criterion that names the path only under a longer binary ID or module path does not count: `other-orbit-web::http_api::friction_writes::shared_reads` does not name `orbit-web::http_api friction_writes::shared_reads`.
 
 A report stored before this object existed stays readable and holds the task, even when all of base CI is green. Orbit does not guess the scope from its reason text. `orbit task settle-merged <id>` answers `scope_missing`, lists the base CI runs it found on the merge commit, and names the command that accepts the shortfall. See [settling a merged delivery](../runbooks/RB-33-settle-merged-delivery-prs.md#a-report-that-owes-base-ci).
 

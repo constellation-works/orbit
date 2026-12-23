@@ -1,7 +1,7 @@
 ---
 type: design
 summary: "Spec: Federated workspace MCP mux, selector, capabilities, list schema, and fail-closed routing"
-last_validated: 2026-11-08
+last_validated: 2026-12-23
 title: Spec — Federated workspace MCP
 owner: grok
 status: Draft
@@ -30,7 +30,7 @@ Without this contract, an implementation will key selectors on renameable `host_
 
 ## Destination membership file
 
-Remote federated membership is the machine-global host file `~/.orbit/hosts.toml`, written by `orbit host add` and owned by host-registry ([host-commands](../../host-registry/specs/host-commands.md), [ORB-14448]). It is not part of workspace `config.toml` or `workspaces.json`. Each entry supplies the `ssh` target and `machine_id` the mux routes by; its `name` is a host-registry field the mux does not read, and `task_prefix` builds the task-ID routing table the mux uses for id-only task calls. Local workspaces require no entry: federated serve always includes the accepting machine. A missing file or an empty `hosts` list is a valid local-only configuration.
+Remote federated membership is the machine-global host file `~/.orbit/hosts.toml`, written by `orbit host add` and owned by host-registry ([host-commands](../../host-registry/specs/host-commands.md), [ORB-14448]). It is not part of workspace `config.toml` or `workspaces.json`. Each entry supplies the `ssh` target and `machine_id` the mux routes by; its `name` is a host-registry field the mux reads for display and to resolve a `host` argument of `orbit.decision.raise`, never to route a selector, and `task_prefix` builds the task-ID routing table the mux uses for id-only task calls. Local workspaces require no entry: federated serve always includes the accepting machine. A missing file or an empty `hosts` list is a valid local-only configuration.
 
 ```toml
 schema_version = 1
@@ -58,9 +58,19 @@ results retain `migrated: []`; no mutation reports action `migrated`.
 3. Display names such as `orbit-linux/ws_orbit` are not selectors.
 4. The selector is addressing data, not a path, URL, logical-only workspace ID, or authorization credential. Possession of a selector is not authorization.
 5. Every workspace-scoped federated tool accepts the selector. The gateway routes that call to the encoded destination. Federated `tools/list` advertises that callers must copy `selector` from federated `orbit.workspace.list` and must not treat cwd, a registered name, or a bare `ws_*` as valid. Federated `orbit.task.show` does not inherit the v1 id-only default. Amendment ([ORB-14449]): an id-only call to an id-routed task tool is delivered to the host its task-id prefix names ([host-routing](../../host-registry/specs/host-routing.md)), and its schema marks `workspace` optional. A call that carries a selector is routed by that selector.
-6. A token that is not uniquely host-qualified (a bare `ws_*`, a display host name, a v1 session-defaulted `ws_*`, or any other form that does not match the normative encoding) is `unknown_selector` **before forwarding**, not `ambiguous_destination`. The single exception is the named fan-out read in [Fan-out read](#fan-out-read).
+6. A token that is not uniquely host-qualified (a bare `ws_*`, a display host name, a v1 session-defaulted `ws_*`, or any other form that does not match the normative encoding) is `unknown_selector` **before forwarding**, not `ambiguous_destination`. The exceptions are the named fan-out read in [Fan-out read](#fan-out-read) and `orbit.decision.raise`, which routes by its task IDs or `host` as described in [Decision raise without a selector](#decision-raise-without-a-selector).
 7. Duplicate `machine_id` across configured destinations is a **config-load** `ambiguous_destination`. The mux must not treat that collision as a per-call routing outcome.
 8. Federated serve does not take `--workspace ws_*`. A bound session, if any, may only hold a host-qualified selector. v1 `orbit mcp serve --workspace` and the v1 `tools/list` snapshot stay unchanged.
+
+## Decision raise without a selector
+
+`orbit.decision.raise` is the second named exception to the host-qualified selector rule. Without a `workspace` selector the mux routes it by what the call names, first match wins:
+
+1. **Task IDs.** The raise's `task_id` and the task IDs its acts name route by task-ID prefix to the host that holds them. They must all sit on one host; a `host` naming another host is refused as `invalid_input`.
+2. **`host`.** Otherwise `host` routes the call to that one destination. It takes a host name, a display name or a `machine_id`, resolved against the configured destinations; the mux rewrites `host` to the destination's `machine_id` before delivery. An unmatched value is refused as `unknown_host`.
+3. **Neither.** A session bound to a workspace routes by that workspace. Otherwise a raise with `acts` runs on the accepting machine, and a raise without `acts` must carry a task ID.
+
+A `workspace` selector routes the call by its `machine_id`; a `host` naming another machine is refused as `invalid_input`.
 
 ## Tool classes
 
@@ -215,7 +225,7 @@ Both budgets bound writing a request as well as awaiting its answer, and unrelat
 
 ## mcp-bridge invariant exception
 
-The mux replaces v1 "byte-transparent / no Orbit process relays onward" **for the federated namespace only**. v1 current-behavior text in [mcp-bridge 2_design.md](../../mcp-bridge/2_design.md) stays. `orbit mcp serve --mode remote` is unchanged and remains byte-transparent; the federated mux is a separate mode that speaks MCP as a client, reusing that same `ssh -T -- <host> orbit mcp serve --remote-caller-machine-id …` argv so a destination sees a session shape it already supports.
+The mux replaces v1 "byte-transparent / no Orbit process relays onward" **for the federated namespace only**. v1 current-behavior text in [mcp-bridge 2_design.md](../../mcp-bridge/2_design.md) stays. `orbit mcp serve --mode remote` keeps its byte-transparent relay and is not changed by the mux, though its argv now carries the surface selection (`--remote-surface`, plus `--role` and `--toolset` when set); the federated mux is a separate mode that speaks MCP as a client, reusing that same `ssh -T -- <host> orbit mcp serve --remote-caller-machine-id …` argv so a destination sees a session shape it already supports.
 
 Still excluded (not implied by the exception):
 
