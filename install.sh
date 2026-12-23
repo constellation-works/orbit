@@ -56,6 +56,18 @@ download() (
     downloader=curl
   elif command -v wget >/dev/null 2>&1; then
     downloader=wget
+    # Each wget limits redirects to https differently, or not at all.
+    if [ "$https_only" = true ]; then
+      case "$(wget --version 2>&1)" in
+        *"GNU Wget2 "*) downloader=wget2 ;;
+        *)
+          case "$(wget --help 2>&1)" in
+            *--max-redirect*) ;;
+            *) fail "this wget (such as BusyBox wget) is an unsupported downloader: it cannot limit redirects to https. Install curl and run the installer again" ;;
+          esac
+          ;;
+      esac
+    fi
   else
     fail "curl or wget is required to download Orbit releases"
   fi
@@ -83,14 +95,29 @@ download() (
     else
       # Wget's exit 8 covers every HTTP error: inspect the final status so
       # permanent 4xx failures do not get retried. Disable its own retries.
-      # Wget cannot limit redirects to https, so those are followed here.
-      [ "$https_only" = false ] || set -- --max-redirect=0
+      # GNU Wget 1.x cannot limit redirects to https, so those are followed
+      # here. wget2 reports no redirect this could follow, but it limits the
+      # ones it follows itself with --https-only.
+      case "$https_only/$downloader" in
+        true/wget) set -- --max-redirect=0 ;;
+        true/wget2) set -- --https-only ;;
+      esac
       current_url="$url"
       redirects=0
       while :; do
         rc=0
+        rm -f "$destination"
+        # wget2 reports on stdout, wget on stderr.
         wget --tries=1 --timeout=30 "$@" --server-response -O "$destination" "$current_url" \
-          2>"$destination.download.err" || rc=$?
+          >"$destination.download.err" 2>&1 || rc=$?
+        if [ "$downloader" = wget2 ]; then
+          status=""
+          [ "$rc" -eq 0 ] || break
+          # A redirect wget2 does not follow still exits 0, with no file.
+          [ ! -f "$destination" ] || return 0
+          cat "$destination.download.err" >&2
+          fail "nothing was downloaded from ${url}: redirects are followed only to https"
+        fi
         [ "$rc" -ne 0 ] || return 0
         status="$(awk '/HTTP\/[0-9.]+ [0-9]+/ { code=$2 } END { print code }' "$destination.download.err")"
         case "$https_only/$status" in
