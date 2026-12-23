@@ -3544,12 +3544,6 @@
         "required": false
       },
       {
-        "name": "caller_review_policy",
-        "description": "Deprecated and ignored: the review-policy label distributed-drain protocol revisions before 5 sent. Accepted only so an older caller is refused as `protocol_mismatch` rather than for an unknown field.",
-        "param_type": "string",
-        "required": false
-      },
-      {
         "name": "run_context",
         "description": "The calling drain: `run_id`, `job_name`, and an optional diagnostic `machine_name`.",
         "param_type": "object",
