@@ -42,7 +42,7 @@ pub(super) fn dispatch(
                 .unwrap_or_default(),
                 all: input.optional_bool("all")?.unwrap_or(false),
                 status: input.optional_string_list("status")?.unwrap_or_default(),
-                // The shared spec rejects the retired `path` field, so the
+                // The shared spec refuses `path` as an unknown field, so the
                 // tool profile never carries one.
                 path: None,
                 workspace_selectors: input
