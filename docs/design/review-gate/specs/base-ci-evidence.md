@@ -271,7 +271,7 @@ Each slice is useful alone and lands in this order.
 | Slice | Contents | Depends on |
 |---|---|---|
 | 1. State the proof (approved) | The `base_ci` object and its handoff checks, the kind-choice guidance, `scope_missing` with evidence shown by `settle-merged` | Nothing |
-| 2. Stopped handoffs observe evidence (approved) | `observed` on the settlement mutation, the store's check, the `merged`, `required_checks` and `bubblewrap_tests` kinds | Nothing; [ORB-40093] changed the same paths and has landed |
+| 2. Stopped handoffs observe evidence (approved) | `observed` on the settlement mutation, the store's check, the `merged`, `required_checks` and `bubblewrap_tests` kinds, the operator-approval rule | The owner's answer on decision 5; [ORB-40093] changed the same paths and has landed |
 | 3. Observe `base_ci` (not approved) | The trusted-run reader, both scopes, the `owed` states and the two-hour limit | Slices 1 and 2, five correct reports and the owner's approval |
 
 Slice 1 tests the refusals and an older report. Slice 2 runs the stopped-handoff cases
@@ -283,8 +283,9 @@ that fails and a report that changes between read and write. Each slice updates 
 
 ## Owner Decisions
 
-Decision 1 is made as recommended. Decision 5 is part of slice 2 and was approved with it.
-Decisions 2, 3 and 4 only matter for slice 3 and stay open until it returns to the owner.
+Decision 1 is made. Decision 5 belongs to slice 2, but the approval does not name it. It changes
+who can complete a task, so slice 2 is not built until the owner confirms it. Decisions 2, 3 and
+4 only matter for slice 3 and stay open until it returns to the owner.
 
 1. **When to build slice 3.** *Decided: build slices 1 and 2, and
    return to slice 3 only after five new reports correctly owe `base_ci`.* Only 3 of 12 past
@@ -299,7 +300,7 @@ Decisions 2, 3 and 4 only matter for slice 3 and stay open until it returns to t
    `all`.
 4. **Whether a named test may settle a task while another base workflow is red.**
    *Recommended: yes.* The task promised that test. The red workflow has its own repair task.
-5. **Whether operator approval also covers a stopped handoff's shortfall.** *Decided: yes*, as
+5. **Whether operator approval also covers a stopped handoff's shortfall.** *Recommended: yes*, as
    it already does when Orbit completes the landing itself. The approval was for that candidate,
    and settlement still authenticates the merged head against it.
 
