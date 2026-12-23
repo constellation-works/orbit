@@ -127,7 +127,8 @@ impl TaskIndexDb {
         let workspaces_dir = workspaces_dir_of(path);
         refuse_lost_registry(path, &workspaces_dir)?;
         let conn =
-            orbit_common::storage::sqlite::open_existing_store_read_only(path, "task registry")?;
+            orbit_common::storage::sqlite::open_existing_store_read_only(path, "task registry")?
+                .connection;
         let ledger_version = assert_readable_schema(&conn, path)?;
         Ok(Self {
             path: path.to_path_buf(),
