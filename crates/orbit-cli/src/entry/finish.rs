@@ -1,8 +1,10 @@
-use orbit_core::app::InvocationAuditScope;
+use orbit_core::app::{AuditWriteFailure, InvocationAuditScope};
+use serde_json::Value;
 
 use super::resolved::Resolved;
 use crate::command;
 use crate::output;
+use crate::output::common::json::error_payload;
 use crate::output::common::sink::{OutputMode, OutputSink};
 
 /// Refuse this invocation if a plugin backend is the caller [ORB-12876].
@@ -57,18 +59,21 @@ pub(super) fn finish_command(
     });
     // logging::exit uses process::exit, which does not run destructors. Persist
     // the complete render/stream outcome and duration before any exit below.
-    if let Some(audit) = audit
-        && let Err(failure) = audit.settle(
-            rendered.as_ref().copied(),
-            exit_code,
-            audit_message.as_deref(),
-        )
-    {
-        eprintln!("{failure}");
-    }
+    let audit_failure = audit.and_then(|audit| {
+        audit
+            .settle(
+                rendered.as_ref().copied(),
+                exit_code,
+                audit_message.as_deref(),
+            )
+            .err()
+    });
     if let Err(err) = rendered {
-        print_error(&err, sink, json_error_preference);
+        report_error(&err, sink, json_error_preference, audit_failure.as_ref());
         orbit_common::observability::logging::exit(1);
+    }
+    if let Some(failure) = audit_failure {
+        eprintln!("{failure}");
     }
     if exit_code != 0 {
         orbit_common::observability::logging::exit(exit_code);
@@ -94,14 +99,33 @@ pub(super) fn print_error(
     sink: &OutputSink,
     tool_run_json_output: Option<bool>,
 ) {
+    report_error(error, sink, tool_run_json_output, None);
+}
+
+/// [`print_error`] for a failure whose audit row also went unwritten. A JSON
+/// report carries that warning as `audit_warning`, so stderr stays one object
+/// (STD-01 R19).
+fn report_error(
+    error: &orbit_common::OrbitError,
+    sink: &OutputSink,
+    tool_run_json_output: Option<bool>,
+    audit_failure: Option<&AuditWriteFailure>,
+) {
     if let Some(pretty) = json_error_format(sink, tool_run_json_output) {
-        let payload = crate::output::common::json::error_payload(error);
+        let mut payload = error_payload(error);
+        if let (Some(failure), Some(fields)) = (audit_failure, payload.as_object_mut()) {
+            let warning = Value::String(failure.to_string());
+            fields.insert("audit_warning".to_string(), warning);
+        }
         if let Ok(rendered) = crate::output::common::json::render(&payload, pretty) {
             eprintln!("{rendered}");
             return;
         }
     }
 
+    if let Some(failure) = audit_failure {
+        eprintln!("{failure}");
+    }
     match error {
         orbit_common::OrbitError::InvalidInputDiagnostic {
             unknown_config_key: true,

@@ -327,3 +327,62 @@ fn coverage_transitions_follow_each_write_when_chunks_are_unchanged() {
         "an empty-sidecar write must claim coverage without a chunk change"
     );
 }
+
+/// A re-index that changes neither chunks nor coverage writes nothing, so it
+/// does not wait for another writer of the index.
+#[test]
+fn unchanged_reindex_succeeds_while_another_connection_holds_the_write_lock() {
+    let dir = tempfile::tempdir().expect("fixture directory");
+    let path = dir.path().join("search.db");
+    let index = LexicalIndex::open(&path).expect("open");
+    let store = index.store().expect("store");
+    let record = task("task-a", "cobalt routing observatory");
+    let no_sidecars = TaskSidecarSearchText::default();
+    store
+        .index_task_with_sidecar_text(&record, &no_sidecars)
+        .expect("first index");
+
+    let writer = rusqlite::Connection::open(&path).expect("second connection");
+    writer.execute_batch("BEGIN IMMEDIATE").expect("write lock");
+    store
+        .index_task_with_sidecar_text(&record, &no_sidecars)
+        .expect("an unchanged, covered task needs no write lock");
+}
+
+/// An index last written with the inline `corpus_fts` layout has no `chunks`
+/// table. Only a writable open can migrate it, so an observational open
+/// reports it unavailable instead of failing on its first query.
+#[test]
+fn read_only_open_of_an_unmigrated_index_is_unavailable() {
+    let dir = tempfile::tempdir().expect("fixture directory");
+    let path = dir.path().join("semantic.db");
+    let conn = rusqlite::Connection::open(&path).expect("fixture database");
+    conn.execute_batch(
+        "CREATE VIRTUAL TABLE corpus_fts USING fts5(source_kind UNINDEXED, source_id UNINDEXED, field UNINDEXED, content);
+         INSERT INTO corpus_fts VALUES ('task', 'task-a', 'title', 'cobalt routing observatory');",
+    )
+    .expect("legacy schema");
+    drop(conn);
+
+    let index = LexicalIndex::open_read_only(&path).expect("observational open");
+    assert!(
+        index.store().is_err(),
+        "an unmigrated index must be unavailable"
+    );
+}
+
+/// The any-term pass binds one SQL variable per word, so it refuses a query
+/// past its limit by name instead of surfacing SQLite's error.
+#[test]
+fn any_term_pass_names_its_word_limit() {
+    let dir = tempfile::tempdir().expect("fixture directory");
+    let index = LexicalIndex::open(&dir.path().join("search.db")).expect("open");
+    let store = index.store().expect("store");
+
+    let error = bm25_or_page(store, &"absent ".repeat(32_001), None, None, 0, 10)
+        .expect_err("query past the limit");
+    let orbit_common::OrbitError::InvalidInput(message) = &error else {
+        panic!("expected invalid input: {error}");
+    };
+    assert!(message.contains("32000"), "{message}");
+}

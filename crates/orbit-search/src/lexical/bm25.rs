@@ -5,6 +5,10 @@ use rusqlite::types::Value;
 use crate::lexical::migration::store_error;
 use crate::lexical::store::LexicalStore;
 
+/// Most words the any-term pass accepts: it binds one SQL variable per word,
+/// and SQLite refuses a statement with more than 32,766.
+const MAX_ANY_TERM_WORDS: usize = 32_000;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Bm25Hit {
     pub source_kind: String,
@@ -59,6 +63,12 @@ fn query_page(
     if terms.is_empty() || limit == 0 {
         return Ok(Vec::new());
     }
+    if any_term && terms.len() > MAX_ANY_TERM_WORDS {
+        return Err(OrbitError::InvalidInput(format!(
+            "search query has {} words; partial matching accepts at most {MAX_ANY_TERM_WORDS}",
+            terms.len()
+        )));
+    }
     let match_query = if any_term {
         fts_or_terms_query(query)
     } else {
@@ -82,7 +92,7 @@ fn query_page(
                 index + 6
             )
         }).collect::<Vec<_>>();
-        counts.join(" + ")
+        balanced_sum(&counts)
     } else {
         terms.len().to_string()
     };
@@ -107,6 +117,19 @@ fn query_page(
     let mut hits = Vec::new();
     collect_hits(&mut rows, offset, &mut hits)?;
     Ok(hits)
+}
+
+/// `addends` joined with `+` as a balanced tree. SQLite refuses an expression
+/// more than 1,000 levels deep, and a flat chain adds one level per addend.
+fn balanced_sum(addends: &[String]) -> String {
+    match addends {
+        [] => "0".into(),
+        [only] => only.clone(),
+        _ => {
+            let (left, right) = addends.split_at(addends.len() / 2);
+            format!("({} + {})", balanced_sum(left), balanced_sum(right))
+        }
+    }
 }
 
 /// SQLite binds integers as `i64`; saturate rather than wrap a huge count.

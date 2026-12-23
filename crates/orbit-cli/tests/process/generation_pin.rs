@@ -608,6 +608,57 @@ fn reports_leave_a_pre_ledger_task_registry_unadopted_until_a_writable_open() {
 }
 
 #[test]
+fn a_failing_machine_report_under_a_pending_migration_writes_one_error_object() {
+    let workspace = Workspace::new();
+    workspace.task_with_artifact();
+
+    let marker = workspace.repo.join(".orbit/state/layout.version");
+    fs::write(&marker, "0\n").expect("make the layout upgrade pending");
+    let output = workspace.output(&workspace.repo, &["audit", "list", "--json"]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    serde_json::from_slice::<Value>(&output.stdout).expect("stdout is only the report");
+    assert!(
+        stderr.starts_with("warning: ") && stderr.contains("orbit migrate --confirm"),
+        "{stderr}"
+    );
+    workspace.ok(&["migrate", "--confirm"]);
+
+    // A pre-ledger registry without action keys cannot be read as it stands.
+    rusqlite::Connection::open(workspace.global_root().join("tasks/index.sqlite"))
+        .expect("open task registry")
+        .execute_batch(
+            "DROP TABLE schema_meta; DROP TABLE task_action_keys; PRAGMA user_version = 5;",
+        )
+        .expect("leave the registry owing a writable migration");
+    // `config show` also records an audit row, which the registry refuses too.
+    for (args, audited) in [
+        (&["audit", "list", "--json"][..], false),
+        (&["audit", "list", "--format", "ndjson"], false),
+        (&["config", "show", "--json"], true),
+    ] {
+        let output = workspace.output(&workspace.repo, args);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "orbit {args:?}: {stderr}");
+        assert!(output.stdout.is_empty(), "orbit {args:?} wrote stdout");
+        let error: Value = serde_json::from_slice(&output.stderr)
+            .unwrap_or_else(|failure| panic!("orbit {args:?}: {failure}: {stderr}"));
+        assert_eq!(error["code"], "store_error", "orbit {args:?}: {stderr}");
+        assert!(
+            error["error"]
+                .as_str()
+                .is_some_and(|message| message.contains("orbit migrate --confirm")),
+            "orbit {args:?}: {stderr}"
+        );
+        assert_eq!(
+            error.get("audit_warning").is_some(),
+            audited,
+            "orbit {args:?}: {stderr}"
+        );
+    }
+}
+
+#[test]
 fn a_command_that_stores_evidence_is_refused_at_admission_under_a_foreign_generation() {
     let workspace = Workspace::new();
     let _generation = workspace.foreign_generation();

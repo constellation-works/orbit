@@ -5,6 +5,7 @@ use orbit_registry::hosts::HostEntry;
 use serde_json::{Map, Value, json};
 use std::path::PathBuf;
 
+use crate::command::task::terminal_safe_text;
 use crate::command::tool::{self};
 use crate::command::{Block, CommandOut, Payload};
 
@@ -70,6 +71,9 @@ pub(super) fn render(render: Render, value: Value, holder: &HostEntry) -> Comman
                 }
                 _ => field_lines(&value, &fields),
             };
+            // Routed text carries no styling of its own, so every control
+            // sequence in it came from stored task text.
+            let text = terminal_safe_text(&text);
             let doc = if fields.is_empty() {
                 with_host(value, holder)
             } else {

@@ -13,6 +13,7 @@ use orbit_common::protocol::tool_input::{parse_duration_seconds, parse_since_wit
 use orbit_common::security::redaction::redact_all;
 use orbit_store::contract::AuditOwnerResolved;
 use orbit_store::contract::FailureIncidentQuery;
+use orbit_store::migrate::compiled_compatibility;
 use orbit_types::telemetry::incident::FailureIncidentReport;
 use orbit_types::telemetry::{AuditEvent, AuditStats};
 use orbit_types::telemetry::{AuditOwnerFinding, AuditOwnerResolution};
@@ -21,6 +22,7 @@ use std::path::{Path, PathBuf};
 
 use super::exec::{self, App, Operation};
 use crate::Core;
+use crate::runtime::Stored;
 
 pub use denial::{DenialKind, DenialsReport};
 pub use event::{
@@ -274,43 +276,35 @@ impl App for AuditApp {
                 profile,
             } => {
                 columns.tool_name = normalize_tool_filter(columns.tool_name);
-                Outcome::Listed(event::audit_listing_page(
-                    core.stored()?,
-                    *columns,
-                    profile,
-                )?)
+                Outcome::Listed(report_read(core.stored()?, |rt| {
+                    event::audit_listing_page(rt, *columns, profile)
+                })?)
             }
             Command::ListReports { since, tool, limit } => {
-                Outcome::ReportsListed(event::list_caller_reports(
-                    core.stored()?,
-                    since,
-                    normalize_tool_filter(tool),
-                    limit,
-                )?)
+                Outcome::ReportsListed(report_read(core.stored()?, |rt| {
+                    event::list_caller_reports(rt, since, normalize_tool_filter(tool), limit)
+                })?)
             }
-            Command::Show { id } => {
-                Outcome::Shown(Box::new(event::show_audit_event(core.stored()?, id)?))
+            Command::Show { id } => Outcome::Shown(Box::new(report_read(core.stored()?, |rt| {
+                event::show_audit_event(rt, id)
+            })?)),
+            Command::Export { since, tool } => {
+                Outcome::Exported(report_read(core.stored()?, |rt| {
+                    event::export_audit_events(rt, since, normalize_tool_filter(tool))
+                })?)
             }
-            Command::Export { since, tool } => Outcome::Exported(event::export_audit_events(
-                core.stored()?,
-                since,
-                normalize_tool_filter(tool),
-            )?),
-            Command::Stats { since, tool } => {
+            Command::Stats { since, tool } => report_read(core.stored()?, |rt| {
                 let tool = normalize_tool_filter(tool);
-                let stats = event::audit_event_stats(core.stored()?, since, tool.clone())?;
-                let policy_denials = event::audit_policy_denial_stats_for_tool(
-                    core.stored()?,
-                    since.as_ref(),
-                    tool.as_deref(),
-                )?;
-                Outcome::Stats {
+                let stats = event::audit_event_stats(rt, since, tool.clone())?;
+                let policy_denials =
+                    event::audit_policy_denial_stats_for_tool(rt, since.as_ref(), tool.as_deref())?;
+                Ok(Outcome::Stats {
                     stats,
                     policy_denials,
-                    reservations: core.stored()?.held_audit_reservations()?,
-                    held_calls: core.stored()?.calls_held_by_unknown_steps()?,
-                }
-            }
+                    reservations: rt.held_audit_reservations()?,
+                    held_calls: rt.calls_held_by_unknown_steps()?,
+                })
+            })?,
             Command::Prune {
                 older_than,
                 confirm,
@@ -373,6 +367,32 @@ impl App for AuditApp {
             Command::LogTail { .. } => unreachable!("log tail uses stream admission"),
         })
     }
+}
+
+/// Run the store read of an `orbit audit` report. A report leaves a pending
+/// host-store migration unapplied, so its query can name a table or column the
+/// store does not have yet: that failure is answered with the command that
+/// applies the migration, in place of the database's own error.
+fn report_read<T>(
+    rt: &Stored,
+    read: impl FnOnce(&Stored) -> Result<T, OrbitError>,
+) -> Result<T, OrbitError> {
+    read(rt).map_err(|error| {
+        let older_schema = matches!(error, OrbitError::Store(_))
+            && rt
+                .sqlite_store()
+                .and_then(|store| store.schema_version())
+                .is_ok_and(|version| version < compiled_compatibility().store_schema.version);
+        if older_schema {
+            OrbitError::StoreWritableOpenOwed(
+                "this report cannot read the host store until it is migrated; \
+                 run `orbit migrate --confirm`, then retry"
+                    .to_string(),
+            )
+        } else {
+            error
+        }
+    })
 }
 
 /// The owner's note as its row stores it: trimmed, redacted, required and

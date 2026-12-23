@@ -683,6 +683,46 @@ fn routed_task_show_prose_wraps_on_terminals_and_preserves_pipe_plain_and_json()
     }
 }
 
+/// Routed `orbit task show` text drops terminal controls stored in a task,
+/// as the local show does; its JSON keeps the stored text.
+fn routed_task_show_neutralizes_terminal_controls() {
+    let routed = Routed::new();
+    let title = "Probe \u{1b}[31mred\u{9b}0m";
+    let description = "Body \u{1b}]52;c;YWJj\u{07}clipboard\nsecond\tline \u{7f}tail";
+    let comment = "Note \u{1b}[2K\u{9b}2Kdone";
+    let id = task::add_task(
+        &routed.remote_runtime,
+        TaskAddParams {
+            description: description.into(),
+            ..low(title)
+        },
+    )
+    .expect("fixture task")
+    .id
+    .to_string();
+    routed.json(&cmd!("task update {id} --json --comment", comment));
+
+    let shown = routed.json(&cmd!("task show {id} --json"));
+    assert_eq!(shown["title"], title, "{shown}");
+    assert_eq!(shown["description"], description, "{shown}");
+    assert_eq!(shown["comments"][0]["message"], comment, "{shown}");
+    for (show, expected) in [
+        (cmd!("task show {id}"), "Title: Probe [31mred0m"),
+        (
+            cmd!("task show {id} --fields title,description"),
+            "]52;c;YWJjclipboard\nsecond\tline tail",
+        ),
+        (cmd!("task show {id} --fields comments"), "2Kdone"),
+    ] {
+        let text = routed.text(&show);
+        let leaked = text
+            .chars()
+            .any(|character| character.is_control() && !matches!(character, '\n' | '\t'));
+        assert!(!leaked, "{show:?} leaked a control: {text:?}");
+        has(&text, expected, "the visible text stays");
+    }
+}
+
 fn cli_task_ids_route_to_the_host_their_prefix_names() {
     let routed = Routed::new();
     let remote = routed.remote_task.as_str();
@@ -1577,6 +1617,7 @@ fn host_routing_contracts_0() {
         a_routed_call_carries_the_callers_authority_and_no_more,
         routed_task_show_prints_the_same_blocked_guidance,
         routed_task_show_prose_wraps_on_terminals_and_preserves_pipe_plain_and_json,
+        routed_task_show_neutralizes_terminal_controls,
     );
 }
 
