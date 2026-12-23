@@ -1067,6 +1067,161 @@ fn tool_status_notes_use_shared_validation() {
     }
 }
 
+/// The tool's `status: "backlog"` on a proposal is recorded as its approval
+/// by the shared update, with the pilot's blockers, and stays narrower than
+/// an operator's: no field edit, no force, no resident record.
+fn tool_status_write_to_backlog_records_the_proposal_approval() {
+    use orbit_core::test_support::fixture_engine::{RunLifecycle, TaskAutomationUpdate};
+    use orbit_types::task::{DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest};
+    use serde_json::{Value, json};
+
+    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let runtime = orbit_core::composition::from_roots(
+        &root.path().join("global"),
+        &root.path().join("repo/.orbit"),
+    )
+    .unwrap();
+    let blocker = "Await operator credentials before executing the repair";
+    let blocker_warning = format!("Task-pilot blocker: {blocker}");
+    let add = |status: TaskStatus, blocked: bool| {
+        let id = task::add_task(
+            &runtime,
+            TaskAddParams {
+                title: "Status write".into(),
+                plan: "Do it.".into(),
+                complexity: TaskComplexity::Low,
+                status: Some(status),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .id;
+        if blocked {
+            task::update_task_as_human(
+                &runtime,
+                &id,
+                TaskUpdateParams {
+                    comment: Some(format!(
+                        "operation_id={}\n{}",
+                        "a".repeat(64),
+                        json!({"assessment": {"blocked_by": [blocker]}})
+                    )),
+                    ..Default::default()
+                },
+                "task-pilot".to_string(),
+            )
+            .unwrap();
+        }
+        id
+    };
+    let write = |input: Value| {
+        orbit_core::adapter::command::execute_tool_command(
+            &runtime,
+            "orbit.task.update",
+            input,
+            None,
+            Some("claude-sonnet-5-6".to_string()),
+        )
+    };
+    let warnings = |output: &Value| -> Vec<String> {
+        output["warnings"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|warning| warning.as_str().unwrap().to_string())
+            .collect()
+    };
+    let last_status_entry = |id: &str| {
+        task::get_task_history(runtime.stored(), id)
+            .unwrap()
+            .into_iter()
+            .rfind(|entry| entry.to_status.is_some() && entry.from_status != entry.to_status)
+            .unwrap()
+    };
+
+    let id = add(TaskStatus::Proposed, true);
+    for extra in [
+        json!({"title": "Edited on approval"}),
+        json!({"force": true}),
+        json!({"comment": r#"{"kind":"resident.answer"}"#}),
+    ] {
+        let mut input = json!({"id": id, "status": "backlog"});
+        input
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        write(input).expect_err("the tool approval is narrow");
+    }
+    let approved = write(json!({
+        "id": id, "status": "backlog", "note": "Ship it", "comment": "Approving"
+    }))
+    .unwrap();
+    assert_eq!(approved["status"], "backlog", "{approved}");
+    let found = warnings(&approved);
+    // The blocker, and the empty footprint once.
+    assert_eq!(found.len(), 2, "{approved}");
+    assert_eq!(found[0], blocker_warning, "{approved}");
+    let entry = last_status_entry(&id);
+    assert_eq!(entry.event, "proposal_approved");
+    assert_eq!(entry.note.as_deref(), Some("Ship it"));
+    let comments = task::get_task_comments(runtime.stored(), &id).unwrap();
+    assert_eq!(
+        comments.last().unwrap().by,
+        "claude",
+        "the approval comment keeps its agent-family author"
+    );
+
+    let clean = add(TaskStatus::Proposed, false);
+    let approved = write(json!({"id": clean, "status": "backlog"})).unwrap();
+    assert_eq!(warnings(&approved).len(), 1, "{approved}");
+    assert_eq!(last_status_entry(&clean).event, "proposal_approved");
+
+    // An open decision is the Approve control's refusal, not the status write's.
+    let decided = add(TaskStatus::Proposed, false);
+    let answer = |id: &str| DecisionAnswer {
+        id: id.into(),
+        label: id.into(),
+        consequence: id.into(),
+        option: None,
+        risk_tier: Default::default(),
+        acts: Vec::new(),
+    };
+    let request = DecisionRequest::new(
+        decided.clone(),
+        DecisionGate::AgentRequest,
+        vec![answer("approve"), answer("reject")],
+        DecisionBinding::for_task(&task::get_task(runtime.stored(), &decided).unwrap(), None),
+        "agent_request".into(),
+        chrono::Utc::now(),
+    );
+    orbit_core::test_support::EngineHost::new(&runtime)
+        .apply_task_automation_update(
+            &decided,
+            TaskAutomationUpdate {
+                append_history: vec![request.history_entry("system")],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    write(json!({"id": decided, "status": "backlog"})).unwrap();
+    assert_eq!(last_status_entry(&decided).event, "proposal_approved");
+
+    for from in [TaskStatus::Blocked, TaskStatus::Someday] {
+        let id = add(from, true);
+        let moved = write(json!({"id": id, "status": "backlog"})).unwrap();
+        assert!(
+            !warnings(&moved).contains(&blocker_warning),
+            "{from}: {moved}"
+        );
+        assert_eq!(last_status_entry(&id).event, "status_changed", "{from}");
+    }
+
+    // The tool's move into progress stays the start body.
+    let started = add(TaskStatus::Backlog, false);
+    write(json!({"id": started, "status": "in-progress"})).unwrap();
+    assert_eq!(last_status_entry(&started).event, "started");
+}
+
 fn run_owned_status_refusal_adapts_recovery_by_caller_class() {
     use chrono::Utc;
     use orbit_common::ForceOverridableKind;
@@ -1594,6 +1749,7 @@ crate::scenario_table!(
     activity_updates_refuse_replica_writes_and_preserve_owner_updates,
     guarded_start_and_activity_notes_redact_before_persistence,
     tool_status_notes_use_shared_validation,
+    tool_status_write_to_backlog_records_the_proposal_approval,
     rejected_artifacts_leave_status_document_and_history_unchanged,
     automation_persists_returned_summary_crew_and_run_history_without_status_change,
     pr_status_updates_share_admission_and_trim_before_storage,

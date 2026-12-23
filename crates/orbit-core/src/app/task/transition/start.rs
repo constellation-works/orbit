@@ -295,7 +295,7 @@ fn start_task_with_actor_label_override(
                         id,
                         StoreTaskUpdateParams {
                             actor: effective_label.clone(),
-                            status_event: Some("proposal_approved".to_string()),
+                            status_event: Some(super::PROPOSAL_APPROVED_EVENT.to_string()),
                             status_note: note.clone(),
                             expected_status: Some(vec![TaskStatus::Proposed]),
                             ..StoreTaskUpdateParams::from(TaskUpdateParams {

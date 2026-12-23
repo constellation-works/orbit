@@ -82,7 +82,7 @@ pub(crate) fn transition_task_to_backlog_with_identity(
                 None,
                 None,
             )
-            .map(|(task, _)| task)
+            .map(|applied| applied.task)
         }
     })
 }
@@ -312,16 +312,7 @@ fn approve_task_deferring_effects(
     } = request;
     rt.stored().ensure_coordination_task_write_permitted()?;
     let note = note.map(|value| redact_all(&value));
-    if comment
-        .as_deref()
-        .is_some_and(orbit_types::workflow::ResidentComment::is_resident_comment)
-    {
-        return Err(OrbitError::InvalidInput(
-            "append resident records using a comment-only task update, \
-                separately from lifecycle transitions"
-                .into(),
-        ));
-    }
+    refuse_resident_comment_in_transition(comment.as_deref())?;
     let comment = comment.map(|value| redact_all(&value));
     let (canonical_agent, canonical_model) = rt
         .base()
@@ -361,7 +352,7 @@ fn approve_task_deferring_effects(
                 id,
                 StoreTaskUpdateParams {
                     actor: effective_label.clone(),
-                    status_event: Some("proposal_approved".to_string()),
+                    status_event: Some(PROPOSAL_APPROVED_EVENT.to_string()),
                     status_note: note.clone(),
                     status_decision: decision.clone(),
                     append_history: history.clone(),

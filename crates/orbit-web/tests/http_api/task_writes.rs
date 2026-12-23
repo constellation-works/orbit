@@ -964,3 +964,176 @@ fn web_status_updates_record_surface_caller_note_audit_and_preserve_legacy_event
         },
     );
 }
+
+/// Every history event that changed the task's status, oldest first.
+fn status_events(body: &Value) -> Vec<&Value> {
+    body["history"]
+        .as_array()
+        .expect("history")
+        .iter()
+        .filter(|entry| {
+            !entry["from_status"].is_null() && entry["from_status"] != entry["to_status"]
+        })
+        .collect()
+}
+
+fn record_pilot_blocker(fixture: &Fixture, id: &str, blocker: &str) {
+    task::update_task_as_human(
+        &fixture.runtime,
+        id,
+        TaskUpdateParams {
+            comment: Some(format!(
+                "operation_id={}\n{}",
+                "a".repeat(64),
+                json!({"assessment": {"blocked_by": [blocker]}})
+            )),
+            ..Default::default()
+        },
+        "task-pilot".to_string(),
+    )
+    .expect("record pilot receipt");
+}
+
+/// Moving a proposal to the backlog through `PATCH` is its approval: it is
+/// recorded as one, with the caller's note, and returns the pilot's blockers.
+/// Forced and human-crew moves keep their own record, as do moves from any
+/// other status.
+#[test]
+fn dashboard_status_write_to_backlog_records_the_proposal_approval() {
+    isolated(
+        "task_writes::dashboard_status_write_to_backlog_records_the_proposal_approval",
+        || {
+            use orbit_core::test_support::fixture_engine::{RunLifecycle, TaskAutomationUpdate};
+            use orbit_types::task::{
+                DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest,
+            };
+            let fixture = Fixture::new();
+            std::fs::write(
+                fixture.work.join("config.toml"),
+                "[crews.ops]\nkind = \"human\"\ndescription = \"Operator work\"\n",
+            )
+            .expect("human crew config");
+            // The fixture's agent envelope would make the writer an agent; the
+            // human-crew row needs the person at the dashboard.
+            let server = fixture.server_with_envs(
+                true,
+                &[
+                    ("ORBIT_AGENT_NAME", std::ffi::OsStr::new("")),
+                    ("ORBIT_AGENT_MODEL", std::ffi::OsStr::new("")),
+                    ("ORBIT_ACTOR", std::ffi::OsStr::new("human:fixture")),
+                ],
+            );
+            let patch = |id: &str, body: Value| {
+                json_ok(server.send("PATCH", &format!("/api/tasks/{id}{WORKSPACE}"), body))
+            };
+            let blocker = "Await operator credentials before executing the repair";
+            let blocker_warning = format!("Task-pilot blocker: {blocker}");
+            let blockers = |body: &Value| {
+                warnings(body)
+                    .into_iter()
+                    .filter(|warning| warning.starts_with("Task-pilot blocker:"))
+                    .collect::<Vec<_>>()
+            };
+
+            // The approval takes the caller's note and field edits.
+            let blocked_by = seed(&fixture, "Blocked proposal", TaskStatus::Proposed);
+            record_pilot_blocker(&fixture, &blocked_by, blocker);
+            let approved = patch(
+                &blocked_by,
+                json!({"status": "backlog", "note": "Ship it", "title": "Edited on approval"}),
+            );
+            assert_eq!(approved["status"], "backlog", "{approved}");
+            assert_eq!(approved["title"], "Edited on approval", "{approved}");
+            assert_eq!(
+                blockers(&approved),
+                [blocker_warning.as_str()],
+                "{approved}"
+            );
+            // The blocker, and the empty footprint once.
+            assert_eq!(warnings(&approved).len(), 2, "{approved}");
+            let events = status_events(&approved);
+            assert_eq!(events.len(), 1, "{approved}");
+            assert_eq!(events[0]["event"], "proposal_approved", "{approved}");
+            assert_eq!(events[0]["note"], "Ship it", "{approved}");
+
+            let clean = seed(&fixture, "Clean proposal", TaskStatus::Proposed);
+            let approved = patch(&clean, json!({"status": "backlog"}));
+            assert!(blockers(&approved).is_empty(), "{approved}");
+            assert_eq!(warnings(&approved).len(), 1, "{approved}");
+            assert_eq!(status_events(&approved)[0]["event"], "proposal_approved");
+
+            let forced_task = seed(&fixture, "Forced proposal", TaskStatus::Proposed);
+            record_pilot_blocker(&fixture, &forced_task, blocker);
+            let forced = patch(&forced_task, json!({"status": "backlog", "force": true}));
+            assert_eq!(status_events(&forced)[0]["event"], "forced", "{forced}");
+            assert!(blockers(&forced).is_empty(), "{forced}");
+
+            let human = seed(&fixture, "Human crew proposal", TaskStatus::Proposed);
+            record_pilot_blocker(&fixture, &human, blocker);
+            patch(&human, json!({"crew": "ops"}));
+            let moved = patch(&human, json!({"status": "backlog"}));
+            let event = status_events(&moved)[0];
+            assert_eq!(event["event"], "forced", "{moved}");
+            assert!(
+                event["note"].as_str().expect("bypass note").contains("ops"),
+                "{moved}"
+            );
+            assert!(blockers(&moved).is_empty(), "{moved}");
+
+            // An open revision-bound decision is the Approve control's
+            // refusal, not the status write's.
+            let decided = seed(&fixture, "Decision on proposal", TaskStatus::Proposed);
+            let answer = |id: &str| DecisionAnswer {
+                id: id.into(),
+                label: id.into(),
+                consequence: id.into(),
+                option: None,
+                risk_tier: Default::default(),
+                acts: Vec::new(),
+            };
+            let request = DecisionRequest::new(
+                decided.clone(),
+                DecisionGate::AgentRequest,
+                vec![answer("approve"), answer("reject")],
+                DecisionBinding::for_task(
+                    &task::get_task(fixture.runtime.stored(), &decided).expect("task"),
+                    None,
+                ),
+                "agent_request".into(),
+                chrono::Utc::now(),
+            );
+            orbit_core::test_support::EngineHost::new(&fixture.runtime)
+                .apply_task_automation_update(
+                    &decided,
+                    TaskAutomationUpdate {
+                        append_history: vec![request.history_entry("system")],
+                        ..Default::default()
+                    },
+                )
+                .expect("record decision");
+            let approved = patch(&decided, json!({"status": "backlog"}));
+            assert_eq!(status_events(&approved)[0]["event"], "proposal_approved");
+
+            for from in [TaskStatus::Blocked, TaskStatus::Someday] {
+                let id = seed(&fixture, "Returning work", from);
+                record_pilot_blocker(&fixture, &id, blocker);
+                let moved = patch(&id, json!({"status": "backlog"}));
+                assert_eq!(
+                    status_events(&moved)[0]["event"],
+                    "status_changed",
+                    "{moved}"
+                );
+                assert!(blockers(&moved).is_empty(), "{moved}");
+            }
+
+            // The operator's start stays a plain update.
+            let started = seed(&fixture, "Operator start", TaskStatus::Backlog);
+            let moved = patch(&started, json!({"status": "in-progress", "plan": "Do it."}));
+            assert_eq!(
+                status_events(&moved)[0]["event"],
+                "status_changed",
+                "{moved}"
+            );
+        },
+    );
+}

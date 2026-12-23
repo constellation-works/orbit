@@ -52,6 +52,28 @@ pub(super) struct TaskUpdateContext {
     /// the execution-claim footprint guard, as the tool surface does. Only the
     /// attributed CLI entry point sets it.
     pub(super) guard_work_start: bool,
+    /// The write comes from the agent-callable tool surface, whose approval
+    /// of a proposal is narrower than an operator's.
+    pub(super) tool_surface: bool,
+}
+
+/// What an applied update established for its caller.
+pub(crate) struct AppliedTaskUpdate {
+    pub(crate) task: Task,
+    /// The post-write row, when the write left it current.
+    pub(crate) row: Option<TaskRow>,
+    /// Task-pilot blocker warnings, when this write approved a proposal.
+    pub(crate) approval_warnings: Vec<String>,
+}
+
+impl From<Task> for AppliedTaskUpdate {
+    fn from(task: Task) -> Self {
+        Self {
+            task,
+            row: None,
+            approval_warnings: Vec::new(),
+        }
+    }
 }
 
 /// A locked write's result plus what the after-lock side effects need: the
@@ -65,6 +87,7 @@ pub(super) struct LockedTaskUpdate {
     pub(super) row: Option<TaskRow>,
     pub(super) previous_status: TaskStatus,
     pub(super) status_note: Option<String>,
+    pub(super) approval_warnings: Vec<String>,
 }
 
 pub(crate) struct ValidatedTaskFieldEdits {
@@ -168,7 +191,7 @@ pub fn update_task_with_identity(
     agent: Option<String>,
     model: Option<String>,
 ) -> Result<Task, OrbitError> {
-    Ok(update_task_with_identity_applied(rt, id, params, agent, model)?.0)
+    Ok(update_task_with_identity_applied(rt, id, params, agent, model)?.task)
 }
 
 pub(in crate::app::task) fn update_task_with_identity_applied(
@@ -177,7 +200,7 @@ pub(in crate::app::task) fn update_task_with_identity_applied(
     params: TaskUpdateParams,
     agent: Option<String>,
     model: Option<String>,
-) -> Result<(Task, Option<TaskRow>), OrbitError> {
+) -> Result<AppliedTaskUpdate, OrbitError> {
     update_task_with_identity_and_note_applied(rt, id, params, agent, model, None)
 }
 
@@ -188,7 +211,7 @@ pub(in crate::app::task) fn update_task_with_identity_and_note_applied(
     agent: Option<String>,
     model: Option<String>,
     status_note: Option<String>,
-) -> Result<(Task, Option<TaskRow>), OrbitError> {
+) -> Result<AppliedTaskUpdate, OrbitError> {
     rt.stored().ensure_coordination_task_write_permitted()?;
     let operator_decision_authority =
         agent.is_none() && model.is_none() && rt.base().actor().kind == ActorKind::Human;
@@ -284,7 +307,7 @@ pub fn force_update_task_with_identity(
     agent: Option<String>,
     model: Option<String>,
 ) -> Result<Task, OrbitError> {
-    Ok(force_update_task_with_identity_applied(rt, id, params, agent, model)?.0)
+    Ok(force_update_task_with_identity_applied(rt, id, params, agent, model)?.task)
 }
 
 pub(in crate::app::task) fn force_update_task_with_identity_applied(
@@ -293,7 +316,7 @@ pub(in crate::app::task) fn force_update_task_with_identity_applied(
     params: TaskUpdateParams,
     agent: Option<String>,
     model: Option<String>,
-) -> Result<(Task, Option<TaskRow>), OrbitError> {
+) -> Result<AppliedTaskUpdate, OrbitError> {
     force_update_task_with_identity_and_note_applied(rt, id, params, agent, model, None)
 }
 
@@ -304,7 +327,7 @@ pub(in crate::app::task) fn force_update_task_with_identity_and_note_applied(
     agent: Option<String>,
     model: Option<String>,
     status_note: Option<String>,
-) -> Result<(Task, Option<TaskRow>), OrbitError> {
+) -> Result<AppliedTaskUpdate, OrbitError> {
     rt.stored().ensure_coordination_task_write_permitted()?;
     let operator_decision_authority =
         agent.is_none() && model.is_none() && rt.base().actor().kind == ActorKind::Human;
@@ -355,7 +378,7 @@ pub(crate) fn update_task_with_owner(
     model: Option<String>,
     status_note: Option<String>,
     owner: Option<String>,
-) -> Result<(Task, Option<TaskRow>), OrbitError> {
+) -> Result<AppliedTaskUpdate, OrbitError> {
     rt.stored().ensure_coordination_task_write_permitted()?;
     super::locked::update_task_applied(
         rt,
@@ -367,6 +390,7 @@ pub(crate) fn update_task_with_owner(
             model,
             artifact_owner: owner,
             status_authority: StatusAuthority::Lifecycle,
+            tool_surface: true,
             ..Default::default()
         },
     )

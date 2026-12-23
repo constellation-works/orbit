@@ -20,10 +20,10 @@ use orbit_types::workflow::{RESIDENT_MANDATE_ARTIFACT, RESIDENT_TAG};
 use crate::app::port::TaskAutomation;
 use crate::app::port::TaskResident;
 use crate::app::task;
-use crate::app::task::pilot::task_pilot_blocker_warnings;
+use crate::app::task::pilot::approval_blocker_warnings;
 use crate::app::task::{
-    ContextCreationAuthorization, ResidentMandateAttachment, TaskAddParams, TaskAutomationPort,
-    TaskResidentPort, TaskRow, TaskUpdateParams, compute_task_add_warnings,
+    AppliedTaskUpdate, ContextCreationAuthorization, ResidentMandateAttachment, TaskAddParams,
+    TaskAutomationPort, TaskResidentPort, TaskRow, TaskUpdateParams, compute_task_add_warnings,
     human_task_format_warnings,
 };
 use crate::runtime::Base;
@@ -315,7 +315,7 @@ pub(crate) fn start_task_screened(
                 artifact_owner: owner,
             },
         )
-        .map(|task| (task, None))
+        .map(AppliedTaskUpdate::from)
     })
 }
 
@@ -352,23 +352,9 @@ pub fn approve_task_dashboard_screened(
     Ok(approval_write(rt, task, warnings))
 }
 
-/// The `orbit.task.update` approval (`status: backlog` on a proposed
-/// task), with the same warnings as [`approve_task_screened`].
-pub(crate) fn transition_task_to_backlog_screened(
-    rt: &Run,
-    id: &str,
-    note: Option<String>,
-    comment: Option<String>,
-    agent: Option<String>,
-    model: Option<String>,
-) -> Result<ScreenedTaskWrite, OrbitError> {
-    let warnings = approval_blocker_warnings(rt.stored(), id)?;
-    let task = task::transition_task_to_backlog_with_identity(rt, id, note, comment, agent, model)?;
-    Ok(approval_write(rt, task, warnings))
-}
-
 /// Screen an update's replacement selectors, write it with `write`, and
-/// collect its warnings.
+/// collect its warnings, including the task-pilot blockers of a write that
+/// approved a proposal.
 ///
 /// With `allow_missing_context` every missing selector becomes a durable
 /// creation grant. Otherwise the strict check runs, keeping a selector
@@ -381,7 +367,7 @@ fn write_screened_update(
     mut params: TaskUpdateParams,
     screen: &TaskWriteScreen,
     records_artifact_owner: bool,
-    write: impl FnOnce(TaskUpdateParams) -> Result<(Task, Option<TaskRow>), OrbitError>,
+    write: impl FnOnce(TaskUpdateParams) -> Result<AppliedTaskUpdate, OrbitError>,
 ) -> Result<ScreenedTaskWrite, OrbitError> {
     rt.stored().ensure_coordination_task_write_permitted()?;
     let writes_coverage = params.upsert_artifacts.iter().any(|artifact| {
@@ -479,7 +465,12 @@ fn write_screened_update(
         && stored
             .as_ref()
             .is_some_and(|task| task.status != TaskStatus::InProgress);
-    let (mut task, mut row) = write(params)?;
+    let AppliedTaskUpdate {
+        mut task,
+        mut row,
+        approval_warnings,
+    } = write(params)?;
+    warnings.extend(approval_warnings);
     if stored
         .as_ref()
         .is_some_and(|prior| !prior.tags.iter().any(|tag| tag == RESIDENT_TAG))
@@ -614,13 +605,6 @@ fn unreadable_dependency_warnings(rt: &Stored, dependencies: &[String]) -> Vec<S
         .filter(|id| task::dependency_task_is_readable(rt, id).is_ok_and(|readable| !readable))
         .map(|id| format!("dependency task '{id}' was not found; recording it anyway"))
         .collect()
-}
-
-fn approval_blocker_warnings(rt: &Stored, id: &str) -> Result<Vec<String>, OrbitError> {
-    Ok(task_pilot_blocker_warnings(rt, id)?
-        .into_iter()
-        .map(|text| format!("Task-pilot blocker: {text}"))
-        .collect())
 }
 
 fn approval_write(rt: &Run, task: Task, mut warnings: Vec<String>) -> ScreenedTaskWrite {

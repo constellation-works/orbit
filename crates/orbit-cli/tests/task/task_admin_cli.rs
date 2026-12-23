@@ -523,6 +523,187 @@ fn task_updates_and_approval_redact_prose_before_persistence() {
     );
 }
 
+/// Record a decision request that is open on `id`'s current revision.
+fn open_decision(fixture: &Fixture, id: &str) {
+    use orbit_core::test_support::fixture_engine::{RunLifecycle, TaskAutomationUpdate};
+    use orbit_types::task::{DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest};
+
+    let shown = fixture.json(&["workspace", "show", "--format", "json"]);
+    let _authority = orbit_common::test_env::unset(
+        orbit_common::test_env::INHERITED_AUTHORITY_ENV
+            .iter()
+            .copied(),
+    );
+    let runtime = orbit_core::composition::from_roots(
+        &fixture.root,
+        std::path::Path::new(shown["orbit_root"].as_str().unwrap()),
+    )
+    .unwrap();
+    let task = orbit_core::app::task::get_task(runtime.stored(), id).unwrap();
+    let answer = |id: &str| DecisionAnswer {
+        id: id.into(),
+        label: id.into(),
+        consequence: id.into(),
+        option: None,
+        risk_tier: Default::default(),
+        acts: Vec::new(),
+    };
+    let request = DecisionRequest::new(
+        id.to_string(),
+        DecisionGate::AgentRequest,
+        vec![answer("approve"), answer("reject")],
+        DecisionBinding::for_task(&task, None),
+        "agent_request".into(),
+        chrono::Utc::now(),
+    );
+    orbit_core::test_support::EngineHost::new(&runtime)
+        .apply_task_automation_update(
+            id,
+            TaskAutomationUpdate {
+                append_history: vec![request.history_entry("system")],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+}
+
+/// `orbit task update --status backlog` on a proposal is its approval: it is
+/// recorded as one, with the caller's note, and returns the pilot's blockers.
+/// Forced and human-crew moves keep their own record, as do moves from any
+/// other status.
+fn status_write_to_backlog_records_the_proposal_approval() {
+    let fixture = Fixture::new();
+    let config = fixture.root.join("config.toml");
+    let mut settings = fs::read_to_string(&config).unwrap();
+    settings.push_str("\n[crews.ops]\nkind = \"human\"\ndescription = \"Operator work\"\n");
+    fs::write(config, settings).unwrap();
+
+    let blocker = "Await operator credentials before executing the repair";
+    let blocker_warning = format!("Task-pilot blocker: {blocker}");
+    let add = |status: &str, blocked: bool| {
+        let task = fixture.json(&[
+            "task",
+            "add",
+            "--title",
+            "Status write",
+            "--complexity",
+            "low",
+            "--status",
+            status,
+            "--json",
+        ]);
+        let id = task["id"].as_str().unwrap().to_string();
+        if blocked {
+            let receipt = format!(
+                "operation_id={}\n{}",
+                "a".repeat(64),
+                json!({"assessment": {"blocked_by": [blocker]}})
+            );
+            fixture
+                .command(&["task", "update", &id, "--comment", &receipt, "--json"])
+                .env("ORBIT_ACTOR", "task-pilot")
+                .assert()
+                .success();
+        }
+        id
+    };
+    let update = |id: &str, extra: &[&str]| {
+        let mut args = vec!["task", "update", id, "--json"];
+        args.extend_from_slice(extra);
+        fixture.json(&args)
+    };
+    let warnings = |task: &Value| -> Vec<String> {
+        task["warnings"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|warning| warning.as_str().unwrap().to_string())
+            .collect()
+    };
+    let blockers = |task: &Value| -> Vec<String> {
+        warnings(task)
+            .into_iter()
+            .filter(|warning| warning.starts_with("Task-pilot blocker:"))
+            .collect()
+    };
+    let status_events = |task: &Value| -> Vec<Value> {
+        task["history"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|entry| {
+                !entry["from_status"].is_null() && entry["from_status"] != entry["to_status"]
+            })
+            .cloned()
+            .collect()
+    };
+    let last_event = |task: &Value| status_events(task).pop().unwrap();
+
+    // The approval takes the caller's note and field edits.
+    let id = add("proposed", true);
+    let approved = update(
+        &id,
+        &[
+            "--status",
+            "backlog",
+            "--note",
+            "Ship it",
+            "--title",
+            "Edited on approval",
+        ],
+    );
+    assert_eq!(approved["status"], "backlog", "{approved}");
+    assert_eq!(approved["title"], "Edited on approval", "{approved}");
+    assert_eq!(
+        blockers(&approved),
+        [blocker_warning.as_str()],
+        "{approved}"
+    );
+    // The blocker, and the empty footprint once.
+    assert_eq!(warnings(&approved).len(), 2, "{approved}");
+    let events = status_events(&approved);
+    assert_eq!(events.len(), 1, "{approved}");
+    assert_eq!(events[0]["event"], "proposal_approved", "{approved}");
+    assert_eq!(events[0]["note"], "Ship it", "{approved}");
+
+    let clean = update(&add("proposed", false), &["--status", "backlog"]);
+    assert!(blockers(&clean).is_empty(), "{clean}");
+    assert_eq!(warnings(&clean).len(), 1, "{clean}");
+    assert_eq!(last_event(&clean)["event"], "proposal_approved");
+
+    let forced = update(&add("proposed", true), &["--status", "backlog", "--force"]);
+    assert_eq!(last_event(&forced)["event"], "forced", "{forced}");
+    assert!(blockers(&forced).is_empty(), "{forced}");
+
+    let human = add("proposed", true);
+    update(&human, &["--crew", "ops"]);
+    let moved = update(&human, &["--status", "backlog"]);
+    let event = last_event(&moved);
+    assert_eq!(event["event"], "forced", "{moved}");
+    assert!(event["note"].as_str().unwrap().contains("ops"), "{moved}");
+    assert!(blockers(&moved).is_empty(), "{moved}");
+
+    // An open decision is the Approve control's refusal, not the status write's.
+    let decided = add("proposed", false);
+    open_decision(&fixture, &decided);
+    let approved = update(&decided, &["--status", "backlog"]);
+    assert_eq!(last_event(&approved)["event"], "proposal_approved");
+
+    for from in ["blocked", "someday"] {
+        let id = add("proposed", true);
+        update(&id, &["--status", from, "--force"]);
+        let moved = update(&id, &["--status", "backlog"]);
+        assert_eq!(last_event(&moved)["event"], "status_changed", "{moved}");
+        assert!(blockers(&moved).is_empty(), "{moved}");
+    }
+
+    // The operator's start stays a plain update.
+    let started = add("proposed", false);
+    update(&started, &["--status", "backlog"]);
+    let moved = update(&started, &["--status", "in-progress", "--plan", "Do it."]);
+    assert_eq!(last_event(&moved)["event"], "status_changed", "{moved}");
+}
+
 fn reservation_cli_conflicts_and_confirmation_preserve_claims() {
     let fixture = Fixture::new();
     fs::write(fixture.repo.join("README.md"), "fixture\n").unwrap();
@@ -722,6 +903,10 @@ fn task_admin_persistence_and_conflicts() {
         (
             "task_updates_and_approval_redact_prose_before_persistence",
             task_updates_and_approval_redact_prose_before_persistence as fn(),
+        ),
+        (
+            "status_write_to_backlog_records_the_proposal_approval",
+            status_write_to_backlog_records_the_proposal_approval as fn(),
         ),
         (
             "reservation_cli_conflicts_and_confirmation_preserve_claims",
