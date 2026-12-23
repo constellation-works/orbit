@@ -137,15 +137,17 @@ Notices, Residents and Log. The `--fixture-core` fixture answers
 it, and gives the in-progress job the demo host's `machine_id`. It supplies
 three Backlog rows, and its drain readiness lists all three, so the Approve and
 Ship shot frames the list through its third row. It answers `/api/attention`
-with an envelope in which the six unreachable remotes degrade the read. It does
-not serve `/api/diagnostics/backlog_forecast`, so the Tasks image's Drain pane
-shows "Backlog forecast unavailable"; a forecast fixture would remove that
-line. The Approve and Ship, Drain card and Hosts images were not regenerated in
-this run and still come from earlier captures.
+with an envelope in which the six unreachable remotes degrade the read. It
+answers `/api/diagnostics/backlog_forecast` with a stored synthetic forecast of
+four tasks, so the Tasks image's Drain pane shows time to drain, cost and tokens
+rather than "Backlog forecast unavailable". The Automation fixture has two
+enabled routines and one paused routine.
 
-The Drain, Automation and Fleet images were regenerated on 2026-11-29 from the
-same current dashboard assets using `--fixture-core`; the Automation fixture
-has two enabled routines and one paused routine. The run-detail image is a
+The Drain card and Hosts images were regenerated on 2026-11-29 with
+`--fixture-core`. The Approve and Ship and run-detail images were last
+regenerated on 2026-11-07.
+
+The run-detail image is a
 synthetic successful `task_pr_pipeline` sample with demo task and host labels;
 its dates and timing are illustrative. For live run-detail captures, the
 script replaces identifier-shaped task, friction and run labels in the capture DOM. Inspect
