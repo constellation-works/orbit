@@ -629,7 +629,7 @@ fn an_older_owner_is_refused_before_a_newer_request_is_sent() {
         "orbit.drain.probe",
         json!({
             "caller_version": orbit_core::unit::distributed::owner_binary_version(),
-            "caller_schema": 1, "caller_review_policy": "none",
+            "caller_schema": 1,
         }),
     )
     .unwrap();
@@ -647,7 +647,7 @@ fn fingerprintless_older_revision_pull_keeps_the_invalid_input_refusal() {
     let probe = owner_call(&pair, "orbit.drain.probe", json!({})).unwrap();
     let pull = |request_id: &str, caller_fingerprint: Option<&str>| {
         let mut request = json!({"request_id": request_id, "caller_version": probe["binary_version"],
-            "caller_schema": 1, "caller_review_policy": "none", "ship": probe["ship"],
+            "caller_schema": 1, "ship": probe["ship"],
             "run_context": {"run_id": "old-drain", "job_name": "workspace_pull_pipeline"}});
         if let Some(fingerprint) = caller_fingerprint {
             request["caller_fingerprint"] = json!(fingerprint);
