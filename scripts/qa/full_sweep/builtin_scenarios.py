@@ -670,7 +670,7 @@ spec:
 # group sweep and descendant settlement as every other command (run()). The
 # server inherits the command's output; the responses come back on one
 # marked line.
-_DASHBOARD_PROBE = r"""import json, subprocess, sys, time, urllib.request
+_DASHBOARD_PROBE = r"""import http.client, json, subprocess, sys, time, urllib.request
 orbit, root, port, ready_seconds = sys.argv[1:5]
 base = f"http://127.0.0.1:{port}"
 web = subprocess.Popen([orbit, "--root", root, "web", "serve", "--host", "127.0.0.1",
@@ -687,7 +687,7 @@ try:
             workspaces = json.loads(urllib.request.urlopen(base + "/api/workspaces", timeout=1).read())
             tasks = json.loads(urllib.request.urlopen(base + "/api/tasks", timeout=1).read())
             answer = {"health": health, "workspaces": workspaces, "tasks": tasks}
-        except (OSError, ValueError) as error:
+        except (OSError, ValueError, http.client.HTTPException) as error:
             last_error = f"{type(error).__name__}: {error}"
             time.sleep(.1)
     server_exit_status = web.poll()
@@ -765,16 +765,20 @@ def dashboard_api_boundary(orbit_bin, root, work, env, task_id, candidate_id, *,
                   if line.startswith("qa-dashboard-responses: ")]
         answer = json.loads(marked[-1].split(": ", 1)[1]) if marked else None
         if not isinstance(answer, dict):
-            diagnostics = {}
+            diagnostics = None
             diag_lines = [line for line in evidence["stdout"].splitlines()
                           if line.startswith("qa-dashboard-diagnostics: ")]
             if diag_lines:
                 try:
                     parsed = json.loads(diag_lines[-1].split(": ", 1)[1])
-                    if isinstance(parsed, dict):
+                    if (isinstance(parsed, dict) and "last_error" in parsed
+                            and "server_exit_status" in parsed):
                         diagnostics = parsed
                 except (ValueError, json.JSONDecodeError):
-                    diagnostics = {}
+                    diagnostics = None
+            if diagnostics is None:
+                raise ValueError("dashboard probe did not report diagnostics "
+                                 "(it may have crashed, been killed, or never started the server)")
             raise ValueError("dashboard request round never succeeded: "
                              f"last request error={diagnostics.get('last_error')!r}, "
                              f"server exit status={diagnostics.get('server_exit_status')!r}")

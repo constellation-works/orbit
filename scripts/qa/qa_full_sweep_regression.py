@@ -2521,6 +2521,16 @@ body = {"/healthz": health,
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         payload = body.get(self.path, "").encode()
+        if self.path == "/api/tasks" and shape in ("short-body", "tasks-500"):
+            # A truncated or refused task listing ends the stand-in so the
+            # probe reports its last error instead of polling to its deadline.
+            self.send_response(500 if shape == "tasks-500" else 200)
+            self.send_header("Content-Length",
+                             str(len(payload) if shape == "tasks-500" else len(payload) + 16))
+            self.end_headers()
+            self.wfile.write(payload)
+            self.wfile.flush()
+            os._exit(3)
         self.send_response(200 if payload else 404)
         self.end_headers()
         self.wfile.write(payload)
@@ -2612,6 +2622,33 @@ def dashboard_builtin_self_test(harness, scratch):
             result = boundary("ready", shape)
             assert result["outcome"] == "FAIL" and result["assertions"] == [], (shape, result)
             assert result["cleanup_verified"] is True, (shape, result)
+
+        def assertion_text(result):
+            return "\n".join(line for line in result["stderr"].splitlines()
+                             if line.startswith("assertion: "))
+
+        # A body shorter than its Content-Length reaches the probe as an
+        # IncompleteRead, which the probe must name instead of dying on; an
+        # HTTP 500 control keeps naming its observed request error.
+        for shape, error_name in (("short-body", "IncompleteRead"), ("tasks-500", "HTTPError")):
+            print(f"dashboard builtin request-error control: {shape}", flush=True)
+            result = boundary("ready", shape)
+            text = assertion_text(result)
+            assert result["outcome"] == "FAIL" and result["assertions"] == [], (shape, result)
+            assert result["cleanup_verified"] is True, (shape, result)
+            assert error_name in text and "server exit status=3" in text, (shape, text, result)
+        # A missing binary never starts the server: the probe reports no
+        # diagnostics, so the refusal must say it did not report rather than
+        # present unobserved values as an outcome.
+        print("dashboard builtin request-error control: missing-binary", flush=True)
+        env = {**os.environ, "TMPDIR": str(temp), "QA_DASHBOARD_MODE": "ready"}
+        result = qa["dashboard_api_boundary"](str(temp / "missing-orbit"), temp / "home",
+                                              temp / "workspace", env, "QAF-1", "fixture-candidate")
+        text = assertion_text(result)
+        assert result["outcome"] == "FAIL" and result["assertions"] == [], result
+        assert result["cleanup_verified"] is True, result
+        assert "did not report" in text, (text, result)
+        assert "last request error" not in text and "server exit status" not in text, (text, result)
         for mode in ("ready", "descendant-pipe", "cleanup-refused"):
             print(f"dashboard builtin regression: {mode}", flush=True)
             started = time.monotonic()
