@@ -30,7 +30,7 @@ The last table lists every design by its permanent id.
 | [Pilot Notes](./pilot-notes/1_overview.md) | Task-pilot stays owner-side; no claimed note capture [ORB-29590] | claude |
 | [Process Inventory](./process-inventory/1_overview.md) | Slice 2: the endpoint table, with the dashboard server recording its listeners | claude |
 | [Resident Orchestrator](./resident-orchestrator/1_overview.md) | Re-file slice 10 pilot (ORB-21251 archived) once mandate, authority grant & manager are ready | claude |
-| [Routines](./routines/1_overview.md) | Build scheduler pass slice 1, one timing line per pass [ORB-40838]; slices 2 to 4 follow. | claude |
+| [Routines](./routines/1_overview.md) | Scheduler pass slices 2 to 4 [ORB-40365]: measure passes on a release with slice 1, then build the forecast run and the index change. | claude |
 | [Script Steps](./script-steps/1_overview.md) | File the explicit script_grant raise surface for orbit-office proposals (phase 4 part; unfiled) | claude |
 | [SQLite task store](./task-store-sqlite/1_overview.md) | ORB-28173: resolve access, confirmation and restore gaps; verify managed access | codex |
 
