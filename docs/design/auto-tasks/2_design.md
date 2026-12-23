@@ -753,12 +753,18 @@ template-supplied status.
 It also carries the template's explicit complexity; a template that omits the
 field receives the compatibility fallback `unassessed` at this one mapping.
 
-The MCP tool and dashboard paths share one admission and receipt operation,
-`auto_task_mint_command` in `app/auto_task/mint.rs`. It owns the unconditional-mint
-acknowledgement, with a typed refusal, and the mint receipt projection. On a
-replica the checkout-role refusal runs before the acknowledgement check. The
+The CLI, plain MCP, acknowledged MCP and dashboard mints share one admission
+operation, `auto_task_mint_command` in `app/auto_task/mint.rs`. The CLI and plain
+MCP mint unconditionally and need no acknowledgement. An MCP call that sends
+`acknowledge_unconditional`, and the dashboard, require it; `false` is refused with
+a typed refusal. Inside the operation, a replica's checkout-role refusal runs
+before the acknowledgement check. The dashboard HTTP handler checks the
+acknowledgement before it submits the write, so an unacknowledged dashboard mint on
+a replica gets the acknowledgement refusal, not the owner-machine guidance. The
 operation then calls `crud::auto_task_mint`, so the mapping above stays the only
-template→task path [ORB-33726].
+template→task path [ORB-33726]. The operation returns an `AutoTaskMintReport`; each
+surface then builds its receipt with `project_auto_task_mint_receipt` in the same
+module.
 
 Title provenance is enforced by `app::task::add_task_with_options`, the
 shared creation boundary used by CLI, MCP, dashboard, scheduler, and internal
