@@ -2,6 +2,7 @@
 //! becomes the [`Core`] a surface holds.
 
 use orbit_common::{Env, OrbitError};
+use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
 use orbit_types::task::{ExecutionLocation, HostOs};
 use orbit_types::tool::{ToolSessionContext, WorkerInvocation};
 use serde_json::Value;
@@ -384,6 +385,9 @@ impl Opening {
     pub(super) fn open_stored(&self) -> Result<Stored, OrbitError> {
         let db = &self.base.persistence().audit_db;
         let store = if self.access == StateAccess::WriteFree {
+            // Before the host store: a missing one names `orbit task list`,
+            // which would recreate a lost task registry empty.
+            TaskRegistryStore::refuse_lost(&task_registry_path(&self.base.global_root()))?;
             super::open_store_read_only(db)?
         } else {
             super::runtime::apply_id_start(&self.base.global_root(), self.id_start)?;
