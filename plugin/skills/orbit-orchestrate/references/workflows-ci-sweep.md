@@ -96,6 +96,26 @@ promotion authority.
 | `no_actionable_selectors` | The pilot returned no non-empty selectors, or a disposition other than `selectors`, such as `host_operational`. | For missing selectors, name the files the fix touches in `context_files`, then run `orbit task repilot <task-id>`. For a host-operational disposition, follow the host-operational guidance in [pilot admission](orchestration-pilot-admission.md). |
 | `promotion_not_authorized` | The pilot results were applied, but the run carried no CI-sweep promotion authority. A standalone `orbit run task-pilot <task-id>` never promotes. | Nothing in the task needs repair. The next sweep run retries a task a prior pilot left proposed, with authority. Or approve it yourself after reading the assessment, as in the first row. |
 
-Two outcomes settle the task as `superseded` without a promotion decision: an
-operator rejected or archived it before admission, or another active task-pilot
-run was already preparing it (`piloted_elsewhere`).
+These outcomes settle the task as `superseded` without a promotion decision. Each
+is reported as the task's outcome with the reason named here:
+
+- `operator_rejected`: an operator rejected or archived the task before admission.
+- `piloted_elsewhere`: another active task-pilot run was already preparing the task.
+- `promoted_elsewhere`: another pilot, a drain or the operator moved the task from
+  `proposed` to `backlog` before admission. A promotion that this sweep's own write
+  already landed does not count.
+- `pilot_verified_no_diff`, on a retry: the task's current pilot assessment already
+  verified that it needs no change. Preparation excludes the task with this reason,
+  and apply settles it `superseded`. The retry writes no promotion and no archive.
+- `pilot_reservation_lock_busy`: the task could not be reserved before assessment.
+  Only this preparation attempt is superseded, not the task, so the sweep does not
+  fail and a later run can prepare it.
+- Changes after preparation, rechecked under the task locks: `task_edited`,
+  `material_changed` or `context_creation_changed` when the task was edited, its
+  material changed or its creation grant changed; `status_changed` when a durable
+  status transition landed; `execution_claim` when a live execution claim holds the
+  task; and `workflow_admission` when workflow admission started its work. The
+  assessment is not applied.
+
+None of these outcomes needs an operator step: automation writes no promotion for
+them, and the task keeps the state the earlier change left it in.
