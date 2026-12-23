@@ -2,7 +2,7 @@
 title: Backlog Forecast — Overview
 owner: claude
 created_date: 2026-10-25
-updated_date: 2026-12-10
+updated_date: 2026-12-23
 last_validated: 2026-11-25
 status: Accepted
 stage: building
@@ -114,6 +114,7 @@ The mechanisms are in [2_design.md](./2_design.md); decisions that qualify are k
 - [ORB-21949] — fits and scores task-level calibration on the first not-started forecast per task (model 18).
 - [ORB-25278] — replaces the residual correction's cohort-centre stretch with a pure p50 shift, checked on held-out tasks (model 20).
 - [ORB-25806] — recovers in-origin defect records and bounds fix-history gaps so the adjusted forecast can be reported and scored (model 21).
+- [ORB-26752] — corrects the finite-sample upper rank under equal weights so equal residuals select that rank, not the next (model 23).
 - [ORB-28343] — falls back along the return-basis chain for a blocked task's unsupported return tail, marks un-rescuable tails `return_tail_unsupported` with `schedulable_subset`, and names unsupported return tails instead of horizon censoring in the dashboard (model 24).
 - [ORB-31383] — loads current-model first-not-started rows across the 90-day observation window (up to 240 rows before the newest 60) so scoring and the residual correction keep the documented 90-day memory (model 25).
 - [ORB-35104] — revises the held-out p50 gate so bias- and coverage-improving corrections with bounded median absolute error rise or non-worsening p50 pinball loss apply instead of being withheld on zero-tolerance skewness noise (model 26).
