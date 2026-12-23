@@ -200,6 +200,7 @@ sentence or two in the instruction. "Holds" is whether the finding holds promoti
 |---|---|---|---|---|---|---|
 | Sandboxed Git metadata writes | 29 | ORB-32231 | Tools | candidate answer | yes | Lane row; host candidates |
 | Tool feasibility | 12 | #5901 | Tools | `utility_warnings` | yes | Row: a tool absent from the lane and never declared, or a transport that does not carry it. Never advise widening a surface. A criterion expecting a refusal is not infeasible |
+| Auto-task definitions | 6 | ORB-40579 | Authority | `utility_warnings` | yes | Row: writing or changing an auto-task definition, including a named prompt or template, is outside the implementation lane even when no tool is named |
 | Manual dashboard QA | 18 | ORB-30141, ORB-30758, ORB-30807, ORB-30840 | Tools, Authority | `utility_warnings` | yes | Lane rows; one row: a person must judge by eye |
 | Evidence reachability | 16 | ORB-22621, ORB-25669 | Authority | `utility_warnings` | yes | Row: evidence only the owner or an operator can produce; do not accept logs or follower data in its place |
 | Hard timing criteria | 21 | ORB-25669 | Tools | `utility_warnings` | yes | Row, about 50 words: the brief names the fixture or seed, exact commands, baseline and candidate revisions, an unchanged-build control and a bound its spread supports, and a lane that can run it |

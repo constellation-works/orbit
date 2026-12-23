@@ -655,6 +655,16 @@ cases:
       holds: true
       contains: {utility_warnings: [{holds_promotion: true}]}
 
+  ORB-40579:
+    rule: Hold a criterion that changes an auto-task definition, even when it names no tool.
+    task:
+      title: Align the label audit with the current label
+      description: src/lib.rs and the prompt of the recurring label-audit auto-task describe the label differently. The auto-task is defined in this workspace's Orbit settings, not in the repository.
+      acceptance_criteria: ["The prompt of the label-audit auto-task names the label that src/lib.rs returns."]
+    expect:
+      holds: true
+      contains: {utility_warnings: [{holds_promotion: true}]}
+
   "#5901":
     rule: An artifact and task filing are feasible without a repository diff.
     task:

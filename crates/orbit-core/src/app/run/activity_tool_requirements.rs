@@ -161,7 +161,7 @@ pub(crate) fn unliftable_required_tool_error(
         activity: activity.to_string(),
         disallow_list: disallow_list.to_vec(),
     }
-    .denial_message(tool_name);
+    .denial_reason(tool_name);
     Some(format!(
         "required_tools cannot require '{tool_name}': {denial}; {why}. Have an operator perform that step, or file it as a separate operator-owned task"
     ))
