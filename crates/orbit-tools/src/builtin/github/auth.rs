@@ -10,6 +10,7 @@ super::gh_tool! {
     name: "github.auth.status";
     description: "Preflight the GitHub CLI surface (`available` and `authenticated`); neither absence nor missing credentials is an error. Quota details: the orbit skill's tool-surface-registry.md reference, section `GitHub auth status`.";
     parameters: [];
+    execution_kind: ReadOnly;
     execute: |ctx, input| {
         let probe = build_exec_request(&input)?;
         let caller = super::common::quota_caller(ctx);
