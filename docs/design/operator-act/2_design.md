@@ -2,7 +2,7 @@
 title: Operator Acts — Design
 owner: claude
 created_date: 2026-12-10
-updated_date: 2026-12-20
+updated_date: 2026-12-23
 last_validated: 2026-12-13
 status: Accepted
 feature: operator-act
@@ -837,7 +837,9 @@ capability with a caller that names the request and the table revision and an au
 own kind, `act.council_call`, written first; a call that cannot be audited is not made. The
 call's writer and the holder's are `act:council`. A council-approved `free_form` line runs
 through `decision_act_pipeline` under the script profile with `[acts.council_ceiling]` as its
-whole capability set, the workspace's `.orbit/` and the global root masked, or unconfined with
+whole capability set, the workspace's `.orbit/` and the global root masked, its timeout and
+scratch also capped by the host's `machine.script_*` ceilings
+([script-steps configuration](../script-steps/2_design.md#configuration)), or unconfined with
 `council_runs = "host"`. Under `shadow` the ballots are recorded and nothing else changes.
 `orbit decision council-report`, an operator command, compares the council with the operator
 on every request both judged: by request, by act kind, and by ballot split on `same_family`.

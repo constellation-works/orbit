@@ -18,6 +18,7 @@ mod key_head;
 use orbit_common::OrbitError;
 use orbit_common::fs::lock_mode::FootprintLockModeEntry;
 use orbit_types::identity::Crew;
+use orbit_types::workflow::activity_job::ScriptGrantLimits;
 use orbit_types::workflow::automation::members::{MaterialField, SourceSensitivity};
 use orbit_types::workflow::{
     CODEX_PROVIDER_SANDBOX_MODES, DEFAULT_REVIEW_MINUTES, MissingSectionPolicy,

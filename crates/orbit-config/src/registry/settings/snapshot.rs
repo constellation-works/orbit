@@ -11,7 +11,7 @@ use std::path::Path;
 
 use super::machine::{
     AUTO_CONCURRENCY_PROFILE_WINDOW, AutoConcurrencySettings, MachineSettings,
-    ResourceThrottleSettings, WorkerContainmentSettings,
+    ResourceThrottleSettings, ScriptCeilingSettings, WorkerContainmentSettings,
 };
 use super::resolve::{DEFAULT_FINAL_RECOVERY_CREWS, resolve_default_crew};
 use super::table::ConfigSnapshot;
@@ -365,6 +365,14 @@ impl ConfigSnapshot {
             memory_max: self.machine_worker_memory_max,
             tasks_max: self.machine_worker_tasks_max,
             cpu_quota_percent: self.machine_worker_cpu_quota,
+        }
+    }
+
+    /// The admitted `machine.script_*` ceilings.
+    pub fn script_ceilings(&self) -> ScriptCeilingSettings {
+        ScriptCeilingSettings {
+            timeout_max_seconds: self.machine_script_timeout_max_seconds,
+            scratch_max_bytes: self.machine_script_scratch_max_bytes,
         }
     }
 }
