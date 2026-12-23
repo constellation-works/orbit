@@ -48,11 +48,11 @@ Doctor opens the workspace write-free and upgrades no workspace layout before au
 
 | Store state | What `orbit doctor` does | Next step |
 |---|---|---|
-| A store file is missing (`orbit.db`, or `tasks/index.sqlite` while no task partitions remain) | Reports a `runtime` error row and leaves the stores untouched | Run `orbit task list` once from writable storage to create the missing store, then rerun `orbit doctor` |
+| A store file is missing (`orbit.db` or `tasks/index.sqlite`) and the task registry is not lost, as described in the lost-registry row below | Reports a `runtime` error row and leaves the stores untouched | Run `orbit task list` once from writable storage to create the missing store, then rerun `orbit doctor` |
 | A supported store owes a migration, such as an older ledger | Runs every check, warns that a migration is pending and leaves the stores untouched | Run `orbit migrate --confirm` |
 | The task registry predates its ledger and lacks task action keys | Reports a `runtime` error row and leaves the stores untouched | Run `orbit migrate --confirm`, then rerun `orbit doctor` |
 | A store uses a schema newer than this binary supports | Fails with the store's own error; a read-only or writable open cannot migrate it | Upgrade the selected Orbit executable |
-| The task registry is missing while task partitions remain (lost, not uncreated) | Reports a `runtime` error row without naming `orbit task list` | Follow the [registry-loss recovery procedure](../design/task-migration/1_overview.md#recovering-a-lost-task-registry) |
+| The task registry is missing while task partitions remain (lost, not uncreated), whether or not `orbit.db` is also missing | Reports a `runtime` error row without naming `orbit task list` | Follow the [registry-loss recovery procedure](../design/task-migration/1_overview.md#recovering-a-lost-task-registry) |
 | Workspace job definitions are not installed yet | Opens and reports `pull-protocol` and `pull-gates` as `skipped` | Run `orbit init` |
 
 Only the `--fix-*` repairs, `--remove-graph`, and `doctor admission-receipts --compact` open the writable runtime.
