@@ -380,7 +380,7 @@ The rules and template placeholders are in
 
 | Key | Type, default and purpose |
 |---|---|
-| `github.auth` | string · **Default:** `"gh"`<br>Use the host GitHub CLI login (`gh`) or select an installation (`app`). App mode requires all three `machine.github.app` settings and currently blocks network Git. |
+| `github.auth` | string · **Default:** `"gh"`<br>Use the host GitHub CLI login (`gh`) or select an installation (`app`). App mode requires all three `machine.github.app` settings and currently blocks network Git. See [Authenticate with a GitHub App](/how-to/github-authentication/). |
 | `pr.delivery_authors` | **Advanced.** array&lt;string&gt; · **Default:** `[]`<br>Forge logins whose pull requests count as Orbit-authored; empty means the login the forge CLI uses on this machine. |
 | `pr.title_template` | **Advanced.** string · **Default:** Unset<br>Template for a single-task pull request title. Unset uses the task title. See [Delivery templates](#delivery-templates). |
 | `pr.body_template` | **Advanced.** string · **Default:** Unset<br>Pull request body template: `"repo"` (the repository's `pull_request_template.md`) or a repository-relative path. |
