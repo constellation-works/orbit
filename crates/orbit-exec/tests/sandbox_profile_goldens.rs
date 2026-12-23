@@ -15,8 +15,8 @@
 //!   [`orbit_exec::compile_linux_bwrap_golden_argv`], or the Landlock grants a
 //!   plugin backend is confined by.
 //!
-//! The cases: a leaf worker writing its managed worktree, a reviewer with no
-//! source writes, a plugin backend, the provider credential carve-out, and a
+//! The cases: a leaf worker writing its managed worktree, a write deny nested
+//! below a re-allow, a reviewer with no source writes, a plugin backend, the provider credential carve-out, and a
 //! global runtime store redirected by a symlink. A redirected store compiles
 //! to its target on both platforms: that is why the runtime resolver must
 //! drop one before compiling.
@@ -175,6 +175,7 @@ impl Fixture {
             repo.join(".orbit/tmp"),
             repo.join("src"),
             worktree.join("src"),
+            worktree.join("src/generated/schema/v1"),
             worktree.join(".orbit/tmp"),
             inspection.join("src"),
             redirected_global.join("state/logs"),
@@ -361,6 +362,15 @@ impl Fixture {
         leaf_modify.push(Self::host_cache(&self.global));
         leaf_modify.push(auto_tasks_deny.clone());
 
+        // A write deny two directories below what a re-allow makes writable
+        // again, inside a subtree an earlier deny had closed.
+        let nested_modify = vec![
+            format!("{worktree}/**"),
+            format!("!{worktree}/src/**"),
+            format!("{worktree}/src/generated/**"),
+            format!("!{worktree}/src/generated/schema/v1/**"),
+        ];
+
         let reviewer_modify = vec![auto_tasks_deny];
 
         let redirected_modify = vec![
@@ -379,6 +389,16 @@ impl Fixture {
                 name: "leaf_worker",
                 provider: "codex",
                 profile: profile("implementer", read(&self.worktree), leaf_modify),
+                #[cfg(target_os = "linux")]
+                cwd: self.worktree.clone(),
+                #[cfg(target_os = "linux")]
+                managed_worktree: true,
+                kind: CaseKind::Agent,
+            },
+            Case {
+                name: "nested_deny",
+                provider: "codex",
+                profile: profile("implementer", read(&self.worktree), nested_modify),
                 #[cfg(target_os = "linux")]
                 cwd: self.worktree.clone(),
                 #[cfg(target_os = "linux")]

@@ -861,6 +861,39 @@ fn absent_anchor_kind_comes_from_rule_semantics_not_filename_shape() {
     }
 }
 
+/// A directory above a denied path is a mount point only if no later bind
+/// covers it, so each deny binds its own parents just before its own mount:
+/// after the earlier deny and the re-allow that both cover `scratch`.
+#[test]
+fn a_deny_binds_its_parents_after_every_mount_that_covers_them() {
+    let (_temp, worktree) = fresh_worktree();
+    let worktree = worktree.canonicalize().expect("canonical worktree");
+    let config = worktree.join("config");
+    let scratch = config.join("scratch");
+    let keep = scratch.join("keep");
+    let deeper = keep.join("deeper");
+    fs::create_dir_all(&deeper).expect("nested directories");
+    let resolved = profile(vec![
+        subtree(&worktree),
+        deny(subtree(&config)),
+        subtree(&scratch),
+        deny(subtree(&deeper)),
+    ]);
+
+    let plan = compile_true(&resolved, &worktree, true).expect("compile");
+    let joined = plan.args.join(" ");
+
+    let expected = [
+        bind(&worktree),
+        ro_bind(&config),
+        bind(&scratch),
+        bind(&keep),
+        ro_bind(&deeper),
+    ]
+    .join(" ");
+    assert_contains(&joined, &expected, "nested deny");
+}
+
 #[test]
 fn ungranted_paths_are_never_materialized_and_report_the_deny_that_shadows_them() {
     let (_temp, worktree) = fresh_worktree();
