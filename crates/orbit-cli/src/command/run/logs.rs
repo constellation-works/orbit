@@ -96,9 +96,9 @@ fn follow_logs_payload(
     let log_path = orbit_common::observability::logging::global_jsonl_log_path(env)?;
     Ok(Payload::stream(
         json!({"run_id": follower.run_id(), "follow": true}),
-        Box::new(move |sink, writer, _ready| {
+        Box::new(move |sink, writer, ready| {
             let json = matches!(sink.mode(), OutputMode::Json | OutputMode::Ndjson);
-            let result = follow_logs(&follower, &log_path, json, writer);
+            let result = follow_logs(&follower, &log_path, json, writer, ready);
             match result {
                 Err(FollowError::Io(error))
                     if crate::output::common::pipe::is_broken_pipe(&error) =>
@@ -122,6 +122,7 @@ fn follow_logs(
     path: &std::path::Path,
     json: bool,
     writer: &mut dyn Write,
+    ready: &mut dyn FnMut(),
 ) -> Result<(), FollowError> {
     let run_id = follower.run_id();
     let mut feeds = vec![(path.to_path_buf(), 0)];
@@ -130,6 +131,7 @@ fn follow_logs(
     }
     let mut streamed = HashMap::<(String, String), FollowedPrefix>::new();
     let mut completed = HashSet::new();
+    let mut ready_announced = false;
     loop {
         // Read state first, then drain output. A terminal record guarantees its
         // invocation captures have already been persisted.
@@ -196,6 +198,13 @@ fn follow_logs(
             }
         }
         writer.flush()?;
+        // The initial state and log read succeeded; release advisories now
+        // instead of holding them until the followed run ends. A failure
+        // above returns before this point, so its error stays alone.
+        if !ready_announced {
+            ready();
+            ready_announced = true;
+        }
         std::thread::sleep(Duration::from_millis(100));
     }
 }
