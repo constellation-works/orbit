@@ -150,7 +150,7 @@ pub(super) fn git(fixture: &Fixture, args: &[&str]) -> String {
 /// the held commit runs the held stub.
 fn held(stub: Stub, command: &str) -> (Fixture, ReviewEvidenceHold) {
     let mut fixture = Fixture::new_with_required_commands(&[command]);
-    install_substitute_worker(&fixture);
+    install_substitute_worker(&mut fixture);
     let script = fixture.repo.join("scripts/codeql-rust-local.sh");
     std::fs::create_dir_all(script.parent().unwrap()).unwrap();
     std::fs::write(&script, stub_script(stub)).unwrap();
@@ -190,12 +190,11 @@ fn held(stub: Stub, command: &str) -> (Fixture, ReviewEvidenceHold) {
 }
 
 /// A dispatched run's substitute worker stays alive until the test has run
-/// the step in process, so the supervisor never interrupts it as pending.
-pub(super) fn install_substitute_worker(fixture: &Fixture) {
-    crate::worker_fixture::install(
-        fixture._root.path().join("ran-{run_id}").as_path(),
-        "created",
-    );
+/// the step in process, and is owned so teardown releases and reaps it before
+/// the fixture root is removed, on success and on unwind.
+pub(super) fn install_substitute_worker(fixture: &mut Fixture) {
+    let marker = fixture._root.path().join("ran-{run_id}");
+    fixture.own_substitute_workers(&marker);
 }
 
 /// The shipped job, with the free space its tick and step require replaced.
@@ -859,7 +858,7 @@ exit 0
         std::fs::write(&command, script).unwrap();
         std::fs::set_permissions(&command, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
-    install_substitute_worker(&fixture);
+    install_substitute_worker(&mut fixture);
     let script = fixture.repo.join("tests/host/probe.sh");
     std::fs::create_dir_all(script.parent().unwrap()).unwrap();
     std::fs::write(&script, probe).unwrap();
@@ -1300,7 +1299,7 @@ fn an_evidence_checkout_must_be_nameable_by_rules() {
 /// bit, as a `curl -o` download saved at 100644 would.
 fn held_non_executable(stub: Stub, command: &str) -> (Fixture, ReviewEvidenceHold) {
     let mut fixture = Fixture::new_with_required_commands(&[command]);
-    install_substitute_worker(&fixture);
+    install_substitute_worker(&mut fixture);
     let script = fixture.repo.join("scripts/codeql-rust-local.sh");
     std::fs::create_dir_all(script.parent().unwrap()).unwrap();
     std::fs::write(&script, stub_script(stub)).unwrap();

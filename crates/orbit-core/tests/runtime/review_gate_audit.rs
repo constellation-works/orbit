@@ -19,12 +19,16 @@ use orbit_types::workflow::{
 };
 use serde_json::{Value, json};
 use std::path::PathBuf;
+use std::sync::Arc;
 use tempfile::TempDir;
 
 /// A before-PR gated task over a one-commit candidate, shared with the
 /// report-revision regressions.
 pub(super) struct Fixture {
-    pub(super) _root: TempDir,
+    // Declared before `_root` so any owned substitute workers are released and
+    // reaped before `TempDir` removes the fixture root.
+    workers: Option<crate::worker_fixture::FixtureWorkers>,
+    pub(super) _root: Arc<TempDir>,
     pub(super) runtime: Run,
     pub(super) repo: PathBuf,
     pub(super) task_id: String,
@@ -304,12 +308,25 @@ impl Fixture {
             "base": "main", "base_sync": "local", "mode": "pr",
         });
         Self {
-            _root: root,
+            workers: None,
+            _root: Arc::new(root),
             runtime,
             repo,
             task_id: task.id.to_string(),
             input,
         }
+    }
+
+    /// Own every substitute pipeline worker spawned for this fixture so
+    /// teardown releases, reaps and observer-settles them before `_root` is
+    /// removed, on success and on assertion unwind.
+    pub(super) fn own_substitute_workers(&mut self, marker: &std::path::Path) {
+        let mut owned = crate::worker_fixture::install_owned_workers(
+            marker,
+            self.runtime.base().paths().repo_root.clone(),
+        );
+        owned.retain_workspace(self._root.clone());
+        self.workers = Some(owned.into_fixture_guard());
     }
 
     pub(super) fn admit(&mut self) {

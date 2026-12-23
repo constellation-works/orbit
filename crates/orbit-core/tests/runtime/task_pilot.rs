@@ -94,7 +94,10 @@ pub(super) fn pilot_audit(
 }
 
 struct Workspace {
-    root: TempDir,
+    // Declared before `root` so owned substitute workers are released and
+    // reaped before `TempDir` removes the workspace root.
+    workers: Option<crate::worker_fixture::FixtureWorkers>,
+    root: Arc<TempDir>,
     runtime: Run,
     repo: PathBuf,
     jobs: Arc<JobRuns>,
@@ -173,7 +176,8 @@ impl Workspace {
             runtime.base().workspace_id().unwrap(),
         );
         Self {
-            root,
+            workers: None,
+            root: Arc::new(root),
             runtime,
             repo,
             jobs,
@@ -566,6 +570,19 @@ impl Workspace {
         state.record_step(0, JobRunState::Success, Some(prepared), None);
         orbit_core::app::run::write_run_state(self.runtime.stored(), &run_id, &state).unwrap();
         run_id
+    }
+
+    /// Own every substitute pipeline worker spawned for this workspace so
+    /// teardown releases, reaps and observer-settles them before `root` is
+    /// removed, on success and on assertion unwind.
+    fn own_substitute_workers(&mut self) {
+        let marker = self.root.path().join("release-workers");
+        let mut owned = crate::worker_fixture::install_owned_workers(
+            &marker,
+            self.runtime.base().paths().repo_root.clone(),
+        );
+        owned.retain_workspace(self.root.clone());
+        self.workers = Some(owned.into_fixture_guard());
     }
 }
 

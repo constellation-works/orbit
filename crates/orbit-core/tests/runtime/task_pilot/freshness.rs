@@ -678,10 +678,10 @@ fn automatic_discovery_retries_failed_repilot_only_after_new_requirements() {
 
 #[cfg(unix)]
 fn explicit_repilot_tool_and_update_submit_once_with_live_dedup() {
-    orbit_core::test_support::install_substitute_pipeline_worker(["sh", "-c", "exec sleep 30"]);
     for update in [false, true] {
-        let workspace = Workspace::new();
+        let mut workspace = Workspace::new();
         workspace.install_pilot_job();
+        workspace.own_substitute_workers();
         let task = workspace.task("explicit repilot request");
         apply_explicit_pilot_assessment(&workspace, &task, true);
         let tool = if update {
@@ -755,9 +755,9 @@ fn decision_rewrite_repilots_before_dispatch() {
     use orbit_core::app::task::{FinalRecoveryCompletion, FinalRecoveryRequest};
     use orbit_types::task::DecisionRequestState;
 
-    orbit_core::test_support::install_substitute_pipeline_worker(["sh", "-c", "exec sleep 30"]);
-    let workspace = Workspace::new();
+    let mut workspace = Workspace::new();
     workspace.install_pilot_job();
+    workspace.own_substitute_workers();
     let task = workspace.task("decision recovery");
     apply_explicit_pilot_assessment(&workspace, &task, false);
     let runtime = &workspace.runtime;
@@ -860,9 +860,9 @@ fn decision_rewrite_repilots_before_dispatch() {
 #[cfg(unix)]
 fn a_never_piloted_task_is_automatically_admitted_once() {
     use super::source_moves::{apply_claim, prepare_claim};
-    orbit_core::test_support::install_substitute_pipeline_worker(["sh", "-c", "exec sleep 30"]);
-    let workspace = Workspace::new();
+    let mut workspace = Workspace::new();
     workspace.install_pilot_job();
+    workspace.own_substitute_workers();
     let task = workspace.task("first automatic assessment");
     let routine = pilot_routine();
     let now = Utc::now();
@@ -981,11 +981,11 @@ fn assert_pilot_warning_triage_record(
 
 #[cfg(unix)]
 fn held_warning_keeps_one_decision_until_explicit_decision_repilot() {
-    orbit_core::test_support::install_substitute_pipeline_worker(["sh", "-c", "exec sleep 30"]);
     use orbit_core::app::task::{PilotWarningDecision, PilotWarningTriageRequest};
     use orbit_types::task::DecisionRequestState;
-    let workspace = Workspace::new();
+    let mut workspace = Workspace::new();
     workspace.install_pilot_job();
+    workspace.own_substitute_workers();
     let task = workspace.task("held warning stays quiet");
     apply_explicit_pilot_assessment(&workspace, &task, true);
     let triage = task::record_pilot_warning_triage(
