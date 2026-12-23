@@ -50,6 +50,7 @@ the bundled `orbit-setup` and `orbit-orchestrate` skills.
   <li><a href="/how-to/state-and-backup/"><span class="orbit-index-title">Back up and move state</span><span class="orbit-index-desc">Back up the databases, verify a restore, and move tasks between machines.</span></a></li>
   <li><a href="/how-to/task-publication/"><span class="orbit-index-title">Publish and restore tasks</span><span class="orbit-index-desc">Snapshot task records to a Git repository you control, and restore them.</span></a></li>
   <li><a href="/how-to/workspace-maintenance/"><span class="orbit-index-title">Maintain workspaces</span><span class="orbit-index-desc">Sync shipped defaults, apply migrations, rename or rebind workspaces and remove them.</span></a></li>
+  <li><a href="/how-to/github-authentication/"><span class="orbit-index-title">Authenticate with a GitHub App</span><span class="orbit-index-desc">Run Orbit's GitHub calls as a GitHub App installation, grant its permissions and check access with doctor.</span></a></li>
 </ul>
 
 ## Extend
