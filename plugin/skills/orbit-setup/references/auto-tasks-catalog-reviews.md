@@ -189,8 +189,9 @@ For ongoing selection and reconciliation, follow [Seeding policy](configuration-
   A security gap found while validating a page is filed first as a
   `security-review` task. Until its repair lands the page keeps only a true
   general statement, never a claim that the protection is complete; that
-  document's outcome is `partial`, and the filed task is named in the ledger,
-  not on the page.
+  document's outcome is `partial`. The filed task is named by ID only, in the
+  ledger, the execution summary, the commit message and the PR body, never on
+  the page; its details stay in the task.
 
   A batch already accurate is a successful no-diff run with validated no-diff
   evidence.

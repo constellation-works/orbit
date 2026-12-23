@@ -75,7 +75,7 @@ template:
        validation of an oversized document) with both reasons. Optionally file
        that task: first search `orbit tool run orbit.search --input '{"query":"<the path>","kind":"task","all":true,"model":"<agent-family>"}'`
        and skip the path when an open task already names it, then
-       `orbit tool run orbit.task.add --input '{"title":"Validate <path> section by section","description":"<why it was skipped, with the ledger reasons>. A security gap found while validating the page is filed first as a task tagged `security-review` (search for an open one, then `orbit.task.add` with a `spawned_from` relation to this task). Until the repair lands the page keeps only a general statement that is true, never a claim that the protection is complete. Name the filed task in the execution summary, never on the page.","acceptance_criteria":["<observable outcome>"],"complexity":"medium","type":"chore","tags":["docs","doc-duties-escalation"],"context_files":["file:<path>"],"relations":[{"type":"spawned_from","target":"<this task ID>"}],"priority":"low","workspace":"<current workspace path>","model":"<agent-family>"}'`.
+       `orbit tool run orbit.task.add --input '{"title":"Validate <path> section by section","description":"<why it was skipped, with the ledger reasons>. A security gap found while validating the page is filed first as a task tagged security-review (search for an open one, then orbit.task.add with a spawned_from relation to this task). Until the repair lands the page keeps only a general statement that is true, never a claim that the protection is complete. Name the filed task only by its ID, never on the page: the execution summary, ledger reason, commit message and PR body name it by ID alone and do not describe the gap.","acceptance_criteria":["<observable outcome>"],"complexity":"medium","type":"chore","tags":["docs","doc-duties-escalation"],"context_files":["file:<path>"],"relations":[{"type":"spawned_from","target":"<this task ID>"}],"priority":"low","workspace":"<current workspace path>","model":"<agent-family>"}'`.
        A newer `skipped` or `partial` row holds a released path again.
     5. Sort the remaining candidates by ordering date, oldest first, breaking
        ties by relative path. Take at most six. If no candidates have a usable
@@ -122,8 +122,11 @@ template:
     (`symbol:<path>#<name>:<kind>` or `file:<path>`) and a `spawned_from`
     relation to this task ID. Until the repair lands, the page may keep only a
     general statement that is true, and may not claim the protection is
-    complete. Give that document the `partial` outcome. Name the filed task in
-    its ledger reason and in the execution summary, never on the page.
+    complete. Give that document the `partial` outcome. Name the filed task only
+    by its ID, never on the page. Its ledger reason, the execution summary, the
+    commit message and the PR body name it by ID alone and never describe the
+    gap: Orbit publishes the summary as the commit and PR body. Its details stay
+    in the filed task.
 
     Update `last_validated` to today's date only when that key already exists
     and the outcome is `clean` or `fixed`. Never add YAML frontmatter or a
@@ -149,8 +152,9 @@ template:
 
     The execution summary describes the batch for humans: the selected paths in
     order, each path's ordering date and source, outcome, changes and
-    verification evidence, any unverified claim, any document held back for a
-    dedicated task, and whether prior ledgers were readable. State explicitly
+    verification evidence, any unverified claim (a security gap only as its
+    filed task ID), any document held back for a dedicated task, and whether
+    prior ledgers were readable. State explicitly
     when the batch was clean. Do not manufacture an edit to mark a clean run
     complete; when no document required changes, follow the workspace's
     validated no-diff evidence requirements (attach `no-diff.json` and captured
