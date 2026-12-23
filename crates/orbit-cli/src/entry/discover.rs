@@ -154,11 +154,22 @@ fn cli_command_with_width(
         .term_width(usize::from(term_width));
     // The hand-rolled top-level template lists plugin groups alongside the
     // built-ins so their names share the root description column and width.
+    // The Plugins section travels as the grouped prefix, not template text:
+    // a manifest description may hold braces clap reads as tags.
     let plugin_rows = plugin_cli::help_rows(groups);
+    let (root_template, plugin_section) = help::root_help_template(term_width, &plugin_rows);
     let grouped = [
-        ("orbit", help::root_help_template(term_width, &plugin_rows)),
-        ("orbit run", help::run_help_template(term_width)),
-        ("orbit task", help::task_help_template(term_width)),
+        ("orbit", root_template, plugin_section),
+        (
+            "orbit run",
+            help::run_help_template(term_width),
+            String::new(),
+        ),
+        (
+            "orbit task",
+            help::task_help_template(term_width),
+            String::new(),
+        ),
     ];
     let width = usize::from(term_width);
     // After `install_output_args`, which adds the global-options footer and

@@ -710,7 +710,17 @@ pub(crate) fn task_help_template(term_width: u16) -> String {
 }
 
 /// Grouped root help with a uniform column and width-aware wrapping.
-pub(crate) fn root_help_template(term_width: u16, plugin_rows: &[(String, String)]) -> String {
+///
+/// Returns the template and the `Plugins:` section. The section stays out of
+/// the template: a description comes from a plugin manifest and may hold
+/// braces clap would read as tags. The caller passes it to
+/// `install_option_rows` as the grouped prefix printed through the
+/// sections tag ahead of the option rows, where clap prints it as
+/// written. The section is empty when no plugin is enabled.
+pub(crate) fn root_help_template(
+    term_width: u16,
+    plugin_rows: &[(String, String)],
+) -> (String, String) {
     let plugin_rows: Vec<(&str, &str)> = plugin_rows
         .iter()
         .map(|(name, about)| (name.as_str(), about.as_str()))
@@ -729,7 +739,7 @@ pub(crate) fn root_help_template(term_width: u16, plugin_rows: &[(String, String
         &plugin_rows,
     );
     let width = width_option(term_width);
-    let mut sections = vec![
+    let sections = [
         render_section("Setup", ROOT_SETUP, column, width),
         render_section("Work", ROOT_WORK, column, width),
         render_section("Operate", ROOT_OPERATE, column, width),
@@ -739,15 +749,18 @@ pub(crate) fn root_help_template(term_width: u16, plugin_rows: &[(String, String
         render_section("Services", ROOT_SERVICES, column, width),
         render_section("Advanced", ROOT_ADVANCED, column, width),
     ];
-    if !plugin_rows.is_empty() {
-        sections.push(render_section("Plugins", &plugin_rows, column, width));
-    }
+    let plugins = if plugin_rows.is_empty() {
+        String::new()
+    } else {
+        render_section("Plugins", &plugin_rows, column, width)
+    };
     let details = match width {
         Some(width) => hang_wrap_text(ROOT_OPTION_DETAILS, width),
         None => ROOT_OPTION_DETAILS.to_string(),
     };
-    format!(
+    let template = format!(
         "{{name}} {{version}}\n\n{{usage-heading}} {{usage}}\n\n{}\n\n{SECTIONS_TAG}\n\n{details}",
         sections.join("\n\n"),
-    )
+    );
+    (template, plugins)
 }

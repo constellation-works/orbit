@@ -28,6 +28,7 @@
         "entry/tests/help_row.rs::every_option_shares_one_line_with_its_text",
         "entry/tests/help_row.rs::every_short_help_row_fits_one_short_line",
         "entry/tests/help_row.rs::option_help_prints_braces_as_written",
+        "entry/tests/help_row.rs::plugin_description_prints_braces_as_written_on_root_help",
         "entry/tests/output_args.rs::every_assembled_leaf_accepts_json_and_lists_domain_input_exclusions",
         "output/common/tests/json.rs::failed_terminal_resident_ledger_append_keeps_started_action_key",
         "output/common/tests/pipe.rs::an_unwritable_stdout_still_panics",
