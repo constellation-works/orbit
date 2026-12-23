@@ -2,7 +2,7 @@
 title: Review Gate — Design
 owner: codex
 created_date: 2026-09-21
-updated_date: 2026-12-21
+updated_date: 2026-12-22
 last_validated: 2026-11-27
 status: Implemented
 feature: review-gate
@@ -2047,7 +2047,7 @@ operator's decision; `orbit config show` reports the rules a workspace has set.
 tightening on revert rate (a possible follow-up once escaped-regression data is
 per window).
 
-**Proposed, not built.** [Base CI evidence](./specs/base-ci-evidence.md) defines how a
+**Approved in part, not built.** [Base CI evidence](./specs/base-ci-evidence.md) defines how a
 partial criterion owed to `base_ci` names its proof and how settlement checks it
 [ORB-39797].
 

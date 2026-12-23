@@ -1,16 +1,16 @@
 ---
 type: design
-summary: "Proposed spec: what a criterion owed to base CI must name, what proves it on the merge commit, and how settlement checks it"
-last_validated: 2026-12-21
+summary: "What a criterion owed to base CI must name, what proves it on the merge commit, and how settlement checks it; parts 1 and 2 approved, not built"
+last_validated: 2026-12-22
 title: Spec — Base CI evidence
 owner: claude
-status: Draft
+status: Accepted
 feature: review-gate
 tags: [review-gate, spec, delivery]
 related_features: [review-gate, distributed-drain, vcs-domain]
 related_artifacts: [ORB-39797, ORB-39796, ORB-39798, ORB-39577, ORB-40093, ORB-37981, ORB-35424]
 created_date: 2026-12-21
-updated_date: 2026-12-21
+updated_date: 2026-12-22
 ---
 
 # Spec: Base CI evidence
@@ -20,7 +20,12 @@ settles only when the handoff says exactly which proof it owes, and Orbit reads 
 on the commit the delivery merged as, just before it completes the task. Anything else
 keeps the task open and says what is missing.
 
-Nothing here is built. Statements about current behavior were checked at `d2eb8cf88a`.
+**Approval.** On 2026-12-22 the owner approved slices 1 and 2 of the [build split](#build-split):
+"Approve parts 1 and 2", recorded on [ORB-39797]. Slice 3 is not approved. It returns to the
+owner once five new reports correctly owe `base_ci`.
+
+Nothing here is built. Statements about current behavior were checked at `d2eb8cf88a` and
+again at `679c3d5db1`.
 
 ## Why This Exists
 
@@ -265,9 +270,9 @@ Each slice is useful alone and lands in this order.
 
 | Slice | Contents | Depends on |
 |---|---|---|
-| 1. State the proof | The `base_ci` object and its handoff checks, the kind-choice guidance, `scope_missing` with evidence shown by `settle-merged` | Approval |
-| 2. Stopped handoffs observe evidence | `observed` on the settlement mutation, the store's check, the `merged`, `required_checks` and `bubblewrap_tests` kinds | [ORB-40093], which is changing the same paths |
-| 3. Observe `base_ci` | The trusted-run reader, both scopes, the `owed` states and the two-hour limit | Slices 1 and 2 |
+| 1. State the proof (approved) | The `base_ci` object and its handoff checks, the kind-choice guidance, `scope_missing` with evidence shown by `settle-merged` | Nothing |
+| 2. Stopped handoffs observe evidence (approved) | `observed` on the settlement mutation, the store's check, the `merged`, `required_checks` and `bubblewrap_tests` kinds | Nothing; [ORB-40093] changed the same paths and has landed |
+| 3. Observe `base_ci` (not approved) | The trusted-run reader, both scopes, the `owed` states and the two-hour limit | Slices 1 and 2, five correct reports and the owner's approval |
 
 Slice 1 tests the refusals and an older report. Slice 2 runs the stopped-handoff cases
 through the store, including an approved handoff and a claim from another machine whose contract
@@ -278,8 +283,11 @@ that fails and a report that changes between read and write. Each slice updates 
 
 ## Owner Decisions
 
-1. **When to build slice 3.** *Recommended: approve the rules now, build slices 1 and 2, and
-   build slice 3 only after five new reports correctly owe `base_ci`.* Only 3 of 12 past
+Decision 1 is made as recommended. Decision 5 is part of slice 2 and was approved with it.
+Decisions 2, 3 and 4 only matter for slice 3 and stay open until it returns to the owner.
+
+1. **When to build slice 3.** *Decided: build slices 1 and 2, and
+   return to slice 3 only after five new reports correctly owe `base_ci`.* Only 3 of 12 past
    reports were about the merged commit, so slice 1 may leave slice 3 little to do. The cost
    of waiting is that those few tasks still need an operator.
 2. **What "all of base CI" means.** *Recommended: nothing failed, and every workflow that ran and
@@ -291,7 +299,7 @@ that fails and a report that changes between read and write. Each slice updates 
    `all`.
 4. **Whether a named test may settle a task while another base workflow is red.**
    *Recommended: yes.* The task promised that test. The red workflow has its own repair task.
-5. **Whether operator approval also covers a stopped handoff's shortfall.** *Recommended: yes*, as
+5. **Whether operator approval also covers a stopped handoff's shortfall.** *Decided: yes*, as
    it already does when Orbit completes the landing itself. The approval was for that candidate,
    and settlement still authenticates the merged head against it.
 
@@ -330,6 +338,6 @@ that fails and a report that changes between read and write. Each slice updates 
 - [ORB-39796] — explains the owner's hold when an operator closes a merged follower task.
 - [ORB-39797] — asked for these evidence rules.
 - [ORB-39798] — covers a pull request merged after manual repair.
-- [ORB-40093] — links manually opened pull requests and is changing settlement now.
+- [ORB-40093] — linked manually opened pull requests to tasks and changed settlement.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
