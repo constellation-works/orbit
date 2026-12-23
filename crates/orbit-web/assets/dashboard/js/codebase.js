@@ -462,16 +462,28 @@ function buildModel(data) {
 }
 
 // Distinct tasks per block kind. The cause rows overlap (a task can count under
-// several), so the note reads these totals and never sums the rows.
+// several), so the note never sums them. An older payload omits the distinct
+// totals: a kind with no row is exactly zero, one row is exactly its tasks, and
+// two or more overlapping rows give null, which the note names without a count.
 function causeTotals(data) {
   const blocked = section(data, "blocked");
   const causes = Array.isArray(blocked.causes) ? blocked.causes : [];
   const unclassified = causes.find((cause) => cause.kind === "unclassified");
   return {
-    infrastructure: Number(blocked.infrastructure_tasks) || 0,
-    manual: Number(blocked.manual_tasks) || 0,
+    infrastructure: distinctTasks(blocked, causes, "infrastructure", "infrastructure_tasks"),
+    manual: distinctTasks(blocked, causes, "manual", "manual_tasks"),
     unclassified: Number(unclassified?.tasks) || 0,
   };
+}
+
+// One block kind's distinct task count, or null when the payload omits it and
+// its rows overlap.
+function distinctTasks(blocked, causes, kind, field) {
+  if (Number.isFinite(blocked[field])) return blocked[field];
+  const rows = causes.filter((cause) => cause.kind === kind);
+  if (rows.length === 0) return 0;
+  if (rows.length === 1 && Number.isFinite(rows[0].tasks)) return rows[0].tasks;
+  return null;
 }
 
 // Whether the payload carries lock waits. An older one does not, and the
@@ -802,7 +814,10 @@ function notesNode(model) {
     lines.push([`Regressed counts a done task against a path only where one of its regression links records a site under it. ${plural(unsited.tasks, "regressed task")} (${plural(unsited.links, "link")}) have no recorded sites and are not attributed to paths.`]);
   }
   const causes = causeTotals(data);
-  let blocks = `Tasks blocked by infrastructure (${count(causes.infrastructure)}) and manual holds (${count(causes.manual)}) never count against paths.`;
+  // A kind whose distinct count an older payload omits is named without one.
+  const infrastructure = causes.infrastructure === null ? "" : ` (${count(causes.infrastructure)})`;
+  const manual = causes.manual === null ? "" : ` (${count(causes.manual)})`;
+  let blocks = `Tasks blocked by infrastructure${infrastructure} and manual holds${manual} never count against paths.`;
   if (causes.unclassified > 0) blocks += ` Neither do ${plural(causes.unclassified, "task")} with no recorded cause.`;
   lines.push([blocks]);
   if (data.rollup === "crate") {
