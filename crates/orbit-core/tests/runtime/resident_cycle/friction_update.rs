@@ -74,7 +74,11 @@ fn update_friction(runtime: &Run, input: Value) -> Result<Value, String> {
     call(runtime, "orbit.friction", input, McpCapability::Agent)
 }
 
-fn cycle_action_rows(fx: &Fixture, mandate: &str, cycle: &str) -> Vec<ResidentActionRow> {
+pub(super) fn cycle_action_rows(
+    fx: &Fixture,
+    mandate: &str,
+    cycle: &str,
+) -> Vec<ResidentActionRow> {
     let mut rows: Vec<ResidentActionRow> = Vec::new();
     for row in task::get_task_history(fx.runtime.stored(), mandate)
         .unwrap()

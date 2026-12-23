@@ -9,13 +9,11 @@ use super::detail::{job_run_detail_to_json, recorded_run_detail_to_json};
 use super::{Command, Operation};
 use crate::app::exec::Session;
 use crate::app::exec::admit_operation;
-use crate::app::run::cancel_job_run_with_options_and_policy;
-use crate::app::run::cancel_queued_job_run;
 use crate::app::run::job_run_recording_workspaces;
 use crate::app::run::recorded_job_run;
 use crate::app::run::show_job_run;
 use crate::app::run::show_job_run_without_drain_leaf_settlement;
-use crate::app::run::{JobRunCancelResult, JobRunHolder, RecordedJobRun};
+use crate::app::run::{JobRunCancelRequest, JobRunCancelResult, JobRunHolder, RecordedJobRun};
 use crate::runtime::Run;
 use crate::runtime::audit::run_events::{RunEventsPage, RunEventsPageResult};
 use crate::runtime::audit::run_logs::RunCliInvocationProfile;
@@ -165,30 +163,12 @@ impl<'a> Command<'a, Result<Vec<Value>, LookupError>> {
 
 impl<'a> Command<'a, Result<Result<JobRunCancelResult, OrbitError>, LookupError>> {
     /// Cancel the run in the registered workspace that holds it.
-    pub fn dashboard_cancel(
-        lookup: RunLookup<'a>,
-        queued_only: bool,
-        reason: Option<&'a str>,
-        force: bool,
-        block: bool,
-    ) -> Self {
+    pub fn dashboard_cancel(lookup: RunLookup<'a>, request: JobRunCancelRequest<'a>) -> Self {
         Self::new(Operation::command("run", "cancel"), move |core| {
             Ok((|| {
                 let located = lookup.locate(core, false)?;
                 let rt = located.writable()?;
-                Ok(if queued_only {
-                    cancel_queued_job_run(&rt, lookup.id, "dashboard", "web", reason, block)
-                } else {
-                    cancel_job_run_with_options_and_policy(
-                        &rt,
-                        lookup.id,
-                        "dashboard",
-                        "web",
-                        reason,
-                        force,
-                        block,
-                    )
-                })
+                Ok(request.run(&rt, lookup.id, "dashboard", "web"))
             })())
         })
     }

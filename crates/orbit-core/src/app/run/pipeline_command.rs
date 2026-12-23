@@ -18,8 +18,8 @@ use crate::app::run::submit_catalog_job_run_with_priority;
 use crate::app::run::submit_child_pipeline_run;
 use crate::app::run::wait_pipeline_runs;
 use crate::app::run::{
-    ChildPipelineAdmission, ChildSubmission, JobCatalogEntry, JobRunCancelResultProfile,
-    PipelineSubmissionProfile,
+    ChildPipelineAdmission, ChildSubmission, JobCatalogEntry, JobRunCancelOptions,
+    JobRunCancelRequest, JobRunCancelResultProfile, PipelineSubmissionProfile,
 };
 use crate::app::tool_fields::{parse_task_priority, serialize_error};
 use crate::runtime::Host;
@@ -119,19 +119,13 @@ impl<'a> Command<'a, Value> {
         Self::new(Operation::command("pipeline", "cancel"), move |core| {
             let run_id = confirmed_cancel_run_id(&input)?;
             let runtime = core.run()?;
-            runtime
-                .stored()
-                .ensure_coordination_task_write_permitted()?;
-            let result = super::cancel_job_run_with_options_and_policy(
+            let result = JobRunCancelRequest::new(JobRunCancelOptions::default())?.run(
                 runtime,
                 &run_id,
                 actor
                     .as_deref()
                     .unwrap_or_else(|| runtime.base().actor_label()),
                 "orbit.pipeline.cancel",
-                None,
-                false,
-                false,
             )?;
             Ok(result.to_json(JobRunCancelResultProfile::Http))
         })
@@ -139,7 +133,8 @@ impl<'a> Command<'a, Value> {
 }
 
 /// Validate a jobs-right call against the actual target before the cycle
-/// ledgers an action.
+/// ledgers an action. A resident's rights cover the workspaces this host owns,
+/// so both calls are refused in a replica checkout.
 pub(crate) fn validate_resident_job_call(
     runtime: &Host,
     tool: &str,
@@ -148,9 +143,14 @@ pub(crate) fn validate_resident_job_call(
     if tool == OrbitBuiltinAction::PipelineCancel.tool_name() {
         let run_id = confirmed_cancel_run_id(input)?;
         let run = super::show_job_run_observed(runtime.stored(), &run_id)?;
-        return require_resident_job(&run.job_id);
+        require_resident_job(&run.job_id)?;
+    } else {
+        validate_resident_invoke(runtime, input)?;
     }
+    runtime.stored().ensure_coordination_task_write_permitted()
+}
 
+fn validate_resident_invoke(runtime: &Host, input: &Value) -> Result<(), OrbitError> {
     let job_name = required_string(input, &["job_name"], "job_name")?;
     require_resident_job(&job_name)?;
     match input.get("default_input") {
@@ -196,9 +196,6 @@ pub(crate) fn validate_resident_job_call(
             job.job_id
         )));
     }
-    runtime
-        .stored()
-        .ensure_coordination_task_write_permitted()?;
     Ok(())
 }
 
