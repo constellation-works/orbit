@@ -206,7 +206,8 @@ pub(crate) fn augment_operation_args<V: 'static>(
     let actions = cli_actions(spec);
     for (param, binding) in spec.cli_params_in_help_order() {
         if !matches!(binding.kind, CliArgKind::Actions(_)) {
-            cmd = cmd.arg(arg_for(param, binding).global(actions.is_some()));
+            let arg = constrained(arg_for(param, binding), spec.cli_help.constraints);
+            cmd = cmd.arg(arg.global(actions.is_some()));
         }
     }
     if let Some(actions) = actions {
@@ -221,17 +222,24 @@ pub(crate) fn augment_operation_args<V: 'static>(
             cmd = cmd.subcommand(leaf);
         }
     }
-    for constraint in spec.cli_help.constraints {
-        cmd = match *constraint {
-            CliConstraint::ConflictsWith(arg, other) => {
-                cmd.mut_arg(arg, |arg| arg.conflicts_with(other))
-            }
-            CliConstraint::RequiredUnlessPresent(arg, other) => {
-                cmd.mut_arg(arg, |arg| arg.required_unless_present(other))
-            }
-        };
-    }
     cmd
+}
+
+/// Apply the constraints declared for `arg`. They are set before the argument
+/// joins its command because `Command::mut_arg` would move it to the end of
+/// the command's arguments, and help lists them in order.
+fn constrained(arg: Arg, constraints: &[CliConstraint]) -> Arg {
+    constraints
+        .iter()
+        .fold(arg, |arg, constraint| match *constraint {
+            CliConstraint::ConflictsWith(name, other) if arg.get_id() == name => {
+                arg.conflicts_with(other)
+            }
+            CliConstraint::RequiredUnlessPresent(name, other) if arg.get_id() == name => {
+                arg.required_unless_present(other)
+            }
+            CliConstraint::ConflictsWith(..) | CliConstraint::RequiredUnlessPresent(..) => arg,
+        })
 }
 
 /// The spec's action subcommands, when it multiplexes actions.
@@ -247,15 +255,9 @@ fn cli_actions<V: 'static>(spec: &'static OperationSpec<V>) -> Option<&'static [
 fn arg_for(param: &'static ParamSpec, binding: CliBinding) -> Arg {
     // A wire-required parameter with a default is optional on the command
     // line; a binding may require a flag the wire does not.
-    let help = binding.help.resolve();
     let mut arg = Arg::new(param.name)
-        .required((param.required && param.default.is_none()) || binding.required);
-    // A paragraph break splits the text: `-h` prints the first paragraph and
-    // `--help` the whole.
-    arg = match help.split_once("\n\n") {
-        Some((short, _)) => arg.help(short.to_owned()).long_help(help.clone()),
-        None => arg.help(help),
-    };
+        .required((param.required && param.default.is_none()) || binding.required)
+        .help(binding.help.resolve());
     if let Some(default) = param.default {
         arg = arg.default_value(default);
     }

@@ -3,29 +3,23 @@ Lint tasks for context-file and acceptance-criteria problems; `--restore-pruned`
 Usage: orbit task lint [OPTIONS] [ID]
 
 Arguments:
-  [ID]
-          Task ID. Omit to sweep all active tasks for `context_files` that need repair
+  [ID]  Task ID. Omit to sweep all active tasks for `context_files` that need repair
 
 Options:
-      --restore-pruned
-          Re-declare `context_files` entries that an earlier prune recorded in task history
+      --restore-pruned     Re-declare `context_files` entries that an earlier prune recorded
+      --status <STATUSES>  Only tasks in this status (repeatable) [see "--status values"]
+  -h, --help               Print help
 
-      --status <STATUSES>
-          Restrict the sweep to specific statuses (repeatable; sweep mode only)
-
-          Possible values:
-          - proposed:    Awaiting human approval before entering the backlog
-          - backlog:     Approved and queued for work; not yet started
-          - in-progress: Actively being worked on
-          - review:      Implementation complete; awaiting review/merge
-          - done:        Accepted and closed (terminal)
-          - blocked:     Temporarily paused (waiting on a dependency or decision)
-          - archived:    Soft-deleted (terminal)
-          - rejected:    Declined
-          - someday:     Future-scoped — wanted but not yet actionable
-
-  -h, --help
-          Print help (see a summary with '-h')
+--status values:
+  proposed     Awaiting human approval before entering the backlog
+  backlog      Approved and queued for work; not yet started
+  in-progress  Actively being worked on
+  review       Implementation complete; awaiting review/merge
+  done         Accepted and closed (terminal)
+  blocked      Temporarily paused (waiting on a dependency or decision)
+  archived     Soft-deleted (terminal)
+  rejected     Declined
+  someday      Future-scoped — wanted but not yet actionable
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

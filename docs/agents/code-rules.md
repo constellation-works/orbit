@@ -11,6 +11,7 @@ The full text behind the `## Code` bullets of the root [`AGENTS.md`](../../AGENT
 - Names must be greppable. A `pub`/`pub(crate)` item used outside its module gets a name that says what it does and is near-unique in the repo (`role_styled_text`, not `text`; avoid bare `run`, `handle`, `process`, `new_state`). Never encode the file path in a name (`text_oc`); it lies after a move.
 - Call such functions through their module (`use crate::output::common::color;` then `color::text(…)`), not `use …::{text}`, so `grep 'color::text('` finds every call site. Rename generic names when you touch them, not in bulk.
 - User-facing CLI help and errors, MCP descriptions and UI text must stand alone: no Orbit source-tree paths or repo docs, only verified published docs or installed resources. Contributor docs may cite source paths; user-workspace paths like `.orbit/tmp/` are fine.
+- A CLI option and its text share one help line of at most 100 columns: what it does, its values and its default, each once. A value list that does not fit moves under its own `--flag values:` heading automatically. Put longer explanation in the orbit skill's `references/cli-options-*.md`.
 - Skill docs are canonical under `crates/orbit-core/assets/skills/`; after editing, run `scripts/plugins/sync-plugin-skills.sh` to regenerate `plugin/skills/`.
 
 ## Builtin MCP tool companions
@@ -62,8 +63,9 @@ change, or implementation-only edit that leaves the advertised name,
 description and input schema unchanged does not trigger it. Keep the measured
 surface within the recorded ceilings. `make goldens` runs this check as
 `role_surface_budget` through its golden script, so an overrun fails before
-handoff. The golden script also runs the short-help and MCP description length
+handoff. The golden script also runs the help row and MCP description length
 bounds (`help_row::every_short_help_row_fits_one_short_line`,
+`help_row::every_option_shares_one_line_with_its_text`,
 `property_description::advertised_property_descriptions_stay_within_length_bound`
 and `mcp_roundtrip::role_tools_list_descriptions_and_byte_budgets`), which have
 no regeneration mode and run as checks even under `UPDATE=1`. If a change requires more surface, raise only the affected ceiling in

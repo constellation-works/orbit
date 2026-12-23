@@ -19,8 +19,7 @@ Commands:
   migrate   Write a v2 manifest from v1 `*.orbit-tool.yaml` sidecars
 
 Options:
-  -h, --help
-          Print help (see a summary with '-h')
+  -h, --help  Print help (-h prints a summary)
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

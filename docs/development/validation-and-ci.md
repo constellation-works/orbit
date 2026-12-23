@@ -55,7 +55,7 @@ Run the tests of the behavior you changed, and the rows below that match your ch
 
 | Your change | Run |
 |---|---|
-| A golden surface: CLI help, the CLI environment reference, MCP text (including the per-role surface budget and the short-help/MCP description length bounds), sandbox profiles or ledger schemas | `make goldens`. To regenerate, `make goldens UPDATE=1`, then review the diff |
+| A golden surface: CLI help, the CLI environment reference, MCP text (including the per-role surface budget and the help row and MCP description length bounds), sandbox profiles or ledger schemas | `make goldens`. To regenerate, `make goldens UPDATE=1`, then review the diff |
 | Only the environment documentation | The environment-reference command [below](#regenerate-the-environment-reference) |
 | A generated row in `docs/INDEX.md` or `docs/design/FEATURES.md` | `make docs-index`, then `scripts/docs/generate-doc-indexes.sh --check`. [Details](#regenerate-the-docs-indexes) |
 | A test that macOS CI selects, renamed or merged | Update the filter in `.github/workflows/ci-macos.yml`, then run `make check-ci-macos` |

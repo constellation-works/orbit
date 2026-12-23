@@ -21,7 +21,7 @@ pub enum ExportFormat {
     after_help = "`--format` names the export file's serialization (json or csv). Explicitly selecting `--format json` also renders the confirmation as JSON; use a global `--format` before `audit` to select another confirmation mode. The export file is written to --output, not stdout."
 )]
 pub struct AuditExportArgs {
-    /// Export file format. Explicitly selecting `json` also uses JSON for the confirmation.
+    /// Export file format
     #[arg(long, default_value = "json")]
     pub format: ExportFormat,
     /// Output file path

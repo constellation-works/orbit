@@ -3,15 +3,11 @@ Release a stale task lock reservation (operator/admin escape hatch)
 Usage: orbit task locks release [OPTIONS] <RESERVATION_ID>
 
 Arguments:
-  <RESERVATION_ID>
-          Reservation ID to release (see `orbit task locks list --json`)
+  <RESERVATION_ID>  Reservation ID to release (see `orbit task locks list --json`)
 
 Options:
-      --confirm
-          Confirm release of the reservation
-
-  -h, --help
-          Print help (see a summary with '-h')
+      --confirm  Confirm release of the reservation
+  -h, --help     Print help
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

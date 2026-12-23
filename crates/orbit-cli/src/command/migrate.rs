@@ -32,8 +32,7 @@ pub struct MigrateCommand {
     /// Explicitly request the default non-destructive inspection mode
     #[arg(long, conflicts_with_all = ["confirm", "backfill_diff_stats", "backfill_task_crews", "backfill_dispatch_effort", "backfill_claimed_effort"])]
     pub dry_run: bool,
-    /// Apply pending migrations, then record diff stats for done tasks that landed before they
-    /// were recorded
+    /// Migrate, then record diff stats missing from landed done tasks
     #[arg(long)]
     pub backfill_diff_stats: bool,
     /// Most done tasks one diff-stats backfill records (1-5000)
@@ -44,29 +43,16 @@ pub struct MigrateCommand {
         value_name = "N"
     )]
     pub limit: usize,
-    /// Apply pending migrations, then set each task's crew to its latest delivery's crew
-    ///
-    /// The latest delivery is the latest local delivery run or claimed-leaf
-    /// settlement. Only tasks where the two differ change.
+    /// Migrate, then set each task's crew to its latest delivery's crew
     #[arg(long, conflicts_with = "backfill_diff_stats")]
     pub backfill_task_crews: bool,
-    /// Apply pending migrations, then record the launch effort of agent invocations missing it
-    ///
-    /// Recover recorded launch effort. See the installed Orbit skill reference
-    /// `cli-flag-details.md` for details.
+    /// Migrate, then record missing launch effort of agent invocations
     #[arg(long, conflicts_with_all = ["backfill_diff_stats", "backfill_task_crews"])]
     pub backfill_dispatch_effort: bool,
-    /// On a pull follower: migrate, then report claimed-leaf effort and model to the owner
-    ///
-    /// Report settled leaf effort and model to the owner. See the installed Orbit skill reference
-    /// `cli-flag-details.md` for details.
+    /// On a pull follower: migrate, then report leaf effort to the owner
     #[arg(long, conflicts_with_all = ["backfill_diff_stats", "backfill_task_crews", "backfill_dispatch_effort"])]
     pub backfill_claimed_effort: bool,
-    /// Record the generation authority this command runs under as the workspace's protector
-    ///
-    /// The authority is this command's home directory, --root or ORBIT_ROOT,
-    /// and PATH must name it. Applies to a workspace that has recorded none.
-    /// Stop every orbit process using the workspace first; nothing is migrated
+    /// Record this command's generation authority as the protector
     #[arg(
         long,
         value_name = "PATH",

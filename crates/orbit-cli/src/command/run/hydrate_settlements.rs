@@ -39,8 +39,7 @@ use crate::parse::parse_since;
                        --recheck --json"
 )]
 pub struct RunHydrateSettlementsArgs {
-    /// The workspace on each follower where its leaves ran, by name or `ws_*`
-    /// id as that host lists it
+    /// Workspace on each follower: name or `ws_*` ID used there
     #[arg(long, value_name = "WORKSPACE")]
     pub follower_workspace: String,
 
@@ -56,8 +55,7 @@ pub struct RunHydrateSettlementsArgs {
     #[arg(long)]
     pub machine: Option<String>,
 
-    /// Only settlements recorded at or after this RFC 3339 time or relative
-    /// duration (7d, 24h)
+    /// Only settlements since this RFC 3339 time or duration ago (7d, 24h)
     #[arg(long)]
     pub since: Option<String>,
 

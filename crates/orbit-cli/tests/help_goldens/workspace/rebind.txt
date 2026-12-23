@@ -3,16 +3,9 @@ Rebind this host to a checkout directory the operator already moved
 Usage: orbit workspace rebind [OPTIONS] --path <DIR>
 
 Options:
-      --path <DIR>
-          Existing Git checkout directory after the operator moved it
-
-      --dry-run
-          Validate and report the new binding without applying it (default: apply)
-          
-          A dry run leaves the checkout binding, pending rebind record and audit log unchanged; generation admission and lock bookkeeping can still write.
-
-  -h, --help
-          Print help (see a summary with '-h')
+      --path <DIR>  Existing Git checkout directory after the operator moved it
+      --dry-run     Validate and report the new binding without applying it (default: apply)
+  -h, --help        Print help (-h prints a summary)
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

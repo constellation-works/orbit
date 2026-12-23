@@ -9,15 +9,25 @@
 //! The column is computed from the real names, not hand-typed spaces, so a
 //! longer name widens the column instead of drifting [ORB-19912].
 //!
-//! Everything else Clap renders (flag descriptions, about text, its command
-//! lists) is wrapped by Clap itself once `wrap_help` is on and the command
+//! The [`option_row`] module renders each argument on one line and bakes the rows
+//! into every command's template.
+//!
+//! What Clap still renders (about text, its command lists) is wrapped by Clap
+//! itself once `wrap_help` is on and the command
 //! carries the sink width. Footer text is the exception: Clap re-flows a long
 //! footer line from column 0, which strands a continuation of an indented
 //! example away from its command, so [`hang_wrap_footers`] wraps footers first.
 
+mod option_row;
+
 use clap::{Command, Id};
 
+use self::option_row::SECTIONS_TAG;
 use crate::output::common::wrap::{Overflow, display_width, wrap_hanging, wrap_words};
+
+#[cfg(test)]
+pub(crate) use self::option_row::LINE_COLUMNS;
+pub(crate) use self::option_row::{fit_option_text, install_option_rows};
 
 /// Extra columns a continuation sits under the line it continues, when that
 /// line is itself indented.
@@ -33,6 +43,11 @@ const GROUP_INDENT: usize = 2;
 
 /// Minimum spaces between the longest name and its description.
 const GROUP_GAP: usize = 2;
+
+/// Where the text an option row has no room for lives. The skill is installed
+/// with Orbit, so the line holds outside a source checkout.
+const ROOT_OPTION_DETAILS: &str =
+    "Option details: the installed orbit skill, references/cli-options-*.md.";
 
 const RUN_WORKFLOWS: &[GroupedRow] = &[
     (
@@ -271,7 +286,6 @@ const ROOT_ADVANCED: &[GroupedRow] = &[
 /// One grouped row: the command spelling and its short help.
 type GroupedRow = (&'static str, &'static str);
 
-/// Long help always puts argument descriptions on separate lines in clap.
 /// Render the inherited options as a compact reference instead, ahead of any
 /// existing footer. Root help remains the source of their full descriptions.
 pub(crate) fn compact_globals(mut command: Command, global_ids: &[Id]) -> Command {
@@ -676,7 +690,7 @@ pub(crate) fn run_help_template(term_width: u16) -> String {
     let column = template_column(&[RUN_WORKFLOWS, RUN_AUDITS, RUN_MAINTENANCE], &[]);
     let width = width_option(term_width);
     format!(
-        "{{about}}\n\n{{usage-heading}} {{usage}}\n\n{}\n\n{}\n\n{}\n\nOptions:\n{{options}}{{after-help}}",
+        "{{about}}\n\n{{usage-heading}} {{usage}}\n\n{}\n\n{}\n\n{}\n\n{SECTIONS_TAG}{{after-help}}",
         render_section("Workflows", RUN_WORKFLOWS, column, width),
         render_section("Audits", RUN_AUDITS, column, width),
         render_section("Maintenance", RUN_MAINTENANCE, column, width),
@@ -688,7 +702,7 @@ pub(crate) fn task_help_template(term_width: u16) -> String {
     let column = template_column(&[TASK_TASKS, TASK_HEALTH, TASK_BUNDLES], &[]);
     let width = width_option(term_width);
     format!(
-        "{{about}}\n\n{{usage-heading}} {{usage}}\n\n{}\n\n{}\n\n{}\n\nOptions:\n{{options}}{{after-help}}",
+        "{{about}}\n\n{{usage-heading}} {{usage}}\n\n{}\n\n{}\n\n{}\n\n{SECTIONS_TAG}{{after-help}}",
         render_section("Tasks", TASK_TASKS, column, width),
         render_section("Health", TASK_HEALTH, column, width),
         render_section("Bundles", TASK_BUNDLES, column, width),
@@ -728,8 +742,12 @@ pub(crate) fn root_help_template(term_width: u16, plugin_rows: &[(String, String
     if !plugin_rows.is_empty() {
         sections.push(render_section("Plugins", &plugin_rows, column, width));
     }
+    let details = match width {
+        Some(width) => hang_wrap_text(ROOT_OPTION_DETAILS, width),
+        None => ROOT_OPTION_DETAILS.to_string(),
+    };
     format!(
-        "{{name}} {{version}}\n\n{{usage-heading}} {{usage}}\n\n{}\n\nOptions:\n{{options}}",
+        "{{name}} {{version}}\n\n{{usage-heading}} {{usage}}\n\n{}\n\n{SECTIONS_TAG}\n\n{details}",
         sections.join("\n\n"),
     )
 }

@@ -8,6 +8,7 @@ use crate::command::{CommandOut, ExecuteCore, Payload};
 
 #[derive(Args)]
 pub struct JobShowArgs {
+    /// Job ID
     pub job_id: String,
 }
 

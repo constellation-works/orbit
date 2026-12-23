@@ -15,8 +15,7 @@ Commands:
   reset    Preview or apply the audited reset of a delivery consumer: forget its coverage debt and re-baseline at the branch head
 
 Options:
-  -h, --help
-          Print help (see a summary with '-h')
+  -h, --help  Print help
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

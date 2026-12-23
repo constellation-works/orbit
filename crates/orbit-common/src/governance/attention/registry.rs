@@ -113,7 +113,7 @@ const QUERY: OperationSpec<AttentionVerb> = OperationSpec {
             ParamType::Enum(SEVERITIES),
             "Min severity.",
             CliArgKind::flag("severity"),
-            "Minimum severity: low, medium, high or critical",
+            "Minimum severity",
         ),
         both(
             "status",

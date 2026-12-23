@@ -11,61 +11,20 @@ Commands:
   fs-access           Dry-run a workspace-relative path against a filesystem profile's read and modify rules
 
 Options:
-      --deep
-          Scan every database page with SQLite quick_check; default checks only read the header and schema
-
-      --problems
-          Print only failures and warnings
-
-      --check <NAME>
-          Print one check with its complete message and remediation (exact CHECK name)
-
-      --fix-stale-locks
-          Clear dead holder records under the lock, preserving lock files, before diagnosing the workspace
-
-      --fix-stale-task-locks
-          Release only task reservations whose owner/task state is conclusively inactive
-
-      --fix-state-directory-permissions
-          Restrict writable Orbit state directories to owner-only access (Unix only)
-          
-          Excludes run worktrees, Cargo target trees, and child symlinks.
-
-      --remove-graph
-          Remove retired graph state from this worktree and the shared workspace
-
-      --fix-stale-artifacts
-          Retire deprecated skills, jobs, activities, auto-tasks and routines Orbit wrote
-          
-          Locally modified ones are preserved, not deleted.
-
-      --fix-orphan-task-stores
-          Delete orphaned task-store partitions (requires --confirm)
-          
-          Deletes empty unclaimed task-store partitions, and populated partitions whose bound checkout is absent beneath a populated, readable immediate parent directory (including their task bundles). Unowned or unreachable populated partitions (including empty, missing, or unreadable checkout parents) are never touched. Requires --confirm.
-
-      --fix-automation-pins
-          Delete this workspace's unused state-routine attempt pins
-          
-          Deletes this Orbit root and workspace's own pins that no consumer or live run still names. Legacy shared pins, other roots' and workspaces' pins, in-use pins and unrecognized refs are kept and reported. Refuses, deleting nothing, while the lock it shares with sweeps and other cleanups is busy.
-
-      --fix-retired-config-keys
-          Back up config.toml and remove retired, deprecated or unknown keys
-          
-          Preserves translated review settings. Refuses legacy after-landing policies until manually migrated.
-
-      --fix-missing-pr-refs
-          Restore missing review-task pull request references from follower handoffs
-          
-          Reads the owner's accepted follower handoffs and preserves claim and landing state.
-
-      --confirm
-          Confirm a destructive repair
-          
-          Required by --fix-orphan-task-stores, which deletes partition directories and their task bundles.
-
-  -h, --help
-          Print help (see a summary with '-h')
+      --deep  Scan every database page with SQLite quick_check, not only header and schema
+      --problems                 Print only failures and warnings
+      --check <NAME>  Print one check's full message and remediation, by its exact CHECK name
+      --fix-stale-locks          Clear dead lock-holder records first; lock files stay
+      --fix-stale-task-locks     Release task reservations whose owner or task is clearly inactive
+      --fix-state-directory-permissions  Restrict writable Orbit state directories to owner-only
+      --remove-graph  Remove retired graph state from this worktree and the shared workspace
+      --fix-stale-artifacts      Retire deprecated skills, jobs and definitions that Orbit wrote
+      --fix-orphan-task-stores   Delete orphaned task-store partitions (requires --confirm)
+      --fix-automation-pins      Delete this workspace's unused state-routine attempt pins
+      --fix-retired-config-keys  Back up config.toml and remove retired, deprecated or unknown keys
+      --fix-missing-pr-refs      Restore missing pull request references from follower handoffs
+      --confirm                  Confirm a destructive repair
+  -h, --help                     Print help (-h prints a summary)
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

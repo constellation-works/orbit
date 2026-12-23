@@ -7,24 +7,11 @@ Details: the installed orbit skill reference `cli-command-details.md`.
 Usage: orbit agents ci-failures [OPTIONS]
 
 Options:
-      --window <WINDOW>
-          Failures first recorded in this period (all, or a duration such as 14d)
-          
-          [default: 30d]
-
-      --until <UNTIL>
-          End the window at this instant or duration ago (for example 7d)
-
-      --task <TASK>
-          Only this task's failures
-
-      --class <CLASS>
-          Only failures of this class: code, flaky, infrastructure or unknown
-          
-          [possible values: code, flaky, infrastructure, unknown]
-
-  -h, --help
-          Print help (see a summary with '-h')
+      --window <WINDOW>  Failures first recorded in this period: all or e.g. 14d [default: 30d]
+      --until <UNTIL>    End the window at this instant or duration ago (for example 7d)
+      --task <TASK>      Only this task's failures
+      --class <CLASS>    Only this class [values: code, flaky, infrastructure, unknown]
+  -h, --help             Print help (-h prints a summary)
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

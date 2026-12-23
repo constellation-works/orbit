@@ -3,38 +3,18 @@ Show recent job runs filtered by job, task, state or time
 Usage: orbit run history [OPTIONS]
 
 Options:
-  -j, --job <JOB_ID>
-          Filter to one job ID
+  -j, --job <JOB_ID>    Filter to one job ID
+      --task <TASK_ID>  Filter to runs whose input names this task
+      --state <STATE>   Filter to these comma-separated run states [see "--state values"]
+      --since <SINCE>   Only runs created since this RFC 3339 time or duration ago (24h, 7d)
+      --limit <LIMIT>   Maximum number of runs to show [default: 50]
+      --no-reconcile    Report stored run records as-is, skipping stale-run reconciliation
+      --incidents       One row per incident, folding runs that failed only because a child did
+      --failures        One row per task and root cause, with that run's step, crew and cause
+  -h, --help            Print help
 
-      --task <TASK_ID>
-          Filter to runs whose input names this task
-
-      --state <STATE>
-          Filter to comma-separated run states
-          
-          States: pending, running, success, failed, timeout, skipped, retrying, cancelled, interrupted, held
-
-      --since <SINCE>
-          Only runs created at or after this RFC 3339 time or relative duration (24h, 7d)
-
-      --limit <LIMIT>
-          Maximum number of runs to show
-          
-          [default: 50]
-
-      --no-reconcile
-          Report stored run records as-is, skipping stale-run reconciliation
-          
-          Reconciliation finalizes an orphaned pending or running run as interrupted, releases its task reservations, and settles with their owner the pull claims an ended drain or leaf left.
-
-      --incidents
-          One row per incident, folding runs that failed only because a child did
-
-      --failures
-          One row per task and root cause, with that run's step, crew and cause
-
-  -h, --help
-          Print help (see a summary with '-h')
+--state values:
+  pending, running, success, failed, timeout, skipped, retrying, cancelled, interrupted, held
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

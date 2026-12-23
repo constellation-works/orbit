@@ -3,36 +3,13 @@ Run the Orbit dashboard
 Usage: orbit web serve [OPTIONS]
 
 Options:
-      --host <HOST>
-          IP to bind to: 127.0.0.1 or ::1
-          
-          [default: 127.0.0.1]
-
-      --port <PORT>
-          Port to bind to
-          
-          [default: 7878]
-
-      --no-open
-          Do not attempt to open the dashboard URL in a browser on startup
-
-      --global
-          Deprecated no-op: the dashboard always serves every registered workspace
-          
-          Global mode is the only mode now. Kept for existing scripts and `orbit web connect --global`, which forwards it when spawning a remote dashboard for compatibility with older binaries.
-
-      --workspace <SELECTOR>
-          Set the browser's workspace hint by name, `ws_*` ID or checkout path
-          
-          An unmatched selector clears the hint. Omit to derive the hint from the current directory. A valid dashboard link or remembered choice takes precedence when the host owns multiple workspaces.
-
-      --operator
-          Grant operator capability for the dashboard's governed controls
-          
-          Covers Operations, and the owner's handoff approve/revoke/recover actions. This flag is the dashboard's only operator grant: the server's terminal and ORBIT_OPERATOR are ignored. `orbit web connect` passes it by default.
-
-  -h, --help
-          Print help (see a summary with '-h')
+      --host <HOST>  IP to bind to: 127.0.0.1 or ::1 [default: 127.0.0.1]
+      --port <PORT>  Port to bind to [default: 7878]
+      --no-open      Do not attempt to open the dashboard URL in a browser on startup
+      --global       Deprecated no-op: the dashboard always serves every registered workspace
+      --workspace <SELECTOR>  Browser's workspace hint: name, `ws_*` ID or checkout path
+      --operator     Grant operator capability for the dashboard's governed controls
+  -h, --help         Print help
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

@@ -163,14 +163,25 @@ def detect_version_bumps(git, parent, commit, changed):
 HELP_SECTION = re.compile(r"^([A-Z][^\n]*):\s*$")
 HELP_COMMAND_ENTRY = re.compile(r"^  ([a-z][a-z0-9-]*)(?:\s{2,}\S.*)?$")
 HELP_FLAG = re.compile(r"^\s+(?:(-[A-Za-z0-9]),\s+)?(--[a-z0-9][a-z0-9-]*)|^\s+(-[A-Za-z0-9])(?=[\s<]|$)")
-HELP_INLINE_VALUES = re.compile(r"\[possible values: ([^\]]*)\]")
+HELP_INLINE_VALUES = re.compile(r"\[(?:possible )?values: ([^\]]*)\]")
+HELP_NAMED_VALUES = re.compile(r'\[see "([^"]+ values)"\]')
+HELP_VALUES_HEADING = re.compile(r"^([-<\[][^\n]* values):$")
+HELP_VALUE_ROW = re.compile(r"^  ([^\s,]+)(?:\s{2,}\S.*)?$")
+HELP_VALUE_LIST = re.compile(r"^  \S+(?:, \S+)*,?$")
+HELP_SPELLED_VALUES = re.compile(r"<([^<>\s|]+(?:\|[^<>\s|]+)+)>")
 HELP_LISTED_VALUE = re.compile(r"^\s+- ([^\s:]+)(?::|\s*$)")
 HELP_ARGUMENT = re.compile(r"^\s+[<\[]([A-Za-z0-9_.-]+)[>\]]")
 
 
 def help_surface(text):
-    """(command path, {commands}, {flags}, {(option, value)}) for one help golden."""
+    """(command path, {commands}, {flags}, {(option, value)}) for one help golden.
+
+    Reads both layouts a release range can span: clap's own, with values below
+    the option, and the one-line rows, whose long value lists stand under a
+    `--flag values:` heading that each owning row names.
+    """
     commands, flags, values = set(), set(), set()
+    named, listed_under = [], {}
     usage = None
     section = None
     option = None
@@ -184,6 +195,12 @@ def help_surface(text):
                     words.append(word)
                 usage = " ".join(words)
             continue
+        values_heading = HELP_VALUES_HEADING.match(line)
+        if values_heading:
+            section = "values"
+            option = None
+            under = listed_under.setdefault(values_heading.group(1), set())
+            continue
         header = HELP_SECTION.match(line)
         if header:
             section = header.group(1).lower()
@@ -191,7 +208,13 @@ def help_surface(text):
             continue
         if section is None:
             continue
-        if "option" in section or section == "arguments":
+        if section == "values":
+            row = HELP_VALUE_ROW.match(line)
+            if row:
+                under.add(row.group(1))
+            elif HELP_VALUE_LIST.match(line):
+                under.update(value.strip() for value in line.split(",") if value.strip())
+        elif "option" in section or section == "arguments":
             flag = HELP_FLAG.match(line)
             argument = HELP_ARGUMENT.match(line) if section == "arguments" else None
             if flag:
@@ -204,6 +227,11 @@ def help_surface(text):
                 for listed in HELP_INLINE_VALUES.findall(line):
                     values.update((option, value.strip()) for value in listed.split(",")
                                   if value.strip())
+                if flag or argument:
+                    named.extend((option, title) for title in HELP_NAMED_VALUES.findall(line))
+                    spelled = HELP_SPELLED_VALUES.search(line.strip().split("  ", 1)[0])
+                    if spelled:
+                        values.update((option, value) for value in spelled.group(1).split("|"))
                 listed = HELP_LISTED_VALUE.match(line)
                 if listed and not flag:
                     values.add((option, listed.group(1)))
@@ -211,6 +239,8 @@ def help_surface(text):
             entry = HELP_COMMAND_ENTRY.match(line)
             if entry:
                 commands.add(entry.group(1))
+    for option, title in named:
+        values.update((option, value) for value in listed_under.get(title, ()))
     return usage, commands, flags, values
 
 

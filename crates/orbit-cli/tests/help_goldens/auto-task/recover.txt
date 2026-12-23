@@ -3,32 +3,14 @@ Preview or apply the audited recovery for a delivery consumer stalled by a setti
 Usage: orbit auto-task recover [OPTIONS] <NAME>
 
 Arguments:
-  <NAME>
-          Definition name
+  <NAME>  Definition name
 
 Options:
-      --adopt-settings
-          Adopt the definition's current settings, retaining every pending, unresolved and accepted fact
-          
-          Refused when the repository, branch, owner, coverage class or security policy changed, or while an action is executing
-
-      --reissue-action
-          Reissue the settled action that closed without accepted evidence, as a new task
-          
-          The new task covers the existing frozen obligations. The closed task is left exactly as it settled
-
-      --replay-history
-          Prove and reconcile a content-preserving branch rebase
-          
-          Without `--reason` this only previews the mapping and added obligations
-
-      --reason <REASON>
-          Operator explanation, retained in the recovery audit record
-          
-          Required for settings adoption, action reissue, or history-replay apply
-
-  -h, --help
-          Print help (see a summary with '-h')
+      --adopt-settings   Adopt the definition's current settings; keep every recorded fact
+      --reissue-action   Reissue the settled action that closed without evidence, as a new task
+      --replay-history   Reconcile a content-preserving rebase; previews without `--reason`
+      --reason <REASON>  Why, for the audit record; required to apply a recovery
+  -h, --help             Print help
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

@@ -11,9 +11,6 @@ use crate::command::{CommandOut, Payload};
 #[derive(Args)]
 pub(super) struct WaitArgs {
     /// Wait for a terminal run state, up to 3600 seconds by default
-    ///
-    /// Exit nonzero on wait expiry or an unsuccessful run; expiry reports
-    /// wait_timeout=true with the actual run state and leaves the run active.
     #[arg(long)]
     wait: bool,
     /// Wait deadline in seconds (0..=86400); requires --wait.

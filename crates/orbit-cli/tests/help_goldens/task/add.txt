@@ -3,125 +3,49 @@ Create a new task
 Usage: orbit task add [OPTIONS] --title <TITLE> --complexity <low|medium|hard|xhard>
 
 Options:
-      --parent <PARENT_ID>
-          Parent task ID for hierarchical decomposition
+      --parent <PARENT_ID>         Parent task ID for hierarchical decomposition
+      --title <TITLE>              Task title
+      --description <DESCRIPTION>  Task description [default: ""]
+      --acceptance-criteria <ACCEPTANCE_CRITERIA>  Acceptance criterion (repeatable)
+      --dependencies <DEPENDENCIES>  Dependency task IDs (repeat or comma-separate)
+      --tag <TAGS>                 Task tags; repeat or comma-separate for multiple tags
+      --hold-reason <REASON>  Reason to keep the task out of automatic drains. Use with --hold-until
+      --hold-until <CONDITION>     Condition for releasing the hold. Use with --hold-reason
+      --required-tools <REQUIRED_TOOLS>  Exact tool names to add to the agent's activity baseline
+      --granted-tools <GRANTED_TOOLS>  Tools an operator grants over the deny list (operator only)
+      --requires-labels <LABEL>    Labels a host must carry to run the task (repeatable)
+      --not-before <TIME>          Earliest start: RFC 3339, or local `YYYY-MM-DDTHH:MM`
+      --plan <PLAN>                Task plan; leave blank for the agent to write later [default: ""]
+      --ref <EXTERNAL_REFS>        External tracker reference as `system:id` (repeatable)
+      --context <CONTEXT>          Selectors: `file:`, `dir:`, `symbol:path#name:kind` (repeatable)
+      --allow-missing-context      Accept context selectors for files this task will create
+      --priority <PRIORITY>  Priority level [default: medium] [values: low, medium, high, critical]
+      --complexity <low|medium|hard|xhard>  Task complexity (required)
+      --type <TASK_TYPE>           Task type (default: chore) [see "--type values"]
+      --status <STATUS>            Initial task status [see "--status values"]
+      --source-task <SOURCE_TASK>  For bugs: the task whose implementation introduced the defect
+      --crew <CREW>  Crew to run the task (default: the complexity pool, else the default crew)
+      --orchestrator <ORCHESTRATOR>  Named crew responsible for orchestration attribution
+      --orchestrator-model <ORCHESTRATOR_MODEL>  Orchestrator's model (default: its crew's model)
+      --origin <ORIGIN>            Who asked for the work (default: unset) [see "--origin values"]
+      --model <MODEL>              Creator's agent family or full model id (e.g. claude-opus-5-5)
+  -h, --help                       Print help
 
-      --title <TITLE>
-          Task title
+--type values:
+  feature
+  bug       An attributable defect; lineage is recorded through typed task relations
+  refactor
+  chore
 
-      --description <DESCRIPTION>
-          Task description
-          
-          [default: ""]
+--status values:
+  proposed  Awaiting human approval before entering the backlog
+  backlog   Approved and queued for work; not yet started
+  someday   Future-scoped — wanted but not yet actionable
 
-      --acceptance-criteria <ACCEPTANCE_CRITERIA>
-          Acceptance criteria. Repeat the flag for multiple criteria
-
-      --dependencies <DEPENDENCIES>
-          Dependency task IDs. Repeat or comma-separate for multiple dependencies
-
-      --tag <TAGS>
-          Task tags; repeat or comma-separate for multiple tags
-          
-          `os:linux`, `os:macos` or `os:windows` limits which host OS may run the task; any other `os:` value is rejected
-
-      --hold-reason <REASON>
-          Reason to keep the task out of automatic drains. Use with --hold-until
-
-      --hold-until <CONDITION>
-          Condition for releasing the hold. Use with --hold-reason
-
-      --required-tools <REQUIRED_TOOLS>
-          Exact canonical tool names the task adds to its agent activity baseline
-
-      --granted-tools <GRANTED_TOOLS>
-          Exact canonical tool names an operator grants the implementing activity despite its deny list (operator only)
-
-      --requires-labels <LABEL>
-          Capability labels a host must carry to run the task; repeat or comma-separate
-          
-          A host needs all of them, drawn from its `machine.labels` plus its OS
-
-      --not-before <TIME>
-          Earliest dispatch start: an RFC 3339 instant (`2026-11-06T09:00:00Z`) or local `YYYY-MM-DDTHH:MM`
-
-      --plan <PLAN>
-          Optional task plan payload. Leave blank for the executing agent or planning activity to author later
-          
-          [default: ""]
-
-      --ref <EXTERNAL_REFS>
-          External tracker reference in `system:id` form. Repeat for multiple refs
-
-      --context <CONTEXT>
-          Task context selectors (`file:`, `dir:`, `symbol:path#name:kind`); repeat or comma-separate
-
-      --allow-missing-context
-          Accept context selectors for files this task will create
-
-      --priority <PRIORITY>
-          Priority level
-          
-          [default: medium]
-          [possible values: low, medium, high, critical]
-
-      --complexity <low|medium|hard|xhard>
-          Task complexity (low, medium, hard, or xhard). Required
-
-          Possible values:
-          - low
-          - medium
-          - hard
-          - xhard:  Reserved top tier for the most capable (and most expensive) crews
-
-      --type <TASK_TYPE>
-          Task type (defaults to chore)
-
-          Possible values:
-          - feature
-          - bug:      An attributable defect; lineage is recorded through typed task relations
-          - refactor
-          - chore
-
-      --status <STATUS>
-          Initial task status
-
-          Possible values:
-          - proposed: Awaiting human approval before entering the backlog
-          - backlog:  Approved and queued for work; not yet started
-          - someday:  Future-scoped — wanted but not yet actionable
-
-      --source-task <SOURCE_TASK>
-          For bug tasks: the originating task whose implementation introduced the defect
-
-      --crew <CREW>
-          Named crew to use when running this task (default: drawn from the complexity pool, else the configured default crew)
-
-      --orchestrator <ORCHESTRATOR>
-          Named crew responsible for orchestration attribution
-
-      --orchestrator-model <ORCHESTRATOR_MODEL>
-          Orchestrator's model when it differs from the orchestrator crew's configured model
-          
-          Default: that crew's model, recorded at creation
-
-      --origin <ORIGIN>
-          Provenance category, not free text; omitted, it stays unset
-          
-          operator_request (a human asked), orchestrator_initiative (the orchestrator decided) or automation
-
-          Possible values:
-          - operator_request:        A human operator asked for the work
-          - orchestrator_initiative: An orchestrator decided the work was needed on its own
-          - automation:              Filed by automation: an auto-task, routine, sweep or other system filer
-
-      --model <MODEL>
-          Creator's agent family or full model id (e.g. claude-opus-5-5)
-          
-          created_by records the family and a full model id is also kept as created_by_model
-
-  -h, --help
-          Print help (see a summary with '-h')
+--origin values:
+  operator_request         A human operator asked for the work
+  orchestrator_initiative  An orchestrator decided the work was needed on its own
+  automation               Filed by automation: an auto-task, routine, sweep or other system filer
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

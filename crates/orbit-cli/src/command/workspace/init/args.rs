@@ -7,59 +7,36 @@ pub struct WorkspaceInitArgs {
     /// Workspace name (defaults to directory name)
     #[arg(long)]
     pub name: Option<String>,
-    /// Base branch for this workspace (default: the checked-out branch, or main)
+    /// Base branch (default: the checked-out branch, or main)
     // Kept optional so re-initializing an existing workspace can distinguish
     // an omitted value from an explicit request to reset it to `main`.
     #[arg(long)]
     pub base_branch: Option<String>,
     /// Ship-pipeline mode for this workspace: `pr` or `local` (default: `pr`)
-    ///
-    /// Pass `--ship-mode local` for in-place delivery.
     #[arg(long, value_name = "MODE")]
     pub ship_mode: Option<String>,
-    /// Explicit local checkout role (default: the local-owner role)
-    ///
-    /// Use `replica --owner hm_...` to bootstrap a replica atomically.
+    /// Local checkout role (default: local owner)
     #[arg(long, value_enum)]
     pub role: Option<CliCheckoutRole>,
-    /// Stable owner machine_id. Required with `--role replica` and rejected
-    /// for the local-owner role.
+    /// Owner machine_id; required with `--role replica`, refused otherwise
     #[arg(long)]
     pub owner: Option<String>,
     /// Seed the local task-id allocator so the next task id is N
-    ///
-    /// For example, hand this machine a disjoint id range like 10000+. The
-    /// counter only moves forward; a value below the current position is refused.
     #[arg(long, value_name = "N")]
     pub task_id_start: Option<u32>,
     /// Set up MCP client integrations for auto-detected providers
-    ///
-    /// The registered server is granted OPERATOR authority: governed operations
-    /// such as `orbit.workflow` ship, `orbit.run` observe/resume, and
-    /// `orbit.command.exec` become reachable through it. Bare `orbit mcp
-    /// serve` and worker/agent MCP startup remain agent-only.
     #[arg(long)]
     pub mcp: bool,
-    /// Inject (or refresh) an Orbit workflow-rules block in CLAUDE.md and AGENTS.md at the
-    /// workspace root.
+    /// Add or refresh Orbit's rules block in CLAUDE.md and AGENTS.md
     #[arg(long)]
     pub inject_agent_rules: bool,
-    /// Install the headless browser kit without asking when the repository has a web UI
-    ///
-    /// Runs `orbit config browser-kit install` for a repository with a `package.json` or HTML
-    /// file. Without it, init asks at a terminal and otherwise only says how.
+    /// Install the headless browser kit without asking, if there is a web UI
     #[arg(long)]
     pub install_browser_kit: bool,
     /// Reconcile an already registered workspace after validating its binding
-    ///
-    /// Restore or reconcile the workspace identity. See the installed Orbit skill reference
-    /// `cli-flag-details.md` for details.
     #[arg(long)]
     pub force: bool,
     /// Apply a workspace preset file (TOML) shipped by a distribution
-    ///
-    /// Apply a validated preset of workspace settings. See the installed Orbit skill reference
-    /// `cli-flag-details.md` for details.
     #[arg(long, value_name = "FILE")]
     pub preset: Option<std::path::PathBuf>,
 }

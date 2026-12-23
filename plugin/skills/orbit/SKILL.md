@@ -90,6 +90,10 @@ Read `degraded` before interpreting an empty result. See [Attention](references/
 | Find the MCP tool or CLI command for a need | [`references/tool-surface-capability-map.md`](references/tool-surface-capability-map.md) |
 | Find an operations capability: delivery evidence, routines, decisions, experiments, fleet notices, host commands, distributed drain | [`references/tool-surface-capability-operations.md`](references/tool-surface-capability-operations.md) |
 | Look up CLI flag grants, projections, backfills, initialization and decision details | [`references/cli-flag-details.md`](references/cli-flag-details.md) |
+| Read what a CLI option does beyond its one help line: tasks, frictions, search, decisions, notices, experiments | [`references/cli-options-tasks.md`](references/cli-options-tasks.md) |
+| The same for runs, jobs, scripts, gc, residents, audit, logs, analytics, auto-tasks, routines, clock | [`references/cli-options-runs.md`](references/cli-options-runs.md) |
+| The same for init, update, config, workspace, host, migrate, doctor | [`references/cli-options-setup.md`](references/cli-options-setup.md) |
+| The same for plugins, tools, MCP and the dashboard | [`references/cli-options-services.md`](references/cli-options-services.md) |
 | Read command help details for rebind, readiness, retention and other commands | [`references/cli-command-help-details.md`](references/cli-command-help-details.md) |
 | Read the CLI form of lock reservations, automation explain, scorecards, CI failures, analytics, lock contention, run job and run ship, or plugins | [`references/cli-command-details.md`](references/cli-command-details.md) |
 | Read GitHub, resident or experiment tool details, model provenance, or operations with no tool | [`references/tool-surface-registry.md`](references/tool-surface-registry.md) |

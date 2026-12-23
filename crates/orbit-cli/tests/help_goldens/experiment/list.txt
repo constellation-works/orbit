@@ -3,13 +3,8 @@ List the workspace's experiments
 Usage: orbit experiment list [OPTIONS]
 
 Options:
-      --status <STATUS>
-          Only experiments in this status
-          
-          [possible values: draft, running, paused, concluded, abandoned]
-
-  -h, --help
-          Print help (see a summary with '-h')
+      --status <STATUS>  Only this status [values: draft, running, paused, concluded, abandoned]
+  -h, --help             Print help
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

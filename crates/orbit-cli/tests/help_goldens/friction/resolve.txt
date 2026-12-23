@@ -3,12 +3,10 @@ Mark a friction record as resolved
 Usage: orbit friction resolve [OPTIONS] <ID>
 
 Arguments:
-  <ID>
-          Friction ID: FR-NNNN, <workspace>:FYYYY-MM-NNN, or FYYYY-MM-NNN in this workspace
+  <ID>  Friction ID: FR-NNNN, <workspace>:FYYYY-MM-NNN, or FYYYY-MM-NNN in this workspace
 
 Options:
-  -h, --help
-          Print help (see a summary with '-h')
+  -h, --help  Print help
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

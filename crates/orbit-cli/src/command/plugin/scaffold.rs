@@ -9,11 +9,9 @@ use crate::command::{CommandOut, ExecuteCore, Payload};
 
 #[derive(Args)]
 pub struct PluginScaffoldArgs {
-    /// Namespace for the new plugin: it owns `<ns>.*` tools, `orbit <ns>`,
-    /// and `[plugins.<ns>]`
+    /// Plugin namespace: owns `<ns>.*` tools, `orbit <ns>` and `[plugins.<ns>]`
     pub namespace: String,
-    /// Source directory to create; the plugin goes in its `.orbit-plugin/`
-    /// (defaults to `./<namespace>`)
+    /// Source directory to create (default: `./<namespace>`)
     #[arg(long)]
     pub dir: Option<PathBuf>,
     /// Overwrite existing files

@@ -12,31 +12,18 @@ use crate::output::common::color::Domain;
 
 #[derive(Args)]
 pub struct PluginTestArgs {
-    /// Plugin source: a directory holding `.orbit-plugin/plugin.yaml`, or
-    /// that `.orbit-plugin` directory itself
+    /// Plugin source: a directory holding `.orbit-plugin/plugin.yaml`, or `.orbit-plugin` itself
     pub dir: PathBuf,
     /// Treat the source as a verified first-party checkout
-    ///
-    /// An `origin: orbit` manifest then runs as it would after a verified install.
     #[arg(long)]
     pub first_party: bool,
-    /// Grants to consent to for this run (comma-separated)
-    ///
-    /// Consent to grants for this test run. See the installed Orbit skill reference
-    /// `cli-flag-details.md` for details.
+    /// Run grants: fs, network, env_pass, orbit_tools, unsandboxed, agent_tools
     #[arg(long = "grant", value_delimiter = ',')]
     pub grants: Vec<String>,
     /// Run under the profile the manifest requests
-    ///
-    /// That includes an unconfined backend, write roots outside the run's temp
-    /// directory, `network: any`, and `env_pass`. Does not record a host grant.
     #[arg(long = "accept-requested")]
     pub accept_requested: bool,
     /// JSON file of fixture plugin keys over manifest defaults
-    ///
-    /// Caller `[plugins.<ns>]` settings are always excluded, even with --grant or
-    /// --accept-requested. Strings support {{workspace}} and {{plugin_root}}.
-    /// Does not record certification. There is no caller-config execution mode.
     #[arg(long, value_name = "FILE")]
     pub fixture_config: Option<PathBuf>,
     /// Run exactly one named conformance case

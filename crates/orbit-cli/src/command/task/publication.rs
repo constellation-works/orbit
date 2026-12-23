@@ -75,19 +75,19 @@ impl From<CliAttachmentPolicy> for AttachmentPolicyKind {
 
 #[derive(Args)]
 pub struct TaskPublicationPublishArgs {
-    /// Attachment exposure policy. `fail` is the safe default.
+    /// Attachment policy
     #[arg(long = "attachments", value_enum, default_value_t = CliAttachmentPolicy::Fail)]
     attachments: CliAttachmentPolicy,
-    /// Maximum bytes admitted for one included attachment.
+    /// Byte limit for one attachment
     #[arg(long, default_value_t = DEFAULT_MAX_FILE_BYTES)]
     max_file_bytes: u64,
-    /// Maximum total bytes admitted for included attachments.
+    /// Byte limit for all attachments
     #[arg(long, default_value_t = DEFAULT_MAX_TOTAL_BYTES)]
     max_total_bytes: u64,
     /// Additional attachment path glob to reject (repeatable).
     #[arg(long = "deny-pattern")]
     deny_patterns: Vec<String>,
-    /// Deliberately permit `include` when no sensitivity scanner is configured.
+    /// Permit `include` without a configured sensitivity scanner
     #[arg(long, requires = "attachments")]
     allow_unscanned_attachments: bool,
 }
@@ -207,7 +207,7 @@ struct PublicationConsumerArgs {
     /// Dedicated publication repository URL.
     #[arg(long, value_name = "URL")]
     remote: String,
-    /// Ordinary publication branch (short name or refs/heads/*).
+    /// Publication branch: short name or refs/heads/*
     #[arg(long, default_value = DEFAULT_PUBLICATION_BRANCH)]
     branch: String,
     /// Inspect or restore this exact commit instead of the current branch tip.
@@ -250,7 +250,7 @@ impl ExecuteCore for TaskPublicationInspectArgs {
 pub struct TaskPublicationRestoreArgs {
     #[command(flatten)]
     publication: PublicationConsumerArgs,
-    /// Permit an idempotent retry only when every colliding bundle is byte-identical.
+    /// Permit a retry when every colliding bundle is byte-identical
     #[arg(long)]
     allow_identical_retry: bool,
     /// Confirm deliberate mutation of the destination canonical task store.

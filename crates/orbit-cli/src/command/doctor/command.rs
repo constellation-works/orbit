@@ -22,7 +22,7 @@ pub struct DoctorCommand {
     #[command(subcommand)]
     pub command: Option<DoctorSubcommand>,
 
-    /// Scan every database page with SQLite quick_check; default checks only read the header and schema.
+    /// Scan every database page with SQLite quick_check, not only header and schema
     #[arg(long)]
     pub deep: bool,
 
@@ -30,7 +30,7 @@ pub struct DoctorCommand {
     #[arg(long)]
     pub problems: bool,
 
-    /// Print one check with its complete message and remediation (exact CHECK name)
+    /// Print one check's full message and remediation, by its exact CHECK name
     #[arg(long, value_name = "NAME", conflicts_with_all = ["problems", "doctor_repairs", "confirm"])]
     pub check: Option<String>,
 
@@ -38,9 +38,6 @@ pub struct DoctorCommand {
     pub repairs: DoctorRepairFlags,
 
     /// Confirm a destructive repair
-    ///
-    /// Required by --fix-orphan-task-stores, which deletes partition
-    /// directories and their task bundles.
     #[arg(long)]
     pub confirm: bool,
 }
@@ -66,17 +63,15 @@ impl DoctorCommand {
 #[derive(Args, Default, PartialEq, Eq)]
 #[group(id = "doctor_repairs", multiple = true)]
 pub struct DoctorRepairFlags {
-    /// Clear dead holder records under the lock, preserving lock files, before diagnosing the workspace.
+    /// Clear dead lock-holder records first; lock files stay
     #[arg(long)]
     pub fix_stale_locks: bool,
 
-    /// Release only task reservations whose owner/task state is conclusively inactive.
+    /// Release task reservations whose owner or task is clearly inactive
     #[arg(long)]
     pub fix_stale_task_locks: bool,
 
-    /// Restrict writable Orbit state directories to owner-only access (Unix only)
-    ///
-    /// Excludes run worktrees, Cargo target trees, and child symlinks.
+    /// Restrict writable Orbit state directories to owner-only
     #[arg(long)]
     pub fix_state_directory_permissions: bool,
 
@@ -84,42 +79,23 @@ pub struct DoctorRepairFlags {
     #[arg(long)]
     pub remove_graph: bool,
 
-    /// Retire deprecated skills, jobs, activities, auto-tasks and routines Orbit wrote
-    ///
-    /// Locally modified ones are preserved, not deleted.
+    /// Retire deprecated skills, jobs and definitions that Orbit wrote
     #[arg(long)]
     pub fix_stale_artifacts: bool,
 
     /// Delete orphaned task-store partitions (requires --confirm)
-    ///
-    /// Deletes empty unclaimed task-store partitions, and populated partitions whose bound
-    /// checkout is absent beneath a populated, readable immediate parent directory (including
-    /// their task bundles). Unowned or unreachable populated partitions (including empty, missing,
-    /// or unreadable checkout parents) are never touched. Requires --confirm.
     #[arg(long)]
     pub fix_orphan_task_stores: bool,
 
     /// Delete this workspace's unused state-routine attempt pins
-    ///
-    /// Deletes this Orbit root and workspace's own pins that no consumer or
-    /// live run still names. Legacy shared pins, other roots' and workspaces'
-    /// pins, in-use pins and unrecognized refs are kept and reported. Refuses,
-    /// deleting nothing, while the lock it shares with sweeps and other
-    /// cleanups is busy.
     #[arg(long)]
     pub fix_automation_pins: bool,
 
     /// Back up config.toml and remove retired, deprecated or unknown keys
-    ///
-    /// Preserves translated review settings. Refuses legacy after-landing
-    /// policies until manually migrated.
     #[arg(long)]
     pub fix_retired_config_keys: bool,
 
-    /// Restore missing review-task pull request references from follower handoffs
-    ///
-    /// Reads the owner's accepted follower handoffs and preserves claim and
-    /// landing state.
+    /// Restore missing pull request references from follower handoffs
     #[arg(long)]
     pub fix_missing_pr_refs: bool,
 }
