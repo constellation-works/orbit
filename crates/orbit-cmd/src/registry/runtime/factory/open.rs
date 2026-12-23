@@ -455,7 +455,7 @@ impl RegisteredRuntimeFactory {
                     && hint.is_none()
                     && canonical_path(&cwd.join(".orbit")) == canonical_path(&inputs.global_root)
             });
-            let mut roots = if let Some(inputs) = host_root {
+            let roots = if let Some(inputs) = host_root {
                 OrbitRuntimeRoots {
                     global_root: inputs.global_root.clone(),
                     shared_root: inputs.global_root.clone(),
@@ -473,13 +473,6 @@ impl RegisteredRuntimeFactory {
                 &roots.shared_root,
             )?;
             let selection = select_workspace_for_cwd_and_roots(&cwd, &roots, &inputs.registry)?;
-            if host_fallback && selection.is_none() {
-                // A plugin inspection without a registered checkout has no
-                // workspace pin file or workspace config to read. Keep every
-                // runtime path at the host root, including the local root.
-                roots.shared_root = roots.global_root.clone();
-                roots.local_root = roots.global_root.clone();
-            }
             let binding = selection
                 .as_ref()
                 .map(|selection| {
@@ -495,7 +488,11 @@ impl RegisteredRuntimeFactory {
                 .as_ref()
                 .and_then(|selection| replica_owner_for_checkout(&selection.checkout));
             let global_root = roots.global_root.clone();
-            let runtime = if access == OpenAccess::Observational {
+            // A host read without a registered checkout has no workspace pin
+            // file, config or layout to answer for: it opens host state only.
+            let runtime = if host_fallback && selection.is_none() {
+                Opening::initialize_host_read_only(env, &global_root)
+            } else if access == OpenAccess::Observational {
                 Opening::initialize_observational(env, roots, binding)
             } else if access == OpenAccess::Report {
                 Opening::initialize_report(env, roots, binding)

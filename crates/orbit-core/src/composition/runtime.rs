@@ -17,6 +17,7 @@ use super::Opening;
 use crate::app::workspace::validate_roots;
 use crate::bootstrap::global_defaults::global_defaults_are_current;
 use crate::bootstrap::init;
+use crate::bootstrap::installed_binary::verify_installed_binary_keeps_state;
 use crate::bootstrap::policy::seed_default_policies;
 use crate::bootstrap::task_migration::apply_configured_id_start;
 use crate::bootstrap::workspace_authority::{
@@ -50,6 +51,17 @@ const OLDER_STATE_DIRS: [&str; 8] = [
     "scoreboard",
     "worktrees",
 ];
+
+/// Whose workspace layout an open answers for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum LayoutScope {
+    /// The workspace under the shared root: an open that is not write-free
+    /// admits and applies its pending layout upgrades.
+    Workspace,
+    /// No workspace: a host read that selected no checkout names the global
+    /// root as its shared root, which layout upgrades are not meant for.
+    Host,
+}
 
 pub fn initialize(env: &Env) -> Result<Run, OrbitError> {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
@@ -218,6 +230,7 @@ pub(super) fn prepare(
     binding: Option<WorkspaceRuntimeBinding>,
     access: StateAccess,
     task_prefix: Option<&str>,
+    scope: LayoutScope,
 ) -> Result<Opening, OrbitError> {
     let global_root = &roots.global_root;
     let shared_root = &roots.shared_root;
@@ -238,17 +251,22 @@ pub(super) fn prepare(
         access
     };
     let write_free = access == StateAccess::WriteFree;
-    let authority = if write_free {
-        None
-    } else {
-        Some(admit_workspace_layout_authority(
+    let authority = match scope {
+        _ if write_free => None,
+        LayoutScope::Workspace => Some(admit_workspace_layout_authority(
             env,
             global_root,
             shared_root,
             super::store_opener(),
-        )?)
+        )?),
+        LayoutScope::Host => {
+            // The host store can still migrate on this open.
+            verify_installed_binary_keeps_state(env, global_root, None, super::store_opener())?;
+            None
+        }
     };
-    let layout_report = observe_or_upgrade_layout(shared_root, write_free)?;
+    let layout_report =
+        observe_or_upgrade_layout(shared_root, write_free || scope == LayoutScope::Host)?;
     // The admission recorded the authority before the layout changed and
     // fenced other first adoptions until now.
     drop(authority);
