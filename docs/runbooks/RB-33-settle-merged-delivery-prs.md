@@ -378,10 +378,22 @@ For **Mark done**, the first matching row applies:
 | Recorded state | Next step |
 | --- | --- |
 | The pull request merged, but the merge is not proven to be the accepted work: another branch, or commits nobody accepted | Inspect it with `orbit task reconcile-review inspect <task-id>`. The refusal does not offer to accept a shortfall, even when a criterion is unmet. |
+| The accepted work merged, and a post-deploy measurement is owed | Measure it. See [A post-deploy measurement is owed](#a-post-deploy-measurement-is-owed). |
 | The accepted work merged, and a criterion is unmet or partial | Recover the claim. The refusal names the criterion and the proof still missing. See [the next section](#when-an-unmet-criteria-hold-refuses-the-settlement). |
 | The accepted work merged, and nothing is owed | Run `orbit task settle-merged <task-id>`. |
 | The pull request has not merged, and the handoff still holds completion authority | Retry the landing with **Retry landing** on the owner, or `orbit task retry-handoff` with a reason and request key. See [Retry landing or recover the claim](../runbooks/RB-39-owner-landing.md#retry-landing-or-recover-the-claim). |
 | The pull request has not merged, and an operator revoked the authority | Recover the claim on this owner. A retry is refused once authority is revoked. See [After revoking a claimed handoff](#after-revoking-a-claimed-handoff). |
+
+#### A post-deploy measurement is owed
+
+The open claim refuses the record, so recover it before you record the result:
+
+1. Recover the claim with the command in the refusal. It returns the task to `review`.
+2. Measure on the deployed build.
+3. Record the result as a task comment. Its first line is `post-deploy: met <N>`, with the evidence below it.
+4. Close the task.
+
+When a criterion is also unmet or partial, or its report cannot be read, closing the task accepts that too. To follow it up instead, recover the claim with `--status blocked` or `--status backlog`. For an unreadable report, use `--status blocked`.
 
 #### Every other state
 

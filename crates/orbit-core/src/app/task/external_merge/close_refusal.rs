@@ -212,6 +212,7 @@ fn ended_handoff(
     };
     let owed = owed_criteria(&history);
     let hold = candidate::handed_off_criteria_hold(&history, task, handoff);
+    let unmeasured = measurement_hold(rt, &task.id, claim, &history);
     // The delivery decides first: accepting a shortfall completes the task,
     // which only a merge proven to be the accepted work may do.
     let next = match (merge, hold) {
@@ -226,6 +227,11 @@ fn ended_handoff(
              task reconcile-review inspect {}` before closing the task{owed}",
             task.id
         ),
+        // As in settlement, an owed measurement precedes the unmet report:
+        // no shortfall can be accepted while completion still refuses.
+        (Ok(Some(_)), _) if unmeasured.is_some() => {
+            format!("{}{owed}", unmeasured.unwrap_or_default())
+        }
         (Ok(Some(_)), Some(hold)) => format!("The task is {hold}{owed}"),
         (Ok(Some(_)), None) => format!(
             "Run `orbit task settle-merged {}` on this owner: it checks that merge and completes \
@@ -244,6 +250,62 @@ fn ended_handoff(
         ),
     };
     format!("{delivered}. {landing}. {next}")
+}
+
+/// Why `task_id` cannot complete yet for lack of a post-deploy measurement,
+/// or `None` when none is owed. The open `claim` refuses the record that
+/// releases it, so the claim is recovered to review before recording. A close
+/// after that never rereads the unmet report in `history`, so a shortfall it
+/// would accept is said here.
+fn measurement_hold(
+    rt: &Stored,
+    task_id: &str,
+    claim: &ClaimInspection,
+    history: &[TaskHistoryEntry],
+) -> Option<String> {
+    let outstanding = match task::outstanding_owed_criteria(rt, task_id, None) {
+        Ok(outstanding) => outstanding,
+        Err(error) => {
+            return Some(format!(
+                "The task is held because its owed measurements cannot be read: {error}"
+            ));
+        }
+    };
+    if outstanding.is_empty() {
+        return None;
+    }
+    let noun = if outstanding.len() == 1 {
+        "criterion"
+    } else {
+        "criteria"
+    };
+    let list =
+        |item: fn(&usize) -> String| outstanding.iter().map(item).collect::<Vec<_>>().join(", ");
+    Some(format!(
+        "The task is held: a post-deploy measurement is still needed for {noun} {}. Its open \
+         claim refuses that record, so first return the task to review with {}. Then measure, \
+         and record each result on this owner as a task comment whose first line is {}, with \
+         the evidence below it. {}",
+        list(ToString::to_string),
+        recover_command(claim, TaskStatus::Review),
+        list(|criterion| format!("`post-deploy: met {criterion}`")),
+        close_after_measurement(history),
+    ))
+}
+
+/// What closing the task does once its measurements are recorded.
+fn close_after_measurement(history: &[TaskHistoryEntry]) -> String {
+    match UnmetCriteriaReport::current_unmet(history) {
+        Ok(None) => "Then close the task".to_string(),
+        Ok(Some(_)) => "Closing the task after that also accepts the shortfall named here; to \
+                        follow it up instead, recover the claim with `--status blocked` or \
+                        `--status backlog`"
+            .to_string(),
+        Err(reason) => format!(
+            "Closing the task after that also accepts a report of unmet criteria that cannot be \
+             read ({reason}); to diagnose it instead, recover the claim with `--status blocked`"
+        ),
+    }
 }
 
 /// The proof each unmet or partial criterion still lacks, as the implementer
