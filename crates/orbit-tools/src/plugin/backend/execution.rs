@@ -642,10 +642,6 @@ impl PluginBackendSpec {
     }
 }
 
-/// A manifest problem discovered while building the call-time sandbox
-/// boundary — a template that cannot render, or a requested root that covers
-/// a path a plugin may never write — is the host's security boundary
-/// refusing the call, not malformed caller input.
 /// The text of a folder that filesystem rules are built from. Rules name paths
 /// as text and read `*` and `?` as wildcards, so a folder that text cannot name
 /// exactly, or whose own path holds a wildcard, is refused.
@@ -669,6 +665,10 @@ fn rule_folder(field: &str, what: &str, path: &Path) -> Result<String, PluginMan
     Ok(path.to_string_lossy().into_owned())
 }
 
+/// A manifest problem discovered while building the call-time sandbox
+/// boundary — a template that cannot render, or a requested root that covers
+/// a path a plugin may never write — is the host's security boundary
+/// refusing the call, not malformed caller input.
 fn plugin_refusal(error: PluginManifestError) -> OrbitError {
     OrbitError::PolicyDenied(error.to_string())
 }
