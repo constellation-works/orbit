@@ -70,9 +70,10 @@ After-landing review is carried out by the workspace's shipped
 landed base-branch deliveries into batches and mints one review task per batch
 at its threshold or maximum wait. When `review_crew` is set, each review task the
 consumer mints carries that crew; a pool first drops members whose executor
-cannot satisfy the task's `os:` tags or whose Muse model was verified refused on
-this host within the refusal window [ORB-25562], then draws one eligible member
-per mint, preferring one that implemented none of the batch's deliveries. Unset,
+cannot satisfy the task's `os:` tags or whose Muse or Antigravity model was
+verified refused on this host within the refusal window [ORB-25562], then draws
+one eligible member per mint, preferring one that implemented none of the batch's
+deliveries. Unset,
 the shipped template names no crew, so each minted task is unassigned and draws
 from the complexity pool for its complexity. Changing `review_crew` changes only
 future mints, never the

@@ -637,11 +637,11 @@ audit.
 it mints a claimed batch's review task, the evaluator runs the review-pool
 query: it first drops every `workflow.purpose_crews.review` member whose
 executor declares a `host_os` outside the definition's `os:` tags, then drops
-every remaining member whose Muse model this host's provider account was
-verified to refuse. When no eligible member remains, the claim stays as it is
-and the consumer records a stall whose `crew_hold` names the definition, the
-pool key, each OS-excluded crew with its executor and `host_os`, each
-model-refused crew with its model and when the refusal lapses, and the tags;
+every remaining member whose Muse or Antigravity model this host's provider
+account was verified to refuse. When no eligible member remains, the claim
+stays as it is and the consumer records a stall whose `crew_hold` names the
+definition, the pool key, each OS-excluded crew with its executor and `host_os`,
+each model-refused crew with its model and when the refusal lapses, and the tags;
 the tick reports `stalled: crew_os_ineligible` instead of an error —
 though a default `orbit clock tick` does not print it, because the default
 output filters out the `delivery` row; `orbit clock tick --json` or
