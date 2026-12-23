@@ -106,7 +106,8 @@ Read `degraded` before interpreting an empty result. See [Attention](references/
 | Read agent scorecards or CI failures by cause | [`references/tool-surface-scorecards.md`](references/tool-surface-scorecards.md) |
 | Post, read or close a fleet notice | [`references/tool-surface-notices.md`](references/tool-surface-notices.md) |
 | Read attention: scope, filters, envelope, cursor, waiting and fixed values | [`references/attention-reading.md`](references/attention-reading.md) |
-| Interpret one attention item kind: review waits, red CI, friction, runtime kinds | [`references/attention-kinds.md`](references/attention-kinds.md) |
+| Interpret one attention item kind: review waits, friction, runtime kinds | [`references/attention-kinds.md`](references/attention-kinds.md) |
+| Interpret one red CI attention item: failing runs, degradation and phases | [`references/attention-kinds-ci.md`](references/attention-kinds-ci.md) |
 | Interpret one host, fleet, resident, routine, standing-drain, held-task or provider-limit attention kind | [`references/attention-kinds-hosts.md`](references/attention-kinds-hosts.md) |
 | Act as a manager: file a mandate and use the operator CLI forms | [`references/manager-mandates.md`](references/manager-mandates.md) |
 | Act as a manager: set cadence, relay grants and directions | [`references/manager-cadence-relays.md`](references/manager-cadence-relays.md) |
