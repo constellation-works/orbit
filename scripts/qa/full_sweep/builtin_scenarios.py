@@ -393,8 +393,11 @@ updated_at: 2026-01-01T00:00:00Z
 
     def auto_task_show(evidence):
         body = parse_json(evidence, "auto-task show")
-        if body.get("name") != "qa-full-sweep" or body.get("enabled") is not False:
-            raise ValueError("manual full sweep registration is missing or enabled")
+        if body.get("name") != "qa-full-sweep":
+            raise ValueError(f"manual full sweep registration name is {body.get('name')!r}, "
+                             f"expected 'qa-full-sweep'")
+        if body.get("enabled") is not False:
+            raise ValueError(f"manual full sweep registration enabled={body.get('enabled')!r}, expected False")
 
     checked("auto-task-registration-mint",
             [orbit_bin, "--root", str(root), "--workspace", str(work), "auto-task", "show",
@@ -589,10 +592,15 @@ spec:
             if not isinstance(body, dict) or body.get("jsonrpc") != "2.0":
                 raise ValueError("MCP response is not a JSON-RPC 2.0 envelope")
             response_id = body.get("id")
-            if (type(response_id) is not int or response_id not in range(1, 6)
-                    or response_id in responses
-                    or ("result" in body) == ("error" in body)):
-                raise ValueError("MCP response has an invalid/duplicate id or result/error envelope")
+            if type(response_id) is not int:
+                raise ValueError(f"MCP response id {response_id!r} is not an integer")
+            if response_id not in range(1, 6):
+                raise ValueError(f"MCP response id {response_id} is not one of the requested ids 1..5")
+            if response_id in responses:
+                raise ValueError(f"MCP response id {response_id} duplicates an earlier response")
+            if ("result" in body) == ("error" in body):
+                raise ValueError(f"MCP response {response_id} must carry exactly one of result/error: "
+                                 f"has_result={'result' in body}, has_error={'error' in body}")
             responses[response_id] = body
         if set(responses) != set(range(1, 6)):
             raise ValueError("MCP did not respond to every request")
@@ -652,6 +660,8 @@ base = f"http://127.0.0.1:{port}"
 web = subprocess.Popen([orbit, "--root", root, "web", "serve", "--host", "127.0.0.1",
                         "--port", port, "--no-open"], stdin=subprocess.DEVNULL)
 answer = None
+last_error = None
+server_exit_status = None
 try:
     deadline = time.monotonic() + float(ready_seconds)
     while answer is None and web.poll() is None and time.monotonic() < deadline:
@@ -661,8 +671,10 @@ try:
             workspaces = json.loads(urllib.request.urlopen(base + "/api/workspaces", timeout=1).read())
             tasks = json.loads(urllib.request.urlopen(base + "/api/tasks", timeout=1).read())
             answer = {"health": health, "workspaces": workspaces, "tasks": tasks}
-        except (OSError, ValueError):
+        except (OSError, ValueError) as error:
+            last_error = f"{type(error).__name__}: {error}"
             time.sleep(.1)
+    server_exit_status = web.poll()
 finally:
     web.terminate()
     try:
@@ -671,6 +683,9 @@ finally:
         web.kill()
         web.wait(timeout=5)
 print("qa-dashboard-responses: " + json.dumps(answer), flush=True)
+if answer is None:
+    diagnostics = {"last_error": last_error, "server_exit_status": server_exit_status}
+    print("qa-dashboard-diagnostics: " + json.dumps(diagnostics), flush=True)
 raise SystemExit(0 if answer is not None else 1)
 """
 _DASHBOARD_READY_SECONDS = 20
@@ -734,7 +749,19 @@ def dashboard_api_boundary(orbit_bin, root, work, env, task_id, candidate_id, *,
                   if line.startswith("qa-dashboard-responses: ")]
         answer = json.loads(marked[-1].split(": ", 1)[1]) if marked else None
         if not isinstance(answer, dict):
-            raise ValueError("dashboard did not become ready")
+            diagnostics = {}
+            diag_lines = [line for line in evidence["stdout"].splitlines()
+                          if line.startswith("qa-dashboard-diagnostics: ")]
+            if diag_lines:
+                try:
+                    parsed = json.loads(diag_lines[-1].split(": ", 1)[1])
+                    if isinstance(parsed, dict):
+                        diagnostics = parsed
+                except (ValueError, json.JSONDecodeError):
+                    diagnostics = {}
+            raise ValueError("dashboard request round never succeeded: "
+                             f"last request error={diagnostics.get('last_error')!r}, "
+                             f"server exit status={diagnostics.get('server_exit_status')!r}")
         check_dashboard_answer(answer, Path(work).resolve(), task_id, env.get("HOME"))
     except (ValueError, json.JSONDecodeError) as error:
         failure = str(error)

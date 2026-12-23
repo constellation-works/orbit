@@ -77,8 +77,10 @@ def verify_retained_evidence(results):
                 raise ValueError("retained evidence manifest is empty")
             for item in files:
                 path = (directory / item["path"]).resolve()
-                if not path.is_relative_to(directory) or not path.is_file():
-                    raise ValueError(f"retained evidence is missing or escapes its directory: {path}")
+                if not path.is_relative_to(directory):
+                    raise ValueError(f"retained evidence escapes its directory: {path} is outside {directory}")
+                if not path.is_file():
+                    raise ValueError(f"retained evidence is missing: {path} is not a file under {directory}")
                 if hashlib.sha256(path.read_bytes()).hexdigest() != item["sha256"]:
                     raise ValueError(f"retained evidence hash mismatch: {path}")
         except (OSError, ValueError, KeyError, TypeError) as error:
