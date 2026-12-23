@@ -180,6 +180,12 @@ For ongoing selection and reconciliation, follow [Seeding policy](configuration-
   even on the same day, holds it again. A ledger row with no `attempted_at`
   time is compared by date, so a same-day task releases it.
 
+  A security gap found while validating a page is filed first as a
+  `security-review` task. Until its repair lands the page keeps only a true
+  general statement, never a claim that the protection is complete; that
+  document's outcome is `partial`, and the filed task is named in the ledger,
+  not on the page.
+
   A batch already accurate is a successful no-diff run with validated no-diff
   evidence.
 
