@@ -5757,6 +5757,11 @@ runpy.run_path(sys.argv[1], run_name='__main__')
 
     def remove_label_keeping(self, retained):
         """Remove the panel's label while other first-party files keep `retained`."""
+        # Start from the last committed base even when a previous subtest
+        # failed before its own reset: otherwise the uncommitted label
+        # removal would be committed here and cascade into every later case.
+        self.git("reset", "-q", "--hard", "HEAD")
+        self.git("clean", "-qfd")
         dashboard = self.root / "crates/orbit-web/assets/dashboard"
         for path in sorted(dashboard.rglob("*")):
             if path.is_file() and path != self.panel:
@@ -5829,11 +5834,12 @@ runpy.run_path(sys.argv[1], run_name='__main__')
         spec.loader.exec_module(module)
         id_continue_only = (
             "\u037a",
-            "\u309b", "\u309c",
+            "\u30fb", "\u309b", "\u309c",
             "\ufc5e", "\ufc5f", "\ufc60", "\ufc61", "\ufc62", "\ufc63",
             "\ufdfa", "\ufdfb",
             "\ufe70", "\ufe72", "\ufe74", "\ufe76", "\ufe78", "\ufe7a",
             "\ufe7c", "\ufe7e",
+            "\uff65",
         )
         for character in id_continue_only:
             with self.subTest(code_point=f"U+{ord(character):04X}"):
@@ -5995,6 +6001,7 @@ runpy.run_path(sys.argv[1], run_name='__main__')
             "controls . in / count",
             "℘in / count",
             "a・do / count",
+            "a\uff65do / count",
             "\\u{03b1}in / count",
             "$do / count",
             "αdo / count",
@@ -6005,9 +6012,11 @@ runpy.run_path(sys.argv[1], run_name='__main__')
                 result = self.remove_label_keeping({
                     "js/other.js": f'const ratio = {expression}; /* "{self.LABEL}" */\n',
                 })
-                self.assertNotEqual(result.returncode, 0, result.stdout)
-                self.assertIn(f'"{self.LABEL}"', result.stderr)
-                self.git("reset", "-q", "--hard", "HEAD")
+                try:
+                    self.assertNotEqual(result.returncode, 0, result.stdout)
+                    self.assertIn(f'"{self.LABEL}"', result.stderr)
+                finally:
+                    self.git("reset", "-q", "--hard", "HEAD")
 
     def test_division_after_parenthesized_expression_still_reports_comment(self):
         for source in (
