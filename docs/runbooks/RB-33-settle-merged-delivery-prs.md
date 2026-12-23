@@ -105,7 +105,8 @@ An unmet-criteria report lists the acceptance criteria a handoff did not fully m
 - Interrupted completions, authenticated replacements and [linked deliveries](#what-a-linked-task-needs-before-it-settles) read fresh check evidence. For other unclaimed tasks and rescued claims after recovery, a merge without recorded proof establishes only `merged`. It cannot establish `required_checks` or `base_ci`. Orbit observes the required checks on the head before requesting the native merge, but the `required_checks` proof only becomes durable after the forge returns the merge commit: `merge_delivery_pull_request` binds those observations to the returned merge commit and then persists them with a best-effort write. A retry after Orbit's own landing merged the PR but its post-merge read failed (a manual land or a sweep) reuses that persisted `required_checks` proof, but only when it names that exact PR, head and merge commit; proof from another head or merge never counts, and `base_ci` is never observed. When that post-merge persistence write failed or never ran (the process died or the store write failed), no durable proof exists, so a `required_checks`-owed partial stays held and the retry refuses. Each `merged`-owed partial, and each `required_checks`- or `bubblewrap_tests`-owed partial so proven, is recorded in `unmet_criteria_met_by_pipeline`. The task settles to `done` when none remain and no independent hold (such as post-deploy criteria) applies. A hold that only waits on that recorded proof is satisfiable by retrying, so don't approve it by hand.
 - When another criterion keeps the task held and post-deploy criteria are all met, the verified merge still records any `merged`-owed partial once per merge. It then refuses, naming only the remaining criteria.
 - For an unclaimed `review` task with no `unmet_criteria_held` on its current report, the operator's merge releases the unmet-criteria hold. The task's newest delivery run (single-task or multi-task) must never have carried completion authority. Unreadable history and post-deploy criteria still hold.
-- Stopped or revoked `handed_off` claim settlement observes no post-handoff evidence and records no criterion met. Any reported criterion (including `owed_to: "merged"`) or unreadable report refuses settlement.
+- A `handed_off` claim whose landing stopped, with completion authority intact, settles when the merge delivered the accepted work and proves every reported criterion. Orbit observes `merged`, and reads the merged head's checks when the report owes `required_checks` or `bubblewrap_tests`. A missing, skipped or failed check holds the task, and the refusal names it. If an operator approved that handoff, the approval accepts the shortfall instead. See [When an unmet-criteria hold refuses the settlement](#when-an-unmet-criteria-hold-refuses-the-settlement).
+- A `handed_off` claim whose authority was revoked observes no post-handoff evidence and records no criterion met. Any reported criterion (including `owed_to: "merged"`) or unreadable report refuses settlement.
 - Any remaining `unmet` criterion, `partial` without `owed_to`, `partial` owed to unobserved evidence (`base_ci`, or `required_checks` or `bubblewrap_tests` with no fresh or recorded proof bound to this merge), or unreadable newest report refuses settlement. The merged task stays in its current status.
 - Approving an unclaimed `review` task releases the hold. `--approve` is refused while a local run still lists the task, or while an execution claim still protects it. A revoked handoff does; see [After revoking a claimed handoff](#after-revoking-a-claimed-handoff). A `blocked` task cannot be approved.
 
@@ -127,7 +128,7 @@ Orbit settles nothing on `base_ci`, with or without the object. Read base CI on 
 An older report has no object. For such a report, `orbit task settle-merged <task-id>` refuses with `scope_missing`. The refusal lists the runs on the merge commit that a push to the landing branch or a manual start produced, each with its result, and names the next command:
 
 - For an unclaimed `review` task, accept the shortfall with `orbit task update <task-id> --approve`.
-- For a stopped or revoked handoff, accept it with the `orbit task recover-claim` command the refusal prints.
+- For a stopped or revoked handoff, accept it with the `orbit task recover-claim` command the refusal prints. A stopped handoff that an operator already approved needs no command: it settles with its shortfall.
 - For any other status, follow the route back to work that the refusal prints.
 
 If the runs do not show what the criterion asks for, leave the task open. When a workflow has no completed result, [start one for that commit](../development/hosted-ci.md#get-a-completed-result-for-a-chosen-agent-main-sha) and run `settle-merged` again. The clock's own pass records the hold but does not read base CI.
@@ -315,7 +316,7 @@ orbit task settle-merged <task-id>
 - For an unclaimed `review` task with no `unmet_criteria_held` on its current report, whose newest delivery run never carried `--complete`, your merge releases the unmet-criteria hold. Independent holds such as outstanding post-deploy criteria or unreadable task history still apply.
 - Where an unmet-criteria hold still applies, ordinary settlement discharges only `merged`-owed partials and `required_checks`- or `bubblewrap_tests`-owed partials with recorded proof bound to this merge. It leaves the task in its current status on any remaining criterion or unreadable report.
   - Examples: a prior authorized completion recorded `unmet_criteria_held`, the task is not in `review`, or a stopped or revoked `handed_off` claim protects it.
-  - Stopped or revoked claims observe no `merged`-owed partials and accept no recorded check proof.
+  - A stopped claim reads its evidence fresh from the merged head and accepts no recorded check proof. A revoked claim observes nothing.
 - Approving an unclaimed `review` task after reading the reasons completes it directly, with no further settlement step. A `blocked` task cannot be approved; move it back to work first.
 - A later handoff that reports every criterion met also releases the hold. A `handed_off` claim keeps the write lock, so follow its settlement refusal and recover it instead; see [After revoking a claimed handoff](#after-revoking-a-claimed-handoff).
 - Settle again only after the report clears or the named blocking state is resolved.
@@ -393,8 +394,8 @@ For **Mark done**, the first matching row applies:
 | --- | --- |
 | The pull request merged, but the merge is not proven to be the accepted work: another branch, or commits nobody accepted | Inspect it with `orbit task reconcile-review inspect <task-id>`. The refusal does not offer to accept a shortfall, even when a criterion is unmet. |
 | The accepted work merged, and a post-deploy measurement is owed | Measure it. See [A post-deploy measurement is owed](#a-post-deploy-measurement-is-owed). |
-| The accepted work merged, and a criterion is unmet or partial | Recover the claim. The refusal names the criterion and the proof still missing. See [the next section](#when-an-unmet-criteria-hold-refuses-the-settlement). |
-| The accepted work merged, and nothing is owed | Run `orbit task settle-merged <task-id>`. |
+| The accepted work merged, and a criterion is unmet or partial that settlement cannot prove and no standing operator approval covers | Recover the claim. The refusal names the criterion and the proof still missing. See [the next section](#when-an-unmet-criteria-hold-refuses-the-settlement). |
+| The accepted work merged, and nothing is owed, or settlement can still prove or accept what is | Run `orbit task settle-merged <task-id>`. If a check is missing or failed, its refusal names it. |
 | The pull request has not merged, and the handoff still holds completion authority | Retry the landing with **Retry landing** on the owner, or `orbit task retry-handoff` with a reason and request key. See [Retry landing or recover the claim](../runbooks/RB-39-owner-landing.md#retry-landing-or-recover-the-claim). |
 | The pull request has not merged, and an operator revoked the authority | Recover the claim on this owner. A retry is refused once authority is revoked. See [After revoking a claimed handoff](#after-revoking-a-claimed-handoff). |
 
@@ -426,9 +427,18 @@ After a handoff there is no run to stop, so do not stop the follower or its drai
 
 ### When an unmet-criteria hold refuses the settlement
 
-An unmet-criteria hold still refuses that settlement, and stopped or revoked `handed_off` claim settlement observes no post-handoff evidence and records no criterion met. While the newest report names any unmet or partial criterion (including one with `owed_to: "merged"`) or cannot be read, even the revoked handoff's exact merged pull request stays in `review`.
+Whether a report still holds a merged handoff depends on its completion authority.
 
-Recover the claim instead. With `--status done` it accepts the shortfall (or an unreadable report). `--status blocked` or `--status backlog` follows it up (or diagnoses an unreadable report).
+**The landing stopped, with authority intact.** `orbit task settle-merged <task-id>` or the owner's pass observes `merged`, `required_checks` and `bubblewrap_tests` when the report owes them, and settles once nothing remains. If the refusal names a missing, skipped or failed check, run or fix that check on the merged head where you can, then settle again. These still hold the task:
+
+- a criterion that is `unmet`, names no `owed_to` or owes `base_ci`, and a report that cannot be read, unless an operator approved the handoff;
+- a merge whose code differs from the accepted work;
+- an open operator decision, an outstanding post-deploy measurement, or a recorded completion hold;
+- a `completion.hold` rule that matches the accepted diff, even after an approval. Review the change, then complete the task with the `recover-claim` command in the refusal.
+
+**An operator revoked the authority.** Settlement observes no post-handoff evidence and records no criterion met. While the newest report names any unmet or partial criterion (including one with `owed_to: "merged"`) or cannot be read, even the exact merged pull request stays in `review`.
+
+When the hold cannot clear, recover the claim instead. With `--status done` it accepts the shortfall (or an unreadable report). `--status blocked` or `--status backlog` follows it up (or diagnoses an unreadable report).
 
 ```bash
 orbit task recover-claim <claim-id> --phase handed_off --status done

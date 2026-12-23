@@ -19,7 +19,7 @@ crate::scenario_table!(
 );
 
 /// The workspace base is the handoff's landing branch, as a follower's is.
-const LANDS_ON_BASE: &str =
+pub(super) const LANDS_ON_BASE: &str =
     "[workflow]\nbase_branch = \"release-landing\"\ndistributed_completion = \"done\"\n";
 
 /// Phrases that send the operator to stop work.
@@ -116,7 +116,7 @@ fn merge_outside(fx: &Fixture, handoff: &Handoff, authority: Authority, number: 
 
 /// [`merge_outside`], with a commit nobody accepted on top of the candidate
 /// when `extra_commit` is set.
-fn merge_outside_at(
+pub(super) fn merge_outside_at(
     fx: &Fixture,
     handoff: &Handoff,
     authority: Authority,
@@ -124,7 +124,7 @@ fn merge_outside_at(
     extra_commit: bool,
 ) {
     fx.merge(number, &handoff.task, "alice", LANDING);
-    if authority != Authority::Stopped {
+    if !authority.stopped() {
         return;
     }
     let mut head = accepted_task_handoff(fx.runtime.stored(), &handoff.claim_id)
@@ -448,7 +448,7 @@ fn closing_a_merged_handoff_offers_its_route_only_once_the_measurement_is_met() 
     }
 }
 
-fn owed_measurement() -> OwedCriterion {
+pub(super) fn owed_measurement() -> OwedCriterion {
     OwedCriterion {
         criterion: 1,
         host: "hm_owner".into(),

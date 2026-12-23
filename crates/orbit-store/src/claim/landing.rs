@@ -17,9 +17,9 @@ use orbit_types::plugin::is_full_commit_id;
 use orbit_types::task::{TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::handoff::*;
 use orbit_types::workflow::{
-    CriteriaSettlement, ObservedEvidence, PostDeployRecord, UNMET_CRITERIA_HELD_EVENT,
-    UNMET_CRITERIA_MET_BY_PIPELINE_EVENT, UnmetCriteriaReport, unmet_criteria_hold_comment,
-    unmet_criteria_hold_note,
+    CriteriaSettlement, MetByPipelineRecord, ObservedEvidence, PostDeployRecord,
+    UNMET_CRITERIA_HELD_EVENT, UNMET_CRITERIA_MET_BY_PIPELINE_EVENT, UnmetCriteriaReport,
+    unmet_criteria_hold_comment, unmet_criteria_hold_note,
 };
 
 use super::TaskCoordination;
@@ -52,6 +52,8 @@ pub(super) struct ExternalMerge<'a> {
     pub(super) merge_commit: &'a str,
     pub(super) note: &'a str,
     pub(super) verified_candidate_head: Option<&'a str>,
+    /// Post-handoff evidence the owner observed on this merge.
+    pub(super) observed: &'a [ObservedEvidence],
 }
 
 impl TaskCoordination {
@@ -515,11 +517,12 @@ impl TaskCoordination {
         // its own record.
         let CriteriaSettlement {
             hold: unmet, met, ..
-        } = self.owner_policy_unmet_hold(
-            auth,
-            history,
-            &ObservedEvidence::from_completion_evidence(evidence),
-        )?;
+        } = self.owner_policy_unmet_hold(auth, || {
+            UnmetCriteriaReport::settle(
+                history,
+                &ObservedEvidence::from_completion_evidence(evidence),
+            )
+        })?;
         params.status = (!owes && unmet.is_none()).then_some(TaskStatus::Done);
         params.status_note = Some(evidence.into());
         params.status_event = Some(LANDING_COMPLETED_EVENT.into());
@@ -550,22 +553,20 @@ impl TaskCoordination {
         }))
     }
 
-    /// Why a landing the owner's completion policy authorized must leave the
-    /// task in `review`: its current unmet-criteria report names a criterion
-    /// the `observed` evidence did not meet, or is unreadable. Nothing holds
-    /// under an operator's approval, and nothing is recorded met then.
+    /// Why a completion the owner's policy authorized must leave the task in
+    /// `review`, as `weigh` judges its current unmet-criteria report: the
+    /// report names a criterion the observed evidence did not meet, or is
+    /// unreadable. Nothing holds under an operator's approval, and nothing is
+    /// recorded met then.
     fn owner_policy_unmet_hold(
         &self,
         auth: &ClaimInvocation,
-        history: &[TaskHistoryEntry],
-        observed: &[ObservedEvidence],
+        weigh: impl FnOnce() -> CriteriaSettlement,
     ) -> Result<CriteriaSettlement, OrbitError> {
         let authorization =
             self.current_landing_authorization(&self.accepted_handoff(&auth.claim_id)?)?;
         Ok(match authorization.source {
-            HandoffAuthorizationSource::OwnerPolicy { .. } => {
-                UnmetCriteriaReport::settle(history, observed)
-            }
+            HandoffAuthorizationSource::OwnerPolicy { .. } => weigh(),
             HandoffAuthorizationSource::Operator | HandoffAuthorizationSource::Grant { .. } => {
                 CriteriaSettlement::default()
             }
@@ -574,11 +575,18 @@ impl TaskCoordination {
 
     /// Check a [`ClaimMutation::SettleExternalMerge`]: `pull_request`, merged
     /// into `base_branch`, is exactly the candidate pull request of the
-    /// claim's accepted handoff on its landing branch; an operator revoked
-    /// that handoff's completion authority; no owner landing job still
-    /// carries it and no merge intent is unresolved; and the task owes no
-    /// criterion after deploy. An unrevoked handoff is refused: approval or
-    /// the owner landing job completes it.
+    /// claim's accepted handoff on its landing branch; its landing stopped at
+    /// a verified head under authority that still stands, or an operator
+    /// revoked that authority; no owner landing job still carries it and no
+    /// merge intent is unresolved; and the task owes no criterion after
+    /// deploy. Any other unrevoked handoff is refused: approval or the owner
+    /// landing job completes it.
+    ///
+    /// The task's unmet-criteria report is weighed here, as `history` holds it
+    /// in this commit, against the evidence the owner observed. Standing
+    /// authority follows [`Self::complete_landing_attempt`]: an operator's
+    /// approval accepted the shortfall. Revoked authority observes nothing.
+    /// Returns the criteria the evidence met, to record with the settlement.
     pub(super) fn check_external_merge_settlement(
         &self,
         auth: &ClaimInvocation,
@@ -586,12 +594,13 @@ impl TaskCoordination {
         handoff_id: &str,
         merge: &ExternalMerge<'_>,
         history: &[TaskHistoryEntry],
-    ) -> Result<(), OrbitError> {
+    ) -> Result<Option<MetByPipelineRecord>, OrbitError> {
         let ExternalMerge {
             pull_request,
             base_branch,
             merge_commit,
             verified_candidate_head,
+            observed,
             ..
         } = *merge;
         if !auth.operator || state.claim.phase != ExecutionClaimPhase::HandedOff {
@@ -613,7 +622,13 @@ impl TaskCoordination {
                 ClaimRefusalKind::HandoffIdentityMismatch,
             ));
         }
-        if !self.handoff_authority_revoked(handoff_id)? {
+        let revoked = self.handoff_authority_revoked(handoff_id)?;
+        if revoked && !observed.is_empty() {
+            return Err(invalid(
+                "a handoff whose completion authority is revoked observes no post-handoff evidence",
+            ));
+        }
+        if !revoked {
             let stopped = self
                 .attempt_row(handoff_id)?
                 .map(|raw| decode::<LandingAttempt>(&raw.payload_json))
@@ -645,7 +660,17 @@ impl TaskCoordination {
         if PostDeployRecord::read(history)?.is_some_and(|record| !record.outstanding().is_empty()) {
             return Err(invalid("the task owes acceptance criteria after deploy"));
         }
-        Ok(())
+        let CriteriaSettlement { hold, met, .. } = if revoked {
+            UnmetCriteriaReport::settle_unmet(history, &[])
+        } else {
+            self.owner_policy_unmet_hold(auth, || {
+                UnmetCriteriaReport::settle_unmet(history, observed)
+            })?
+        };
+        match hold {
+            Some(hold) => Err(invalid(&hold)),
+            None => Ok(met),
+        }
     }
 
     /// Finish an externally merged stopped attempt under its existing authority.
