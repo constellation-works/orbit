@@ -134,6 +134,7 @@ Capability authorization is no longer deferred: Core's tool chokepoint authorize
 - [ORB-23052] — admitted only a peer whose uid matches the server uid on `orbit mcp listen`, refusing differing, missing, ambiguous or unreadable peer uids before any read.
 - [ORB-23279] — selected the default and operator MCP tool profiles for `orbit mcp serve`.
 - [ORB-23280] — consolidated MCP tool families behind action fields, including `orbit.task.artifact` action `get` and `orbit.friction` actions `add` and `update`.
+- [ORB-31590] — added the `anyOf` tag-enum branch to the friction tool schemas.
 - [ORB-20450] — added `ORBIT_ACTIVITY_MCP_TOOLSETS` to the documented Codex `env_vars` list.
 - [ORB-21171] — federated `orbit attention` across workspaces and hosts.
 - [ORB-26919] — attributed operator task writes by surface and caller.
