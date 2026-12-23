@@ -32,6 +32,7 @@
 //! launchd [ORB-13987].
 
 use orbit_common::OrbitError;
+use orbit_common::security::child_env::upsert_env;
 use orbit_common::security::redaction::redact_all;
 use orbit_exec::spawn_owned_supervised_cancellable;
 use serde_json::{Value, json};
@@ -453,10 +454,7 @@ fn apply_env_overrides(
     overrides: &BTreeMap<String, String>,
 ) {
     for (name, value) in overrides {
-        match environment.iter_mut().find(|(key, _)| key == name) {
-            Some(entry) => entry.1 = value.clone(),
-            None => environment.push((name.clone(), value.clone())),
-        }
+        upsert_env(environment, name, value.clone());
     }
 }
 

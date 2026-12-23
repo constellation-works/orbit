@@ -3,6 +3,7 @@
 //! previously created output; workers cannot write this host state.
 
 use orbit_common::OrbitError;
+use orbit_common::security::child_env::upsert_env;
 use orbit_common::security::release::sha256_hex;
 use orbit_exec::ValidationEnvironment;
 use std::path::{Path, PathBuf};
@@ -108,18 +109,10 @@ pub(in crate::executor::automation::vcs) fn bind_host_output(
     let (primary, source) = host_validation_source(process_env, checkout)?;
     let directory = host_validation_target(primary, &source)?;
     let value = directory.to_string_lossy().into_owned();
-    environment
-        .env
-        .retain(|(name, _)| !environment.build_output_env.contains(name));
     for name in &environment.build_output_env {
-        environment.env.push((name.clone(), value.clone()));
+        upsert_env(&mut environment.env, name, value.clone());
     }
-    environment
-        .env
-        .retain(|(name, _)| name != CARGO_INCREMENTAL);
-    environment
-        .env
-        .push((CARGO_INCREMENTAL.to_string(), "0".to_string()));
+    upsert_env(&mut environment.env, CARGO_INCREMENTAL, "0".to_string());
     environment.build_output_source = Some(source);
     environment.build_output_dir = Some(directory);
     Ok(())

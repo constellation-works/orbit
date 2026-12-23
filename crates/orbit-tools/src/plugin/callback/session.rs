@@ -1,3 +1,5 @@
+use orbit_common::security::child_env::upsert_env;
+
 use super::*;
 
 /// Informational namespace the backend already carries. Not the gate.

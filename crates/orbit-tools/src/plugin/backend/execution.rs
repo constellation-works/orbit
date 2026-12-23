@@ -1,5 +1,5 @@
 use orbit_common::env_vars;
-use orbit_common::security::child_env::allowlisted_child_env;
+use orbit_common::security::child_env::{allowlisted_child_env, env_pair, upsert_env};
 
 use super::*;
 use crate::{DeterministicStepPrograms, ToolCaller};
@@ -565,12 +565,8 @@ impl PluginBackendSpec {
         };
         let path_override = if let Some(program_dir) = program_dir {
             let mut path_dirs = vec![program_dir];
-            if let Some(existing) = env_pairs
-                .iter()
-                .find(|(key, _)| key == env_vars::PATH)
-                .map(|(_, value)| value.clone())
-            {
-                for dir in std::env::split_paths(&existing) {
+            if let Some(existing) = env_pair(&env_pairs, env_vars::PATH) {
+                for dir in std::env::split_paths(existing) {
                     if !dir.as_os_str().is_empty() && !path_dirs.contains(&dir) {
                         path_dirs.push(dir);
                     }
