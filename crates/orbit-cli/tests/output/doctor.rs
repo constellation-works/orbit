@@ -255,6 +255,19 @@ fn fix_has(en: &Value, needle: &str) {
     assert!(rem.is_some_and(|ms| ms.contains(needle)), "{en}: {needle}");
 }
 
+/// A record the stderr subscriber writes: `<timestamp> <LEVEL> <target>: <message>`.
+fn is_tracing_record(ln: &str) -> bool {
+    let mut words = ln.split_whitespace();
+    match (words.next(), words.next()) {
+        (Some(stamp), Some(level)) => {
+            stamp.starts_with(|ch: char| ch.is_ascii_digit())
+                && stamp.contains('T')
+                && matches!(level, "TRACE" | "DEBUG" | "INFO" | "WARN" | "ERROR")
+        }
+        _ => false,
+    }
+}
+
 fn combined(out: &Output) -> String {
     let (so, se) = (
         String::from_utf8_lossy(&out.stdout),
@@ -1629,10 +1642,36 @@ fn doctor_checks_executor_host_os_and_missing_cli() {
 fn doctor_prints_summary_count_orders_by_severity_and_filters_problems() {
     child_guard!(doctor_prints_summary_count_orders_by_severity_and_filters_problems);
     let is_summary = |ln: &str| ln.contains(" failure(s), ") && ln.ends_with(" warning(s).");
+    // An advisory lock warning from the stderr subscriber may precede the summary on a slow
+    // runner. The summary must still lead every line that is not a tracing record.
+    let summary_leads = |se: &str| {
+        se.lines()
+            .find(|ln| !is_tracing_record(ln))
+            .is_some_and(is_summary)
+    };
     let check_se = |out: &Output, label: &str| {
         let se = String::from_utf8_lossy(&out.stderr);
-        assert!(se.lines().next().is_some_and(is_summary), "{label}: {se}");
+        assert!(summary_leads(&se), "{label}: {se}");
     };
+    // The lock threshold has no override, so a child cannot be made to log the advisory
+    // warning. Inject its record in the subscriber's shape ahead of the summary instead.
+    let advisory = "2026-12-23T11:32:53.000000Z  WARN orbit.common.fs.file_lock: \
+        advisory file lock held past its threshold held_ms=3100 threshold_ms=3000";
+    let summary = "0 failure(s), 0 warning(s).";
+    assert!(
+        summary_leads(&format!("{advisory}\n{summary}\n")),
+        "advisory first"
+    );
+    assert!(summary_leads(&format!("{summary}\n")), "summary alone");
+    assert!(
+        !summary_leads(&format!("{advisory}\nWorkspace healthy.\n")),
+        "summary missing"
+    );
+    assert!(
+        !summary_leads(&format!("Fix: x\n{summary}\n")),
+        "summary not leading"
+    );
+    assert!(!summary_leads(""), "empty stderr");
     let check_plain = |out: &Output, label: &str| -> String {
         let so = utf8(out.stdout.clone());
         assert!(
