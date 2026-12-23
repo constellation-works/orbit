@@ -55,7 +55,7 @@
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_common::process::exponential_backoff_chrono;
-use orbit_engine::TaskAutomationUpdate;
+use orbit_engine::{ANTIGRAVITY_THIRD_PARTY_FAMILIES, TaskAutomationUpdate};
 use orbit_types::identity::Crew;
 use orbit_types::task::{Task, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::{
@@ -433,8 +433,10 @@ pub fn same_provider(left: Option<&str>, right: Option<&str>) -> bool {
 
 /// [ORB-14695] The configured crews a usage limit on `provider` excludes:
 /// every crew whose provider parses to the same one, or, when the limit names
-/// a model that some of them run, only those. `crews` are those of the
-/// failing account.
+/// a model that some of them run, only those. An Antigravity limit naming a
+/// third-party family covers the crews of every such family, since they share
+/// one quota, and never a Gemini crew. `crews` are those of the failing
+/// account.
 fn limit_crews<'a>(
     crews: impl Iterator<Item = &'a Crew>,
     provider: &str,
@@ -443,15 +445,28 @@ fn limit_crews<'a>(
     let crews = crews
         .filter(|crew| same_provider(Some(&crew.assignment.provider), Some(provider)))
         .collect::<Vec<_>>();
+    let running = |models: &[&str]| -> Vec<String> {
+        crews
+            .iter()
+            .filter(|crew| {
+                let model = crew.assignment.model.to_ascii_lowercase();
+                models.iter().any(|named| model.contains(named))
+            })
+            .map(|crew| crew.name.clone())
+            .collect()
+    };
+    let model = model.map(str::to_ascii_lowercase);
+    // An empty result here must not widen to the Gemini crews; the caller
+    // then excludes the run's crew.
+    if same_provider(Some(provider), Some(Provider::Antigravity.as_str()))
+        && model
+            .as_deref()
+            .is_some_and(|model| ANTIGRAVITY_THIRD_PARTY_FAMILIES.contains(&model))
+    {
+        return running(&ANTIGRAVITY_THIRD_PARTY_FAMILIES);
+    }
     let scoped = model
-        .map(str::to_ascii_lowercase)
-        .map(|model| {
-            crews
-                .iter()
-                .filter(|crew| crew.assignment.model.to_ascii_lowercase().contains(&model))
-                .map(|crew| crew.name.clone())
-                .collect::<Vec<_>>()
-        })
+        .map(|model| running(&[model.as_str()]))
         .unwrap_or_default();
     if scoped.is_empty() {
         crews.iter().map(|crew| crew.name.clone()).collect()

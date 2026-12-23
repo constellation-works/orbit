@@ -398,14 +398,15 @@ fn an_antigravity_error_result_on_exit_zero_is_a_usage_limit() {
 
 /// Antigravity's third-party quota leaves its Gemini models usable: the
 /// failure is scoped to the invoked family, and both families sharing the
-/// pool are recorded as exhausted. Its account quota names no model.
+/// pool are recorded as exhausted, whether or not the run named a model. Its
+/// account quota names no model.
 fn an_antigravity_third_party_quota_spares_gemini() {
     let third_party =
         |status: &str| antigravity_result_frame(status, ANTIGRAVITY_THIRD_PARTY_QUOTA);
     for (index, model, error, exit_code, scope, recorded) in [
         (
             0,
-            "claude-opus-5-5-high",
+            Some("claude-opus-5-5-high"),
             third_party("ERROR"),
             3,
             Some("claude"),
@@ -413,7 +414,7 @@ fn an_antigravity_third_party_quota_spares_gemini() {
         ),
         (
             1,
-            "gpt-oss-120b-medium",
+            Some("gpt-oss-120b-medium"),
             third_party("ERROR"),
             0,
             Some("gpt"),
@@ -421,7 +422,24 @@ fn an_antigravity_third_party_quota_spares_gemini() {
         ),
         (
             2,
-            "claude-opus-5-5-high",
+            Some("claude-opus-5-5-high"),
+            antigravity_result_frame("ERROR", ANTIGRAVITY_QUOTA),
+            3,
+            None,
+            vec![None],
+        ),
+        // No model override: the refusal still names the third-party pool.
+        (
+            3,
+            None,
+            third_party("ERROR"),
+            3,
+            Some("claude"),
+            vec![Some("claude"), Some("gpt")],
+        ),
+        (
+            4,
+            None,
             antigravity_result_frame("ERROR", ANTIGRAVITY_QUOTA),
             3,
             None,
@@ -433,7 +451,7 @@ fn an_antigravity_third_party_quota_spares_gemini() {
         let audit = tempfile::tempdir().unwrap();
         let host = CapacityHost::new(&fake.path, audit.path());
         let spec = AgentLoopSpec {
-            model: Some(model.into()),
+            model: model.map(str::to_string),
             ..agent_spec(Provider::Antigravity)
         };
         let before = Utc::now();
@@ -449,7 +467,7 @@ fn an_antigravity_third_party_quota_spares_gemini() {
         .unwrap();
         assert!(!outcome.success);
         let limit = typed_limit(outcome.message.as_deref(), "antigravity");
-        assert_eq!(limit.model.as_deref(), scope, "{model}");
+        assert_eq!(limit.model.as_deref(), scope, "{model:?}");
         let resets_at = limit.resets_at.expect("Antigravity said when it resets");
         if scope.is_some() {
             let reset = Duration::hours(130) + Duration::minutes(28) + Duration::seconds(28);
@@ -461,7 +479,7 @@ fn an_antigravity_third_party_quota_spares_gemini() {
         }
         let limits = host.limits.lock().unwrap().clone();
         let models: Vec<_> = limits.iter().map(|seen| seen.model.as_deref()).collect();
-        assert_eq!(models, recorded, "{model}");
+        assert_eq!(models, recorded, "{model:?}");
         assert!(
             limits
                 .iter()

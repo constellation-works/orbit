@@ -65,7 +65,8 @@ pub(super) fn structured_provider_limit(provider: Provider, stdout: &[u8]) -> Op
 
 /// The limit a provider's own `text` and control frames describe, read at
 /// `now` in the host's local time. `invoked_model` is the model the run asked
-/// for, which scopes a limit whose text names only a pool of models.
+/// for, if it named one, which scopes a limit whose text names only a pool of
+/// models.
 pub(super) fn reported_limit(
     provider: &str,
     text: &str,
@@ -76,7 +77,7 @@ pub(super) fn reported_limit(
     let local = chrono::Local::now().offset().fix();
     let mut limit = provider_usage_limit_details(text, now, local);
     if limit.model.is_none() && is_antigravity_third_party_quota(provider, text) {
-        limit.model = invoked_model.and_then(third_party_scope);
+        limit.model = third_party_scope(invoked_model);
     }
     if let Some((window, resets_at)) = claude_rate_limit(provider, stdout) {
         if limit.model.is_none() {
@@ -107,11 +108,20 @@ fn is_antigravity_third_party_quota(provider: &str, text: &str) -> bool {
 }
 
 /// The limit scope for a third-party quota refusal of `model`: its family,
-/// else the model itself. `None`, the whole account, for a Gemini model, which
-/// the third-party quota does not cover.
-fn third_party_scope(model: &str) -> Option<String> {
-    let model = model.trim().to_ascii_lowercase();
-    if model.is_empty() || model.contains("gemini") {
+/// else the model itself. A run that named no model still hit the third-party
+/// pool, so it takes a pool family, which [`record_limit`] extends to the rest.
+/// `None`, the whole account, for a Gemini model, which the third-party quota
+/// does not cover.
+fn third_party_scope(model: Option<&str>) -> Option<String> {
+    let Some(model) = model
+        .map(str::trim)
+        .filter(|model| !model.is_empty())
+        .map(str::to_ascii_lowercase)
+    else {
+        let [family, _] = ANTIGRAVITY_THIRD_PARTY_FAMILIES;
+        return Some(family.to_string());
+    };
+    if model.contains("gemini") {
         return None;
     }
     let family = ANTIGRAVITY_THIRD_PARTY_FAMILIES
