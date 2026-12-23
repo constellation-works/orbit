@@ -61,6 +61,42 @@ const DIAGNOSTIC_SURFACE: &str = "diagnostic_surface";
 /// Coverage reason: the group falls past the ranking's row limit.
 const ROW_LIMIT_CUT: &str = "row_limit";
 
+/// Coverage reason: a failed or denied event the capped incident scan did not
+/// read, so nothing classified it.
+const NOT_SCANNED: &str = "not_scanned";
+
+/// Coverage reason: the incident scan left some of the tool's events unread,
+/// and the ones it read do not settle why the tool would be left out.
+const TOOL_NOT_SCANNED: &str = "tool_not_scanned";
+
+/// Coverage reason: the tool has no callable calls.
+const NOT_CALLABLE: &str = "not_callable";
+
+/// Coverage reason: the tool has no unexpected failure to rank.
+const NO_UNEXPECTED_FAILURE: &str = "no_unexpected_failure";
+
+/// Coverage reason: the tool has no successful call to compare against.
+const NO_SUCCESS: &str = "no_success";
+
+/// Coverage reason: the tool has too few comparable calls to rank.
+const BELOW_MINIMUM_CALLS: &str = "below_minimum_calls";
+
+/// Coverage reason: a ranked tool's event that is not a comparable call.
+const OTHER_OUTCOME: &str = "other_outcome";
+
+/// Every reason the unexpected-failure rate coverage states, even at zero.
+const RATE_EXCLUSIONS: [&str; 9] = [
+    NO_TOOL_NAME,
+    DIAGNOSTIC_SURFACE,
+    NOT_CALLABLE,
+    NO_UNEXPECTED_FAILURE,
+    NO_SUCCESS,
+    BELOW_MINIMUM_CALLS,
+    OTHER_OUTCOME,
+    NOT_SCANNED,
+    TOOL_NOT_SCANNED,
+];
+
 struct AuditSummaryBundle {
     total: i64,
     sql_denied: i64,
@@ -390,8 +426,15 @@ fn build_audit_summary_bundle(summary: AuditSummary) -> AuditSummaryBundle {
     let sql_denied = policy.sql_denied;
     let v2_denials = policy.v2_denied;
 
+    // The incident scan is capped; the per-tool aggregates are not.
+    let unscanned_events = tool_aggs
+        .iter()
+        .map(|tool| records(tool.failures + tool.denials))
+        .sum::<u64>()
+        .saturating_sub(incidents.raw_failed_events);
     let (unexpected_by_tool, failures_coverage) =
         raw_failure_counts_by_tool(&incidents, FailureClass::Unexpected);
+    let failures_coverage = failures_coverage.partial_if(unscanned_events > 0);
     let mut failures_vec: Vec<_> = unexpected_by_tool
         .iter()
         .map(|(tool, count)| {
@@ -417,7 +460,11 @@ fn build_audit_summary_bundle(summary: AuditSummary) -> AuditSummaryBundle {
         })
         .collect();
 
-    let rate_coverage = unexpected_rate_coverage(&tool_aggs, &unexpected_by_tool);
+    let rate_coverage = unexpected_rate_coverage(
+        &tool_aggs,
+        &unexpected_by_tool,
+        &scanned_events_by_tool(&incidents),
+    );
     let mut rate_vec: Vec<_> = tool_aggs
         .iter()
         .filter_map(|t| {
@@ -513,7 +560,8 @@ fn build_audit_summary_bundle(summary: AuditSummary) -> AuditSummaryBundle {
                 "failed_event",
                 incidents.raw_failed_events,
                 incidents.raw_events_by_class.len() as u64,
-            ),
+            )
+            .excluding(NOT_SCANNED, unscanned_events),
         ),
         // A run whose failures fall in several classes counts in each.
         (
@@ -523,7 +571,8 @@ fn build_audit_summary_bundle(summary: AuditSummary) -> AuditSummaryBundle {
                 incidents.affected_run_count,
                 incidents.affected_runs_by_class.len() as u64,
             )
-            .overlapping(),
+            .overlapping()
+            .partial_if(unscanned_events > 0),
         ),
     ]);
 
@@ -622,40 +671,67 @@ fn unexpected_rate_exclusion(
     } else if is_failure_only_diagnostic_surface(&tool.tool_name) {
         Some(DIAGNOSTIC_SURFACE)
     } else if tool.mcp_total + tool.cli_total == 0 {
-        Some("not_callable")
+        Some(NOT_CALLABLE)
     } else if unexpected_failures == 0 {
-        Some("no_unexpected_failure")
+        Some(NO_UNEXPECTED_FAILURE)
     } else if tool.successes == 0 {
-        Some("no_success")
+        Some(NO_SUCCESS)
     } else if tool.successes + unexpected_failures < 5 {
-        Some("below_minimum_calls")
+        Some(BELOW_MINIMUM_CALLS)
     } else {
         None
     }
 }
 
+/// Failed and denied events the incident scan read, by the tool they name.
+fn scanned_events_by_tool(report: &FailureIncidentReport) -> BTreeMap<&str, u64> {
+    let mut counts = BTreeMap::new();
+    for tool in report
+        .incidents
+        .iter()
+        .flat_map(|incident| &incident.events)
+        .filter_map(|event| event.tool_name.as_deref())
+    {
+        *counts.entry(tool).or_insert(0) += 1;
+    }
+    counts
+}
+
 /// Every audit event of the window, placed under a ranked tool as a
-/// comparable call or left out: with its whole tool, or as a denial or an
-/// expected failure of a ranked tool.
+/// comparable call or left out: with its whole tool, or as another outcome of
+/// a ranked tool, or as one the incident scan did not read.
 fn unexpected_rate_coverage(
     tools: &[AuditToolAggregate],
     unexpected_by_tool: &BTreeMap<String, i64>,
+    scanned_by_tool: &BTreeMap<&str, u64>,
 ) -> FigureCoverage {
     let mut comparable = 0;
     let mut ranked = 0;
-    let mut excluded: BTreeMap<&str, u64> = BTreeMap::new();
+    let mut excluded = BTreeMap::from(RATE_EXCLUSIONS.map(|reason| (reason, 0)));
     for tool in tools {
         let unexpected = unexpected_by_tool
             .get(&tool.tool_name)
             .copied()
             .unwrap_or(0);
+        let unscanned = records(tool.failures + tool.denials).saturating_sub(
+            scanned_by_tool
+                .get(tool.tool_name.as_str())
+                .copied()
+                .unwrap_or(0),
+        );
         match unexpected_rate_exclusion(tool, unexpected) {
+            // An unread event could change either answer.
+            Some(NO_UNEXPECTED_FAILURE | BELOW_MINIMUM_CALLS) if unscanned > 0 => {
+                *excluded.entry(TOOL_NOT_SCANNED).or_default() += records(tool.total);
+            }
             Some(reason) => *excluded.entry(reason).or_default() += records(tool.total),
             None => {
                 let calls = tool.successes + unexpected;
                 ranked += 1;
                 comparable += records(calls);
-                *excluded.entry("other_outcome").or_default() += records(tool.total - calls);
+                *excluded.entry(NOT_SCANNED).or_default() += unscanned;
+                *excluded.entry(OTHER_OUTCOME).or_default() +=
+                    records(tool.total - calls).saturating_sub(unscanned);
             }
         }
     }

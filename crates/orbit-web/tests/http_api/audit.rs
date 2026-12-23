@@ -9,6 +9,7 @@ use orbit_types::telemetry::incident::{FailureClass, FailureIncidentQuery};
 use orbit_types::workflow::JobRunState;
 use serde_json::json;
 
+use super::figure_coverage::assert_reconciles;
 use super::support::{Fixture, isolated, json_ok, walk_audit_pages};
 
 /// The feed's per-message cap, as documented on the dashboard API.
@@ -520,44 +521,75 @@ fn failure_incident_scan_coverage_reports_truncation_against_the_cap() {
     isolated(
         "audit::failure_incident_scan_coverage_reports_truncation_against_the_cap",
         || {
+            const BULK: &str = "orbit.workflow.run.list";
+            const OLD: &str = "orbit.task.show";
             let fixture = Fixture::new();
-            orbit_core::app::audit::record_audit_event(
-                fixture.runtime.stored(),
-                &row(
-                    "scan-0",
-                    Some("orbit.workflow.run.list"),
-                    AuditEventStatus::Failure,
-                ),
-            )
-            .unwrap();
+            let record = |id: String, tool, status| {
+                orbit_core::app::audit::record_audit_event(
+                    fixture.runtime.stored(),
+                    &row(&id, Some(tool), status),
+                )
+                .unwrap();
+            };
+            // The scan reads newest first, so these two failures are the ones
+            // it drops once the cap's worth of later rows lands.
+            record("old-only".into(), OLD, AuditEventStatus::Failure);
+            record("scan-0".into(), BULK, AuditEventStatus::Failure);
+            for index in 0..5 {
+                record(format!("old-ok-{index}"), OLD, AuditEventStatus::Success);
+                record(format!("bulk-ok-{index}"), BULK, AuditEventStatus::Success);
+            }
             let server = fixture.server(false);
             let complete =
                 json_ok(server.get("/api/audit/summary?since=1h&workspace=ws_http_fixture"));
             let cap = complete["failure_incidents_scan_limit"].as_u64().unwrap();
             assert!(cap > 0);
             assert_eq!(complete["failure_incidents_truncated"], false);
-            assert_eq!(complete["failed_events"], 1);
+            assert_eq!(complete["failed_events"], 2);
+            // Every known reason is stated, at zero when nothing matches it.
+            let mut excluded = json!({
+                "below_minimum_calls": 0,
+                "diagnostic_surface": 0,
+                "no_success": 0,
+                "no_tool_name": 0,
+                "no_unexpected_failure": 0,
+                "not_callable": 0,
+                "not_scanned": 0,
+                "other_outcome": 0,
+                "tool_not_scanned": 0,
+            });
+            let coverage = &complete["coverage"];
+            assert_eq!(coverage["failure_rate_by_tool"]["excluded"], excluded);
+            for key in ["failures_by_tool", "affected_runs_by_class"] {
+                assert_eq!(coverage[key].get("partial"), None, "{key}");
+            }
 
             // Exceed the advertised production cap, without pinning its value
             // or adding a test-only query path. Use another summary window to
             // avoid the first response's memoized bundle.
             for index in 1..=cap {
-                orbit_core::app::audit::record_audit_event(
-                    fixture.runtime.stored(),
-                    &row(
-                        &format!("scan-{index}"),
-                        Some("orbit.workflow.run.list"),
-                        AuditEventStatus::Failure,
-                    ),
-                )
-                .unwrap();
+                record(format!("scan-{index}"), BULK, AuditEventStatus::Failure);
             }
             let partial =
                 json_ok(server.get("/api/audit/summary?since=24h&workspace=ws_http_fixture"));
             assert_eq!(partial["failure_incidents_truncated"], true);
             assert_eq!(partial["failure_incidents_scan_limit"], cap);
-            assert_eq!(partial["events"], cap + 1, "SQL total remains uncapped");
+            assert_eq!(partial["events"], cap + 12, "SQL total remains uncapped");
             assert_eq!(partial["failed_events"], cap);
+
+            // Unread events are reported as unread: not as another outcome, and
+            // not as a tool without an unexpected failure.
+            let coverage = &partial["coverage"];
+            excluded["not_scanned"] = json!(1);
+            excluded["tool_not_scanned"] = json!(6);
+            assert_eq!(coverage["failure_rate_by_tool"]["excluded"], excluded);
+            assert_reconciles(&coverage["failure_rate_by_tool"], 1);
+            let classes = &coverage["failed_events_by_class"];
+            assert_eq!(classes["excluded"], json!({"not_scanned": 2}));
+            assert_eq!(classes["population"], cap + 2);
+            for key in ["failures_by_tool", "affected_runs_by_class"] {
+                assert_eq!(coverage[key]["partial"], true, "{key}");
+            }
         },
     );
 }

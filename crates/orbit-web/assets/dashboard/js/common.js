@@ -1332,6 +1332,8 @@ const COVERAGE_REASONS = {
   no_success: "from tools with no successful call",
   below_minimum_calls: "from tools with under 5 comparable calls",
   other_outcome: "denied or failed as expected",
+  not_scanned: "not read by the capped incident scan",
+  tool_not_scanned: "from tools with failed or denied events the capped incident scan did not read",
   no_path: "naming no path",
   no_run: "without a run",
   large_footprint: "over the file cap",
