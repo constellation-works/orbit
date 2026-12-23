@@ -546,7 +546,11 @@ pub(crate) fn item_qualifies_for_rights(item: &AttentionItem, rights: &[Resident
             has(ResidentRight::Dispatch)
                 && item.detail.get("hold").and_then(Value::as_str) == Some("pilot_assessment_stale")
         }
-        AttentionKind::ClaimStale => has(ResidentRight::Recover),
+        // A claim whose run is alive offers inspection, not recovery.
+        AttentionKind::ClaimStale => {
+            has(ResidentRight::Recover)
+                && item.detail.get("run_alive").and_then(Value::as_bool) != Some(true)
+        }
         AttentionKind::DecisionOpen => {
             has(ResidentRight::AnswerTriage)
                 && item.detail.get("gate").and_then(Value::as_str) == Some("block_triage")
