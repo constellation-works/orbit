@@ -9,9 +9,10 @@ use std::path::Path;
 
 use crate::adapter::command::ToolEntryPoint::Mcp;
 use crate::adapter::command::{
-    ensure_tool_agent_facing_with_context, execute_tool_command_dispatch_with_session_context,
-    execute_tool_command_with_session_context, run_tool_dry_run_with_session_context,
-    stamp_plugin_call_binding, stamp_registered_tool_denial_liveness,
+    ensure_tool_agent_facing_with_context, execute_named_repository_read,
+    execute_tool_command_dispatch_with_session_context, execute_tool_command_with_session_context,
+    run_tool_dry_run_with_session_context, stamp_plugin_call_binding,
+    stamp_registered_tool_denial_liveness,
 };
 use crate::app::resident;
 use crate::app::run::{ensure_run_not_terminal, plugin_call_binding};
@@ -47,6 +48,15 @@ impl ToolInvocationPort for Run {
             model_override,
             session_context,
         )
+    }
+
+    fn run_named_repository_read(
+        &self,
+        name: &str,
+        input: Value,
+        session_context: orbit_types::tool::ToolSessionContext,
+    ) -> Result<Value, OrbitError> {
+        execute_named_repository_read(self, name, input, session_context)
     }
 
     fn run_tool_with_context(

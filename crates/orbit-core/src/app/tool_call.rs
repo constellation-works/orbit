@@ -93,6 +93,16 @@ pub(crate) trait ToolInvocationPort {
         session_context: ToolSessionContext,
     ) -> Result<Value, OrbitError>;
 
+    /// [`Self::run_tool_command_with_session`] for a host-credentialed read
+    /// whose input names the repository it reads, made of a workspace the use
+    /// case opened itself.
+    fn run_named_repository_read(
+        &self,
+        name: &str,
+        input: Value,
+        session_context: ToolSessionContext,
+    ) -> Result<Value, OrbitError>;
+
     /// A registered tool run with `tool_context`, under the default
     /// capability enforcement.
     fn run_tool_with_context(
