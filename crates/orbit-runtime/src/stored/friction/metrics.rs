@@ -25,14 +25,12 @@ pub struct CompletedTasks {
 }
 
 impl CompletedTasks {
-    fn coverage(&self) -> FigureCoverage {
-        FigureCoverage::new(
-            "completed_task",
-            self.by_family.values().sum(),
-            self.by_family.len() as u64,
-        )
-        .excluding("no_implementer", self.no_implementer)
-        .excluding("no_completion_date", self.no_completion_date)
+    /// `listed` is the family rows the figure lists, so a family with no
+    /// completed task is a group too.
+    fn coverage(&self, listed: u64) -> FigureCoverage {
+        FigureCoverage::new("completed_task", self.by_family.values().sum(), listed)
+            .excluding("no_implementer", self.no_implementer)
+            .excluding("no_completion_date", self.no_completion_date)
     }
 
     /// Add another workspace's completed tasks.
@@ -141,6 +139,8 @@ pub fn render_stats(counts: FrictionCounts, completed: Option<&CompletedTasks>) 
         families.extend(tasks_done.keys().cloned());
     }
     families.extend(known_family_keys());
+    // One row per family, so every listed row is a group.
+    let listed = families.len() as u64;
 
     let mut by_family = serde_json::Map::new();
     for family in &families {
@@ -163,7 +163,7 @@ pub fn render_stats(counts: FrictionCounts, completed: Option<&CompletedTasks>) 
         "by_family": FigureCoverage::new(
             "friction",
             frictions_by_family.values().sum(),
-            frictions_by_family.len() as u64,
+            listed,
         )
         .excluding("no_model", no_model),
         "by_tag": FigureCoverage::new(
@@ -178,7 +178,7 @@ pub fn render_stats(counts: FrictionCounts, completed: Option<&CompletedTasks>) 
         .overlapping(),
     });
     if let Some(completed) = completed {
-        coverage["tasks_done"] = json!(completed.coverage());
+        coverage["tasks_done"] = json!(completed.coverage(listed));
     }
 
     json!({
