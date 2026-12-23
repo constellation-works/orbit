@@ -27,6 +27,12 @@ SCRIPTS = Path(__file__).resolve().parent
 SCRIPTS_ROOT = SCRIPTS.parent
 SCRIPT_GROUPS = sorted(path.name for path in SCRIPTS_ROOT.iterdir() if path.is_dir())
 
+# Fixture trees are built in the system temp directory, never in the checkout.
+# docs/standards/check.sh walks the whole repository while this suite runs beside it;
+# a tree built under .orbit/tmp was removed mid-walk and failed that check. Resolved, so
+# paths compare with the resolved checkout where the temp directory is a symlink (macOS).
+FIXTURE_PARENT = Path(tempfile.gettempdir()).resolve()
+
 
 def script_path(name):
     """Return a script's path relative to `scripts/`."""
@@ -104,9 +110,7 @@ def bash32_reads(source):
 
 class GuardrailTests(unittest.TestCase):
     def setUp(self):
-        scratch = SCRIPTS.parents[1] / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        self.temporary = tempfile.TemporaryDirectory(prefix="ci-fast-guards-", dir=scratch)
+        self.temporary = tempfile.TemporaryDirectory(prefix="ci-fast-guards-", dir=FIXTURE_PARENT)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         self.guard_calls = self.root / "guard-calls"
@@ -120,7 +124,7 @@ class GuardrailTests(unittest.TestCase):
         self.log = self.root / "cargo.log"
         self.metadata = self.root / "metadata.json"
         self.env = dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}",
-                        GIT_CEILING_DIRECTORIES=str(scratch),
+                        GIT_CEILING_DIRECTORIES=str(FIXTURE_PARENT),
                         GUARD_TEST_LOG=str(self.log), GUARD_TEST_METADATA=str(self.metadata),
                         GUARD_TEST_BIN=str(self.bin / "fixture-test-bin"),
                         GUARD_TEST_CALLS=str(self.guard_calls), GUARD_TEST_COUNTS=str(self.guard_counts))
@@ -429,6 +433,12 @@ exec {shlex.quote(sys.executable)} "$@"
 ''')
         self.write_executable(self.bin / "budget", '#!/bin/sh\nshift\nexec "$@"\n')
         self.init_ci_git()
+
+    def test_fixture_trees_are_built_outside_the_checkout(self):
+        """docs/standards/check.sh walks the checkout while this suite runs beside it."""
+        checkout = SCRIPTS.parents[1]
+        self.assertFalse(FIXTURE_PARENT.is_relative_to(checkout), FIXTURE_PARENT)
+        self.assertFalse(self.root.resolve().is_relative_to(checkout), self.root)
 
     def test_selected_yaml_prerequisite_stops_before_cargo_and_guards(self):
         """Missing PyYAML must refuse before work, not skip mandatory fixtures."""
@@ -1536,6 +1546,10 @@ sys.exit(3)
         shutil.copy2(SCRIPTS.parents[1] / "RELEASING.md", self.root / "RELEASING.md")
         shutil.copy2(SCRIPTS_ROOT / "codeql-rust-local.sh", self.scripts / "codeql-rust-local.sh")
         shutil.copy2(SCRIPTS.parents[1] / "Makefile", self.root)
+        # check.sh's source_style.py lists the checkout's .rs files with git. The
+        # fixture is its own repository, as a checkout is; outside the real checkout
+        # there is no enclosing repository for it to find.
+        self.git("init", "-q")
         standard = standards / "STD-01-cli-surface/STD-01.md"
         original = standard.read_bytes()
         commands = (("make", "ci-guards"),
@@ -3358,9 +3372,7 @@ class DocLinkGuardrailTests(unittest.TestCase):
     """Exercise the checker through its executable boundary in real Git repos."""
 
     def setUp(self):
-        scratch = SCRIPTS.parents[1] / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        self.temporary = tempfile.TemporaryDirectory(prefix="doc-link-fixture-", dir=scratch)
+        self.temporary = tempfile.TemporaryDirectory(prefix="doc-link-fixture-", dir=FIXTURE_PARENT)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         self.env = dict(os.environ)
@@ -3554,9 +3566,7 @@ class DocLinkGuardrailTests(unittest.TestCase):
 
 class WorkflowActionPinGuardrailTests(unittest.TestCase):
     def setUp(self):
-        scratch = SCRIPTS.parents[1] / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        self.temporary = tempfile.TemporaryDirectory(prefix="workflow-pins-", dir=scratch)
+        self.temporary = tempfile.TemporaryDirectory(prefix="workflow-pins-", dir=FIXTURE_PARENT)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         self.scripts = self.root / "scripts"
@@ -4262,9 +4272,7 @@ class OrphanModuleTests(unittest.TestCase):
     """Run the public orphan guard against disposable Rust source trees."""
 
     def setUp(self):
-        scratch = SCRIPTS.parents[1] / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        self.temporary = tempfile.TemporaryDirectory(prefix="orphan-guard-", dir=scratch)
+        self.temporary = tempfile.TemporaryDirectory(prefix="orphan-guard-", dir=FIXTURE_PARENT)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         make_script_groups(self.root / "scripts")
@@ -4834,9 +4842,7 @@ class OrphanModuleTests(unittest.TestCase):
 
 class ScriptFailClosedTests(unittest.TestCase):
     def setUp(self):
-        scratch = SCRIPTS.parents[1] / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        temporary = tempfile.TemporaryDirectory(prefix="script-fail-closed-", dir=scratch)
+        temporary = tempfile.TemporaryDirectory(prefix="script-fail-closed-", dir=FIXTURE_PARENT)
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         make_script_groups(self.root / "scripts")
@@ -5161,9 +5167,7 @@ class StabilityCheckTests(unittest.TestCase):
     """Drive scripts/architecture/check-stability.sh against recorded `cargo metadata`."""
 
     def setUp(self):
-        scratch = SCRIPTS.parents[1] / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        self.temporary = tempfile.TemporaryDirectory(prefix="stability-", dir=scratch)
+        self.temporary = tempfile.TemporaryDirectory(prefix="stability-", dir=FIXTURE_PARENT)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         make_script_groups(self.root / "scripts")
@@ -5227,9 +5231,7 @@ class DoctestFenceGuardTests(unittest.TestCase):
     """Script boundary for runnable fences in line and block doc comments."""
 
     def setUp(self):
-        scratch = SCRIPTS.parents[1] / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        self.temporary = tempfile.TemporaryDirectory(prefix="doctest-fences-", dir=scratch)
+        self.temporary = tempfile.TemporaryDirectory(prefix="doctest-fences-", dir=FIXTURE_PARENT)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         guard = self.root / "scripts" / "docs/check-doctest-fences.sh"
@@ -5405,9 +5407,7 @@ class PythonPreflightTests(unittest.TestCase):
     """Drive scripts/ci/require-python.sh and the make gates with a stub python3."""
 
     def setUp(self):
-        scratch = SCRIPTS.parents[1] / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        self.temporary = tempfile.TemporaryDirectory(prefix="python-preflight-", dir=scratch)
+        self.temporary = tempfile.TemporaryDirectory(prefix="python-preflight-", dir=FIXTURE_PARENT)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         self.bin = self.root / "bin"
@@ -5505,9 +5505,7 @@ class RemovedDashboardLabelTests(unittest.TestCase):
     DOC = "docs/design/user-interface/1_overview.md"
 
     def setUp(self):
-        scratch = SCRIPTS.parents[1] / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        self.temporary = tempfile.TemporaryDirectory(prefix="removed-labels-", dir=scratch)
+        self.temporary = tempfile.TemporaryDirectory(prefix="removed-labels-", dir=FIXTURE_PARENT)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         scripts = self.root / "scripts"
@@ -6156,9 +6154,7 @@ class RemovedCodeIdentifierTests(unittest.TestCase):
     DOC = "docs/design/orbit-core/1_overview.md"
 
     def setUp(self):
-        scratch = SCRIPTS.parents[1] / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        self.temporary = tempfile.TemporaryDirectory(prefix="removed-identifiers-", dir=scratch)
+        self.temporary = tempfile.TemporaryDirectory(prefix="removed-identifiers-", dir=FIXTURE_PARENT)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         scripts = self.root / "scripts"
@@ -6833,9 +6829,7 @@ class ReleaseAndSmokeScriptRegressionTests(unittest.TestCase):
     """Regress release-check, sync-plugin-skills stderr, and smoke-npm-install hygiene."""
 
     def setUp(self):
-        scratch = SCRIPTS.parents[1] / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        self.temporary = tempfile.TemporaryDirectory(prefix="release-smoke-reg-", dir=scratch)
+        self.temporary = tempfile.TemporaryDirectory(prefix="release-smoke-reg-", dir=FIXTURE_PARENT)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
 
