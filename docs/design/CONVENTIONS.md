@@ -46,7 +46,11 @@ cp -r docs/design/_templates/full docs/design/<feature>
 mv docs/design/<feature>/specs/_mechanism.md docs/design/<feature>/specs/<mechanism>.md
 ```
 
-Delete `3_vision.md`, `specs/` or `references/` when the feature has no use for them — but a feature whose direction is not yet settled should keep its vision.
+Delete `3_vision.md`, `specs/` or `references/` when the feature has no use for them — but a feature whose direction is not yet settled should keep its vision. Replace `DS-nn` in the overview with the next free id.
+
+### Design ids
+
+Every design's entry doc carries a permanent `id`, `DS-nn` ([STD-06@8](../standards/STD-06-design-docs-and-feature-tracking/STD-06.md) §R18). Ids are given once, in the order designs begin: a new design takes the number after the highest ever given, which is the last row of the [id view of the feature board](./FEATURES.md#by-id) unless that design has since been deleted. An id is never changed or reused, including when the design is archived or deleted. It has two digits, or more without a leading zero once past `DS-99`. The folder keeps its slug, and the id stays out of the path. `DS-00` belongs to the project design alone.
 
 ### The project design
 
@@ -57,7 +61,7 @@ Delete `3_vision.md`, `specs/` or `references/` when the feature has no use for 
 - It holds the lessons: one file each under `references/lessons/`, summarized in `2_design.md`.
 - Its `1_overview.md` maps every feature folder once. A change that adds, archives or renames a feature folder updates that map in the same pull request.
 
-Feature designs are to carry ids `DS-01` onward in the order they began. Those ids are not assigned yet.
+Feature designs carry ids `DS-01` onward, in the order they began.
 
 The [`_templates/`](./_templates/) files carry the required frontmatter and section skeletons. They are the canonical copy source — the sections below describe only the *rules*, and point at the template they instantiate instead of repeating the boilerplate.
 
@@ -67,6 +71,7 @@ The [`_templates/`](./_templates/) files carry the required frontmatter and sect
 
 Every numbered design doc starts with the YAML frontmatter carried by the [`_templates/`](./_templates/) `N_*.md` files — copy it and fill the placeholders. The fields:
 
+- `id` (entry doc only) is the design's permanent `DS-nn` number (§1, Design ids).
 - `title` mirrors the H1 verbatim.
 - `owner` is the accountable agent family, not a committer list or full model string.
 - `created_date` is the document's creation date in `YYYY-MM-DD` form; use its first introducing commit date when known.
@@ -86,7 +91,7 @@ Every numbered design doc starts with the YAML frontmatter carried by the [`_tem
 
 `paths` and the `related_*` fields are optional; add them only when they help.
 
-The generated feature board in [`docs/design/FEATURES.md`](./FEATURES.md) reads `title`, `owner`, `stage` and `next` from each Git-visible active feature's `1_overview.md` and groups features by `stage`; archived folders keep the entry doc they were archived with. `scripts/docs/generate-doc-indexes.sh` derives a missing title from the document and defaults a missing owner. It fails when a Git-visible active feature folder has no `1_overview.md`, or when a `1_overview.md` that Git sees has a `stage` that is missing or unknown (§11 lists the checks and the Git-visibility rule that scopes them); it does not otherwise validate a design-frontmatter schema. Run `make docs-index` and `scripts/docs/generate-doc-indexes.sh --check` after changing board inputs. The other fields are descriptive metadata that the board does not query. When using `related_artifacts`, follow the reference forms below as a writing convention, not an enforced schema. Decisions are addressed by their titles and links, not artifact IDs, so they do not need artifact references.
+The generated feature board in [`docs/design/FEATURES.md`](./FEATURES.md) reads `title`, `owner`, `stage` and `next` from each Git-visible active feature's `1_overview.md` and groups features by `stage`; archived folders keep the entry doc they were archived with. It then lists every design, active and archived, in `id` order. `scripts/docs/generate-doc-indexes.sh` derives a missing title from the document and defaults a missing owner. It fails when a Git-visible active feature folder has no `1_overview.md`, when a `1_overview.md` that Git sees has a `stage` that is missing or unknown, or when a design id or the project design folder breaks §R18 (§11 lists the checks and the Git-visibility rule that scopes them); it does not otherwise validate a design-frontmatter schema. Run `make docs-index` and `scripts/docs/generate-doc-indexes.sh --check` after changing board inputs. The other fields are descriptive metadata that the board does not query. When using `related_artifacts`, follow the reference forms below as a writing convention, not an enforced schema. Decisions are addressed by their titles and links, not artifact IDs, so they do not need artifact references.
 
 ---
 
@@ -235,6 +240,8 @@ Two kinds of rule apply. The generator gate is mechanical. Everything else is re
 - a folder directly under `docs/design/`, other than `_templates/` and `_archived/`, that Git sees has no `1_overview.md` (STD-06@8 §R2). This is the discovery rule. A folder Git does not see is local-only and exempt: every file in it is Git-ignored, or it holds no file. The generator skips it, so it needs no overview and never reaches the board. A Git-visible folder whose `1_overview.md` is Git-ignored but present passes this check, and the stage check below skips it.
 - a `1_overview.md` that Git sees (tracked, or untracked and not ignored) has a `stage` that is missing or not one of `idea`, `designing`, `building`, `shipped` or `parked` (STD-06@8 §R5). This overview stage check is separate from the discovery rule above. It runs only on overviews Git sees, so Git-ignored overviews skip it.
 - an `_archived/` folder has no top-level Markdown file.
+- an entry doc Git sees, active or archived, has an `id` that is missing, malformed or already held by another design (STD-06@8 §R18). An archived folder's entry doc is its `1_overview.md`, else its `1_scope.md`.
+- a design folder other than `0-orbit/` has a name starting `0-` or carries `DS-00`, or `0-orbit/` carries another id or has no Git-visible `3_vision.md` (STD-06@8 §R2, §R18).
 - `docs/design/FEATURES.md` or `docs/INDEX.md` is stale against what the generator renders (STD-06@8 §R9).
 - `git ls-files` fails under `docs/`, so Git's view of the docs tree is unknown. The generator then exits before it renders or writes either file, in write mode and in `--check` mode alike.
 
@@ -242,6 +249,7 @@ The generator checks nothing else about feature folders. A missing `next` or `ow
 
 **Review-only rules.** No gate checks these. Reviewers check them when a change touches them:
 
+- ids following the order designs began, and no id changed or reused (§1; STD-06@8 §R18);
 - the rest of the scaffold: `2_design.md` and `4_decisions.md` in every feature folder, no top-level file beyond the four numbered files, and no `README.md`, roadmap, changelog or tutorial (§1; STD-06@8 §R2, §R3);
 - frontmatter fields and their values (§2; STD-06@8 §R4), and `next` (§2; STD-06@8 §R6);
 - `stage` and `next` changing in the same change that moves the feature, and body text that does not contradict `stage` (§2; STD-06@8 §R7, §R8);

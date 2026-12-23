@@ -1,8 +1,9 @@
 ---
 title: Signal Acknowledgement — Overview
+id: DS-66
 owner: claude
 created_date: 2026-11-23
-updated_date: 2026-12-19
+updated_date: 2026-12-23
 last_validated: 2026-11-24
 status: Deprecated
 feature: signal-acknowledgement

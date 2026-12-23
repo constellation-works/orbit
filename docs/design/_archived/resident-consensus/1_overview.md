@@ -1,5 +1,6 @@
 ---
 title: Resident Consensus — Overview
+id: DS-78
 owner: claude
 created_date: 2026-12-05
 updated_date: 2026-12-23

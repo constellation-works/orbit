@@ -1,5 +1,6 @@
 ---
 title: Routines — Overview
+id: DS-12
 owner: claude
 created_date: 2026-07-03
 updated_date: 2026-12-23

@@ -2,6 +2,7 @@
 summary: "MCP Session Context — Overview"
 type: design
 title: "MCP Session Context — Overview"
+id: DS-09
 owner: codex
 created_date: 2026-05-21
 updated_date: 2026-12-23

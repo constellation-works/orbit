@@ -2,9 +2,10 @@
 summary: "Activity / Job — Overview"
 type: design
 title: "Activity / Job — Overview"
+id: DS-01
 owner: codex
 created_date: 2026-04-21
-updated_date: 2026-12-09
+updated_date: 2026-12-23
 last_validated: 2026-12-09
 status: Draft
 stage: shipped

@@ -1,8 +1,9 @@
 ---
 title: Operations as Data — Overview
+id: DS-19
 owner: claude
 created_date: 2026-07-26
-updated_date: 2026-12-04
+updated_date: 2026-12-23
 last_validated: 2026-12-03
 status: Accepted
 stage: building
