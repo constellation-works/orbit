@@ -153,6 +153,45 @@ fn fixture() -> Fixture {
     fx
 }
 
+/// `fixture` with the repository reached through a symlink, so the
+/// runtime's repo root is spelled via the link while the script paths it
+/// loads resolve physically.
+#[cfg(unix)]
+fn fixture_through_symlink() -> Fixture {
+    crate::scenarios::require_isolated_mutable_fixture(
+        "script_grant_request::fixture_through_symlink",
+    );
+    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let global = root.path().join("home/.orbit");
+    let repo = root.path().join("repo");
+    std::fs::create_dir_all(&global).unwrap();
+    std::fs::create_dir_all(repo.join(".orbit/resources/scripts")).unwrap();
+    std::fs::create_dir_all(repo.join("tools")).unwrap();
+    std::fs::write(
+        repo.join(".orbit/config.toml"),
+        "[decision_channel]\nenabled = true\n",
+    )
+    .unwrap();
+    std::fs::write(
+        repo.join("sweep.yaml"),
+        format!(
+            "schemaVersion: 2\nkind: Job\nmetadata:\n  name: sweep\nspec:\n  state: enabled\n  kind: workflow\n  steps:\n    - id: run\n      target: script:{SCRIPT}\n"
+        ),
+    )
+    .unwrap();
+    let link = root.path().join("repo-link");
+    std::os::unix::fs::symlink(&repo, &link).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &link.join(".orbit")).unwrap();
+    let fx = Fixture {
+        _root: root,
+        repo: link,
+        runtime,
+    };
+    fx.write_manifest("");
+    fx.write_entry("echo '{}'\n");
+    fx
+}
+
 fn agent_session() -> ToolSessionContext {
     ToolSessionContext {
         effective_capabilities: [McpCapability::Agent].into(),
@@ -316,6 +355,7 @@ fn script_grant_request_scenarios() {
     a_missing_grant_raises_one_request_and_a_repeat_refusal_reuses_it();
     a_human_answer_grants_the_reviewed_digest_and_the_step_passes_the_grant_gate();
     a_stale_grant_raises_a_request_with_both_digests_and_the_diff();
+    a_stale_grant_names_its_commit_through_a_symlinked_repo_root();
     an_answer_after_the_script_changed_is_refused_and_grants_nothing();
     an_insufficient_grant_raises_a_request_naming_requested_and_granted();
     a_requested_timeout_above_the_default_ceiling_is_granted_by_answer_and_dashboard();
@@ -557,6 +597,66 @@ fn a_stale_grant_raises_a_request_with_both_digests_and_the_diff() {
         payload.diff
     );
 }
+
+#[cfg(unix)]
+fn a_stale_grant_names_its_commit_through_a_symlinked_repo_root() {
+    let fx = fixture_through_symlink();
+    // The reproduction's precondition: the runtime spells the repo root
+    // through the link, while the entry it loads is resolved physically.
+    // Without the spelling difference this scenario proves nothing.
+    assert_eq!(
+        fx.runtime.base().paths().repo_root,
+        fx.repo,
+        "the runtime reached the repository through the symlink"
+    );
+    let git = |args: &[&str]| {
+        let output = crate::git_test_support::run(&fx.repo, args).unwrap();
+        assert!(output.success, "git {args:?}: {}", output.stderr);
+    };
+    git(&["init", "-q"]);
+    git(&["add", "tools"]);
+    git(&[
+        "-c",
+        "user.name=qa",
+        "-c",
+        "user.email=qa@example.com",
+        "commit",
+        "-qm",
+        "Add the report",
+    ]);
+    fx.runtime
+        .stored()
+        .grant_script(SCRIPT, &ScriptGrantOptions::default())
+        .unwrap();
+    fx.write_entry("echo '{\"changed\": true}'\n");
+    git(&[
+        "-c",
+        "user.name=qa",
+        "-c",
+        "user.email=qa@example.com",
+        "commit",
+        "-qam",
+        "Report a change",
+    ]);
+    let overview = orbit_core::app::run::script_grant_overview(&fx.runtime)
+        .unwrap()
+        .into_iter()
+        .find(|script| script.name == SCRIPT)
+        .unwrap();
+    assert_eq!(overview.state, "stale");
+    assert!(
+        overview
+            .stale_commit
+            .as_deref()
+            .is_some_and(|commit| commit.ends_with(" Report a change")),
+        "the overview names the commit that made the grant stale through a \
+         symlinked repo root: {:?}",
+        overview.stale_commit
+    );
+}
+
+#[cfg(not(unix))]
+fn a_stale_grant_names_its_commit_through_a_symlinked_repo_root() {}
 
 fn an_answer_after_the_script_changed_is_refused_and_grants_nothing() {
     let fx = fixture();
