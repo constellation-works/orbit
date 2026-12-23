@@ -2735,6 +2735,31 @@
           "no-diff-expected"
         ]
       }
+    },
+    {
+      "comments": [],
+      "digest": "f595f0aced782758a983bcd036ed9cb45fc3d825befda316c3424c94fddb8cca",
+      "revision": "fac0487c896a2270799aef8e4a770819bee39921",
+      "settings": {
+        "complexity": "hard",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "deliveries_landed": {
+            "branch": "__ORBIT_BASE_BRANCH__",
+            "coverage": "landed_code_review_v1",
+            "max_items": 20,
+            "max_wait_minutes": 360,
+            "retries": 1,
+            "threshold": 3
+          }
+        },
+        "tags": [
+          "delivery-code-review",
+          "no-diff-expected"
+        ]
+      }
     }
   ],
   "dependency-freshness": [

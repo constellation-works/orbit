@@ -21,6 +21,17 @@ template:
     `deliveries[]` entry lists its `commits` and the `task_ids` that landed them.
     File each confirmed finding with
     `orbit tool run orbit.task.add --input '{"title":"<title>","description":"<markdown>","acceptance_criteria":["<observable outcome>"],"complexity":"medium","tags":["delivery-code-review"],"context_files":["symbol:<evidence source path>#<name>:<kind>","file:<matching test path>"],"priority":"<low|medium|high|critical>","type":"bug","relations":[{"type":"spawned_from","target":"<this task ID>"},{"type":"regression_from","target":"<culprit task ID>","regression":{"nature":"<nature>","escape":"<escape>","severity":"<severity>","sites":["<defect site selector>"]}}],"workspace":"<current workspace path>","model":"<agent-family>"}'`.
+    A finding about security behaviour (redaction, authority, containment, a
+    sandbox or a grant, or what is accepted as published) is filed with the tags
+    `delivery-code-review` and `security-review`, before any pull request
+    describes the gap. A security gap is a protection the code does not fully
+    provide, or a guard that is missing or weaker than the docs or design say it
+    is. Search with `orbit.search` for an open task that already covers the gap;
+    file one only when none exists. Its `title` names the change to make, not
+    the gap, because the title becomes the pull request's title. The pull
+    request body carries the task's description, acceptance criteria and
+    execution summary by default, so name the change there and keep the gap's
+    evidence in `context_files` and a task comment.
     A defect in an unattributed neighbor commit, or one that predates the batch
     and was merely exposed by it, is filed without the `regression_from` relation
     and says so — never blame a bystander delivery. Name the culprit task and

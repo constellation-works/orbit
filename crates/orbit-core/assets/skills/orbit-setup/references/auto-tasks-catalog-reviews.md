@@ -157,6 +157,12 @@ For ongoing selection and reconciliation, follow [Seeding policy](configuration-
   review whose agent persists no execution summary leaves its batch owed.
   Hands-on QA of recent changes is `qa-sweep`; of the whole product at one
   commit, `qa-full-sweep`.
+
+  A security-behaviour finding is filed tagged `security-review` as well as
+  `delivery-code-review`, with a title that names the change, not the gap. The
+  pull request body carries the task's description, acceptance criteria and
+  execution summary by default, so the gap's evidence stays in `context_files`
+  and a task comment.
 - **`doc-duties`** (`low`) — daily. Validates a small batch of the
   least-recently-attempted workspace documentation against current behavior,
   correcting factual drift and broken links. Each run attaches a
