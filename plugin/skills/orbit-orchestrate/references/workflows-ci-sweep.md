@@ -112,10 +112,11 @@ is reported as the task's outcome with the reason named here:
   fail and a later run can prepare it.
 - Changes after preparation, rechecked under the task locks: `task_edited`,
   `material_changed` or `context_creation_changed` when the task was edited, its
-  material changed or its creation grant changed; `status_changed` when a durable
-  status transition landed; `execution_claim` when a live execution claim holds the
-  task; and `workflow_admission` when workflow admission started its work. The
-  assessment is not applied.
+  material changed or its creation grant changed. The assessment is not applied.
 
-None of these outcomes needs an operator step: automation writes no promotion for
-them, and the task keeps the state the earlier change left it in.
+A status change other than rejection, archive or promotion to backlog fails the
+sweep: admission refuses the stale pilot output (`invalid`) instead of settling
+the task as `superseded`.
+
+None of these superseded outcomes needs an operator step: automation writes no
+promotion for them, and the task keeps the state the earlier change left it in.
