@@ -1,7 +1,7 @@
 //! What the kit commands need from the host: tools on PATH, the guard that
 //! keeps them out of workers, and the child processes they run.
 
-use orbit_common::fs::path::{find_in_colon_path, is_executable_file};
+use orbit_common::fs::path::{find_in_colon_path, find_in_path};
 use orbit_common::process::{CapturedOutput, run_bounded_capped};
 use orbit_common::{Env, OrbitError};
 use std::path::PathBuf;
@@ -18,10 +18,7 @@ const PROBE_OUTPUT_LIMIT: usize = 8 * 1024 * 1024;
 
 /// The first executable `program` on this process's PATH.
 pub(super) fn find_on_path(env: &Env, program: &str) -> Option<PathBuf> {
-    let path = env.path()?;
-    std::env::split_paths(path)
-        .map(|dir| dir.join(program))
-        .find(|candidate| is_executable_file(candidate))
+    find_in_path(program, env.path()?)
 }
 
 /// The first executable `program` in a colon-separated PATH value.

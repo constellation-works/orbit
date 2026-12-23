@@ -27,6 +27,7 @@
 //! on `PATH` needs that tree named by an environment variable.
 
 use orbit_common::env_vars;
+use orbit_common::fs::path::find_in_colon_path;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -354,10 +355,9 @@ fn resolve_program(program: &str, environment: &[(String, String)]) -> Option<Pa
         return Path::new(program).canonicalize().ok();
     }
     let search_path = lookup(environment, env_vars::PATH)?;
-    std::env::split_paths(search_path).find_map(|dir| {
-        let candidate = dir.join(program);
-        candidate.is_file().then(|| candidate.canonicalize().ok())?
-    })
+    find_in_colon_path(program, search_path)?
+        .canonicalize()
+        .ok()
 }
 
 fn push_existing_dir(grants: &mut Vec<LandlockPathGrant>, path: &Path) {

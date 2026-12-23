@@ -1,3 +1,4 @@
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use crate::OrbitError;
@@ -31,6 +32,19 @@ pub fn is_executable_file(path: &Path) -> bool {
     {
         path.is_file()
     }
+}
+
+/// Find the first executable `program` in a PATH value, split into entries as
+/// the platform does ([`std::env::split_paths`]).
+///
+/// Each non-empty entry is joined with `program` and tested with
+/// [`is_executable_file`]. Empty entries are skipped, and no suffix is added
+/// to `program`.
+pub fn find_in_path(program: &str, path: &OsStr) -> Option<PathBuf> {
+    std::env::split_paths(path)
+        .filter(|entry| !entry.as_os_str().is_empty())
+        .map(|entry| entry.join(program))
+        .find(|candidate| is_executable_file(candidate))
 }
 
 /// Find the first executable `program` in a colon-separated PATH value.
