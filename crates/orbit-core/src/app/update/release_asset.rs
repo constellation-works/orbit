@@ -4,12 +4,14 @@ use chrono::NaiveDate;
 use orbit_common::OrbitError;
 use orbit_common::security::release::{
     RELEASE_CHECKSUMS_FILENAME, RELEASE_CHECKSUMS_SIGNATURE_FILENAME, TrustedReleaseKey,
-    checksum_for_asset, sha256_hex, verify_checksum_signature, verify_sha256_digest,
+    checksum_for_asset, sha256_hex, verify_checksum_signature, verify_release_version,
+    verify_sha256_digest,
 };
 
 use super::source::ReleaseSource;
 
-/// A release asset whose bytes match the signed checksum manifest.
+/// A release asset whose bytes match the signed checksum manifest of the
+/// requested release.
 #[derive(Debug)]
 pub struct AuthenticatedAsset {
     /// The verified bytes.
@@ -22,9 +24,10 @@ pub struct AuthenticatedAsset {
 
 /// Fetch `asset` as published with `version` and authenticate it.
 ///
-/// Nothing is used before the manifest signature verifies, and the asset is
-/// fetched only once the manifest lists it. `unlisted` rewords the error for a
-/// manifest entry that cannot be read, and no other failure.
+/// Nothing is used before the manifest signature verifies and the manifest names
+/// `version`, and the asset is fetched only once the manifest lists it.
+/// `unlisted` rewords the error for a manifest entry that cannot be read, and no
+/// other failure.
 pub fn fetch_release_asset(
     source: &dyn ReleaseSource,
     version: &str,
@@ -42,6 +45,7 @@ pub fn fetch_release_asset(
             "{RELEASE_CHECKSUMS_FILENAME} is not UTF-8: {error}"
         ))
     })?;
+    verify_release_version(manifest, version)?;
     let expected = checksum_for_asset(manifest, asset).map_err(unlisted)?;
 
     let bytes = source.fetch(version, asset)?;
