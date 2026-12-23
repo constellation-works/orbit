@@ -886,6 +886,15 @@ def hosted_evidence_self_test():
             except ValueError:
                 continue
             raise AssertionError(f"invalid hosted macOS evidence passed: {mutation!r}")
+        # Unchecked assertion shapes must stay ValueError and name both sides.
+        for observed in ([{}], [["workflow-current"]], ["workflow-current", "matching-revision", 1, "z"]):
+            try:
+                validate_hosted_macos_evidence({**hosted, "assertions": observed}, scenario, candidate, repo)
+            except ValueError as error:
+                if repr(observed) not in str(error) or repr(scenario["assertions"]) not in str(error):
+                    raise AssertionError(f"hosted assertion refusal does not name both sides: {error}")
+                continue
+            raise AssertionError(f"invalid hosted macOS assertions passed: {observed!r}")
         try:
             validate_hosted_macos_evidence(hosted, scenario,
                                            {**candidate, "status": [" M scripts/file"]}, repo)

@@ -34,6 +34,11 @@ NATIVE_SOURCE_PATHS = (
 )
 
 
+def _string_collection(value):
+    """True for a list, tuple or set whose members are all strings."""
+    return isinstance(value, (list, tuple, set)) and all(isinstance(item, str) for item in value)
+
+
 def validate_hosted_macos_evidence(body, scenario, candidate, repo, *, source_files=None):
     """Check a native certificate's content against candidate files.
 
@@ -59,7 +64,9 @@ def validate_hosted_macos_evidence(body, scenario, candidate, repo, *, source_fi
     if body.get("assertions") != scenario.get("assertions"):
         observed = body.get("assertions")
         expected = scenario.get("assertions")
-        if isinstance(observed, (list, tuple, set)) and isinstance(expected, (list, tuple, set)):
+        # Certificate JSON is unchecked: set() and sorted() need hashable, orderable
+        # strings, so any other shape takes the generic refusal below.
+        if _string_collection(observed) and _string_collection(expected):
             missing = sorted(set(expected) - set(observed))
             unexpected = sorted(set(observed) - set(expected))
             if missing and unexpected:
