@@ -351,10 +351,12 @@ fn redact_error_with(error: OrbitError, redact: fn(&str) -> String) -> OrbitErro
             task_id,
             path,
             reason,
+            payload_fault,
         } => OrbitError::TaskBundleCorrupt {
             task_id: redact(&task_id),
             path: redact(&path),
             reason: redact(&reason),
+            payload_fault,
         },
         OrbitError::FileLockTimeout(timeout) => {
             OrbitError::FileLockTimeout(redact_file_lock_timeout(*timeout, redact))

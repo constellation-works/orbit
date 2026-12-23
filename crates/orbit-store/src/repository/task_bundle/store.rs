@@ -21,10 +21,11 @@ use crate::Store;
 use crate::driver::file::task_bundle::{
     BundleWriteLedger, EnvelopeSettlement, ManifestBlobReadFailure, PENDING_WRITE_FILE_NAME,
     PendingWriteGuard, append_jsonl_rows, check_envelope_pending_write,
-    cleanup_partial_bundle_best_effort, is_unpublished_stub, publish_envelope,
-    read_artifact_manifest_at, read_bundle_at, read_bundle_lightweight_at, read_comments_at,
-    read_envelope_at, read_events_at, read_search_docs_at, read_verified_manifest_blob,
-    recover_pending_write, write_bundle_at, write_bundle_with_inline_artifacts_at,
+    cleanup_partial_bundle_best_effort, is_unpublished_stub, manifest_payload_fault_message,
+    publish_envelope, read_artifact_manifest_at, read_bundle_at, read_bundle_lightweight_at,
+    read_comments_at, read_envelope_at, read_events_at, read_search_docs_at,
+    read_verified_manifest_blob, recover_pending_write, write_bundle_at,
+    write_bundle_with_inline_artifacts_at,
 };
 use crate::driver::file::task_bundle::{bundle_lock_target, bundle_writer_holds};
 use crate::driver::file::yaml::write_yaml_durable_with;
@@ -464,25 +465,17 @@ impl TaskBundleStoreV2 {
             with_shared_file_lock(&bundle_lock_target(&bundle_dir), "task artifact v2", || {
                 refuse_interrupted_commit(&bundle_dir)?;
                 let artifact_dir = bundle_dir.join(TASK_ARTIFACTS_DIR_NAME);
-                let blob_path = artifact_dir.join(&file.blob);
-                let corrupt = |reason: String| OrbitError::TaskBundleCorrupt {
-                    task_id: task_id.to_string(),
-                    path: bundle_dir.to_string_lossy().into_owned(),
-                    reason: OrbitError::Store(reason).to_string(),
-                };
                 read_verified_manifest_blob(&artifact_dir, file).map_err(|failure| match failure {
-                    ManifestBlobReadFailure::Missing => corrupt(format!(
-                        "artifact manifest references missing file {}",
-                        blob_path.display()
-                    )),
-                    ManifestBlobReadFailure::SizeMismatch => corrupt(format!(
-                        "artifact manifest size mismatch for {}",
-                        blob_path.display()
-                    )),
-                    ManifestBlobReadFailure::DigestMismatch => corrupt(format!(
-                        "artifact manifest sha256 mismatch for {}",
-                        blob_path.display()
-                    )),
+                    ManifestBlobReadFailure::Payload(fault) => OrbitError::TaskBundleCorrupt {
+                        task_id: task_id.to_string(),
+                        path: bundle_dir.to_string_lossy().into_owned(),
+                        reason: OrbitError::Store(manifest_payload_fault_message(
+                            fault,
+                            &artifact_dir.join(&file.blob),
+                        ))
+                        .to_string(),
+                        payload_fault: Some(fault),
+                    },
                     ManifestBlobReadFailure::Error(error) => error.into(),
                 })
             })
