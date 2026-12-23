@@ -23,6 +23,8 @@
         "command/resident/tests/list.rs::filled_seat_without_a_mandate_row_renders_once_with_its_task",
         "command/tests/command.rs::reserved_names_cover_cli_commands_and_aliases",
         "entry/tests/discover.rs::decision_submit_cli_preserves_signed_raw_message",
+        "entry/tests/help_group.rs::every_long_help_page_groups_commands_under_short_headings",
+        "entry/tests/help_group.rs::fixture_plugin_groups_long_verb_lists_and_caps_root_plugins_heading",
         "entry/tests/help_row.rs::command_prose_has_no_hand_placed_line_breaks",
         "entry/tests/help_row.rs::every_command_help_paragraph_is_bounded",
         "entry/tests/help_row.rs::every_option_shares_one_line_with_its_text",

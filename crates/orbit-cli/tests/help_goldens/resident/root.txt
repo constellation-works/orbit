@@ -1,0 +1,25 @@
+Grant, relay to, control and inspect resident orchestrator mandates
+
+Usage: orbit resident [OPTIONS] <COMMAND>
+
+Operate:
+  grant       Widen or narrow a resident mandate's authority
+  relay       Relay a human's words to a resident, verbatim
+  control     Pause or resume a mandate or seat; stop, wake, take over or release a mandate
+  checkpoint  Append the live cycle's structured checkpoint
+
+Inspect:
+  list        List resident mandates and standing seats
+  show        Show a resident mandate or standing seat, with its authority and state
+  digest      Show resident state, escalations, vetoes and metrics
+  metrics     Report resident interventions, escalation load, reversals, recovery and usage
+
+Options:
+  -h, --help  Print help
+
+Global options (see 'orbit --help' for descriptions):
+  --root <ROOT>
+  --workspace <SELECTOR>
+  --format <MODE>
+  --json
+  --header

@@ -14,6 +14,7 @@ use clap::builder::PossibleValue;
 use clap::{Arg, Command};
 use std::fmt::Write as _;
 
+use super::group::builtin_subcommand_group_help;
 use super::{GROUP_GAP, MIN_EXPLANATION_WIDTH};
 use crate::output::common::wrap::{Overflow, display_width, wrap_hanging};
 
@@ -53,7 +54,7 @@ struct ValueList<'a> {
 /// the sink width, `0` when piped.
 pub(crate) fn install_option_rows(
     command: Command,
-    grouped: &[(&str, String, String)],
+    grouped: &[(String, String, String)],
     width: usize,
 ) -> Command {
     let path = command.get_name().to_string();
@@ -64,7 +65,7 @@ fn install_at(
     mut command: Command,
     path: &str,
     inherited: &[Arg],
-    grouped: &[(&str, String, String)],
+    grouped: &[(String, String, String)],
     width: usize,
 ) -> Command {
     // Clap copies global arguments down only when it builds the tree, which is
@@ -76,9 +77,10 @@ fn install_at(
         }
     }
     let sections = argument_sections(&command, &args, width);
-    let (template, prefix) = match grouped.iter().find(|(name, _, _)| *name == path) {
+    let (template, prefix) = match grouped.iter().find(|(name, _, _)| name == path) {
         Some((_, template, prefix)) => (template.clone(), prefix.clone()),
-        None => (default_template(&command), String::new()),
+        None => builtin_subcommand_group_help(&command, path, width)
+            .unwrap_or_else(|| (default_template(&command), String::new())),
     };
     let sections = match (prefix.is_empty(), sections.is_empty()) {
         (true, _) => sections,

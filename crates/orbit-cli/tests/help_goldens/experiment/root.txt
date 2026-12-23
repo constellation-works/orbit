@@ -2,21 +2,27 @@ Define, run and conclude experiments over agent treatments
 
 Usage: orbit experiment [OPTIONS] <COMMAND>
 
-Commands:
+Define:
   create    Define a new draft experiment
   update    Edit a draft experiment's definition
   clone     Copy an experiment's definition into a new draft
+
+Run:
   start     Start a draft experiment
   pause     Pause a running experiment
   resume    Resume a paused experiment
   reweight  Change arm weights or retire arms, opening a new segment
   assign    Force a task into an active arm of a running experiment (shadow or live)
+
+Inspect:
+  list      List the workspace's experiments
+  show      Show one experiment with its arms and event log
+  readout   Show an experiment's per-arm outcomes, intervals and verdict
+
+Close:
   conclude  Conclude an experiment with the chosen arm, or none
   abandon   Abandon an experiment without a conclusion
   delete    Delete a finished experiment that never applied a treatment
-  show      Show one experiment with its arms and event log
-  list      List the workspace's experiments
-  readout   Show an experiment's per-arm outcomes, intervals and verdict
 
 Options:
   -h, --help  Print help
