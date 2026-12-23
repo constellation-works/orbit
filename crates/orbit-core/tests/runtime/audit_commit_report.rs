@@ -250,6 +250,16 @@ fn read_only_call_makes_no_reservation() {
         Some("grok".into()),
     )
     .expect("a read-only call runs without a reservation");
+    // The reads `orbit attention` gives up at its deadline: one whose process
+    // then ends leaves nothing held. The probe answers with or without `gh`.
+    orbit_core::adapter::command::execute_tool_command(
+        &runtime,
+        "github.auth.status",
+        json!({}),
+        None,
+        Some("grok".into()),
+    )
+    .expect("a GitHub read runs without a reservation");
 
     let global_root = root.path().join("global");
     let global_call =
@@ -290,6 +300,76 @@ fn read_only_call_makes_no_reservation() {
         "{unknown}"
     );
     assert!(reservation_ids(&database).is_empty());
+}
+
+/// Reservations an older Orbit left for GitHub reads do not warn, while an
+/// ended call that may have changed something is listed beside them, and so
+/// is a read with a recorded step.
+fn doctor_counts_only_reservations_of_calls_that_may_change_something() {
+    use orbit_core::app::doctor::{WorkspaceDoctorStatus, doctor_report_probes};
+
+    let (_root, runtime, _repo_root, database) = test_runtime();
+    let reserve = |execution_id: &str, tool: &str| {
+        rusqlite::Connection::open(&database)
+            .expect("open audit database")
+            .execute(
+                "INSERT INTO audit_reservations
+                     (execution_id, created_at, tool_name, entry_point, role, pid, records_steps)
+                 VALUES (?1, '2026-01-01T00:00:00.000000Z', ?2, 'run', 'agent', 1, 1)",
+                [execution_id, tool],
+            )
+            .expect("insert a reservation");
+        mark_reservations_ended(&database);
+    };
+    let row = || {
+        doctor_report_probes()
+            .find(|probe| probe.name == "audit-reservations")
+            .expect("the doctor reports audit reservations")
+            .run(
+                &runtime,
+                &orbit_common::Env::capture(),
+                false,
+                &crate::attention_host_health::NoHost,
+            )
+            .remove(0)
+    };
+
+    reserve("read-list", "github.run.list");
+    reserve("read-auth", "github.auth.status");
+    let reads = row();
+    assert_eq!(reads.status, WorkspaceDoctorStatus::Ok, "{reads:?}");
+    assert!(
+        reads.message.contains("2 reservation(s) of read-only"),
+        "the leftovers are stated, not hidden: {reads:?}"
+    );
+
+    reserve("change", "orbit.task.add");
+    reserve("unregistered", "github.unknown");
+    reserve("read-stepped", "github.run.view");
+    rusqlite::Connection::open(&database)
+        .expect("open audit database")
+        .execute(
+            "INSERT INTO audit_steps (execution_id, step, recorded_at, kind, code_path, outcome)
+             VALUES ('read-stepped', 1, '2026-01-01T00:00:00.000000Z', 'store_commit', 'x.rs:1',
+                     'committed')",
+            [],
+        )
+        .expect("record a step");
+    let changes = row();
+    assert_eq!(
+        changes.status,
+        WorkspaceDoctorStatus::Warning,
+        "{changes:?}"
+    );
+    for listed in ["change (", "unregistered (", "read-stepped ("] {
+        assert!(changes.message.contains(listed), "{listed}: {changes:?}");
+    }
+    assert!(
+        changes.message.contains("3 unresolved call(s)")
+            && !changes.message.contains("read-list")
+            && !changes.message.contains("read-auth"),
+        "{changes:?}"
+    );
 }
 
 /// A completed call leaves one row and no reservation.
@@ -720,6 +800,7 @@ crate::scenario_table!(
     audit_insert_held_out_by_a_sqlite_writer_lock_is_retried,
     mutating_call_is_refused_when_its_audit_record_cannot_be_reserved,
     read_only_call_makes_no_reservation,
+    doctor_counts_only_reservations_of_calls_that_may_change_something,
     completed_call_leaves_one_row_and_no_reservation,
     concurrent_resolution_marks_once_and_writes_no_row,
     audit_writes_that_change_no_row_are_refused,
