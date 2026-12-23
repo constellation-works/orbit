@@ -213,6 +213,7 @@ mod shared_root_identity;
 mod standing_drain_keeper;
 mod step_recovery;
 mod store_gc;
+mod sweep_timing;
 mod system_work_crews;
 mod tag_instructions;
 mod task_context_comment_budget;

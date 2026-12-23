@@ -1,13 +1,18 @@
-//! Lock acquisition timing for synchronous execution scopes, and whether
-//! anyone still wants what a scope is waiting for.
+//! Lock acquisition and holder record timing for synchronous execution
+//! scopes, and whether anyone still wants what a scope is waiting for.
 
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::thread::LocalKey;
+use std::time::{Duration, Instant};
+
+type Total = LocalKey<Cell<Option<Duration>>>;
 
 thread_local! {
     static WAIT: Cell<Option<Duration>> = const { Cell::new(None) };
+
+    static HOLDER_RECORDS: Cell<Option<Duration>> = const { Cell::new(None) };
 
     /// The flag this thread's current [`while_wanted`] scope watches.
     static UNWANTED: RefCell<Option<Arc<AtomicBool>>> = const { RefCell::new(None) };
@@ -57,23 +62,49 @@ fn scoped<T>(flag: Option<Arc<AtomicBool>>, op: impl FnOnce() -> T) -> T {
 /// Nested scopes own their waits. Other threads and child processes are excluded.
 /// The previous scope is restored even if the operation unwinds.
 pub fn measure<T>(op: impl FnOnce() -> T) -> (T, u64) {
-    struct Restore(Option<Duration>);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            WAIT.with(|wait| wait.set(self.0));
-        }
-    }
-    let _restore = Restore(WAIT.with(|wait| wait.replace(Some(Duration::ZERO))));
-    let value = op();
-    let millis = WAIT.with(|wait| wait.get().unwrap_or_default().as_millis());
-    (value, u64::try_from(millis).unwrap_or(u64::MAX))
+    measure_total(&WAIT, op)
 }
 
 /// Account for an acquisition's elapsed wait in the current scope, if any.
 pub fn record(waited: Duration) {
-    WAIT.with(|wait| {
-        if let Some(total) = wait.get() {
-            wait.set(Some(total.saturating_add(waited)));
+    add_to(&WAIT, waited);
+}
+
+/// As [`measure`], for the time spent creating and deleting the holder records
+/// beside locks ([`holder_record`]).
+pub fn measure_holder_records<T>(op: impl FnOnce() -> T) -> (T, u64) {
+    measure_total(&HOLDER_RECORDS, op)
+}
+
+/// Run one creation or deletion of a holder record, counting its time in the
+/// current [`measure_holder_records`] scope, if any.
+pub fn holder_record<T>(op: impl FnOnce() -> T) -> T {
+    let started = Instant::now();
+    let value = op();
+    add_to(&HOLDER_RECORDS, started.elapsed());
+    value
+}
+
+fn measure_total<T>(total: &'static Total, op: impl FnOnce() -> T) -> (T, u64) {
+    struct Restore(&'static Total, Option<Duration>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            self.0.with(|total| total.set(self.1));
+        }
+    }
+    let _restore = Restore(
+        total,
+        total.with(|total| total.replace(Some(Duration::ZERO))),
+    );
+    let value = op();
+    let millis = total.with(|total| total.get().unwrap_or_default().as_millis());
+    (value, u64::try_from(millis).unwrap_or(u64::MAX))
+}
+
+fn add_to(total: &'static Total, elapsed: Duration) {
+    total.with(|total| {
+        if let Some(sum) = total.get() {
+            total.set(Some(sum.saturating_add(elapsed)));
         }
     });
 }
@@ -82,7 +113,7 @@ pub fn record(waited: Duration) {
 pub fn mutex<T>(
     mutex: &std::sync::Mutex<T>,
 ) -> std::sync::LockResult<std::sync::MutexGuard<'_, T>> {
-    let started = std::time::Instant::now();
+    let started = Instant::now();
     let guard = mutex.lock();
     record(started.elapsed());
     guard

@@ -66,8 +66,8 @@ pub(crate) use status::{
 pub use store::{RoutineMachineIdentity, RoutineStore};
 pub(crate) use store::{host_routine_breakers, rename_host_routine_source};
 pub use sweep::{
-    AutoTaskSweepReport, ExternalMergeSweepReport, RoutineSweepReport, SweepContext, SweepOptions,
-    SweepOutcome, run_sweep, run_sweep_pass,
+    AutoTaskSweepReport, ExternalMergeSweepReport, PassTimer, PassTiming, RoutineSweepReport,
+    SweepContext, SweepOptions, SweepOutcome, run_sweep, run_sweep_pass, run_sweep_pass_timed,
 };
 pub(crate) use template::{ShippedShape, is_orbit_written_routine, shipped_shape_of};
 pub(crate) use trigger_edit::edit_checkout_routine_trigger;

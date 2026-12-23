@@ -6,8 +6,8 @@ use orbit_cmd::registry_runtime::RegisteredRuntimeFactory;
 use orbit_common::Env;
 use orbit_common::OrbitError;
 use orbit_core::app::routine::{
-    AutoTaskSweepReport, ExternalMergeSweepReport, RoutineSweepReport, SweepOptions, SweepOutcome,
-    clock_unit_drift_warning,
+    AutoTaskSweepReport, ExternalMergeSweepReport, PassTimer, RoutineSweepReport, SweepOptions,
+    SweepOutcome, clock_unit_drift_warning,
 };
 use orbit_types::workflow::automation::members::BatchMember;
 use serde_json::json;
@@ -15,6 +15,7 @@ use std::ffi::OsStr;
 use std::path::Path;
 
 use crate::command::{Block, CommandOut, Payload};
+use crate::output::common::render::emit_failure_line;
 
 #[derive(Args)]
 #[command(
@@ -67,7 +68,22 @@ impl ClockTickArgs {
             eprintln!("{warning}");
         }
 
-        let outcome = run_sweep_for_selected_root(root_override, workspace_selector, options, env)?;
+        let mut timer = PassTimer::start();
+        let outcome = match run_sweep_for_selected_root(
+            root_override,
+            workspace_selector,
+            options,
+            env,
+            &mut timer,
+        ) {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                // A failed pass has no report to render, but still says where
+                // its time went.
+                emit_failure_line(&timer.timing(0).to_string());
+                return Err(error);
+            }
+        };
 
         if let Some(row) = &outcome.no_workspace_loaded {
             eprintln!("{row}");
@@ -92,7 +108,8 @@ impl ClockTickArgs {
     // the common renderer applies its exit status.
     pub(super) fn output(&self, outcome: &SweepOutcome) -> crate::command::CommandOutput {
         let document = outcome_json(outcome, self.dry_run);
-        let lines = self.human_lines(outcome);
+        let mut lines = self.human_lines(outcome);
+        lines.extend(outcome.timing.as_ref().map(ToString::to_string));
         let exit_code =
             i32::from(outcome.no_workspace_loaded.is_some() || outcome.deadline_exceeded);
         Payload::blocks(document, vec![Block::text(lines.join("\n"))])
@@ -219,18 +236,19 @@ fn run_sweep_for_selected_root(
     workspace_selector: Option<&str>,
     options: SweepOptions,
     env: &Env,
+    timer: &mut PassTimer,
 ) -> Result<SweepOutcome, OrbitError> {
     let has_env_override = env
         .orbit_root()
         .and_then(OsStr::to_str)
         .is_some_and(|root| !root.trim().is_empty());
     if root_override.is_none() && !has_env_override {
-        return run_sweep(env, options, workspace_selector);
+        return run_sweep(env, options, workspace_selector, timer);
     }
 
     let cwd = std::env::current_dir().map_err(|error| OrbitError::Io(error.to_string()))?;
     let roots = RegisteredRuntimeFactory::resolve_roots_for_cwd(env, &cwd, root_override)?;
-    run_sweep_at(env, &roots.global_root, options, workspace_selector)
+    run_sweep_at(env, &roots.global_root, options, workspace_selector, timer)
 }
 
 fn outcome_json(outcome: &SweepOutcome, dry_run: bool) -> serde_json::Value {
@@ -250,6 +268,7 @@ fn outcome_json(outcome: &SweepOutcome, dry_run: bool) -> serde_json::Value {
                 "run_id": report.run_id,
                 "task_id": null,
                 "batch": report.batch,
+                "elapsed_ms": report.elapsed_ms,
             })
         })
         .collect::<Vec<_>>();
@@ -296,5 +315,6 @@ fn outcome_json(outcome: &SweepOutcome, dry_run: bool) -> serde_json::Value {
             "source": settlement.source,
             "pr_number": settlement.pr_number,
         })).collect::<Vec<_>>(),
+        "timing": outcome.timing,
     })
 }

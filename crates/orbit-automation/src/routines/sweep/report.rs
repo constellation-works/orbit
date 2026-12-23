@@ -38,5 +38,6 @@ pub(super) fn action(routine: &LoadedRoutine, action: &'static str) -> RoutineSw
         slot: None,
         run_id: None,
         batch: Vec::new(),
+        elapsed_ms: 0,
     }
 }

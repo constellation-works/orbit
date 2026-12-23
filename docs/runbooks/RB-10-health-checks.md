@@ -564,6 +564,44 @@ orbit doctor
 
 `orbit clock status` prints the unit's program path and `--version` beside `platform:`. Version skew shows as `mismatch: running <version> at <path>`, and units still invoking the hidden legacy `orbit sweep` compatibility alias for `orbit clock tick` show as stale (the remedy is `orbit clock repair`). `orbit clock status --format json` returns one JSON object with `state` (`enabled`, `paused` or `unhealthy`), cadence, platform, health fields and `program` (`path`, `version`, `verdict`).
 
+### Read the pass timing line
+
+Every `orbit clock tick` pass that ends by itself prints one line saying where its time went. Find it in `journalctl --user -u orbit-sweep.service` on Linux or `~/.orbit/logs/sweep.log` on macOS. The numbers below are invented:
+
+```text
+clock tick timing: 164.2s wall, 13.3s cpu, 0.4s lock wait, 71.0s lock records; 3 deferred; slowest workspace orbit 38.2s; slowest step auto_tasks in orbit 21.4s; steps wall/cpu: discovery 1.9/0.8, routines 9.8/3.1, auto_tasks 60.3/4.0, other 0.3/0.1
+```
+
+| Part | Meaning |
+|---|---|
+| `wall`, `cpu` | Elapsed time, and CPU time of the pass and the child processes it waited for. Detached runs are not counted. |
+| `lock wait` | Time the pass waited to acquire locks. |
+| `lock records` | Time spent creating and deleting the `<lock>.holder-*` files that shared holders keep beside a lock. |
+| `deferred` | Workspaces the five-minute deadline left work of for the next pass. |
+| `slowest workspace` | The workspace with the most time across all its steps, routines included. |
+| `slowest step` | The longest single step, naming its workspace when it ran for one. |
+| `steps wall/cpu` | Seconds per step, in pass order. Steps under 0.1 s are added up as `other`. |
+
+To find what a slow pass waited for, look for the step whose wall time is far above its CPU time. Lock wait and lock records count only the pass's own thread. A long workspace name is cut short in the line.
+
+| Step | What it covers |
+|---|---|
+| `setup` | Log rotation, the sweep lock, the scheduler store and the cadence |
+| `discovery`, `routine_collection` | Opening workspaces, then loading their routines |
+| `pull_settlements`, `external_merges`, `auto_landing` | Delivering pull settlements, settling merged pull requests, landing authorized ones |
+| `clock_env`, `provider_usage` | Loading `clock.env`, reading provider usage |
+| `notice_closure`, `mandate_expiry` | Closing fleet notices, ending resident mandates |
+| `landing_dispatch` | Dispatching owner landings |
+| `settle_fires`, `routines` | Settling open routine fires, evaluating and firing routines |
+| `auto_tasks` | The auto-task schedulers |
+| `upgrade_resume`, `drain_keeper`, `resident_keeper` | Resuming interrupted runs and the two keepers |
+| `forge_held_runs`, `parked_runs`, `blocked_recovery`, `review_evidence` | Resuming, waking and recovering runs and reviews |
+| `backlog_forecast`, `baseline_holds` | The scheduled forecast and baseline-red re-checks |
+
+A pass that finds another pass holding the lock, or that fails partway, still prints the line. A failed pass reports `0 deferred`, and with `--json` the line is its only standard output. A pass that is killed, for example at the systemd ten-minute timeout, prints nothing.
+
+`orbit clock tick --json` has the same values as `timing`, in milliseconds, and `elapsed_ms` on each routine row. A routine the pass reports without evaluating has `0`.
+
 ### What `clock-unit` statuses mean
 
 | `clock-unit` status | When `orbit doctor` reports it | Fix |

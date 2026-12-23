@@ -7,7 +7,7 @@
 use chrono::Utc;
 use orbit_common::{Env, OrbitError};
 use orbit_core::app::routine::{
-    DiscoveredWorkspaces, RoutineLoadError, RoutineMachineIdentity, RoutineStatusReport,
+    DiscoveredWorkspaces, PassTimer, RoutineLoadError, RoutineMachineIdentity, RoutineStatusReport,
     RoutineWorkspaceProvider, SweepOptions, SweepOutcome,
 };
 use orbit_registry::machine_identity::{MachineIdentity, load_machine_identity};
@@ -390,6 +390,7 @@ pub fn run_sweep(
     env: &Env,
     options: SweepOptions,
     workspace_selector: Option<&str>,
+    timer: &mut PassTimer,
 ) -> Result<SweepOutcome, OrbitError> {
     let global_root = workspace_registry::global_orbit_dir(env)?;
     let environment = RegistryRoutineEnvironment::load(env, &global_root, workspace_selector)?;
@@ -399,6 +400,7 @@ pub fn run_sweep(
         options,
         environment.local_machine(),
         &environment,
+        timer,
     )
 }
 
@@ -408,12 +410,14 @@ pub fn run_sweep_at(
     global_root: &Path,
     options: SweepOptions,
     workspace_selector: Option<&str>,
+    timer: &mut PassTimer,
 ) -> Result<SweepOutcome, OrbitError> {
     let environment = RegistryRoutineEnvironment::load(env, global_root, workspace_selector)?;
-    orbit_core::app::routine::run_sweep_pass(
+    orbit_core::app::routine::run_sweep_pass_timed(
         orbit_core::app::workspace::store_opener(),
         orbit_core::app::routine::SweepContext::production(env, global_root, &environment),
         options,
         environment.local_machine(),
+        timer,
     )
 }
