@@ -113,34 +113,6 @@ pub struct BlockedTriageView {
     pub candidacy: TriageCandidacy,
 }
 
-/// The task field a retired triage proposal's option rewrote, as its comment
-/// spelled it. Answering a `block_triage` request raised before options
-/// carried their own payload still reads it back.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TriageTarget {
-    /// The whole acceptance-criteria list, one criterion per line.
-    AcceptanceCriteria,
-    /// The whole description.
-    Description,
-}
-
-impl TriageTarget {
-    /// The spelling a proposal carried and its comment recorded.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::AcceptanceCriteria => "acceptance_criteria",
-            Self::Description => "description",
-        }
-    }
-
-    /// The target `value` spells, if any.
-    pub fn parse(value: &str) -> Option<Self> {
-        [Self::AcceptanceCriteria, Self::Description]
-            .into_iter()
-            .find(|target| target.as_str() == value)
-    }
-}
-
 /// What a retired blocked-task triage marker recorded as its outcome.
 ///
 /// `Requeued` is the only outcome handled-by treats as a recovery. Any other

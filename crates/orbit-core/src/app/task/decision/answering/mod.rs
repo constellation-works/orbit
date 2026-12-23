@@ -14,7 +14,6 @@ use orbit_types::task::{DecisionApplyProvenance, DecisionApplyRecord};
 use serde_json::Value;
 
 use crate::app::task::DeferredApprovalEffects;
-use crate::app::task::TriageTarget;
 
 pub(crate) use act::{as_dashboard_press, complete_when_every_act_applied, record_act_row};
 pub(in crate::app::task) use admission::{decision_comment, ensure_request_answerable};
@@ -58,14 +57,4 @@ struct PluginApplyCall {
     /// The `pending` block the answer records.
     record: DecisionApplyRecord,
     decision: DecisionApplyProvenance,
-}
-
-/// One triage option's edit to the held task.
-struct TriageEdit {
-    target: TriageTarget,
-    /// The option's replacement text as the proposal recorded it.
-    replacement: String,
-    /// `replacement` as a criteria list; what an acceptance-criteria target
-    /// writes.
-    criteria: Vec<String>,
 }
