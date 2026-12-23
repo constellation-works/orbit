@@ -3,8 +3,9 @@
 use orbit_common::OrbitError;
 use orbit_common::text::contains_lowercased;
 use orbit_types::task::Task;
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
+use std::cmp::Reverse;
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -25,6 +26,11 @@ const FIELDS_VERSION_TASK_ONLY: i64 = 1;
 /// counts as covered, and earlier rows fall back to the bundle matcher
 /// until a write or reindex rebuilds them.
 const FIELDS_VERSION_SIDECARS: i64 = 3;
+
+/// How many of a query's longest words a task's chunks must hold before
+/// [`LexicalStore::split_field_task_ids`] reports it. Bounds the lookups a
+/// long query costs; the longest words are the most selective.
+const SPLIT_PREFILTER_WORDS: usize = 3;
 
 #[derive(Clone)]
 pub struct LexicalStore {
@@ -75,6 +81,12 @@ impl LexicalStore {
     /// of attempting a write that is known to fail. [ORB-24077]
     pub fn is_read_only(&self) -> bool {
         self.read_only
+    }
+
+    /// Whether the tables every read needs exist. A writable open creates or
+    /// migrates them; a read-only open may find an older layout.
+    pub(super) fn has_schema(&self) -> Result<bool, OrbitError> {
+        migration::schema_present(&*self.lock()?)
     }
 
     pub(super) fn connection(&self) -> Arc<Mutex<Connection>> {
@@ -222,6 +234,42 @@ impl LexicalStore {
         Ok(ids)
     }
 
+    /// The task ids [`Self::substring_task_ids`] cannot rule out for
+    /// `query`. A chunk boundary falls between two words and drops the
+    /// whitespace there, so a query containing whitespace can match a field
+    /// split into several chunks without lying inside any one of them. These
+    /// are the tasks with a split field whose chunks hold the query's longest
+    /// words; the caller settles each against the full text.
+    pub fn split_field_task_ids(&self, query: &str) -> Result<BTreeSet<String>, OrbitError> {
+        if !query.contains(char::is_whitespace) {
+            return Ok(BTreeSet::new());
+        }
+        let mut ids = {
+            let conn = self.lock()?;
+            let mut stmt = conn
+                .prepare(
+                    "SELECT DISTINCT source_id FROM chunks \
+                     WHERE source_kind = ?1 AND chunk_idx > 0",
+                )
+                .map_err(err)?;
+            stmt.query_map(params![SOURCE_KIND_TASK], |row| row.get::<_, String>(0))
+                .map_err(err)?
+                .collect::<Result<BTreeSet<_>, _>>()
+                .map_err(err)?
+        };
+        let mut words = query.split_whitespace().collect::<Vec<_>>();
+        words.sort_unstable_by_key(|word| (Reverse(word.len()), *word));
+        words.dedup();
+        for word in words.into_iter().take(SPLIT_PREFILTER_WORDS) {
+            if ids.is_empty() {
+                break;
+            }
+            let holding = self.substring_task_ids(word)?;
+            ids.retain(|id| holding.contains(id));
+        }
+        Ok(ids)
+    }
+
     pub fn delete_source(&self, kind: &str, id: &str) -> Result<(), OrbitError> {
         let conn = self.lock()?;
         conn.execute(
@@ -266,9 +314,10 @@ impl LexicalStore {
         sidecars: &TaskSidecarSearchText,
         sidecar_coverage: bool,
     ) -> Result<usize, OrbitError> {
-        // Chunk first so a write that leaves indexed text unchanged (status,
-        // comment or history-only updates) skips the write transaction
-        // entirely instead of churning identical FTS postings.
+        // Chunk first so a write that leaves indexed text unchanged (status or
+        // history-only updates) does not churn identical FTS postings. If its
+        // coverage is unchanged too, it writes nothing and so never waits for
+        // the index write lock.
         let mut desired = desired_task_chunks(task, sidecars);
         desired.sort();
         let mut conn = self.lock()?;
@@ -300,7 +349,7 @@ impl LexicalStore {
         // Any difference — including no stored chunks, so a task left
         // unindexed by an earlier failure is still repaired by its next
         // write — takes today's delete-and-insert path below. Unchanged
-        // chunks still record this call's coverage: chunk equality does not
+        // chunks still settle this call's coverage: chunk equality does not
         // imply coverage equality (empty sidecars add no chunks), so a
         // task-only write must drop sidecar coverage and a sidecar write
         // must claim it without any chunk change.
@@ -377,6 +426,19 @@ fn record_coverage(
     fields_version: i64,
 ) -> Result<(), OrbitError> {
     if !migration::table_exists(conn, "source_index_coverage")? {
+        return Ok(());
+    }
+    // Read first: even an upsert that changes nothing takes the write lock.
+    let recorded = conn
+        .query_row(
+            "SELECT fields_version FROM source_index_coverage \
+             WHERE source_kind = ?1 AND source_id = ?2",
+            params![SOURCE_KIND_TASK, task_id],
+            |row| row.get::<_, i64>(0),
+        )
+        .optional()
+        .map_err(err)?;
+    if recorded == Some(fields_version) {
         return Ok(());
     }
     conn.execute(

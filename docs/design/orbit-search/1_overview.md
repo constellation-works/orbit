@@ -4,7 +4,7 @@ type: design
 title: "Task Search — Overview"
 owner: codex
 created_date: 2026-05-09
-updated_date: 2026-12-12
+updated_date: 2026-12-22
 last_validated: 2026-12-12
 status: Accepted
 stage: shipped
@@ -52,8 +52,9 @@ Search quotes whitespace-separated query terms individually and joins them with
 FTS5 AND, preserving non-adjacent matching. BM25 chunk order rolls up to first-hit
 task order. Core reads the ranking in bounded pages and applies status, tag, and
 path filters as it goes, so filtered-out chunks cannot starve the result page.
-It then appends bundle substring matches for unindexed tasks, comments, external
-references, and artifact manifest paths. If fewer than the requested limit survive,
+It then appends literal substring matches: from the index for covered tasks, and
+through the bundle matcher for unindexed tasks and for a match that may cross a
+chunk boundary. If fewer than the requested limit survive,
 a multi-word query runs an FTS5 OR pass. Partial hits follow all full matches,
 ordered by the number of query terms matched in the best chunk, then BM25 and
 chunk id. Term counts use FTS5 itself, preserving its token and phrase semantics.
