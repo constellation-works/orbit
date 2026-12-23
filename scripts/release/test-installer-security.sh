@@ -593,17 +593,61 @@ expect_version_check "$new_release" '' 0.63.0-rc.1 0.63.0
 expect_version_check "$new_release" '' unreadable 0.63.0
 
 # A download that starts on https may be redirected to https, never to http.
-# Runs once with curl and once, where it is installed, with wget.
+# Runs with curl, with the host's wget where it is installed, and with stand-ins
+# for wget2 and BusyBox wget.
 https_dir="$TMP_ROOT/https"
-mkdir -p "$https_dir/wget-only"
+mkdir -p "$https_dir/wget-only" "$https_dir/wget2-only" "$https_dir/busybox-only"
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=127.0.0.1 -addext 'subjectAltName=IP:127.0.0.1' \
   -keyout "$https_dir/key.pem" -out "$https_dir/cert.pem" >/dev/null 2>&1
 printf 'ca_certificate = %s\n' "$https_dir/cert.pem" > "$https_dir/wgetrc"
-for tool in sh awk cat chmod cp date find grep install mkdir mktemp openssl rm sed sleep sort tar tr uname wget gzip; do
+for tool in sh awk cat chmod cp date find grep install mkdir mktemp openssl rm sed sleep sort tar tr uname gzip; do
   if tool_path="$(command -v "$tool")"; then
-    ln -s "$tool_path" "$https_dir/wget-only/$tool"
+    for downloader_dir in wget-only wget2-only busybox-only; do
+      ln -s "$tool_path" "$https_dir/$downloader_dir/$tool"
+    done
   fi
 done
+if tool_path="$(command -v wget)"; then
+  ln -s "$tool_path" "$https_dir/wget-only/wget"
+fi
+# wget2 exits 0 and saves nothing for a redirect it does not follow. BusyBox
+# wget has no --max-redirect and follows every redirect, http ones included.
+{
+  printf '#!%s\n' "$(command -v node)"
+  cat <<'NODE'
+const fs = require('node:fs');
+const path = require('node:path');
+
+const args = process.argv.slice(2);
+const busybox = path.basename(__dirname) === 'busybox-only';
+if (busybox) {
+  const unknown = args.find((arg) => /^--(max-redirect|version|help)/.test(arg));
+  if (unknown) {
+    console.error(`wget: unrecognized option '${unknown}'\nUsage: wget [-cqS] [-O FILE] [-T SEC] URL...`);
+    process.exit(1);
+  }
+} else if (args.includes('--version')) {
+  console.log('GNU Wget2 2.2.0');
+  process.exit(0);
+}
+
+const get = (url) => require(`node:${url.protocol.slice(0, -1)}`).get(url, (res) => {
+  console.log(`HTTP response ${res.statusCode} [${url}]`);
+  res.resume();
+  if (res.headers.location) {
+    const next = new URL(res.headers.location, url);
+    const refused = args.includes('--max-redirect=0')
+      || (args.includes('--https-only') && next.protocol !== 'https:');
+    return refused ? process.exit(0) : get(next);
+  }
+  if (res.statusCode !== 200) process.exit(8);
+  res.pipe(fs.createWriteStream(args[args.indexOf('-O') + 1]));
+});
+get(new URL(args.at(-1)));
+NODE
+} > "$https_dir/wget2-only/wget"
+cp "$https_dir/wget2-only/wget" "$https_dir/busybox-only/wget"
+chmod 755 "$https_dir/wget2-only/wget" "$https_dir/busybox-only/wget"
 ROOT="$ROOT" RELEASE_DIR="$new_release" TRUSTED_KEYS_FILE="$TRUSTED_KEYS_FILE" HTTPS_DIR="$https_dir" node <<'NODE'
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
@@ -638,8 +682,10 @@ async function install(downloader, route) {
   const child = spawn('/bin/sh', [path.join(process.env.ROOT, 'install.sh')], {
     env: {
       ...process.env,
-      ...(downloader === 'wget' ? { PATH: path.join(dir, 'wget-only') } : {}),
+      ...(downloader === 'curl' ? {} : { PATH: path.join(dir, `${downloader}-only`) }),
       CURL_CA_BUNDLE: path.join(dir, 'cert.pem'), WGETRC: path.join(dir, 'wgetrc'),
+      SYSTEM_WGET2RC: path.join(dir, 'wgetrc'),
+      NODE_EXTRA_CA_CERTS: path.join(dir, 'cert.pem'),
       ORBIT_INSTALL_BASE_URL: `https://127.0.0.1:${secure.address().port}/${route}`,
       ORBIT_INSTALL_DIR: installDir,
       ORBIT_RELEASE_TRUSTED_KEYS_FILE: process.env.TRUSTED_KEYS_FILE,
@@ -655,8 +701,8 @@ async function install(downloader, route) {
 
 (async () => {
   await Promise.all([listen(plain), listen(secure)]);
-  const downloaders = fs.existsSync(path.join(dir, 'wget-only/wget')) ? ['curl', 'wget'] : ['curl'];
-  for (const downloader of downloaders) {
+  const hostWget = fs.existsSync(path.join(dir, 'wget-only/wget')) ? ['wget'] : [];
+  for (const downloader of ['curl', ...hostWget, 'wget2']) {
     const allowed = await install(downloader, 'to-https');
     if (allowed.status !== 0 || !allowed.installed) {
       throw new Error(`${downloader} did not follow an https redirect: ${allowed.output}`);
@@ -664,6 +710,13 @@ async function install(downloader, route) {
     const refused = await install(downloader, 'to-http');
     if (refused.status === 0 || refused.installed || plainRequests !== 0) {
       throw new Error(`${downloader} followed a redirect from https to http: ${refused.output}`);
+    }
+  }
+  for (const route of ['to-https', 'to-http']) {
+    const unsupported = await install('busybox', route);
+    if (unsupported.status === 0 || unsupported.installed || plainRequests !== 0
+      || !/unsupported downloader.*Install curl/.test(unsupported.output)) {
+      throw new Error(`a wget without --max-redirect was not refused: ${unsupported.output}`);
     }
   }
 })().catch((error) => {
