@@ -1979,7 +1979,7 @@ def native_emitter_cleanup_self_test(harness, scratch):
         skipped = announced + "SKIP: sandbox-exec cannot apply a profile: Operation not permitted\n"
         for record, refusal in [
             (missing, "cleanup was not verified"),
-            (dict(base, exit_code=101), "failed or names a different revision"),
+            (dict(base, exit_code=101), "macOS execution exited 101"),
             (dict(base, stdout="running 0 tests\n" + suite_summary(0)), "zero passing tests"),
             (dict(base, stderr=skipped), "self-skipped"),
             (dict(base, output_truncated=True), "truncated"),

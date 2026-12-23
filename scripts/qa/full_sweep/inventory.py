@@ -285,9 +285,14 @@ def unverified_only_by_observation(evidence):
 def require_discovery_evidence(evidence, description, *, observation_refused=False):
     verified = (evidence.get("cleanup_verified") is True
                 or (observation_refused and unverified_only_by_observation(evidence)))
-    if (evidence.get("exit_code") != 0 or not verified
-            or evidence.get("output_truncated") or not evidence.get("stdout", "").strip()):
-        raise ValueError(f"{description} failed or cleanup/output was unverified: {evidence.get('stderr', '')}")
+    if evidence.get("exit_code") != 0:
+        raise ValueError(f"{description} exited {evidence.get('exit_code')!r}: {evidence.get('stderr', '')}")
+    if not verified:
+        raise ValueError(f"{description} cleanup was not verified: {evidence.get('stderr', '')}")
+    if evidence.get("output_truncated"):
+        raise ValueError(f"{description} output was truncated: {evidence.get('stderr', '')}")
+    if not evidence.get("stdout", "").strip():
+        raise ValueError(f"{description} returned empty output: {evidence.get('stderr', '')}")
 
 
 def cargo_inventory_errors(repo, inventory, *, list_cases=False, offline=False, observation_refused=False):
