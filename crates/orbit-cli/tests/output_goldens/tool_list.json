@@ -112,7 +112,7 @@
     "parameters": [
       {
         "name": "branch",
-        "description": "Branch whose head commit is checked (for example main)",
+        "description": "Branch name whose head commit is checked (for example main), not a commit SHA",
         "param_type": "string",
         "required": true
       },
