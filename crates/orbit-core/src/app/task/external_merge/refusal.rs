@@ -164,8 +164,17 @@ pub(super) fn refused(id: &str, reason: &str) -> OrbitError {
     ))
 }
 
-pub(super) fn refused_error(id: &str, error: OrbitError) -> OrbitError {
-    refused(id, &reason(error))
+/// The reason in `error` without the prefix [`refused`] gives task `id`.
+pub(super) fn bare_reason(id: &str, error: OrbitError) -> String {
+    let message = match error {
+        OrbitError::PolicyDenied(message) => message,
+        error => reason(error),
+    };
+    let prefix = format!("task '{id}' does not settle from a merged delivery pull request: ");
+    message
+        .strip_prefix(&prefix)
+        .map(str::to_string)
+        .unwrap_or(message)
 }
 
 pub(super) fn reason(error: OrbitError) -> String {

@@ -61,8 +61,12 @@ the merge commit and names the command that accepts the shortfall.
 
 These paths observe no evidence: local fast-forward (`task_complete`), no-diff
 or already-landed completions, non-PR owner landings (`LocalCandidate`,
-`NoDiff`, `AlreadyLanded`), and settlement of a stopped or revoked
-`handed_off` claim.
+`NoDiff`, `AlreadyLanded`), and settlement of a `handed_off` claim whose
+completion authority was revoked.
+
+Settlement of a `handed_off` claim whose landing stopped, with that authority
+intact, observes the owed `merged`, `required_checks` and `bubblewrap_tests` on
+the merged head. An operator's approval of that handoff accepts its shortfall.
 
 Batch preflight also observes `required_checks`.
 External-merge settlement observes `merged` from the forge and can reuse
@@ -101,8 +105,8 @@ Operator approval and operator merges follow separate rules:
 On ordinary external-merge settlement of a verified merge, when post-deploy
 criteria are all met and the report is readable, a `merged`-owed partial is
 still recorded in `unmet_criteria_met_by_pipeline` once per merge even when
-another criterion keeps the task held. Stopped or revoked `handed_off` claim
-settlement records no criterion met.
+another criterion keeps the task held. `handed_off` claim settlement records
+nothing met while any criterion holds.
 
 `orbit.workflow` action `land` and owner auto-landing anticipate `required_checks` and
 `merged` at candidate selection so a task whose only partials are owed to

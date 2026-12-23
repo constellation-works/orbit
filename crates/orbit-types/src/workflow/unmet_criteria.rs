@@ -487,6 +487,24 @@ impl UnmetCriteriaReport {
         }
     }
 
+    /// [`Self::settle`] for a settlement that may follow earlier ones: a
+    /// criterion the pipeline already recorded met neither holds nor is
+    /// recorded again.
+    pub fn settle_unmet(
+        history: &[TaskHistoryEntry],
+        observed: &[ObservedEvidence],
+    ) -> CriteriaSettlement {
+        match Self::current_unmet(history) {
+            Ok(None) => CriteriaSettlement::default(),
+            Ok(Some(report)) => report.settle_with(observed),
+            Err(reason) => CriteriaSettlement {
+                hold: Some(format!("held for review: {reason}")),
+                met: None,
+                remaining: None,
+            },
+        }
+    }
+
     /// [`Self::settle`] for this report.
     pub fn settle_with(&self, observed: &[ObservedEvidence]) -> CriteriaSettlement {
         let mut met = Vec::new();

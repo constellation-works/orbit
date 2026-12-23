@@ -102,7 +102,7 @@ When that post-merge persistence write failed or never ran (the process died
 or the store write failed), no durable proof exists and the
 `required_checks`-owed partial stays held.
 
-A stopped or revoked `handed_off` claim accepts neither.
+A `handed_off` claim uses no recorded proof.
 
 When another criterion keeps an ordinary task held (and post-deploy criteria
 are all met), verifying the merge still records each `merged`-owed partial
@@ -185,13 +185,14 @@ When exactly that handoff's PR merged into its landing branch outside Orbit,
 `revoked`, task `done`. It is refused while an owner landing job carries the
 handoff or a merge intent is unresolved.
 
-An unmet-criteria hold still refuses that settlement: stopped or revoked
-`handed_off` claim settlement observes no post-handoff evidence and records no
-criterion met. While the newest report names any unmet or partial criterion
-(including `owed_to: "merged"`) or cannot be read, the merged task stays in
-`review`.
+Revoked authority observes no evidence: any unmet or partial criterion
+(including `owed_to: "merged"`) or unreadable report keeps the task in `review`.
 
-Recover the claim instead: `orbit task recover-claim <claim-id> --phase
+If the landing only stopped, settlement reads the owed `merged`,
+`required_checks` and `bubblewrap_tests` fresh, and an operator's approval of
+the handoff accepts its shortfall. A refusal names what still holds.
+
+When the hold cannot clear, recover the claim instead: `orbit task recover-claim <claim-id> --phase
 handed_off --status done --reason <reason> --request <key>` accepts the
 shortfall (or an unreadable report); `--status blocked` or `--status backlog`
 follows it up (or diagnoses an unreadable report).
