@@ -240,6 +240,14 @@ def import_platform_evidence(paths, inventory, candidate, repo):
     return imported
 
 
+def _require_matching_row(path, result, command, candidate_id):
+    """Refuse an imported row that ran another command or another candidate."""
+    if result.get("command") != command:
+        raise ValueError(f"{path}: imported command does not match the required check")
+    if result.get("candidate_id") != candidate_id:
+        raise ValueError(f"{path}: result candidate does not match report candidate")
+
+
 def _import_platform_evidence(paths, inventory, candidate, repo):
     imported = []
     candidate_id = candidate["candidate_id"]
@@ -277,10 +285,7 @@ def _import_platform_evidence(paths, inventory, candidate, repo):
             if scenario.get("capability") == "macos" and "native_evidence" in result:
                 # A re-imported certificate stays a claim bound to its
                 # original digest; a report row cannot promote it to PASS.
-                if result.get("command") != scenario.get("command"):
-                    raise ValueError(f"{path}: imported command does not match the required check")
-                if result.get("candidate_id") != candidate_id:
-                    raise ValueError(f"{path}: result candidate does not match report candidate")
+                _require_matching_row(path, result, scenario.get("command"), candidate_id)
                 validate_hosted_macos_evidence(result["native_evidence"], scenario, candidate, repo)
                 imported.append(native_certificate_claim(
                     result["native_evidence"], scenario, candidate_id,
@@ -297,10 +302,7 @@ def _import_platform_evidence(paths, inventory, candidate, repo):
                 if not isinstance(module, str) or not module or not isinstance(directory, str) or not directory:
                     raise ValueError(f"{path}: browser evidence lacks its recorded runtime paths")
                 expected_command = expand_scenario_command(expected_command, module, directory)
-            if result.get("command") != expected_command:
-                raise ValueError(f"{path}: imported command does not match the required check")
-            if result.get("candidate_id") != candidate_id:
-                raise ValueError(f"{path}: result candidate does not match report candidate")
+            _require_matching_row(path, result, expected_command, candidate_id)
             if set(result.get("assertions", [])) != set(scenario["assertions"]):
                 raise ValueError(f"{path}: imported assertions do not match the required guarantees")
             if scenario.get("capability") == "macos":
