@@ -4,9 +4,10 @@
 //! it can mechanically and otherwise opens one decision request on the task
 //! (see `final_recovery`). The retired blocked-task triage left
 //! [`BLOCKED_TASK_TRIAGED_EVENT`] markers and `block_triage` requests
-//! whose options live in a proposal comment. [`LegacyBlockedTriageRecord`] is
-//! the only reader of a marker's outcome, disposition, actor and run; the
-//! proposal's replacement text stays with the decision channel.
+//! whose options live in a proposal comment. Nothing reads the change from
+//! that comment, so such a request can only be dismissed.
+//! [`LegacyBlockedTriageRecord`] is the only reader of a marker's outcome,
+//! disposition, actor and run.
 //! `triage_candidacy` stays as the one rule the auto-task
 //! `skip_unless_blocked_candidates` precondition reads: a block episode
 //! qualifies while final recovery's escalation, or the backstop's silence,

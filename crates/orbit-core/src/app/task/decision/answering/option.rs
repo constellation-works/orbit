@@ -1,4 +1,4 @@
-//! One-click option answers: proposal admissibility, triage edits and re-pilot.
+//! One-click option answers: proposal admissibility, rewrites and re-pilot.
 
 use orbit_common::{DecisionRefusalCode, OrbitError};
 use orbit_types::task::{
