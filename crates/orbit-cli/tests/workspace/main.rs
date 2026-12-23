@@ -28,6 +28,7 @@ mod deployment_gc;
 mod doctor_confirm;
 mod doctor_providers_tool_telemetry;
 mod doctor_runtime;
+mod doctor_tracked_file;
 #[path = "../support/fixture_crew.rs"]
 mod fixture_crew;
 mod generation_root;

@@ -328,7 +328,7 @@ impl TaskReviewPort for TaskPort<'_> {
         let root = super::gate::lineage_root(self.0.host(), &publication.publisher)?;
         let base = self.0.base();
         let paths = base.paths();
-        let source = Source::new(&paths.repo_root, base.environment().delivery_environment());
+        let source = Source::new(&paths.repo_root, base.env());
         let head = &cert.final_candidate.commit;
         let matches = cert.lineage_key
             == super::lineage_key(

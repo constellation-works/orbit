@@ -179,6 +179,7 @@ fn supplied_revision_in_partial_clone_lazily_fetches_missing_commit_without_refr
         .join("partial-git-trace.jsonl");
     let _env =
         orbit_common::test_env::scoped([("GIT_TRACE2_EVENT", Some(trace.to_str().unwrap()))]);
+    let partial_runtime = with_current_env(&partial_runtime);
 
     let prepared = orbit_core::test_support::EngineHost::new(&partial_runtime)
         .run_deterministic(
@@ -385,6 +386,7 @@ fn locally_available_commit_with_absent_blob_resolves_without_fetch_until_read()
         .join("partial-upstream-trace.jsonl");
     let _env =
         orbit_common::test_env::scoped([("GIT_TRACE2_EVENT", Some(trace.to_str().unwrap()))]);
+    let partial_runtime = with_current_env(&partial_runtime);
 
     // Both skip-refresh routes resolve the locally present commit with zero
     // fetches while `upstream` is unreachable and blobs stay absent.
@@ -628,6 +630,7 @@ fn implicit_promisor_reads_pinned_instruction_blob() {
         .join("implicit-git-trace.jsonl");
     let _env =
         orbit_common::test_env::scoped([("GIT_TRACE2_EVENT", Some(trace.to_str().unwrap()))]);
+    let partial_runtime = with_current_env(&partial_runtime);
 
     let prepared = orbit_core::test_support::EngineHost::new(&partial_runtime)
         .run_deterministic(

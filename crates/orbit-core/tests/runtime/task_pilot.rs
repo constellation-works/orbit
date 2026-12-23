@@ -794,6 +794,14 @@ fn runtime_at(global: &Path, orbit_dir: &Path) -> Run {
     )
 }
 
+/// Recompose `runtime`'s environment after a test scopes process variables:
+/// Git children get the environment the runtime was composed with.
+fn with_current_env(runtime: &Run) -> Run {
+    runtime
+        .clone()
+        .map_host(|host| host.with_test_env(orbit_common::Env::capture()))
+}
+
 /// The owner record ref of the namespace `pin` lives in.
 fn owner_record(pin: &str) -> String {
     let owner = pin

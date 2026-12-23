@@ -10,7 +10,7 @@ pub use checkout::CheckoutGit;
 pub use command::{
     GIT_BULK_COPY_TIMEOUT, GIT_CHECKOUT_TIMEOUT, GIT_LOCAL_TIMEOUT, GIT_OUTPUT_LIMIT,
     GIT_REMOTE_TIMEOUT, GitCommandEnvironment, GitCommandOutput, git_command, git_stderr_detail,
-    require_network_auth, run_git, run_git_bytes_within, run_git_within,
+    require_network_auth, run_git, run_git_bytes_within, run_git_within, sanitized_git_command,
 };
 pub use fetch_lock::{
     GIT_FETCH_CAS_ATTEMPTS, GIT_FETCH_LOCK_HOLD_LIMIT, GIT_FETCH_LOCK_NAME,

@@ -305,10 +305,7 @@ fn validated_evidence(
     attempt: &BatchAttempt,
     now: DateTime<Utc>,
 ) -> Result<Option<Vec<u8>>, OrbitError> {
-    let source = Source::read_only(
-        &runtime.base().paths().repo_root,
-        runtime.base().environment().delivery_environment(),
-    );
+    let source = Source::read_only(&runtime.base().paths().repo_root, runtime.base().env());
     let facts = match task_outcome(runtime, &source, attempt, false) {
         Ok(ActionOutcome::Evidence(facts)) => facts,
         Ok(_) => return Ok(None),

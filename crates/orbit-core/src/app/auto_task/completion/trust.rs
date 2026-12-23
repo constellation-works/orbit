@@ -327,10 +327,7 @@ pub(super) fn trusted_task_facts(
 /// that merely agree with each other cannot invent a tag, a range or a
 /// version. A Git failure holds the step.
 pub(super) fn trusted_release_survey(runtime: &Stored, pinned: &str) -> Result<Value, String> {
-    let source = Source::new(
-        &runtime.base().paths().repo_root,
-        runtime.base().environment().delivery_environment(),
-    );
+    let source = Source::new(&runtime.base().paths().repo_root, runtime.base().env());
     let survey = source
         .release_survey(pinned)
         .map_err(|error| format!("the pinned release survey is unavailable: {error}"))?;
@@ -376,10 +373,7 @@ pub(super) fn trusted_security_baseline(
             ));
         }
     };
-    let source = Source::new(
-        &runtime.base().paths().repo_root,
-        runtime.base().environment().delivery_environment(),
-    );
+    let source = Source::new(&runtime.base().paths().repo_root, runtime.base().env());
     let related = source
         .is_ancestor(&receipt.revision, pinned)
         .map_err(|error| format!("the prior security baseline ancestry is unavailable: {error}"))?;

@@ -172,7 +172,7 @@ fn observe_handoff_review(
         return Ok(None);
     };
     let repo_root = &rt.paths().repo_root;
-    let repository = Source::new(repo_root, rt.environment().delivery_environment())
+    let repository = Source::new(repo_root, rt.env())
         .repository()
         .map_err(orbit_automation::automation_error_to_orbit)?;
     Ok(Some(HandoffReviewObservation {
