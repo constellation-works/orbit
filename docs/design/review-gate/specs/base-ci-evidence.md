@@ -20,9 +20,10 @@ settles only when the handoff says exactly which proof it owes, and Orbit reads 
 on the commit the delivery merged as, just before it completes the task. Anything else
 keeps the task open and says what is missing.
 
-**Approval.** On 2026-12-22 the owner approved slices 1 and 2 of the [build split](#build-split):
-"Approve parts 1 and 2", recorded on [ORB-39797]. Slice 3 is not approved. It returns to the
-owner once five new reports correctly owe `base_ci`.
+**Approval.** The operator approved slices 1 and 2 of the [build split](#build-split) on
+2026-12-22 and [decision 5](#owner-decisions) on 2026-12-23, each recorded on [ORB-39797].
+Slice 3 is not approved. It returns to the operator once five new reports correctly owe
+`base_ci`.
 
 Nothing here is built. Statements about current behavior were checked at `d2eb8cf88a` and
 again at `679c3d5db1`.
@@ -283,9 +284,9 @@ that fails and a report that changes between read and write. Each slice updates 
 
 ## Owner Decisions
 
-Decisions 1 and 5 are made. The owner approved decision 5 separately on 2026-12-23 ("yes, approve
-the rule"), because it changes who can complete a task. Decisions 2, 3 and 4 only matter for
-slice 3 and stay open until it returns to the owner.
+Decisions 1 and 5 are made. Decision 5 was approved separately, because it changes who can
+complete a task. Decisions 2, 3 and 4 only matter for slice 3 and stay open until it returns to
+the operator.
 
 1. **When to build slice 3.** *Decided: build slices 1 and 2, and
    return to slice 3 only after five new reports correctly owe `base_ci`.* Only 3 of 12 past
