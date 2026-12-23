@@ -356,7 +356,7 @@ fn host_raise_requires_acts_host_workspace_and_one_press_runs_act_and_completes_
 
     // Outside any workspace (or when `--host` names this host with no workspace and no task),
     // raising an act without `acts.host_workspace` is refused, naming the key.
-    let outside_dir = tempfile::tempdir().unwrap();
+    let outside_dir = tempfile::tempdir_in(orbit_common::test_env::unenclosed_temp_dir()).unwrap();
     let raise_payload = serde_json::json!({
         "action": "raise",
         "model": "claude",
