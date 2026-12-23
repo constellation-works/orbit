@@ -2065,6 +2065,7 @@ fn attention_human_and_plain_ref_covers_non_task_and_non_notice_identifiers() {
 
 #[test]
 fn render_attention_ref_priority_child() {
+    use crate::output::common::render;
     use crate::output::sink::{FormatArg, OutputSink, SinkEnv};
     use std::io::Write as _;
 
@@ -2108,7 +2109,7 @@ fn render_attention_ref_priority_child() {
     });
     let output = crate::output::attention::envelope_output(envelope).expect("envelope");
     writeln!(std::io::stdout(), "BEGIN_ATTENTION_REF").expect("start marker");
-    crate::output::common::render::emit(output, &sink).expect("emit");
+    render::emit(output, &sink, &mut || {}).expect("emit");
     writeln!(std::io::stdout(), "END_ATTENTION_REF").expect("end marker");
 }
 
@@ -2187,6 +2188,7 @@ fn render_overflow_fixture(case: &str) -> OverflowFixture {
 
 #[test]
 fn render_overflow_child() {
+    use crate::output::common::render;
     use crate::output::payload::{Block, Payload};
     use crate::output::sink::{FormatArg, OutputSink, SinkEnv};
     use crate::output::table::{Column, Table};
@@ -2260,9 +2262,10 @@ fn render_overflow_child() {
         false,
     );
     writeln!(std::io::stdout(), "BEGIN_TABLE").expect("start marker");
-    crate::output::common::render::emit(
+    render::emit(
         Payload::blocks(doc, vec![Block::table(table)]).into(),
         &sink,
+        &mut || {},
     )
     .expect("emit");
     writeln!(std::io::stdout(), "END_TABLE").expect("end marker");

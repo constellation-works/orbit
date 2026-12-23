@@ -22,8 +22,18 @@ use crate::output::common::payload::{Block, CommandOutput, View};
 use crate::output::common::sink::{OutputMode, OutputSink};
 
 /// Project a command's output into the resolved mode and write it to stdout.
-pub fn emit(output: CommandOutput, sink: &OutputSink) -> Result<(), OrbitError> {
+///
+/// `ready` releases the advisories of a successful command. A payload that is
+/// already collected releases them before it is written; a stream only once it
+/// has opened its input or succeeded, so a stream that fails to start reports
+/// its error alone. It may be called more than once.
+pub fn emit(
+    output: CommandOutput,
+    sink: &OutputSink,
+    ready: &mut dyn FnMut(),
+) -> Result<(), OrbitError> {
     let CommandOutput::Payload(payload) = output else {
+        ready();
         return Ok(());
     };
     let (doc, records, view) = payload.into_parts();
@@ -34,8 +44,11 @@ pub fn emit(output: CommandOutput, sink: &OutputSink) -> Result<(), OrbitError> 
     // still selects machine-readable lines.
     if let View::Stream(stream) = view {
         let mut stdout = std::io::stdout().lock();
-        return stream(sink, &mut stdout);
+        stream(sink, &mut stdout, ready)?;
+        ready();
+        return Ok(());
     }
+    ready();
 
     match sink.mode() {
         // A list's trailing notices (a truncation count, say) belong on

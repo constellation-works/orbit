@@ -96,7 +96,7 @@ fn follow_logs_payload(
     let log_path = orbit_common::observability::logging::global_jsonl_log_path(env)?;
     Ok(Payload::stream(
         json!({"run_id": follower.run_id(), "follow": true}),
-        Box::new(move |sink, writer| {
+        Box::new(move |sink, writer, _ready| {
             let json = matches!(sink.mode(), OutputMode::Json | OutputMode::Ndjson);
             let result = follow_logs(&follower, &log_path, json, writer);
             match result {

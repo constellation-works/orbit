@@ -89,13 +89,14 @@ impl ExecuteCore for TailArgs {
         });
         Ok(Payload::stream(
             doc,
-            Box::new(move |sink, writer| {
+            Box::new(move |sink, writer, ready| {
                 // Line shape follows the resolved sink: JSON modes retain
                 // the stream's established JSONL record format.
                 let mut args = self;
                 args.json_lines = matches!(sink.mode(), OutputMode::Json | OutputMode::Ndjson);
                 session.run(|path| {
-                    match run_tail(path, &args, &filters, sink.color_allowed(), writer) {
+                    let color = sink.color_allowed();
+                    match run_tail(path, &args, &filters, color, writer, ready) {
                         Ok(()) => Ok(()),
                         // The reader closing the pipe is how `orbit log tail -f |
                         // head` ends, not a failure to report (spec §5).
@@ -235,9 +236,10 @@ fn run_tail<W: Write + ?Sized>(
     filters: &Filters,
     use_color: bool,
     writer: &mut W,
+    ready: &mut dyn FnMut(),
 ) -> io::Result<()> {
     if let Some(agent_path) = orbit_common::observability::logging::agent_jsonl_log_path(path) {
-        return run_split_tail(path, &agent_path, args, filters, use_color, writer);
+        return run_split_tail(path, &agent_path, args, filters, use_color, writer, ready);
     }
     if !path.exists() {
         return Err(log_file_not_found(path));
@@ -248,6 +250,8 @@ fn run_tail<W: Write + ?Sized>(
         return Ok(());
     }
 
+    writer.flush()?;
+    ready();
     follow_file(
         path,
         initial,
@@ -401,6 +405,7 @@ fn run_split_tail<W: Write + ?Sized>(
     filters: &Filters,
     use_color: bool,
     writer: &mut W,
+    ready: &mut dyn FnMut(),
 ) -> io::Result<()> {
     let mut feeds = Vec::new();
     let mut history = Vec::new();
@@ -434,6 +439,8 @@ fn run_split_tail<W: Write + ?Sized>(
         emit_line(line, args.json_lines, use_color, writer)?;
     }
     if args.follow {
+        writer.flush()?;
+        ready();
         follow_files(
             feeds,
             filters,

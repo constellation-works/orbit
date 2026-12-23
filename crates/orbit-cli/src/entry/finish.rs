@@ -39,11 +39,15 @@ pub(super) fn refuse_plugin_child_cli(
 /// back a payload and `output::common::render` projects it into the mode the sink
 /// resolved (spec §3). A rendering failure is a command failure — a payload
 /// that could not be serialized must not exit `0`.
+///
+/// `ready` is handed to the renderer, which calls it once the output can no
+/// longer fail to start. It is never called for a failed command.
 pub(super) fn finish_command(
     result: command::CommandOut,
     sink: &OutputSink,
     json_error_preference: Option<bool>,
     audit: Option<InvocationAuditScope>,
+    ready: &mut dyn FnMut(),
 ) {
     let exit_code = result
         .as_ref()
@@ -55,7 +59,9 @@ pub(super) fn finish_command(
         .and_then(command::CommandOutput::audit_message)
         .map(str::to_owned);
     let rendered = result.and_then(|output| {
-        output::common::pipe::catch_closed_stdout(|| output::common::render::emit(output, sink))
+        output::common::pipe::catch_closed_stdout(|| {
+            output::common::render::emit(output, sink, ready)
+        })
     });
     // logging::exit uses process::exit, which does not run destructors. Persist
     // the complete render/stream outcome and duration before any exit below.
