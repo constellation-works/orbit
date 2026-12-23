@@ -242,6 +242,17 @@ template:
         self.git("checkout", "-q", "task")
         self.git("merge", "--no-ff", "-qm", "Merge base", branch)
         self.run_generator("--check")
+        # With the merge below HEAD, HEAD's first-parent line leads to the old
+        # base; revisions landed since then must still count.
+        (self.root / "task.txt").write_text("More unrelated task work\n")
+        self.git("add", "task.txt")
+        self.git("commit", "-qm", "Task change after base merge")
+        self.run_generator("--check")
+        before = self.snapshot()
+        self.run_generator()
+        self.assertEqual(self.snapshot(), before)
+        self.asset.write_text(self.asset.read_text().replace("Latest body", "Unrecorded body"))
+        self.assertIn("stale", self.run_generator("--check", code=1).stderr)
 
     def test_available_presquash_record_with_landed_body_remains_stable(self):
         branch = self.git("branch", "--show-current").strip()
