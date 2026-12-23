@@ -192,6 +192,19 @@ shape, which needs a new entry. The ledger list stays handwritten: never derive
 it from the registry. The migration and testing rules are owned by
 [`crates/orbit-store/AGENTS.md`](../../crates/orbit-store/AGENTS.md).
 
+## Config key companions
+
+When a plan adds, removes or renames a config key (registered under
+`crates/orbit-config/src/registry/settings/table/`), or changes its tier or
+whether it has a built-in default, declare
+`crates/orbit-cli/tests/output_goldens/config_show_effective.json` as a `file:`
+selector. `config_show_effective_provenance_matches_golden` writes an entry with
+tier and state for every registered key. Regenerate the golden with
+`make goldens UPDATE=1` and never edit it by hand.
+
+A change to a built-in default value alone, or to resolution code that leaves
+the key set, tiers and states unchanged, does not trigger this declaration.
+
 ## CodeQL helper selection
 
 Before prescribing helper filenames, check them against exclusions in
