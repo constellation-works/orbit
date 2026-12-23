@@ -564,6 +564,65 @@ def builtin_readback_self_test(harness, scratch):
             assert artifact["outcome"] == ("FAIL" if mode == "unchanged-artifact" else "PASS"), (mode, artifact)
 
 
+def builtin_wrong_shape_self_test(harness, scratch):
+    """A valid JSON answer of the wrong shape is a FAIL row, not a lost sweep."""
+    namespace = runpy.run_path(str(harness))
+    builtins = namespace["run_builtins"]
+    scope = builtins.__globals__
+    original_finalize = scope["finalize_result"]
+
+    class StopFixture(Exception):
+        pass
+
+    for mode in ("valid", "wrong-shape"):
+        with fixture_repo(scratch, "wrong-shape", directories=[]) as root:
+            captured = []
+
+            def finalize(*args, **kwargs):
+                result = original_finalize(*args, **kwargs)
+                captured.append(result)
+                return result
+
+            def run(argv, **kwargs):
+                stdout = ""
+                if "workspace" in argv and "show" in argv:
+                    stdout = json.dumps({"checkout": {"repo_root": str(root / "workspace")}})
+                elif "task" in argv and "add" in argv:
+                    stdout = "[]" if mode == "wrong-shape" else json.dumps(
+                        {"id": "QAF-1", "title": "QA behavioral fixture"})
+                elif "task" in argv and "show" in argv:
+                    stdout = json.dumps({"id": "QAF-1", "title": "QA behavioral fixture",
+                                         "acceptance_criteria": ["fixture round trip"]})
+                elif "artifact" in argv and "put" in argv:
+                    stdout = "{}"
+                elif "artifact" in argv and "get" in argv:
+                    stdout = "qa evidence payload\n"
+                elif "task" in argv and "list" in argv:
+                    raise StopFixture()
+                return {"command": argv, "exit_code": 0, "stdout": stdout, "stderr": "",
+                        "cleanup_verified": True}
+
+            scope["run"] = run
+            scope["finalize_result"] = finalize
+            scope["scenario_sandbox_probe"] = lambda *args: None
+            try:
+                results, halt = builtins(root, "orbit", root, {}, "fixture")
+                reached_list = False
+            except StopFixture:
+                results, halt, reached_list = None, None, True
+            task_add = next(row for row in captured
+                            if "task" in row["command"] and "add" in row["command"])
+            if mode == "wrong-shape":
+                assert not reached_list and halt and "task add failed" in halt, (halt, captured)
+                assert task_add["outcome"] == "FAIL", task_add
+                assert "list" in task_add["stderr"] and "no attribute 'get'" in task_add["stderr"], task_add
+                assert task_add in results, (task_add, results)
+            else:
+                assert reached_list, "a correct task add answer did not pass and proceed"
+                assert task_add["outcome"] == "PASS", task_add
+                assert task_add["assertions"] == ["task-add-returns-requested-fields"], task_add
+
+
 def discovery_cleanup_self_test(harness, scratch):
     qa = load_harness(harness, "qa_discovery_control")
     inventory = {"scenarios": [{"id": "fixture", "capability": "local",
@@ -856,6 +915,7 @@ def self_test_cases():
     return [
         case(discovery_cleanup_self_test, False),
         case(builtin_readback_self_test, False),
+        case(builtin_wrong_shape_self_test, False),
         case(observation_rejection_self_test, False),
         case(observation_gap_self_test, False),
         case(report_output_self_test, False),
