@@ -13,7 +13,6 @@ use crate::executor::automation::input::{
     canonicalize_existing_dir, input_string_field, required_job_run_id,
 };
 use crate::executor::automation::review::normalize_review_decision;
-use crate::executor::automation::vcs::PR_MERGE_ATTRIBUTION_FIELD;
 use crate::executor::automation::vcs::candidate::{
     base_sync, delete_merged_branch, ensure_branch_fresh_against_base,
 };
@@ -28,9 +27,11 @@ use crate::executor::automation::vcs::delivery::unmet_criteria::require_bubblewr
 use crate::executor::automation::vcs::delivery::unmet_criteria::{
     record_met_by_pipeline, record_unmet_criteria_hold, unmet_criteria_settlement,
 };
+use crate::executor::automation::vcs::operations::{
+    PR_MERGE_ATTRIBUTION_FIELD, pr_merge_attribution,
+};
 use crate::executor::automation::vcs::pr;
 use crate::executor::automation::vcs::pr::merge::BatchMerge;
-use crate::executor::automation::vcs::pr_merge_attribution;
 use crate::executor::automation::vcs::worktree::Checkout;
 use crate::executor::automation::vcs::worktree::{self, head_branch, head_commit};
 

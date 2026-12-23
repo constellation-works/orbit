@@ -1544,6 +1544,70 @@ def run_validation_facade_paths(args, out, err):
     return 0
 
 
+def run_vcs_reexport_paths(args, out, err):
+    """Print each re-exported path that hands VCS subject `args[1]` an item it may not use.
+
+    The VCS root, `executor::automation` and the crate root re-export items of
+    the subjects, so the path names no subject. Follow each binding to the
+    subject that owns it. An item the VCS root defines itself belongs to no
+    subject, and a subject may not use it either. A glob import of any module on
+    the way to a refused path would bring the item in unnamed, so print those too.
+    """
+    src, subject, allowed = pathlib.Path(args[0]), args[1], set(args[2].split())
+    automation = ("crate", "executor", "automation")
+    vcs = (*automation, "vcs")
+    vcs_dir = src.joinpath(*vcs[1:])
+    facades = (
+        (("crate",), src / "lib.rs"),
+        (automation, src.joinpath(*automation[1:], "mod.rs")),
+        (vcs, vcs_dir / "mod.rs"),
+    )
+    exported = {}
+    for base, path in facades:
+        if not path.is_file():
+            print(f"dependency scan path missing: {path}", file=err)
+            return 1
+        for segments, name, _, suffix in get_named_path_data(get_file(path))[1]:
+            here = (*base, *suffix)
+            if segments[0] == "super":
+                continue  # The resolved path is listed beside the raw chain.
+            if segments[0] == "self":
+                target = (*here, *segments[1:])
+            elif segments[0] == "crate":
+                target = segments
+            else:
+                target = (*here, *segments)
+            exported.setdefault((*here, name), set()).add(target)
+    root = get_file(vcs_dir / "mod.rs")
+    root_scopes = get_named_path_data(root)[0]
+    owners = {path.stem for path in vcs_dir.iterdir()} - {"mod", "tests"}
+    items = ("fn", "const", "static", "struct", "enum", "trait", "type")
+    for index, (kind, _) in enumerate(root["tokens_split"][:-1]):
+        if kind in items and not root_scopes[index]:
+            name, _ = name_at(root["tokens_split"], index + 1)
+            owners.add(name)
+            exported.setdefault((*vcs, name), set())
+
+    def owners_of(path, seen=frozenset()):
+        for length in range(len(path), 0, -1):
+            binding = path[:length]
+            if binding in seen or not exported.get(binding):
+                continue
+            return {owner for target in exported[binding]
+                    for owner in owners_of((*target, *path[length:]), seen | {binding})}
+        return set(path[4:5]) & owners if path[:4] == vcs else set()
+
+    blocked = set()
+    for binding in exported:
+        if owners_of(binding) - allowed - {subject}:
+            blocked.add("::".join(binding))
+            blocked.update("::".join((*binding[:end], "*")) for end in range(1, len(binding)))
+            if binding[:4] == vcs:
+                blocked.add("::".join(binding[3:]))
+    print("|".join(sorted(blocked)), file=out)
+    return 0
+
+
 def run_forecast_codebase_uses(args, out, err):
     """Allow task_riskiness_model in unit/backlog_forecast only as the one import and call in assembly.rs."""
     core_src = pathlib.Path(args[0])
@@ -1592,6 +1656,7 @@ def run_forecast_codebase_uses(args, out, err):
 
 HANDLERS = {
     "validation_facade_paths": run_validation_facade_paths,
+    "vcs_reexport_paths": run_vcs_reexport_paths,
     "super_chains_into": run_super_chains_into,
     "module_paths_into": run_module_paths_into,
     "forecast_codebase_uses": run_forecast_codebase_uses,
@@ -2015,6 +2080,35 @@ for unit in requeue_count publication mechanical planning; do
   done
   if ! super_chains_into "$core_src" "app/task/final_recovery/${unit}.rs" "${forbidden#|}" named-path; then
     echo "orbit-core final_recovery ${unit} must depend only on lower sibling modules: requeue_count and publication < mechanical < planning < apply"
+    fail=1
+  fi
+done
+
+# The engine calls these files back while a run is recovering. That run is still
+# live, so starting another from here would put two runs on one task.
+# Every `submit_` name `app::run` exports starts a run, so read those from its
+# exports; the other ways to start, resume or launch one are listed here.
+# `claims` holds the host's own insertion. A glob import of either module, or of
+# one above it, would bring those names in unseen.
+recovery_host='adapter/engine_host/runtime_host'
+run_starts='crate::*|crate::app::*|crate::app::run::*|crate::adapter::*|crate::adapter::engine_host::*'
+run_starts+='|crate::adapter::engine_host::runtime_host::*'
+run_starts+='|crate::adapter::engine_host::runtime_host::claims::*'
+run_starts+='|crate::adapter::engine_host::runtime_host::claims::insert_job_run'
+for name in \
+  adopt_orphaned_deliveries auto_resume_forge_held_runs \
+  auto_resume_upgrade_interrupted_runs execute_pipeline_run_worker \
+  repair_out_of_run_pull_requests \
+  replay_job_run replay_job_run_with_claim run_job_v2_from_yaml \
+  run_standing_drain_keeper_tick spawn_claimed_leaf_worker start_task_pr_auto_fix \
+  wake_parked_job_runs \
+  $(grep -oE '\bsubmit_[a-z0-9_]+' "$core_src/app/run/mod.rs" | sort -u); do
+  run_starts+="|crate::app::run::${name}"
+done
+for callback in \
+  host/recovery activity_tools auto_task checkpoints crew invocation recovery recovery_evidence; do
+  if ! super_chains_into "$core_src" "$recovery_host/$callback.rs" "$run_starts" named-path; then
+    echo "orbit-core recovery callback $callback must not start a run"
     fail=1
   fi
 done
@@ -2537,11 +2631,18 @@ if ! module_paths_into "$vcs_src" pr 'delivery|checks|base|push|claim|candidate'
   echo "orbit-engine vcs pr must not name higher delivery workflows"
   fail=1
 fi
+# One row per consumer of the "Allowed dependencies" table in
+# docs/design/vcs-domain/2_design.md: the subject, then what it may use.
 # Discover both file and directory siblings so new subjects are denied by
 # default. Resolve paths from the VCS root to allow worktree::cleanup and
 # orbit_types::workflow::handoff even when a sibling shares their name.
+# A name the VCS root or the crate root re-exports counts as its owner's.
 check_vcs_siblings() {
-  local subject="$1" allowed="$2" sibling name forbidden="$vcs_path::*|vcs::*"
+  local subject="$1" allowed="$2" sibling name reexported forbidden="$vcs_path::*|vcs::*"
+  reexported="$(worker_call vcs_reexport_paths "$repo_root/crates/orbit-engine/src" "$subject" "$allowed")"
+  if [[ -n "$reexported" ]]; then
+    forbidden+="|$reexported"
+  fi
   # lib.rs also exposes these subjects at the crate root.
   for name in git pr review_gate validation; do
     if [[ "$name" != "$subject" && " $allowed " != *" $name "* ]]; then
@@ -2564,14 +2665,22 @@ check_vcs_siblings() {
     forbidden+="|$vcs_path::$name|vcs::$name"
   done
   if ! super_chains_into "$vcs_src" "$subject" "$forbidden" named-path; then
-    echo "orbit-engine vcs $subject may depend only on $allowed among VCS siblings"
+    echo "orbit-engine vcs $subject may depend only on ${allowed:-nothing} among VCS siblings"
     fail=1
   fi
 }
-check_vcs_siblings pr operations
+check_vcs_siblings git ''
+check_vcs_siblings operations git
 check_vcs_siblings worktree git
+check_vcs_siblings commit git
 check_vcs_siblings validation git
+check_vcs_siblings pr operations
+check_vcs_siblings checks 'git operations pr validation'
+check_vcs_siblings candidate 'git operations pr worktree validation commit checks'
 check_vcs_siblings review 'candidate validation pr'
+# Delivery decides what lands. It asks worktree or candidate for a Git fact and
+# candidate for a validated revision, so neither tool is its own to run.
+check_vcs_siblings delivery 'candidate review pr worktree commit checks operations'
 
 # [ORB-39853] Review takes observations. Even the allowed siblings expose
 # effect ports, so exclude those and the compatibility entry points too.
@@ -2593,20 +2702,11 @@ for consumer in checks candidate/publication.rs candidate/claim/published.rs can
     fail=1
   fi
 done
-# Candidate may observe the PR and perform a scoped publication. It cannot
-# call back into delivery, review or landing, including via a crate re-export.
-candidate_forbidden="$vcs_path::*|vcs::*|crate::review_gate|crate::landing_wait_gate_cleared|review_skip_decision|run_review_skip_guard"
-for higher in delivery review review_gate review_skip deferred_sandbox; do
-  candidate_forbidden+="|$vcs_path::$higher|vcs::$higher"
-done
-if ! super_chains_into "$vcs_src" candidate "$candidate_forbidden" named-path; then
+# Candidate may observe the PR and perform a scoped publication. Its row above
+# denies delivery and review. These crate re-exports of them stay denied by
+# name, wherever they are defined.
+if ! super_chains_into "$vcs_src" candidate 'crate::review_gate|crate::landing_wait_gate_cleared|review_skip_decision|run_review_skip_guard' named-path; then
   echo "orbit-engine vcs candidate must not depend on delivery, landing or review"
-  fail=1
-fi
-# Delivery decides what lands. It asks worktree or candidate for a Git fact and
-# candidate for a validated revision, so neither tool is its own to run.
-if ! super_chains_into "$vcs_src" delivery "$vcs_path::git|vcs::git|crate::git|$vcs_path::validation|vcs::validation|crate::validation" named-path; then
-  echo "orbit-engine vcs delivery must ask worktree or candidate, not git or validation"
   fail=1
 fi
 

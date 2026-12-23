@@ -19,6 +19,9 @@ use crate::executor::automation::vcs::delivery::unmet_criteria::{
     PreflightBubblewrap, require_bubblewrap_before_merge,
 };
 use crate::executor::automation::vcs::operations::completion_deadline::now_ms;
+use crate::executor::automation::vcs::operations::{
+    PR_MERGE_ATTRIBUTION_FIELD, pr_merge_attribution,
+};
 use crate::executor::automation::vcs::pr::answer::ReviewedMergeOutcome;
 use crate::executor::automation::vcs::pr::{self, ReadView};
 
@@ -257,8 +260,7 @@ pub(super) fn request_merge<H: RunLifecycle + HostEnvironment + ?Sized>(
         "report_ambiguous": reviewed_head_sha.is_some(),
         "report_conflict": reviewed_head_sha.is_some(),
         "workspace_path": scope.workspace_path,
-        (crate::executor::automation::vcs::PR_MERGE_ATTRIBUTION_FIELD):
-            crate::executor::automation::vcs::pr_merge_attribution(input),
+        (PR_MERGE_ATTRIBUTION_FIELD): pr_merge_attribution(input),
     });
     if let Value::Object(request) = &mut request {
         request.extend(squash_merge_fields(

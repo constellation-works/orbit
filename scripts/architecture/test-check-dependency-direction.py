@@ -2044,6 +2044,154 @@ class RelativeImportTests(unittest.TestCase):
             "candidate/claim/published.rs": "use super::super::super::pr::PullRequestStatus;\n",
         }, rejected=False, base=vcs)
 
+    # What each VCS subject may use of the others, as in "Allowed dependencies" of
+    # docs/design/vcs-domain/2_design.md.
+    VCS_ALLOWED = {
+        "git": "",
+        "operations": "git",
+        "worktree": "git",
+        "commit": "git",
+        "validation": "git",
+        "pr": "operations",
+        "checks": "git operations pr validation",
+        "candidate": "git operations pr worktree validation commit checks",
+        "review": "candidate validation pr",
+        "delivery": "candidate review pr worktree commit checks operations",
+    }
+
+    def check_reported_under(self, base, files, rows):
+        """Run the guard once; each row's line must be listed under that row's message.
+
+        `rows` maps a message to the `(relative, line)` places it must list. The
+        guard prints a check's hits first and its message after them.
+        """
+        with self.fixture_files(base, files):
+            result = self.run_guard()
+        self.assertEqual(result.stderr, "", result.stderr)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        listed, hits = {}, set()
+        for line in result.stdout.splitlines():
+            if line.startswith(f"{self.root}/"):
+                hits.add(":".join(line.split(":", 2)[:2]))
+            else:
+                listed.setdefault(line, set()).update(hits)
+                hits = set()
+        for message, places in rows.items():
+            wanted = {f"{base / relative}:{line}" for relative, line in places}
+            self.assertEqual(wanted - listed.get(message, set()), set(), message)
+
+    def test_vcs_subject_rows(self):
+        vcs = self.root / dependency_guard_fixture.VCS
+        path = "crate::executor::automation::vcs"
+        subjects = tuple(self.VCS_ALLOWED)
+        self.assertEqual(set(subjects), set(dependency_guard_fixture.VCS_SUBJECTS))
+        # Each subject's item, re-exported by all three modules that do so.
+        facades = {
+            "mod.rs": "pub fn root_item() {}\n" + "".join(
+                f"pub use {subject}::{subject}_item;\n" for subject in subjects),
+            "../mod.rs": "".join(
+                f"pub use vcs::{{{subject}_item as {subject}_action}};\n" for subject in subjects),
+            "../../../lib.rs": "".join(
+                f"pub use executor::automation::vcs::{subject}_item as {subject}_root;\n"
+                for subject in subjects)
+            # As in the engine, `crate::git` also carries an item of operations.
+            + "pub mod git {\n    pub use crate::executor::automation::vcs::git::*;\n"
+              "    pub use crate::executor::automation::vcs::operations_item;\n}\n",
+        }
+        # Each brings a re-exporting module's items, or the module itself, in unnamed.
+        globs = ("use super::super::*;", "use super::super::super::*;", f"use {path}::*;",
+                 "use crate::executor::automation::*;", "use crate::executor::*;",
+                 "use crate::executor::automation as actions;\nuse actions::*;", "use crate::*;")
+
+        def shapes(used):
+            return (
+                f"use super::super::{used}::Probe;",
+                f"use {path}::{used} as renamed;",
+                f"use crate::executor::automation::{{vcs::{{{used}::{{Probe as Tool}}}}}};",
+                f"fn probe() {{ {path}::{used}::read(); }}",
+                f"use {path}::{used}_item;",
+                f"use super::super::{{{used}_item as renamed}};",
+                f"fn probe() {{ {path}::{used}_item(); }}",
+                f"use crate::executor::automation::{used}_action;",
+                f"use crate::{{{used}_root as renamed}};",
+                f"fn probe() {{ crate::{used}_root(); }}",
+            )
+
+        files, rows, accepted = dict(facades), {}, dict(facades)
+        for subject, allowed in self.VCS_ALLOWED.items():
+            allowed = allowed.split()
+            places = rows[f"orbit-engine vcs {subject} may depend only on "
+                          f"{' '.join(allowed) or 'nothing'} among VCS siblings"] = []
+            refused = [source for other in subjects if other not in (subject, *allowed)
+                       for source in shapes(other)]
+            refused += [f"use super::super::{entry}::Probe;" for entry in dependency_guard_fixture.VCS_ENTRY_POINTS]
+            refused += [f"use {path}::root_item;", *globs]
+            if "operations" not in (subject, *allowed):
+                refused += ["use crate::git::operations_item;", "use crate::git::*;"]
+            # The last line of a row is the import or use that must be reported.
+            files[f"{subject}/refused.rs"] = "\n".join(refused) + "\n"
+            line = 0
+            for source in refused:
+                line += source.count("\n") + 1
+                places.append((f"{subject}/refused.rs", line))
+            accepted[f"{subject}/allowed.rs"] = "\n".join(
+                [source for other in (subject, *allowed) for source in shapes(other)]
+                + (["use crate::git::*;"] if {"git", "operations"} <= set(allowed) else [])
+                + [f"// {path}::delivery::Probe", 'const NOTE: &str = "vcs::review_gate";']) + "\n"
+            # Plant a refused import in every directory the subject has today, so a
+            # file moved below any of them is still read.
+            source = SCRIPTS.parents[1] / dependency_guard_fixture.VCS
+            upper = "review_gate" if subject == "delivery" else "delivery"
+            for directory in sorted((source / subject).rglob("*/")):
+                relative = directory.relative_to(source)
+                if "tests" not in relative.parts:
+                    files[f"{relative}/moved.rs"] = f"use {path}::{upper}::Probe;\n"
+                    places.append((f"{relative}/moved.rs", 1))
+        self.check_reported_under(vcs, files, rows)
+        self.check_files(accepted, rejected=False, base=vcs)
+
+    def test_recovery_callbacks_start_no_run(self):
+        core = self.root / "crates/orbit-core/src"
+        host = "adapter/engine_host/runtime_host"
+        exports = {"app/run/mod.rs":
+                   "pub(crate) use resume::{ResumePlan, submit_resume_run};\n"
+                   "pub use pipeline::{\n    execute_pipeline_run_worker, submit_ship_run,\n"
+                   "    submit_v2_run, wake_parked_job_runs,\n};\n"}
+        refused = (
+            "use crate::app::run::submit_resume_run;",
+            "use crate::app::run::{ResumePlan, submit_ship_run as ship};",
+            "use crate::app::run as app; fn probe() { app::submit_resume_run(); }",
+            "fn probe() { crate::app::run::submit_ship_run(); }",
+            "fn probe() { crate::app::run::spawn_claimed_leaf_worker(); }",
+            "use crate::app::run::start_task_pr_auto_fix;",
+            "use crate::app::run::submit_v2_run;",
+            "use crate::app::run::{execute_pipeline_run_worker};",
+            "fn probe() { crate::app::run::wake_parked_job_runs(); }",
+            "use crate::app::run::*;",
+            "use crate::app::*;",
+            "use crate::*;",
+            f"use crate::{host.replace('/', '::')}::claims::insert_job_run;",
+            f"use crate::{host.replace('/', '::')}::claims::*;",
+            f"use crate::{host.replace('/', '::')}::*;",
+        )
+        accepted = (
+            "use crate::app::run::{ResumePlan, admit_run_final_recovery, ensure_run_not_terminal};\n"
+            "use crate::app::run;\n"
+            "fn submit_resume_run() { run::apply_run_final_recovery(); }\n"
+            f"use crate::{host.replace('/', '::')}::claims::get_job_run;\n"
+            "// crate::app::run::submit_resume_run starts a run.\n"
+        )
+        callbacks = ("host/recovery", "activity_tools", "auto_task", "checkpoints", "crew",
+                     "invocation", "recovery", "recovery_evidence")
+        self.check_reported_under(
+            core,
+            {**exports, **{f"{host}/{name}.rs": "\n".join(refused) + "\n" for name in callbacks}},
+            {f"orbit-core recovery callback {name} must not start a run":
+             [(f"{host}/{name}.rs", line + 1) for line in range(len(refused))]
+             for name in callbacks})
+        self.check_files({**exports, **{f"{host}/{name}.rs": accepted for name in callbacks}},
+                         rejected=False, base=core)
+
     def test_missing_config_scan_paths_fail_closed(self):
         src = self.root / "crates/orbit-config/src"
         for relative in ("alias.rs", "registry"):

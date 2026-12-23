@@ -119,14 +119,5 @@ pub fn is_mutating_private_vcs_operation(operation: &str) -> bool {
     operations::is_mutating_operation(operation)
 }
 
-/// The [`PR_MERGE_ATTRIBUTION_FIELD`] value for a merge requested by the
-/// deterministic step whose input is `input`: the dispatcher injects the
-/// run as `job_run_id`/`run_id` and the step as `step_id`; the task is the
-/// input's `task_id`, else the first of its `task_ids`.
-pub(crate) fn pr_merge_attribution(input: &serde_json::Value) -> serde_json::Value {
-    let run_id = super::input::required_job_run_id(input, PRIVATE_VCS_PR_MERGE).ok();
-    operations::Attribution::new(run_id, input).to_value()
-}
-
 #[cfg(test)]
 mod tests;

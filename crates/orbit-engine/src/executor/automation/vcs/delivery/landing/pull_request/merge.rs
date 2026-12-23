@@ -9,7 +9,6 @@ use super::poll::{LandingPoll, Step};
 use crate::context::{
     HandoffLandingStep, HostEnvironment, ReviewGate, RunLifecycle, VcsEnvironment,
 };
-use crate::executor::automation::vcs::PR_MERGE_ATTRIBUTION_FIELD;
 use crate::executor::automation::vcs::commit::squash_merge_fields;
 use crate::executor::automation::vcs::delivery::base::refresh::{
     self as base_refresh, BaseRefreshOwner, RefreshStep,
@@ -28,6 +27,7 @@ use crate::executor::automation::vcs::delivery::{
     confirm_merge_base, draft_recovery, resolve_permitted_merge,
 };
 use crate::executor::automation::vcs::operations;
+use crate::executor::automation::vcs::operations::PR_MERGE_ATTRIBUTION_FIELD;
 use crate::executor::automation::vcs::pr::answer::{
     PullRequestStatus, ReviewedMergeOutcome, read_pr_status_final,
 };

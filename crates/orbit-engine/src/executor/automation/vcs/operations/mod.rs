@@ -26,8 +26,8 @@ use ci::rerun as ci_rerun;
 use push_retry::publish_branch_with;
 
 pub(crate) use crate::context::git::CANDIDATE_REF_PREFIX;
-pub(super) use attribution::Attribution;
 pub use attribution::PR_MERGE_ATTRIBUTION_FIELD;
+pub(super) use attribution::pr_merge_attribution;
 pub(super) use check_annotations::{
     CiAnnotationLevel, CiCheckAnnotationsAnswer, CiCheckConclusion,
 };

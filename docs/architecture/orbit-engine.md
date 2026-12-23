@@ -1,7 +1,7 @@
 ---
 type: context
 summary: "Architecture map for orbit-engine: what it owns, main modules, dependencies and entry points."
-last_validated: 2026-12-20
+last_validated: 2026-12-22
 tags: [architecture, orbit-engine]
 created_date: 2026-11-08
 ---
@@ -72,7 +72,53 @@ A batch checks the PR head against the reviewed commit before judging required c
 
 For older hosts, `pr::HostReader` adapts the private read transport and `Binding::Private` selects the private mutation route. When `host.pr_reader()` supplies a status-only reader whose default `read` returns `OrbitError::PrReaderStatusOnly`, `read_view` falls back to `HostReader` for read queries only; a reader's own `read` failure stays visible, and `Binding::Unavailable` refuses a mutation without dispatching it.
 
-The [dependency guard](../../scripts/architecture/check-dependency-direction.sh) allows `pr` to import only `operations` and both `worktree` and `validation` to import only `git` among VCS siblings. Inside validation, baseline may use command and command may use evidence. The three layers must import lower layers directly. The guard rejects reverse imports, imports from the outer validation modules and access through the validation re-exports. Checks, base and candidate can read the PR model directly. They cannot depend on `vcs::delivery`. Candidate also excludes base, landing, review and the review adapters. Review may use facts from candidate, validation and PR. The guard rejects host ports, callbacks, common effect APIs and the separate automation review action in that module. The local module `candidate::claim::delivery` interprets the claim delivery mode.
+## VCS dependencies
+
+Each subject under `executor/automation/vcs/` may import only the subjects in its row. A lower row alone grants no access.
+
+| Subject | May import |
+| --- | --- |
+| `git` | none |
+| `operations` | `git` |
+| `worktree` | `git` |
+| `commit` | `git` |
+| `validation` | `git` |
+| `pr` | `operations` |
+| `checks` | `git`, `operations`, `pr`, `validation` |
+| `candidate` | `git`, `operations`, `pr`, `worktree`, `validation`, `commit`, `checks` |
+| `review` | `candidate`, `validation`, `pr` |
+| `delivery` | `candidate`, `review`, `pr`, `worktree`, `commit`, `checks`, `operations` |
+
+The entry points beside them are `admission`, `cleanup`, `deferral_probe`, `deferred_sandbox`, `owed_criteria`, `review_gate` and `review_skip`. They may import any subject, and no subject may import them.
+
+The [dependency guard](../../scripts/architecture/check-dependency-direction.sh) has one row per subject. A new file or directory in `executor/automation/vcs/` is refused to every subject until a row allows it. The VCS root, `executor::automation` and the crate root re-export some items; importing one of those counts as importing the subject that owns it.
+
+Further rules apply inside some subjects:
+
+- **Validation.** Baseline may use command, and command may use evidence. Each imports the lower layer directly, never the outer validation modules or the validation re-exports.
+- **Review.** It takes facts and returns a decision. The guard rejects host ports, callbacks, common effect APIs and the separate automation review action.
+- **Checks.** Its modules follow the [hosted check order](#hosted-check-dependency-order).
+
+`candidate::claim::delivery` is a local module that interprets the claim delivery mode. It is not the `delivery` subject.
+
+### Public VCS paths
+
+Other crates reach VCS only through the names the [crate root](../../crates/orbit-engine/src/lib.rs) re-exports. Removing one needs a separate compatibility decision.
+
+| Path in `orbit_engine` | Used by | For |
+| --- | --- | --- |
+| `git` | `orbit-core` | Git ports, helpers and the branch writer |
+| `pr` | `orbit-core` | The PR read model and merge decisions |
+| `validation` | `orbit-core` | Command running and evidence |
+| `review_gate` | `orbit-core` | Git and validation entry points for the review gate |
+| `CheckState`, `classify_rollup_context`, `classify_owed_rollup_context` | `orbit-runtime` | Classifying hosted checks |
+| Every other re-exported VCS name | `orbit-core` | Claims, worktree collection, admission, baseline holds, completion holds and private operations |
+
+`WorktreeGcRecovery`, `WorktreeReclaimReport`, `judge_light_delivery_with_key` and `run_review_skip_guard` are exported too, but no other crate names them today.
+
+### Recovery callbacks
+
+The engine calls `orbit-core` back through the `Recovery` trait while a run is still live. The callbacks are in `crates/orbit-core/src/adapter/engine_host/runtime_host/host/recovery.rs` and seven modules in `crates/orbit-core/src/adapter/engine_host/runtime_host/`: `activity_tools`, `auto_task`, `checkpoints`, `crew`, `invocation`, `recovery` and `recovery_evidence`. The guard refuses an import there that submits, resumes, replays or launches a run. If a recovery decides to resume a run, [the host](../../crates/orbit-core/src/app/run/final_recovery.rs) refuses that while the failed run is live and escalates instead.
 
 ## RuntimeHost capability triples
 
