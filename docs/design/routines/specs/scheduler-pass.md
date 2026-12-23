@@ -36,9 +36,10 @@ the end).
 
 - **Long passes lose slots.** A slot stays natural for two clock intervals, 120 s by
   default. If no pass starts in that time, `missed_run: skip` records the slot as skipped.
-  Of 92 slots skipped in these four days, 19 fell in the gap behind a long pass. Four fell
-  while the clock was stopped. For the other 69 a pass did start in time, so their cause
-  lies elsewhere.
+  Of 92 slots skipped in these four days, 19 fell in the gap behind a long pass. The other 73
+  are today's rules at work: 66 belong to one routine that was off for almost six days and
+  got a skip row for each missed slot when it came back, 3 to workspaces whose configuration
+  did not load, and 4 to a stopped clock.
 - **Long passes wait.** CPU is 16% of their wall time. Only 18 of the 66 look like forecast
   passes, so moving the forecast is not enough.
 - **One wait is known.** Lock holds over 2 s explain 2,283 s of the 13,256 s that those 66
@@ -59,7 +60,8 @@ clock tick timing: 164.2s wall, 13.3s cpu, 0.4s lock wait, 71.0s lock records; 3
 - **Why standard output.** The default log filter is `warn` for both standard error and the
   JSONL feed, so an info event would never be seen. The output already reaches the journal on
   Linux and `sweep.log` on macOS.
-- **Steps.** Each existing step has a fixed name, including discovery and routine collection.
+- **Steps.** Each existing step has a fixed name, including discovery, routine collection and
+  the settling of open fires.
   Steps under 0.1 s are added up as `other`. The line stays under 1 KB, or about 1 MB a day.
 - **CPU** is the growth of `getrusage` for the process and its reaped children. The gap
   between wall and CPU shows which step waits.
@@ -89,6 +91,11 @@ replica checkout takes its turn with the steps it has today.
 A pass that is cut now leaves whole workspaces for later, not some phases of all of them. In
 exchange, a settlement can reach another workspace's state routine or notice one pass later.
 
+**Settling open fires** reads one run per open fire, normally at most one per routine, and
+checks the five-minute deadline between two of them. One that waits on a slow workspace still
+delays every cron routine behind it. It is therefore a step of its own in the timing line,
+and section 7 says what to do if it proves slow.
+
 **Turn limit.** No new turn starts once the pass is older than one and a half clock
 intervals, 90 s by default. A turn that has started runs to its end or to the five-minute
 deadline. At least one turn starts in every pass that is still within that deadline. Being
@@ -108,7 +115,12 @@ checkpoints and task state. The scheduler adds one hint, the workspace whose tur
 - **Read once per pass.** Both the cron routines and the turns start at that workspace and
   wrap around. If the five-minute deadline cuts the cron routines, the hint names the first
   workspace that was not evaluated.
-- **Missing, unreadable or unknown:** start in registry order. Only the order changes.
+- **Named workspace not open in this pass,** because it is inactive or failed to load: start
+  at the next one in registry order that is open. The hint never waits for a workspace.
+- **Missing, unreadable or no longer registered:** start at the first workspace. Only the
+  order changes.
+- **Shutdown hold:** the hint moves as usual. Work the hold kept back is still due in its own
+  record and gets its turn once the hold ends.
 - **A dry run or a pass limited to one workspace** neither reads nor writes it.
 
 A list of deferred workspaces was rejected: it is a second record of what is due, and a
@@ -127,6 +139,10 @@ run of a new one-step job that computes and stores the forecast, following
   forecast run submitted in the last hour. The run history supplies the last fact, so a
   failing forecast is retried hourly, not every minute.
 - The store's transaction still refuses a second forecast for the same hour.
+- Only an owner submits forecasts, as now; a follower never does. A host with a paused clock
+  has no passes and submits none, but reading the forecast still fills a free hour.
+- The pass submits none during a shutdown hold. A run that is already live is not stopped by
+  the hold; if the shutdown kills it, only that hour's forecast is missing.
 
 This adds about 300 runs a day on the measured host, which has 1,200 to 3,000 today.
 
@@ -147,7 +163,10 @@ complete, reads stop scanning, and the pass has nothing left to repair.
 - **Writes stay strict.** Creating or editing a relation to a missing task is refused as
   now. Import keeps its own check before writing. Restore relies on the rebuild for this
   refusal, so it must call the same check itself before it commits.
-- **The gate stays** for a busy store, a relation cycle and other failures.
+- **A cycle is still refused.** A missing target only leaves a relation without an answer. A
+  cycle makes every answer about order wrong, and the check on later writes assumes that the
+  stored relations have none. Deleting a task cannot create one.
+- **The gate stays** for a busy store, a cycle and other failures.
 
 Saving the gate's memory on disk was rejected. It adds a record that can go stale, and reads
 would still scan.
@@ -189,7 +208,7 @@ Each slice lands by itself.
 | Slice | Contents | Needs |
 |---|---|---|
 | 1 | Timing line and `timing` in JSON | — |
-| 2 | One quiet and one busy hour measured on the same host, recorded on [ORB-40365] | 1 |
+| 2 | One quiet and one busy hour of scheduled passes measured on the same host, recorded on [ORB-40365] | 1, released |
 | 3 | Forecast in its own run | 1 |
 | 4 | Index accepts a missing target | 1 |
 | 5 | Cron routines first, then workspace turns, without a turn limit | 2 |
@@ -201,13 +220,30 @@ Slices 1, 5 and 6 update [orbit-clock](../../../architecture/orbit-clock.md) and
 Slice 4 updates RB-10, [task bundles](../../task-artifacts/specs/task-bundle-v2.md) and
 [state compatibility](../../state-compatibility/2_design.md).
 
+**How slice 2 gets its data.** The scheduled pass prints the timing line only once a release
+with slice 1 is installed, and the operator decides when that is. Slices 3 and 4 do not wait
+for it. A dry pass of a built binary, `orbit clock tick --dry-run`, gives a partial answer
+sooner:
+
+- It shows discovery, collection and the evaluation of routines and auto-tasks, with their
+  CPU. That may already explain most of an ordinary pass.
+- It does not show maintenance, settling, submissions or the forecast, which a dry pass
+  leaves out. It says little about long passes, which depend on the load of the moment.
+- It must be built from the installed release plus slice 1. A build of `agent-main` can carry
+  a newer store schema and would migrate the live store.
+- It holds the sweep lock while it runs, so the scheduled pass stands aside. Run it on a quiet
+  host and not close to a slot.
+
+Slices 5 to 7 are decided on data from scheduled passes.
+
 **What slice 2 can change**
 
 | If the long passes spend their time in | Then |
 |---|---|
 | Turns | Slices 5 and 6 as written |
 | Lock records | Slice 7 comes before 5: keep one record per process and lock, not one per read |
-| Cron routines | Slices 5 and 6 cannot save the slot. Find that step first |
+| Settling open fires | Before the cron routines, settle only the fires of routines with a due slot or a retry; settle the rest in the turns |
+| Other cron work | Slices 5 and 6 cannot save the slot. Find that step first |
 | Discovery | Open a workspace only when its turn comes, in place of all at the start |
 | One turn longer than 30 s | Lower the turn limit, or split that turn's slowest step |
 
