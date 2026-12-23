@@ -107,8 +107,19 @@ workspace behind the installed binary's defaults.
 ## Inspect and apply migrations
 
 Orbit versions two things: the SQLite store schema and the workspace layout
-in `.orbit/`. Pending migrations apply automatically when an Orbit command
-opens the workspace, so you rarely run them yourself.
+in `.orbit/`. A command that writes to the workspace applies its pending
+migrations when it opens the workspace, so you rarely run them yourself.
+
+A report does not apply them. `orbit config show`, for example, opens the
+workspace without changing it. When a migration is pending, the report leaves
+it unapplied and prints this warning on stderr:
+
+```text
+warning: a host store migration is pending and this report left it unapplied; run `orbit migrate --confirm` to apply it
+```
+
+The subject names the pending migration: `workspace layout`, `task registry`
+or `host store`. To see the full list and apply it:
 
 ```bash
 orbit migrate              # list pending migrations; nonzero exit if any
