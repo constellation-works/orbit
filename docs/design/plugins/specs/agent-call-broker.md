@@ -11,7 +11,7 @@ paths: ["crates/orbit-core/src/adapter/engine_host/actions/sandbox/**", "crates/
 related_features: [policy-sandbox, plugins]
 related_artifacts: [ORB-13038, ORB-13008, ORB-13009, ORB-14017, ORB-14194, F2026-09-230]
 created_date: 2026-09-26
-updated_date: 2026-12-21
+updated_date: 2026-12-23
 last_validated: 2026-11-15
 ---
 
@@ -1030,7 +1030,7 @@ declares what it may do there, and a leaf that declares nothing is refused:
   outside the run. Such a command still runs when `--root` or `ORBIT_ROOT` names an Orbit
   root that shares no directory with the run's roots: the host-global root, `~/.orbit`, and
   the workspace roots the checkout resolves to without an explicit root. Paths are compared
-  resolved.
+  resolved. A refused command whose explicit root shares one names both paths.
 - A command that changes this host's installation (`init`, `workspace init`, `sync` and
   `rebind`, `host` changes, `clock` changes, routine `pause`, `resume`, `init` and
   `breaker`, `update`, `web`, `mcp init`, `remove` and `listen`, `skill link` and `unlink`,

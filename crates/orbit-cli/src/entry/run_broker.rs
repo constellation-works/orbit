@@ -14,6 +14,20 @@ use super::discover::explicit_root_source;
 use super::resolved::Resolved;
 use crate::command::operation::{BesideRunBroker, CommandMeta};
 
+/// How the root a command is aimed at stands to the run's roots.
+enum RootStanding {
+    /// No explicit root was chosen.
+    NotExplicit,
+    /// The explicit root and one of the run's roots share a directory.
+    Shares {
+        source: &'static str,
+        root: PathBuf,
+        run_root: PathBuf,
+    },
+    /// The explicit root is proven, by resolved path, to share none.
+    Apart,
+}
+
 /// Whether this process runs inside an agent's run, beside its broker.
 pub(super) fn present(env: &Env) -> bool {
     env.orbit_plugin_broker().is_some()
@@ -30,15 +44,25 @@ pub(super) fn refuse_beside_run_broker(
     if !present(env) {
         return Ok(());
     }
-    let tool = match beside {
+    let (tool, overlap) = match beside {
         BesideRunBroker::Reads | BesideRunBroker::Forwards => return Ok(()),
         BesideRunBroker::Refused { tool } => {
-            if apart_from_run(resolved, root_override, env)? {
-                return Ok(());
-            }
-            tool.as_deref()
+            let overlap = match root_standing(resolved, root_override, env)? {
+                RootStanding::Apart => return Ok(()),
+                RootStanding::NotExplicit => String::new(),
+                RootStanding::Shares {
+                    source,
+                    root,
+                    run_root,
+                } => format!(
+                    " ({source} names {}, which shares a directory with the run's root {})",
+                    root.display(),
+                    run_root.display()
+                ),
+            };
+            (tool.as_deref(), overlap)
         }
-        BesideRunBroker::RefusedOnHost => None,
+        BesideRunBroker::RefusedOnHost => (None, String::new()),
     };
     let command = audit_meta.map_or_else(
         || "this command".to_string(),
@@ -68,19 +92,27 @@ pub(super) fn refuse_beside_run_broker(
     };
     Err(OrbitError::PolicyDenied(format!(
         "{command} changes state, and this process runs inside an agent's run, whose host owns \
-         the stores: {remedy}"
+         the stores: {remedy}{overlap}"
     )))
 }
 
-/// Whether this command is aimed at an explicit root proven, by resolved
-/// path, to share no directory with the run's roots.
-fn apart_from_run(
+fn root_standing(
     resolved: &Resolved,
     root_override: Option<&Path>,
     env: &Env,
-) -> Result<bool, OrbitError> {
-    Ok(explicit_root_source(root_override, env).is_some()
-        && isolated_root(resolved.generation_root()?, env)?)
+) -> Result<RootStanding, OrbitError> {
+    let Some(source) = explicit_root_source(root_override, env) else {
+        return Ok(RootStanding::NotExplicit);
+    };
+    let root = physical(resolved.generation_root()?);
+    Ok(match shared_run_root(&root, env)? {
+        Some(run_root) => RootStanding::Shares {
+            source,
+            root,
+            run_root,
+        },
+        None => RootStanding::Apart,
+    })
 }
 
 /// The environment the rest of this command runs with. Beside a run's
@@ -90,7 +122,12 @@ fn apart_from_run(
 /// carries on without the broker's address. Anything that cannot be proven
 /// apart keeps the address.
 pub(super) fn for_command(resolved: &Resolved, root_override: Option<&Path>, env: Env) -> Env {
-    if !present(&env) || !apart_from_run(resolved, root_override, &env).unwrap_or(false) {
+    if !present(&env)
+        || !matches!(
+            root_standing(resolved, root_override, &env),
+            Ok(RootStanding::Apart)
+        )
+    {
         return env;
     }
     Env::from_vars(
@@ -100,11 +137,10 @@ pub(super) fn for_command(resolved: &Resolved, root_override: Option<&Path>, env
     )
 }
 
-/// Whether `root` shares no directory with the run's roots: the host-global
-/// root, `~/.orbit`, and the workspace roots this checkout resolves to without
-/// an explicit root.
-fn isolated_root(root: &Path, env: &Env) -> Result<bool, OrbitError> {
-    let root = physical(root);
+/// The first of the run's roots that shares a directory with `root`, a
+/// resolved path. The run's roots are the host-global root, `~/.orbit`, and
+/// the workspace roots this checkout resolves to without an explicit root.
+fn shared_run_root(root: &Path, env: &Env) -> Result<Option<PathBuf>, OrbitError> {
     let without_explicit_root = Env::from_vars(
         env.vars()
             .filter(|(name, _)| *name != OsStr::new(env_vars::ORBIT_ROOT)),
@@ -123,7 +159,7 @@ fn isolated_root(root: &Path, env: &Env) -> Result<bool, OrbitError> {
     Ok(run_roots
         .iter()
         .map(|run_root| physical(run_root))
-        .all(|run_root| !root.starts_with(&run_root) && !run_root.starts_with(&root)))
+        .find(|run_root| root.starts_with(run_root) || run_root.starts_with(root)))
 }
 
 fn physical(path: &Path) -> PathBuf {

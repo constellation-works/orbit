@@ -131,7 +131,11 @@ fn a_state_changing_plain_command_beside_a_run_broker_is_refused_unless_its_root
     let scratch = temp.path().join("scratch");
     let broker = temp.path().join("broker.sock");
     std::fs::create_dir_all(&home).expect("create home");
-    crate::git_repo::init(&work);
+    // Lookup without `--root` must stop at this checkout. Otherwise it climbs
+    // past `temp`, and when TMPDIR sits under an enclosing checkout's `.orbit`
+    // (as in CI), that store becomes a run root holding `scratch` as soon as
+    // anything initializes it.
+    crate::git_repo::seal_lookup_boundary(&work);
     let add = [
         "friction",
         "add",
@@ -215,6 +219,23 @@ fn a_state_changing_plain_command_beside_a_run_broker_is_refused_unless_its_root
         "an isolated root runs: {}",
         String::from_utf8_lossy(&ran.stderr)
     );
+
+    let run_root = work.join(".orbit").canonicalize().expect("run root");
+    let inside = run_root.join("scratch");
+    let mut shared = vec!["--root", inside.to_str().expect("utf-8 path")];
+    shared.extend(add);
+    let refused = orbit(&home, &work, Some(&broker), &shared);
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(!refused.status.success(), "refused: {stderr}");
+    assert!(
+        stderr.contains(&format!(
+            "--root names {}, which shares a directory with the run's root {}",
+            inside.display(),
+            run_root.display()
+        )),
+        "the refusal names both roots: {stderr}"
+    );
+    assert!(!inside.exists(), "a refused root is not created");
 }
 
 /// A command that succeeds beside a run's broker that takes its report and
