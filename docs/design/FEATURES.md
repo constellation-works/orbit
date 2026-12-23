@@ -12,7 +12,7 @@ Where each feature in `docs/design/` stands, from the `stage` and `next` fields 
 entry doc. Stages run idea, designing, building, shipped, with parked for work on hold.
 Live task progress is in Orbit; this board records what the feature lead last set.
 
-### Building (16)
+### Building (17)
 
 | Feature | Next | Lead |
 | --- | --- | --- |
@@ -29,11 +29,12 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Pilot Notes](./pilot-notes/1_overview.md) | Task-pilot stays owner-side; no claimed note capture [ORB-29590] | claude |
 | [Process Inventory](./process-inventory/1_overview.md) | Slice 2: the endpoint table, with the dashboard server recording its listeners | claude |
 | [Resident Orchestrator](./resident-orchestrator/1_overview.md) | Re-file slice 10 pilot (ORB-21251 archived) once mandate, authority grant & manager are ready | claude |
+| [Routines](./routines/1_overview.md) | Build scheduler pass slice 1, one timing line per pass [ORB-40838]; slices 2 to 4 follow. | claude |
 | [Script Steps](./script-steps/1_overview.md) | File the explicit script_grant raise surface for orbit-office proposals (phase 4 part; unfiled) | claude |
 | [Standing Drain](./standing-drain/1_overview.md) | Phases 1 (intent and surfaces) and 2 (the opt-in keeper) are built; enabling the keeper is Daniel's; next is the deploy hold, ORB-25992 | claude |
 | [SQLite task store](./task-store-sqlite/1_overview.md) | ORB-28173: resolve access, confirmation and restore gaps; verify managed access | codex |
 
-### Shipped (45)
+### Shipped (44)
 
 | Feature | Next | Lead |
 | --- | --- | --- |
@@ -68,7 +69,6 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Process Supervision](./process-supervision/1_overview.md) | — | claude |
 | [Remote Access](./remote-access/1_overview.md) | — | codex |
 | [Review Gate](./review-gate/1_overview.md) | Remove the legacy selective fields after 2026-12-08 | codex |
-| [Routines](./routines/1_overview.md) | — | claude |
 | [Run execution boundaries](./run-execution/1_overview.md) | Stop a cancelled run's shell child that ignores SIGTERM (ORB-40292). | codex |
 | [Scheduled Tasks](./scheduled-tasks/1_overview.md) | Consumer calendar and Schedule picker in orbit-office | claude |
 | [Standing Residents](./standing-residents/1_overview.md) | — | claude |
