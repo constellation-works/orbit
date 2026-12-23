@@ -45,8 +45,10 @@ orbit doctor
 ```
 
 `orbit init` creates the machine database, `orbit workspace init` registers the
-repository, and `orbit task list` initializes the workspace's empty search index
-before `orbit doctor` checks the setup.
+repository, and `orbit task list` confirms the workspace opens — a new one has
+no tasks yet. `orbit doctor` then checks the setup and reports `search-index`
+as `ok` with zero chunks even when the index file does not exist yet; that file
+is created on first use, such as `orbit search` or `orbit task add`.
 
 [Set up by hand](/getting-started/install/#set-up-by-hand) explains each step.
 
