@@ -2,7 +2,10 @@
 //! a hand merge and a forced completion (the published handoff incident).
 
 use orbit_common::OrbitError;
-use orbit_core::app::task::{self, DecisionListProfile, DecisionListQuery};
+use orbit_core::app::task::{
+    self, DecisionListProfile, DecisionListQuery, MERGE_SETTLEMENT_REFUSED_EVENT,
+    MergeSettlementRefusal, MergeSettlementRefusalCode,
+};
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_core::runtime::task_pr_forge::{
     ForgePullRequest, HandoffLandingPullRequest, LeasePullRequest, MergedPullRequest,
@@ -10,7 +13,7 @@ use orbit_core::runtime::task_pr_forge::{
 };
 use orbit_engine::RunLifecycle;
 use orbit_store::contract::TaskArtifactUpdateParams;
-use orbit_types::task::{ArtifactWriter, TaskArtifact};
+use orbit_types::task::{ArtifactWriter, Task, TaskArtifact, TaskComment, TaskHistoryEntry};
 use orbit_types::task::{DecisionRequest, DecisionRequestState};
 use orbit_types::workflow::automation::SourceRevision;
 use orbit_types::workflow::{
@@ -18,7 +21,7 @@ use orbit_types::workflow::{
     ReviewConsumption, ReviewVerdict, ReviewerIdentity,
 };
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use super::decision_answer::raise_block_triage;
 use super::failed_publication::{escalated_completion_fixture, escalated_handoff_fixture};
@@ -67,17 +70,21 @@ impl Forge {
 
     /// Report the open pull request at `head`.
     pub(super) fn set_head(&self, head: &str) {
-        let mut state = self.0.lock().unwrap();
+        let mut state = self.state();
         state.pull.as_mut().unwrap().blockers.head_sha = head.to_string();
     }
 
     /// How many merges the forge performed.
     pub(super) fn merges(&self) -> usize {
-        self.0.lock().unwrap().merges
+        self.state().merges
+    }
+
+    fn state(&self) -> MutexGuard<'_, ForgeState> {
+        self.0.lock().unwrap()
     }
 
     fn merge(&self) {
-        let mut state = self.0.lock().unwrap();
+        let mut state = self.state();
         let pull = state.pull.take().unwrap();
         let merge_commit = state.merge_commit.clone();
         state.merged_checks = Some(pull.blockers.clone());
@@ -96,9 +103,7 @@ impl Forge {
 impl TaskPrForge for Forge {
     fn open_pull_requests(&self, _: &Path) -> Result<Vec<ForgePullRequest>, OrbitError> {
         Ok(self
-            .0
-            .lock()
-            .unwrap()
+            .state()
             .pull
             .iter()
             .map(|p| p.blockers.pull.clone())
@@ -110,11 +115,11 @@ impl TaskPrForge for Forge {
         _: &Path,
         _: u64,
     ) -> Result<Option<HandoffLandingPullRequest>, OrbitError> {
-        Ok(self.0.lock().unwrap().pull.clone())
+        Ok(self.state().pull.clone())
     }
 
     fn merged_pull_requests(&self, _: &Path) -> Result<Vec<MergedPullRequest>, OrbitError> {
-        Ok(self.0.lock().unwrap().merged.iter().cloned().collect())
+        Ok(self.state().merged.iter().cloned().collect())
     }
 
     fn open_pull_request_url(&self, _: &Path, _: u64) -> Result<Option<String>, OrbitError> {
@@ -128,7 +133,7 @@ impl TaskPrForge for Forge {
         _: &Path,
         _: &MergedPullRequest,
     ) -> Result<Option<PullRequestBlockers>, OrbitError> {
-        Ok(self.0.lock().unwrap().merged_checks.clone())
+        Ok(self.state().merged_checks.clone())
     }
 
     fn lease_pull_request(
@@ -136,17 +141,11 @@ impl TaskPrForge for Forge {
         _: &Path,
         _: &str,
     ) -> Result<Option<LeasePullRequest>, OrbitError> {
-        Ok(self
-            .0
-            .lock()
-            .unwrap()
-            .pull
-            .as_ref()
-            .map(|pull| LeasePullRequest {
-                number: pull.blockers.pull.number,
-                base_branch: pull.base_branch.clone(),
-                merged: false,
-            }))
+        Ok(self.state().pull.as_ref().map(|pull| LeasePullRequest {
+            number: pull.blockers.pull.number,
+            base_branch: pull.base_branch.clone(),
+            merged: false,
+        }))
     }
 
     fn pull_request_blockers(
@@ -154,13 +153,7 @@ impl TaskPrForge for Forge {
         _: &Path,
         _: u64,
     ) -> Result<Option<PullRequestBlockers>, OrbitError> {
-        Ok(self
-            .0
-            .lock()
-            .unwrap()
-            .pull
-            .as_ref()
-            .map(|pull| pull.blockers.clone()))
+        Ok(self.state().pull.as_ref().map(|pull| pull.blockers.clone()))
     }
 
     fn merge_pull_request(
@@ -171,7 +164,7 @@ impl TaskPrForge for Forge {
         _: &orbit_types::workflow::MergeMessage,
     ) -> Result<PullRequestMergeOutcome, OrbitError> {
         {
-            let state = self.0.lock().unwrap();
+            let state = self.state();
             let pull = state.pull.as_ref().unwrap();
             assert_eq!(number, 17);
             assert_eq!(
@@ -188,15 +181,7 @@ impl TaskPrForge for Forge {
             hook();
         }
         self.merge();
-        let merge_commit = self
-            .0
-            .lock()
-            .unwrap()
-            .merged
-            .as_ref()
-            .unwrap()
-            .merge_commit
-            .clone();
+        let merge_commit = self.state().merged.as_ref().unwrap().merge_commit.clone();
         Ok(PullRequestMergeOutcome::Merged { merge_commit })
     }
 
@@ -219,6 +204,16 @@ struct ForgeState {
     merges: usize,
 }
 
+/// Answer a decision request as the named human, with no rationale.
+fn choose(
+    runtime: &orbit_core::runtime::Run,
+    request: &str,
+    option: &str,
+    by: &str,
+) -> Result<DecisionRequest, OrbitError> {
+    task::answer_decision_request_as_human(runtime, request, option, None, by.into(), None)
+}
+
 fn land(f: &Fixture, request: &DecisionRequest) -> Result<DecisionRequest, OrbitError> {
     task::answer_decision_request_as_human(
         &f.runtime,
@@ -228,6 +223,78 @@ fn land(f: &Fixture, request: &DecisionRequest) -> Result<DecisionRequest, Orbit
         "human:owner".into(),
         Some("cli".into()),
     )
+}
+
+fn decision(f: &Fixture, request: &DecisionRequest) -> DecisionRequest {
+    task::get_decision_request(&f.runtime, &request.id)
+        .unwrap()
+        .expect("the block-triage request")
+}
+
+fn offers(f: &Fixture, request: &DecisionRequest, option: &str) -> bool {
+    decision(f, request).answers.iter().any(|a| a.id == option)
+}
+
+fn stored_task(f: &Fixture) -> Task {
+    task::get_task(f.runtime.stored(), &f.task).unwrap()
+}
+
+fn history(f: &Fixture) -> Vec<TaskHistoryEntry> {
+    task::get_task_history(f.runtime.stored(), &f.task).unwrap()
+}
+
+fn comments(f: &Fixture) -> Vec<TaskComment> {
+    task::get_task_comments(f.runtime.stored(), &f.task).unwrap()
+}
+
+/// Everything a refusal must leave alone: the task, its history and comments.
+fn snapshot(f: &Fixture) -> (Value, Vec<TaskHistoryEntry>, Vec<TaskComment>) {
+    let task = serde_json::to_value(stored_task(f)).unwrap();
+    (task, history(f), comments(f))
+}
+
+#[track_caller]
+fn assert_status(f: &Fixture, expected: TaskStatus, case: &str) {
+    assert_eq!(stored_task(f).status, expected, "{case}");
+}
+
+fn settled_entries(f: &Fixture) -> Vec<TaskHistoryEntry> {
+    let mut entries = history(f);
+    entries.retain(|entry| entry.event == "external_merge_settled");
+    entries
+}
+
+fn refusals(f: &Fixture) -> Vec<MergeSettlementRefusal> {
+    history(f)
+        .into_iter()
+        .filter(|entry| entry.event == MERGE_SETTLEMENT_REFUSED_EVENT)
+        .map(|entry| {
+            serde_json::from_str(entry.note.as_deref().expect("refusal note"))
+                .expect("valid MergeSettlementRefusal JSON")
+        })
+        .collect()
+}
+
+/// The explicit settle of this task's merged pull request.
+fn settle(f: &Fixture) -> Result<task::ExternalMergeSettlement, OrbitError> {
+    task::settle_externally_merged_task(&f.runtime, &f.task)
+}
+
+/// One owner pass over every externally merged task.
+fn sweep(f: &Fixture) -> Vec<task::ExternalMergeSettlement> {
+    task::settle_externally_merged_tasks(&f.runtime).unwrap()
+}
+
+/// Serve a fresh green forge on the fixture's runtime.
+fn install_forge(f: &mut Fixture) -> Forge {
+    let forge = Forge::for_fixture(f);
+    f.runtime = orbit_core::runtime::with_task_pr_forge(f.runtime.clone(), Arc::new(forge.clone()));
+    forge
+}
+
+fn as_owner(f: &mut Fixture) {
+    let owner = ActorIdentity::human("human:owner");
+    f.runtime = orbit_core::runtime::with_actor(f.runtime.clone(), owner);
 }
 
 fn owner_lands_green_handoff_and_refusals_change_nothing() {
@@ -240,11 +307,8 @@ fn owner_lands_green_handoff_and_refusals_change_nothing() {
             .unwrap(),
         Some("hm_fixture".into()),
     );
-    let forge = Forge::for_fixture(&f);
-    f.runtime = orbit_core::runtime::with_actor(
-        orbit_core::runtime::with_task_pr_forge(f.runtime.clone(), Arc::new(forge.clone())),
-        ActorIdentity::human("human:owner"),
-    );
+    let forge = install_forge(&mut f);
+    as_owner(&mut f);
     let request = raise_block_triage(&f);
     assert_eq!(
         request.answers.len(),
@@ -290,15 +354,16 @@ fn owner_lands_green_handoff_and_refusals_change_nothing() {
             .any(|option| option["id"] == "land"),
         "task detail receives the same land option as decision list"
     );
-    let baseline =
-        serde_json::to_value(task::get_task(f.runtime.stored(), &f.task).unwrap()).unwrap();
-    let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
-    let comments = task::get_task_comments(f.runtime.stored(), &f.task).unwrap();
-    let green = forge.0.lock().unwrap().pull.clone();
+    let baseline = snapshot(&f);
+    assert_status(&f, TaskStatus::Blocked, "before landing");
+    let green = forge.state().pull.clone();
     for condition in [
         "head",
         "failed",
         "pending",
+        "unreported",
+        "inconclusive",
+        "unreadable",
         "closed",
         "draft",
         "conflict",
@@ -306,85 +371,56 @@ fn owner_lands_green_handoff_and_refusals_change_nothing() {
         "target",
     ] {
         {
-            let mut state = forge.0.lock().unwrap();
+            let mut state = forge.state();
             state.pull = green.clone();
             state.merge_refusal = None;
             let pull = state.pull.as_mut().unwrap();
+            let checks = &mut pull.blockers;
             match condition {
-                "head" => pull.blockers.head_sha = "f".repeat(40),
-                "failed" => pull.blockers.failed_required_checks.push("failed".into()),
-                "pending" => pull.blockers.pending_required_checks.push("pending".into()),
+                "head" => checks.head_sha = "f".repeat(40),
+                "failed" => checks.failed_required_checks.push("failed".into()),
+                "pending" => checks.pending_required_checks.push("pending".into()),
+                "unreported" => checks.unreported_required_checks.push("classic-ci".into()),
+                "inconclusive" => checks.inconclusive_required_checks.push("Check".into()),
+                "unreadable" => checks.requires_status_checks = None,
                 "closed" => state.pull = None,
                 "draft" => pull.draft = true,
-                "conflict" => pull.blockers.conflicting = true,
+                "conflict" => checks.conflicting = true,
                 "target" => pull.base_branch = "other".into(),
                 _ => state.merge_refusal = Some(condition.into()),
             }
         }
         let error = land(&f, &request).unwrap_err().to_string();
-        let expected = if condition == "target" {
-            "target branch"
-        } else {
-            condition
+        let expected = match condition {
+            "target" => "target branch",
+            // Required checks that are not provably green, [ORB-39484].
+            "unreported" | "inconclusive" | "unreadable" => "nothing was applied",
+            _ => condition,
         };
         assert!(error.contains(expected), "{condition}: {error}");
-        assert_eq!(
-            serde_json::to_value(task::get_task(f.runtime.stored(), &f.task).unwrap()).unwrap(),
-            baseline
-        );
-        assert_eq!(
-            task::get_task_history(f.runtime.stored(), &f.task).unwrap(),
-            history
-        );
-        assert_eq!(
-            task::get_task_comments(f.runtime.stored(), &f.task).unwrap(),
-            comments
-        );
-        assert_eq!(
-            task::get_decision_request(&f.runtime, &request.id)
-                .unwrap()
-                .unwrap()
-                .state,
-            DecisionRequestState::Open
-        );
-        assert_eq!(forge.0.lock().unwrap().merges, 0);
+        assert_eq!(snapshot(&f), baseline, "{condition}");
+        let state = decision(&f, &request).state;
+        assert_eq!(state, DecisionRequestState::Open, "{condition}");
+        assert_eq!(forge.merges(), 0, "{condition}");
     }
-    forge.0.lock().unwrap().pull = green;
-    forge.0.lock().unwrap().merge_refusal = None;
+    forge.state().pull = green;
+    forge.state().merge_refusal = None;
     let agent = orbit_core::runtime::with_actor(f.runtime.clone(), ActorIdentity::agent("codex"));
-    let error = task::answer_decision_request_as_human(
-        &agent,
-        &request.id,
-        "land",
-        None,
-        "human:spoofed".into(),
-        None,
-    )
-    .unwrap_err()
-    .to_string();
+    let error = choose(&agent, &request.id, "land", "human:spoofed")
+        .unwrap_err()
+        .to_string();
     assert!(error.contains("only the operator"), "{error}");
     for actor in ["system", "precedent", "codex"] {
         assert!(
-            task::answer_decision_request_as_human(
-                &f.runtime,
-                &request.id,
-                "land",
-                None,
-                actor.into(),
-                None
-            )
-            .is_err(),
+            choose(&f.runtime, &request.id, "land", actor).is_err(),
             "automation cannot choose land: {actor}"
         );
     }
     let answered = land(&f, &request).unwrap();
     assert_eq!(answered.state, DecisionRequestState::Answered);
     assert_eq!(answered.resolution.unwrap().answered_by, "human:owner");
-    assert_eq!(
-        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
-        TaskStatus::Done
-    );
-    let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+    assert_status(&f, TaskStatus::Done, "owner lands");
+    let history = history(&f);
     assert!(
         history
             .iter()
@@ -414,26 +450,22 @@ fn owner_lands_green_handoff_and_refusals_change_nothing() {
         "owner decision attaches typed settlement evidence"
     );
     assert!(
-        task::get_task_comments(f.runtime.stored(), &f.task)
-            .unwrap()
+        comments(&f)
             .iter()
             .any(|c| c.by == "human:owner" && c.message.contains("Owner accepts the candidate"))
     );
     assert!(history.iter().any(|e| matches!(&e.decision,
         Some(orbit_types::task::TaskDecision::CompletionHeld(hold)) if hold.rule == "owner sign-off")),
         "human approval records and satisfies the completion hold");
-    assert_eq!(forge.0.lock().unwrap().merges, 1);
+    assert_eq!(forge.merges(), 1);
 }
 
 /// A blocked handoff fixture whose forge holds a green pull request, the
 /// owner's runtime and the open block-triage request offering `land`.
 fn green_landing() -> (Fixture, Forge, DecisionRequest) {
     let (mut f, _) = escalated_handoff_fixture(Some(false), None);
-    let forge = Forge::for_fixture(&f);
-    f.runtime = orbit_core::runtime::with_actor(
-        orbit_core::runtime::with_task_pr_forge(f.runtime.clone(), Arc::new(forge.clone())),
-        ActorIdentity::human("human:owner"),
-    );
+    let forge = install_forge(&mut f);
+    as_owner(&mut f);
     let request = raise_block_triage(&f);
     (f, forge, request)
 }
@@ -444,167 +476,132 @@ fn competing_requeue(f: &Fixture, request: &DecisionRequest) -> impl FnOnce() + 
         orbit_core::runtime::with_actor(f.runtime.clone(), ActorIdentity::human("human:other"));
     let id = request.id.clone();
     move || {
-        task::answer_decision_request_as_human(
-            &runtime,
-            &id,
-            "2",
-            None,
-            "human:other".into(),
-            None,
-        )
-        .unwrap();
+        choose(&runtime, &id, "2", "human:other").unwrap();
     }
 }
 
-/// A competing answer or task edit that commits after the landing's
-/// unlocked forge reads and preflight return, but before its merge, refuses
-/// the obsolete landing: nothing merges and only the competing write stands.
-fn a_base_that_moves_before_the_decision_merge_refuses_it() {
-    // The 09:10Z ruling: the base this answer was judged on is reread just
-    // before the merge. The hook moves it after the verdict's read.
+/// What an answer was judged on can change after the landing's unlocked forge
+/// reads and preflight return, but before its merge. The evidence is reread
+/// just before the merge: a base that moved (the 09:10Z ruling), or a pending
+/// or failed required check that appeared, refuses, and so does a competing
+/// answer or task edit. Nothing merges or settles, and only the competing
+/// write stands.
+fn a_change_before_the_decision_merge_refuses_the_landing() {
+    use orbit_core::runtime::task_pr_forge::ForgeMergeBase;
     let judged = crate::external_merge_fixture::judged_merge_base;
-    let moves = [
-        (
-            "retarget",
-            orbit_core::runtime::task_pr_forge::ForgeMergeBase {
-                base_branch: "other-base".into(),
-                ..judged()
-            },
-            "now targets base 'other-base'",
-        ),
-        (
-            "advance",
-            orbit_core::runtime::task_pr_forge::ForgeMergeBase {
-                base_sha: "moved-tip".into(),
-                ..judged()
-            },
-            "moved from base-tip to moved-tip",
-        ),
-    ];
-    for (case, moved, names) in moves {
+    let edit = "Edited while the landing was in flight";
+    for case in [
+        "retarget", "advance", "pending", "failed", "requeue", "edit",
+    ] {
         let (f, forge, request) = green_landing();
-        let state = forge.0.clone();
-        let hook: Box<dyn FnOnce()> = Box::new(move || {
-            let mut state = state.lock().unwrap();
-            state.pull.as_mut().unwrap().blockers.merge_base = Some(moved);
-        });
-        let error = orbit_core::test_support::with_handoff_landing_merge_checkpoint(hook, || {
-            land(&f, &request)
-        })
-        .unwrap_err()
-        .to_string();
-        assert!(
-            error.contains("delivery_evidence_stale")
-                && error.contains(names)
-                && error.contains("no merge was sent"),
-            "{case}: {error}"
-        );
-        assert_eq!(forge.merges(), 0, "{case}: no merge");
-        let current = task::get_task(f.runtime.stored(), &f.task).unwrap();
-        assert_ne!(current.status, TaskStatus::Done, "{case}: {current:?}");
-        let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
-        assert!(
-            !history.iter().any(|e| e.event == "external_merge_settled"),
-            "{case}: nothing settled: {history:?}"
-        );
-    }
-}
-
-/// Same head, base and policy, initially green, then an applicable pending or
-/// failed required check appears in the final `confirm_forge_merge_base` reread:
-/// Approve-and-land leaves the merge unissued, keeps the task blocked and the
-/// decision open, and records no settlement or required-check success.
-fn fresh_check_blockers_on_final_reread_refuse_decision_merge() {
-    for case in ["pending", "failed"] {
-        let (f, forge, request) = green_landing();
-        let state = forge.0.clone();
-        let hook: Box<dyn FnOnce()> = Box::new(move || {
-            let mut state = state.lock().unwrap();
-            let blockers = &mut state.pull.as_mut().unwrap().blockers;
-            if case == "pending" {
-                blockers.pending_required_checks.push("Lint".into());
-            } else {
-                blockers.failed_required_checks.push("Lint".into());
+        let remote = forge.clone();
+        let runtime = f.runtime.clone();
+        let id = f.task.clone();
+        let requeue = competing_requeue(&f, &request);
+        let hook: Box<dyn FnOnce()> = Box::new(move || match case {
+            "requeue" => requeue(),
+            "edit" => {
+                let params = task::TaskUpdateParams {
+                    description: Some(edit.into()),
+                    ..Default::default()
+                };
+                task::update_task_as_human(&runtime, &id, params, "human:other".into()).unwrap();
+            }
+            _ => {
+                let mut state = remote.state();
+                let checks = &mut state.pull.as_mut().unwrap().blockers;
+                match case {
+                    "retarget" => {
+                        checks.merge_base = Some(ForgeMergeBase {
+                            base_branch: "other-base".into(),
+                            ..judged()
+                        })
+                    }
+                    "advance" => {
+                        checks.merge_base = Some(ForgeMergeBase {
+                            base_sha: "moved-tip".into(),
+                            ..judged()
+                        })
+                    }
+                    "pending" => checks.pending_required_checks.push("Lint".into()),
+                    _ => checks.failed_required_checks.push("Lint".into()),
+                }
             }
         });
         let error = orbit_core::test_support::with_handoff_landing_merge_checkpoint(hook, || {
             land(&f, &request)
         })
-        .expect_err("fresh check blocker on final reread must refuse Approve-and-land")
+        .expect_err("a change before the merge must refuse Approve-and-land")
         .to_string();
-        assert!(
-            error.contains(case) && error.contains("Lint") && error.contains("nothing was applied"),
-            "{case}: {error}"
-        );
+        let stale = "delivery_evidence_stale";
+        // Admission passed before the hook ran, so a competing write's refusal
+        // is the pre-merge fence's; its outcome is checked below.
+        let needles = match case {
+            "retarget" => [stale, "now targets base 'other-base'", "no merge was sent"],
+            "advance" => [
+                stale,
+                "moved from base-tip to moved-tip",
+                "no merge was sent",
+            ],
+            "pending" | "failed" => [case, "Lint", "nothing was applied"],
+            _ => ["nothing was applied"; 3],
+        };
+        for needle in needles {
+            assert!(error.contains(needle), "{case}: {error}");
+        }
         assert_eq!(forge.merges(), 0, "{case}: no merge is sent");
-        assert_eq!(
-            task::get_task(f.runtime.stored(), &f.task).unwrap().status,
-            TaskStatus::Blocked,
-            "{case}"
-        );
-        assert_eq!(
-            task::get_decision_request(&f.runtime, &request.id)
-                .unwrap()
-                .unwrap()
-                .state,
-            DecisionRequestState::Open,
-            "{case}"
-        );
-        let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+        let history = history(&f);
         assert!(
-            !history.iter().any(|entry| matches!(
-                entry.event.as_str(),
-                "external_merge_settled" | "pre_merge_evidence_recorded"
-            )),
-            "{case}: nothing settled or recorded: {history:?}"
+            !history.iter().any(|entry| entry.by == "human:owner"
+                || matches!(
+                    entry.event.as_str(),
+                    "external_merge_settled" | "pre_merge_evidence_recorded"
+                )),
+            "{case}: the landing wrote nothing: {history:?}"
         );
+        let stored = decision(&f, &request);
+        if case == "requeue" {
+            assert_status(&f, TaskStatus::Backlog, case);
+            assert_eq!(stored.state, DecisionRequestState::Answered);
+            let resolution = stored.resolution.unwrap();
+            assert_eq!(
+                (
+                    resolution.answer_id.as_str(),
+                    resolution.answered_by.as_str()
+                ),
+                ("2", "human:other")
+            );
+            continue;
+        }
+        assert_status(&f, TaskStatus::Blocked, case);
+        assert_eq!(stored.state, DecisionRequestState::Open, "{case}");
+        if case == "edit" {
+            assert_eq!(stored_task(&f).description, edit);
+        }
+        if !matches!(case, "pending" | "failed") {
+            continue;
+        }
 
         // Once the check is green again on the same head, base and policy,
         // Approve-and-land merges normally.
         {
-            let mut state = forge.0.lock().unwrap();
-            let blockers = &mut state.pull.as_mut().unwrap().blockers;
-            blockers.pending_required_checks.clear();
-            blockers.failed_required_checks.clear();
+            let mut state = forge.state();
+            let checks = &mut state.pull.as_mut().unwrap().blockers;
+            checks.pending_required_checks.clear();
+            checks.failed_required_checks.clear();
         }
         let answered = land(&f, &request).expect("stable green retry lands");
         assert_eq!(answered.state, DecisionRequestState::Answered, "{case}");
         assert_eq!(forge.merges(), 1, "{case}: merged once");
-        assert_eq!(
-            task::get_task(f.runtime.stored(), &f.task).unwrap().status,
-            TaskStatus::Done,
-            "{case}"
-        );
+        assert_status(&f, TaskStatus::Done, case);
     }
 }
 
 /// [ORB-39484] Operator Approve-and-land refuses to merge while any required
 /// check (rulesets + classic protection, including `enforce_admins: false`) is
-/// unreported, inconclusive or unreadable.
+/// unreported, inconclusive or unreadable. The owner-landing table holds the
+/// forge-reported cases; this one reads through the real adapter.
 fn handoff_decision_refuses_unreported_inconclusive_or_unreadable_checks() {
-    for case in ["unreported", "inconclusive", "unreadable"] {
-        let (f, forge, request) = green_landing();
-        {
-            let mut state = forge.0.lock().unwrap();
-            let blockers = &mut state.pull.as_mut().unwrap().blockers;
-            match case {
-                "unreported" => blockers
-                    .unreported_required_checks
-                    .push("classic-ci".into()),
-                "inconclusive" => blockers.inconclusive_required_checks.push("Check".into()),
-                "unreadable" => blockers.requires_status_checks = None,
-                _ => unreachable!(),
-            }
-        }
-        let error = land(&f, &request)
-            .expect_err("incomplete required checks must refuse Approve-and-land")
-            .to_string();
-        assert!(error.contains("nothing was applied"), "{case}: {error}");
-        assert_eq!(forge.merges(), 0, "{case}: must not merge");
-        let current = task::get_task(f.runtime.stored(), &f.task).unwrap();
-        assert_eq!(current.status, TaskStatus::Blocked, "{case}");
-    }
-
     // Real GhTaskPrForge with classic protection `enforce_admins: false`:
     // one classic check passed (`isRequired: false`), a second is unreported.
     use orbit_core::runtime::task_pr_forge::GhTaskPrForge;
@@ -674,13 +671,9 @@ fn handoff_decision_refuses_unreported_inconclusive_or_unreadable_checks() {
         ),
         ("HOME".to_string(), scratch.path().display().to_string()),
     ]);
-    f.runtime = orbit_core::runtime::with_actor(
-        orbit_core::runtime::with_task_pr_forge(
-            f.runtime.clone(),
-            Arc::new(GhTaskPrForge::new(&env)),
-        ),
-        ActorIdentity::human("human:owner"),
-    );
+    let real = Arc::new(GhTaskPrForge::new(&env));
+    f.runtime = orbit_core::runtime::with_task_pr_forge(f.runtime.clone(), real);
+    as_owner(&mut f);
     let request = raise_block_triage(&f);
     let error = land(&f, &request)
         .expect_err(
@@ -692,75 +685,7 @@ fn handoff_decision_refuses_unreported_inconclusive_or_unreadable_checks() {
         !merge_log.exists(),
         "gh: Approve-and-land must not send merge while classic check ci-macos is unreported"
     );
-    assert_eq!(
-        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
-        TaskStatus::Blocked
-    );
-}
-
-fn a_competing_decision_before_the_merge_refuses_the_landing() {
-    for competitor in ["requeue", "edit"] {
-        let (f, forge, request) = green_landing();
-        let hook: Box<dyn FnOnce()> = if competitor == "requeue" {
-            Box::new(competing_requeue(&f, &request))
-        } else {
-            let runtime = f.runtime.clone();
-            let id = f.task.clone();
-            Box::new(move || {
-                task::update_task_as_human(
-                    &runtime,
-                    &id,
-                    task::TaskUpdateParams {
-                        description: Some("Edited while the landing was in flight".into()),
-                        ..Default::default()
-                    },
-                    "human:other".into(),
-                )
-                .unwrap();
-            })
-        };
-        let error = orbit_core::test_support::with_handoff_landing_merge_checkpoint(hook, || {
-            land(&f, &request)
-        })
-        .unwrap_err()
-        .to_string();
-        // Admission passed before the hook ran, so this refusal is the
-        // pre-merge fence's; the competing write's outcome is checked below.
-        assert!(
-            error.contains("nothing was applied"),
-            "{competitor}: {error}"
-        );
-        assert_eq!(forge.0.lock().unwrap().merges, 0, "{competitor}: no merge");
-        let current = task::get_task(f.runtime.stored(), &f.task).unwrap();
-        let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
-        assert!(
-            !history
-                .iter()
-                .any(|e| e.event == "external_merge_settled" || e.by == "human:owner"),
-            "{competitor}: the landing wrote nothing: {history:?}"
-        );
-        let stored = task::get_decision_request(&f.runtime, &request.id)
-            .unwrap()
-            .unwrap();
-        if competitor == "requeue" {
-            assert_eq!(current.status, TaskStatus::Backlog);
-            assert_eq!(stored.state, DecisionRequestState::Answered);
-            let resolution = stored.resolution.unwrap();
-            assert_eq!(
-                (
-                    resolution.answer_id.as_str(),
-                    resolution.answered_by.as_str()
-                ),
-                ("2", "human:other")
-            );
-        } else {
-            assert_eq!(current.status, TaskStatus::Blocked);
-            assert_eq!(
-                current.description,
-                "Edited while the landing was in flight"
-            );
-        }
-    }
+    assert_status(&f, TaskStatus::Blocked, "gh");
 }
 
 /// A competing answer that commits while the merge call is in flight (after
@@ -777,85 +702,44 @@ fn a_competing_decision_during_the_merge_settles_from_the_merge() {
             && error.contains("settled from that merge"),
         "{error}"
     );
-    assert_eq!(forge.0.lock().unwrap().merges, 1);
-    assert_eq!(
-        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
-        TaskStatus::Done
-    );
-    assert!(
-        task::get_task_history(f.runtime.stored(), &f.task)
-            .unwrap()
-            .iter()
-            .any(|e| e.event == "external_merge_settled")
-    );
-    let resolution = task::get_decision_request(&f.runtime, &request.id)
-        .unwrap()
-        .unwrap()
-        .resolution
-        .unwrap();
+    assert_eq!(forge.merges(), 1);
+    assert_status(&f, TaskStatus::Done, "during the merge");
+    assert!(!settled_entries(&f).is_empty());
+    let resolution = decision(&f, &request).resolution.unwrap();
     assert_eq!(resolution.answered_by, "human:other");
 }
 
 fn requeued_failure_handoff_settles_after_external_merge() {
     let (mut f, _) = escalated_handoff_fixture(None, None);
-    let forge = Forge::for_fixture(&f);
-    f.runtime = orbit_core::runtime::with_actor(
-        orbit_core::runtime::with_task_pr_forge(f.runtime.clone(), Arc::new(forge.clone())),
-        ActorIdentity::human("human:owner"),
-    );
+    let forge = install_forge(&mut f);
+    as_owner(&mut f);
     let request = raise_block_triage(&f);
-    task::answer_decision_request_as_human(
-        &f.runtime,
-        &request.id,
-        "2",
-        None,
-        "human:owner".into(),
-        None,
-    )
-    .unwrap();
-    assert_eq!(
-        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
-        TaskStatus::Backlog
-    );
+    choose(&f.runtime, &request.id, "2", "human:owner").unwrap();
+    assert_status(&f, TaskStatus::Backlog, "requeued");
     assert!(
-        task::settle_externally_merged_task(&f.runtime, &f.task).is_err(),
+        settle(&f).is_err(),
         "an unmerged PR never completes backlog work"
     );
     forge.merge();
-    let settled = task::settle_externally_merged_tasks(&f.runtime).unwrap();
+    let settled = sweep(&f);
     assert_eq!(settled.len(), 1);
     assert_eq!(settled[0].previous_status, TaskStatus::Backlog);
     assert_eq!(settled[0].merge_commit, MERGE);
-    assert_eq!(
-        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
-        TaskStatus::Done
-    );
-    assert!(
-        !task::get_task_history(f.runtime.stored(), &f.task)
-            .unwrap()
-            .iter()
-            .any(|e| e.event == "forced")
-    );
+    assert_status(&f, TaskStatus::Done, "settled");
+    assert!(!history(&f).iter().any(|e| e.event == "forced"));
 }
 
 fn required_review_hides_land_for_an_unreviewed_handoff() {
     for (reviewer, offered) in [(Some(true), false), (Some(false), true)] {
         let (mut f, _) = escalated_handoff_fixture(reviewer, None);
-        f.runtime =
-            orbit_core::runtime::with_actor(f.runtime.clone(), ActorIdentity::human("human:owner"));
+        as_owner(&mut f);
         let request = raise_block_triage(&f);
-        let current = task::get_decision_request(&f.runtime, &request.id)
-            .unwrap()
-            .unwrap();
         assert_eq!(
-            current.answers.iter().any(|a| a.id == "land"),
+            offers(&f, &request, "land"),
             offered,
             "only the exact settled review candidate may land"
         );
-        assert!(
-            current.answers.iter().any(|a| a.id == "2"),
-            "requeue remains available"
-        );
+        assert!(offers(&f, &request, "2"), "requeue remains available");
     }
 }
 
@@ -925,27 +809,16 @@ fn periodic_settlement_recovers_a_stopped_completion_during_rest_rate_limiting()
     pr["body"] = json!(format!("Delivers {}.", f.task));
     std::fs::write(&f.answer, pr.to_string()).unwrap();
     std::fs::write(&recent, "[]").unwrap();
-    assert!(
-        task::settle_externally_merged_tasks(&f.runtime)
-            .unwrap()
-            .is_empty()
-    );
-    assert!(task::settle_externally_merged_task(&f.runtime, &f.task).is_err());
-    assert_eq!(
-        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
-        TaskStatus::Blocked
-    );
+    assert!(sweep(&f).is_empty());
+    assert!(settle(&f).is_err());
+    assert_status(&f, TaskStatus::Blocked, "closed");
 
     pr["mergeCommit"] = json!({"oid": MERGE});
     let merged_at = "2026-11-20T02:41:33Z";
     pr["mergedAt"] = json!(merged_at);
     // Even with a merge SHA, a closed answer is not a merged one.
     std::fs::write(&recent, json!([&pr]).to_string()).unwrap();
-    assert!(
-        task::settle_externally_merged_tasks(&f.runtime)
-            .unwrap()
-            .is_empty()
-    );
+    assert!(sweep(&f).is_empty());
     pr["state"] = json!("MERGED");
     for (field, wrong) in [
         ("baseRefName", json!("release")),
@@ -959,32 +832,18 @@ fn periodic_settlement_recovers_a_stopped_completion_during_rest_rate_limiting()
         let mut stale = pr.clone();
         stale[field] = wrong;
         std::fs::write(&recent, json!([stale]).to_string()).unwrap();
-        assert!(
-            task::settle_externally_merged_tasks(&f.runtime)
-                .unwrap()
-                .is_empty(),
-            "{field}"
-        );
-        assert_eq!(
-            task::get_task(f.runtime.stored(), &f.task).unwrap().status,
-            TaskStatus::Blocked
-        );
+        assert!(sweep(&f).is_empty(), "{field}");
+        assert_status(&f, TaskStatus::Blocked, field);
     }
     std::fs::write(&recent, json!([pr]).to_string()).unwrap();
-    let settled = task::settle_externally_merged_tasks(&f.runtime).unwrap();
+    let settled = sweep(&f);
     assert_eq!(settled.len(), 1, "{settled:?}");
     assert_eq!(settled[0].task_id, f.task);
     assert_eq!(settled[0].pr_number, 17);
     assert_eq!(settled[0].merge_commit, MERGE);
-    assert_eq!(
-        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
-        TaskStatus::Done
-    );
-    let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
-    let entry = history
-        .iter()
-        .find(|entry| entry.event == "external_merge_settled")
-        .expect("settlement in task history");
+    assert_status(&f, TaskStatus::Done, "merged");
+    let entries = settled_entries(&f);
+    let entry = entries.first().expect("settlement in task history");
     assert_eq!(entry.from_status, Some(TaskStatus::Blocked));
     assert_eq!(entry.to_status, Some(TaskStatus::Done));
     let note = entry.note.as_deref().unwrap();
@@ -1028,6 +887,38 @@ fn stopped_waiting_publication(state: JobRunState) -> (Fixture, PathBuf) {
     (f, checkout)
 }
 
+/// Commit `content` as `name` in `dir`, returning the new head.
+fn commit_file(dir: &Path, name: &str, content: &str, message: &str) -> String {
+    std::fs::write(dir.join(name), content).unwrap();
+    git(dir, &["add", name]);
+    git(dir, &["commit", "-qm", message]);
+    git(dir, &["rev-parse", "HEAD"])
+}
+
+/// Publish the checkout's head on the delivery branch.
+fn push_branch(f: &Fixture, checkout: &Path) {
+    let refspec = format!("HEAD:{}", f.branch);
+    git(checkout, &["push", "-q", "origin", &refspec]);
+}
+
+fn reset_to_origin_main(repo: &Path) {
+    git(repo, &["checkout", "-q", "main"]);
+    git(repo, &["reset", "-q", "--hard", "origin/main"]);
+}
+
+fn push_main(repo: &Path) {
+    git(repo, &["push", "-q", "origin", "HEAD:main"]);
+}
+
+/// Squash `head` onto `origin/main`, as the forge does, returning the commit.
+fn squash_onto_main(repo: &Path, head: &str) -> String {
+    reset_to_origin_main(repo);
+    git(repo, &["merge", "-q", "--squash", head]);
+    git(repo, &["commit", "-qm", "Squash-merge the delivery"]);
+    push_main(repo);
+    git(repo, &["rev-parse", "HEAD"])
+}
+
 /// Make the fake forge's next merge squash `head` onto `origin/main` and
 /// report that squash commit as the merge, as the forge does.
 fn squash_on_merge(f: &Fixture, forge: &Forge, head: &str) {
@@ -1037,50 +928,49 @@ fn squash_on_merge(f: &Fixture, forge: &Forge, head: &str) {
     ON_MERGE.with(|slot| {
         *slot.borrow_mut() = Some(Box::new(move || {
             git(&repo, &["fetch", "-q", "origin"]);
-            git(&repo, &["checkout", "-q", "main"]);
-            git(&repo, &["reset", "-q", "--hard", "origin/main"]);
-            git(&repo, &["merge", "-q", "--squash", &head]);
-            git(&repo, &["commit", "-qm", "Squash-merge the delivery"]);
-            git(&repo, &["push", "-q", "origin", "HEAD:main"]);
-            forge.0.lock().unwrap().merge_commit = git(&repo, &["rev-parse", "HEAD"]);
+            let merge = squash_onto_main(&repo, &head);
+            forge.state().merge_commit = merge;
         }));
     });
 }
 
-fn the_owner_sweep_merges_a_stopped_publication_only_while_the_pull_request_is_unchanged() {
+fn a_moved_stopped_publication_is_not_merged_and_asks_for_the_discard_in_time() {
     // ORB-25994: a stopped native run published head A. A pull request that
     // moved to B must not be merged: settlement would reject B afterwards.
+    //
+    // ORB-34192: pull request #13627's stop was `publication_identity_changed`
+    // from 08:45Z, and nothing asked. The first owner pass after thirty
+    // minutes raises one request on a human-crew holder, recommending the
+    // discard; the delivery task itself holds none.
     let (mut f, _) = stopped_review_publication();
-    let forge = Forge::for_fixture(&f);
-    f.runtime = orbit_core::runtime::with_task_pr_forge(f.runtime.clone(), Arc::new(forge.clone()));
+    f.add_human_crew();
+    let forge = install_forge(&mut f);
     let moved = "b".repeat(40);
-    forge
-        .0
-        .lock()
-        .unwrap()
-        .pull
-        .as_mut()
-        .unwrap()
-        .blockers
-        .head_sha = moved.clone();
+    forge.set_head(&moved);
+    let holders = |f: &Fixture| {
+        task::list_tasks(f.runtime.stored())
+            .unwrap()
+            .into_iter()
+            .filter(|holder| {
+                holder
+                    .tags
+                    .iter()
+                    .any(|tag| tag == task::LANDING_STOP_DECISION_TAG)
+            })
+            .collect::<Vec<_>>()
+    };
     for _ in 0..2 {
         assert!(
             task::land_completion_authorized_tasks(&f.runtime)
                 .unwrap()
                 .is_empty()
         );
+        assert!(holders(&f).is_empty(), "a stop judged now has not stood");
     }
-    assert_eq!(
-        forge.0.lock().unwrap().merges,
-        0,
-        "the moved head is not merged"
-    );
-    assert_eq!(
-        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
-        TaskStatus::Review
-    );
-    let recorded = task::get_task_history(f.runtime.stored(), &f.task)
-        .unwrap()
+
+    assert_eq!(forge.merges(), 0, "the moved head is not merged");
+    assert_status(&f, TaskStatus::Review, "moved head");
+    let recorded = history(&f)
         .into_iter()
         .filter(|entry| entry.event == "landing_follow_up")
         .map(|entry| entry.note.unwrap())
@@ -1104,114 +994,8 @@ fn the_owner_sweep_merges_a_stopped_publication_only_while_the_pull_request_is_u
         "manual landing must stop before sending a merge"
     );
 
-    forge
-        .0
-        .lock()
-        .unwrap()
-        .pull
-        .as_mut()
-        .unwrap()
-        .blockers
-        .head_sha = f.head.clone();
-    let landed = task::land_completion_authorized_tasks(&f.runtime).unwrap();
-    assert_eq!(landed.len(), 1, "{landed:?}");
-    assert_eq!(forge.0.lock().unwrap().merges, 1);
-    assert_eq!(
-        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
-        TaskStatus::Done
-    );
-}
-
-/// The stopped publication of `f`, merged at `head` as a squash commit on
-/// `origin/main`, with the forge reporting it merged at that head.
-fn squash_merged_at(f: &mut Fixture, checkout: &Path, head: &str) -> (Forge, String) {
-    git(
-        checkout,
-        &["push", "-q", "origin", &format!("HEAD:{}", f.branch)],
-    );
-    git(&f.repo, &["fetch", "-q", "origin"]);
-    git(&f.repo, &["checkout", "-q", "main"]);
-    git(&f.repo, &["reset", "-q", "--hard", "origin/main"]);
-    git(&f.repo, &["merge", "-q", "--squash", head]);
-    git(&f.repo, &["commit", "-qm", "Squash-merge the delivery"]);
-    git(&f.repo, &["push", "-q", "origin", "HEAD:main"]);
-    let merge = git(&f.repo, &["rev-parse", "HEAD"]);
-    let forge = Forge::for_fixture(f);
-    forge.set_head(head);
-    forge.merge();
-    {
-        let mut state = forge.0.lock().unwrap();
-        let merged = state.merged.as_mut().unwrap();
-        merged.merge_commit = merge.clone();
-    }
-    f.runtime = orbit_core::runtime::with_task_pr_forge(f.runtime.clone(), Arc::new(forge.clone()));
-    (forge, merge)
-}
-
-/// Bring the published branch in `checkout` up to a newly advanced
-/// `origin/main` with a merge commit, as the forge's branch update does.
-fn refresh_from_advanced_base(f: &Fixture, checkout: &Path) -> String {
-    git(&f.repo, &["checkout", "-q", "main"]);
-    git(&f.repo, &["reset", "-q", "--hard", "origin/main"]);
-    std::fs::write(f.repo.join("advanced-base.txt"), "advanced base\n").unwrap();
-    git(&f.repo, &["add", "advanced-base.txt"]);
-    git(&f.repo, &["commit", "-qm", "Advance the base"]);
-    git(&f.repo, &["push", "-q", "origin", "HEAD:main"]);
-    git(checkout, &["fetch", "-q", "origin", "main"]);
-    git(
-        checkout,
-        &["merge", "-q", "--no-ff", "--no-edit", "origin/main"],
-    );
-    git(checkout, &["rev-parse", "HEAD"])
-}
-
-fn a_moved_stopped_publication_that_stood_thirty_minutes_asks_for_the_discard() {
-    // ORB-34192: pull request #13627's stop was `publication_identity_changed`
-    // from 08:45Z, and nothing asked. The first owner pass after thirty
-    // minutes raises one request on a human-crew holder, recommending the
-    // discard; the delivery task itself holds none.
-    let (mut f, _, _) = escalated_completion_fixture();
-    f.add_human_crew();
-    f.source.state = JobRunState::Success;
-    super::published_owner::save_run(&f, &f.source);
-    let host = orbit_core::test_support::EngineHost::new(&f.runtime);
-    host.apply_task_automation_update(
-        &f.task,
-        TaskAutomationUpdate {
-            status: Some(TaskStatus::Review),
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    let forge = Forge::for_fixture(&f);
-    f.runtime = orbit_core::runtime::with_task_pr_forge(f.runtime.clone(), Arc::new(forge.clone()));
-    forge
-        .0
-        .lock()
-        .unwrap()
-        .pull
-        .as_mut()
-        .unwrap()
-        .blockers
-        .head_sha = "b".repeat(40);
-    let holders = |f: &Fixture| {
-        task::list_tasks(f.runtime.stored())
-            .unwrap()
-            .into_iter()
-            .filter(|holder| {
-                holder
-                    .tags
-                    .iter()
-                    .any(|tag| tag == task::LANDING_STOP_DECISION_TAG)
-            })
-            .collect::<Vec<_>>()
-    };
-    task::land_completion_authorized_tasks(&f.runtime).unwrap();
-    assert!(holders(&f).is_empty(), "a stop judged now has not stood");
-
     // The same stop, as first recorded thirty-one minutes ago.
-    let recorded = task::get_task_history(f.runtime.stored(), &f.task)
-        .unwrap()
+    let recorded = history(&f)
         .into_iter()
         .find(|entry| entry.event == task::LANDING_FOLLOW_UP_EVENT)
         .expect("the pass records the stop");
@@ -1254,113 +1038,154 @@ fn a_moved_stopped_publication_that_stood_thirty_minutes_asks_for_the_discard() 
             .all(|request| request.gate != orbit_types::task::DecisionGate::AgentRequest),
         "no request is raised on the delivery task"
     );
-    assert_eq!(forge.0.lock().unwrap().merges, 0, "nothing merged");
+    assert_eq!(forge.merges(), 0, "nothing merged");
+
+    forge.set_head(&f.head);
+    let landed = task::land_completion_authorized_tasks(&f.runtime).unwrap();
+    assert_eq!(landed.len(), 1, "{landed:?}");
+    assert_eq!(forge.merges(), 1);
+    assert_status(&f, TaskStatus::Done, "restored head");
 }
 
-fn a_stopped_publication_merged_after_a_base_refresh_settles_at_the_merged_head() {
-    // ORB-26871: a held delivery's PR was brought up to its base (branch
-    // update) and squash-merged; settle-merged refused it as unmerged.
-    let (mut f, checkout, _) = escalated_completion_fixture();
-    let refreshed = refresh_from_advanced_base(&f, &checkout);
-    assert_ne!(refreshed, f.head);
-    let (_, merge) = squash_merged_at(&mut f, &checkout, &refreshed);
-
-    let settled = task::settle_externally_merged_task(&f.runtime, &f.task)
-        .expect("a base-refreshed merge settles");
-    assert_eq!(settled.pr_number, 17);
-    assert_eq!(settled.merge_commit, merge);
-    assert_eq!(
-        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
-        TaskStatus::Done
-    );
-    let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
-    let note = history
-        .iter()
-        .find(|entry| entry.event == "external_merge_settled")
-        .and_then(|entry| entry.note.clone())
-        .expect("settlement in task history");
-    assert!(
-        note.contains(&f.head) && note.contains(&refreshed) && note.contains(&merge),
-        "the note names the published head and the delivered merged head: {note}"
-    );
+/// The stopped publication of `f`, merged at `head` as a squash commit on
+/// `origin/main`, with the forge reporting it merged at that head.
+fn squash_merged_at(f: &mut Fixture, checkout: &Path, head: &str) -> (Forge, String) {
+    push_branch(f, checkout);
+    git(&f.repo, &["fetch", "-q", "origin"]);
+    let merge = squash_onto_main(&f.repo, head);
+    let forge = install_forge(f);
+    forge.set_head(head);
+    forge.merge();
+    forge.state().merged.as_mut().unwrap().merge_commit = merge.clone();
+    (forge, merge)
 }
 
-fn a_merged_base_refresh_with_an_unavailable_origin_reports_verification_failure() {
-    let (mut f, checkout, _) = escalated_completion_fixture();
-    let refreshed = refresh_from_advanced_base(&f, &checkout);
-    squash_merged_at(&mut f, &checkout, &refreshed);
-    let missing_origin = f.repo.join("missing-origin");
-    git(
+/// Bring the published branch in `checkout` up to a newly advanced
+/// `origin/main` with a merge commit, as the forge's branch update does.
+fn refresh_from_advanced_base(f: &Fixture, checkout: &Path) -> String {
+    reset_to_origin_main(&f.repo);
+    commit_file(
         &f.repo,
-        &[
-            "remote",
-            "set-url",
-            "origin",
-            missing_origin.to_str().unwrap(),
-        ],
+        "advanced-base.txt",
+        "advanced base\n",
+        "Advance the base",
     );
-    let before =
-        serde_json::to_value(task::get_task(f.runtime.stored(), &f.task).unwrap()).unwrap();
-    let history_before = task::get_task_history(f.runtime.stored(), &f.task)
+    push_main(&f.repo);
+    git(checkout, &["fetch", "-q", "origin", "main"]);
+    git(
+        checkout,
+        &["merge", "-q", "--no-ff", "--no-edit", "origin/main"],
+    );
+    git(checkout, &["rev-parse", "HEAD"])
+}
+
+/// A review-less run's `landing_push` is `when:`-skipped: checkpointed as a
+/// success with a null output and listed in `skipped_steps`.
+fn skip_landing_push(f: &mut Fixture) {
+    let path = f
+        ._root
+        .path()
+        .join("global/resources/jobs/task_pr_pipeline.yaml");
+    let yaml = std::fs::read_to_string(&path).unwrap();
+    let step =
+        "    - id: landing_push\n      target: 'activity:git_push'\n      when: '{{ false }}'\n";
+    std::fs::write(&path, yaml + step).unwrap();
+    let run_id = &f.source.run_id;
+    let mut state = orbit_core::app::run::read_run_state(f.runtime.stored(), run_id)
         .unwrap()
-        .len();
-
-    let error = task::settle_externally_merged_task(&f.runtime, &f.task)
-        .unwrap_err()
-        .to_string();
-    assert!(
-        error.contains("fetch") && error.contains("origin/main"),
-        "{error}"
-    );
-    assert_eq!(
-        serde_json::to_value(task::get_task(f.runtime.stored(), &f.task).unwrap()).unwrap(),
-        before
-    );
-    assert_eq!(
-        task::get_task_history(f.runtime.stored(), &f.task)
-            .unwrap()
-            .len(),
-        history_before
-    );
+        .unwrap();
+    state.record_step(8, JobRunState::Success, Some(Value::Null), None);
+    state.record_step_skipped(8, true);
+    state.pipeline["landing_push"] = Value::Null;
+    orbit_core::app::run::write_run_state(f.runtime.stored(), run_id, &state).unwrap();
+    f.state = state;
 }
 
-fn a_stopped_publication_merged_with_a_commit_beyond_its_base_does_not_settle() {
-    // ORB-26871: only target-branch commits may separate the merged head
-    // from the published one; a hand-pushed change on the branch inherits
-    // none of the stopped run's evidence.
-    let (mut f, checkout, _) = escalated_completion_fixture();
-    refresh_from_advanced_base(&f, &checkout);
-    std::fs::write(checkout.join("hand-fix.txt"), "unreviewed change\n").unwrap();
-    git(&checkout, &["add", "hand-fix.txt"]);
-    git(&checkout, &["commit", "-qm", "Hand-pushed fix"]);
-    let foreign = git(&checkout, &["rev-parse", "HEAD"]);
-    squash_merged_at(&mut f, &checkout, &foreign);
+/// A stopped completion's merged head settles exactly on proven history: the
+/// published head, or target-branch commits on top of it (ORB-26871: a held
+/// delivery's PR was brought up to its base, squash-merged, and refused as
+/// unmerged). Any other later commit inherits none of the stopped run's
+/// evidence, and a refreshed head that cannot be fetched is refused too.
+fn a_stopped_completion_settles_only_on_a_provable_merged_head() {
+    for case in [
+        "base refresh",
+        // It published nothing, so settlement must not demand a reviewer
+        // correction for it.
+        "when-skipped landing_push",
+        "beyond its base",
+        "beyond its review",
+        "unavailable origin",
+    ] {
+        let (mut f, checkout, _) = escalated_completion_fixture();
+        let mut head = f.head.clone();
+        match case {
+            "when-skipped landing_push" => skip_landing_push(&mut f),
+            "beyond its review" => {
+                head = commit_file(&checkout, "review-fix.txt", "fix\n", "Reviewer fix");
+                record_review_certificate(&f, &head, |_, _| {});
+            }
+            _ => {
+                head = refresh_from_advanced_base(&f, &checkout);
+                assert_ne!(head, f.head);
+            }
+        }
+        if matches!(case, "beyond its base" | "beyond its review") {
+            head = commit_file(&checkout, "hand-fix.txt", "unreviewed\n", "Hand-pushed fix");
+        }
+        let (_, merge) = squash_merged_at(&mut f, &checkout, &head);
 
-    let error = task::settle_externally_merged_task(&f.runtime, &f.task)
-        .expect_err("a merged head with a foreign commit is refused");
-    assert!(
-        error
-            .to_string()
-            .contains("refreshed head could not be verified"),
-        "{error}"
-    );
-    assert!(
-        task::settle_externally_merged_tasks(&f.runtime)
-            .unwrap()
-            .is_empty(),
-        "the owner pass refuses it too"
-    );
-    assert_eq!(
-        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
-        TaskStatus::Blocked
-    );
+        if matches!(case, "base refresh" | "when-skipped landing_push") {
+            let settled = settle(&f).unwrap_or_else(|error| panic!("{case}: {error}"));
+            assert_eq!(settled.pr_number, 17, "{case}");
+            assert_eq!(settled.merge_commit, merge, "{case}");
+            assert_status(&f, TaskStatus::Done, case);
+            if case == "base refresh" {
+                let note = settled_entries(&f)
+                    .into_iter()
+                    .find_map(|entry| entry.note)
+                    .expect("settlement in task history");
+                assert!(
+                    note.contains(&f.head) && note.contains(&head) && note.contains(&merge),
+                    "the note names the published head and the delivered merged head: {note}"
+                );
+            }
+            continue;
+        }
+
+        if case == "unavailable origin" {
+            let missing_origin = f.repo.join("missing-origin");
+            let url = missing_origin.to_str().unwrap();
+            git(&f.repo, &["remote", "set-url", "origin", url]);
+        }
+        let before = snapshot(&f);
+        let error = settle(&f)
+            .expect_err("an unverified merged head is refused")
+            .to_string();
+        let needles = if case == "unavailable origin" {
+            ["fetch", "origin/main"]
+        } else {
+            ["refreshed head could not be verified"; 2]
+        };
+        for needle in needles {
+            assert!(error.contains(needle), "{case}: {error}");
+        }
+        assert_eq!(snapshot(&f), before, "{case}");
+        if case != "unavailable origin" {
+            assert!(
+                sweep(&f).is_empty(),
+                "{case}: the owner pass refuses it too"
+            );
+        }
+        assert_status(&f, TaskStatus::Blocked, case);
+    }
 }
 
-fn an_unverified_merged_head_records_refusal_once_and_raises_clearable_attention() {
+/// A stopped publication in `review` whose merged pull request cannot be
+/// verified (a hand-pushed repair commit, or another target branch): the sweep
+/// refuses and records the refusal once per (reason, head). The repair commit
+/// also raises one attention item whose next step reviews the merged head.
+fn a_refused_merged_publication_records_it_once_and_raises_clearable_attention() {
     use orbit_core::app::attention;
-    use orbit_core::app::task::{
-        MERGE_SETTLEMENT_REFUSED_EVENT, MergeSettlementRefusal, MergeSettlementRefusalCode,
-    };
     use orbit_core::composition::core_for_command;
 
     let query_attention = |runtime: &orbit_core::runtime::Run, task_id: &str| -> Value {
@@ -1379,173 +1204,101 @@ fn an_unverified_merged_head_records_refusal_once_and_raises_clearable_attention
         assert_eq!(response["degraded"], json!([]), "{response}");
         response
     };
-    let refusal_entries =
-        |runtime: &orbit_core::runtime::Run, task_id: &str| -> Vec<MergeSettlementRefusal> {
-            task::get_task_history(runtime.stored(), task_id)
-                .unwrap()
-                .into_iter()
-                .filter(|entry| entry.event == MERGE_SETTLEMENT_REFUSED_EVENT)
-                .map(|entry| {
-                    serde_json::from_str::<MergeSettlementRefusal>(
-                        entry.note.as_deref().expect("refusal note"),
-                    )
-                    .expect("valid MergeSettlementRefusal JSON")
-                })
-                .collect()
+
+    for case in ["hand repair", "retargeted"] {
+        let (mut f, checkout) = stopped_review_publication();
+        let head = if case == "hand repair" {
+            refresh_from_advanced_base(&f, &checkout);
+            commit_file(
+                &checkout,
+                "captain-fix.txt",
+                "hand repair\n",
+                "Captain repair commit",
+            )
+        } else {
+            f.head.clone()
         };
+        let (forge, _) = squash_merged_at(&mut f, &checkout, &head);
+        if case == "retargeted" {
+            forge.state().merged.as_mut().unwrap().base_branch = "wrong-target".into();
+        }
 
-    // A stopped publication in `review` merged after a hand-pushed repair commit:
-    // the sweep refuses, records the refusal once per (reason, head), and raises
-    // one attention item whose next step reviews the merged head.
-    let (mut f, checkout, _) = escalated_completion_fixture();
-    f.source.state = JobRunState::Success;
-    super::published_owner::save_run(&f, &f.source);
-    orbit_core::test_support::EngineHost::new(&f.runtime)
-        .apply_task_automation_update(
-            &f.task,
-            TaskAutomationUpdate {
-                status: Some(TaskStatus::Review),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-    refresh_from_advanced_base(&f, &checkout);
-    std::fs::write(checkout.join("captain-fix.txt"), "hand repair\n").unwrap();
-    git(&checkout, &["add", "captain-fix.txt"]);
-    git(&checkout, &["commit", "-qm", "Captain repair commit"]);
-    let foreign = git(&checkout, &["rev-parse", "HEAD"]);
-    squash_merged_at(&mut f, &checkout, &foreign);
-
-    assert!(
-        task::settle_externally_merged_tasks(&f.runtime)
-            .unwrap()
-            .is_empty()
-    );
-    assert_eq!(
-        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
-        TaskStatus::Review
-    );
-    let entries = refusal_entries(&f.runtime, &f.task);
-    assert_eq!(entries.len(), 1, "{entries:?}");
-    let recorded = &entries[0];
-    assert_eq!(
-        recorded.code,
-        MergeSettlementRefusalCode::UnverifiedMergedHead
-    );
-    assert_eq!(recorded.pull_request, 17);
-    assert_eq!(recorded.head_sha, foreign);
-    assert!(
-        recorded
-            .reason
-            .contains("pull request #17 merged, but its refreshed head could not be verified"),
-        "{recorded:?}"
-    );
-
-    let envelope = query_attention(&f.runtime, &f.task);
-    let items = envelope["items"].as_array().unwrap();
-    assert_eq!(items.len(), 1, "{envelope}");
-    let item = &items[0];
-    assert_eq!(item["kind"], "merge_settlement_refused");
-    assert_eq!(item["refs"]["task_id"], f.task);
-    assert_eq!(item["refs"]["pr_number"], "17");
-    assert_eq!(item["detail"]["code"], "unverified_merged_head");
-    assert_eq!(item["detail"]["head_sha"], foreign);
-    assert!(
-        item["reason"]
-            .as_str()
-            .unwrap()
-            .contains("refreshed head could not be verified"),
-        "{item}"
-    );
-    assert_eq!(item["next"]["command"], "gh pr view 17");
-    assert!(
-        item["next"]["summary"]
-            .as_str()
-            .unwrap()
-            .contains("Review merged PR #17"),
-        "{item}"
-    );
-    assert!(
-        item["next"]["also"].as_array().unwrap().iter().any(|alt| {
-            alt["command"]
-                .as_str()
-                .unwrap_or_default()
-                .contains(&format!("task update {} --approve", f.task))
-        }),
-        "{item}"
-    );
-
-    // Repeating the sweep with the same reason and merged head adds no entry.
-    assert!(
-        task::settle_externally_merged_tasks(&f.runtime)
-            .unwrap()
-            .is_empty()
-    );
-    assert_eq!(refusal_entries(&f.runtime, &f.task).len(), 1);
-
-    // Leaving review clears the attention item.
-    task::approve_task(&f.runtime, &f.task, None, None).unwrap();
-    assert_eq!(
-        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
-        TaskStatus::Done
-    );
-    let after_approve = query_attention(&f.runtime, &f.task);
-    assert!(
-        after_approve["items"].as_array().unwrap().is_empty(),
-        "{after_approve}"
-    );
-}
-
-fn retargeted_stopped_publication_records_refusal() {
-    use orbit_core::app::task::{MERGE_SETTLEMENT_REFUSED_EVENT, MergeSettlementRefusal};
-    let (mut f, checkout, _) = escalated_completion_fixture();
-    f.source.state = JobRunState::Success;
-    super::published_owner::save_run(&f, &f.source);
-    orbit_core::test_support::EngineHost::new(&f.runtime)
-        .apply_task_automation_update(
-            &f.task,
-            TaskAutomationUpdate {
-                status: Some(TaskStatus::Review),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-    let head = f.head.clone();
-    let (forge, _) = squash_merged_at(&mut f, &checkout, &head);
-    forge.0.lock().unwrap().merged.as_mut().unwrap().base_branch = "wrong-target".into();
-    for _ in 0..2 {
+        // Repeating the sweep with the same reason and head adds no entry.
+        for _ in 0..2 {
+            assert!(sweep(&f).is_empty(), "{case}");
+            assert_eq!(refusals(&f).len(), 1, "{case}: {:?}", refusals(&f));
+        }
+        assert_status(&f, TaskStatus::Review, case);
+        let recorded = refusals(&f).remove(0);
+        assert_eq!(recorded.pull_request, 17, "{case}");
+        assert_eq!(recorded.head_sha, head, "{case}");
+        if case == "retargeted" {
+            let reason = &recorded.reason;
+            assert!(reason.contains("wrong-target") && reason.contains("main"));
+            continue;
+        }
+        assert_eq!(
+            recorded.code,
+            MergeSettlementRefusalCode::UnverifiedMergedHead
+        );
         assert!(
-            task::settle_externally_merged_tasks(&f.runtime)
+            recorded
+                .reason
+                .contains("pull request #17 merged, but its refreshed head could not be verified"),
+            "{recorded:?}"
+        );
+
+        let envelope = query_attention(&f.runtime, &f.task);
+        let items = envelope["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1, "{envelope}");
+        let item = &items[0];
+        assert_eq!(item["kind"], "merge_settlement_refused");
+        assert_eq!(item["refs"]["task_id"], f.task);
+        assert_eq!(item["refs"]["pr_number"], "17");
+        assert_eq!(item["detail"]["code"], "unverified_merged_head");
+        assert_eq!(item["detail"]["head_sha"], head);
+        assert!(
+            item["reason"]
+                .as_str()
                 .unwrap()
-                .is_empty()
+                .contains("refreshed head could not be verified"),
+            "{item}"
+        );
+        assert_eq!(item["next"]["command"], "gh pr view 17");
+        assert!(
+            item["next"]["summary"]
+                .as_str()
+                .unwrap()
+                .contains("Review merged PR #17"),
+            "{item}"
+        );
+        assert!(
+            item["next"]["also"].as_array().unwrap().iter().any(|alt| {
+                alt["command"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains(&format!("task update {} --approve", f.task))
+            }),
+            "{item}"
+        );
+
+        // Leaving review clears the attention item.
+        task::approve_task(&f.runtime, &f.task, None, None).unwrap();
+        assert_status(&f, TaskStatus::Done, case);
+        let after_approve = query_attention(&f.runtime, &f.task);
+        assert!(
+            after_approve["items"].as_array().unwrap().is_empty(),
+            "{after_approve}"
         );
     }
-    assert_eq!(
-        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
-        TaskStatus::Review
-    );
-    let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
-    let entries: Vec<_> = history
-        .iter()
-        .filter(|e| e.event == MERGE_SETTLEMENT_REFUSED_EVENT)
-        .collect();
-    assert_eq!(entries.len(), 1);
-    let refusal: MergeSettlementRefusal =
-        serde_json::from_str(entries[0].note.as_deref().unwrap()).unwrap();
-    assert_eq!(refusal.pull_request, 17);
-    assert_eq!(refusal.head_sha, head);
-    assert!(refusal.reason.contains("wrong-target") && refusal.reason.contains("main"));
 }
 
 fn resolve_conflict(f: &Fixture, checkout: &Path) -> String {
     // Both branches change the same published file so the base merge really
     // requires an operator resolution.
-    git(&f.repo, &["checkout", "-q", "main"]);
-    git(&f.repo, &["reset", "-q", "--hard", "origin/main"]);
-    std::fs::write(f.repo.join("source.txt"), "base side\n").unwrap();
-    git(&f.repo, &["add", "source.txt"]);
-    git(&f.repo, &["commit", "-qm", "Conflicting base"]);
-    git(&f.repo, &["push", "-q", "origin", "HEAD:main"]);
+    reset_to_origin_main(&f.repo);
+    commit_file(&f.repo, "source.txt", "base side\n", "Conflicting base");
+    push_main(&f.repo);
     git(checkout, &["fetch", "-q", "origin", "main"]);
     let conflict = crate::git_test_support::command()
         .current_dir(checkout)
@@ -1553,14 +1306,16 @@ fn resolve_conflict(f: &Fixture, checkout: &Path) -> String {
         .output()
         .unwrap();
     assert!(!conflict.status.success(), "merge must conflict");
-    std::fs::write(checkout.join("source.txt"), "manual resolution\n").unwrap();
-    git(checkout, &["add", "source.txt"]);
-    git(checkout, &["commit", "-qm", "Resolve base conflict"]);
-    git(checkout, &["rev-parse", "HEAD"])
+    commit_file(
+        checkout,
+        "source.txt",
+        "manual resolution\n",
+        "Resolve base conflict",
+    )
 }
 
 fn assert_replacement_requires_checks(f: &Fixture, forge: &Forge) {
-    let green = forge.0.lock().unwrap().merged_checks.clone().unwrap();
+    let green = forge.state().merged_checks.clone().unwrap();
     for case in [
         "cancelled",
         "skipped",
@@ -1583,51 +1338,88 @@ fn assert_replacement_requires_checks(f: &Fixture, forge: &Forge) {
             "unknown policy" => checks.requires_status_checks = None,
             _ => unreachable!(),
         }
-        forge.0.lock().unwrap().merged_checks = Some(checks);
-        let error = task::settle_externally_merged_task(&f.runtime, &f.task).unwrap_err();
+        forge.state().merged_checks = Some(checks);
+        let error = settle(f).unwrap_err();
         assert!(
             error
                 .to_string()
                 .contains("required checks lack passing proof"),
             "{case}: {error}"
         );
-        assert_ne!(
-            task::get_task(f.runtime.stored(), &f.task).unwrap().status,
-            TaskStatus::Done
-        );
+        assert_ne!(stored_task(f).status, TaskStatus::Done, "{case}");
     }
-    forge.0.lock().unwrap().merged_checks = Some(green);
+    forge.state().merged_checks = Some(green);
 }
 
-fn conflict_resolution_requires_a_verified_successor_and_passing_checks() {
-    let (mut f, checkout) = stopped_review_publication();
-    let head = resolve_conflict(&f, &checkout);
-    published_owner::record_auto_fix_push(&f, "system", &f.head, &head, &f.source.run_id);
-    let (forge, _) = squash_merged_at(&mut f, &checkout, &head);
-    assert_replacement_requires_checks(&f, &forge);
-    assert_eq!(
-        task::settle_externally_merged_tasks(&f.runtime)
-            .unwrap()
-            .len(),
-        1
-    );
-    assert!(
-        task::settle_externally_merged_tasks(&f.runtime)
-            .unwrap()
-            .is_empty()
-    );
-    assert!(task::settle_externally_merged_task(&f.runtime, &f.task).is_err());
-    let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
-    let notes: Vec<_> = history
-        .iter()
-        .filter(|row| row.event == "external_merge_settled")
-        .collect();
-    assert_eq!(notes.len(), 1);
-    let note = notes[0].note.as_deref().unwrap();
-    assert!(
-        note.contains(&f.head) && note.contains(&head) && note.contains(&f.source.run_id),
-        "{note}"
-    );
+/// A hand-resolved conflict replaces the published head. It settles on a
+/// recorded auto-fix push or an accepted review, once the required checks
+/// pass; a misbound or superseded review settles nothing.
+fn a_resolved_conflict_settles_only_on_a_verified_successor_or_bound_review() {
+    for case in [
+        "auto-fix push",
+        "accepted review",
+        "refreshed review",
+        "run",
+        "repository",
+        "base",
+        "incomplete",
+        "superseded",
+    ] {
+        let (mut f, checkout) = stopped_review_publication();
+        let mut head = resolve_conflict(&f, &checkout);
+        if case == "auto-fix push" {
+            let run_id = &f.source.run_id;
+            published_owner::record_auto_fix_push(&f, "system", &f.head, &head, run_id);
+        } else {
+            record_review_certificate(&f, &head, |cert, ledger| match case {
+                "run" => ledger.attempts[0].run_id = "other-run".into(),
+                "repository" => cert.repository = "other/repository".into(),
+                "base" => cert.base.commit.clone_from(&f.head),
+                "incomplete" => cert.validation_complete = false,
+                "superseded" => {
+                    let mut newer = ledger.attempts[0].clone();
+                    newer.index += 1;
+                    newer.attempt_id.push_str("-new");
+                    ledger.attempts.push(newer);
+                }
+                _ => {}
+            });
+        }
+        if case == "refreshed review" {
+            head = refresh_from_advanced_base(&f, &checkout);
+        }
+        let (forge, _) = squash_merged_at(&mut f, &checkout, &head);
+        match case {
+            "auto-fix push" => {
+                assert_replacement_requires_checks(&f, &forge);
+                assert_eq!(sweep(&f).len(), 1);
+                assert!(sweep(&f).is_empty());
+                assert!(settle(&f).is_err());
+                let notes = settled_entries(&f);
+                assert_eq!(notes.len(), 1);
+                let note = notes[0].note.as_deref().unwrap();
+                assert!(
+                    note.contains(&f.head)
+                        && note.contains(&head)
+                        && note.contains(&f.source.run_id),
+                    "{note}"
+                );
+            }
+            "accepted review" | "refreshed review" => {
+                assert_replacement_requires_checks(&f, &forge);
+                settle(&f).expect("accepted review covers the merged head");
+                assert_status(&f, TaskStatus::Done, case);
+            }
+            _ => {
+                let reason = settle(&f).unwrap_err().to_string();
+                assert!(
+                    reason.contains(&head) && reason.contains(&f.head),
+                    "{case}: {reason}"
+                );
+                assert_status(&f, TaskStatus::Review, case);
+            }
+        }
+    }
 }
 
 fn hand_resolved_local_merge_has_an_explicit_operator_close() {
@@ -1661,30 +1453,18 @@ fn hand_resolved_local_merge_has_an_explicit_operator_close() {
     let (_, merge) = squash_merged_at(&mut f, &checkout, &head);
     published_owner::record_auto_fix_push(&f, "operator", &f.head, &head, &f.source.run_id);
     published_owner::record_auto_fix_push(&f, "system", &f.head, &head, "other-run");
-    let reason = task::settle_externally_merged_task(&f.runtime, &f.task)
-        .unwrap_err()
-        .to_string();
+    let reason = settle(&f).unwrap_err().to_string();
     for detail in [&f.head, &head, "required checks", "settle-merged"] {
         assert!(reason.contains(detail), "{reason}");
     }
     for _ in 0..2 {
-        assert!(
-            task::settle_externally_merged_tasks(&f.runtime)
-                .unwrap()
-                .is_empty()
-        );
+        assert!(sweep(&f).is_empty());
     }
-    let refusals: Vec<task::MergeSettlementRefusal> =
-        task::get_task_history(f.runtime.stored(), &f.task)
-            .unwrap()
-            .into_iter()
-            .filter(|e| e.event == task::MERGE_SETTLEMENT_REFUSED_EVENT)
-            .map(|e| serde_json::from_str(&e.note.unwrap()).unwrap())
-            .collect();
+    let refusals = refusals(&f);
     assert_eq!(refusals.len(), 1);
     assert_eq!(
         refusals[0].code,
-        task::MergeSettlementRefusalCode::UnverifiedMergedHead
+        MergeSettlementRefusalCode::UnverifiedMergedHead
     );
     assert_eq!(refusals[0].head_sha, head);
     assert!(refusals[0].reason.contains(&f.head));
@@ -1755,46 +1535,7 @@ fn hand_resolved_local_merge_has_an_explicit_operator_close() {
         "operator".into(),
     )
     .unwrap();
-    assert_eq!(
-        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
-        TaskStatus::Done
-    );
-}
-
-fn a_merged_delivery_whose_landing_push_was_when_skipped_settles() {
-    // A review-less run's `landing_push` is `when:`-skipped: checkpointed as a
-    // success with a null output and listed in `skipped_steps`. It published
-    // nothing, so settlement must not demand a reviewer correction for it.
-    let (mut f, checkout, _) = escalated_completion_fixture();
-    let path = f
-        ._root
-        .path()
-        .join("global/resources/jobs/task_pr_pipeline.yaml");
-    let yaml = std::fs::read_to_string(&path).unwrap();
-    std::fs::write(
-        &path,
-        yaml + "    - id: landing_push\n      target: 'activity:git_push'\n      when: '{{ false }}'\n",
-    )
-    .unwrap();
-    let mut state = orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
-        .unwrap()
-        .unwrap();
-    state.record_step(8, JobRunState::Success, Some(Value::Null), None);
-    state.record_step_skipped(8, true);
-    state.pipeline["landing_push"] = Value::Null;
-    orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &state).unwrap();
-    f.state = state;
-    let head = f.head.clone();
-    let (_, merge) = squash_merged_at(&mut f, &checkout, &head);
-
-    let settled = task::settle_externally_merged_task(&f.runtime, &f.task)
-        .expect("a when-skipped landing_push does not block settlement");
-    assert_eq!(settled.pr_number, 17);
-    assert_eq!(settled.merge_commit, merge);
-    assert_eq!(
-        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
-        TaskStatus::Done
-    );
+    assert_status(&f, TaskStatus::Done, "operator close");
 }
 
 fn record_review_certificate(
@@ -1920,59 +1661,6 @@ fn record_review_certificate(
         .unwrap();
 }
 
-fn conflict_resolution_rejects_misbound_or_superseded_review() {
-    for case in ["run", "repository", "base", "incomplete", "superseded"] {
-        let (mut f, checkout) = stopped_review_publication();
-        let head = resolve_conflict(&f, &checkout);
-        record_review_certificate(&f, &head, |cert, ledger| match case {
-            "run" => ledger.attempts[0].run_id = "other-run".into(),
-            "repository" => cert.repository = "other/repository".into(),
-            "base" => cert.base.commit.clone_from(&f.head),
-            "incomplete" => cert.validation_complete = false,
-            "superseded" => {
-                let mut newer = ledger.attempts[0].clone();
-                newer.index += 1;
-                newer.attempt_id.push_str("-new");
-                ledger.attempts.push(newer);
-            }
-            _ => unreachable!(),
-        });
-        squash_merged_at(&mut f, &checkout, &head);
-        let reason = task::settle_externally_merged_task(&f.runtime, &f.task)
-            .unwrap_err()
-            .to_string();
-        assert!(
-            reason.contains(&head) && reason.contains(&f.head),
-            "{case}: {reason}"
-        );
-        assert_eq!(
-            task::get_task(f.runtime.stored(), &f.task).unwrap().status,
-            TaskStatus::Review
-        );
-    }
-}
-
-fn accepted_review_candidate_settles_exact_and_base_refreshed_heads() {
-    for refresh in [false, true] {
-        let (mut f, checkout) = stopped_review_publication();
-        let reviewed = resolve_conflict(&f, &checkout);
-        record_review_certificate(&f, &reviewed, |_, _| {});
-        let head = if refresh {
-            refresh_from_advanced_base(&f, &checkout)
-        } else {
-            reviewed
-        };
-        let (forge, _) = squash_merged_at(&mut f, &checkout, &head);
-        assert_replacement_requires_checks(&f, &forge);
-        task::settle_externally_merged_task(&f.runtime, &f.task)
-            .expect("accepted review covers the merged head");
-        assert_eq!(
-            task::get_task(f.runtime.stored(), &f.task).unwrap().status,
-            TaskStatus::Done
-        );
-    }
-}
-
 /// A green handoff whose receipt head is a clean merge of an advanced base,
 /// the case that used to fetch while the task write lock was held.
 fn refreshed_green_landing() -> (Fixture, Forge, DecisionRequest) {
@@ -1994,10 +1682,7 @@ fn refreshed_green_landing() -> (Fixture, Forge, DecisionRequest) {
         refreshed, reviewed,
         "the receipt head must differ from the reviewed commit"
     );
-    git(
-        &checkout,
-        &["push", "-q", "origin", &format!("HEAD:{}", f.branch)],
-    );
+    push_branch(&f, &checkout);
     git(
         &f.repo,
         &["worktree", "remove", "--force", checkout.to_str().unwrap()],
@@ -2023,11 +1708,8 @@ fn refreshed_green_landing() -> (Fixture, Forge, DecisionRequest) {
     let mut answer: Value = serde_json::from_slice(&std::fs::read(&f.answer).unwrap()).unwrap();
     answer["headRefOid"] = json!(&f.head);
     std::fs::write(&f.answer, answer.to_string()).unwrap();
-    let forge = Forge::for_fixture(&f);
-    f.runtime = orbit_core::runtime::with_actor(
-        orbit_core::runtime::with_task_pr_forge(f.runtime.clone(), Arc::new(forge.clone())),
-        ActorIdentity::human("human:owner"),
-    );
+    let forge = install_forge(&mut f);
+    as_owner(&mut f);
     let request = raise_block_triage(&f);
     (f, forge, request)
 }
@@ -2086,20 +1768,38 @@ pub(super) fn fetch_lines(log: &Path) -> Vec<String> {
         .collect()
 }
 
+/// Log the landing's remote git verbs against its lock probe's marker.
+fn probed_fetch_log(f: &Fixture) -> (PathBuf, PathBuf) {
+    let marker = f._root.path().join("landing-lock");
+    let log = f._root.path().join("fetch-log");
+    install_fetch_log(f, &marker, &log);
+    (marker, log)
+}
+
+#[track_caller]
+fn assert_fetched_only_outside_the_lock(log: &Path, case: &str) {
+    let calls = fetch_lines(log);
+    assert!(
+        calls
+            .iter()
+            .any(|line| line.starts_with("unlocked ") && line.contains("fetch")),
+        "{case}: the refreshed-head check still fetches outside the lock: {calls:?}"
+    );
+    assert!(
+        calls.iter().all(|line| !line.starts_with("locked ")),
+        "{case}: no remote git while the task write lock is held: {calls:?}"
+    );
+}
+
 fn refreshed_handoff_head_lands_once_and_a_changed_head_is_refused() {
     // Each fixture holds the process environment, so the cases cannot overlap.
     {
         let (f, forge, request) = refreshed_green_landing();
-        let offered = task::get_decision_request(&f.runtime, &request.id)
-            .unwrap()
-            .expect("the block-triage request");
         assert!(
-            offered.answers.iter().any(|answer| answer.id == "land"),
+            offers(&f, &request, "land"),
             "the existing review check accepts this refreshed head"
         );
-        let marker = f._root.path().join("landing-lock");
-        let log = f._root.path().join("fetch-log");
-        install_fetch_log(&f, &marker, &log);
+        let (marker, log) = probed_fetch_log(&f);
         let answered = orbit_core::test_support::with_handoff_landing_lock_probe(marker, || {
             land(&f, &request)
         })
@@ -2114,44 +1814,16 @@ fn refreshed_handoff_head_lands_once_and_a_changed_head_is_refused() {
             }),
             Some(("land", "human:owner"))
         );
-        assert_eq!(forge.0.lock().unwrap().merges, 1, "the handoff lands once");
-        assert_eq!(
-            task::get_task(f.runtime.stored(), &f.task).unwrap().status,
-            TaskStatus::Done
-        );
-        let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
-        assert_eq!(
-            history
-                .iter()
-                .filter(|entry| entry.event == "external_merge_settled")
-                .count(),
-            1
-        );
-        let calls = fetch_lines(&log);
-        assert!(
-            calls
-                .iter()
-                .any(|line| line.starts_with("unlocked ") && line.contains("fetch")),
-            "the refreshed-head check still fetches outside the lock: {calls:?}"
-        );
-        assert!(
-            calls.iter().all(|line| !line.starts_with("locked ")),
-            "no remote git while the task write lock is held: {calls:?}"
-        );
+        assert_eq!(forge.merges(), 1, "the handoff lands once");
+        assert_status(&f, TaskStatus::Done, "accepted");
+        assert_eq!(settled_entries(&f).len(), 1);
+        assert_fetched_only_outside_the_lock(&log, "accepted");
     }
 
     let (f, forge, request) = refreshed_green_landing();
-    let offered = task::get_decision_request(&f.runtime, &request.id)
-        .unwrap()
-        .expect("the block-triage request");
-    assert!(offered.answers.iter().any(|answer| answer.id == "land"));
-    let task_before =
-        serde_json::to_value(task::get_task(f.runtime.stored(), &f.task).unwrap()).unwrap();
-    let history_before = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
-    let comments_before = task::get_task_comments(f.runtime.stored(), &f.task).unwrap();
-    let marker = f._root.path().join("landing-lock");
-    let log = f._root.path().join("fetch-log");
-    install_fetch_log(&f, &marker, &log);
+    assert!(offers(&f, &request, "land"));
+    let before = snapshot(&f);
+    let (marker, log) = probed_fetch_log(&f);
     let runtime = f.runtime.clone();
     let run_id = f.source.run_id.clone();
     let error = orbit_core::test_support::with_handoff_landing_lock_probe(marker, || {
@@ -2173,35 +1845,12 @@ fn refreshed_handoff_head_lands_once_and_a_changed_head_is_refused() {
         error.contains("pre-landing review") && error.contains("nothing was applied"),
         "{error}"
     );
-    assert_eq!(forge.0.lock().unwrap().merges, 0);
-    assert_eq!(
-        serde_json::to_value(task::get_task(f.runtime.stored(), &f.task).unwrap()).unwrap(),
-        task_before
-    );
-    assert_eq!(
-        task::get_task_history(f.runtime.stored(), &f.task).unwrap(),
-        history_before
-    );
-    assert_eq!(
-        task::get_task_comments(f.runtime.stored(), &f.task).unwrap(),
-        comments_before
-    );
-    let stored = task::get_decision_request(&f.runtime, &request.id)
-        .unwrap()
-        .unwrap();
+    assert_eq!(forge.merges(), 0);
+    assert_eq!(snapshot(&f), before);
+    let stored = decision(&f, &request);
     assert_eq!(stored.state, DecisionRequestState::Open);
     assert!(stored.resolution.is_none());
-    let calls = fetch_lines(&log);
-    assert!(
-        calls
-            .iter()
-            .any(|line| line.starts_with("unlocked ") && line.contains("fetch")),
-        "the refusal is the review check, which fetched before the lock: {calls:?}"
-    );
-    assert!(
-        calls.iter().all(|line| !line.starts_with("locked ")),
-        "a rejected refreshed head does not fetch under the lock: {calls:?}"
-    );
+    assert_fetched_only_outside_the_lock(&log, "changed head");
 }
 
 fn an_interrupted_publication_refreshed_clean_lands_through_land() {
@@ -2215,40 +1864,30 @@ fn an_interrupted_publication_refreshed_clean_lands_through_land() {
         record_review_certificate(&f, &f.head, |_, _| {});
         let refreshed = refresh_from_advanced_base(&f, &checkout);
         assert_ne!(refreshed, f.head);
-        git(
-            &checkout,
-            &["push", "-q", "origin", &format!("HEAD:{}", f.branch)],
-        );
-        let forge = Forge::for_fixture(&f);
+        push_branch(&f, &checkout);
+        let forge = install_forge(&mut f);
         forge.set_head(&refreshed);
         squash_on_merge(&f, &forge, &refreshed);
-        f.runtime =
-            orbit_core::runtime::with_task_pr_forge(f.runtime.clone(), Arc::new(forge.clone()));
         let landed = task::land_task_pull_request(&f.runtime, &f.task, None)
             .unwrap_or_else(|error| panic!("{state:?}: a verified clean refresh lands: {error}"));
-        let squash = forge.0.lock().unwrap().merge_commit.clone();
+        let squash = forge.state().merge_commit.clone();
         assert_eq!(landed.pull_request, 17, "{state:?}");
         assert_eq!(landed.merge_commit, squash, "{state:?}");
         assert_eq!(landed.status, TaskStatus::Done, "{state:?}: {landed:?}");
         assert_eq!(forge.merges(), 1, "{state:?}: merged once");
-        assert_eq!(
-            task::get_task(f.runtime.stored(), &f.task).unwrap().status,
-            TaskStatus::Done,
-            "{state:?}"
-        );
+        assert_status(&f, TaskStatus::Done, &format!("{state:?}"));
     }
 
     let (mut f, checkout) = stopped_waiting_publication(JobRunState::Interrupted);
     record_review_certificate(&f, &f.head, |_, _| {});
     refresh_from_advanced_base(&f, &checkout);
-    std::fs::write(checkout.join("unverified.txt"), "unverified\n").unwrap();
-    git(&checkout, &["add", "unverified.txt"]);
-    git(&checkout, &["commit", "-qm", "Edit after the refresh"]);
-    let edited = git(&checkout, &["rev-parse", "HEAD"]);
-    git(
+    let edited = commit_file(
         &checkout,
-        &["push", "-q", "origin", &format!("HEAD:{}", f.branch)],
+        "unverified.txt",
+        "unverified\n",
+        "Edit after the refresh",
     );
+    push_branch(&f, &checkout);
     let base_runtime = f.runtime.clone();
     for moved in [edited, "b".repeat(40)] {
         let forge = Forge::for_fixture(&f);
@@ -2264,56 +1903,24 @@ fn an_interrupted_publication_refreshed_clean_lands_through_land() {
         );
         assert_eq!(forge.merges(), 0, "an unverified head is not merged");
     }
-    assert_eq!(
-        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
-        TaskStatus::Review
-    );
-}
-
-fn accepted_review_does_not_cover_a_later_unreviewed_commit() {
-    let (mut f, checkout, _) = escalated_completion_fixture();
-    std::fs::write(checkout.join("review-fix.txt"), "review fix\n").unwrap();
-    git(&checkout, &["add", "review-fix.txt"]);
-    git(&checkout, &["commit", "-qm", "Reviewer fix"]);
-    let reviewed = git(&checkout, &["rev-parse", "HEAD"]);
-    record_review_certificate(&f, &reviewed, |_, _| {});
-    std::fs::write(checkout.join("unreviewed.txt"), "unreviewed\n").unwrap();
-    git(&checkout, &["add", "unreviewed.txt"]);
-    git(&checkout, &["commit", "-qm", "Unreviewed change"]);
-    let head = git(&checkout, &["rev-parse", "HEAD"]);
-    squash_merged_at(&mut f, &checkout, &head);
-    assert!(task::settle_externally_merged_task(&f.runtime, &f.task).is_err());
-    assert_eq!(
-        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
-        TaskStatus::Blocked
-    );
+    assert_status(&f, TaskStatus::Review, "unverified head");
 }
 
 crate::scenario_table!(
     handoff_landing_regressions,
-    accepted_review_candidate_settles_exact_and_base_refreshed_heads,
-    accepted_review_does_not_cover_a_later_unreviewed_commit,
+    a_resolved_conflict_settles_only_on_a_verified_successor_or_bound_review,
+    a_stopped_completion_settles_only_on_a_provable_merged_head,
     owner_lands_green_handoff_and_refusals_change_nothing,
-    a_competing_decision_before_the_merge_refuses_the_landing,
-    a_base_that_moves_before_the_decision_merge_refuses_it,
-    fresh_check_blockers_on_final_reread_refuse_decision_merge,
+    a_change_before_the_decision_merge_refuses_the_landing,
     handoff_decision_refuses_unreported_inconclusive_or_unreadable_checks,
     a_competing_decision_during_the_merge_settles_from_the_merge,
     requeued_failure_handoff_settles_after_external_merge,
     required_review_hides_land_for_an_unreviewed_handoff,
     handoff_landing_reads_draft_and_checks_from_the_real_forge_adapter,
     periodic_settlement_recovers_a_stopped_completion_during_rest_rate_limiting,
-    the_owner_sweep_merges_a_stopped_publication_only_while_the_pull_request_is_unchanged,
-    a_moved_stopped_publication_that_stood_thirty_minutes_asks_for_the_discard,
-    a_stopped_publication_merged_after_a_base_refresh_settles_at_the_merged_head,
-    a_merged_base_refresh_with_an_unavailable_origin_reports_verification_failure,
-    a_stopped_publication_merged_with_a_commit_beyond_its_base_does_not_settle,
-    an_unverified_merged_head_records_refusal_once_and_raises_clearable_attention,
-    retargeted_stopped_publication_records_refusal,
+    a_moved_stopped_publication_is_not_merged_and_asks_for_the_discard_in_time,
+    a_refused_merged_publication_records_it_once_and_raises_clearable_attention,
     hand_resolved_local_merge_has_an_explicit_operator_close,
-    conflict_resolution_requires_a_verified_successor_and_passing_checks,
-    conflict_resolution_rejects_misbound_or_superseded_review,
-    a_merged_delivery_whose_landing_push_was_when_skipped_settles,
     refreshed_handoff_head_lands_once_and_a_changed_head_is_refused,
     an_interrupted_publication_refreshed_clean_lands_through_land,
 );
