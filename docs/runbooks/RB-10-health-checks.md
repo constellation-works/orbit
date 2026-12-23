@@ -623,7 +623,7 @@ A failed reload writes `~/.orbit/clock.reload-pending` so rerunning `orbit clock
 
 - **After `orbit update`:** `orbit update` runs `orbit clock repair` after its workspace steps. On hosts with the bundled Bubblewrap, a final `orbit init --host-prerequisites-only --non-interactive` step follows it ([Upgrade Orbit Safely](./RB-20-upgrades.md#bundled-bubblewrap-step)). Installs via `brew`, `cargo install` or a checkout build need a manual `orbit clock repair`.
 - **Check after upgrading:** `orbit update --check` inspects only `PATH` and cargo installs, not the clock unit. Run `orbit doctor` or `orbit clock status` to confirm unattended sweeps use the new binary.
-- **Wrong-binary warning:** running `orbit clock tick` from another binary prints one stderr warning naming the unit and both binaries. Scheduled passes never print it.
+- **Wrong-binary warning:** running `orbit clock tick` from another binary prints one stderr warning naming the unit and both binaries. With `--json`, `--format json` or `--format ndjson` it prints only when the pass exits 0, so a failed pass leaves stderr as its one JSON error object. Scheduled passes never print it.
 - **Workspace load errors:** a sweep that finds workspaces and fails to open *every* one exits nonzero with `sweep.no_workspace_loaded` (version and first error). Partial failures print `load error […]` per workspace and exit 0; a host with no workspaces is a clean no-op.
 
 ### Fix an unhealthy clock on Linux (`systemd`)
