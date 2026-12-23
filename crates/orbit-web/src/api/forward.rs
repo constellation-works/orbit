@@ -880,6 +880,7 @@ fn apply_local_response_policy(
 
 /// `{error, code, host}` with the status the host registry gives `code`.
 fn failure(host: &str, code: HostApiErrorCode, message: String) -> Response {
+    let message = crate::file_limit::plain(message);
     (
         code.http_status(),
         Json(json!({ "error": message, "code": code.as_str(), "host": host })),

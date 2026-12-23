@@ -162,6 +162,12 @@ impl Store {
         self.forward_compatible.as_deref()
     }
 
+    /// The pool behind [`Self::read_connection`]; `None` when reads share the
+    /// writer connection.
+    pub(crate) fn reader_pool(&self) -> Option<&Arc<ReadPool>> {
+        self.readers.as_ref()
+    }
+
     /// Run the one-time friction import for `(workspace_id, files_root)` once
     /// across this handle and its clones. `prepare` returns `true` when the
     /// import check completed and can be memoized, or `false` when it should

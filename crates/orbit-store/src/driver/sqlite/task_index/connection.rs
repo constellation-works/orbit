@@ -139,6 +139,12 @@ impl TaskIndexDb {
         })
     }
 
+    /// The pool behind [`Self::read`]; `None` when reads share the writer
+    /// connection.
+    pub(crate) fn reader_pool(&self) -> Option<&Arc<ReadPool>> {
+        self.readers.as_ref()
+    }
+
     /// Check out a read connection: a pooled query-only reader for writable
     /// registries, or the writer mutex for read-only opens. Never takes the
     /// writer mutex on the pooled path, so reads complete while a write

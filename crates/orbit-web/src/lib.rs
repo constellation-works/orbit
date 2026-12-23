@@ -32,6 +32,7 @@ mod plugin_page;
 mod press_binding;
 mod press_open;
 mod projections;
+mod request_load;
 mod runtime_memo;
 mod serve;
 mod shutdown;

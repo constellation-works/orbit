@@ -13,6 +13,19 @@ const MESSAGE: &str = "The server has too many files open to read this view";
 /// The retry advice: descriptors free up as other reads finish.
 const REMEDY: &str = "Wait a moment, then reload the page.";
 
+/// `message` as a view may show it inside a larger answer: a short plain
+/// reason when it reports a shortage of file descriptors, else unchanged.
+pub(crate) fn plain(message: String) -> String {
+    if !orbit_common::fs::descriptor::exhausted_in(&message) {
+        return message;
+    }
+    tracing::warn!(
+        error = %message,
+        "part of a dashboard answer failed: the server is out of file descriptors"
+    );
+    orbit_common::fs::descriptor::SHORTAGE_REASON.to_string()
+}
+
 /// A 503 with a plain `error` and `remedy` when `message` reports that this
 /// process or the system ran out of file descriptors (`EMFILE`, `ENFILE`),
 /// or reports a refused database open while it still has none to spare;

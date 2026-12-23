@@ -111,6 +111,8 @@ mod reliability;
 mod remote_access;
 #[path = "http_api/replica_report.rs"]
 mod replica_report;
+#[path = "http_api/request_load.rs"]
+mod request_load;
 #[path = "http_api/residents.rs"]
 mod residents;
 #[path = "http_api/resource_profiles.rs"]

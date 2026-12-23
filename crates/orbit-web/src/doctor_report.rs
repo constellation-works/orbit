@@ -210,7 +210,10 @@ async fn run_bounded(runtime: Arc<Core>, env: Env) -> Report {
             Ok(Ok(Err(error))) => rows.push(unfinished_row(
                 probe,
                 WorkspaceDoctorStatus::Error,
-                format!("the check could not run: {error}"),
+                format!(
+                    "the check could not run: {}",
+                    crate::file_limit::plain(error.to_string())
+                ),
                 bound,
             )),
             Ok(Err(join_error)) => rows.push(unfinished_row(

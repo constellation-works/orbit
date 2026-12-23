@@ -13,6 +13,7 @@ use std::fs;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -134,6 +135,74 @@ impl Server {
             );
             thread::sleep(Duration::from_millis(20));
         }
+    }
+}
+
+/// Tells a server child, through files, when to hold every reader of its
+/// database and when to give them back.
+pub(super) struct ReaderHold {
+    dir: PathBuf,
+}
+
+impl ReaderHold {
+    const ENV: &str = "ORBIT_HTTP_READER_HOLD";
+
+    /// Every reader a store opens on one database.
+    const READERS: usize = 32;
+
+    pub(super) fn new(fixture: &Fixture) -> Self {
+        let dir = fixture.path("reader-hold");
+        fs::create_dir(&dir).unwrap();
+        Self { dir }
+    }
+
+    /// The environment entry that arms the server child.
+    pub(super) fn env(&self) -> (&str, &std::ffi::OsStr) {
+        (Self::ENV, self.dir.as_os_str())
+    }
+
+    /// Return once the server child holds every reader.
+    pub(super) fn take(&self) {
+        fs::write(self.dir.join("take"), "").unwrap();
+        self.wait_for("taken");
+    }
+
+    pub(super) fn release(&self) {
+        fs::write(self.dir.join("release"), "").unwrap();
+        self.wait_for("released");
+    }
+
+    fn wait_for(&self, name: &str) {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while !self.dir.join(name).exists() {
+            assert!(Instant::now() < deadline, "`{name}` was never reported");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// The server child's side: hold the readers of `store` as told.
+    fn obey(self, store: &fixture_store::Store) {
+        self.wait_for("take");
+        let released = AtomicBool::new(false);
+        let held = AtomicUsize::new(0);
+        thread::scope(|scope| {
+            for _ in 0..Self::READERS {
+                scope.spawn(|| {
+                    let _snapshot = store.read().expect("hold a reader");
+                    held.fetch_add(1, Ordering::SeqCst);
+                    while !released.load(Ordering::SeqCst) {
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                });
+            }
+            while held.load(Ordering::SeqCst) < Self::READERS {
+                thread::sleep(Duration::from_millis(5));
+            }
+            fs::write(self.dir.join("taken"), "").unwrap();
+            self.wait_for("release");
+            released.store(true, Ordering::SeqCst);
+        });
+        fs::write(self.dir.join("released"), "").unwrap();
     }
 }
 
@@ -997,8 +1066,6 @@ pub(super) fn serve_fixture() {
         use orbit_core::runtime::host_resource::{
             DiskSample, HostResourceProbe, HostResourceSample,
         };
-        use std::sync::Arc;
-        use std::sync::atomic::{AtomicUsize, Ordering};
         struct Probe(AtomicUsize);
         impl HostResourceProbe for Probe {
             fn sample(&self, paths: &[PathBuf]) -> HostResourceSample {
@@ -1037,17 +1104,7 @@ pub(super) fn serve_fixture() {
         orbit_web::serve(fixture_core(&runtime), args, &orbit_common::Env::capture()).unwrap();
     } else if std::env::var("ORBIT_HTTP_EMBEDDED").as_deref() == Ok("1") {
         let global = root.join("global");
-        let registry = orbit_registry::workspace_registry::load_registry_from(
-            &orbit_registry::workspace_registry::registry_path_for(&global),
-        )
-        .unwrap();
-        let runtime = orbit_cmd::test_support::open_registered_checkout(
-            &global,
-            &registry.workspaces[0],
-            &registry.checkouts[0],
-        )
-        .and_then(orbit_core::composition::Opening::into_run)
-        .unwrap();
+        let runtime = open_fixture_runtime(&global);
         // fixture_command runs from root, outside repo and its .orbit directory.
         assert_eq!(
             std::env::current_dir().unwrap(),
@@ -1064,8 +1121,32 @@ pub(super) fn serve_fixture() {
         } else {
             root.join("global")
         };
+        if let Some(dir) = std::env::var_os(ReaderHold::ENV) {
+            // Its own handle on the same database file, so it draws on the
+            // readers the server's runtimes share.
+            let store = open_fixture_runtime(&global)
+                .stored()
+                .sqlite_store()
+                .unwrap();
+            thread::spawn(move || ReaderHold { dir: dir.into() }.obey(&store));
+        }
         orbit_web::serve_from_env(args, Some(&global), &orbit_common::Env::capture()).unwrap();
     }
+}
+
+/// Open the fixture workspace registered under `global`.
+fn open_fixture_runtime(global: &Path) -> FixtureRuntime {
+    let registry = orbit_registry::workspace_registry::load_registry_from(
+        &orbit_registry::workspace_registry::registry_path_for(global),
+    )
+    .unwrap();
+    orbit_cmd::test_support::open_registered_checkout(
+        global,
+        &registry.workspaces[0],
+        &registry.checkouts[0],
+    )
+    .and_then(orbit_core::composition::Opening::into_run)
+    .unwrap()
 }
 
 /// Holds each observed workspace task-candidate selection until `parties` of

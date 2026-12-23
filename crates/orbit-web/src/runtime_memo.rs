@@ -333,7 +333,9 @@ impl<K: Eq + Hash, V: Send + Sync + 'static> RuntimeMemo<K, V> {
         }
 
         tracing::debug!(memo = self.label, "cache miss");
-        let computed = match tokio::task::spawn_blocking(compute).await {
+        // The requester's own work: when its client leaves, this future and
+        // the gate go with it, and the next waiter computes afresh.
+        let computed = match crate::request_load::spawn_blocking(compute).await {
             Ok(Ok(value)) => Arc::new(value),
             Ok(Err(error)) => return Err(error),
             Err(join_err) => {

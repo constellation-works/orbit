@@ -22,10 +22,10 @@ pub(in crate::api) fn read_opened<T>(
     opened
         .into_iter()
         .map(|entry| match entry {
-            Err(error) => Ok(Err(error)),
+            Err(error) => Ok(Err(crate::file_limit::plain(error))),
             Ok(_) => results
                 .next()
-                .map(|value| value.map_err(|error| error.to_string()))
+                .map(|value| value.map_err(|error| crate::file_limit::plain(error.to_string())))
                 .ok_or_else(|| {
                     orbit_common::OrbitError::Execution("missing workspace query result".into())
                 }),

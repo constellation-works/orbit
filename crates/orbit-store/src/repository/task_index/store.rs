@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use super::change_stamps::TaskChangeStamps;
 use super::index::TaskIndexSnapshots;
-use crate::driver::sqlite::host::read_pool::ReadGuard;
+use crate::driver::sqlite::host::read_pool::{ReadGuard, ReadPool};
 use crate::driver::sqlite::task_index::TaskIndexDb;
 
 /// The task registry: the repository over `tasks/index.sqlite`.
@@ -56,6 +56,11 @@ impl TaskRegistryStore {
     /// Check out a read connection from the task index's read path.
     pub(super) fn read(&self) -> Result<ReadGuard<'_>, OrbitError> {
         self.db.read()
+    }
+
+    /// The pool behind [`Self::read`], if this registry has one.
+    pub(crate) fn reader_pool(&self) -> Option<&Arc<ReadPool>> {
+        self.db.reader_pool()
     }
 
     /// Root directory that holds per-workspace canonical bundle trees

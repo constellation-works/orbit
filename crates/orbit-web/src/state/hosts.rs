@@ -153,7 +153,7 @@ impl HostFileState {
                 );
                 lock(&self.published).load_error = Some(HostLoadError {
                     code: HostApiErrorCode::from_orbit_error(&error),
-                    message: error.to_string(),
+                    message: crate::file_limit::plain(error.to_string()),
                 });
             }
         }

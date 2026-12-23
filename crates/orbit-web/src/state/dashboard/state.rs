@@ -1,4 +1,3 @@
-use orbit_cmd::registry_runtime::ConfigLayerStamp;
 use orbit_common::Env;
 use orbit_common::OrbitError;
 use orbit_core::Core;
@@ -14,14 +13,14 @@ use std::sync::{Arc, Mutex, PoisonError};
 use super::cache::{BuildSlots, CachedRuntime};
 use crate::doctor_report::DoctorReports;
 use crate::runtime_memo::RuntimeMemo;
-#[cfg(test)]
-use crate::state::PrePublishHook;
 use crate::state::{
     CheckoutFingerprint, HostFileState, INITIAL_GENERATION, Pinned, PinnedHosts,
     RegistryFingerprint, RegistrySource, SINGLE_WORKSPACE_ID, Snapshot, SnapshotData, WsEntry,
-    WsRejection, checkout_fingerprints,
+    checkout_fingerprints,
 };
 use crate::state::{HostTunnels, TunnelConfig, run_read};
+#[cfg(test)]
+use crate::state::{PrePublishHook, WsRejection};
 
 /// Test override for native clock status reads.
 #[cfg(test)]
@@ -45,6 +44,8 @@ pub(in crate::state) struct StateInner {
     hosts: HostFileState,
     /// SSH tunnels to registered hosts behind `/api/on/<host>/…` [ORB-14679].
     host_tunnels: Arc<HostTunnels>,
+    /// Places for the API reads running at once.
+    read_places: Arc<tokio::sync::Semaphore>,
     /// Lazily-built, cached runtimes keyed by workspace id.
     pub(super) runtimes: Mutex<HashMap<String, CachedRuntime>>,
     /// One build lock per workspace id and snapshot generation while any
@@ -270,6 +271,7 @@ impl DashboardState {
                 snapshot: Mutex::new(Arc::new(initial)),
                 hosts,
                 host_tunnels,
+                read_places: crate::request_load::read_places(),
                 runtimes: Mutex::new(runtimes),
                 builds: Mutex::default(),
                 source,
@@ -389,6 +391,11 @@ impl DashboardState {
     /// stops them on shutdown and before a handover exec.
     pub(crate) fn host_tunnels(&self) -> &Arc<HostTunnels> {
         &self.inner.host_tunnels
+    }
+
+    /// Places for the API reads this server runs at once.
+    pub(crate) fn read_places(&self) -> &Arc<tokio::sync::Semaphore> {
+        &self.inner.read_places
     }
 
     /// Process-local `/api/audit/summary` memo for this server instance.
@@ -611,48 +618,11 @@ impl DashboardState {
         }
     }
 
-    /// Resolve `requested` (or the default workspace) from the runtime
-    /// cache alone, when that is already the whole answer `pin` +
-    /// `resolve_runtime` would give: the registry and checkout
-    /// fingerprints are current (so `pin` would not reload) and a cached
-    /// runtime matches the current snapshot, binding and config stamp (so
-    /// resolution would not build). Selection rejections are answers too.
-    /// `None` means the request may need a reload or a build, which stays
-    /// on the blocking path the extractors already use; this fast path
-    /// only skips the thread hop every warm request used to pay. It runs on
-    /// the request thread: the `stat` calls, the stamp comparison and the
-    /// installed-plugin row query that `cached_matching` makes.
-    pub(crate) fn try_resolve_cached(
-        &self,
-        requested: Option<&str>,
-    ) -> Option<Result<Arc<Core>, WsRejection>> {
-        if let Some(source) = self.inner.source.as_ref()
-            && !self.registry_is_current(source)
-        {
-            return None;
-        }
-        let snapshot = self.inner.snapshot();
-        let id = match requested {
-            Some(id) => id,
-            None => match snapshot.default_workspace.as_deref() {
-                Some(id) => id,
-                None => return Some(Err(WsRejection::no_default())),
-            },
-        };
-        let (workspace_name, binding, orbit_dir) = match StateInner::snapshot_binding(&snapshot, id)
-        {
-            Ok(binding) => binding,
-            Err(rejection) => return Some(Err(rejection)),
-        };
-        let config_stamp = ConfigLayerStamp::read(&self.inner.global_root, &orbit_dir);
-        match self
-            .inner
-            .cached_matching(id, &workspace_name, &binding, &orbit_dir, &config_stamp)
-        {
-            Ok(Some(runtime)) => Some(Ok(runtime)),
-            Ok(None) => None,
-            Err(rejection) => Some(Err(rejection)),
-        }
+    /// Whether this dashboard serves one caller-supplied runtime. It has no
+    /// registry to reload and never rebuilds that runtime, so selecting its
+    /// workspace reads no store.
+    pub(crate) fn is_single(&self) -> bool {
+        self.inner.source.is_none()
     }
 
     /// Writes cannot rely on the last valid registry when a newer registry is
