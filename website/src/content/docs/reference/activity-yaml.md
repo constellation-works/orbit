@@ -262,7 +262,7 @@ config:
 | `shell`, `script` | None | Interpreter and script text passed with `-c`. Cannot be combined with `command` or `args`. |
 | `executor` | `local-shell` | Executor definition. Supplies fallback `command` and `args` when omitted, and prefixes an explicit `command`'s `args`. |
 | `cwd` | Workspace root | Relative to the workspace root. A path that escapes the checkout fails the step. |
-| `env` | None | Variables layered over the executor definition's `env` and the allowlisted environment that [`execution.env`](/reference/config/#agent-execution) controls. Nothing else is inherited from the host. |
+| `env` | None | Variables layered over the executor definition's `env` and the allowlisted environment that [`execution.env`](/reference/config/#agent-execution) controls, with `PATH` and toolchain variables (such as `JAVA_HOME` and `CARGO_HOME`) taken from the current user's login shell instead of the allowlisted values for those names. [`workflow.validation_env.path`](/reference/config/#validation) entries are put ahead of `PATH` for these steps. |
 | `timeout_ms` | `600000` | 1 through 3600000 (1 hour). The executor definition's `timeout_seconds`, when set, replaces the default. |
 | `allow_nonzero_exit` | `false` | `false` fails the step on nonzero exit or timeout. `true` returns the exit code as output. |
 
