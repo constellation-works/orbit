@@ -197,6 +197,26 @@ fn clock_tick_reports_where_the_pass_spent_its_time() {
     let failed = tick(&[]);
     assert!(!failed.status.success(), "{failed:?}");
     assert_eq!(timing_lines(&failed.stdout), 1, "{failed:?}");
+
+    // In a machine mode stdout stays empty and stderr is the error object.
+    let assert_machine_failure = |args: &[&str]| {
+        let failed = tick(args);
+        assert!(!failed.status.success(), "{args:?}: {failed:?}");
+        assert!(failed.stdout.is_empty(), "{args:?}: {failed:?}");
+        let error: Value = serde_json::from_slice(&failed.stderr)
+            .unwrap_or_else(|err| panic!("{args:?}: one JSON object ({err}): {failed:?}"));
+        assert!(error["code"].is_string(), "{args:?}: {error}");
+        assert!(error["error"].is_string(), "{args:?}: {error}");
+    };
+    for args in [
+        &["--json"][..],
+        &["--format", "json"],
+        &["--format", "ndjson"],
+    ] {
+        assert_machine_failure(args);
+    }
+    fs::remove_file(fixture.root.join("clock.toml")).expect("remove broken clock settings");
+    assert_machine_failure(&["--workspace", "no-such-workspace", "--json"]);
 }
 
 fn routine_list_preserves_unchanged_registry_modification_time() {

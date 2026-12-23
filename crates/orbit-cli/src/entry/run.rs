@@ -204,6 +204,7 @@ pub(crate) fn run(env: orbit_common::Env) {
                 workspace_selector.as_deref(),
                 &env,
                 &resolved,
+                sink.mode(),
                 &mut generation,
             ),
         );
@@ -262,6 +263,7 @@ pub(crate) fn run(env: orbit_common::Env) {
         workspace_selector.as_deref(),
         &env,
         &resolved,
+        sink.mode(),
         &mut generation,
     );
     // An app's `exec` authorizes and audits the command. The scope settles

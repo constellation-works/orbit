@@ -204,10 +204,17 @@ fn emit_human(doc: Value, view: View, sink: &OutputSink) -> Result<(), OrbitErro
     }
 }
 
-/// Write the one line a failed command still owes on stdout, having no payload
-/// to render. A closed stdout is ignored, so the command's own error stands.
-pub fn emit_failure_line(line: &str) {
-    let _ = writeln!(std::io::stdout(), "{line}");
+/// Write the one line a failed command still owes a human reader on stdout,
+/// having no payload to render. A machine mode owes none: its stdout carries
+/// only a payload, and the failure is one JSON object on stderr (spec §5, §7).
+/// A closed stdout is ignored, so the command's own error stands.
+pub fn emit_failure_line(line: &str, mode: OutputMode) {
+    match mode {
+        OutputMode::Table | OutputMode::Plain => {
+            let _ = writeln!(std::io::stdout(), "{line}");
+        }
+        OutputMode::Json | OutputMode::Ndjson => {}
+    }
 }
 
 /// A failed write to stdout, other than the broken pipe `output::common::pipe`

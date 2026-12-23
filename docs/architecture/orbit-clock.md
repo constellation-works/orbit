@@ -18,9 +18,9 @@ Host sweep clock: `clock.toml`, tick budget `TICK_DEADLINE`, launchd/systemd tem
 
 ## Pass timing line
 
-Each pass the clock starts (`orbit clock tick`) ends by printing one line on standard output, which reaches the journal on Linux and `sweep.log` on macOS. This crate only schedules the pass. `orbit-automation` (`routines::sweep::timing`) collects the times and formats the line, and `orbit-core` names each step it runs. The timer only observes: it changes no order or decision.
+Each pass the clock starts (`orbit clock tick`) ends by printing one line on standard output (machine modes differ, below), which reaches the journal on Linux and `sweep.log` on macOS. This crate only schedules the pass. `orbit-automation` (`routines::sweep::timing`) collects the times and formats the line, and `orbit-core` names each step it runs. The timer only observes: it changes no order or decision.
 
-It is printed rather than logged because the default log filter is `warn`. `orbit clock tick --json` carries the same values as `timing`, and no separate line. Each routine row also has `elapsed_ms`. [RB-10](../runbooks/RB-10-health-checks.md#read-the-pass-timing-line) explains how to read it.
+It is printed rather than logged because the default log filter is `warn`. `orbit clock tick --json` carries the same values as `timing`, and no separate line. A pass that fails in a machine mode (`--json`, `--format json` or `ndjson`) prints neither: standard output stays empty and the JSON error object goes to standard error. Each routine row also has `elapsed_ms`. [RB-10](../runbooks/RB-10-health-checks.md#read-the-pass-timing-line) explains how to read it.
 
 ## Dependencies
 
