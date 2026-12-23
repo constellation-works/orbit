@@ -3,7 +3,7 @@
 
 use orbit_common::test_env::FIXTURE_STEP_DEADLINE;
 use serde_json::{Value, json};
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::fd::AsRawFd;
 use std::sync::Mutex;
@@ -84,7 +84,13 @@ impl WorkflowGate {
             .expect("gate entered");
         stream.write_all(&[signal]).unwrap();
         let mut done = Vec::new();
-        stream.read_to_end(&mut done).unwrap();
+        match stream.read_to_end(&mut done) {
+            Ok(_) => {}
+            // A waiter stopped before `answer` (e.g. on cancel) closes its
+            // socket, so `signal` above can trigger a TCP RST instead of EOF.
+            Err(error) if error.kind() == ErrorKind::ConnectionReset => {}
+            Err(error) => panic!("waiter shutdown read failed: {error}"),
+        }
         assert!(done.is_empty(), "waiter only signals readiness");
     }
 }
