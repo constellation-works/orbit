@@ -117,8 +117,9 @@ pub(super) fn print_error(
 
 /// [`print_error`] for a failure whose audit row also went unwritten. A JSON
 /// report carries that warning as `audit_warning`, so stderr stays one object
-/// (STD-01 R19).
-fn report_error(
+/// (STD-01 R19). Callers pass a refused or unopened invocation's report failure
+/// here rather than printing it, so every machine-mode failure stays one object.
+pub(super) fn report_error(
     error: &orbit_common::OrbitError,
     sink: &OutputSink,
     tool_run_json_output: Option<bool>,

@@ -4,7 +4,7 @@ use orbit_core::app::host::pin_executable_generation_as;
 
 use super::classify::report_refused_clock_tick;
 use super::discover::{explicit_root_source, parse_cli};
-use super::finish::{finish_command, print_error, refuse_plugin_child_cli};
+use super::finish::{finish_command, print_error, refuse_plugin_child_cli, report_error};
 use super::forward_warning::ForwardWarning;
 use super::resolved::Resolved;
 use super::run_broker::{self, refuse_beside_run_broker};
@@ -289,17 +289,19 @@ pub(crate) fn run(env: orbit_common::Env) {
                 );
                 return;
             }
-            if let (Some(meta), Ok(global_root)) = (
+            let audit_failure = match (
                 &audit_meta,
                 resolved
                     .generation_root()
                     .or_else(|_| resolved.global_root()),
-            ) && let Err(failure) =
-                orbit_core::app::record_bootstrap_failure_audit(&env, global_root, meta, &err)
-            {
-                eprintln!("{failure}");
-            }
-            print_error(&err, &sink, json_error_preference);
+            ) {
+                (Some(meta), Ok(global_root)) => {
+                    orbit_core::app::record_bootstrap_failure_audit(&env, global_root, meta, &err)
+                        .err()
+                }
+                _ => None,
+            };
+            report_error(&err, &sink, json_error_preference, audit_failure.as_ref());
             orbit_common::observability::logging::exit(1);
         }
     };
@@ -504,15 +506,19 @@ fn guard_invocation(
     if let Err(error) = refusal {
         // A refusal beside a run's broker is reported to the run's host, as
         // the row this process cannot write; outside a run nothing is sent.
-        if let Err(failure) = orbit_core::app::report_refused_invocation(
+        let audit_failure = orbit_core::app::report_refused_invocation(
             env,
             resolved.generation_root().ok(),
             operation.audit_meta.as_ref(),
             &error,
-        ) {
-            eprintln!("{failure}");
-        }
-        print_error(&error, sink, operation.json_error_preference);
+        )
+        .err();
+        report_error(
+            &error,
+            sink,
+            operation.json_error_preference,
+            audit_failure.as_ref(),
+        );
         orbit_common::observability::logging::exit(1);
     }
 }
