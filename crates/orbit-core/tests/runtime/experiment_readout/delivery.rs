@@ -50,20 +50,7 @@ fn expired_instruction_experiment(
     step_outcome: &str,
     extra_arms: Vec<Value>,
 ) -> ExperimentReadout {
-    let global = root.join("home/.orbit");
-    let workspace = root.join("repo/.orbit");
-    std::fs::create_dir_all(&global).unwrap();
-    std::fs::create_dir_all(&workspace).unwrap();
-    std::fs::write(
-        workspace.join("config.toml"),
-        "[experiments]\nenabled = true\n",
-    )
-    .unwrap();
-    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
-    let actor = ExperimentActor {
-        actor: "readout-test".into(),
-        reason: None,
-    };
+    let runtime = runtime_at(root);
     let mut arms = vec![
         json!({ "name": "control", "control": true }),
         json!({
@@ -82,49 +69,10 @@ fn expired_instruction_experiment(
             max_days: Some(1),
             ..ExperimentDefinitionInput::default()
         },
-        actor.clone(),
+        actor(),
     )
     .unwrap();
-    let workspace_id = runtime.base().workspace_id().unwrap();
-    let store = runtime.stored().sqlite_store().unwrap();
-    let mut record = store
-        .read()
-        .unwrap()
-        .experiment()
-        .get(&workspace_id, &experiment.id)
-        .unwrap()
-        .unwrap();
-    let revision = record.experiment.revision;
-    record.experiment.status = "running".into();
-    record.experiment.segment = 1;
-    record.experiment.revision += 1;
-    assert_eq!(
-        store
-            .write(|tx| orbit_core::app::experiment::write_experiment(
-                tx,
-                &ExperimentWrite {
-                    event: ExperimentEventRow {
-                        seq: record.experiment.revision,
-                        kind: "started".into(),
-                        from_status: Some("draft".into()),
-                        to_status: Some("running".into()),
-                        segment: 1,
-                        actor: actor.actor,
-                        at: Utc::now() - Duration::days(2),
-                        reason: None,
-                        detail_json:
-                            json!({"segment": 1, "weights": {"control": 1, "treatment": 1}})
-                                .to_string(),
-                    },
-                    experiment: record.experiment,
-                    arms: None,
-                    expected_revision: Some(revision),
-                    running_limit: None,
-                }
-            ))
-            .unwrap(),
-        ExperimentWriteOutcome::Written
-    );
+    start_experiment_at(&runtime, &experiment.id, Utc::now() - Duration::days(2));
     for tokens in [200, 210, 190, 205] {
         enroll_primary_sample(
             &runtime,
