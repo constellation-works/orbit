@@ -7,6 +7,7 @@ use std::path::Path;
 
 use super::forge_text;
 use super::message::{InnerCommit, squash_merge_message};
+use super::repair_record::repair_commits;
 use crate::context::{HostEnvironment, PrConfig, VcsEnvironment};
 use crate::executor::automation::vcs::git::{git_command_success, git_output_raw};
 
@@ -17,7 +18,8 @@ const RECORD: char = '\u{1e}';
 
 /// The squash message of pull request `pr_number` delivering `tasks`, whose
 /// commits are `base..head` in `repo`. Subject and body come from task
-/// state; the trailers are those of the inner commits plus one
+/// state, plus a paragraph naming the files recovery repair commits changed;
+/// the trailers are those of the inner commits plus one
 /// `Co-authored-by` per distinct inner author. `base` is tried as
 /// `origin/<base>`, then as given; when neither resolves, or the log cannot
 /// be read, the trailers come from task state alone. Mentions are
@@ -31,24 +33,42 @@ pub fn compose_squash_merge_message(
     head: &str,
     pr_number: u64,
 ) -> MergeMessage {
-    let inner = base
-        .and_then(|base| inner_commits(process_env, repo, base, head))
+    let range = base.and_then(|base| candidate_range(process_env, repo, base, head));
+    let inner = range
+        .as_deref()
+        .and_then(|range| inner_commits(process_env, repo, range))
         .unwrap_or_default();
-    let message = MergeMessage::from(&squash_merge_message(tasks, pr_config, pr_number, &inner));
+    let mut repairs = range
+        .as_deref()
+        .and_then(|range| {
+            repair_commits(process_env, repo, range)
+                .inspect_err(|error| {
+                    tracing::warn!(%error, %range, "squash message: repair commits unreadable");
+                })
+                .ok()
+        })
+        .unwrap_or_default();
+    // A stale local base can leave other deliveries' commits in the range.
+    repairs.retain(|repair| {
+        tasks.is_empty() || tasks.iter().any(|task| repair.task_ids.contains(&task.id))
+    });
+    let message = MergeMessage::from(&squash_merge_message(
+        tasks, pr_config, pr_number, &inner, &repairs,
+    ));
     MergeMessage {
         title: forge_text::neutralize_commit_message(&message.title),
         body: forge_text::neutralize_commit_message(&message.body),
     }
 }
 
-/// The non-merge commits of `base..head`, oldest first, or `None` when the
-/// range cannot be read.
-fn inner_commits(
+/// `base..head` with `base` tried as `origin/<base>`, then as given, or
+/// `None` when either end does not resolve.
+fn candidate_range(
     process_env: &dyn VcsEnvironment,
     repo: &Path,
     base: &str,
     head: &str,
-) -> Option<Vec<InnerCommit>> {
+) -> Option<String> {
     let base = base.trim();
     let head = head.trim();
     if base.is_empty() || head.is_empty() || base.starts_with('-') || head.starts_with('-') {
@@ -74,8 +94,17 @@ fn inner_commits(
     if !resolves(head) {
         return None;
     }
+    Some(format!("{base}..{head}"))
+}
+
+/// The non-merge commits of `range`, oldest first, or `None` when it cannot
+/// be read.
+fn inner_commits(
+    process_env: &dyn VcsEnvironment,
+    repo: &Path,
+    range: &str,
+) -> Option<Vec<InnerCommit>> {
     let format = format!("--format=%an{FIELD}%ae{FIELD}%B{RECORD}");
-    let range = format!("{base}..{head}");
     let log = match git_output_raw(
         process_env,
         repo,
@@ -85,7 +114,7 @@ fn inner_commits(
             "--reverse",
             &format,
             "--end-of-options",
-            &range,
+            range,
         ],
     ) {
         Ok(log) => log,

@@ -2046,7 +2046,29 @@ fn docs_only_auto_fix_repairs_shared_source_and_watches_published_green_head() {
                     },
                 );
             }
+            let written = host.tasks.lock().unwrap()[TASK_ID]
+                .execution_summary
+                .clone();
             let (outcome, events) = run_repair_job_with_audit(&host, input);
+            let recorded = host.tasks.lock().unwrap()[TASK_ID]
+                .execution_summary
+                .clone();
+            if fx.head() == fx.candidate || matches!(mode, "landed" | "landed_reviewed") {
+                assert_eq!(recorded, written, "{mode}: no repair commit, no entry");
+            } else {
+                let entry = recorded
+                    .strip_prefix(&written)
+                    .expect("the implementer's text is unchanged");
+                assert_eq!(entry.matches("## Repair ").count(), 1, "{mode}: {entry}");
+                for fact in [
+                    format!("Run `{RUN_ID}` repaired the failed step `complete_pr`"),
+                    format!("in commit `{}`", fx.head()),
+                    "earlier claims about them may no longer hold".to_string(),
+                    "- `src/contract`".to_string(),
+                ] {
+                    assert!(entry.contains(&fact), "{mode}: {fact}: {entry}");
+                }
+            }
             if matches!(mode, "unrelated" | "repair") {
                 let decision = events
                     .iter()

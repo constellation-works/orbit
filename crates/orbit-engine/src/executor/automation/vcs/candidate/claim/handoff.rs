@@ -16,6 +16,7 @@ use crate::executor::automation::vcs::candidate::light_delivery::light_delivery_
 use crate::executor::automation::vcs::commit::handoff::{
     implementation_output, implementer_summary, reports_failure, trimmed_text,
 };
+use crate::executor::automation::vcs::commit::{repair_commits, with_repair_entries};
 
 /// The claimed-task artifact carrying findings the claimed worker could not
 /// file on the owner [ORB-14792].
@@ -212,6 +213,16 @@ pub(in crate::executor::automation) fn claim_handoff<
             }
             .summary()
         ));
+    }
+    // The owner stores this summary on acceptance, which is how a claimed
+    // run's own repairs reach the task.
+    let repairs = repair_commits(
+        &host.run_settings().execution.delivery,
+        &workspace_path,
+        &format!("{}..{}", candidate.base.commit, candidate.candidate.commit),
+    )?;
+    if let Some(recorded) = with_repair_entries(&execution_summary, &context.task_id, &repairs) {
+        execution_summary = recorded;
     }
 
     let handoff = TaskHandoff {

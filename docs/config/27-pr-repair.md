@@ -75,6 +75,10 @@ activities, final validation and push do the repair.
 - **Publishing.** The repaired candidate passes required validation and is pushed only
   when the remote branch is still at the head the repair was admitted for. The watcher
   then checks the new head.
+- **Record.** Orbit appends a dated `## Repair` entry to the task's execution summary for
+  each repair commit: the run, the commit and the changed files. The earlier text stays as
+  written. A claimed run's entry reaches the owner with its handoff. The squash message
+  names the same files.
 - **Review.** A head the review gate already approved goes back through the pipeline's
   re-review round before it can merge.
 

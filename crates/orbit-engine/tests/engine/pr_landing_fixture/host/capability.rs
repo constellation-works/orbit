@@ -381,6 +381,9 @@ impl_test_host! {
             if let Some(status) = update.status {
                 task.status = status;
             }
+            if let Some(summary) = update.execution_summary {
+                task.execution_summary = summary;
+            }
             for external_ref in update.external_refs {
                 push_external_ref_if_missing(&mut task.external_refs, external_ref);
             }

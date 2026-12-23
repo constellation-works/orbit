@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 use super::attribution::orchestration_trailer_value;
 use super::author::GitAuthor;
 use super::convention::{TaskValues, meaningful_execution_summary};
+use super::repair_record::{RepairCommit, repair_paragraph};
 use crate::context::PrConfig;
 
 /// The summary of the commit that keeps a stopped reviewer's edits; its
@@ -67,18 +68,21 @@ pub(in crate::executor::automation::vcs) fn delivery_commit_message(
 /// subject and body from task state, trailers collected from `inner`
 /// commits (a recovery or review commit contributes only its trailers), and
 /// one `Co-authored-by` per distinct inner author. Identities Orbit wrote
-/// before the one scheme are rewritten to it.
+/// before the one scheme are rewritten to it. `repairs` that changed files
+/// follow the body as one paragraph, since task text predates them.
 pub(super) fn squash_merge_message(
     tasks: &[Task],
     pr_config: &PrConfig,
     pr_number: u64,
     inner: &[InnerCommit],
+    repairs: &[RepairCommit],
 ) -> CommitMessage {
     let mut message = if tasks.is_empty() {
         inner_commit_parts(inner, pr_number)
     } else {
         delivery_parts(tasks, pr_config, Some(pr_number))
     };
+    message.body.extend(repair_paragraph(repairs));
     message.trailers.extend(
         tasks
             .iter()
