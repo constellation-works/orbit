@@ -125,20 +125,23 @@ pixels even when the capture script sanitizes text.
 | `dashboard-approve-ship.png` | 1744 × 988 | Task cards with **Approve**, **View run**, and **Ship** actions | First Task |
 | `dashboard-run-detail.png` | 2396 × 1892 | A synthetic successful `task_pr_pipeline` run, its Jobs › History back link, and 21-step timeline | First Task |
 | `dashboard-drain-card.png` | 720 × 1750 | The Tasks dock's Drain, Notices, Residents and Log tabs, throttle status, and Start a window steppers | Delivery Workflows, Use the Dashboard |
-| `dashboard-automation.png` | 2880 × 2144 | Automation → Routines with the sweep clock, filter, Next hour, two enabled routines and collapsed Paused group | Use the Dashboard, Schedule Recurring Work |
+| `dashboard-automation.png` | 2880 × 2084 | Automation → Routines with the sweep clock, filter, Next hour, two enabled routines and collapsed Paused group | Use the Dashboard, Schedule Recurring Work |
 | `dashboard-hosts.png` | 2382 × 974 | Fleet tabs and compact Hosts rows, with six unreachable remotes before the local host | Use the Dashboard |
 
-The Tasks image was regenerated on 2026-11-28 from this checkout's dashboard
-assets (`crates/orbit-web/assets/dashboard`), not from the installed `orbit`
-binary, which serves an older build. Its nav rail has no Notices item, and its
-Tasks dock tabs are Drain, Notices, Residents and Log. The `--fixture-core`
-fixture answers `/api/tasks?group=status` with one section per status, as the
-Tasks board reads it, and gives the in-progress job the demo host's
-`machine_id`. It also supplies three Backlog rows so the Approve and Ship shot
-can frame the list through its third row. The published Tasks image came from
-an earlier capture run, which stopped at the Approve and Ship shot because
-the old `#tasks-panel > .controls` selector no longer existed; that run did
-not regenerate the other images.
+The Tasks and Automation images were regenerated on 2026-12-23 from this
+checkout's dashboard assets (`crates/orbit-web/assets/dashboard`), not from the
+installed `orbit` binary, which serves an older build. Their nav rail lists
+Attention under Work and has no Leases item. The Tasks dock tabs are Drain,
+Notices, Residents and Log. The `--fixture-core` fixture answers
+`/api/tasks?group=status` with one section per status, as the Tasks board reads
+it, and gives the in-progress job the demo host's `machine_id`. It supplies
+three Backlog rows, and its drain readiness lists all three, so the Approve and
+Ship shot frames the list through its third row. It answers `/api/attention`
+with an envelope in which the six unreachable remotes degrade the read. It does
+not serve `/api/diagnostics/backlog_forecast`, so the Tasks image's Drain pane
+shows "Backlog forecast unavailable"; a forecast fixture would remove that
+line. The Approve and Ship, Drain card and Hosts images were not regenerated in
+this run and still come from earlier captures.
 
 The Drain, Automation and Fleet images were regenerated on 2026-11-29 from the
 same current dashboard assets using `--fixture-core`; the Automation fixture
