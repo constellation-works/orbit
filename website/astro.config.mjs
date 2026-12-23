@@ -255,6 +255,7 @@ export default defineConfig({
                 { slug: 'how-to/state-and-backup', label: 'Back up and move state' },
                 { slug: 'how-to/task-publication', label: 'Publish and restore tasks' },
                 { slug: 'how-to/workspace-maintenance', label: 'Maintain workspaces' },
+                { slug: 'how-to/github-authentication', label: 'Authenticate with a GitHub App' },
               ],
             },
             {
