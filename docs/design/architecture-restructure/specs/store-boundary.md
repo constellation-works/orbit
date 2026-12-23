@@ -2,7 +2,7 @@
 type: design
 summary: "The task commit protocol, execution claims, task store, journal rows and bulk maintenance form separate units in orbit-store."
 tags: ["architecture-restructure", "orbit-store"]
-last_validated: 2026-12-06
+last_validated: 2026-12-23
 created_date: 2026-12-05
 ---
 
@@ -123,7 +123,7 @@ can already meet and updates
 | 3 | Bundle store (built) | move | Bundle storage, row helpers and index selection to `repository/task_bundle/`. Shared `coverage_witness`, `reject_reserved_artifact` and `review_report_history` to `claim/lifecycle/evidence.rs`. | 2,642 repository lines + 128 evidence lines |
 | 4 | Task store (built) | move | `v2/`, `operations.rs`, the three forwarding repositories, `TaskReservationRepository` and the workspace backend builder to `task/`; `active_claim_reason` to `claim/admission/footprint.rs`. The coordination tests that drive `TaskV2Store` move to `task/tests/coordination/`. | 7,400 |
 | 5 | Claim rules (built) | move | the rest of `coordination/` to `claim/`; the protocol's five files become `boundary/` | 9,500 |
-| 6 | Claims as their own type (built) | change | `TaskCoordination` holds the boundary and owns the rules. The boundary exposes sections, record access and commit, and receives its commit and replay checks at construction. | 10 rule families |
+| 6 | Claims as their own type (built) | change | `TaskCoordination` holds the boundary and owns the rules. The boundary exposes sections, record access and commit, and receives its commit and replay checks at construction. | 9 rule families |
 
 Slice 1 uses nothing from the protocol or the task store, so it can go first and alone.
 Slices 2 and 3 put what the protocol needs below it. Slice 4 depends on 3. Slice 5 gives
@@ -144,8 +144,12 @@ The slices touch the gate script and the architecture page, so they run one at a
   the claim type. Callers can also use the claim handle supplied with the workspace.
 - **The journal rows stay methods of `Store`.** `repository/` reaches a record through
   `Snapshot` and `Tx` elsewhere; these open their own transactions.
-- **Files past 800 lines** keep their existing responsibilities (`task/updates.rs`,
-  `task/listing.rs`, `repository/task_bundle/store.rs`, `claim/landing.rs`; STD-02 R18).
+- **Files past 800 lines** keep their existing responsibilities (`repository/task_bundle/store.rs`
+  and `claim/landing.rs`; STD-02 R18). [ORB-37625] (`f7e87f404f`) split the task record's
+  `task/updates.rs` and `task/listing.rs` into `task/update/` and `task/listing/`; no file in
+  either is past 800 lines. At `657236426b`, `migrate/task/publish.rs` (932 lines) and
+  `migrate/task/inspect.rs` (810 lines) are also past 800 lines; this spec records no decision
+  for them.
 
 ## Checks before a slice is filed
 
