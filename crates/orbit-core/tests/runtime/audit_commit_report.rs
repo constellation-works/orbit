@@ -242,6 +242,56 @@ fn read_only_call_makes_no_reservation() {
     let (root, runtime, repo_root, database) = test_runtime();
     install_reservation_failure(&database);
 
+    // The GitHub read below must run against a fixture `gh`, never the
+    // host's: the scenario child inherits the host PATH (behind an empty
+    // bin) and XDG_CONFIG_HOME, so the real `gh` would read the operator's
+    // stored login there and validate it against api.github.com. Point
+    // PATH at only the fixture bin and the credential locations Orbit
+    // forwards to a `gh` child at empty fixture dirs, as the brokered
+    // builtin fixture does for its host `gh`.
+    let bin = root.path().join("bin");
+    let xdg_config = root.path().join("xdg-config");
+    let gh_config = root.path().join("gh-config");
+    for dir in [&bin, &xdg_config, &gh_config] {
+        std::fs::create_dir_all(dir).expect("fixture gh directories");
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(bin.join("gh"), "#!/bin/sh\necho 'fixture-gh-auth-status'\n")
+            .expect("write fixture gh");
+        std::fs::set_permissions(bin.join("gh"), std::fs::Permissions::from_mode(0o755))
+            .expect("make fixture gh executable");
+    }
+    const HOST_GH_ENV: [&str; 7] = [
+        "GH_TOKEN",
+        "GITHUB_TOKEN",
+        "GH_ENTERPRISE_TOKEN",
+        "GITHUB_ENTERPRISE_TOKEN",
+        "GH_HOST",
+        "XDG_RUNTIME_DIR",
+        "DBUS_SESSION_BUS_ADDRESS",
+    ];
+    let mut vars: Vec<(std::ffi::OsString, std::ffi::OsString)> = orbit_common::Env::capture()
+        .vars()
+        .filter(|(name, _)| {
+            !matches!(
+                name.to_str(),
+                Some(name)
+                    if name.eq_ignore_ascii_case("PATH") || HOST_GH_ENV.contains(&name)
+            )
+        })
+        .map(|(name, value)| (name.to_os_string(), value.to_os_string()))
+        .collect();
+    vars.push(("PATH".into(), bin.as_os_str().to_os_string()));
+    vars.push((
+        "XDG_CONFIG_HOME".into(),
+        xdg_config.as_os_str().to_os_string(),
+    ));
+    vars.push(("GH_CONFIG_DIR".into(), gh_config.as_os_str().to_os_string()));
+    let runtime =
+        orbit_core::test_support::with_runtime_env(runtime, orbit_common::Env::from_vars(vars));
+
     orbit_core::adapter::command::execute_tool_command(
         &runtime,
         "orbit.task.list",
@@ -251,8 +301,8 @@ fn read_only_call_makes_no_reservation() {
     )
     .expect("a read-only call runs without a reservation");
     // The reads `orbit attention` gives up at its deadline: one whose process
-    // then ends leaves nothing held. The probe answers with or without `gh`.
-    orbit_core::adapter::command::execute_tool_command(
+    // then ends leaves nothing held.
+    let auth_status = orbit_core::adapter::command::execute_tool_command(
         &runtime,
         "github.auth.status",
         json!({}),
@@ -260,6 +310,25 @@ fn read_only_call_makes_no_reservation() {
         Some("grok".into()),
     )
     .expect("a GitHub read runs without a reservation");
+    // The fixture answered, so the host's `gh` and any login it holds never
+    // ran. Without the fixture this answer is the host CLI's own.
+    #[cfg(unix)]
+    {
+        assert!(
+            auth_status["available"].as_bool() == Some(true)
+                && auth_status["stdout"]
+                    .as_str()
+                    .is_some_and(|stdout| stdout.contains("fixture-gh-auth-status")),
+            "the GitHub read must run the fixture gh: {auth_status}"
+        );
+    }
+    #[cfg(not(unix))]
+    {
+        assert_eq!(
+            auth_status["reason"], "cli_absent",
+            "with only the fixture bin on PATH no host gh can run: {auth_status}"
+        );
+    }
 
     let global_root = root.path().join("global");
     let global_call =
