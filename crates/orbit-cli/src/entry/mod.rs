@@ -4,6 +4,7 @@
 mod classify;
 mod discover;
 mod finish;
+pub(crate) mod forward_warning;
 mod host_ssh;
 mod output_args;
 pub(crate) mod resolved;

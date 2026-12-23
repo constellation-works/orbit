@@ -5,6 +5,7 @@ use orbit_core::app::host::pin_executable_generation_as;
 use super::classify::report_refused_clock_tick;
 use super::discover::{explicit_root_source, parse_cli};
 use super::finish::{finish_command, print_error, refuse_plugin_child_cli};
+use super::forward_warning::ForwardWarning;
 use super::resolved::Resolved;
 use super::run_broker::{self, refuse_beside_run_broker};
 use crate::command;
@@ -92,11 +93,24 @@ pub(crate) fn run(env: orbit_common::Env) {
     // or `--host` naming one: deliver there and open nothing here. `--host`
     // naming this machine rewrites the selector and runs on [ORB-14449].
     let mut command_changed = false;
-    match command::host_route::preflight(&mut cli, &env, &resolved, &mut command_changed) {
+    let mut forward_warning = ForwardWarning::new(sink.mode());
+    match command::host_route::preflight(
+        &mut cli,
+        &env,
+        &resolved,
+        &mut command_changed,
+        &mut forward_warning,
+    ) {
         Ok(command::host_route::Preflight::Local) => {}
         Ok(command::host_route::Preflight::Remote(result)) => {
             let json_error_preference = operation.json_error_preference;
-            finish_command(result, &sink, json_error_preference, None, None, &mut || {});
+            let succeeded = succeeded(&result);
+            let mut ready = || {
+                if succeeded {
+                    forward_warning.release();
+                }
+            };
+            finish_command(result, &sink, json_error_preference, None, None, &mut ready);
             return;
         }
         Err(error) => {
@@ -195,7 +209,7 @@ pub(crate) fn run(env: orbit_common::Env) {
                 RegisteredRuntimeFactory::resolve_workspace_selector(&env, &global_root, selector)
             && let Some(warning) = selected.forward_warning()
         {
-            eprintln!("warning: {warning}");
+            forward_warning.raise(&warning);
         }
         let result = dispatch(
             cli.command,
@@ -225,13 +239,17 @@ pub(crate) fn run(env: orbit_common::Env) {
             None
         };
         // A machine-mode clock hold summary waits for a pass that exits 0 (see
-        // `pin_generation`); `ready` runs only for a result that rendered.
-        let succeeded = result.as_ref().is_ok_and(|output| output.exit_code() == 0);
+        // `pin_generation`), as a held forward warning does; `ready` runs only
+        // for a result that rendered.
+        let succeeded = succeeded(&result);
         let machine = matches!(sink.mode(), OutputMode::Json | OutputMode::Ndjson);
         let mut ready = || {
+            if !succeeded {
+                return;
+            }
+            forward_warning.release();
             if is_clock_tick
                 && machine
-                && succeeded
                 && let Ok(root) = resolved.process_generation_root()
             {
                 print_clock_hold_summary(root, &env);
@@ -286,7 +304,7 @@ pub(crate) fn run(env: orbit_common::Env) {
         }
     };
     if let Some(warning) = orbit_core::app::workspace::workspace_forward_warning(&core) {
-        eprintln!("warning: {warning}");
+        forward_warning.raise(warning);
     }
     let context = DispatchContext::with_core(
         &core,
@@ -308,7 +326,7 @@ pub(crate) fn run(env: orbit_common::Env) {
         &sink,
         json_error_preference,
         audit,
-        orbit_core::app::workspace::pending_migration_warning(&core),
+        &mut forward_warning,
     );
 }
 
@@ -319,8 +337,12 @@ fn dispatch_command(
     sink: &OutputSink,
     json_error_preference: Option<bool>,
     audit: Option<InvocationAuditScope>,
-    pending_migration: Option<&str>,
+    forward_warning: &mut ForwardWarning,
 ) {
+    let pending_migration = context
+        .core()
+        .ok()
+        .and_then(orbit_core::app::workspace::pending_migration_warning);
     // A report over state a migration has not reached can fail on a missing
     // table or column; that store error names the setup step itself.
     let result = dispatch(command, context).map_err(|error| match (&error, pending_migration) {
@@ -334,13 +356,22 @@ fn dispatch_command(
     // (STD-01 R19). The renderer says when to warn, because a stream can still
     // fail while opening its input, and a followed one must not hold the
     // warning back until it ends.
+    let succeeded = succeeded(&result);
     let mut pending_migration = pending_migration;
     let mut warn = || {
+        if succeeded {
+            forward_warning.release();
+        }
         if let Some(warning) = pending_migration.take() {
             eprintln!("warning: {warning}");
         }
     };
     finish_command(result, sink, json_error_preference, audit, None, &mut warn);
+}
+
+/// Whether the command returned a result that exits 0.
+fn succeeded(result: &command::CommandOut) -> bool {
+    result.as_ref().is_ok_and(|output| output.exit_code() == 0)
 }
 
 fn pin_generation(
