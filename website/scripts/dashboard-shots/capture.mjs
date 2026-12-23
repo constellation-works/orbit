@@ -151,6 +151,19 @@ if (selection === "--fixture-core") {
       case "/api/crews":
         payload = { default_crew: "demo", crews: [{ name: "demo", model: "fixture" }] };
         break;
+      case "/api/attention":
+        // The Attention view and its rail badge read this envelope. The demo
+        // registry's six unreachable remotes degrade the read, as they do in Fleet.
+        payload = {
+          items: [],
+          hosts: [
+            { name: "local-demo", machine_id: "hm_demo_local", reachability: "reachable" },
+            ...unavailableHosts.map(({ name, machine_id }) => ({ name, machine_id, reachability: "unreachable" })),
+          ],
+          degraded: [],
+          acknowledged: [],
+        };
+        break;
       case "/api/audit/summary":
         payload = { events: 14, failed_runs: 1, window: "24h" };
         break;
@@ -187,6 +200,10 @@ if (selection === "--fixture-core") {
               blocking_task_ids: ["DEMO-003"],
               conflicts: [{ requested_file: "file:website/dashboard.md", blocking_task_id: "DEMO-003" }],
             },
+            // The fixture's third Backlog row, so the drain snapshot covers every row.
+            drainThrottled
+              ? { task_id: "DEMO-005", status: "backlog", eligible: false, reason: "resource_throttled" }
+              : { task_id: "DEMO-005", status: "backlog", eligible: true, reason: "ready" },
           ],
           controls_authorized: true,
           auto_concurrency: { mode: "enforce", source: "configured", configured_mode: "enforce" },
