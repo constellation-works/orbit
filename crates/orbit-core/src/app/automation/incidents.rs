@@ -9,6 +9,7 @@ use orbit_types::workflow::{JobRun, JobRunState, PipelineState};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::task::blocked_by_failed_run;
 use crate::app::run::get_job_run_backend;
 use crate::app::run::read_run_state;
 use crate::app::run::show_job_run;
@@ -235,19 +236,8 @@ pub(crate) fn failure_coupled(
         return Ok(false);
     }
 
-    // Only the latest status transition counts: an older failure the task has
-    // since moved past is not what is blocking it now.
     let history = task::get_task_history(runtime, &task.id)?;
-    let last = history.iter().rev().find(|entry| entry.to_status.is_some());
-
-    Ok(last.is_some_and(|entry| {
-        entry.event == "workflow_run_failed"
-            && entry.to_status == Some(TaskStatus::Blocked)
-            && entry
-                .note
-                .as_deref()
-                .is_some_and(|note| note.contains(&format!("run_id={run_id},")))
-    }))
+    Ok(blocked_by_failed_run(&history, run_id))
 }
 
 /// Walk retry links to the run that started the episode, under a fixed budget.
