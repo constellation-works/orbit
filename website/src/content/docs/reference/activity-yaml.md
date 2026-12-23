@@ -55,12 +55,13 @@ These fields configure an `agent_loop` activity. The subsections below cover too
 | Field | Default | Meaning |
 |---|---|---|
 | `instruction` | None | The prompt for the agent. |
-| `steering_instruction` | None | Extra guidance, added only when [mid-run steering](/concepts/agents/#runtime-path) is enabled. |
+| `steering_instruction` | None | Extra guidance, added only when `workflow.mid_run_steering.enabled` is `true`. |
+| `steering_guidance` | `false` | Adds Orbit's built-in operator-steering text before `steering_instruction`, under the same setting. |
+| `provider_denial_guidance` | `false` | Adds Orbit's built-in guidance for a command the provider CLI denies. |
 | `tools`, `tool_disallow_list` | `[]`, absent | See [Agent tool lists](#agent-tool-lists). |
-| `on_denial` | `terminate` | On a denied tool call, `terminate` ends the invocation and `continue` returns a tool error. |
-| `provider` | `claude` | The provider whose CLI runs the activity, such as `claude` or `codex`. |
-| `model` | None | Provider-specific model name. |
-| `wall_clock_timeout_seconds` | `300` | Bound on one CLI invocation. For reviewer runs, the host's `review.minutes` deadline replaces it. |
+| `provider` | `claude` | The provider whose CLI runs the activity, such as `claude` or `codex`. The run's [crew](/concepts/agents/#crews) overrides it. |
+| `model`, `reasoning_effort` | None | Provider-specific model name and effort level. The crew's values, where it sets them, override these. |
+| `wall_clock_timeout_seconds` | `300` | Bound on one CLI invocation. A [`workflow.activity_timeouts`](/reference/config/#task-types-labels-time-budgets-and-effort) entry for the activity's name replaces it. For reviewer runs, the host's `review.minutes` deadline replaces both. |
 
 ### Agent tool lists
 
@@ -68,6 +69,8 @@ Declare one of the two tool lists on an `agent_loop` activity:
 
 - `tools` is an allowlist: the agent may call only the listed tools.
 - `tool_disallow_list` selects deny mode, even as `[]`: the agent may call every registered agent-facing tool except the listed ones. Entries use the same name and wildcard rules as `tools`. You cannot combine it with a non-empty `tools`.
+
+Both lists cover Orbit tools. The provider CLI's own tools, such as its shell and file editor, are outside them.
 
 An `agent_loop` activity that declares neither list still loads, with a deprecation warning.
 
@@ -215,6 +218,7 @@ Orbit still parses these older fields so legacy files fail closed or load safely
 |---|---|
 | `backend` | `cli` parses and is ignored. `http` and `auto` fail catalog load. See [Retired backend selection](/reference/config/#retired-backend-selection). |
 | `max_iterations` | Accepted with no effect. Only `wall_clock_timeout_seconds` bounds an invocation. |
+| `on_denial` | Accepts `terminate` or `continue`, with no effect. A refused Orbit tool call returns an error to the agent either way. |
 | `trustedHostExecution: true` | Fails catalog load. |
 
 A workspace-local activity under `.orbit/resources/activities/` that fails to load is left out of the catalog with a warning. Jobs that do not reference it still run, and `orbit doctor` reports the file. Correct the definition or delete it.
@@ -258,7 +262,7 @@ config:
 | `shell`, `script` | None | Interpreter and script text passed with `-c`. Cannot be combined with `command` or `args`. |
 | `executor` | `local-shell` | Executor definition. Supplies fallback `command` and `args` when omitted, and prefixes an explicit `command`'s `args`. |
 | `cwd` | Workspace root | Relative to the workspace root. A path that escapes the checkout fails the step. |
-| `env` | None | Variables layered over the executor definition's `env`. The host environment is not inherited. |
+| `env` | None | Variables layered over the executor definition's `env` and the allowlisted environment that [`execution.env`](/reference/config/#agent-execution) controls. Nothing else is inherited from the host. |
 | `timeout_ms` | `600000` | 1 through 3600000 (1 hour). The executor definition's `timeout_seconds`, when set, replaces the default. |
 | `allow_nonzero_exit` | `false` | `false` fails the step on nonzero exit or timeout. `true` returns the exit code as output. |
 
