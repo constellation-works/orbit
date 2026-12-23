@@ -243,9 +243,6 @@ pub(crate) fn run(env: orbit_common::Env) {
     if let Some(warning) = orbit_core::app::workspace::workspace_forward_warning(&core) {
         eprintln!("warning: {warning}");
     }
-    if let Some(warning) = orbit_core::app::workspace::pending_migration_warning(&core) {
-        eprintln!("warning: {warning}");
-    }
     let context = DispatchContext::with_core(
         &core,
         root_override.as_deref(),
@@ -265,6 +262,7 @@ pub(crate) fn run(env: orbit_common::Env) {
         &sink,
         json_error_preference,
         audit,
+        orbit_core::app::workspace::pending_migration_warning(&core),
     );
 }
 
@@ -275,13 +273,19 @@ fn dispatch_command(
     sink: &OutputSink,
     json_error_preference: Option<bool>,
     audit: Option<InvocationAuditScope>,
+    pending_migration: Option<&str>,
 ) {
-    finish_command(
-        dispatch(command, context),
-        sink,
-        json_error_preference,
-        audit,
-    );
+    let result = dispatch(command, context);
+    // Only a command that succeeded warns: a failure's error names its own
+    // remedy, and in a machine mode that object is all stderr may carry
+    // (STD-01 R19). Warned before rendering, so a followed stream does not
+    // hold the warning back until it ends.
+    if result.is_ok()
+        && let Some(warning) = pending_migration
+    {
+        eprintln!("warning: {warning}");
+    }
+    finish_command(result, sink, json_error_preference, audit);
 }
 
 fn pin_generation(
