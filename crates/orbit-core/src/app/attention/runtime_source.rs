@@ -26,7 +26,7 @@ use crate::app::run::{self, AuditStepOutcome, RunOwnerLiveness};
 use crate::app::task;
 use crate::runtime::Host;
 
-const RUNTIME_KINDS: [AttentionKind; 3] = [
+pub(super) const RUNTIME_KINDS: [AttentionKind; 3] = [
     AttentionKind::RunFailed,
     AttentionKind::RunStuck,
     AttentionKind::ClaimStale,

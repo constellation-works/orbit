@@ -23,6 +23,7 @@ mod drain_keeper_source;
 mod host;
 mod next_run;
 mod notice_source;
+mod partial;
 mod provider;
 pub(super) mod query;
 mod routine_source;
