@@ -56,8 +56,8 @@ the end).
 
 ## 1. The Timing Line
 
-Every pass prints one line on standard output as it ends, whatever else it reports. An
-example with invented numbers:
+In table and plain modes, every pass prints one line on standard output as it ends, whatever
+else it reports; the machine modes differ (see JSON below). An example with invented numbers:
 
 ```text
 clock tick timing: 164.2s wall, 13.3s cpu, 0.4s lock wait, 71.0s lock records; 3 deferred; slowest workspace orbit 38.2s; slowest step auto_tasks in orbit 21.4s; steps wall/cpu: discovery 1.9/0.8, routines 9.8/3.1, auto_tasks 60.3/4.0, ..., other 0.3/0.1
@@ -74,9 +74,10 @@ clock tick timing: 164.2s wall, 13.3s cpu, 0.4s lock wait, 71.0s lock records; 3
 - **Lock wait** comes from the existing `lock_wait::measure`. **Lock records** is the time
   spent creating and deleting holder records, counted the same way.
 - **JSON.** `clock tick --json` carries the same data as `timing`, and each routine row gains
-  `elapsed_ms`. The slowest workspace includes its routines. A pass that fails in `json` or
-  `ndjson` mode writes nothing to standard output, so it prints no line; its error is one JSON
-  object on standard error.
+  `elapsed_ms`. The slowest workspace includes its routines. A pass that fails before it has a
+  report, in `json` or `ndjson` mode, writes nothing to standard output, so it prints no line;
+  its error is one JSON object on standard error. A pass that exits 1 with a report keeps the
+  report on standard output and writes no error object.
 - **Limit.** A pass that systemd kills prints nothing. The existing "still waiting" lock
   warning is then the only trace.
 
