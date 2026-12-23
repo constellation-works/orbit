@@ -143,16 +143,17 @@ const sharesDefaultLogin = pressure => pressure?.shares_default_login === true;
 
 /// Readings grouped by account when pressure is available, otherwise by
 /// provider and scope for older hosts. A group's headline reading is chosen
-/// from fresh readings when any exist (else all readings), and from gating
-/// windows within those when any exist (else all in that pool), taking the
-/// worst severity (then the more used window). A group is stale or gating off
-/// only when every one of its readings is; each older window still flags
-/// itself as `old` in the detail dialog. The host marks per-model crews of one
-/// shared credential with `shares_default_login`; only those readings and
-/// pressures fold into the provider's row. Any other account with no reading
-/// is its own row (`no usage reported`), even when that provider already has
-/// one, and a row never takes a pressure from a different account than the
-/// readings it shows.
+/// from fresh and still-gated readings when any reading is fresh (else all
+/// readings), since a gate holds crews back however old its observation is,
+/// and from gating windows within those when any exist (else all in that
+/// pool), taking the worst severity (then fresh, then the more used window). A
+/// group is stale or gating off only when every one of its readings is; each
+/// older window still flags itself as `old` in the detail dialog. The host
+/// marks per-model crews of one shared credential with `shares_default_login`;
+/// only those readings and pressures fold into the provider's row. Any other
+/// account with no reading is its own row (`no usage reported`), even when
+/// that provider already has one, and a row never takes a pressure from a
+/// different account than the readings it shows.
 function providerGroups(described, pressures) {
   const sharing = new Set((pressures || []).filter(sharesDefaultLogin).map(accountLabel));
   const groups = new Map();
@@ -183,8 +184,8 @@ function providerGroups(described, pressures) {
     || byUsage(a, b);
   return [...groups].map(([provider, items]) => {
     items.sort(byHeadlineOrder);
-    const fresh = items.filter(item => !item.stale);
-    const current = fresh.length ? fresh : items;
+    const current = items.some(item => !item.stale)
+      ? items.filter(item => !item.stale || item.gated) : items;
     const gating = current.filter(item => item.gating);
     const headlinePool = gating.length ? gating : current;
     const worst = headlinePool.reduce((a, b) => RANK[b.severity] > RANK[a.severity] ? b : a, headlinePool[0] || null);

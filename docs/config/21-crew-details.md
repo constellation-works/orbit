@@ -705,8 +705,9 @@ credential is its own chip.
 - A login with no reading stays its own chip, reading `no usage reported`.
 - Each login's chip and summary row pick their headline from fresh readings before stale
   ones, and from gating windows before non-gating ones (falling back when a login only
-  has stale or non-gating readings). A login whose only readings are stale still shows
-  its headline marked `old`.
+  has stale or non-gating readings). A stale reading that is still `gated` competes with
+  the fresh ones, so an active gate shows on the chip. A login whose only readings are
+  stale still shows its headline marked `old`.
 - The strip shows the pressure beside the readings.
 
 Open a provider chip to see its dialog. It lists that login's usage windows and resets,
