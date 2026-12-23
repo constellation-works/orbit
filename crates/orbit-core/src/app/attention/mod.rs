@@ -62,6 +62,9 @@ pub use provider::{ci_in_flight_waiter_count_for_test, expire_ci_cache_for_test}
 pub use query::{
     ResidentDueAttention, query_with_timeouts_for_test, query_with_workspace_timeout_for_test,
 };
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use wait::wait_with_workspace_timeout_for_test;
 
 /// What the attention app can be asked to do.
 pub enum Command {

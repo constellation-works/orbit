@@ -26,23 +26,23 @@ const FLEET: usize = 16;
 /// What one workspace's attention read cost on that host, measured live.
 const MEASURED_READ_COST: Duration = Duration::from_secs(3);
 
-type Gate = Arc<(Mutex<bool>, Condvar)>;
+pub(crate) type Gate = Arc<(Mutex<bool>, Condvar)>;
 
-struct StalledWorkspace {
-    selector: String,
-    gate: Gate,
+pub(crate) struct StalledWorkspace {
+    pub(crate) selector: String,
+    pub(crate) gate: Gate,
 }
 
 /// A host's registered workspaces, each opening onto the fixture's store and
 /// charging the measured read cost while `cost_ms` is set.
-struct HostFleet {
-    targets: Vec<FederatedWorkspaceTarget>,
-    runtime: Run,
-    cost_ms: AtomicU64,
-    stalled: Option<StalledWorkspace>,
+pub(crate) struct HostFleet {
+    pub(crate) targets: Vec<FederatedWorkspaceTarget>,
+    pub(crate) runtime: Run,
+    pub(crate) cost_ms: AtomicU64,
+    pub(crate) stalled: Option<StalledWorkspace>,
     /// Holds the host health source, after the workspace has opened.
-    stalled_doctor: Option<Gate>,
-    fail_selector: Option<String>,
+    pub(crate) stalled_doctor: Option<Gate>,
+    pub(crate) fail_selector: Option<String>,
 }
 
 impl WorkspaceCatalog for HostFleet {
@@ -219,7 +219,7 @@ fn a_host_fleet_reads_within_the_budget_and_matches_each_workspace_alone() {
     );
 }
 
-fn setup_flagged_home() -> (tempfile::TempDir, Run) {
+pub(crate) fn setup_flagged_home() -> (tempfile::TempDir, Run) {
     let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let global = root.path().join("home/.orbit");
     let orbit = root.path().join("repo/.orbit");
