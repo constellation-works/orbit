@@ -939,6 +939,7 @@
         "telemetry/incident/tests/classify.rs::draft_pr_holds_are_expected_but_unrecognized_pr_complete_failures_stay_unexpected",
         "telemetry/incident/tests/classify.rs::handoff_land_requeues_are_expected_but_quoted_outcomes_stay_unexpected",
         "telemetry/incident/tests/classify.rs::notice_invalid_field_refusals_are_expected_but_quoted_codes_stay_unexpected",
+        "telemetry/incident/tests/classify.rs::source_inspection_fetch_timeout_holds_are_expected_but_quoted_text_stays_unexpected",
         "telemetry/incident/tests/classify.rs::stale_base_refusals_are_expected_but_unrelated_setup_failures_stay_unexpected",
         "telemetry/incident/tests/classify.rs::superseded_decision_requests_are_expected_but_quoted_codes_stay_unexpected",
         "telemetry/incident/tests/classify.rs::task_pilot_refusals_are_expected_by_code_but_prose_mentions_stay_unexpected",
