@@ -9,6 +9,7 @@ mod environment;
 pub mod flow;
 pub mod local_candidate;
 pub mod lock;
+mod release_asset;
 mod report;
 pub mod source;
 pub mod stage;
@@ -24,6 +25,7 @@ pub use local_candidate::{
     CandidateManifestRequest, LocalCandidateRequest, run_local_candidate_update,
     write_candidate_manifest,
 };
+pub use release_asset::{AuthenticatedAsset, fetch_release_asset};
 pub use report::{
     EXIT_NEEDS_RECOVERY, EXIT_UPDATE_AVAILABLE, HandoverProcess, UpdateOutcome, UpdateReport,
 };

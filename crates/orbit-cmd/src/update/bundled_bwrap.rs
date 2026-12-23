@@ -9,11 +9,9 @@
 //! upgrading Orbit is what moves the bundled Bubblewrap forward.
 
 use chrono::NaiveDate;
-use orbit_common::security::release::{
-    RELEASE_CHECKSUMS_FILENAME, RELEASE_CHECKSUMS_SIGNATURE_FILENAME, TrustedReleaseKey,
-    checksum_for_asset, sha256_hex, verify_checksum_signature, verify_sha256_digest,
-};
+use orbit_common::security::release::TrustedReleaseKey;
 use orbit_common::{Env, OrbitError};
+use orbit_core::app::update::fetch_release_asset;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -51,23 +49,11 @@ pub fn stage_bundled_bwrap(
     trusted_keys: &'static [TrustedReleaseKey],
     today: NaiveDate,
 ) -> Result<StagedBwrap, OrbitError> {
-    let manifest_bytes = source.fetch(version, RELEASE_CHECKSUMS_FILENAME)?;
-    let signature = source.fetch(version, RELEASE_CHECKSUMS_SIGNATURE_FILENAME)?;
-    let signing_key_id =
-        verify_checksum_signature(&manifest_bytes, &signature, trusted_keys, today)?;
-    let manifest = std::str::from_utf8(&manifest_bytes).map_err(|error| {
-        OrbitError::Execution(format!(
-            "{RELEASE_CHECKSUMS_FILENAME} is not UTF-8: {error}"
-        ))
-    })?;
-    let expected = checksum_for_asset(manifest, asset).map_err(|error| {
+    let binary = fetch_release_asset(source, version, asset, trusted_keys, today, |error| {
         OrbitError::Execution(format!(
             "Orbit {version} publishes no signed bundled Bubblewrap for this host: {error}"
         ))
     })?;
-    let binary = source.fetch(version, asset)?;
-    let sha256 = sha256_hex(&binary);
-    verify_sha256_digest(&sha256, &expected, asset)?;
 
     let directory = tempfile::Builder::new()
         .prefix("orbit-bwrap-")
@@ -78,12 +64,12 @@ pub fn stage_bundled_bwrap(
             ))
         })?;
     let path = directory.path().join("bwrap");
-    write_executable(&path, &binary)?;
+    write_executable(&path, &binary.bytes)?;
     Ok(StagedBwrap {
         _directory: directory,
         path,
-        sha256,
-        signing_key_id: signing_key_id.to_string(),
+        sha256: binary.sha256,
+        signing_key_id: binary.signing_key_id,
     })
 }
 
