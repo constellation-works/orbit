@@ -208,5 +208,6 @@ checkout capability checks [ORB-21263]. See the [MCP roles spec](./specs/mcp-rol
 - [ORB-24377] — parked one idle SSH MCP session per destination and reused it across routed calls
 - [ORB-24631] — re-landed that session pool with a bounded `ping` reuse check and one parked session per destination
 - [ORB-31790] — let host-bound worker projection fields cross the argument gate; the mux exempts only the named fields and the destination authenticates them
+- [ORB-34927] — operator acts stage 2: `orbit.decision.raise` raises an act with no task, the second named exception to the selector rule
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

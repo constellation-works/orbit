@@ -183,6 +183,8 @@ Tier 2: bind the Tier 1 caller row to the SSH key through a root-managed `author
 
 **Recorded:** 2026-09 · [ORB-12564]
 
+**Principles:** CP-1 over CP-4: a ceiling the caller can rewrite is documentation, not a boundary, so the file is removed rather than kept as a cheaper optional ceiling. CP-7: the multi-tenant machinery that only made that ceiling real is cut.
+
 **Code anchors:** `crates/orbit-mcp/src/remote/proxy.rs::remote_serve_command`, `crates/orbit-mcp/src/remote/identity.rs::mcp_server_identity`, `crates/orbit-common/src/governance/authorization/env.rs::agent_context_declared`
 
 ### Context
@@ -219,6 +221,8 @@ This is the same rationale as [ORB-12563] on the dashboard: an authorization sta
 
 **Recorded:** 2026-11 · [ORB-21263]
 
+**Principles:** CP-7 and CP-3: the default toolset is split into capability toolsets, each tool in exactly one, placed by one table. CP-1: a role is placement, never permission, so no argv can widen authority through it. CP-5: each role's tool and token budget is checked in CI.
+
 **Code anchors:** `crates/orbit-types/src/tool/mcp_toolset.rs::McpRole`, `crates/orbit-tools/src/mcp/toolsets.rs::builtin_mcp_toolset`, `crates/orbit-mcp/src/toolset.rs::with_mcp_toolsets`, `crates/orbit-mcp/src/remote/proxy.rs::remote_surface_args`
 
 ### Context
@@ -230,7 +234,7 @@ Every `orbit mcp serve` advertised the always-on default toolset, about 40 built
 **Split the default toolset into capability toolsets, put every tool in exactly one, and define roles as named sets of toolsets in one place.** `orbit mcp serve --role <role>` (or the global `machine.mcp.role`) serves the role's toolsets plus the always-on discovery `core`; `--toolset` adds to it. The prescriptive contract is [specs/mcp-roles.md](./specs/mcp-roles.md).
 
 1. **A role is placement, not permission.** It limits what MCP lists and dispatches, exactly as a disabled toolset already did. Operator-only tools still need operator capability under every role, and `orbit tool run`, activities and plugin callbacks see every tool. Making a role grant anything would have created a second authorization axis that a launch argv could widen.
-2. **No role means the default tier.** Without `--role` or `machine.mcp.role` the advertised list is `core` plus the default tier (`tasks-read`, `tasks-write`, `search`). That is narrower than the pre-role surface, which advertised twelve toolsets, so the list is not byte-identical to it [ORB-23279]; `--toolset` adds back any other toolset. Changing the default role is a separate decision, after the 30-day compatibility window.
+2. **No role means the default tier.** The role is `--role`, else `operator` under `--operator`, else `machine.mcp.role`. With none of the three set, the advertised list is `core` plus the default tier (`tasks-read`, `tasks-write`, `search`); `--operator` alone serves the `operator` role instead. That is narrower than the pre-role surface, which advertised twelve toolsets, so the list is not byte-identical to it [ORB-23279]; `--toolset` adds back any other toolset. Changing the default role is a separate decision, after the 30-day compatibility window.
 3. **Placement is one table.** Builtin MCP tools are placed by name in one table; a tool missing from it makes MCP definition building fail, so no tool ships unplaced. Plugin tools fall back to `plugins`; a manifest-declared toolset is deferred because it would be a persisted manifest contract and would let a plugin place itself in a role's surface.
 4. **Size is budgeted.** Each role has a recorded tool-count and approximate-token budget, checked in CI, so a role's surface cannot quietly grow.
 
@@ -282,5 +286,6 @@ The rule forbids carrying anything a destination *said* from one call to the nex
 - [ORB-21263] — MCP roles and the toolset split
 - [ORB-24377] — routed calls reuse an idle SSH MCP session per destination
 - [ORB-24631] — re-land of that pool with reuse health checks and per-destination parking
+- [ORB-23279] — introduced the core and operator tool profiles for `orbit mcp serve`, the pre-role surface
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
