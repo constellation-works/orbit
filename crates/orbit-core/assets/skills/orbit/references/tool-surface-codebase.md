@@ -77,8 +77,9 @@ The ranking sections mean:
 - `blocked`: tasks blocked by a run failure or recorded base conflict on the
   path, divided by active tasks whose footprint touched it (plus any
   conflicting paths outside that footprint). Unclassified blocks are reported
-  separately, including per-path counts; infrastructure, manual,
-  base-conflict, run-failure, and non-failure totals are also exposed.
+  separately, including per-path counts; base-conflict, run-failure, and
+  non-failure totals are also exposed. `infrastructure_tasks` and
+  `manual_tasks` count each task once, while the `causes` rows overlap.
 - `rejected`: tasks rejected after a job run, divided by tasks with a run
   whose footprint touched the path. Proposal-stage rejections without a run
   are excluded.
