@@ -268,6 +268,12 @@ fn is_tracing_record(ln: &str) -> bool {
     }
 }
 
+/// Machine modes may carry only tracing records on stderr: an advisory lock record can land
+/// there on a slow runner, but no summary or other doctor text may.
+fn only_tracing_records(se: &str) -> bool {
+    se.lines().all(is_tracing_record)
+}
+
 fn combined(out: &Output) -> String {
     let (so, se) = (
         String::from_utf8_lossy(&out.stdout),
@@ -1672,6 +1678,23 @@ fn doctor_prints_summary_count_orders_by_severity_and_filters_problems() {
         "summary not leading"
     );
     assert!(!summary_leads(""), "empty stderr");
+    assert!(
+        only_tracing_records(&format!("{advisory}\n")),
+        "advisory alone"
+    );
+    assert!(only_tracing_records(""), "empty stderr in machine modes");
+    assert!(
+        !only_tracing_records(&format!("{advisory}\n{summary}\n")),
+        "summary after advisory"
+    );
+    assert!(
+        !only_tracing_records(&format!("{summary}\n")),
+        "summary alone"
+    );
+    assert!(
+        !only_tracing_records(&format!("{advisory}\nWorkspace healthy.\n")),
+        "doctor text after advisory"
+    );
     let check_plain = |out: &Output, label: &str| -> String {
         let so = utf8(out.stdout.clone());
         assert!(
@@ -1722,7 +1745,8 @@ fn doctor_prints_summary_count_orders_by_severity_and_filters_problems() {
     let mut normal = Vec::new();
     for cmd in ["doctor --json", "doctor --format json"] {
         let out = fx.run(cmd);
-        let ok = out.status.success() && out.stderr.is_empty();
+        let se = String::from_utf8_lossy(&out.stderr);
+        let ok = out.status.success() && only_tracing_records(&se);
         assert!(ok, "{cmd}: {out:?}");
         assert!(parse_json(&out, cmd).is_array(), "{cmd} shape");
         if normal.is_empty() {
@@ -1732,7 +1756,8 @@ fn doctor_prints_summary_count_orders_by_severity_and_filters_problems() {
     let fails = normal.iter().filter(|en| en["status"] == "error").count();
     let warns = normal.iter().filter(|en| en["status"] == "warning").count();
     let nd = fx.run("doctor --format ndjson");
-    let nd_ok = nd.status.success() && nd.stderr.is_empty();
+    let nd_se = String::from_utf8_lossy(&nd.stderr);
+    let nd_ok = nd.status.success() && only_tracing_records(&nd_se);
     assert!(nd_ok, "ndjson: {nd:?}");
     let nd_txt = utf8(nd.stdout);
     let mut recs: Vec<Value> = nd_txt
@@ -1812,7 +1837,11 @@ fn stdout_trailers_go_to_stderr_for_doctors_and_migrate() {
     has(&utf8(dplain.stderr), "0 failure(s), 0 warning(s).");
     let djson = fx.run("doctor --format json");
     assert!(parse_json(&djson, "doctor JSON").is_array());
-    assert!(djson.stderr.is_empty(), "doctor JSON stderr: {djson:?}");
+    let djson_se = String::from_utf8_lossy(&djson.stderr);
+    assert!(
+        only_tracing_records(&djson_se),
+        "doctor JSON stderr: {djson:?}"
+    );
     fx.status("--fix-retired-config-keys", "fix-retired-config-keys", "ok");
 }
 
