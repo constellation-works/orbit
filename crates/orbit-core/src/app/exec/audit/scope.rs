@@ -305,6 +305,16 @@ pub enum InvocationRow {
     Owed(ReportDelivery),
 }
 
+/// What a store refusal of an unopened row's direct write does to its caller.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UnopenedWriteFailure {
+    /// Returned as [`AuditWriteFailure::Failed`], so the caller warns on stderr.
+    Surface,
+    /// Logged at debug level. A bootstrap failure already ends with its own
+    /// error, which is the message the user needs.
+    LogOnly,
+}
+
 /// Report `error`, a refusal of the invocation `meta` declares made before
 /// anything opened, to the host that owns the stores under `global_root`
 /// when another process does: the run's host beside a run's broker, or the
@@ -492,12 +502,20 @@ pub fn record_bootstrap_failure_audit(
 ) -> Result<(), AuditWriteFailure> {
     let audit_db =
         orbit_config::PersistenceConfig::default_for_roots(global_root, global_root).audit_db;
-    write_unopened_row(env, global_root, &audit_db, meta, Some(error))
+    write_unopened_row(
+        env,
+        global_root,
+        &audit_db,
+        meta,
+        Some(error),
+        UnopenedWriteFailure::LogOnly,
+    )
 }
 
 /// Persist the row of a command that runs without a workspace runtime and so
 /// reaches no app `exec`: it succeeded, or ended with `error`. It goes to the
-/// host's audit database, when that already exists.
+/// host's audit database, when that already exists. A row the store refuses
+/// is returned for the caller to warn about, whichever outcome the command had.
 pub fn record_runtime_free_audit(
     env: &orbit_common::Env,
     global_root: &std::path::Path,
@@ -509,7 +527,14 @@ pub fn record_runtime_free_audit(
         &orbit_config::ConfigRoots::global_only(global_root),
     )
     .map_err(AuditWriteFailure::Failed)?;
-    write_unopened_row(env, global_root, &audit_db, meta, error)
+    write_unopened_row(
+        env,
+        global_root,
+        &audit_db,
+        meta,
+        error,
+        UnopenedWriteFailure::Surface,
+    )
 }
 
 /// Write the row of an invocation that opened no runtime into `audit_db`, or
@@ -520,6 +545,7 @@ fn write_unopened_row(
     audit_db: &std::path::Path,
     meta: &CommandMeta,
     error: Option<&Error>,
+    on_write_failure: UnopenedWriteFailure,
 ) -> Result<(), AuditWriteFailure> {
     let (status, message) = match error {
         None => (AuditEventStatus::Success, None),
@@ -594,13 +620,18 @@ fn write_unopened_row(
         &row,
         orbit_store::contract::AuditInvocationFields::default(),
     ) {
-        tracing::debug!(
-            command = %meta.command,
-            subcommand = ?meta.subcommand,
-            tool_name = ?meta.tool_name,
-            error = %write_error,
-            "failed to persist the audit event of an invocation with no runtime"
-        );
+        match on_write_failure {
+            UnopenedWriteFailure::Surface => {
+                return Err(AuditWriteFailure::Failed(write_error));
+            }
+            UnopenedWriteFailure::LogOnly => tracing::debug!(
+                command = %meta.command,
+                subcommand = ?meta.subcommand,
+                tool_name = ?meta.tool_name,
+                error = %write_error,
+                "failed to persist the audit event of an invocation with no runtime"
+            ),
+        }
     }
     Ok(())
 }
