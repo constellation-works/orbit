@@ -440,8 +440,17 @@ The hosted `Linux plugin build sandbox gate` sets `ORBIT_REQUIRE_PLUGIN_BUILD_SA
 | Bubblewrap on Linux | `DEFERRED: agent lane sandbox cannot nest Bubblewrap: …` | Bubblewrap-gated tests |
 | Seatbelt on macOS | `SKIP: sandbox-exec cannot apply a profile: …` | The Seatbelt guard |
 | `ps` denied on macOS | `DEFERRED: ps denied: …` | Process-identity tests |
+| Any sandbox that confines the test process | `DEFERRED: kernel-confined process cannot answer a decision: …` | CLI tests that answer a decision |
 
 Each notice passes the test, so `make ci-test-affected` can exit 0 without having run it. Inside the agent sandbox that is expected. [Hand off a gate that deferred sandbox tests](deferred-sandbox-validation.md) says how to hand the gap off [ORB-15287] [ORB-15409] [ORB-15587].
+
+### Tests that answer a decision
+
+Answering a decision refuses a kernel-confined process with `caller_not_allowed`, and a child inherits its parent's confinement.
+
+- A CLI test that runs the built `orbit` calls `defer_confined_answer` (`crates/orbit-cli/tests/support/confined_answer.rs`) just before the first step that needs an answer to get past that refusal. Outside a sandbox it does nothing.
+- A deferred-sandbox hand-off does not accept this notice. Record the named tests as `not_run`.
+- A fixture that opens its own runtime supplies the observation instead, so every assertion runs. `composition::from_roots` does this, and so does the dashboard server child.
 
 ## Contract tables in the task and MCP CLI binaries
 
@@ -463,6 +472,7 @@ Exact-child fixtures isolate the complete table once, rather than re-executing r
 - Each mutable fixture re-executes its exact test with inherited authority cleared. It launches `serve_from_env` against a disposable registry and workspace, under the [shared hang guard](#keep-a-tests-outcome-independent-of-host-load).
 - Readiness and each HTTP request are bounded by `FIXTURE_STEP_DEADLINE` (120 s), with host load reported on expiry. Process guards reap servers after a failed assertion.
 - Servers bind port zero, and the launcher reads the address from the child's listening announcement. Never reserve and release a port: a concurrent fixture can take it and receive your first request.
+- The server child reports itself unconfined to decision answering, so those routes are tested inside an agent sandbox too.
 - Submission fixtures use a harmless worker stub. The replay fixture runs the real worker through the ignored `replay_worker_child` entry point. It waits for terminal run state before it drops its roots.
 - The security table discovers literal routes from the API router, and their mutating methods from HTTP `Allow` responses. It then checks origin and Host protection on every mutation, and operator admission on governed actions.
 - A new mutating route defaults to operator-only. Existing ordinary writes have explicit exceptions.
