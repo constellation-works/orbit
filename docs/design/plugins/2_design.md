@@ -164,7 +164,9 @@ Rules:
   `{{config.<key>}}`. Filesystem templates render against the effective `[plugins.<ns>]`
   values (workspace config over global config over manifest defaults), stringifying non-string
   scalars. Conformance instead uses manifest defaults plus explicit fixture overrides (§5),
-  excluding caller settings. A workspace root that is not valid UTF-8 is refused.
+  excluding caller settings. A workspace root, plugin root or plugin state folder is refused
+  when its path is not valid UTF-8 or contains `*` or `?`: filesystem rules are text and read
+  those two characters as wildcards.
 - Every path is canonicalised and must stay inside the plugin root or the granted fs profile.
   A rendered relative fs root is relative to the plugin root everywhere (validation,
   registration, conformance, call-time sandboxing), never to Orbit's working directory.

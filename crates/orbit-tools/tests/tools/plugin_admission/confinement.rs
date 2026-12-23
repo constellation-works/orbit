@@ -571,3 +571,187 @@ fn a_workspace_root_must_be_valid_utf8_to_render_roots() {
     assert!(profile.read.contains(&ordinary), "{:?}", profile.read);
     assert_eq!(profile.write, [ordinary.join("out")]);
 }
+
+/// `spec` gets no rules for `workspace`: both renderers refuse, naming the
+/// folder that text rules can't hold.
+#[cfg(unix)]
+fn assert_no_rules(spec: &PluginBackendSpec, workspace: &Path, expected: [&str; 2]) {
+    let env = orbit_common::Env::capture();
+    for error in [
+        spec.sandbox_profile(&env, Some(workspace))
+            .map(|_| ())
+            .expect_err("no profile"),
+        spec.rendered_manifest_write_files(Some(workspace))
+            .map(|_| ())
+            .expect_err("no rendered files"),
+    ] {
+        assert!(
+            matches!(error, orbit_common::OrbitError::PolicyDenied(_)),
+            "{error:?}"
+        );
+        for part in expected {
+            assert!(error.to_string().contains(part), "{error}");
+        }
+    }
+}
+
+/// Rules read `*` and `?` as wildcards: a workspace root, plugin root or plugin
+/// state folder whose own path holds one is refused, and ordinary folders
+/// render as written.
+#[cfg(unix)]
+#[test]
+fn folders_named_with_rule_wildcards_are_refused() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let root = temp.path().canonicalize().expect("canonical root");
+    let plugin = root.join("plugin");
+    let workspace = root.join("workspace");
+    for dir in [&plugin, &workspace] {
+        std::fs::create_dir(dir).expect("fixture dir");
+    }
+    let mut permissions = PluginPermissions::default();
+    permissions.fs.read = vec!["{{workspace}}".to_string()];
+    permissions.fs.write = vec!["{{workspace}}/out".to_string()];
+    let ordinary = spec(
+        plugin.join("backend"),
+        &plugin,
+        permissions,
+        &[PluginGrant::Fs],
+    );
+
+    for (name, link) in [("star*", "to-star"), ("ask?", "to-ask")] {
+        let named = root.join(name);
+        std::fs::create_dir(&named).expect("fixture dir");
+        let link = root.join(link);
+        std::os::unix::fs::symlink(&named, &link).expect("link");
+        for folder in [&named, &link] {
+            assert_no_rules(&ordinary, folder, ["workspace root", "read as wildcards"]);
+
+            let mut in_root = (*ordinary).clone();
+            in_root.plugin_root.clone_from(folder);
+            let mut in_state = (*ordinary).clone();
+            in_state.state_dir = folder.join("state");
+            for (spec, what) in [(in_root, "plugin root"), (in_state, "plugin state folder")] {
+                assert_no_rules(&spec, &workspace, [what, "read as wildcards"]);
+                orbit_tools::plugin::refuse_covering_fs_write_roots(&spec, None)
+                    .expect_err("the plugin is not loaded");
+            }
+        }
+        assert!(!named.join("state").exists(), "no folder is made");
+    }
+
+    let profile = ordinary
+        .sandbox_profile(&orbit_common::Env::capture(), Some(&workspace))
+        .expect("profile for ordinary folders");
+    assert!(profile.read.contains(&workspace), "{:?}", profile.read);
+    assert_eq!(profile.write, [workspace.join("out")]);
+}
+
+/// A launch that is refused for a folder name leaves nothing behind: no program
+/// link folder and no callback record.
+#[cfg(unix)]
+#[test]
+fn a_refused_launch_makes_no_program_links_or_callback_record() {
+    use std::os::unix::fs::PermissionsExt;
+
+    use orbit_tools::Tool;
+    use orbit_tools::plugin::BrokeredCaller;
+    use orbit_types::policy::ResolvedFsProfile;
+
+    use super::support::{stub_backend, tool};
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let root = temp.path().canonicalize().expect("canonical root");
+    let plugin = root.join("plugin");
+    let workspace = root.join("workspace");
+    let named = root.join("star*");
+    let tools = root.join("tools");
+    for dir in [&plugin, &workspace, &named, &tools] {
+        std::fs::create_dir(dir).expect("fixture dir");
+    }
+    let program = tools.join("hello");
+    std::fs::write(&program, "#!/bin/sh\n").expect("program");
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+
+    let mut demo = (*spec(
+        stub_backend(&plugin, "#!/bin/sh\n"),
+        &plugin,
+        PluginPermissions::default(),
+        &[],
+    ))
+    .clone();
+    demo.programs = vec!["hello".to_string()];
+    demo.program_paths = [("hello".to_string(), program)].into();
+    let global_root = demo.global_root.clone();
+    let backend = tool(std::sync::Arc::new(demo), None);
+
+    let ordinary = orbit_tools::ToolContext {
+        workspace_root: Some(workspace.clone()),
+        ..context(&workspace)
+    };
+    let direct = orbit_tools::ToolContext {
+        workspace_root: Some(named.clone()),
+        ..ordinary.clone()
+    };
+    let brokered = orbit_tools::ToolContext {
+        brokered_caller: Some(BrokeredCaller {
+            worktree: named.clone(),
+            fs_profile: ResolvedFsProfile {
+                name: "implementer".to_string(),
+                read: vec!["**".to_string()],
+                modify: Vec::new(),
+            },
+            proc_allowed_programs: vec!["hello".to_string()],
+            proc_disallowed_programs: None,
+        }),
+        ..ordinary
+    };
+    for (launch, ctx) in [("direct", direct), ("brokered", brokered)] {
+        let error = backend
+            .execute(&ctx, serde_json::json!({}))
+            .expect_err("no launch");
+        assert!(
+            error.to_string().contains("read as wildcards"),
+            "{launch}: {error}"
+        );
+        for made in ["plugins/.programs", "state/plugin-callbacks"] {
+            assert!(!global_root.join(made).exists(), "{launch}: {made}");
+        }
+    }
+}
+
+/// A plugin root or state folder that text cannot name exactly is refused
+/// before any rule or folder is made from it.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_plugin_folder_must_be_valid_utf8_to_render_roots() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let root = temp.path().canonicalize().expect("canonical root");
+    let plugin = root.join("plugin");
+    let unnamed = root.join(std::ffi::OsStr::from_bytes(b"unnamed-\xff"));
+    for dir in [&plugin, &unnamed] {
+        std::fs::create_dir(dir).expect("fixture dir");
+    }
+    let link = root.join("linked");
+    std::os::unix::fs::symlink(&unnamed, &link).expect("link");
+    let mut permissions = PluginPermissions::default();
+    permissions.fs.write = vec!["{{plugin_state}}".to_string()];
+    let ordinary = spec(
+        plugin.join("backend"),
+        &plugin,
+        permissions,
+        &[PluginGrant::Fs],
+    );
+
+    for folder in [&unnamed, &link] {
+        let mut in_root = (*ordinary).clone();
+        in_root.plugin_root.clone_from(folder);
+        let mut in_state = (*ordinary).clone();
+        in_state.state_dir = folder.join("state");
+        for (spec, what) in [(in_root, "plugin root"), (in_state, "plugin state folder")] {
+            assert_no_rules(&spec, &plugin, [what, "not valid UTF-8"]);
+        }
+    }
+    assert!(!unnamed.join("state").exists(), "no folder is made");
+}

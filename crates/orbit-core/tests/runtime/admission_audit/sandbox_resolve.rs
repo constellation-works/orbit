@@ -1145,7 +1145,7 @@ crate::scenario_table!(
 );
 
 /// Rules are text: a workspace root that is not valid UTF-8 is refused, and an
-/// ordinary root is anchored as written. [ORB-40316]
+/// ordinary root is anchored as written.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_workspace_root_must_be_valid_utf8_to_resolve_a_sandbox() {
@@ -1173,7 +1173,11 @@ fn a_workspace_root_must_be_valid_utf8_to_resolve_a_sandbox() {
         EngineHost::new(&runtime).resolve_executor_sandbox("claude", Some("implementer"), Some(cwd))
     };
 
-    for root in [&unnamed, &link] {
+    // A link with such a name to a plain folder, and a folder below a link that
+    // is not there yet.
+    let named_link = parent.join(std::ffi::OsStr::from_bytes(b"linked-\xff"));
+    std::os::unix::fs::symlink(&ordinary, &named_link).expect("unnamed link");
+    for root in [&unnamed, &link, &named_link, &link.join("missing")] {
         let error = resolve(root)
             .map(|_| ())
             .expect_err("no rule can name this root");
@@ -1187,4 +1191,105 @@ fn a_workspace_root_must_be_valid_utf8_to_resolve_a_sandbox() {
     let subtree = format!("{}/**", ordinary.display());
     assert!(profile.read.contains(&subtree), "{:?}", profile.read);
     assert!(profile.modify.contains(&subtree), "{:?}", profile.modify);
+}
+
+/// A rule reads `*` and `?` as wildcards: a workspace root whose given or real
+/// path holds one gets no rules, and the wildcards a profile writes stay in its
+/// rules.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn a_workspace_root_may_not_hold_a_rule_wildcard() {
+    if !super::isolate(
+        module_path!(),
+        "a_workspace_root_may_not_hold_a_rule_wildcard",
+    ) {
+        return;
+    }
+
+    use orbit_types::workflow::ExecutorSandboxKind;
+
+    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir())
+        .expect("create tempdir");
+    let parent = root.path().canonicalize().expect("canonical root");
+    let global = parent.join("home/.orbit");
+    std::fs::create_dir_all(&global).expect("global orbit dir");
+    let sandbox = if cfg!(target_os = "linux") {
+        ExecutorSandboxKind::LinuxBwrap
+    } else {
+        ExecutorSandboxKind::MacosSandboxExec
+    };
+    // Resolve `profile` for a run started in `start`, in the workspace
+    // registered at `repo`.
+    let resolve = |repo: &std::path::Path, profile: &str, start: &std::path::Path| {
+        let policies = repo.join(".orbit/resources/policies");
+        std::fs::create_dir_all(&policies).expect("workspace policy dir");
+        std::fs::create_dir_all(repo.join("docs")).expect("docs dir");
+        std::fs::write(
+            policies.join("default.yaml"),
+            r#"schemaVersion: 2
+kind: Policy
+metadata:
+  name: default
+spec:
+  denyRead: []
+  denyModify: []
+  fsProfiles:
+    implementer:
+      read:
+        - ./**
+        - "!**/*.secret"
+      modify:
+        - ./docs/**
+    reviewer:
+      read:
+        - ./**
+      modify: []
+"#,
+        )
+        .expect("write workspace policy");
+        let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit"))
+            .expect("build runtime");
+        seed_executor(&runtime, "claude", Some(sandbox));
+        EngineHost::new(&runtime).resolve_executor_sandbox("claude", Some(profile), Some(start))
+    };
+    let refused = |repo: &std::path::Path, profile: &str, start: &std::path::Path| {
+        let error = resolve(repo, profile, start)
+            .map(|_| ())
+            .expect_err("no rule may name this root");
+        assert!(
+            error.to_string().contains("read as wildcards"),
+            "{}: {error:?}",
+            start.display()
+        );
+    };
+
+    for name in ["star*", "ask?"] {
+        let named = parent.join(name);
+        refused(&named, "implementer", &named);
+    }
+
+    // A review starts where it is told to, so it also meets links: a plain link
+    // to such a folder, a folder below that link that is not there yet, and a
+    // link with such a name to a plain folder.
+    let ordinary = parent.join("ordinary");
+    std::fs::create_dir_all(&ordinary).expect("ordinary repo");
+    let to_star = parent.join("to-star");
+    std::os::unix::fs::symlink(parent.join("star*"), &to_star).expect("link");
+    let named_link = parent.join("linked*");
+    std::os::unix::fs::symlink(&ordinary, &named_link).expect("link");
+    for start in [&to_star, &to_star.join("missing"), &named_link] {
+        refused(&ordinary, "reviewer", start);
+    }
+
+    let profile = resolve(&ordinary, "implementer", &ordinary)
+        .expect("resolve an ordinary root")
+        .expect("the executor declares a sandbox")
+        .fs_profile;
+    let ordinary = ordinary.display().to_string();
+    let read_all = format!("{ordinary}/**");
+    let read_deny = format!("!{ordinary}/**/*.secret");
+    let modify = format!("{ordinary}/docs/**");
+    assert!(profile.read.contains(&read_all), "{:?}", profile.read);
+    assert!(profile.read.contains(&read_deny), "{:?}", profile.read);
+    assert!(profile.modify.contains(&modify), "{:?}", profile.modify);
 }
