@@ -61,7 +61,7 @@ pub enum SweepStep {
     BlockedRecovery,
     /// Fulfilling missing review evidence.
     ReviewEvidence,
-    /// Recording the scheduled backlog forecast.
+    /// Submitting the due backlog forecast run.
     BacklogForecast,
     /// Re-checking baseline-red holds.
     BaselineHolds,
