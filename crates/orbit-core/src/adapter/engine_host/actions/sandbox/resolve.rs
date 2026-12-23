@@ -1,6 +1,8 @@
 use orbit_common::Env;
 #[cfg(target_os = "macos")]
-use orbit_common::fs::physical::{canonicalize_existing_prefix, physical_with_missing_tail};
+use orbit_common::fs::physical::canonicalize_existing_prefix;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use orbit_common::fs::physical::physical_with_missing_tail;
 use orbit_engine::{DispatchError, ResolvedSandbox};
 use orbit_types::policy::{ResolvedFsProfile, UNRESTRICTED_FS_PROFILE, WorkspaceWriteScope};
 use orbit_types::workflow::ExecutorSandboxKind;
