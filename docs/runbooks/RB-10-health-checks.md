@@ -142,7 +142,7 @@ Checks with deeper rules link to [Check rules and edge cases](#check-rules-and-e
 
 `search-index` compares lexical index chunk and task counts against the local tasks `orbit search reindex` indexes. Replica bundles are included.
 
-An empty workspace with no index file yet reports `ok` with zero counts. Doctor never creates the index file. Opening a writable runtime can create an empty index before any task write, including `orbit task list` on an empty workspace. Matching counts prove coverage by count only.
+An empty workspace with no index file yet reports `ok` with zero counts. Doctor never creates the index file. The index is created on first use, such as a search, a task write or a plugin-broker run; `orbit task list` does not create it. Matching counts prove coverage by count only.
 
 ### `pull-protocol` and `pull-gates`
 
