@@ -25,13 +25,27 @@ import self_test_inventory
 
 SCRIPTS = Path(__file__).resolve().parent
 SCRIPTS_ROOT = SCRIPTS.parent
+CHECKOUT = SCRIPTS_ROOT.parent
 SCRIPT_GROUPS = sorted(path.name for path in SCRIPTS_ROOT.iterdir() if path.is_dir())
 
-# Fixture trees are built in the system temp directory, never in the checkout.
-# docs/standards/check.sh walks the whole repository while this suite runs beside it;
-# a tree built under .orbit/tmp was removed mid-walk and failed that check. Resolved, so
-# paths compare with the resolved checkout where the temp directory is a symlink (macOS).
-FIXTURE_PARENT = Path(tempfile.gettempdir()).resolve()
+
+def fixture_parent():
+    """Return the first temp directory outside the checkout.
+
+    Fixture trees are built in the system temp directory, never in the checkout.
+    docs/standards/check.sh walks the whole repository while this suite runs beside it;
+    a tree built under .orbit/tmp was removed mid-walk and failed that check. TMPDIR may
+    point inside the checkout (`TMPDIR=$PWD/.orbit/tmp`), so fall back to /tmp then.
+    Resolved, so paths compare with the resolved checkout where the temp directory is a
+    symlink (macOS)."""
+    for candidate in (tempfile.gettempdir(), "/tmp"):
+        resolved = Path(candidate).resolve()
+        if not resolved.is_relative_to(CHECKOUT):
+            return resolved
+    raise RuntimeError(f"no temporary directory outside the checkout {CHECKOUT}")
+
+
+FIXTURE_PARENT = fixture_parent()
 
 
 def script_path(name):
@@ -436,9 +450,21 @@ exec {shlex.quote(sys.executable)} "$@"
 
     def test_fixture_trees_are_built_outside_the_checkout(self):
         """docs/standards/check.sh walks the checkout while this suite runs beside it."""
-        checkout = SCRIPTS.parents[1]
-        self.assertFalse(FIXTURE_PARENT.is_relative_to(checkout), FIXTURE_PARENT)
-        self.assertFalse(self.root.resolve().is_relative_to(checkout), self.root)
+        self.assertFalse(FIXTURE_PARENT.is_relative_to(CHECKOUT), FIXTURE_PARENT)
+        self.assertFalse(self.root.resolve().is_relative_to(CHECKOUT), self.root)
+
+    def test_temporary_directory_inside_the_checkout_is_not_used_for_fixtures(self):
+        """TMPDIR=$PWD/.orbit/tmp is a supported layout; it must not move the fixtures into the checkout."""
+        probe = ("import importlib.util, sys\n"
+                 "spec = importlib.util.spec_from_file_location('suite', sys.argv[1])\n"
+                 "suite = importlib.util.module_from_spec(spec)\n"
+                 "spec.loader.exec_module(suite)\n"
+                 "print(suite.FIXTURE_PARENT)\n")
+        result = subprocess.run(
+            [sys.executable, "-c", probe, str(Path(__file__).resolve())], cwd=SCRIPTS,
+            env=dict(os.environ, TMPDIR=str(CHECKOUT)), capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(Path(result.stdout.strip()).is_relative_to(CHECKOUT), result.stdout)
 
     def test_selected_yaml_prerequisite_stops_before_cargo_and_guards(self):
         """Missing PyYAML must refuse before work, not skip mandatory fixtures."""
@@ -3793,7 +3819,7 @@ class WorkflowYamlGuardrailTests(unittest.TestCase):
             import yaml  # noqa: F401
         except ImportError:
             self.skipTest("PyYAML not installed; the guard skips locally without it")
-        self.temporary = tempfile.TemporaryDirectory()
+        self.temporary = tempfile.TemporaryDirectory(dir=FIXTURE_PARENT)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         make_script_groups(self.root / "scripts")
@@ -3881,7 +3907,7 @@ class WorkflowYamlGuardrailTests(unittest.TestCase):
 
 class CargoDenyGuardrailTests(unittest.TestCase):
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory()
+        self.temporary = tempfile.TemporaryDirectory(dir=FIXTURE_PARENT)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         self.bin = self.root / "bin"
@@ -4150,7 +4176,7 @@ class ErrorTranslationGuardTests(unittest.TestCase):
     def setUp(self):
         if not shutil.which("rg"):
             self.skipTest("ripgrep not installed")
-        self.temporary = tempfile.TemporaryDirectory()
+        self.temporary = tempfile.TemporaryDirectory(dir=FIXTURE_PARENT)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         self.script = self.root / "check-error-translation.sh"
