@@ -75,7 +75,6 @@ pub use registry::{
     canonical_builtin_mcp_tool_definitions, refuse_another_plugins_tool, runs_in_caller,
 };
 pub(crate) use timeouts::{TIMEOUT_DEFAULT_MS, TIMEOUT_LONG_MS, TIMEOUT_SLOW_MS};
-pub(crate) use tool::upsert_env;
 pub use tool::{Tool, ToolExecutionKind, check_exec_result, require_str};
 
 #[cfg(test)]

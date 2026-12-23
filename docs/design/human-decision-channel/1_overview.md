@@ -2,7 +2,7 @@
 title: Human Decision Channel — Overview
 owner: claude
 created_date: 2026-10-24
-updated_date: 2026-12-20
+updated_date: 2026-12-23
 last_validated: 2026-12-20
 status: Accepted
 stage: shipped
@@ -148,7 +148,7 @@ The mechanisms are in [2_design.md](./2_design.md); standing rules are kept in [
 | Persisted plugin requests: apply handling and remaining delivery slices | [2_design.md §12](./2_design.md#12-persisted-plugin-requests-and-their-apply-callback) | [ORB-22824] |
 | Standing `warn` notices: proposal [ORB-29992], trigger, `notice_after`, digest listing and resident wording built; transport not | [2_design.md §13](./2_design.md#13-standing-notices-a-message-that-owes-no-answer) | [ORB-29998], [ORB-29999], [ORB-30000] |
 | Closed requests under Knowledge (built, [ORB-30029]) and in search (built, [ORB-30030]) | [specs/decision-history.md](./specs/decision-history.md) | [ORB-30021] |
-| Who answers a request: kinds, Stage 1 final-recovery waits and both carve-outs built; §3 resident-consensus routing removed at 1.0.0 | [specs/decision-routing.md](./specs/decision-routing.md) | [ORB-33806], [ORB-34717], [ORB-34718] |
+| Who answers a request: kinds, Stage 1 final-recovery waits and both carve-outs built; §3 resident-consensus routing removed in v0.62.0 | [specs/decision-routing.md](./specs/decision-routing.md) | [ORB-33806], [ORB-34717], [ORB-34718] |
 | A review pull request the owner landing cannot merge raises one request per pull request and head | [specs/landing-stop.md](./specs/landing-stop.md) | [ORB-34192], [ORB-34235] |
 | Standing rules | [4_decisions.md](./4_decisions.md) | — |
 

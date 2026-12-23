@@ -21,7 +21,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use super::backend::{PluginBackendSpec, render_fs_roots};
+use super::backend::{PluginBackendSpec, refuse_wildcard_write_folder, render_fs_roots};
 use super::schema::{CompiledSchema, params_from_input_schema};
 
 // Re-exported: `orbit-core` holds recorded plugin paths to the same physical

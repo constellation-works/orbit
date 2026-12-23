@@ -10,6 +10,7 @@ use super::row::{AUDIT_EVENT_COLUMNS, audit_event_from_row};
 use super::{SqlParams, param_refs, since_tool_filter, where_clause};
 use crate::contract::{AuditEventFilter, AuditReservationParams};
 use crate::repository::audit::{call_key, step};
+use crate::repository::plugin_load_refusal;
 
 pub(super) fn execution_exists(conn: &Connection, execution_id: &str) -> Result<bool, OrbitError> {
     conn.query_row(
@@ -233,6 +234,7 @@ pub(super) fn prune(conn: &Connection, older_than: &DateTime<Utc>) -> Result<usi
     let cutoff = older_than.to_rfc3339();
     step::delete_steps_of_rows_before(conn, &cutoff)?;
     call_key::delete_claims_of_rows_before(conn, &cutoff)?;
+    plugin_load_refusal::delete_ended_before(conn, &cutoff)?;
     let count = conn
         .execute(
             &format!(

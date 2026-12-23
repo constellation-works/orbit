@@ -499,7 +499,7 @@ shows the commit.
 ### 6.1 The act council and the resident act route
 
 Resident consensus (standing-resident peer review, leases, disputes and elections) was removed
-at Orbit 1.0.0 ([ORB-38938], [ORB-38939], [ORB-38940]). The act council is Orbit's sole council
+in v0.62.0 ([ORB-38938], [ORB-38939], [ORB-38940]). The act council is Orbit's sole council
 approval mechanism:
 
 - **Voters:** one run on each crew listed in `acts.council`, chosen for difference and hidden

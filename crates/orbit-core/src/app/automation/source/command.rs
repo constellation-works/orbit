@@ -5,6 +5,7 @@ use orbit_automation::{AutomationError, DeferredReason};
 use orbit_common::process::supervisor::{
     Outcome, Periodic, ProcessStopCause, Stdin, Stream, SupervisedChild, Supervision, Termination,
 };
+use orbit_common::security::child_env::upsert_env;
 use orbit_common::{Env, OrbitError};
 use std::io::{BufRead, Read, Seek, SeekFrom, Write};
 use std::path::Path;
@@ -682,8 +683,7 @@ fn apply_source_gh_env(
             {
                 continue;
             }
-            pairs.retain(|(name, _)| name != key);
-            pairs.push(((*key).to_string(), (*value).to_string()));
+            upsert_env(pairs, key, (*value).to_string());
         }
     }
 }

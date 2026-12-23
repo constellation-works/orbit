@@ -14,6 +14,7 @@
 use orbit_common::OrbitError;
 use orbit_common::env_vars;
 use orbit_common::fs::path::find_in_colon_path;
+use orbit_common::security::child_env::env_pair;
 use orbit_common::tracing;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -562,7 +563,7 @@ fn components_include_rust_docs(components: &[String]) -> bool {
 }
 
 fn auto_install_enabled(env: &[(String, String)], home: &Path) -> bool {
-    if let Some(mode) = env_raw(env, "RUSTUP_AUTO_INSTALL") {
+    if let Some(mode) = env_pair(env, "RUSTUP_AUTO_INSTALL") {
         return mode != "0";
     }
     !settings_value(home, "auto_install").is_some_and(|mode| mode.eq_ignore_ascii_case("disable"))
@@ -849,15 +850,9 @@ fn unquote(value: &str) -> String {
 }
 
 fn env_value(env: &[(String, String)], name: &str) -> Option<String> {
-    env_raw(env, name)
+    env_pair(env, name)
         .filter(|value| !value.is_empty())
         .map(ToString::to_string)
-}
-
-fn env_raw<'a>(env: &'a [(String, String)], name: &str) -> Option<&'a str> {
-    env.iter()
-        .find(|(key, _)| key == name)
-        .map(|(_, value)| value.as_str())
 }
 
 fn basename(program: &str) -> &str {
@@ -916,7 +911,7 @@ fn resolve_program(program: &str, env: &[(String, String)]) -> Option<PathBuf> {
     if requested.components().count() > 1 {
         return fs::canonicalize(requested).ok();
     }
-    let path = env_raw(env, env_vars::PATH)?;
+    let path = env_pair(env, env_vars::PATH)?;
     fs::canonicalize(find_in_colon_path(program, path)?).ok()
 }
 

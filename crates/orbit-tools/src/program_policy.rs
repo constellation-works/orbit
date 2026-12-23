@@ -7,6 +7,7 @@
 use orbit_common::OrbitError;
 use orbit_common::env_vars;
 use orbit_common::fs::path::is_executable_file;
+use orbit_common::security::child_env::env_pair;
 use orbit_common::tracing;
 use std::path::{Path, PathBuf};
 
@@ -25,12 +26,10 @@ pub(crate) fn enforce_program_allowlist(
         let resolved = if requested.components().count() > 1 {
             std::fs::canonicalize(requested).ok()
         } else {
-            let child_path = ctx.proc_spawn_environment.as_deref().and_then(|pairs| {
-                pairs
-                    .iter()
-                    .find(|(name, _)| name == env_vars::PATH)
-                    .map(|(_, value)| value.as_str())
-            });
+            let child_path = ctx
+                .proc_spawn_environment
+                .as_deref()
+                .and_then(|pairs| env_pair(pairs, env_vars::PATH));
             let path = child_path
                 .map(std::ffi::OsString::from)
                 .or_else(|| ctx.env.path().map(ToOwned::to_owned));

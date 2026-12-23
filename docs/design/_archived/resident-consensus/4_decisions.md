@@ -2,12 +2,12 @@
 title: Resident Consensus — Decisions
 owner: claude
 created_date: 2026-12-05
-updated_date: 2026-12-20
+updated_date: 2026-12-23
 status: Deprecated
 feature: resident-consensus
 doc_role: decisions
 type: design
-summary: "Retirement decision for resident consensus at Orbit 1.0.0 and the standing rules the former design held"
+summary: "Retirement decision for resident consensus, ordered for the Orbit 1.0.0 boundary and shipped in v0.62.0, and the standing rules the former design held"
 tags: [resident-consensus, resident-orchestrator]
 related_features: [resident-orchestrator, standing-residents, human-decision-channel]
 related_artifacts: [ORB-32037]
@@ -34,7 +34,7 @@ The former design's [2_design.md §13](./2_design.md#13-recorded-decisions-this-
 
 ### Context
 
-The admiral ordered the removal of resident consensus at the Orbit 1.0.0 boundary on 2026-12-19 (decision recorded on `req-g-22-439a583a`, option D). Polity's planned external replacement epic ([ORB-35544]) was archived as not planned on 2026-12-19, so no peer-review subsystem replaces resident consensus.
+The admiral ordered the removal of resident consensus at the Orbit 1.0.0 boundary on 2026-12-19 (decision recorded on `req-g-22-439a583a`, option D). It shipped in v0.62.0 (2026-12-22). Polity's planned external replacement epic ([ORB-35544]) was archived as not planned on 2026-12-19, so no peer-review subsystem replaces resident consensus.
 
 The alternatives were keeping resident consensus (leaders, leases, quorum panels, blind seats, disputes and elections) as a dormant or maintained feature in 1.0.0, or finishing an external replacement such as Polity before removing Orbit's built-in consensus.
 

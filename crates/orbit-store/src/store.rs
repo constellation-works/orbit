@@ -71,6 +71,7 @@ use crate::repository::landed_diff::LandedDiffRepository;
 use crate::repository::local_pull::LocalPullRepository;
 use crate::repository::notice::NoticeRepository;
 use crate::repository::plugin::PluginRepository;
+use crate::repository::plugin_load_refusal::PluginLoadRefusalRepository;
 use crate::repository::provider_limit::ProviderLimitRepository;
 use crate::repository::reliability::ReliabilityRepository;
 use crate::repository::resource_usage::{
@@ -122,6 +123,11 @@ impl Snapshot<'_> {
     /// this snapshot.
     pub fn audit_step(&self) -> AuditStepRepository<'_, Self> {
         AuditStepRepository::for_snapshot(self)
+    }
+
+    /// Read-only access to refused plugin loads in this snapshot.
+    pub fn plugin_load_refusal(&self) -> PluginLoadRefusalRepository<'_, Self> {
+        PluginLoadRefusalRepository::for_snapshot(self)
     }
 
     /// Read-only access to v2 workflow audit-envelope records in this snapshot.
@@ -318,6 +324,11 @@ impl Tx<'_> {
     /// resolution of an unresolved call, inside this transaction.
     pub fn audit_step(&self) -> AuditStepRepository<'_, Self> {
         AuditStepRepository::for_tx(self)
+    }
+
+    /// Read-write access to refused plugin loads inside this transaction.
+    pub fn plugin_load_refusal(&self) -> PluginLoadRefusalRepository<'_, Self> {
+        PluginLoadRefusalRepository::for_tx(self)
     }
 
     /// Read-write access to v2 workflow audit-envelope records inside this transaction.
