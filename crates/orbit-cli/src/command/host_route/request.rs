@@ -13,11 +13,10 @@ use serde_json::{Map, Value, json};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use super::preflight::Preflight;
+use super::preflight::{Preflight, tool_call};
 use super::render::{Render, render};
 use crate::command::task::TaskInvocation;
 use crate::command::task::TaskSubcommand;
-use crate::command::tool::ToolSubcommand;
 use crate::command::{Cli, Commands};
 
 /// One tool call a command reduces to, and how its answer renders.
@@ -135,31 +134,29 @@ fn routed_call(cli: &Cli, holder: &HostEntry, env: &Env) -> Result<RoutedCall, O
             })
         }
         Commands::Task(task) => task_call(&task.command, holder, env),
-        Commands::Tool(tool) => match &tool.command {
-            ToolSubcommand::Run(args) => {
-                if args.dry_run {
-                    return Err(OrbitError::InvalidInput(format!(
-                        "--dry-run checks this host's tool admission; run it on '{}': `ssh {} \
-                         orbit tool run {} --dry-run …`",
-                        holder.name, holder.ssh, args.name
-                    )));
-                }
-                let mut input = args.prepare_tool_run_input()?;
-                carry_declared_model(
-                    args.agent.as_deref(),
-                    args.model.as_deref(),
-                    &mut input,
-                    env,
-                );
-                let shape = args.prepare_tool_run_shape(&mut input)?;
-                Ok(RoutedCall {
-                    name: args.name.clone(),
-                    input,
-                    render: Render::ToolRun(shape),
-                })
+        Commands::Tool(_) | Commands::PluginGroup(_) => {
+            let args = tool_call(&cli.command).ok_or_else(not_routable)?;
+            if args.dry_run {
+                return Err(OrbitError::InvalidInput(format!(
+                    "--dry-run checks this host's tool admission; run it on '{}': `ssh {} \
+                     orbit tool run {} --dry-run …`",
+                    holder.name, holder.ssh, args.name
+                )));
             }
-            _ => Err(not_routable()),
-        },
+            let mut input = args.prepare_tool_run_input()?;
+            carry_declared_model(
+                args.agent.as_deref(),
+                args.model.as_deref(),
+                &mut input,
+                env,
+            );
+            let shape = args.prepare_tool_run_shape(&mut input)?;
+            Ok(RoutedCall {
+                name: args.name.clone(),
+                input,
+                render: Render::ToolRun(shape),
+            })
+        }
         _ => Err(not_routable()),
     }
 }
