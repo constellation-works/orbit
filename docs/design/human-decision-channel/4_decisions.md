@@ -192,7 +192,7 @@ on 2026-12-07 ([ORB-33806]). All five are standing rules
 ## Every request routes through one table, by the kind of its answers
 
 **Recorded:** 2026-12-07 · [ORB-33806]
-**Note (2026-12-20):** Resident consensus and the `[consensus.decisions]` table referenced below were removed at Orbit 1.0.0 ([ORB-38938], [ORB-38939]); this entry stays as historical reasoning.
+**Note (2026-12-20):** Resident consensus and the `[consensus.decisions]` table referenced below were removed in v0.62.0 ([ORB-38938], [ORB-38939]); this entry stays as historical reasoning.
 
 ### Context
 
