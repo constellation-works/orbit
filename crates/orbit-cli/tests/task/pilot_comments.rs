@@ -438,6 +438,77 @@ fn task_show_summarizes_resident_comments_without_changing_json_or_fallback() {
     );
 }
 
+fn task_show_neutralizes_terminal_controls_in_title_description_and_comments() {
+    let fixture = Fixture::new();
+    let id = fixture.json(&["task", "list", "--json"])[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let title = "Probe \u{1b}[31mred\u{1b}[0m \
+        \u{1b}]8;;https://example.invalid\u{07}link\u{1b}]8;;\u{07} \u{9b}31m \u{85} end";
+    let description = "Body \u{1b}[2Khidden \
+        \u{1b}]52;c;YWJj\u{07}clipboard\nsecond\tline \u{7f}tail";
+    let comment = "Note \u{1b}[0mprobe \u{9c} \u{07}done";
+    fixture.json(&[
+        "task",
+        "update",
+        &id,
+        "--title",
+        title,
+        "--description",
+        description,
+        "--comment",
+        comment,
+        "--json",
+    ]);
+    let shown = fixture.json(&["task", "show", &id, "--json"]);
+    assert_eq!(shown["title"], title, "{shown}");
+    assert_eq!(shown["description"], description, "{shown}");
+    assert_eq!(shown["comments"][0]["message"], comment, "{shown}");
+    let assert_terminal_safe = |output: &str, surface: &str| {
+        let leaked: Vec<char> = output
+            .chars()
+            .filter(|character| character.is_control() && !matches!(character, '\n' | '\t'))
+            .collect();
+        assert!(leaked.is_empty(), "{surface} leaked {leaked:?}: {output:?}");
+    };
+    let output = fixture
+        .command(&["task", "show", &id])
+        .env("NO_COLOR", "1")
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let output = String::from_utf8(output).unwrap();
+    assert_terminal_safe(&output, "task show");
+    for expected in [
+        "Probe [31mred[0m",
+        "]8;;https://example.invalidlink]8;;",
+        "Body [2Khidden",
+        "]52;c;YWJjclipboard\nsecond\tline tail",
+        "Note [0mprobe  done",
+    ] {
+        assert!(output.contains(expected), "missing {expected:?}: {output}");
+    }
+    for field in ["title", "description", "comments"] {
+        let projected = fixture
+            .command(&["task", "show", &id, "--fields", field])
+            .env("NO_COLOR", "1")
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone();
+        let projected = String::from_utf8(projected).unwrap();
+        assert_terminal_safe(&projected, field);
+    }
+    assert_eq!(
+        fixture.json(&["task", "show", &id, "--fields", "comments", "--json"])[0]["message"],
+        comment
+    );
+}
+
 /// Append raw comment rows to a task's comment log, below the admission that
 /// refuses synthetic resident records without a live mandate.
 fn append_stored_comments(fixture: &Fixture, task_id: &str, rows: &[(&str, &str, &str)]) {
@@ -502,6 +573,10 @@ fn pilot_comment_rendering() {
         (
             "task_show_summarizes_resident_comments_without_changing_json_or_fallback",
             task_show_summarizes_resident_comments_without_changing_json_or_fallback as fn(),
+        ),
+        (
+            "task_show_neutralizes_terminal_controls_in_title_description_and_comments",
+            task_show_neutralizes_terminal_controls_in_title_description_and_comments as fn(),
         ),
     ] {
         tracing::info!(case = name, "CLI contract row");
