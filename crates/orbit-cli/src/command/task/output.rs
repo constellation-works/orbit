@@ -3,6 +3,7 @@ use orbit_types::task::TaskHistoryEntry;
 use serde_json::Value;
 use std::fmt::Write as _;
 
+use super::pilot_comment::terminal_safe_text;
 use crate::output::common::color::Domain;
 use crate::output::common::timestamp::short_utc_str;
 
@@ -38,11 +39,16 @@ pub(super) fn format_task_history_event(entry: &TaskHistoryEntry) -> String {
 
 /// A crew this host cannot resolve is a configuration gap, not a corrupt
 /// task, so the record still renders (ORB-10968); the reason also goes to
-/// stderr rather than being swallowed.
+/// stderr rather than being swallowed. The task ID and reason both carry the
+/// stored crew name, so they pass through `terminal_safe_text` first.
 pub(super) fn warn_unresolved_crew(doc: &serde_json::Map<String, Value>) {
     if let Some(reason) = doc.get("crew_unresolved").and_then(Value::as_str) {
         let id = doc.get("id").and_then(Value::as_str).unwrap_or_default();
-        eprintln!("warning: crew for task {id} could not be resolved: {reason}");
+        eprintln!(
+            "warning: crew for task {} could not be resolved: {}",
+            terminal_safe_text(id),
+            terminal_safe_text(reason)
+        );
     }
 }
 
