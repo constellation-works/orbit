@@ -420,6 +420,14 @@ pub(super) fn resolve_fs_profile_absolute(
             given.display()
         )));
     };
+    // A rule reads `*` and `?` as wildcards, so the root's own path may hold
+    // neither. Rules that a profile writes keep theirs.
+    if workspace_str.contains(['*', '?']) {
+        return Err(orbit_common::OrbitError::PolicyDenied(format!(
+            "workspace root `{workspace_str}` contains `*` or `?`, which filesystem rules read as \
+             wildcards; rename or move the folder"
+        )));
+    }
     let workspace_str = workspace_str.to_string();
 
     let profile = ResolvedFsProfile {

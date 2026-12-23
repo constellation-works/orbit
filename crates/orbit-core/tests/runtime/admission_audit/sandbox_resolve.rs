@@ -1145,7 +1145,7 @@ crate::scenario_table!(
 );
 
 /// Rules are text: a workspace root that is not valid UTF-8 is refused, and an
-/// ordinary root is anchored as written. [ORB-40316]
+/// ordinary root is anchored as written.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_workspace_root_must_be_valid_utf8_to_resolve_a_sandbox() {
@@ -1187,4 +1187,82 @@ fn a_workspace_root_must_be_valid_utf8_to_resolve_a_sandbox() {
     let subtree = format!("{}/**", ordinary.display());
     assert!(profile.read.contains(&subtree), "{:?}", profile.read);
     assert!(profile.modify.contains(&subtree), "{:?}", profile.modify);
+}
+
+/// A rule reads `*` and `?` as wildcards: a workspace root whose own path holds
+/// one gets no rules, and the wildcards a profile writes stay in its rules.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn a_workspace_root_may_not_hold_a_rule_wildcard() {
+    if !super::isolate(
+        module_path!(),
+        "a_workspace_root_may_not_hold_a_rule_wildcard",
+    ) {
+        return;
+    }
+
+    use orbit_types::workflow::ExecutorSandboxKind;
+
+    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir())
+        .expect("create tempdir");
+    let parent = root.path().canonicalize().expect("canonical root");
+    let global = parent.join("home/.orbit");
+    std::fs::create_dir_all(&global).expect("global orbit dir");
+    let sandbox = if cfg!(target_os = "linux") {
+        ExecutorSandboxKind::LinuxBwrap
+    } else {
+        ExecutorSandboxKind::MacosSandboxExec
+    };
+    let resolve = |name: &str| {
+        let repo = parent.join(name);
+        let policies = repo.join(".orbit/resources/policies");
+        std::fs::create_dir_all(&policies).expect("workspace policy dir");
+        std::fs::create_dir_all(repo.join("docs")).expect("docs dir");
+        std::fs::write(
+            policies.join("default.yaml"),
+            r#"schemaVersion: 2
+kind: Policy
+metadata:
+  name: default
+spec:
+  denyRead: []
+  denyModify: []
+  fsProfiles:
+    implementer:
+      read:
+        - ./**
+        - "!**/*.secret"
+      modify:
+        - ./docs/**
+"#,
+        )
+        .expect("write workspace policy");
+        let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit"))
+            .expect("build runtime");
+        seed_executor(&runtime, "claude", Some(sandbox));
+        EngineHost::new(&runtime).resolve_executor_sandbox(
+            "claude",
+            Some("implementer"),
+            Some(&repo),
+        )
+    };
+
+    for name in ["star*", "ask?"] {
+        let error = resolve(name)
+            .map(|_| ())
+            .expect_err("no rule may name this root");
+        assert!(error.to_string().contains("read as wildcards"), "{error:?}");
+    }
+
+    let profile = resolve("ordinary")
+        .expect("resolve an ordinary root")
+        .expect("the executor declares a sandbox")
+        .fs_profile;
+    let ordinary = parent.join("ordinary").display().to_string();
+    let read_all = format!("{ordinary}/**");
+    let read_deny = format!("!{ordinary}/**/*.secret");
+    let modify = format!("{ordinary}/docs/**");
+    assert!(profile.read.contains(&read_all), "{:?}", profile.read);
+    assert!(profile.read.contains(&read_deny), "{:?}", profile.read);
+    assert!(profile.modify.contains(&modify), "{:?}", profile.modify);
 }

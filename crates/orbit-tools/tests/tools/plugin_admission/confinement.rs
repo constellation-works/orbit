@@ -571,3 +571,114 @@ fn a_workspace_root_must_be_valid_utf8_to_render_roots() {
     assert!(profile.read.contains(&ordinary), "{:?}", profile.read);
     assert_eq!(profile.write, [ordinary.join("out")]);
 }
+
+/// `spec` gets no rules for `workspace`: both renderers refuse, naming the
+/// folder that text rules can't hold.
+#[cfg(unix)]
+fn assert_no_rules(spec: &PluginBackendSpec, workspace: &Path, expected: [&str; 2]) {
+    let env = orbit_common::Env::capture();
+    for error in [
+        spec.sandbox_profile(&env, Some(workspace))
+            .map(|_| ())
+            .expect_err("no profile"),
+        spec.rendered_manifest_write_files(Some(workspace))
+            .map(|_| ())
+            .expect_err("no rendered files"),
+    ] {
+        assert!(
+            matches!(error, orbit_common::OrbitError::PolicyDenied(_)),
+            "{error:?}"
+        );
+        for part in expected {
+            assert!(error.to_string().contains(part), "{error}");
+        }
+    }
+}
+
+/// Rules read `*` and `?` as wildcards: a workspace root, plugin root or plugin
+/// state folder whose own path holds one is refused, and ordinary folders
+/// render as written.
+#[cfg(unix)]
+#[test]
+fn folders_named_with_rule_wildcards_are_refused() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let root = temp.path().canonicalize().expect("canonical root");
+    let plugin = root.join("plugin");
+    let workspace = root.join("workspace");
+    for dir in [&plugin, &workspace] {
+        std::fs::create_dir(dir).expect("fixture dir");
+    }
+    let mut permissions = PluginPermissions::default();
+    permissions.fs.read = vec!["{{workspace}}".to_string()];
+    permissions.fs.write = vec!["{{workspace}}/out".to_string()];
+    let ordinary = spec(
+        plugin.join("backend"),
+        &plugin,
+        permissions,
+        &[PluginGrant::Fs],
+    );
+
+    for (name, link) in [("star*", "to-star"), ("ask?", "to-ask")] {
+        let named = root.join(name);
+        std::fs::create_dir(&named).expect("fixture dir");
+        let link = root.join(link);
+        std::os::unix::fs::symlink(&named, &link).expect("link");
+        for folder in [&named, &link] {
+            assert_no_rules(&ordinary, folder, ["workspace root", "read as wildcards"]);
+
+            let mut in_root = (*ordinary).clone();
+            in_root.plugin_root.clone_from(folder);
+            let mut in_state = (*ordinary).clone();
+            in_state.state_dir = folder.join("state");
+            for (spec, what) in [(in_root, "plugin root"), (in_state, "plugin state folder")] {
+                assert_no_rules(&spec, &workspace, [what, "read as wildcards"]);
+                orbit_tools::plugin::refuse_covering_fs_write_roots(&spec, None)
+                    .expect_err("the plugin is not loaded");
+            }
+        }
+        assert!(!named.join("state").exists(), "no folder is made");
+    }
+
+    let profile = ordinary
+        .sandbox_profile(&orbit_common::Env::capture(), Some(&workspace))
+        .expect("profile for ordinary folders");
+    assert!(profile.read.contains(&workspace), "{:?}", profile.read);
+    assert_eq!(profile.write, [workspace.join("out")]);
+}
+
+/// A plugin root or state folder that text cannot name exactly is refused
+/// before any rule or folder is made from it.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_plugin_folder_must_be_valid_utf8_to_render_roots() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let root = temp.path().canonicalize().expect("canonical root");
+    let plugin = root.join("plugin");
+    let unnamed = root.join(std::ffi::OsStr::from_bytes(b"unnamed-\xff"));
+    for dir in [&plugin, &unnamed] {
+        std::fs::create_dir(dir).expect("fixture dir");
+    }
+    let link = root.join("linked");
+    std::os::unix::fs::symlink(&unnamed, &link).expect("link");
+    let mut permissions = PluginPermissions::default();
+    permissions.fs.write = vec!["{{plugin_state}}".to_string()];
+    let ordinary = spec(
+        plugin.join("backend"),
+        &plugin,
+        permissions,
+        &[PluginGrant::Fs],
+    );
+
+    for folder in [&unnamed, &link] {
+        let mut in_root = (*ordinary).clone();
+        in_root.plugin_root.clone_from(folder);
+        let mut in_state = (*ordinary).clone();
+        in_state.state_dir = folder.join("state");
+        for (spec, what) in [(in_root, "plugin root"), (in_state, "plugin state folder")] {
+            assert_no_rules(&spec, &plugin, [what, "not valid UTF-8"]);
+        }
+    }
+    assert!(!unnamed.join("state").exists(), "no folder is made");
+}
