@@ -37,13 +37,16 @@ pub(super) fn record_refused_row(
         plugin_name: installed.name.clone(),
         check_name: check.to_string(),
         message: message.to_string(),
-        // The claimed set and path, not the authorized ones: what the row
-        // asked this host to honour is the fact an operator investigating needs.
+        // The claimed set, path and build, not the authorized ones: what the
+        // row asked this host to honour is the fact an operator investigating
+        // needs.
         claim_json: serde_json::json!({
             "plugin": installed.name,
             "version": installed.version,
             "claimed_grants": installed.grants,
             "install_path": installed.install_path,
+            "manifest_digest": installed.manifest_digest,
+            "build": installed.build,
         })
         .to_string(),
     };

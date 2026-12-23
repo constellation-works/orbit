@@ -641,12 +641,41 @@ fn a_standing_refusal_is_one_audit_row_and_counts_its_repeats() {
     assert_eq!(last.len(), 5, "a refusal that returns is a new one");
     assert_eq!(last[0], first[0], "an existing row is never rewritten");
 
+    // Two build records that the same check refuses in the same words.
+    claim("a", &[]);
+    let claim_build = |command: &str| {
+        let mut row = record(&global_root, "a");
+        row.build = Some(
+            serde_json::from_value(serde_json::json!({
+                "source": "git+https://example.test/a#v1",
+                "commit": "0".repeat(40),
+                "command": [command],
+                "profile": "test",
+                "outputs": [],
+                "artifact_digest": "sha256:0",
+                "consent": {"at": "", "os_user": "", "orbit_version": "", "flag": ""},
+                "log": "",
+            }))
+            .expect("build record"),
+        );
+        store
+            .write(|tx| tx.plugin().put(&row))
+            .expect("rewrite the plugin row");
+    };
+    for command in ["make", "make", "other"] {
+        claim_build(command);
+        load();
+    }
+    let built = rows();
+    assert_eq!(built.len(), 7, "another build is another claim: {built:?}");
+    assert_eq!(built[5].error_message, built[6].error_message);
+
     // A prune drops what ended and keeps what stands.
     store
         .write(|tx| tx.audit_event().prune(&chrono::Utc::now()))
         .expect("prune");
     assert!(refusals().iter().all(|refusal| refusal.ended_at.is_none()));
-    assert_eq!(refusals().len(), 2);
+    assert_eq!(refusals().len(), 4);
 }
 
 // Related boundary scenarios share the isolated table fixture.

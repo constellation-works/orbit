@@ -1284,8 +1284,9 @@ granting no ancestor of a denied path and granting each allowed sibling in its o
   as `plugin.load` / `denied` with the claimed grant set (§3). Only the load pass that first
   meets a refusal writes the row. Later passes in any process add to its count and last-seen
   time in `plugin_load_refusals`, whose `execution_id` names that row. Another plugin, check,
-  message or claim writes its own row at once. A pass that finds the plugin no longer refused
-  ends its refusals, so the same refusal returning later writes a new row. While a refusal
+  message or claim (version, grants, install path, manifest digest or build) writes its own
+  row at once. A pass that finds the plugin no longer refused ends its refusals, so the same
+  refusal returning later writes a new row. While a refusal
   stands, the `plugin-load` row of `orbit doctor` warns, and through it `host_unhealthy` in
   `orbit attention`. `orbit audit stats` lists refusals met in its window.
 - Every call goes through the audited dispatch with `ToolEntryPoint` plus

@@ -10,8 +10,8 @@ pub struct PluginLoadRefusalReason {
     /// The check that refused, as the audit row's subcommand names it.
     pub check_name: String,
     pub message: String,
-    /// The version, grants and install path the plugin's record claimed, as
-    /// the audit row's `arguments_json`.
+    /// The version, grants, install path, manifest digest and build the
+    /// plugin's record claimed, as the audit row's `arguments_json`.
     pub claim_json: String,
 }
 

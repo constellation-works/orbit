@@ -238,7 +238,7 @@ fn plugin_refusals_section(refusals: &[PluginLoadRefusal]) -> String {
             section,
             "\n  {}  {}  {} load(s) from {} to {}  {}\n    {}",
             escape_terminal_control(&refusal.reason.plugin_name),
-            refusal.reason.check_name,
+            escape_terminal_control(&refusal.reason.check_name),
             refusal.refused_loads,
             refusal.first_seen_at.to_rfc3339(),
             refusal.last_seen_at.to_rfc3339(),
@@ -247,7 +247,7 @@ fn plugin_refusals_section(refusals: &[PluginLoadRefusal]) -> String {
             } else {
                 "standing"
             },
-            refusal.reason.message,
+            escape_terminal_control(&refusal.reason.message),
         );
     }
     section
