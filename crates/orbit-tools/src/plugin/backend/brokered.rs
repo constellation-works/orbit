@@ -88,32 +88,31 @@ impl PluginBackendSpec {
         }
 
         let existing_exclusions = modify_rules.existing_wildcard_matches()?;
-        let write = std::mem::take(&mut profile.write);
-        for root in write {
-            if own_state(&root) {
-                profile.write.push(root);
+        for folder in std::mem::take(&mut profile.write_folders) {
+            let path = &folder.granted;
+            if path.starts_with(&state_dir) {
+                profile.write_folders.push(folder);
                 continue;
             }
-            let path = physical_with_missing_tail(&root);
-            let refusal = if !modify_rules.allows(&path) {
+            let refusal = if !modify_rules.allows(path) {
                 Some("the calling agent may not write it")
-            } else if modify_rules.literal_exclusions_beneath(&path)
+            } else if modify_rules.literal_exclusions_beneath(path)
                 || existing_exclusions
                     .iter()
-                    .any(|excluded| excluded.starts_with(&path))
+                    .any(|excluded| excluded.starts_with(path))
             {
                 Some("the calling agent may not write a path beneath it")
             } else {
                 None
             };
             match refusal {
-                Some(reason) => self.report_dropped_root(&root, "write", reason),
-                None => profile.write.push(root),
+                Some(reason) => self.report_dropped_root(&folder.requested, "write", reason),
+                None => profile.write_folders.push(folder),
             }
         }
         let write_files = std::mem::take(&mut profile.write_files);
         for file in write_files {
-            if own_state(&file) || modify_rules.allows(&physical_with_missing_tail(&file)) {
+            if file.starts_with(&state_dir) || modify_rules.allows(&file) {
                 profile.write_files.push(file);
             } else {
                 self.report_dropped_root(&file, "write", "the calling agent may not write it");
@@ -122,10 +121,9 @@ impl PluginBackendSpec {
         let unheld: Vec<&str> = modify_rules
             .wildcard_exclusions()
             .filter(|pattern| {
-                profile
-                    .write
-                    .iter()
-                    .any(|root| !own_state(root) && reaches(pattern, root))
+                profile.write_folders.iter().any(|folder| {
+                    !folder.granted.starts_with(&state_dir) && reaches(pattern, &folder.granted)
+                })
             })
             .collect();
         if cfg!(target_os = "linux") && !unheld.is_empty() {
@@ -139,12 +137,15 @@ impl PluginBackendSpec {
         }
 
         profile.caller_read_exclusions = read_rules.exclusion_patterns();
-        let (own, kept): (Vec<&PathBuf>, Vec<&PathBuf>) =
-            profile.write.iter().partition(|root| own_state(root));
+        let (own, kept): (Vec<&Path>, Vec<&Path>) = profile
+            .write_folders
+            .iter()
+            .map(|folder| folder.granted.as_path())
+            .partition(|root| root.starts_with(&state_dir));
         let mut write_rules = modify_rules.seatbelt_write_rules(&kept, &profile.write_files);
         // `{{plugin_state}}` is the one widening, so it is re-allowed after
         // every caller rule rather than left to their order.
-        write_rules.extend(own.into_iter().map(|root| subtree_rule(root)));
+        write_rules.extend(own.into_iter().map(subtree_rule));
         profile.caller_write_rules = write_rules;
         Ok(profile)
     }
@@ -238,7 +239,7 @@ impl CallerRules {
     /// the grants unclipped would hand the backend the agent's whole write
     /// set. A wildcard grant whose literal prefix sits above a kept root has
     /// no clipped form and is left out, which only narrows.
-    fn seatbelt_write_rules(&self, roots: &[&PathBuf], files: &[PathBuf]) -> Vec<String> {
+    fn seatbelt_write_rules(&self, roots: &[&Path], files: &[PathBuf]) -> Vec<String> {
         let mut out = Vec::new();
         let mut excluded = false;
         for rule in &self.rules {
@@ -252,16 +253,14 @@ impl CallerRules {
                 continue;
             }
             for root in roots {
-                let root = physical_with_missing_tail(root);
-                if covers(&rule.pattern, &root) {
-                    out.push(subtree_rule(&root));
-                } else if within(&rule.pattern, &root) {
+                if covers(&rule.pattern, root) {
+                    out.push(subtree_rule(root));
+                } else if within(&rule.pattern, root) {
                     out.push(rule.pattern.clone());
                 }
             }
             for file in files {
-                let file = physical_with_missing_tail(file);
-                if rule.matcher.is_match(&render_glob_path(&file)) {
+                if rule.matcher.is_match(&render_glob_path(file)) {
                     out.push(file.to_string_lossy().into_owned());
                 }
             }
@@ -360,17 +359,16 @@ fn within(pattern: &str, root: &Path) -> bool {
     Path::new(directory).starts_with(root)
 }
 
-/// A directory as a subtree rule in the profile grammar.
+/// A resolved directory as a subtree rule in the profile grammar.
 fn subtree_rule(root: &Path) -> String {
-    format!("{}/**", physical_with_missing_tail(root).display())
+    format!("{}/**", root.display())
 }
 
-/// Whether a wildcard `pattern` can name a path beneath `root`: its literal
-/// prefix and the root share a line of descent.
+/// Whether a wildcard `pattern` can name a path beneath the resolved `root`:
+/// its literal prefix and the root share a line of descent.
 fn reaches(pattern: &str, root: &Path) -> bool {
     let wildcard = pattern.find(['*', '?']).unwrap_or(pattern.len());
     let literal = &pattern[..wildcard];
     let prefix = Path::new(&literal[..literal.rfind('/').unwrap_or(0).max(1)]);
-    let root = physical_with_missing_tail(root);
-    root.starts_with(prefix) || prefix.starts_with(&root)
+    root.starts_with(prefix) || prefix.starts_with(root)
 }

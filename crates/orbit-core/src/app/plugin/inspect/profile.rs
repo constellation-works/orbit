@@ -105,11 +105,12 @@ pub(super) fn render_backend_profile(
         orbit_types::plugin::PluginNetworkPermission::Any => "any",
     }
     .to_string();
+    let write = profile.write();
     Ok(PluginRenderedProfile {
         workspace: workspace_text,
         read: paths(profile.read),
         read_denies: paths(profile.read_denies),
-        write: paths(profile.write),
+        write: paths(write),
         write_files: paths(profile.write_files),
         network,
         unsandboxed: profile.unsandboxed,

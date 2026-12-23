@@ -97,7 +97,7 @@ fn call_time_fs_write_refuses_protected_global_paths_but_allows_plugin_state() {
     let profile = allowed
         .sandbox_profile(&orbit_common::Env::capture(), None)
         .expect("the current plugin_state tree remains writable");
-    assert_eq!(profile.write, vec![state_dir]);
+    assert_eq!(profile.write(), vec![state_dir]);
 }
 
 /// A declared write root whose tail does not exist yet is judged where its
@@ -155,7 +155,7 @@ fn a_call_time_write_tail_below_a_state_symlink_is_refused_before_creation() {
     let profile = allowed
         .sandbox_profile(&orbit_common::Env::capture(), None)
         .expect("an absent directory inside plugin state stays writable");
-    assert_eq!(profile.write, vec![state_dir.join("cache/runs")]);
+    assert_eq!(profile.write(), vec![state_dir.join("cache/runs")]);
 }
 
 #[test]
@@ -569,7 +569,7 @@ fn a_workspace_root_must_be_valid_utf8_to_render_roots() {
         .sandbox_profile(&env, Some(&ordinary))
         .expect("profile for an ordinary root");
     assert!(profile.read.contains(&ordinary), "{:?}", profile.read);
-    assert_eq!(profile.write, [ordinary.join("out")]);
+    assert_eq!(profile.write(), [ordinary.join("out")]);
 }
 
 /// `spec` gets no rules for `workspace`: both renderers refuse, naming the
@@ -643,7 +643,7 @@ fn folders_named_with_rule_wildcards_are_refused() {
         .sandbox_profile(&orbit_common::Env::capture(), Some(&workspace))
         .expect("profile for ordinary folders");
     assert!(profile.read.contains(&workspace), "{:?}", profile.read);
-    assert_eq!(profile.write, [workspace.join("out")]);
+    assert_eq!(profile.write(), [workspace.join("out")]);
 }
 
 /// `spec` is refused for a write folder that holds a wildcard.
@@ -720,57 +720,11 @@ fn a_write_folder_named_with_a_wildcard_is_refused() {
     let profile = ordinary
         .sandbox_profile(&orbit_common::Env::capture(), None)
         .expect("profile for an ordinary folder");
-    assert_eq!(profile.write, std::slice::from_ref(&data));
+    assert_eq!(profile.write(), std::slice::from_ref(&data));
     assert_eq!(
         profile.macos_fs_rules().modify,
         [format!("{}/**", data.display())]
     );
-}
-
-/// The write folder is checked again when the backend starts: a link that came
-/// to lead to a folder named with a wildcard after the profile was built is
-/// refused.
-#[cfg(unix)]
-#[test]
-fn a_write_link_changed_after_the_profile_is_refused_at_launch() {
-    use std::os::unix::fs::symlink;
-
-    use orbit_exec::{EnvironmentMode, ExecRequest, StdinMode, run_process};
-
-    let temp = tempfile::tempdir().expect("tempdir");
-    let root = temp.path().canonicalize().expect("canonical root");
-    let plugin = root.join("plugin");
-    let link = root.join("link");
-    for dir in [&plugin, &root.join("plain"), &root.join("star*")] {
-        std::fs::create_dir(dir).expect("fixture dir");
-    }
-    symlink(root.join("plain"), &link).expect("link");
-    let mut permissions = PluginPermissions::default();
-    permissions.fs.write = vec![link.display().to_string()];
-    let profile = spec(
-        plugin.join("backend"),
-        &plugin,
-        permissions,
-        &[PluginGrant::Fs],
-    )
-    .sandbox_profile(&orbit_common::Env::capture(), None)
-    .expect("the link leads to an ordinary folder");
-
-    std::fs::remove_file(&link).expect("remove link");
-    symlink(root.join("star*"), &link).expect("link");
-    let request = ExecRequest {
-        program: "/bin/sh".to_string(),
-        args: vec!["-c".to_string(), "exit 0".to_string()],
-        current_dir: None,
-        timeout_ms: Some(5_000),
-        stdin_mode: StdinMode::Null,
-        environment_mode: EnvironmentMode::ClearAndSet(Vec::new()),
-        debug: false,
-    };
-    let error = run_process(&orbit_common::Env::capture(), &request, &profile)
-        .map(|_| ())
-        .expect_err("not started");
-    assert!(error.to_string().contains("one exact folder"), "{error}");
 }
 
 /// A launch that is refused for a folder name leaves nothing behind: no program

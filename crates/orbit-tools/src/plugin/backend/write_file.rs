@@ -42,7 +42,11 @@ enum Leaf {
 /// then what is granted; a link whose target leaves the workspace is refused.
 pub(super) fn resolve(path: &Path, workspace_root: Option<&Path>) -> Result<PathBuf, OrbitError> {
     match inspect(path, workspace_root.is_some())? {
-        Leaf::File => Ok(path.to_path_buf()),
+        // No component is a link, so this only gives each name its stored
+        // spelling on a volume that ignores case.
+        Leaf::File => path
+            .canonicalize()
+            .map_err(|_| refusal(path, "is missing or inaccessible")),
         Leaf::Symlink => resolve_workspace_link(path, workspace_root),
     }
 }

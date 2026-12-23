@@ -567,8 +567,12 @@ Refused:
   component, so `{{workspace}}/.orbit-graph` is fine);
 - a root whose path contains `*` or `?`, as given or once its links are resolved: a write
   entry names one exact folder, and the macOS compiler reads those characters as wildcards.
-  Linux refuses it too, so a manifest means the same on both. The backend's start repeats
-  this check, because a link can change after the profile is built.
+  Linux refuses it too, so a manifest means the same on both.
+
+A write path is resolved once, when the profile for a start is built: these checks, the
+operator's roots, a calling agent's rules and the sandbox rule all use that one path. A link
+in the path can change before the child runs. The start then refuses (`now resolves to …
+rather than the granted …`), and the next start resolves and checks the path anew.
 
 The rule runs at `orbit plugin validate`, registration (against a synthetic workspace) and
 call time (against the real one). An `fs` grant therefore cannot reopen `bin/`,

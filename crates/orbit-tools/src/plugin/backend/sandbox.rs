@@ -1,3 +1,4 @@
+use super::write_folder::{WriteFolder, moved};
 use super::*;
 
 /// The granted boundary one plugin backend runs under.
@@ -23,13 +24,14 @@ pub struct PluginSandboxProfile {
     /// carries: the one tree inside [`Self::read_denies`] re-allowed whole
     /// rather than as a single file.
     pub state_dir: PathBuf,
-    /// Writable directories: granted writes only. Materialised before the
+    /// Writable directories: granted writes only, each with the one folder it
+    /// was checked as ([`WriteFolder`]). Materialised before the
     /// child starts when they are beneath a host-owned materialization root;
     /// granted host paths outside those roots must already exist because a
     /// rule cannot bind an inode that is not there.
-    pub write: Vec<PathBuf>,
+    pub(crate) write_folders: Vec<WriteFolder>,
     /// Writable single files, granted only where one already exists as a
-    /// regular file. Kept apart from [`Self::write`] so a named store file
+    /// regular file. Kept apart from [`Self::write_folders`] so a named store file
     /// is never created as a directory, and so neither platform widens a
     /// leaf grant into its parent tree.
     pub write_files: Vec<PathBuf>,
@@ -39,7 +41,7 @@ pub struct PluginSandboxProfile {
     pub(crate) manifest_write_files: Vec<super::write_file::ManifestWriteFile>,
     /// Roots beneath which the host may materialize an absent granted write
     /// directory: the selected workspace, this plugin's state tree, and every
-    /// directory the host itself added to [`Self::write`] for the
+    /// directory the host itself added to [`Self::write_folders`] for the
     /// `orbit_tools` grant. Other grants can name existing host paths, but
     /// creating those paths is never part of spawning a plugin.
     ///
@@ -93,6 +95,14 @@ impl PluginSandboxProfile {
         self
     }
 
+    /// The writable directories as the grant names them.
+    pub fn write(&self) -> Vec<PathBuf> {
+        self.write_folders
+            .iter()
+            .map(|folder| folder.requested.clone())
+            .collect()
+    }
+
     /// The single files this profile re-allows inside a denied directory:
     /// the callback record `Self::with_callback_session` granted and the
     /// plugin's own grant witness, and nothing else.
@@ -143,22 +153,22 @@ impl PluginSandboxProfile {
                 .chain(negated(&self.caller_read_exclusions))
                 .collect(),
             modify: self
-                .write
-                .iter()
-                .map(|path| {
-                    format!(
-                        "{}/**",
-                        orbit_common::fs::physical::physical_with_missing_tail(path).display()
-                    )
-                })
-                .chain(self.write_files.iter().map(|path| {
-                    orbit_common::fs::physical::physical_with_missing_tail(path)
-                        .display()
-                        .to_string()
-                }))
+                .macos_write_rules()
                 .chain(self.caller_write_rules.iter().cloned())
                 .collect(),
         }
+    }
+
+    /// The plugin's own write rules, written from the paths that were checked.
+    fn macos_write_rules(&self) -> impl Iterator<Item = String> + '_ {
+        self.write_folders
+            .iter()
+            .map(|folder| format!("{}/**", folder.granted.display()))
+            .chain(
+                self.write_files
+                    .iter()
+                    .map(|file| file.display().to_string()),
+            )
     }
 }
 
@@ -178,25 +188,19 @@ impl Sandbox for PluginSandboxProfile {
                 let granted =
                     super::write_file::resolve(&file.requested, file.workspace_root.as_deref())?;
                 if granted != file.granted {
-                    return Err(OrbitError::PolicyDenied(format!(
-                        "spec.permissions.fs.write_files: `{}` now resolves to `{}` rather than \
-                         the granted `{}`; the plugin was not started",
-                        file.requested.display(),
-                        granted.display(),
-                        file.granted.display()
-                    )));
+                    return Err(moved(
+                        "write_files",
+                        &file.requested,
+                        &granted,
+                        &file.granted,
+                    ));
                 }
             }
         }
-        // A link in a write folder's path can change after the profile is built,
-        // and the macOS rule is written from where it leads now.
-        for root in &self.write {
-            refuse_wildcard_write_folder(
-                "spec.permissions.fs.write",
-                &root.to_string_lossy(),
-                root,
-            )
-            .map_err(super::execution::plugin_refusal)?;
+        // A link in a write folder's path can change after the profile is built.
+        // Nothing is created for one that did.
+        for folder in &self.write_folders {
+            folder.refuse_moved()?;
         }
         // A plugin's state is host-owned and always readable to that plugin,
         // even without an fs.write grant. Materialize it before any backend
@@ -213,8 +217,9 @@ impl Sandbox for PluginSandboxProfile {
         // `write_files` is deliberately absent here — those name store files
         // SQLite and the generation protocol own, and creating one as an
         // empty directory would break the store rather than confine it.
-        for root in &self.write {
-            materialize_write_directory(root, &self.materialization_roots)?;
+        for folder in &self.write_folders {
+            materialize_write_directory(&folder.requested, &self.materialization_roots)?;
+            folder.refuse_moved()?;
         }
         // The callback credential reaches the child the same way under every
         // confinement: `sandbox-exec` execs the program it wraps and Landlock
@@ -399,7 +404,11 @@ fn spawn_confined(
         read: profile.read.clone(),
         read_denies,
         read_exclusions: profile.caller_read_exclusions.clone(),
-        write: profile.write.clone(),
+        write: profile
+            .write_folders
+            .iter()
+            .map(|folder| folder.granted.clone())
+            .collect(),
         write_files: profile.write_files.clone(),
         // Landlock has no address filter: `loopback` and `any` both leave
         // TCP open, and only `none` is held at the kernel.
@@ -421,15 +430,31 @@ fn spawn_confined(
 ) -> Result<Child, OrbitError> {
     use orbit_exec::{
         EnvironmentMode, MacosNetworkAccess, MacosSandboxSpawnRequest, StdinMode,
-        append_macos_network_access, append_macos_read_boundary, compile_macos_sandbox_profile,
-        spawn_under_macos_sandbox,
+        append_macos_network_access, append_macos_read_boundary,
+        compile_macos_scoped_sandbox_profile, spawn_under_macos_sandbox,
     };
+    use orbit_types::policy::WorkspaceWriteScope;
     use std::process::Stdio;
 
     let rules = profile.macos_fs_rules();
     // "plugin" is not a provider name, so the compiler keeps every default
     // credential deny (it fails closed on an unknown provider).
-    let mut profile_text = compile_macos_sandbox_profile(&profile.process_env, &rules, "plugin")?;
+    // The compiler resolves a rule's path once more. Under this scope it writes
+    // the plugin's own rules as they are and refuses one that a link has moved.
+    let checked = WorkspaceWriteScope::new(
+        PathBuf::from("/"),
+        &ResolvedFsProfile {
+            name: rules.name.clone(),
+            read: Vec::new(),
+            modify: profile.macos_write_rules().collect(),
+        },
+    );
+    let mut profile_text = compile_macos_scoped_sandbox_profile(
+        &profile.process_env,
+        &rules,
+        "plugin",
+        Some(&checked),
+    )?;
     // The compiler allows reads broadly, so the plugin's read carve-outs are
     // denials appended after it; the child's own state tree, callback record
     // and witness are re-allowed last. SBPL is last-match-wins.
