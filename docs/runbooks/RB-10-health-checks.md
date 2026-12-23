@@ -598,7 +598,7 @@ To find what a slow pass waited for, look for the step whose wall time is far ab
 | `forge_held_runs`, `parked_runs`, `blocked_recovery`, `review_evidence` | Resuming, waking and recovering runs and reviews |
 | `backlog_forecast`, `baseline_holds` | Submitting the due `backlog_forecast_pipeline` run and baseline-red re-checks |
 
-A pass that finds another pass holding the lock, or that fails partway, still prints the line. A failed pass reports `0 deferred`. With `--json`, `--format json` or `--format ndjson`, a pass that fails before it has a report prints no timing line: standard output stays empty and standard error carries the JSON error object. A pass that exits 1 with a report keeps the report on stdout and prints no JSON error object. A pass that is killed, for example at the systemd ten-minute timeout, prints nothing.
+A pass that finds another pass holding the lock still prints the line. A table or plain pass that fails before it has a report also prints it, with `0 deferred`. With `--json`, `--format json` or `--format ndjson`, a pass that fails before it has a report prints no timing line: standard output stays empty and standard error carries the JSON error object. A pass that exits 1 with a report (no workspace loaded, or the deadline ran out) keeps the report on stdout, prints no JSON error object, and reports the workspaces it deferred. A pass that is killed, for example at the systemd ten-minute timeout, prints nothing.
 
 A successful `orbit clock tick --json` has the same values as `timing`, in milliseconds, and `elapsed_ms` on each routine row. A routine the pass reports without evaluating has `0`.
 
