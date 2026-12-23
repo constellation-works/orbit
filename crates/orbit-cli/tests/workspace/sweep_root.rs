@@ -128,7 +128,17 @@ fn sweep_alias_and_clock_tick_have_identical_json_output() {
         None,
     );
 
-    assert_eq!(sweep, tick);
+    assert_eq!(without_durations(sweep), without_durations(tick));
+}
+
+/// The report without the two fields that measure the run itself.
+fn without_durations(mut report: Value) -> Value {
+    let document = report.as_object_mut().expect("report object");
+    assert!(document.remove("timing").is_some(), "a pass is timed");
+    for row in document["reports"].as_array_mut().expect("reports") {
+        row.as_object_mut().expect("row").remove("elapsed_ms");
+    }
+    report
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -189,7 +199,7 @@ fn same_path_legacy_unit_ticks_and_warns_to_repair() {
             String::from_utf8_lossy(&tick_output.stdout)
         )
     });
-    assert_eq!(legacy_json, tick_json);
+    assert_eq!(without_durations(legacy_json), without_durations(tick_json));
     let tick_stderr = String::from_utf8_lossy(&tick_output.stderr);
     assert!(
         tick_stderr.contains("orbit sweep")

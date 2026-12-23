@@ -204,6 +204,12 @@ fn emit_human(doc: Value, view: View, sink: &OutputSink) -> Result<(), OrbitErro
     }
 }
 
+/// Write the one line a failed command still owes on stdout, having no payload
+/// to render. A closed stdout is ignored, so the command's own error stands.
+pub fn emit_failure_line(line: &str) {
+    let _ = writeln!(std::io::stdout(), "{line}");
+}
+
 /// A failed write to stdout, other than the broken pipe `output::common::pipe`
 /// already turns into a silent exit.
 fn write_error(error: std::io::Error) -> OrbitError {

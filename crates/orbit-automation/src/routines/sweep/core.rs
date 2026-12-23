@@ -11,6 +11,7 @@ use super::fire::{FireRequest, fire, sync_unresolved_fires};
 use super::missed_slots::{SkipWindow, missed_skip_report, record_missed_slots};
 use super::report::{action, failure_report, skipped};
 use super::retry::{next_retry_attempt, retry_candidate, retryable_failure};
+use super::timing::{PassTimer, SweepStep, millis};
 use crate::routines::breaker::{BreakerGate, breaker_gate};
 use crate::routines::due::{
     DueDecision, due_decision_with_grace, natural_slot_grace_for_cadence, parse_cron,
@@ -34,6 +35,28 @@ pub fn run_sweep_core(
     now_utc: DateTime<Utc>,
     deadline: Instant,
 ) -> Result<Vec<RoutineSweepReport>, OrbitError> {
+    run_sweep_core_timed(
+        store,
+        collection,
+        dispatch,
+        options,
+        now_utc,
+        deadline,
+        &mut PassTimer::start(),
+    )
+}
+
+/// [`run_sweep_core`], timing the settling of open fires and each routine
+/// into `timer` and each row's `elapsed_ms`.
+pub fn run_sweep_core_timed(
+    store: &orbit_store::Store,
+    collection: &RoutineCollection,
+    dispatch: &dyn RoutineDispatch,
+    options: SweepOptions,
+    now_utc: DateTime<Utc>,
+    deadline: Instant,
+    timer: &mut PassTimer,
+) -> Result<Vec<RoutineSweepReport>, OrbitError> {
     let routines_by_name: BTreeMap<String, &LoadedRoutine> = collection
         .routines
         .iter()
@@ -43,48 +66,53 @@ pub fn run_sweep_core(
     let sync_errors = if options.dry_run {
         BTreeMap::new()
     } else {
-        sync_unresolved_fires(store, &routines_by_name, dispatch, now_utc, deadline)?
+        sync_unresolved_fires(store, &routines_by_name, dispatch, now_utc, deadline, timer)?
     };
 
-    let pauses = store.read()?.routine().pauses()?;
-    let breakers = store.read()?.routine().breakers()?;
+    let (pauses, breakers) = {
+        let _step = timer.step(SweepStep::Routines, None);
+        let pauses = store.read()?.routine().pauses()?;
+        let breakers = store.read()?.routine().breakers()?;
+        (pauses, breakers)
+    };
 
     let mut reports = Vec::new();
     for routine in &collection.routines {
-        if Instant::now() >= deadline {
-            reports.push(skipped(routine, "tick_deadline"));
-            continue;
-        }
-        if duplicate_ownership_skipped(&collection.routines, routine) {
-            reports.push(skipped(routine, "duplicate_routine_ownership"));
-            continue;
-        }
-        if let Some(reason) = sync_errors.get(&routine.definition.name) {
-            reports.push(failure_report(routine, reason.clone()));
-            continue;
-        }
-        // [ORB-25103] An open circuit breaker holds every trigger kind,
-        // before any evaluation or retry, except for its one trial pass.
-        let gate = breaker_gate(
-            store,
-            &breakers,
-            routine,
-            dispatch,
-            options.dry_run,
-            now_utc,
-        );
-        let report = match gate {
-            Ok(BreakerGate::Skip(reason)) => skipped(routine, &reason),
-            Ok(BreakerGate::Proceed) => {
-                sweep_routine(store, routine, dispatch, &pauses, options, now_utc)
-                    .unwrap_or_else(|error| failure_report(routine, error.to_string()))
+        let started = Instant::now();
+        let mut report = {
+            let _step = timer.step(SweepStep::Routines, Some(&routine.source_workspace));
+            if Instant::now() >= deadline {
+                skipped(routine, "tick_deadline")
+            } else if duplicate_ownership_skipped(&collection.routines, routine) {
+                skipped(routine, "duplicate_routine_ownership")
+            } else if let Some(reason) = sync_errors.get(&routine.definition.name) {
+                failure_report(routine, reason.clone())
+            } else {
+                // [ORB-25103] An open circuit breaker holds every trigger kind,
+                // before any evaluation or retry, except for its one trial pass.
+                let gate = breaker_gate(
+                    store,
+                    &breakers,
+                    routine,
+                    dispatch,
+                    options.dry_run,
+                    now_utc,
+                );
+                match gate {
+                    Ok(BreakerGate::Skip(reason)) => skipped(routine, &reason),
+                    Ok(BreakerGate::Proceed) => {
+                        sweep_routine(store, routine, dispatch, &pauses, options, now_utc)
+                            .unwrap_or_else(|error| failure_report(routine, error.to_string()))
+                    }
+                    Ok(BreakerGate::BypassFire) => {
+                        bypass_fire(store, routine, dispatch, &pauses, options, now_utc)
+                            .unwrap_or_else(|error| failure_report(routine, error.to_string()))
+                    }
+                    Err(error) => failure_report(routine, error.to_string()),
+                }
             }
-            Ok(BreakerGate::BypassFire) => {
-                bypass_fire(store, routine, dispatch, &pauses, options, now_utc)
-                    .unwrap_or_else(|error| failure_report(routine, error.to_string()))
-            }
-            Err(error) => failure_report(routine, error.to_string()),
         };
+        report.elapsed_ms = millis(started.elapsed());
         reports.push(report);
     }
 

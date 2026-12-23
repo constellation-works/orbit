@@ -133,6 +133,72 @@ fn removed_checkout_validation_preserves_each_command_persistence_policy() {
     assert_eq!(persisted["workspaces"][0]["status"], "invalid");
 }
 
+#[test]
+fn clock_tick_reports_where_the_pass_spent_its_time() {
+    if crate::isolated_test::run_in_child(
+        "routine_root::clock_tick_reports_where_the_pass_spent_its_time",
+    ) {
+        return;
+    }
+    let fixture = Fixture::initialized();
+    let root = fixture.root.to_str().expect("root path");
+    let tick = |args: &[&str]| {
+        let mut command = cargo_bin_cmd!("orbit");
+        test_env::clear_inherited_authority(|name| {
+            command.env_remove(name);
+        });
+        command
+            .current_dir(&fixture.repo)
+            .env("HOME", &fixture.home)
+            .env("USERPROFILE", &fixture.home)
+            .args(["--root", root, "clock", "tick"])
+            .args(args)
+            .output()
+            .expect("run clock tick")
+    };
+    let timing_lines = |stdout: &[u8]| {
+        String::from_utf8_lossy(stdout)
+            .lines()
+            .filter(|line| line.starts_with("clock tick timing: "))
+            .count()
+    };
+
+    let plain = tick(&[]);
+    assert!(plain.status.success(), "{plain:?}");
+    assert_eq!(timing_lines(&plain.stdout), 1, "{plain:?}");
+
+    let machine = tick(&["--json"]);
+    assert!(machine.status.success(), "{machine:?}");
+    let document: Value = serde_json::from_slice(&machine.stdout).expect("one JSON document");
+    for field in ["wall_ms", "cpu_ms", "lock_wait_ms", "lock_records_ms"] {
+        assert!(document["timing"][field].is_u64(), "{field}: {document}");
+    }
+    assert_eq!(document["timing"]["deferred_workspaces"], 0, "{document}");
+    assert_eq!(
+        document["timing"]["slowest_workspace"]["workspace"], "routine-root",
+        "{document}"
+    );
+    assert!(document["timing"]["steps"].is_array(), "{document}");
+    let routines: Vec<&Value> = document["reports"]
+        .as_array()
+        .expect("reports")
+        .iter()
+        .filter(|row| row["kind"] == "routine")
+        .collect();
+    assert!(!routines.is_empty(), "{document}");
+    assert!(
+        routines.iter().all(|row| row["elapsed_ms"].is_u64()),
+        "{document}"
+    );
+
+    // A pass that fails once it has begun still says where its time went.
+    orbit_common::fs::io::atomic_write_text(&fixture.root.join("clock.toml"), "not toml [")
+        .expect("break clock settings");
+    let failed = tick(&[]);
+    assert!(!failed.status.success(), "{failed:?}");
+    assert_eq!(timing_lines(&failed.stdout), 1, "{failed:?}");
+}
+
 fn routine_list_preserves_unchanged_registry_modification_time() {
     let fixture = Fixture::initialized();
     let root_arg = fixture.root.to_string_lossy().into_owned();
