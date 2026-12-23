@@ -286,6 +286,6 @@ The rule forbids carrying anything a destination *said* from one call to the nex
 - [ORB-21263] — MCP roles and the toolset split
 - [ORB-24377] — routed calls reuse an idle SSH MCP session per destination
 - [ORB-24631] — re-land of that pool with reuse health checks and per-destination parking
-- [ORB-23279] — introduced the core and operator tool profiles for `orbit mcp serve`, the pre-role surface
+- [ORB-23279] — narrowed/replaced the 12-toolset pre-role default surface with the core and operator tool profiles for `orbit mcp serve`
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
