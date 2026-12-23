@@ -352,9 +352,30 @@ orbit run logs "$CHILD_RUN_ID"
 orbit task show "$TASK_ID" --fields status,job_run_id,comments
 ```
 
-A submitted run is not a delivered task; check the task itself. For a run that
-excluded backlog tasks, `orbit run show` lists each one with its reason and any
-recorded remedy.
+A submitted run is not a delivered task; check the task itself.
+
+If a run excludes backlog tasks, `orbit run show "$AUTO_RUN_ID"` lists them under
+`Excluded backlog tasks (N)`. The output has this shape:
+
+```text
+Excluded backlog tasks (1):
+Excluded task <task-id>: <reason> crew=<crew> blocked-by=<task-id>
+  detail: <remedy>
+```
+
+Each entry names:
+
+- the reason code, then the task's crew (`crew=`) and the tasks that block it
+  (`blocked-by=`), when either applies. `blocked-by` names the tasks whose file
+  locks overlap the files the task needs.
+- the remedy the run recorded, on a `detail:` line. When the run recorded none,
+  the line reads `current state: orbit run readiness <task-id> --json` instead.
+
+The list is what the run recorded when it excluded each task, and it does not
+change afterwards. `orbit run readiness` reports current state instead: a
+read-only snapshot of what a window would start now and why the rest would wait.
+Read the recorded remedy for why this run skipped the task, and check readiness
+before you act on it.
 
 ### Repair blocked pull requests
 
