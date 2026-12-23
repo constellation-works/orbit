@@ -2,7 +2,7 @@
 title: Script Steps — Design
 owner: claude
 created_date: 2026-10-27
-updated_date: 2026-12-04
+updated_date: 2026-12-23
 last_validated: 2026-11-21
 status: Draft
 feature: script-steps
@@ -47,7 +47,7 @@ inline command text: its manifest has no text field, and a routine target names 
 `local_shell` stays supported, and this design neither removes nor rejects it. The table
 compares the two routes for one script.
 
-| | `local_shell` (existing) | Script step (proposed) |
+| | `local_shell` (existing) | Script step |
 |---|---|---|
 | Program | `command` + `args`, or `shell` + inline `script`, in the activity config; or the selected executor definition's `command` when the activity names none | A manifest and an entry file, with no inline text (§1) |
 | Authority | The activity YAML, or the executor definition it selects, that names the program; no digest and no operator check | An operator grant, host-local, bound to the manifest and entry digest (§2) |
@@ -235,7 +235,12 @@ whatever can write `orbit.db` has no matching witness.
    the bytes in the workspace catalog (the primary checkout). A step that ran in a
    worktree whose bytes differ from the catalog's is refused as superseded until
    those bytes land. Phase 4 adds no tool to raise a `script_grant` request by hand;
-   the orbit-office proposal flow in §9.1 still needs one.
+   the orbit-office proposal flow in §9.1 still needs one. A `script` operator act
+   ([ORB-34929]) is a separate request: it asks to run a saved script once, and on
+   a script with no current grant its "Grant and run" option writes the grant
+   through the same function
+   ([operator acts §4.1](../operator-act/2_design.md)). It does not raise a
+   `script_grant` request.
 
 `orbit.script.grant` and `orbit.script.revoke` are governed operations whose catalog
 rows have no Agent capability, so `classify_agent_tool_grant` makes them operator-only.
@@ -1108,6 +1113,7 @@ A script that rewrites itself during a run changes nothing for that run (§2,
 - [ORB-21297] — phase 3 part (Linux): declared `files.inputs` bound read-only at `in/<as>` and recorded with their SHA-256, and the `attach_script_files` action.
 - [ORB-21298] — phase 3 part (macOS): the `macos-sandbox-script-v1` profile, `RLIMIT_CPU` and `RLIMIT_NOFILE` on both platforms, grant-time and pre-spawn root probes with TCC reporting, nested-sandbox refusal, `strict` refusing on macOS, and the doctor `script-sandbox` row.
 - [ORB-21301] — phase 5 (Linux): `network: https` and `any` grants, `env_pass`, and redaction of passed values.
+- [ORB-34929] — added `script` operator acts, which run a saved script once and can grant it on the same press.
 - [ORB-26739] — per-grant script scope ceilings (`--memory-max`, `--tasks-max`, `--cpu-quota`), capped at the machine's `machine.worker_*` values.
 - [ORB-00374] — removed the v2 `shell` activity instead of sandboxing it; this doc takes its retrofit alternative.
 - [ORB-00363] — found that the shell allowlist came from the YAML it guarded.
