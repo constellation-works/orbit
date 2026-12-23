@@ -121,26 +121,26 @@ fn native_sampler_observes_the_host_and_missing_directory_filesystem() {
     assert_eq!(probe.sample(&paths).sampled_at, sample.sampled_at);
     #[cfg(target_os = "macos")]
     {
-        // The first Mach observation establishes the tick baseline. Expiring
-        // the cache on the injected clock takes a fresh sample; Mach's own
-        // baseline window, not a test sleep, supplies a usable CPU delta.
-        offset_ms.store(
-            u64::try_from(
-                (orbit_core::runtime::host_resource::RESOURCE_CACHE_TTL
-                    + std::time::Duration::from_millis(1))
-                .as_millis(),
-            )
-            .unwrap(),
-            Ordering::SeqCst,
-        );
-        let fresh = probe.sample(&paths);
-        assert!(fresh.sampled_at > sample.sampled_at);
-        assert!(
-            fresh
-                .cpu_percent
-                .is_some_and(|value| (0.0..=100.0).contains(&value)),
-            "native Mach tick deltas must report aggregate host CPU after warmup"
-        );
+        // The first Mach observation establishes the tick baseline, and each
+        // expiry of the cache on the injected clock takes a fresh one. Two
+        // observations closer together than the kernel advances its counters
+        // read the same ticks and rightly report no CPU, so wait for a value.
+        let renewal_ms = u64::try_from(
+            (orbit_core::runtime::host_resource::RESOURCE_CACHE_TTL
+                + std::time::Duration::from_millis(1))
+            .as_millis(),
+        )
+        .unwrap();
+        orbit_common::test_env::wait_until("aggregate host CPU from Mach tick deltas", || {
+            offset_ms.fetch_add(renewal_ms, Ordering::SeqCst);
+            let fresh = probe.sample(&paths);
+            assert!(fresh.sampled_at > sample.sampled_at);
+            let Some(percent) = fresh.cpu_percent else {
+                return false;
+            };
+            assert!((0.0..=100.0).contains(&percent), "{percent}");
+            true
+        });
     }
 }
 
