@@ -441,6 +441,11 @@ fn task_update_shares_complexity_hold_force_and_tool_only_rules() {
         ],
     );
     assert_eq!(reopened["status"], "backlog", "{reopened}");
+    // This host's OS is its implicit label; a fixed `linux` label is
+    // unservable on a macOS host, so require the label this host serves.
+    let host_label = orbit_types::task::HostOs::current()
+        .expect("supported test host")
+        .as_str();
     let sourced = json(
         &fixture,
         &[
@@ -451,7 +456,7 @@ fn task_update_shares_complexity_hold_force_and_tool_only_rules() {
             &serde_json::json!({
                 "id": id,
                 "source_task_id": "TST-1",
-                "requires_labels": ["linux"],
+                "requires_labels": [host_label],
             })
             .to_string(),
             "--json",
@@ -460,7 +465,7 @@ fn task_update_shares_complexity_hold_force_and_tool_only_rules() {
     assert_eq!(sourced["source_task_id"], "TST-1", "{sourced}");
     assert_eq!(
         sourced["requires_labels"],
-        serde_json::json!(["linux"]),
+        serde_json::json!([host_label]),
         "{sourced}"
     );
 }
