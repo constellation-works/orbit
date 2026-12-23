@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Output, Stdio};
 use std::sync::mpsc::{Receiver, channel};
@@ -1607,6 +1608,108 @@ fn routed_status_notes_use_owner_validation() {
     }
 }
 
+/// An enabled plugin whose one verb answers with the install it ran on and the
+/// label it was given.
+fn enable_probe_plugin(routed: &Routed, install: &Install, host: &str) {
+    let source = routed.fleet.temp.path().join(format!("probe-{host}"));
+    let root = source.join(".orbit-plugin");
+    fs::create_dir_all(root.join("bin")).expect("plugin source");
+    let backend = root.join("bin/backend.sh");
+    let script = format!(
+        r#"#!/bin/sh
+label=$(sed -n 's/.*"label": *"\([^"]*\)".*/\1/p')
+printf '{{"ok":true,"output":{{"host":"{host}","label":"%s"}}}}\n' "$label"
+"#
+    );
+    fs::write(&backend, script).expect("plugin backend");
+    fs::set_permissions(&backend, fs::Permissions::from_mode(0o755)).expect("chmod backend");
+    let manifest = "schemaVersion: 2
+kind: Plugin
+metadata: { name: probe, version: 0.1.0, description: Host routing probe. }
+spec:
+  backend: { type: exec, command: bin/backend.sh }
+  tools:
+    - name: status
+      description: Report the answering host.
+      execution_kind: read_only
+      mcp_scope: workspace
+      input_schema:
+        type: object
+        properties:
+          label: { type: string }
+";
+    fs::write(root.join("plugin.yaml"), manifest).expect("plugin manifest");
+    let mut args = cmd!("plugin add", source.display());
+    args.push("--enable".to_string());
+    let repo = install.repo();
+    let cwd = if install.home == routed.fleet.local.home {
+        &routed.fleet.local_repo
+    } else {
+        &repo
+    };
+    let mut command = routed.fleet.orbit_in(&install.home, cwd, &strs(&args));
+    expect_ok(command.output().expect("spawn orbit"), &strs(&args));
+}
+
+/// A plugin's derived verb is a spelling of `orbit tool run`, so a registered
+/// remote selector takes it to the same host for the same answer.
+fn a_plugin_verb_routes_like_the_raw_tool_call() {
+    let routed = Routed::new();
+    enable_probe_plugin(&routed, &routed.fleet.local, "local");
+    enable_probe_plugin(&routed, &routed.bravo, "bravo");
+    let selector = routed.bravo_selector();
+    let input = json!({ "workspace": selector, "label": "x" });
+    let raw_args = cmd!("tool run probe.status --input", input);
+    routed.take_remote_argv();
+    let raw = routed.json_with(&raw_args, OPERATOR);
+    assert_eq!(raw["host"], "bravo", "{raw}");
+    assert_eq!(raw["label"], "x", "{raw}");
+    assert!(!routed.take_remote_argv().is_empty(), "raw call is routed");
+
+    for args in [
+        cmd!("--workspace {selector} probe status --label x"),
+        cmd!("probe status --workspace {selector} --label x"),
+        cmd!("probe status --input", input),
+    ] {
+        let derived = routed.json_with(&args, OPERATOR);
+        assert_eq!(derived, raw, "{args:?}");
+        assert!(!routed.take_remote_argv().is_empty(), "{args:?} is routed");
+    }
+
+    // `--explain` only spells the call, and local selectors stay here.
+    let explained = routed.json_with(
+        &cmd!("probe status --workspace {selector} --label x --explain --format json"),
+        OPERATOR,
+    );
+    assert_eq!(explained["tool"], "probe.status", "{explained}");
+    routed.assert_nothing_dialed("--explain delivers nothing");
+    let local = format!("{}/", routed.fleet.local.machine_id);
+    let shown = routed.json(&cmd!("workspace list --json"));
+    let local_id = shown
+        .as_array()
+        .and_then(|list| list.iter().find(|ws| ws["name"] == "local-ws"))
+        .and_then(|ws| ws["id"].as_str())
+        .unwrap_or_else(|| panic!("local-ws is listed: {shown}"));
+    for args in [
+        cmd!("probe status --label x"),
+        cmd!("probe status --workspace local-ws --label x"),
+        cmd!("probe status --workspace {local}{local_id} --label x"),
+    ] {
+        let answer = routed.json_with(&args, OPERATOR);
+        assert_eq!(answer["host"], "local", "{args:?}: {answer}");
+        routed.assert_nothing_dialed("a local call stays local");
+    }
+
+    let dry_run = cmd!("probe status --workspace {selector} --dry-run --json");
+    let message = error_json(&routed.run(&dry_run, OPERATOR), &strs(&dry_run));
+    has(
+        &message.to_string(),
+        "--dry-run checks this host's tool admission",
+        "a remote dry run is refused as the raw spelling is",
+    );
+    routed.assert_nothing_dialed("a refused dry run delivers nothing");
+}
+
 #[test]
 fn host_routing_contracts_0() {
     contract_wrapper!(
@@ -1642,6 +1745,7 @@ fn host_routing_contracts_2() {
         routed_artifact_export_writes_the_same_bytes_as_the_holders_export,
         routed_tool_run_carries_the_declared_model_to_the_owner,
         host_flag_forwards_retired_workspace_names_with_a_warning,
+        a_plugin_verb_routes_like_the_raw_tool_call,
     );
 }
 

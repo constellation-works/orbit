@@ -946,7 +946,7 @@ recorded allowlist and session ceiling, and the host runs and audits them (below
 A `hm_*/ws_*` selector is decided by the host it names:
 
 - This machine's own ID names a local workspace, subject to the same checkout preflight.
-- For `orbit tool run`, a host registered with `orbit host add` is refused before any SSH attempt with `policy_denied`. The error names the selector and explains that cross-host callbacks are not supported from confined plugins. A `WARN` on stderr records the plugin, tool, selector and refusal. This is a preflight refusal, before the runtime’s persistent CLI audit guard opens. Local callbacks still use the recorded allowlist and session ceiling.
+- For `orbit tool run` and a plugin's `orbit <ns> <verb>`, a host registered with `orbit host add` is refused before any SSH attempt with `policy_denied`. The error names the selector and explains that cross-host callbacks are not supported from confined plugins. A `WARN` on stderr records the plugin, tool, selector and refusal. This is a preflight refusal, before the runtime’s persistent CLI audit guard opens. Local callbacks still use the recorded allowlist and session ceiling.
 - A host this machine does not list is refused before the selected workspace is opened, with `invalid_input` naming the host.
 
 For ordinary clients, MCP `tools/call` takes the same selectors. A host-qualified selector there goes through the MCP server's federated router, which refuses a machine it does not list with `unknown_selector` before contacting any destination, a host that does not answer with `unreachable_destination`, a host that answers without the workspace with `stale_route`, and an ambiguous workspace name with `unknown_selector`. (`unknown_host` belongs to the distinct explicit host-resolution entry point `host_workspace_selector`, not to `tools/call` selector routing.)
@@ -1431,6 +1431,9 @@ removed. A typed task field would do the same job as the tag but change the pers
 - `--input '<json>'` and `--input-file` are always accepted and win. The group declares the
   same `CommandOperation` and dispatches through the same `ToolRunArgs` as `orbit tool run`, so
   both spellings are one audited operation. `--dry-run` is accepted.
+- A workspace selector naming a registered remote host delivers the call there, as
+  `orbit tool run` does, including the refusal of a remote `--dry-run`. The group still comes
+  from this host's enabled plugins; `--explain` stays local.
 - Only a host-enabled plugin contributes a group. There is no passthrough: an unknown
   `orbit <word>`, including a host-disabled plugin's namespace, is clap's unknown-subcommand
   error. A plugin switched off in the current workspace keeps its group, and a call refuses

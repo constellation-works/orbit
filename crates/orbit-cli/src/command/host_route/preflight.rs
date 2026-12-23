@@ -520,13 +520,10 @@ fn deliver_notice_aggregate(
     })))
 }
 
-/// A non-id call (`orbit tool run` of any tool) whose selector names a
-/// registered remote host goes there too, as the raw token does.
+/// A non-id tool call (`orbit tool run`, or a plugin verb) whose selector
+/// names a registered remote host goes there too, as the raw token does.
 fn deliver_by_selector(cli: &Cli, global_root: &Path, env: &Env) -> Result<Preflight, OrbitError> {
-    let Commands::Tool(tool) = &cli.command else {
-        return Ok(Preflight::Local);
-    };
-    let ToolSubcommand::Run(args) = &tool.command else {
+    let Some(args) = tool_call(&cli.command) else {
         return Ok(Preflight::Local);
     };
     // A workspace-less notice list aggregates every owner, as the CLI verb
@@ -667,7 +664,7 @@ fn routed_task_id(command: &Commands) -> Result<Option<String>, OrbitError> {
 /// The tool call this command dispatches: `orbit tool run`, or a plugin verb
 /// with usable input. A plugin verb that only explains itself, or cannot use
 /// its input, reports that locally.
-fn tool_call(command: &Commands) -> Option<&tool::ToolRunArgs> {
+pub(super) fn tool_call(command: &Commands) -> Option<&tool::ToolRunArgs> {
     match command {
         Commands::Tool(tool) => match &tool.command {
             ToolSubcommand::Run(args) => Some(args),
