@@ -27,6 +27,20 @@ def verdict(task_id, **fields):
     }
 
 
+def backticked_tags_after_tagged(line):
+    """Mirror guide_trigger_tags: backticked tags after "tagged", joined by or, and or commas."""
+    tags = []
+    for match in re.finditer(r"\btagged\b", line, re.IGNORECASE):
+        for word in line[match.end():].split():
+            word = word.rstrip(",.;")
+            if word.lower() in {"or", "and"}:
+                continue
+            if not re.fullmatch(r"`[^`]+`", word):
+                break
+            tags.append(word.strip("`").lower())
+    return tags
+
+
 class OriginFixtures(unittest.TestCase):
     def setUp(self):
         self.cases, self.exclusions = load_cases()
@@ -35,6 +49,24 @@ class OriginFixtures(unittest.TestCase):
         spec = ROOT / "docs/design/task-pilot/specs/instruction-core.md"
         origins = set(re.findall(r"ORB-\d+|#\d{4,}|5cdbd62a0", spec.read_text(encoding="utf-8")))
         self.assertEqual(origins - {"ORB-33786"}, self.cases.keys() | self.exclusions.keys())
+
+    def test_codeql_guide_rules_backtick_the_trigger_tag(self):
+        # task_pilot.yaml and admit_guide_gate read only backticked tags after "tagged".
+        checked = []
+        for origin, case in self.cases.items():
+            for path, text in case["tree"].items():
+                if Path(path).name not in {"AGENTS.md", "CLAUDE.md"}:
+                    continue
+                for line in text.splitlines():
+                    if "CodeQL" not in line or not re.search(r"\btagged\b", line, re.IGNORECASE):
+                        continue
+                    checked.append(origin)
+                    with self.subTest(origin=origin, line=line):
+                        triggers = backticked_tags_after_tagged(line)
+                        self.assertTrue(triggers, "CodeQL trigger tag must be backticked after tagged")
+                        tags = {tag.lower() for tag in case["task"].get("tags", [])}
+                        self.assertLessEqual(tags, set(triggers))
+        self.assertTrue(checked, "expected CodeQL guide-rule fixtures")
 
     def test_case_trees_are_pinnable_and_a_repeat_reuses_identical_source(self):
         scratch = ROOT / ".orbit/tmp"
