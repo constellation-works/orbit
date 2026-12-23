@@ -357,6 +357,112 @@ fn reports_under_their_own_generation_leave_pending_migrations_in_place() {
     assert_eq!(ledger(), pending, "the report migrated the registry");
 }
 
+#[test]
+fn run_reads_with_no_reconcile_leave_pending_migrations_in_place() {
+    let workspace = Workspace::new();
+    workspace.task_with_artifact();
+    let run_id = workspace.insert_running_run();
+    let run_id = run_id.as_str();
+    let reads: [&[&str]; 6] = [
+        &["run", "history", "--no-reconcile"],
+        &["--workspace", "access", "run", "history", "--no-reconcile"],
+        &["run", "show", run_id, "--no-reconcile"],
+        &["run", "logs", run_id, "--no-reconcile"],
+        &["run", "events", run_id, "--no-reconcile"],
+        &["run", "settlements", "--no-reconcile"],
+    ];
+    // Every read succeeds; `pending` names the migration it must warn about
+    // and leave in `ledger`.
+    let check = |pending: Option<&str>, ledger: &dyn Fn() -> String| {
+        let before = ledger();
+        for args in reads {
+            let output = workspace.output(&workspace.repo, args);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "orbit {args:?}: {stderr}");
+            match pending {
+                Some(subject) => assert!(
+                    stderr.contains(&format!("{subject} migration is pending"))
+                        && stderr.contains("orbit migrate --confirm"),
+                    "orbit {args:?}: {stderr}"
+                ),
+                None => assert!(
+                    !stderr.contains("migration is pending"),
+                    "orbit {args:?}: {stderr}"
+                ),
+            }
+            assert_eq!(ledger(), before, "orbit {args:?} applied a migration");
+        }
+    };
+
+    let marker = workspace.repo.join(".orbit/state/layout.version");
+    let layout = || fs::read_to_string(&marker).expect("layout marker");
+    check(None, &layout);
+    let current = layout();
+    fs::write(&marker, "0\n").expect("make the layout upgrade pending");
+    check(Some("workspace layout"), &layout);
+    fs::write(&marker, current).expect("restore the layout marker");
+
+    for (subject, path) in [
+        ("task registry", "tasks/index.sqlite"),
+        ("host store", "orbit.db"),
+    ] {
+        let database = rusqlite::Connection::open(workspace.global_root().join(path))
+            .expect("open the ledger database");
+        let newest: (String, String, String) = database
+            .query_row(
+                "SELECT key, value, updated_at FROM schema_meta \
+                 WHERE key LIKE 'migration.v%' ORDER BY key DESC LIMIT 1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .expect("newest ledger row");
+        database
+            .execute("DELETE FROM schema_meta WHERE key = ?1", [&newest.0])
+            .expect("make a migration pending");
+        check(Some(subject), &|| {
+            database
+                .query_row(
+                    "SELECT group_concat(key) FROM schema_meta WHERE key LIKE 'migration.v%'",
+                    [],
+                    |row| row.get(0),
+                )
+                .expect("migration ledger")
+        });
+        // Put the row back so the next ledger is the only one pending.
+        database
+            .execute(
+                "INSERT INTO schema_meta(key, value, updated_at) VALUES (?1, ?2, ?3)",
+                [&newest.0, &newest.1, &newest.2],
+            )
+            .expect("restore the ledger row");
+    }
+
+    // A much older host store lacks tables these reads need: each fails, and
+    // its one error object names the setup step.
+    let database = rusqlite::Connection::open(workspace.global_root().join("orbit.db"))
+        .expect("open the host store");
+    database
+        .execute_batch(
+            "DROP TABLE job_run_steps; DROP TABLE task_coordination_rows; \
+             DELETE FROM schema_meta WHERE key = (SELECT max(key) FROM schema_meta \
+             WHERE key LIKE 'migration.v%');",
+        )
+        .expect("leave the host store owing tables");
+    for args in reads {
+        let output = workspace.output(&workspace.repo, &[args, &["--json"]].concat());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "orbit {args:?}: {stderr}");
+        let error: Value = serde_json::from_slice(&output.stderr)
+            .unwrap_or_else(|failure| panic!("orbit {args:?}: {failure}: {stderr}"));
+        assert!(
+            error["error"]
+                .as_str()
+                .is_some_and(|message| message.contains("orbit migrate --confirm")),
+            "orbit {args:?}: {stderr}"
+        );
+    }
+}
+
 /// The state an older binary leaves: the authority still records its image, and
 /// the task registry stands at the ledger version it shipped. Whichever command
 /// comes first after the upgrade works, and the one a report names migrates.

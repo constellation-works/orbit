@@ -8,7 +8,7 @@ tags: [operations, upgrades, migrations]
 paths: ["crates/orbit-store/src/migrate/layout/**", "crates/orbit-store/src/driver/sqlite/host/**", "crates/orbit-common/src/storage/compatibility.rs"]
 related_features: [orbit-core]
 related_artifacts: [ORB-10014, ORB-11280, ORB-11344, ORB-11695, ORB-11753, ORB-12013, ORB-12434, ORB-13631, ORB-14320, ORB-20262, ORB-20272, ORB-20980, ORB-24410, ORB-24411]
-last_validated: 2026-12-21
+last_validated: 2026-12-22
 created_date: 2026-12-10
 ---
 
@@ -208,7 +208,7 @@ A missing `.orbit/state/layout.version` marker means a pre-versioning workspace,
 
 Opening a runtime therefore applies pending entries in both the workspace layout and store schema ledgers. The `orbit migrate` inspection path avoids opening the runtime so it can report pending entries before `--confirm` applies them.
 
-Reporting commands are the other exception: `orbit config show|get|keys|path`, `orbit job list|show`, `orbit tool list|show|doctor`, `orbit audit list|show|export|stats`, `orbit log tail`, `orbit run trace`, `orbit task export`, `orbit task locks contention`, `orbit task publication status|inspect` and `orbit workspace source-remote|publication show`. While a layout, task-registry or store-schema migration is pending they apply none of it and report from the state as it is, and a report that succeeds prints a warning naming the command that does. A report that cannot read that state fails and names the same setup step in its error; in a machine mode that error object is all it writes to stderr. This includes a pre-versioning workspace: one with no layout marker that already holds state, such as run records, including state in the directories older binaries used (for example `.orbit/audit/`). A root that `orbit workspace init` prepared but nothing has used yet has no migration pending, so the first report stamps its layout without a warning.
+Reporting commands are the other exception: `orbit config show|get|keys|path`, `orbit job list|show`, `orbit tool list|show|doctor`, `orbit audit list|show|export|stats`, `orbit log tail`, `orbit run trace`, `orbit run history|show|logs|events|settlements` with `--no-reconcile`, `orbit task export`, `orbit task locks contention`, `orbit task publication status|inspect` and `orbit workspace source-remote|publication show`. While a layout, task-registry or store-schema migration is pending they apply none of it and report from the state as it is, and a report that succeeds prints a warning naming the command that does. A report that cannot read that state fails and names the same setup step in its error; in a machine mode that error object is all it writes to stderr. This includes a pre-versioning workspace: one with no layout marker that already holds state, such as run records, including state in the directories older binaries used (for example `.orbit/audit/`). A root that `orbit workspace init` prepared but nothing has used yet has no migration pending, so the first report stamps its layout without a warning.
 
 Each ledger also carries a compatibility record written by the binary that applied the last migration: `.orbit/state/layout.compat` for layout, and the `migration.compat` row in `schema_meta` for SQLite databases. That record lets an older binary decide whether it may read a newer workspace; see [Run an older binary against a newer workspace](./RB-49-older-binary-newer-workspace.md#run-an-older-binary-against-a-newer-workspace).
 

@@ -294,32 +294,25 @@ impl Commands {
                         "history",
                         Some("job_run"),
                         args.job_id.as_deref(),
-                        RuntimeNeed::ReadOnly,
+                        observation_runtime_need(args.no_reconcile, RuntimeNeed::ReadOnly),
                     ),
                     RunSubcommand::Show(args) => (
                         "show",
                         Some("job_run"),
                         args.run_id.as_deref(),
-                        RuntimeNeed::ReadOnly,
+                        observation_runtime_need(args.no_reconcile, RuntimeNeed::ReadOnly),
                     ),
-                    // A followed observation opens as a report, like `log
-                    // tail`: only that open carries a pending-migration
-                    // warning for the stream's ready callback to release.
                     RunSubcommand::Logs(args) => (
                         "logs",
                         Some("job_run"),
                         args.run_id.as_deref(),
-                        if args.no_reconcile && args.follow {
-                            RuntimeNeed::Report
-                        } else {
-                            observation_runtime_need(args.no_reconcile)
-                        },
+                        observation_runtime_need(args.no_reconcile, RuntimeNeed::Required),
                     ),
                     RunSubcommand::Events(args) => (
                         "events",
                         Some("job_run"),
                         args.run_id.as_deref(),
-                        observation_runtime_need(args.no_reconcile),
+                        observation_runtime_need(args.no_reconcile, RuntimeNeed::Required),
                     ),
                     RunSubcommand::Trace(args) => (
                         "trace",
@@ -331,7 +324,7 @@ impl Commands {
                         "settlements",
                         Some("execution_claim"),
                         None,
-                        observation_runtime_need(args.no_reconcile),
+                        observation_runtime_need(args.no_reconcile, RuntimeNeed::Required),
                     ),
                     RunSubcommand::SettlementsHydrate(_) => (
                         "settlements-hydrate",
