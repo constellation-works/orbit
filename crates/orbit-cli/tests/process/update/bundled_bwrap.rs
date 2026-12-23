@@ -6,7 +6,7 @@ use orbit_cmd::update::bundled_bwrap::{
     StagedBwrap, bundled_bwrap_asset_name, stage_bundled_bwrap,
 };
 
-use super::release_fixture::{Fixture, test_trusted_keys};
+use super::release_fixture::{Fixture, test_trusted_keys, version_entry};
 
 const VERSION: &str = "0.9.0";
 
@@ -56,6 +56,7 @@ fn unsigned_tampered_or_unlisted_binaries_are_refused() {
     unsigned.publish_assets(VERSION, &[(asset().as_str(), BINARY)], false);
     let error = stage(&unsigned).expect_err("an unsigned manifest is refused");
     assert!(error.contains("signature verification failed"), "{error}");
+    assert!(!error.contains("publishes no signed"), "{error}");
 
     let tampered = Fixture::new(VERSION);
     tampered.publish_assets(VERSION, &[(asset().as_str(), BINARY)], true);
@@ -66,6 +67,7 @@ fn unsigned_tampered_or_unlisted_binaries_are_refused() {
     .expect("tamper with the published binary");
     let error = stage(&tampered).expect_err("a mismatched binary is refused");
     assert!(error.contains("checksum verification failed"), "{error}");
+    assert!(!error.contains("publishes no signed"), "{error}");
 
     // A release published before Orbit shipped Bubblewrap lists no entry.
     let unlisted = Fixture::new(VERSION);
@@ -82,6 +84,20 @@ fn unsigned_tampered_or_unlisted_binaries_are_refused() {
     );
 }
 
+fn a_binary_from_another_release_is_refused() {
+    let twice = version_entry(VERSION).repeat(2);
+    for (listed, reason) in [
+        (version_entry("0.8.0"), "belongs to another release"),
+        (String::new(), "does not list orbit-version.txt"),
+        (twice, "lists `orbit-version.txt` more than once"),
+    ] {
+        let fixture = Fixture::new(VERSION);
+        fixture.publish_listed(VERSION, &listed, &[(asset().as_str(), BINARY)], true);
+        let error = stage(&fixture).expect_err("another release's binary is refused");
+        assert!(error.contains(reason), "{error}");
+    }
+}
+
 #[test]
 fn bundled_bwrap_contracts() {
     if crate::isolated_test::run_in_child("update::bundled_bwrap::bundled_bwrap_contracts") {
@@ -95,6 +111,10 @@ fn bundled_bwrap_contracts() {
         (
             "unsigned_tampered_or_unlisted_binaries_are_refused",
             unsigned_tampered_or_unlisted_binaries_are_refused as fn(),
+        ),
+        (
+            "a_binary_from_another_release_is_refused",
+            a_binary_from_another_release_is_refused as fn(),
         ),
     ] {
         tracing::info!(case = name, "CLI contract row");

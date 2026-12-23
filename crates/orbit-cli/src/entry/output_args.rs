@@ -30,7 +30,7 @@ fn format_arg() -> Arg {
         .long(FORMAT_ARG_ID)
         .value_name("MODE")
         .value_parser(clap::value_parser!(FormatArg))
-        .help("Output format (default: auto — a table on a terminal, plain text when piped)")
+        .help("Output format (default: auto)")
 }
 
 /// The global `--json` shorthand, preserving its historical pretty output.
@@ -46,7 +46,7 @@ fn header_arg() -> Arg {
     Arg::new(HEADER_ARG_ID)
         .long(HEADER_ARG_ID)
         .action(clap::ArgAction::SetTrue)
-        .help("Start plain output with a tab-separated header row (table output always has one)")
+        .help("Start plain output with a tab-separated header row (tables always have one)")
 }
 
 /// Whether this command already declares a `--format` of its own.

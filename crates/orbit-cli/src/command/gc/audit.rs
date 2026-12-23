@@ -20,11 +20,11 @@ use clap::Args;
                        orbit gc audit --older-than-days 30 --confirm --json"
 )]
 pub struct AuditGcArgs {
-    /// Delete what the plan lists; without this flag the command only reports
+    /// Delete what the plan lists; without it, only report
     #[arg(long, visible_alias = "apply")]
     pub confirm: bool,
 
-    /// Retention window in days, overriding `retention.audit_days` (default 60)
+    /// Days to keep, over `retention.audit_days` (default 60)
     #[arg(long, value_name = "DAYS")]
     pub older_than_days: Option<u32>,
 }

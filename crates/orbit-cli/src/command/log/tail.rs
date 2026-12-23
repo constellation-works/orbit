@@ -30,8 +30,7 @@ const MAX_RECORD_BYTES: usize = 1024 * 1024;
 
 #[derive(Args)]
 pub struct TailArgs {
-    /// Number of recent lines to print before exiting (or before tailing in
-    /// follow mode).
+    /// Recent lines to print, before tailing in follow mode
     #[arg(short = 'n', long, default_value_t = 50)]
     pub lines: usize,
 
@@ -39,12 +38,11 @@ pub struct TailArgs {
     #[arg(short = 'f', long)]
     pub follow: bool,
 
-    /// Filter by tracing target prefix (e.g. `--target orbit.policy`
-    /// matches `orbit.policy.deny`).
+    /// Tracing target prefix, e.g. `orbit.policy` matches `orbit.policy.deny`
     #[arg(long)]
     pub target: Option<String>,
 
-    /// Filter by minimum log level. `error > warn > info > debug > trace`.
+    /// Minimum log level
     #[arg(long)]
     pub level: Option<LevelFilter>,
 
@@ -57,9 +55,6 @@ pub struct TailArgs {
     pub(super) json_lines: bool,
 
     /// Override the JSONL path (default: `$ORBIT_LOG_PATH`, then the host log)
-    ///
-    /// The host log is `$HOME/.orbit/state/logs/orbit.jsonl`. Provided
-    /// primarily for tests.
     #[arg(long)]
     pub path: Option<PathBuf>,
 }

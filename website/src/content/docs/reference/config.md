@@ -295,6 +295,8 @@ These keys live only in the global file. The rules for them are in
 | `machine.web.trusted_logins` | **Advanced.** array&lt;string&gt; · **Default:** `[]`<br>Tailscale login names admitted through a trusted host; required when `machine.web.trusted_hosts` is set. |
 | `machine.web.public_url` | string · **Default:** Unset<br>Origin readers use to open this machine's dashboard links. See [Set the public dashboard address](/how-to/dashboard/access/#set-the-public-dashboard-address). |
 | `machine.worker_cpu_quota` | **Advanced.** integer · **Default:** `0`<br>Linux only. Worker scope `CPUQuota=` as a percentage of one core; `0` sets no limit. |
+| `machine.script_timeout_max_seconds` | **Advanced.** integer · **Default:** `3600`<br>Longest timeout, in seconds, any [script step](/reference/job-scripts/) runs with on this host, even when its grant records more (1–4294967295). |
+| `machine.script_scratch_max_bytes` | **Advanced.** integer · **Default:** `1073741824`<br>Largest scratch directory, in bytes (default 1 GiB), a script step gets on this host, even when its grant records more (at least 1). |
 | `machine.auto_concurrency.mode` | string · **Default:** `off`<br>Forecast admission: `off`, `shadow` (record only) or `enforce`. |
 | `machine.auto_concurrency.admit_cpu_percent` | integer · **Default:** `90`<br>Maximum forecast CPU utilization as a percentage of host cores (1–100). |
 | `machine.auto_concurrency.min_profile_deliveries` | integer · **Default:** `10`<br>Completed deliveries needed before a profile is used without fallback. |

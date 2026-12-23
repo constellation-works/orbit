@@ -1442,7 +1442,9 @@ removed. A typed task field would do the same job as the tag but change the pers
   through the audited dispatch with `plugin_disabled_in_workspace`.
   `orbit --help` lists groups under `Plugins:`; `orbit <ns> --help` lists verbs. Those rows and
   each `-h` line show only the first sentence of the manifest description, cut to one line; the
-  full description is in `--help` and `orbit plugin show`.
+  full description is in `--help` and `orbit plugin show`. A flag's schema description is cut
+  to fit its one help line of 100 columns; `orbit tool show <ns>.<verb> --parameter
+  <NAME>` prints it whole.
 - The tree is built at startup from the enabled `plugins` rows (SQLite opened read-only; no
   enabled row, no manifest read). Each load revalidates the plugin tree and resolves its
   schemas and definition patterns, including when `plugin.yaml` is unchanged. Parsed

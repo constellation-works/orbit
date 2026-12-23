@@ -4,9 +4,9 @@ type: design
 title: "MCP Session Context — Overview"
 owner: codex
 created_date: 2026-05-21
-updated_date: 2026-11-20
-last_validated: 2026-11-20
-status: Implemented
+updated_date: 2026-12-23
+last_validated: 2026-12-23
+status: Accepted
 stage: shipped
 next: "—"
 feature: mcp-session-context
@@ -41,6 +41,7 @@ The external workspace value is addressing input, not a trusted workspace identi
 - A direct SSH proxy forwards the caller's persisted machine ID when available and host/local otherwise.
 - caller_ip is best-effort audit data taken from SSH_CONNECTION when an SSH server exposes it.
 - process_machine_id and process_machine_name describe the machine accepting and executing the call.
+- agent_session (Formation room, seat, provider and model) says which agent session made a record. It is attribution only and changes no grant [ORB-33362].
 - transport is `local` or `ssh-mcp`; TCP listener sessions are recorded as
   `local`, with their peer address in `caller_ip`.
 
@@ -56,6 +57,7 @@ See [2_design.md](./2_design.md) for the concrete path, [3_vision.md](./3_vision
 - [ORB-10690] — added the explicit TCP MCP listener.
 - [ORB-10806] — defined the policy-free `orbit mcp listen` entry point.
 - [ORB-23052] — admitted only a peer whose uid matches the server uid on `orbit mcp listen`, refusing differing, missing, ambiguous or unreadable peer uids before any read.
+- [ORB-33362] — made every Orbit record name the session or run that made it.
 - [ORB-11009] — established the federated MCP routing contract.
 - [ORB-12564] — propagated operator authority through the federated destination's SSH policy.
 

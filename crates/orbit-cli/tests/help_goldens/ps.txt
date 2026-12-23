@@ -9,11 +9,8 @@ Processes that cannot register are absent. When the list may be incomplete, the 
 Usage: orbit ps [OPTIONS]
 
 Options:
-      --all
-          Also list one-shot commands and clock ticks
-
-  -h, --help
-          Print help (see a summary with '-h')
+      --all   Also list one-shot commands and clock ticks
+  -h, --help  Print help (-h prints a summary)
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

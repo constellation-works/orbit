@@ -630,6 +630,7 @@ impl OrbitError {
                 task_id,
                 path,
                 reason,
+                ..
             } => Some((task_id, path, reason)),
             _ => None,
         }

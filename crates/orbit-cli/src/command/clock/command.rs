@@ -127,6 +127,7 @@ pub enum ClockSubcommand {
     Repair,
     /// Persist a whole-minute cadence and reload the installed clock unit
     Set {
+        /// Seconds between scheduled ticks, in whole minutes
         #[arg(long)]
         cadence_seconds: u64,
     },

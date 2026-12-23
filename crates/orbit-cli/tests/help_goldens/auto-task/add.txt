@@ -3,101 +3,52 @@ Create a new auto-task definition
 Usage: orbit auto-task add [OPTIONS] --name <NAME> --title <TITLE>
 
 Options:
-      --name <NAME>
-          Unique definition name (lowercase alphanumeric, `-`/`_`, starts alphanumeric)
+      --name <NAME>       Unique name: lowercase letters, digits, `-` or `_`; starts alphanumeric
+      --description <DESCRIPTION>  Describes the definition; tasks take `--body` [default: ""]
+      --cron <CRON>       5-field cron expression (mutually exclusive with `--every-minutes`)
+      --every-minutes <EVERY_MINUTES>  Interval in minutes (mutually exclusive with `--cron`)
+      --deliveries-landed <DELIVERIES_LANDED>  Delivery trigger as JSON, e.g. branch and threshold
+      --title <TITLE>     Title of each minted task
+      --body <BODY>       Description of each minted task [default: ""]
+      --acceptance-criteria <ACCEPTANCE_CRITERIA>  Acceptance criterion of each task (repeatable)
+      --type <TASK_TYPE>  Task type [default: chore] [see "--type values"]
+      --tag <TAGS>        Tag for each minted task, beside the provenance tag (repeatable)
+      --required-tools <REQUIRED_TOOLS>  Exact canonical tool names copied to every minted task
+      --priority <PRIORITY>  Priority [default: medium] [values: low, medium, high, critical]
+      --complexity <COMPLEXITY>  Complexity copied to every minted task [see "--complexity values"]
+      --crew <CREW>       Crew override for minted tasks
+      --status <STATUS>   Status each minted task enters [default: backlog] [see "--status values"]
+      --dedupe <DEDUPE>   Dedupe policy [default: skip-if-open] [see "--dedupe values"]
+      --granted-tools <GRANTED_TOOLS>  Tools an operator grants each minted task (operator only)
+  -h, --help              Print help
 
-      --description <DESCRIPTION>
-          Human description of this definition, not of its minted tasks (those take `--body`)
-          
-          [default: ""]
+--type values:
+  feature
+  bug       An attributable defect; lineage is recorded through typed task relations
+  refactor
+  chore
 
-      --cron <CRON>
-          5-field cron expression (mutually exclusive with `--every-minutes`)
+--complexity values:
+  low
+  medium
+  hard
+  xhard   Reserved top tier for the most capable (and most expensive) crews
 
-      --every-minutes <EVERY_MINUTES>
-          Interval in minutes (mutually exclusive with `--cron`)
+--status values:
+  proposed     Awaiting human approval before entering the backlog
+  backlog      Approved and queued for work; not yet started
+  in-progress  Actively being worked on
+  review       Implementation complete; awaiting review/merge
+  done         Accepted and closed (terminal)
+  blocked      Temporarily paused (waiting on a dependency or decision)
+  archived     Soft-deleted (terminal)
+  rejected     Declined
+  someday      Future-scoped — wanted but not yet actionable
 
-      --deliveries-landed <DELIVERIES_LANDED>
-          Delivery trigger JSON: branch, threshold, max_wait_minutes, coverage (landed_code_review_v1|scoped_security_review_v1)
-          
-          Optional: owner_machine (defaults to this workspace's registered owner machine), max_items, retries, security_policy (boundaries and low_risk_paths globs extending the built-in path rules; accepted with either coverage, and with landed_code_review_v1 each batch also needs security evidence)
-
-      --title <TITLE>
-          Title of each minted task
-
-      --body <BODY>
-          Description of each minted task (this definition's own is `--description`)
-          
-          [default: ""]
-
-      --acceptance-criteria <ACCEPTANCE_CRITERIA>
-          Acceptance criterion of each minted task. Repeat for multiple
-
-      --type <TASK_TYPE>
-          Task type (defaults to chore)
-
-          Possible values:
-          - feature
-          - bug:      An attributable defect; lineage is recorded through typed task relations
-          - refactor
-          - chore
-          
-          [default: chore]
-
-      --tag <TAGS>
-          Tag applied to each minted task (in addition to the provenance tag). Repeat
-
-      --required-tools <REQUIRED_TOOLS>
-          Exact canonical tool names copied to every minted task
-
-      --priority <PRIORITY>
-          Priority (defaults to medium)
-          
-          [default: medium]
-          [possible values: low, medium, high, critical]
-
-      --complexity <COMPLEXITY>
-          Assessed complexity copied to every minted task
-
-          Possible values:
-          - low
-          - medium
-          - hard
-          - xhard:  Reserved top tier for the most capable (and most expensive) crews
-
-      --crew <CREW>
-          Crew override for minted tasks
-
-      --status <STATUS>
-          Status each minted task enters (defaults to backlog)
-
-          Possible values:
-          - proposed:    Awaiting human approval before entering the backlog
-          - backlog:     Approved and queued for work; not yet started
-          - in-progress: Actively being worked on
-          - review:      Implementation complete; awaiting review/merge
-          - done:        Accepted and closed (terminal)
-          - blocked:     Temporarily paused (waiting on a dependency or decision)
-          - archived:    Soft-deleted (terminal)
-          - rejected:    Declined
-          - someday:     Future-scoped — wanted but not yet actionable
-          
-          [default: backlog]
-
-      --dedupe <DEDUPE>
-          Dedupe policy (defaults to skip-if-open)
-
-          Possible values:
-          - skip-if-open: Skip the fire while a previously-created instance is still open, so a stalled backlog never accumulates identical tasks (the default)
-          - always:       Always fire, even if a prior instance is still open
-          
-          [default: skip-if-open]
-
-      --granted-tools <GRANTED_TOOLS>
-          Exact canonical tool names an operator grants every minted task's implementing activity (operator only)
-
-  -h, --help
-          Print help (see a summary with '-h')
+--dedupe values:
+  skip-if-open  Skip the fire while a previously-created instance is still open, so a stalled
+                backlog never accumulates identical tasks (the default)
+  always        Always fire, even if a prior instance is still open
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

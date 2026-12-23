@@ -32,6 +32,7 @@ use tempfile::TempDir;
 
 use super::image::{Image, holds};
 use super::output_of;
+use super::release_fixture::version_entry;
 
 const WAIT_SLICE: Duration = Duration::from_millis(20);
 
@@ -107,6 +108,17 @@ impl Install {
 
     /// Publish `version`. `archive` is omitted when the case must fail before download.
     fn publish(&self, version: &str, archive: Option<&[u8]>, sign_manifest: bool) {
+        self.publish_listed(version, &version_entry(version), archive, sign_manifest);
+    }
+
+    /// [`Self::publish`] with the manifest's first lines given.
+    fn publish_listed(
+        &self,
+        version: &str,
+        listed: &str,
+        archive: Option<&[u8]>,
+        sign_manifest: bool,
+    ) {
         let directory = self.mirror.join(format!("v{version}"));
         fs::create_dir_all(&directory).expect("release directory");
         let asset = release_asset();
@@ -115,7 +127,7 @@ impl Install {
             fs::write(directory.join(asset), archive).expect("write archive");
         }
         let digest = sha256_hex(bytes);
-        let manifest = format!("{digest}  {asset}\n");
+        let manifest = format!("{listed}{digest}  {asset}\n");
         let signed = if sign_manifest {
             manifest.clone()
         } else {
@@ -381,6 +393,38 @@ fn a_mislabeled_release_is_rejected_without_attempting_the_swap() {
             .ino(),
         "a mislabeled release must never be swapped into the installed path, even temporarily"
     );
+}
+
+fn a_list_from_another_release_is_refused_before_anything_runs() {
+    let duplicate = format!(
+        "{}{}  {}\n",
+        version_entry("99.0.0"),
+        "0".repeat(64),
+        release_asset()
+    );
+    for (listed, reason) in [
+        (version_entry("98.0.0"), "belongs to another release"),
+        (String::new(), "does not list orbit-version.txt"),
+        (duplicate, "more than once"),
+    ] {
+        let install = Install::new(None);
+        let ran = install.home.join("ran");
+        let script = [
+            b"#!/bin/sh\n: > '",
+            ran.as_os_str().as_bytes(),
+            b"'\n",
+            candidate_script("99.0.0").as_slice(),
+        ]
+        .concat();
+        install.publish_listed("99.0.0", &listed, Some(&tar_gz(&script)), true);
+
+        let output = install.run(&["update"]);
+
+        assert_refused(&output, reason, reason);
+        assert!(!ran.exists(), "{reason}: the refused release was run");
+        install.assert_untouched(reason);
+        install.assert_no_backup(reason);
+    }
 }
 
 fn a_downgrade_is_refused_unless_explicitly_requested() {
@@ -933,6 +977,10 @@ fn release_integrity_contracts_1() {
         (
             "a_mislabeled_release_is_rejected_without_attempting_the_swap",
             a_mislabeled_release_is_rejected_without_attempting_the_swap as fn(),
+        ),
+        (
+            "a_list_from_another_release_is_refused_before_anything_runs",
+            a_list_from_another_release_is_refused_before_anything_runs as fn(),
         ),
         (
             "a_downgrade_is_refused_unless_explicitly_requested",

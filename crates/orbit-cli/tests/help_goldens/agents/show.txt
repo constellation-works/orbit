@@ -3,42 +3,21 @@ Show one row's terms and the tasks behind each count
 Usage: orbit agents show [OPTIONS] --role <ROLE> --crew <CREW>
 
 Options:
-      --role <ROLE>
-          The agent role to score
-          
-          [possible values: implementers, reviewers, pilots]
+      --role <ROLE>      Agent role to score [values: implementers, reviewers, pilots]
+      --crew <CREW>      The row's crew
+      --effort <EFFORT>  Recorded effort; optional when crew and model name one row
+      --model <MODEL>    The row's model; optional when the crew has one row
+      --window <WINDOW>  Period or newest attempts to count [default: 30d] [see "--window values"]
+      --min-support <MIN_SUPPORT>  Units of work a row needs to be ranked [default: 10]
+      --execution <EXECUTION>  Which tasks to count [default: managed] [see "--execution values"]
+      --until <UNTIL>    End the window at this instant or duration ago (for example 30d)
+  -h, --help             Print help
 
-      --crew <CREW>
-          The row's crew
+--window values:
+  1h, 24h, 7d, 30d, 90d, all, last50, last200, last500, last1000
 
-      --effort <EFFORT>
-          The row's recorded effort; optional when the crew and model name one row
-
-      --model <MODEL>
-          The row's model; optional when the crew has one row
-
-      --window <WINDOW>
-          Count work in this period, or over the newest delivery attempts
-          
-          [default: 30d]
-          [possible values: 1h, 24h, 7d, 30d, 90d, all, last50, last200, last500, last1000]
-
-      --min-support <MIN_SUPPORT>
-          Units of work a row needs before it is ranked
-          
-          [default: 10]
-
-      --execution <EXECUTION>
-          Which implementer tasks to count: managed, all or interactive
-          
-          [default: managed]
-          [possible values: managed, all, interactive]
-
-      --until <UNTIL>
-          End the window at this instant or duration ago (for example 30d)
-
-  -h, --help
-          Print help (see a summary with '-h')
+--execution values:
+  managed, all, interactive
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

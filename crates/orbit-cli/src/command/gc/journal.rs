@@ -18,7 +18,7 @@ use clap::Args;
                        orbit gc journal --confirm --json"
 )]
 pub struct JournalGcArgs {
-    /// Delete what the plan lists; without this flag the command only reports
+    /// Delete what the plan lists; without it, only report
     #[arg(long, visible_alias = "apply")]
     pub confirm: bool,
 

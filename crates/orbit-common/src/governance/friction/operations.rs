@@ -124,7 +124,7 @@ const ADD: FrictionOperation = FrictionOperation {
             cli: Some(CliBinding {
                 kind: flag("model"),
                 help: Description::Static(
-                    "Agent family to attribute the record to (`codex`, `claude`, `gemini`, `grok`, or `muse`)",
+                    "Agent family to attribute: codex, claude, gemini, grok or muse",
                 ),
                 required: false,
             }),
@@ -175,7 +175,7 @@ const LIST: FrictionOperation = FrictionOperation {
                     "Status filter: open, triaged or resolved, comma-separated for several, or `all` for every status. Omitted, every status is listed",
                 ),
                 "open,triaged",
-                "Status filter: open, triaged or resolved, comma-separated for several, or `all` for every status",
+                "open, triaged, resolved (comma-separated) or all",
             ),
             text_param("tag", "Optional tag filter"),
             text_param(
@@ -196,7 +196,7 @@ const LIST: FrictionOperation = FrictionOperation {
                     "Creation-time order: `oldest` or `newest` first. Omitted, oldest first",
                 ),
                 "newest",
-                "Creation-time order: `oldest` or `newest` first",
+                "Creation-time order: oldest or newest first",
             ),
             ParamSpec {
                 name: "response_mode",
@@ -529,20 +529,17 @@ const MOVE_HELP: Description = Description::Static(
     "With `rehome_to`: false records disposition without moving (default true).",
 );
 
-const REHOME_TO_CLI_HELP: Description = Description::Static(
-    "Optional registered workspace that owns a misfiled friction\n\nMoves the record there unless --move false. An empty string clears a recorded disposition",
-);
+const REHOME_TO_CLI_HELP: Description =
+    Description::Static("Registered workspace that owns a misfiled friction (empty clears)");
 
-const MOVE_CLI_HELP: Description = Description::Static(
-    "With --rehome-to: false records the rehome-required disposition without moving\n\nFor a workspace that is not registered here. Defaults to true",
-);
+const MOVE_CLI_HELP: Description =
+    Description::Static("With --rehome-to: move the record there (default: true)");
 
 const TO_WORKSPACE_HELP: Description =
     Description::Static("Registered name or ID of the workspace that owns this friction");
 
-const DURING_TASK_HELP: Description = Description::Static(
-    "Optional task ID being worked on when friction occurred; an ID that names no task is refused",
-);
+const DURING_TASK_HELP: Description =
+    Description::Static("Task being worked on when it occurred; an unknown ID is refused");
 
 /// The positional record id used by `show` and `resolve`.
 ///

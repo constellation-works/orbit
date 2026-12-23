@@ -34,10 +34,7 @@ const ROUTINE_COLUMNS: &[(&str, RoutineField)] = &[
 
 #[derive(Args)]
 pub struct RoutineListArgs {
-    /// Also list routines seeded by a plugin that is switched off
-    ///
-    /// Covers a plugin switched off in the routine's workspace or on the
-    /// host; each is marked inactive with the reason.
+    /// Also list routines of switched-off plugins
     #[arg(long, visible_alias = "all")]
     pub include_inactive_plugins: bool,
 }

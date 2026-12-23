@@ -3,7 +3,7 @@ title: "VCS domains — Design"
 type: design
 owner: codex
 created_date: 2026-12-19
-updated_date: 2026-12-21
+updated_date: 2026-12-22
 status: Accepted
 feature: vcs-domain
 doc_role: design
@@ -17,7 +17,7 @@ Use the domain name to locate behavior, the owning type to discover operations a
 
 - [Approved scope](#approved-scope)
 - [Directory map](#directory-map)
-  - [Where the remaining modules go](#where-the-remaining-modules-go)
+  - [Where the remaining modules went](#where-the-remaining-modules-went)
 - [Allowed dependencies](#allowed-dependencies)
   - [Breaking the two cycles](#breaking-the-two-cycles)
 - [Public interfaces](#public-interfaces)
@@ -27,22 +27,24 @@ Use the domain name to locate behavior, the owning type to discover operations a
   - [Landing routes](#landing-routes)
 - [Proposed Rust rules](#proposed-rust-rules)
 - [Acceptance and compatibility](#acceptance-and-compatibility)
+- [What was dropped](#what-was-dropped)
 - [Concerns and honest limitations](#concerns-and-honest-limitations)
 
 For reusable examples, see [module hierarchy](../../design-patterns/module_hierarchy.md), [dependency injection](../../design-patterns/dependency_injection.md) and [composition root](../../design-patterns/composition_root.md).
 
 ## Approved scope
 
-The owner approved this design with a reduced scope on 2026-12-21 ([ORB-39838]). Seven version control tasks had landed by then, from [ORB-39847] to [ORB-39853]. These remain, in order:
+The owner approved this design with a reduced scope on 2026-12-21 ([ORB-39838]). Seven version control tasks had landed by then, from [ORB-39847] to [ORB-39853]. The rest of the approved scope has since landed, in this order:
 
-| Task | What it changes |
-| --- | --- |
-| [ORB-39854] | Moves `landing` under `delivery` and removes direct Git calls from both |
-| [ORB-39855] | Gives completion its two readers and nothing wider, and moves `completion_hold` under `delivery` |
-| Placement, a new task after [ORB-39855] | Moves the [remaining modules](#where-the-remaining-modules-go) and breaks the [two cycles](#breaking-the-two-cycles) |
-| [ORB-39856] | Turns the [dependency table](#allowed-dependencies) into guard rows that fail on a forbidden import |
+| Task | What it changed | Status |
+| --- | --- | --- |
+| [ORB-39854] | Moved `landing` under `delivery` and removed direct Git calls from both | Done |
+| [ORB-39855] | Gave completion two borrowed readers for its own observations and moved `completion_hold` under `delivery` | Done |
+| [ORB-40232] | Moved the [remaining modules](#where-the-remaining-modules-went) and broke the [two cycles](#breaking-the-two-cycles) | Done |
+| [ORB-39856] | Turned the [dependency table](#allowed-dependencies) into guard rows that fail on a forbidden import | Done |
+| [ORB-39875] | Checked the finished work against the behavior before the migration | Done |
 
-Land one before starting the next. Stacked branches conflicted after every squash merge in the earlier tasks. The [run execution design](../run-execution/2_design.md#what-was-dropped) lists the work that was dropped.
+Each landed before the next began, because stacked branches had conflicted after every squash merge in the earlier tasks. The [run execution design](../run-execution/2_design.md#what-was-dropped) lists the dropped tasks, and [what was dropped](#what-was-dropped) covers the parts of this design that were not built.
 
 ## Directory map
 
@@ -66,9 +68,9 @@ A scan of `ff30cf1259` found about 29,600 of 81,400 production lines outside the
 - **`checks` is its own subject.** It uses Git to find which paths changed and where a base stands. `pr` may not use Git, so `checks` cannot sit inside it.
 - **`commit` is its own subject.** `git` runs commands. `commit` decides what goes into one, which needs task and attempt facts that `git` must not know.
 
-### Where the remaining modules go
+### Where the remaining modules went
 
-| Module at the root today | Goes to |
+| Module that was at the root | Now in |
 | --- | --- |
 | `failure`, `base`, `unmet_criteria`, `interrupted_review` | `delivery` |
 | `absorbed`, `light_delivery`, and `resume` except its two lineage functions | `candidate` |
@@ -76,7 +78,7 @@ A scan of `ff30cf1259` found about 29,600 of 81,400 production lines outside the
 | `completion_deadline` | `operations` |
 | `remote_probe` | `git` |
 
-`landing` moved in [ORB-39854] and `completion_hold` in [ORB-39855]. The placement task has moved all the others. `conventions` is now `commit::convention`, because the naming rule asks for the singular. In particular, `completion_deadline`, `handoff` and `retry_lineage` must not go into `delivery`. `operations`, `candidate` and `commit` use them, and none of those may import `delivery`.
+`landing` moved in [ORB-39854] and `completion_hold` in [ORB-39855]. [ORB-40232] moved all the others. `conventions` is now `commit::convention`, because the naming rule asks for the singular. In particular, `completion_deadline`, `handoff` and `retry_lineage` must not go into `delivery`. `operations`, `candidate` and `commit` use them, and none of those may import `delivery`.
 
 These stay at the root as **entry points** for Core, the action dispatcher and the job executor: `admission`, `cleanup`, `deferral_probe`, `deferred_sandbox`, `owed_criteria`, `review_gate` and `review_skip`. An entry point may use any subject. No subject may import one. Three modules did: `base/refresh.rs`, `failure/ownership.rs` and `failure/review_gate.rs` called `review_gate` for `git::revision`, `uncommitted_paths` and `commit_reviewer_repairs`. The last two are now in `commit`, with `commits_between`, which `commit_reviewer_repairs` uses. `review_gate` re-exports all three.
 
@@ -125,7 +127,7 @@ This table is the complete allowlist of direct production dependencies between V
 | 6 | review | candidate, validation, pr | Immutable facts only |
 | 7 | delivery | candidate, review, pr, worktree, commit, checks, operations | Pinned change, decision, merge or local integration, deadlines and refusal codes |
 
-`delivery` may not use `git` or `validation`. When it needs a Git fact, such as whether one commit contains another, it asks `candidate` or `worktree`. [ORB-39854] removed those imports from `delivery` and `landing`, and the dependency guard keeps them out. [ORB-39855] removed the one in `completion_hold`, which now reads the changed paths through a `worktree::Checkout`. The placement task removed the rest from `failure`, `base` and `interrupted_review` before it moved them in.
+`delivery` may not use `git` or `validation`. When it needs a Git fact, such as whether one commit contains another, it asks `candidate` or `worktree`. [ORB-39854] removed those imports from `delivery` and `landing`, and the dependency guard keeps them out. [ORB-39855] removed the one in `completion_hold`, which now reads the changed paths through a `worktree::Checkout`. [ORB-40232] removed the rest from `failure`, `base` and `interrupted_review` before it moved them in.
 
 ```mermaid
 flowchart TD
@@ -161,7 +163,7 @@ Dashed edges carry immutable values only. Core supplies the concrete adapters fr
 
 ### Breaking the two cycles
 
-Two groups of modules imported each other. The placement task broke both. Each step below names the import that closed a loop.
+Two groups of modules imported each other. [ORB-40232] broke both. Each step below names the import that closed a loop.
 
 **`operations`, `git`, `remote_probe` and `completion_deadline`** (done)
 
@@ -178,7 +180,7 @@ Two groups of modules imported each other. The placement task broke both. Each s
 4. The commit action asks `resume::commit_head_matches_failure_handoff`, whose answer needs `candidate`. Move the action's entry point, `commit/actions.rs`, into `candidate` as `commit_action`. It is also the only file in `commit` that uses `worktree`. The rest of `commit` stays below.
 5. Move what is left of `resume` into `candidate` as `failure_handoff`, because `candidate::resume` already names another subject. Move all of `absorbed` there too.
 
-For example, delivery can request a candidate validation and read the candidate's summary. It cannot import validation or receive a validation service through an alias. Validation accepts a path and revision so it never needs a worktree handle. A PR check that needs a base update reports the observation. Delivery asks the candidate to refresh and then requests a fresh observation.
+For example, delivery can ask the candidate to verify a repair. It cannot import validation or receive a validation service through an alias. Validation accepts a path and revision so it never needs a worktree handle. A PR check that needs a base update reports the observation. Delivery asks the candidate to refresh and then requests a fresh observation.
 
 Apply the same rule within a domain. For validation, the parent coordinates command, baseline and evidence. Baseline may use command, and command may use evidence. Evidence never calls command or baseline. A sibling may use an explicitly exposed interface in the permitted direction. Rust's `pub(super)` covers the entire parent subtree, so visibility alone cannot enforce the graph.
 
@@ -204,49 +206,38 @@ Bind the [caller-owned ports](../run-execution/2_design.md#host-adapter-layout-a
 | Git mutation | `git::IndexWriter` for staging and commits, `git::Rewriter` for branch rewrites, or `git::Writer` for publication, plus a reader when needed |
 | PR observation, publication and merge | `pr::Reader`, `pr::Publisher` and `pr::Merger` respectively, bound to separate collaborators |
 | Validation | Git observations, `validation::CommandPort` and `validation::EvidencePort` |
-| Candidate | Pinned identity, revision reader, checkout, validation and publication collaborators |
-| Review | Immutable identity, validation judgment, hosted status and requirements |
-| Delivery | Candidate, gate and PR observations. Supply the authorized landing operation only on the owner path. |
+| Candidate | A pinned checkout observation built from a `git::Reader`, a path and a revision. Each write binds its own port at the step that needs it. |
+| Review | A `Gate` holding the expected head and base, plus revision and validation records, hosted status and requirements |
+| Delivery | Candidate, gate and PR observations. Only the owner path binds a landing operation. |
 
-Candidate coordinates checkout, validation and publication. Delivery passes a candidate-owned summary and hosted observations to review. Review reads the judgment from that summary through its own allowed validation edge. Delivery never names the validation type. Review returns a decision or identifies missing evidence. It has no callback, clock, client or repository. A changed candidate invalidates the previous decision.
+The table lists ports and facts, not whole signatures. Candidate publication and delivery functions still take the host.
+
+Candidate coordinates checkout, validation and publication. Its summary of one validation stays inside `candidate`. Delivery passes review the pinned commits, retained [validation records](../../../crates/orbit-engine/src/executor/automation/vcs/candidate/identity.rs) and hosted observations. Delivery never names the validation type. Review returns a decision, refuses or names the missing evidence. It has no callback, clock, client or repository. A changed candidate invalidates the previous decision.
 
 Keep the graph on the stack for the operation. Use owned handles for independently scheduled work. A shared immutable capability can use a borrowed trait object or a generic bound. Use shared ownership only where lifetimes and concurrency require it. No global registry or self-referential container is needed.
 
 ### Assembling a resumed completion
 
-[ORB-39855] builds this. Today the completion driver takes the whole host. It should receive two borrowed readers and nothing wider while it observes. The entry function for `PrComplete` takes them from the host and passes them on. Polling already lives in `delivery/complete/`, moved there in [ORB-39849].
-
-The sketch below shows the shape, not final names.
+[ORB-39855] built this. At entry, completion borrows the run's Git reader and pull request reader once, as an [`Observation`](../../../crates/orbit-engine/src/executor/automation/vcs/delivery/complete/observation.rs):
 
 ```rust
-// Observation path
-pub struct CompletionPorts<'a> {
-    pub git: &'a dyn git::Reader,
-    pub forge: &'a dyn pr::Reader,
-}
-
-pub(crate) struct CompletionAction<'a> {
-    git: &'a dyn git::Reader,
-    forge: &'a dyn pr::Reader,
+pub(super) struct Observation<'a> {
+    pub(super) checkout: Checkout<'a>,
+    pub(super) pull_requests: ReadView<'a>,
 }
 ```
 
-The action builds its collaborators from those readers, the pinned identity, the requirements and the retained evidence:
+`Checkout` is `worktree`'s read view of one path and `ReadView` is `pr`'s. Neither can write. A host that supplies no reader is read through the process's own Git and the private forge operations. Polling lives in `delivery/complete/`, moved there in [ORB-39849].
 
-```rust
-let repository = git::ReadView::new(self.git);
-let pull_requests = pr::ReadView::new(self.forge);
-let observed = candidate::Observation::new(
-    request.identity(), &repository, request.retained_evidence(),
-);
-let gate = review::Gate::new(request.requirements());
-let completion = delivery::completion::Completion::new(
-    &observed, &pull_requests, &gate,
-);
-completion.complete(request.query())
-```
+The reads completion bases its own decisions on go through this pair, including the required-check evidence before a merge and for owed criteria after it, and the policy read before an infrastructure recovery. For example, a resumed run B reads its status through the reader borrowed from B's host. A failed lookup propagates an error and a different head invalidates the pin. Neither permits a write.
 
-Each read view exposes observation methods only. Inside `Completion.poll`, the candidate checks the local revision and supplies its summary. The PR view calls `pr::Reader.observe` on run B's adapter and interprets the returned facts. The gate evaluates the summary and hosted status for `ddd3`. A failed lookup propagates an error. A different head invalidates the pinned view. Neither permits a write. Delivery owns the decision to wait, refuse or proceed. The action returns an owned outcome before the local values drop. No reader or host escapes in the result.
+The driver is not limited to those two readers. It still holds the host, through the `RunLifecycle`, `ReviewGate`, `HostEnvironment` and `Recovery` traits, because it also repairs, refreshes and merges. These reads stay on the host, each as part of an effect or a separate activity:
+
+- auto-fix and check diagnosis, including required failures, job logs and the rerun plan;
+- the status and evidence reads that confirm a reserved branch update, an inherited refresh or an infrastructure rerun;
+- the re-trigger of absent check runs;
+- Git work that fetches or walks history, which the borrowed reader cannot do;
+- the quota check, hosted sandbox evidence and squash message built for a merge request.
 
 ### Binding additional effects
 
@@ -255,27 +246,9 @@ Keep the remaining operations separate from the poll. Each effect binds its own 
 | Operation | Wiring inside VCS | Lifetime and checks |
 | --- | --- | --- |
 | Validate | `git::Reader` → revision facts, `validation::CommandPort` → command, `validation::EvidencePort` → retention. Validation owns both collaborators. | Run only when validation is requested. Return a judgment and evidence references for the pinned revision. |
-| Publish a repair | A scoped `git::Writer` supplies the push. `pr::Publisher` supplies the PR publication operation. Candidate coordinates checkout, validation and publication. | Require repair authority. A changed head requires fresh observations and review. |
+| Publish a repair | A scoped `git::Writer` supplies the push. `pr::Publisher` supplies the PR publication operation. Candidate coordinates checkout, validation and the push. | Require repair authority. A changed head requires fresh observations and review. |
 | Land locally | `git::Integrator` → `git::Integration` → worktree integration. | Bind before recording intent. Check owner and live run at each write. |
-| Land through the forge | `pr::Merger` → `pr::merge::Merge` → owner landing. | Require owner authority, the reviewed head and a current decision. Recheck the binding and use the audited path at dispatch. |
-
-The candidate used for publication has more collaborators than the immutable observation above. Create it only for that workflow.
-
-```rust
-// Representative interface notation. The candidate owns a pinned identity.
-pub(crate) struct Candidate<'a> {
-    identity: Identity,
-    revisions: &'a dyn git::Reader,
-    checkout: &'a worktree::Checkout<'a>,
-    validation: &'a Validation<'a>,
-    publication: &'a pr::publication::Publisher<'a>,
-}
-
-impl Candidate<'_> {
-    pub(crate) fn validate(&self, request: &ValidationRequest)
-        -> Result<ValidationSummary, OrbitError> { /* ... */ }
-}
-```
+| Land through the forge | `pr::Merger` → [`pr`'s merger binding](../../../crates/orbit-engine/src/executor/automation/vcs/pr/mutation.rs) → owner landing. | Require owner authority, the reviewed head and a current decision. Recheck the binding and use the audited path at dispatch. |
 
 Keep long-lived collaborators in the constructor. Pass per-call scope, head, deadlines and requests to methods. Rebuild a pinned view after a head change. Keep claim authority in the runtime binding, never in caller-supplied JSON.
 
@@ -316,7 +289,7 @@ The first three use the engine's `pr::Merger` or `git::Integration`. The fourth 
 
 ## Proposed Rust rules
 
-These are proposed additions to the Rust visibility and dependencies section of [STD-02](../../standards/STD-02-architecture-and-errors/rust/rules.md). The labels are local to this design. Existing §R2, §R6, §R8, §R39 and §R42 continue to apply. Approval of this design does not adopt them as standards. [ORB-39856] enforces VCS-4 for the ten subjects.
+These are proposed additions to the Rust visibility and dependencies section of [STD-02](../../standards/STD-02-architecture-and-errors/rust/rules.md). The labels are local to this design. Existing §R2, §R6, §R8, §R39 and §R42 continue to apply. Approval of this design does not adopt them as standards. [ORB-39856] made the guard enforce VCS-4 for the ten subjects.
 
 | Rule | Obligation on new or changed domain code | Evidence for rejection |
 | --- | --- | --- |
@@ -326,22 +299,31 @@ These are proposed additions to the Rust visibility and dependencies section of 
 | VCS-4 Direct edges | Domains MUST declare allowed direct dependencies and keep their graph acyclic, recursively. Transitive reachability grants no additional edge. | Reject `delivery → validation` even though candidate uses validation. Reject any reverse edge or sibling cycle. Inspect signature types, qualified calls, imports, aliases and re-exports. |
 | VCS-5 Injection | Composition MUST supply narrow dependencies at construction. Methods MUST take operation inputs separately. One-call capabilities MAY be passed directly. A domain MUST NOT resolve a universal host or use a callback to invoke a forbidden domain. | Review constructor fields and callback targets against the allowlist. Reject a forge adapter that calls delivery or creates its own unaudited client. |
 
-Use the §R6 enforcement order. Begin with crate edges and visibility, then Clippy restrictions and the [existing dependency gate](../../../scripts/architecture/check-dependency-direction.sh) for remaining module rules. Keep callback behavior and decisions duplicated behind permitted interfaces in review. [ORB-39856] extends the existing `check_vcs_siblings` rows, and adds one that keeps a host recovery callback from starting a run. Each row needs a case that passes and a forbidden import that fails, including through an alias and a crate-root export.
+Use the §R6 enforcement order. Begin with crate edges and visibility, then Clippy restrictions and the [existing dependency gate](../../../scripts/architecture/check-dependency-direction.sh) for remaining module rules. Keep callback behavior and decisions duplicated behind permitted interfaces in review. [ORB-39856] extended the existing `check_vcs_siblings` rows to all ten subjects, and added a rule that keeps a host recovery callback from importing a way to start a run. Each row has a case that passes and forbidden imports that fail, including through an alias and a crate-root export.
 
 ## Acceptance and compatibility
 
-Before moving code, list the [crate-root exports](../../../crates/orbit-engine/src/lib.rs) and their consumers. Keep every path that another crate uses.
+The [engine architecture page](../../architecture/orbit-engine.md#public-vcs-paths) lists the VCS names other crates use. Keep every one of them.
 
-[ORB-39854] needs an independent review of the exact commit and a full Linux test run. For all three engine merge senders and for local landing, show that:
+[ORB-39854] landed after an independent review of the exact commit and a full Linux test run. Across the three engine merge senders and local landing, the tests showed that:
 
-- a worker, an unbound, cancelled or finished run, a stale head, a refused review and a missing merge flag each send nothing;
+- a missing grant, a non-owner host, an unbound, cancelled or finished run, a stale head, a refused review or a repair without merge authority sends nothing;
 - a run cancelled between the grant and the send also sends nothing;
-- a lost reply leads to one send and then a read;
-- the provider calls and audit rows match the previous behavior.
+- a lost reply leads to one send and then a read.
 
 GitHub refuses to merge a merged PR and checks the head it is given. The larger risk is landing the wrong head, or settling a task without proof.
 
-Review every task against these cases as well:
+[ORB-39875] then compared the finished work with the behavior before the migration. In the tests it compared, selected steps, stored state, audit rows, provider calls and writes matched, apart from changes made by other work in the same period and these made on purpose:
+
+| Change | Before | After |
+| --- | --- | --- |
+| Merge from a host with no run attached | Sent | Refused, nothing sent |
+| `pr_complete` from a replica checkout | Sent, then the task update was refused | Refused before anything is sent |
+| Cancelling a run that has no stored state | An empty state document was written first | That write is gone; the final state is the same |
+| Push after a conflict fix or an auto-fix | `origin <branch>` with a head lease | `origin <commit>:refs/heads/<branch>` with the same lease |
+| Some local Git reads | `rev-parse X` | `rev-parse --verify X^{commit}`; `status` passes the same flags in another order |
+
+The plan asked every task to meet these cases as well:
 
 - Run the same deterministic requests through the public dispatcher. Compare outcomes, error classes, provider calls, mutation counts, audit attribution and persisted evidence with the existing behavior.
 - Exercise claim and owner validation, including missing evidence, withheld partial output and an uncertain attachment. Confirm ownership checks and archive behavior remain intact.
@@ -349,25 +331,42 @@ Review every task against these cases as well:
 - Verify every dependency row and its forbidden cases. Confirm that existing consumers compile and that action names and stored formats do not change.
 - Observe completion with only a fake Git reader and a fake forge reader. Verify the requested revision, a typed read failure and a changed head. Passing a publisher where a merger is needed must fail to compile.
 
+## What was dropped
+
+The reduced scope is the approved one. These parts were not built.
+
+| Planned | Why it was not built | What stands instead |
+| --- | --- | --- |
+| Separate completion types (`CompletionPorts`, `CompletionAction` and a `Completion` service) | [ORB-39855] was limited to the two borrowed readers, and no defect called for more structure | `Observation` inside the existing driver, which still holds the host |
+| One `Candidate` service owning its identity and every collaborator | [ORB-39852] delivered the boundary without an owning type, and the reduced scope added none | Modules in `candidate` whose functions take the host and bind each port where they use it |
+| `pr::publication::Publisher` and `pr::merge::Merge` wrapper types | [ORB-39849] delivered the ports without them, and the reduced scope added none | Functions over `pr::Publisher` and `pr::Merger` |
+| `operations` reduced to its two value modules | It would move about 11,000 lines with no defect behind it | `operations` keeps the command driver |
+| Retiring the private operation route and broad host access ([ORB-39873]) | Mostly renames, with frequent conflicts | Older hosts can still use the private route, and Core's evidence adapter is interim |
+| Core's external merge moved onto the engine's merger | Out of scope | Two landing implementations, in [Landing routes](#landing-routes) |
+
 ## Concerns and honest limitations
 
-- The table was checked against the code at `ff30cf1259` by applying the planned moves to a text scan of the production imports. Three forbidden edges remained: `delivery` to `git`, `git/port.rs` to `operations`, and `conventions` to `candidate`. The steps above remove each one. Treat the scan as close, not exact. The compiler and the guard decide.
-- The older test fixtures bind no run. Tightening a binding in [ORB-39848] broke 83 of 4,754 tests until the fixtures named the executing run. Expect the same in [ORB-39854].
+- The [dependency guard](../../../scripts/architecture/check-dependency-direction.sh) enforces the table by reading imports. It does not judge what a call does through an allowed type.
+- The guard's rule for recovery callbacks has the same limit: it checks imports and not calls ([run execution](../run-execution/2_design.md#concerns-and-honest-limitations)).
+- Older test fixtures bound no run. Tightening a binding in [ORB-39848] broke 83 of 4,754 tests until the fixtures named the executing run. Tightening another binding may do the same.
 - A run's own reads still go through the whole host until its action has been narrowed. Only the consumers in the [run execution table](../run-execution/2_design.md#what-each-consumer-receives) are.
-- Two landing implementations remain, one in the engine and one in Core.
+- Two landing implementations remain, one in the engine and one in Core. Core's `external_merge` route was out of scope, so a change to landing policy is made in both.
 
 ## Task References
 
-- [ORB-39838] — tracks the migration and records the approved scope.
-- [ORB-39847] — isolated standalone VCS operation identifiers, attribution and dispatch adapter.
-- [ORB-39848] — split Git reads, branch publication, index writes and rebase rewrites through core.
-- [ORB-39849] — separated forge transport, publication and audited merge, moving polling and repair into `delivery`.
-- [ORB-39850] — isolated worktree integration and checkout ownership.
-- [ORB-39851] — separated validation commands, comparison and evidence.
-- [ORB-39852] — grouped validation, claim handoff and repair around the candidate revision.
-- [ORB-39853] — separated review decisions from observations and effects.
-- [ORB-39854] — moves landing under delivery and removes direct Git calls.
-- [ORB-39855] — gives completion its two readers and moves the completion hold.
-- [ORB-39856] — guards the dependency table.
+- [ORB-39838] — tracked the migration and records the approved scope; done.
+- [ORB-39847] — isolated standalone VCS operation identifiers, attribution and dispatch adapter; done.
+- [ORB-39848] — split Git reads, branch publication, index writes and rebase rewrites through core; done.
+- [ORB-39849] — separated forge transport, publication and audited merge, moving polling and repair into `delivery`; done.
+- [ORB-39850] — isolated worktree integration and checkout ownership; done.
+- [ORB-39851] — separated validation commands, comparison and evidence; done.
+- [ORB-39852] — grouped validation, claim handoff and repair around the candidate revision; done.
+- [ORB-39853] — separated review decisions from observations and effects; done.
+- [ORB-39854] — moved landing under delivery and removed direct Git calls; done.
+- [ORB-39855] — gave completion its two readers and moved the completion hold; done.
+- [ORB-39856] — guarded the dependency table; done.
+- [ORB-39873] — proposed retiring old paths and broad host access; dropped.
+- [ORB-39875] — verified the finished work; done.
+- [ORB-40232] — placed the remaining modules and broke the two cycles; done.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

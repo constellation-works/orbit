@@ -165,10 +165,12 @@ impl OrbitError {
                 task_id,
                 path,
                 reason,
+                payload_fault,
             } => Self::TaskBundleCorrupt {
                 task_id,
                 path,
                 reason: format!("{reason}{suffix}"),
+                payload_fault,
             },
             Self::DesktopWriteAccepted { task_id, reason } => Self::DesktopWriteAccepted {
                 task_id,

@@ -39,20 +39,14 @@ const MAX_TASK_PREFIX_ATTEMPTS: usize = 4;
 )]
 pub struct InitCommand {
     /// Reset the global Orbit root (~/.orbit/) to shipped defaults first
-    ///
-    /// The reset includes executor sandbox settings and the machine identity.
-    /// Non-interactive resets require --machine-name and --task-prefix.
     #[arg(long)]
     pub force: bool,
 
-    /// Prepare the Linux host without creating a machine identity or writing Orbit state.
+    /// Only prepare the Linux host; write no identity or Orbit state
     #[arg(long)]
     pub host_prerequisites_only: bool,
 
-    /// On Linux, leave Bubblewrap and AppArmor setup to the host's administrator
-    ///
-    /// Orbit still seeds `linux-bwrap` executors, and dispatch stays
-    /// fail-closed until `orbit doctor providers` reports the sandbox ready.
+    /// Skip Linux sandbox setup
     #[arg(
         long,
         env = env_vars::ORBIT_SKIP_HOST_PREREQUISITES,
@@ -61,32 +55,18 @@ pub struct InitCommand {
     pub skip_host_prerequisites: bool,
 
     /// Skip interactive prompts and never wait on stdin
-    ///
-    /// config.toml is still seeded from detected agent surfaces, but a CI
-    /// runner that pipes nothing into stdin will not hang.
     #[arg(long)]
     pub non_interactive: bool,
 
     /// Display name for this machine
-    ///
-    /// Used only when no identity exists yet or --force resets it. Required
-    /// with --non-interactive on a fresh machine or reset; interactively, the
-    /// OS hostname is the default.
     #[arg(long)]
     pub machine_name: Option<String>,
 
-    /// Immutable task-id namespace for this machine (2-5 uppercase ASCII letters)
-    ///
-    /// Required on first init or with --force; reserved artifact namespaces
-    /// cannot be chosen.
+    /// Immutable task-id namespace for this machine (2-5 uppercase letters)
     #[arg(long, value_name = "PREFIX")]
     pub task_prefix: Option<String>,
 
     /// Name of your human crew, for operator work no drain or pilot picks up
-    ///
-    /// Used only when no human crew exists yet; otherwise the OS user is the
-    /// default (offered at an interactive prompt, taken as-is without a
-    /// terminal or with --non-interactive).
     #[arg(long, value_name = "NAME")]
     pub human_name: Option<String>,
 }

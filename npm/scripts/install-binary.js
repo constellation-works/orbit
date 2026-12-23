@@ -12,6 +12,9 @@ const PKG = require('../package.json');
 const BINARY_REPO = PKG.config.orbit.binaryRepo;
 const CHECKSUM_FILE = 'orbit-checksums.txt';
 const CHECKSUM_SIGNATURE_FILE = 'orbit-checksums.txt.sig';
+// Holds the release's own version and a newline. The signed checksum list
+// names it, which ties the list to one release.
+const VERSION_FILE = 'orbit-version.txt';
 // npm package version is kept in lockstep with the orbit release tag. `0.3.1`
 // → fetches `v0.3.1` from GitHub Releases. The mapping is intentionally strict:
 // older orbit binaries can no longer be installed through this package, so the
@@ -155,11 +158,29 @@ function sha256(buf) {
 
 function parseChecksums(text) {
   const out = {};
+  const names = new Set();
   for (const line of text.split('\n')) {
+    const [, listed] = line.trim().split(/\s+/);
+    if (!listed) continue;
+    const name = path.posix.basename(listed).replace(/^\*/, '');
+    if (names.has(name)) throw new Error(`${CHECKSUM_FILE} lists ${name} more than once`);
+    names.add(name);
     const m = line.trim().match(/^([a-f0-9]{64})\s+(\S+)$/i);
     if (m) out[m[2]] = m[1].toLowerCase();
   }
   return out;
+}
+
+// Require the signed checksum list to belong to release `version`, before
+// anything it lists is downloaded, unpacked or installed.
+function verifyReleaseVersion(checksumText, version = PKG.version) {
+  const listed = parseChecksums(checksumText)[VERSION_FILE];
+  if (!listed) {
+    throw new Error(`${CHECKSUM_FILE} for Orbit ${version} does not list ${VERSION_FILE}, so its release cannot be confirmed`);
+  }
+  if (listed !== sha256(`${version}\n`)) {
+    throw new Error(`${CHECKSUM_FILE} belongs to another release than the requested Orbit ${version}`);
+  }
 }
 
 function acknowledgeTrustedPublicKeyOverride() {
@@ -417,6 +438,7 @@ async function main() {
     checksumText = (await fetchReleaseAsset(checksumUrl)).toString('utf8');
     signatureBuf = await fetchReleaseAsset(checksumSignatureUrl);
     verifyChecksumSignature(checksumText, signatureBuf);
+    verifyReleaseVersion(checksumText);
   } catch (err) {
     fail(`could not authenticate ${CHECKSUM_FILE}: ${err.message}`);
   }
@@ -470,4 +492,5 @@ module.exports = {
   validateExtractedBinary,
   verifyArchiveChecksum,
   verifyChecksumSignature,
+  verifyReleaseVersion,
 };

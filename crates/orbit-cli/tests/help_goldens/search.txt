@@ -6,65 +6,22 @@ Commands:
   reindex  Rebuild the task search index from the task store
 
 Arguments:
-  [query]
-          Search terms: tasks match non-adjacent terms, frictions a substring
-          
-          Tasks match all terms first, then partial matches by term count and BM25. Frictions match a case-insensitive substring
+  [query]  Search terms: tasks match non-adjacent terms, frictions a substring
 
 Options:
-      --kind <KIND>
-          Restrict results to one corpus kind
-          
-          [default: all]
-          [possible values: task, friction, decision, all]
-
-      --limit <LIMIT>
-          Maximum total results returned; 0 uses the default: 10
-          
-          Counted across all kinds when --kind all, round-robin per kind to ensure fair representation
-          
-          [default: 10]
-
-      --tag <TAGS>
-          Filter by tag (AND semantics). Applies to task and friction results; decision requests carry no tags
-
-      --exclude-tag <TAGS>
-          Drop results carrying any of these tags
-          
-          An entry ending in :* drops every tag in that namespace, e.g. auto-task:*. Matching ignores case. Composes with --tag; a tag in both is refused. Applies to task and friction results; decision requests carry no tags
-
-      --all
-          Include every status for the queried kind
-          
-          Task defaults to proposed/backlog/in-progress/review/blocked; --all adds done/rejected/archived/someday. Friction defaults to open; --all adds triaged/resolved. Decision defaults to answered; --all adds open/superseded/expired
-
-      --status <STATUS>
-          Explicit per-kind status override, e.g. task:open,friction:open
-          
-          Also decision:superseded. task:open covers proposed/backlog/in-progress/review/blocked. Overrides --all for the named kind
-
-      --workspaces <SELECTOR>
-          Also search this registered workspace (repeat or comma-separate)
-          
-          Federates across several workspaces when repeated; every hit is labelled with the workspace it came from. Accepts a registered name, a `ws_*` ID, or an absolute checkout path. Distinct from the top-level `orbit --workspace`, which binds the whole invocation to one checkout
-
-      --all-workspaces
-          Search every active workspace registered on this machine. Overrides `--workspaces`
-
-      --scope <SCOPE>
-          Friction scope: workspace or shared
-
-      --origin <ORIGIN>
-          Filter friction by origin workspace
-
-      --applies-to <APPLIES_TO>
-          Filter friction by workspace applicability
-
-      --offset <OFFSET>
-          Skip this many friction matches
-
-  -h, --help
-          Print help (see a summary with '-h')
+      --kind <KIND>  Only this corpus kind [default: all] [values: task, friction, decision, all]
+      --limit <LIMIT>            Maximum total results, across all kinds [default: 10]
+      --tag <TAGS>               Filter by tag (AND); decision requests carry none
+      --exclude-tag <TAGS>       Drop results carrying any of these tags
+      --all                      Include every status for the queried kind
+      --status <STATUS>          Explicit per-kind status override, e.g. task:open,friction:open
+      --workspaces <SELECTOR>    Also search this registered workspace (repeat or comma-separate)
+      --all-workspaces  Search every active workspace on this machine; overrides `--workspaces`
+      --scope <SCOPE>            Friction scope: workspace or shared
+      --origin <ORIGIN>          Filter friction by origin workspace
+      --applies-to <APPLIES_TO>  Filter friction by workspace applicability
+      --offset <OFFSET>          Skip this many friction matches
+  -h, --help                     Print help
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

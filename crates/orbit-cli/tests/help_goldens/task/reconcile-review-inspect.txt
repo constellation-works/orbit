@@ -3,15 +3,11 @@ Show whether the task's merged delivery can be reconciled, and why not
 Usage: orbit task reconcile-review inspect [OPTIONS] <ID>
 
 Arguments:
-  <ID>
-          Task in review whose foreign delivery merged
+  <ID>  Task in review whose foreign delivery merged
 
 Options:
-      --host <HOST>
-          Host that `--workspace` names (`orbit host list` name or `machine_id`); without it a task id routes by its prefix
-
-  -h, --help
-          Print help (see a summary with '-h')
+      --host <HOST>  Host that `--workspace` names: a host name or `machine_id`
+  -h, --help         Print help
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

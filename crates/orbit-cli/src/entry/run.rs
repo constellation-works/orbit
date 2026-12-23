@@ -275,7 +275,14 @@ fn dispatch_command(
     audit: Option<InvocationAuditScope>,
     pending_migration: Option<&str>,
 ) {
-    let result = dispatch(command, context);
+    // A report over state a migration has not reached can fail on a missing
+    // table or column; that store error names the setup step itself.
+    let result = dispatch(command, context).map_err(|error| match (&error, pending_migration) {
+        (orbit_common::OrbitError::Store(_), Some(warning)) => {
+            error.with_message_suffix(&format!("; {warning}"))
+        }
+        _ => error,
+    });
     // Only a command that succeeded warns: a failure's error names its own
     // remedy, and in a machine mode that object is all stderr may carry
     // (STD-01 R19). The renderer says when to warn, because a stream can still

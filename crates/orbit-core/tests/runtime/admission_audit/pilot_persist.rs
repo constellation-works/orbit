@@ -822,19 +822,30 @@ fn dangling_or_corrupt_pilot_blob_degrades_show() {
                 std::fs::write(&blob, &bytes).expect("append blob");
             }
         }
-        // Store integrity and admission stay fail-closed.
-        assert!(
-            matches!(
-                task::get_task(workspace.runtime.stored(), &task.id),
-                Err(orbit_common::OrbitError::TaskBundleCorrupt { .. })
-            ),
-            "variant {variant}: full bundle read must refuse damaged evidence"
-        );
-        orbit_core::app::task::has_resolvable_pilot_admission_hold(
+        // Store integrity and admission stay fail-closed, and both the full
+        // bundle read and the single-artifact read name the same fault.
+        let fault = [
+            orbit_common::ArtifactPayloadFault::Missing,
+            orbit_common::ArtifactPayloadFault::DigestMismatch,
+            orbit_common::ArtifactPayloadFault::SizeMismatch,
+        ][variant];
+        let full_read = task::get_task(workspace.runtime.stored(), &task.id)
+            .expect_err("full bundle read must refuse damaged evidence");
+        let admission = orbit_core::app::task::has_resolvable_pilot_admission_hold(
             workspace.runtime.host(),
             &task.id,
         )
-        .expect_err("variant: admission must refuse damaged evidence");
+        .expect_err("admission must refuse damaged evidence");
+        for error in [full_read, admission] {
+            assert!(
+                matches!(
+                    &error,
+                    orbit_common::OrbitError::TaskBundleCorrupt { payload_fault, .. }
+                        if *payload_fault == Some(fault)
+                ),
+                "variant {variant}: {error:?}"
+            );
+        }
         let shown = orbit_core::adapter::tool_execution::run_tool(
             &workspace.runtime,
             "orbit.task.show",
@@ -886,6 +897,18 @@ fn dangling_or_corrupt_pilot_blob_degrades_show() {
         .expect("bundle dir");
     std::fs::write(bundle_dir.join("task.yaml"), ": [invalid envelope\n")
         .expect("corrupt envelope");
+    let error = task::get_task(workspace.runtime.stored(), &task.id)
+        .expect_err("full bundle read must refuse a malformed envelope");
+    assert!(
+        matches!(
+            &error,
+            orbit_common::OrbitError::TaskBundleCorrupt {
+                payload_fault: None,
+                ..
+            }
+        ),
+        "{error:?}"
+    );
     orbit_core::adapter::tool_execution::run_tool(
         &workspace.runtime,
         "orbit.task.show",

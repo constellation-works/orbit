@@ -3,7 +3,7 @@ use thiserror::Error;
 
 use super::serde::*;
 use crate::error::{
-    ArtifactOrigin, CandidateAbsorbed, ClaimRefusalKind, DecisionRefusalCode,
+    ArtifactOrigin, ArtifactPayloadFault, CandidateAbsorbed, ClaimRefusalKind, DecisionRefusalCode,
     DependencyNotDelivered, FileLockTimeout, ForceOverridableRefusal, ForgePushHoldFailure,
     FrictionNotLocal, HostRegistryCode, NotFoundKind, NoticeRefusalCode, PrivateVcsFailure,
     RecoverableVcsConflict, RemoteToolCode, ResidentCheckpointRefused, RunBindingRefusalCode,
@@ -482,6 +482,10 @@ pub enum OrbitError {
         path: String,
         /// Read or consistency failure that makes the bundle unusable.
         reason: String,
+        /// The artifact payload fault behind the corruption, absent for any
+        /// other bundle damage. Kept out of the serialized error.
+        #[serde(skip)]
+        payload_fault: Option<ArtifactPayloadFault>,
     },
     /// A bounded advisory file-lock acquisition exhausted its deadline.
     /// Structured lock and holder fields let callers diagnose contention

@@ -3,13 +3,8 @@ Show admission receipt counts and logical payload bytes, with separate claim-mut
 Usage: orbit doctor admission-receipts [OPTIONS]
 
 Options:
-      --compact
-          Compact idle and settled admission receipts to permanent tombstones
-          
-          Full receipts stay for unsettled claims and for failed or revoked claims with a preserved PR.
-
-  -h, --help
-          Print help (see a summary with '-h')
+      --compact  Compact idle and settled admission receipts to permanent tombstones
+  -h, --help     Print help
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

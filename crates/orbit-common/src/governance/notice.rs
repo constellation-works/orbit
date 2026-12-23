@@ -73,7 +73,7 @@ const POST_PARAMS: &[ParamSpec] = &[
         ParamType::Enum(KINDS),
         "warn (operator ask), incident, maintenance, or info.",
         CliArgKind::flag("kind"),
-        "warn, incident, maintenance or info",
+        "Kind of notice",
     )),
     required(free_text(both(
         "title",
@@ -100,7 +100,7 @@ const POST_PARAMS: &[ParamSpec] = &[
         ParamType::Enum(SCOPES),
         "Scope (default: workspace).",
         CliArgKind::flag("scope"),
-        "workspace (default) or global",
+        "Reach of the notice (default: workspace)",
     ),
     both(
         "dedupe_key",
@@ -143,7 +143,7 @@ const POST_PARAMS: &[ParamSpec] = &[
             value_name: Some("TYPE=VALUE"),
             multiple: false,
         },
-        "Evidence reference (task, run, friction, pull_request, decision, url or commit), repeatable",
+        "Evidence: task, run, friction, pull_request, decision, url or commit",
     ),
     both(
         "hosts",
@@ -259,21 +259,21 @@ const LIST_PARAMS: &[ParamSpec] = &[
         ParamType::Enum(STATUSES),
         "Filter by status (default: open).",
         CliArgKind::flag("status"),
-        "open (default), closed, expired or all",
+        "Notices to list (default: open)",
     ),
     both(
         "include_global",
         ParamType::Boolean,
         "Include other workspaces' global notices (default true).",
         CliArgKind::flag("include-global"),
-        "Also list global notices homed elsewhere on this owner (default true)",
+        "List global notices (default: true)",
     ),
     both(
         "scope",
         ParamType::Enum(SCOPES),
         "Filter by scope.",
         CliArgKind::flag("scope"),
-        "Only workspace or only global notices",
+        "Only notices of this scope",
     ),
     both(
         "kind",
@@ -294,7 +294,7 @@ const LIST_PARAMS: &[ParamSpec] = &[
         ParamType::Enum(AUTHOR_CLASSES),
         "Filter by author class.",
         CliArgKind::flag("author-class"),
-        "Only notices posted by operator, orchestrator or agent",
+        "Only this author class",
     ),
     both(
         "host",

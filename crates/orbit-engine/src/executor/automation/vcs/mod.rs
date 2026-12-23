@@ -23,7 +23,7 @@ pub use admission::{
 pub(super) use candidate::candidate_resume;
 pub(super) use candidate::candidate_validate;
 pub(super) use candidate::claim::{claim_candidate_carry, claim_handoff, claim_validate};
-pub use candidate::light_delivery::{judge_light_delivery, judge_light_delivery_with_key};
+pub use candidate::light_delivery::judge_light_delivery;
 pub(crate) use candidate::reconcile_resumed_failure_handoff;
 pub(crate) use candidate::refreshed_input;
 pub use candidate::{git_commit, push_batch_changes};
@@ -73,7 +73,7 @@ pub(crate) use owed_criteria::accept_implementer_owed_criteria;
 pub use pr::{
     CheckState, PullRequestStatus, classify_owed_rollup_context, classify_rollup_context,
 };
-pub use review_skip::{review_skip_decision, run_review_skip_guard};
+pub use review_skip::review_skip_decision;
 pub use validation::{BaselineHoldStatus, baseline_hold_status, recorded_baseline_hold_status};
 pub use validation::{
     ClaimedKnownRed, KnownRedUnconfirmed, verify_claimed_known_red, verify_claimed_known_red_base,

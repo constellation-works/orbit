@@ -114,7 +114,7 @@ Other crates reach VCS only through the names the [crate root](../../crates/orbi
 | `CheckState`, `classify_rollup_context`, `classify_owed_rollup_context` | `orbit-runtime` | Classifying hosted checks |
 | Every other re-exported VCS name | `orbit-core` | Claims, worktree collection, admission, baseline holds, completion holds and private operations |
 
-`WorktreeGcRecovery`, `WorktreeReclaimReport`, `judge_light_delivery_with_key` and `run_review_skip_guard` are exported too, but no other crate names them today.
+`WorktreeGcRecovery` and `WorktreeReclaimReport` stay exported because `orbit-cli` reads the `recovery` and `reclaim` fields of a worktree GC report.
 
 ### Recovery callbacks
 

@@ -9,8 +9,7 @@ Commands:
   release     Release a stale task lock reservation (operator/admin escape hatch)
 
 Options:
-  -h, --help
-          Print help (see a summary with '-h')
+  -h, --help  Print help
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

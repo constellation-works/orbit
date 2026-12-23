@@ -26,6 +26,29 @@ fn set_toggle(store: &mut ConfigStore, global_root: &Path, plugin: &str, enabled
 }
 
 #[test]
+fn script_ceiling_keys_are_admitted_in_the_global_config_and_bounded() {
+    let roots = Roots::new();
+    let global_path = roots.global.path().join("config.toml");
+    let env = orbit_common::Env::capture();
+    for (key, value, refused) in [
+        ("machine.script_timeout_max_seconds", "7200", "4294967296"),
+        ("machine.script_scratch_max_bytes", "2147483648", "0"),
+    ] {
+        let mut store = ConfigStore::open(&env, ConfigScope::Global, &global_path)
+            .expect("open global config");
+        store.set_value(key, value).expect("set the ceiling");
+        store.validate().expect("admit the ceiling");
+
+        store.set_value(key, refused).expect("stage the value");
+        let error = store
+            .validate()
+            .expect_err("a ceiling outside its range must be refused")
+            .to_string();
+        assert!(error.contains(key), "{error}");
+    }
+}
+
+#[test]
 fn global_only_workspace_key_refusal_points_to_global_config_and_leaves_workspace_unchanged() {
     let roots = Roots::new();
     let workspace_path = roots.workspace_config();

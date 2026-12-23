@@ -3,45 +3,29 @@ Define a new draft experiment
 Usage: orbit experiment create [OPTIONS] <NAME>
 
 Arguments:
-  <NAME>
-          A name unique in this workspace
+  <NAME>  A name unique in this workspace
 
 Options:
-      --hypothesis <HYPOTHESIS>
-          What the treatment arms are expected to change, and why
+      --hypothesis <HYPOTHESIS>  What the treatment arms are expected to change, and why
+      --arms <ARMS>              The arms as a JSON array of (name, control, weight, overlay)
+      --population <POPULATION>  Tasks to enroll, as a JSON object of task filters
+      --primary-metric <PRIMARY_METRIC>  Metric the verdict reads [see "--primary-metric values"]
+      --guardrails <GUARDRAILS>  Guardrail metrics and thresholds, as a JSON object
+      --min-sample <MIN_SAMPLE>  Tasks every arm needs before a verdict
+      --max-days <MAX_DAYS>      Days after start at which a verdict is given
+      --mode <MODE>              Whether overlays are applied [see "--mode values"]
+      --reason <REASON>          Why, recorded on the event
+  -h, --help                     Print help
 
-      --arms <ARMS>
-          The arms as a JSON array of {name, control, weight, overlay}
+--primary-metric values:
+  total_tokens, cost_usd, lead_time, first_pass_acceptance, review_repairs, step_recoveries,
+  final_recoveries, failed_checks, merge_conflicts, delivery_done_rate, escaped_regressions,
+  lines_changed, cost_per_line, lead_time_per_line
 
-      --population <POPULATION>
-          Which tasks to enroll, as a JSON object (complexity, task_type, tags_include, tags_exclude, origin)
-
-      --primary-metric <PRIMARY_METRIC>
-          The metric the verdict is read on
-          
-          [possible values: total_tokens, cost_usd, lead_time, first_pass_acceptance, review_repairs, step_recoveries, final_recoveries, failed_checks, merge_conflicts, delivery_done_rate, escaped_regressions, lines_changed, cost_per_line, lead_time_per_line]
-
-      --guardrails <GUARDRAILS>
-          Guardrail metrics and thresholds, as a JSON object
-
-      --min-sample <MIN_SAMPLE>
-          Tasks every arm needs before a verdict
-
-      --max-days <MAX_DAYS>
-          Days after start at which a verdict is given
-
-      --mode <MODE>
-          Whether overlays are applied
-
-          Possible values:
-          - shadow: Assign and record arms but apply no overlay
-          - live:   Start and resume are supported; overlays apply on matching dispatches. Skill replacement supports Claude on Unix only
-
-      --reason <REASON>
-          Why, recorded on the event
-
-  -h, --help
-          Print help (see a summary with '-h')
+--mode values:
+  shadow  Assign and record arms but apply no overlay
+  live    Start and resume are supported; overlays apply on matching dispatches. Skill replacement
+          supports Claude on Unix only
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

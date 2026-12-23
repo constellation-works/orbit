@@ -1,26 +1,18 @@
-//! A flag's or subcommand's `-h` row is one short line; detail belongs in the
-//! `--help` second paragraph or the docs. Walks the assembled command tree
-//! because the rows come from derives and from registry-built arguments, and the
-//! long-help goldens print the whole text, so they cannot show where `-h` ends.
+//! Every option of the rendered help shares one line of bounded width with its
+//! text, and states its values and default once. Detail belongs in the command's
+//! guide. Walks the assembled command tree because the rows come from derives
+//! and from registry-built arguments, and the goldens do not cover every page.
 
 use clap::Command;
 
 use crate::entry::discover::cli_command;
+use crate::help::LINE_COLUMNS;
 
-/// Longest short-help text, in chars, a `-h` row may carry. Clap's
-/// `[possible values]`, `[default]` and `[env]` suffixes are not part of it.
+/// Longest summary, in chars, a subcommand's `-h` row may carry.
 const MAX_SHORT_HELP_CHARS: usize = 120;
 
-/// Long-help prose is measured per paragraph, before clap appends metadata.
+/// Command prose is measured per paragraph.
 const MAX_LONG_HELP_PARAGRAPH_CHARS: usize = 300;
-
-// Existing exceptions awaiting focused documentation work. Entries identify the
-// command and argument, so new oversized paragraphs do not silently pass.
-const LONG_HELP_ALLOWLIST: &[(&str, &str)] = &[
-    ("orbit plugin upgrade", "grant"),
-    ("orbit plugin enable", "scope"),
-    ("orbit doctor", "fix-orphan-task-stores"),
-];
 
 // Each exception is keyed by the command and the exact existing paragraph, so
 // a new or expanded paragraph cannot inherit another paragraph's exception.
@@ -159,20 +151,6 @@ fn every_short_help_row_fits_one_short_line() {
 }
 
 fn collect_long_rows(command: &Command, path: &str, offenders: &mut Vec<String>) {
-    for arg in command.get_arguments().filter(|arg| !arg.is_hide_set()) {
-        // `-h` shows `help`, falling back to `long_help` when only that is set.
-        let text = arg
-            .get_help()
-            .or_else(|| arg.get_long_help())
-            .map(ToString::to_string)
-            .unwrap_or_default();
-        record(
-            path,
-            &format!("--{}", arg.get_long().unwrap_or(arg.get_id().as_str())),
-            &text,
-            offenders,
-        );
-    }
     for subcommand in command.get_subcommands().filter(|sub| !sub.is_hide_set()) {
         let name = subcommand.get_name();
         let text = subcommand
@@ -193,11 +171,10 @@ fn record(path: &str, row: &str, text: &str, offenders: &mut Vec<String>) {
 }
 
 #[test]
-fn every_long_help_argument_paragraph_is_bounded() {
+fn every_command_help_paragraph_is_bounded() {
     let mut tree = cli_command(&[], &orbit_common::Env::default());
     tree.build();
     let mut offenders = Vec::new();
-    collect_long_help(&tree, "orbit", &mut offenders);
     collect_command_help(&tree, "orbit", &mut offenders);
     assert!(
         offenders.is_empty(),
@@ -228,31 +205,6 @@ fn every_long_help_argument_paragraph_is_bounded() {
         probe.is_empty(),
         "example lines should be skipped: {probe:?}"
     );
-}
-
-fn collect_long_help(command: &Command, path: &str, offenders: &mut Vec<String>) {
-    for arg in command.get_arguments().filter(|arg| !arg.is_hide_set()) {
-        let name = arg.get_long().unwrap_or(arg.get_id().as_str());
-        let text = arg
-            .get_long_help()
-            .or_else(|| arg.get_help())
-            .map(ToString::to_string)
-            .unwrap_or_default();
-        for paragraph in text.split("\n\n") {
-            let len = paragraph
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ")
-                .chars()
-                .count();
-            if len > MAX_LONG_HELP_PARAGRAPH_CHARS && !LONG_HELP_ALLOWLIST.contains(&(path, name)) {
-                offenders.push(format!("{len:>4}  {path} {name}"));
-            }
-        }
-    }
-    for sub in command.get_subcommands().filter(|sub| !sub.is_hide_set()) {
-        collect_long_help(sub, &format!("{path} {}", sub.get_name()), offenders);
-    }
 }
 
 #[test]
@@ -302,4 +254,154 @@ fn hand_wrapped_line(text: &str) -> Option<&str> {
             is_prose(pair[0]) && is_prose(pair[1]) && (heading || !pair[0].ends_with(':'))
         })
         .map(|pair| pair[0])
+}
+
+/// Every option-row problem in the rendered help of `command` and below it.
+fn collect_option_problems(command: &Command, path: &str, offenders: &mut Vec<String>) {
+    let mut page = command.clone();
+    let help = page.render_long_help().to_string();
+    for problem in option_problems(&help) {
+        offenders.push(format!("{path}: {problem}"));
+    }
+    for sub in command.get_subcommands().filter(|sub| !sub.is_hide_set()) {
+        collect_option_problems(sub, &format!("{path} {}", sub.get_name()), offenders);
+    }
+}
+
+/// What is wrong with the `Arguments:` and `Options:` rows of one help page:
+/// a row over [`LINE_COLUMNS`], a row whose text is missing or on the next line,
+/// a default or a value given twice, or a named value heading that is absent.
+/// Reads the page as printed, so it holds whatever renders the rows.
+fn option_problems(help: &str) -> Vec<String> {
+    let mut problems = Vec::new();
+    let mut in_rows = false;
+    for line in help.lines() {
+        if !line.starts_with(' ') {
+            if !line.is_empty() {
+                in_rows = matches!(line, "Arguments:" | "Options:");
+            }
+            continue;
+        }
+        if !in_rows {
+            continue;
+        }
+        let row = line.trim_start();
+        if line.chars().count() > LINE_COLUMNS {
+            problems.push(format!("over {LINE_COLUMNS} columns: {row}"));
+        }
+        if !row.starts_with(['-', '<', '[']) {
+            problems.push(format!("text on the line below its option: {row}"));
+            continue;
+        }
+        let Some((_, text)) = row.split_once("  ") else {
+            problems.push(format!("no text on the option's line: {row}"));
+            continue;
+        };
+        problems
+            .extend(repeated_facts(text.trim_start(), help).map(|fact| format!("{fact}: {row}")));
+    }
+    problems
+}
+
+/// The default or values that `text`, one row's text, gives twice, and the
+/// value heading it names when `help` has none or several.
+fn repeated_facts(text: &str, help: &str) -> Option<String> {
+    let bracket = |label: &str| {
+        let (words, rest) = text.split_once(&format!(" [{label}"))?;
+        Some((words, rest.split_once(']')?.0))
+    };
+    let words = text.split_once(" [").map_or(text, |(words, _)| words);
+    if bracket("default: ").is_some() && words.contains("default") {
+        return Some("default given twice".to_string());
+    }
+    let mut values: Vec<&str> = Vec::new();
+    if let Some((_, listed)) = bracket("values: ") {
+        values.extend(listed.split(", "));
+    }
+    if let Some((_, title)) = bracket("see ") {
+        let heading = format!("{}:", title.trim_matches('"'));
+        let mut lines = help.lines().skip_while(|line| *line != heading);
+        if lines.next().is_none() || lines.clone().any(|line| line == heading) {
+            return Some(format!("needs one `{heading}` heading on the page"));
+        }
+        let body: Vec<&str> = lines.take_while(|line| line.starts_with(' ')).collect();
+        // One value per row with its explanation, or a comma-separated list.
+        if body
+            .iter()
+            .any(|line| line.contains(", ") && !line.trim().contains("  "))
+        {
+            values.extend(body.iter().flat_map(|line| line.split(',')).map(str::trim));
+        } else {
+            values.extend(
+                body.iter()
+                    .filter_map(|line| line.split_whitespace().next()),
+            );
+        }
+    }
+    values.retain(|value| !value.is_empty());
+    let spoken: Vec<&str> = words
+        .split(|c: char| !(c.is_alphanumeric() || matches!(c, '-' | '_')))
+        .collect();
+    let named = values.iter().filter(|value| spoken.contains(value)).count();
+    // One shared word is prose ("all tasks"); two or more restate the list.
+    (named > 1).then(|| "values given twice".to_string())
+}
+
+#[test]
+fn every_option_shares_one_line_with_its_text() {
+    let mut tree = cli_command(&[], &orbit_common::Env::default());
+    tree.build();
+    let mut offenders = Vec::new();
+    collect_option_problems(&tree, "orbit", &mut offenders);
+    assert!(
+        offenders.is_empty(),
+        "option rows must be one line of at most {LINE_COLUMNS} columns that gives values and \
+         default once; shorten the text and move the detail to the orbit skill's \
+         references/cli-options-*.md:\n{}",
+        offenders.join("\n")
+    );
+
+    // Each rule must still catch the row that breaks it.
+    let page = |rows: &str| format!("Usage: demo\n\nOptions:\n{rows}\n\nExamples:\n  demo --x\n");
+    let good = "      --kind <KIND>  Only this kind [see \"--kind values\"]\n\
+                \x20 -h, --help         Print help\n\n--kind values:\n  one, two";
+    assert_eq!(option_problems(&page(good)), Vec::<String>::new());
+    for (rows, problem) in [
+        (
+            format!("      --long  {}", "x".repeat(90)),
+            "over 100 columns",
+        ),
+        (
+            "      --next\n          Text below".to_string(),
+            "no text on",
+        ),
+        (
+            "      --next\n          Text below".to_string(),
+            "text on the line below",
+        ),
+        (
+            "      --n <N>  Rows (default 5) [default: 5]".to_string(),
+            "default given twice",
+        ),
+        (
+            "      --k <K>  Either one or two [values: one, two]".to_string(),
+            "values given twice",
+        ),
+        (
+            "      --k <K>  Kind [see \"--k values\"]".to_string(),
+            "needs one `--k values:`",
+        ),
+        (
+            "      --k <K>  one or two [see \"--k values\"]\n\n\
+             --k values:\n  one  First\n  two  Second"
+                .to_string(),
+            "values given twice",
+        ),
+    ] {
+        let problems = option_problems(&page(&rows));
+        assert!(
+            problems.iter().any(|found| found.starts_with(problem)),
+            "{rows}: {problems:?}"
+        );
+    }
 }

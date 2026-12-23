@@ -8,7 +8,7 @@ use crate::command::{CommandOut, ExecuteCore, Payload};
 /// `orbit task reindex` — rebuild the registry index from on-disk bundles.
 #[derive(Args)]
 pub struct TaskReindexArgs {
-    /// Task-registry workspace id to reindex (default: current workspace).
+    /// Registry workspace to reindex (default: the current one)
     #[arg(long = "task-workspace", value_name = "TASK_WORKSPACE")]
     pub task_workspace: Option<String>,
 }

@@ -2,7 +2,7 @@
 title: Experiments — Design
 owner: claude
 created_date: 2026-10-25
-updated_date: 2026-12-07
+updated_date: 2026-12-23
 last_validated: 2026-12-06
 status: Draft
 feature: experiments
@@ -156,7 +156,7 @@ case-insensitively as the full name or as the tail after the last `__`, so
 an MCP tool such as `mcp__orbit__orbit_agent_invoke` counts. A task counts
 once. The readout reads those stored tool-call records and does not make a
 delegation call. `orbit experiment readout` JSON and `orbit.experiment.readout`
-both serialize the field; the original readout used schema version 1. An invocation whose
+both serialize the field; the original readout used schema version 1, and current readouts use version 2 [ORB-32886]. An invocation whose
 provider output outgrew the bounded capture records only the suffix of its tool
 calls and persists `tool_calls_incomplete` ([ORB-20572]). A task whose first
 implement invocation is incomplete has no first-edit score, and a task with no
@@ -269,9 +269,9 @@ segment:
   would otherwise be `winner` or `no difference`. If no delivery or sample-ratio check withholds
   the verdict, an open experiment remains `collecting` until every arm reaches `min_sample` or `max_days` passes
   (fixed horizon, so repeated looks do not inflate false wins); conclusion also counts as reaching
-  the horizon. A concluded experiment is judged on its collected sample and never reads `collecting`;
+  the horizon. A concluded experiment is judged on its collected sample and never reads `collecting` [ORB-36419];
   when an early conclusion produces a statistical verdict, its reasons name the early conclusion,
-  while a `withheld` verdict keeps its withholding reason.
+  while a `withheld` verdict keeps its withholding reason [ORB-36473].
   Then: `winner <arm>` when the primary
   metric's interval excludes zero in the better direction and no guardrail's point estimate is
   past its threshold; `no difference`; or `inconclusive` when a guardrail interval straddles
@@ -376,8 +376,11 @@ these until [ORB-22808] removed them and fixed both at those defaults; they are 
    code: the tag-instruction slot and the tool allowlist, on owner and claimed runs, with
    digests.
 3. **Skills, crew and config keys.** Done ([ORB-18476] added crew and allowlisted config-key
-   overlays; [ORB-18477] added the per-run skill overlay; [ORB-23114] added the memory overlay). The remaining surfaces, each
-   validated at start.
+   overlays; [ORB-18477] added the per-run skill overlay). The remaining surfaces, each
+   validated at start. [ORB-23114] also added a memory overlay, since retired:
+   [ORB-26501] removed crew memory's external surfaces, [ORB-26553] refused run-bound
+   memory tools in experiment tool additions, and [ORB-32886] removed crew memory and
+   the overlay with it. Stored captures still decode.
 4. **Readout.** Done ([ORB-18478] built the per-arm readout; [ORB-18479] built the
    Analytics › Experiments dashboard page; [ORB-19368] added create, edit and start there;
    [ORB-24173] added pause and resume).
@@ -439,6 +442,9 @@ these until [ORB-22808] removed them and fixed both at those defaults; they are 
 - [ORB-24173] — added dashboard pause and resume for experiments.
 - [ORB-26553] — refused run-bound memory tools in experiment tool additions.
 - [ORB-26501] — retired crew memory's external surfaces while retaining experiment machinery.
+- [ORB-32886] — retired crew memory, its experiment overlay and the memory-only readout fields.
+- [ORB-36419] — stopped concluded experiments reading `collecting`.
+- [ORB-36473] — kept the early-conclusion reason in later readouts.
 - [ORB-22807] — removed visual review: the `visual-review` template, the visual metrics, and the
   effect of `visual_review.reviewer`, which stays allowlisted for historical experiments
 

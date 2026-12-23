@@ -168,6 +168,7 @@ impl Base {
                 resource_throttle: runtime_config.resource_throttle.clone(),
                 auto_concurrency: runtime_config.auto_concurrency.clone(),
                 worker_containment: runtime_config.snapshot.worker_containment(),
+                script_ceilings: runtime_config.snapshot.script_ceilings(),
                 worktree_reclaim: runtime_config.snapshot.worktree_reclaim.clone(),
                 worktree_reclaim_below_free_mib: runtime_config
                     .snapshot

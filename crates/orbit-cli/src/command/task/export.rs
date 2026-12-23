@@ -13,7 +13,7 @@ pub struct TaskExportArgs {
     /// Output archive path (tar.zst).
     #[arg(short = 'o', long = "output", value_name = "ARCHIVE")]
     pub output: PathBuf,
-    /// Task-registry workspace id to export from (default: current workspace).
+    /// Registry workspace to export (default: the current one)
     #[arg(long = "task-workspace", value_name = "TASK_WORKSPACE")]
     pub task_workspace: Option<String>,
     /// Export only these task ids (comma-separated). Defaults to all tasks.

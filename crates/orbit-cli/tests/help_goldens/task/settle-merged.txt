@@ -3,23 +3,13 @@ Settle tasks to done whose delivery pull request was merged outside Orbit
 Usage: orbit task settle-merged [OPTIONS] [TASK_ID]
 
 Arguments:
-  [TASK_ID]
-          Settle only this task, reading each pull request Orbit recorded for it
-          
-          Without it, every candidate task is matched against the recently merged pull requests.
+  [TASK_ID]  Settle only this task, reading each pull request Orbit recorded for it
 
 Options:
-      --recovered-claim <CLAIM_ID>
-          Owner-recovered follower claim whose delivery was rescued by hand
-
-      --pull-request <NUMBER>
-          Merged delivery pull request, even if its refused handoff recorded no PR
-
-      --published-head <COMMIT>
-          Full original published head commit, attested by the operator
-
-  -h, --help
-          Print help (see a summary with '-h')
+      --recovered-claim <CLAIM_ID>  Recovered follower claim whose delivery was rescued by hand
+      --pull-request <NUMBER>       Merged delivery pull request, even if no PR was recorded
+      --published-head <COMMIT>     Full original published head commit, attested by the operator
+  -h, --help                        Print help (-h prints a summary)
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

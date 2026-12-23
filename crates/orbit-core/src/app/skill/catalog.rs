@@ -204,6 +204,22 @@ pub(crate) const DEFAULT_SKILL_FILES: &[(&str, &str)] = &[
         include_str!("../../../assets/skills/orbit/references/cli-flag-details.md"),
     ),
     (
+        "orbit/references/cli-options-tasks.md",
+        include_str!("../../../assets/skills/orbit/references/cli-options-tasks.md"),
+    ),
+    (
+        "orbit/references/cli-options-runs.md",
+        include_str!("../../../assets/skills/orbit/references/cli-options-runs.md"),
+    ),
+    (
+        "orbit/references/cli-options-setup.md",
+        include_str!("../../../assets/skills/orbit/references/cli-options-setup.md"),
+    ),
+    (
+        "orbit/references/cli-options-services.md",
+        include_str!("../../../assets/skills/orbit/references/cli-options-services.md"),
+    ),
+    (
         "orbit/references/cli-command-details.md",
         include_str!("../../../assets/skills/orbit/references/cli-command-details.md"),
     ),

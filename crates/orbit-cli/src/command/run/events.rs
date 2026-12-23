@@ -18,7 +18,7 @@ pub struct RunEventsArgs {
     /// Run ID to inspect. Defaults to the most recently scheduled run globally.
     pub run_id: Option<String>,
 
-    /// Filter to an activity step.id from the v2 job YAML, or its zero-based audit step index
+    /// Only this activity step.id, or its zero-based audit step index
     #[arg(short = 's', long = "step")]
     pub step_id: Option<String>,
 
@@ -27,10 +27,6 @@ pub struct RunEventsArgs {
     pub event_type: Option<String>,
 
     /// Report stored run records as-is, skipping stale-run reconciliation
-    ///
-    /// Reconciliation finalizes an orphaned pending or running run as
-    /// interrupted, releases its task reservations, and settles with their
-    /// owner the pull claims an ended drain or leaf left.
     #[arg(long)]
     pub no_reconcile: bool,
 }

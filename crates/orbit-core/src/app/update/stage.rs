@@ -2,20 +2,18 @@
 //!
 //! Nothing here touches the live executable until a complete, verified
 //! replacement is already sitting next to it: the archive is downloaded,
-//! its manifest signature checked, its digest compared, and its single
+//! its manifest signature and version checked, its digest compared, and its single
 //! member extracted to a sibling staging file. The swap is then one
 //! same-directory rename, which is atomic — so a crash can leave a stray
 //! staging file, but never a half-written `orbit`.
 
 use chrono::NaiveDate;
 use orbit_common::OrbitError;
-use orbit_common::security::release::{
-    RELEASE_CHECKSUMS_FILENAME, RELEASE_CHECKSUMS_SIGNATURE_FILENAME, TrustedReleaseKey,
-    checksum_for_asset, sha256_hex, verify_checksum_signature, verify_sha256_digest,
-};
+use orbit_common::security::release::TrustedReleaseKey;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+use super::release_asset::fetch_release_asset;
 use super::source::{MAX_ARCHIVE_BYTES, ReleaseSource};
 
 /// A verified replacement executable staged beside its destination.
@@ -230,26 +228,20 @@ pub fn stage_release(
     trusted_keys: &'static [TrustedReleaseKey],
     today: NaiveDate,
 ) -> Result<StagedRelease, OrbitError> {
-    let manifest_bytes = source.fetch(version, RELEASE_CHECKSUMS_FILENAME)?;
-    let signature = source.fetch(version, RELEASE_CHECKSUMS_SIGNATURE_FILENAME)?;
-    let signing_key_id =
-        verify_checksum_signature(&manifest_bytes, &signature, trusted_keys, today)?;
-    let manifest = std::str::from_utf8(&manifest_bytes).map_err(|error| {
-        OrbitError::Execution(format!(
-            "{RELEASE_CHECKSUMS_FILENAME} is not UTF-8: {error}"
-        ))
-    })?;
-    let expected = checksum_for_asset(manifest, asset)?;
+    let archive = fetch_release_asset(
+        source,
+        version,
+        asset,
+        trusted_keys,
+        today,
+        std::convert::identity,
+    )?;
 
-    let archive = source.fetch(version, asset)?;
-    let archive_sha256 = sha256_hex(&archive);
-    verify_sha256_digest(&archive_sha256, &expected, asset)?;
-
-    let executable = source.unpack(&archive, asset)?;
+    let executable = source.unpack(&archive.bytes, asset)?;
     Ok(StagedRelease {
         executable: stage_executable(destination, executable.as_slice(), MAX_ARCHIVE_BYTES)?,
-        archive_sha256,
-        signing_key_id: signing_key_id.to_string(),
+        archive_sha256: archive.sha256,
+        signing_key_id: archive.signing_key_id,
     })
 }
 

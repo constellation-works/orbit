@@ -2,7 +2,7 @@
 title: Script Steps — Design
 owner: claude
 created_date: 2026-10-27
-updated_date: 2026-12-04
+updated_date: 2026-12-23
 last_validated: 2026-11-21
 status: Draft
 feature: script-steps
@@ -47,7 +47,7 @@ inline command text: its manifest has no text field, and a routine target names 
 `local_shell` stays supported, and this design neither removes nor rejects it. The table
 compares the two routes for one script.
 
-| | `local_shell` (existing) | Script step (proposed) |
+| | `local_shell` (existing) | Script step |
 |---|---|---|
 | Program | `command` + `args`, or `shell` + inline `script`, in the activity config; or the selected executor definition's `command` when the activity names none | A manifest and an entry file, with no inline text (§1) |
 | Authority | The activity YAML, or the executor definition it selects, that names the program; no digest and no operator check | An operator grant, host-local, bound to the manifest and entry digest (§2) |
@@ -192,7 +192,7 @@ record carries:
 | `network` | `none` (default), `https` or `any` (§3) |
 | `read_roots`, `write_roots` | Extra absolute paths beyond the defaults in §3 |
 | `env_pass` | Environment identifiers copied into the child; `ORBIT_*` and fixed launcher names are reserved |
-| `limits` | `timeout_max_seconds`, `scratch_max_bytes`, output-file caps, and the optional scope ceilings `memory_max_bytes`, `tasks_max` and `cpu_quota_percent` (§3 Resources). An unset scope ceiling takes the host's `machine.worker_*` value; a set one is capped at it when the scope is built. Unset ceilings are omitted from the record, so a grant made before they existed keeps its witness, and an older binary refuses a grant that sets one rather than run without it |
+| `limits` | `timeout_max_seconds`, `scratch_max_bytes`, output-file caps, and the optional scope ceilings `memory_max_bytes`, `tasks_max` and `cpu_quota_percent` (§3 Resources). An unset scope ceiling takes the host's `machine.worker_*` value; a set one is capped at it when the scope is built. Unset ceilings are omitted from the record, so a grant made before they existed keeps its witness, and an older binary refuses a grant that sets one rather than run without it. The host's `machine.script_*` ceilings lower the timeout and scratch cap when the step runs ([Configuration](#configuration)) |
 | `host_role` | `owner` (default) or `follower` (§7) |
 | `grantor`, `granted_at`, `provenance` | Human label, time, and `cli`, `dashboard` or `decision-channel <name>` |
 | `expires_at` | Optional; none by default |
@@ -235,7 +235,12 @@ whatever can write `orbit.db` has no matching witness.
    the bytes in the workspace catalog (the primary checkout). A step that ran in a
    worktree whose bytes differ from the catalog's is refused as superseded until
    those bytes land. Phase 4 adds no tool to raise a `script_grant` request by hand;
-   the orbit-office proposal flow in §9.1 still needs one.
+   the orbit-office proposal flow in §9.1 still needs one. A `script` operator act
+   ([ORB-34929]) is a separate request: it asks to run a saved script once, and on
+   a script with no current grant its "Grant and run" option writes the grant
+   through the same function
+   ([operator acts §4.1](../operator-act/2_design.md)). It does not raise a
+   `script_grant` request.
 
 `orbit.script.grant` and `orbit.script.revoke` are governed operations whose catalog
 rows have no Agent capability, so `classify_agent_tool_grant` makes them operator-only.
@@ -379,8 +384,8 @@ it is listed in `read_roots` and isn't under a credential-deny path. A dedicated
 
 - **Timeout.** The step's `timeout_seconds` (existing field), defaulting to the
   manifest request or 600 s, and capped by the grant's `timeout_max_seconds` (default
-  3600). On expiry Orbit sends `SIGTERM`, waits 10 s, then sends `SIGKILL`. The step
-  fails with `script_timeout`.
+  3600) and the host's `machine.script_timeout_max_seconds`. On expiry Orbit sends
+  `SIGTERM`, waits 10 s, then sends `SIGKILL`. The step fails with `script_timeout`.
 - **Linux.** The script is a descendant of the job's worker and inherits its cgroup;
   worker limits apply only when the worker actually has a scope. The default
   `machine.worker_containment = "warn"` uses a worker scope when its availability
@@ -419,9 +424,10 @@ it is listed in `read_roots` and isn't under a credential-deny path. A dedicated
   to the inherited hard limit, so the script cannot raise it. The script and its
   descendants inherit these limits. A script killed by `SIGXCPU` is a signal exit,
   `Ok(success = false)`. `RLIMIT_NPROC` is per user and isn't used.
-- **Scratch size.** The scratch directory is size-bounded (`scratch_max_bytes`,
-  default 1 GiB), polled as the build directory is. A breach kills the step. On
-  macOS the copied inputs (§4 Files in) count against it: preparation first
+- **Scratch size.** The scratch directory is size-bounded (the grant's
+  `scratch_max_bytes`, default 1 GiB, capped at the host's
+  `machine.script_scratch_max_bytes`), polled as the build directory is. A breach
+  kills the step. On macOS the copied inputs (§4 Files in) count against it: preparation first
   rejects input sets whose regular-file sizes exceed the remaining cap after
   existing scratch files, then checks every copied chunk against that budget
   to catch source growth. Preparation has a separate deadline equal to the
@@ -771,17 +777,20 @@ a binary that can't enforce its grant.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `machine.script_timeout_max_seconds` | `3600` | Ceiling on any grant's `timeout_max_seconds` on this host |
-| `machine.script_scratch_max_bytes` | `1GiB` | Ceiling on any grant's scratch size |
+| `machine.script_timeout_max_seconds` | `3600` | Ceiling on any grant's `timeout_max_seconds` on this host, `1..=4294967295` |
+| `machine.script_scratch_max_bytes` | `1073741824` (1 GiB) | Ceiling on any grant's scratch size in bytes, at least 1 |
 | `machine.worker_containment` | (existing; defaults to `warn`) | On Linux, `warn` falls back to the caller's cgroup only when the worker-scope availability check fails; a later failure of the selected worker launcher fails startup without an uncontained retry. A script has a separate scope check: under `warn`, a failed check falls back to the worker's cgroup, but a later failure of the selected scoped launcher fails the step without an unscoped retry. `off` skips worker scopes (with a Linux warning) and the script-scope probe, so a script runs without its own scope in the worker's cgroup unless strict containment overrides it. On macOS, `warn` runs an in-worker watchdog instead ([ORB-19251]), which is not kernel containment. `strict` refuses a worker or script step whose required scope can't be created, and every script step on macOS (§3) |
 | `machine.worker_memory_max`, `machine.worker_memory_high`, `machine.worker_tasks_max`, `machine.worker_cpu_quota` | (existing) | The per-script scope's limits, and the ceilings a grant's `memory_max_bytes`, `tasks_max` and `cpu_quota_percent` are capped at when the scope is built (§3 Resources) |
 
-Host keys, not workspace keys, meant as ceilings on every grant's limits. As built, the
-two `machine.script_*` keys are not loaded yet: a grant's timeout is bounded only by
-`1..=4294967295` seconds and its scratch cap is the 1 GiB default. The `machine.worker_*`
-ceilings are applied at run time, not at grant time, so a later lower machine value
-still wins. Output-file caps have no key: their ceilings are fixed at 64 files, 64 MiB per file and 256 MiB per
-set (§4 Files out).
+Host keys, not workspace keys: ceilings on every grant's limits. Like the
+`machine.worker_*` ceilings, they are applied when the script runs, not at grant
+time, so a grant keeps the limits the operator consented to and a later, lower
+machine value still wins. A grant above a ceiling is not refused; the step runs at
+the ceiling, and a lowered timeout is logged. A council-approved line
+([operator act](../operator-act/2_design.md)) has no grant but runs in the same
+profile, so the two `machine.script_*` ceilings cap it too. Output-file caps have no
+key: their ceilings are fixed at 64 files, 64 MiB per file and 256 MiB per set (§4
+Files out).
 
 ### Surfaces
 
@@ -1108,6 +1117,7 @@ A script that rewrites itself during a run changes nothing for that run (§2,
 - [ORB-21297] — phase 3 part (Linux): declared `files.inputs` bound read-only at `in/<as>` and recorded with their SHA-256, and the `attach_script_files` action.
 - [ORB-21298] — phase 3 part (macOS): the `macos-sandbox-script-v1` profile, `RLIMIT_CPU` and `RLIMIT_NOFILE` on both platforms, grant-time and pre-spawn root probes with TCC reporting, nested-sandbox refusal, `strict` refusing on macOS, and the doctor `script-sandbox` row.
 - [ORB-21301] — phase 5 (Linux): `network: https` and `any` grants, `env_pass`, and redaction of passed values.
+- [ORB-34929] — added `script` operator acts, which run a saved script once and can grant it on the same press.
 - [ORB-26739] — per-grant script scope ceilings (`--memory-max`, `--tasks-max`, `--cpu-quota`), capped at the machine's `machine.worker_*` values.
 - [ORB-00374] — removed the v2 `shell` activity instead of sandboxing it; this doc takes its retrofit alternative.
 - [ORB-00363] — found that the shell allowlist came from the YAML it guarded.

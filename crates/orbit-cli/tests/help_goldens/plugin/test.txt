@@ -3,38 +3,16 @@ Run a plugin's conformance goldens against this Orbit
 Usage: orbit plugin test [OPTIONS] <DIR>
 
 Arguments:
-  <DIR>
-          Plugin source: a directory holding `.orbit-plugin/plugin.yaml`, or that `.orbit-plugin` directory itself
+  <DIR>  Plugin source: a directory holding `.orbit-plugin/plugin.yaml`, or `.orbit-plugin` itself
 
 Options:
-      --first-party
-          Treat the source as a verified first-party checkout
-          
-          An `origin: orbit` manifest then runs as it would after a verified install.
-
-      --grant <GRANTS>
-          Grants to consent to for this run (comma-separated)
-          
-          Consent to grants for this test run. See the installed Orbit skill reference `cli-flag-details.md` for details.
-
-      --accept-requested
-          Run under the profile the manifest requests
-          
-          That includes an unconfined backend, write roots outside the run's temp directory, `network: any`, and `env_pass`. Does not record a host grant.
-
-      --fixture-config <FILE>
-          JSON file of fixture plugin keys over manifest defaults
-          
-          Caller `[plugins.<ns>]` settings are always excluded, even with --grant or --accept-requested. Strings support {{workspace}} and {{plugin_root}}. Does not record certification. There is no caller-config execution mode.
-
-      --case <NAME>
-          Run exactly one named conformance case
-
-      --update-goldens
-          Replace mismatched `expect.output` values with the actual output
-
-  -h, --help
-          Print help (see a summary with '-h')
+      --first-party       Treat the source as a verified first-party checkout
+      --grant <GRANTS>    Run grants: fs, network, env_pass, orbit_tools, unsandboxed, agent_tools
+      --accept-requested  Run under the profile the manifest requests
+      --fixture-config <FILE>  JSON file of fixture plugin keys over manifest defaults
+      --case <NAME>       Run exactly one named conformance case
+      --update-goldens    Replace mismatched `expect.output` values with the actual output
+  -h, --help              Print help
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

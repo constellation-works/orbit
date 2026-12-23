@@ -927,10 +927,15 @@ fn docs_only_pr_with_base(
 // task/worktree ownership but inheriting only its durable ancestor authority.
 fn resume_auto_fix(fx: &Fixture, host: &DeliveryHost, reviewed: bool) -> Result<Value, String> {
     let mut input = auto_fix_input(fx);
-    input["published_head_sha"] = json!("{{ steps.push.output.local_sha }}");
     if reviewed {
         input["reviewed_head_sha"] = json!(fx.candidate);
     }
+    resume_completion(fx, host, input)
+}
+
+/// [`resume_auto_fix`] with the completion step's own `input`.
+fn resume_completion(fx: &Fixture, host: &DeliveryHost, mut input: Value) -> Result<Value, String> {
+    input["published_head_sha"] = json!("{{ steps.push.output.local_sha }}");
     host.script("test_stub_checkpoint", json!({"unexpected": true}));
     let mut resume = PipelineState::new(RUN_ID.into(), "fixture-job".into(), json!({}));
     resume.step_states = BTreeMap::from([
@@ -1496,6 +1501,138 @@ fn completion_hold_reevaluated_for_repaired_heads() {
                 assert_eq!(fx.merge_requests(), squash(&repair), "{case}");
                 assert_eq!(host.status(TASK_ID), TaskStatus::Done, "{case}");
             }
+        },
+    );
+}
+
+/// A recorded hold stays the outcome when the auto-fix watch of the held pull
+/// request fails: the error is reported after it. A repair handoff still fails
+/// the step, so the repair runs, and names the hold first.
+#[test]
+fn completion_hold_outlasts_a_failed_watch() {
+    auto_fix_table(
+        "auto_fix::completion_hold_outlasts_a_failed_watch",
+        "draft closed repair watched unwatched unheld_draft",
+        |case, row| {
+            // The repair row needs a candidate with readable failed-check logs.
+            let (fx, host, changed) = if case == "repair" {
+                let (fx, host) = docs_only_pr(row);
+                let log = "error: source failure\n --> src/contract:1:1\n";
+                plant_head_and_base_ci(&fx, log, ("success", log));
+                fx.script_checks(&["failure"]);
+                (fx, host, "README.md")
+            } else {
+                let (fx, host) = opened_review(row);
+                (fx, host, FEATURE)
+            };
+            match case {
+                "draft" | "unheld_draft" => {
+                    fx.script_checks(&["success"]);
+                    fs::write(fx.forge.join("pr-draft"), "").unwrap();
+                }
+                "closed" => fx.script_checks(&["closed"]),
+                "watched" | "unwatched" => fx.script_checks(&["success"]),
+                _ => {}
+            }
+            if case != "unheld_draft" {
+                host.set_completion_hold_rules(vec![orbit_types::workflow::CompletionHoldRule {
+                    name: Some("changed-paths".into()),
+                    paths: vec![changed.into()],
+                    ..Default::default()
+                }]);
+            }
+            let mut input = fx.complete_ungated_input();
+            input["auto_fix"] = json!(case != "unwatched");
+            let result = action(&host, "pr_complete", &input);
+            match case {
+                "unheld_draft" => {
+                    assert_refusal(
+                        &result.unwrap_err(),
+                        DeliveryRefusal::PullRequestDraft,
+                        case,
+                    );
+                }
+                "repair" => {
+                    let message = result.unwrap_err().to_string();
+                    assert!(is_check_repair(&message), "{case}: {message}");
+                    let hold = message.find("(rule changed-paths)").expect(case);
+                    let repair = message.find("pr_auto_fix_check_repair").expect(case);
+                    assert!(hold < repair, "{case}: {message}");
+                    assert_eq!(repair_attempts(&host).len(), 1, "{case}");
+                }
+                _ => {
+                    let output = result.expect(case);
+                    assert_eq!(output["held_task_ids"], json!([TASK_ID]), "{case}");
+                    assert_eq!(output["completed_task_ids"], json!([]), "{case}");
+                    assert_eq!(output["completion_hold"]["rule"], "changed-paths", "{case}");
+                    assert_eq!(output["completion_hold"]["matched"], FEATURE, "{case}");
+                    assert_eq!(output["merge"]["merged"], false, "{case}");
+                    let code = match case {
+                        "draft" => Some(DeliveryRefusal::PullRequestDraft.error_code()),
+                        "closed" => Some(DeliveryRefusal::PullRequestClosed.error_code()),
+                        _ => None,
+                    };
+                    let Some(code) = code else {
+                        assert!(output.get("watch_error").is_none(), "{case}: {output}");
+                        assert!(output.get("advice").is_none(), "{case}: {output}");
+                        let reason = if case == "watched" {
+                            "auto_fix_mergeable"
+                        } else {
+                            "completion_held"
+                        };
+                        assert_eq!(output["merge"]["reason"], reason, "{case}");
+                        assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, case);
+                        return;
+                    };
+                    assert_eq!(output["watch_error"]["code"], code, "{case}: {output}");
+                    let message = output["watch_error"]["message"].as_str().expect(case);
+                    let advice = output["advice"].as_str().expect(case);
+                    let decision = advice.find("A person must decide this hold").expect(case);
+                    let failure = advice.find(message).expect(case);
+                    assert!(decision < failure, "{case}: {advice}");
+                }
+            }
+            assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, case);
+        },
+    );
+}
+
+/// A hold covers only a watch that ends in a typed delivery refusal or a
+/// timeout. A refusal, a failed validation and a lost push of a repair that
+/// the watch publishes still fail the step and name themselves.
+#[test]
+fn completion_hold_does_not_cover_a_refused_repair() {
+    auto_fix_table(
+        "auto_fix::completion_hold_does_not_cover_a_refused_repair",
+        "required_dirty required_revision validation_failed push_drift",
+        |case, row| {
+            let (fx, host) = auto_fix_resume_fixture(row);
+            host.set_completion_hold_rules(vec![orbit_types::workflow::CompletionHoldRule {
+                name: Some("changed-paths".into()),
+                paths: vec![FEATURE.into()],
+                ..Default::default()
+            }]);
+            fs::write(fx.repo.join("repair.txt"), "repair\n").unwrap();
+            git(&fx.repo, &["add", "repair.txt"]);
+            git(&fx.repo, &["commit", "-m", "admitted repair"]);
+            let expected = repair_validation_case(&fx, &host, case).unwrap_or("23");
+            fx.script_checks(&["success"]);
+            let remote_before = fx.remote_tip(BRANCH);
+            let mut input = auto_fix_input(&fx);
+            input["completion"] = json!("done");
+            let error = resume_completion(&fx, &host, input).expect_err(case);
+            if case.starts_with("required_") {
+                assert!(error.contains("policy denied"), "{case}: {error}");
+            }
+            assert!(error.contains(expected), "{case}: {error}");
+            assert!(
+                host.history(TASK_ID)
+                    .iter()
+                    .any(|entry| entry.event == orbit_types::workflow::COMPLETION_HELD_EVENT),
+                "{case}: the hold is recorded before the watch"
+            );
+            assert_eq!(fx.remote_tip(BRANCH), remote_before, "{case}");
+            assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, case);
         },
     );
 }

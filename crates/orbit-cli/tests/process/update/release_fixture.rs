@@ -12,7 +12,8 @@ use orbit_cmd::update::channel::{InstallChannel, release_archive_name};
 use orbit_cmd::update::source::{DirectoryReleaseSource, MIRROR_LATEST_FILE};
 use orbit_cmd::update::{UpdateEnvironment, UpdateRequest, UpdateWorkspace};
 use orbit_common::security::release::{
-    RELEASE_CHECKSUMS_FILENAME, RELEASE_CHECKSUMS_SIGNATURE_FILENAME, TrustedReleaseKey,
+    RELEASE_CHECKSUMS_FILENAME, RELEASE_CHECKSUMS_SIGNATURE_FILENAME, RELEASE_VERSION_FILENAME,
+    TrustedReleaseKey,
 };
 use rsa::PrivateKey;
 use rsa::pkcs1v15::SigningKey;
@@ -137,7 +138,7 @@ impl Fixture {
         std::fs::write(directory.join(&asset), &archive).expect("write archive");
 
         let digest = orbit_common::security::release::sha256_hex(&archive);
-        let manifest = format!("{digest}  {asset}\n");
+        let manifest = format!("{digest}  {asset}\n{}", version_entry(version));
         std::fs::write(directory.join(RELEASE_CHECKSUMS_FILENAME), &manifest)
             .expect("write manifest");
         std::fs::write(
@@ -159,9 +160,20 @@ impl Fixture {
         assets: &[(&str, &[u8])],
         sign_correctly: bool,
     ) {
+        self.publish_listed(version, &version_entry(version), assets, sign_correctly);
+    }
+
+    /// [`Self::publish_assets`] with the manifest's first lines given.
+    pub(super) fn publish_listed(
+        &self,
+        version: &str,
+        listed: &str,
+        assets: &[(&str, &[u8])],
+        sign_correctly: bool,
+    ) {
         let directory = self.mirror.join(format!("v{version}"));
         std::fs::create_dir_all(&directory).expect("release directory");
-        let mut manifest = String::new();
+        let mut manifest = listed.to_string();
         for (name, bytes) in assets {
             std::fs::write(directory.join(name), bytes).expect("write asset");
             let digest = orbit_common::security::release::sha256_hex(bytes);
@@ -259,6 +271,12 @@ impl Fixture {
         std::fs::write(format!("{}.repaired", self.invocation_log.display()), b"")
             .expect("write repaired marker");
     }
+}
+
+/// The manifest line that names `version` as the release.
+pub(super) fn version_entry(version: &str) -> String {
+    let digest = orbit_common::security::release::sha256_hex(format!("{version}\n").as_bytes());
+    format!("{digest}  {RELEASE_VERSION_FILENAME}\n")
 }
 
 /// Materialize the throwaway signing pair in one isolated installation. These

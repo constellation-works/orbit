@@ -21,6 +21,7 @@ use std::sync::OnceLock;
 use super::schema::{DerivedArg, clap_arg, derive_args, input_from_matches};
 use crate::command::tool::ToolRunArgs;
 use crate::command::{CommandOut, Payload};
+use crate::help::fit_option_text;
 
 /// Longest summary a listing shows for a plugin group or verb. It stays below
 /// the longest built-in root row (68 characters), so a plugin row never
@@ -113,7 +114,7 @@ fn verb_command(verb: &PluginCliVerb) -> Command {
     }
     command = command.long_about(format!(
         "{}\n\nRuns `{}`{}. `--input` and `--input-file` are always accepted and override \
-         every flag.",
+         every flag. `orbit tool show {} --parameter <NAME>` prints a parameter's full text.",
         if verb.description.trim().is_empty() {
             format!("Run the {} tool.", verb.tool_name)
         } else {
@@ -125,9 +126,10 @@ fn verb_command(verb: &PluginCliVerb) -> Command {
         } else {
             ", a read-only plugin tool"
         },
+        verb.tool_name,
     ));
     for derived in derive_args(&verb.input_schema, &verb.positional) {
-        command = command.arg(clap_arg(&derived));
+        command = command.arg(fit_option_text(clap_arg(&derived)));
     }
     command
         .arg(

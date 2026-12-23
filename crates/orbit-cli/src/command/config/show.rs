@@ -8,14 +8,10 @@ use crate::output::config::ConfigShowDetail;
 
 #[derive(Args)]
 pub struct ConfigShowArgs {
-    /// Read the layered effective config, or resolve one file in isolation
-    ///
-    /// Resolving one file includes built-in defaults for keys that file omits.
+    /// Config to read
     #[arg(long, value_enum, default_value_t = ConfigScopeArg::Effective)]
     pub scope: ConfigScopeArg,
-    /// List every key, including unconfigured advanced keys and unset sections
-    ///
-    /// Also shows the Paths, Crew purposes and Review summaries.
+    /// List every key, including unconfigured and unset ones
     #[arg(long, visible_alias = "advanced")]
     pub all: bool,
 }

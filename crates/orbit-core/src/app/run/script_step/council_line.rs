@@ -145,7 +145,10 @@ pub(super) fn run_council_line(
         )
     })?;
 
+    // A line has no grant: it takes the default limits, under the same host
+    // ceilings as a granted script.
     let limits = ScriptGrantLimits::default();
+    let ceilings = rt.settings().script_ceilings();
     let mut launcher_env = script_launcher_env(env);
     let scope = script_scope_launcher(
         env,
@@ -208,8 +211,10 @@ pub(super) fn run_council_line(
             launcher: &launcher,
             launcher_env: &launcher_env,
             stdin: Vec::new(),
-            timeout: line.timeout,
-            scratch_cap_bytes: limits.scratch_max_bytes,
+            timeout: line
+                .timeout
+                .min(Duration::from_secs(ceilings.timeout_max_seconds)),
+            scratch_cap_bytes: limits.scratch_max_bytes.min(ceilings.scratch_max_bytes),
         },
     )
     .map_err(|error| {

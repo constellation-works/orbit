@@ -92,6 +92,10 @@ Its environment holds only fixed `PATH`, `HOME`, `TMPDIR`, `LANG`, and `TZ`, the
 
 On macOS, `machine.worker_containment = "strict"` refuses every script step. Privacy permissions (TCC) apply to the process that runs the job.
 
+### Host ceilings
+
+A script's timeout and scratch directory are capped at the host's `machine.script_timeout_max_seconds` (default 3600 seconds) and `machine.script_scratch_max_bytes` (default 1 GiB), even when the grant records more. See [Configuration](/reference/config/#this-machine).
+
 ### Stdin, stdout, and exit status
 
 Orbit writes the step's rendered input to stdin.
