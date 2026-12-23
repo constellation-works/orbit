@@ -2,7 +2,7 @@
 title: Auto-tasks — Design
 owner: claude
 created_date: 2026-07-12
-updated_date: 2026-12-21
+updated_date: 2026-12-23
 last_validated: 2026-11-08
 status: Accepted
 feature: auto-tasks
@@ -200,8 +200,7 @@ definition minted nothing — `orbit auto-task show <name>` renders it under
 `cursor`, and the dashboard carries it on `last_evaluation.last_skip`. A fire
 clears it.
 
-`orbit.auto_task` action `list` projects the same cursor into a bounded `last_fire`
-[ORB-19112]:
+`orbit.auto_task` action `list` projects the same cursor into a bounded `last_fire` [ORB-19112]:
 `{ kind: "fired", at, task_id, task_status }` for a fire,
 `{ kind: "skipped", at, skip_reason }` for the latest precondition skip, or
 `null` before either. The fired projection reads the task's current status by
@@ -754,6 +753,13 @@ template-supplied status.
 It also carries the template's explicit complexity; a template that omits the
 field receives the compatibility fallback `unassessed` at this one mapping.
 
+The MCP tool and dashboard paths share one admission and receipt operation,
+`auto_task_mint_command` in `app/auto_task/mint.rs`. It owns the unconditional-mint
+acknowledgement, with a typed refusal, and the mint receipt projection. On a
+replica the checkout-role refusal runs before the acknowledgement check. The
+operation then calls `crud::auto_task_mint`, so the mapping above stays the only
+template→task path [ORB-33726].
+
 Title provenance is enforced by `app::task::add_task_with_options`, the
 shared creation boundary used by CLI, MCP, dashboard, scheduler, and internal
 callers. An `auto-task:<name>` tag maps to `[auto-task] ` and takes precedence
@@ -990,23 +996,23 @@ accurate.
   checkpoints.
 - [ORB-13422] — confines auto-task show and mint to the definition path.
 
-- ORB-10876 — dashboard Operations inspection, toggle, and manual mint.
-- ORB-10800 — doctor check for stale, deprecated and faulty definition
+- [ORB-10876] — dashboard Operations inspection, toggle, and manual mint.
+- [ORB-10800] — doctor check for stale, deprecated and faulty definition
   artifacts plus `--fix-stale-artifacts`.
-- ORB-10149 — Auto-task primitive.
-- ORB-10439 — on-demand manual mint (renamed to `orbit auto-task mint <name>` by ORB-10446).
-- ORB-10446 — renamed `orbit auto-task generate` to `orbit auto-task mint`.
-- ORB-10441 — mint-time visible title provenance.
-- ORB-10472 — worktree-local, atomic definition refresh.
-- ORB-10583 — workspace-local weekly official model-price audit definition.
-- ORB-10798 — narrowed the auto-task MCP surface to list and mint.
-- ORB-11095 — centralized tag-derived title provenance and the canonical
+- [ORB-10149] — Auto-task primitive.
+- [ORB-10439] — on-demand manual mint (renamed to `orbit auto-task mint <name>` by ORB-10446).
+- [ORB-10446] — renamed `orbit auto-task generate` to `orbit auto-task mint`.
+- [ORB-10441] — mint-time visible title provenance.
+- [ORB-10472] — worktree-local, atomic definition refresh.
+- [ORB-10583] — workspace-local weekly official model-price audit definition.
+- [ORB-10798] — narrowed the auto-task MCP surface to list and mint.
+- [ORB-11095] — centralized tag-derived title provenance and the canonical
   `code-review` auto-task name.
-- ORB-15663 — retired the system lane: system work routes through the
+- [ORB-15663] — retired the system lane: system work routes through the
   complexity pools instead.
-- ORB-19112 — `orbit.auto_task` action `list` reports each definition's last fire.
-- ORB-19122 — delivery auto-tasks report their actual last fire.
-- ORB-19131 — keeps the delivery `last_fire` visible while a retry backs off.
+- [ORB-19112] — `orbit.auto_task` action `list` reports each definition's last fire.
+- [ORB-19122] — delivery auto-tasks report their actual last fire.
+- [ORB-19131] — keeps the delivery `last_fire` visible while a retry backs off.
 - [ORB-11730] — made auto-task slot minting concurrency-safe and preserved
   corrupt cursor evidence.
 - [ORB-12665] — made writable auto-task CRUD in a managed worktree write
@@ -1017,5 +1023,7 @@ accurate.
 - [ORB-20704] — demoted eight unproven defaults and made proven yield the
   condition for shipping a default.
 - [ORB-23047] — made dashboard operator authority the server's `--operator` flag, not the browser, the server terminal, or `ORBIT_OPERATOR`.
+- [ORB-28151] — dropped footprint anchors provably absent from the target checkout at mint time, so doc-duties stops minting a selector for a missing file.
+- [ORB-33726] — shared manual-mint admission and receipt across the surfaces in `app/auto_task/mint.rs`.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
