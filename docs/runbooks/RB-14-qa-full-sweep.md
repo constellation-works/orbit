@@ -117,6 +117,8 @@ Disposable `orbit init` calls pass `--skip-host-prerequisites`, so they never in
 
 If a disposable `init` or another prerequisite fails, the report keeps that `FAIL`. It marks every scenario it blocked `NOT_RUN` with the reason in `stderr`.
 
+If a candidate-written file that a built-in snapshots (workspace config, machine identity, workspace registry or migration-root config) is missing or unreadable after its command exits zero, the report keeps one `FAIL` row for that scenario that names the file. The negative control that compares against it cannot pass, and later built-ins still run.
+
 ## Run browser, website and hosted macOS legs
 
 A complete sweep adds the browser leg, the isolated website build and any hosted macOS evidence for the same pinned commit.

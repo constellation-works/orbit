@@ -68,6 +68,22 @@ def run_builtins(repo: Path, orbit_bin: str, temp: Path, env: dict, candidate_id
         if evidence["exit_code"] != 0:
             raise ValueError(f"command exited {evidence['exit_code']}")
 
+    def snapshot(path, scenario):
+        """Bytes of a file the candidate must already have written, or None.
+
+        A missing or unreadable file is a FAIL row for `scenario` that names it. A
+        negative control compares its later bytes against this snapshot, and no
+        bytes equal None, so that control fails too instead of passing."""
+        try:
+            return path.read_bytes()
+        except OSError as error:
+            evidence = {"command": [], "exit_code": None, "stdout": "", "stderr": "",
+                        "cleanup_verified": True}
+            failure = (f"expected candidate-written file is missing or unreadable: {path} "
+                       f"({error.strerror or error})")
+            add_result(results, scenario, finalize_result(evidence, [], candidate_id, failure))
+            return None
+
     initialized = checked("isolated-cli-lifecycle",
             [orbit_bin, "init", "--non-interactive", "--skip-host-prerequisites",
              "--machine-name", "qa-machine", "--task-prefix", "QAF"],
@@ -191,7 +207,7 @@ updated_at: 2026-01-01T00:00:00Z
             [orbit_bin, "--root", str(root), "--workspace", str(work), "config", "get",
              "workflow.base_branch", "--scope", "workspace", "--format", "json"], work,
             ["exact-setting-readback"], config_readback)
-    config_before_invalid = config_path.read_bytes()
+    config_before_invalid = snapshot(config_path, "config-transaction")
 
     def invalid_config_refused(evidence):
         refused(evidence)
@@ -238,8 +254,8 @@ updated_at: 2026-01-01T00:00:00Z
             [orbit_bin, "--root", str(root), "--workspace", str(work),
              "config", "show", "--scope", "global", "--format", "json"], work,
             ["rename-preserves-machine-id-and-reads-back"], renamed_identity)
-    identity_before_invalid = identity_path.read_bytes()
-    registry_before_invalid = registry_path.read_bytes()
+    identity_before_invalid = snapshot(identity_path, "machine-identity-transaction")
+    registry_before_invalid = snapshot(registry_path, "machine-identity-transaction")
 
     def invalid_identity_refused(evidence):
         refused(evidence)
@@ -376,7 +392,7 @@ updated_at: 2026-01-01T00:00:00Z
     migration_marker.write_text("99\n")
     newer_before = migration_marker.read_bytes()
     migration_identity_path = migration_root / "config.toml"
-    migration_identity_before = migration_identity_path.read_bytes()
+    migration_identity_before = snapshot(migration_identity_path, "migration-lifecycle")
 
     def newer_migration_refused(evidence):
         refused(evidence)

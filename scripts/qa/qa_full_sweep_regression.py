@@ -623,6 +623,66 @@ def builtin_wrong_shape_self_test(harness, scratch):
                 assert task_add["assertions"] == ["task-add-returns-requested-fields"], task_add
 
 
+def builtin_unwritten_file_self_test(harness, scratch):
+    """A candidate that exits 0 without writing a file a builtin snapshots is one
+    FAIL row that names the file. The control that compares against that snapshot
+    cannot pass, and the sweep keeps its other rows and returns."""
+    namespace = runpy.run_path(str(harness))
+    builtins = namespace["run_builtins"]
+    scope = builtins.__globals__
+    identity_controls = {"immutable-machine-id-refused-without-mutation",
+                         "immutable-task-prefix-refused-without-mutation",
+                         "workspace-scoped-machine-key-refused-without-mutation",
+                         "invalid-rename-refused-without-mutation"}
+    # The negative controls that compare each withheld file's bytes.
+    controls = {"config": {"invalid-setting-refused-without-byte-change"}, "identity": identity_controls,
+                "registry": identity_controls, "migration": {"newer-state-refused-without-mutation"}}
+    refused_argv = {"not-a-real-mode", "hm_forged", "ZZ", "workspace-scoped", "invalid/name"}
+    for withheld in (None, *controls):
+        with fixture_repo(scratch, "unwritten-file", directories=[]) as root:
+            orbit_root, work = root / "home/.orbit", root / "workspace"
+            # Each snapshot file the candidate writes, and the scenario that reads it.
+            written = {
+                "config": (work / ".orbit/config.toml", "config-transaction"),
+                "identity": (orbit_root / "config.toml", "machine-identity-transaction"),
+                "registry": (orbit_root / "workspaces.json", "machine-identity-transaction"),
+                "migration": (root / "migration-root/config.toml", "migration-lifecycle"),
+            }
+
+            def run(argv, **kwargs):
+                # Every command answers. The candidate's files appear with the first
+                # command, except the one this round withholds. Refusals exit 1.
+                for name, (path, _) in written.items():
+                    if name != withheld and not path.exists():
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        path.write_text("candidate-written\n")
+                refused = bool(refused_argv.intersection(argv)) or (
+                    "migrate" in argv and "--dry-run" in argv)
+                stdout = "{}"
+                if "task" in argv and "add" in argv:
+                    stdout = json.dumps({"id": "QAF-1", "title": "QA behavioral fixture"})
+                return {"command": argv, "exit_code": 1 if refused else 0, "stdout": stdout,
+                        "stderr": "newer migration state" if refused else "", "cleanup_verified": True}
+
+            scope["run"] = run
+            scope["scenario_sandbox_probe"] = lambda *args: None
+            results, halt = builtins(root, "orbit", root, {}, "fixture")
+            unreadable = [row for row in results if "missing or unreadable" in row.get("stderr", "")]
+            passed = {name for row in results if row["outcome"] == "PASS" for name in row["assertions"]}
+            assert halt is None and any(row["scenario"] == "dashboard-api-boundary" for row in results), (
+                withheld, halt, [row["scenario"] for row in results])
+            if withheld is None:
+                # Every file present: no snapshot row, and each byte control passes on real bytes.
+                assert not unreadable and set().union(*controls.values()) <= passed, (
+                    withheld, unreadable, passed)
+            else:
+                path, scenario = written[withheld]
+                assert len(unreadable) == 1 and unreadable[0]["outcome"] == "FAIL", (withheld, unreadable)
+                assert unreadable[0]["scenario"] == scenario and str(path) in unreadable[0]["stderr"], (
+                    withheld, unreadable)
+                assert not controls[withheld] & passed, (withheld, passed)
+
+
 def discovery_cleanup_self_test(harness, scratch):
     qa = load_harness(harness, "qa_discovery_control")
     inventory = {"scenarios": [{"id": "fixture", "capability": "local",
@@ -916,6 +976,7 @@ def self_test_cases():
         case(discovery_cleanup_self_test, False),
         case(builtin_readback_self_test, False),
         case(builtin_wrong_shape_self_test, False),
+        case(builtin_unwritten_file_self_test, False),
         case(observation_rejection_self_test, False),
         case(observation_gap_self_test, False),
         case(report_output_self_test, False),
