@@ -94,7 +94,7 @@ Reclamation is best effort: a failure is reported and later passes can retry. Ac
 
 A worktree GC selects but cannot inspect or remove is reported as `failed:<error>` beside its path, and the sweep continues with the others. The command still exits 0 and the scheduled run still succeeds, so read the counts:
 
-- `orbit gc worktrees` ends with `removed=` (`would_remove=` in a dry run), `kept=` and `failed=`; JSON output and the `reap` step carry the same three fields.
+- `orbit gc worktrees` ends with `removed=`, `reclaimed=` (`would_remove=` and `would_reclaim=` in a dry run), `kept=` and `failed=`; JSON output and the `reap` step carry `removed`, `reclaimed`, `kept` and `failed`. `reclaimed` counts reports whose action is `reclaimed` or `would_reclaim`, and those are not counted as kept.
 - `orbit run show <gc-run>` counts them too and prints one `Failed worktree:` line with the path and error for each.
 
 A dry run checks only which worktrees are selected, so a removal it lists can still fail with `--confirm`. Before measuring and removing a selected directory, a deleting sweep restores the owner's read, write and search access to the directories inside it, without following symlinks.

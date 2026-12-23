@@ -132,7 +132,8 @@ following symlinks, so the tree can be measured and deleted whole.
 
 A selected worktree that still cannot be removed is reported as
 `failed:<error>` and the sweep continues; the command exits 0 and the scheduled
-run succeeds. Output counts `failed` apart from `removed` and `kept`, and
+run succeeds. Output counts `failed` apart from `removed`, `reclaimed`
+(rebuildable output freed, not a whole worktree) and `kept`, and
 `orbit run show <gc-run>` prints a `Failed worktree:` line with each path and
 error. A dry run checks only the selection.
 

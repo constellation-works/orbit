@@ -29,6 +29,18 @@ pub(super) fn worktree_gc_lines(state: Option<&PipelineState>) -> Vec<String> {
                 .unwrap_or("-")
                 .to_string()
         };
+        // The same classes the sweep counts: removed, reclaimed, failed, and
+        // everything else kept. Counting from the reports also covers records
+        // whose output predates the summary fields.
+        let reclaimed = reports
+            .iter()
+            .filter(|report| {
+                matches!(
+                    field(report, "action").as_str(),
+                    "reclaimed" | "would_reclaim"
+                )
+            })
+            .count();
         let kept = reports
             .iter()
             .filter(|report| field(report, "action").starts_with("skipped:"))
@@ -48,7 +60,7 @@ pub(super) fn worktree_gc_lines(state: Option<&PipelineState>) -> Vec<String> {
             })
             .count();
         lines.push(format!(
-            "{} reports={} removed={removed} kept={} failed={} bytes_reclaimed={}",
+            "{} reports={} removed={removed} reclaimed={reclaimed} kept={} failed={} bytes_reclaimed={}",
             bold("Worktree GC:"),
             reports.len(),
             kept.len(),
