@@ -26,7 +26,9 @@ const STACKED_INDENT: usize = 10;
 /// Template tag that prints the rendered sections. They cannot be template
 /// text: clap reads every brace there as part of a tag and has no escape. They
 /// are stored as the command's author instead, which clap prints without
-/// reading tags in it.
+/// reading tags in it. A grouped command's prefix sections (the root
+/// `Plugins:` rows, whose descriptions come from plugin manifests) share
+/// this channel ahead of them.
 pub(super) const SECTIONS_TAG: &str = "{author}";
 
 /// One argument row before layout.
@@ -45,10 +47,13 @@ struct ValueList<'a> {
 
 /// Render every command's argument sections into its help template. A command
 /// whose path is in `grouped` keeps that template around the sections; the
-/// others get clap's default order. `width` is the sink width, `0` when piped.
+/// others get clap's default order. A grouped entry's third element is
+/// sections printed ahead of the argument sections through the same
+/// verbatim channel (empty for `orbit run` and `orbit task`). `width` is
+/// the sink width, `0` when piped.
 pub(crate) fn install_option_rows(
     command: Command,
-    grouped: &[(&str, String)],
+    grouped: &[(&str, String, String)],
     width: usize,
 ) -> Command {
     let path = command.get_name().to_string();
@@ -59,7 +64,7 @@ fn install_at(
     mut command: Command,
     path: &str,
     inherited: &[Arg],
-    grouped: &[(&str, String)],
+    grouped: &[(&str, String, String)],
     width: usize,
 ) -> Command {
     // Clap copies global arguments down only when it builds the tree, which is
@@ -71,9 +76,14 @@ fn install_at(
         }
     }
     let sections = argument_sections(&command, &args, width);
-    let template = match grouped.iter().find(|(name, _)| *name == path) {
-        Some((_, template)) => template.clone(),
-        None => default_template(&command),
+    let (template, prefix) = match grouped.iter().find(|(name, _, _)| *name == path) {
+        Some((_, template, prefix)) => (template.clone(), prefix.clone()),
+        None => (default_template(&command), String::new()),
+    };
+    let sections = match (prefix.is_empty(), sections.is_empty()) {
+        (true, _) => sections,
+        (_, true) => prefix,
+        (false, false) => format!("{prefix}\n\n{sections}"),
     };
     command = command.author(sections).help_template(template);
 
