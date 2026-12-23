@@ -314,13 +314,13 @@ fn admit_required_tools(
                 if drop_denied {
                     let note = format!(
                         "task `{task_id}` required tool `{tool_name}` dropped from requested_tools: {}; required_tools bind the implementing activity and never override a disallow list",
-                        policy.denial_message(&tool_name)
+                        policy.denial_reason(&tool_name)
                     );
                     tracing::warn!("{note}");
                     omitted_requirement_notes.push(note);
                     continue;
                 }
-                let reason = policy.denial_message(&tool_name);
+                let reason = policy.denial_reason(&tool_name);
                 return Err(DispatchError::RequiredToolAdmission {
                     task_id: task_id.clone(),
                     tool_name,
