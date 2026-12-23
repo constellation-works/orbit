@@ -685,8 +685,11 @@ with the current body, including tags or a previously absent complexity.
 After landing changes to bundled defaults, run
 `python3 scripts/assets/update-auto-task-body-history.py` (requires PyYAML) and commit
 the resulting history with the next asset change or release preparation.
-The script scans first-parent history, including each parent's first-parent
-history at a merge head, recomputes existing records from their source revisions
+The script scans the first-parent history of the integration branch, limited to
+revisions that are ancestors of HEAD, so task-branch commits never count and a
+base merge counts however many commits follow it. Without an integration ref it
+scans HEAD's first-parent history, plus each parent's at a merge head. It
+recomputes existing records from their source revisions
 (or intact saved source fixtures in shallow clones), and never records uncommitted
 asset edits. An existing pre-squash revision stays recorded when its body also
 appears in that history; an available draft with an unlanded body is removed.
