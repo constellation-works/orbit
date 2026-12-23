@@ -559,3 +559,105 @@ The new run continues the saved candidate, reruns your required validation,
 and stops at `review` with auto-fix off. The
 [source-repair recovery runbook](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-29-source-repair-recovery.md)
 covers refusals and edge cases.
+
+## Deliver with a pull request you opened
+
+Link a pull request you opened by hand to its task, and Orbit settles the task
+once that pull request merges. Use this when the run ended before it published
+a pull request, or when you delivered the change yourself.
+
+Orbit settles a task only from a pull request it can prove is that task's
+delivery. Until you link yours, `orbit task settle-merged` refuses with
+`Orbit recorded no delivery pull request for it`.
+
+1. Get the full head commit of the pull request:
+
+   ```bash
+   HEAD_SHA="$(gh pr view 123 --json headRefOid --jq .headRefOid)"
+   ```
+
+2. Link the pull request from a terminal in the owning workspace's checkout:
+
+   ```bash
+   orbit task update "$TASK_ID" --status review \
+     --delivery-pr 123 --delivery-head "$HEAD_SHA"
+   ```
+
+   Leave out `--status review` when the task is already `blocked` or
+   `in-progress`. `--delivery-head` takes the full 40-character commit.
+
+Only an operator can link a pull request. Run the command yourself, or use an
+MCP session the operator started with operator authority. Agent sessions,
+managed runs and automation are refused.
+
+The link checks these before it writes:
+
+- After the update, the task is `blocked`, `in-progress` or `review`, and no
+  live run or claim of its own carries it.
+- The pull request is open or merged in this repository, at exactly the head
+  you gave.
+- The pull request targets the task's delivery branch. A link cannot move the
+  delivery to another branch.
+- Orbit has not already recorded a delivery of its own for the task. If it
+  has, settle that delivery instead.
+
+The same command cannot also change the task's description, acceptance
+criteria or run, or attach artifacts. Make those changes in an earlier update,
+then link in a second one. Linking the same head again records nothing.
+Linking another head or pull request records a new link and names the one it
+replaces.
+
+### When the linked task settles
+
+Merge the pull request yourself. Orbit never merges or refreshes a linked pull
+request. Then either wait for the next owner clock tick
+(`orbit clock tick`) or settle the task now:
+
+```bash
+orbit task settle-merged "$TASK_ID"
+```
+
+The task settles only when all of these hold:
+
+- The linked pull request is merged in this repository, from the linked
+  branch, at exactly the linked head, into the linked base. A merge of any
+  other head does not settle it, even after a base refresh. Review the merged
+  head, then link it again.
+- The link still stands. It goes stale when the task's description or
+  acceptance criteria change, a run is bound to the task afterwards, the task
+  leaves `blocked`, `in-progress` or `review`, the delivery branch changes, or
+  the workspace's repository changes. Link the delivered head again.
+- The forge reports every required check on the merged head as passed. A
+  repository that requires no checks settles without one. Missing or unreadable
+  check evidence keeps the task open.
+- Any review Orbit requires covers the merged head. A comment that says the
+  head was reviewed does not count.
+- No completion hold or open decision request stands. Unmet acceptance criteria
+  and post-deploy criteria still hold the task, as they do for any task.
+
+### When Orbit may close a pull request you opened
+
+Orbit may close a pull request you opened by hand, whether or not you linked
+it, when all three tests pass:
+
+1. Its head branch is the one the branch name template gives the task. By
+   default that is `orbit/<task-id>-…`.
+2. Its body names the task.
+3. Its author is a login listed in `pr.delivery_authors`, or it is the delivery
+   pull request of a follower handoff Orbit accepted. With no logins listed, the
+   login `gh` uses on this machine counts, so a pull request you open under your
+   own login can pass. Set the logins in the
+   [pull request settings](/reference/config/#pull-requests-commits-and-branches).
+
+A pull request that fails any test is never closed. Orbit never closes another
+task's pull request or a merged one, and it never deletes a branch.
+
+Orbit closes the matching pull requests when:
+
+- the task reaches `done`, except the landing pull request, which stays open;
+- the task is rejected or archived;
+- the task goes from active work back to `backlog` or `someday`, unless a later
+  run can still continue the pull request;
+- a newer delivery attempt for the task opens its own pull request.
+
+Starting a run, or blocking the task, closes nothing.
