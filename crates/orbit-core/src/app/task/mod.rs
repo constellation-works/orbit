@@ -467,8 +467,7 @@ pub(crate) use screened::{
     update_task_screened_with_note,
 };
 pub(crate) use screened::{
-    add_task_screened_guarded, start_task_screened, transition_task_to_backlog_screened,
-    update_task_screened_for_tool,
+    add_task_screened_guarded, start_task_screened, update_task_screened_for_tool,
 };
 pub(crate) use selector_match::task_selectors_contain_path;
 pub(crate) use steering::{admit_steering_round, steer_task_prompt, steering_gate_reading};
@@ -510,9 +509,10 @@ pub(crate) use transition::{
 };
 pub(crate) use transition::{ensure_task_not_closing, task_close_in_progress};
 pub(crate) use update::{
-    TaskFieldWriter, admit_agent_artifact, ensure_seat_admitted, may_publish_live_mandate,
-    task_field_writer, update_task, update_task_as_decision_automation, update_task_as_precedent,
-    update_task_as_system, update_task_with_owner, validate_and_normalize_task_field_edits,
+    AppliedTaskUpdate, TaskFieldWriter, admit_agent_artifact, ensure_seat_admitted,
+    may_publish_live_mandate, task_field_writer, update_task, update_task_as_decision_automation,
+    update_task_as_precedent, update_task_as_system, update_task_with_owner,
+    validate_and_normalize_task_field_edits,
 };
 #[cfg(not(feature = "test-support"))]
 pub(crate) use update::{

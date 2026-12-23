@@ -136,6 +136,14 @@ pub(crate) fn reread_pilot_dependency_graph(
     })
 }
 
+/// [`task_pilot_blocker_warnings`] as every approval returns them.
+pub(crate) fn approval_blocker_warnings(rt: &Stored, id: &str) -> Result<Vec<String>, OrbitError> {
+    Ok(task_pilot_blocker_warnings(rt, id)?
+        .into_iter()
+        .map(|text| format!("Task-pilot blocker: {text}"))
+        .collect())
+}
+
 /// Blocker prose in the latest applied pilot receipt, for operator
 /// approval output. A newer assessment replaces these warnings, including
 /// a clean assessment; ordinary comments do not supersede the receipt.

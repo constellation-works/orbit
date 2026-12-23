@@ -115,7 +115,7 @@ pub(crate) use audit::{
     task_pilot_audit_with_reader,
 };
 pub(crate) use auto_effort::pilot_partition_draw;
-pub use blockers::task_pilot_blocker_warnings;
+pub(crate) use blockers::approval_blocker_warnings;
 pub(crate) use blockers::{
     normalize_pilot_self_blockers, pilot_blocker_task_ids, pilot_dependency_closure,
 };
@@ -162,6 +162,8 @@ pub(crate) use source::{
 // An entry point a shipped build reaches only through `exec`; fixtures drive it directly.
 #[cfg(feature = "test-support")]
 pub use admission::has_resolvable_pilot_admission_hold;
+#[cfg(feature = "test-support")]
+pub use blockers::task_pilot_blocker_warnings;
 
 /// History event `system` records on a task whose task-pilot run finished
 /// without deciding about it. Its typed decision names the run. Later drains

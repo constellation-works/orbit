@@ -65,3 +65,21 @@ pub use approve::approve_task;
 pub use reject::delete_task;
 #[cfg(feature = "test-support")]
 pub use start::start_task;
+
+/// The history event that records a proposal's approval.
+pub(super) const PROPOSAL_APPROVED_EVENT: &str = "proposal_approved";
+
+/// Refuse a resident record sent with an approval: it is its own
+/// comment-only write.
+pub(super) fn refuse_resident_comment_in_transition(
+    comment: Option<&str>,
+) -> Result<(), OrbitError> {
+    if comment.is_some_and(orbit_types::workflow::ResidentComment::is_resident_comment) {
+        return Err(OrbitError::InvalidInput(
+            "append resident records using a comment-only task update, \
+                separately from lifecycle transitions"
+                .into(),
+        ));
+    }
+    Ok(())
+}
