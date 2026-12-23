@@ -91,7 +91,7 @@ Each subject under `executor/automation/vcs/` may import only the subjects in it
 
 The entry points beside them are `admission`, `cleanup`, `deferral_probe`, `deferred_sandbox`, `owed_criteria`, `review_gate` and `review_skip`. They may import any subject, and no subject may import them.
 
-The [dependency guard](../../scripts/architecture/check-dependency-direction.sh) has one row per subject. A new file or directory in `vcs/` is refused to every subject until a row allows it. The VCS root, `executor::automation` and the crate root re-export some items; importing one of those counts as importing the subject that owns it.
+The [dependency guard](../../scripts/architecture/check-dependency-direction.sh) has one row per subject. A new file or directory in `executor/automation/vcs/` is refused to every subject until a row allows it. The VCS root, `executor::automation` and the crate root re-export some items; importing one of those counts as importing the subject that owns it.
 
 Further rules apply inside some subjects:
 
@@ -118,7 +118,7 @@ Other crates reach VCS only through the names the [crate root](../../crates/orbi
 
 ### Recovery callbacks
 
-The engine calls `orbit-core` back through the `Recovery` trait while a run is still live. The callback files are `host/recovery.rs`, `activity_tools.rs`, `auto_task.rs`, `checkpoints.rs`, `crew.rs`, `invocation.rs`, `recovery.rs` and `recovery_evidence.rs` in `adapter/engine_host/runtime_host/`. The guard refuses an import there that submits, resumes, replays or launches a run. If a recovery decides to resume a run, [the host](../../crates/orbit-core/src/app/run/final_recovery.rs) refuses that while the failed run is live and escalates instead.
+The engine calls `orbit-core` back through the `Recovery` trait while a run is still live. The callbacks are in `crates/orbit-core/src/adapter/engine_host/runtime_host/host/recovery.rs` and seven modules in `crates/orbit-core/src/adapter/engine_host/runtime_host/`: `activity_tools`, `auto_task`, `checkpoints`, `crew`, `invocation`, `recovery` and `recovery_evidence`. The guard refuses an import there that submits, resumes, replays or launches a run. If a recovery decides to resume a run, [the host](../../crates/orbit-core/src/app/run/final_recovery.rs) refuses that while the failed run is live and escalates instead.
 
 ## RuntimeHost capability triples
 
