@@ -302,11 +302,18 @@ impl Commands {
                         args.run_id.as_deref(),
                         RuntimeNeed::ReadOnly,
                     ),
+                    // A followed observation opens as a report, like `log
+                    // tail`: only that open carries a pending-migration
+                    // warning for the stream's ready callback to release.
                     RunSubcommand::Logs(args) => (
                         "logs",
                         Some("job_run"),
                         args.run_id.as_deref(),
-                        observation_runtime_need(args.no_reconcile),
+                        if args.no_reconcile && args.follow {
+                            RuntimeNeed::Report
+                        } else {
+                            observation_runtime_need(args.no_reconcile)
+                        },
                     ),
                     RunSubcommand::Events(args) => (
                         "events",
