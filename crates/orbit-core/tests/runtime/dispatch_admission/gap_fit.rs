@@ -14,8 +14,8 @@ use orbit_core::runtime::host_resource::forecast::{ForecastDecision, HostLoadFor
 use orbit_core::runtime::stored::friction::WorkspaceFrictions as FrictionStore;
 use orbit_engine::Dispatch;
 use orbit_store::contract::{
-    AdmissionForecastPoint, AdmissionRunContext, ExecutionClaim, ExecutionClaimPhase,
-    ExecutionLocation, FrictionListFilter, RunResourceMinute,
+    AdmissionRunContext, ExecutionClaim, ExecutionClaimPhase, ExecutionLocation,
+    FrictionListFilter, RunResourceMinute,
 };
 use orbit_tools::ToolContext;
 use orbit_types::record::FrictionRecord;
@@ -582,6 +582,65 @@ fn memory_fits_by_the_clamped_estimate_not_the_sum_of_p90s() {
     assert_eq!(fixture.reserved(&fixture.runtime), vec![candidate]);
 }
 
+/// Each recorded point keeps the memory terms its bytes came from, so applying
+/// the forecast formula to them gives those bytes back. Two of ten `low`
+/// deliveries used 9 GiB and the rest 1, and four of the latter ended after 15
+/// of the 35 minutes, so the recorded offsets have both spread and survival.
+fn recorded_memory_terms_recompute_the_saved_bytes() {
+    let fixture = Fixture::new("enforce", None);
+    for index in 0..10 {
+        let memory = if index < 2 { 9 * GIB } else { GIB };
+        let minutes = if index < 6 { 35 } else { 15 };
+        fixture.finished_delivery_using("low", &vec![0.5; minutes], memory);
+    }
+    fixture.running_hard_delivery();
+    let candidate = fixture.task("candidate", TaskPriority::High, TaskComplexity::Low);
+    let drain = fixture.drain();
+    let since = Utc::now() - Duration::hours(1);
+
+    let pass = classify(&fixture.runtime, &drain, 4);
+    assert_eq!(admitted(&pass), vec![candidate], "{pass:#}");
+    let records = fixture
+        .runtime
+        .stored()
+        .sqlite_store()
+        .unwrap()
+        .read()
+        .unwrap()
+        .resource_usage()
+        .forecasts(since)
+        .unwrap();
+    let [record] = records.as_slice() else {
+        panic!("{records:#?}");
+    };
+    assert_eq!(record.points.len(), 4, "{record:#?}");
+    for point in &record.points {
+        let terms = point.memory_terms.expect("recorded terms");
+        let quantile = terms.mean_sum + 1.645 * terms.variance_sum.max(0.0).sqrt();
+        let bytes = (terms.flat + quantile.max(terms.p90_max).min(terms.p90_sum)).round();
+        assert_eq!(point.memory_bytes, bytes.max(0.0) as u64, "{point:#?}");
+    }
+    // At +5 every delivery is alive: the running one and the admitted one each
+    // add a 2.6 GiB mean, 10.24 GiB² of variance and a 9 GiB p90 to the 2 GiB
+    // in use, and the estimate falls between the p90 maximum and sum.
+    let gib = GIB as f64;
+    let terms = record.points[0].memory_terms.expect("recorded terms");
+    for (term, expected) in [
+        (terms.flat, 2.0 * gib),
+        (terms.mean_sum, 5.2 * gib),
+        (terms.variance_sum, 20.48 * gib * gib),
+        (terms.p90_sum, 18.0 * gib),
+        (terms.p90_max, 9.0 * gib),
+    ] {
+        assert!((term / expected - 1.0).abs() < 1e-9, "{terms:#?}");
+    }
+    let quantile = terms.mean_sum + 1.645 * terms.variance_sum.sqrt();
+    assert!(
+        terms.p90_max < quantile && quantile < terms.p90_sum,
+        "{terms:#?}"
+    );
+}
+
 /// `shadow` admits what `off` admits for the same inputs, records the
 /// decisions `enforce` would have made, and reserves nothing. `off` builds
 /// no forecast and records no block.
@@ -954,33 +1013,22 @@ fn shadow_and_enforce_passes_record_their_forecast_and_off_records_none() {
     // unknown, so the CPU is the admitted `low` delivery's 0.5 cores; memory
     // is the 2 GiB in use plus its 1 GiB. `medium` is over by then too.
     let expected = vec![
-        AdmissionForecastPoint {
-            offset_minutes: 5,
-            cpu_cores: 0.5,
-            memory_bytes: 3 * GIB,
-        },
-        AdmissionForecastPoint {
-            offset_minutes: 10,
-            cpu_cores: 0.0,
-            memory_bytes: 2 * GIB,
-        },
-        AdmissionForecastPoint {
-            offset_minutes: 20,
-            cpu_cores: 0.0,
-            memory_bytes: 2 * GIB,
-        },
-        AdmissionForecastPoint {
-            offset_minutes: 30,
-            cpu_cores: 0.0,
-            memory_bytes: 2 * GIB,
-        },
+        (5, 0.5, 3 * GIB),
+        (10, 0.0, 2 * GIB),
+        (20, 0.0, 2 * GIB),
+        (30, 0.0, 2 * GIB),
     ];
     for record in [shadow_record, enforce_record] {
         assert_eq!(record.workspace_id, fixture.workspace_id());
         assert_eq!(record.run_id, drain);
         assert_eq!(record.cpu_count, Some(10));
         assert_eq!(record.memory_total_bytes, Some(32 * GIB));
-        assert_eq!(record.points, expected, "{record:#?}");
+        let points: Vec<(u32, f64, u64)> = record
+            .points
+            .iter()
+            .map(|point| (point.offset_minutes, point.cpu_cores, point.memory_bytes))
+            .collect();
+        assert_eq!(points, expected, "{record:#?}");
         assert_eq!(record.baseline_cpu_cores, Some(0.0));
         assert_eq!(record.baseline_memory_bytes, Some(2 * GIB));
         let covered = record.covered_deliveries.as_ref().unwrap();
@@ -1556,6 +1604,7 @@ crate::scenario_table!(
     candidates_admitted_in_one_pass_count_each_other,
     a_candidate_the_section_refuses_leaves_no_reservation,
     memory_fits_by_the_clamped_estimate_not_the_sum_of_p90s,
+    recorded_memory_terms_recompute_the_saved_bytes,
     shadow_admits_as_off_and_records_what_enforce_would_do,
     per_run_mode_overrides_the_host_and_survives_reopen,
     a_live_local_drain_refreshes_only_its_inherited_mode,

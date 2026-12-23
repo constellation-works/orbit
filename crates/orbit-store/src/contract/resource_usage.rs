@@ -187,6 +187,27 @@ pub struct AdmissionForecastPoint {
     pub offset_minutes: u32,
     pub cpu_cores: f64,
     pub memory_bytes: u64,
+    /// What `memory_bytes` was computed from, so another formula can be
+    /// replayed over it. Absent on historical rows and from older writers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_terms: Option<ForecastMemoryTerms>,
+}
+
+/// The memory terms of one forecast minute, each in bytes unless named. A
+/// profiled delivery `i` alive with chance `s_i` has p90 `p_i`, mean `μ_i`
+/// and standard deviation `σ_i`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ForecastMemoryTerms {
+    /// Memory counted as is: baseline and deliveries held at current use.
+    pub flat: f64,
+    /// `Σ μ_i·s_i`.
+    pub mean_sum: f64,
+    /// `Σ s_i·σ_i² + s_i·(1 − s_i)·μ_i²`, in bytes².
+    pub variance_sum: f64,
+    /// `Σ p_i·s_i`.
+    pub p90_sum: f64,
+    /// `max p_i·s_i`.
+    pub p90_max: f64,
 }
 
 /// One drain admission pass's forecast and decisions.

@@ -11,7 +11,10 @@ use rusqlite::{Connection, params};
 use serde_json::Value;
 use std::fs;
 use std::path::PathBuf;
+use std::process::Stdio;
 use std::time::Duration;
+
+use crate::bound_server::{Announcement, BoundServer};
 
 const GIB: i64 = 1024 * 1024 * 1024;
 
@@ -133,6 +136,84 @@ impl Fixture {
         Connection::open(self.home.join(".orbit/orbit.db")).unwrap()
     }
 
+    /// `GET path` from `orbit web serve` over this fixture's host store.
+    fn dashboard_get(&self, path: &str) -> Value {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_orbit"));
+        test_env::clear_inherited_authority(|name| {
+            command.env_remove(name);
+        });
+        command
+            .args(["web", "serve", "--port", "0", "--no-open"])
+            .current_dir(&self.work)
+            .env("HOME", &self.home)
+            .env("USERPROFILE", &self.home)
+            .env("RUST_LOG", "off")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut server = BoundServer::spawn(&mut command, Announcement::Dashboard).unwrap();
+        let address = server
+            .wait_for_address(test_env::FIXTURE_STEP_DEADLINE)
+            .unwrap();
+        reqwest::blocking::Client::builder()
+            .no_proxy()
+            .timeout(test_env::FIXTURE_STEP_DEADLINE)
+            .build()
+            .unwrap()
+            .get(format!("http://{address}{path}"))
+            .send()
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .unwrap()
+    }
+
+    /// One whole measured minute of a delivery's run, admitted at `admitted`.
+    fn run_minute(
+        &self,
+        run_id: &str,
+        task_id: &str,
+        admitted: DateTime<Utc>,
+        at: DateTime<Utc>,
+        gib: i64,
+    ) {
+        let stamp = |at: DateTime<Utc>| at.to_rfc3339_opts(SecondsFormat::Micros, true);
+        self.db()
+            .execute(
+                "INSERT INTO run_resource_minutes (workspace_id, run_id, minute_index, \
+                     minute_started_at, task_id, work_class, complexity, resumed, \
+                     delivery_admitted_at, cpu_cores, memory_bytes, samples, cpu_accounting) \
+                 VALUES ('ws_fixture', ?1, 0, ?2, ?3, 'change', 'hard', 0, ?4, 1.0, ?5, 12, \
+                     'linux-cgroup-v1')",
+                params![run_id, stamp(at), task_id, stamp(admitted), gib * GIB],
+            )
+            .unwrap();
+    }
+
+    /// Give `run_id`'s forecast the attribution metadata of a pass that priced
+    /// `covered` over a 1 GiB baseline.
+    fn attribute(&self, run_id: &str, covered: &[(&str, &str)], admitted: DateTime<Utc>) {
+        let covered: Vec<Value> = covered
+            .iter()
+            .map(|(task, run)| {
+                serde_json::json!({
+                    "workspace_id": "ws_fixture",
+                    "task_id": task,
+                    "admitted_at": admitted.to_rfc3339_opts(SecondsFormat::Micros, true),
+                    "run_ids": [run],
+                })
+            })
+            .collect();
+        self.db()
+            .execute(
+                "UPDATE admission_forecasts SET baseline_cpu_cores = 0.0, \
+                     baseline_memory_bytes = ?2, covered_deliveries_json = ?3 \
+                 WHERE run_id = ?1",
+                params![run_id, GIB, serde_json::to_string(&covered).unwrap()],
+            )
+            .unwrap();
+    }
+
     fn measurements(&self) -> Vec<Vec<Vec<rusqlite::types::Value>>> {
         ["admission_forecasts", "host_resource_minutes"]
             .into_iter()
@@ -229,6 +310,9 @@ impl Fixture {
             .unwrap();
     }
 }
+
+/// A forecast's run id, covered `(task, run)` deliveries and memory in GiB.
+type Cohort<'a> = (&'a str, &'a [(&'a str, &'a str)], i64);
 
 struct DeliverySeed<'a> {
     run_id: &'a str,
@@ -422,6 +506,106 @@ fn accuracy_selects_a_cohort_and_rejects_invalid_selectors_without_mutation() {
         fixture.measurements(),
         before,
         "accuracy reads preserve recorded evidence"
+    );
+}
+
+/// Forecasts saved before their memory terms were kept still load and score,
+/// with the terms absent. `--json` and the dashboard give the same
+/// covered-cohort memory under-rate by number of covered deliveries.
+#[test]
+fn accuracy_reports_memory_under_rate_by_covered_deliveries_on_cli_and_dashboard() {
+    if crate::isolated_test::run_in_child(
+        "run_profiles::accuracy_reports_memory_under_rate_by_covered_deliveries_on_cli_and_dashboard",
+    ) {
+        return;
+    }
+    let fixture = Fixture::new();
+    let start = (Utc::now() - chrono::Duration::hours(3))
+        .duration_trunc(chrono::Duration::minutes(1))
+        .unwrap();
+    let minute = start + chrono::Duration::minutes(5);
+    let one = [("task-one", "jrun-one")];
+    let two = [("task-one", "jrun-one"), ("task-two", "jrun-two")];
+    for (task, run) in two {
+        fixture.run_minute(run, task, start, minute, 3);
+    }
+    fixture.host_minute(minute, 2.0, 7);
+    // The attributed measurement is the 1 GiB baseline plus 3 GiB a delivery:
+    // 4 GiB for one and 7 GiB for two. A forecast equal to it is not under.
+    let cohorts: [Cohort<'_>; 6] = [
+        ("jrun-unattributed", &[], 8),
+        ("jrun-one-over", &one, 5),
+        ("jrun-one-under", &one, 3),
+        ("jrun-two-under", &two, 6),
+        ("jrun-two-equal", &two, 7),
+        ("jrun-two-over", &two, 8),
+    ];
+    for (second, (run_id, covered, gib)) in (0i64..).zip(cohorts) {
+        fixture.forecast(ForecastSeed {
+            run_id,
+            mode: "shadow",
+            at: start + chrono::Duration::seconds(second),
+            points: &[(5, 1.0, gib)],
+            admitted: &[],
+            fit_admitted: &[],
+            fit_skipped: &[],
+        });
+        if !covered.is_empty() {
+            fixture.attribute(run_id, covered, start);
+        }
+    }
+    // Only this forecast was saved with its terms; the rest keep the older
+    // point shape.
+    let terms = serde_json::json!({
+        "flat": (GIB) as f64,
+        "mean_sum": (3 * GIB) as f64,
+        "variance_sum": (GIB) as f64 * (GIB) as f64,
+        "p90_sum": (4 * GIB) as f64,
+        "p90_max": (4 * GIB) as f64,
+    });
+    let points = serde_json::json!([{
+        "offset_minutes": 5,
+        "cpu_cores": 1.0,
+        "memory_bytes": 5 * GIB,
+        "memory_terms": terms,
+    }]);
+    fixture
+        .db()
+        .execute(
+            "UPDATE admission_forecasts SET points_json = ?1 WHERE run_id = 'jrun-one-over'",
+            params![points.to_string()],
+        )
+        .unwrap();
+
+    let report: Value =
+        serde_json::from_str(&fixture.stdout(&["run", "profiles", "--accuracy", "--json"]))
+            .unwrap();
+    let pairs = report["pairs"].as_array().unwrap();
+    assert_eq!(pairs.len(), 6, "{report:#}");
+    for pair in pairs {
+        match pair["run_id"].as_str().unwrap() {
+            "jrun-one-over" => assert_eq!(pair["memory_terms"], terms),
+            _ => assert_eq!(pair["memory_terms"], Value::Null, "{pair:#}"),
+        }
+    }
+    assert_eq!(pairs[0]["covered_deliveries"], Value::Null);
+    assert_eq!(pairs[0]["attributed_memory_bytes"], Value::Null);
+    let five = &report["offsets"][0];
+    assert_eq!(five["paired"], 6);
+    assert_eq!(five["attributed_paired"], 5);
+    assert_eq!(five["attributed_memory"]["under_rate"], 0.4);
+    assert_eq!(
+        five["attributed_memory_by_covered_deliveries"],
+        serde_json::json!([
+            {"covered_deliveries": 1, "paired": 2, "under_rate": 0.5},
+            {"covered_deliveries": 2, "paired": 3, "under_rate": 1.0 / 3.0},
+        ])
+    );
+
+    let dashboard = fixture.dashboard_get("/api/diagnostics/resource_forecast");
+    assert_eq!(
+        dashboard["accuracy"]["offsets"], report["offsets"],
+        "{dashboard:#}"
     );
 }
 

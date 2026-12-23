@@ -14,6 +14,8 @@ orbit_common::isolate_test_process!();
 
 mod agent_rules;
 mod ambient_authority_isolation;
+#[path = "../support/bound_server.rs"]
+mod bound_server;
 mod build_identity;
 // ChildGuard has a portable kill/wait fallback; its Unix signals and process
 // groups are guarded inside the shared module, as in the process binary.
