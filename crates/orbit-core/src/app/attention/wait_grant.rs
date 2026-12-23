@@ -80,6 +80,9 @@ impl AttentionWaitScope {
     /// Refuse a response whose echoed scope is not wholly inside the grant,
     /// whichever way the selector resolved.
     ///
+    /// A workspace that timed out before answering echoes only in `degraded`,
+    /// so its `workspace:<id>` scope is checked as well as `filters.workspace`.
+    ///
     /// A read that echoes no workspace because every one it tried, all
     /// granted, timed out is a transient read failure, not a refusal.
     pub(super) fn check_response(&self, response: &Value) -> Result<(), OrbitError> {
@@ -88,20 +91,21 @@ impl AttentionWaitScope {
             .as_array()
             .map(Vec::as_slice)
             .unwrap_or_default();
+        let degraded = || response["degraded"].as_array().into_iter().flatten();
         let outside = read
             .iter()
-            .any(|workspace| !workspace["id"].as_str().is_some_and(granted));
+            .any(|workspace| !workspace["id"].as_str().is_some_and(granted))
+            || degraded()
+                .filter_map(workspace_scope)
+                .any(|id| !granted(id));
         if !outside {
             if !read.is_empty() {
                 return Ok(());
             }
-            let mut timed_out = response["degraded"]
-                .as_array()
-                .into_iter()
-                .flatten()
+            let mut timed_out = degraded()
                 .filter(|entry| entry["code"] == "source_timeout")
                 .filter_map(|entry| {
-                    let id = entry["scope"].as_str()?.strip_prefix("workspace:")?;
+                    let id = workspace_scope(entry)?;
                     Some((id, entry["message"].as_str().unwrap_or_default()))
                 })
                 .peekable();
@@ -117,6 +121,11 @@ impl AttentionWaitScope {
                 .into(),
         ))
     }
+}
+
+/// The workspace ID a `degraded` entry's `workspace:<id>` scope names.
+fn workspace_scope(entry: &Value) -> Option<&str> {
+    entry["scope"].as_str()?.strip_prefix("workspace:")
 }
 
 fn grant_dir(global_root: &Path) -> PathBuf {
