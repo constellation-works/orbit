@@ -21,8 +21,8 @@ spec:
     done run before it merges: the PR stays ready, the tasks stay in review
     with the rule and match recorded, and the output names them as held. If
     the auto_fix watch of a held pull request then fails, the output is still
-    held and adds the failure as watch_error; a failure that hands the pull
-    request to check or conflict repair still fails the step. A
+    held and adds the failure as watch_error; a refusal of authority and a
+    failure that Orbit repairs or retries itself still fail the step. A
     task whose implementer handed off an acceptance criterion unmet or partly
     met stays in review after the merge with the reason recorded, except a
     partial whose `owed_to` evidence (`required_checks` or `merged`) completion

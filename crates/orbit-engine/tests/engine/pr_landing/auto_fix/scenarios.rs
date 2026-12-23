@@ -927,10 +927,15 @@ fn docs_only_pr_with_base(
 // task/worktree ownership but inheriting only its durable ancestor authority.
 fn resume_auto_fix(fx: &Fixture, host: &DeliveryHost, reviewed: bool) -> Result<Value, String> {
     let mut input = auto_fix_input(fx);
-    input["published_head_sha"] = json!("{{ steps.push.output.local_sha }}");
     if reviewed {
         input["reviewed_head_sha"] = json!(fx.candidate);
     }
+    resume_completion(fx, host, input)
+}
+
+/// [`resume_auto_fix`] with the completion step's own `input`.
+fn resume_completion(fx: &Fixture, host: &DeliveryHost, mut input: Value) -> Result<Value, String> {
+    input["published_head_sha"] = json!("{{ steps.push.output.local_sha }}");
     host.script("test_stub_checkpoint", json!({"unexpected": true}));
     let mut resume = PipelineState::new(RUN_ID.into(), "fixture-job".into(), json!({}));
     resume.step_states = BTreeMap::from([
@@ -1587,6 +1592,43 @@ fn completion_hold_outlasts_a_failed_watch() {
                     assert!(decision < failure, "{case}: {advice}");
                 }
             }
+            assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, case);
+        },
+    );
+}
+
+/// A hold covers only a failed watch. A policy refusal while the watch
+/// publishes a repair still fails the step and names itself.
+#[test]
+fn completion_hold_does_not_cover_a_policy_refusal() {
+    auto_fix_table(
+        "auto_fix::completion_hold_does_not_cover_a_policy_refusal",
+        "required_dirty required_revision",
+        |case, row| {
+            let (fx, host) = auto_fix_resume_fixture(row);
+            host.set_completion_hold_rules(vec![orbit_types::workflow::CompletionHoldRule {
+                name: Some("changed-paths".into()),
+                paths: vec![FEATURE.into()],
+                ..Default::default()
+            }]);
+            fs::write(fx.repo.join("repair.txt"), "repair\n").unwrap();
+            git(&fx.repo, &["add", "repair.txt"]);
+            git(&fx.repo, &["commit", "-m", "admitted repair"]);
+            let expected = repair_validation_case(&fx, &host, case).expect(case);
+            fx.script_checks(&["success"]);
+            let remote_before = fx.remote_tip(BRANCH);
+            let mut input = auto_fix_input(&fx);
+            input["completion"] = json!("done");
+            let error = resume_completion(&fx, &host, input).expect_err(case);
+            assert!(error.contains("policy denied"), "{case}: {error}");
+            assert!(error.contains(expected), "{case}: {error}");
+            assert!(
+                host.history(TASK_ID)
+                    .iter()
+                    .any(|entry| entry.event == orbit_types::workflow::COMPLETION_HELD_EVENT),
+                "{case}: the hold is recorded before the watch"
+            );
+            assert_eq!(fx.remote_tip(BRANCH), remote_before, "{case}");
             assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, case);
         },
     );

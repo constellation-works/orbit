@@ -3,7 +3,8 @@
 use orbit_common::OrbitError;
 use orbit_types::task::{SECURITY_STATE_REVIEW_TAG, requires_security_state_review};
 use orbit_types::workflow::{
-    CompletionHold, DeliveryRefusal, RunCompletion, is_pr_auto_fix_check_repair, run_completion,
+    CompletionHold, DeliveryRefusal, RunCompletion, is_owner_route_unavailable,
+    is_pr_auto_fix_check_repair, run_completion,
 };
 use serde_json::{Value, json};
 
@@ -311,7 +312,8 @@ where
 /// A held pull request completion: the PR stays ready and unmerged, and the
 /// tasks stay in review, exactly as a run without completion authority leaves
 /// them. An auto-fix run still watches and repairs the PR, as it does without
-/// `--complete`. The hold stands however that watch ends.
+/// `--complete`. The hold stands when that watch fails; see
+/// [`held_watch_failure`].
 fn held_without_merge<H>(
     host: &H,
     observation: &Observation<'_>,
@@ -332,30 +334,25 @@ where
     });
     let mut watch_input = input.clone();
     watch_input["completion"] = json!("review");
-    let watched =
-        AutoFix::from_input(host, &watch_input, task_ids, &context.batch_id).and_then(|auto_fix| {
-            let Some(auto_fix) = auto_fix else {
-                return Ok(None);
-            };
-            let workspace_path = context.workspace_path.to_string_lossy();
-            drive_pr_to_merged(
-                host,
-                CompletionDrive {
-                    observation,
-                    input: &watch_input,
-                    workspace_path: &workspace_path,
-                    pr_number,
-                    task_ids,
-                    auto_fix: Some(&auto_fix),
-                    hold_check: None,
-                    exact_review_required: false,
-                },
-            )
-            .map(Some)
-        });
-    let delivery = match watched {
-        Ok(Some(delivery)) => delivery,
-        Ok(None) => return Ok(held_output(false, unmerged, task_ids, hold, false, None)),
+    let Some(auto_fix) = AutoFix::from_input(host, &watch_input, task_ids, &context.batch_id)?
+    else {
+        return Ok(held_output(false, unmerged, task_ids, hold, false, None));
+    };
+    let workspace_path = context.workspace_path.to_string_lossy();
+    let delivery = match drive_pr_to_merged(
+        host,
+        CompletionDrive {
+            observation,
+            input: &watch_input,
+            workspace_path: &workspace_path,
+            pr_number,
+            task_ids,
+            auto_fix: Some(&auto_fix),
+            hold_check: None,
+            exact_review_required: false,
+        },
+    ) {
+        Ok(delivery) => delivery,
         Err(error) => return held_watch_failure(error, unmerged, task_ids, hold),
     };
     Ok(match delivery {
@@ -378,8 +375,11 @@ where
 }
 
 /// Report a failed watch of a held pull request: the hold is the outcome and
-/// the watch error is secondary to it. An error that hands the candidate to a
-/// repair step still fails this step, or the repair would never run; the step
+/// the watch error is secondary to it. Only a refused delivery, a plain
+/// execution failure and a timeout count as a failed watch. Every other error
+/// still fails this step: a refusal of authority or containment must stop the
+/// run, and an error the engine routes itself (a repair handoff, an absorbed
+/// candidate, an unavailable owner or forge) must reach that route. The step
 /// evaluates the hold again when it reruns.
 fn held_watch_failure(
     error: OrbitError,
@@ -392,11 +392,17 @@ fn held_watch_failure(
         hold.summary()
     );
     match error {
-        OrbitError::RecoverableVcsConflict(_) => Err(error),
         OrbitError::Execution(message) if is_pr_auto_fix_check_repair(&message) => {
             Err(OrbitError::Execution(format!("{advice} {message}")))
         }
-        error => {
+        OrbitError::Execution(ref message) if is_owner_route_unavailable(None, Some(message)) => {
+            Err(error)
+        }
+        OrbitError::DeliveryRefused { .. }
+        | OrbitError::Execution(_)
+        | OrbitError::ExecutionTimeout { .. }
+        | OrbitError::ProcessTimeout { .. }
+        | OrbitError::GitDeadlineExhausted => {
             let mut output = held_output(false, unmerged, task_ids, hold, false, None);
             output["advice"] = json!(format!(
                 "{advice} The pull request watch also failed: {error}"
@@ -407,6 +413,7 @@ fn held_watch_failure(
             });
             Ok(output)
         }
+        error => Err(error),
     }
 }
 
