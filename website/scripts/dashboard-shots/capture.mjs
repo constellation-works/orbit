@@ -67,6 +67,20 @@ if (selection === "--fixture-core") {
     pressures: [],
     reason: "No sustained resource pressure",
   };
+  // The Tasks dock's backlog forecast, in the stored shape forecast-summary.js
+  // reads: time to drain, cost and tokens quantiles with no unavailable flags,
+  // for the fixture's three Backlog rows and one in-progress task.
+  const backlogForecast = {
+    served_from: "stored",
+    generated_at: "2026-10-08T07:12:00-07:00",
+    backlog: { backlog: 3, in_progress: 1 },
+    forecast: {
+      tasks: 4,
+      time_to_drain_hours: { p50: 5.4, p90: 9.8 },
+      usd: { p50: 38.2, p90: 61.5 },
+      tokens: { p50: 1240000, p90: 1900000 },
+    },
+  };
   const workspace = { id: "ws_demo", name: "dashboard-demo", role: "owner", owner_machine_id: "hm_demo_local", status: "active" };
   const unavailableHosts = [
     ["build-box", "BOX"],
@@ -227,6 +241,9 @@ if (selection === "--fixture-core") {
             { name: "release-notes", source: "dashboard-demo", target: "job:release_notes", enabled: false, effective: false, cron: "0 12 * * 5", next_due: "2026-10-09T12:00:00-07:00" },
           ],
         };
+        break;
+      case "/api/diagnostics/backlog_forecast":
+        payload = backlogForecast;
         break;
       case "/api/job-runs":
         payload = { items: [], total: 0, limit: 100, truncated: false };
