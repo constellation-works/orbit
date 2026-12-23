@@ -180,9 +180,13 @@ workspace other than the run's own (an id-routed `orbit.task.show` or `orbit.tas
 or any read naming another workspace), which keeps the policy the nested process applies to it.
 Any call that is forwarded and was opened in another workspace, whatever its kind, names that
 workspace, and the broker refuses it: a write, a plugin tool and a host-credentialed read (below)
-alike. The resident writes that may reach another covered workspace are decided by the workspace
-their input names instead. In a run bound to a claim, a coordination tool outside the owner calls is refused
-too: the claim's owner holds the task's records, not this host. A `cwd` under the Linux sandbox's working-directory alias (`/tmp/orbit-workspace`) is refused
+alike. A resident cycle's writes that may reach another covered workspace
+(`orbit.pipeline.invoke`, `orbit.pipeline.cancel` and `orbit.task.resume_delivery`) take their
+target from the input's `workspace` instead, and the adapter's selector does not decide where
+they go. Without an input `workspace` they write the run's own, so one opened in another workspace
+(`--workspace`, or an MCP session bound to it) is refused like any other call: name a covered
+workspace in the input to reach it. In a run bound to a claim, a coordination tool outside the owner
+calls is refused too: the claim's owner holds the task's records, not this host. A `cwd` under the Linux sandbox's working-directory alias (`/tmp/orbit-workspace`) is refused
 with a message naming the run's worktree, because the host cannot tell which directory the
 alias bound. This changes where a call runs, not what the sandbox may write.
 
@@ -569,7 +573,9 @@ response: {"schema_version":1,"ok":true,"output":{…}}
 
 The request carries only what the caller legitimately chooses: the tool, its input, a `cwd` the
 broker requires to lie within the run's worktree, and an optional workspace selector the broker
-resolves against the run's own registry, except that `orbit.task.resume_delivery` takes its target from its input (§4.4). Everything that decides authority comes from the
+resolves against the run's own registry, except that a resident cycle's `orbit.pipeline.invoke`,
+`orbit.pipeline.cancel` and `orbit.task.resume_delivery` with an input `workspace` take their target
+from it (§4.4). Everything that decides authority comes from the
 broker's own dispatch record and is never read from the request or the client's environment:
 run ID, task ID, the activity's allowlist, the filesystem profile and the tool ceiling.
 Consequently `context.task_id` and `context.job_run_id` (2_design.md §4.2 "Call identity")
@@ -751,8 +757,12 @@ service side regardless.
   run's activity policy are refused too (§3). Claimed-owner calls of a run bound to a claim
   also pass the claim-specific scope checks described above; the same tools in a run without
   a claim are ordinary built-ins.
-- `orbit.task.resume_delivery`, `orbit.pipeline.invoke` and `orbit.pipeline.cancel` use the
-  call's input `workspace` as their target. `resolve_resident_write_destination`
+- A resident cycle's `orbit.task.resume_delivery`, `orbit.pipeline.invoke` and
+  `orbit.pipeline.cancel` use the call's input `workspace` as their target, and the request's
+  workspace selector is then not checked. With no input `workspace` the selector is checked as for
+  any call, so a request the adapter opened in another workspace is refused with
+  `plugin_broker_refused`, recorded as denied, and never applied to the run's own.
+  `resolve_resident_write_destination`
   (`crates/orbit-core/src/app/resident/guard/scope.rs`) resolves it read-only before the call is
   reserved, and the reservation records it as `destination_workspace_id` beside the run's own
   workspace. Inside the call `open_resident_write_destination` resolves it again and refuses
