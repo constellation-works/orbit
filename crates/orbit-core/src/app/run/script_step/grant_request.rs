@@ -509,10 +509,19 @@ fn script_change_commit(
 ) -> Option<String> {
     // Most commits walked back from HEAD; an older change is not named.
     const MAX_COMMITS: usize = 500;
-    let root = rt.paths().repo_root.clone();
+    // Compare physical paths: the entry path is resolved when the script
+    // loads, so a repo root spelled through a symlink (macOS `/var`) is
+    // not a prefix of it until both sides take the same form.
+    let root = orbit_common::fs::physical::physical_with_missing_tail(&rt.paths().repo_root);
+    let relative = |path: &std::path::Path| {
+        orbit_common::fs::physical::physical_with_missing_tail(path)
+            .strip_prefix(&root)
+            .ok()
+            .map(|relative| relative.to_path_buf())
+    };
     let paths = [
-        asset.manifest_path.strip_prefix(&root).ok()?.to_path_buf(),
-        asset.entry_path.strip_prefix(&root).ok()?.to_path_buf(),
+        relative(&asset.manifest_path)?,
+        relative(&asset.entry_path)?,
     ];
     let repo = git2::Repository::open(&root).ok()?;
     let mut walk = repo.revwalk().ok()?;
