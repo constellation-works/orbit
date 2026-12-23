@@ -1,0 +1,35 @@
+Inspect and control scheduled routines on this host
+
+Usage: orbit routine [OPTIONS] <COMMAND>
+
+Inspect:
+  list     List routines with toggles, next-due, and last fire, optionally for one workspace
+  show     Show one routine's definition, effective state, and recent fires
+
+Definitions:
+  enable   Enable a routine's versioned definition (operator only)
+  disable  Disable a routine's versioned definition (operator only)
+
+Host:
+  pause    Suppress a routine on this host (host-local, survives reboots)
+  resume   Clear a host-local pause
+  breaker  Reset or bypass a routine's circuit breaker on this host
+  init     Read this host's identity and optionally install the OS clock unit
+
+Options:
+  -h, --help  Print help (-h prints a summary)
+
+Global options (see 'orbit --help' for descriptions):
+  --root <ROOT>
+  --workspace <SELECTOR>
+  --format <MODE>
+  --json
+  --header
+
+Definitions are YAML files under `.orbit/routines/` in each checkout. `.orbit/` is per-user state that git ignores, so an edit applies to that checkout only. `enable` and `disable` edit the definition's versioned `enabled` field, are operator-only and are audited. Pauses and circuit breakers are host-local and never synced. The host scheduler is `orbit clock`.
+
+A replica checkout schedules only its worktree GC and store GC routines. Which routines a new workspace seeds on, and when a breaker stops a routine: installed orbit-setup skill `references/automation-scheduler.md`.
+
+Examples:
+  orbit routine list
+  orbit routine enable <name>
