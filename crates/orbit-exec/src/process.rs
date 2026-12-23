@@ -64,16 +64,6 @@ pub(crate) fn attach_inherited_fds(
     Ok(())
 }
 
-/// Descriptor inheritance is a Unix contract; nothing Orbit sandboxes runs
-/// anywhere else.
-#[cfg(not(unix))]
-pub(crate) fn attach_inherited_fds(
-    _command: &mut Command,
-    _fds: &[InheritedFd],
-) -> Result<(), OrbitError> {
-    Ok(())
-}
-
 /// Build the child process description shared by every spawn path, so a
 /// sandbox that confines the child cannot drift from the unconfined one.
 pub(crate) fn command(req: &ExecRequest) -> Command {
@@ -110,9 +100,6 @@ fn command_with_session(req: &ExecRequest, detached: bool) -> Command {
             command.process_group(0);
         }
     }
-
-    #[cfg(not(unix))]
-    let _ = detached;
 
     if let EnvironmentMode::ClearAndSet(pairs) = &req.environment_mode {
         command.env_clear();
