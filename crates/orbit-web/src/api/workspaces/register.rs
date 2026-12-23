@@ -130,6 +130,9 @@ pub(in crate::api) async fn register_workspace(
 }
 
 fn host_failure(error: &OrbitError) -> Response {
+    if let Some(response) = crate::request_load::shortage_response(error) {
+        return response;
+    }
     let code = HostApiErrorCode::from_orbit_error(error);
     (
         code.http_status(),

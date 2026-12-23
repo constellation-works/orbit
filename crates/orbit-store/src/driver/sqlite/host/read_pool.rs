@@ -31,6 +31,15 @@
 //! opened stayed an open descriptor, and an unbounded burst ran a
 //! long-lived server out of descriptors.
 //!
+//! A thread about to run a section under a lock other work queues behind
+//! reserves its reader first ([`ReadPool::reserve`]): the reads it makes there
+//! reuse that reader, and when none is free it lets go of the lock before it
+//! waits for one ([`ReadPool::wait_for_reader`]).
+//!
+//! A checkout for a request whose client has left
+//! ([`orbit_common::fs::lock_wait::unwanted`]) fails at once instead of
+//! waiting, so abandoned reads leave the queue to the ones still wanted.
+//!
 //! Reader connections are pinned read-only via `PRAGMA query_only=ON`, so a
 //! misrouted write fails loudly instead of racing the writer connection.
 //! An observational store ([`ReadPool::observational`]) has no writer to run
@@ -53,7 +62,9 @@ use orbit_common::storage::sqlite::{
 };
 use orbit_common::{OrbitError, StorageLayer};
 use rusqlite::Connection;
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::marker::PhantomData;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -85,9 +96,30 @@ const READER_CEILING: usize = 2 * MAX_OPEN_READERS;
 /// reader before it fails as busy.
 const CEILING_WAIT: Duration = Duration::from_secs(30);
 
+/// How often a waiting checkout looks whether its result is still wanted.
+const UNWANTED_CHECK: Duration = Duration::from_millis(50);
+
+thread_local! {
+    /// The readers this thread reserved, at most one per pool.
+    static RESERVED: RefCell<Vec<Reserved>> = const { RefCell::new(Vec::new()) };
+}
+
 /// Pools open in this process, by database file identity.
 static SHARED_POOLS: LazyLock<Mutex<HashMap<PoolKey, Weak<ReadPool>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// One pool's reader set aside for the thread that reserved it.
+struct Reserved {
+    pool: *const ReadPool,
+    /// Vacant while a read on this thread uses it.
+    reader: Option<(u64, Connection)>,
+}
+
+impl Reserved {
+    fn is_for(&self, pool: &ReadPool) -> bool {
+        std::ptr::eq(self.pool, pool)
+    }
+}
 
 /// The identity of a database file: its resolved path and, on Unix, the
 /// device and inode, so a file replaced at the same path gets a fresh pool
@@ -197,7 +229,21 @@ impl ReadPool {
     /// waits up to [`CHECKOUT_WAIT`] for a reader to come back, then opens
     /// one past the bound; at [`READER_CEILING`] it waits until
     /// [`CEILING_WAIT`], then fails as busy rather than open another.
+    ///
+    /// A thread that holds a [`ReaderReservation`] on this pool gets that
+    /// reader without waiting. Should it read again while that reader is in
+    /// use, it opens another at once or fails as busy at the ceiling: it is
+    /// inside a section others queue behind, so it must not wait there.
     pub(crate) fn checkout(&self) -> Result<(u64, Connection), OrbitError> {
+        // Asked first, so an abandoned pass of many reads under one
+        // reservation ends at its next read and frees the section's locks.
+        refuse_unwanted()?;
+        if let Some(reader) = self.take_reserved() {
+            return Ok(reader);
+        }
+        if RESERVED.with_borrow(|held| held.iter().any(|held| held.is_for(self))) {
+            return self.checkout_within(Duration::ZERO, Duration::ZERO);
+        }
         self.checkout_within(CHECKOUT_WAIT, CEILING_WAIT)
     }
 
@@ -209,6 +255,134 @@ impl ReadPool {
         let retired = self.retire_idle();
         self.close_retired(retired);
         Ok(())
+    }
+
+    /// Set a reader aside for this thread's coming reads without waiting:
+    /// `None` when every reader is busy, for the caller to release what
+    /// others wait on before [`Self::wait_for_reader`]. `past_bound` lets it
+    /// open a reader beyond [`MAX_OPEN_READERS`], as a checkout may once its
+    /// first wait expired. A thread that already reserved one keeps it.
+    pub(crate) fn reserve(
+        self: &Arc<Self>,
+        past_bound: bool,
+    ) -> Result<Option<ReaderReservation>, OrbitError> {
+        let mut reservation = ReaderReservation {
+            pool: None,
+            not_send: PhantomData,
+        };
+        if RESERVED.with_borrow(|held| held.iter().any(|held| held.is_for(self))) {
+            return Ok(Some(reservation));
+        }
+        refuse_unwanted()?;
+        let mut readers = self.lock_readers();
+        let generation = self.generation.load(Ordering::Acquire);
+        let reader = if let Some(conn) = readers.idle.pop() {
+            drop(readers);
+            (generation, conn)
+        } else if readers.open < open_limit(past_bound) {
+            readers.open += 1;
+            drop(readers);
+            match self.open_counted(generation) {
+                Ok(reader) => reader,
+                // The read that needs this file reports why it cannot open.
+                Err(_) => return Ok(Some(reservation)),
+            }
+        } else {
+            return Ok(None);
+        };
+        RESERVED.with_borrow_mut(|held| {
+            held.push(Reserved {
+                pool: Arc::as_ptr(self),
+                reader: Some(reader),
+            });
+        });
+        reservation.pool = Some(Arc::clone(self));
+        Ok(Some(reservation))
+    }
+
+    /// Wait until [`Self::reserve`] can succeed, without taking a reader.
+    /// `busy_since` is when the caller was first refused one; the waits and
+    /// the busy refusal are those of [`Self::checkout`]. Answers whether the
+    /// next reservation may go past the bound.
+    pub(crate) fn wait_for_reader(&self, busy_since: Instant) -> Result<bool, OrbitError> {
+        let started = Instant::now();
+        let past_bound_from = busy_since + CHECKOUT_WAIT;
+        let refuse_from = busy_since + CEILING_WAIT;
+        let mut readers = self.lock_readers();
+        let outcome = loop {
+            if let Err(error) = refuse_unwanted() {
+                break Err(error);
+            }
+            let now = Instant::now();
+            if now >= refuse_from {
+                break Err(readers_busy(readers.open, CEILING_WAIT));
+            }
+            let past_bound = now >= past_bound_from;
+            if !readers.idle.is_empty() || readers.open < open_limit(past_bound) {
+                break Ok(past_bound);
+            }
+            let until = if past_bound {
+                refuse_from
+            } else {
+                past_bound_from
+            };
+            readers = self.wait_returned(readers, until - now);
+        };
+        drop(readers);
+        // This waiter takes no reader, so a wake-up it consumed belongs to
+        // the next one.
+        self.returned.notify_one();
+        orbit_common::fs::lock_wait::record(started.elapsed());
+        outcome
+    }
+
+    /// This thread's reserved reader, unless a read already uses it or
+    /// [`Self::clear_idle`] retired it since.
+    fn take_reserved(&self) -> Option<(u64, Connection)> {
+        let (generation, conn) = RESERVED.with_borrow_mut(|held| {
+            held.iter_mut()
+                .find(|held| held.is_for(self))
+                .and_then(|held| held.reader.take())
+        })?;
+        if generation == self.generation.load(Ordering::Acquire) {
+            return Some((generation, conn));
+        }
+        self.checkin(generation, conn);
+        None
+    }
+
+    /// Take back a reader a read is done with: into this thread's vacant
+    /// reservation, else into the pool.
+    fn give_back(&self, generation: u64, conn: Connection) {
+        let mut reader = Some((generation, conn));
+        RESERVED.with_borrow_mut(|held| {
+            if let Some(held) = held.iter_mut().find(|held| held.is_for(self))
+                && held.reader.is_none()
+            {
+                held.reader = reader.take();
+            }
+        });
+        if let Some((generation, conn)) = reader {
+            self.checkin(generation, conn);
+        }
+    }
+
+    /// Sleep until a reader comes back or `longest` passes, waking early to
+    /// look whether the result is still wanted when it can stop being so.
+    fn wait_returned<'a>(
+        &self,
+        readers: MutexGuard<'a, Readers>,
+        longest: Duration,
+    ) -> MutexGuard<'a, Readers> {
+        let longest = if orbit_common::fs::lock_wait::can_become_unwanted() {
+            longest.min(UNWANTED_CHECK)
+        } else {
+            longest
+        };
+        self.returned
+            .wait_timeout(readers, longest)
+            .unwrap_or_else(PoisonError::into_inner)
+            .0
     }
 
     /// [`Self::checkout`] with its two waits given, so a test can force the
@@ -223,6 +397,13 @@ impl ReadPool {
         let refuse_from = started + ceiling_wait;
         let mut readers = self.lock_readers();
         let generation = loop {
+            if let Err(error) = refuse_unwanted() {
+                drop(readers);
+                // The wake-up this waiter may have consumed goes to the next.
+                self.returned.notify_one();
+                orbit_common::fs::lock_wait::record(started.elapsed());
+                return Err(error);
+            }
             let generation = self.generation.load(Ordering::Acquire);
             if let Some(conn) = readers.idle.pop() {
                 drop(readers);
@@ -247,29 +428,24 @@ impl ReadPool {
                 let open = readers.open;
                 drop(readers);
                 orbit_common::fs::lock_wait::record(started.elapsed());
-                return Err(OrbitError::StorageLockBusy {
-                    layer: StorageLayer::Store,
-                    message: format!(
-                        "every one of the {open} database readers stayed busy for {}s; \
-                         retry in a moment",
-                        ceiling_wait.as_secs()
-                    ),
-                });
+                return Err(readers_busy(open, ceiling_wait));
             }
             let until = if now < past_bound_from {
                 past_bound_from
             } else {
                 refuse_from
             };
-            readers = self
-                .returned
-                .wait_timeout(readers, until - now)
-                .unwrap_or_else(PoisonError::into_inner)
-                .0;
+            readers = self.wait_returned(readers, until - now);
         };
         readers.open += 1;
         drop(readers);
         orbit_common::fs::lock_wait::record(started.elapsed());
+        self.open_counted(generation)
+    }
+
+    /// Open the reader the caller already counted in `open`, uncounting it
+    /// when the open fails.
+    fn open_counted(&self, generation: u64) -> Result<(u64, Connection), OrbitError> {
         match self.open_reader() {
             Ok(conn) => Ok((generation, conn)),
             Err(error) => {
@@ -372,8 +548,35 @@ impl ReadPool {
     }
 }
 
+/// A reader set aside for the thread that made it with [`ReadPool::reserve`],
+/// returned to the pool on drop. Every checkout the thread makes meanwhile,
+/// one at a time, uses it.
+#[must_use = "the reader is released as soon as the reservation is dropped"]
+pub(crate) struct ReaderReservation {
+    /// `None` when an outer reservation on this thread already covers it.
+    pool: Option<Arc<ReadPool>>,
+    /// The reader is kept per thread, so the reservation stays on it.
+    not_send: PhantomData<*const ()>,
+}
+
+impl Drop for ReaderReservation {
+    fn drop(&mut self) {
+        let Some(pool) = self.pool.take() else {
+            return;
+        };
+        let reader = RESERVED.with_borrow_mut(|held| {
+            held.iter()
+                .position(|held| held.is_for(&pool))
+                .and_then(|index| held.swap_remove(index).reader)
+        });
+        if let Some((generation, conn)) = reader {
+            pool.checkin(generation, conn);
+        }
+    }
+}
+
 /// RAII handle for a read connection: either a pooled reader (returned to
-/// the pool on drop) or, for in-memory stores, the writer connection's
+/// the pool or the thread's reservation on drop) or, for in-memory stores, the writer connection's
 /// mutex guard. Derefs to [`rusqlite::Connection`].
 pub(crate) enum ReadGuard<'a> {
     Pooled {
@@ -419,9 +622,41 @@ impl Drop for ReadGuard<'_> {
         } = self
             && let Some(conn) = conn.take()
         {
-            pool.checkin(*generation, conn);
+            pool.give_back(*generation, conn);
         }
     }
+}
+
+/// The readers a pool may have open: its bound, or its ceiling for a caller
+/// that has already waited.
+fn open_limit(past_bound: bool) -> usize {
+    if past_bound {
+        READER_CEILING
+    } else {
+        MAX_OPEN_READERS
+    }
+}
+
+fn readers_busy(open: usize, waited: Duration) -> OrbitError {
+    OrbitError::StorageLockBusy {
+        layer: StorageLayer::Store,
+        message: format!(
+            "every one of the {open} database readers stayed busy for {}s; \
+             retry in a moment",
+            waited.as_secs()
+        ),
+    }
+}
+
+/// Refuse a reader to work whose requester has left.
+fn refuse_unwanted() -> Result<(), OrbitError> {
+    if orbit_common::fs::lock_wait::unwanted() {
+        return Err(OrbitError::StorageLockBusy {
+            layer: StorageLayer::Store,
+            message: "the request was abandoned before this read; retry it".into(),
+        });
+    }
+    Ok(())
 }
 
 /// Seams for the sibling test module `host/tests/read_pool.rs`. Only test

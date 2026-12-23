@@ -41,15 +41,18 @@ use orbit_common::fs::io::{
     FileLockOptions, atomic_write_text, create_private_dir_all, hold_step,
     with_exclusive_file_lock_options, with_shared_file_lock_options,
 };
+use orbit_common::fs::lock_wait;
 use std::panic::Location;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use super::apply::ApplyScope;
 use super::{
     COORDINATION_LOCK_FILE, COORDINATION_LOCK_LABEL, REQUIRED_MARKER_FILE, TaskCommitBoundary,
 };
 use crate::Store;
+use crate::driver::sqlite::host::read_pool::{ReadPool, ReaderReservation};
 use crate::repository::task_bundle::TaskBundleStoreV2;
 #[cfg(feature = "test-support")]
 use crate::repository::task_bundle::lock_timeout_hook;
@@ -326,6 +329,8 @@ impl TaskCommitBoundary {
     }
 
     /// Inspect under the shared host and partition locks without triggering recovery.
+    /// It never waits for a database reader while it holds them
+    /// ([`Self::await_reader_outside`]).
     #[track_caller]
     pub(crate) fn with_inspection<T>(
         &self,
@@ -333,8 +338,16 @@ impl TaskCommitBoundary {
         op: impl FnOnce() -> Result<T, OrbitError>,
     ) -> Result<T, OrbitError> {
         let section = Section::here(kind);
-        self.shared(&self.host_lock_target(), section, || {
-            self.shared(&self.lock_target(), section, op)
+        let mut op = Some(op);
+        self.await_reader_outside(|past_bound| {
+            self.shared(&self.host_lock_target(), section, || {
+                self.shared(&self.lock_target(), section, || {
+                    let Some(_readers) = self.reserve_readers(past_bound)? else {
+                        return Ok(None);
+                    };
+                    take_operation(&mut op)?().map(Some)
+                })
+            })
         })
     }
 
@@ -375,15 +388,20 @@ impl TaskCommitBoundary {
     ///
     /// Shared with every other ordinary participant and excluded by an
     /// admission section. Reads take it too, so a caller cannot observe a
-    /// reservation whose task transition is still being applied.
+    /// reservation whose task transition is still being applied. The section
+    /// releases its locks before it waits for a database reader
+    /// (`await_reader_outside`).
     #[track_caller]
     pub fn enter_ordinary<T, F>(&self, op: F) -> Result<T, OrbitError>
     where
         F: FnOnce() -> Result<T, OrbitError>,
     {
         let section = Section::here("ordinary");
-        self.shared(&self.host_lock_target(), section, || {
-            self.enter_ordinary_locked(section, op)
+        let mut op = Some(op);
+        self.await_reader_outside(|past_bound| {
+            self.shared(&self.host_lock_target(), section, || {
+                self.enter_ordinary_locked(section, past_bound, &mut op)
+            })
         })
     }
 
@@ -479,14 +497,63 @@ impl TaskCommitBoundary {
         self.partition_dir.join(COORDINATION_LOCK_FILE)
     }
 
+    /// Run `attempt`, one entry into a shared section, until it finds the
+    /// database readers it needs free. It answers `None`, with its locks
+    /// released, when they are all busy; the wait for one happens here.
+    ///
+    /// A section that waited inside held the shared locks for as long as a
+    /// burst of reads kept the readers busy: a writer queued behind it, and
+    /// every later section behind that writer. It must not hold a reader
+    /// while it waits for a lock either, since the lock's exclusive holder may
+    /// need one. So it takes the locks, then a reader only if one is free. A
+    /// section nested in another cannot release the outer one's locks; it
+    /// reuses the outer reservation.
+    fn await_reader_outside<T>(
+        &self,
+        mut attempt: impl FnMut(bool) -> Result<Option<T>, OrbitError>,
+    ) -> Result<T, OrbitError> {
+        let mut busy_since = None;
+        let mut past_bound = false;
+        loop {
+            if let Some(result) = attempt(past_bound)? {
+                return Ok(result);
+            }
+            let since = *busy_since.get_or_insert_with(Instant::now);
+            for pool in self.reader_pools() {
+                past_bound = pool.wait_for_reader(since)?;
+            }
+        }
+    }
+
+    /// Set a reader of the host store and one of the task registry aside for
+    /// this thread, or neither: `None` when either pool has none free now.
+    fn reserve_readers(
+        &self,
+        past_bound: bool,
+    ) -> Result<Option<Vec<ReaderReservation>>, OrbitError> {
+        self.reader_pools()
+            .map(|pool| pool.reserve(past_bound))
+            .collect()
+    }
+
+    fn reader_pools(&self) -> impl Iterator<Item = &Arc<ReadPool>> {
+        self.store
+            .reader_pool()
+            .into_iter()
+            .chain(self.registry.reader_pool())
+    }
+
     fn enter_ordinary_locked<T>(
         &self,
         section: Section,
-        op: impl FnOnce() -> Result<T, OrbitError>,
-    ) -> Result<T, OrbitError> {
-        let mut op = Some(op);
+        past_bound: bool,
+        op: &mut Option<impl FnOnce() -> Result<T, OrbitError>>,
+    ) -> Result<Option<T>, OrbitError> {
         loop {
-            let result = self.shared(&self.lock_target(), section, || {
+            let entry = self.shared(&self.lock_target(), section, || {
+                let Some(_readers) = self.reserve_readers(past_bound)? else {
+                    return Ok(Entry::ReadersBusy);
+                };
                 // A live committer holds its lease's lock until it has
                 // applied, and an older version's held the partition
                 // exclusively until it cleared its marker, so a free lease or
@@ -499,16 +566,15 @@ impl TaskCommitBoundary {
                 if !BoundaryDepth::active(&self.partition_dir)
                     && hold_step("interrupted commit check", || self.interrupted_commit())?
                 {
-                    return Ok(None);
+                    return Ok(Entry::RecoveryOwed);
                 }
                 let _depth = BoundaryDepth::enter(&self.partition_dir);
-                let operation = op.take().ok_or_else(|| {
-                    OrbitError::Store("ordinary boundary operation was already consumed".into())
-                })?;
-                hold_step(OPERATION_STEP, operation).map(Some)
+                hold_step(OPERATION_STEP, take_operation(op)?).map(Entry::Ran)
             })?;
-            if let Some(result) = result {
-                return Ok(result);
+            match entry {
+                Entry::Ran(result) => return Ok(Some(result)),
+                Entry::ReadersBusy => return Ok(None),
+                Entry::RecoveryOwed => {}
             }
             hold_step(PENDING_RECOVERY_STEP, || self.recover_pending_in(section))?;
         }
@@ -527,6 +593,20 @@ impl TaskCommitBoundary {
             hold_step(OPERATION_STEP, op)
         })
     }
+}
+
+/// How one entry into the partition's shared section ended.
+enum Entry<T> {
+    Ran(T),
+    /// No database reader was free; nothing ran.
+    ReadersBusy,
+    /// An interrupted commit must be settled first; nothing ran.
+    RecoveryOwed,
+}
+
+fn take_operation<F>(op: &mut Option<F>) -> Result<F, OrbitError> {
+    op.take()
+        .ok_or_else(|| OrbitError::Store("boundary operation was already consumed".into()))
 }
 
 /// Lock policy for the host and partition locks. Shared holders record
@@ -576,7 +656,11 @@ fn exclusive_section<T>(
 ) -> Result<T, OrbitError> {
     #[cfg(feature = "test-support")]
     let options = lock_timeout_hook::applied(options);
-    with_exclusive_file_lock_options(target, &section.label(), options, op)
+    // An exclusive section decides, commits or recovers, so it runs to its end
+    // even when the request that led to it has been abandoned.
+    with_exclusive_file_lock_options(target, &section.label(), options, || {
+        lock_wait::to_completion(op)
+    })
 }
 
 fn host_lock_for_partition(partition: &Path) -> PathBuf {

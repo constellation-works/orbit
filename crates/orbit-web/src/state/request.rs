@@ -4,6 +4,7 @@ use orbit_core::app::Session;
 use orbit_core::app::run;
 
 use super::*;
+use crate::request_load::spawn_blocking;
 
 /// Stable code for the environmental refusal when the selected workspace is
 /// not active in the pinned registry snapshot. That state can change between
@@ -139,6 +140,13 @@ impl WsRejection {
     }
 
     pub(super) fn build_failed(id: &str, err: &OrbitError) -> Self {
+        if matches!(err, OrbitError::StorageLockBusy { .. }) {
+            return Self {
+                status: StatusCode::SERVICE_UNAVAILABLE,
+                message: format!("workspace '{id}' could not open while the store is busy: {err}"),
+                code: Some(crate::request_load::SERVER_BUSY_CODE),
+            };
+        }
         Self {
             status: StatusCode::INTERNAL_SERVER_ERROR,
             message: format!("failed to open workspace '{id}': {err}"),
@@ -172,6 +180,10 @@ impl IntoResponse for WsRejection {
         {
             return response;
         }
+        if self.code == Some(crate::request_load::SERVER_BUSY_CODE) {
+            tracing::warn!(error = %self.message, "dashboard request failed: the store is busy");
+            return crate::request_load::busy_response();
+        }
         let mut body = json!({ "error": self.message });
         if let Some(code) = self.code {
             body["code"] = json!(code);
@@ -194,35 +206,9 @@ impl FromRequestParts<DashboardState> for Ws {
         parts: &mut Parts,
         state: &DashboardState,
     ) -> Result<Self, Self::Rejection> {
-        // Pin one snapshot so selection and runtime resolution share a
-        // generation: a native add/remove/rebind that rewrote workspaces.json
-        // since the last request is honored, and the resolved runtime always
-        // matches the pinned binding.
-        let requested = parts.uri.query().and_then(workspace_from_query);
-        // A warm request whose runtime is already cached current resolves
-        // inline; anything that might reload or build takes the blocking
-        // path below. See `DashboardState::try_resolve_cached`.
-        if let Some(resolved) = state.try_resolve_cached(requested.as_deref()) {
-            return resolved.map(Ws);
-        }
-        let state = state.clone();
-        tokio::task::spawn_blocking(move || {
-            let pinned = state.pin();
-            let id = match requested {
-                Some(id) => id,
-                None => pinned
-                    .default_workspace()
-                    .map(str::to_string)
-                    .ok_or_else(WsRejection::no_default)?,
-            };
-            Ok(Ws(pinned.runtime_for(&id)?))
-        })
-        .await
-        .map_err(|error| WsRejection {
-            status: StatusCode::INTERNAL_SERVER_ERROR,
-            message: format!("workspace selection panicked: {error}"),
-            code: None,
-        })?
+        select_workspace(parts, state, |pinned, id| pinned.runtime_for(id))
+            .await
+            .map(Ws)
     }
 }
 
@@ -312,34 +298,49 @@ impl FromRequestParts<DashboardState> for ConfigFileWs {
         parts: &mut Parts,
         state: &DashboardState,
     ) -> Result<Self, Self::Rejection> {
-        let requested = parts.uri.query().and_then(workspace_from_query);
-        // Same inline fast path as `Ws`: the stale-tolerant resolver shares
-        // its cached first step, and everything past it (a rebuild, the
-        // stale-runtime fallback) stays on the blocking path below.
-        if let Some(resolved) = state.try_resolve_cached(requested.as_deref()) {
-            return resolved.map(|runtime| ConfigFileWs(WsCore::over(&runtime, state.session()).0));
-        }
-        let state = state.clone();
-        tokio::task::spawn_blocking(move || {
-            let pinned = state.pin();
-            let id = match requested {
-                Some(id) => id,
-                None => pinned
-                    .default_workspace()
-                    .map(str::to_string)
-                    .ok_or_else(WsRejection::no_default)?,
-            };
-            Ok(ConfigFileWs(
-                WsCore::over(&pinned.runtime_for_config_file(&id)?, pinned.session()).0,
-            ))
+        select_workspace(parts, state, |pinned, id| {
+            pinned.runtime_for_config_file(id)
         })
         .await
-        .map_err(|error| WsRejection {
-            status: StatusCode::INTERNAL_SERVER_ERROR,
-            message: format!("workspace selection panicked: {error}"),
-            code: None,
-        })?
+        .map(|runtime| ConfigFileWs(WsCore::over(&runtime, state.session()).0))
     }
+}
+
+/// The runtime of the workspace a request names, or of the default one.
+///
+/// One snapshot is pinned for the selection and the resolution, so a registry
+/// rewritten since the last request is honored and the runtime always matches
+/// the pinned binding.
+///
+/// Even a runtime that is already open is checked against the installed
+/// plugins in the store, which can wait for a database reader. So this runs
+/// off the async workers, where such waits would stop every other request, and
+/// ends when the client leaves. Only a single-workspace dashboard, which reads
+/// nothing here, answers inline.
+async fn select_workspace(
+    parts: &Parts,
+    state: &DashboardState,
+    resolve: fn(&Pinned, &str) -> Result<Arc<Core>, WsRejection>,
+) -> Result<Arc<Core>, WsRejection> {
+    let requested = parts.uri.query().and_then(workspace_from_query);
+    let inline = state.is_single();
+    let state = state.clone();
+    let select = move || {
+        let pinned = state.pin();
+        let id = requested
+            .as_deref()
+            .or_else(|| pinned.default_workspace())
+            .ok_or_else(WsRejection::no_default)?;
+        resolve(&pinned, id)
+    };
+    if inline {
+        return select();
+    }
+    spawn_blocking(select).await.map_err(|error| WsRejection {
+        status: StatusCode::INTERNAL_SERVER_ERROR,
+        message: format!("workspace selection panicked: {error}"),
+        code: None,
+    })?
 }
 
 /// Extract the `workspace` value from a raw query string (percent-decoded),

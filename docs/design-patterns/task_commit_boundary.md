@@ -66,6 +66,17 @@ journal is its only writer. Queued behind owner admissions that were themselves 
 long dashboard reads, it once made one PR completion wait 62.5 s, including a 30 s acquisition
 timeout. A changed journal is still written through ordinary sections.
 
+A shared section (ordinary or inspection) never waits for a database reader while it holds these
+locks. Once inside, it sets aside one reader of the host store and one of the task registry for its
+thread, and its reads use those. When either pool has none free it releases both locks, waits
+outside, then enters again; its operation has not started. It takes the readers after the locks,
+not before, because an exclusive holder may need a reader that a section queued for the lock would
+be keeping. A dashboard burst once kept every reader busy while sections waited inside, which held
+the shared locks for up to 107 s with a writer queued behind them. A section nested in an admission
+still waits under that admission's locks. A dashboard read whose client has left stops at its next
+reader checkout or shared lock wait, but an exclusive section it entered (a recovery) runs to its
+end.
+
 Display reads take no section at all. The dashboard board and task detail, readiness (and the
 fleet drains rows built from it), Jobs title labels and resource profiles' `no-diff-expected`
 lookup read through the `TaskV2Store::observe_*` methods (`task/observation.rs`). Those
