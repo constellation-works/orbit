@@ -596,7 +596,7 @@ To find what a slow pass waited for, look for the step whose wall time is far ab
 | `auto_tasks` | The auto-task schedulers |
 | `upgrade_resume`, `drain_keeper`, `resident_keeper` | Resuming interrupted runs and the two keepers |
 | `forge_held_runs`, `parked_runs`, `blocked_recovery`, `review_evidence` | Resuming, waking and recovering runs and reviews |
-| `backlog_forecast`, `baseline_holds` | The scheduled forecast and baseline-red re-checks |
+| `backlog_forecast`, `baseline_holds` | Submitting the due `backlog_forecast_pipeline` run and baseline-red re-checks |
 
 A pass that finds another pass holding the lock, or that fails partway, still prints the line. A failed pass reports `0 deferred`. With `--json`, `--format json` or `--format ndjson`, a pass that fails before it has a report prints no timing line: standard output stays empty and standard error carries the JSON error object. A pass that exits 1 with a report keeps the report on stdout and prints no JSON error object. A pass that is killed, for example at the systemd ten-minute timeout, prints nothing.
 

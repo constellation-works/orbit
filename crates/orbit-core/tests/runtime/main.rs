@@ -70,6 +70,7 @@ mod audit_summary_snapshot;
 mod auto_task_job_steps;
 mod auto_task_update;
 mod automation_checkpoints;
+mod backlog_forecast_tick;
 mod backlog_resource_fit;
 mod backlog_review_modes;
 mod baseline_hold_refresh;

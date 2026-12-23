@@ -40,7 +40,7 @@ use crate::app::run::run_standing_drain_keeper_tick;
 use crate::app::run::wake_parked_job_runs;
 use crate::app::task;
 use crate::runtime::host_signal::{HostSignalProbe, default_host_signal_probe};
-use crate::unit::backlog_forecast::record_scheduled_backlog_forecast;
+use crate::unit::backlog_forecast::submit_due_backlog_forecast;
 use crate::unit::landing;
 use crate::unit::pull_drain;
 use crate::unit::routine_sweep_lock::try_acquire_routine_sweep_lock;
@@ -961,15 +961,30 @@ fn run_post_scheduling_maintenance(
     }
 
     // Persist unattended forecasts on the owner clock as well as canonical
-    // reads. A recent hourly slot avoids history reads and simulation; all
-    // failures stay local to this workspace and never fail the tick.
+    // reads. The pass computes none: a forecast is heavy, so it only submits a
+    // detached run for one due workspace, and none while one is live on the
+    // host. Failures stay local to their workspace and never fail the tick.
+    let mut forecast_submitted = false;
     workspaces::each_workspace_in_tick(
         discovered.entries.iter(),
         deadline,
         skipped,
         Some("sweep.backlog_forecast_failed"),
         (&mut *timer, SweepStep::BacklogForecast),
-        |_, runtime| record_scheduled_backlog_forecast(runtime, now_utc),
+        |workspace, runtime| {
+            if !forecast_submitted
+                && let Some(run_id) = submit_due_backlog_forecast(runtime, now_utc)?
+            {
+                forecast_submitted = true;
+                tracing::info!(
+                    target: "orbit.core.sweep",
+                    workspace = %workspace.name,
+                    run_id = %run_id,
+                    "sweep.backlog_forecast_submitted"
+                );
+            }
+            Ok(())
+        },
     );
 
     // [ORB-14739, ORB-14823] Standing baseline-red holds are re-checked

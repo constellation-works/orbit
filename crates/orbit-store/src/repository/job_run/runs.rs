@@ -144,6 +144,26 @@ impl<Access> JobRunRepository<'_, Access> {
             .map_err(sqlite_store_error)
     }
 
+    /// `job_id`'s pending and running run rows in every workspace of this
+    /// store, without steps, whether or not that workspace is still
+    /// registered on the host.
+    pub fn list_active_in_all_workspaces(&self, job_id: &str) -> Result<Vec<JobRun>, OrbitError> {
+        // Naming the workspaces lets each one's state index answer.
+        let mut stmt = self
+            .conn
+            .prepare(&format!(
+                "SELECT {JOB_RUN_COLUMNS} FROM job_runs \
+                 WHERE workspace_id IN (SELECT DISTINCT workspace_id FROM job_runs) \
+                   AND state IN ('pending', 'running') AND job_id = ?1"
+            ))
+            .map_err(sqlite_store_error)?;
+        let rows = stmt
+            .query_map(rusqlite::params![job_id], row_to_job_run)
+            .map_err(sqlite_store_error)?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(sqlite_store_error)
+    }
+
     /// Runs matching `query`, with steps when `query.include_steps`.
     pub fn list(&self, workspace_id: &str, query: &JobRunQuery) -> Result<Vec<JobRun>, OrbitError> {
         let (sql, params) = job_run_list_sql(workspace_id, query);

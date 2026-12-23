@@ -1,6 +1,6 @@
 ---
 type: design
-summary: "How a scheduler pass is timed, ordered and cut short so that no routine slot is lost to slow maintenance, and where the forecast and index repair go; slice 1 built, slices 2 to 4 approved and not built, 5 to 7 not approved"
+summary: "How a scheduler pass is timed, ordered and cut short so that no routine slot is lost to slow maintenance, and where the forecast and index repair go; slices 1 and 3 built, 2 and 4 approved and not built, 5 to 7 not approved"
 last_validated: 2026-12-22
 title: Spec — Scheduler pass
 owner: claude
@@ -8,7 +8,7 @@ status: Accepted
 feature: routines
 tags: [routines, scheduler, performance, spec]
 related_features: [routines, auto-tasks, backlog-forecast, task-artifacts]
-related_artifacts: [ORB-40365, ORB-40838, ORB-14181, ORB-12237]
+related_artifacts: [ORB-40365, ORB-40838, ORB-40855, ORB-14181, ORB-12237]
 created_date: 2026-12-22
 updated_date: 2026-12-23
 ---
@@ -24,8 +24,9 @@ that was due. Every pass prints where its time went.
 2026-12-22, recorded on [ORB-40365]. Slices 5 to 7 are not approved; they are decided after
 slice 2.
 
-Slice 1, the timing line in §1, is built [ORB-40838]. Nothing else here is built; slices 2 to 4
-are the next approved work. Statements about current behavior were checked at `cc55a9dd65`.
+Slice 1, the timing line in §1, is built [ORB-40838], and slice 3, the forecast run in §4, is
+built [ORB-40855]. Nothing else here is built; slices 2 and 4 are the next approved work.
+Statements about current behavior were checked at `cc55a9dd65`, before slice 3.
 
 ## Why This Exists
 
@@ -245,7 +246,7 @@ Each slice lands by itself.
 |---|---|---|---|
 | 1 | Timing line and `timing` in JSON | — | Approved; built [ORB-40838] |
 | 2 | One quiet and one busy hour of scheduled passes measured on the same host, recorded on [ORB-40365] | 1, released | Approved |
-| 3 | Forecast in its own run | 1 | Approved |
+| 3 | Forecast in its own run | 1 | Approved; built [ORB-40855] |
 | 4 | Index accepts a missing target | 1 | Approved |
 | 5 | Cron routines first, then workspace turns, without a turn limit | 2 | Not approved, decided after slice 2 |
 | 6 | Turn limit and resume hint | 5 | Not approved, decided after slice 2 |
@@ -293,3 +294,4 @@ slices that reach the target or says why it cannot be reached.
 - [ORB-14181] — reported missing relation targets and limited failed index repairs within a process.
 - [ORB-40365] — asks for a cheap pass with nothing due and for deferred workspaces to go first.
 - [ORB-40838] — built slice 1: the timing line on every pass and `timing` in `clock tick --json`.
+- [ORB-40855] — built slice 3: the hourly forecast in a run of its own.
