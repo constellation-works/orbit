@@ -684,9 +684,11 @@ pub(super) fn tool_operation(
             Some(false),
         ),
         ToolSubcommand::List(_) => ("list", None, None, None, "admin".to_string(), None),
+        // `show` and `doctor` invoke no tool, so the tool they inspect is
+        // only their target. A `tool_name` would claim it ran.
         ToolSubcommand::Show(args) => (
             "show",
-            Some(args.name.clone()),
+            None,
             Some("tool".to_string()),
             Some(args.name.clone()),
             "admin".to_string(),
@@ -726,7 +728,7 @@ pub(super) fn tool_operation(
         ),
         ToolSubcommand::Doctor(args) => (
             "doctor",
-            args.name.clone(),
+            None,
             Some("tool".to_string()),
             args.name.clone(),
             "admin".to_string(),

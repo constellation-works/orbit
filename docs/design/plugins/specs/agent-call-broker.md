@@ -591,7 +591,9 @@ rows, at most once per run and key: the run is the broker's run id from its own 
 which every broker has, an inspection run without a job run included. A report whose key is
 already stored for the run answers `already_stored` and changes nothing. A success is accepted for a
 plain command, a tool registered to run in the caller and a read-only tool; for a mutating tool
-the host runs, or a name it does not know, only a failure or denial is. A report never reserves,
+the host runs, or a name it does not know, only a failure or denial is. `tool show` and
+`tool doctor` invoke no tool, so they name the one they inspect in `target_id`, never in
+`tool_name`. A report never reserves,
 completes or deletes an audit reservation.
 
 The caller makes one key per invocation. Every writer that may report the invocation (the tool
