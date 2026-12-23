@@ -1933,7 +1933,8 @@ fn unknown_decision_kind_round_trips_losslessly_and_is_absent_to_readers() {
         | TaskDecision::SourceRepairReserved(_)
         | TaskDecision::SourceRepairReconciled(_)
         | TaskDecision::SourceRepairLinked(_)
-        | TaskDecision::MergeQuotaRecovery(_) => true,
+        | TaskDecision::MergeQuotaRecovery(_)
+        | TaskDecision::PrAutoFixOutOfRunStart(_) => true,
     };
     assert!(!is_known_variant);
 

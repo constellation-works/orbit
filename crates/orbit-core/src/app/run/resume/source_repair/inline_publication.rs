@@ -2,7 +2,8 @@
 
 use orbit_types::workflow::activity_job::V2AuditEventKind;
 use orbit_types::workflow::{
-    FailureHandoffDecision, SourceRepairRetainedPatch, SourceRepairSuccessor,
+    FailureHandoffDecision, PrAutoFixBlocker, PrAutoFixOutOfRunStart, SourceRepairRetainedPatch,
+    SourceRepairSuccessor,
 };
 
 use super::observation::authenticated_checkpoint;
@@ -440,28 +441,24 @@ fn authenticate_inline_retry_budget(
     }
     let history = task::get_task_history(rt, &task.id)?;
     let mut grants = Vec::new();
-    for entry in history
-        .iter()
-        .filter(|entry| entry.event == "pr_auto_fix_out_of_run")
-    {
-        let note: Value = serde_json::from_str(entry.note.as_deref().unwrap_or_default())
-            .map_err(|_| refuse("completion retry repair grant history unreadable"))?;
-        if lineage
-            .iter()
-            .any(|run| note["resumed_run_id"] == run.run_id)
-        {
-            grants.push((entry, note));
+    for entry in &history {
+        let Some(start) = PrAutoFixOutOfRunStart::from_entry(entry)
+            .map_err(|_| refuse("completion retry repair grant history unreadable"))?
+        else {
+            continue;
+        };
+        if lineage.iter().any(|run| start.resumed_run_id == run.run_id) {
+            grants.push((entry, start));
         }
     }
-    let [(record, note)] = grants.as_slice() else {
+    let [(record, start)] = grants.as_slice() else {
         return Err(refuse(
             "completion retry repair grant history missing or ambiguous",
         ));
     };
-    let origin_id = field(note, "resumed_run_id")?;
     let origin_at = lineage
         .iter()
-        .position(|run| run.run_id == origin_id)
+        .position(|run| run.run_id == start.resumed_run_id)
         .ok_or_else(|| refuse("completion retry grant origin missing"))?;
     let origin = lineage[origin_at];
     if record.by != "system"
@@ -469,16 +466,7 @@ fn authenticate_inline_retry_budget(
         || Some(record.at) > origin.finished_at
         || origin_at == 0
         || origin.retry_source_run_id.as_deref() != Some(field(marker, "source_run_id")?)
-        || [
-            "source_run_id",
-            "pr_number",
-            "head_sha",
-            "blocker",
-            "hold_code",
-            "drain_run_id",
-        ]
-        .iter()
-        .any(|key| note[*key] != marker[*key])
+        || !grant_records_marker(start, marker)
         || lineage[origin_at..]
             .iter()
             .any(|run| run.input.as_ref().and_then(|input| input.get(marker_key)) != Some(marker))
@@ -678,6 +666,21 @@ pub(super) fn authenticate_kept_inline_receipt(
         ));
     }
     Ok(())
+}
+
+/// Whether the recorded start names exactly what the retry's input marker does.
+fn grant_records_marker(start: &PrAutoFixOutOfRunStart, marker: &Value) -> bool {
+    // A field the record omits is null or absent in the marker.
+    let optional = |key: &str, recorded: Option<&str>| match recorded {
+        Some(recorded) => marker[key] == recorded,
+        None => marker[key].is_null(),
+    };
+    marker["source_run_id"] == start.source_run_id
+        && marker["pr_number"] == start.pr_number
+        && marker["head_sha"] == start.head_sha
+        && optional("blocker", start.blocker.map(PrAutoFixBlocker::as_str))
+        && optional("hold_code", start.hold_code.as_deref())
+        && optional("drain_run_id", start.drain_run_id.as_deref())
 }
 
 /// Whether an out-of-run repair grant names what it resumed delivery for: a

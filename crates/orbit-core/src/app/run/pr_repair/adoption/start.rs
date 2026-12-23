@@ -1,9 +1,8 @@
-use orbit_types::workflow::{JobRun, PrAutoFixBlocker};
+use orbit_types::workflow::{JobRun, PrAutoFixBlocker, PrAutoFixOutOfRunStart};
 use serde_json::{Value, json};
 
 use super::pass_types::Repair;
 use super::{PassReads, RepairAuthority, Verdict};
-use crate::app::run::pr_repair::ledger::OutOfRunStart;
 use crate::app::run::pr_repair::record_out_of_run_start;
 use crate::app::run::{DrainResume, plan_completion_repair_resume, submit_drain_resume};
 use crate::app::task;
@@ -97,7 +96,7 @@ pub(in crate::app::run::pr_repair) fn start_repair(
     record_out_of_run_start(
         rt,
         &repair.task_id,
-        &OutOfRunStart {
+        &PrAutoFixOutOfRunStart {
             pr_number: repair.pr_number.clone(),
             head_sha: repair.head_sha.clone(),
             blocker: repair.blocker,

@@ -245,47 +245,86 @@ fn supported_retry_requires_unique_complete_host_grant_history() {
         .iter()
         .position(|row| row["type"] == "pr_auto_fix_out_of_run")
         .unwrap();
-    for case in [
-        "missing grant",
-        "duplicate grant",
-        "malformed grant",
-        "foreign author",
-        "foreign drain",
-        "foreign source",
-        "foreign origin",
-    ] {
-        // Corrupt only this fixture's host store to verify each authentication
-        // term independently. Production admission never rewrites history.
-        let mut changed = rows.clone();
-        match case {
-            "missing grant" => {
-                changed.remove(index);
-            }
-            "duplicate grant" => changed.push(changed[index].clone()),
-            "malformed grant" => changed[index]["note"] = json!("{"),
-            "foreign author" => changed[index]["by"] = json!("agent"),
-            _ => {
-                let mut note: Value =
-                    serde_json::from_str(changed[index]["note"].as_str().unwrap()).unwrap();
-                let key = match case {
-                    "foreign drain" => "drain_run_id",
-                    "foreign source" => "source_run_id",
-                    _ => "resumed_run_id",
-                };
-                note[key] = json!("foreign");
-                changed[index]["note"] = json!(note.to_string());
-            }
-        }
-        let raw = changed
+    let mut legacy = rows.clone();
+    let decision = legacy[index].as_object_mut().unwrap().remove("decision");
+    assert_eq!(decision.unwrap()["kind"], "pr_auto_fix_out_of_run_start");
+    let write = |rows: &[Value]| {
+        let raw = rows
             .iter()
-            .map(Value::to_string)
-            .collect::<Vec<_>>()
-            .join("\n")
-            + "\n";
+            .map(|row| format!("{row}\n"))
+            .collect::<String>();
         std::fs::write(&events, raw).unwrap();
-        refused_without_effects(&f, f.request("inspect"), case);
-        std::fs::write(&events, &original).unwrap();
+    };
+    // A grant recorded with its decision, and one recorded before the decision
+    // existed as its note alone, authenticate and refuse alike.
+    for (shape, rows) in [("typed", &rows), ("legacy", &legacy)] {
+        write(rows);
+        f.inspect();
+        for (case, reason) in [
+            ("missing grant", "missing or ambiguous"),
+            ("duplicate grant", "missing or ambiguous"),
+            ("malformed grant", "history unreadable"),
+            ("incomplete grant", "history unreadable"),
+            ("foreign author", "ownership disagrees"),
+            ("foreign drain", "ownership disagrees"),
+            ("foreign source", "ownership disagrees"),
+            ("foreign head", "ownership disagrees"),
+            ("foreign blocker", "ownership disagrees"),
+            ("foreign hold", "ownership disagrees"),
+            ("foreign origin", "missing or ambiguous"),
+        ] {
+            // Corrupt only this fixture's host store to verify each authentication
+            // term independently. Production admission never rewrites history.
+            let mut changed = rows.clone();
+            let row = &mut changed[index];
+            // Edits the record the reader decodes: the decision, else the note.
+            let edit = |row: &mut Value, key: &str, value: Option<Value>| {
+                let typed = row.get("decision").is_some();
+                let mut record: Value = if typed {
+                    row["decision"].clone()
+                } else {
+                    serde_json::from_str(row["note"].as_str().unwrap()).unwrap()
+                };
+                let fields = record.as_object_mut().unwrap();
+                match value {
+                    Some(value) => fields.insert(key.into(), value),
+                    None => fields.remove(key),
+                };
+                if typed {
+                    row["decision"] = record;
+                } else {
+                    row["note"] = json!(record.to_string());
+                }
+            };
+            match case {
+                "missing grant" => {
+                    changed.remove(index);
+                }
+                "duplicate grant" => changed.push(rows[index].clone()),
+                // A decision of another kind never yields to the valid note.
+                "malformed grant" if shape == "typed" => {
+                    row["decision"] = json!({"kind": "run_transition", "run_id": "foreign"});
+                }
+                "malformed grant" => row["note"] = json!("{"),
+                // The store refuses a known kind that lacks a field, so only a
+                // note can reach the reader incomplete.
+                "incomplete grant" if shape == "typed" => continue,
+                "incomplete grant" => edit(row, "source_run_id", None),
+                "foreign author" => row["by"] = json!("agent"),
+                "foreign drain" => edit(row, "drain_run_id", Some(json!("foreign"))),
+                "foreign source" => edit(row, "source_run_id", Some(json!("foreign"))),
+                "foreign head" => edit(row, "head_sha", Some(json!("foreign"))),
+                "foreign blocker" => edit(row, "blocker", Some(json!("landing_review"))),
+                "foreign hold" => edit(row, "hold_code", Some(json!("foreign"))),
+                "foreign origin" => edit(row, "resumed_run_id", Some(json!("foreign"))),
+                _ => unreachable!(),
+            }
+            write(&changed);
+            let error = refused_without_effects(&f, f.request("inspect"), case);
+            assert!(error.contains(reason), "{shape} {case}: {error}");
+        }
     }
+    std::fs::write(&events, &original).unwrap();
     f.inspect();
     f.runtime
         .stored()

@@ -12,7 +12,9 @@ use orbit_engine::RunLifecycle;
 use orbit_types::task::{TaskDecision, TaskHistoryEntry};
 use orbit_types::workflow::{COMPLETION_HELD_EVENT, CompletionHold, CompletionHoldField};
 
-use super::out_of_run_auto_fix::{LeafEnd, Shelf, fixture, repair_skip, started};
+use super::out_of_run_auto_fix::{
+    LeafEnd, Shelf, assert_recorded_start, fixture, repair_skip, started,
+};
 use super::*;
 
 const INCONCLUSIVE: &str = "delivery_check_evidence_inconclusive";
@@ -107,6 +109,20 @@ fn held_delivery_leaves_are_handed_back_to_completion() {
         assert_eq!(records.len(), 1, "{code}: {records:?}");
         assert_eq!(records[0]["hold_code"], *code);
         assert_eq!(records[0]["resumed_run_id"], retries[0].run_id);
+        let history = task::get_task_history(fx.runtime.stored(), &leaf.task).unwrap();
+        let recorded = history
+            .iter()
+            .find(|entry| entry.event == "pr_auto_fix_out_of_run")
+            .unwrap();
+        assert_recorded_start(
+            recorded,
+            &format!(
+                r#"{{"pr_number":"{}","head_sha":"{code}-head","hold_code":"{code}","source_run_id":"{}","resumed_run_id":"{}","drain_run_id":"{drain}"}}"#,
+                entry["pr_number"].as_str().unwrap(),
+                leaf.run,
+                retries[0].run_id
+            ),
+        );
         assert_eq!(
             task::get_task(fx.runtime.stored(), &leaf.task)
                 .unwrap()

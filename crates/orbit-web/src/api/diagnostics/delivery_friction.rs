@@ -53,7 +53,9 @@ use orbit_core::Core;
 use orbit_core::app::audit::V2AuditEventFilter;
 use orbit_core::app::run::Command as RunCommand;
 use orbit_types::task::{Task, TaskStatus, complexity_bucket, complexity_bucket_ord};
-use orbit_types::workflow::{PR_AUTO_FIX_ADMITTED_EVENT, PrAutoFixAttempt, PrAutoFixBlocker};
+use orbit_types::workflow::{
+    PR_AUTO_FIX_ADMITTED_EVENT, PrAutoFixAttempt, PrAutoFixBlocker, PrAutoFixOutOfRunStart,
+};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -74,10 +76,6 @@ const MAX_CREWS: usize = 16;
 
 /// Audit rows read per page.
 const AUDIT_PAGE: usize = 2_000;
-
-/// The task history event of an auto-fix a drain or the dashboard started
-/// outside the run; it carries the head and blocker it repairs.
-const AUTO_FIX_OUT_OF_RUN_EVENT: &str = "pr_auto_fix_out_of_run";
 
 /// The tag the CI-failure sweep files its repair tasks under.
 const CI_FAILURE_SWEEP_TAG: &str = "ci-failure-sweep";
@@ -222,14 +220,6 @@ struct Series {
     points: Vec<Cell>,
     total: Cell,
     previous: Cell,
-}
-
-/// The head and blocker an out-of-run auto-fix start names.
-#[derive(Deserialize)]
-struct OutOfRunStart {
-    pr_number: String,
-    head_sha: String,
-    blocker: PrAutoFixBlocker,
 }
 
 /// One point (or a window total) of one family.
@@ -753,11 +743,12 @@ fn history_occurrences(
             if since.is_some_and(|since| entry.at < since) {
                 continue;
             }
-            let Some(note) = entry.note.as_deref() else {
-                continue;
-            };
             let (pr_number, head_sha, blocker) = if entry.event == PR_AUTO_FIX_ADMITTED_EVENT {
-                let Ok(attempt) = serde_json::from_str::<PrAutoFixAttempt>(note) else {
+                let Some(Ok(attempt)) = entry
+                    .note
+                    .as_deref()
+                    .map(serde_json::from_str::<PrAutoFixAttempt>)
+                else {
                     continue;
                 };
                 let key = (
@@ -776,13 +767,15 @@ fn history_occurrences(
                     });
                 }
                 (attempt.pr_number, attempt.head_sha, attempt.blocker)
-            } else if entry.event == AUTO_FIX_OUT_OF_RUN_EVENT {
-                let Ok(start) = serde_json::from_str::<OutOfRunStart>(note) else {
+            } else {
+                let Ok(Some(start)) = PrAutoFixOutOfRunStart::from_entry(entry) else {
                     continue;
                 };
-                (start.pr_number, start.head_sha, start.blocker)
-            } else {
-                continue;
+                // A held hand-back names no blocker, so it saw no check fail.
+                let Some(blocker) = start.blocker else {
+                    continue;
+                };
+                (start.pr_number, start.head_sha, blocker)
             };
             if blocker == PrAutoFixBlocker::FailedChecks {
                 let first = failed_heads

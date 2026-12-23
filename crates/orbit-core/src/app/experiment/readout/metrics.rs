@@ -1,8 +1,9 @@
 use chrono::{DateTime, Duration, Utc};
 use orbit_store::contract::ExperimentRecord;
 use orbit_types::task::{Task, TaskHistoryEntry, TaskRelationType, TaskStatus};
-use orbit_types::workflow::{PR_AUTO_FIX_ADMITTED_EVENT, PrAutoFixAttempt, PrAutoFixBlocker};
-use serde::Deserialize;
+use orbit_types::workflow::{
+    PR_AUTO_FIX_ADMITTED_EVENT, PrAutoFixAttempt, PrAutoFixBlocker, PrAutoFixOutOfRunStart,
+};
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
@@ -18,17 +19,6 @@ use crate::app::experiment::readout::model::{
 };
 use crate::app::experiment::readout::stats::Cell;
 use crate::unit::statistics;
-
-/// The task history event of an auto-fix started outside the run.
-const AUTO_FIX_OUT_OF_RUN_EVENT: &str = "pr_auto_fix_out_of_run";
-
-/// The head and blocker an out-of-run auto-fix start names.
-#[derive(Deserialize)]
-struct OutOfRunStart {
-    pr_number: String,
-    head_sha: String,
-    blocker: PrAutoFixBlocker,
-}
 
 pub(super) fn values<'a>(tasks: impl Iterator<Item = &'a TaskOutcome>, metric: &str) -> Vec<f64> {
     tasks
@@ -444,21 +434,24 @@ pub(super) fn regressions(
 pub(super) fn failed_check_heads(history: &[TaskHistoryEntry]) -> usize {
     let mut heads = BTreeSet::new();
     for entry in history {
-        let Some(note) = entry.note.as_deref() else {
-            continue;
-        };
         let (pr, head, blocker) = if entry.event == PR_AUTO_FIX_ADMITTED_EVENT {
-            let Ok(attempt) = serde_json::from_str::<PrAutoFixAttempt>(note) else {
+            let Some(Ok(attempt)) = entry
+                .note
+                .as_deref()
+                .map(serde_json::from_str::<PrAutoFixAttempt>)
+            else {
                 continue;
             };
             (attempt.pr_number, attempt.head_sha, attempt.blocker)
-        } else if entry.event == AUTO_FIX_OUT_OF_RUN_EVENT {
-            let Ok(start) = serde_json::from_str::<OutOfRunStart>(note) else {
+        } else {
+            let Ok(Some(start)) = PrAutoFixOutOfRunStart::from_entry(entry) else {
                 continue;
             };
-            (start.pr_number, start.head_sha, start.blocker)
-        } else {
-            continue;
+            // A held hand-back names no blocker, so it saw no check fail.
+            let Some(blocker) = start.blocker else {
+                continue;
+            };
+            (start.pr_number, start.head_sha, blocker)
         };
         if blocker == PrAutoFixBlocker::FailedChecks {
             heads.insert((pr, head));

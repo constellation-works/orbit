@@ -21,7 +21,11 @@ mod support;
 use orbit_core::app::run::TaskAutoFixError;
 use orbit_core::app::task;
 use orbit_engine::Dispatch;
-use orbit_types::workflow::{DeliveryRefusal, PR_AUTO_FIX_ADMITTED_EVENT};
+use orbit_types::task::{TaskDecision, TaskHistoryEntry};
+use orbit_types::workflow::{
+    DeliveryRefusal, PR_AUTO_FIX_ADMITTED_EVENT, PR_AUTO_FIX_OUT_OF_RUN_EVENT,
+    PrAutoFixOutOfRunStart,
+};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
 
@@ -144,6 +148,17 @@ fn find_task_events_log(root: &std::path::Path, task_id: &str) -> std::path::Pat
     walk(root, task_id).unwrap_or_else(|| panic!("events.jsonl for {task_id} under {root:?}"))
 }
 
+/// Asserts that `entry` keeps `note` byte for byte, as written before the
+/// typed decision, and carries the same record as its decision.
+pub(super) fn assert_recorded_start(entry: &TaskHistoryEntry, note: &str) {
+    assert_eq!(entry.note.as_deref(), Some(note));
+    let start: PrAutoFixOutOfRunStart = serde_json::from_str(note).unwrap();
+    assert_eq!(
+        entry.decision,
+        Some(TaskDecision::PrAutoFixOutOfRunStart(start))
+    );
+}
+
 /// The dashboard's Fix PR starts one task's repair through the drain pass's
 /// own verdict, ledger and start, with no drain, and refuses with the pass's
 /// reason everything the pass would leave alone.
@@ -177,14 +192,18 @@ fn one_tasks_repair_starts_without_a_drain_and_refusals_are_typed() {
     );
     assert_eq!(input["out_of_run_auto_fix"]["drain_run_id"], Value::Null);
     let history = task::get_task_history(fx.runtime.stored(), &leaf.task).unwrap();
-    let recorded: Vec<Value> = history
+    let recorded: Vec<_> = history
         .iter()
-        .filter(|entry| entry.event == "pr_auto_fix_out_of_run")
-        .map(|entry| serde_json::from_str(entry.note.as_deref().unwrap()).unwrap())
+        .filter(|entry| entry.event == PR_AUTO_FIX_OUT_OF_RUN_EVENT)
         .collect();
     assert_eq!(recorded.len(), 1, "{history:?}");
-    assert_eq!(recorded[0]["resumed_run_id"], retries[0].run_id);
-    assert!(recorded[0].get("drain_run_id").is_none(), "{}", recorded[0]);
+    assert_recorded_start(
+        recorded[0],
+        &format!(
+            r#"{{"pr_number":"121","head_sha":"fff1","blocker":"conflict","source_run_id":"{}","resumed_run_id":"{}"}}"#,
+            leaf.run, retries[0].run_id
+        ),
+    );
     // The resumed leaf is live now.
     assert_eq!(refusal(&leaf.task, false), "live_run");
 
