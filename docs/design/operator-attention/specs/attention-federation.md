@@ -61,7 +61,10 @@ one. No other condition is reported twice.
    registry order, so the merge equals reading each workspace alone. A workspace whose
    derivation fails or exceeds the 12-second per-workspace read deadline contributes `degraded`
    entries (`source_unavailable` or `source_timeout`) and does not fail or withhold the other
-   workspaces. In `candidate_read` mode, a selector that became stale since discovery degrades
+   workspaces. A workspace past its deadline keeps the items of the sources that had answered,
+   and each kind with no answer yet is `source_timeout`; the sources are read in turn, so that
+   includes the ones queued behind the slow one. A workspace where no selected source answered
+   is not echoed in `filters.workspace`. In `candidate_read` mode, a selector that became stale since discovery degrades
    the same way instead of rejecting sibling workspaces in its batch. Per workspace,
    at most 200 items are kept, highest severity
    first, with `degraded` code `item_cap` when it cuts. The public response limit is applied
