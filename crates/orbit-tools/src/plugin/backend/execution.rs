@@ -1,6 +1,7 @@
 use orbit_common::env_vars;
 use orbit_common::security::child_env::allowlisted_child_env;
 
+use super::model::wildcard_spelling;
 use super::*;
 use crate::{DeterministicStepPrograms, ToolCaller};
 
@@ -232,6 +233,10 @@ impl PluginBackendSpec {
                     ),
                 )));
             }
+        }
+        for root in &scoped_write {
+            refuse_wildcard_write_folder(&root.field, &root.declared, &root.path)
+                .map_err(plugin_refusal)?;
         }
         let write: Vec<PathBuf> = scoped_write.into_iter().map(|root| root.path).collect();
         // Each manifest file resolves to the physical file the kernel will
@@ -662,16 +667,16 @@ fn rule_folder(field: &str, what: &str, path: &Path) -> Result<String, PluginMan
     };
     let physical = physical_with_missing_tail(path);
     for folder in [path, physical.as_path()] {
-        let Some(text) = folder.to_str() else {
+        if folder.to_str().is_none() {
             return Err(refuse(folder, "is not valid UTF-8"));
-        };
-        if text.contains(['*', '?']) {
-            return Err(refuse(
-                folder,
-                "contains `*` or `?`, which filesystem rules read as wildcards; rename or move \
-                 the folder",
-            ));
         }
+    }
+    if let Some(folder) = wildcard_spelling(path) {
+        return Err(refuse(
+            &folder,
+            "contains `*` or `?`, which filesystem rules read as wildcards; rename or move the \
+             folder",
+        ));
     }
     Ok(path.to_string_lossy().into_owned())
 }
@@ -680,6 +685,6 @@ fn rule_folder(field: &str, what: &str, path: &Path) -> Result<String, PluginMan
 /// boundary — a template that cannot render, or a requested root that covers
 /// a path a plugin may never write — is the host's security boundary
 /// refusing the call, not malformed caller input.
-fn plugin_refusal(error: PluginManifestError) -> OrbitError {
+pub(super) fn plugin_refusal(error: PluginManifestError) -> OrbitError {
     OrbitError::PolicyDenied(error.to_string())
 }

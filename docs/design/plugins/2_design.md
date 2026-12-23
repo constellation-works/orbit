@@ -564,7 +564,11 @@ Refused:
 - a root that contains the plugin install tree or Orbit's global root;
 - any root beneath the global root outside the plugin's own `{{plugin_state}}`;
 - a root that contains or lies inside the workspace's `.orbit` or `.git` (compared by path
-  component, so `{{workspace}}/.orbit-graph` is fine).
+  component, so `{{workspace}}/.orbit-graph` is fine);
+- a root whose path contains `*` or `?`, as given or once its links are resolved: a write
+  entry names one exact folder, and the macOS compiler reads those characters as wildcards.
+  Linux refuses it too, so a manifest means the same on both. The backend's start repeats
+  this check, because a link can change after the profile is built.
 
 The rule runs at `orbit plugin validate`, registration (against a synthetic workspace) and
 call time (against the real one). An `fs` grant therefore cannot reopen `bin/`,

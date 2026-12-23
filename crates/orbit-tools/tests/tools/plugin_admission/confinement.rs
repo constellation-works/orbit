@@ -646,6 +646,133 @@ fn folders_named_with_rule_wildcards_are_refused() {
     assert_eq!(profile.write, [workspace.join("out")]);
 }
 
+/// `spec` is refused for a write folder that holds a wildcard.
+#[cfg(unix)]
+fn assert_write_folder_refused(spec: &PluginBackendSpec, case: &str) {
+    let error = spec
+        .sandbox_profile(&orbit_common::Env::capture(), None)
+        .map(|_| ())
+        .expect_err(case);
+    assert!(
+        matches!(error, orbit_common::OrbitError::PolicyDenied(_))
+            && error.to_string().contains("spec.permissions.fs.write[0]")
+            && error.to_string().contains("one exact folder"),
+        "{case}: {error}"
+    );
+}
+
+/// A write folder must name one exact folder on every platform: an entry whose
+/// path holds `*` or `?`, as written, from settings, from the operator's grant
+/// or behind a link, is refused, and nothing is created for it.
+#[cfg(unix)]
+#[test]
+fn a_write_folder_named_with_a_wildcard_is_refused() {
+    use std::os::unix::fs::symlink;
+
+    use orbit_tools::plugin::{PluginConfigSection, refuse_covering_fs_write_roots};
+    use orbit_types::plugin::parse_grants;
+
+    use super::support::scoped_spec;
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let root = temp.path().canonicalize().expect("canonical root");
+    let plugin = root.join("plugin");
+    let data = root.join("data");
+    for dir in [&plugin, &data, &data.join("star*"), &data.join("ask?")] {
+        std::fs::create_dir(dir).expect("fixture dir");
+    }
+    symlink(data.join("star*"), data.join("to-star")).expect("link");
+    symlink(data.join("ask?"), data.join("to-ask")).expect("link");
+    let request = |entry: String, grants: &str| {
+        let mut permissions = PluginPermissions::default();
+        permissions.fs.write = vec![entry];
+        let grants = parse_grants(&[grants.to_string()]).expect("grant the request");
+        (*scoped_spec(plugin.join("backend"), &plugin, permissions, grants)).clone()
+    };
+
+    for name in [
+        "star*",
+        "ask?",
+        "sta*",
+        "star*/below",
+        "to-star",
+        "to-ask",
+        "to-star/new",
+    ] {
+        let folder = data.join(name).display().to_string();
+        let written = request(folder.clone(), "fs");
+        let mut configured = request("{{config.out}}".to_string(), "fs");
+        configured.config = PluginConfigSection::new(serde_json::json!({ "out": folder }));
+        for (from, spec) in [("manifest", written), ("settings", configured)] {
+            assert_write_folder_refused(&spec, &format!("{from}: {name}"));
+            refuse_covering_fs_write_roots(&spec, None).expect_err("the plugin is not loaded");
+        }
+        // The request is ordinary; the narrower granted folder is what opens.
+        let granted = request(data.display().to_string(), &format!("fs={folder}"));
+        assert_write_folder_refused(&granted, &format!("grant: {name}"));
+    }
+    for made in ["star*/below", "star*/new"] {
+        assert!(!data.join(made).exists(), "{made} is not created");
+    }
+
+    let ordinary = request(data.display().to_string(), "fs");
+    refuse_covering_fs_write_roots(&ordinary, None).expect("an ordinary folder loads");
+    let profile = ordinary
+        .sandbox_profile(&orbit_common::Env::capture(), None)
+        .expect("profile for an ordinary folder");
+    assert_eq!(profile.write, [data.clone()]);
+    assert_eq!(
+        profile.macos_fs_rules().modify,
+        [format!("{}/**", data.display())]
+    );
+}
+
+/// The write folder is checked again when the backend starts: a link that came
+/// to lead to a folder named with a wildcard after the profile was built is
+/// refused.
+#[cfg(unix)]
+#[test]
+fn a_write_link_changed_after_the_profile_is_refused_at_launch() {
+    use std::os::unix::fs::symlink;
+
+    use orbit_exec::{EnvironmentMode, ExecRequest, StdinMode, run_process};
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let root = temp.path().canonicalize().expect("canonical root");
+    let plugin = root.join("plugin");
+    let link = root.join("link");
+    for dir in [&plugin, &root.join("plain"), &root.join("star*")] {
+        std::fs::create_dir(dir).expect("fixture dir");
+    }
+    symlink(root.join("plain"), &link).expect("link");
+    let mut permissions = PluginPermissions::default();
+    permissions.fs.write = vec![link.display().to_string()];
+    let profile = spec(
+        plugin.join("backend"),
+        &plugin,
+        permissions,
+        &[PluginGrant::Fs],
+    )
+    .sandbox_profile(&orbit_common::Env::capture(), None)
+    .expect("the link leads to an ordinary folder");
+
+    std::fs::remove_file(&link).expect("remove link");
+    symlink(root.join("star*"), &link).expect("link");
+    let request = ExecRequest {
+        program: "/bin/sh".to_string(),
+        args: vec!["-c".to_string(), "exit 0".to_string()],
+        current_dir: None,
+        timeout_ms: Some(5_000),
+        stdin_mode: StdinMode::Null,
+        environment_mode: EnvironmentMode::ClearAndSet(Vec::new()),
+        debug: false,
+    };
+    let error = run_process(&orbit_common::Env::capture(), &request, &profile)
+        .map(|_| ())
+        .expect_err("not started");
+    assert!(error.to_string().contains("one exact folder"), "{error}");
+}
+
 /// A launch that is refused for a folder name leaves nothing behind: no program
 /// link folder and no callback record.
 #[cfg(unix)]
