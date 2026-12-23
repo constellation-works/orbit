@@ -325,7 +325,7 @@ pub fn report_refused_invocation(
             &host,
             meta,
             AuditEventStatus::Denied,
-            &error.to_string(),
+            Some(&error.to_string()),
             ReportConnect::after(error),
         );
     }
@@ -340,7 +340,7 @@ fn report_unopened(
     host: &StoreHost,
     meta: &CommandMeta,
     status: AuditEventStatus,
-    message: &str,
+    message: Option<&str>,
     connect: ReportConnect,
 ) -> Result<(), AuditWriteFailure> {
     let report = InvocationReport {
@@ -351,9 +351,9 @@ fn report_unopened(
         target_type: meta.target_type.clone(),
         target_id: meta.target_id.clone(),
         status,
-        exit_code: 1,
+        exit_code: i32::from(status != AuditEventStatus::Success),
         duration_ms: 0,
-        error_message: Some(redact_sensitive_env_text(message)),
+        error_message: message.map(redact_sensitive_env_text),
         arguments_json: meta.arguments_json.clone(),
     };
     let cwd = std::env::current_dir().map_err(|error| AuditWriteFailure::Failed(error.into()))?;
@@ -490,16 +490,51 @@ pub fn record_bootstrap_failure_audit(
     meta: &CommandMeta,
     error: &Error,
 ) -> Result<(), AuditWriteFailure> {
-    let (status, message) = match super::cli_refusal_message(error) {
-        Some(message) => (AuditEventStatus::Denied, message),
-        None => (AuditEventStatus::Failure, error.to_string()),
+    let audit_db =
+        orbit_config::PersistenceConfig::default_for_roots(global_root, global_root).audit_db;
+    write_unopened_row(env, global_root, &audit_db, meta, Some(error))
+}
+
+/// Persist the row of a command that runs without a workspace runtime and so
+/// reaches no app `exec`: it succeeded, or ended with `error`. It goes to the
+/// host's audit database, when that already exists.
+pub fn record_runtime_free_audit(
+    env: &orbit_common::Env,
+    global_root: &std::path::Path,
+    meta: &CommandMeta,
+    error: Option<&Error>,
+) -> Result<(), AuditWriteFailure> {
+    let audit_db = orbit_config::resolved_audit_db_path(
+        env,
+        &orbit_config::ConfigRoots::global_only(global_root),
+    )
+    .map_err(AuditWriteFailure::Failed)?;
+    write_unopened_row(env, global_root, &audit_db, meta, error)
+}
+
+/// Write the row of an invocation that opened no runtime into `audit_db`, or
+/// report it to the process that owns the stores under `global_root`.
+fn write_unopened_row(
+    env: &orbit_common::Env,
+    global_root: &std::path::Path,
+    audit_db: &std::path::Path,
+    meta: &CommandMeta,
+    error: Option<&Error>,
+) -> Result<(), AuditWriteFailure> {
+    let (status, message) = match error {
+        None => (AuditEventStatus::Success, None),
+        Some(error) => match super::cli_refusal_message(error) {
+            Some(message) => (AuditEventStatus::Denied, Some(message)),
+            None => (AuditEventStatus::Failure, Some(error.to_string())),
+        },
     };
     #[cfg(unix)]
     if let Some(host) = StoreHost::of(env, global_root) {
-        return report_unopened(&host, meta, status, &message, ReportConnect::after(error));
+        let connect = error.map_or(ReportConnect::Full, ReportConnect::after);
+        return report_unopened(&host, meta, status, message.as_deref(), connect);
     }
-    let audit_db =
-        orbit_config::PersistenceConfig::default_for_roots(global_root, global_root).audit_db;
+    #[cfg(not(unix))]
+    let _ = global_root;
     if !audit_db.exists() {
         return Ok(());
     }
@@ -518,7 +553,7 @@ pub fn record_bootstrap_failure_audit(
         target_id: meta.target_id.clone(),
         role: meta.role.clone(),
         status,
-        exit_code: 1,
+        exit_code: i32::from(status != AuditEventStatus::Success),
         duration_ms: 0,
         working_directory: std::env::current_dir()
             .map(|path| path.to_string_lossy().to_string())
@@ -526,7 +561,7 @@ pub fn record_bootstrap_failure_audit(
         arguments_json: meta.arguments_json.clone(),
         stdout_truncated: None,
         stderr_truncated: None,
-        error_message: Some(redact_sensitive_env_text(&message)),
+        error_message: message.as_deref().map(redact_sensitive_env_text),
         host: env
             .hostname()
             .and_then(OsStr::to_str)
@@ -555,7 +590,7 @@ pub fn record_bootstrap_failure_audit(
             .and_then(|text| text.parse().ok()),
     };
     if let Err(write_error) = orbit_store::Store::append_audit_event_at_path(
-        &audit_db,
+        audit_db,
         &row,
         orbit_store::contract::AuditInvocationFields::default(),
     ) {
@@ -564,7 +599,7 @@ pub fn record_bootstrap_failure_audit(
             subcommand = ?meta.subcommand,
             tool_name = ?meta.tool_name,
             error = %write_error,
-            "failed to persist bootstrap-failure audit event"
+            "failed to persist the audit event of an invocation with no runtime"
         );
     }
     Ok(())

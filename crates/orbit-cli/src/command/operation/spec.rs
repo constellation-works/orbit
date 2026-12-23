@@ -217,6 +217,9 @@ pub struct CommandOperation {
     /// [`BesideRunBroker::Reads`] or [`BesideRunBroker::Forwards`]; the
     /// default refuses.
     pub beside_run_broker: BesideRunBroker,
+    /// Whether this runtime-free invocation writes its own audit row once it
+    /// ends. No app `exec` runs to write one.
+    pub audit_without_runtime: bool,
 }
 
 impl CommandOperation {
@@ -245,6 +248,7 @@ impl CommandOperation {
             dispatch,
             plugin_callback_entry_point: false,
             beside_run_broker: BesideRunBroker::Refused { tool: None },
+            audit_without_runtime: false,
         }
     }
 

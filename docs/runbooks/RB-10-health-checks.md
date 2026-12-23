@@ -8,7 +8,7 @@ tags: [operations, health, doctor, dashboard, routines]
 paths: ["crates/orbit-core/src/app/doctor/mod.rs", "crates/orbit-core/src/app/run/record/reconcile.rs"]
 related_features: [orbit-core, activity-job, routines]
 related_artifacts: [ORB-10005, ORB-10070, ORB-10473, ORB-10501, ORB-10558, ORB-10986, ORB-11791, ORB-12109, ORB-12223, ORB-12244, ORB-12968]
-last_validated: 2026-12-04
+last_validated: 2026-12-23
 created_date: 2026-07-16
 ---
 
@@ -646,11 +646,26 @@ On macOS, `launchd` keeps reporting a loaded agent long after its program breaks
 
 Run `orbit clock enable` to repair it. Debug tracing logs the health reason, and `enable` rewrites and reloads an unhealthy unit. A healthy loaded agent keeps running untouched, while `orbit clock pause` unloads without rewriting. Doctor's `clock-unit` also warns if `launchctl list com.orbit.sweep` is unloaded or `sweep.log` (and its newest rotated archive) is stale.
 
-Downtime ticks are not replayed in bulk. `missed_run: catch_up_once` (used by seeded worktree GC) fires once after a gap. `skip` records missed past-grace slots with `detail` `missed_run: skip` (in `orbit routine list --json` and `orbit routine show`). `routine-freshness` warns past 3× an enabled routine's interval.
+Downtime ticks are not replayed in bulk. `missed_run: catch_up_once` (used by seeded worktree GC) fires once after a gap. `skip` records each missed past-grace slot as a skipped fire ([why a slot was skipped](#why-a-routine-slot-was-skipped)). `routine-freshness` warns past 3× an enabled routine's interval.
 
 If an `overlap: forbid` routine stays `overlap_in_flight` after a restart, run `orbit clock tick --json` and inspect the named run. The tick releases the fire immediately only when the recorded owner process is conclusively gone; live or unprobeable owners stay protected until completion or routine timeout. Use `orbit doctor` and [RB-25](./RB-25-orphaned-and-stuck-runs.md) if the run is orphaned.
 
 The dashboard also serves `GET /api/routines`. `qa-sweep` and other auto-task files under `.orbit/auto_tasks/` run in-process during the host tick and mint due tasks. The tick creates no scheduler run and edits no docs, design records, learnings, frictions or comments.
+
+### Why a routine slot was skipped
+
+`orbit routine show <name>` and `orbit routine list --json` give a missed slot's `detail` as `missed_run: skip (<reason>)`. The reason comes from the passes that ran around the slot's time, not from the pass that wrote the row. A routine that comes back writes all its missed slots at once, so read the reason before counting rows as slow passes.
+
+| Reason | What happened | What to check |
+|---|---|---|
+| `routine off` | The routine was disabled in its file or paused on this host. | Who switched it: `orbit audit list --json` (below). |
+| `workspace not loaded` | Passes ran without loading the routine's workspace: it failed to open, was inactive or its checkout was missing. | `load error […]` lines in the pass output, and `orbit doctor` in that workspace. |
+| `no pass in time` | No pass started within two clock intervals of the slot: a long pass, a stopped clock or a host that was down. | The [pass timing line](#read-the-pass-timing-line) and `orbit clock status`. |
+| `reason not known` | The history does not settle it. | See the causes below. |
+
+`reason not known` covers: a slot older than the history (from before the upgrade, or more than 90 days old); a routine or workspace whose state changed during a gap with no pass; and a pass that started in time but did not fire for another cause, such as an unfinished earlier fire, an owed retry, an open breaker, a host-shutdown hold or an exhausted tick budget. Passes run with `--workspace` or `--dry-run` are not added to the history. A row that reads `missed_run: skip` with no reason was written by an older binary.
+
+In the audit, a CLI pause or resume is a `routine` row whose `target_id` is the routine. An `enable` or `disable` is the same. A toggle through `orbit.routine.control` is a `tool` row whose `arguments_json` holds the action, routine name and requested `enabled` state. `role` says who acted.
 
 <a id="verification-and-escalation"></a>
 

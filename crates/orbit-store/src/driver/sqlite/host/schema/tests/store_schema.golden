@@ -716,3 +716,7 @@ v122 plugin_load_refusals
 + ["index","sqlite_autoindex_plugin_load_refusals_1","plugin_load_refusals",null]
 + ["table","plugin_load_refusals","plugin_load_refusals","CREATE TABLE plugin_load_refusals (\n            execution_id TEXT PRIMARY KEY,\n            plugin_name TEXT NOT NULL,\n            check_name TEXT NOT NULL,\n            message TEXT NOT NULL,\n            claim_json TEXT NOT NULL,\n            first_seen_at TEXT NOT NULL,\n            last_seen_at TEXT NOT NULL,\n            refused_loads INTEGER NOT NULL DEFAULT 1,\n            ended_at TEXT\n        )"]
 
+v123 routine_pass_spans
++ ["index","idx_routine_pass_spans_last","routine_pass_spans","CREATE INDEX idx_routine_pass_spans_last\n            ON routine_pass_spans(last_at)"]
++ ["table","routine_pass_spans","routine_pass_spans","CREATE TABLE routine_pass_spans (\n                id INTEGER PRIMARY KEY AUTOINCREMENT,\n                first_at TEXT NOT NULL,\n                last_at TEXT NOT NULL,\n                off_routines TEXT NOT NULL,\n                unloaded_workspaces TEXT NOT NULL\n            )"]
+

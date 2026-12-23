@@ -1,5 +1,7 @@
 use chrono::Utc;
-use orbit_automation::routines::sweep::{PassTimer, SweepStep, run_sweep_core_timed};
+use orbit_automation::routines::sweep::{
+    PassTimer, SweepStep, record_held_pass, run_sweep_core_timed,
+};
 use orbit_clock::TICK_DEADLINE;
 use orbit_common::OrbitError;
 use orbit_common::observability::log_rotation::{self, LogRotationConfig};
@@ -272,6 +274,14 @@ fn run_pass(
     };
     drop(collecting);
     load_errors.append(&mut host.collection.errors);
+    // What a missed slot's reason is later read from.
+    host.collection.unloaded_workspaces = discovered
+        .errors
+        .iter()
+        .map(|error| error.source_workspace.clone())
+        .chain(discovered.unloaded_workspaces.iter().cloned())
+        .collect();
+    host.collection.partial = workspace_provider.is_scoped();
 
     let PreAdmissionReport {
         clock_env_loaded,
@@ -303,6 +313,7 @@ fn run_pass(
             "sweep.host_shutdown_hold: {}; no routine or auto-task fires this tick",
             shutdown.describe(),
         );
+        record_held_pass(&store, &host.collection, options, now_utc)?;
         return Ok(SweepOutcome {
             machine_name: local_machine.machine_name,
             machine_id: local_machine.machine_id,
