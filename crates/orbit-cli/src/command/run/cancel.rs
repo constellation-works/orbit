@@ -56,8 +56,7 @@ pub struct RunCancelArgs {
     #[arg(long)]
     pub reason: Option<String>,
 
-    /// Do not wait for a drain's in-flight leaves: stop them too, returning a
-    /// pull drain's claims to the owner's backlog
+    /// Also stop a drain's in-flight leaves and return a pull drain's claims
     #[arg(long)]
     pub force: bool,
 

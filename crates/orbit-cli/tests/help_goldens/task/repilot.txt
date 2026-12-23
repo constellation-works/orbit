@@ -3,21 +3,13 @@ Request a new pilot assessment for a proposed or backlog task. Editing the descr
 Usage: orbit task repilot [OPTIONS] <ID>
 
 Arguments:
-  <ID>
-          Task to assess again
+  <ID>  Task to assess again
 
 Options:
-      --host <HOST>
-          Host that `--workspace` names (`orbit host list` name or `machine_id`); without it a task id routes by its prefix
-
-      --full
-          Run a full assessment instead of re-checking the held one
-
-      --force
-          Pilot a task tagged no-pilot (or, in routine runs, no-diff-expected/no-diff-needed)
-
-  -h, --help
-          Print help (see a summary with '-h')
+      --host <HOST>  Host that `--workspace` names: a host name or `machine_id`
+      --full   Run a full assessment instead of re-checking the held one
+      --force  Pilot a task tagged no-pilot (or, in routine runs, no-diff-expected/no-diff-needed)
+  -h, --help   Print help (-h prints a summary)
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

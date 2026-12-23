@@ -2718,6 +2718,16 @@ print(f"test result: ok. {passed} passed; 0 failed; 0 ignored; "
                 [
                     "test",
                     "-p",
+                    "orbit-cli",
+                    "--bin",
+                    "orbit",
+                    "entry::tests::help_row::every_option_shares_one_line_with_its_text",
+                    "--",
+                    "--exact",
+                ],
+                [
+                    "test",
+                    "-p",
                     "orbit-mcp",
                     "-p",
                     "orbit-cli",
@@ -2786,7 +2796,7 @@ print("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered ou
         result = self.run_guard("check-goldens.sh", "--update")
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = [json.loads(line) for line in self.log.read_text().splitlines()]
-        self.assertEqual(len(calls), 14)
+        self.assertEqual(len(calls), 15)
         for call in calls:
             self.assertEqual(call["help"], "1")
             self.assertEqual(call["output"], "1")
@@ -2836,6 +2846,7 @@ LIVE = [
     "output_goldens::case_output",
     "mcp_roundtrip::mcp_serve_tools_list_matches_production_snapshot",
     "entry::tests::help_row::every_short_help_row_fits_one_short_line",
+    "entry::tests::help_row::every_option_shares_one_line_with_its_text",
     "property_description::advertised_property_descriptions_stay_within_length_bound",
     "mcp_roundtrip::role_tools_list_descriptions_and_byte_budgets",
     "sandbox_profile_goldens_case",
@@ -3005,7 +3016,7 @@ print("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered ou
             "skipping orbit-core sandbox_profile_goldens on Darwin",
             result.stdout)
         calls = [json.loads(line) for line in self.log.read_text().splitlines()]
-        self.assertEqual(len(calls), 13)
+        self.assertEqual(len(calls), 14)
         self.assertNotIn(
             ["test", "-p", "orbit-core", "-p", "orbit-cli",
              "--test", "sandbox_profile_goldens"],

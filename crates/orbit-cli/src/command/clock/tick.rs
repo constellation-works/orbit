@@ -39,8 +39,6 @@ use crate::command::{Block, CommandOut, Payload};
 )]
 pub struct ClockTickArgs {
     /// Report what would fire without dispatching or minting it
-    ///
-    /// Still persists checkout validation and opens the scheduler store.
     #[arg(long)]
     pub dry_run: bool,
     /// Print every routine and auto-task row, including skipped/not-due ones.

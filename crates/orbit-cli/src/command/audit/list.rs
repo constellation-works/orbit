@@ -29,7 +29,7 @@ pub struct AuditListArgs {
     /// Filter by role
     #[arg(long)]
     pub role: Option<String>,
-    /// Filter by trusted stored workspace ID (not a registered name or path)
+    /// Filter by stored workspace ID, not a registered name or path
     #[arg(long = "workspace-id")]
     pub workspace_id: Option<String>,
     /// Filter by trusted caller machine ID
@@ -59,9 +59,7 @@ pub struct AuditListArgs {
     /// Maximum number of events to return
     #[arg(long, default_value_t = 100, value_parser = crate::parse::positive_limit)]
     pub limit: usize,
-    /// List agents' reports of calls that ran inside their runs, instead of events
-    ///
-    /// Orbit keeps these reports apart from the audit events it records itself.
+    /// List agents' reports of calls made inside their runs, instead of events
     #[arg(
         long,
         conflicts_with_all = [

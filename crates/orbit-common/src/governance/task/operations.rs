@@ -142,7 +142,7 @@ pub(crate) const ELIGIBLE_STATUS_VALUES: &[EnumValue] =
     &[EnumValue::plain("backlog"), EnumValue::plain("proposed")];
 
 /// `--help` for the `--host` flag every id-routed task command takes.
-pub const TASK_HOST_HELP: &str = "Host that `--workspace` names (`orbit host list` name or `machine_id`); without it a task id routes by its prefix";
+pub const TASK_HOST_HELP: &str = "Host that `--workspace` names: a host name or `machine_id`";
 
 /// The `view: "bounded"` selector of `orbit.task.show`.
 const BOUNDED_VIEW_PARAM: ParamSpec = mcp_only(
@@ -224,7 +224,7 @@ const LIST: TaskOperation = TaskOperation {
                     value_name: Some("TASK_TYPE"),
                     multiple: false,
                 },
-                "Filter by task type (feature, bug, refactor, chore)",
+                "Filter by task type",
             ),
             &["task_type", "taskType"],
         ),
@@ -233,7 +233,7 @@ const LIST: TaskOperation = TaskOperation {
             ParamType::Switch,
             "Future schedules, soonest first.",
             CliArgKind::flag("scheduled"),
-            "List future-scheduled tasks soonest first, including proposed tasks labelled by status",
+            "List future-scheduled tasks soonest first, proposed ones included",
         ),
         preserve_empty(both(
             "not_before_from",
@@ -247,14 +247,14 @@ const LIST: TaskOperation = TaskOperation {
             ParamType::String,
             "Max `not_before` (RFC 3339).",
             CliArgKind::flag("not-before-until"),
-            "Inclusive upper schedule bound (RFC 3339 with an offset)",
+            "Latest scheduled start (RFC 3339 with an offset)",
         )),
         both(
             "origin",
             ParamType::Enum(TASK_ORIGIN_VALUES),
             "Origin.",
             CliArgKind::flag("origin"),
-            "Filter by task origin; tasks without a recorded origin never match\n\nOrigins: operator_request, orchestrator_initiative, automation",
+            "Filter by origin; tasks without one never match",
         ),
         both(
             "job_run_id",
@@ -289,7 +289,7 @@ const LIST: TaskOperation = TaskOperation {
             ]),
             "Host OS.",
             CliArgKind::flag("runs-on"),
-            "Filter by effective host OS; unrestricted tasks match\n\nThe effective OS is the tags intersected with the stored crew executor; unresolved crews and conflicts do not match",
+            "Filter by host OS; unrestricted tasks match",
         ),
         both(
             "pilot_warnings",
@@ -318,7 +318,7 @@ const LIST: TaskOperation = TaskOperation {
                 ParamType::Integer,
                 "Max tasks (default 50).",
                 CliArgKind::flag("limit"),
-                "Maximum number of tasks to return (default 50). Must be at least 1",
+                "Maximum tasks to return, at least 1",
             ),
             "50",
         ),
@@ -418,14 +418,14 @@ const ELIGIBLE: TaskOperation = TaskOperation {
                 value_name: None,
                 multiple: false,
             },
-            "Candidate statuses (comma-separated). Default: backlog and proposed",
+            "Candidate statuses (default: both)",
         ),
         both(
             "path",
             ParamType::String,
             "Match `context_files` path.",
             CliArgKind::flag("path"),
-            "Keep only candidates whose `context_files` selectors apply to this path, matched as `orbit task list --path` matches",
+            "Only candidates whose `context_files` apply to this path",
         ),
         defaulted(
             both(
@@ -433,7 +433,7 @@ const ELIGIBLE: TaskOperation = TaskOperation {
                 ParamType::Integer,
                 "Max tasks (default 50, >=1).",
                 CliArgKind::flag("limit"),
-                "Maximum eligible tasks to list (default 50). Must be at least 1",
+                "Maximum eligible tasks to list, at least 1",
             ),
             "50",
         ),
@@ -442,7 +442,7 @@ const ELIGIBLE: TaskOperation = TaskOperation {
             ParamType::Switch,
             "Also return `conflicting`.",
             CliArgKind::flag("explain"),
-            "Also list the held-back candidates, each with the overlapping file and the in-progress or review task holding it",
+            "Also list held-back candidates with the overlapping file and its holder",
         ),
     ]],
     at_least_one_of: &[],
@@ -514,7 +514,7 @@ const SHOW: TaskOperation = TaskOperation {
                         multiple: true,
                     },
                     help: Description::Static(
-                        "Print only the named fields, e.g. `--fields title,status`\n\nRepeat the flag or use a comma-separated list. Valid names and JSON output shapes: installed Orbit skill `references/task-fields-delivery.md`. No pagination with a projection on a claimed read: drop the projection to page the full task, or drop pagination for a projection.",
+                        "Print only the named fields, e.g. `--fields title,status`",
                     ),
                     required: false,
                 }),
@@ -594,7 +594,7 @@ const LINT: TaskOperation = TaskOperation {
             ParamType::Switch,
             "When true, re-declare `context_files` entries that an earlier prune recorded in task history.",
             CliArgKind::flag("restore-pruned"),
-            "Re-declare `context_files` entries that an earlier prune recorded in task history",
+            "Re-declare `context_files` entries that an earlier prune recorded",
         ),
         both(
             "status",
@@ -608,7 +608,7 @@ const LINT: TaskOperation = TaskOperation {
                 value_name: Some("STATUSES"),
                 multiple: false,
             },
-            "Restrict the sweep to specific statuses (repeatable; sweep mode only)",
+            "Only tasks in this status (repeatable)",
         ),
     ]],
     at_least_one_of: &[],

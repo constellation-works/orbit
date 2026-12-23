@@ -53,30 +53,19 @@ Advanced:
   resident     Grant, narrow and inspect resident orchestrator mandates
 
 Options:
-      --root <ROOT>
-          Orbit data directory to use (overrides every other source)
+      --root <ROOT>    Orbit data directory to use (overrides every other source)
+      --workspace <SELECTOR>  Active workspace to use: registered name, `ws_*` ID or checkout path
+  -V, --version        Print version (--version adds the build commit)
+      --format <MODE>  Output format (default: auto) [see "--format values"]
+      --json           Output as JSON (shorthand for --format json; always pretty-printed)
+      --header         Start plain output with a tab-separated header row (tables always have one)
+  -h, --help           Print help
 
-      --workspace <SELECTOR>
-          Active workspace to use: registered name, `ws_*` ID or checkout path
+--format values:
+  auto    Decide from the sink: a table on a terminal, plain text otherwise
+  table   Aligned columns with a header
+  plain   Untruncated text with tab-separated fields; a header row only with --header
+  json    A single JSON document
+  ndjson  One complete JSON document per line
 
-  -V, --version
-          Print version (--version adds the build commit)
-
-      --format <MODE>
-          Output format (default: auto — a table on a terminal, plain text when piped)
-
-          Possible values:
-          - auto:   Decide from the sink: a table on a terminal, plain text otherwise
-          - table:  Aligned columns with a header
-          - plain:  Untruncated text with tab-separated fields; a header row only with --header
-          - json:   A single JSON document
-          - ndjson: One complete JSON document per line
-
-      --json
-          Output as JSON (shorthand for --format json; always pretty-printed)
-
-      --header
-          Start plain output with a tab-separated header row (table output always has one)
-
-  -h, --help
-          Print help (see a summary with '-h')
+Option details: the installed orbit skill, references/cli-options-*.md.

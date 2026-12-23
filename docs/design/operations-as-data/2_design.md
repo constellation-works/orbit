@@ -573,8 +573,9 @@ because the adapter reproduces what `#[derive(Args)]` generates:
   spec is contract;
 - `Vec`-shaped params use `ArgAction::Append` plus the spec's value delimiter;
 - `Enum` uses a `PossibleValuesParser` whose values carry their help and hidden
-  aliases, so `--help` prints `[possible values: …]` or one value per line as
-  `value_enum` does, and a parsed alias is sent as its value's name;
+  aliases, so `--help` prints `[values: …]` on the option's line, or lists the
+  values under a `--flag values:` heading when they do not fit or have help of
+  their own, and a parsed alias is sent as its value's name;
 - `Switch` is `ArgAction::SetTrue` and sends `true` only when present;
 - `default` is `default_value`, rendering `[default: …]`, and the CLI sends it;
 - flag `aliases` and `visible_aliases` are `.aliases()` and

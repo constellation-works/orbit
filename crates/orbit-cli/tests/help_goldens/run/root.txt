@@ -25,8 +25,7 @@ Maintenance:
   profiles             Show what each kind of delivery costs on this host, minute by minute
 
 Options:
-  -h, --help
-          Print help (see a summary with '-h')
+  -h, --help  Print help
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

@@ -9,31 +9,13 @@ Each connection is a separate MCP session. Only the server user may connect; use
 Usage: orbit mcp listen [OPTIONS] [ADDR]
 
 Arguments:
-  [ADDR]
-          Address to bind, written `IP:PORT` (default: loopback)
-          
-          Only a process with this server's user id can open a session. Browser HTTP requests are rejected before MCP dispatch.
-          
-          [default: 127.0.0.1:7879]
+  [ADDR]  Address to bind, as `IP:PORT` [default: 127.0.0.1:7879]
 
 Options:
-      --allow-non-loopback
-          Allow a bind address other hosts can reach
-          
-          A connection is still refused unless the peer's user id is this server's, so a remote TCP client is refused. Use an SSH tunnel as this user.
-
-      --role <ROLE>
-          Serve only one role's toolsets, as `orbit mcp serve --role` takes it
-          
-          Roles: `operator`, `manager`, `resident`, `agent` or `reader`. Replaces the `machine.mcp.role` host config for this listener.
-
-      --toolset <TOOLSETS>
-          Advertise these toolsets beside the role's or the default surface
-          
-          Takes the same values as `orbit mcp serve --toolset`, such as `experiments`, `analytics`, `decision-channel`, `notice`, or `all`. Replaces the `machine.mcp.toolsets` host config for this listener.
-
-  -h, --help
-          Print help (see a summary with '-h')
+      --allow-non-loopback  Allow a bind address other hosts can reach
+      --role <ROLE>  Serve only one role's toolsets: operator, manager, resident, agent or reader
+      --toolset <TOOLSETS>  Also advertise these toolsets, beside the role's or default surface
+  -h, --help                Print help (-h prints a summary)
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

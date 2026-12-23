@@ -45,7 +45,7 @@ impl Args for AttentionCommand {
                     .long("timeout")
                     .value_name("DURATION")
                     .default_value("30m")
-                    .help("Longest to wait, such as 90s, 30m or 2h (max 24h)"),
+                    .help("Longest to wait, such as 90s or 2h; at most 24h"),
             )
             .arg(
                 Arg::new("interval")

@@ -41,7 +41,7 @@ const DEFAULT_CONTENTION_LIMIT: usize = 10;
     )
 )]
 pub struct LocksContentionArgs {
-    /// Maximum hotspot rows to show. Default 10.
+    /// Maximum hotspot rows to show
     #[arg(long, default_value_t = DEFAULT_CONTENTION_LIMIT)]
     pub limit: usize,
 }

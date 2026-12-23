@@ -11,8 +11,7 @@ Commands:
   journal      Delete applied task commit journal rows older than 14 days, keeping each task's newest
 
 Options:
-  -h, --help
-          Print help (see a summary with '-h')
+  -h, --help  Print help
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

@@ -3,12 +3,10 @@ Validate tool health
 Usage: orbit tool doctor [OPTIONS] [NAME]
 
 Arguments:
-  [NAME]
-          Print complete diagnostics for one tool (exact TOOL name)
+  [NAME]  Print complete diagnostics for one tool (exact TOOL name)
 
 Options:
-  -h, --help
-          Print help (see a summary with '-h')
+  -h, --help  Print help
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

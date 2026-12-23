@@ -3,100 +3,57 @@ Update an existing definition (present fields only)
 Usage: orbit auto-task update [OPTIONS] <NAME>
 
 Arguments:
-  <NAME>
-          Definition name
+  <NAME>  Definition name
 
 Options:
-      --description <DESCRIPTION>
-          New description of this definition, not of its minted tasks (those take `--body`)
+      --description <DESCRIPTION>  New description of the definition; minted tasks use `--body`
+      --cron <CRON>                New 5-field cron expression; excludes `--every-minutes`
+      --every-minutes <EVERY_MINUTES>  New interval in minutes (mutually exclusive with `--cron`)
+      --deliveries-landed <DELIVERIES_LANDED>  Delivery trigger as JSON, e.g. branch and threshold
+      --dedupe <DEDUPE>            New dedupe policy [see "--dedupe values"]
+      --title <TITLE>              New task title
+      --body <BODY>                New description of each minted task
+      --acceptance-criteria <ACCEPTANCE_CRITERIA>  Replace each task's criteria (repeatable)
+      --type <TASK_TYPE>           New task type [see "--type values"]
+      --tag <TAGS>                 Replace tags. Repeat for multiple
+      --required-tools <REQUIRED_TOOLS>  Replace the tools minted tasks require (empty clears)
+      --priority <PRIORITY>        New priority [values: low, medium, high, critical]
+      --complexity <COMPLEXITY>    Assessed complexity for minted tasks [see "--complexity values"]
+      --crew <CREW>                New crew override
+      --status <STATUS>            New minted-task status [see "--status values"]
+      --waive-batch <WAIVE_BATCH>  Waive a settled failed delivery batch, retaining its coverage gap
+      --waiver-reason <WAIVER_REASON>  Required explanation for a batch waiver
+      --adopt-bundled-contract     Append the bundled contract this body omits; keep other fields
+      --granted-tools <GRANTED_TOOLS>  Replace granted tools (operator only; empty clears)
+  -h, --help                       Print help
 
-      --cron <CRON>
-          New 5-field cron expression (mutually exclusive with `--every-minutes`)
+--dedupe values:
+  skip-if-open  Skip the fire while a previously-created instance is still open, so a stalled
+                backlog never accumulates identical tasks (the default)
+  always        Always fire, even if a prior instance is still open
 
-      --every-minutes <EVERY_MINUTES>
-          New interval in minutes (mutually exclusive with `--cron`)
+--type values:
+  feature
+  bug       An attributable defect; lineage is recorded through typed task relations
+  refactor
+  chore
 
-      --deliveries-landed <DELIVERIES_LANDED>
-          Delivery trigger JSON: branch, threshold, max_wait_minutes, coverage (landed_code_review_v1|scoped_security_review_v1)
-          
-          Optional: owner_machine (defaults to this workspace's registered owner machine), max_items, retries, security_policy (boundaries and low_risk_paths globs extending the built-in path rules; accepted with either coverage, and with landed_code_review_v1 each batch also needs security evidence)
+--complexity values:
+  low
+  medium
+  hard
+  xhard   Reserved top tier for the most capable (and most expensive) crews
 
-      --dedupe <DEDUPE>
-          New dedupe policy
-
-          Possible values:
-          - skip-if-open: Skip the fire while a previously-created instance is still open, so a stalled backlog never accumulates identical tasks (the default)
-          - always:       Always fire, even if a prior instance is still open
-
-      --title <TITLE>
-          New task title
-
-      --body <BODY>
-          New description of each minted task (this definition's own is `--description`)
-
-      --acceptance-criteria <ACCEPTANCE_CRITERIA>
-          Replace the acceptance criteria of each minted task. Repeat for multiple
-
-      --type <TASK_TYPE>
-          New task type
-
-          Possible values:
-          - feature
-          - bug:      An attributable defect; lineage is recorded through typed task relations
-          - refactor
-          - chore
-
-      --tag <TAGS>
-          Replace tags. Repeat for multiple
-
-      --required-tools <REQUIRED_TOOLS>
-          Replacement exact canonical tools copied to minted tasks (empty clears)
-
-      --priority <PRIORITY>
-          New priority
-          
-          [possible values: low, medium, high, critical]
-
-      --complexity <COMPLEXITY>
-          New assessed complexity for minted tasks
-
-          Possible values:
-          - low
-          - medium
-          - hard
-          - xhard:  Reserved top tier for the most capable (and most expensive) crews
-
-      --crew <CREW>
-          New crew override
-
-      --status <STATUS>
-          New minted-task status
-
-          Possible values:
-          - proposed:    Awaiting human approval before entering the backlog
-          - backlog:     Approved and queued for work; not yet started
-          - in-progress: Actively being worked on
-          - review:      Implementation complete; awaiting review/merge
-          - done:        Accepted and closed (terminal)
-          - blocked:     Temporarily paused (waiting on a dependency or decision)
-          - archived:    Soft-deleted (terminal)
-          - rejected:    Declined
-          - someday:     Future-scoped — wanted but not yet actionable
-
-      --waive-batch <WAIVE_BATCH>
-          Waive a settled failed delivery batch, retaining its coverage gap
-
-      --waiver-reason <WAIVER_REASON>
-          Required explanation for a batch waiver
-
-      --adopt-bundled-contract
-          Append the bundled contract this body omits, preserving every other field
-
-      --granted-tools <GRANTED_TOOLS>
-          Replacement tool names an operator grants every minted task (operator only; empty string clears)
-
-  -h, --help
-          Print help (see a summary with '-h')
+--status values:
+  proposed     Awaiting human approval before entering the backlog
+  backlog      Approved and queued for work; not yet started
+  in-progress  Actively being worked on
+  review       Implementation complete; awaiting review/merge
+  done         Accepted and closed (terminal)
+  blocked      Temporarily paused (waiting on a dependency or decision)
+  archived     Soft-deleted (terminal)
+  rejected     Declined
+  someday      Future-scoped — wanted but not yet actionable
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

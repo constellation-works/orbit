@@ -1,0 +1,433 @@
+//! One line per argument: a flag, its text, its default and its values.
+//!
+//! Clap's `--help` puts an argument's text on the lines below it, so the
+//! `Arguments:` and `Options:` sections are rendered here and baked into each
+//! command's help template. `-h` and `--help` therefore print the same rows;
+//! they still differ in the command's own description.
+//!
+//! A row is at most [`LINE_COLUMNS`] wide. Allowed values stay on the row when
+//! they fit and explain themselves. Otherwise the row names a heading,
+//! `--flag values`, that lists them once under the options. Arguments sharing
+//! one list share its heading.
+
+use clap::builder::PossibleValue;
+use clap::{Arg, Command};
+use std::fmt::Write as _;
+
+use super::{GROUP_GAP, MIN_EXPLANATION_WIDTH};
+use crate::output::common::wrap::{Overflow, display_width, wrap_hanging};
+
+/// Widest line an option and its text may take.
+pub(crate) const LINE_COLUMNS: usize = 100;
+
+/// Indent of a text placed below its flag on a narrow terminal.
+const STACKED_INDENT: usize = 10;
+
+/// Tag in a grouped template that the rendered sections replace.
+pub(super) const SECTIONS_TAG: &str = "{argument-sections}";
+
+/// One argument row before layout.
+struct Row {
+    /// `--flag <VALUE>` with its indent, without styling.
+    label: String,
+    /// The text with the default, aliases and values it states.
+    text: String,
+}
+
+/// A value list too long, or too detailed, for its row.
+struct ValueList<'a> {
+    title: String,
+    values: Vec<&'a PossibleValue>,
+}
+
+/// Render every command's argument sections into its help template. A command
+/// whose path is in `grouped` keeps that template around the sections; the
+/// others get clap's default order. `width` is the sink width, `0` when piped.
+pub(crate) fn install_option_rows(
+    command: Command,
+    grouped: &[(&str, String)],
+    width: usize,
+) -> Command {
+    let path = command.get_name().to_string();
+    install_at(command, &path, &[], grouped, width)
+}
+
+fn install_at(
+    mut command: Command,
+    path: &str,
+    inherited: &[Arg],
+    grouped: &[(&str, String)],
+    width: usize,
+) -> Command {
+    // Clap copies global arguments down only when it builds the tree, which is
+    // after this, so the walk carries them.
+    let mut args: Vec<Arg> = command.get_arguments().cloned().collect();
+    for arg in inherited {
+        if !args.iter().any(|own| own.get_id() == arg.get_id()) {
+            args.push(arg.clone());
+        }
+    }
+    let sections = argument_sections(&command, &args, width);
+    let template = match grouped.iter().find(|(name, _)| *name == path) {
+        Some((_, template)) => template.replace(SECTIONS_TAG, &sections),
+        None => default_template(&command, &sections),
+    };
+    command = command.help_template(template);
+
+    let globals: Vec<Arg> = args.into_iter().filter(Arg::is_global_set).collect();
+    let names: Vec<String> = command
+        .get_subcommands()
+        .map(|sub| sub.get_name().to_string())
+        .collect();
+    for name in names {
+        let path = format!("{path} {name}");
+        command =
+            command.mut_subcommand(name, |sub| install_at(sub, &path, &globals, grouped, width));
+    }
+    command
+}
+
+/// Clap's default page order around the rendered sections.
+fn default_template(command: &Command, sections: &str) -> String {
+    let commands = if command.get_subcommands().any(|sub| !sub.is_hide_set()) {
+        format!("{}\n{{subcommands}}\n\n", heading(command, "Commands"))
+    } else {
+        String::new()
+    };
+    format!(
+        "{{before-help}}{{about-with-newline}}\n{{usage-heading}} {{usage}}\n\n{commands}{sections}{{after-help}}"
+    )
+}
+
+fn heading(command: &Command, title: &str) -> String {
+    let style = command.get_styles().get_header();
+    format!("{style}{title}:{style:#}")
+}
+
+/// The `Arguments:`, `Options:` and `… values:` sections, without a trailing
+/// newline.
+fn argument_sections(command: &Command, args: &[Arg], width: usize) -> String {
+    let values: Vec<Vec<PossibleValue>> = args.iter().map(listed_values).collect();
+    let mut lists: Vec<ValueList<'_>> = Vec::new();
+    let mut positionals = Vec::new();
+    let mut options = Vec::new();
+    for (arg, values) in args.iter().zip(&values) {
+        if arg.is_hide_set() || arg.is_hide_long_help_set() {
+            continue;
+        }
+        let (row, listed) = argument_row(arg, values, &lists);
+        lists.extend(listed);
+        if arg.is_positional() {
+            positionals.push(row);
+        } else {
+            options.push(row);
+        }
+    }
+    options.push(help_row(command));
+
+    let mut sections = Vec::new();
+    for (title, rows) in [("Arguments", positionals), ("Options", options)] {
+        if !rows.is_empty() {
+            let rows = lay_out_rows(command, &rows, width);
+            sections.push(format!("{}\n{rows}", heading(command, title)));
+        }
+    }
+    for list in &lists {
+        let rows = value_rows(&list.values, width);
+        sections.push(format!("{}\n{rows}", heading(command, &list.title)));
+    }
+    template_literal(&sections.join("\n\n"))
+}
+
+/// `text` as it can stand in a clap template, which reads braces as tags and
+/// has no escape for them. Only a plugin manifest's text holds any.
+fn template_literal(text: &str) -> String {
+    text.replace('{', "(").replace('}', ")")
+}
+
+/// The values a row must state: none for a flag, for a hidden list, or when
+/// the value name already spells them (`<low|medium|hard>`).
+fn listed_values(arg: &Arg) -> Vec<PossibleValue> {
+    if !arg.get_action().takes_values() || arg.is_hide_possible_values_set() {
+        return Vec::new();
+    }
+    let values: Vec<PossibleValue> = arg
+        .get_possible_values()
+        .into_iter()
+        .filter(|value| !value.is_hide_set())
+        .collect();
+    let spelled = values
+        .iter()
+        .map(PossibleValue::get_name)
+        .collect::<Vec<_>>()
+        .join("|");
+    let named = arg
+        .get_value_names()
+        .and_then(|names| names.first())
+        .is_some_and(|name| name.as_str() == spelled);
+    if named { Vec::new() } else { values }
+}
+
+/// The row of `arg`, with the value list it needs unless `lists` holds it.
+fn argument_row<'a>(
+    arg: &Arg,
+    values: &'a [PossibleValue],
+    lists: &[ValueList<'a>],
+) -> (Row, Option<ValueList<'a>>) {
+    let label = argument_label(arg);
+    let mut text = arg
+        .get_help()
+        .or_else(|| arg.get_long_help())
+        .map(ToString::to_string)
+        .unwrap_or_default();
+    text.push_str(&facts(arg));
+    let (suffix, list) = value_suffix(
+        arg,
+        values,
+        lists,
+        display_width(&label) + display_width(&text),
+    );
+    text.push_str(&suffix);
+    let text = text.trim_start().to_string();
+    (Row { label, text }, list)
+}
+
+/// How a row whose label and text take `used` columns states its values.
+fn value_suffix<'a>(
+    arg: &Arg,
+    values: &'a [PossibleValue],
+    lists: &[ValueList<'a>],
+    used: usize,
+) -> (String, Option<ValueList<'a>>) {
+    if values.is_empty() {
+        return (String::new(), None);
+    }
+    let names: Vec<&str> = values.iter().map(PossibleValue::get_name).collect();
+    let inline = format!(" [values: {}]", names.join(", "));
+    let explained = values.iter().any(|value| value.get_help().is_some());
+    if !explained && used + GROUP_GAP + display_width(&inline) <= LINE_COLUMNS {
+        return (inline, None);
+    }
+    let shared = lists.iter().find(|list| {
+        list.values.len() == values.len() && list.values.iter().zip(values).all(|(a, b)| *a == b)
+    });
+    if let Some(list) = shared {
+        return (format!(" [see \"{}\"]", list.title), None);
+    }
+    let owner = match arg.get_long() {
+        Some(long) => format!("--{long}"),
+        None => printable(arg).to_string(),
+    };
+    let title = format!("{owner} values");
+    let suffix = format!(" [see \"{title}\"]");
+    let values = values.iter().collect();
+    (suffix, Some(ValueList { title, values }))
+}
+
+/// The environment variable, default and aliases of `arg`, in clap's order.
+fn facts(arg: &Arg) -> String {
+    let mut out = String::new();
+    if !arg.is_hide_env_set()
+        && let Some(name) = arg.get_env()
+    {
+        let _ = write!(out, " [env: {}]", name.to_string_lossy());
+    }
+    let defaults = arg.get_default_values();
+    if arg.get_action().takes_values() && !arg.is_hide_default_value_set() && !defaults.is_empty() {
+        let shown: Vec<String> = defaults
+            .iter()
+            .map(|value| {
+                let value = value.to_string_lossy();
+                if value.is_empty() || value.contains(char::is_whitespace) {
+                    format!("{value:?}")
+                } else {
+                    value.into_owned()
+                }
+            })
+            .collect();
+        let _ = write!(out, " [default: {}]", shown.join(" "));
+    }
+    let shorts = arg.get_visible_short_aliases().unwrap_or_default();
+    let longs = arg.get_visible_aliases().unwrap_or_default();
+    let aliases: Vec<String> = shorts
+        .iter()
+        .map(|short| format!("-{short}"))
+        .chain(longs.iter().map(|long| format!("--{long}")))
+        .collect();
+    if !aliases.is_empty() {
+        let _ = write!(out, " [aliases: {}]", aliases.join(", "));
+    }
+    out
+}
+
+/// The indented flag or value name. Long flags line up whether or not they
+/// have a short form.
+fn argument_label(arg: &Arg) -> String {
+    let arg = &printable(arg);
+    match (arg.get_short(), arg.get_long()) {
+        (Some(short), Some(_)) => format!("  -{short}, {arg}"),
+        (None, Some(_)) => format!("      {arg}"),
+        _ => format!("  {arg}"),
+    }
+}
+
+/// `arg` with the value count clap gives it while building the tree. An
+/// argument without one cannot be printed.
+fn printable(arg: &Arg) -> Arg {
+    let arg = arg.clone();
+    if arg.get_num_args().is_some() {
+        return arg;
+    }
+    let count = if arg.get_action().takes_values() {
+        arg.get_value_names().map_or(1, <[_]>::len)
+    } else {
+        0
+    };
+    arg.num_args(count)
+}
+
+/// Clap adds the help flag while building, after these rows are rendered.
+fn help_row(command: &Command) -> Row {
+    let detailed = command.get_long_about().is_some() || command.get_after_long_help().is_some();
+    let text = if detailed {
+        "Print help (-h prints a summary)"
+    } else {
+        "Print help"
+    };
+    Row {
+        label: "  -h, --help".to_string(),
+        text: text.to_string(),
+    }
+}
+
+/// The column where most rows can start their text and still end within
+/// [`LINE_COLUMNS`]; the leftmost such column.
+fn text_column(rows: &[Row]) -> usize {
+    let fits = |column: usize| {
+        rows.iter()
+            .filter(|row| starts_at(row, column) == column)
+            .count()
+    };
+    let candidates = rows.iter().map(|row| display_width(&row.label) + GROUP_GAP);
+    candidates
+        .max_by_key(|column| (fits(*column), std::cmp::Reverse(*column)))
+        .unwrap_or(0)
+}
+
+/// Where `row` starts its text: at `column`, or right after its flag when the
+/// flag is too long for the column or the line would pass [`LINE_COLUMNS`].
+fn starts_at(row: &Row, column: usize) -> usize {
+    let after_flag = display_width(&row.label) + GROUP_GAP;
+    if after_flag <= column && column + display_width(&row.text) <= LINE_COLUMNS {
+        column
+    } else {
+        after_flag
+    }
+}
+
+/// Lay rows out with most texts in one column. On a terminal too narrow for
+/// the line, the text wraps under itself, or goes below the flag when too little
+/// room is left beside it.
+fn lay_out_rows(command: &Command, rows: &[Row], width: usize) -> String {
+    let column = text_column(rows);
+    let literal = command.get_styles().get_literal();
+    let lines: Vec<String> = rows
+        .iter()
+        .map(|row| {
+            let label_width = display_width(&row.label);
+            if row.text.is_empty() {
+                return style_label(&row.label, literal);
+            }
+            let start = starts_at(row, column);
+            let label = style_label(&row.label, literal);
+            if width == 0 || start + display_width(&row.text) <= width {
+                let gap = " ".repeat(start - label_width);
+                return format!("{label}{gap}{}", row.text);
+            }
+            let hang = if width.saturating_sub(start) >= MIN_EXPLANATION_WIDTH {
+                start
+            } else {
+                STACKED_INDENT.min(width.saturating_sub(1))
+            };
+            let text = wrap_hanging(&" ".repeat(hang), &row.text, hang, width, Overflow::Keep);
+            if hang == start {
+                let gap = " ".repeat(start - label_width);
+                format!("{label}{gap}{}", text.trim_start())
+            } else {
+                format!("{label}\n{text}")
+            }
+        })
+        .collect();
+    lines.join("\n")
+}
+
+/// Style the flag spelling, leaving its indent and value name plain.
+fn style_label(label: &str, literal: &clap::builder::styling::Style) -> String {
+    let flag = label.trim_start();
+    let indent = &label[..label.len() - flag.len()];
+    if !flag.starts_with('-') {
+        return label.to_string();
+    }
+    let end = flag.find(['<', '[', '=']).unwrap_or(flag.len());
+    let spelling = flag[..end].trim_end();
+    let rest = &flag[spelling.len()..];
+    format!("{indent}{literal}{spelling}{literal:#}{rest}")
+}
+
+/// The body of a value heading: one row per value when any has an explanation,
+/// else the names in a comma-separated paragraph.
+fn value_rows(values: &[&PossibleValue], width: usize) -> String {
+    let width = if width == 0 {
+        LINE_COLUMNS
+    } else {
+        width.min(LINE_COLUMNS)
+    };
+    if values.iter().all(|value| value.get_help().is_none()) {
+        let names: Vec<&str> = values.iter().map(|value| value.get_name()).collect();
+        return wrap_hanging("  ", &names.join(", "), 2, width, Overflow::Keep);
+    }
+    let column = values
+        .iter()
+        .map(|value| display_width(value.get_name()))
+        .max()
+        .unwrap_or(0)
+        + 2
+        + GROUP_GAP;
+    let rows: Vec<String> = values
+        .iter()
+        .map(|value| {
+            let name = value.get_name();
+            let Some(help) = value.get_help() else {
+                return format!("  {name}");
+            };
+            let gap = " ".repeat(column - 2 - display_width(name));
+            let prefix = format!("  {name}{gap}");
+            wrap_hanging(&prefix, &help.to_string(), column, width, Overflow::Keep)
+        })
+        .collect();
+    rows.join("\n")
+}
+
+/// Cut `arg`'s help at a word boundary so its row fits [`LINE_COLUMNS`]. For
+/// arguments whose text comes from a plugin manifest, which nothing bounds;
+/// built-in texts are written to fit.
+pub(crate) fn fit_option_text(arg: Arg) -> Arg {
+    let Some(help) = arg.get_help().map(ToString::to_string) else {
+        return arg;
+    };
+    let flat = help.split_whitespace().collect::<Vec<_>>().join(" ");
+    let label = display_width(&argument_label(&arg));
+    let facts = display_width(&facts(&arg));
+    let values = listed_values(&arg);
+    let used = label + display_width(&flat) + facts;
+    let (suffix, _) = value_suffix(&arg, &values, &[], used);
+    let room = LINE_COLUMNS.saturating_sub(label + GROUP_GAP + facts + display_width(&suffix));
+    if display_width(&flat) <= room {
+        return arg.help(flat);
+    }
+    let head: String = flat.chars().take(room.saturating_sub(1)).collect();
+    let kept = head
+        .rfind(' ')
+        .map_or(head.as_str(), |space| &head[..space]);
+    arg.help(format!("{kept}…"))
+}

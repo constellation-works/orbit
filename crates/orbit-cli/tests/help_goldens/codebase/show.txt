@@ -3,47 +3,29 @@ Show one path's rankings and the tasks behind each count
 Usage: orbit codebase show [OPTIONS] <PATH>
 
 Arguments:
-  <PATH>
-          A ranked key at the chosen rollup: a file, directory or crate path
+  <PATH>  A ranked key at the chosen rollup: a file, directory or crate path
 
 Options:
-      --window <WINDOW>
-          Counted period ending now
-          
-          [default: 90d]
-          [possible values: 7d, 30d, 90d, all]
+      --window <WINDOW>  Counted period ending now [default: 90d] [values: 7d, 30d, 90d, all]
+      --min-support <MIN_SUPPORT>  Smallest denominator a ranked row needs [default: 15]
+      --rollup <ROLLUP>  How to group paths [default: file] [values: file, dir, crate]
+      --nature <NATURE>  Only regressions of this nature [see "--nature values"]
+      --escape <ESCAPE>  Only regressions that escaped this way [see "--escape values"]
+      --layer <LAYER>    Only regressions fixed in this layer: a configured name, other or unknown
+      --detected-by <DETECTED_BY>  Only regressions found this way [see "--detected-by values"]
+  -h, --help             Print help
 
-      --min-support <MIN_SUPPORT>
-          Smallest denominator a ranked row needs
-          
-          [default: 15]
+--nature values:
+  broke_existing, defect_in_new, incomplete, merge_reintroduced, contract_drift, unclassified,
+  absent
 
-      --rollup <ROLLUP>
-          Group paths by file, parent directory or crate
-          
-          [default: file]
-          [possible values: file, dir, crate]
+--escape values:
+  no_test, test_not_selected, platform_only, review_missed, spec_ambiguous, nondeterministic,
+  unclassified, absent
 
-      --nature <NATURE>
-          Count only regressions of this nature (absent: no classification)
-          
-          [possible values: broke_existing, defect_in_new, incomplete, merge_reintroduced, contract_drift, unclassified, absent]
-
-      --escape <ESCAPE>
-          Count only regressions that escaped this way (absent: no classification)
-          
-          [possible values: no_test, test_not_selected, platform_only, review_missed, spec_ambiguous, nondeterministic, unclassified, absent]
-
-      --layer <LAYER>
-          Count only regressions whose fix sits in this layer (a workflow.regression_layers name, other or unknown)
-
-      --detected-by <DETECTED_BY>
-          Count only regressions found this way
-          
-          [possible values: delivery_review, security_review, code_review, qa_sweep, post_merge_ci, production_run, operator, other]
-
-  -h, --help
-          Print help (see a summary with '-h')
+--detected-by values:
+  delivery_review, security_review, code_review, qa_sweep, post_merge_ci, production_run, operator,
+  other
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>
