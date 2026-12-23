@@ -10,7 +10,7 @@ pub use super::reliability::{
     ReliabilityWindow, RuntimeReliability,
 };
 pub use super::summary::{
-    DoubleReadSummary, KnowledgeStatsSummary, RatioSummary, TokenInputSummary,
+    DoubleReadSummary, KnowledgeCoverage, KnowledgeStatsSummary, RatioSummary, TokenInputSummary,
 };
 pub use orbit_runtime::run::cost::{
     ManagedExecutionCost, MetricsWindow, NormalizedTokenSummary, OrchestrationBucketKind,

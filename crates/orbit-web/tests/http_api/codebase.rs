@@ -23,6 +23,7 @@ use orbit_types::workflow::handoff::{
 use serde_json::{Value, json};
 use std::fs;
 
+use super::figure_coverage::assert_reconciles;
 use super::support::{Fixture, isolated, json_ok};
 use fixtures::*;
 
@@ -573,6 +574,121 @@ analytics_test!(
             items(&strict["change_coupling"]["rows"]).is_empty(),
             "pairs reserved together fewer than min_support times are omitted"
         );
+    }
+);
+
+analytics_test!(
+    codebase_coverage_reconciles_shared_missing_and_cut_paths,
+    |fixture| {
+        let now = Utc::now();
+        // One record of each kind touches all of these paths, two more than a
+        // ranking lists, and one of each kind names no path.
+        let paths: Vec<String> = (0..27).map(|index| format!("src/p{index:02}.rs")).collect();
+        let files: Vec<&str> = paths.iter().map(String::as_str).collect();
+        let sites: Vec<String> = paths.iter().map(|path| format!("file:{path}")).collect();
+        let sites: Vec<&str> = sites.iter().map(String::as_str).collect();
+
+        let regressed = done(&fixture, "regressed", &files);
+        done(&fixture, "done without paths", &[]);
+        // A link records at most eight sites.
+        for sites in sites.chunks(8) {
+            add(&fixture, "fix", &[], sited_link(&regressed, sites));
+        }
+        let fix = add(&fixture, "widened", &[], vec![]);
+        for path in &files {
+            widen(&fixture, &fix, path, true);
+        }
+        let blocked = add(&fixture, "blocked", &files, vec![]);
+        block_on_run_failure(&fixture, &blocked, "jrun-work", "-", "tests failed");
+        block_on_run_failure(
+            &fixture,
+            &blocked,
+            "jrun-auth",
+            "provider_unavailable",
+            "OAuth token expired",
+        );
+        let rejected = add_with_status(&fixture, "rejected", &files, vec![], TaskStatus::Rejected);
+        reject_after_run(&fixture, &rejected, now);
+        let bare = add_with_status(&fixture, "bare", &[], vec![], TaskStatus::Rejected);
+        reject_after_run(&fixture, &bare, now);
+        for (index, path) in files.iter().enumerate() {
+            lock_denial(&fixture, index, Some("HF-901"), None, path);
+        }
+        // Eight paths pair 28 ways; one path pairs with nothing.
+        reserve(&fixture, "res-pairs", "HF-902", &files[..8], now);
+        reserve(&fixture, "res-single", "HF-903", &files[..1], now);
+        reserve(&fixture, "res-large", "HF-904", &files, now);
+
+        let server = fixture.server(false);
+        let body = analytics(&server, "window=all&min_support=1");
+        for (key, cut) in [
+            ("regressions", 2),
+            ("footprint_misses", 2),
+            ("blocked", 2),
+            ("rejected", 2),
+            ("lock_contention", 2),
+            ("change_coupling", 3),
+        ] {
+            let section = &body[key];
+            let coverage = &section["coverage"];
+            assert_eq!(items(&section["rows"]).len(), 25, "{key}");
+            assert_reconciles(coverage, 25);
+            assert_eq!(
+                coverage["groups_omitted"]["row_limit"], cut,
+                "{key}: {coverage}"
+            );
+            assert_eq!(coverage["groups_overlap"], true, "{key}");
+        }
+        assert_eq!(body["regressions"]["coverage"]["population"], 2);
+        assert_eq!(body["regressions"]["coverage"]["excluded"]["no_path"], 1);
+        for (key, no_run) in [
+            ("footprint_misses", None),
+            ("blocked", None),
+            ("rejected", Some(6)),
+        ] {
+            let coverage = &body[key]["coverage"];
+            assert_eq!(coverage["population"], body["tasks_scanned"], "{key}");
+            assert_eq!(
+                coverage["excluded"].get("no_run").and_then(Value::as_u64),
+                no_run
+            );
+            assert!(
+                coverage["excluded"]["no_path"].as_u64().unwrap() >= 1,
+                "{key}: {coverage}"
+            );
+        }
+        assert_eq!(body["lock_contention"]["coverage"]["population"], 4);
+        assert_eq!(
+            body["change_coupling"]["coverage"]["excluded"],
+            json!({"large_footprint": 1, "single_path": 1})
+        );
+        let waits = &body["lock_contention"]["wait_coverage"];
+        assert_reconciles(waits, items(&body["lock_contention"]["rows_by_wait"]).len());
+
+        // One task blocked for two causes is one blocked task.
+        let causes = &body["blocked"]["causes_coverage"];
+        assert_reconciles(causes, items(&body["blocked"]["causes"]).len());
+        assert_eq!(causes["groups_overlap"], true);
+        assert_eq!(causes["population"], 1);
+        assert_eq!(cause_counts(&body["blocked"]).values().sum::<u64>(), 2);
+
+        for slice in ["by_crew", "by_complexity"] {
+            let slice = &body["regressions"][slice];
+            assert_reconciles(&slice["coverage"], items(&slice["rows"]).len());
+            assert_eq!(slice["coverage"]["population"], 2);
+        }
+        let mut tool = codebase_tool(
+            &fixture,
+            json!({"action": "analytics", "window": "all", "min_support": 1}),
+        );
+        for key in ["regressions", "blocked", "rejected", "change_coupling"] {
+            assert_eq!(tool[key]["coverage"].take(), body[key]["coverage"], "{key}");
+        }
+
+        let strict = analytics(&server, "window=all&min_support=9");
+        let coverage = &strict["blocked"]["coverage"];
+        assert_reconciles(coverage, 0);
+        assert_eq!(coverage["groups_omitted"]["below_support"], 27);
     }
 );
 
@@ -2072,6 +2188,13 @@ analytics_test!(
             payload["unavailable_landed_tasks"], 0,
             "an old landing receipt is outside the window even when the task was updated recently"
         );
+        let coverage = &payload["coverage"];
+        assert_reconciles(coverage, 1);
+        assert_eq!(coverage["counted"], 2, "{coverage}");
+        assert_eq!(coverage["excluded"]["bulk_change"], 1);
+        assert_eq!(coverage["excluded"]["changed_alone"], 1);
+        assert_eq!(coverage["excluded"]["path_not_changed"], 2);
+        assert_eq!(coverage["groups_omitted"]["row_limit"], 1);
         let all = related(&server, "path=src/a.rs&window=all&min_support=1");
         assert_eq!(all["path_support"], 4);
         let c = row(&all, "src/c.rs").unwrap();

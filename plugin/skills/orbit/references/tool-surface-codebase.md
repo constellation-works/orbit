@@ -49,6 +49,20 @@ support (pairs below shared-count support for coupling). For the rate
 rankings, `show` reports the path's 1-based rank over the full ranking and
 whether its denominator is below support; a missing ranking row is `null`.
 
+Every ranking carries a `coverage` record that reconciles it with its
+population:
+
+- `population` = `counted` + the sum of `excluded`, the records left out by
+  reason.
+- `groups` = the listed rows + the sum of `groups_omitted`, by reason:
+  `row_limit`, `below_support` or `nothing_to_rank`.
+- `groups_overlap: true` means one record can count under several rows, so
+  never sum the rows as a total.
+
+`related`, `by_crew` and `by_complexity` carry the same record.
+`causes_coverage` covers the `blocked` causes and `wait_coverage` the wait
+ranking.
+
 The ranking sections mean:
 
 - `regressions`: done tasks with an incoming regression link whose recorded

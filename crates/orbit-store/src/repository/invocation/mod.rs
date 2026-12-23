@@ -19,7 +19,7 @@ use std::marker::PhantomData;
 use crate::contract::{
     AgentExecutionBackfill, AgentExecutionQuery, AgentExecutionRecord, InvocationAccountingFact,
     InvocationAccountingQuery, InvocationInsertParams, InvocationQuery, InvocationRecord,
-    InvocationSample, ProviderLedgerEntry, TaskInvocationMetrics, ToolInvocationMetrics,
+    InvocationSamples, ProviderLedgerEntry, TaskInvocationMetrics, ToolInvocationMetrics,
 };
 use crate::store::{Snapshot, Tx};
 
@@ -149,11 +149,12 @@ impl<Access> InvocationRepository<'_, Access> {
         records::list_provider_ledger_entries(self.conn, provider_names, account, since)
     }
 
-    /// Every invocation with a resolved model in one workspace partition, in storage order.
+    /// Every invocation with a resolved model in one workspace partition, in
+    /// storage order, and the count of those without one.
     pub fn list_model_attributed_samples(
         &self,
         workspace_id: &str,
-    ) -> Result<Vec<InvocationSample>, OrbitError> {
+    ) -> Result<InvocationSamples, OrbitError> {
         metrics::list_model_attributed_samples(self.conn, workspace_id)
     }
 
