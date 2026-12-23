@@ -175,6 +175,16 @@ Check a change locally with `CI_TEST_BASE=<base commit> python3 scripts/rust-sty
 
 Existing findings for the diff-gated rules are recorded debt in [the architecture decisions](../design/architecture-restructure/4_decisions.md#shared-source-style-checker-gates-new-findings).
 
+### Base on a promotion pull request
+
+A [promotion pull request](../../RELEASING.md#10b-promote-to-main) into `main` carries a release tag's commit from `agent-main`. There `ci-guardrails.sh` gives this guard and the [removed code identifiers](#removed-code-identifiers) guard that commit as their base, so their diff is empty. It does so only when all of these hold:
+
+- `GITHUB_BASE_REF` is `main`;
+- HEAD is reachable from `origin/agent-main`;
+- a `v<X.Y.Z>` tag, with or without a pre-release suffix, points at HEAD.
+
+Every other pull request into `main`, hotfixes included, keeps `CI_TEST_BASE`. The fixtures are in `python3 scripts/ci/test-ci-fast-guards.py GuardrailTests`.
+
 ### Inline crate paths
 
 An added line that names an item through `crate::` followed by three or more segments (`crate::a::b::Item`) fails the gate. Import the item with `use`, or reach a sibling module through `super::`. A `crate::module::Item` path, two segments after `crate`, is left alone. A single colon immediately before the path does not exempt it, with or without a following space. Lines already at the merge base are not reported, including when the file is renamed and that line is unchanged.
