@@ -168,7 +168,9 @@ A session spends a turn per poll. To spend none ([ORB-25277]), mint a wait grant
 
 A shell with no grant, an expired grant or a scope outside the grant is refused with
 `capability_denied`. A workspace outside the grant is refused whether it is named in `filters.workspace`
-or only in a workspace-scoped `degraded` entry, which is how a timed-out workspace is reported.
+or only in a workspace-scoped `degraded` entry. A workspace is reported only in `degraded` when it
+timed out before any selected source answered; when a selected source had answered, the timed-out
+workspace is also named in `filters.workspace`, beside its `source_timeout` entries for the unanswered kinds.
 
 ## Cost
 

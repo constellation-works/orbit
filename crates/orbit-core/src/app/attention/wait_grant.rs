@@ -102,17 +102,15 @@ impl AttentionWaitScope {
             if !read.is_empty() {
                 return Ok(());
             }
-            let mut timed_out = degraded()
+            // Every workspace scope in `degraded` is granted here, so the first
+            // timed-out workspace is a transient read failure, not a refusal.
+            let timed_out = degraded()
                 .filter(|entry| entry["code"] == "source_timeout")
-                .filter_map(|entry| {
-                    let id = workspace_scope(entry)?;
-                    Some((id, entry["message"].as_str().unwrap_or_default()))
-                })
-                .peekable();
-            if let Some(&(_, message)) = timed_out.peek()
-                && timed_out.all(|(id, _)| granted(id))
-            {
-                return Err(OrbitError::Execution(message.to_owned()));
+                .find(|entry| workspace_scope(entry).is_some());
+            if let Some(entry) = timed_out {
+                return Err(OrbitError::Execution(
+                    entry["message"].as_str().unwrap_or_default().to_owned(),
+                ));
             }
         }
         Err(OrbitError::CapabilityDenied(
