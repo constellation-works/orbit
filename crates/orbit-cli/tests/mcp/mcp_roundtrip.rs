@@ -3576,6 +3576,20 @@ fn mcp_serve_round_trips_records_against_a_temp_workspace() {
     );
     let bare = client.add_task_with("MCP bare-alias write", json!({ "field": "status" }));
     assert_eq!(bare, json!({ "value": "proposed" }));
+    let default = client.update_task(&task_id, json!({ "priority": "medium" }));
+    assert!(
+        default.get("comments").is_none() && default.get("history").is_none(),
+        "a write omits both unless its input asks: {default}"
+    );
+    let requested = client.update_task(&task_id, json!({ "fields": ["comments"] }));
+    assert!(requested["comments"].is_array(), "{requested}");
+    for (field, expected) in [
+        ("status", json!({ "value": "proposed" })),
+        ("terminal", json!({ "terminal": false })),
+    ] {
+        let input = json!({ "id": task_id, "field": field });
+        assert_eq!(client.call_tool_ok("orbit_task_show", input), expected);
+    }
 
     let output = workspace.run_ok(&["task", "show", &task_id]);
     let stdout = stdout(&output);
