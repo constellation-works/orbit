@@ -129,7 +129,7 @@ A step holds, and times out at its expiry, until each requirement below is in pl
 - The definition exists, is enabled and declares the contract the step requires.
 - The adapter manifest is installed with a current grant.
 - This host can start a script sandbox. A process already inside a sandbox cannot, so an agent run does not exercise the adapter launch.
-- `python3` is available and every declared manifest input is in the checkout: the inventory, QA harness, its `check_npm_package.py` helper, the macOS check script and the macOS workflow.
+- `python3` is available and every declared manifest input is in the checkout: the inventory, QA harness, its `scripts/qa/full_sweep/` modules and `check_npm_package.py` helper, the macOS check script and the macOS workflow.
 - Each manifest input mounts directly under `$ORBIT_SCRIPT_IN` by its plain basename (such as `ci-macos.yml`). The adapter maps these flat mounts to repository paths recorded in native evidence to verify source digests and required execution commands.
 - The required Mac, Linux, browser and other capability evidence exists for this revision.
 - Accepted-result history is readable. Orbit reports a corrupt file rather than treating it as empty, and leaves it in place for inspection.
