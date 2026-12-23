@@ -196,7 +196,7 @@ A sandboxed agent runs as the unprivileged invoking user. It can neither rewrite
 ### Verification before install
 
 1. `orbit init` fetches `orbit-checksums.txt` and its signature from the release matching the running Orbit version.
-2. It verifies the signature against the same release-signing trust set as `install.sh` and `orbit update`, and checks `orbit-bwrap-<arch>-linux` against the signed digest. An unsigned manifest, missing entry, or digest mismatch stops before `sudo`.
+2. It verifies the signature against the same release-signing trust set as `install.sh` and `orbit update`, requires the manifest to name the running Orbit's version, and checks `orbit-bwrap-<arch>-linux` against the signed digest. An unsigned manifest, another release's manifest, a missing entry, or a digest mismatch stops before `sudo`.
 3. Only then does it run two privileged commands: `install -d -o root -g root -m 0755 /usr/local/libexec/orbit` and `install -o root -g root -m 0755 <staged> /usr/local/libexec/orbit/bwrap`.
 4. It re-hashes the installed file and removes it if the digest differs from the signed one.
 
@@ -204,7 +204,7 @@ With a custom `ORBIT_INSTALL_BASE_URL`, the shell installer mirrors that release
 
 ### Updates and removal
 
-When the bundled binary is installed, `orbit update` finishes by running the new version's `orbit init --host-prerequisites-only --non-interactive`. Scheduling this step is not a replacement promise: the step probes first, and when the host's `/usr/bin/bwrap` passes it reports ready with no host changes and leaves the installed bundle in place, even when that bundle's version differs from the new release's pin. It replaces the installed bundle only when the passing probe selected the bundled source and its version differs from the new release's pin.
+When the bundled binary is installed, `orbit update` finishes by running the new version's `orbit init --host-prerequisites-only --non-interactive`. Scheduling this step is not a replacement promise: the step probes first, and when the host's `/usr/bin/bwrap` passes it reports ready with no host changes and leaves the installed bundle in place, even when that bundle's version differs from the new release's pin. It replaces the installed bundle only when the passing probe selected the bundled source and its version differs from the new release's pin. If the replacement still reports another version, the step fails.
 
 The step needs administrator authority only when a host change is required, and a host that is already ready needs no elevation. When elevation is required, the non-interactive step authorizes with `sudo -n -v`, which accepts passwordless `sudo` or an already-authorized timestamp; otherwise it reports a failure and its recovery command. Any bundle that was not replaced stays in place: when the host wrapper passes, the bundle is dormant and dispatch uses the host, and when a bundled refresh fails, the previous bundle keeps working while it passes the probe.
 

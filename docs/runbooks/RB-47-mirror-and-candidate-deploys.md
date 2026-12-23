@@ -47,7 +47,7 @@ This is part of [Upgrade Orbit Safely](./RB-20-upgrades.md), which holds the ord
 
 ## Use a release mirror
 
-For air-gapped or staged rollouts, `ORBIT_UPDATE_RELEASE_DIR` points `orbit update` at a local mirror instead of GitHub Releases. The mirror contains `latest-version.txt` and `v<version>/{orbit-<target>.tar.gz,orbit-checksums.txt,orbit-checksums.txt.sig}`. Signature and checksum verification are unchanged. `ORBIT_INSTALL_REPO` selects a different GitHub repository, as for `install.sh`.
+For air-gapped or staged rollouts, `ORBIT_UPDATE_RELEASE_DIR` points `orbit update` at a local mirror instead of GitHub Releases. The mirror contains `latest-version.txt` and `v<version>/{orbit-<target>.tar.gz,orbit-checksums.txt,orbit-checksums.txt.sig}`. Signature, release version and checksum verification are unchanged, so the manifest in `v<version>/` must be the one that release published. `ORBIT_INSTALL_REPO` selects a different GitHub repository, as for `install.sh`.
 
 `orbit update` verifies the manifest with the compiled release trust set unless both `ORBIT_RELEASE_TRUSTED_KEYS_FILE` and `ORBIT_RELEASE_TRUSTED_KEYS_FILE_ACKNOWLEDGE_TRUST_CHANGE=1` are set. Without the acknowledged file, only compiled keys verify.
 

@@ -371,3 +371,14 @@ runs its `migrate --dry-run --json` *before* replacing anything and requires an
 explicit up-to-date report with matching current/supported layout and schema versions.
 Missing reports and forward-compatible success (newer state the older binary could still
 open) both refuse replacement.
+
+`orbit update` installs only releases after 0.62.0, because the signed checksum list of an older
+release does not name its version. To install 0.62.0 or older, run the installer from an Orbit
+checkout:
+
+```sh
+ORBIT_VERSION=0.62.0 sh install.sh
+```
+
+`install.sh` does not check whether that release can open your workspace state. Restore a
+compatible backup first.

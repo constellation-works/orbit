@@ -518,6 +518,12 @@ fn prepare_inner(
                     refreshed.detail
                 )));
             }
+            if let Some(still_stale) = stale_bundled(&refreshed) {
+                return Err(OrbitError::Execution(format!(
+                    "the refreshed bundled Bubblewrap is {still_stale}, not the \
+                     {BUNDLED_BWRAP_VERSION} this Orbit release needs"
+                )));
+            }
             return Ok(format!(
                 "ready for the current unprivileged user with the {}; refreshed from {stale}",
                 wrapper_in_use(&refreshed)

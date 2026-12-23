@@ -2,7 +2,7 @@
 //!
 //! Nothing here touches the live executable until a complete, verified
 //! replacement is already sitting next to it: the archive is downloaded,
-//! its manifest signature checked, its digest compared, and its single
+//! its manifest signature and version checked, its digest compared, and its single
 //! member extracted to a sibling staging file. The swap is then one
 //! same-directory rename, which is atomic — so a crash can leave a stray
 //! staging file, but never a half-written `orbit`.

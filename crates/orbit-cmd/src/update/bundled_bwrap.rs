@@ -3,10 +3,11 @@
 //! `orbit init` installs it only when the host's own `bwrap` is missing or
 //! lacks `--bind-fd`. It is authenticated exactly like an `orbit update`
 //! archive before anything privileged runs: the release's checksum manifest
-//! must carry a trusted signature, and the binary must hash to the digest that
-//! manifest lists for it. An unsigned, unlisted, or mismatched binary is
-//! refused. The binary always comes from the release of the running Orbit, so
-//! upgrading Orbit is what moves the bundled Bubblewrap forward.
+//! must carry a trusted signature and name the running Orbit's version, and the
+//! binary must hash to the digest that manifest lists for it. An unsigned,
+//! unlisted, or mismatched binary, or one from another release, is refused.
+//! The binary always comes from the release of the running Orbit, so upgrading
+//! Orbit is what moves the bundled Bubblewrap forward.
 
 use chrono::NaiveDate;
 use orbit_common::security::release::TrustedReleaseKey;
