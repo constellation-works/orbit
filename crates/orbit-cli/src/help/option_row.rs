@@ -405,26 +405,53 @@ fn value_rows(values: &[&PossibleValue], width: usize) -> String {
     rows.join("\n")
 }
 
-/// Cut `arg`'s help at a word boundary so its row fits [`LINE_COLUMNS`]. For
-/// arguments whose text comes from a plugin manifest, which nothing bounds;
-/// built-in texts are written to fit.
-pub(crate) fn fit_option_text(arg: Arg) -> Arg {
+/// Cut each argument's help at a word boundary so its row fits
+/// [`LINE_COLUMNS`]. For one command's arguments whose text comes from a plugin
+/// manifest, which nothing bounds; built-in texts are written to fit. `args`
+/// must be in the order the command takes them: a row may name the value
+/// heading of an earlier argument, which can be wider than its own.
+pub(crate) fn fit_option_texts(args: Vec<Arg>) -> Vec<Arg> {
+    let values: Vec<Vec<PossibleValue>> = args.iter().map(listed_values).collect();
+    let mut lists: Vec<ValueList<'_>> = Vec::new();
+    args.into_iter()
+        .zip(&values)
+        .map(|(arg, values)| {
+            let arg = fit_option_text(arg, values, &lists);
+            // Take the heading from the row as it will render: the cut text may
+            // leave room for the values that the full text did not.
+            lists.extend(argument_row(&arg, values, &lists).1);
+            arg
+        })
+        .collect()
+}
+
+/// [`fit_option_texts`] for one argument following those that own `lists`.
+fn fit_option_text<'a>(arg: Arg, values: &'a [PossibleValue], lists: &[ValueList<'a>]) -> Arg {
     let Some(help) = arg.get_help().map(ToString::to_string) else {
         return arg;
     };
     let flat = help.split_whitespace().collect::<Vec<_>>().join(" ");
     let label = display_width(&argument_label(&arg));
     let facts = display_width(&facts(&arg));
-    let values = listed_values(&arg);
     let used = label + display_width(&flat) + facts;
-    let (suffix, _) = value_suffix(&arg, &values, &[], used);
+    let (suffix, _) = value_suffix(&arg, values, lists, used);
     let room = LINE_COLUMNS.saturating_sub(label + GROUP_GAP + facts + display_width(&suffix));
     if display_width(&flat) <= room {
         return arg.help(flat);
     }
-    let head: String = flat.chars().take(room.saturating_sub(1)).collect();
-    let kept = head
-        .rfind(' ')
-        .map_or(head.as_str(), |space| &head[..space]);
+    let head = prefix_within(&flat, room.saturating_sub(1));
+    let kept = head.rfind(' ').map_or(head, |space| &head[..space]);
     arg.help(format!("{kept}…"))
+}
+
+/// The longest prefix of `text` at most `columns` wide. It measures whole
+/// prefixes because an emoji sequence can be wider than its chars summed.
+fn prefix_within(text: &str, columns: usize) -> &str {
+    let end = text
+        .char_indices()
+        .map(|(start, ch)| start + ch.len_utf8())
+        .take_while(|&end| display_width(&text[..end]) <= columns)
+        .last()
+        .unwrap_or(0);
+    &text[..end]
 }

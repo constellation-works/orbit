@@ -341,6 +341,36 @@ spec:
     .expect("write manifest");
 }
 
+/// A plugin whose parameter rows are hard to keep short: two share one long
+/// `enum`, the longer-named one first, and two have descriptions of double-width
+/// text. Written into the source's `.orbit-plugin/`.
+pub(super) fn write_wide_row_plugin(source: &Path) {
+    let root = write_shell_backend(
+        source,
+        "#!/bin/sh\nprintf '{\"ok\":true,\"output\":{}}\\n'\n",
+    );
+    let environments = "[development, integration, staging, production, disaster-recovery]";
+    let prose = "Environment the release is read from or written to. ".repeat(3);
+    let ideographs = "発行先の環境を指定します".repeat(10);
+    let emoji = "⚠\u{fe0f}".repeat(80);
+    std::fs::write(
+        root.join("plugin.yaml"),
+        format!(
+            "schemaVersion: 2\nkind: Plugin\nmetadata:\n  name: widerows\n  version: 0.1.0\n  \
+             description: Long option rows.\nspec:\n  backend:\n    type: exec\n    \
+             command: bin/backend.sh\n  tools:\n    - name: promote\n      \
+             description: Promote a release.\n      execution_kind: read_only\n      \
+             mcp_scope: workspace\n      input_schema:\n        type: object\n        \
+             properties:\n          \
+             source_environment_name: {{ type: string, enum: {environments}, description: \"{prose}\" }}\n          \
+             to: {{ type: string, enum: {environments}, description: \"{prose}\" }}\n          \
+             label: {{ type: string, description: \"{ideographs}\" }}\n          \
+             notice: {{ type: string, description: \"{emoji}\" }}\n"
+        ),
+    )
+    .expect("write manifest");
+}
+
 /// A one-tool plugin written into the source's `.orbit-plugin/`.
 pub(super) fn write_status_plugin(source: &Path, namespace: &str, extra_spec: &str) {
     let root = write_shell_backend(

@@ -19,6 +19,7 @@ use predicates::prelude::*;
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use std::path::Path;
+use unicode_width::UnicodeWidthStr;
 
 use fixture::*;
 
@@ -607,6 +608,43 @@ fn plugin_listings_show_one_line_summaries_and_help_keeps_the_full_text() {
             .contains("Its second sentence belongs to --help only."),
         "plugin show lost the manifest description: {shown}"
     );
+}
+
+#[test]
+fn plugin_option_rows_stay_within_the_line_for_shared_values_and_wide_text() {
+    let fixture = Fixture::new();
+    let source = fixture.source("widerows");
+    write_wide_row_plugin(&source);
+    fixture.add(&source, &["--enable"]);
+
+    let output = fixture
+        .command(["widerows", "promote", "--help"])
+        .success_output();
+    let help = String::from_utf8(output.stdout).expect("help is UTF-8");
+    let rows: Vec<&str> = help
+        .lines()
+        .skip_while(|line| *line != "Options:")
+        .skip(1)
+        .take_while(|line| !line.is_empty())
+        .collect();
+    let row = |flag: &str| -> &str {
+        rows.iter()
+            .find(|row| row.trim_start().starts_with(flag))
+            .unwrap_or_else(|| panic!("no {flag} row:\n{help}"))
+    };
+
+    for flag in ["--source-environment-name ", "--to "] {
+        assert!(
+            row(flag).ends_with("[see \"--source-environment-name values\"]"),
+            "{flag} does not share the earlier heading:\n{help}"
+        );
+    }
+    for flag in ["--label ", "--notice "] {
+        assert!(row(flag).ends_with('…'), "{flag} was not cut:\n{help}");
+    }
+    for row in &rows {
+        assert!(row.width() <= 100, "row exceeds 100 columns: {row}\n{help}");
+    }
 }
 
 #[cfg(unix)]

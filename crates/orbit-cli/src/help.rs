@@ -27,7 +27,7 @@ use crate::output::common::wrap::{Overflow, display_width, wrap_hanging, wrap_wo
 
 #[cfg(test)]
 pub(crate) use self::option_row::LINE_COLUMNS;
-pub(crate) use self::option_row::{fit_option_text, install_option_rows};
+pub(crate) use self::option_row::{fit_option_texts, install_option_rows};
 
 /// Extra columns a continuation sits under the line it continues, when that
 /// line is itself indented.
