@@ -77,7 +77,7 @@ dashboard, the command line, mail and a council's brief.
 ## Act approval has its own table
 
 **Recorded:** 2026-12-10 · [ORB-34865]
-**Note (2026-12-20):** The `[consensus.decisions]` routing table referenced in the context below was subsequently retired at Orbit 1.0.0 ([ORB-38938], [ORB-38939]); `[acts]` remains the sole act approval table.
+**Note (2026-12-20):** The `[consensus.decisions]` routing table referenced in the context below was subsequently retired in v0.62.0 ([ORB-38938], [ORB-38939]); `[acts]` remains the sole act approval table.
 **Principles:** CP-9 over CP-3: the operator set approval per kind of act, at the cost of a second table beside the routing lists.
 
 ### Context

@@ -245,7 +245,7 @@ the plugin stays a pure transport.
 |---|---|
 | `id` | Opaque request id (`dr-<random>`); the token binds to it, mail subjects carry it |
 | `task_id` | The held task |
-| `gate` | `block_triage` \| `pilot_admission` \| `proposed_approval` \| `review_approval` \| `agent_request` \| `resident_authority` \| `script_grant` \| `plugin_request` \| `act_request`; retired, read-only: `model_answer_review` (nothing raises it since [ORB-22808]; §11.3), `consensus_call`, `consensus_decision` (resident consensus removed at 1.0.0) — see `DecisionGate` in `crates/orbit-types/src/task/decision/request/gates.rs` |
+| `gate` | `block_triage` \| `pilot_admission` \| `proposed_approval` \| `review_approval` \| `agent_request` \| `resident_authority` \| `script_grant` \| `plugin_request` \| `act_request`; retired, read-only: `model_answer_review` (nothing raises it since [ORB-22808]; §11.3), `consensus_call`, `consensus_decision` (resident consensus removed in v0.62.0) — see `DecisionGate` in `crates/orbit-types/src/task/decision/request/gates.rs` |
 | `answers[]` | Allowed answers (the request's options): stable `id`, short `label`, one-line `consequence` (rendered in mail and dashboard); per-answer `risk_tier` (§11.1) |
 | `risk_tier`, `category` | The most severe answer tier (§11.1), `unknown` when undeclared; the stored category the request is measured under |
 | `binding` | Stale-guard binding (§5): per gate, the episode/operation/revision the request was raised against |

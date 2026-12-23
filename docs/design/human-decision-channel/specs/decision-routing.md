@@ -1,6 +1,6 @@
 ---
 type: design
-summary: "Spec: a decision request goes to whoever holds what the asker lacks — a wait raises no request and only operator-owned decisions reach the operator; the former resident-consensus routing table described in §3 was removed at 1.0.0"
+summary: "Spec: a decision request goes to whoever holds what the asker lacks — a wait raises no request and only operator-owned decisions reach the operator; the former resident-consensus routing table described in §3 was removed in v0.62.0"
 last_validated: 2026-12-20
 title: Spec — Decision routing
 owner: claude
@@ -22,7 +22,7 @@ the third reaches the operator, and it is a closed list of kinds.
 **Status.** The operator approved this design on 2026-12-07 ([ORB-33806]). Stage 1 implements
 final-recovery waits and records the kind of act an escalation asks for. **Note (2026-12-20):**
 resident consensus ([ORB-38938]) and the `[consensus]` configuration table ([ORB-38939]) were
-removed at Orbit 1.0.0; nothing routes requests through `[consensus.decisions]`,
+removed in v0.62.0; nothing routes requests through `[consensus.decisions]`,
 `consensus.shadow`, `orbit consensus stats`, or `resident:consensus` anymore. The §3 routing
 table sections below stay as historical record of the approved design alongside the live
 wait and answer-kind rules. Code
@@ -134,7 +134,7 @@ things stand against it: the raise guidance names the three new kinds with the s
 examples; a reader passes up what it recognises (§3.3); and until the lists go live the operator
 still answers everything, with each reader's verdict recorded beside the operator's (§3.5).
 
-## 3. One routing table (historical — retired at 1.0.0)
+## 3. One routing table (historical — retired in v0.62.0)
 
 Resident consensus ([ORB-32037], removed in [ORB-38938] and [ORB-38939]) formerly routed a
 seat's own decisions by tag through `[consensus.decisions]`, four lists from no reader to the
@@ -451,7 +451,7 @@ override can go once stage 5 is live.
 
 - [ORB-33806] — this design.
 - [ORB-22808] — removed decision assistance with the configuration simplification.
-- [ORB-32037] — designed standing residents and the former resident consensus feature (removed at 1.0.0 in [ORB-38938]).
+- [ORB-32037] — designed standing residents and the former resident consensus feature (removed in v0.62.0, [ORB-38938]).
 - [ORB-38938] — removed resident consensus in favour of the act route.
 - [ORB-38939] — retired the `[consensus]` configuration table.
 - [ORB-38937] — removed the `orbit consensus` command and its app.
