@@ -125,8 +125,8 @@ workspace has no tasks, even if the index file does not exist yet. If a
 required runtime database is missing altogether, doctor reports a separate
 `runtime` error row naming this setup step.
 
-Opening a writable runtime creates the empty search index, even before a task
-is written; `orbit task list` does this for an empty workspace too.
+The first command that uses the index, such as `orbit search` or
+`orbit task add`, creates it.
 
 ### Initialize the machine
 
@@ -354,9 +354,9 @@ orbit workspace sync --all
 - `orbit workspace sync --all` brings every registered workspace's managed
   defaults up to date. Run it once on each host. See
   [Synchronize shipped defaults](/how-to/workspace-maintenance/#synchronize-shipped-defaults).
-- Required state migrations apply the next time Orbit opens a workspace.
-  `orbit migrate` lists the others, and `orbit migrate --confirm` applies
-  them.
+- Run `orbit migrate --confirm` in each workspace after an upgrade. Commands
+  that write apply required state migrations on their own, but reports such as
+  `orbit config show` leave them pending. `orbit migrate` lists what is pending.
 
 :::caution
 Upgrade every host before any of them opens a shared workspace: a workspace

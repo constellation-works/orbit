@@ -45,8 +45,9 @@ The `task-pilot` routine ships enabled and pilots eligible new tasks on the
   ```
 
 Without task IDs, the pilot picks up `proposed` and `backlog` tasks whose
-`context_files` is empty or whose complexity is unassessed. Name a task ID to
-audit it again.
+`context_files` is empty or whose complexity is unassessed, and those whose
+[assessment went stale](#if-you-edit-a-piloted-task). Name a task ID to audit it
+again.
 
 Before you approve, check the pilot run and the context files it applied. Use
 **Jobs › History** and **Tasks** in the dashboard, or the CLI:
@@ -351,7 +352,9 @@ orbit run logs "$CHILD_RUN_ID"
 orbit task show "$TASK_ID" --fields status,job_run_id,comments
 ```
 
-A submitted run is not a delivered task; check the task itself.
+A submitted run is not a delivered task; check the task itself. For a run that
+excluded backlog tasks, `orbit run show` lists each one with its reason and any
+recorded remedy.
 
 ### Repair blocked pull requests
 
