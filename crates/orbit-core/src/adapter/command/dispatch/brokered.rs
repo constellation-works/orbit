@@ -304,10 +304,6 @@ impl RunDispatch {
         spellings.contains(selector)
     }
 
-    /// The run's own activity policy, applied fail-closed: an allowlist
-    /// that names nothing admits nothing here, where an in-process caller
-    /// with no activity would be unrestricted. A non-empty list and a deny
-    /// policy are enforced again, and recorded, by the tool chokepoint.
     /// Who this broker's call keys belong to: the run it serves, in that
     /// run's workspace, as the broker authenticated them.
     fn call_scope(&self) -> AuditCallScope {
@@ -337,6 +333,10 @@ impl RunDispatch {
         })
     }
 
+    /// The run's own activity policy, applied fail-closed: an allowlist
+    /// that names nothing admits nothing here, where an in-process caller
+    /// with no activity would be unrestricted. A non-empty list and a deny
+    /// policy are enforced again, and recorded, by the tool chokepoint.
     fn refuse_outside_activity_policy(&self, tool: &str) -> Result<(), OrbitError> {
         if self.run.tool_deny_policy.is_none() && !tool_allowed(tool, &self.run.allowed_tools) {
             return Err(OrbitError::PolicyDenied(format!(
