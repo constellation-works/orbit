@@ -12,8 +12,8 @@ use super::credentials::{append_credential_masks, host_credential_denies};
 use super::git::append_git_metadata_mounts;
 use super::mask::{MountEntry, append_mask_mounts, read_host_mountinfo};
 use super::mounts::{
-    append_cargo_download_cache_mounts, append_stable_toolchain_mounts, cargo_home_dir,
-    cwd_is_writable_root, profile_grants_write, push_mount,
+    anchor_deny_parents, append_cargo_download_cache_mounts, append_stable_toolchain_mounts,
+    cargo_home_dir, cwd_is_writable_root, identity_mounts, profile_grants_write, push_mount,
 };
 use super::probe::bwrap_program_for_audit;
 use super::rules::{
@@ -149,7 +149,6 @@ fn compile_plan_with_namespace(
         append_git_metadata_mounts(&mut out, cwd, &mut mount_sources)?;
     }
     let writable_roots = positive_mount_roots(profile, &expanded, scope)?;
-    let mut anchors = BTreeSet::new();
     let mut scratch_anchors = BTreeSet::new();
     for denied in profile
         .modify
@@ -157,13 +156,13 @@ fn compile_plan_with_namespace(
         .filter_map(|rule| rule.strip_prefix('!'))
     {
         for path in mount_paths_for_rule(denied, false, &expanded, None)? {
-            for ancestor in path.ancestors().skip(1) {
-                if writable_roots.iter().any(|root| ancestor.starts_with(root)) {
-                    anchors.insert(ancestor.to_path_buf());
-                } else if ancestor.starts_with("/tmp") && ancestor != Path::new("/tmp") {
-                    scratch_anchors.insert(ancestor.to_path_buf());
-                }
-            }
+            scratch_anchors.extend(
+                path.ancestors()
+                    .skip(1)
+                    .filter(|dir| dir.starts_with("/tmp") && *dir != Path::new("/tmp"))
+                    .filter(|dir| !writable_roots.iter().any(|root| dir.starts_with(root)))
+                    .map(Path::to_path_buf),
+            );
         }
     }
     // Bubblewrap creates missing mount parents on the private /tmp tmpfs.
@@ -188,19 +187,7 @@ fn compile_plan_with_namespace(
             push_mount(&mut out, "--bind", &path);
         }
     }
-    // Bind every writable ancestor entry of an existing deny before applying
-    // restrictions. Linux permits renaming an ancestor of a mount; making each
-    // such entry a mountpoint prevents moving it aside to replace the path.
-    for anchor in anchors {
-        let rendered = anchor.display().to_string();
-        let already_mounted = out
-            .windows(3)
-            .any(|args| args[0] == "--bind" && args[1] == rendered && args[2] == rendered);
-        if !already_mounted {
-            push_mount(&mut out, "--bind", &anchor);
-        }
-    }
-
+    let mut mounts_so_far = identity_mounts(&out);
     for (index, rule) in profile.modify.iter().enumerate() {
         if let Some(denied) = rule.strip_prefix('!') {
             let paths = mount_paths_for_rule(denied, false, &expanded, None)?;
@@ -234,7 +221,9 @@ fn compile_plan_with_namespace(
                 )));
             }
             for path in paths {
+                anchor_deny_parents(&mut out, &mut mounts_so_far, &path);
                 push_mount(&mut out, "--ro-bind", &path);
+                mounts_so_far.push(("--ro-bind", path));
             }
         } else if is_narrow_reallow(&profile.modify[..index], rule) {
             let Some(anchor) = exact_or_subtree_root(rule) else {
@@ -254,6 +243,7 @@ fn compile_plan_with_namespace(
             }
             for path in paths {
                 push_mount(&mut out, "--bind", &path);
+                mounts_so_far.push(("--bind", path));
             }
         }
     }
