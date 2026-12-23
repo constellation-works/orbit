@@ -120,16 +120,17 @@ fn analytics_blocks(value: &Value) -> Vec<Block> {
 
     for ranking in PATH_RANKINGS {
         let section = &value[ranking.key];
+        let ranked = rows(section);
         blocks.push(Block::prose(format!(
             "\n{}: {} ÷ {} ({} below minimum support)\n{}",
             ranking.label,
             ranking.numerator,
             ranking.denominator,
             count(&section["below_support"]),
-            coverage_line(&section["coverage"]),
+            coverage_line(&section["coverage"], ranked.len().saturating_sub(TEXT_ROWS),),
         )));
         let mut table = rate_table("PATH");
-        for (index, row) in rows(section).iter().take(TEXT_ROWS).enumerate() {
+        for (index, row) in ranked.iter().take(TEXT_ROWS).enumerate() {
             table.add_row(rate_row(index, marked_path(row), row));
         }
         blocks.push(Block::table(table));
@@ -139,10 +140,14 @@ fn analytics_blocks(value: &Value) -> Vec<Block> {
     }
 
     let coupling = &value["change_coupling"];
+    let ranked_coupling = rows(coupling);
     blocks.push(Block::prose(format!(
         "\nChange coupling: reserved together ÷ reserved either ({} pairs below minimum support)\n{}",
         count(&coupling["below_support"]),
-        coverage_line(&coupling["coverage"]),
+        coverage_line(
+            &coupling["coverage"],
+            ranked_coupling.len().saturating_sub(TEXT_ROWS),
+        ),
     )));
     let mut table = Table::new(vec![
         Column::new("#").number(),
@@ -152,7 +157,7 @@ fn analytics_blocks(value: &Value) -> Vec<Block> {
         Column::new("COUNT").number(),
     ])
     .empty_message("nothing reaches the minimum support in this window");
-    for (index, row) in rows(coupling).iter().take(TEXT_ROWS).enumerate() {
+    for (index, row) in ranked_coupling.iter().take(TEXT_ROWS).enumerate() {
         let paths: Vec<&str> = row["paths"]
             .as_array()
             .into_iter()
@@ -243,7 +248,7 @@ fn regression_blocks(section: &Value) -> Vec<Block> {
         blocks.push(Block::prose(format!(
             "\nRegressed done tasks by {slice} ({} below minimum support)\n{}",
             count(&rates["below_support"]),
-            coverage_line(&rates["coverage"]),
+            coverage_line(&rates["coverage"], 0),
         )));
         let mut table = rate_table(heading);
         for (index, row) in rows(rates).iter().enumerate() {
@@ -440,17 +445,18 @@ fn write_sites(out: &mut String, row: &Value) {
 }
 
 /// A figure's coverage in one line: the records it counts of its population,
-/// what it left out and why, and the groups the payload does not list.
-fn coverage_line(coverage: &Value) -> String {
-    let reasons = |counts: &Value| {
+/// what it left out and why, and the groups this view does not list — the
+/// payload's omitted groups plus `text_omitted`, the payload rows past the
+/// ones this text view shows.
+fn coverage_line(coverage: &Value, text_omitted: usize) -> String {
+    let reasons = |counts: &Value| -> Vec<String> {
         counts
             .as_object()
             .into_iter()
             .flatten()
             .filter(|(_, count)| count.as_u64().unwrap_or(0) > 0)
             .map(|(reason, value)| format!("{} {}", count(value), reason.replace('_', " ")))
-            .collect::<Vec<_>>()
-            .join(", ")
+            .collect()
     };
     let mut line = format!(
         "  covers {} of {} {}s",
@@ -458,16 +464,29 @@ fn coverage_line(coverage: &Value) -> String {
         count(&coverage["population"]),
         text(&coverage["unit"]).replace('_', " "),
     );
-    let excluded = reasons(&coverage["excluded"]);
+    let excluded = reasons(&coverage["excluded"]).join(", ");
     if !excluded.is_empty() {
         let _ = write!(line, " (left out: {excluded})");
     }
-    let omitted = reasons(&coverage["groups_omitted"]);
-    if !omitted.is_empty() {
+    let mut omitted = reasons(&coverage["groups_omitted"]);
+    let mut not_listed: u64 = coverage["groups_omitted"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(_, value)| value.as_u64())
+        .sum();
+    if text_omitted > 0 {
+        not_listed += text_omitted as u64;
+        omitted.push(format!(
+            "{text_omitted} past the {TEXT_ROWS}-row text limit"
+        ));
+    }
+    if not_listed > 0 {
         let _ = write!(
             line,
-            " · {} groups found, not listed: {omitted}",
+            " · {} groups found, {not_listed} not listed: {}",
             count(&coverage["groups"]),
+            omitted.join(", "),
         );
     }
     if coverage["groups_overlap"] == true {
@@ -637,7 +656,7 @@ fn related_blocks(value: &Value) -> Vec<Block> {
             selection_line(value),
             count(&value["excluded_large"]),
             count(&value["unavailable_landed_tasks"]),
-            coverage_line(&value["coverage"])
+            coverage_line(&value["coverage"], 0)
         )),
         Block::table(table),
     ]

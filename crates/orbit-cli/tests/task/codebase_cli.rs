@@ -245,6 +245,187 @@ fn codebase_cli_ranks_paths_and_lists_the_tasks_behind_a_count() {
     );
 }
 
+/// The text view shows only 10 rows per ranking, so its coverage line must
+/// count the payload rows it leaves out on top of the groups the payload
+/// itself omits — for a path ranking and for change coupling alike.
+#[test]
+fn codebase_cli_counts_groups_left_out_of_the_text_view_past_ten_rows() {
+    if crate::isolated_test::run_in_child(
+        "codebase_cli::codebase_cli_counts_groups_left_out_of_the_text_view_past_ten_rows",
+    ) {
+        return;
+    }
+
+    let fixture = Fixture::new();
+    for index in 0..11 {
+        for member in ["a", "b"] {
+            let file = fixture
+                .repo
+                .join(format!("src/couple_{index:02}_{member}.rs"));
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, "coupling fixture\n").unwrap();
+        }
+    }
+    let shown = fixture.json(&["workspace", "show", "--format", "json"]);
+    let workspace_root = Path::new(shown["orbit_root"].as_str().unwrap());
+    {
+        // A managed run exports worker authority that would bind the fixture
+        // runtime to the live store.
+        let _authority = orbit_common::test_env::unset(
+            orbit_common::test_env::INHERITED_AUTHORITY_ENV
+                .iter()
+                .copied(),
+        );
+        let runtime = orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+            ActorIdentity::human("codebase-fixture"),
+        );
+        let add = |title: String,
+                   status: TaskStatus,
+                   context_files: Vec<String>,
+                   relations: Vec<TaskRelation>|
+         -> String {
+            orbit_core::app::task::add_task(
+                &runtime,
+                TaskAddParams {
+                    title,
+                    description: "codebase analytics fixture".into(),
+                    context_files,
+                    relations,
+                    status: Some(status),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .id
+            .to_string()
+        };
+        // Twelve regressed paths: the payload ranks 12 rows, the text view
+        // lists 10.
+        for index in 0..12 {
+            let path = format!("src/text_cut_{index:02}.rs");
+            let regressed = add(
+                format!("regressed {index}"),
+                TaskStatus::Done,
+                vec![format!("file:{path}")],
+                vec![],
+            );
+            add(
+                format!("regression {index}"),
+                TaskStatus::Backlog,
+                vec![format!("file:{path}")],
+                vec![TaskRelation {
+                    relation_type: TaskRelationType::RegressionFrom,
+                    target: regressed.parse().unwrap(),
+                    regression: Some(RegressionClassification {
+                        nature: RegressionNature::Unclassified,
+                        escape: RegressionEscape::Unclassified,
+                        severity: DefectSeverity::Medium,
+                        severity_source: SeveritySource::Filer,
+                        sites: vec![format!("symbol:{path}#parse:function")],
+                    }),
+                }],
+            );
+        }
+        // Eleven coupled pairs: the payload ranks 11 rows, the text view
+        // lists 10.
+        for index in 0..11 {
+            let first = format!("src/couple_{index:02}_a.rs");
+            let second = format!("src/couple_{index:02}_b.rs");
+            let task = add(
+                format!("coupled {index}"),
+                TaskStatus::Backlog,
+                vec![format!("file:{first}"), format!("file:{second}")],
+                vec![],
+            );
+            let reservation = orbit_core::app::run::reserve_task_locks(
+                &runtime,
+                json!({"task_ids": [task], "ttl_seconds": 600}),
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            assert_eq!(reservation["reserved"], true, "{reservation}");
+            let reservation_id = reservation["reservation_id"].as_str().unwrap().to_string();
+            let released = orbit_core::runtime::stored::locks::release(
+                runtime.stored(),
+                json!({ "reservation_id": reservation_id }),
+                None,
+                None,
+            )
+            .unwrap();
+            assert_eq!(released["released"], true, "{released}");
+        }
+    }
+
+    let selection = ["--window", "30d", "--min-support", "1"];
+    let analytics =
+        fixture.json(&[&["codebase", "analytics"][..], &selection, &["--json"]].concat());
+    let regression_rows = analytics["regressions"]["rows"].as_array().unwrap().len();
+    let coupling_rows = analytics["change_coupling"]["rows"]
+        .as_array()
+        .unwrap()
+        .len();
+    assert_eq!(regression_rows, 12, "{analytics}");
+    assert_eq!(coupling_rows, 11, "{analytics}");
+
+    // What the text view leaves out of a section: the groups the payload
+    // omits, plus the payload rows past the 10 the text view lists.
+    let left_out = |section: &serde_json::Value| -> u64 {
+        let payload_omitted: u64 = section["coverage"]["groups_omitted"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(_, count)| count.as_u64())
+            .sum();
+        let rows = section["rows"].as_array().map_or(0, Vec::len) as u64;
+        payload_omitted + rows.saturating_sub(10)
+    };
+    let regressions_left_out = left_out(&analytics["regressions"]);
+    let coupling_left_out = left_out(&analytics["change_coupling"]);
+    assert_eq!(regressions_left_out, 2, "{analytics}");
+    assert_eq!(coupling_left_out, 1, "{analytics}");
+
+    let text = fixture
+        .command(&[&["codebase", "analytics"][..], &selection].concat())
+        .env("NO_COLOR", "1")
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let text = String::from_utf8(text).unwrap();
+
+    // The rows past the text limit are not listed...
+    assert!(
+        !text.contains("src/text_cut_10.rs") && !text.contains("src/text_cut_11.rs"),
+        "the text view lists only 10 regression rows:\n{text}"
+    );
+    assert!(
+        !text.contains("src/couple_10_a.rs"),
+        "the text view lists only 10 coupling rows:\n{text}"
+    );
+    // ...and each section's coverage line states how many groups the view
+    // left out, including those rows.
+    let regressions_groups = &analytics["regressions"]["coverage"]["groups"];
+    assert!(
+        text.contains(&format!(
+            "{regressions_groups} groups found, {regressions_left_out} not listed: \
+             {regressions_left_out} past the 10-row text limit"
+        )),
+        "the regressions coverage line counts the text-view omission:\n{text}"
+    );
+    let coupling_groups = &analytics["change_coupling"]["coverage"]["groups"];
+    assert!(
+        text.contains(&format!(
+            "{coupling_groups} groups found, {coupling_left_out} not listed: \
+             {coupling_left_out} past the 10-row text limit"
+        )),
+        "the change-coupling coverage line counts the text-view omission:\n{text}"
+    );
+}
+
 /// A path's show marks the absent partner of each coupled pair, in JSON and in the text view.
 #[test]
 fn codebase_cli_marks_the_absent_partner_in_a_path_show() {
