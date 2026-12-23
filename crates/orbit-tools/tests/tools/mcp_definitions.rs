@@ -648,6 +648,52 @@ fn advertised_read_only_hint_agrees_with_every_tools_execution_kind() {
     }
 }
 
+/// Every GitHub tool states its own execution kind, and its audit reservation
+/// follows that kind: a read-only call reserves nothing, so an early end leaves
+/// no unresolved change for `orbit doctor`. A new `github.*` tool must be listed
+/// here with its kind, or this test fails.
+#[test]
+fn github_tools_state_their_own_execution_kind() {
+    const GITHUB_KINDS: &[(&str, ToolExecutionKind)] = &[
+        ("github.auth.status", ToolExecutionKind::ReadOnly),
+        ("github.pr.delivery", ToolExecutionKind::ReadOnly),
+        ("github.pr.list", ToolExecutionKind::ReadOnly),
+        ("github.pr.state", ToolExecutionKind::ReadOnly),
+        ("github.ref.checks", ToolExecutionKind::ReadOnly),
+        ("github.run.list", ToolExecutionKind::ReadOnly),
+        ("github.run.logs", ToolExecutionKind::ReadOnly),
+        ("github.run.view", ToolExecutionKind::ReadOnly),
+        ("github.tag.list", ToolExecutionKind::ReadOnly),
+    ];
+    let mut registry = ToolRegistry::new();
+    registry.register_builtins();
+    let mut registered: Vec<String> = registry
+        .all_schemas()
+        .into_iter()
+        .map(|schema| schema.name)
+        .filter(|name| name.starts_with("github."))
+        .collect();
+    registered.sort();
+    let mut listed: Vec<&str> = GITHUB_KINDS.iter().map(|(name, _)| *name).collect();
+    listed.sort_unstable();
+    assert_eq!(
+        registered, listed,
+        "every github.* tool is listed with its execution kind"
+    );
+    for (name, kind) in GITHUB_KINDS {
+        assert_eq!(
+            registry.execution_kind(name),
+            Some(*kind),
+            "{name}: execution kind"
+        );
+        assert_eq!(
+            registry.audited_kind(name),
+            Some(*kind),
+            "{name}: audited kind"
+        );
+    }
+}
+
 #[test]
 fn plugin_tools_advertise_only_the_read_only_fact_their_kind_proves() {
     let mut registry = ToolRegistry::new();

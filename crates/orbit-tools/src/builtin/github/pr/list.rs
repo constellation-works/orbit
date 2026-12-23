@@ -43,6 +43,7 @@ github::gh_tool! {
             false,
         ),
     ];
+    execution_kind: ReadOnly;
     request: |ctx, input| {
         build_exec_request(input).map(|request| github::in_tool_workspace(request, ctx))
     }
