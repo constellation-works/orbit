@@ -66,7 +66,12 @@ impl ClockTickArgs {
         // The scheduled pass runs the program the unit names, so this only
         // fires for a hand-run pass from another install — which is exactly
         // the evidence that unattended ticks are using a different binary.
-        if let Some(warning) = clock_unit_drift_warning() {
+        let drift_warning = clock_unit_drift_warning();
+        let machine = matches!(output_mode, OutputMode::Json | OutputMode::Ndjson);
+        // Table and plain modes warn before the pass, as they always have. A
+        // machine mode owes stderr one JSON object when the pass fails (STD-01
+        // R19), so there the warning waits for a pass that exits 0.
+        if !machine && let Some(warning) = &drift_warning {
             eprintln!("{warning}");
         }
 
@@ -103,7 +108,14 @@ impl ClockTickArgs {
             }
         }
 
-        Ok(self.output(&outcome))
+        let output = self.output(&outcome);
+        if machine
+            && output.exit_code() == 0
+            && let Some(warning) = &drift_warning
+        {
+            eprintln!("{warning}");
+        }
+        Ok(output)
     }
 
     // Command-level projection keeps a failed partial tick reviewable before

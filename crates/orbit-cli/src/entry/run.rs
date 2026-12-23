@@ -141,7 +141,7 @@ pub(crate) fn run(env: orbit_common::Env) {
         rotates_jsonl_on_start: _,
         participant_role: _,
         handover_capability: _,
-        is_clock_tick: _,
+        is_clock_tick,
         claimed_owner_tool,
         skip_generation_pin: _,
         generation_pin_read_only: _,
@@ -220,7 +220,20 @@ pub(crate) fn run(env: orbit_common::Env) {
         {
             eprintln!("{failure}");
         }
-        finish_command(result, &sink, json_error_preference, None, &mut || {});
+        // A machine-mode clock hold summary waits for a pass that exits 0 (see
+        // `pin_generation`); `ready` runs only for a result that rendered.
+        let succeeded = result.as_ref().is_ok_and(|output| output.exit_code() == 0);
+        let machine = matches!(sink.mode(), OutputMode::Json | OutputMode::Ndjson);
+        let mut ready = || {
+            if is_clock_tick
+                && machine
+                && succeeded
+                && let Ok(root) = resolved.process_generation_root()
+            {
+                print_clock_hold_summary(root, &env);
+            }
+        };
+        finish_command(result, &sink, json_error_preference, None, &mut ready);
         return;
     };
 
@@ -366,16 +379,11 @@ fn pin_generation(
             handover_capability,
         ) {
             Ok(guard) => {
-                if clock_tick
-                    && let Ok(digest) = orbit_common::fs::generation::process_generation(env)
-                    && let Ok(Some(summary)) =
-                        orbit_common::fs::generation::finish_clock_generation_hold(
-                            root,
-                            digest,
-                            chrono::Utc::now(),
-                        )
-                {
-                    eprintln!("{summary}");
+                // A machine mode owes stderr one JSON object when the pass
+                // fails (STD-01 R19), so there the summary waits for a pass
+                // that succeeds; the hold record stays until then.
+                if quiet_clock_tick {
+                    print_clock_hold_summary(root, env);
                 }
                 Some(guard)
             }
@@ -405,6 +413,21 @@ fn pin_generation(
                 orbit_common::observability::logging::exit(1);
             }
         }
+    }
+}
+
+/// Print the one-line summary of the ticks a generation hold refused, once the
+/// refused generation can run again. Finishing the hold clears its record, so
+/// a caller prints the summary only once the pass it belongs to has succeeded.
+fn print_clock_hold_summary(root: &std::path::Path, env: &orbit_common::Env) {
+    if let Ok(digest) = orbit_common::fs::generation::process_generation(env)
+        && let Ok(Some(summary)) = orbit_common::fs::generation::finish_clock_generation_hold(
+            root,
+            digest,
+            chrono::Utc::now(),
+        )
+    {
+        eprintln!("{summary}");
     }
 }
 
