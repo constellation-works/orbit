@@ -366,6 +366,7 @@ fn script_grant_request_scenarios() {
     a_symlinked_witness_is_refused_by_the_verified_read();
     a_non_ascii_witness_hex_is_refused_without_panicking();
     agents_and_unauthorized_callbacks_cannot_answer_or_grant();
+    script_grant_holder_matches_script_tag_not_rendered_title();
 }
 
 fn granted_bytes_come_from_the_verified_witness_snapshot() {
@@ -1008,5 +1009,67 @@ fn agents_and_unauthorized_callbacks_cannot_answer_or_grant() {
     assert_eq!(
         still_open.id, request.id,
         "the request stays open for the human"
+    );
+}
+
+fn script_grant_holder_matches_script_tag_not_rendered_title() {
+    use orbit_types::task::TaskStatus;
+    use orbit_types::workflow::activity_job::{SCRIPT_GRANT_TASK_TAG, script_grant_script_tag};
+
+    let fx = fixture();
+    // A decoy task with the exact rendered holder title (and even the generic
+    // `script-grant` tag, without `script-grant:<script>`) must NOT be chosen
+    // as the holder task.
+    let decoy = task::add_task(
+        &fx.runtime,
+        task::TaskAddParams {
+            title: format!("Script grant requests: `{SCRIPT}`"),
+            description: "Decoy task quoting the rendered holder title.".into(),
+            acceptance_criteria: vec!["Decoy remains untouched.".into()],
+            tags: vec![SCRIPT_GRANT_TASK_TAG.to_string()],
+            status: Some(TaskStatus::Someday),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    fx.run();
+    let (first_request, _) = fx.only_open();
+    assert_ne!(
+        first_request.task_id, decoy.id,
+        "holder lookup must not match by rendered title alone"
+    );
+    let holder = task::get_task(fx.runtime.stored(), &first_request.task_id).unwrap();
+    assert!(
+        holder
+            .tags
+            .iter()
+            .any(|tag| tag == &script_grant_script_tag(SCRIPT)),
+        "holder task must carry the scoped script-grant:<script> tag: {:?}",
+        holder.tags
+    );
+
+    // Renaming the real holder task's title must still reuse it on a later
+    // refusal because lookup matches the typed tag, not the rendered title.
+    task::update_task_as_human(
+        &fx.runtime,
+        &holder.id,
+        task::TaskUpdateParams {
+            title: Some("Renamed script grant holder".into()),
+            ..Default::default()
+        },
+        HUMAN.into(),
+    )
+    .unwrap();
+    fx.write_entry("echo '{\"changed\":true}'\n");
+    fx.run();
+    let (second_request, _) = fx.only_open();
+    assert_ne!(
+        second_request.id, first_request.id,
+        "changed digest supersedes the earlier request"
+    );
+    assert_eq!(
+        second_request.task_id, holder.id,
+        "renamed holder must be reused via its script-grant:<script> tag"
     );
 }

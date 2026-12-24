@@ -10,8 +10,22 @@ use super::field::{DocumentOriginals, changed_document_kinds, unrecorded_envelop
 use crate::contract::{TaskDocumentUpdateParams, TaskHistoryUpdateParams};
 use crate::repository::task_bundle::{
     TaskBundleV2, event_row, history_entry_row, next_event_id, next_sequence, tags_changed_event,
+    task_history_from_events,
 };
 use crate::task::creation_grant::append_creation_grant;
+
+/// An operator comment write admitted while an execution claim protects the
+/// task.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum OperatorClaimComment {
+    /// [ORB-16723] One plain operator comment and nothing else: admitted under
+    /// any active execution claim so mid-run steering can read it.
+    CommentOnly,
+    /// [ORB-40870] One operator comment plus one typed `post_deploy_recorded`
+    /// entry: admitted only while the protecting claim is `handed_off` and the
+    /// task owes that criterion.
+    PostDeployRecord { criterion: usize },
+}
 
 /// The status events that begin ordinary work on a task, shared by the write
 /// guard and its pre-flight form.
@@ -22,21 +36,67 @@ pub(super) fn starts_ordinary_work(status_event: Option<&str>) -> bool {
     )
 }
 
-/// [ORB-16723] An operator's comment is the one unscoped write an
-/// active execution claim admits: its only effect is appending one
-/// comment to the append-only log, where the claim's steering reads it.
-/// Any other effect keeps the ordinary fence and its refusal.
-pub(super) fn is_operator_comment_only(fields: &TaskHistoryUpdateParams) -> bool {
-    fields.operator_comment
-        && fields.append_comments.len() == 1
-        && fields.status.is_none()
-        && fields.status_event.is_none()
-        && fields.status_note.is_none()
-        && fields.status_decision.is_none()
-        && fields.append_history.is_empty()
-        && fields.expected_status.is_none()
-        && fields.planned_by.is_none()
-        && fields.implemented_by.is_none()
+/// Classify an unscoped history write for the narrow active-claim exceptions
+/// [ORB-16723, ORB-40870]. Any other effect, history entry or writer class
+/// returns `None` and keeps the ordinary claim fence.
+pub(super) fn classify_operator_claim_comment(
+    fields: &TaskHistoryUpdateParams,
+) -> Option<OperatorClaimComment> {
+    if !fields.operator_comment
+        || fields.append_comments.len() != 1
+        || fields.append_comments[0].message.trim().is_empty()
+        || fields.status.is_some()
+        || fields.status_event.is_some()
+        || fields.status_note.is_some()
+        || fields.status_decision.is_some()
+        || fields.expected_status.is_some()
+        || fields.planned_by.is_some()
+        || fields.implemented_by.is_some()
+    {
+        return None;
+    }
+    match fields.append_history.as_slice() {
+        [] => Some(OperatorClaimComment::CommentOnly),
+        [entry]
+            if entry.event == orbit_types::workflow::POST_DEPLOY_RECORDED_EVENT
+                && !orbit_types::identity::is_automation_actor(&entry.by)
+                && !orbit_types::identity::is_automation_actor(&fields.actor) =>
+        {
+            match &entry.decision {
+                Some(TaskDecision::PostDeployResult(result))
+                    if result.criterion > 0 && !result.evidence.trim().is_empty() =>
+                {
+                    Some(OperatorClaimComment::PostDeployRecord {
+                        criterion: result.criterion,
+                    })
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// [ORB-40870] Confirm under the task's exclusive bundle lock that a claimed
+/// post-deploy record targets a criterion the task currently owes.
+pub(super) fn guard_claimed_post_deploy_owed(
+    id: &str,
+    bundle: &TaskBundleV2,
+    criterion: usize,
+) -> Result<(), OrbitError> {
+    let history = task_history_from_events(bundle.events.clone());
+    let owes = orbit_types::workflow::PostDeployRecord::read(&history)?.is_some_and(|owed| {
+        owed.owed
+            .criteria
+            .iter()
+            .any(|owed| owed.criterion == criterion)
+    });
+    if !owes {
+        return Err(OrbitError::InvalidInput(format!(
+            "task {id} owes no criterion {criterion} after deploy"
+        )));
+    }
+    Ok(())
 }
 
 /// [ORB-11305] Compare-and-set, evaluated against the bundle just re-read

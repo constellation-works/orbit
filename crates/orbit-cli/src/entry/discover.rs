@@ -157,17 +157,19 @@ fn cli_command_with_width(
     // The Plugins section travels as the grouped prefix, not template text:
     // a manifest description may hold braces clap reads as tags.
     let plugin_rows = plugin_cli::help_rows(groups);
-    let (root_template, plugin_section) = help::root_help_template(term_width, &plugin_rows);
+    let styles = root.get_styles().clone();
+    let (root_template, plugin_section) =
+        help::root_help_template(term_width, &plugin_rows, &styles);
     let mut grouped = vec![
         ("orbit".to_string(), root_template, plugin_section),
         (
             "orbit run".to_string(),
-            help::run_help_template(term_width),
+            help::run_help_template(term_width, &styles),
             String::new(),
         ),
         (
             "orbit task".to_string(),
-            help::task_help_template(term_width),
+            help::task_help_template(term_width, &styles),
             String::new(),
         ),
     ];
@@ -175,7 +177,7 @@ fn cli_command_with_width(
         if group.verbs.len() > help::MAX_GROUP_COMMANDS {
             let rows = plugin_cli::verb_rows(group);
             let (template, sections) =
-                help::plugin_group_help_template(term_width, &rows.read, &rows.write);
+                help::plugin_group_help_template(term_width, &rows.read, &rows.write, &styles);
             grouped.push((format!("orbit {}", group.namespace), template, sections));
         }
     }

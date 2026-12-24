@@ -12,6 +12,7 @@ use crate::runtime::Base;
 use crate::runtime::Host;
 use crate::runtime::Run;
 use crate::runtime::Stored;
+use crate::runtime::plugin::refused_claim_json;
 
 /// Store file size above which `orbit doctor` warns without store GC: 1 GiB.
 /// A host store past this with store GC disabled is worth a warning; a normal
@@ -84,10 +85,19 @@ pub(super) fn doctor_check_plugin_load(runtime: &Host) -> WorkspaceDoctorResult 
         .iter()
         .map(|entry| {
             let reason = entry.diagnostic.as_deref().unwrap_or_default();
+            // An earlier claim refused in the same words stays standing
+            // beside this one, so the installed row's claim picks the span.
+            let claim = load
+                .installed
+                .iter()
+                .find(|installed| installed.name == entry.name)
+                .map(refused_claim_json);
             let since = standing
                 .iter()
                 .find(|refusal| {
-                    refusal.reason.plugin_name == entry.name && refusal.reason.message == reason
+                    refusal.reason.plugin_name == entry.name
+                        && refusal.reason.message == reason
+                        && Some(&refusal.reason.claim_json) == claim.as_ref()
                 })
                 .map(|refusal| {
                     format!(

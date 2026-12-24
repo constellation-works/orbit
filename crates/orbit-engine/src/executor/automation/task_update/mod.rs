@@ -50,6 +50,7 @@ pub(super) fn update_task<H: RunLifecycle + HostEnvironment + ?Sized>(
             execution_summary: None,
             comment: None,
             note,
+            status_decision: None,
             agent,
             model,
             calling_run_id: None,

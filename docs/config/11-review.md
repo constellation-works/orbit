@@ -465,7 +465,7 @@ A rule holds when **any** of its fields matches. Write one rule per reason so ea
 - **No-diff completion.** A no-diff completion (`no-diff-expected`, already landed) and a final-recovery `complete_no_diff` carry no diff of their own. Only `complexity_at_least`, `types` and `tags` can hold them.
 - **Local delivery.** `--mode local --complete` decides the rules in its merge step, against the candidate's diff, before anything lands on the base. A held candidate stays on its branch, is not pushed and is not completed. The run ends with the task in `review`, and the merge step's output names `held_task_ids` with the `completion_hold`.
 - **Owner landing of a claimed leaf under `workflow.distributed_completion = "done"`.** The owner decides the rules before it merges the pull request or fast-forwards the landing branch. It uses the accepted candidate's diff and the owner's rules, in the owner's config.
-- **A held claimed leaf.** The landing attempt stops unmerged and unlanded, with the same comment and `completion_held` record. The task stays in `review`.
+- **A held claimed leaf.** The landing attempt stops unmerged and unlanded, with the same comment and `completion_held` record. The landing run ends `held` (`delivery_completion_held`) rather than `failed`, and the task stays in `review`.
 - **The `review` policy.** Under the `review` policy the owner landing holds nothing, because a person already approved every landing there.
 - **Already merged.** A candidate a person already merged or landed is settled as that fact, never held after the fact. The exception is a claimed handoff whose landing stopped and whose report still names a criterion: settling it would also discharge that criterion, so the rules are decided first on the accepted diff, whether evidence or an operator's approval covers the criterion.
 
@@ -554,6 +554,8 @@ If you set rules, start strict and loosen with evidence: drop a rule once its he
 ## Release a held task
 
 Approve a held task as any task in review. Merge the pull request if it is still open, or land the local candidate. Then run `orbit task update <id> --approve` (`review -> done`), or approve it in the dashboard.
+
+A held claimed leaf is the exception: its handed-off claim is still open and refuses approval. After the merge, run `orbit task settle-merged <id>` on the owner. For a local candidate, or if that refuses, run `orbit task recover-claim <claim-id> --phase handed_off --status done --reason <reason> --request <key>`, with the claim ID from the task's `pulled_by` history entry ([details](30-validation-holds.md#delivery_completion_held)).
 
 Retrying the same `--complete` run or owner landing re-decides the rules, so it holds again until the change or the rules change.
 

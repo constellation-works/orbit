@@ -181,8 +181,6 @@ and again in the tool handler.
 - [ORB-28277] — corrected the cookbook's guidance for enum values in generated MCP schemas.
 - [ORB-15934] — phase 0c refusal follow-up, archived after its compatibility
   window; it did not implement refusal.
-- [ORB-31428] — backlog follow-up to audit the warn history and refuse
-  undeclared friction fields.
 - [ORB-16787] — declared the read-only codebase analytics noun in the
   registry, with its CLI and MCP surfaces derived from it.
 - [ORB-16957] — declared the agent scorecard registry behind the

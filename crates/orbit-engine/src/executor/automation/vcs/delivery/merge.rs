@@ -335,11 +335,32 @@ pub(super) fn merge_batch_pr<H: RunLifecycle + HostEnvironment + ?Sized>(
                 completes = false;
             }
         }
+        let delivery_decision = completes
+            .then(|| {
+                pr_number
+                    .parse::<u64>()
+                    .ok()
+                    .filter(|&number| number > 0)
+                    .map(|pr_number| {
+                        orbit_types::task::TaskDecision::PullRequestDelivered(
+                            orbit_types::task::PullRequestDeliveryEvidence {
+                                pr_number,
+                                merge_commit: response["sha"]
+                                    .as_str()
+                                    .or_else(|| response["merge_commit_sha"].as_str())
+                                    .unwrap_or_default()
+                                    .to_string(),
+                            },
+                        )
+                    })
+            })
+            .flatten();
         host.apply_task_automation_update(
             &task.id,
             TaskAutomationUpdate {
                 status: completes.then_some(TaskStatus::Done),
                 external_refs: vec![pr_ref.clone()],
+                status_decision: delivery_decision,
                 model: ship_done_attribution(task),
                 ..TaskAutomationUpdate::default()
             },

@@ -1888,3 +1888,305 @@ fn ci_failures_window_rejects_rfc3339_instants() {
         },
     );
 }
+
+#[test]
+fn landing_pr_and_spec_escalation_read_typed_records_not_prose() {
+    use orbit_core::app::agent::agent_scan;
+    use orbit_types::task::{
+        ExternalRef, FINAL_RECOVERY_DECIDED_EVENT, RecordedFinalRecovery, TaskDecision,
+    };
+    use orbit_types::workflow::RecoveryFault;
+    use orbit_types::workflow::handoff::{
+        EXTERNAL_MERGE_SETTLED_EVENT, ExternalMergeSettlementEvidence, LANDING_COMPLETED_EVENT,
+    };
+
+    isolated(
+        "agents::landing_pr_and_spec_escalation_read_typed_records_not_prose",
+        || {
+            let fixture = Fixture::new();
+            let now = Utc::now();
+            let append_with_decision =
+                |task_id: &str,
+                 at: DateTime<Utc>,
+                 event: &str,
+                 note: Option<&str>,
+                 to_status: Option<TaskStatus>,
+                 decision: Option<TaskDecision>| {
+                    let path = bundle_dir(&fixture, task_id).join(TASK_EVENTS_FILE_NAME);
+                    let rows = fs::read_to_string(&path).unwrap().lines().count();
+                    let row = TaskEventRowV2 {
+                        actor: None,
+                        schema_version: TASK_ARTIFACT_SCHEMA_VERSION,
+                        event_id: format!("EV-{:04}", rows + 1),
+                        at,
+                        by: "system".into(),
+                        event_type: event.into(),
+                        note: note.map(str::to_string),
+                        from_status: None,
+                        to_status,
+                        operation_id: None,
+                        decision,
+                        surface: None,
+                        caller: None,
+                    };
+                    let mut file = fs::OpenOptions::new().append(true).open(path).unwrap();
+                    writeln!(file, "{}", serde_json::to_string(&row).unwrap()).unwrap();
+                };
+
+            let add_done_with_prs = |title: &str| {
+                let id = task::add_task(
+                    &fixture.runtime,
+                    TaskAddParams {
+                        title: title.into(),
+                        description: "agent scorecard fixture".into(),
+                        orchestrator: Some("opus".into()),
+                        origin: Some(TaskOrigin::OperatorRequest),
+                        complexity: TaskComplexity::Low,
+                        status: Some(TaskStatus::Backlog),
+                        external_refs: vec![
+                            ExternalRef::github_pr("99").unwrap(),
+                            ExternalRef::github_pr("100").unwrap(),
+                        ],
+                        ..Default::default()
+                    },
+                )
+                .unwrap()
+                .id
+                .to_string();
+                task::force_update_task_with_identity(
+                    &fixture.runtime,
+                    &id,
+                    TaskUpdateParams {
+                        status: Some(TaskStatus::Done),
+                        ..Default::default()
+                    },
+                    None,
+                    None,
+                )
+                .unwrap();
+                id
+            };
+
+            // 1. Free-text note quoting "pull request #99" on Done has no effect:
+            // landing_pr returns None, so neither PR is treated as the landing PR.
+            let prose_done = add_done_with_prs("prose done note");
+            append_with_decision(
+                &prose_done,
+                now - Duration::minutes(50),
+                "status_changed",
+                Some("Quoted prose: delivered by pull request #99 merged as abcdef1"),
+                Some(TaskStatus::Done),
+                None,
+            );
+
+            // 1b. The completion note written before the typed decision still
+            // names its landing PR, so #99 is the one closed without merging.
+            let old_note_done = add_done_with_prs("untyped completion note");
+            append_with_decision(
+                &old_note_done,
+                now - Duration::minutes(45),
+                "status_changed",
+                Some(&format!(
+                    "completion authorized by operator 'dana' for run jrun-old; delivered by \
+                     pull request #100 merged as {}",
+                    "d".repeat(40)
+                )),
+                Some(TaskStatus::Done),
+                None,
+            );
+
+            // 1c. The same words quoted inside another note give no number.
+            let quoted_note_done = add_done_with_prs("quoted completion note");
+            append_with_decision(
+                &quoted_note_done,
+                now - Duration::minutes(42),
+                "status_changed",
+                Some(&format!(
+                    "Reopened after the note read completion authorized by run jrun-old; \
+                     delivered by pull request #99 merged as {}",
+                    "e".repeat(40)
+                )),
+                Some(TaskStatus::Done),
+                None,
+            );
+
+            // 2. Typed PullRequestDelivered identifies PR #100 even when the note
+            // quotes "pull request #99".
+            let typed_delivered = add_done_with_prs("typed pull_request_delivered");
+            append_with_decision(
+                &typed_delivered,
+                now - Duration::minutes(40),
+                "status_changed",
+                Some("Superseded pull request #99"),
+                Some(TaskStatus::Done),
+                Some(TaskDecision::PullRequestDelivered(
+                    orbit_types::task::PullRequestDeliveryEvidence {
+                        pr_number: 100,
+                        merge_commit: "a".repeat(40),
+                    },
+                )),
+            );
+
+            // 3. Typed ExternalMergeSettled identifies PR #100 over quoted prose.
+            let typed_external = add_done_with_prs("typed external_merge_settled");
+            append_with_decision(
+                &typed_external,
+                now - Duration::minutes(30),
+                EXTERNAL_MERGE_SETTLED_EVENT,
+                Some("Quoted pull request #99"),
+                Some(TaskStatus::Done),
+                Some(TaskDecision::ExternalMergeSettled(
+                    ExternalMergeSettlementEvidence {
+                        pr_number: 100,
+                        base_branch: "agent-main".into(),
+                        merge_commit: "b".repeat(40),
+                    },
+                )),
+            );
+
+            // 4. Structured landing_completed JSON identifies PR #100.
+            let typed_landing = add_done_with_prs("typed landing_completed");
+            append_with_decision(
+                &typed_landing,
+                now - Duration::minutes(20),
+                LANDING_COMPLETED_EVENT,
+                Some(
+                    &json!({
+                        "delivery": {
+                            "pr_number": "100",
+                            "merge_commit": "c".repeat(40),
+                        }
+                    })
+                    .to_string(),
+                ),
+                Some(TaskStatus::Done),
+                None,
+            );
+
+            // 5. Final-recovery escalation whose note mentions "criterion" and
+            // "criteria" with Infrastructure fault MUST NOT emit CriteriaEscalation.
+            let prose_escalation = add(
+                &fixture,
+                Owned {
+                    title: "prose criteria escalation",
+                    orchestrator: Some("opus"),
+                    origin: Some(TaskOrigin::OperatorRequest),
+                    complexity: TaskComplexity::Low,
+                    status: TaskStatus::Blocked,
+                    relations: vec![],
+                },
+            );
+            append_with_decision(
+                &prose_escalation,
+                now - Duration::minutes(15),
+                FINAL_RECOVERY_DECIDED_EVENT,
+                Some("final_recovery (run_id=jrun-prose): outcome=escalated"),
+                None,
+                Some(TaskDecision::FinalRecovery {
+                    run_id: "jrun-prose".into(),
+                    decision: "escalate".into(),
+                    outcome: RecordedFinalRecovery::Escalated { reason: None },
+                    fault: RecoveryFault::Infrastructure,
+                    fault_evidence: "network timed out".into(),
+                    fault_judged_by: None,
+                }),
+            );
+            append_with_decision(
+                &prose_escalation,
+                now - Duration::minutes(15),
+                "final_recovery_escalated",
+                Some(
+                    "final recovery (run_id=jrun-prose) escalated: criterion 1 and criteria 2 \
+                     were checked before the runner timed out",
+                ),
+                Some(TaskStatus::Blocked),
+                Some(TaskDecision::RunTransition {
+                    run_id: "jrun-prose".into(),
+                }),
+            );
+
+            // 6. Final-recovery escalation paired with RecoveryFault::Specification
+            // MUST emit CriteriaEscalation even without the words criterion/criteria.
+            let typed_spec = add(
+                &fixture,
+                Owned {
+                    title: "typed specification escalation",
+                    orchestrator: Some("opus"),
+                    origin: Some(TaskOrigin::OperatorRequest),
+                    complexity: TaskComplexity::Low,
+                    status: TaskStatus::Blocked,
+                    relations: vec![],
+                },
+            );
+            append_with_decision(
+                &typed_spec,
+                now - Duration::minutes(10),
+                FINAL_RECOVERY_DECIDED_EVENT,
+                Some("final_recovery (run_id=jrun-spec): outcome=escalated"),
+                None,
+                Some(TaskDecision::FinalRecovery {
+                    run_id: "jrun-spec".into(),
+                    decision: "escalate".into(),
+                    outcome: RecordedFinalRecovery::Escalated { reason: None },
+                    fault: RecoveryFault::Specification,
+                    fault_evidence: "contradictory requirement".into(),
+                    fault_judged_by: None,
+                }),
+            );
+            append_with_decision(
+                &typed_spec,
+                now - Duration::minutes(10),
+                "final_recovery_escalated",
+                Some("final recovery (run_id=jrun-spec) escalated: conflicting requirement"),
+                Some(TaskStatus::Blocked),
+                Some(TaskDecision::RunTransition {
+                    run_id: "jrun-spec".into(),
+                }),
+            );
+
+            let facts = agent_scan(&fixture.runtime).unwrap();
+            let unmerged_details = |id: &str| -> Vec<String> {
+                facts
+                    .charges()
+                    .iter()
+                    .filter(|charge| charge.task_id == id && charge.problem == Problem::UnmergedPr)
+                    .map(|charge| charge.detail.clone())
+                    .collect()
+            };
+            assert!(
+                unmerged_details(&prose_done).is_empty(),
+                "free-text 'pull request #99' must not identify a landing PR"
+            );
+            assert!(
+                unmerged_details(&quoted_note_done).is_empty(),
+                "a quoted completion note must not identify a landing PR"
+            );
+            for (label, id) in [
+                ("untyped completion note", &old_note_done),
+                ("PullRequestDelivered", &typed_delivered),
+                ("ExternalMergeSettled", &typed_external),
+                ("landing_completed", &typed_landing),
+            ] {
+                assert_eq!(
+                    unmerged_details(id),
+                    vec!["PR #99 closed without merging".to_string()],
+                    "{label} must recognize PR #100 as the landing PR and leave only #99 unmerged"
+                );
+            }
+
+            assert!(
+                !facts.charges().iter().any(|charge| {
+                    charge.task_id == prose_escalation
+                        && charge.problem == Problem::CriteriaEscalation
+                }),
+                "quoted 'criterion'/'criteria' with Infrastructure fault must not emit CriteriaEscalation"
+            );
+            assert!(
+                facts.charges().iter().any(|charge| {
+                    charge.task_id == typed_spec && charge.problem == Problem::CriteriaEscalation
+                }),
+                "RecoveryFault::Specification must emit CriteriaEscalation without prose keywords"
+            );
+        },
+    );
+}

@@ -12,7 +12,7 @@
 // that the actions and render depend on. No direct import from app.js.
 
 import { renderRunDetailMeta } from './run-detail.js';
-import { captureWorkspaceVisit, getWorkspace, hostWriteRefusal, onWorkspaceChange, panelCanRender, describePullSettlements, makeCopyButton, el, stateCell, syncNodes, postJson, fetchJson, makeRowDisclosure, enableRovingRows, fmtDuration, formatAge, formatDateTime, elapsedDurationInfo, getWindow, setWindow, persistScopeToUrl, notifyScopeChange, DASHBOARD_WINDOWS, bindRunLink, bindTaskLink } from './common.js';
+import { captureWorkspaceVisit, getWorkspace, hostWriteRefusal, onWorkspaceChange, panelCanRender, describePullSettlements, makeCopyButton, el, stateCell, syncNodes, postJson, fetchJson, makeDisclosure, makeRowDisclosure, enableRovingRows, fmtDuration, formatAge, formatDateTime, elapsedDurationInfo, getWindow, setWindow, persistScopeToUrl, notifyScopeChange, DASHBOARD_WINDOWS, bindRunLink, bindTaskLink } from './common.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -48,6 +48,36 @@ const resumeRequestsInFlight = new Set();
 const cancelRequestsInFlight = new Set();
 // Pipeline groups the operator has opened, by group key. Groups start folded.
 const expandedRunGroups = new Set();
+// Phone entries (single runs and groups) the operator has opened in place.
+// Entries start closed, including under Running, and stay open through polls.
+const expandedPhoneEntries = new Set();
+const RUNS_PHONE_QUERY = "(max-width: 600px)";
+const PHONE_SORT_OPTIONS = [
+  { value: "when:desc", label: "Newest first" },
+  { value: "when:asc", label: "Oldest first" },
+  { value: "duration:desc", label: "Longest first" },
+  { value: "duration:asc", label: "Shortest first" },
+  { value: "state:asc", label: "State" },
+  { value: "job:asc", label: "Job" },
+  { value: "task:asc", label: "Task" },
+  { value: "run_id:asc", label: "Run ID" },
+];
+let runsPhoneMediaBound = false;
+
+function isPhoneRunsLayout() {
+  return typeof window !== "undefined"
+    && typeof window.matchMedia === "function"
+    && window.matchMedia(RUNS_PHONE_QUERY).matches;
+}
+
+function bindPhoneRunsMedia() {
+  if (runsPhoneMediaBound || typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+  runsPhoneMediaBound = true;
+  const query = window.matchMedia(RUNS_PHONE_QUERY);
+  const onChange = () => renderRuns(currentRuns());
+  if (typeof query.addEventListener === "function") query.addEventListener("change", onChange);
+  else if (typeof query.addListener === "function") query.addListener(onChange);
+}
 const replayRequestsInFlight = new Set();
 // The address owns these three filters: the query string names the state
 // (`run_state`) and the task or job id, so a reload, a copied link, Back and
@@ -1094,14 +1124,40 @@ function runsWindowControls() {
   return controls;
 }
 
-function runsToolbar() {
+function setPhoneRunSort(value) {
+  const [key, dir] = String(value || "").split(":");
+  if (!key || !(key in RUN_SORT_DEFAULT_DIR)) return;
+  runSort = { key, dir: dir === "asc" || dir === "desc" ? dir : RUN_SORT_DEFAULT_DIR[key] };
+  renderRuns(currentRuns());
+}
+
+function runsSortSelect() {
+  const select = el("select", { class: "runs-sort-select", "aria-label": "Sort runs" });
+  const current = `${runSort.key}:${runSort.dir}`;
+  const options = PHONE_SORT_OPTIONS.slice();
+  if (!options.some((opt) => opt.value === current)) {
+    const label = RUN_SORT_LABELS[runSort.key] || runSort.key;
+    options.push({ value: current, label: `${label} (${runSort.dir === "asc" ? "A–Z" : "Z–A"})` });
+  }
+  for (const opt of options) {
+    const option = el("option", { text: opt.label });
+    option.value = opt.value;
+    if (opt.value === current) option.selected = true;
+    select.appendChild(option);
+  }
+  select.addEventListener("change", () => setPhoneRunSort(select.value));
+  return select;
+}
+
+function runsToolbar(phone = false) {
   // The search field's node stays while the state and window segments are
   // rebuilt: its identity is the toolbar, and this hash ignores the typed
   // query so a keystroke does not replace the focused input.
   const toolbar = el("div", { class: "runs-toolbar" });
   toolbar.dataset.key = "runs-toolbar";
-  toolbar.dataset.hash = `runs-toolbar-${runFilter}-${getWindow()}`;
+  toolbar.dataset.hash = `runs-toolbar-${runFilter}-${getWindow()}${phone ? `-phone-${runSort.key}-${runSort.dir}` : ""}`;
   toolbar.appendChild(runFilterControls());
+  if (phone) toolbar.appendChild(runsSortSelect());
   toolbar.appendChild(runsQueryInput());
   // Running ignores the window, so its control is withdrawn rather than left inert.
   if (runFilter !== "running") toolbar.appendChild(runsWindowControls());
@@ -1583,10 +1639,301 @@ function runRow(r, attributed, body, { child = false, groupState = "", sharedTas
   return row;
 }
 
+function runStartedTimestamp(run) {
+  const ts = run.started_at || run.scheduled_at || run.created_at || run.finished_at;
+  const time = ts ? new Date(ts).getTime() : 0;
+  return Number.isFinite(time) ? time : 0;
+}
+
+function latestStartedRun(runs) {
+  return runs.reduce((best, run) => (runStartedTimestamp(run) > runStartedTimestamp(best) ? run : best));
+}
+
+function phoneEntryTask(entry) {
+  if (entry.repeatedFailure) return null;
+  if (entry.inFlight) return groupTaskRun(entry).tasks[0] || { id: entry.taskId };
+  const runs = entry.runs || [entry.run];
+  const first = runs[0];
+  const firstId = runTaskIds(first)[0];
+  if (!firstId) return null;
+  const titled = runs.flatMap((run) => (Array.isArray(run.tasks) ? run.tasks : []))
+    .find((task) => task && task.id === firstId && task.title);
+  return titled || { id: firstId };
+}
+
+function phoneEntryKey(entry) {
+  if (entry.runs) return entry.key;
+  const run = entry.run;
+  const ids = runTaskIds(run);
+  // Share the in-flight task key when a task currently has one run, so opening
+  // it survives a second pipeline run spawning on the next refresh.
+  if (runFilter === "running" && ids.length === 1) {
+    return `running:${run.workspace_id || getWorkspace() || ""}:${ids[0]}`;
+  }
+  return `run:${runIdentity(run)}`;
+}
+
+// The names an entry's open state is stored under. Under Running a task keeps
+// one name as its runs come and go. Elsewhere a plain row becomes a group, and
+// back, as runs join or leave, and the entry's key changes with it, so the
+// state follows the runs themselves.
+function phoneOpenKeys(entry) {
+  if (runFilter === "running") return [phoneEntryKey(entry)];
+  return (entry.runs || [entry.run]).map((run) => `run:${runIdentity(run)}`);
+}
+
+function phoneSafeId(key) {
+  return `run-phone-detail-${encodeURIComponent(key).replace(/%/g, "_")}`;
+}
+
+function phoneEntryTime(runs, state) {
+  const latest = runs.reduce((a, b) => (runTimestampValue(b) > runTimestampValue(a) ? b : a));
+  const ts = latest.finished_at || latest.started_at || latest.scheduled_at || latest.created_at;
+  if (state === "running") {
+    const elapsed = runs.length > 1 ? groupDurationInfo(runs) : runDurationInfo(runs[0]);
+    const formatted = fmtDuration(elapsed.durationMs);
+    if (formatted !== "-") {
+      const starts = runs
+        .filter((run) => run.state === "running" && run.started_at)
+        .map((run) => run.started_at)
+        .sort((a, b) => new Date(a).getTime() - new Date(b).getTime());
+      const startAt = starts[0] || ts;
+      return {
+        text: formatted,
+        title: startAt ? `Started ${formatDateTime(startAt)}` : "",
+        longRun: Boolean(elapsed.longRun),
+      };
+    }
+  }
+  return {
+    text: formatAge(ts),
+    title: ts ? formatDateTime(ts) : "",
+    longRun: false,
+  };
+}
+
+function phoneRunDetailItem(r, body, { omitTaskId = "", showResume = true, failureInHeader = false } = {}) {
+  const ts = r.finished_at || r.started_at || r.scheduled_at || r.created_at;
+  const workspace = r.workspace_id || getWorkspace();
+  const jobLink = bindRunLink(
+    el("a", { class: "run-phone-run-job", text: r.job_id }),
+    r.run_id,
+    { workspace },
+  );
+  const runIdBtn = makeCopyButton(r.run_id, { class: "run-id", description: "Copy run ID" });
+  const lineageNodes = [];
+  if (r.retry_source_run_id) {
+    const sourceId = r.retry_source_run_id;
+    const link = el("a", { class: "run-lineage", text: `from ${sourceId}`, title: `Open source run ${sourceId}` });
+    bindRunLink(link, sourceId, { workspace });
+    lineageNodes.push(link);
+  }
+  const resumedAsId = resumedRunIdsBySource.get(runIdentity(r));
+  if (resumedAsId) {
+    const link = el("a", { class: "run-lineage resumed-as", text: `resumed as ${resumedAsId}`, title: `Open resumed run ${resumedAsId}` });
+    bindRunLink(link, resumedAsId, { workspace });
+    lineageNodes.push(link);
+  }
+  const extraTasks = omitTaskId
+    ? runTaskIds(r).some((id) => id !== omitTaskId) ? runTaskLinks(r, { omit: omitTaskId }) : null
+    : (runTaskIds(r).length > 0 ? runTaskLinks(r) : null);
+  const actions = [];
+  if (runIsCancellable(r)) actions.push(buildCancelRunButton(r, body));
+  if (showResume && runIsResumable(r)) actions.push(buildResumeRunButton(r, body));
+  const failedAt = failureInHeader ? null : (runIsResumable(r) ? runFailedAtCell(r) : null);
+
+  return el("div", { class: "run-phone-run" }, [
+    el("div", { class: "run-phone-run-top" }, [
+      jobLink,
+      stateCell(r.state),
+    ]),
+    el("div", { class: "run-phone-run-id-row" }, [
+      runIdBtn,
+      ...lineageNodes,
+    ]),
+    el("div", { class: "run-phone-run-meta" }, [
+      el("span", { class: "run-phone-run-times" }, [
+        el("span", { class: "when", text: formatAge(ts), title: ts ? formatDateTime(ts) : "" }),
+        el("span", { class: "run-phone-sep", text: "·", "aria-hidden": "true" }),
+        runDurationCell(r),
+      ]),
+      actions.length ? el("span", { class: "run-actions" }, actions) : null,
+    ]),
+    extraTasks ? el("div", { class: "run-phone-run-tasks" }, [extraTasks]) : null,
+    failedAt,
+  ]);
+}
+
+function phoneEntryRow(entry, attributed, body, top) {
+  const runs = entry.runs || [entry.run];
+  const first = runs[0];
+  const key = phoneEntryKey(entry);
+  const openKeys = phoneOpenKeys(entry);
+  const expanded = openKeys.some((name) => expandedPhoneEntries.has(name));
+  // Runs that joined an open entry hold it open once the earlier ones leave.
+  if (expanded) openKeys.forEach((name) => expandedPhoneEntries.add(name));
+  const state = entry.runs ? runGroupState(runs) : first.state;
+  const failed = runs.filter(runIsResumable);
+  const failure = entry.runs
+    ? (entry.repeatedFailure ? { run: runs[0] } : groupFailure(entry, failed, top))
+    : (runIsResumable(first) ? { run: first } : null);
+  const task = phoneEntryTask(entry);
+  const leadRun = entry.runs
+    ? ((failure && failure.run && !entry.inFlight) ? failure.run : latestStartedRun(runs))
+    : first;
+  const titleText = task && task.title
+    ? task.title
+    : (task && task.id ? task.id : (leadRun.job_id || first.run_id));
+  const timeInfo = phoneEntryTime(runs, state);
+  const quickResumeRun = failure && failure.run && runIsResumable(failure.run)
+    ? failure.run
+    : (failed[0] || null);
+
+  const metaParts = [];
+  const pushMeta = (node) => {
+    if (!node) return;
+    if (metaParts.length > 0) metaParts.push(el("span", { class: "run-phone-sep", text: "·", "aria-hidden": "true" }));
+    metaParts.push(node);
+  };
+  if (task && task.id && task.title) {
+    pushMeta(el("span", { class: "run-phone-task-id", text: task.id }));
+  }
+  if (task) {
+    const shortStep = pipelineShortName(leadRun.job_id) || leadRun.job_id;
+    const stepLabel = runs.length > 1 ? `${shortStep} +${runs.length - 1}` : shortStep;
+    pushMeta(el("span", { class: "run-phone-step", text: stepLabel }));
+  } else if (runs.length > 1) {
+    pushMeta(el("span", { class: "run-phone-step", text: `+${runs.length - 1}` }));
+  }
+  const failedStepId = runFilter === "failed" && failure
+    ? (failure.run ? (runFailure(failure.run)?.stepId || "") : (failure.cause?.step || ""))
+    : "";
+  // Under Failed, omit the redundant "failed" word when the failing step is
+  // shown (keeping timeout/interrupted visible so operators see why it stopped).
+  const showStateWord = state !== "running" && !(runFilter === "failed" && state === "failed" && failedStepId);
+  if (showStateWord) {
+    const stateNode = el("span", { class: "run-phone-state-word", text: state });
+    stateNode.dataset.state = state;
+    pushMeta(stateNode);
+  }
+  if (failedStepId) {
+    pushMeta(el("span", { class: "run-phone-failed-step", text: failedStepId }));
+  }
+  if (attributed) {
+    const wsName = first.workspace_name || first.workspace_id;
+    if (wsName) pushMeta(el("span", { class: "run-phone-workspace", text: wsName }));
+  }
+
+  const detailId = phoneSafeId(key);
+  const metaId = `${detailId}-meta`;
+  const dot = el("span", { class: "run-phone-dot" },
+    !showStateWord ? [el("span", { class: "visually-hidden", text: `${state} ` })] : []);
+  dot.dataset.state = state;
+  if (showStateWord) dot.setAttribute("aria-hidden", "true");
+
+  const toggle = el("button", { class: "run-phone-toggle" }, [
+    dot,
+    el("span", { class: "run-phone-title", text: titleText }),
+  ]);
+  const describedBy = [];
+  const timeNode = el("span", { class: "run-phone-time", text: timeInfo.text, title: timeInfo.title }, [
+    timeInfo.longRun ? el("span", { class: "long-run-flag", text: "!", title: "Long run" }) : null,
+  ]);
+  timeNode.id = `${detailId}-time`;
+  describedBy.push(timeNode.id);
+
+  let metaNode = null;
+  if (metaParts.length > 0) {
+    metaNode = el("span", { class: "run-phone-meta" }, metaParts);
+    metaNode.id = metaId;
+    describedBy.push(metaId);
+  }
+  if (describedBy.length > 0) toggle.setAttribute("aria-describedby", describedBy.join(" "));
+
+  const headChildren = [toggle, timeNode, metaNode];
+  if (quickResumeRun) {
+    headChildren.push(el("span", { class: "run-phone-quick-action" }, [buildResumeRunButton(quickResumeRun, body)]));
+  }
+  const head = el("div", {
+    class: `run-phone-head${quickResumeRun ? " has-action" : ""}${metaNode ? "" : " no-meta"}`,
+  }, headChildren);
+
+  const detail = el("div", { class: "run-phone-detail", id: detailId });
+  detail.hidden = !expanded;
+  if (expanded) {
+    if (task && task.id) {
+      const taskLink = el("a", { class: "run-phone-task-link" }, [
+        el("span", { class: "run-task-id", text: task.id }),
+        task.title ? el("span", { class: "run-phone-task-full-title", text: task.title }) : null,
+      ]);
+      bindTaskLink(taskLink, task.id, { workspace: first.workspace_id || getWorkspace() });
+      detail.appendChild(el("div", { class: "run-phone-detail-task" }, [taskLink]));
+    }
+    if (entry.repeatedFailure && runs.length > 1) {
+      const oldest = runs[runs.length - 1];
+      const latest = runs[0];
+      const firstAt = oldest.finished_at || oldest.started_at || oldest.scheduled_at || oldest.created_at;
+      const lastAt = latest.finished_at || latest.started_at || latest.scheduled_at || latest.created_at;
+      detail.appendChild(el("div", {
+        class: "run-failure-range",
+        text: `${runs.length} identical failures · ${formatDateTime(firstAt)} – ${formatDateTime(lastAt)}`,
+      }));
+    }
+    if (failure && failure.cause && !failure.run) {
+      detail.appendChild(rootCauseFailedAtCell(failure.cause));
+    }
+    const omitTaskId = task && task.id ? task.id : "";
+    for (const r of runs) {
+      // A single failed run keeps Resume on its header; multi-run groups show
+      // each run's own Resume button inside so every run is actionable.
+      const showResume = runs.length > 1 || r !== quickResumeRun;
+      detail.appendChild(phoneRunDetailItem(r, body, { omitTaskId, showResume }));
+    }
+  }
+
+  const wrapper = el("div", {
+    class: `run-phone-entry${expanded ? " is-open" : ""}`,
+  }, [head, detail]);
+  wrapper.dataset.key = `phone-entry-${key}`;
+  wrapper.dataset.rovingRow = "";
+  toggle.dataset.rowFocus = "";
+  makeDisclosure(head, toggle, {
+    expanded,
+    controls: detailId,
+    onToggle: () => {
+      openKeys.forEach((name) => {
+        if (expanded) expandedPhoneEntries.delete(name);
+        else expandedPhoneEntries.add(name);
+      });
+      renderRuns(currentRuns());
+    },
+  });
+
+  const runSigs = runs.map((r) => {
+    const id = runIdentity(r);
+    const { durationMs, isLive } = runDurationInfo(r);
+    const friction = runFriction(r);
+    const ts = r.finished_at || r.started_at || r.scheduled_at || r.created_at;
+    return [
+      id, ts, formatAge(ts), r.state, fmtDuration(durationMs), isLive ? "1" : "0",
+      friction.longRun ? "1" : "0", r.retry_source_run_id || "",
+      resumedRunIdsBySource.get(id) || "",
+      cancelRequestsInFlight.has(id) ? "1" : "0",
+      resumeRequestsInFlight.has(id) ? "1" : "0",
+      replayRequestsInFlight.has(id) ? "1" : "0",
+      runFailureHash(r), JSON.stringify(r.tasks), JSON.stringify(r.task_ids),
+    ].join(":");
+  }).join("|");
+  wrapper.dataset.hash = `phone-${key}-${expanded}-${attributed}-${runFilter}-${timeInfo.text}-${timeInfo.longRun}-${runSigs}`;
+  return wrapper;
+}
+
 export function renderRuns(runs) {
   if (!panelCanRender("runs-body")) return;
+  bindPhoneRunsMedia();
   const body = $("runs-body");
   enableRovingRows(body);
+  const phone = isPhoneRunsLayout();
   const frag = document.createDocumentFragment();
   const unavailable = hasCtx("getRunSourcesUnavailable") ? _runsCtx.getRunSourcesUnavailable() : [];
   const meta = hasCtx("getRunsMeta") ? _runsCtx.getRunsMeta() : null;
@@ -1601,7 +1948,7 @@ export function renderRuns(runs) {
       : runFilter === "running" ? formatInFlightCount(top, meta)
         : formatRunCount(top.length, (runs || []).length, meta);
   }
-  frag.appendChild(runsToolbar());
+  frag.appendChild(runsToolbar(phone));
   const replica = hasCtx("getHistoryWorkspace") ? _runsCtx.getHistoryWorkspace() : "";
   if (replica) frag.appendChild(el("div", { class: "runs-scope-note", text: `Replica workspace: ${replica}` }));
   const scopeNote = runsScopeNote();
@@ -1623,7 +1970,7 @@ export function renderRuns(runs) {
   const unavailableNode = unavailableSourcesNode(unavailable);
   if (unavailableNode) frag.appendChild(unavailableNode);
   const limitNote = loading ? null : runsLimitNote(meta);
-  if (limitNote) frag.appendChild(limitNote);
+  if (limitNote && !phone) frag.appendChild(limitNote);
   if (loading) {
     frag.appendChild(runsLoadingSkeleton());
     syncNodes(body, Array.from(frag.children));
@@ -1634,6 +1981,15 @@ export function renderRuns(runs) {
       el("div", { class: "icon", text: "✧" }),
       el("div", { class: "text", text: runsEmptyText() }),
     ]));
+    syncNodes(body, Array.from(frag.children));
+    return;
+  }
+  if (phone) {
+    for (const entry of groupRunsForDisplay(top)) {
+      frag.appendChild(phoneEntryRow(entry, attributed, body, top));
+    }
+    if (limitNote) frag.appendChild(limitNote);
+    if (top.some((run) => runFriction(run).unavailable)) frag.appendChild(frictionUnavailableNode());
     syncNodes(body, Array.from(frag.children));
     return;
   }

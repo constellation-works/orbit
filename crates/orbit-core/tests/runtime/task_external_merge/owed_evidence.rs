@@ -8,11 +8,15 @@
 //! made fails, a retry settles that same merge with the check evidence the
 //! landing recorded, and never merges again.
 
+use orbit_core::app::task::{
+    MERGE_SETTLEMENT_REFUSED_EVENT, MergeSettlementRefusal, MergeSettlementRefusalCode,
+};
 use orbit_core::runtime::task_pr_forge::BaseCiRun;
-use orbit_types::task::TaskHistoryEntry;
+use orbit_types::task::{RecordedFinalRecovery, TaskHistoryEntry};
 use orbit_types::workflow::handoff::TaskHandoff;
 use orbit_types::workflow::{
-    UNMET_CRITERIA_HELD_EVENT, UNMET_CRITERIA_MET_BY_PIPELINE_EVENT, UnmetCriteriaReport,
+    FailureActivityCheckpoint, FailureHandoffDecision, RecoveryFault, UNMET_CRITERIA_HELD_EVENT,
+    UNMET_CRITERIA_MET_BY_PIPELINE_EVENT, UnmetCriteriaReport,
 };
 
 use super::*;
@@ -40,6 +44,7 @@ crate::scenario_table!(
     a_retry_settles_a_native_merge_whose_first_settlement_read_failed,
     inconclusive_required_checks_do_not_prove_a_native_merge,
     an_older_report_owing_base_ci_answers_scope_missing_with_the_runs_found,
+    a_preserved_backlog_task_keeps_scope_missing_after_the_sweep_records_its_hold,
     the_owner_refuses_a_claimed_handoff_whose_base_ci_proof_is_faulty
 );
 
@@ -108,6 +113,151 @@ fn an_older_report_owing_base_ci_answers_scope_missing_with_the_runs_found() {
         task::approve_task(&fx.runtime, &task, None, None).expect("the named command accepts it");
         fx.assert_done(&task, "approved");
     }
+}
+
+/// A preserved-delivery `backlog` task with an older `base_ci` report still
+/// answers `scope_missing` with the merge commit's base CI runs after the
+/// owner sweep has recorded its `unmet_criteria_held` refusal, while the sweep
+/// still records that refusal once without reading base CI and skips redundant
+/// forge reads on subsequent sweeps.
+fn a_preserved_backlog_task_keeps_scope_missing_after_the_sweep_records_its_hold() {
+    let fx = Fixture::new();
+    let number = 733;
+    let task = fx.add_task("Backlog owed to base CI", TaskStatus::Backlog, &[number]);
+    let run_id = auto_landing::delivery_run(&fx, &task, "done", JobRunState::Failed, None);
+    let stored = task::get_task(fx.runtime.stored(), &task).unwrap();
+    let mut state = PipelineState::new(
+        run_id.clone(),
+        "task_pr_pipeline".into(),
+        json!({"task_ids": [task], "completion": "done"}),
+    );
+    state.failure_activity_checkpoint = Some(FailureActivityCheckpoint {
+        activity_name: "pr_failure_handoff".into(),
+        failed_step_id: "review".into(),
+        output: json!({
+            "decision": FailureHandoffDecision::BlockedFailurePr.as_str(),
+            "pr_number": number.to_string(),
+            "branch": format!("orbit/{task}-47642870"),
+            "head_sha": LAND_HEAD,
+            "task_spec_digest": stored.spec_digest(),
+        }),
+    });
+    orbit_core::app::run::write_run_state(fx.runtime.stored(), &run_id, &state).unwrap();
+    EngineHost::new(&fx.runtime)
+        .apply_task_automation_update(
+            &task,
+            TaskAutomationUpdate {
+                job_run_id: Some(run_id.clone()),
+                append_history: vec![
+                    TaskHistoryEntry::new(Utc::now(), "system", "final_recovery").with_decision(
+                        Some(TaskDecision::FinalRecovery {
+                            run_id: run_id.clone(),
+                            decision: "requeue".into(),
+                            outcome: RecordedFinalRecovery::Requeued,
+                            fault: RecoveryFault::Unknown,
+                            fault_evidence: String::new(),
+                            fault_judged_by: None,
+                        }),
+                    ),
+                ],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    fx.merge(number, &task, BOT, &fx.base.clone());
+    fx.report_unmet_criteria(
+        &task,
+        &json!({
+            "run_id": "jrun-impl",
+            "criteria": [{
+                "criterion": 3,
+                "status": "partial",
+                "reason": "the Linux suite",
+                "owed_to": "base_ci",
+            }],
+        })
+        .to_string(),
+    );
+    fx.forge.0.lock().unwrap().base_ci = vec![
+        base_ci_run("CI", 41, "success"),
+        base_ci_run("macOS", 42, "success"),
+    ];
+
+    let refusals = || -> Vec<MergeSettlementRefusal> {
+        task::get_task_history(fx.runtime.stored(), &task)
+            .unwrap()
+            .into_iter()
+            .filter(|entry| entry.event == MERGE_SETTLEMENT_REFUSED_EVENT)
+            .map(|entry| {
+                serde_json::from_str::<MergeSettlementRefusal>(entry.note.as_deref().unwrap())
+                    .unwrap()
+            })
+            .collect()
+    };
+    let assert_scope_missing = |error: &str, case: &str| {
+        has_all(
+            error,
+            &[
+                "criterion 3 partial",
+                "stays backlog",
+                "scope_missing: the report owes criterion 3 to base_ci",
+                &format!("Base CI on {MERGE_COMMIT}: CI success (run 41 attempt 1, push)"),
+                "macOS success (run 42 attempt 1, push)",
+                "follow the steps above; approval applies only to a review task",
+            ],
+            case,
+        );
+    };
+
+    // Before any sweep: operator settlement answers scope_missing with base CI runs.
+    let before = fx.settle_err(&task, "before sweep");
+    assert_scope_missing(&before, "before sweep");
+    assert_eq!(
+        fx.forge.0.lock().unwrap().base_ci_reads,
+        vec![(MERGE_COMMIT.to_string(), fx.base.clone())]
+    );
+    assert!(
+        refusals().is_empty(),
+        "operator route records no sweep refusal"
+    );
+    fx.assert_status(&task, TaskStatus::Backlog, "held before sweep");
+
+    // First sweep: records one unmet_criteria_held refusal without reading base CI.
+    assert!(fx.settle_all().is_empty());
+    assert_eq!(fx.forge.merged_list_reads(), 1);
+    assert_eq!(fx.forge.0.lock().unwrap().base_ci_reads.len(), 1);
+    let recorded = refusals();
+    assert_eq!(recorded.len(), 1, "{recorded:?}");
+    assert_eq!(
+        recorded[0].code,
+        MergeSettlementRefusalCode::UnmetCriteriaHeld
+    );
+    assert_eq!(recorded[0].pull_request, number);
+    assert_eq!(recorded[0].head_sha, LAND_HEAD);
+    assert_eq!(recorded[0].merge_commit.as_deref(), Some(MERGE_COMMIT));
+    assert!(
+        recorded[0].reason.contains("criterion 3 partial"),
+        "{recorded:?}"
+    );
+
+    // Second sweep: skips redundant forge reads and adds no duplicate refusal.
+    assert!(fx.settle_all().is_empty());
+    assert_eq!(fx.forge.merged_list_reads(), 1);
+    assert_eq!(fx.forge.0.lock().unwrap().base_ci_reads.len(), 1);
+    assert_eq!(refusals().len(), 1);
+
+    // After sweep: operator settlement still answers scope_missing with base CI runs.
+    let after = fx.settle_err(&task, "after sweep");
+    assert_scope_missing(&after, "after sweep");
+    assert_eq!(
+        fx.forge.0.lock().unwrap().base_ci_reads,
+        vec![
+            (MERGE_COMMIT.to_string(), fx.base.clone()),
+            (MERGE_COMMIT.to_string(), fx.base.clone()),
+        ]
+    );
+    fx.assert_status(&task, TaskStatus::Backlog, "held after sweep");
+    assert!(met_entries(&fx, &task).is_empty());
 }
 
 fn the_owner_refuses_a_claimed_handoff_whose_base_ci_proof_is_faulty() {

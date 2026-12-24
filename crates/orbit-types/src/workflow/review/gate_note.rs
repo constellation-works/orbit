@@ -9,14 +9,14 @@
 //! separator, so rows already stored still parse. The history record stays a
 //! note string.
 //!
-//! Failed reviewer-fix validation additionally records a versioned JSON note;
-//! its display comment is read only for historical comment-only records.
+//! Failed reviewer-fix validation additionally records a versioned JSON note
+//! on [`REVIEW_FIX_VALIDATION_FAILED_EVENT`].
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-use crate::task::{self, TaskComment, TaskHistoryEntry};
+use crate::task::{TaskComment, TaskHistoryEntry};
 
 /// History event published atomically with a failed reviewer-fix escalation.
 pub const REVIEW_FIX_VALIDATION_FAILED_EVENT: &str = "review_fix_validation_failed";
@@ -233,13 +233,12 @@ impl ReviewGateHistoryNote {
 
 /// Failure timestamps for the task-facts boundary's nearest-earlier-review policy.
 ///
-/// Typed history takes precedence over its paired display comment. Legacy
-/// comments carry no required provenance, so this projection deliberately keeps
-/// only the timestamp needed for scoring, rather than inventing missing fields.
+/// Only typed [`REVIEW_FIX_VALIDATION_FAILED_EVENT`] history entries count;
+/// display comments and quoted escalation prose have no effect.
 #[must_use]
 pub fn review_fix_validation_failure_times(
     history: &[TaskHistoryEntry],
-    comments: &[TaskComment],
+    _comments: &[TaskComment],
 ) -> Vec<DateTime<Utc>> {
     let recorded: BTreeSet<_> = history
         .iter()
@@ -249,24 +248,8 @@ pub fn review_fix_validation_failure_times(
         })
         .collect();
     let mut failures: Vec<_> = recorded.iter().map(|(at, _)| *at).collect();
-    failures.extend(
-        comments
-            .iter()
-            .filter(|comment| !recorded.contains(&(comment.at, comment.by.as_str())))
-            .filter(|comment| legacy_review_fix_validation_failure(comment))
-            .map(|comment| comment.at),
-    );
     failures.sort();
     failures
-}
-
-/// Sole compatibility decoder of the historical escalation prose.
-// compat-until: 2026-12-13 (29594ba26029)
-fn legacy_review_fix_validation_failure(comment: &TaskComment) -> bool {
-    comment.message.contains("## Review gate escalation")
-        && comment.message.contains("Verdict: `reject`")
-        // A settlement can quote escalation prose; settlement always wins.
-        && task::recorded_review_settlements(&[], std::slice::from_ref(comment)).is_empty()
 }
 
 fn is_bare_key(key: &str) -> bool {

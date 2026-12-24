@@ -280,5 +280,4 @@ CLI, agents, automation and uncertain authors, alongside human writes and
 relays. The raw rows preserve the actor, write surface and caller when Orbit
 recorded them. A paired comment's zero-based `related_event` index points to
 the action in the same `raw_events` array. A shared operation ID can link the
-records. Orbit can also link a generated requeue comment to its action when
-one pair shares the same task, writer and exact reason within five seconds.
+records. Records without an operation ID stay unlinked.

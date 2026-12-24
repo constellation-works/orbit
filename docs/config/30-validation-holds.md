@@ -58,6 +58,7 @@ An `--auto-fix` drain pass (or dashboard **Fix PR**) hands a `review` task held 
 | `delivery_task_not_promotable` | The task's current status refuses promotion. |
 | `delivery_landing_conflict` | Owner landing requires a conflict repair with fresh validation and a new handoff. |
 | `delivery_completion_conflict` | [Details](#delivery_completion_conflict) |
+| `delivery_completion_held` | [Details](#delivery_completion_held) |
 | `delivery_merge_in_progress` | [Details](#delivery_merge_in_progress) |
 | `delivery_merge_quota_unsent` | [Details](#delivery_merge_quota_unsent) |
 | `base_chase_exhausted` | [Details](#base_chase_exhausted) |
@@ -96,6 +97,12 @@ If check recovery was unsuccessful and the no-edit rerun is not spent, configure
 ### `delivery_completion_conflict`
 
 Completion found the pull request's branch in merge conflict and no authorized repair is admitted (the run has no recovery checkpoint, or its one conflict refresh already ran). The task stays in review. Repair the conflict or rebase the branch onto its base, then start a new delivery attempt.
+
+### `delivery_completion_held`
+
+An owner landing under `workflow.distributed_completion = "done"` matched a `[[completion.hold]]` rule against the accepted candidate's diff or task before merging or landing anything. Orbit records the `completion_held` history entry, system comment and non-repairable landing stop, leaves the pull request open and unmerged (or the local branch unlanded) and the task in `review`, and ends the landing run `held` rather than `failed`.
+
+Review the held candidate, then merge the pull request or land the local candidate. The handed-off claim is still open, so the task cannot be approved (`--approve` and the dashboard refuse it). After a merge, run `orbit task settle-merged <task-id>` on the owner. For a local candidate, or if that refuses, run `orbit task recover-claim <claim-id> --phase handed_off --status done --reason <reason> --request <key>`; the claim ID is in the task's `pulled_by` history entry. Recovery to `done` does not check that anything merged, so merge or land first. Retrying the landing re-evaluates `completion.hold` and holds again until the candidate or rules change. This hold is not handed back by `--auto-fix` and the held run is not resumed.
 
 ### `delivery_merge_in_progress`
 
@@ -151,7 +158,7 @@ In `review`, `orbit job resume` reads the forge again and continues completion f
 
 For a parked task in `blocked`, a requeue is refused while the run is held: its block decision offers no requeue and names `orbit job resume <run>`, which reads the forge again and readmits the task on the same candidate; discarding stays an explicit `--discard-candidate` choice.
 
-The owner's landing also holds this way when GitHub rate-limits its failed-check job or log reads past its bounded waits or its deadline (the reason names the reset), or when a pre-write transient forge-observation failure exhausts its three landing passes, or when the [last base read before a merge](../runbooks/RB-39-owner-landing.md#last-base-read-before-a-merge) is lost to the forge. Pull-request holds whose attempt stop and typed `waiting_gate` (`job_logs_unavailable` or `forge_observation_unavailable`) are recorded are retried automatically by the owner sweep within its retry budget, or an operator can use **Retry landing** / `orbit task retry-handoff` ([landing a handoff](../runbooks/RB-39-owner-landing.md#let-the-owner-land-follower-deliveries)).
+The owner's landing also holds this way when GitHub rate-limits its failed-check job or log reads past its bounded waits or its deadline (the reason names the reset), when a pre-write transient forge-observation failure exhausts its three landing passes, or when a verdict read (pull request status, pending check runs, required-check evidence, required-check policy, base-refresh or post-update current-gates checks, merge-method capabilities, or the [last base read before a merge](../runbooks/RB-39-owner-landing.md#last-base-read-before-a-merge)) is lost to transport after an answered check rerun or branch update with no open merge intent (holding at once without another in-run pass; a rerun or branch update whose own request failed with an unknown outcome keeps its stop without a waiting gate, except for a lost last base read, which holds this way too). Pull-request holds whose attempt stop and typed `waiting_gate` (`job_logs_unavailable` or `forge_observation_unavailable`) are recorded are retried automatically by the owner sweep within its retry budget, or an operator can use **Retry landing** / `orbit task retry-handoff` ([landing a handoff](../runbooks/RB-39-owner-landing.md#let-the-owner-land-follower-deliveries)).
 
 If the task store stays locked while that stop is written, no stop or waiting gate is recorded, so the sweep cannot re-observe the forge. The dispatched attempt remains open until its job is terminal; the owner's landing outbox then opens the next attempt without the waiting-gate probe or retry backoff, and an operator can use **Retry landing** / `orbit task retry-handoff` to retry sooner.
 

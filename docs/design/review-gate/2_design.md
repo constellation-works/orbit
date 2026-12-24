@@ -1389,10 +1389,10 @@ Substantive failures block with `review_gate_escalation`. When `review_validate`
 fails, that same task update also appends `review_fix_validation_failed` [ORB-24353]: its
 JSON note is a version-1 `RecordedReviewFixValidationFailure` containing the run,
 optional admitted attempt and preserved candidate commit. Existing status notes
-and escalation comments are unchanged. For failed-fix scoring, agents read the
-typed event once, suppress its paired comment by timestamp and author, and decode older
-comment-only failures through one compatibility reader. Settlement comments
-retain precedence when their findings quote escalation text. Failure attribution
+and escalation comments are unchanged. For failed-fix scoring, agents read only
+the typed `review_fix_validation_failed` history event; the expired comment-only
+compatibility decoder (`compat-until: 2026-12-13`) has been removed [ORB-40898],
+so display comments and quoted escalation text have no effect. Failure attribution
 still uses the nearest earlier settled review; the recorded attempt is provenance
 and does not change that policy.
 
