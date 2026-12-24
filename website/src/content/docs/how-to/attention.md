@@ -119,8 +119,11 @@ machine ID.
 
 Different options combine with AND; repeated values of one option combine with
 OR. In JSON output, each item carries an `awaits` field with one of `operator`,
-`agent` or `held`. On a federated read, an item from a host that predates the
-field omits `awaits` and counts as `operator`.
+`agent` or `held`. A host that predates the field omits `awaits`; on a
+fanned-out federated read (such as `orbit attention --all --json`), Orbit
+counts those items as `operator` and emits `"awaits": "operator"` in the merged
+JSON output. A direct or single-host pass-through read of an older host omits
+`awaits`, which readers treat as `operator`.
 
 ```bash
 orbit attention --all --severity high --kind run_failed --kind run_stuck
