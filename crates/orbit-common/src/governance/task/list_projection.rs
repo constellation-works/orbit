@@ -30,7 +30,6 @@ pub const MINIMAL_TASK_FIELDS: &[&str] = &[
     "not_before",
     "created_at",
     "updated_at",
-    "workspace",
 ];
 
 /// Keeps only `fields` of `map`, in `fields` order; absent fields are skipped.

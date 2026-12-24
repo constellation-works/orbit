@@ -3740,15 +3740,41 @@ fn mcp_task_list_fields_projects_each_task_to_an_object_of_just_those_fields() {
         );
     }
     let cli = stdout_json(&workspace.tool_ok("orbit.task.list", json!({})));
+    let expected_keys = BTreeSet::from([
+        "id".to_string(),
+        "title".to_string(),
+        "status".to_string(),
+        "priority".to_string(),
+        "type".to_string(),
+        "dependencies".to_string(),
+        "resolved_dependencies".to_string(),
+        "implemented_by".to_string(),
+        "not_before".to_string(),
+        "created_at".to_string(),
+        "updated_at".to_string(),
+    ]);
+    let declared_keys = orbit_common::governance::task::MINIMAL_TASK_FIELDS
+        .iter()
+        .map(|field| (*field).to_string())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(
+        declared_keys, expected_keys,
+        "MINIMAL_TASK_FIELDS must name exactly the shipped default row keys"
+    );
     let keys = |listed: &Value| {
         listed["tasks"][0]
             .as_object()
-            .map(|row| row.keys().cloned().collect::<Vec<_>>())
+            .map(|row| row.keys().cloned().collect::<BTreeSet<_>>())
     };
     assert_eq!(
         keys(&compact),
+        Some(expected_keys.clone()),
+        "MCP default row keys must match MINIMAL_TASK_FIELDS: {compact}"
+    );
+    assert_eq!(
         keys(&cli),
-        "MCP and CLI default rows must match: {compact} vs {cli}"
+        Some(expected_keys),
+        "CLI default row keys must match MINIMAL_TASK_FIELDS: {cli}"
     );
     // Long-text fields stay available on request.
     let requested = client.call_tool_ok(
