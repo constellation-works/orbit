@@ -13,7 +13,7 @@ entry doc. Stages run idea, designing, building, shipped, with parked for work o
 Live task progress is in Orbit; this board records what the feature lead last set.
 The last table lists every design by its permanent id.
 
-### Building (15)
+### Building (16)
 
 | Feature | Next | Lead |
 | --- | --- | --- |
@@ -31,9 +31,10 @@ The last table lists every design by its permanent id.
 | [Resident Orchestrator](./resident-orchestrator/1_overview.md) | Re-file slice 10 pilot (ORB-21251 archived) once mandate, authority grant & manager are ready | claude |
 | [Routines](./routines/1_overview.md) | Scheduler pass slices 2 to 4 [ORB-40365]: measure passes on a release with slice 1, then build the forecast run and the index change. | claude |
 | [Script Steps](./script-steps/1_overview.md) | File the explicit script_grant raise surface for orbit-office proposals (phase 4 part; unfiled) | claude |
+| [Task Pilot](./task-pilot/1_overview.md) | Run the pilot fixture baseline, then file instruction-core steps 2–5 [ORB-33786] | orbit |
 | [SQLite task store](./task-store-sqlite/1_overview.md) | ORB-28173: resolve access, confirmation and restore gaps; verify managed access | codex |
 
-### Shipped (46)
+### Shipped (45)
 
 | Feature | Next | Lead |
 | --- | --- | --- |
@@ -76,7 +77,6 @@ The last table lists every design by its permanent id.
 | [State Compatibility](./state-compatibility/1_overview.md) | — | claude |
 | [Task Artifacts](./task-artifacts/1_overview.md) | — | codex |
 | [Task Migration](./task-migration/1_overview.md) | — | claude |
-| [Task Pilot](./task-pilot/1_overview.md) | Build the instruction-core design, starting with its fixture suite and runner [ORB-33786] | orbit |
 | [Task Publication](./task-publication/1_overview.md) | Shim retirement waits on a fleet inventory [ORB-31851] | codex |
 | [Terminal Interface](./terminal-interface/1_overview.md) | — | claude |
 | [Usage Pressure](./usage-pressure/1_overview.md) | — | claude |
@@ -182,7 +182,7 @@ The last table lists every design by its permanent id.
 | DS-59 | [Fleet Notices](./fleet-notices/1_overview.md) | Shipped |
 | DS-60 | [Crew Memory](./_archived/crew-memory/1_overview.md) | Archived |
 | DS-61 | [Model Ranking](./model-ranking/1_overview.md) | Building |
-| DS-62 | [Task Pilot](./task-pilot/1_overview.md) | Shipped |
+| DS-62 | [Task Pilot](./task-pilot/1_overview.md) | Building |
 | DS-63 | [Context Index](./_archived/context-index/1_overview.md) | Archived |
 | DS-64 | [Eval Harness](./_archived/eval-harness/1_overview.md) | Archived |
 | DS-65 | [Standing Drain](./standing-drain/1_overview.md) | Shipped |

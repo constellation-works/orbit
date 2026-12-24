@@ -1,7 +1,7 @@
 ---
 type: design
 summary: "Spec: the task-pilot instruction reduced to its core — what the pilot judges stays in prose under a byte budget; machine-checkable rules move to prepare and apply, mode rules load on demand, cases become fixtures, and a rule is removed when no pilot crew's fixture needs it"
-last_validated: 2026-12-07
+last_validated: 2026-12-24
 title: Spec — Pilot instruction core
 owner: claude
 status: Accepted
@@ -27,7 +27,7 @@ result. Automation already proposes pilot fixes. What has been missing is the te
 and the removal ([The standing loop](#the-standing-loop)).
 
 **Status.** The operator approved this design on 2026-12-07 ([ORB-33786]). The fixture suite
-and runner are implemented. The live baseline and later delivery steps are pending.
+and runner are implemented ([ORB-33848]). The live baseline and later delivery steps are pending.
 Every number is measured at `48960ebe0a` (agent-main,
 2026-12-07) unless marked as an estimate.
 
@@ -148,17 +148,17 @@ to the pilot once with a one-line `validation_errors` message.
 | Apply adds `no-diff-expected` | `no_diff.rs:136-157` | Nothing |
 | Corpus mapping: do not rediscover or warn | Drops the warning: `corpus_mapping.rs:105-128` | Conditional section, 4 lines |
 | Comment-hygiene batch selectors, order, caps | Rejects: `comment_hygiene/apply.rs:12-152`; stamps the hold itself: `:157-222` | Batch section, `ready` case only |
-| Operator-tool mention left out holds as `invoke` | Fail-safe: `admission/backlog.rs:796-822` | One table row |
+| Operator-tool mention left out holds as `invoke` | Fail-safe: `admission/backlog/handoff.rs` | One table row |
 | `required_os` token list, cfg-gate and guide-gate evidence | Rejects: `assessment/host_requirements.rs:171-260`, `cfg_gate.rs:44-115`, `guide_gate.rs:44-130` | One table row; the error names the token list |
-| `required_machine` names the owner; an owner-host criterion needs an entry | Rejects: `host_requirements.rs:325-452` | One table row |
+| `required_machine` names the owner; an owner-host criterion needs an entry | Rejects: `assessment/host_requirements.rs` | One table row |
 | `post_deploy` shape; not also in `required_os` or `required_machine` | Rejects: `post_deploy.rs:94-161` | One table row |
 | `contract_conflicts`, `start_prerequisites`, `adr_conflicts` and warning shapes; no `holds_promotion` on a conflict | Rejects: `assessment/recommendations.rs:146-266` | Nothing beyond the schema |
 | Rejected or archived named step | Apply attaches the conflict: `named_step.rs:93-135` | One line: such a task is never a `blocked_by` |
 | Never the task's own id in `blocked_by` | Dropped: `blockers.rs:213-262` | Nothing |
-| `unassessed` needs `evidence_gaps` | Rejects: `recommendations.rs:134` | Kept, it is the judgment itself |
+| `unassessed` needs `evidence_gaps` | Rejects: `assessment/recommendations.rs` | Kept, it is the judgment itself |
 | Re-check: one verdict per holding finding | Rejects: `recheck.rs:481-559` | Conditional section |
 | Notes: four at most, 1 KiB each | Drops the note: `note.rs:36-110` | Nothing |
-| False artifact and browser-tool warnings; multi-host manual QA | Dropped or added: `validation_tools.rs` (`drop_false_artifact_warnings`), `ui_qa.rs:23-40`, `:135-184` | Lane-table rows |
+| False artifact and browser-tool warnings; multi-host manual QA | Dropped or added: `validation_tool/sign_off.rs` (`drop_false_artifact_warnings`), `ui_qa.rs:23-40`, `:135-184` | Lane-table rows |
 
 One rule exists only in code and should gain a line: an assessed tier with `high` confidence and
 non-empty `evidence_gaps` is rejected (`recommendations.rs:140`). The prose implies it and the
@@ -172,7 +172,7 @@ deterministically, the pilot classifies it, and a mention left unclassified hold
 | Rule | Origin | Today | Proposed |
 |---|---|---|---|
 | Sandboxed Git metadata writes | ORB-32231 | The pilot classifies the instruction, and apply turns its typed finding into a host-operation hold. A change to the fingerprinted rule requires reassessment. | Prepare lists each Git-write instruction it finds in the description and criteria (`git rebase`, `reset`, `checkout --`, `clean`, `worktree add` or `remove`) as a candidate. The pilot classifies it `directs` (the implementer must write the task checkout's metadata) or `subject` (the change is about that code, or it runs in a disposable repository). `directs`, or no answer, holds |
-| Stable-tier breaking change needs sign-off (22 lines) | ORB-31403 | Prose only; no deterministic check | Prepare reports the `stable-tier-breaking` tag and the ids of operator-authored comments. The pilot answers whether one of them approves this change, or why the change is not breaking. No answer holds. A breaking change declared only in the description stays the pilot's to raise |
+| Stable-tier breaking change needs sign-off (22 lines) | ORB-31403 | Tagged `stable-tier-breaking` tasks now receive a deterministic admission hold (`PilotAdmissionHold::StableTierBreaking`, [ORB-39475]); untagged prose-only declarations stay pilot-judged | Prepare reports the `stable-tier-breaking` tag and the ids of operator-authored comments. The pilot answers whether one of them approves this change, or why the change is not breaking. No answer holds. A breaking change declared only in the description stays the pilot's to raise |
 | Comment-hygiene `empty` and `hold` batches (12 lines) | ORB-26787 | Pilot must return exactly what the host already decided, or be rejected | The host settles both without a model verdict. The pilot sees only `ready` |
 | `recommended_crew` (8 lines, 1 schema field) | ORB-24698 | Never selects a crew; shown in the comment summary only (`crates/orbit-types/src/task/pilot_summary.rs:45-57`) | Remove the field and its prose; the summary stops depending on it |
 | `symbol:` kind list and "the name occurs in the file" (5 lines) | #6542 | Syntax only is checked (`crates/orbit-common/src/fs/selector.rs:133-167`) | Apply rejects an unknown kind and a name absent from the file at the pinned source; the instruction keeps the form and when to use `file:` |
@@ -419,7 +419,7 @@ ran under, so recall and agreement are used instead.
 
 Each step lands and is seen stable before the next is filed.
 
-1. The fixture suite and its runner; baseline the current instruction.
+1. The fixture suite and its runner (done: [ORB-33848]); baseline the current instruction (pending).
 2. The moves to code, one task each. The instruction loses only the lines each replaces.
 3. Conditional sections, moved verbatim (batch selection split into two bounded files), on the
    [instruction sections mechanism](../../activity-job/specs/instruction-sections.md#4-first-user-the-task-pilot).
@@ -448,11 +448,13 @@ Each step lands and is seen stable before the next is filed.
 ## Task References
 
 - [ORB-33786] — this design.
+- [ORB-33848] — implemented delivery step 1: the origin-case fixture suite and its runner.
+- [ORB-39475] — moved tagged `stable-tier-breaking` sign-off to a deterministic admission hold.
 - ORB-17996, ORB-19052, ORB-19635, ORB-19935, ORB-20164, ORB-20294, ORB-20386, ORB-20913,
   ORB-21012, ORB-21291, ORB-21398, ORB-21841, ORB-22085, ORB-22153, ORB-22616, ORB-22621,
   ORB-22644, ORB-22888, ORB-23134, ORB-23255, ORB-24090, ORB-24092, ORB-24698, ORB-24982,
   ORB-25669, ORB-26787, ORB-26836, ORB-26981, ORB-28557, ORB-28618, ORB-28645, ORB-29209,
   ORB-29588, ORB-29756, ORB-30104, ORB-30139, ORB-30141, ORB-30758, ORB-30807, ORB-30840,
-  ORB-31403, ORB-32057, ORB-32231 — the fixes whose rules this spec sorts.
+  ORB-31403, ORB-32057, ORB-32231, ORB-40579 — the fixes whose rules this spec sorts.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

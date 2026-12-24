@@ -2,8 +2,8 @@
 title: Distributions — Design
 owner: claude
 created_date: 2026-10-27
-updated_date: 2026-11-28
-last_validated: 2026-11-24
+updated_date: 2026-12-24
+last_validated: 2026-12-24
 status: Accepted
 feature: distributions
 doc_role: design
@@ -40,7 +40,7 @@ an install story of its own.
 | Which Orbit defaults a workspace carries | Implements the seeding policy | Selects a policy in its preset |
 | Which of its own definitions start enabled | Enables only definitions already seeded in the workspace | Lists those definitions in its preset |
 | Plugin permissions | Requires `orbit plugin enable` consent | Asks the user and never bypasses consent |
-| Human-in-the-loop domain decisions | Existing persisted `plugin_request` records remain readable and answerable ([human-decision-channel §12](../human-decision-channel/2_design.md#12-persisted-plugin-requests-and-their-apply-callback)) | The ordinary task decision raise asks a question on a task; no current callback creates plugin requests or binds a plugin apply tool |
+| Human-in-the-loop domain decisions | Existing persisted `plugin_request` records remain readable and answerable ([human-decision-channel §12](../human-decision-channel/2_design.md#12-persisted-plugin-requests-and-their-apply-callback)) | The ordinary task decision raise asks a question on a task; no current callback creates plugin requests or binds a plugin apply tool ([ORB-38960], [ORB-39220]) |
 | UI, onboarding and installer | Provides public interfaces | Owns them |
 
 ### Seeding policy
@@ -59,7 +59,7 @@ The policy is honored by workspace initialization and re-initialization, workspa
 and create-only seeding of registered workspaces after an upgrade. `"all"` includes a
 default added by a later release; `"none"` and a list do not. A list name Orbit has never
 shipped is rejected when config is loaded or set and by seeding commands. A name shipped by
-an earlier release but since retired remains admissible and seeds nothing, so older
+an earlier release but since retired or demoted remains admissible and seeds nothing, so older
 workspace configuration remains loadable.
 
 When a policy is narrowed, an excluded default whose bytes match the digest Orbit recorded
@@ -131,7 +131,7 @@ A distribution installer can follow this sequence:
 3. Ask for consent and run `orbit plugin enable` for components whose definitions the
    preset will enable. For a persisted plugin request, ask for explicit operator consent
    via `orbit decision apply-tool allow <ns>.<verb>` for its apply tool; presets never
-   grant apply-tool consent. Ordinary task decisions do not invoke plugin apply tools.
+   grant apply-tool consent ([ORB-29938]). Ordinary task decisions do not invoke plugin apply tools.
 4. Run `orbit workspace init --force --preset <file>` to apply its seeding policy, config
    and selected enables. The preset's `[enable]` entries must already have been seeded.
 5. Store secrets with `orbit plugin secret set`; never write them to a file.
@@ -169,5 +169,8 @@ These ideas appeared in earlier proposals but are not current behavior or requir
 ## Task References
 
 - [ORB-19186] — implemented the seeding policy, presets and their workspace surfaces.
+- [ORB-29938] — added the operator decision apply-tool allowlist store and refused apply-tool consent in workspace presets.
+- [ORB-38960] — retired `orbit.decision.plugin_raise` while keeping persisted `plugin_request` records readable.
+- [ORB-39220] — removed withdrawn plugin decision callback guidance from live docs.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
