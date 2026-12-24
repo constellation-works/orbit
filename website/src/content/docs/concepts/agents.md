@@ -250,8 +250,13 @@ the shipped executors.
 
 Two host layouts also make Orbit refuse a sandboxed run:
 
-- The path of Orbit's data folder (`~/.orbit` by default) is longer than 54
-  bytes on macOS or 58 bytes on Linux. Set a shorter `ORBIT_ROOT`.
+- The canonical (symlink-resolved) path of Orbit's global data folder
+  (`~/.orbit` by default) is longer than 54 bytes on macOS or 58 bytes on
+  Linux. Each run's plugin broker socket lives under that folder, and a
+  symlink to a shorter path does not help because the resolved path is
+  measured. Shorten the canonical `$HOME` path, or pin a single-root layout
+  with `--root <short-path>`, whose canonical path must also be short.
+  Setting `ORBIT_ROOT` does not avoid the limit.
 - On Linux, a hidden file or folder, or a mount inside it, can also be reached
   through another mount.
 
