@@ -9,9 +9,11 @@ use orbit_types::task::{ExternalRef, TaskHistoryEntry};
 use orbit_types::workflow::{
     CI_BASE_SUSPECT_EVENT, PR_AUTO_FIX_ADMITTED_EVENT, PR_AUTO_FIX_BASE_RED_EVENT, PrAutoFixBaseRed,
 };
+use std::collections::BTreeSet;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration as StdDuration, Instant};
 
 use super::*;
 
@@ -32,6 +34,80 @@ impl TaskPrForge for ReviewForge {
     ) -> Result<Option<ReviewDelivery>, OrbitError> {
         assert_eq!(number, PR);
         Ok(Some(self.0.lock().unwrap().clone()))
+    }
+
+    fn open_pull_requests(&self, _repo_root: &Path) -> Result<Vec<ForgePullRequest>, OrbitError> {
+        Ok(Vec::new())
+    }
+
+    fn authenticated_login(&self, _repo_root: &Path) -> Result<String, OrbitError> {
+        Ok("orbit-fixture".into())
+    }
+
+    fn close_pull_request(
+        &self,
+        _repo_root: &Path,
+        _number: u64,
+        _comment: &str,
+    ) -> Result<(), OrbitError> {
+        panic!("attention must never write to the forge");
+    }
+}
+
+struct SlowReviewForge {
+    latency: StdDuration,
+    head: ReviewDeliveryHead,
+    in_flight: AtomicUsize,
+    max_in_flight: AtomicUsize,
+    max_budget_seen: Mutex<StdDuration>,
+}
+
+impl SlowReviewForge {
+    fn new(latency: StdDuration, head: ReviewDeliveryHead) -> Self {
+        Self {
+            latency,
+            head,
+            in_flight: AtomicUsize::new(0),
+            max_in_flight: AtomicUsize::new(0),
+            max_budget_seen: Mutex::new(StdDuration::ZERO),
+        }
+    }
+}
+
+impl TaskPrForge for SlowReviewForge {
+    fn review_delivery(
+        &self,
+        _repo_root: &Path,
+        _number: u64,
+        deadline: Instant,
+    ) -> Result<Option<ReviewDelivery>, OrbitError> {
+        struct ActiveGuard<'a>(&'a AtomicUsize);
+        impl Drop for ActiveGuard<'_> {
+            fn drop(&mut self) {
+                self.0.fetch_sub(1, Ordering::SeqCst);
+            }
+        }
+
+        let started = Instant::now();
+        let active = self.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+        self.max_in_flight.fetch_max(active, Ordering::SeqCst);
+        let _guard = ActiveGuard(&self.in_flight);
+
+        let remaining = deadline.saturating_duration_since(started);
+        let mut max_budget = self.max_budget_seen.lock().unwrap();
+        if remaining > *max_budget {
+            *max_budget = remaining;
+        }
+        drop(max_budget);
+
+        if remaining < self.latency {
+            std::thread::sleep(remaining);
+            return Err(OrbitError::Execution(
+                "Review delivery read budget exhausted".into(),
+            ));
+        }
+        std::thread::sleep(self.latency);
+        Ok(Some(ReviewDelivery::Open(self.head.clone())))
     }
 
     fn open_pull_requests(&self, _repo_root: &Path) -> Result<Vec<ForgePullRequest>, OrbitError> {
@@ -386,10 +462,150 @@ fn failed_delivery_clears_on_repaired_open_head() {
     assert_eq!(projection(&runtime, &id).unwrap()["run_id"], run_id);
 }
 
+fn slow_review_fixture(
+    count: usize,
+    first_pr: u64,
+    latency: StdDuration,
+) -> (tempfile::TempDir, Run, Vec<String>, Arc<SlowReviewForge>) {
+    crate::scenarios::require_isolated_mutable_fixture("slow review delivery fixture");
+    let (root, runtime) = attention_runtime();
+    let repo = git2::Repository::init(root.path().join("repo")).unwrap();
+    repo.remote("origin", "https://github.com/example/review-fixture.git")
+        .unwrap();
+    let forge = Arc::new(SlowReviewForge::new(latency, open_head(Utc::now(), 45)));
+    let runtime = orbit_core::runtime::with_task_pr_forge(runtime, forge.clone());
+    let mut ids = Vec::with_capacity(count);
+    for idx in 0..count {
+        let pr = first_pr + idx as u64;
+        let task = task::add_task(
+            &runtime,
+            TaskAddParams {
+                title: format!("Waiting review PR #{pr}"),
+                description: "Observe a waiting review pull request.".into(),
+                acceptance_criteria: vec!["Report a stalled review delivery.".into()],
+                status: Some(TaskStatus::Review),
+                external_refs: vec![ExternalRef::github_pr(pr.to_string()).unwrap()],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        ids.push(task.id);
+    }
+    (root, runtime, ids, forge)
+}
+
+fn twelve_slow_pull_requests_are_read_completely_within_the_existing_budget() {
+    let (_root, runtime, ids, forge) = slow_review_fixture(12, 1, StdDuration::from_millis(800));
+    let started = Instant::now();
+    let response = call(
+        &runtime,
+        json!({"kind": "review_delivery_stalled"}),
+        &session(McpCapability::Operator),
+    );
+    let elapsed = started.elapsed();
+
+    assert_eq!(response["degraded"], json!([]), "{response}");
+    let items = response["items"].as_array().unwrap();
+    let seen: BTreeSet<String> = items
+        .iter()
+        .map(|item| item["refs"]["task_id"].as_str().unwrap().to_owned())
+        .collect();
+    let expected: BTreeSet<String> = ids.into_iter().collect();
+    assert_eq!(seen, expected, "{response}");
+    assert!(
+        elapsed < StdDuration::from_secs(8),
+        "12 reads at 0.8s each should fit inside the 8s budget; took {elapsed:?}"
+    );
+    let max_in_flight = forge.max_in_flight.load(Ordering::SeqCst);
+    assert!(
+        (2..=4).contains(&max_in_flight),
+        "expected bounded concurrency in 2..=4, observed {max_in_flight}"
+    );
+    let max_budget = *forge.max_budget_seen.lock().unwrap();
+    assert!(
+        max_budget <= StdDuration::from_secs(8),
+        "review read budget must not grow past 8s; observed {max_budget:?}"
+    );
+}
+
+fn repeated_reads_reach_every_pull_request_when_more_wait_than_fit_in_one_read() {
+    let (_root, runtime, ids, forge) = slow_review_fixture(10, 101, StdDuration::from_millis(500));
+    let expected: BTreeSet<String> = ids.iter().cloned().collect();
+    let repo_root = runtime.base().paths().repo_root.clone();
+
+    let mut observed_across_reads = BTreeSet::new();
+    let mut reads_taken = 0usize;
+    orbit_core::app::run::with_review_read_budget_for_test(
+        &repo_root,
+        StdDuration::from_millis(800),
+        || {
+            for attempt in 1..=6 {
+                reads_taken = attempt;
+                let response = call(
+                    &runtime,
+                    json!({"kind": "review_delivery_stalled"}),
+                    &session(McpCapability::Operator),
+                );
+                let items = response["items"].as_array().unwrap();
+                let degraded = response["degraded"].as_array().unwrap();
+                let read_now: BTreeSet<String> = items
+                    .iter()
+                    .map(|item| item["refs"]["task_id"].as_str().unwrap().to_owned())
+                    .collect();
+                if attempt == 1 {
+                    assert!(
+                        !read_now.is_empty() && read_now.len() < expected.len(),
+                        "fixture must overflow a single read: {response}"
+                    );
+                }
+                for entry in degraded {
+                    assert_eq!(entry["kind"], "review_delivery_stalled", "{response}");
+                    assert_eq!(entry["code"], "source_unavailable", "{response}");
+                }
+                for task_id in expected.difference(&read_now) {
+                    assert!(
+                        degraded.iter().any(|entry| {
+                            entry["message"]
+                                .as_str()
+                                .is_some_and(|message| message.contains(task_id))
+                        }),
+                        "unread task {task_id} must be reported as unavailable, never as fine: {response}"
+                    );
+                }
+                assert_eq!(
+                    read_now.len() + degraded.len(),
+                    expected.len(),
+                    "every pull request must be either observed or reported unreadable: {response}"
+                );
+                observed_across_reads.extend(read_now);
+                if observed_across_reads == expected {
+                    break;
+                }
+            }
+        },
+    );
+
+    assert_eq!(
+        observed_across_reads, expected,
+        "repeated reads must reach every waiting pull request"
+    );
+    assert!(
+        reads_taken <= 4,
+        "10 pull requests with 4 workers per wave should be covered within 4 reads, took {reads_taken}"
+    );
+    let max_in_flight = forge.max_in_flight.load(Ordering::SeqCst);
+    assert!(
+        (2..=4).contains(&max_in_flight),
+        "expected bounded concurrency in 2..=4, observed {max_in_flight}"
+    );
+}
+
 crate::scenario_table!(
     stalled_review_delivery,
     stop_is_immediate_and_repair_or_a_merge_clears_it,
     current_head_must_age_before_a_failing_check_or_conflict_is_reported,
     base_holds_are_immediate_and_bound_to_the_current_head,
     failed_delivery_clears_on_repaired_open_head,
+    twelve_slow_pull_requests_are_read_completely_within_the_existing_budget,
+    repeated_reads_reach_every_pull_request_when_more_wait_than_fit_in_one_read,
 );
