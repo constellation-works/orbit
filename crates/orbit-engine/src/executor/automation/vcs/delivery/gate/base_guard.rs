@@ -11,7 +11,9 @@
 //! its attempt ceiling and deadline, while owner landing retries only a failed
 //! read and keeps every change stale. Every caller reports a read lost to
 //! transport or quota ([`MergeBaseRefusal::into_lost_read`]) as an unavailable
-//! observation, never as a changed base.
+//! observation, never as a changed base. A read stopped by the completion or
+//! landing deadline keeps its typed budget expiry, likewise never as a
+//! changed base.
 
 use orbit_common::{OrbitError, PrivateVcsFailureClass};
 use orbit_types::workflow::DeliveryRefusal;
@@ -54,8 +56,10 @@ pub(in crate::executor::automation::vcs) struct LostBaseRead {
 }
 
 /// Why [`confirm_merge_base`] refused a merge. It converts to the
-/// `delivery_evidence_stale` [`OrbitError`] either way; a caller takes a lost
-/// read apart first with [`Self::into_lost_read`], and one that can re-judge a
+/// `delivery_evidence_stale` [`OrbitError`] either way, except an unread read
+/// stopped by an expired budget, which keeps its typed
+/// `delivery_completion_budget_expired` refusal; a caller takes a lost read
+/// apart first with [`Self::into_lost_read`], and one that can re-judge a
 /// same-base, same-policy tip advance takes [`Self::TipAdvanced`] apart first.
 #[derive(Debug)]
 pub(in crate::executor::automation::vcs) enum MergeBaseRefusal {
@@ -85,8 +89,9 @@ pub(in crate::executor::automation::vcs) enum MergeBaseRefusal {
 
 impl MergeBaseRefusal {
     /// The read lost to transport or quota behind this refusal. Every other
-    /// refusal, including a permission or not-found answer, comes back as its
-    /// `delivery_evidence_stale` error.
+    /// refusal comes back as its `delivery_evidence_stale` error, except a
+    /// read stopped by an expired budget, which comes back as its typed
+    /// `delivery_completion_budget_expired` error.
     pub(in crate::executor::automation::vcs) fn into_lost_read(
         self,
     ) -> Result<LostBaseRead, OrbitError> {
@@ -108,9 +113,33 @@ impl From<MergeBaseRefusal> for OrbitError {
     fn from(refusal: MergeBaseRefusal) -> Self {
         match refusal {
             MergeBaseRefusal::Stale(stale) => stale,
-            MergeBaseRefusal::TipAdvanced { detail, .. }
-            | MergeBaseRefusal::Unread { detail, .. } => stale_evidence(&detail),
+            MergeBaseRefusal::TipAdvanced { detail, .. } => stale_evidence(&detail),
+            MergeBaseRefusal::Unread { detail, error } => {
+                // A read stopped by the deadline says nothing about the base:
+                // keep its typed expiry instead of reporting stale evidence.
+                if matches!(
+                    *error,
+                    OrbitError::DeliveryRefused {
+                        refusal: DeliveryRefusal::CompletionBudgetExpired,
+                        ..
+                    }
+                ) {
+                    budget_expired(&detail)
+                } else {
+                    stale_evidence(&detail)
+                }
+            }
         }
+    }
+}
+
+fn budget_expired(detail: &str) -> OrbitError {
+    OrbitError::DeliveryRefused {
+        cause: None,
+        refusal: DeliveryRefusal::CompletionBudgetExpired,
+        message: format!(
+            "delivery_completion_budget_expired: {detail}; no merge was sent, so the task stays in review"
+        ),
     }
 }
 
