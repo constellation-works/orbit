@@ -133,6 +133,74 @@ fn an_absent_write_folder_is_created_where_it_was_checked() {
     assert!(!root.join("other/out").exists(), "created through the link");
 }
 
+/// A `..` after a link leads where the link points, not where the spelling
+/// collapses to. That folder is outside every place the host creates folders,
+/// so its absence refuses the start and nothing is created on either path.
+#[test]
+fn an_absent_write_folder_behind_a_link_and_parent_is_not_created() {
+    for (entry, link, lexical) in [
+        (
+            "{{workspace}}/link/../missing",
+            "workspace/link",
+            "workspace/missing",
+        ),
+        (
+            "{{plugin_state}}/sub/../target",
+            "plugin/state/sub",
+            "plugin/state/target",
+        ),
+    ] {
+        let (_temp, root) = fixture_root();
+        let nested = root.join("other/nested");
+        std::fs::create_dir(&nested).expect("link target");
+        std::fs::create_dir(root.join("plugin/state")).expect("plugin state");
+        symlink(&nested, root.join(link)).expect("link");
+        let resolved = root
+            .join("other")
+            .join(Path::new(lexical).file_name().expect("name"));
+        let mut permissions = writing(entry);
+        permissions.fs.write.push("{{plugin_state}}".to_string());
+
+        let error = run_process(
+            &Env::capture(),
+            &shell("exit 0"),
+            &profile(&root, permissions),
+        )
+        .map(|_| ())
+        .expect_err("not started");
+
+        let error = error.to_string();
+        assert!(
+            error.contains(&format!("`{}` does not exist", resolved.display())),
+            "{entry}: {error}"
+        );
+        assert!(!root.join(lexical).exists(), "{entry}: lexical path");
+        assert!(!resolved.exists(), "{entry}: resolved path");
+    }
+}
+
+/// The spelling may name a folder that exists while the resolved one does not.
+#[test]
+fn an_existing_spelling_does_not_stand_in_for_an_absent_write_folder() {
+    let (_temp, root) = fixture_root();
+    let nested = root.join("other/nested");
+    std::fs::create_dir(&nested).expect("link target");
+    symlink(&nested, root.join("plain/link")).expect("link");
+    std::fs::create_dir(root.join("plain/target")).expect("lexical folder");
+    let entry = format!("{}/plain/link/../target", root.display());
+
+    let error = run_process(
+        &Env::capture(),
+        &shell("exit 0"),
+        &profile(&root, writing(&entry)),
+    )
+    .map(|_| ())
+    .expect_err("not started");
+
+    assert!(error.to_string().contains("does not exist"), "{error}");
+    assert!(!root.join("other/target").exists());
+}
+
 /// The rule names the folder that was checked: a link changed while the
 /// backend runs opens nothing new, and the checked folder stays writable.
 #[test]
