@@ -8,8 +8,10 @@ created_date: 2026-12-23
 
 # Spec: Subject folders and an inner order for the task and run apps
 
-> **Proposed.** Two of its nineteen moves were built as the trial on 2026-12-24, and what
-> they showed is under [Slices](#slices). Nothing else here is built,
+> **Approved in part.** The operator approved the layout and step 1, the moves, on
+> 2026-12-24. The one move that rewrites a CodeQL model row (T10) keeps its own yes, and
+> steps 2 and 3 wait for the operator's word. Two of the nineteen moves landed that day as
+> the trial, and what they showed is under [Slices](#slices). Nothing else here is built,
 > compiled or run. Written for the operator on 2026-12-23 against Orbit at `ae9202644e`
 > [ORB-41285]. It continues [2_design.md §3](../2_design.md#3-apps-one-unit-per-subject)
 > and [§5, App tiers](../2_design.md#app-tiers), which order the apps and say nothing
@@ -37,10 +39,12 @@ one declared direction. A new file goes into the lowest folder whose sentence co
    against it. Today 98 references in task and 24 in run run against it.
 3. Turn those 122 references, one folder pair per task. This step changes code.
 
-**One recommendation.** Approve the layout and step 1. Steps 2 and 3 follow from it and
-wait for the operator's word. Separately, the counts say that decisions are a subject of
-their own (a noun at the command line, 11,797 lines inside the task app): open a design
-for that after the moves. This spec records the evidence and proposes no split.
+**What is decided.** The operator approved the layout and step 1 on 2026-12-24. Steps 2
+and 3 follow from it and wait for the operator's word.
+
+**One recommendation is open.** The counts say that decisions are a subject of their own
+(a noun at the command line, 11,797 lines inside the task app): open a design for that
+after the moves. This spec records the evidence and proposes no split.
 
 ## Summary of the change
 
@@ -330,7 +334,7 @@ What "Also edits" names, with every file outside the two apps that names a moved
 
 A mention of `app::<app>::<name>` with no further segment is read by hand, because a hub
 function can carry the name of a moved entry. `app::run::exec` is the app's entry function
-(`run/mod.rs:535`), not the folder `run/exec/` that R6 moves: `crates/orbit-cli/AGENTS.md:16`,
+(`pub fn exec` in `run/mod.rs`), not the folder `run/exec/` that R6 moves: `crates/orbit-cli/AGENTS.md:16`,
 `scripts/architecture/check-architecture-map.py:68` and three doc lines stay as they are.
 `app::task::add(…)` in one doc line is a function too. Two doc lines name a moved module in
 that form (`docs/design/orbit-core/1_overview.md:86-87`, T9) and are among the 102.
@@ -369,8 +373,8 @@ line of `canon.baseline`; T1 edits one, so T1 waits for [ORB-41253]. R1 carries 
 visibility change named above.
 
 **What the trial measured.** R1 landed on 2026-12-24 as pull request 16195 (`0ded3d30d2`,
-measured against `b311673237`). T1 is pull request 16200 (`3c71ee3991`, measured against
-`28fefc2b72`).
+measured against `b311673237`). T1 landed the same day as pull request 16200
+(`3c71ee3991`, measured against `28fefc2b72`).
 
 | Measure | R1 | T1 |
 |---|---|---|
@@ -556,6 +560,11 @@ These were assumed, not verified.
   reader.
 
 ## Choices for the operator
+
+Decided on 2026-12-24: the operator approved the layout and step 1 (choice 1). Writing the
+order into the architecture page and its gate are step 2, which waits with step 3. Choice 5
+is open, because T10 keeps its own yes. Choices 2 and 3 are open. The layout as approved
+leaves `external_merge` where it is (choice 4).
 
 1. **Approve the layout and its order.** Recommended. The move slices are mechanical; the
    two port folders ran first as the trial, and G follows when the last move has landed.
