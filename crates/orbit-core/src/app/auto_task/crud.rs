@@ -39,6 +39,7 @@ use super::loader::{AutoTaskCollection, auto_tasks_dir, collect_auto_tasks, defi
 use super::schedule::validate_schedule;
 use super::schedule_edit::{admit_schedule, stage_schedule};
 use super::scheduler::mint_task;
+use super::setting::AutoTaskForkNotice;
 use super::state::cursor_state_path;
 use crate::app::automation::condition::record_condition_disabled;
 use crate::app::automation::consumer_key;
@@ -330,6 +331,16 @@ pub fn auto_task_update(
     name: &str,
     params: AutoTaskUpdateParams,
 ) -> Result<AutoTaskDefinition, OrbitError> {
+    auto_task_update_with_fork(rt, name, params).map(|(definition, _)| definition)
+}
+
+/// Apply a present-field patch to a definition, returning a fork notice when
+/// the edit moves a managed shipped default into a local fork.
+pub(super) fn auto_task_update_with_fork(
+    rt: &Run,
+    name: &str,
+    params: AutoTaskUpdateParams,
+) -> Result<(AutoTaskDefinition, Option<AutoTaskForkNotice>), OrbitError> {
     rt.stored().ensure_coordination_task_write_permitted()?;
     if let Some(request) = &params.waive_batch {
         let definition = require_validated_auto_task(rt.base(), name)?;
@@ -355,7 +366,7 @@ pub fn auto_task_update(
             chrono::Utc::now(),
         )
         .map_err(orbit_automation::automation_error_to_orbit)?;
-        return Ok(definition);
+        return Ok((definition, None));
     }
 
     if params.adopt_bundled_contract {
@@ -388,9 +399,9 @@ pub fn auto_task_update(
         // adopting it must not write an edit stamp or a settings entry.
         let mut probe = current.clone();
         if !super::setting::adopt_bundled_run_failure_contract(&mut probe, &bundled) {
-            return Ok(current);
+            return Ok((current, None));
         }
-        return try_edit_auto_task(rt, name, |definition| {
+        return try_edit_auto_task_with_fork(rt, name, |definition| {
             if definition.name != super::setting::RUN_FAILURE_PATTERNS_NAME {
                 return Err(OrbitError::InvalidInput(format!(
                     "auto-task '{name}' has no bundled contract to adopt"
@@ -412,7 +423,7 @@ pub fn auto_task_update(
         task::validate_granted_tools(rt, granted_tools)?;
     }
 
-    try_edit_auto_task(rt, name, |definition| {
+    try_edit_auto_task_with_fork(rt, name, |definition| {
         if let Some(description) = params.description {
             definition.description = description;
         }
@@ -656,6 +667,14 @@ pub(super) fn try_edit_auto_task(
     name: &str,
     edit: impl FnOnce(&mut AutoTaskDefinition) -> Result<(), OrbitError>,
 ) -> Result<AutoTaskDefinition, OrbitError> {
+    try_edit_auto_task_with_fork(rt, name, edit).map(|(definition, _)| definition)
+}
+
+pub(super) fn try_edit_auto_task_with_fork(
+    rt: &Run,
+    name: &str,
+    edit: impl FnOnce(&mut AutoTaskDefinition) -> Result<(), OrbitError>,
+) -> Result<(AutoTaskDefinition, Option<AutoTaskForkNotice>), OrbitError> {
     let state_path = cursor_state_path(&rt.base().paths().state_dir);
     with_exclusive_file_lock(&state_path, "auto-task cursor", || {
         let mut definition = require_validated_auto_task(rt.base(), name)?;
@@ -665,7 +684,7 @@ pub(super) fn try_edit_auto_task(
         definition.updated_at = chrono::Utc::now().to_rfc3339();
         validate_auto_task(rt, &definition)?;
         refuse_condition_enable_storm(rt, Some(&before), &definition)?;
-        super::setting::persist_auto_task_edit(rt.base(), &definition)?;
+        let forked = super::setting::persist_auto_task_edit(rt.base(), &definition)?;
         if before.enabled
             && !definition.enabled
             && matches!(definition.schedule, AutoTaskSchedule::Condition { .. })
@@ -677,7 +696,8 @@ pub(super) fn try_edit_auto_task(
             );
         }
         // Settings re-apply over the body on load; return what loads.
-        require_validated_auto_task(rt.base(), name)
+        let reloaded = require_validated_auto_task(rt.base(), name)?;
+        Ok((reloaded, forked))
     })
 }
 

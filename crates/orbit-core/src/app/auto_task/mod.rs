@@ -145,9 +145,10 @@ pub use scheduler::{
     open_auto_task_instance, open_auto_task_instances_from_tasks, run_auto_task_scheduler_at,
 };
 pub use setting::{
-    AutoTaskBody, AutoTaskLayering, RUN_FAILURE_DEDUP_CONTRACT, RUN_FAILURE_DEDUP_PARAGRAPH,
-    StaleAutoTaskContract, adopt_bundled_run_failure_contract, auto_task_layering,
-    refuse_stale_auto_task_contract, stale_auto_task_contract, stale_run_failure_contract,
+    AutoTaskBody, AutoTaskForkNotice, AutoTaskLayering, RUN_FAILURE_DEDUP_CONTRACT,
+    RUN_FAILURE_DEDUP_PARAGRAPH, StaleAutoTaskContract, adopt_bundled_run_failure_contract,
+    auto_task_layering, refuse_stale_auto_task_contract, stale_auto_task_contract,
+    stale_run_failure_contract,
 };
 pub use state::{AutoTaskCursor, AutoTaskCursorState, cursor_state_path, cursor_store};
 pub use toggle::{

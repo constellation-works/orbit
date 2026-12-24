@@ -327,12 +327,16 @@ const UPDATE: AutoTaskOperation = AutoTaskOperation {
     verb: AutoTaskVerb::Update,
     cli_path: &["update"],
     tool_name: "orbit.auto_task.update",
-    tool_description: "Update an existing auto-task definition (present fields only), including enabling or disabling it.",
+    tool_description: concat!(
+        "Update an existing auto-task definition (present fields only), including enabling or ",
+        "disabling it. When an edit forks a managed shipped default, the JSON response includes ",
+        "`forked` with the fields, effect and restore command.",
+    ),
     cli_about: "Update an existing definition (present fields only)",
     cli_help: CliHelp {
         long_about: None,
         after_help: Some(
-            "Minted-task status meanings and lifecycle rules: installed Orbit skill `references/task-fields-projections.md`.",
+            "Editing a shipped default outside its settings fields forks it from Orbit releases; the response names the fields, effect and restore command.\n\nMinted-task status meanings and lifecycle rules: installed Orbit skill `references/task-fields-projections.md`.",
         ),
         flag_order: &[],
         constraints: &[],

@@ -248,10 +248,13 @@ fn update(runtime: &Run, input: &OperationInput) -> Result<Value, OrbitError> {
             .unwrap_or(false),
     };
     let waived = params.waive_batch.is_some();
-    let definition = super::crud::auto_task_update(runtime, &name, params)?;
+    let (definition, forked) = super::crud::auto_task_update_with_fork(runtime, &name, params)?;
     let mut response = to_json(&definition)?;
     response["effective_enabled"] =
         json!(automation::auto_task_enabled(runtime.base(), &definition));
+    if let Some(forked) = forked {
+        response["forked"] = json!(forked);
+    }
     let mut warnings = super::crud::auto_task_update_tool_warnings(runtime, &definition, waived)?;
     // An edited crew the review pool replaces would otherwise read as applied.
     warnings.extend(review_crew_overrides_definition(

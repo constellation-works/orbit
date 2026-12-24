@@ -452,7 +452,7 @@ pub fn project_auto_task_delete_receipt(
     }
 }
 
-fn is_shipped_default(name: &str) -> bool {
+pub(super) fn is_shipped_default(name: &str) -> bool {
     DEFAULT_AUTO_TASK_FILES
         .iter()
         .any(|(shipped, _)| *shipped == name)
