@@ -158,7 +158,7 @@ impl Fixture {
         let workspace_review = review_setting
             .map(str::to_string)
             .unwrap_or_else(|| switch.to_string());
-        let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+        let root = TempDir::new_in(crate::fixture_root::bulk_root()).unwrap();
         let global = root.path().join("global");
         let repo = root.path().join("repo");
         let workspace = repo.join(".orbit");

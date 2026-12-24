@@ -853,13 +853,7 @@ fn git_in(dir: &std::path::Path, args: &[&str]) -> String {
 fn fixture_at(repo_dir: &str) -> Fixture {
     crate::scenarios::require_isolated_mutable_fixture("resident_cycle::fixture");
     let env = std::cell::RefCell::new(Some(orbit_common::test_env::unset(TOOL_ENV)));
-    // The default macOS temp path leaves too little room for the broker socket.
-    let tmp = if cfg!(target_os = "macos") {
-        PathBuf::from("/tmp")
-    } else {
-        orbit_common::test_env::bulk_write_temp_dir()
-    };
-    let _root = TempDir::new_in(tmp).unwrap();
+    let _root = TempDir::new_in(crate::fixture_root::bulk_root()).unwrap();
     let (global, repo) = (_root.path().join("global"), _root.path().join(repo_dir));
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(repo.join(".orbit")).unwrap();

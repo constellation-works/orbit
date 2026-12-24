@@ -1827,6 +1827,15 @@ fn stdout_trailers_go_to_stderr_for_doctors_and_migrate() {
     fx.ok("workspace init --name trailer-fixture --ship-mode local");
     #[cfg(unix)]
     set_mode(&fx.ws(), 0o700);
+    // On macOS a workspace that routes work to `claude` is healthy only when it
+    // passes a worker token.
+    #[cfg(target_os = "macos")]
+    let _token = {
+        let config = fx.ws().join("config.toml");
+        let pass = "\n[execution.env]\npass = [\"HOME\", \"PATH\", \"CLAUDE_CODE_OAUTH_TOKEN\"]\n";
+        put(&config, &format!("{}{pass}", read_str(&config)));
+        test_env::scoped([("CLAUDE_CODE_OAUTH_TOKEN", Some("fixture-worker-token"))])
+    };
     fx.ok("mcp init --claude");
     let check_plain = |out: &Output, label: &str, trailer: &str| {
         let so = utf8(out.stdout.clone());

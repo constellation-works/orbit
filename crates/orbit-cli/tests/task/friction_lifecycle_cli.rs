@@ -1239,7 +1239,14 @@ fn friction_list_machine_output_surfaces_incomplete_legacy_coverage_on_stderr() 
         .unwrap();
     assert_eq!(rows, 0, "the legacy report must not be imported yet");
     drop(conn);
-    std::fs::set_permissions(&db, std::fs::Permissions::from_mode(0o444)).unwrap();
+    // Orbit cannot repair a SQLite file's permissions on macOS and refuses one
+    // other users can read, so there the fixture is owner-only from the start.
+    let (read_only, writable) = if cfg!(target_os = "macos") {
+        (0o400, 0o600)
+    } else {
+        (0o444, 0o644)
+    };
+    std::fs::set_permissions(&db, std::fs::Permissions::from_mode(read_only)).unwrap();
     if std::fs::OpenOptions::new().write(true).open(&db).is_ok() {
         // Permissions are not enforced here (for example, as root).
         return;
@@ -1264,7 +1271,7 @@ fn friction_list_machine_output_surfaces_incomplete_legacy_coverage_on_stderr() 
     }
 
     // A writable read imports the corpus, so the bare array stays compatible.
-    std::fs::set_permissions(&db, std::fs::Permissions::from_mode(0o644)).unwrap();
+    std::fs::set_permissions(&db, std::fs::Permissions::from_mode(writable)).unwrap();
     let listed = fixture.json(&["friction", "list", "--json"]);
     assert_eq!(listed.as_array().unwrap().len(), 1, "{listed}");
     let output = fixture
