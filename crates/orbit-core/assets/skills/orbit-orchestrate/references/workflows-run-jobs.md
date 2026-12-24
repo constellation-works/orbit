@@ -64,18 +64,23 @@ worker and returns once the run is durable, printing the run id and inspection
 commands, *not* the eventual outcome. Add `--wait` to block.
 
 An MCP session with the `pipelines` toolset (`--toolset pipelines` or
-`machine.mcp.toolsets` in the operator profile; included in the `resident` role)
-submits the same catalog job with `orbit_pipeline_invoke` (CLI:
-`orbit run job <job_id>`): required `job_name`, and `input` unless
-`default_input` is true (that form also requires `workspace`, forbids `input`
-and `priority`, and is operator-only). It returns a run ID immediately.
+`machine.mcp.toolsets` in the operator profile; included in `resident`) submits
+a catalog job with `orbit_pipeline_invoke` (CLI: `orbit run job <job_id>`):
+required `job_name`, and `input` unless `default_input` is true. That form also
+requires `workspace`, forbids `input` and `priority`, and is operator-only via
+the `orbit.routine.control` floor (refused for managed runs and live resident
+cycles). It returns a run ID.
 
-Public submissions require an operator; a managed run may invoke only a
-host-authorized child pipeline admission. MCP has no wait:
-`orbit.pipeline.wait` is CLI-only (`orbit tool run orbit.pipeline.wait` with
-`run_ids`). An operator session polls `orbit_run` action `show` from MCP
-(operator authority; denied for agent sessions); a session with a shell on the
-owning host polls `orbit run show <run_id> --json`.
+Explicit `input` admits an operator, a host-authorized child admission, or a
+live resident cycle holding `jobs` in the target workspace. Residents cannot
+invoke drain jobs (`workspace_auto_pipeline`, `workspace_pull_pipeline`),
+`resident_cycle_pipeline`, `store_gc_pipeline` (raise an `orbit` act), or jobs
+needing their own admission route. Other managed runs need a child admission.
+
+MCP has no wait: `orbit.pipeline.wait` is CLI-only (`orbit tool run
+orbit.pipeline.wait` with `run_ids`). Operators poll `orbit_run` action `show`
+from MCP (denied for agent sessions); a host shell polls
+`orbit run show <run_id> --json`.
 
 Equivalent catalog commands exist as `orbit job list|show|run|replay|resume`.
 `replay` re-runs from step 0 against the current definition; `resume` creates a
