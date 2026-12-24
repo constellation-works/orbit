@@ -23,7 +23,7 @@ fn macos_child_profile_denies_registered_auto_task_definitions() {
     let (_root, runtime, _repo_root) = runtime_with_workspace_layout();
     let (mut resolved, _) =
         resolve_fs_profile_absolute(runtime.base(), None, None).expect("resolve profile");
-    append_host_cache_write_root(runtime.base(), &mut resolved);
+    append_host_cache_write_root(runtime.base(), &mut resolved).expect("host cache grant");
     deny_registered_checkout_host_stores(runtime.base(), &mut resolved);
 
     let workspace_orbit = runtime

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Host compiler-cache operator surface [ORB-11259].
 #
-# Owns $HOME/.orbit/cache/compiler (language-neutral host cache seam).
+# Owns $HOME/.orbit/cache/compiler, the folder worker sandboxes share, and the
+# sccache program in $CARGO_HOME/bin, which workers may run but not write.
 # Does not share CARGO_TARGET_DIR, does not touch live workers, and does
 # not apt-install packages.
 #
@@ -10,6 +11,14 @@
 #   scripts/build/compiler-cache.sh setup [--install]
 #   scripts/build/compiler-cache.sh remove [--yes]
 set -euo pipefail
+
+# The wrapper's own lookup: worker_cache_root, sccache_install_dir,
+# in_worker_sandbox, resolve_sccache, resolve_cache_dir, default_server_uds.
+# shellcheck source=scripts/build/rustc-compiler-cache.sh
+case "${BASH_SOURCE[0]}" in
+  */*) source "${BASH_SOURCE[0]%/*}/rustc-compiler-cache.sh" ;;
+  *) source ./rustc-compiler-cache.sh ;;
+esac
 
 SCCACHE_VERSION="v0.17.0"
 DEFAULT_SIZE="5G"
@@ -20,7 +29,8 @@ Usage: scripts/build/compiler-cache.sh <status|setup|remove> [--install|--yes]
 
 status   Show whether the rustc wrapper would enable sccache, and cache stats.
 setup    Create $HOME/.orbit/cache/compiler. With --install, verify a pinned
-         sccache archive and install into $HOME/.orbit/cache/bin/.
+         sccache archive and install into $CARGO_HOME/bin (default
+         $HOME/.cargo/bin), which workers may run but not write.
 remove   Delete the compiler cache directory. Refuses unless --yes is passed.
 EOF
 }
@@ -36,33 +46,20 @@ require_home() {
 
 cache_root() {
   require_home
-  printf '%s\n' "$HOME/.orbit/cache"
+  worker_cache_root
 }
 
 compiler_dir() {
   printf '%s/compiler\n' "$(cache_root)"
 }
 
-cache_bin_dir() {
-  printf '%s/bin\n' "$(cache_root)"
-}
-
-resolve_sccache() {
-  if [[ -n "${ORBIT_COMPILER_CACHE_BIN:-}" && -x "${ORBIT_COMPILER_CACHE_BIN}" ]]; then
-    printf '%s\n' "${ORBIT_COMPILER_CACHE_BIN}"
-    return 0
-  fi
-  local bundled
-  bundled="$(cache_bin_dir)/sccache"
-  if [[ -x "$bundled" ]]; then
-    printf '%s\n' "$bundled"
-    return 0
-  fi
-  if command -v sccache >/dev/null 2>&1; then
-    command -v sccache
-    return 0
-  fi
-  return 1
+# An earlier version installed the program here, where workers could write.
+report_old_program() {
+  local old
+  old="$(cache_root)/bin/sccache"
+  [[ -e "$old" || -L "$old" ]] || return 0
+  printf 'compiler-cache: %s is no longer used: workers could write that folder.\n' "$old"
+  printf '  Do not move or run it. Install a verified copy with setup --install, then delete it.\n'
 }
 
 sccache_asset() {
@@ -99,12 +96,19 @@ cmd_status() {
   if [[ $# -ne 0 ]]; then
     die "unknown status flag: $1"
   fi
-  local dir wrapper rustc_wrapper cache_bin cache_size server_uds
-  dir="${SCCACHE_DIR:-$(compiler_dir)}"
+  local dir wrapper rustc_wrapper cache_bin cache_size server_uds here=true
+  if ! dir="$(resolve_cache_dir)"; then
+    here=false
+    dir="$(compiler_dir)"
+  fi
   cache_size="${SCCACHE_CACHE_SIZE:-$DEFAULT_SIZE}"
   server_uds="${SCCACHE_SERVER_UDS:-}"
   if [[ -z "$server_uds" && -z "${SCCACHE_SERVER_PORT:-}" ]]; then
-    server_uds="${ORBIT_COMPILER_CACHE_SERVER_UDS:-/tmp/orbit-sccache.sock}"
+    if [[ "$here" == true ]]; then
+      server_uds="$(default_server_uds "$dir")"
+    else
+      server_uds="<unset, one per worker sandbox>"
+    fi
   fi
   wrapper="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/scripts/build/rustc-compiler-cache.sh"
   rustc_wrapper="${RUSTC_WRAPPER:-}"
@@ -137,6 +141,11 @@ cmd_status() {
     fi
     if [[ "${ORBIT_COMPILER_CACHE:-}" == "0" ]]; then
       printf '  effective:          disabled by ORBIT_COMPILER_CACHE=0; wrapper falls back to rustc\n'
+    elif [[ "$here" == false ]]; then
+      printf '  effective:          off for builds started here, outside a worker sandbox; they run rustc\n'
+      printf '  worker sandboxes:   %s\n' "$([[ "$cache_usable" == true ]] && echo 'enabled' || echo 'cache not usable; they run rustc')"
+      report_old_program
+      return 0
     elif [[ "$cache_usable" == true ]]; then
       printf '  effective:          enabled (wrapper will exec sccache)\n'
     else
@@ -154,14 +163,16 @@ cmd_status() {
       "$cache_bin" --show-stats 2>/dev/null || true
     )
   else
-    printf '  sccache:            not found\n'
+    printf '  sccache:            not found in %s\n' "$(sccache_install_dir)"
     printf '  effective:          disabled (ordinary rustc)\n'
   fi
+  report_old_program
 }
 
 install_sccache() (
   local bindir asset_info asset checksum actual url tmp dest member
-  bindir="$(cache_bin_dir)"
+  bindir="$(sccache_install_dir)"
+  ! in_worker_cache "$bindir" || die "$bindir lies in the folder workers may write; set CARGO_HOME to another place"
   dest="$bindir/sccache"
   asset_info="$(sccache_asset)" || die "no pinned sccache asset for $(uname -s)/$(uname -m)"
   read -r asset checksum <<< "$asset_info"
@@ -210,19 +221,21 @@ cmd_setup() {
   if [[ "$install" -eq 1 ]]; then
     install_sccache
   elif ! resolve_sccache >/dev/null; then
-    printf 'compiler-cache: sccache not on PATH. Re-run with --install to download %s,\n' "$SCCACHE_VERSION"
-    printf '  or install sccache yourself (user-level; no apt required).\n'
+    printf 'compiler-cache: no sccache in %s. Re-run with --install to download %s,\n' "$(sccache_install_dir)" "$SCCACHE_VERSION"
+    printf '  or put your own copy there (user-level; no apt required).\n'
   fi
+  report_old_program
   cat <<EOF
 compiler-cache: setup complete.
 
 Workers detect effectiveness with:
   make compiler-cache-status
-  # after a cargo build; queries the wrapper's daemon endpoint
+  # inside the worker, after a cargo build; queries the wrapper's daemon endpoint
 
-The committed rustc wrapper enables sccache automatically when:
-  - sccache is on PATH or at $HOME/.orbit/cache/bin/sccache
-  - $dir is writable (Linux implementer sandbox grants ~/.orbit/cache)
+The committed rustc wrapper enables sccache in a write-capable worker sandbox when:
+  - sccache is at $(sccache_install_dir)/sccache
+  - $dir is writable
+Builds outside a sandbox run ordinary rustc: they take no output that a worker could have written.
 
 Disable without uninstalling: chmod a-w "$dir" (chmod u+w to re-enable)
 For an environment opt-out, workers need ORBIT_COMPILER_CACHE in execution.env.pass

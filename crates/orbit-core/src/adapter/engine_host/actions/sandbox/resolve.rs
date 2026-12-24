@@ -9,6 +9,8 @@ use orbit_types::workflow::ExecutorSandboxKind;
 use std::path::Path;
 use std::path::PathBuf;
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use super::host_cache::{deny_program_folder, protected_program_folder};
 #[cfg(target_os = "linux")]
 use super::provider_state::append_linux_provider_state_roots;
 #[cfg(target_os = "linux")]
@@ -206,9 +208,11 @@ fn resolve_executor_sandbox_on_with_env(
                 // every store change on the host.
                 let grants_workspace_modify =
                     resolved.modify.iter().any(|rule| !rule.starts_with('!'));
-                if grants_workspace_modify {
-                    append_host_cache_write_root(runtime.base(), &mut resolved);
-                }
+                let host_cache_programs = if grants_workspace_modify {
+                    append_host_cache_write_root(runtime.base(), &mut resolved)
+                } else {
+                    None
+                };
                 // A profile anchored at the registered checkout names its live
                 // host-clock stores in the policy carve-outs. Deny them after
                 // the host cache grant from every cwd; a worktree anchor keeps
@@ -220,6 +224,7 @@ fn resolve_executor_sandbox_on_with_env(
                     recovery_checkout.as_deref(),
                     &mut resolved,
                 )?;
+                deny_program_folder(host_cache_programs, &mut resolved);
                 Ok(Some(ResolvedSandbox {
                     kind,
                     fs_profile: resolved,
@@ -256,7 +261,7 @@ fn resolve_executor_sandbox_on_with_env(
                 let grants_workspace_modify =
                     resolved.modify.iter().any(|rule| !rule.starts_with('!'));
                 let mut runtime_write_authority = Vec::new();
-                append_linux_runtime_write_roots(
+                let host_cache_programs = append_linux_runtime_write_roots(
                     runtime.base(),
                     grants_workspace_modify,
                     &mut resolved,
@@ -276,6 +281,7 @@ fn resolve_executor_sandbox_on_with_env(
                     recovery_checkout.as_deref(),
                     &mut resolved,
                 )?;
+                deny_program_folder(host_cache_programs, &mut resolved);
                 // Recovery is host-prepared too. Its policy includes future
                 // filename denies that need the same post-run guard as a task
                 // worktree, even after the .orbit mount anchor exists.
@@ -481,22 +487,27 @@ pub(super) fn resolve_fs_profile_absolute(
 /// the language-neutral seam shared across worktrees. Not an Orbit store and
 /// not a shared Cargo target directory. [ORB-11259]
 ///
-/// It is the only runtime root an agent sandbox may write. No Orbit store is
+/// Returns the program folder below it, which the caller denies after every
+/// grant. It is the only runtime root an agent sandbox may write. No Orbit store is
 /// granted: a nested Orbit process reads the stores and sends every change to
 /// the run's broker, where the host makes it under the run's recorded
 /// identity, so a sandboxed process cannot write a task, decision or audit
 /// record directly. The cache must stay inside the global root after symlink
 /// resolution.
 #[cfg(any(target_os = "macos", all(target_os = "linux", test)))]
-pub(super) fn append_host_cache_write_root(runtime: &Base, resolved: &mut ResolvedFsProfile) {
+pub(super) fn append_host_cache_write_root(
+    runtime: &Base,
+    resolved: &mut ResolvedFsProfile,
+) -> Option<PathBuf> {
     let global_root = runtime
         .paths()
         .global_dir
         .canonicalize()
         .unwrap_or_else(|_| runtime.paths().global_dir.clone());
-    if let Some(physical) = contained_runtime_store(&global_root, "cache") {
-        append_unique_modify_root(resolved, format!("{}/**", physical.display()));
-    }
+    let cache = contained_runtime_store(&global_root, "cache")?;
+    let programs = protected_program_folder(&cache)?;
+    append_unique_modify_root(resolved, format!("{}/**", cache.display()));
+    Some(programs)
 }
 
 /// The physical path of runtime store `relative`, or `None` when its
