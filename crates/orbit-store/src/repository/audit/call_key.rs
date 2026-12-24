@@ -183,18 +183,18 @@ fn get_on_connection(
 
 /// Delete the claims of the calls whose rows fall before `cutoff`, ahead of
 /// pruning those rows: a claim goes with its call's final row. A call still
-/// reserved has no row, and a row a prepared step holds is kept, so neither
-/// loses its claim.
+/// reserved has no row, and a row kept from pruning (by a prepared step or a
+/// standing plugin load refusal) keeps its claim.
 pub(crate) fn delete_claims_of_rows_before(
     conn: &Connection,
     cutoff: &str,
 ) -> Result<usize, OrbitError> {
+    let held = super::held_from_pruning(conn)?;
     conn.execute(
         &format!(
             "DELETE FROM audit_call_keys WHERE execution_id IN (
                  SELECT execution_id FROM audit_events
-                 WHERE timestamp < ?1 AND NOT {})",
-            super::step::HELD_BY_PREPARED_STEP
+                 WHERE timestamp < ?1 AND NOT {held})"
         ),
         [cutoff],
     )

@@ -173,6 +173,38 @@ No companion comes from these alone:
 
 A plan that changes the trait surface without declaring all three widens mid-run, as recent `Dispatch` additions (`run_script_line`, `load_script_act`/`record_script_act`, `record_resident_conversation_ref`) have repeatedly. Declare them up front.
 
+## Store migration companions
+
+When a plan adds a host-store schema migration (a new entry in `MIGRATIONS`, a
+feature-table change included), declare these four `file:` selectors:
+
+- `crates/orbit-store/src/driver/sqlite/host/schema/mod.rs` (the registry entry)
+- `crates/orbit-store/src/driver/sqlite/host/ledger/status.rs`
+  (`SUPPORTED_SCHEMA_VERSION`)
+- `crates/orbit-store/src/driver/sqlite/host/schema/tests/store_schema.golden`
+  (regenerate with `make goldens UPDATE=1`, never by hand)
+- `crates/orbit-store/tests/store/migration_freeze/ledger.rs` (the adoption
+  ledger in `legacy_db_adopts_versioned_ledger`)
+
+A body-only change to a shipped migration's code that adds no registry entry
+declares none of these from this rule. This does not permit changing a shipped
+shape, which needs a new entry. The ledger list stays handwritten: never derive
+it from the registry. The migration and testing rules are owned by
+[`crates/orbit-store/AGENTS.md`](../../crates/orbit-store/AGENTS.md).
+
+## Config key companions
+
+When a plan adds, removes or renames a config key (registered under
+`crates/orbit-config/src/registry/settings/table/`), or changes its tier or
+whether it has a built-in default, declare
+`crates/orbit-cli/tests/output_goldens/config_show_effective.json` as a `file:`
+selector. `config_show_effective_provenance_matches_golden` writes an entry with
+tier and state for every registered key. Regenerate the golden with
+`make goldens UPDATE=1` and never edit it by hand.
+
+A change to a built-in default value alone, or to resolution code that leaves
+the key set, tiers and states unchanged, does not trigger this declaration.
+
 ## CodeQL helper selection
 
 Before prescribing helper filenames, check them against exclusions in

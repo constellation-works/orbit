@@ -939,7 +939,9 @@ class NativeReadinessRegression(unittest.TestCase):
         report = {
             "schema_version": 2, "candidate": {"id": CANDIDATE, "source_revision": REVISION},
             "source_state": {"status": []}, "environment": {"os": "Linux"}, "decision": "INCOMPLETE",
-            "findings": [f"{cls.native_scenario['id']}: missing, failed, or unrun evidence"],
+            "findings": [f"{cls.native_scenario['id']}: unrun evidence"],
+            "finding_records": [{"scenario": cls.native_scenario["id"], "kind": "unrun-evidence",
+                                 "finding": f"{cls.native_scenario['id']}: unrun evidence"}],
             "inventory_sha256": hashlib.sha256(inventory_bytes).hexdigest(), "results": [],
         }
         for scenario in inventory["scenarios"]:
@@ -1352,7 +1354,7 @@ class NativeReadinessRegression(unittest.TestCase):
         browser = next(row for row in producer_results if row["scenario"] == "browser-x")
         self.assertEqual(browser.get("outcome"), "FAIL", browser)
         self.assertIn("retained", browser.get("retained_evidence_error", ""), browser)
-        self.assertTrue(any(item.startswith("browser-x:") for item in failures), failures)
+        self.assertTrue(any(item["scenario"] == "browser-x" for item in failures), failures)
 
         # Adapter verdict on the same inventory/report shapes.
         inputs = Path(tempfile.mkdtemp(dir=ROOT / ".orbit/tmp", prefix="readiness-parity-"))
@@ -1363,7 +1365,7 @@ class NativeReadinessRegression(unittest.TestCase):
             "schema_version": 2, "candidate": {"id": CANDIDATE, "source_revision": REVISION},
             "source_state": {"status": []}, "environment": {"os": "Linux"}, "decision": "PASS",
             "inventory_sha256": hashlib.sha256(inventory_bytes).hexdigest(),
-            "results": _copy.deepcopy(results),
+            "results": _copy.deepcopy(results), "findings": [], "finding_records": [],
         }
         # The adapter judges the original PASS rows, which omit retained evidence.
         for row in report["results"]:

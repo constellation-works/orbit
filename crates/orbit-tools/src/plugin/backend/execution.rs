@@ -2,6 +2,7 @@ use orbit_common::env_vars;
 use orbit_common::security::child_env::{allowlisted_child_env, env_pair, upsert_env};
 
 use super::model::wildcard_spelling;
+use super::write_folder::{WriteFolder, moved};
 use super::*;
 use crate::{DeterministicStepPrograms, ToolCaller};
 
@@ -217,7 +218,7 @@ impl PluginBackendSpec {
                 crate::plugin::loader::fs_write_root_covers
             };
             if let Some(protected) = check(
-                &root.path,
+                &root.physical,
                 &self.plugin_root,
                 &self.global_root,
                 &self.state_dir,
@@ -235,16 +236,25 @@ impl PluginBackendSpec {
             }
         }
         for root in &scoped_write {
-            refuse_wildcard_write_folder(&root.field, &root.declared, &root.path)
+            refuse_wildcard_write_folder(&root.field, &root.declared, &root.path, &root.physical)
                 .map_err(plugin_refusal)?;
         }
-        let write: Vec<PathBuf> = scoped_write.into_iter().map(|root| root.path).collect();
+        let write_folders = scoped_write
+            .into_iter()
+            .map(|root| WriteFolder {
+                requested: root.path,
+                granted: root.physical,
+            })
+            .collect();
         // Each manifest file resolves to the physical file the kernel will
         // check: itself, or the in-workspace target of a final symlink.
         let manifest_write_files = scoped_files
             .into_iter()
             .map(|root| {
                 let granted = super::write_file::resolve(&root.path, workspace_root)?;
+                if granted != root.physical {
+                    return Err(moved("write_files", &root.path, &granted, &root.physical));
+                }
                 Ok(super::write_file::ManifestWriteFile {
                     requested: root.path,
                     granted,
@@ -303,7 +313,7 @@ impl PluginBackendSpec {
             read,
             read_denies,
             state_dir: self.state_dir.clone(),
-            write,
+            write_folders,
             write_files,
             manifest_write_files,
             // The whole host-materialized prefix set, stated once: the
@@ -667,9 +677,9 @@ fn rule_folder(field: &str, what: &str, path: &Path) -> Result<String, PluginMan
             return Err(refuse(folder, "is not valid UTF-8"));
         }
     }
-    if let Some(folder) = wildcard_spelling(path) {
+    if let Some(folder) = wildcard_spelling(path, &physical) {
         return Err(refuse(
-            &folder,
+            folder,
             "contains `*` or `?`, which filesystem rules read as wildcards; rename or move the \
              folder",
         ));

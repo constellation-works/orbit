@@ -64,6 +64,7 @@ fn an_input_growing_during_preparation_cannot_escape_the_scratch_cap() {
             stdin: Vec::new(),
             timeout: Duration::from_secs(30),
             scratch_cap_bytes: 12288,
+            launch: orbit_common::process::Launch::plain(),
         },
     );
     AFTER_INPUT_COPY_CHUNK.with(|hook| {

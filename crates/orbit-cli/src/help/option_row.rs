@@ -14,11 +14,16 @@ use clap::builder::PossibleValue;
 use clap::{Arg, Command};
 use std::fmt::Write as _;
 
+use super::group::builtin_subcommand_group_help;
 use super::{GROUP_GAP, MIN_EXPLANATION_WIDTH};
 use crate::output::common::wrap::{Overflow, display_width, wrap_hanging};
 
 /// Widest line an option and its text may take.
 pub(crate) const LINE_COLUMNS: usize = 100;
+
+/// Fewest columns reserved for a row's help text when a long flag label or
+/// value heading would otherwise crowd it out on a [`LINE_COLUMNS`] row.
+const MIN_OPTION_HELP_WIDTH: usize = 16;
 
 /// Indent of a text placed below its flag on a narrow terminal.
 const STACKED_INDENT: usize = 10;
@@ -26,7 +31,9 @@ const STACKED_INDENT: usize = 10;
 /// Template tag that prints the rendered sections. They cannot be template
 /// text: clap reads every brace there as part of a tag and has no escape. They
 /// are stored as the command's author instead, which clap prints without
-/// reading tags in it.
+/// reading tags in it. A grouped command's prefix sections (the root
+/// `Plugins:` rows, whose descriptions come from plugin manifests) share
+/// this channel ahead of them.
 pub(super) const SECTIONS_TAG: &str = "{author}";
 
 /// One argument row before layout.
@@ -45,10 +52,13 @@ struct ValueList<'a> {
 
 /// Render every command's argument sections into its help template. A command
 /// whose path is in `grouped` keeps that template around the sections; the
-/// others get clap's default order. `width` is the sink width, `0` when piped.
+/// others get clap's default order. A grouped entry's third element is
+/// sections printed ahead of the argument sections through the same
+/// verbatim channel (empty for `orbit run` and `orbit task`). `width` is
+/// the sink width, `0` when piped.
 pub(crate) fn install_option_rows(
     command: Command,
-    grouped: &[(&str, String)],
+    grouped: &[(String, String, String)],
     width: usize,
 ) -> Command {
     let path = command.get_name().to_string();
@@ -59,7 +69,7 @@ fn install_at(
     mut command: Command,
     path: &str,
     inherited: &[Arg],
-    grouped: &[(&str, String)],
+    grouped: &[(String, String, String)],
     width: usize,
 ) -> Command {
     // Clap copies global arguments down only when it builds the tree, which is
@@ -71,9 +81,15 @@ fn install_at(
         }
     }
     let sections = argument_sections(&command, &args, width);
-    let template = match grouped.iter().find(|(name, _)| *name == path) {
-        Some((_, template)) => template.clone(),
-        None => default_template(&command),
+    let (template, prefix) = match grouped.iter().find(|(name, _, _)| name == path) {
+        Some((_, template, prefix)) => (template.clone(), prefix.clone()),
+        None => builtin_subcommand_group_help(&command, path, width)
+            .unwrap_or_else(|| (default_template(&command), String::new())),
+    };
+    let sections = match (prefix.is_empty(), sections.is_empty()) {
+        (true, _) => sections,
+        (_, true) => prefix,
+        (false, false) => format!("{prefix}\n\n{sections}"),
     };
     command = command.author(sections).help_template(template);
 
@@ -171,30 +187,42 @@ fn argument_row<'a>(
     values: &'a [PossibleValue],
     lists: &[ValueList<'a>],
 ) -> (Row, Option<ValueList<'a>>) {
-    let label = argument_label(arg);
-    let mut text = arg
+    let full_label = argument_label(arg);
+    let help = arg
         .get_help()
         .or_else(|| arg.get_long_help())
         .map(ToString::to_string)
         .unwrap_or_default();
-    text.push_str(&facts(arg));
+    let facts = facts(arg);
+    let help_width = display_width(&help);
+    let facts_width = display_width(&facts);
     let (suffix, list) = value_suffix(
         arg,
         values,
         lists,
-        display_width(&label) + display_width(&text),
+        display_width(&full_label),
+        help_width,
+        facts_width,
     );
+    let suffix_width = display_width(&suffix);
+    let label = fit_label(&full_label, help_width, facts_width, suffix_width);
+    let mut text = help;
+    text.push_str(&facts);
     text.push_str(&suffix);
     let text = text.trim_start().to_string();
     (Row { label, text }, list)
 }
 
-/// How a row whose label and text take `used` columns states its values.
+/// How a row states its values: inline when the whole row fits, by sharing an
+/// earlier heading, or under a new heading whose reference leaves room for the
+/// flag and its help text within [`LINE_COLUMNS`].
 fn value_suffix<'a>(
     arg: &Arg,
     values: &'a [PossibleValue],
     lists: &[ValueList<'a>],
-    used: usize,
+    label_width: usize,
+    help_width: usize,
+    facts_width: usize,
 ) -> (String, Option<ValueList<'a>>) {
     if values.is_empty() {
         return (String::new(), None);
@@ -202,6 +230,7 @@ fn value_suffix<'a>(
     let names: Vec<&str> = values.iter().map(PossibleValue::get_name).collect();
     let inline = format!(" [values: {}]", names.join(", "));
     let explained = values.iter().any(|value| value.get_help().is_some());
+    let used = label_width + help_width + facts_width;
     if !explained && used + GROUP_GAP + display_width(&inline) <= LINE_COLUMNS {
         return (inline, None);
     }
@@ -215,10 +244,98 @@ fn value_suffix<'a>(
         Some(long) => format!("--{long}"),
         None => printable(arg).to_string(),
     };
-    let title = format!("{owner} values");
+    let natural_title = format!("{owner} values");
+    let natural_suffix = format!(" [see \"{natural_title}\"]");
+    let title = if label_width
+        + GROUP_GAP
+        + MIN_OPTION_HELP_WIDTH
+        + facts_width
+        + display_width(&natural_suffix)
+        <= LINE_COLUMNS
+    {
+        natural_title
+    } else {
+        short_value_title(lists)
+    };
     let suffix = format!(" [see \"{title}\"]");
     let values = values.iter().collect();
     (suffix, Some(ValueList { title, values }))
+}
+
+/// First unused compact heading (`values 1`, `values 2`, …) for a value list
+/// whose natural `--flag values` heading would crowd out its row.
+fn short_value_title(lists: &[ValueList<'_>]) -> String {
+    (1usize..)
+        .map(|index| format!("values {index}"))
+        .find(|title| !lists.iter().any(|list| list.title == *title))
+        .unwrap_or_else(|| "values".to_string())
+}
+
+/// Cap a rendered flag or positional label when its full spelling would leave
+/// too little room for the row's help text, facts and value reference within
+/// [`LINE_COLUMNS`]. Clap keeps the full spelling for parsing; only the help
+/// row is shortened.
+fn fit_label(
+    full_label: &str,
+    help_width: usize,
+    facts_width: usize,
+    suffix_width: usize,
+) -> String {
+    let trailing = if help_width > 0 {
+        GROUP_GAP + help_width.min(MIN_OPTION_HELP_WIDTH) + facts_width + suffix_width
+    } else if facts_width + suffix_width > 0 {
+        // `argument_row` strips the leading space of `facts`/`suffix` when help is empty.
+        GROUP_GAP + (facts_width + suffix_width).saturating_sub(1)
+    } else {
+        0
+    };
+    truncate_label(full_label, LINE_COLUMNS.saturating_sub(trailing))
+}
+
+/// Shorten `label` to at most `max_width` columns with `…`, keeping any
+/// trailing value placeholder (` <VALUE>`, `[=<BOOL>]`) or positional closing
+/// delimiter when enough room remains for the start of the name.
+fn truncate_label(label: &str, max_width: usize) -> String {
+    if display_width(label) <= max_width {
+        return label.to_string();
+    }
+    if max_width == 0 {
+        return String::new();
+    }
+    let trimmed = label.trim_start();
+    let indent_len = label.len() - trimmed.len();
+    let (head, tail) = if trimmed.starts_with('-') {
+        match trimmed.find(['<', '[', '=']) {
+            Some(pos) => {
+                let spelling_end = trimmed[..pos].trim_end().len();
+                (
+                    &label[..indent_len + spelling_end],
+                    &trimmed[spelling_end..],
+                )
+            }
+            None => (label, ""),
+        }
+    } else if let Some(rest) = trimmed.strip_suffix("]...") {
+        (&label[..indent_len + rest.len()], "]...")
+    } else if let Some(rest) = trimmed.strip_suffix(">...") {
+        (&label[..indent_len + rest.len()], ">...")
+    } else if let Some(rest) = trimmed.strip_suffix(']') {
+        (&label[..indent_len + rest.len()], "]")
+    } else if let Some(rest) = trimmed.strip_suffix('>') {
+        (&label[..indent_len + rest.len()], ">")
+    } else {
+        (label, "")
+    };
+
+    let tail_width = display_width(tail);
+    let indent_width = display_width(&label[..indent_len]);
+    let min_head_width = indent_width + 4;
+    if !tail.is_empty() && tail_width + min_head_width <= max_width {
+        let kept = prefix_within(head, max_width - tail_width - 1);
+        return format!("{kept}…{tail}");
+    }
+    let kept = prefix_within(label, max_width.saturating_sub(1));
+    format!("{kept}…")
 }
 
 /// The environment variable, default and aliases of `arg`, in clap's order.
@@ -431,12 +548,21 @@ fn fit_option_text<'a>(arg: Arg, values: &'a [PossibleValue], lists: &[ValueList
         return arg;
     };
     let flat = help.split_whitespace().collect::<Vec<_>>().join(" ");
-    let label = display_width(&argument_label(&arg));
-    let facts = display_width(&facts(&arg));
-    let used = label + display_width(&flat) + facts;
-    let (suffix, _) = value_suffix(&arg, values, lists, used);
-    let room = LINE_COLUMNS.saturating_sub(label + GROUP_GAP + facts + display_width(&suffix));
-    if display_width(&flat) <= room {
+    let full_label = argument_label(&arg);
+    let label_width = display_width(&full_label);
+    let flat_width = display_width(&flat);
+    let facts_width = display_width(&facts(&arg));
+    let (suffix, _) = value_suffix(&arg, values, lists, label_width, flat_width, facts_width);
+    let suffix_width = display_width(&suffix);
+    let shown_label_width = display_width(&fit_label(
+        &full_label,
+        flat_width,
+        facts_width,
+        suffix_width,
+    ));
+    let room =
+        LINE_COLUMNS.saturating_sub(shown_label_width + GROUP_GAP + facts_width + suffix_width);
+    if flat_width <= room {
         return arg.help(flat);
     }
     let head = prefix_within(&flat, room.saturating_sub(1));

@@ -7,12 +7,15 @@
 //! resolves for the step's `fs_profile` in the checkout, and records the exit
 //! status and output.
 
+use orbit_common::process::Launch;
 use orbit_exec::spawn_owned_supervised_cancellable;
 use orbit_types::workflow::{DeferralProbe, NamespaceProbe};
 use std::path::Path;
 
 use crate::context::{Dispatch, HostEnvironment};
-use crate::sandbox_spawn::{prepare_sandbox_for_dispatch, spawn_child_with_optional_sandbox};
+use crate::sandbox_spawn::{
+    ChildStart, prepare_sandbox_for_dispatch, spawn_child_with_optional_sandbox,
+};
 
 /// Wall clock for one probe. Both probes exit at once when the kernel
 /// answers; this only bounds a wedged spawn.
@@ -62,10 +65,13 @@ fn spawn_probe<H: HostEnvironment + Dispatch + ?Sized>(
     let process_env = host.run_settings().execution.provider.clone();
     let spawned = spawn_child_with_optional_sandbox(
         &process_env,
-        program,
-        &args,
-        &host.agent_subprocess_environment(&[]),
-        Some(cwd),
+        ChildStart {
+            program,
+            args: &args,
+            env: &host.agent_subprocess_environment(&[]),
+            cwd: Some(cwd),
+            launch: Launch::plain(),
+        },
         prepared.effective,
         provider.unwrap_or_default(),
     )

@@ -1511,6 +1511,39 @@ fn resident_worktree_lookup_falls_back_to_legacy_worktree_list_without_z() {
 }
 
 #[test]
+fn inside_a_live_cycle_only_a_persons_exact_label_wakes_the_mandate() {
+    let fx = isolated_fixture!(inside_a_live_cycle_only_a_persons_exact_label_wakes_the_mandate);
+    let cases = [
+        ("humanoid-bot", false),
+        ("human:", false),
+        ("codex", false),
+        ("human", true),
+        ("human:daniel", true),
+    ];
+    for (index, (label, wakes)) in cases.into_iter().enumerate() {
+        // A mandate of its own, so its first cycle is due now. The comment
+        // goes on the mandate: any change to a watched task wakes.
+        let (_, mandate) = fx.watched_mandate(&format!("Ship slice {index}"));
+        let key = format!("resident-cycle-live-{index}");
+        let (run, brief) = fx.start_cycle(&mandate, &key, Utc::now());
+        let comment = TaskUpdateParams {
+            comment: Some(format!("Note {index}.")),
+            ..Default::default()
+        };
+        task::update_task_as_human(&fx.runtime, &mandate, comment, label.into()).unwrap();
+        fx.checkpoint(&brief, &run);
+        resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
+        fx.stop_run(&run, JobRunState::Success);
+        let later = Utc::now() + Duration::minutes(11);
+        assert_eq!(
+            fx.due_mandates(later).contains(&mandate),
+            wakes,
+            "comment by `{label}`"
+        );
+    }
+}
+
+#[test]
 fn a_mandate_fires_only_on_change_after_its_floor_and_never_beside_a_live_cycle() {
     let fx = isolated_fixture!(
         a_mandate_fires_only_on_change_after_its_floor_and_never_beside_a_live_cycle

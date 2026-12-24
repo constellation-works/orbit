@@ -1,3 +1,4 @@
+use orbit_common::process::Launch;
 use orbit_common::process::build_budget::{WAIT_DIRECTORY_ENV, read_waits};
 use orbit_common::process::stopped_descendants::StoppedDescendant;
 use orbit_common::process::supervisor::{
@@ -14,7 +15,9 @@ use super::capture::{
 };
 use super::output::{OutputLineContext, TracedCaptureSink};
 use crate::activity_job::dispatcher::ResolvedSandbox;
-use crate::sandbox_spawn::{SpawnError, SpawnedChild, spawn_child_with_optional_sandbox};
+use crate::sandbox_spawn::{
+    ChildStart, SpawnError, SpawnedChild, spawn_child_with_optional_sandbox,
+};
 
 /// Newest stdout bytes a progress sample carries. Large enough for one
 /// provider event holding a long assistant message.
@@ -117,11 +120,22 @@ pub(in crate::activity_job::cli_runner) fn spawn_for_supervision(
     sandbox: Option<&ResolvedSandbox>,
     provider: &str,
 ) -> Result<SpawnedChild, SpawnError> {
-    spawn_child_with_optional_sandbox(process_env, program, args, env, cwd, sandbox, provider)
-        .map_err(|err| SpawnError {
-            permanent: err.permanent,
-            message: format!("spawn {program}: {}", err.message),
-        })
+    spawn_child_with_optional_sandbox(
+        process_env,
+        ChildStart {
+            program,
+            args,
+            env,
+            cwd,
+            launch: Launch::plain(),
+        },
+        sandbox,
+        provider,
+    )
+    .map_err(|err| SpawnError {
+        permanent: err.permanent,
+        message: format!("spawn {program}: {}", err.message),
+    })
 }
 
 pub(in crate::activity_job::cli_runner) fn spawn_with_timeout(

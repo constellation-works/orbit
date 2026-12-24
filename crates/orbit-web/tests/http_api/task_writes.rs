@@ -681,7 +681,8 @@ fn dashboard_answers_a_decision_request_as_human() {
             use orbit_core::test_support::fixture_engine::RunLifecycle;
             use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
             use orbit_types::task::{
-                DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest,
+                DecisionAnswer, DecisionBinding, DecisionGate, DecisionOption, DecisionRequest,
+                DecisionRewrite,
             };
 
             let fixture = Fixture::new();
@@ -701,7 +702,14 @@ fn dashboard_answers_a_decision_request_as_human() {
                         id: "1".to_string(),
                         label: "Drop criterion 2".to_string(),
                         consequence: "the old API stays retired".to_string(),
-                        option: None,
+                        option: Some(DecisionOption {
+                            summary: "Drop criterion 2".to_string(),
+                            rewrite: Some(DecisionRewrite {
+                                description: None,
+                                acceptance_criteria: Some(vec!["Recovered.".to_string()]),
+                            }),
+                            action: None,
+                        }),
                         acts: Vec::new(),
                     },
                     DecisionAnswer {
@@ -729,21 +737,6 @@ fn dashboard_answers_a_decision_request_as_human() {
                     },
                 )
                 .expect("record the decision request");
-            // The proposal comment that raised the request carries the option's
-            // target and replacement, which an answer applies.
-            task::force_update_task_with_identity(&fixture.runtime,
-                &id,
-                orbit_core::app::task::TaskUpdateParams {
-                    comment: Some(
-                        "blocked_task_triage disposition=decision outcome=proposed\n\nOption 1: Drop criterion 2\nConsequences: the old API stays retired\nApplies to: acceptance_criteria\nReplacement text:\n- Recovered.\n\nRecommended: option 1 (Drop criterion 2)"
-                            .to_string(),
-                    ),
-                    ..Default::default()
-                },
-                None,
-                None,
-            )
-            .expect("record the proposal comment");
 
             // The person's own dashboard needs no `--operator` to answer.
             let server = fixture.server(false);

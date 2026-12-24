@@ -150,9 +150,9 @@ impl PluginBackendSpec {
         }
 
         let directories: Vec<_> = profile
-            .write
+            .write_folders
             .iter()
-            .map(|path| physical_with_missing_tail(path))
+            .map(|folder| folder.granted.clone())
             .collect();
         let files: Vec<_> = profile
             .write_files

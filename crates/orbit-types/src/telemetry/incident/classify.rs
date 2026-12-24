@@ -61,6 +61,21 @@ const DECISION_LOOKUP_NOT_FOUND_CODES: &[&str] = &["request_not_found"];
 /// superseded-answer refusal.
 const DECISION_SUPERSEDED_CODES: &[&str] = &["request_superseded"];
 
+/// Wire name of `DecisionRefusalCode::AnswerNotApplicable` in `orbit-common`
+/// with the separator its refusal renders: the request cannot accept this
+/// answer as things stand. It matches only at the start of the failure text
+/// (past the dispatch wrappers), so a quoted code is not a refusal.
+const ANSWER_NOT_APPLICABLE_PREFIX: &str = "answer_not_applicable:";
+
+/// Lead of the one `answer_not_applicable` message that also carries real
+/// faults: a handoff landing renders `the handoff cannot land (<cause>)` around
+/// forge-read, merge and store errors as well as its own preconditions.
+const HANDOFF_CANNOT_LAND_PREFIX: &str = "the handoff cannot land (";
+
+/// Wire prefix of `OrbitError::PolicyDenied`, the typed refusal the landing
+/// preflight raises and a handoff-landing message can wrap.
+const POLICY_DENIED_PREFIX: &str = "policy denied:";
+
 /// Wire name of `NoticeRefusalCode::InvalidField` in `orbit-common`, which
 /// renders a refusal as the message prefix `{code}: {message}`. Like the
 /// decision-lookup codes it matches only at the start of the failure text
@@ -162,6 +177,12 @@ pub fn classify_failure(
     if is_source_inspection_fetch_timeout_hold(&message) {
         return FailureClass::Expected;
     }
+    let not_applicable = answer_not_applicable_reason(&message);
+    // Decided before the marker scans: a wrapped forge, merge or store error
+    // often says "not found" or "permission denied" and is still a fault.
+    if not_applicable.is_some_and(is_untyped_handoff_landing_cause) {
+        return FailureClass::Unexpected;
+    }
     if DENIAL_MARKERS.iter().any(|marker| message.contains(marker))
         || is_destination_capability_refusal(&message)
     {
@@ -174,6 +195,7 @@ pub fn classify_failure(
         || is_decision_lookup_miss(&message)
         || is_decision_superseded_refusal(&message)
         || is_notice_invalid_field_refusal(&message)
+        || not_applicable.is_some()
     {
         return FailureClass::Expected;
     }
@@ -264,6 +286,29 @@ fn is_decision_superseded_refusal(message: &str) -> bool {
         };
         rest = tail.trim_start();
     }
+}
+
+/// The reason of an `answer_not_applicable` refusal that is the primary error,
+/// past the dispatch wrappers the dispatcher adds around an action's error, or
+/// `None` when the failure does not lead with the code.
+fn answer_not_applicable_reason(message: &str) -> Option<&str> {
+    let mut rest = message.trim_start();
+    loop {
+        if let Some(reason) = rest.strip_prefix(ANSWER_NOT_APPLICABLE_PREFIX) {
+            return Some(reason.trim_start());
+        }
+        rest = strip_dispatch_wrapper(rest)?.trim_start();
+    }
+}
+
+/// True when an `answer_not_applicable` reason is a handoff landing around a
+/// cause that is not itself a typed refusal. The message does not tell a
+/// forge, merge or store error from a plain-text precondition, so both stay
+/// unexpected.
+fn is_untyped_handoff_landing_cause(reason: &str) -> bool {
+    reason
+        .strip_prefix(HANDOFF_CANNOT_LAND_PREFIX)
+        .is_some_and(|cause| !cause.starts_with(POLICY_DENIED_PREFIX))
 }
 
 /// True when the failure is a documented notice-validation refusal as the

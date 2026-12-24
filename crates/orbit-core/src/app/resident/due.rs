@@ -916,7 +916,7 @@ fn wake_comments(comments: &[TaskComment], cycles: &[StartedCycle]) -> Vec<serde
                 Ok(ResidentComment::Checkpoint(_) | ResidentComment::Request(_)) => return false,
                 Err(_) => {}
             }
-            comment.by.starts_with("human")
+            person_labelled(&comment.by)
                 || !cycles
                     .iter()
                     .any(|cycle| comment.at >= cycle.at && comment.at <= cycle.active_until())
@@ -929,6 +929,15 @@ fn wake_comments(comments: &[TaskComment], cycles: &[StartedCycle]) -> Vec<serde
             ])
         })
         .collect()
+}
+
+/// Whether `label` is one of the two shapes Orbit writes for a person:
+/// `human`, or `human:<user>`.
+fn person_labelled(label: &str) -> bool {
+    label == "human"
+        || label
+            .strip_prefix("human:")
+            .is_some_and(|user| !user.is_empty())
 }
 
 /// When the mandate's next unprompted cycle is due after the last cycle

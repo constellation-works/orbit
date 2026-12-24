@@ -68,8 +68,9 @@ from full_sweep.inventory import (
     demote_macos_listing, execute_retired_case_commands, managed_asset_manifest_record, validate_inventory,
 )
 from full_sweep.evidence import (
-    finalize_result, NodeTestSkipped, scenario_decision, validate_cargo_test_evidence,
-    validate_node_test_evidence, validate_npm_result, validate_plugin_result,
+    finalize_result, NodeTestSkipped, scenario_decision, scenario_finding,
+    validate_cargo_test_evidence, validate_node_test_evidence, validate_npm_result,
+    validate_plugin_result,
 )
 from full_sweep.capabilities import (
     browser_environment, inspect_browser_capability, inspect_process_observation_capability,
@@ -466,7 +467,7 @@ def main():
             results.append({"scenario":scenario["id"], "command":scenario.get("command", []),
                             "exit_code":None, "stdout":"", "stderr":builtin_halt or "builtin did not reach scenario",
                             "outcome":"NOT_RUN", "assertions":[], "candidate_id":candidate_id})
-    full_pass, decision_failures = scenario_decision(inventory, results, candidate_id)
+    full_pass, finding_records = scenario_decision(inventory, results, candidate_id)
     full_pass = full_pass and not errors
     capability_gaps = [{"scenario": row["scenario"],
                         "missing_capabilities": row["missing_capabilities"],
@@ -474,10 +475,12 @@ def main():
                            if row.get("capability_probe") else {})}
                        for row in results if row.get("missing_capabilities")]
     if observation_gap:
-        reason = (f"process-observation: preflight {observation_gap['outcome']}: "
-                  f"{observation_gap['stderr'].strip()}")
+        preflight = scenario_finding(
+            "process-observation", "preflight",
+            f"preflight {observation_gap['outcome']}: {observation_gap['stderr'].strip()}")
+        reason = preflight["finding"]
         full_pass = False
-        decision_failures.append(reason)
+        finding_records.append(preflight)
         # Only a permission refusal (NOT_RUN, exit 77) is a capability gap.
         # A failed probe (FAIL: failed, empty or truncated listing, timeout)
         # is not: it stays INCOMPLETE via findings and retains its evidence
@@ -503,7 +506,8 @@ def main():
                             "observation_complete": detached_worker_settlement.get("observation_complete") is True,
                             "observation_errors": detached_worker_settlement.get("observation_errors") or [],
                             "unverified_commands": unverified_commands},
-        "results": results, "findings": decision_failures,
+        "results": results, "findings": [record["finding"] for record in finding_records],
+        "finding_records": finding_records,
         "capability_gaps": capability_gaps,
         "process_observation_probe": observation_gap,
         "post_publish_handoff": {"npm_freshness":"PENDING", "website_freshness":"PENDING",

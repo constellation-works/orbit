@@ -383,10 +383,14 @@ impl CheckWaitRefusal {
     /// A provider read failed before a verdict. A delivery refusal on `error`
     /// stays that refusal.
     pub(in crate::executor::automation::vcs) fn from_cause(error: OrbitError) -> Self {
-        let reason = error.to_string();
+        Self::unread(error.to_string(), error)
+    }
+
+    /// [`Self::from_cause`] with a `reason` that says which read failed.
+    pub(super) fn unread(reason: String, cause: OrbitError) -> Self {
         Self {
             reason,
-            cause: Some(Box::new(error)),
+            cause: Some(Box::new(cause)),
             refusal: None,
         }
     }

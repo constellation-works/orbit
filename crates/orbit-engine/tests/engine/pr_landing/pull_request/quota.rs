@@ -17,8 +17,6 @@ use super::*;
 
 const GRAPHQL_RATE_LIMIT: &str = "GraphQL: API rate limit already exceeded for user ID 270255973.";
 
-const REST_RATE_LIMIT: &str = "gh: API rate limit exceeded for user ID 270255973. (HTTP 403)";
-
 const NOT_FOUND: &str = "gh: Not Found (HTTP 404)";
 
 /// GitHub's executor fault on the rollup query, which the status read answers

@@ -40,12 +40,15 @@ pub(super) struct OwnedWorkers {
     acceptor: Option<std::thread::JoinHandle<()>>,
     cleaned: bool,
     // Rendezvous for the delayed-reap regression, consumed at most once.
-    before_kill_signal: Option<Box<dyn FnOnce() + Send>>,
-    after_kill_deadline: Option<Box<dyn FnOnce() + Send>>,
+    before_kill_signal: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    after_kill_deadline: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
     // Launches that predate this guard belong to someone else's teardown.
     before_install: Vec<(String, u32)>,
     // This guard's share of the workspace root, kept when teardown fails.
     root: Option<std::sync::Arc<tempfile::TempDir>>,
+    // Drain mode uses a directory marker (`started-{run}`) and allows leaf
+    // substitutes to exit(3) before teardown without failing control writes.
+    drain_mode: bool,
 }
 
 #[cfg(unix)]
@@ -53,7 +56,21 @@ impl OwnedWorkers {
     /// Success-path teardown: every run in `expected` must have an owned
     /// worker, and every owned worker must be reaped and observed.
     pub(super) fn release_and_wait(&mut self, expected: &[String]) {
-        if let Err(error) = self.cleanup(expected, Duration::from_secs(30)) {
+        if let Err(error) = self.cleanup(expected, Duration::from_secs(30), expected.is_empty()) {
+            panic!("owned worker teardown failed: {error}");
+        }
+    }
+
+    /// Success-path teardown for synchronous fixtures: settle every launch
+    /// recorded for this workspace since the guard was installed, without a
+    /// drop-path quiet wait.
+    pub(super) fn release_launched(&mut self) {
+        let launched: Vec<String> = self
+            .launched_since_install()
+            .into_iter()
+            .map(|(run, _)| run)
+            .collect();
+        if let Err(error) = self.cleanup(&launched, Duration::from_secs(30), false) {
             panic!("owned worker teardown failed: {error}");
         }
     }
@@ -73,19 +90,34 @@ impl OwnedWorkers {
             .collect()
     }
 
-    fn cleanup(&mut self, expected: &[String], timeout: Duration) -> Result<(), String> {
+    fn cleanup(
+        &mut self,
+        expected: &[String],
+        timeout: Duration,
+        require_quiet: bool,
+    ) -> Result<(), String> {
+        use std::collections::BTreeSet;
         use std::io::Write as _;
         use std::sync::atomic::Ordering;
         if self.cleaned {
             return Ok(());
         }
         self.cleaned = true;
+        let template_marker = self
+            .marker
+            .to_string_lossy()
+            .contains(orbit_core::test_support::RUN_ID_PLACEHOLDER);
         // A marker that cannot be written must not skip settling: the workers
         // still need release, the acceptor still needs joining, and the root
         // still needs its retention decision. The failure is reported last.
-        let marker_error = std::fs::write(&self.marker, "")
-            .err()
-            .map(|error| format!("write release marker: {error}"));
+        let mut marker_error = if !self.drain_mode && !template_marker {
+            std::fs::write(&self.marker, "")
+                .err()
+                .map(|error| format!("write release marker: {error}"))
+        } else {
+            None
+        };
+        let mut written_runs: BTreeSet<String> = BTreeSet::new();
         let deadline = Instant::now() + timeout;
         let mut killed = false;
         let mut quiet_since: Option<Instant> = None;
@@ -94,6 +126,38 @@ impl OwnedWorkers {
             // Release workers accepted so far; late arrivals are released
             // on a later pass while the acceptor is still running.
             let mut release_error: Option<String> = None;
+            let launched = self.launched_since_install();
+            if self.drain_mode || template_marker {
+                let known_runs: Vec<String> = {
+                    let workers = self
+                        .workers
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    workers
+                        .iter()
+                        .map(|worker| worker.run.clone())
+                        .chain(launched.iter().map(|(run, _)| run.clone()))
+                        .collect()
+                };
+                for run in known_runs {
+                    if written_runs.insert(run.clone()) {
+                        let path = if self.drain_mode {
+                            self.marker.join(format!("started-{run}"))
+                        } else {
+                            std::path::PathBuf::from(
+                                self.marker
+                                    .to_string_lossy()
+                                    .replace(orbit_core::test_support::RUN_ID_PLACEHOLDER, &run),
+                            )
+                        };
+                        if let Err(error) = std::fs::write(&path, "")
+                            && marker_error.is_none()
+                        {
+                            marker_error = Some(format!("write release marker: {error}"));
+                        }
+                    }
+                }
+            }
             {
                 let mut workers = self
                     .workers
@@ -103,6 +167,12 @@ impl OwnedWorkers {
                     if !worker.released {
                         match worker.control.write_all(&[1]) {
                             Ok(()) => {
+                                worker.released = true;
+                                worker.kill_at = Some(Instant::now() + Duration::from_secs(2));
+                            }
+                            Err(_) if self.drain_mode => {
+                                // Leaf substitutes in drain mode exit(3) before
+                                // teardown, closing their control socket early.
                                 worker.released = true;
                                 worker.kill_at = Some(Instant::now() + Duration::from_secs(2));
                             }
@@ -136,7 +206,6 @@ impl OwnedWorkers {
                 .all(|run| snapshot.iter().any(|(owned, _)| owned == run));
             // A launch counts once its record is published, so a worker still
             // held before identifying itself is settled like an identified one.
-            let launched = self.launched_since_install();
             let all_settled = snapshot.iter().chain(&launched).all(|(run, pid)| {
                 reaped(*pid)
                     && orbit_core::test_support::pipeline_worker_observer_completed(
@@ -145,7 +214,7 @@ impl OwnedWorkers {
             });
             // On the Drop path the expected set is unknown: require a
             // quiet period with no new arrivals before declaring done.
-            let quiet_done = if expected.is_empty() {
+            let quiet_done = if require_quiet {
                 if all_settled {
                     let since = quiet_since.get_or_insert_with(Instant::now);
                     since.elapsed() >= Duration::from_millis(500)
@@ -176,14 +245,24 @@ impl OwnedWorkers {
                         // A zombie still has a PID, and Linux accepts a
                         // pidfd signal for it. It already observed release.
                         if matches!(process.is_alive(), Ok(true)) {
-                            if let Some(checkpoint) = self.before_kill_signal.take() {
+                            if let Some(checkpoint) = self
+                                .before_kill_signal
+                                .get_mut()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .take()
+                            {
                                 checkpoint();
                             }
                             if matches!(process.signal(libc::SIGKILL), Ok(true)) {
                                 killed = true;
                             }
                         }
-                        if let Some(checkpoint) = self.after_kill_deadline.take() {
+                        if let Some(checkpoint) = self
+                            .after_kill_deadline
+                            .get_mut()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .take()
+                        {
                             checkpoint();
                         }
                     }
@@ -216,13 +295,51 @@ impl OwnedWorkers {
 
 #[cfg(not(unix))]
 impl OwnedWorkers {
-    pub(super) fn release_and_wait(&mut self, _expected: &[String]) {
-        std::fs::write(&self.marker, "").unwrap();
+    pub(super) fn release_and_wait(&mut self, expected: &[String]) {
+        if self.drain_mode {
+            for run in expected {
+                let _ = std::fs::write(self.marker.join(format!("started-{run}")), "");
+            }
+            return;
+        }
+        let template_marker = self
+            .marker
+            .to_string_lossy()
+            .contains(orbit_core::test_support::RUN_ID_PLACEHOLDER);
+        if template_marker {
+            for run in expected {
+                let path = std::path::PathBuf::from(
+                    self.marker
+                        .to_string_lossy()
+                        .replace(orbit_core::test_support::RUN_ID_PLACEHOLDER, run),
+                );
+                let _ = std::fs::write(path, "");
+            }
+        } else {
+            std::fs::write(&self.marker, "").unwrap();
+        }
+    }
+
+    pub(super) fn release_launched(&mut self) {
+        if !self.drain_mode
+            && !self
+                .marker
+                .to_string_lossy()
+                .contains(orbit_core::test_support::RUN_ID_PLACEHOLDER)
+        {
+            let _ = std::fs::write(&self.marker, "");
+        }
     }
 
     /// No launch record exists here to confirm an exit, so the root is not
     /// retained: the non-Unix contract stays marker-only.
     pub(super) fn retain_workspace(&mut self, _root: std::sync::Arc<tempfile::TempDir>) {}
+}
+
+impl OwnedWorkers {
+    pub(super) fn into_fixture_guard(self) -> FixtureWorkers {
+        FixtureWorkers(self)
+    }
 }
 
 #[cfg(unix)]
@@ -231,11 +348,26 @@ impl Drop for OwnedWorkers {
         if self.cleaned {
             return;
         }
-        if let Err(error) = self.cleanup(&[], Duration::from_secs(10)) {
+        if let Err(error) = self.cleanup(&[], Duration::from_secs(10), true) {
             let _ = writeln!(std::io::stderr(), "owned worker cleanup failed: {error}");
             if !std::thread::panicking() {
                 panic!("owned worker cleanup failed: {error}");
             }
+        }
+    }
+}
+
+/// Fixture-embedded guard around [`OwnedWorkers`] so a fixture struct can own
+/// its substitutes as a field declared before its `TempDir` root without
+/// implementing `Drop` on the fixture itself (which would block partial moves).
+/// On normal drop it settles every launch recorded for the workspace without
+/// the unwind quiet period; on unwind it delegates to [`OwnedWorkers::drop`].
+pub(super) struct FixtureWorkers(OwnedWorkers);
+
+impl Drop for FixtureWorkers {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            self.0.release_launched();
         }
     }
 }
@@ -287,7 +419,15 @@ fn reaped(pid: u32) -> bool {
 
 #[cfg(unix)]
 pub(super) fn install_owned_workers(path: &Path, repo: std::path::PathBuf) -> OwnedWorkers {
-    install_owned_workers_with_identity_gate(path, repo, "")
+    install_owned_workers_with_mode(path, repo, "created", "")
+}
+
+/// Owned drain-mode substitute workers: leaf substitutes exit(3) once
+/// `leaves-exit` exists while the drain substitute stays alive until released
+/// and reaped before the fixture root is removed.
+#[cfg(unix)]
+pub(super) fn install_owned_drain_workers(path: &Path, repo: std::path::PathBuf) -> OwnedWorkers {
+    install_owned_workers_with_mode(path, repo, "drain", "")
 }
 
 /// As [`install_owned_workers`], with each substitute held at `identity_gate`
@@ -298,9 +438,26 @@ pub(super) fn install_owned_workers_with_identity_gate(
     repo: std::path::PathBuf,
     identity_gate: &str,
 ) -> OwnedWorkers {
+    install_owned_workers_with_mode(path, repo, "created", identity_gate)
+}
+
+#[cfg(unix)]
+fn install_owned_workers_with_mode(
+    path: &Path,
+    repo: std::path::PathBuf,
+    mode: &str,
+    identity_gate: &str,
+) -> OwnedWorkers {
     use std::io::BufRead;
     use std::sync::atomic::Ordering;
-    let listener = install_owned_with_identity_gate(path, identity_gate);
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    install_with_control(
+        path,
+        mode,
+        &listener.local_addr().unwrap().to_string(),
+        identity_gate,
+    );
     let before_install = orbit_core::test_support::pipeline_workers_spawned(&repo);
     let workers: std::sync::Arc<std::sync::Mutex<Vec<OwnedWorker>>> =
         std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -358,10 +515,11 @@ pub(super) fn install_owned_workers_with_identity_gate(
         stop,
         acceptor: Some(acceptor),
         cleaned: false,
-        before_kill_signal: None,
-        after_kill_deadline: None,
+        before_kill_signal: std::sync::Mutex::new(None),
+        after_kill_deadline: std::sync::Mutex::new(None),
         before_install,
         root: None,
+        drain_mode: mode == "drain",
     }
 }
 
@@ -459,12 +617,12 @@ fn released_workers_exiting_around_the_kill_deadline_are_not_forced_kills() {
             std::fs::write(&marker, "").unwrap();
             until(|| !process.is_alive().unwrap());
             assert!(!reaped(pid), "observer must still hold the zombie");
-            owned.after_kill_deadline = Some(Box::new(move || {
+            *owned.after_kill_deadline.get_mut().unwrap() = Some(Box::new(move || {
                 assert!(!reaped(pid), "kill deadline must see the unreaped exit");
                 resume.send(()).unwrap();
             }));
         } else {
-            owned.before_kill_signal = Some(Box::new(move || {
+            *owned.before_kill_signal.get_mut().unwrap() = Some(Box::new(move || {
                 std::fs::write(marker, "").unwrap();
                 until(|| !process.is_alive().unwrap());
                 resume.send(()).unwrap();
@@ -884,6 +1042,7 @@ fn ordinary_teardown_releases_a_fixture_owned_root() {
 #[cfg(not(unix))]
 pub(super) struct OwnedWorkers {
     marker: std::path::PathBuf,
+    drain_mode: bool,
 }
 
 #[cfg(not(unix))]
@@ -891,6 +1050,16 @@ pub(super) fn install_owned_workers(path: &Path, _repo: std::path::PathBuf) -> O
     install(path, "created");
     OwnedWorkers {
         marker: path.to_path_buf(),
+        drain_mode: false,
+    }
+}
+
+#[cfg(not(unix))]
+pub(super) fn install_owned_drain_workers(path: &Path, _repo: std::path::PathBuf) -> OwnedWorkers {
+    install(path, "drain");
+    OwnedWorkers {
+        marker: path.to_path_buf(),
+        drain_mode: true,
     }
 }
 
@@ -925,7 +1094,7 @@ fn wait_for_release() {
     let deadline = Instant::now() + Duration::from_secs(lifetime);
     let control = std::env::var(CONTROL_ENV).unwrap_or_default();
     let owned = !control.is_empty();
-    if owned {
+    let mut drain_control = if owned {
         use std::io::Read;
         fn handshake<T>(run: &str, phase: &str, result: std::io::Result<T>) -> T {
             result.unwrap_or_else(|error| {
@@ -989,11 +1158,43 @@ fn wait_for_release() {
             "write_identity",
             writeln!(control, "{run} {}", std::process::id()),
         );
-        let mut release = [0];
-        handshake(&run, "read_release", control.read_exact(&mut release));
-        assert_eq!(release, [1], "owned fixture release");
-    }
+        if mode == "drain" {
+            handshake(&run, "set_nonblocking", control.set_nonblocking(true));
+            Some(control)
+        } else {
+            let mut release = [0];
+            handshake(&run, "read_release", control.read_exact(&mut release));
+            assert_eq!(release, [1], "owned fixture release");
+            None
+        }
+    } else {
+        None
+    };
     loop {
+        if let Some(control) = drain_control.as_mut() {
+            use std::io::Read;
+            let mut release = [0];
+            match control.read(&mut release) {
+                Ok(1) => {
+                    assert_eq!(release, [1], "owned fixture release");
+                    let _ = writeln!(
+                        std::io::stderr(),
+                        "worker release observed: run={run} pid={} exit=0",
+                        std::process::id()
+                    );
+                    return;
+                }
+                Ok(0) => return,
+                Ok(_) => unreachable!(),
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+                Err(error) => panic!(
+                    "owned worker handshake: run={run} pid={} phase=read_release kind={:?} raw_os_error={:?} error={error}",
+                    std::process::id(),
+                    error.kind(),
+                    error.raw_os_error()
+                ),
+            }
+        }
         let released = match mode.as_str() {
             "removed" => !path.exists(),
             "created" => path.exists(),

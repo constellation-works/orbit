@@ -188,10 +188,10 @@ fn apply_verified_no_diff_result(workspace: &Workspace, prepared: &Value, task: 
 /// `force_no_diff`, records the answer, completes selection/assessment, and
 /// handles replay and genuine submission failures cleanly.
 fn blocked_no_diff_decision_repilot_submits_once_and_handles_replay_and_failure() {
-    orbit_core::test_support::install_substitute_pipeline_worker(["sh", "-c", "exec sleep 30"]);
     for no_diff_tag in NO_DIFF_TAGS {
-        let workspace = Workspace::new();
+        let mut workspace = Workspace::new();
         workspace.install_pilot_job();
+        workspace.own_substitute_workers();
         let created = task::add_task(
             &workspace.runtime,
             TaskAddParams {
@@ -367,12 +367,11 @@ fn blocked_no_diff_decision_repilot_submits_once_and_handles_replay_and_failure(
 /// excludes `no-diff-expected`, its alias `no-diff-needed`, and `no-pilot` at
 /// observation, admission and downstream preparation unless forced.
 fn task_pilot_routine_skips_tagged_tasks_and_downstream_preparation() {
-    orbit_core::test_support::install_substitute_pipeline_worker(["sh", "-c", "exec sleep 30"]);
-
     for omit_eligibility in [false, true] {
         for exempt in ["none", "no-diff-expected", "no-diff-needed", "no-pilot"] {
-            let workspace = Workspace::new();
+            let mut workspace = Workspace::new();
             workspace.install_pilot_job();
+            workspace.own_substitute_workers();
             let routine = if omit_eligibility {
                 workspace.seed_task_pilot_routine_without_eligibility()
             } else {
@@ -502,8 +501,9 @@ fn task_pilot_routine_skips_tagged_tasks_and_downstream_preparation() {
         // tagged `no-diff-expected` / `no-diff-needed` / `no-pilot` is retired
         // at admission even when `eligibility` is omitted.
         for exempt in ROUTINE_SKIP_TAGS {
-            let workspace = Workspace::new();
+            let mut workspace = Workspace::new();
             workspace.install_pilot_job();
+            workspace.own_substitute_workers();
             let routine = if omit_eligibility {
                 workspace.seed_task_pilot_routine_without_eligibility()
             } else {
@@ -789,7 +789,6 @@ fn unrelated_routine_respects_only_its_own_no_diff_filters() {
 /// child and direct unforced preparation) all submit and select `no-diff-expected`
 /// and `no-diff-needed` without `--force`.
 fn non_routine_triggers_pilot_no_diff_tasks_through_actual_selection() {
-    orbit_core::test_support::install_substitute_pipeline_worker(["sh", "-c", "exec sleep 30"]);
     let triggers = [
         ("cli", JobRunTrigger::cli()),
         ("dashboard", JobRunTrigger::dashboard()),
@@ -798,8 +797,9 @@ fn non_routine_triggers_pilot_no_diff_tasks_through_actual_selection() {
     ];
     for no_diff_tag in NO_DIFF_TAGS {
         for (label, trigger) in &triggers {
-            let workspace = Workspace::new();
+            let mut workspace = Workspace::new();
             workspace.install_pilot_job();
+            workspace.own_substitute_workers();
             let task = task::add_task(
                 &workspace.runtime,
                 TaskAddParams {
@@ -860,8 +860,9 @@ fn non_routine_triggers_pilot_no_diff_tasks_through_actual_selection() {
         }
 
         // Edit path: `orbit.task.update` with `repilot: true` on a no-diff task.
-        let edit_ws = Workspace::new();
+        let mut edit_ws = Workspace::new();
         edit_ws.install_pilot_job();
+        edit_ws.own_substitute_workers();
         let edit_task = edit_ws.task("edit repilot no-diff");
         tag(&edit_ws, &edit_task, no_diff_tag);
         {
@@ -908,8 +909,9 @@ fn non_routine_triggers_pilot_no_diff_tasks_through_actual_selection() {
 
         // Decision re_pilot via dashboard maps to JobRunTriggerKind::Dashboard
         // and succeeds for `no-diff-expected` / `no-diff-needed` too.
-        let dash_ws = Workspace::new();
+        let mut dash_ws = Workspace::new();
         dash_ws.install_pilot_job();
+        dash_ws.own_substitute_workers();
         let dash_task = task::add_task(
             &dash_ws.runtime,
             TaskAddParams {
@@ -968,8 +970,9 @@ fn non_routine_triggers_pilot_no_diff_tasks_through_actual_selection() {
         );
 
         // MCP `orbit.task.repilot` submits without force.
-        let mcp_ws = Workspace::new();
+        let mut mcp_ws = Workspace::new();
         mcp_ws.install_pilot_job();
+        mcp_ws.own_substitute_workers();
         let mcp_task = mcp_ws.task("mcp repilot no-diff");
         tag(&mcp_ws, &mcp_task, no_diff_tag);
         let mcp_res = {
@@ -1002,14 +1005,14 @@ fn non_routine_triggers_pilot_no_diff_tasks_through_actual_selection() {
 /// active pilot and delivery protections stay intact; `no-diff-expected` keeps
 /// its hold-clearing and delivery semantics.
 fn independent_protections_and_mixed_tags_hold() {
-    orbit_core::test_support::install_substitute_pipeline_worker(["sh", "-c", "exec sleep 30"]);
     for blocked_tags in [
         vec!["no-pilot"],
         vec!["no-diff-expected", "no-pilot"],
         vec!["no-diff-needed", "no-pilot"],
     ] {
-        let workspace = Workspace::new();
+        let mut workspace = Workspace::new();
         workspace.install_pilot_job();
+        workspace.own_substitute_workers();
         let task = workspace.task("no-pilot still blocks");
         set_tags(&workspace, &task, &blocked_tags);
 
@@ -1056,14 +1059,15 @@ fn independent_protections_and_mixed_tags_hold() {
 
     // Human crew, unsupported status, live pilot run, live delivery run and
     // replica owner still refuse `no-diff-expected`.
-    let workspace = Workspace::new();
+    let mut workspace = Workspace::new();
     workspace.install_pilot_job();
-    let workspace_human = Workspace::with_config(
+    let mut workspace_human = Workspace::with_config(
         "[crews.fixture]\nmodel = \"fixture-model\"\nprovider = \"codex\"\nbackend = \"cli\"\n\
          [crews.dk]\nkind = \"human\"\ndescription = \"Operator work\"\n\
          [workflow]\ndefault_crew = \"fixture\"\n",
     );
     workspace_human.install_pilot_job();
+    workspace_human.own_substitute_workers();
     let human_task = task::add_task(
         &workspace_human.runtime,
         TaskAddParams {
@@ -1098,6 +1102,7 @@ fn independent_protections_and_mixed_tags_hold() {
     );
 
     // Unsupported status (`in_progress`) refuses `no-diff-expected`.
+    workspace.own_substitute_workers();
     let in_progress_task = workspace.task("in-progress no-diff");
     tag(&workspace, &in_progress_task, "no-diff-expected");
     task::update_task_as_human(

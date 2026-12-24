@@ -1,0 +1,30 @@
+List, show and answer human decision requests on held work
+
+Usage: orbit decision [OPTIONS] <COMMAND>
+
+Requests:
+  list            List decision requests held work is waiting on
+  show            Show one decision request with its answers and binding
+  raise           Raise a multiple-choice decision request on a human-crew task
+  answer          Answer one open decision request as the operator
+  reverse         Re-open a precedent or model answer
+
+Channels:
+  channel         Register, list, revoke and rotate this host's decision channels
+  digest          Raise missing approval requests and show the decision digest
+  submit          Submit a human's answer through a registered decision channel
+
+Policy:
+  rule-auto       Set auto on one current corpus rule
+  council-report  Show how often the act council agreed with the operator
+  apply-tool      Allow, revoke and list the plugin tools a decision answer may apply
+
+Options:
+  -h, --help  Print help
+
+Global options (see 'orbit --help' for descriptions):
+  --root <ROOT>
+  --workspace <SELECTOR>
+  --format <MODE>
+  --json
+  --header

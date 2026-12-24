@@ -451,3 +451,47 @@ fn option_help_prints_braces_as_written() {
         );
     }
 }
+
+#[test]
+fn plugin_description_prints_braces_as_written_on_root_help() {
+    // Regression: plugin rows were baked into the root help template, which
+    // reads braces as tags, so `{name}` expanded and an unpaired `{` dropped
+    // the rest of the description and the line break before `Options:`.
+    let texts = [
+        ("fixture-tag", "Runs {name} jobs"),
+        ("fixture-nested", r#"Like {"a": {"b": 1}} or {{workspace}}"#),
+        ("fixture-lone-open", "Lone { drops this text"),
+        ("fixture-lone-close", "A lone } stays"),
+    ];
+    let plugins: Vec<PluginCliGroup> = texts
+        .iter()
+        .map(|(namespace, description)| PluginCliGroup {
+            namespace: (*namespace).into(),
+            version: "1.0.0".into(),
+            description: (*description).into(),
+            verbs: vec![PluginCliVerb {
+                verb: "show".into(),
+                tool_name: format!("{namespace}.show"),
+                description: String::new(),
+                input_schema: json!({"type": "object", "properties": {}}),
+                positional: Vec::new(),
+                mutating: false,
+            }],
+        })
+        .collect();
+    let help = cli_command(&plugins, &orbit_common::Env::default())
+        .try_get_matches_from(["orbit", "--help"])
+        .expect_err("--help stops parsing")
+        .to_string();
+    for (namespace, text) in texts {
+        assert!(
+            help.lines()
+                .any(|line| line.contains(namespace) && line.ends_with(text)),
+            "{namespace} row must print {text:?}:\n{help}"
+        );
+    }
+    assert!(
+        help.contains("\n\nOptions:\n"),
+        "Options must start on its own line after a blank line:\n{help}"
+    );
+}

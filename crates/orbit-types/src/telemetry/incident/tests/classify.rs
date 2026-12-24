@@ -1394,3 +1394,89 @@ fn handoff_land_requeues_are_expected_but_quoted_outcomes_stay_unexpected() {
         );
     }
 }
+
+#[test]
+fn inapplicable_answers_are_expected_but_landing_faults_and_quoted_codes_stay_unexpected() {
+    let refusals = [
+        "answer_not_applicable: Cannot approve this pilot warning (the reviewed assessment \
+         changed). Fix the blocker or re-pilot.",
+        "answer_not_applicable: task-pilot holds this proposal (duplicate) and an approval does \
+         not resolve that hold; nothing was applied, the task stays proposed and the request \
+         stays open",
+        "answer_not_applicable: option `1` cannot be applied (the task is done, not blocked); \
+         nothing was applied and the request stays open",
+    ];
+    for refusal in refusals {
+        for message in [
+            refusal.to_string(),
+            format!("execution failed: {refusal}"),
+            format!(
+                "execution failed: v2 job dispatch: deterministic action `answer_decision` \
+                 failed: execution failed: {refusal}"
+            ),
+        ] {
+            for surface in ["orbit.task.block_triage", "task.mutation"] {
+                assert_eq!(
+                    classify_failure(surface, AuditEventStatus::Failure, Some(&message)),
+                    FailureClass::Expected,
+                    "an inapplicable answer is a documented refusal: {surface} {message}"
+                );
+            }
+        }
+    }
+
+    // The landing message also wraps real faults, including ones whose text
+    // carries an expected or denial marker.
+    for cause in [
+        "execution failed: gh pr view: connection reset by peer",
+        "execution failed: gh pr merge: Resource not found",
+        "execution failed: gh pr merge: permission denied",
+        "store error: database is locked",
+        "Pull Request is not mergeable",
+    ] {
+        let refusal = format!(
+            "answer_not_applicable: the handoff cannot land ({cause}); nothing was applied and \
+             the request stays open"
+        );
+        for message in [refusal.clone(), format!("execution failed: {refusal}")] {
+            assert_eq!(
+                classify_failure(
+                    "orbit.task.block_triage",
+                    AuditEventStatus::Failure,
+                    Some(&message),
+                ),
+                FailureClass::Unexpected,
+                "a landing fault stays unexpected: {message}"
+            );
+        }
+    }
+
+    // A wrapped cause typed as a refusal keeps its own class.
+    let typed = "answer_not_applicable: the handoff cannot land (policy denied: \
+                 task_landing_refused: task 'T' did not land: an unsettled handoff claim owns \
+                 completion); nothing was applied and the request stays open";
+    assert_eq!(
+        classify_failure(
+            "orbit.task.block_triage",
+            AuditEventStatus::Failure,
+            Some(typed),
+        ),
+        FailureClass::Denied
+    );
+
+    for quoted in [
+        "plugin graph.build failed: stderr: answer_not_applicable: nothing to answer",
+        "execution failed: cli subprocess exited with code 1\nstderr tail:\n\
+         answer_not_applicable: option `1` cannot be applied",
+    ] {
+        assert_eq!(
+            classify_failure(
+                "orbit.task.block_triage",
+                AuditEventStatus::Failure,
+                Some(quoted),
+            ),
+            FailureClass::Unexpected,
+            "a quoted code inside another failure stays unexpected: {quoted}"
+        );
+    }
+}

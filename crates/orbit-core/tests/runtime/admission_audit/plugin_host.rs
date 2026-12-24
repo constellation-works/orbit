@@ -698,12 +698,18 @@ fn a_standing_refusal_is_one_audit_row_and_counts_its_repeats() {
         .expect("doctor names the refusal");
     assert!(row.ends_with(&span), "{row} lacks {span}");
 
-    // A prune drops what ended and keeps what stands.
-    store
+    // A prune drops what ended and keeps what stands, audit rows included.
+    let pruned = store
         .write(|tx| tx.audit_event().prune(&chrono::Utc::now()))
         .expect("prune");
+    assert_eq!(pruned, 3, "only the ended refusals' audit rows go");
     assert!(refusals().iter().all(|refusal| refusal.ended_at.is_none()));
     assert_eq!(refusals().len(), 4);
+    assert_eq!(
+        rows().len(),
+        4,
+        "every standing refusal keeps the audit row it began with"
+    );
 }
 
 // Related boundary scenarios share the isolated table fixture.

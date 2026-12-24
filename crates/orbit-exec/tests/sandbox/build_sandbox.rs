@@ -69,6 +69,57 @@ mod macos {
         assert!(!marker.exists(), "a refused phase must not run");
     }
 
+    /// A readable root may enclose a credential folder. The phase can neither
+    /// read nor `stat` what is in it, and uses everything beside it as before.
+    #[test]
+    fn an_offline_phase_sees_nothing_of_a_credential_folder() {
+        if !orbit_exec::macos_sandbox_test_guard(
+            &orbit_common::Env::capture(),
+            "an_offline_phase_sees_nothing_of_a_credential_folder",
+        ) {
+            return;
+        }
+        let dir = tempfile::tempdir().expect("build dir");
+        let build_dir = dir.path().canonicalize().expect("physical build dir");
+        let home = tempfile::tempdir().expect("home");
+        let home = home.path().canonicalize().expect("physical home");
+        std::fs::create_dir(home.join(".ssh")).expect("credential folder");
+        std::fs::write(home.join(".ssh/id_ed25519"), "secret").expect("key");
+        std::fs::write(home.join("notes"), "notes").expect("notes");
+        let probes = [
+            ("build", "echo x > out && cat out && stat out", true),
+            ("beside", "cat $H/notes && stat $H/notes && ls $H", true),
+            ("key_read", "cat $H/.ssh/id_ed25519", false),
+            ("key_stat", "stat $H/.ssh/id_ed25519", false),
+            ("folder_stat", "stat $H/.ssh", false),
+            ("folder_list", "ls $H/.ssh/", false),
+        ];
+        let mut script = format!("H='{}'\n", home.display());
+        for (name, probe, _) in probes {
+            script.push_str(&format!(
+                "if ( {probe} ) >/dev/null 2>&1; then echo {name}=yes; else echo {name}=no; fi\n"
+            ));
+        }
+        let argv = vec!["/bin/bash".to_string(), "-c".to_string(), script];
+        let env = vec![("PATH".to_string(), "/usr/bin:/bin".to_string())];
+        let readable = [home.clone()];
+        let mut request = request(&build_dir, BuildPhaseNetwork::None, &argv, &env);
+        request.sandbox.readable = &readable;
+        request.sandbox.home = Some(home.as_os_str());
+        let mut log = BuildLog::default();
+
+        let end = run_build_phase(&orbit_common::Env::capture(), &request, &mut log)
+            .expect("run the phase");
+
+        let output = String::from_utf8_lossy(&log.render()).into_owned();
+        assert_eq!(end, BuildPhaseEnd::Exited(0), "{output}");
+        let expected: String = probes
+            .iter()
+            .map(|(name, _, open)| format!("{name}={}\n", if *open { "yes" } else { "no" }))
+            .collect();
+        assert_eq!(output, expected);
+    }
+
     /// An offline phase writes its build directory, and cannot read or write
     /// beside it or open a TCP connection, even to loopback.
     #[test]
@@ -384,6 +435,7 @@ mod script_linked_worktree {
             stdin: Vec::new(),
             timeout: Duration::from_secs(60),
             scratch_cap_bytes: 64 * 1024 * 1024,
+            launch: orbit_common::process::Launch::plain(),
         };
         let run =
             run_script_sandboxed(&orbit_common::Env::capture(), request).expect("run the script");
@@ -752,6 +804,7 @@ fn script_profile_preserves_masks_with_overlapping_grant() {
             stdin: vec![],
             timeout: Duration::from_secs(20),
             scratch_cap_bytes: u64::MAX,
+            launch: orbit_common::process::Launch::plain(),
         },
     )
     .expect("run script");
@@ -856,6 +909,7 @@ fn script_read_root_under_masked_global_root_starts_and_keeps_state_hidden() {
             stdin: vec![],
             timeout: Duration::from_secs(20),
             scratch_cap_bytes: u64::MAX,
+            launch: orbit_common::process::Launch::plain(),
         },
     )
     .expect("run script");
@@ -978,6 +1032,7 @@ fn script_inputs_are_read_only_at_in_and_never_expose_masked_state() {
             stdin: vec![],
             timeout: Duration::from_secs(20),
             scratch_cap_bytes: u64::MAX,
+            launch: orbit_common::process::Launch::plain(),
         },
     )
     .expect("run script");
@@ -1123,6 +1178,7 @@ fn script_network_grants_reach_only_what_they_allow() {
                 stdin: vec![],
                 timeout: Duration::from_secs(30),
                 scratch_cap_bytes: u64::MAX,
+                launch: orbit_common::process::Launch::plain(),
             },
         )
         .expect("run script");

@@ -63,6 +63,7 @@ SELF_TEST_INPUTS = {
     "build/test-gitignore-bytecode.py": SCRIPTS,
     "ci/test-check-nextest-partitions.py": (*SCRIPTS, *TOOLCHAIN),
     "ci/test-ci-await-jobs.py": (*SCRIPTS, *TOOLCHAIN),
+    "ci/test-ci-download-artifact.py": SCRIPTS,
     "ci/test-ci-download-verified.py": (*SCRIPTS, *TOOLCHAIN, ".github/workflows/ci.yml"),
     # The guardrails, input-classifier and vendored-standards fixtures copy
     # the Makefile, docs, plugin package files and ci.yml from the checkout.

@@ -647,6 +647,127 @@ fn plugin_option_rows_stay_within_the_line_for_shared_values_and_wide_text() {
     }
 }
 
+#[test]
+fn plugin_option_rows_cover_missing_descriptions_and_overlong_names_or_headings() {
+    let fixture = Fixture::new();
+    let source = fixture.source("rowbounds");
+    write_row_bounds_plugin(&source);
+    fixture.add(&source, &["--enable"]);
+
+    let output = fixture
+        .command(["rowbounds", "deploy", "--help"])
+        .success_output();
+    let help = String::from_utf8(output.stdout).expect("help is UTF-8");
+
+    let section_rows = |heading: &str| -> Vec<&str> {
+        help.lines()
+            .skip_while(|line| *line != heading)
+            .skip(1)
+            .take_while(|line| !line.is_empty())
+            .collect()
+    };
+    let arg_rows = section_rows("Arguments:");
+    let opt_rows = section_rows("Options:");
+    assert!(!arg_rows.is_empty(), "expected positional row:\n{help}");
+    assert!(!opt_rows.is_empty(), "expected option rows:\n{help}");
+
+    for row in arg_rows.iter().chain(opt_rows.iter()) {
+        assert!(
+            row.width() <= 100,
+            "row exceeds 100 columns ({}): {row}\n{help}",
+            row.width()
+        );
+        let trimmed = row.trim_start();
+        assert!(
+            trimmed.starts_with(['-', '<', '[']),
+            "row wrapped onto a continuation line: {row}\n{help}"
+        );
+        let Some((_, text)) = trimmed.split_once("  ") else {
+            panic!("flag has no help text on its line: {row}\n{help}");
+        };
+        assert!(
+            !text.trim().is_empty(),
+            "flag has blank help text on its line: {row}\n{help}"
+        );
+        if let Some((_, rest)) = text.split_once("[see \"") {
+            let title = rest
+                .split_once("\"]")
+                .unwrap_or_else(|| panic!("malformed value reference: {row}\n{help}"))
+                .0;
+            let heading = format!("{title}:");
+            let count = help.lines().filter(|line| *line == heading).count();
+            assert_eq!(
+                count, 1,
+                "expected exactly one `{heading}` heading for {row}:\n{help}"
+            );
+        }
+    }
+
+    let find_row = |rows: &[&str], prefix: &str| -> String {
+        (*rows
+            .iter()
+            .find(|row| row.trim_start().starts_with(prefix))
+            .unwrap_or_else(|| panic!("no row starting with {prefix}:\n{help}")))
+        .to_string()
+    };
+    assert!(
+        find_row(&arg_rows, "[TARGET]").contains("target"),
+        "description-less positional should show fallback text:\n{help}"
+    );
+    assert!(
+        find_row(&opt_rows, "--force-apply").contains("force_apply"),
+        "description-less boolean flag should show fallback text:\n{help}"
+    );
+    assert!(
+        find_row(&opt_rows, "--retries").contains("retries"),
+        "whitespace-only description should show fallback text:\n{help}"
+    );
+    let channel_row = find_row(&opt_rows, "--channel");
+    assert!(
+        channel_row
+            .trim_start()
+            .split_once("  ")
+            .and_then(|(_, text)| text.trim_start().split_once("[values: alpha, beta]"))
+            .is_some_and(|(words, _)| !words.trim().is_empty()),
+        "description-less enum flag should show fallback text before its values:\n{help}"
+    );
+    assert!(
+        find_row(&opt_rows, "--deployment-target-environment-profile")
+            .ends_with("[see \"values 1\"]"),
+        "long enum heading should shorten to a compact heading:\n{help}"
+    );
+    assert!(
+        find_row(&opt_rows, "--fallback-profile ").ends_with("[see \"values 1\"]"),
+        "shared enum should reuse the compact heading:\n{help}"
+    );
+    assert!(
+        find_row(&opt_rows, "--very-long-second-enum-flag-name").ends_with("[see \"values 2\"]"),
+        "second distinct long enum should get its own compact heading:\n{help}"
+    );
+
+    // Display truncation must keep the full flag spelling working for parsing.
+    let long_flag = concat!(
+        "--very-long-plugin-flag-name-that-alone-fills-an-entire-",
+        "one-hundred-column-help-row-all-by-itself-0123456789"
+    );
+    let long_property = concat!(
+        "very_long_plugin_flag_name_that_alone_fills_an_entire_",
+        "one_hundred_column_help_row_all_by_itself_0123456789"
+    );
+    let explained = fixture
+        .operator_command([
+            "rowbounds",
+            "deploy",
+            long_flag,
+            "ok",
+            "--explain",
+            "--format",
+            "json",
+        ])
+        .success_json();
+    assert_eq!(explained["input"][long_property], "ok");
+}
+
 #[cfg(unix)]
 #[test]
 fn unmanaged_cli_can_read_a_plugin_but_cannot_run_its_mutating_tool() {
@@ -2271,7 +2392,10 @@ fn plugin_test_inside_a_worker_seatbelt_profile_defers_to_the_host_replay() {
     }
     let fixture = Fixture::new();
     let source = fixture.source("nested");
-    let marker = fixture.home.join("backend-escaped");
+    // Outside the scratch trees every confined process may write, which hold
+    // the fixture's home, so only an uncontained backend can create it.
+    let outside = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("marker root");
+    let marker = outside.path().join("backend-escaped");
     write_contained_conformance_plugin(&source, "nested", &marker);
     let dir = source.to_str().expect("plugin directory");
     let gate = format!("orbit plugin test {dir}");
@@ -2332,7 +2456,12 @@ fn plugin_test_inside_a_worker_seatbelt_profile_defers_to_the_host_replay() {
         stdout.lines().any(|line| line.starts_with(&notice_prefix)),
         "{stdout}"
     );
-    assert!(stdout.contains("sandbox_apply"), "{stdout}");
+    // Inside the worker profile the kernel reports the enclosing sandbox
+    // before any apply is tried, so that is the reason the notice carries.
+    assert!(
+        stdout.contains("already runs inside a Seatbelt sandbox"),
+        "{stdout}"
+    );
     assert!(!marker.exists(), "no backend ran with weaker containment");
     let summary_bytes = std::fs::read(&summary_path).expect("the gate wrote its summary");
     let summary: Value = serde_json::from_slice(&summary_bytes).expect("summary JSON");
@@ -2366,7 +2495,7 @@ fn plugin_test_inside_a_worker_seatbelt_profile_defers_to_the_host_replay() {
         )
         .expect("the summary is a deferrable gate run");
     let probe = std::process::Command::new("/usr/bin/sandbox-exec")
-        .args(["-p", "(version 1) (allow default)"])
+        .args(["-p", WORKER_SEATBELT_PROFILE])
         .args(pending.probes()[0].argv)
         .output()
         .expect("run the Seatbelt probe inside the worker profile");

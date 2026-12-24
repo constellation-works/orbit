@@ -1102,11 +1102,16 @@ fn a_claimed_review_held_for_linux_codeql_is_fulfilled_by_the_owner() {
     )
     .unwrap();
     let released = root.join("released");
-    crate::worker_fixture::install(&released, "created");
+    let mut owned = crate::worker_fixture::install_owned_workers(
+        &released,
+        owner.base().paths().repo_root.clone(),
+    );
+    owned.retain_workspace(leaf.pair._root.clone());
     let tick =
         orbit_core::app::review::run_review_evidence_fulfilment_tick(owner, Utc::now()).unwrap();
     let probe = orbit_exec::probe_bwrap();
     if !probe.available {
+        owned.release_launched();
         orbit_exec::report_bwrap_deferral(
             "a_claimed_review_held_for_linux_codeql_is_fulfilled_by_the_owner",
             &format!(
@@ -1134,7 +1139,7 @@ fn a_claimed_review_held_for_linux_codeql_is_fulfilled_by_the_owner() {
     }
     assert_eq!(tick.dispatched.len(), 1, "{tick:?}");
     let executed = orbit_core::app::run::execute_pipeline_run_worker(owner, &tick.dispatched[0].1);
-    std::fs::write(&released, "").unwrap();
+    owned.release_and_wait(std::slice::from_ref(&tick.dispatched[0].1));
     executed.unwrap();
 
     let evidence = hold
