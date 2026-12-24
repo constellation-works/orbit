@@ -115,8 +115,12 @@ For ongoing selection and reconciliation, follow [Seeding policy](configuration-
   Each area tester builds that commit and exercises the area through its real
   boundaries in disposable roots, recording every scenario as `PASS`, `FAIL`,
   `BLOCKED` or `NOT_RUN` in a resumable `qa-progress.json`; a check needing a
-  missing capability is never `PASS`. Non-duplicate failures become bugs
-  tagged `qa-full-sweep`.
+  missing capability is never `PASS`. Non-duplicate failures become bugs tagged
+  `qa-full-sweep`.
+
+  A build that fails at that commit is recorded with its output, filed or
+  matched as a finding, and leaves the scenarios it prevents `BLOCKED` or
+  `NOT_RUN`, so the area still completes.
 
   The coordinator also files a roll-up chore depending on every area that
   records the release decision in `qa-full-sweep-decision.json`: `PASS` only
