@@ -189,6 +189,27 @@ def darwin_snapshot(with_cmdline=True):
             if info is not None:
                 found[pid] = info
     return found
+
+def darwin_group_states(pgrp):
+    # {pid: state} of every process listed in group pgrp, read through the
+    # short info that stays readable for other users' processes. A listed
+    # zombie (or one already gone) answers ESRCH and reads "Z". None when the
+    # listing or any member read failed: an incomplete group is unknown.
+    lib = _libproc_handle()
+    if lib is None:
+        return None
+    pids = (ctypes.c_int * 4096)()
+    got = lib.proc_listpids(2, pgrp, pids, ctypes.sizeof(pids))
+    if got <= 0 or got >= ctypes.sizeof(pids):
+        return None
+    states = {}
+    for pid in pids[:got // 4]:
+        if pid > 0:
+            info = _darwin_short_info(pid)
+            if info is False:
+                return None
+            states[pid] = "Z" if info is None else info["state"]
+    return states
 """
 
 # How this harness observes and signals a process. The supervisor program and
