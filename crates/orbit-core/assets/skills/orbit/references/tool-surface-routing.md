@@ -207,10 +207,10 @@ With `ORBIT_PLUGIN_BROKER` set, the CLI runs inside an agent's sandboxed run,
 whose host owns the stores. There it refuses:
 
 - Plain `orbit` commands that change state, such as `orbit task update`
-  (and `orbit task locks`, which writes when it lists).
+  (and `orbit task locks list`, which writes when it lists).
 - `orbit audit export`, `orbit task export` and `orbit run trace`, though they
   only read.
-- Host installation, such as `orbit host add`, `orbit browser-kit install` and
+- Host installation, such as `orbit host add`, `orbit config browser-kit install` and
   `orbit clock tick`, whatever root they name. The operator runs these outside
   the run.
 
