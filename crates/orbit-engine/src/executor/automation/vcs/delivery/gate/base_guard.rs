@@ -9,9 +9,11 @@
 //! same-base, same-policy tip advance and an unread failure apart from other
 //! stale changes: completion's poll loop can re-read an advanced tip within
 //! its attempt ceiling and deadline, while owner landing retries only a failed
-//! read and keeps every change stale.
+//! read and keeps every change stale. Every caller reports a read lost to
+//! transport or quota ([`MergeBaseRefusal::into_lost_read`]) as an unavailable
+//! observation, never as a changed base.
 
-use orbit_common::OrbitError;
+use orbit_common::{OrbitError, PrivateVcsFailureClass};
 use orbit_types::workflow::DeliveryRefusal;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -42,11 +44,19 @@ impl MergeBaseEvidence {
     }
 }
 
+/// A last read of the base, its tip or its policy that transport or quota
+/// lost. It says nothing about the base.
+pub(in crate::executor::automation::vcs) struct LostBaseRead {
+    /// What could not be read, naming the pull request and the failure.
+    pub(in crate::executor::automation::vcs) detail: String,
+    /// The failed read, carrying the provider boundary's classification.
+    pub(in crate::executor::automation::vcs) error: Box<OrbitError>,
+}
+
 /// Why [`confirm_merge_base`] refused a merge. It converts to the
-/// `delivery_evidence_stale` [`OrbitError`] either way; a caller that can
-/// retry a failed read takes [`Self::Unread`] apart first, and one that can
-/// re-judge a same-base, same-policy tip advance takes [`Self::TipAdvanced`]
-/// apart first.
+/// `delivery_evidence_stale` [`OrbitError`] either way; a caller takes a lost
+/// read apart first with [`Self::into_lost_read`], and one that can re-judge a
+/// same-base, same-policy tip advance takes [`Self::TipAdvanced`] apart first.
 #[derive(Debug)]
 pub(in crate::executor::automation::vcs) enum MergeBaseRefusal {
     /// The base was retargeted or its policy changed, or the landing verdict
@@ -71,6 +81,27 @@ pub(in crate::executor::automation::vcs) enum MergeBaseRefusal {
         /// The failed read, carrying the provider boundary's classification.
         error: Box<OrbitError>,
     },
+}
+
+impl MergeBaseRefusal {
+    /// The read lost to transport or quota behind this refusal. Every other
+    /// refusal, including a permission or not-found answer, comes back as its
+    /// `delivery_evidence_stale` error.
+    pub(in crate::executor::automation::vcs) fn into_lost_read(
+        self,
+    ) -> Result<LostBaseRead, OrbitError> {
+        match self {
+            Self::Unread { detail, error }
+                if error.private_vcs_failure().is_some_and(|failure| {
+                    failure.class == PrivateVcsFailureClass::TransientObservation
+                        || failure.read_throttle.is_some()
+                }) =>
+            {
+                Ok(LostBaseRead { detail, error })
+            }
+            refusal => Err(refusal.into()),
+        }
+    }
 }
 
 impl From<MergeBaseRefusal> for OrbitError {

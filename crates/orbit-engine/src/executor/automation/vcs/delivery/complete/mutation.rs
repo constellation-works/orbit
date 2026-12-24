@@ -14,13 +14,14 @@ use crate::context::{HostEnvironment, RunLifecycle};
 use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::commit::handoff::load_handoff_context;
 use crate::executor::automation::vcs::commit::squash_merge_fields;
+use crate::executor::automation::vcs::delivery::gate::LostBaseRead;
 use crate::executor::automation::vcs::delivery::merge::{MergeStrategy, PermittedMerge};
 use crate::executor::automation::vcs::delivery::unmet_criteria::{
     PreflightBubblewrap, require_bubblewrap_before_merge,
 };
 use crate::executor::automation::vcs::operations::completion_deadline::now_ms;
 use crate::executor::automation::vcs::operations::{
-    PR_MERGE_ATTRIBUTION_FIELD, pr_merge_attribution,
+    self, PR_MERGE_ATTRIBUTION_FIELD, pr_merge_attribution,
 };
 use crate::executor::automation::vcs::pr::answer::ReviewedMergeOutcome;
 use crate::executor::automation::vcs::pr::{self, ReadView};
@@ -124,6 +125,51 @@ pub(super) fn checked_required_check_observation_failure<H: RunLifecycle + ?Size
         cause: None,
         refusal: DeliveryRefusal::CheckEvidenceInconclusive,
         message: error.to_string(),
+    }
+}
+
+/// The failure of the last base read before a merge, lost to transport or
+/// quota: the base may be unchanged, so it is never `delivery_evidence_stale`.
+///
+/// A transport failure ends as every other lost required-check read of
+/// completion does. Exhausted quota outlasts completion's one short retry,
+/// whose own reads would then fail the run, so it holds at once as
+/// [`DeliveryRefusal::ForgeObservationUnavailable`], keeping a local quota
+/// refusal's typed reset. Merge provenance keeps the typed quota failure, as
+/// in [`observation_failure`]: that hold says no merge was requested.
+pub(super) fn base_read_failure<H: RunLifecycle + ?Sized>(
+    host: &H,
+    input: &Value,
+    auto_fix: bool,
+    mutated: bool,
+    deadline_ms: Option<u64>,
+    lost: LostBaseRead,
+) -> OrbitError {
+    let error = operations::carry_class(&lost.error, OrbitError::Execution(lost.detail));
+    let throttle = error
+        .private_vcs_failure()
+        .and_then(|failure| failure.read_throttle.as_ref());
+    if throttle.is_none() {
+        return if auto_fix {
+            checked_required_check_observation_failure(host, input, mutated, deadline_ms, error)
+        } else {
+            observation_failure(host, input, mutated, deadline_ms, error)
+        };
+    }
+    if mutated {
+        return error;
+    }
+    match completion_history(host, input) {
+        Ok(CompletionHistory::ReadOnly | CompletionHistory::Repaired) => {
+            operations::process::carry_read_hold(
+                throttle,
+                OrbitError::Execution(forge_observation_hold_message(&format!(
+                    "completion_observation_unavailable: {error}"
+                ))),
+                DeliveryRefusal::ForgeObservationUnavailable,
+            )
+        }
+        Ok(CompletionHistory::Mutated) | Err(_) => error,
     }
 }
 

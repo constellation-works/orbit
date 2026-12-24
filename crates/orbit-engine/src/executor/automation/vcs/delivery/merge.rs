@@ -289,7 +289,11 @@ pub(super) fn merge_batch_pr<H: RunLifecycle + HostEnvironment + ?Sized>(
         &pr_number,
         unreported.merge_base(),
         None,
-    )?;
+    )
+    .map_err(|refusal| match refusal.into_lost_read() {
+        Ok(lost) => batch.unread_base(&lost.detail, &lost.error),
+        Err(stale) => stale,
+    })?;
     let send_merge = pr::merger(host)?;
     let response = send_merge(request)?;
     batch.confirm(&view, &response)?;
