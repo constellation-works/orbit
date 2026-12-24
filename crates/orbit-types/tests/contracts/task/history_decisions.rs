@@ -1935,7 +1935,8 @@ fn unknown_decision_kind_round_trips_losslessly_and_is_absent_to_readers() {
         | TaskDecision::SourceRepairLinked(_)
         | TaskDecision::MergeQuotaRecovery(_)
         | TaskDecision::PrAutoFixOutOfRunStart(_)
-        | TaskDecision::PrAutoFixAdmitted(_) => true,
+        | TaskDecision::PrAutoFixAdmitted(_)
+        | TaskDecision::PullRequestDelivered(_) => true,
     };
     assert!(!is_known_variant);
 
@@ -2093,4 +2094,76 @@ fn merge_quota_recovery_is_read_from_its_decision_or_a_legacy_note() {
         },
     ]);
     precedence.refuses_another_event();
+}
+
+#[test]
+fn review_fix_validation_failure_times_ignores_quoted_or_comment_only_escalation_prose() {
+    use orbit_types::task::TaskComment;
+    use orbit_types::workflow::{
+        REVIEW_FIX_VALIDATION_FAILURE_SCHEMA_VERSION, RecordedReviewFixValidationFailure,
+        review_fix_validation_failure_times,
+    };
+
+    let at = chrono::DateTime::parse_from_rfc3339("2026-12-23T08:00:00Z")
+        .unwrap()
+        .with_timezone(&chrono::Utc);
+    let quoted_comment = TaskComment {
+        actor: None,
+        at,
+        by: "system".to_string(),
+        message: "Quoted example: ## Review gate escalation — Verdict: `reject`.".to_string(),
+        operation_id: None,
+    };
+    let legacy_prose_comment = TaskComment {
+        actor: None,
+        at: at + chrono::Duration::seconds(5),
+        by: "system".to_string(),
+        message: concat!(
+            "## Review gate escalation\n\n",
+            "Verdict: `reject`. The reviewer's fixes did not pass owner revalidation."
+        )
+        .to_string(),
+        operation_id: None,
+    };
+    assert_eq!(
+        review_fix_validation_failure_times(&[], &[quoted_comment.clone(), legacy_prose_comment]),
+        Vec::<chrono::DateTime<chrono::Utc>>::new(),
+        "expired comment-only decoder must not count prose or quoted phrases"
+    );
+
+    let typed = RecordedReviewFixValidationFailure {
+        schema_version: REVIEW_FIX_VALIDATION_FAILURE_SCHEMA_VERSION,
+        run_id: "jrun-fix-1".to_string(),
+        attempt_id: Some("rv-1".to_string()),
+        candidate_commit: "a".repeat(40),
+    }
+    .history_entry(at, "system")
+    .unwrap();
+    assert_eq!(
+        review_fix_validation_failure_times(&[typed], &[quoted_comment]),
+        vec![at],
+        "typed review_fix_validation_failed history entries still count"
+    );
+}
+
+#[test]
+fn pull_request_delivered_decision_round_trips() {
+    let decision =
+        TaskDecision::PullRequestDelivered(orbit_types::task::PullRequestDeliveryEvidence {
+            pr_number: 412,
+            merge_commit: "b".repeat(40),
+        });
+    let encoded = serde_json::to_value(&decision).unwrap();
+    assert_eq!(
+        encoded,
+        json!({
+            "kind": "pull_request_delivered",
+            "pr_number": 412,
+            "merge_commit": "b".repeat(40),
+        })
+    );
+    assert_eq!(
+        serde_json::from_value::<TaskDecision>(encoded).unwrap(),
+        decision
+    );
 }

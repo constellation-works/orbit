@@ -61,6 +61,7 @@ where
         Vec::new()
     };
     let mut delivery_fragment = None;
+    let mut delivery_decision = None;
     // Post-handoff evidence this completion observed on the landed head.
     let mut observed = Vec::new();
     let merge_outcome = if no_diff_expected {
@@ -237,6 +238,20 @@ where
             })?;
         }
         delivery_fragment = Some(delivered.evidence.authorization_fragment());
+        delivery_decision = delivered
+            .evidence
+            .pr_number()
+            .parse::<u64>()
+            .ok()
+            .filter(|&number| number > 0)
+            .map(|pr_number| {
+                orbit_types::task::TaskDecision::PullRequestDelivered(
+                    orbit_types::task::PullRequestDeliveryEvidence {
+                        pr_number,
+                        merge_commit: delivered.evidence.merge_commit().to_string(),
+                    },
+                )
+            });
         let preflight_bubblewrap = delivered.preflight_bubblewrap.or_else(|| {
             completion_preflight_bubblewrap(
                 host,
@@ -292,6 +307,7 @@ where
         &context.batch_id,
         &task_ids,
         &authorization,
+        delivery_decision,
         &observed,
     )?;
 

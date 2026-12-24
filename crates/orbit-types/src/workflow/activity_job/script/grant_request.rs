@@ -14,6 +14,11 @@ use crate::identity::lower_hex;
 /// live on. Agents skip `someday` tasks, so the holder is never dispatched.
 pub const SCRIPT_GRANT_TASK_TAG: &str = "script-grant";
 
+/// Tag prefix binding a `script-grant` holder task to one named script:
+/// `script-grant:<name>`. Holder lookup matches this tag rather than the
+/// task's rendered title.
+pub const SCRIPT_GRANT_SCRIPT_TAG_PREFIX: &str = "script-grant:";
+
 /// Most bytes of diff text a request carries; the rest is cut with a marker.
 pub const SCRIPT_GRANT_DIFF_MAX_BYTES: usize = 32 * 1024;
 
@@ -121,6 +126,12 @@ pub struct ScriptGrantRequest {
     pub run_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub step_id: Option<String>,
+}
+
+/// The scoped tag identifying the grant-request holder task for `script`.
+#[must_use]
+pub fn script_grant_script_tag(script: &str) -> String {
+    format!("{SCRIPT_GRANT_SCRIPT_TAG_PREFIX}{script}")
 }
 
 /// A line diff of one file, `-`/`+`/` ` prefixed, with a `--- a`/`+++ b`

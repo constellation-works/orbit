@@ -95,7 +95,7 @@ pub(in crate::app::agent) fn task_facts(
                 ended: None,
             });
         }
-        if cites_criteria(entry) {
+        if cites_criteria(entry, history) {
             records.push(Record {
                 problem: Problem::CriteriaEscalation,
                 at: entry.at,

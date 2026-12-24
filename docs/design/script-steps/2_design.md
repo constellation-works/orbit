@@ -225,8 +225,9 @@ whatever can write `orbit.db` has no matching witness.
    sets. A repeat refusal for the same digest and capability set reuses the open
    request, and a newer request for the same script supersedes the older one.
    Requests live on one `someday` holder task per script, titled
-   ``Script grant requests: `<name>` `` and tagged `script-grant`, which no agent
-   dispatches. The answers are `grant` and `reject`. A `grant` answer re-reads the
+   ``Script grant requests: `<name>` `` and tagged `script-grant` and
+   `script-grant:<name>`, which no agent dispatches; holder lookup matches the
+   tags rather than the rendered title. The answers are `grant` and `reject`. A `grant` answer re-reads the
    catalog: when the script's digest or requested capabilities no longer match the
    binding, the answer is refused as superseded and nothing is written. Otherwise it
    writes the grant with the answering human as grantor and `cli`, `dashboard` or

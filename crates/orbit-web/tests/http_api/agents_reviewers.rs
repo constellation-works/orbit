@@ -563,6 +563,20 @@ fn reviewer_scorecard_scores_findings_that_held_false_rejects_and_late_misses() 
                     reviewed: &addressed,
                 },
             );
+            let failure_record = orbit_types::workflow::RecordedReviewFixValidationFailure {
+                schema_version: orbit_types::workflow::REVIEW_FIX_VALIDATION_FAILURE_SCHEMA_VERSION,
+                run_id: "jrun-fix-failed".into(),
+                attempt_id: Some("rv-x2".into()),
+                candidate_commit: addressed.clone(),
+            };
+            append(
+                &fixture,
+                &failed,
+                now - hours(3),
+                orbit_types::workflow::REVIEW_FIX_VALIDATION_FAILED_EVENT,
+                Some(&serde_json::to_string(&failure_record).unwrap()),
+                Some(TaskStatus::Blocked),
+            );
             comment_at(
                 &fixture,
                 &failed,
