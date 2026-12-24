@@ -48,7 +48,8 @@ the base tip `T`.
 
 | Outcome | Meaning |
 | --- | --- |
-| `passed`, `not_needed` | The combination builds. True for this `T` only |
+| `passed` | The combination builds. True for this `T` only |
+| `not_needed` | The check adds nothing to the hosted checks of `H`. Whether those are green is not its answer |
 | `conflict` | There is no combination |
 | `failed` | The combination does not build and `T` alone does |
 | `base_broken` | `T` alone does not build either; the pull request is not blamed |
@@ -78,9 +79,14 @@ run in Orbit's offline build sandbox, which denies by default and has no network
   manifest. Cargo then reads the owner's source settings and ignores the tree's
   `.cargo/config.toml`, which could name a program to fetch with (tried with cargo 1.98.1).
   Four things follow:
-  - Outside the tree, rustup does not see `rust-toolchain.toml` either. The caller reads the
-    pinned version and starts that toolchain's own cargo by its absolute path, in both phases.
-    If it is not installed, the outcome is `not_run`.
+  - Outside the tree, rustup does not see `rust-toolchain.toml` either. The caller reads that
+    file and starts the toolchain's own cargo by its absolute path, in both phases, with the
+    toolchain's `bin` folder on `PATH` instead of rustup's proxies. It accepts one file at the
+    root that names a **channel** of a strict form: a release number, or `stable`, `beta` or
+    `nightly` with an optional date. The folder must lie directly in the owner's toolchains
+    folder and must not be one the owner linked there. A `path`, any other form, or a
+    toolchain, component or target that is not installed gives `not_run`. Nothing is
+    installed.
   - Cargo also reads `config.toml` in its home, which is the cache this step may write. The
     caller writes that file anew, from the owner's settings, before each phase.
   - The networked phase allows port 443 on every address, the owner host included, and all
@@ -89,7 +95,7 @@ run in Orbit's offline build sandbox, which denies by default and has no network
   - The step knows Cargo only. A repository without a `Cargo.lock` skips it, and its commands
     have to do without a dependency cache.
 - **The cache belongs to this check alone**, for the same reason as the build folder: what one
-  check writes never reaches another build.
+  check writes never reaches a build outside this check.
 - **Cache and build folder stay warm between landings.** Both are thrown away after a fetch
   or a check that failed or was broken off. A pull request that is no Orbit delivery gets a
   cache and a build folder of its own, which no landing uses.
@@ -112,7 +118,8 @@ stored record for each head, with its state (`queued`, `building`, `passed`, `fa
 - After `base_broken` it waits and is built again when the tip moves.
 - After `not_run` it is tried again when the reason is gone, at most three times.
 - After two hours (`workflow.merged_result_wait_limit`), or after the third `not_run`, it asks
-  the operator to wait on or to stop. It never offers to merge unchecked.
+  the operator to wait on or to stop. It never offers to merge unchecked. When the check
+  itself is broken, the operator empties the setting.
 - The task, the dashboard and `orbit attention` show the request as waiting. The item waits for
   the operator only once it asks.
 
@@ -139,7 +146,8 @@ carries the receipt, so a route that never asked cannot send one.
   offers to take it back.
 - **`failed` and `conflict`** stop as a repairable refusal.
 - **After the merge** the landed tree is compared with the checked one. A difference is
-  recorded and raised as attention: something else landed in between.
+  recorded and raised as attention: something else landed in between, or, when the merge's
+  parent is `T`, the forge merged differently.
 
 The local fast-forward landing moves a base without a pull request and is outside this design.
 
@@ -253,9 +261,10 @@ Slice 1:
   nothing of the tree has run.
 - A compiler wrapper, a credential provider or a fetch program named by the tree does not run,
   on the host or in the sandbox.
-- The pinned toolchain is missing: `not_run`. A `config.toml` left in the cache by an earlier
+- A toolchain file that names a path, a channel with a slash, or a component that is not
+  installed: `not_run`, and nothing was fetched or started. A `config.toml` left in the cache by an earlier
   check has no effect.
-- What one check writes into its cache reaches no other build. A failed or broken-off check
+- What one check writes into its cache reaches no build outside this check. A failed or broken-off check
   leaves no folder behind.
 - A base that moved only in a `mod.rs`, a `Cargo.toml` or an asset that is compiled in is
   built, with the empty skip list and with the one for this repository.
