@@ -39,8 +39,8 @@ the base tip `T`.
    read has moved. Both answer `not_needed` and name the reason.
 2. **Tree.** `git merge-tree --write-tree T H` gives the tree a merge would land. A conflict
    ends the check as `conflict`.
-3. **Build.** The tree is checked out in a worktree of its own and
-   `workflow.merged_result_commands` run there, in order. The first failure ends it.
+3. **Build.** `workflow.merged_result_commands` run on that tree in the check's standing
+   worktree, in order. The first failure ends it.
 4. **Blame.** After a failure the commands run once more on `T` alone.
 5. **Receipt.** `T`, `H`, the tree, the commands, the skip list, the versions of toolchain
    and sandbox, start, end and outcome are stored with the log. A later request that agrees
@@ -99,6 +99,21 @@ run in Orbit's offline build sandbox, which denies by default and has no network
 - **Cache and build folder stay warm between landings.** Both are thrown away after a fetch
   or a check that failed or was broken off. A pull request that is no Orbit delivery gets a
   cache and a build folder of its own, which no landing uses.
+- **One standing worktree for each build folder, one tree at a time.** Cargo decides by a
+  file's date whether a crate must be built again. If two trees are written before the first
+  one is built, the second counts as built already, and a tree that does not compile passes
+  (tried with cargo 1.98.1). So no worktree is made for a tree. The next tree, also `T`
+  alone after a failure, is written into the standing worktree only after the last build in
+  its folder has ended. Git then rewrites exactly the files that differ and removes what the
+  tree does not hold. The same trial, done this way, failed the broken tree and passed the
+  good one again.
+- **The dates are checked, not assumed.** Each build leaves a marker file in its folder when
+  it ends, on the same filesystem as the worktree. Every rewritten file must be strictly
+  newer than that marker. If one is not, or the worktree is not exactly the tree, the folder
+  is thrown away first. A date cannot show a changed file mode, a symbolic link that now
+  points to an older file, or a file that a build script reads without declaring it. A tree
+  that changes a mode or a link gets a fresh folder; an undeclared file is a fault of the
+  build script.
 - **A receipt guards against accidents, not against a hostile tree.** A change that is meant
   to deceive the check remains the business of the review.
 - **Linux owners only.** On macOS the profile cannot read the developer tools a build script
@@ -210,9 +225,11 @@ A warm `cargo check` of this repository takes one to three minutes on a free mac
 the experience of about a dozen hand merges, not a measurement. At 230 landings a day it adds
 up to between four and twelve hours of building; a failed check costs a second build.
 
-Slice 1 measures the minutes on the owner host. It also counts, from the base's CI of the last
-four weeks, how many breaks the check would have caught. If that is not worth the minutes,
-nothing more is built.
+The build folder keeps its use this way: only the crates whose files differ between two
+trees are built again, and what depends on them. A change low in the tree of crates still
+rebuilds most members, so slice 1 measures the minutes for each check and how many crates
+were built. It also counts, from the base's CI of the last four weeks, how many breaks the
+check would have caught. If that is not worth the minutes, nothing more is built.
 
 Thirty days after slice 4 is switched on, the operator gets both numbers again. If the median
 landing takes more than five minutes longer than before and the check has stopped nothing, the
@@ -257,6 +274,9 @@ Slice 1:
   is `failed`.
 - A build script in the tree tries to read a credential, to reach the network and to write
   outside the build folder. All three fail.
+- A tree that does not compile, prepared before a good one has been built, is `failed`; so is
+  one that follows a good one in the same build folder. The scenario passes wrongly when each
+  tree gets a worktree of its own. Equal dates give a fresh folder.
 - Without a sandbox, or with a missing toolchain or cache, the outcome is `not_run`, and
   nothing of the tree has run.
 - A compiler wrapper, a credential provider or a fetch program named by the tree does not run,
