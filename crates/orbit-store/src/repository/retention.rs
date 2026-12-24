@@ -35,8 +35,7 @@ use crate::contract::{
     RetentionWorkspaceScope, StoreSpace, TaskLockDenialRecord,
 };
 use crate::driver::sqlite::codec::{stamp, unsigned};
-use crate::repository::audit::step::HELD_BY_PREPARED_STEP;
-use crate::repository::audit::{call_key, step};
+use crate::repository::audit::{self, call_key, step};
 use crate::repository::plugin_load_refusal;
 use crate::store::{Snapshot, Tx};
 
@@ -149,12 +148,13 @@ impl<'a, 'tx> RetentionRepository<'a, Tx<'tx>> {
         let ids = scope_ids(scope);
         match table {
             AuditRetentionTable::Command => {
+                let held = audit::held_from_pruning(self.conn)?;
                 let mut statement = self
                     .conn
                     .prepare(&format!(
                         "DELETE FROM audit_events WHERE id IN ( \
                              SELECT id FROM audit_events \
-                             WHERE timestamp < ?1 AND NOT {HELD_BY_PREPARED_STEP} LIMIT ?2) \
+                             WHERE timestamp < ?1 AND NOT {held} LIMIT ?2) \
                          RETURNING execution_id"
                     ))
                     .map_err(sqlite_store_error)?;
@@ -390,6 +390,7 @@ impl<Access> RetentionRepository<'_, Access> {
         let (rows, bytes) = match table {
             AuditRetentionTable::Command => {
                 count_payload_scans(1);
+                let held = audit::held_from_pruning(conn)?;
                 conn.query_row(
                     &format!(
                         "SELECT COUNT(*), COALESCE(SUM( \
@@ -398,7 +399,7 @@ impl<Access> RetentionRepository<'_, Access> {
                          + COALESCE(octet_length(stderr_truncated), 0) \
                          + COALESCE(octet_length(error_message), 0) \
                          + octet_length(working_directory)), 0) \
-                     FROM audit_events WHERE timestamp < ?1 AND NOT {HELD_BY_PREPARED_STEP}"
+                     FROM audit_events WHERE timestamp < ?1 AND NOT {held}"
                     ),
                     params![cutoff],
                     |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),

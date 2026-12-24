@@ -9,7 +9,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use super::row::{AUDIT_EVENT_COLUMNS, audit_event_from_row};
 use super::{SqlParams, param_refs, since_tool_filter, where_clause};
 use crate::contract::{AuditEventFilter, AuditReservationParams};
-use crate::repository::audit::{call_key, step};
+use crate::repository::audit::{self, call_key, step};
 use crate::repository::plugin_load_refusal;
 
 pub(super) fn execution_exists(conn: &Connection, execution_id: &str) -> Result<bool, OrbitError> {
@@ -232,15 +232,13 @@ pub(super) fn list_by_ids(
 
 pub(super) fn prune(conn: &Connection, older_than: &DateTime<Utc>) -> Result<usize, OrbitError> {
     let cutoff = older_than.to_rfc3339();
+    let held = audit::held_from_pruning(conn)?;
     step::delete_steps_of_rows_before(conn, &cutoff)?;
     call_key::delete_claims_of_rows_before(conn, &cutoff)?;
     plugin_load_refusal::delete_ended_before(conn, &cutoff)?;
     let count = conn
         .execute(
-            &format!(
-                "DELETE FROM audit_events WHERE timestamp < ?1 AND NOT {}",
-                step::HELD_BY_PREPARED_STEP
-            ),
+            &format!("DELETE FROM audit_events WHERE timestamp < ?1 AND NOT {held}"),
             params![cutoff],
         )
         .map_err(sqlite_store_error)?;
