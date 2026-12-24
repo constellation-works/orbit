@@ -77,9 +77,8 @@ run in Orbit's offline build sandbox, which denies by default and has no network
   same sandbox and never on the host. That step starts outside the tree and names the
   manifest. Cargo then reads the owner's source settings and ignores the tree's
   `.cargo/config.toml`, which could name a program to fetch with (tried with cargo 1.98.1).
-- **The cache belongs to this check alone.** It is never the host's cargo home, nor one that
-  workers, seats or releases build from. Cargo compiles unpacked sources again without
-  comparing them with the lock file (tried: an altered file was compiled).
+- **The cache belongs to this check alone**, for the same reason as the build folder: what one
+  check writes never reaches another build.
 - **Cache and build folder stay warm between landings.** Both are thrown away after a fetch
   or a check that failed or was broken off. A pull request that is no Orbit delivery gets a
   cache and a build folder of its own, which no landing uses.
@@ -243,8 +242,8 @@ Slice 1:
   nothing of the tree has run.
 - A compiler wrapper, a credential provider or a fetch program named by the tree does not run,
   on the host or in the sandbox.
-- Sources altered in one check's cache reach no worker, no release and no landing. A failed or
-  broken-off check leaves no folder behind.
+- What one check writes into its cache reaches no other build. A failed or broken-off check
+  leaves no folder behind.
 - A base that moved only in a `mod.rs`, a `Cargo.toml` or an asset that is compiled in is
   built, with the empty skip list and with the one for this repository.
 - A managed run is refused `check`.
