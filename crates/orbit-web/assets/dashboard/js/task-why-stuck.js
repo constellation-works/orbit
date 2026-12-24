@@ -240,7 +240,7 @@ function whyStuckEscalationValue(task, fact) {
   const note = whyStuckNote(fact);
   const block = task.block || {};
   const readableNote = fact && fact.availability === "read" && typeof fact.text === "string" && fact.text.trim();
-  if (task.status === "blocked" && block.cause === "escalation" && readableNote &&
+  if (task.status === "blocked" && !taskDecision.blockDecision(task) && block.cause === "escalation" && readableNote &&
       typeof block.reason === "string" && block.reason.trim() === fact.text.trim()) {
     const reference = el("a", { text: "See blocked note above" });
     const headingId = `block-heading-${task.id}`;
