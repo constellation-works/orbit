@@ -722,7 +722,7 @@ function buildPassWarning(run) {
     el("strong", { text: what }),
     el("span", { text: `${count} (last pass ${formatDateTime(pass.recorded_at)})` }),
   ]));
-  const message = el("pre", { class: "run-failure-message mono" });
+  const message = el("pre", { class: "pass-warning-message" });
   appendLinkified(message, pass.last_pass_error, run.workspace_id || getWorkspace());
   panel.appendChild(message);
   return panel;
