@@ -342,10 +342,13 @@ with `detail.decision_awaits_operator` is `operator` whatever its kind. Otherwis
 
 A held delivery (`review_waiting` with `detail.waiting_on: "delivery_hold"`) is `agent` for
 `delivery_repair_dispatched`, `delivery_landing_conflict`, `delivery_base_checks_pending`,
-`delivery_base_chase_exhausted`, `delivery_check_evidence_inconclusive`,
+`base_chase_exhausted`, `delivery_check_evidence_inconclusive`,
 `delivery_runner_or_network`, `delivery_origin_unavailable`,
 `delivery_dependency_not_delivered`, `delivery_check_runs_absent` and
 `delivery_landing_repair_requeue`. Every other code, and one Orbit cannot read, is `operator`.
+(`review_hold::delivery_refusal_code` currently selects only `delivery_*` codes on held runs,
+so `base_chase_exhausted` is classified as `agent` in `awaited_party.rs` but not emitted as a
+`delivery_hold` item.)
 
 ### Who a gap could miss
 
