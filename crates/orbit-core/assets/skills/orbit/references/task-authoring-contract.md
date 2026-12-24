@@ -191,10 +191,10 @@ surfaced the symptom leaves the other callers to fail the same way later,
 each discovered and repaired separately instead of once.
 
 A pull request that is green only against its own base is not evidence the
-merged tree is green. When the change shares an invariant with other
-in-flight work, require comparing the per-commit suite on the integration
-branch against its parent commit, not just the PR's own base, before trusting
-the result.
+merged tree is green; the required PR checks, not a worker criterion, prove
+the full suite. Do not add a criterion that compares a per-commit suite on the
+integration branch against its parent commit unless the workspace guide
+requires that comparison.
 
 ## Moves with companion fixtures and guards
 
