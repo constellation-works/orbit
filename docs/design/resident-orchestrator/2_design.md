@@ -815,10 +815,9 @@ reporting only.
 `interventions.raw_events` contains the underlying candidate records, and `raw_event_count` is its
 length. `count` and `items` represent distinct human interventions. A paired comment has a
 `related_event` index into the same `raw_events` array. A shared recorded operation ID can pair a
-comment with an action on the same task. Requeue records without an operation ID can pair when
-the generated comment and action record the exact same reason, with compatible provenance,
-within five seconds. A pair must be unique in both directions. The action represents the
-intervention and supplies its timestamp to recovery metrics.
+comment with an action on the same task. Records without an operation ID stay unlinked. A pair
+must be unique in both directions. The action represents the intervention and supplies its
+timestamp to recovery metrics.
 
 **Rate divisors and escalation states.** `per_mandate_day` divides by **mandate active days**: for
 each mandate, its bounded active span within the window rounded up to whole days with a 1-day floor
