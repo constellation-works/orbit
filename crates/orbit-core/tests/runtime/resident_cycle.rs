@@ -65,7 +65,8 @@ const CONFIG: &str = "[workflow]\ndefault_crew = \"sol\"\n\n\
      [crews.gem]\nprovider = \"gemini\"\nmodel = \"test\"\n\n\
      [crews.dk]\nkind = \"human\"\ndescription = \"Daniel's own work\"\n";
 
-const TOOL_ENV: [&str; 12] = [
+const TOOL_ENV: [&str; 13] = [
+    "ORBIT_ACTOR",
     "ORBIT_OPERATOR",
     "ORBIT_WORKSPACE",
     "ORBIT_PLUGIN_BROKER",
