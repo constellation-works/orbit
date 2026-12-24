@@ -1519,6 +1519,153 @@ fn dashboard_author_comment_during_live_cycle_wakes_mandate_once() {
 }
 
 #[test]
+fn dashboard_comment_in_agent_or_managed_run_env_wakes_mandate_once() {
+    use orbit_types::identity::RecordActorKind;
+
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::wake_scope::dashboard_comment_in_agent_or_managed_run_env_wakes_mandate_once",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let dashboard_for = |overrides: &[(&str, Option<&str>)]| {
+        let env = fx.with_tool_env(overrides, orbit_common::Env::capture);
+        let rt = orbit_core::test_support::with_runtime_env(fx.runtime.clone(), env);
+        let ambient = rt.host().local_record_actor();
+        let core =
+            orbit_core::composition::core_for_session(rt, orbit_core::app::Session::new(true));
+        (core, ambient)
+    };
+    let post_comment = |core: &orbit_core::Core, mandate: &str, author: &str, message: &str| {
+        task::exec(
+            core,
+            task::Command::dashboard(task::DashboardWrite {
+                verb: "comment",
+                target_id: Some(mandate.to_string()),
+                caller: Some("dashboard-session".into()),
+                role: None,
+                model: None,
+                detail: json!({}),
+                origin: Default::default(),
+                action: task::DashboardAction::Comment {
+                    id: mandate.to_string(),
+                    message: message.to_string(),
+                    author: author.to_string(),
+                },
+            }),
+        )
+        .unwrap();
+    };
+
+    for (case, author) in [
+        ("agent-default", "human"),
+        ("agent-named", "alice"),
+        ("managed-default", "human"),
+        ("managed-named", "alice"),
+    ] {
+        let message = format!("Dashboard note ({case}).");
+        let observed_actor = std::cell::RefCell::new(None);
+        assert_live_cycle_person_comment_wakes_once(
+            &fx,
+            &format!("dashboard-env-{case}"),
+            author,
+            &message,
+            |mandate, run| {
+                let (dashboard, ambient) = if case.starts_with("agent-") {
+                    let (core, ambient) = dashboard_for(&[
+                        ("ORBIT_AGENT_NAME", Some("claude")),
+                        ("ORBIT_AGENT_MODEL", Some("claude-sonnet-4")),
+                    ]);
+                    assert_eq!(ambient.actor_kind, RecordActorKind::AgentSession, "{case}");
+                    (core, ambient)
+                } else {
+                    let (core, ambient) = dashboard_for(&[
+                        ("ORBIT_MANAGED_RUN_CONTEXT", Some("1")),
+                        ("ORBIT_RUN_ID", Some(run)),
+                    ]);
+                    assert_eq!(ambient.actor_kind, RecordActorKind::JobRun, "{case}");
+                    assert_eq!(ambient.job_run_id.as_deref(), Some(run), "{case}");
+                    (core, ambient)
+                };
+                let _ = ambient;
+                post_comment(&dashboard, mandate, author, &message);
+                let actor = task::get_task_comments(fx.runtime.stored(), mandate)
+                    .unwrap()
+                    .into_iter()
+                    .find(|comment| comment.message == message)
+                    .and_then(|comment| comment.actor.map(|actor| *actor));
+                *observed_actor.borrow_mut() = actor;
+            },
+        );
+        let actor = observed_actor
+            .into_inner()
+            .expect("dashboard comment must carry structured actor");
+        assert_eq!(actor.actor_kind, RecordActorKind::Human, "{case}");
+        assert_eq!(actor.label, author, "{case}");
+        assert_eq!(actor.job_run_id, None, "{case}");
+    }
+
+    // Non-human / program-attributed labels must not receive RecordActorKind::Human
+    // or wake a live cycle regardless of the server's ambient environment.
+    let t0 = Utc::now();
+    for (env_case, env_kind) in [
+        ("agent", RecordActorKind::AgentSession),
+        ("managed", RecordActorKind::JobRun),
+        ("human", RecordActorKind::Human),
+    ] {
+        for (index, label) in [
+            "system",
+            "task-pilot",
+            "codex",
+            "agent",
+            "workflow",
+            "unknown",
+            "human:",
+            "human:   ",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (_, mandate) = fx.watched_mandate(&format!("Dash non-human {env_case} {index}"));
+            let (run, brief) =
+                fx.start_cycle(&mandate, &format!("dash-nonhuman-{env_case}-{index}"), t0);
+            let (dashboard, ambient) = match env_case {
+                "agent" => dashboard_for(&[
+                    ("ORBIT_AGENT_NAME", Some("claude")),
+                    ("ORBIT_AGENT_MODEL", Some("claude-sonnet-4")),
+                ]),
+                "managed" => dashboard_for(&[
+                    ("ORBIT_MANAGED_RUN_CONTEXT", Some("1")),
+                    ("ORBIT_RUN_ID", Some(&run)),
+                ]),
+                _ => dashboard_for(&[("ORBIT_ACTOR", Some("human:daniel"))]),
+            };
+            assert_eq!(ambient.actor_kind, env_kind, "{env_case}/{label}");
+            let message = format!("Non-human dashboard note {env_case} {index}.");
+            post_comment(&dashboard, &mandate, label, &message);
+            let stored = task::get_task_comments(fx.runtime.stored(), &mandate)
+                .unwrap()
+                .into_iter()
+                .find(|comment| comment.message == message)
+                .expect("comment should be persisted");
+            let actor = stored.actor.as_deref().expect("comment should carry actor");
+            assert_ne!(
+                actor.actor_kind,
+                RecordActorKind::Human,
+                "dashboard comment by `{label}` under `{env_case}` env must not be Human: {actor:?}"
+            );
+            fx.checkpoint(&brief, &run);
+            fx.finish_cycle(&run);
+            let later = t0 + Duration::minutes(11);
+            assert!(
+                !fx.due_mandates(later).contains(&mandate),
+                "dashboard comment by `{label}` under `{env_case}` env must not wake live cycle"
+            );
+        }
+    }
+}
+
+#[test]
 fn cycle_own_and_other_program_comments_during_live_cycle_do_not_wake() {
     if !crate::dispatch_admission::isolated(
         "resident_cycle::wake_scope::cycle_own_and_other_program_comments_during_live_cycle_do_not_wake",
