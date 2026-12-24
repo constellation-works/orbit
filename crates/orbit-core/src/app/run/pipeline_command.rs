@@ -94,27 +94,6 @@ impl<'a> Command<'a, Value> {
         })
     }
 
-    pub(crate) fn resident_catalog_invoke_default(
-        input: Value,
-        actor: Option<String>,
-        trigger: JobRunTrigger,
-    ) -> Self {
-        Self::new(Operation::command("pipeline", "invoke"), move |core| {
-            let job_name = required_string(&input, &["job_name"], "job_name")?;
-            let result = super::submit_pipeline_run_with_trigger(
-                core.run()?,
-                &job_name,
-                json!({}),
-                None,
-                actor.as_deref(),
-                trigger,
-            )?;
-            Ok(Value::Object(
-                result.receipt(PipelineSubmissionProfile::Tool).fields(),
-            ))
-        })
-    }
-
     pub(crate) fn pipeline_cancel(input: Value, actor: Option<String>) -> Self {
         Self::new(Operation::command("pipeline", "cancel"), move |core| {
             let run_id = confirmed_cancel_run_id(&input)?;
