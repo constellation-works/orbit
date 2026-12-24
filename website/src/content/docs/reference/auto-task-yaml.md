@@ -100,7 +100,7 @@ On the CLI, `--dedupe` takes `skip-if-open` or `always`.
 
 A precondition skips a due fire when there is nothing to do. Both are file fields with no CLI flag. Editing either on a shipped definition makes the file your own: `orbit workspace sync` stops refreshing it.
 
-When `orbit auto-task update` (or `orbit.auto_task` action `update`) changes a shipped definition from managed to forked, it prints the body fields that forked it, states that future Orbit releases no longer update the definition, and gives the restore command (`orbit auto-task delete <name> && orbit auto-task restore <name>`, which resets to the shipped default). JSON and tool responses include the same object under `forked` (`fields`, `effect`, `restore_command`). Settings-only edits and further edits of an existing fork stay silent.
+When `orbit auto-task update` (or `orbit.auto_task` action `update`) changes a shipped definition from managed to forked, it prints the body fields that forked it, states that future Orbit releases no longer update the definition, and gives the restore command (`orbit auto-task delete <name> && orbit auto-task restore <name>`, which resets to the shipped default). JSON and tool responses include the same object under `forked` (`fields`, `effect`, `restore_command`). Settings-only edits, further edits of an existing fork, and edits of a shipped default `seeding.auto_tasks` leaves out stay silent, because `restore` would refuse the left-out default until the policy includes it again.
 
 `skip_if_unchanged` skips while the branch tip is already covered by the last completed sweep:
 

@@ -18,6 +18,7 @@ use orbit_common::OrbitError;
 use orbit_common::fs::io::atomic_write_text;
 use orbit_common::protocol::yaml::parse_auto_task_yaml;
 use orbit_common::security::release::sha256_hex;
+use orbit_config::{ConfigRoots, load_workspace_seeding_policies};
 use orbit_types::workflow::AutoTaskDefinition;
 use serde::Serialize;
 use std::fs;
@@ -167,10 +168,19 @@ pub(super) fn persist_auto_task_edit(
             write_settings_table(&dir, &table)?;
             return Ok(None);
         }
-        // Only shipped defaults can be reinstated with `restore`; a demoted
-        // default still awaiting sync is no longer updated by releases.
-        super::delete::is_shipped_default(&definition.name)
-            .then(|| fork_notice(&definition.name, overrides.body_fields))
+        // Only shipped defaults `seeding.auto_tasks` still includes can be
+        // reinstated with `restore`; a demoted or left-out default still
+        // awaiting sync is no longer updated by releases, and restore
+        // would refuse it. An unreadable seeding policy stays silent
+        // rather than emit a restore command that may not run.
+        let restorable = super::delete::is_shipped_default(&definition.name)
+            && load_workspace_seeding_policies(&ConfigRoots::new(
+                rt.global_root(),
+                rt.shared_root(),
+            ))
+            .map(|policies| policies.auto_tasks.includes(&definition.name))
+            .unwrap_or(false);
+        restorable.then(|| fork_notice(&definition.name, overrides.body_fields))
     } else {
         None
     };

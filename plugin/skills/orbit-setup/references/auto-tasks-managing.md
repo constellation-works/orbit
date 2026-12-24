@@ -50,7 +50,7 @@ On the edit that first forks a shipped default, `orbit auto-task update` and
 no longer update the definition, and the restore command
 (`orbit auto-task delete <name> && orbit auto-task restore <name>`). JSON and
 tool responses carry this under `forked` (`fields`, `effect`,
-`restore_command`). Settings-only edits and further edits of a fork omit it.
+`restore_command`). Settings-only edits, further edits of a fork, and edits of a seeding-excluded default omit it.
 
 ### Granting tools to every minted task
 
