@@ -829,11 +829,16 @@ fn names_test(text: &str, identity: &str) -> bool {
         let after = &text[start + path.len()..];
         let starts = if let Some(prefix) = before.strip_suffix("::") {
             ends_with_binary_id(prefix, binary)
-        } else if let Some(prefix) = before
-            .strip_suffix(' ')
-            .filter(|prefix| prefix.ends_with(binary))
-        {
-            ends_with_binary_word(prefix, binary)
+        } else if let Some(prefix) = before.strip_suffix(' ') {
+            if is_qualified_binary_id(trailing_binary_word(prefix)) {
+                // A qualified binary ID before the space is `binary` or another one.
+                ends_with_binary_id(prefix, binary)
+            } else if prefix.ends_with(binary) {
+                // A longer binary ID ending in `binary` is another binary.
+                ends_with_binary_word(prefix, binary)
+            } else {
+                true
+            }
         } else {
             !before.ends_with(in_name)
         };
@@ -858,9 +863,20 @@ fn ends_with_binary_id(text: &str, binary: &str) -> bool {
 /// A plain alphabetic prose word that only ends in the binary's letters, such as
 /// `Restore` for `store`, names no other binary; any other such word does.
 fn ends_with_binary_word(text: &str, binary: &str) -> bool {
-    let word = &text[text.trim_end_matches(is_binary_id_char).len()..];
+    let word = trailing_binary_word(text);
     word == binary
         || (word.ends_with(binary) && word.bytes().all(|byte| byte.is_ascii_alphabetic()))
+}
+
+/// The word that ends `text`: its trailing run of binary-ID characters.
+fn trailing_binary_word(text: &str) -> &str {
+    &text[text.trim_end_matches(is_binary_id_char).len()..]
+}
+
+/// Whether `word` is a qualified binary ID: `::`-separated segments, such as
+/// `orbit-cli::cli`. A word with an empty segment, such as `tests::`, is prose.
+fn is_qualified_binary_id(word: &str) -> bool {
+    word.contains("::") && word.split("::").all(|segment| !segment.is_empty())
 }
 
 /// The note of an [`UNMET_CRITERIA_HELD_EVENT`]: the hold's `reason` and the
