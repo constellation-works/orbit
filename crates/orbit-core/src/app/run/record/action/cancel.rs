@@ -96,16 +96,7 @@ pub(in crate::app::run) fn cancel_job_run_for_task_close(
 }
 
 pub fn cancel_job_run(rt: &Run, run_id: &str) -> Result<JobRunCancelResult, OrbitError> {
-    cancel_job_run_with_context(rt, run_id, "system", "runtime")
-}
-
-pub(crate) fn cancel_job_run_with_context(
-    rt: &Run,
-    run_id: &str,
-    actor: &str,
-    source: &str,
-) -> Result<JobRunCancelResult, OrbitError> {
-    cancel_job_run_with_reason(rt, run_id, actor, source, None)
+    cancel_job_run_with_reason(rt, run_id, "system", "runtime", None)
 }
 
 /// Cancel a run and preserve the requesting surface and optional reason in

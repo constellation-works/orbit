@@ -53,7 +53,7 @@ pub(in crate::app::run) use cancel::cancel_job_run_for_task_close;
 pub(super) use cancel::cancellation_is_settling;
 pub(crate) use cancel::{
     CANCELLATION_COMPLETION_AUDIT, CANCELLATION_REQUEST_AUDIT, CANCELLATION_SIGNAL_AUDIT,
-    cancel_job_run_with_context, cancel_job_run_with_reason_and_policy,
+    cancel_job_run_with_reason_and_policy,
 };
 #[cfg(unix)]
 pub(crate) use cancel::{CANCELLATION_WORKER_EXIT_AUDIT, active_cancellation_request};

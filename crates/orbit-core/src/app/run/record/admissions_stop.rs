@@ -381,7 +381,13 @@ fn apply_stop_to_coordinator(
     if run.state == JobRunState::Pending
         && super::action::read_run_state(rt.stored(), &run.run_id)?.is_none()
     {
-        super::action::cancel_job_run_with_context(rt, &run.run_id, request.actor, request.source)?;
+        super::action::cancel_job_run_with_reason(
+            rt,
+            &run.run_id,
+            request.actor,
+            request.source,
+            request.reason,
+        )?;
         return Ok(DrainAdmissionsStopChange {
             run_id: run.run_id.clone(),
             job_id: run.job_id.clone(),
