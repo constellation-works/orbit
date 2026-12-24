@@ -384,16 +384,9 @@ pub(crate) fn failure_handoff_local_gate_with(
         "the task has no run whose failure handoff it could resume",
         observational,
     )?;
-    let loaded_entries;
-    let entries = match history {
-        Some(history) => history,
-        None => {
-            loaded_entries = task::get_task_history(rt, &task.id)?;
-            &loaded_entries
-        }
-    };
+    let entries = task::given_or_read_history(rt, &task.id, history)?;
     require_stopped_failed_requeue_source(&source)?;
-    require_current_requeue_source(rt, task, &source, &source_id, entries)?;
+    require_current_requeue_source(rt, task, &source, &source_id, &entries)?;
     let state =
         read_run_state(rt, &source_id)?.ok_or_else(|| refuse("source checkpoints missing"))?;
     if state.failure_activity_checkpoint.is_none() {
@@ -472,14 +465,7 @@ pub(crate) fn preservation_to_append_with(
     history: Option<&[TaskHistoryEntry]>,
 ) -> Result<Option<TaskHistoryEntry>, OrbitError> {
     let record = parse_preserved(&entry)?;
-    let loaded_entries;
-    let entries = match history {
-        Some(history) => history,
-        None => {
-            loaded_entries = task::get_task_history(rt, &task.id)?;
-            &loaded_entries
-        }
-    };
+    let entries = task::given_or_read_history(rt, &task.id, history)?;
     let mut matching = None;
     for existing in entries
         .iter()
@@ -536,14 +522,7 @@ pub(crate) fn unbound_publication_on_record_with(
             return Ok(false);
         }
     }
-    let loaded_entries;
-    let entries = match history {
-        Some(history) => history,
-        None => {
-            loaded_entries = task::get_task_history(rt, &task.id)?;
-            &loaded_entries
-        }
-    };
+    let entries = task::given_or_read_history(rt, &task.id, history)?;
     let discarded_at = entries
         .iter()
         .rev()

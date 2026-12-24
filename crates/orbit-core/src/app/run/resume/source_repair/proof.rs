@@ -416,15 +416,8 @@ pub(super) fn authenticate_publication_chain_with(
     // recorded; any other move of the branch is still refused below.
     let single_source = [source_id.to_string()];
     let push_lineage = held_retry_lineage.unwrap_or(&single_source);
-    let loaded_history;
-    let history = match history {
-        Some(history) => history,
-        None => {
-            loaded_history = task::get_task_history(rt.stored(), task_id)?;
-            &loaded_history
-        }
-    };
-    let advanced = auto_fix_advanced_head(history, push_lineage, number, head)?;
+    let history = task::given_or_read_history(rt.stored(), task_id, history)?;
+    let advanced = auto_fix_advanced_head(&history, push_lineage, number, head)?;
     let head = advanced.as_str();
     // An incomplete before-landing review's failure handoff may have
     // pushed the reviewer's commit onto that head [ORB-25671]. Follow
@@ -515,7 +508,7 @@ pub(super) fn authenticate_publication_chain_with(
                     PublicationReads {
                         explicit: false,
                         held_retry_lineage,
-                        history: Some(history),
+                        history: Some(&history),
                         observational,
                     },
                 )?

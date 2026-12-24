@@ -4,6 +4,7 @@ use orbit_types::task::{
     ArtifactManifestFileV2, ExternalRef, Task, TaskArtifact, TaskComment, TaskHistoryEntry,
     TaskStatus, is_valid_orb_task_id,
 };
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::row::TaskListFilter;
@@ -155,6 +156,19 @@ pub fn get_task_comments(rt: &Stored, id: &str) -> Result<Vec<TaskComment>, Orbi
 
 pub fn get_task_history(rt: &Stored, id: &str) -> Result<Vec<TaskHistoryEntry>, OrbitError> {
     rt.task().history(id)
+}
+
+/// `history` when the caller already loaded it; otherwise task `id`'s
+/// history, read from the store.
+pub(crate) fn given_or_read_history<'a>(
+    rt: &Stored,
+    id: &str,
+    history: Option<&'a [TaskHistoryEntry]>,
+) -> Result<Cow<'a, [TaskHistoryEntry]>, OrbitError> {
+    Ok(match history {
+        Some(history) => Cow::Borrowed(history),
+        None => Cow::Owned(get_task_history(rt, id)?),
+    })
 }
 
 /// Read the history of each listed task in request order, checking

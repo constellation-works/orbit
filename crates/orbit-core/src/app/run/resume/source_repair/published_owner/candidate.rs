@@ -104,17 +104,10 @@ pub(crate) fn read_owner_publication_binding_with(
             // adopted candidate changed (an auto-fix repair the task did not
             // declare); only those system widenings are set aside.
             || (active && {
-                let loaded_entries;
-                let entries = match history {
-                    Some(history) => history,
-                    None => {
-                        loaded_entries = task::get_task_history(rt.stored(), &task.id)?;
-                        &loaded_entries
-                    }
-                };
+                let entries = task::given_or_read_history(rt.stored(), &task.id, history)?;
                 !admitted_task_matches(
                     &task,
-                    entries,
+                    &entries,
                     run_id,
                     run.created_at,
                     &binding.task_digest,
