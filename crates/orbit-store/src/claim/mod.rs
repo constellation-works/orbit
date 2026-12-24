@@ -25,6 +25,8 @@ pub(crate) use admission::{
 };
 pub(crate) use commit_check::COMMIT_CHECKS;
 #[cfg(test)]
+pub(crate) use lifecycle::claim_read_checkpoint;
+#[cfg(test)]
 pub(crate) use lifecycle::codec::CLAIM;
 pub(crate) use lifecycle::{coverage_witness, reject_reserved_artifact, review_report_history};
 #[cfg(test)]

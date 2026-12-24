@@ -2,6 +2,7 @@
 //! operations preserve the caller's snapshot and recovery policy.
 
 use orbit_common::OrbitError;
+use orbit_common::fs::io::hold_step;
 use orbit_common::fs::lock_mode::FootprintLockModes;
 use orbit_types::task::{ArtifactManifestV2, Task, TaskCommentRowV2, TaskEnvelopeV2, TaskRelation};
 use std::collections::BTreeSet;
@@ -69,18 +70,6 @@ impl TaskCommitBoundary {
         kind: &str,
     ) -> Result<Vec<TaskCoordinationRow>, OrbitError> {
         self.store.task_coordination_rows(workspace_id, kind)
-    }
-
-    pub(crate) fn task_coordination_rows_with_related_payload(
-        &self,
-        kind: &str,
-        related_kind: &str,
-    ) -> Result<Vec<(TaskCoordinationRow, Option<String>)>, OrbitError> {
-        self.store.task_coordination_rows_with_related_payload(
-            &self.workspace_id,
-            kind,
-            related_kind,
-        )
     }
 
     pub(crate) fn task_coordination_rows_with_prefix(
@@ -197,6 +186,12 @@ impl TaskCommitBoundary {
 
     pub(crate) fn snapshot(&self) -> Result<Snapshot<'_>, OrbitError> {
         self.store.read()
+    }
+
+    /// A snapshot fixed at this moment, for a section to take under its locks
+    /// and read after it has released them.
+    pub(crate) fn pinned_snapshot(&self) -> Result<Snapshot<'_>, OrbitError> {
+        hold_step("snapshot", || self.store.read_pinned())
     }
 
     pub(crate) fn find_workspace_checkout(
