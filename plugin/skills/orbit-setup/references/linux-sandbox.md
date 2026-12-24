@@ -82,8 +82,10 @@ state, settings, approvals, grants, plugin registrations and the audit log.
 
 A change through a sanctioned call is recorded before it is made and refused
 when it cannot be recorded. A mutating `orbit` command inside a sandboxed
-run is refused with the tool call to use instead; treat that refusal as the
-boundary holding, never widen a profile to write records directly.
+run is refused, naming the replacement tool call when one exists or
+instructing the operator to run it outside the run otherwise; treat that
+refusal as the boundary holding, never widen a profile to write records
+directly.
 
 A sandboxed run is refused when the canonical (symlink-resolved) path of the
 global Orbit root (normally `~/.orbit`) exceeds 54 bytes on macOS or 58 bytes
