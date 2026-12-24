@@ -109,5 +109,6 @@ if (installs["Cursor"] / ".cursor-plugin").exists():
     raise SystemExit("Cursor: forbidden .cursor-plugin directory is present")
 PY
 
-echo "smoke-plugin-install: Claude Code and Codex scratch installs expose Orbit MCP and skill assets"
+echo "smoke-plugin-install: plugin-installs-from-candidate-assets:" \
+  "Claude Code and Codex scratch installs expose Orbit MCP and skill assets"
 echo "smoke-plugin-install: Cursor headless execution is unavailable; local symlink and Agent Plugins 1.0 manifest contract validated"

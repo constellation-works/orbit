@@ -88,11 +88,26 @@ Every test job specifies `needs: [pr-state, scope, test-build]`, so it starts on
 
 Each test job installs the pinned Rust toolchain in the background (`Start the pinned toolchain install`) while checkout and archive download run. It uses the same exclusive lock pattern, and `Finish the pinned toolchain install` waits on that lock before any step invokes `cargo`. Keep that toolchain version aligned with `rust-toolchain.toml`.
 
-Each test job downloads all archive parts concurrently on Attempt 1 (`Download nextest archive part 1-4`, `pattern: nextest-archive-*`, `merge-multiple: true`, `digest-mismatch: error`, `timeout-minutes: 4`, `continue-on-error: true`). Only if Attempt 1 fails does the job run per-part verified retries (`Download nextest archive part N attempt 2` and `attempt 3`, `name: nextest-archive-N`, four minutes each). A part retry runs only if Attempt 1 and every earlier attempt of that part failed, so a clean Attempt 1 finishes in one parallel step without re-downloading.
+Each test job downloads all archive parts concurrently on Attempt 1 (`Download nextest archive part 1-4`, `pattern: nextest-archive-*`, `merge-multiple: true`, `digest-mismatch: error`, `timeout-minutes: 2`, `continue-on-error: true`). The action cannot see a stalled connection, so only the step limit ends one.
 
-Each download attempt writes to its own directory and verifies the artifact digest (`digest-mismatch: error`). A failure or timeout on Attempt 1 triggers per-part Attempt 2; a failure or timeout on Attempt 2 triggers Attempt 3 for that part; a failure or timeout on Attempt 3 fails the job before extraction.
+If Attempt 1 fails or times out, `Download nextest archive part 1-4 attempt 2` fetches the parts in order with [ci-download-artifact.py](../../scripts/ci/ci-download-artifact.py). For each part the helper:
 
-`Gather verified nextest archive parts` moves each part from the directory of the attempt that succeeded into one directory (using Attempt 1's directory only when Attempt 1's outcome is `success`), never from a failed or timed-out attempt's partial output, and fails the job if any part has no successful attempt.
+- drops a connection that delivers no data for 30 seconds, and asks for the missing bytes on the next try. It starts over if storage ignores the range;
+- keeps a slow connection that is still delivering data;
+- finds the artifact through the GitHub API, in this run only, and sends the job token to the API but not to the storage host; and
+- creates the part file only after the whole zip matches the SHA-256 digest GitHub recorded at upload. A part that is incomplete or altered is never unpacked.
+
+A missing artifact, a missing digest or a refused API call fails at once. Other failures retry until the part's budget is spent.
+
+| Bound | Limit |
+|---|---|
+| One silent connection in Attempt 2 | 30 seconds |
+| All tries of one part | 6 minutes: 2 in Attempt 1, then a 4-minute budget in Attempt 2 (about 0.9 MB/s for a 207 MB part) |
+| All four parts | 19 minutes: 2 in Attempt 1, then Attempt 2's 17-minute step limit |
+
+Reading the run's artifacts through the API is why every test job has `actions: read` beside `contents: read`. A failed Attempt 2 fails the job before extraction. Its name keeps the prefix that `workflow.ci_infrastructure_retry.handoff_steps` matches, so Orbit reruns the job as an infrastructure failure.
+
+Each attempt writes to its own directory. `Gather verified nextest archive parts` moves the parts from the attempt whose outcome is `success` into one directory, never from a failed or timed-out attempt, and fails the job if any part is missing.
 
 Immediately after gathering, `Start nextest archive extraction` launches `ci-repack-nextest.py extract SOURCE DESTINATION --parts N` in the background under an exclusive `flock`, overlapping extraction with `Finish the pinned toolchain install`, the tool-cache restore/install steps (`cargo-nextest`, `ripgrep`, `uv`), and `Prepare and probe Bubblewrap`. `Finish nextest archive extraction` waits on that lock, prints extraction output, and propagates any non-zero or missing exit status before `Run nextest shard`. Extraction decodes the concatenated parts once under the checkout's `target/`, admitting only regular files and directories under `target/` through tarfile's `data` filter. Nextest's own decoder cannot accept the 512 MiB transfer window directly.
 
@@ -317,7 +332,7 @@ Pull request jobs separate candidate code from trusted workflow orchestration in
 | Checkout location | Revision | What runs from it |
 |---|---|---|
 | Primary workspace root | `github.event.pull_request.head.sha` on PRs; `github.sha` on pushes | Candidate builds, tests, and candidate validation scripts (`ci-guardrails.sh`, advisories, compiler cache, CPU timing) |
-| `.orbit/tmp/workflow-ci` (sparse checkout) | `github.sha` (the workflow's revision / PR merge ref) | Orchestration helpers: `ci-download-verified.sh`, `ci-repack-nextest.py`, `ci-probe-bubblewrap.sh`, `ci-rust-dependency-cache-key.py`, and `ci-workspace-cache.py` in `ci.yml` (`ci-download-verified.sh` in `desktop.yml` and `ci-macos.yml`) |
+| `.orbit/tmp/workflow-ci` (sparse checkout) | `github.sha` (the workflow's revision / PR merge ref) | Orchestration helpers: `ci-download-artifact.py`, `ci-download-verified.sh`, `ci-repack-nextest.py`, `ci-probe-bubblewrap.sh`, `ci-rust-dependency-cache-key.py`, and `ci-workspace-cache.py` in `ci.yml` (`ci-download-verified.sh` in `desktop.yml` and `ci-macos.yml`) |
 | `.orbit/tmp/dependency-producer` (full checkout in Check) | `github.event.pull_request.base.sha \|\| github.sha` | `scripts/ci-await-jobs.py` in Check's `Await the test build and nextest shards` step, hash-verified from the immutable base Git tree in a scrubbed environment |
 | `Change scope` job checkout | `github.sha` directly | `scripts/ci-change-scope.sh` |
 

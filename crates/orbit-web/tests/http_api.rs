@@ -55,6 +55,8 @@ mod embedded;
 mod events;
 #[path = "http_api/experiments.rs"]
 mod experiments;
+#[path = "http_api/figure_coverage.rs"]
+mod figure_coverage;
 #[path = "http_api/friction_refresh.rs"]
 mod friction_refresh;
 #[path = "http_api/friction_writes.rs"]

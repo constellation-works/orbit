@@ -21,6 +21,7 @@ use crate::app::attention::drain_keeper_source::drain_keeper_items;
 use crate::app::attention::notice_source::{
     friction_attention_items, notice_attention_items, resident_stalled_items,
 };
+use crate::app::attention::partial::ReadProgress;
 use crate::app::attention::routine_source::routine_tripped_items;
 use crate::app::task;
 use crate::app::task::TaskRow;
@@ -70,23 +71,28 @@ pub(in crate::app::attention) fn pending_commit_message(runtime: &Stored) -> Opt
 }
 
 /// Read every task-level and record source of `context`'s workspace.
-/// `session` is the caller's, under which a live provider read runs.
+/// `session` is the caller's, under which a live provider read runs. Each
+/// source that is done is published to `progress`; the caller publishes the
+/// task kinds derived together at the end.
 pub(in crate::app::attention) fn read_attention_sources(
     context: &AttentionSourceContext<'_>,
     open_tasks: &SharedOpenTasks,
     session: &ToolSessionContext,
     provider_read: ProviderRead,
+    progress: &ReadProgress,
 ) -> Result<AttentionCandidates, OrbitError> {
-    let mut result = AttentionCandidates {
-        items: vec![],
-        degraded: vec![],
-        timings: BTreeMap::new(),
-    };
-    if read_non_task_and_guard_sources(context, open_tasks, &mut result).is_break() {
+    let mut result = AttentionCandidates::default();
+    if read_non_task_and_guard_sources(context, open_tasks, &mut result, progress).is_break() {
         return Ok(result);
     }
-    let Some(candidates) =
-        prepare_task_candidates(context, open_tasks, session, provider_read, &mut result)?
+    let Some(candidates) = prepare_task_candidates(
+        context,
+        open_tasks,
+        session,
+        provider_read,
+        &mut result,
+        progress,
+    )?
     else {
         return Ok(result);
     };
@@ -98,6 +104,7 @@ fn read_non_task_and_guard_sources(
     context: &AttentionSourceContext<'_>,
     open_tasks: &SharedOpenTasks,
     result: &mut AttentionCandidates,
+    progress: &ReadProgress,
 ) -> ControlFlow<()> {
     use AttentionKind as K;
     let AttentionSourceContext {
@@ -121,6 +128,7 @@ fn read_non_task_and_guard_sources(
             "source_unavailable",
             "This source belongs to a later attention slice and is not implemented on this host",
         ));
+        progress.publish(result, [*kind]);
     }
     // routine_tripped reads this host's scheduler store, never task records,
     // so a pending task commit does not hold it.
@@ -138,6 +146,7 @@ fn read_non_task_and_guard_sources(
         result
             .timings
             .insert("routine_tripped".into(), started.elapsed().as_micros());
+        progress.publish(result, [K::RoutineTripped]);
     }
     // A pending task commit makes every task-backed source unreadable
     // without recovery: degrade them instead of letting selection or
@@ -189,6 +198,7 @@ fn read_non_task_and_guard_sources(
         result
             .timings
             .insert("notice_open".into(), started.elapsed().as_micros());
+        progress.publish(result, [K::NoticeOpen]);
     }
     // resident_stalled reads the owner's task records, like the task kinds.
     if filter.selected(K::ResidentStalled) {
@@ -213,10 +223,12 @@ fn read_non_task_and_guard_sources(
         result
             .timings
             .insert("resident_stalled".into(), started.elapsed().as_micros());
+        progress.publish(result, [K::ResidentStalled]);
     }
     // friction_untriaged is derived only on the home owner: a replica's
     // friction store is not authoritative, so it degrades like the task kinds.
     read_friction_untriaged(context, result);
+    progress.publish(result, [K::FrictionUntriaged]);
     // [ORB-25991] The standing-drain keeper's items exist only while it is
     // enabled, and only the owner reports them; off, nothing is read.
     let keeper_kinds = (
@@ -246,6 +258,7 @@ fn read_non_task_and_guard_sources(
         result
             .timings
             .insert("standing_drain".into(), started.elapsed().as_micros());
+        progress.publish(result, [K::DrainPaused, K::DrainBreakerOpen]);
     }
     ControlFlow::Continue(())
 }
@@ -291,6 +304,7 @@ fn prepare_task_candidates<'a>(
     session: &ToolSessionContext,
     provider_read: ProviderRead,
     result: &mut AttentionCandidates,
+    progress: &ReadProgress,
 ) -> Result<Option<PreparedTaskCandidates<'a>>, OrbitError> {
     use AttentionKind as K;
     let AttentionSourceContext {
@@ -331,12 +345,15 @@ fn prepare_task_candidates<'a>(
         .insert("task_index".into(), started.elapsed().as_micros());
     if filter.selected(K::ReviewDeliveryStalled) {
         read_stalled_reviews(context, tasks, session, provider_read, result);
+        progress.publish(result, [K::ReviewDeliveryStalled]);
     }
     if filter.selected(K::ProviderLimitWait) {
         read_provider_limit_waits(context, tasks, result);
+        progress.publish(result, [K::ProviderLimitWait]);
     }
     if filter.selected(K::ParkedLock) {
         read_parked_locks(context, tasks, result);
+        progress.publish(result, [K::ParkedLock]);
     }
     let wants_decisions = filter.selected(K::DecisionOpen);
     let wants_acts = filter.selected(K::ActOpen);

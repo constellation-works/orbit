@@ -63,6 +63,9 @@ fn enable_preparation_routine(fixture: &Fixture) {
     .unwrap();
 }
 
+/// One clock tick: the scheduler pass, then the forecast run it submits. The
+/// pass only submits, so this stands in for the run's worker at the tick's
+/// time; a failure there is logged as the sweep logs one, never raised.
 pub(super) fn forecast_tick(fixture: &Fixture, now: DateTime<Utc>, dry_run: bool) {
     let outcome = orbit_core::test_support::run_sweep_at(
         &fixture.global,
@@ -80,6 +83,14 @@ pub(super) fn forecast_tick(fixture: &Fixture, now: DateTime<Utc>, dry_run: bool
     .expect("forecast failures never fail the clock tick");
     assert!(!outcome.lock_busy);
     assert!(!outcome.deadline_exceeded);
+    if dry_run {
+        return;
+    }
+    if let Err(error) =
+        orbit_core::test_support::record_backlog_forecast_step_at(&fixture.runtime, now)
+    {
+        tracing::warn!(target: "orbit.core.sweep", "sweep.backlog_forecast_failed: {error}");
+    }
 }
 
 #[test]

@@ -13,7 +13,9 @@ use super::candidate::{
     SettlementStage, delivery_target_branch, merged_evidence, proven_while_held,
     recorded_pre_merge, settlement_candidate, settlement_hold_detail, settlement_met,
 };
-use super::handoff::external_handoff_settlement_context;
+use super::handoff::{
+    check_shortfall_fences, external_handoff_settlement_context, stopped_handoff_evidence,
+};
 use super::model::{BacklogDelivery, ExternalMergeSettlement, HeadObservedEvidence};
 use super::refusal::{
     MERGE_SETTLEMENT_REFUSED_EVENT, MergeSettlementRefusal, MergeSettlementRefusalCode,
@@ -88,7 +90,14 @@ pub(super) fn write_settlement_checked(
     candidate: &Candidate,
     landing: &DeliveryLanding,
 ) -> Result<ExternalMergeSettlement, SweepMergeError> {
-    write_settlement_as_checked(rt, candidate, landing, None, &[])
+    write_settlement_as_checked(
+        rt,
+        candidate,
+        landing,
+        None,
+        &[],
+        SettlementStage::PostMergeSweep,
+    )
 }
 
 /// [`write_settlement_checked`] recording `actor`. `pre_merge` is post-handoff
@@ -102,7 +111,15 @@ pub(super) fn write_settlement_as(
     actor: Option<&str>,
     pre_merge: &[HeadObservedEvidence],
 ) -> Result<ExternalMergeSettlement, OrbitError> {
-    write_settlement_as_checked(rt, candidate, landing, actor, pre_merge).map_err(|error| {
+    write_settlement_as_checked(
+        rt,
+        candidate,
+        landing,
+        actor,
+        pre_merge,
+        SettlementStage::PostMerge,
+    )
+    .map_err(|error| {
         explain_missing_scope(
             rt,
             &candidate.task.id,
@@ -119,6 +136,7 @@ fn write_settlement_as_checked(
     landing: &DeliveryLanding,
     actor: Option<&str>,
     pre_merge: &[HeadObservedEvidence],
+    stage: SettlementStage,
 ) -> Result<ExternalMergeSettlement, SweepMergeError> {
     match &candidate.revoked {
         Some(revoked) => write_revoked_handoff_settlement_checked(
@@ -141,6 +159,7 @@ fn write_settlement_as_checked(
                     &candidate.task,
                     &landing.merged,
                     landing.replacement.as_ref(),
+                    &super::interrupted::approve_action(&candidate.task.id),
                 )
                 .map_err(|error| {
                     classify_merged_refusal(&candidate.task.id, &landing.merged, error)
@@ -159,6 +178,7 @@ fn write_settlement_as_checked(
                     backlog_delivery: candidate.backlog_delivery,
                 },
                 pre_merge,
+                stage,
             )
         }
     }
@@ -169,13 +189,8 @@ fn classify_merged_refusal(
     landing: &MergedPullRequest,
     error: OrbitError,
 ) -> SweepMergeError {
-    if let OrbitError::InvalidInput(ref message) = error {
-        let prefix =
-            format!("task '{task_id}' does not settle from a merged delivery pull request: ");
-        let reason = message
-            .strip_prefix(&prefix)
-            .unwrap_or(message.as_str())
-            .to_string();
+    if let OrbitError::InvalidInput(message) = &error {
+        let reason = refusal::bare_reason(task_id, OrbitError::InvalidInput(message.clone()));
         return SweepMergeError::refused_with_error(
             MergeSettlementRefusal {
                 code: MergeSettlementRefusalCode::SettlementRefused,
@@ -254,6 +269,10 @@ pub(super) fn record_sweep_refusal(
 /// authority, its candidate PR and landing branch, a dispatched landing
 /// attempt and an unresolved merge intent, so a refused write leaves the
 /// claim handed off and the task in review.
+///
+/// A handoff whose landing stopped under standing authority ends `landed`
+/// instead. Once its merged head is verified, the evidence its report owes is
+/// read and passed to that write, which weighs the report as it then stands.
 fn write_revoked_handoff_settlement_checked(
     rt: &Run,
     observed: &Task,
@@ -273,7 +292,11 @@ fn write_revoked_handoff_settlement_checked(
     if let Some(live) = task::live_task_run(rt.stored(), observed) {
         return Err(SweepMergeError::other(refusal::refused(id, &live)));
     }
-    if let Some(hold) = settlement_hold_detail(rt, id, observed.status, Some(revoked), &[]) {
+    let anticipated = task::get_task_history(rt.stored(), id)
+        .map(|history| revoked.anticipated_evidence(&history))
+        .unwrap_or_default();
+    if let Some(hold) = settlement_hold_detail(rt, id, observed.status, Some(revoked), &anticipated)
+    {
         return Err(SweepMergeError::refused(
             id,
             MergeSettlementRefusal {
@@ -322,7 +345,8 @@ fn write_revoked_handoff_settlement_checked(
             SweepMergeError::other(error)
         }
     })?;
-    task::mutate_execution_claim(
+    let evidence = stopped_handoff_evidence(rt, observed, revoked, landing)?;
+    task::mutate_execution_claim_guarded(
         rt.host(),
         Some(&context),
         &format!(
@@ -336,9 +360,13 @@ fn write_revoked_handoff_settlement_checked(
             merge_commit: landing.merge_commit.clone(),
             note: note.clone(),
             verified_candidate_head: revoked.candidate.as_ref().map(|_| landing.head_sha.clone()),
+            observed: evidence.clone().unwrap_or_default(),
         },
+        || check_shortfall_fences(rt.stored(), id, evidence.as_deref()),
     )
-    .map_err(|error| SweepMergeError::other(refusal::refused_error(id, error)))?;
+    .map_err(|error| {
+        SweepMergeError::other(refusal::refused(id, &refusal::bare_reason(id, error)))
+    })?;
     let task = task::get_task(rt.stored(), id)?;
     tracing::info!(
         target: "orbit.core.external_merge",
@@ -372,8 +400,16 @@ pub(super) fn write_external_merge_settlement_as(
     source: SettlementNote<'_>,
     pre_merge: &[HeadObservedEvidence],
 ) -> Result<ExternalMergeSettlement, OrbitError> {
-    write_external_merge_settlement_checked(rt, observed, landing, actor, source, pre_merge)
-        .map_err(|error| explain_missing_scope(rt, &observed.id, None, landing, error))
+    write_external_merge_settlement_checked(
+        rt,
+        observed,
+        landing,
+        actor,
+        source,
+        pre_merge,
+        SettlementStage::PostMerge,
+    )
+    .map_err(|error| explain_missing_scope(rt, &observed.id, None, landing, error))
 }
 
 fn write_external_merge_settlement_checked(
@@ -383,6 +419,7 @@ fn write_external_merge_settlement_checked(
     actor: Option<&str>,
     source: SettlementNote<'_>,
     pre_merge: &[HeadObservedEvidence],
+    stage: SettlementStage,
 ) -> Result<ExternalMergeSettlement, SweepMergeError> {
     let recorded = recorded_pre_merge(rt.stored(), &observed.id);
     let mut matching_pre_merge: Vec<ObservedEvidence> = Vec::new();
@@ -461,7 +498,7 @@ fn write_external_merge_settlement_checked(
                 task.clone(),
                 &TaskWorkspaceAuto(rt.stored()).live_leaf_task_ids()?,
                 &matching_pre_merge,
-                SettlementStage::PostMergeSweep,
+                stage,
             )
             .map_err(|reason| refusal::refused(id, &reason))?;
             let matches_landing = match current.backlog_delivery {

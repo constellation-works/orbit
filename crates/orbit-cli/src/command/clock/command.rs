@@ -13,6 +13,7 @@ use std::path::Path;
 use super::ClockTickArgs;
 use crate::command::{CommandOut, Payload};
 use crate::entry::resolved::Resolved;
+use crate::output::common::sink::OutputMode;
 
 #[derive(Args)]
 #[command(
@@ -36,6 +37,7 @@ impl ClockCommand {
         workspace_selector: Option<&str>,
         env: &Env,
         resolved: &Resolved,
+        output_mode: OutputMode,
     ) -> CommandOut {
         match self.command {
             ClockSubcommand::Status => {
@@ -109,7 +111,7 @@ impl ClockCommand {
                 .into())
             }
             ClockSubcommand::Tick(args) => {
-                args.execute_without_runtime(root_override, workspace_selector, env)
+                args.execute_without_runtime(root_override, workspace_selector, env, output_mode)
             }
         }
     }

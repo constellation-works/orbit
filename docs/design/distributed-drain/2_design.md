@@ -1247,6 +1247,14 @@ ceiling. Other stops and stops after the automatic retry budget is exhausted use
 failures that exhaust all three landing passes on a pull request likewise record a resumable
 `delivery_forge_observation_unavailable` hold with the `forge_observation_unavailable` waiting gate,
 so the owner sweep re-observes the forge and opens the next attempt automatically once it answers.
+After an answered check rerun or branch update with no merge intent open, a transport failure on any
+verdict read (pull request status, pending check runs, required-check evidence, required-check
+policy, base-refresh or post-update current-gates checks, merge-method capabilities, or the final
+base read before merge) records that same hold and waiting gate at once without retrying another
+pass; a rerun or branch update whose own request failed with an unknown outcome keeps the un-gated
+stop, except for a lost final base read, which holds behind the same waiting gate.
+The verdict's read of the base's required-check policy is one of these reads; a permission or
+not-found answer to it stops the landing without a waiting gate.
 Exhausted GitHub quota records the same hold and gate: a rate-limited landing read, or a merge the
 host's quota guard refused before dispatch, whose intent resolves as unmerged first. The gate stays
 closed while the host's quota record shows `core` or `graphql` exhausted. A merge that may have

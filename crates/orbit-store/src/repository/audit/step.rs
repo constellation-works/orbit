@@ -413,17 +413,19 @@ impl<Access> AuditStepRepository<'_, Access> {
 
 /// Delete the steps of the calls whose rows fall before `cutoff`, ahead of
 /// pruning those rows: a call's steps go with its final row. Steps of a call
-/// still reserved have no row and are never removed, and a call with a step
-/// still prepared keeps its row and its steps.
+/// still reserved have no row and are never removed, and a row kept from
+/// pruning (by a prepared step or a standing plugin load refusal) keeps its
+/// row and its steps.
 pub(crate) fn delete_steps_of_rows_before(
     conn: &Connection,
     cutoff: &str,
 ) -> Result<usize, OrbitError> {
+    let held = super::held_from_pruning(conn)?;
     conn.execute(
         &format!(
             "DELETE FROM audit_steps WHERE execution_id IN (
                  SELECT execution_id FROM audit_events
-                 WHERE timestamp < ?1 AND NOT {HELD_BY_PREPARED_STEP})"
+                 WHERE timestamp < ?1 AND NOT {held})"
         ),
         [cutoff],
     )

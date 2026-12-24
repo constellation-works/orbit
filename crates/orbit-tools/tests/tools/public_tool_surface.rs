@@ -497,6 +497,69 @@ fn inactive_ops_tools_remain_auditable_in_full_registry_surface() {
 }
 
 #[test]
+fn friction_tools_refuse_undeclared_fields_and_accept_declared_inputs() {
+    use orbit_common::governance::operation::ParamType;
+
+    let mut registry = ToolRegistry::new();
+    registry.register_builtins();
+    let refusal = |tool: &str, input| {
+        registry
+            .execute(tool, &ToolContext::default(), input)
+            .expect_err("no friction host is attached")
+            .to_string()
+    };
+
+    let mut aliases = 0;
+    for spec in orbit_common::governance::friction::FRICTION_OPERATIONS {
+        let tool = spec.tool_name;
+        let message = refusal(tool, serde_json::json!({"unknown_probe": true}));
+        assert!(
+            message.contains("unknown field 'unknown_probe'"),
+            "{tool}: {message}"
+        );
+        // `tags` declares no parameter, so its only close field is the
+        // attribution key every builtin reads.
+        let near_miss = spec.params().next().map_or("model", |param| param.name);
+        let typo = format!("{near_miss}x");
+        let message = refusal(tool, serde_json::json!({&typo: true}));
+        assert!(
+            message.contains(&format!("unknown field '{typo}'"))
+                && message.contains(&format!("did you mean '{near_miss}'?")),
+            "{tool}: {message}"
+        );
+
+        // Each declared parameter, under its own name and then under each
+        // alias, gets past the field check.
+        let value = |param_type: &ParamType| match param_type {
+            ParamType::Boolean => serde_json::json!(true),
+            ParamType::Integer => serde_json::json!(1),
+            _ => serde_json::json!("x"),
+        };
+        let canonical: serde_json::Map<String, serde_json::Value> = spec
+            .params()
+            .map(|param| (param.name.to_string(), value(&param.param_type)))
+            .collect();
+        let mut inputs = vec![canonical.clone()];
+        for param in spec.params() {
+            for alias in param.aliases {
+                aliases += 1;
+                let mut input = canonical.clone();
+                let supplied = input.remove(param.name).expect("declared parameter");
+                input.insert((*alias).to_string(), supplied);
+                inputs.push(input);
+            }
+        }
+        for input in inputs {
+            spec.parse_input(serde_json::Value::Object(input.clone()))
+                .unwrap_or_else(|error| panic!("{tool} must accept {input:?}: {error}"));
+            let message = refusal(tool, serde_json::Value::Object(input));
+            assert!(!message.contains("unknown field"), "{tool}: {message}");
+        }
+    }
+    assert!(aliases > 0, "friction operations declare input aliases");
+}
+
+#[test]
 fn friction_surface_supports_artifact_triage() {
     let mut registry = ToolRegistry::new();
     registry.register_builtins();

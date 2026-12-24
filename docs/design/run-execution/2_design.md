@@ -99,7 +99,7 @@ Only Core can name the concrete host. The adapter implements traits that the eng
 
 Local integration is the model for a write. [`git::Integration::bind`](../../../crates/orbit-engine/src/executor/automation/vcs/git/integration.rs) asks the host for the executing run's integration port before any landing intent is recorded. Core requires an owner, checks any supplied run ID against the live bound run, and rechecks both before every write. The binding carries the calling action, so a refusal names the right operation. A resumed batch can still name its original run for attribution. Test fixtures and custom hosts must grant integration explicitly.
 
-[`Command::bind`](../../../crates/orbit-engine/src/executor/automation/vcs/validation/command/mod.rs) takes a command port from the host and resolves the child environment for each attempt. The [evidence adapter](../../../crates/orbit-engine/src/executor/automation/vcs/validation/adapter.rs) narrows the existing claim and task artifact methods to `EvidencePort`, so the [owner checks](../../../crates/orbit-core/src/adapter/engine_host/runtime_host/validation.rs) stay in Core.
+[`Command::bind`](../../../crates/orbit-engine/src/executor/automation/vcs/validation/command/run.rs) takes a command port from the host and resolves the child environment for each attempt. The [evidence adapter](../../../crates/orbit-engine/src/executor/automation/vcs/validation/adapter.rs) narrows the existing claim and task artifact methods to `EvidencePort`, so the [owner checks](../../../crates/orbit-core/src/adapter/engine_host/runtime_host/validation.rs) stay in Core.
 
 The adapter returns a typed refusal or uncertain effect without retrying it. It checks the bound run before a write and refuses writes to finished runs.
 

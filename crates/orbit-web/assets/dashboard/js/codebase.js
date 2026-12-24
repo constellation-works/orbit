@@ -17,7 +17,7 @@
 // `syncNodes`, so a poll that answers the same payload leaves the page exactly
 // as it was.
 
-import { bindTaskLink, captureWorkspaceVisit, copyText, onWorkspaceChange, el, fetchJson, isAggregateView, pinnedInfoHint, renderPanelPlaceholder, requestPanel, scopedHashHref, syncNodes, formatDateTime } from './common.js';
+import { bindTaskLink, captureWorkspaceVisit, copyText, onWorkspaceChange, el, fetchJson, figureCoverageText, groupsPastLimit, isAggregateView, pinnedInfoHint, renderPanelPlaceholder, requestPanel, scopedHashHref, syncNodes, formatDateTime } from './common.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -461,11 +461,33 @@ function buildModel(data) {
   return { data, signals, index, multi, singles, regressedPaths, limit };
 }
 
+// Distinct tasks per block kind. The cause rows overlap (a task can count under
+// several), so the note never sums them. An older payload omits the distinct
+// totals: one row is exactly its tasks, and two or more overlapping rows give
+// null, which the note names without a count. No row is zero only when the
+// payload shows the server classifies the kind (see distinctTasks).
 function causeTotals(data) {
   const blocked = section(data, "blocked");
   const causes = Array.isArray(blocked.causes) ? blocked.causes : [];
-  const byKind = (kind) => causes.filter((cause) => cause.kind === kind).reduce((sum, cause) => sum + (Number(cause.tasks) || 0), 0);
-  return { infrastructure: byKind("infrastructure"), manual: byKind("manual"), unclassified: byKind("unclassified") };
+  const unclassified = causes.find((cause) => cause.kind === "unclassified");
+  return {
+    infrastructure: distinctTasks(blocked, causes, "infrastructure", "infrastructure_tasks"),
+    manual: distinctTasks(blocked, causes, "manual", "manual_tasks"),
+    unclassified: Number(unclassified?.tasks) || 0,
+  };
+}
+
+// One block kind's distinct task count, or null when the payload omits it and
+// its rows overlap, or when it has no row for the kind and nothing shows the
+// server classifies it. `not_failures` first arrives with the manual-hold
+// classification (v0.30.0): a payload without it never counted manual holds,
+// so a missing manual row there is unknown, not zero.
+function distinctTasks(blocked, causes, kind, field) {
+  if (Number.isFinite(blocked[field])) return blocked[field];
+  const rows = causes.filter((cause) => cause.kind === kind);
+  if (rows.length === 0) return Number.isFinite(blocked.not_failures) ? 0 : null;
+  if (rows.length === 1 && Number.isFinite(rows[0].tasks)) return rows[0].tasks;
+  return null;
 }
 
 // Whether the payload carries lock waits. An older one does not, and the
@@ -483,6 +505,11 @@ function rowsByWait(data) {
 
 function lockByWait(data) {
   return view.lockSort === "wait" && rowsByWait(data).length > 0;
+}
+
+// How many paths a signal ranks, those past the row limit included.
+function rankedCount(data, key) {
+  return rowsOf(data, key).length + groupsPastLimit(section(data, key).coverage);
 }
 
 // Nothing to rank and nothing below support: no requester was ever refused.
@@ -632,7 +659,7 @@ function hotRow(model, path) {
   const hits = model.index.get(path) || {};
   const row = el("tr", { class: "codebase-hot-row" }, [
     el("td", { class: "codebase-hot-path" }, [fileLink(path)]),
-    ...model.signals.map((key) => cellNode(key, hits[key], rowsOf(model.data, key).length)),
+    ...model.signals.map((key) => cellNode(key, hits[key], rankedCount(model.data, key))),
   ]);
   row.dataset.path = path;
   return row;
@@ -742,8 +769,12 @@ function hotspotTable(model) {
   scroll.tabIndex = 0;
   box.appendChild(scroll);
   const shown = multi.length + singles.length;
+  // The list holds each signal's first rows; name what each one cut.
+  const past = signals.filter((key) => groupsPastLimit(section(data, key).coverage) > 0)
+    .map((key) => `${count(groupsPastLimit(section(data, key).coverage))} ${SIGNAL_INFO[key].label}`);
+  const pastText = past.length ? ` · past the top ${count(model.limit)}: ${past.join(", ")}` : "";
   const foot = el("div", { class: "codebase-hot-foot" }, [
-    el("span", { class: "codebase-extra", text: query ? `${count(shown)} of ${plural(index.size, "ranked path")} match` : `${count(shown)} of ${plural(index.size, "ranked path")} shown` }),
+    el("span", { class: "codebase-extra", text: `${count(shown)} of ${plural(index.size, "ranked path")} ${query ? "match" : "shown"}${pastText}` }),
   ]);
   if (!query && (view.showAll || shown < index.size)) {
     const toggle = actionButton(view.showAll ? `Show top ${SINGLES_SHOWN} of each` : `Show all ${count(index.size)}`, () => {
@@ -761,7 +792,7 @@ function hotspotTable(model) {
   }));
   return keyed(box, "hotspots", {
     signals, rollup: data.rollup, multi, singles, cells, total: index.size, showAll: view.showAll, query,
-    lengths: signals.map((key) => rowsOf(data, key).length), others, allOthersCount: allOthers.length, showAllOthers: view.allOthers,
+    lengths: signals.map((key) => rankedCount(data, key)), others, allOthersCount: allOthers.length, showAllOthers: view.allOthers,
   });
 }
 
@@ -776,14 +807,22 @@ function notesNode(model) {
       : `No path with ${count(data.min_support)}+ tasks ${SIGNAL_INFO[key].missing} in this window, so the ${SIGNAL_INFO[key].label} column is hidden.`;
     lines.push([text]);
   }
+  const coverages = signals.map((key) => section(data, key).coverage || null);
+  signals.forEach((key, position) => {
+    const text = figureCoverageText(coverages[position], "paths");
+    if (text) lines.push([`${SIGNAL_INFO[key].label}: ${text}`]);
+  });
   const regressions = section(data, "regressions");
   if (regressions.attribution === "sites") {
     const unsited = regressions.unsited || {};
-    lines.push([`Regressed counts a done task against a path only where one of its regression links records a site under it. ${plural(unsited.tasks, "regressed task")} (${plural(unsited.links, "link")}) have no recorded sites and are not attributed to paths.`]);
+    lines.push([`Regressed counts a done task against a path only where one of its regression links records a site under it. ${plural(unsited.tasks, "regressed task")} (${plural(unsited.links, "link")}) ${Number(unsited.tasks) === 1 ? "has" : "have"} no recorded sites and ${Number(unsited.tasks) === 1 ? "is" : "are"} not attributed to paths.`]);
   }
   const causes = causeTotals(data);
-  let blocks = `Blocks from infrastructure (${count(causes.infrastructure)}) and manual holds (${count(causes.manual)}) never count against paths.`;
-  if (causes.unclassified > 0) blocks += ` Neither do ${plural(causes.unclassified, "block")} with no recorded cause.`;
+  // A kind whose distinct count an older payload omits is named without one.
+  const infrastructure = causes.infrastructure === null ? "" : ` (${count(causes.infrastructure)})`;
+  const manual = causes.manual === null ? "" : ` (${count(causes.manual)})`;
+  let blocks = `Tasks blocked by infrastructure${infrastructure} and manual holds${manual} never count against paths.`;
+  if (causes.unclassified > 0) blocks += ` Neither ${causes.unclassified === 1 ? "does" : "do"} ${plural(causes.unclassified, "task")} with no recorded cause.`;
   lines.push([blocks]);
   if (data.rollup === "crate") {
     lines.push(["At crate grouping nearly every crate clears the minimum, so most crates turn up under several signals. Group by file or directory to find hotspots."]);
@@ -799,7 +838,7 @@ function notesNode(model) {
   const node = el("div", { class: "codebase-notes" }, children);
   return keyed(node, "notes", {
     hidden: SIGNALS.filter((signal) => !signals.includes(signal)), rejected: section(data, "rejected").rejected_with_run,
-    causes, rollup: data.rollup, min: data.min_support, attribution: regressions.attribution || null, unsited: regressions.unsited || null,
+    causes, coverages, rollup: data.rollup, min: data.min_support, attribution: regressions.attribution || null, unsited: regressions.unsited || null,
     links: [scopedHashHref("#analytics/metrics")],
   });
 }
@@ -849,13 +888,13 @@ function fileTiles(model, path) {
       ]),
       el("span", { class: "stat-tile-figure", text: hit ? pct(hit.row.rate) : "—" }),
       el("span", { class: "stat-tile-compare" }, hit
-        ? [`${count(hit.row.numerator)} of ${count(hit.row.denominator)} ${SIGNAL_INFO[key].unit} · `, el("span", { class: "codebase-tile-rank", text: `#${hit.rank}` }), ` of ${count(rowsOf(data, key).length)}`]
+        ? [`${count(hit.row.numerator)} of ${count(hit.row.denominator)} ${SIGNAL_INFO[key].unit} · `, el("span", { class: "codebase-tile-rank", text: `#${hit.rank}` }), ` of ${count(rankedCount(data, key))}`]
         : [`not in the top ${count(limit)}`]),
     ]);
     tile.dataset.signal = key;
     row.appendChild(tile);
   }
-  return keyed(node, "file-tiles", { path, keys, hits, limit, lengths: keys.map((key) => rowsOf(data, key).length) });
+  return keyed(node, "file-tiles", { path, keys, hits, limit, lengths: keys.map((key) => rankedCount(data, key)) });
 }
 
 function regressedTaskNode(task, regressedPaths) {
@@ -1166,6 +1205,10 @@ function fileRelated(path) {
   const parts = [`${plural(data.path_support, "landed task")} changed this file`];
   if (Number(data.excluded_large)) parts.push(`${count(data.excluded_large)} bulk tasks over ${count(data.large_footprint_cap)} files left out`);
   if (unavailable) parts.push(`${plural(unavailable, "done task")} without a recorded landing, finished by hand or before Orbit recorded landings`);
+  const past = groupsPastLimit(data.coverage);
+  if (past) parts.push(`${plural(past, "file")} past the top ${count(data.top)} not listed`);
+  const below = Number(data.coverage?.groups_omitted?.below_support) || 0;
+  if (rows.length && below) parts.push(`${plural(below, "file")} below the minimum not listed`);
   body.appendChild(note(`${parts.join(" · ")}.`, "codebase-related-note"));
   return done({ path, data, window: codebaseQuery.window, min: codebaseQuery.min_support });
 }
@@ -1314,12 +1357,18 @@ function releaseRow(pairs) {
   return row;
 }
 
+// A list heading with what the list covers behind an info icon.
+function headed(title, coverage, groupNoun) {
+  const text = figureCoverageText(coverage, groupNoun);
+  return el("h4", {}, [title, text ? pinnedInfoHint(text, { label: `About ${title.toLowerCase()}` }) : null]);
+}
+
 function pairsNode(model) {
   const { data } = model;
   const coupling = section(data, "change_coupling");
   const pairs = rowsOf(data, "change_coupling");
   const head = el("div", { class: "codebase-box-head" }, [
-    el("div", {}, [el("h4", { text: "Reserved together" }), el("span", { class: "codebase-extra", text: "tasks holding both ÷ tasks holding either" })]),
+    el("div", {}, [headed("Reserved together", coupling.coverage, "pairs"), el("span", { class: "codebase-extra", text: "tasks holding both ÷ tasks holding either" })]),
   ]);
   const box = el("section", { class: "card card-flush codebase-box codebase-pairs", "aria-label": "Reserved together" }, [head]);
   const release = pairs.filter((pair) => releasePair(pair.paths));
@@ -1360,6 +1409,8 @@ function pairsNode(model) {
   const footer = couplingListFooter(total, "allPairs", list.id);
   const parts = [`${plural(below, "pair")} below ${count(data.min_support)} shared reservations ${below === 1 ? "is" : "are"} hidden.`];
   if (largeNote) parts.push(largeNote);
+  const pairsPast = groupsPastLimit(coupling.coverage);
+  if (pairsPast) parts.push(`${plural(pairsPast, "pair")} past the top ${count(model.limit)} ${pairsPast === 1 ? "is" : "are"} not listed.`);
   footer.appendChild(note(parts.join(" ")));
   box.appendChild(footer);
   return keyed(box, "pairs", { coupling, rollup: data.rollup, min: data.min_support, grouped: view.groupRelease, allPairs: view.allPairs });
@@ -1393,7 +1444,7 @@ function locksNode(model) {
   const byWait = lockByWait(data);
   const rows = byWait ? rowsByWait(data) : rowsOf(data, "lock_contention");
   const head = el("div", { class: "codebase-box-head" }, [
-    el("div", {}, [el("h4", { text: "Lock waits" }), el("span", { class: "codebase-extra", text: byWait ? "time tasks spent denied a lock on the file" : "requesters denied a lock on the file" })]),
+    el("div", {}, [headed("Lock waits", byWait ? lock.wait_coverage : lock.coverage, "paths"), el("span", { class: "codebase-extra", text: byWait ? "time tasks spent denied a lock on the file" : "requesters denied a lock on the file" })]),
   ]);
   if (rowsByWait(data).length) {
     const sorts = el("div", { class: "mx-seg mx-seg-wrap", role: "group", "aria-label": "Sort locks" });
@@ -1428,6 +1479,8 @@ function locksNode(model) {
   }
   const foot = [];
   if (Number(lock.below_support) > 0 && rows.length) foot.push(`${plural(lock.below_support, "path")} below minimum support ${count(data.min_support)} hidden.`);
+  const locksPast = groupsPastLimit(byWait ? lock.wait_coverage : lock.coverage);
+  if (locksPast) foot.push(`${plural(locksPast, "path")} past the top ${count(model.limit)} ${locksPast === 1 ? "is" : "are"} not listed.`);
   if (!recorded) foot.push("Lock wait time is not recorded, so waits cannot be shown.");
   else if (rowsByWait(data).length) foot.push("A wait runs from a task's first denial to its admission or its leaving the backlog; its retries add no wait. A wait still in progress is measured to now.");
   if (foot.length) footer.appendChild(note(foot.join(" ")));

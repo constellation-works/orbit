@@ -446,9 +446,17 @@ fn change_scope(workflow: &Value, root: &str, scope: &str, open: &str) -> Result
         .as_str()
         .and_then(|uses| uses.strip_prefix("actions/checkout@"))
         .is_some_and(|pin| pin.len() == 40 && pin.bytes().all(|b| b.is_ascii_hexdigit()));
+    // The classifier authenticates with its own GH_TOKEN env binding, never
+    // with credentials persisted in the working copy, so the hardened
+    // checkout that leaves no job token behind is admitted beside the legacy
+    // token-only form. Any other key or value still refuses.
+    let admitted_with = [
+        serde_json::json!({"token":"${{ secrets.GITHUB_TOKEN }}"}),
+        serde_json::json!({"token":"${{ secrets.GITHUB_TOKEN }}","persist-credentials":false}),
+    ];
     if !pinned
         || checkout.as_object().map(serde_json::Map::len) != Some(2)
-        || checkout["with"] != serde_json::json!({"token":"${{ secrets.GITHUB_TOKEN }}"})
+        || !admitted_with.contains(&checkout["with"])
     {
         return Err(unreadable("change-scope checkout"));
     }

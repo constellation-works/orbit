@@ -28,11 +28,12 @@ use orbit_config::RegressionLayerDefinition;
 use orbit_types::task::{
     RegressionClassification, RegressionEscape, RegressionNature, Task, TaskOrigin,
 };
+use orbit_types::telemetry::FigureCoverage;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 use super::fact::{Anchor, CodebaseFacts, TaskFacts, actor_kind};
-use super::section::{Params, Tally, rate_fields};
+use super::section::{BELOW_SUPPORT, Params, Tally, rate_fields};
 
 /// A link stored without a `regression` payload.
 const ABSENT: &str = "absent";
@@ -477,6 +478,7 @@ pub(super) fn summary(facts: &CodebaseFacts, params: &Params) -> Value {
                 tally.numerator += 1;
             }
         }
+        let groups = tallies.len() as u64;
         let below_support = tallies
             .values()
             .filter(|tally| tally.denominator < params.min_support)
@@ -501,9 +503,12 @@ pub(super) fn summary(facts: &CodebaseFacts, params: &Params) -> Value {
                 row
             })
             .collect();
+        // Every done task has exactly one crew and one complexity key.
+        let coverage = FigureCoverage::new("done_task", done.len() as u64, groups)
+            .omitting(BELOW_SUPPORT, below_support as u64);
         slices.insert(
             format!("by_{slice}"),
-            json!({ "rows": rows, "below_support": below_support }),
+            json!({ "rows": rows, "below_support": below_support, "coverage": coverage }),
         );
     }
 

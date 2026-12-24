@@ -2438,7 +2438,7 @@ fn required_validation_cleans_its_python_cache_with_readonly_trash(sandbox: &Pat
     host.require_commands(&[r#"unset PYTHONDONTWRITEBYTECODE
 python3 -c 'from pathlib import Path
 import orbit_validation_fixture as fixture
-cache = Path(fixture.__cached__)
+cache = Path(fixture.__spec__.cached)
 assert fixture.answer == 42 and cache.is_file(), cache
 print(cache)'"#]);
 
@@ -5815,8 +5815,8 @@ fn a_failed_review_revalidation_rejects_and_preserves_both_commits(sandbox: &Pat
     };
     assert_eq!(
         orbit_types::workflow::review_fix_validation_failure_times(&[], &[legacy]),
-        vec![comment.at],
-        "historical multiline escalation still counts"
+        Vec::<chrono::DateTime<chrono::Utc>>::new(),
+        "comment-only escalation prose no longer counts without the typed history event"
     );
     assert_eq!(
         host.releases()

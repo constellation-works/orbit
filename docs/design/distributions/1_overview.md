@@ -1,8 +1,9 @@
 ---
 title: Distributions — Overview
+id: DS-46
 owner: claude
 created_date: 2026-10-27
-updated_date: 2026-11-28
+updated_date: 2026-12-23
 last_validated: 2026-12-20
 status: Accepted
 stage: shipped

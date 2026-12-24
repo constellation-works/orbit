@@ -2,7 +2,7 @@
 title: Routines — Design
 owner: claude
 created_date: 2026-07-03
-updated_date: 2026-12-22
+updated_date: 2026-12-23
 last_validated: 2026-11-25
 status: Implemented
 feature: routines
@@ -267,7 +267,9 @@ Field semantics:
 - **`trigger.cron`** — when the routine is due. `missed_run` governs fires that fall in a
   window when the host was asleep or powered off: `catch_up_once` fires a single make-up run
   on the next sweep (never one per missed slot); `skip` waits for the next natural slot and
-  records each missed past-grace slot as a skipped fire whose detail is `missed_run: skip`
+  records each missed past-grace slot as a skipped fire whose detail is
+  `missed_run: skip (<reason>)`, the reason being one of `routine off`, `workspace not loaded`,
+  `no pass in time` or `reason not known` (§4)
   (`orbit routine list --json` shows it on `last_fire.detail`, and `orbit routine show` shows
   it in recent fires). The seeded worktree-gc routine uses `catch_up_once`.
 - **`target`** — a `job:<name>` reference resolved through the source workspace's job
@@ -884,7 +886,7 @@ Per pass:
    the existing 120s grace, while a configured 300s clock keeps a slot natural for 600s.
    This admits one delayed or missed poll without recording that slot as missed. Past that
    grace, `skip` records each unconsumed slot (oldest first, at most 64 per tick) as a
-   skipped fire with detail `missed_run: skip` and does not dispatch. A longer gap continues
+   skipped fire with detail `missed_run: skip (<reason>)` and does not dispatch. A longer gap continues
    on the next tick; the cursor does not jump past a slot this pass did not record, so a
    newer natural slot waits until the recorded batch catches up. `catch_up_once` dispatches
    one make-up for the latest slot and writes no skip rows. Skip rows are not recorded while
@@ -972,8 +974,9 @@ compatibility alias remains a spelling of it, so an installed unit still invokin
 `orbit clock tick`. The retired `ship_sweep` routine and `orbit run ship-sweep` command are
 unrelated to it.
 
-**Approved in part, not built.** [Scheduler pass](./specs/scheduler-pass.md) defines how a pass is
-timed, puts cron routines first and defers other work one workspace at a time [ORB-40365].
+**Approved in part; slice 1 built.** [Scheduler pass](./specs/scheduler-pass.md) defines how a pass is
+timed, puts cron routines first and defers other work one workspace at a time [ORB-40365]. Its
+slice 1, the timing line on every pass, is built [ORB-40838]; slices 2 to 4 are not built yet.
 
 The shipped clock, delivery/state evaluation and replica-local exceptions are
 complete: [ORB-12237] consolidated the clock, [ORB-11330] and [ORB-11331]
@@ -1039,7 +1042,26 @@ pause controls use `routine_*` tables (`crates/orbit-store/src/repository/routin
   `intent → skipped` for a ship slot blocked by a live drain), dispatched run id
   when one exists. A skipped row retains the blocking drain run id in `detail`.
 - **routine_pauses** — host-local suppressions written by `orbit routine pause <name>` /
-  cleared by `resume`. Durable across reboots; invisible to git.
+  cleared by `resume`. Durable across reboots; invisible to git. Each CLI pause or resume
+  writes a command audit row whose target is the routine.
+- **routine_pass_spans** — what passes saw: the cron routines off (disabled or paused) and
+  the registered workspaces not loaded. One row spans consecutive passes that saw the same,
+  none further apart than the natural-slot grace; rows are dropped 90 days after their last
+  pass. A missed slot is recorded long after its time, so its reason is read from here. The
+  first pass at or after the slot decides it when that pass started within the grace. If it
+  did not, the spans on both sides of the gap must agree: both off, both not loaded, or
+  neither (`no pass in time`, unless the start log below shows a pass in time). Anything else
+  is `reason not known`. Dry runs and `--workspace` passes are not recorded; a pass held for a
+  host shutdown is.
+- **pass start log** — `~/.orbit/state/routine-pass-starts.json`: when passes started, as
+  spans with no gap longer than the natural-slot grace, kept 90 days. A pass writes it as soon
+  as it holds the sweep lock, before anything that can fail, so one that errors or dies before
+  recording what it saw still counts as started. A host-wide `orbit clock tick` that fails
+  before reaching the sweep takes the lock to log its start too. It is a file rather than a
+  table so that a pass which cannot open the store is covered. A failed pass adds nothing to
+  `routine_pass_spans`: it turns `no pass in time` into `reason not known` and never hides a
+  reason both sides of the gap agree on. An unreadable log is kept, reported, and treated as
+  possibly holding a start at any time. A tick refused by upgrade admission starts no pass.
 - **sweep lock** — a `flock(2)` file lock (`~/.orbit/state/routine-sweep.lock`) rather
   than a table: the OS releases it on process death, so a crashed sweep never wedges the
   next pass and no lock-staleness logic is needed.
@@ -1276,5 +1298,6 @@ owner. Delivery and state admission still require the consumer's owner machine.
 - [ORB-28185] kept workspace-scoped tick peer collision discovery observational and write-free.
 - [ORB-34938] added the `act_requested` state trigger and the seeded, disabled `act_council` routine.
 - [ORB-40365] proposes a timed, reordered scheduler pass that serves deferred workspaces first.
+- [ORB-40838] built slice 1 of that split: one timing line per scheduler pass.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

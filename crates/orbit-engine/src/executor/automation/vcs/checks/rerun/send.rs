@@ -17,6 +17,17 @@ use crate::executor::automation::vcs::checks::rerun_request::RerunPlanRequest;
 use crate::executor::automation::vcs::operations;
 use crate::executor::automation::vcs::operations::completion_deadline;
 
+/// Outcome of attempting to send a reserved failed-jobs retry.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum RerunSend {
+    /// The reservation or current owner authority changed before send.
+    NotSent,
+    /// The provider answered the rerun request and the send was recorded.
+    Answered,
+    /// The rerun request itself failed with an unknown outcome.
+    UnknownOutcome,
+}
+
 /// The route-specific meaning of spending the shared rerun budget.
 pub(super) enum RerunPurpose<'a> {
     FailedJobs,
@@ -99,27 +110,33 @@ pub(super) fn admit_rerun<H: RunLifecycle + ReviewGate + HostEnvironment + ?Size
                 previous.run_id, previous.run_attempt, previous.head_sha
             )))
         }
-        CiRerunAdmission::Reserved => {
-            if !send_reserved_rerun(
-                host,
-                request.workspace,
-                tasks,
-                handoff,
-                pr,
-                &plan,
-                request.deadline_ms,
-            )? {
-                return Ok(CiRerunStep::Wait(
-                    "CI retry reservation or current owner authority changed before send".into(),
-                ));
-            }
-            Ok(CiRerunStep::Acted(Box::new(plan)))
-        }
+        CiRerunAdmission::Reserved => match send_reserved_rerun(
+            host,
+            request.workspace,
+            tasks,
+            handoff,
+            pr,
+            &plan,
+            request.deadline_ms,
+        )? {
+            RerunSend::NotSent => Ok(CiRerunStep::Wait(
+                "CI retry reservation or current owner authority changed before send".into(),
+            )),
+            RerunSend::Answered => Ok(CiRerunStep::Acted {
+                plan: Box::new(plan),
+                answered: true,
+            }),
+            RerunSend::UnknownOutcome => Ok(CiRerunStep::Acted {
+                plan: Box::new(plan),
+                answered: false,
+            }),
+        },
     }
 }
 
-/// Send a just-reserved failed-jobs retry once and record it. `false` when
-/// the reservation or the owner's authority changed before the send.
+/// Send a just-reserved failed-jobs retry once and record it. Returns
+/// [`RerunSend::NotSent`] when the reservation or the owner's authority
+/// changed before the send.
 pub(super) fn send_reserved_rerun<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
     host: &H,
     workspace: &Path,
@@ -128,17 +145,25 @@ pub(super) fn send_reserved_rerun<H: RunLifecycle + ReviewGate + HostEnvironment
     pr: u64,
     plan: &CiRerunPlan,
     deadline_ms: u64,
-) -> Result<bool, OrbitError> {
+) -> Result<RerunSend, OrbitError> {
     // The exact set and budget are durable now. A lost/error reply is
     // ambiguous; never retransmit. The next poll reads actual checks.
     if !matches!(
         host.admit_ci_rerun(tasks, handoff, plan, completion_deadline::now_ms()?)?,
         CiRerunAdmission::Observe(previous) if *previous == *plan
     ) {
-        return Ok(false);
+        return Ok(RerunSend::NotSent);
     }
     let run_id = plan.run_id;
-    let reply=host.run_private_vcs_operation(operations::CI_RERUN_FAILED,json!({"workspace_path":workspace,"run_id":run_id.to_string(),"plan":plan,"deadline_ms":deadline_ms}));
+    let reply = host.run_private_vcs_operation(
+        operations::CI_RERUN_FAILED,
+        json!({
+            "workspace_path": workspace,
+            "run_id": run_id.to_string(),
+            "plan": plan,
+            "deadline_ms": deadline_ms,
+        }),
+    );
     if reply.is_ok() {
         let jobs = plan
             .roots
@@ -179,8 +204,10 @@ pub(super) fn send_reserved_rerun<H: RunLifecycle + ReviewGate + HostEnvironment
             &note,
             HistoryWrite::Append,
         )?;
+        Ok(RerunSend::Answered)
+    } else {
+        Ok(RerunSend::UnknownOutcome)
     }
-    Ok(true)
 }
 
 fn record_cancellation_exhausted<H: RunLifecycle + ReviewGate + ?Sized>(

@@ -34,8 +34,8 @@ pub(super) use invocation::{AuditGuard, DeferredAudit, enter_deferral, take_defe
 pub(crate) use role::audit_role_label;
 pub use scope::{
     AuditWriteFailure, CommandMeta, InvocationAuditScope, InvocationRow, audit_write_warning,
-    record_bootstrap_failure_audit, report_refused_invocation, take_owed_audit_warning,
-    take_tool_audit_recorded,
+    record_bootstrap_failure_audit, record_runtime_free_audit, report_refused_invocation,
+    take_owed_audit_warning, take_tool_audit_recorded,
 };
 pub(crate) use scope::{begin_tool_invocation, mark_tool_audit_owed, mark_tool_audit_recorded};
 

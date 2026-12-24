@@ -1,5 +1,6 @@
 ---
 title: Orbit Core — Overview
+id: DS-14
 owner: codex
 created_date: 2026-07-04
 updated_date: 2026-12-23
@@ -430,7 +431,10 @@ edges leave or enter it from outside the chain:
   `unit::backlog_forecast`, and any reference from `app::codebase` back to the
   forecast.
 - **`routines` → forecast (downward).** The sweep clock in
-  `routines/sweep/tick.rs` calls `record_scheduled_backlog_forecast`. `routines` is
+  `routines/sweep/tick.rs` calls `submit_due_backlog_forecast`. It only
+  submits one detached `backlog_forecast_pipeline` run, whose step computes
+  the forecast ([Hourly forecast
+  run](../../architecture/orbit-clock.md#hourly-forecast-run)). `routines` is
   outside the chain, above `automation` and `auto_tasks` (next paragraph).
 
 Review has no edge into `app::codebase`. Selective-review retirement removed

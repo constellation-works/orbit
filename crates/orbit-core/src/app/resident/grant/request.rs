@@ -198,8 +198,12 @@ pub(in crate::app::resident) fn apply_resident_grant_answer(
     ensure_request_bound_to_authority(request, &authority, "the authority")?;
     let mandate = resident_mandate_from_artifact(rt, task_id)?
         .map_err(|reason| not_applicable(format!("the mandate is not usable: {reason}")))?;
-    ensure_grantable_workspaces(rt.stored(), &mandate, &grant.workspaces)
-        .map_err(|error| not_applicable(error.to_string()))?;
+    ensure_grantable_workspaces(rt.stored(), &mandate, &grant.workspaces).map_err(|error| {
+        match error {
+            OrbitError::InvalidInput(message) => not_applicable(message),
+            other => other,
+        }
+    })?;
     let question = grant_request_question(task_id, &authority, &grant.rights, &grant.workspaces);
     if request.summary.as_deref() != Some(question.as_str()) {
         return Err(not_applicable(format!(

@@ -1,5 +1,6 @@
 ---
 title: Auto-tasks — Overview
+id: DS-15
 owner: claude
 created_date: 2026-07-12
 updated_date: 2026-12-23

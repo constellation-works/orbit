@@ -2,20 +2,26 @@ Install and manage Orbit plugins (`plugin.yaml` v2)
 
 Usage: orbit plugin [OPTIONS] <COMMAND>
 
-Commands:
+Install:
   add       Install a plugin for this machine
+  sync      Install what this workspace pins but the machine is missing
   upgrade   Upgrade an installed plugin and review requested-permission changes
+  remove    Uninstall a plugin from this machine
+
+Control:
   enable    Put an installed plugin's tools on the tool surface
   disable   Take a plugin's tools off the tool surface
-  remove    Uninstall a plugin from this machine
+  secret    Set, list or remove the secrets a plugin declares in `spec.secrets`
+
+Inspect:
   list      List installed and pinned plugins
   show      Show one plugin, its tools, and its requested versus granted permissions
   doctor    Report what each plugin needs before it can serve its tools
-  secret    Set, list or remove the secrets a plugin declares in `spec.secrets`
+
+Author:
+  scaffold  Generate a starter plugin: backend, tool, panel, skill and goldens
   validate  Check a plugin source without installing it
   test      Run a plugin's conformance goldens against this Orbit
-  scaffold  Generate a starter plugin: backend, tool, panel, skill and goldens
-  sync      Install what this workspace pins but the machine is missing
   migrate   Write a v2 manifest from v1 `*.orbit-tool.yaml` sidecars
 
 Options:

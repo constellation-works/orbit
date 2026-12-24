@@ -1,6 +1,5 @@
 //! Store GC contention and the timing of an orphaned, audit-silent worker.
 
-#[cfg(unix)]
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_core::app::gc::test_support as gc;
@@ -209,6 +208,86 @@ fn orphan_timing_uses_exit_observation_or_detection_after_a_silent_step() {
 crate::scenario_table!(
     retention_retries_busy_batches_scenarios,
     retention_retries_busy_batches_and_keeps_live_rows,
+);
+
+fn refusal_ids(conn: &Connection) -> Vec<String> {
+    let mut statement = conn
+        .prepare("SELECT execution_id FROM plugin_load_refusals ORDER BY execution_id")
+        .unwrap();
+    statement
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+/// Seeds an ended refusal past the cutoff, a standing refusal past it, and an
+/// ended refusal inside the window. No audit row exists.
+fn seed_refusals(connection: &Connection) {
+    let recent = (Utc::now() - chrono::Duration::days(1)).to_rfc3339();
+    connection
+        .execute(
+            "INSERT INTO plugin_load_refusals (execution_id, plugin_name, check_name, message,
+                 claim_json, first_seen_at, last_seen_at, refused_loads, ended_at)
+             VALUES ('ended-old', 'plugin-a', 'check', 'ended', '{}',
+                     '2020-01-01T00:00:00Z', '2020-01-01T00:00:00Z', 1, '2020-01-02T00:00:00Z'),
+                    ('standing-old', 'plugin-a', 'check', 'standing', '{}',
+                     '2020-01-01T00:00:00Z', '2020-01-01T00:00:00Z', 1, NULL),
+                    ('ended-recent', 'plugin-a', 'check', 'recent', '{}',
+                     '2020-01-01T00:00:00Z', ?1, 1, ?1)",
+            rusqlite::params![recent],
+        )
+        .unwrap();
+}
+
+/// An apply pass prunes ended plugin load refusals even when no audit row
+/// predates the cutoff, so the refusal prune cannot depend on audit batches.
+/// Standing refusals and refusals that ended after the cutoff stay.
+fn gc_audit_prunes_ended_refusals_without_an_audit_row_past_cutoff() {
+    let (_root, runtime) = gc_runtime();
+    let store = runtime.stored().sqlite_store().unwrap();
+    let connection = store.connection();
+    seed_refusals(&connection.lock().unwrap());
+
+    let plan = gc::gc_audit(runtime.stored(), false, Some(30)).unwrap();
+    assert_eq!(plan.tables[0].rows, 0, "no audit row predates the cutoff");
+    assert_eq!(
+        refusal_ids(&connection.lock().unwrap()),
+        vec!["ended-old", "ended-recent", "standing-old"],
+        "a plan deletes no refusal"
+    );
+
+    let applied = gc::gc_audit(runtime.stored(), true, Some(30)).unwrap();
+    assert_eq!(applied.tables[0].rows_removed, 0);
+    assert_eq!(
+        refusal_ids(&connection.lock().unwrap()),
+        vec!["ended-recent", "standing-old"],
+        "the apply pass prunes only the refusal that ended before the cutoff"
+    );
+}
+
+/// The refusal prune retries a concurrent writer's lock timeout as the audit
+/// batches do. No audit row predates the cutoff, so the refusal write is the
+/// pass's first write and meets the contention.
+fn gc_audit_retries_busy_refusal_prune_under_contention() {
+    let (_root, runtime) = gc_runtime();
+    let store = runtime.stored().sqlite_store().unwrap();
+    let connection = store.connection();
+    seed_refusals(&connection.lock().unwrap());
+
+    let applied = with_concurrent_writer(&store, || gc::gc_audit(runtime.stored(), true, Some(30)));
+    assert_eq!(applied.tables[0].rows_removed, 0);
+    assert_eq!(
+        refusal_ids(&connection.lock().unwrap()),
+        vec!["ended-recent", "standing-old"],
+        "the retried prune removes only the refusal that ended before the cutoff"
+    );
+}
+
+crate::scenario_table!(
+    gc_audit_refusal_scenarios,
+    gc_audit_prunes_ended_refusals_without_an_audit_row_past_cutoff,
+    gc_audit_retries_busy_refusal_prune_under_contention,
 );
 
 /// `gc runs` reports old backlog forecasts without deleting them, then

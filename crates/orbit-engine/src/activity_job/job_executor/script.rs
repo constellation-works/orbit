@@ -9,6 +9,7 @@
 //! step's `retry`; a refusal is a non-retryable error. Every attempt,
 //! refusals included, leaves one `script.execution` audit event.
 
+use orbit_common::process::Launch;
 use orbit_types::workflow::activity_job::{
     DECISION_ACT_REQUEST_KEY, DECISION_ACT_SCRIPT_TARGET, SCRIPT_REF_PREFIX, ScriptExecutionRecord,
     TargetRef, script_failure,
@@ -16,6 +17,7 @@ use orbit_types::workflow::activity_job::{
 
 use super::*;
 use crate::activity_job::script_stdout_output;
+use crate::activity_job::step_child::StepProcessRecord;
 use crate::context::{
     ScriptActEnd, ScriptActLoaded, ScriptStepEnd, ScriptStepOutputs, ScriptStepRan,
     ScriptStepRequest, ScriptStepRun,
@@ -140,11 +142,17 @@ pub(super) fn run_script_act_target(
             (run_script_request(step, script, &request, ctx), false)
         }
         ScriptActLoaded::Line(line) => {
-            let attempt = ctx.host.run_script_line(&ctx.run_id, &step.id, &line);
-            (
-                settle_script_attempt(step, LINE_LABEL, "the approved line", attempt, ctx),
-                true,
-            )
+            let process = step_process(&step.id, ctx)?;
+            let attempt = ctx.host.run_script_line(
+                &ctx.run_id,
+                &step.id,
+                &line,
+                Launch::recorded(&|pid| process.record(pid)),
+            );
+            let settled = close_step_process(&step.id, process).and_then(|()| {
+                settle_script_attempt(step, LINE_LABEL, "the approved line", attempt, ctx)
+            });
+            (settled, true)
         }
     };
     ctx.host
@@ -193,8 +201,28 @@ fn run_script_request(
     request: &ScriptStepRequest,
     ctx: &ExecCtx<'_, impl Dispatch + ?Sized>,
 ) -> Result<StepOutcome, DispatchError> {
-    let attempt = ctx.host.run_script_step(request);
+    let process = step_process(&step.id, ctx)?;
+    let attempt = ctx
+        .host
+        .run_script_step(request, Launch::recorded(&|pid| process.record(pid)));
+    close_step_process(&step.id, process)?;
     settle_script_attempt(step, &script, &format!("script `{script}`"), attempt, ctx)
+}
+
+fn step_process<'a>(
+    step_id: &str,
+    ctx: &'a ExecCtx<'_, impl ?Sized>,
+) -> Result<StepProcessRecord<'a>, DispatchError> {
+    StepProcessRecord::new(&ctx.audit)
+        .map_err(|error| DispatchError::JobExecution(format!("step `{step_id}`: {error}")))
+}
+
+/// A failed record is an error of the store. It must not pass for the refusal
+/// that the host reports for a script it could not start.
+fn close_step_process(step_id: &str, process: StepProcessRecord<'_>) -> Result<(), DispatchError> {
+    process
+        .close()
+        .map_err(|error| DispatchError::JobExecution(format!("step `{step_id}`: {error}")))
 }
 
 /// Settle the host's answer for one attempt. `script` names the attempt in

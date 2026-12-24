@@ -20,7 +20,7 @@ use crate::executor::automation::vcs::delivery::landing::observe::landing_tip;
 use crate::executor::automation::vcs::delivery::landing::record::{
     behind_base, describe, refuse_pr,
 };
-use crate::executor::automation::vcs::delivery::landing::run::transport_failure;
+use crate::executor::automation::vcs::delivery::landing::run::{quota_failure, transport_failure};
 use crate::executor::automation::vcs::delivery::{BlockedCheckWait, checked_pr_state};
 use crate::executor::automation::vcs::operations::completion_deadline::now_ms;
 use crate::executor::automation::vcs::pr::answer::{CheckState, PullRequestStatus, ReviewDecision};
@@ -55,9 +55,10 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
                 let message = format!("pull request #{pr_number} cannot be merged ({reason})");
                 let error = reason
                     .into_error(|_| OrbitError::Execution(format!("handoff_land: {message}")));
-                // Keep the provider's transport class until the outer loop
-                // applies the shared deadline and the external-write fence.
-                if transport_failure(&error) {
+                // Keep the provider's transport or quota class until the
+                // outer loop applies the shared deadline, the external-write
+                // fence and the waiting gate.
+                if transport_failure(&error) || quota_failure(&error).is_some() {
                     return Err(error);
                 }
                 self.diagnostic["classification"] = diagnostics::text("required_check_refusal");
@@ -156,8 +157,10 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
             )?);
         }
         let tip = landing_tip(process_env, context, self.view);
-        // A rerun or branch update is an external write, and one that
-        // failed may have been applied, so neither retries the pass.
+        // A rerun or branch update is an external write, so neither retries
+        // the pass. An answered write leaves no unknown outcome: a later lost
+        // verdict read holds behind the waiting gate at once, while a write
+        // whose own request failed keeps the existing stop.
         let recovered = recover_failed_checks(
             host,
             context,
@@ -167,9 +170,13 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
             &mut self.recovery,
             &reason,
         )
-        .inspect_err(|_| context.wrote.set(true))?;
-        if matches!(recovered, CheckRecoveryStep::Acted) {
-            context.wrote.set(true);
+        .inspect_err(|_| context.record_unknown_write())?;
+        if let CheckRecoveryStep::Acted { answered } = recovered {
+            if answered {
+                context.record_answered_write();
+            } else {
+                context.record_unknown_write();
+            }
         }
         if let Some(observation) = self.recovery.required_observation.take() {
             self.diagnostic["required_checks"] = observation;
@@ -183,7 +190,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
             diagnostic.remove("log_read_gap");
         }
         match recovered {
-            CheckRecoveryStep::Acted => {
+            CheckRecoveryStep::Acted { .. } => {
                 self.recovery.waiting_for_base = None;
                 return Ok(Step::Continue);
             }
@@ -298,7 +305,13 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
                 "base_branch":status.base_branch,"deadline_ms":self.deadline_ms,
                 "poll_interval_seconds":self.poll_interval_seconds}),
         )
-        .map_err(|error| self.stop_on(error))?;
+        .map_err(|error| {
+            if transport_failure(&error) || quota_failure(&error).is_some() {
+                error
+            } else {
+                self.stop_on(error)
+            }
+        })?;
         if current.gates_passed() {
             return Ok(Step::Proceed);
         }

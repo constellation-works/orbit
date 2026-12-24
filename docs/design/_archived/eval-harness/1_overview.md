@@ -1,8 +1,9 @@
 ---
 title: "Eval Harness — Overview"
+id: DS-64
 owner: claude
 created_date: 2026-11-14
-updated_date: 2026-12-20
+updated_date: 2026-12-23
 last_validated: 2026-12-11
 status: Deprecated
 feature: eval-harness

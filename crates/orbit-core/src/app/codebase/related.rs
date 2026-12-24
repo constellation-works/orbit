@@ -1,12 +1,13 @@
 //! One-file co-change, reservation overlap and undeclared landed partners.
 
 use orbit_common::OrbitError;
+use orbit_types::telemetry::FigureCoverage;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::fact::{CodebaseFacts, TaskFacts};
-use super::section::{Params, rate_fields};
+use super::section::{BELOW_SUPPORT, Params, ROW_LIMIT_CUT, rate_fields};
 
 /// Landed diffs and reservations above this many paths are bulk in the
 /// one-file view and excluded from it. Higher than the coupling ranking's
@@ -69,6 +70,8 @@ pub(super) fn related(
     }
     let mut excluded_large = 0;
     let mut unavailable = 0;
+    let mut not_touching = 0;
+    let mut changed_alone = 0;
     let mut singles = BTreeMap::<&str, usize>::new();
     let mut both = BTreeMap::<&str, Vec<&TaskFacts>>::new();
     let mut misses = BTreeMap::<&str, Vec<&TaskFacts>>::new();
@@ -85,6 +88,11 @@ pub(super) fn related(
         if landed.paths.len() > RELATED_FOOTPRINT_CAP {
             excluded_large += 1;
             continue;
+        }
+        if !landed.paths.contains(path) {
+            not_touching += 1;
+        } else if landed.paths.len() == 1 {
+            changed_alone += 1;
         }
         for partner in &landed.paths {
             *singles.entry(partner).or_default() += 1;
@@ -182,6 +190,19 @@ pub(super) fn related(
             })
             .then_with(|| a["path"].as_str().cmp(&b["path"].as_str()))
     });
+    // A landed task counts under every file it changed alongside this one.
+    let coverage = FigureCoverage::new(
+        "landed_task",
+        (path_count - changed_alone) as u64,
+        both.len() as u64,
+    )
+    .excluding("no_recorded_landing", unavailable as u64)
+    .excluding("bulk_change", excluded_large as u64)
+    .excluding("path_not_changed", not_touching as u64)
+    .excluding("changed_alone", changed_alone as u64)
+    .overlapping()
+    .omitting(ROW_LIMIT_CUT, rows.len().saturating_sub(top) as u64)
+    .omitting(BELOW_SUPPORT, (both.len() - rows.len()) as u64);
     rows.truncate(top);
     let empty_reason = rows.is_empty().then(|| {
         if path_count == 0 {
@@ -203,9 +224,20 @@ pub(super) fn related(
             }
         }
     });
-    Ok(
-        json!({"path": path, "rows": rows, "top": top, "row_limit": top, "rollup": "file", "touched": "landed_diff", "path_support": path_count, "excluded_large": excluded_large, "unavailable_landed_tasks": unavailable, "large_footprint_cap": RELATED_FOOTPRINT_CAP, "empty_reason": empty_reason}),
-    )
+    Ok(json!({
+        "path": path,
+        "rows": rows,
+        "top": top,
+        "row_limit": top,
+        "rollup": "file",
+        "touched": "landed_diff",
+        "path_support": path_count,
+        "excluded_large": excluded_large,
+        "unavailable_landed_tasks": unavailable,
+        "large_footprint_cap": RELATED_FOOTPRINT_CAP,
+        "empty_reason": empty_reason,
+        "coverage": coverage,
+    }))
 }
 
 pub(super) fn known_paths(facts: &CodebaseFacts) -> BTreeSet<String> {

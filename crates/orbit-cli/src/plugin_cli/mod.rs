@@ -11,4 +11,6 @@
 mod command;
 mod schema;
 
-pub(crate) use command::{PluginGroupInvocation, augment, help_rows, invocation_from_matches};
+pub(crate) use command::{
+    PluginGroupInvocation, augment, help_rows, invocation_from_matches, verb_rows,
+};

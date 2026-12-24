@@ -2,8 +2,8 @@
 title: State Compatibility — Decisions
 owner: claude
 created_date: 2026-09-13
-updated_date: 2026-12-09
-last_validated: 2026-12-09
+updated_date: 2026-12-24
+last_validated: 2026-12-24
 status: Draft
 feature: state-compatibility
 doc_role: decisions
@@ -402,6 +402,46 @@ use that warning; `orbit config get` and `set` reject the key, and
 - Cost: a retired key that keeps loading cannot fail a deploy, so a stale
   file is noticed only by its warning.
 
+## Remove the `legacy_check` CI sweep brief fallback early, on the operator's decision
+
+**Recorded:** 2026-12-24 · [ORB-41206] (operator decision recorded on [ORB-40898] on 2026-12-23)
+**Principles:** CP-3 over CP-2 once the scan showed no open task depends on the fallback: a task without typed `checks` stays open for a person rather than being retired from prose.
+**Code anchors:** `crates/orbit-core/src/app/task/ci_sweep_resolution.rs::proof`
+
+### Context
+
+`STD-02@21 §R10` requires record identity to come from structured fields rather
+than prose or headings. `ORB-34704` (`f3e480fcd1`, landed 2026-12-09) added
+structured `CiFailureIdentity.checks` to newly filed CI repair tasks and kept
+`legacy_check` (`compat-until: 2027-01-08`) solely to resolve single-job CI
+repair tasks filed before `f3e480fcd1` whose typed identity carried `sources`
+without `checks`. [ORB-40898] recorded that reader as a time-bounded waiver of
+`STD-02@21 §R10` through 2027-01-08, per [Compatibility paths expire on a
+30-day, release-gated window](#compatibility-paths-expire-on-a-30-day-release-gated-window).
+
+The operator decided on 2026-12-23 to remove the reader now, waiving the rest
+of the 30-day window for this reader only; the decision is recorded on
+[ORB-40898]. A read-only scan on 2026-12-24 read 217 open tasks in 13
+workspaces on the owner host: only one carries the old brief text (ORB-38836
+in rust-cli-template), and it carries typed `checks`.
+
+### Decision
+
+`legacy_check` was removed early by the operator's decision recorded on
+[ORB-40898], ahead of its 2027-01-08 expiry. The `[[adopt.deviation]]` entry
+for it is removed from `canon.toml`. A task whose identity has no typed
+`checks` is not archived by the sweep; it stays open for a person, which is
+the safe side.
+
+### Consequences
+
+- New CI repair tasks always carry typed `CiFailureIdentity.checks`; the sweep
+  retires them only from that structured identity.
+- A pre-`ORB-34704` repair still open without `checks` no longer retires
+  automatically when the integration branch is green.
+- Cost: the quarantined heading parser is gone, but any such task needs a
+  person to close it.
+
 ## Task References
 
 - [ORB-11994] removed task checkout projections that older binaries could recreate.
@@ -414,5 +454,7 @@ use that warning; `orbit config get` and `set` reject the key, and
 - [ORB-15823] absorbed and froze automation, review and local-pull feature ledgers.
 - [ORB-15824] moved recovery authority onto its own versioned schema ledger.
 - [ORB-34659] recorded warn-and-load for retired config keys and warned in standalone admission.
+- [ORB-40898] recorded the time-bounded STD-02@21 §R10 waiver for `legacy_check` through 2027-01-08, and the operator's decision to remove it early.
+- [ORB-41206] removed `legacy_check` and its `canon.toml` deviation early, per that decision.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

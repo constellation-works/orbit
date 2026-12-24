@@ -15,6 +15,11 @@ use crate::isolated_cli_fixture::Fixture;
 
 const LABEL: &str = "Keep the design";
 
+/// Every control/formatting class that must never reach a terminal raw on
+/// `orbit decision show`: ESC CSI, OSC + BEL, DEL, C1 CSI, bidi RLO, and ZWSP.
+const TERMINAL_ATTACK_PAYLOAD: &str =
+    "prefix\x1b[1A\x1b[2K\x1b]0;spoof\x07\x7f\u{009b}2K\u{202e}ekaf\u{200b}suffix";
+
 /// A fixture with a human crew, one task to act on, and an open request
 /// whose recommended option rejects that task. Returns the holder, target and
 /// request.
@@ -356,7 +361,7 @@ fn host_raise_requires_acts_host_workspace_and_one_press_runs_act_and_completes_
 
     // Outside any workspace (or when `--host` names this host with no workspace and no task),
     // raising an act without `acts.host_workspace` is refused, naming the key.
-    let outside_dir = tempfile::tempdir().unwrap();
+    let outside_dir = tempfile::tempdir_in(orbit_common::test_env::unenclosed_temp_dir()).unwrap();
     let raise_payload = serde_json::json!({
         "action": "raise",
         "model": "claude",
@@ -586,4 +591,491 @@ fn orbit_attention_lists_open_act_requests_as_act_open_and_drops_them_once_answe
         .clone();
     let after: serde_json::Value = serde_json::from_slice(&after_bytes).unwrap();
     assert_eq!(after["counts"]["returned"], 0, "{after}");
+}
+
+fn assert_card_terminal_safe(card: &str) {
+    assert!(
+        !card.as_bytes().contains(&0x1b),
+        "raw ESC byte leaked into card:\n{card:?}"
+    );
+    assert!(
+        !card.as_bytes().contains(&0x7f),
+        "raw DEL byte leaked into card:\n{card:?}"
+    );
+    for ch in card.chars() {
+        if matches!(ch, '\n' | '\t') {
+            continue;
+        }
+        assert!(
+            !orbit_types::plugin::is_unsafe_terminal_char(ch),
+            "raw unsafe terminal char U+{:04X} leaked into card:\n{card:?}",
+            u32::from(ch)
+        );
+    }
+}
+
+#[test]
+fn decision_show_escapes_terminal_control_and_raise_refuses_unsafe_one_line_fields() {
+    if crate::isolated_test::run_in_child(
+        "decision_act_cli::decision_show_escapes_terminal_control_and_raise_refuses_unsafe_one_line_fields",
+    ) {
+        return;
+    }
+    use orbit_types::task::{
+        DECISION_ANSWERED_EVENT, DecisionAct, DecisionAnswer, DecisionBinding, DecisionGate,
+        DecisionRequest, DecisionResolution, OrbitAct, ScriptAct, TaskHistoryEntry,
+    };
+
+    let fixture = Fixture::new();
+    let shown = fixture.json(&["workspace", "show", "--format", "json"]);
+    let workspace_root = Path::new(shown["orbit_root"].as_str().unwrap()).to_path_buf();
+    let config_path = workspace_root.join("config.toml");
+    let mut config = std::fs::read_to_string(&config_path).unwrap_or_default();
+    if !config.contains("[crews.dk]") {
+        config.push_str("\n[crews.dk]\nkind = \"human\"\n");
+        std::fs::write(&config_path, config).unwrap();
+    }
+
+    let open_runtime = || {
+        let _authority = orbit_common::test_env::unset(
+            orbit_common::test_env::INHERITED_AUTHORITY_ENV
+                .iter()
+                .copied(),
+        );
+        orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&fixture.root, &workspace_root).unwrap(),
+            ActorIdentity::human("decision-fixture"),
+        )
+    };
+
+    let add_task = |title: &str, crew: Option<&str>| {
+        let runtime = open_runtime();
+        task::add_task(
+            &runtime,
+            TaskAddParams {
+                title: title.into(),
+                crew: crew.map(str::to_string),
+                status: Some(TaskStatus::Backlog),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .id
+        .to_string()
+    };
+
+    let holder = add_task("Holder for raise checks", Some("dk"));
+    let target_title = format!("Design {TERMINAL_ATTACK_PAYLOAD}");
+    let target = add_task(&target_title, None);
+
+    // 1. Raising refuses control, DEL, C1, bidi and invisible characters in
+    // option labels, consequences and act reasons, naming the offending field.
+    for (case_name, label, consequence, reason, expected_field) in [
+        (
+            "esc_csi_in_label",
+            "Keep \x1b[1Ait",
+            "Nothing is lost.",
+            "Clean reason.",
+            "option 1 label",
+        ),
+        (
+            "bidi_in_label",
+            "Keep \u{202e}it",
+            "Nothing is lost.",
+            "Clean reason.",
+            "option 1 label",
+        ),
+        (
+            "esc_csi_in_consequence",
+            LABEL,
+            "Nothing \x1b[1A\x1b[2Kis lost.",
+            "Clean reason.",
+            "option 1 consequence",
+        ),
+        (
+            "c1_in_consequence",
+            LABEL,
+            "Nothing \u{009b}2Kis lost.",
+            "Clean reason.",
+            "option 1 consequence",
+        ),
+        (
+            "del_in_reason",
+            LABEL,
+            "Nothing is lost.",
+            "Replaced\x7f by proposal.",
+            "`reason`",
+        ),
+        (
+            "invisible_in_reason",
+            LABEL,
+            "Nothing is lost.",
+            "Replaced\u{200b} by proposal.",
+            "`reason`",
+        ),
+    ] {
+        let payload = serde_json::json!({
+            "action": "raise",
+            "model": "codex",
+            "task_id": holder,
+            "question": "Withdraw the design?",
+            "options": [
+                {"label": label, "consequence": consequence, "recommended": true, "acts": [
+                    {"kind": "orbit", "tool": "orbit.task.update",
+                     "input": {"id": target, "status": "rejected"},
+                     "reason": reason},
+                ]},
+                {"label": "Leave it", "consequence": "The task stays queued."},
+            ],
+        })
+        .to_string();
+        let refused = fixture
+            .command(&["tool", "run", "orbit.decision", "--input", &payload])
+            .assert()
+            .failure();
+        let stderr = String::from_utf8_lossy(&refused.get_output().stderr).to_string();
+        assert!(
+            stderr.contains(expected_field),
+            "{case_name}: expected stderr to name {expected_field:?}, got:\n{stderr}"
+        );
+    }
+
+    // 2. An act request raised through the built CLI carrying ESC CSI, OSC,
+    // DEL, C1, bidi and invisible characters in question, act input and target
+    // title renders safely with visible escapes and intact Orbit call account,
+    // while `--json` preserves the stored text byte-exact.
+    let question = format!("Withdraw {TERMINAL_ATTACK_PAYLOAD}?");
+    let input_note = format!("Withdrawn {TERMINAL_ATTACK_PAYLOAD}");
+    let raise_input = serde_json::json!({
+        "action": "raise",
+        "model": "codex",
+        "task_id": holder,
+        "question": question,
+        "options": [
+            {"label": LABEL, "consequence": "Nothing is lost.", "recommended": true, "acts": [
+                {"kind": "orbit", "tool": "orbit.task.update",
+                 "input": {"id": target, "status": "rejected", "note": input_note},
+                 "reason": "The expectations proposal replaced it."},
+            ]},
+            {"label": "Leave it", "consequence": "The task stays queued."},
+        ],
+    })
+    .to_string();
+    let raised = fixture.json(&["tool", "run", "orbit.decision", "--input", &raise_input]);
+    let request_id = raised["id"].as_str().unwrap().to_string();
+
+    let card = String::from_utf8(
+        fixture
+            .command(&["decision", "show", &request_id])
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone(),
+    )
+    .unwrap();
+    assert_card_terminal_safe(&card);
+    let escaped_payload = orbit_types::plugin::escape_terminal_control(TERMINAL_ATTACK_PAYLOAD);
+    let expected_parts = [
+        "tool: orbit.task.update".to_string(),
+        "command: orbit task update".to_string(),
+        format!("id: \"{target}\""),
+        "status: \"rejected\"".to_string(),
+        concat!(
+            "note: \"Withdrawn prefix\\u001b[1A\\u001b[2K\\u001b]0;spoof\\u0007",
+            "\\u{7f}\\u{9b}2K\\u{202e}ekaf\\u{200b}suffix\""
+        )
+        .to_string(),
+        "targets, read now:".to_string(),
+        format!("{target} (backlog): Design {escaped_payload}"),
+        format!("preview: Rejects {target}"),
+        "dry run: would be admitted".to_string(),
+        "approval: operator — ".to_string(),
+        "The raiser's words (raised by codex). Orbit did not write or check these:".to_string(),
+        format!("question: Withdraw {escaped_payload}?"),
+    ];
+    let mut from = 0;
+    for part in &expected_parts {
+        let at = card[from..]
+            .find(part.as_str())
+            .unwrap_or_else(|| panic!("`{part}` missing or out of order in:\n{card}"));
+        from += at + part.len();
+    }
+
+    let shown_json = fixture.json(&["decision", "show", &request_id, "--json"]);
+    assert_eq!(shown_json["summary"], question, "{shown_json}");
+    assert_eq!(
+        shown_json["answers"][0]["acts"][0]["input"]["note"], input_note,
+        "{shown_json}"
+    );
+    assert!(
+        shown_json["answers"][0]["acts"][0]["card"]["targets"][0]
+            .as_str()
+            .unwrap()
+            .contains(&target_title),
+        "{shown_json}"
+    );
+
+    // 3. A stored legacy request that already holds control/reordering bytes
+    // in topic, label, consequence, act reason and answer note still renders
+    // safely with visible escapes and preserves `--json` byte-exact.
+    let legacy_holder = add_task("Legacy stored decision holder", Some("dk"));
+    let legacy_topic = format!("sec:{TERMINAL_ATTACK_PAYLOAD}");
+    let legacy_label = format!("Label {TERMINAL_ATTACK_PAYLOAD}");
+    let legacy_consequence = format!("Consequence {TERMINAL_ATTACK_PAYLOAD}");
+    let legacy_reason = format!("Reason {TERMINAL_ATTACK_PAYLOAD}");
+    let legacy_note = format!("Note {TERMINAL_ATTACK_PAYLOAD}");
+    let legacy_id = {
+        let runtime = open_runtime();
+        let holder_task = task::get_task(runtime.stored(), &legacy_holder).unwrap();
+        let mut opt1 = DecisionAnswer::plain("1", legacy_label.clone(), legacy_consequence.clone());
+        opt1.acts.push(DecisionAct::Orbit(OrbitAct {
+            digest: "sha256:v2:legacy-test".into(),
+            tool: "orbit.task.update".into(),
+            input: serde_json::json!({"id": target, "status": "rejected"}),
+            reason: legacy_reason.clone(),
+            bindings: Vec::new(),
+        }));
+        let request = DecisionRequest::new(
+            legacy_holder.clone(),
+            DecisionGate::ActRequest,
+            vec![
+                opt1,
+                DecisionAnswer::plain("2", "Leave it", "Nothing changes."),
+            ],
+            DecisionBinding::for_task(&holder_task, None),
+            "agent_request".into(),
+            chrono::Utc::now(),
+        )
+        .with_summary(question.clone(), Some("1".into()))
+        .with_topic_and_filer(Some(legacy_topic.clone()), "codex".into());
+        let id = request.id.clone();
+        let resolution = DecisionResolution {
+            actor: None,
+            request_id: id.clone(),
+            answer_id: "2".into(),
+            answered_by: "dk".into(),
+            provenance: None,
+            consensus_source: None,
+            note: Some(legacy_note.clone()),
+            answered_at: chrono::Utc::now(),
+            precedent: None,
+            model: None,
+            confirmation: None,
+            apply: None,
+            act_apply: None,
+            allowed: None,
+        };
+        let answered_entry =
+            TaskHistoryEntry::new(chrono::Utc::now(), "dk", DECISION_ANSWERED_EVENT)
+                .with_note(Some(serde_json::to_string(&resolution).unwrap()));
+        EngineHost::new(&runtime)
+            .apply_task_automation_update(
+                &legacy_holder,
+                TaskAutomationUpdate {
+                    append_history: vec![request.history_entry("codex"), answered_entry],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        id
+    };
+
+    let legacy_card = String::from_utf8(
+        fixture
+            .command(&["decision", "show", &legacy_id])
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone(),
+    )
+    .unwrap();
+    assert_card_terminal_safe(&legacy_card);
+    for expected in [
+        format!("note: Note {escaped_payload}"),
+        format!("topic: sec:{escaped_payload}"),
+        format!("label: Label {escaped_payload}"),
+        format!("consequence: Consequence {escaped_payload}"),
+        format!("reason for call 1: Reason {escaped_payload}"),
+    ] {
+        assert!(
+            legacy_card.contains(&expected),
+            "missing `{expected}` in:\n{legacy_card}"
+        );
+    }
+    let legacy_json = fixture.json(&["decision", "show", &legacy_id, "--json"]);
+    assert_eq!(legacy_json["topic"], legacy_topic, "{legacy_json}");
+    assert_eq!(
+        legacy_json["answers"][0]["label"], legacy_label,
+        "{legacy_json}"
+    );
+    assert_eq!(
+        legacy_json["answers"][0]["consequence"], legacy_consequence,
+        "{legacy_json}"
+    );
+    assert_eq!(
+        legacy_json["answers"][0]["acts"][0]["reason"], legacy_reason,
+        "{legacy_json}"
+    );
+    assert_eq!(
+        legacy_json["resolution"]["note"], legacy_note,
+        "{legacy_json}"
+    );
+
+    // 4. Script grant and script act cards escape script description and diff
+    // bytes visibly while keeping diff line breaks and byte-exact `--json`.
+    let repo = fixture.repo.clone();
+    std::fs::create_dir_all(repo.join("tools")).unwrap();
+    let script_body = format!("#!/bin/sh\necho 'line1'\necho '{TERMINAL_ATTACK_PAYLOAD}'\n");
+    std::fs::write(repo.join("tools/report.sh"), &script_body).unwrap();
+    let script_desc = format!("Fixture report {TERMINAL_ATTACK_PAYLOAD}");
+    let yaml_desc: String = script_desc
+        .chars()
+        .map(|ch| {
+            if orbit_types::plugin::is_unsafe_terminal_char(ch) {
+                format!("\\u{:04x}", u32::from(ch))
+            } else if ch == '\\' || ch == '"' {
+                format!("\\{ch}")
+            } else {
+                ch.to_string()
+            }
+        })
+        .collect();
+    let manifest_yaml = format!(
+        "schemaVersion: 1\nkind: Script\nmetadata:\n  name: report\nspec:\n  description: \"{yaml_desc}\"\n  entry: tools/report.sh\n",
+    );
+    for scripts in [
+        workspace_root.join("resources/scripts"),
+        repo.join(".orbit/resources/scripts"),
+    ] {
+        std::fs::create_dir_all(&scripts).unwrap();
+        std::fs::write(scripts.join("report.yaml"), &manifest_yaml).unwrap();
+    }
+    std::fs::write(
+        repo.join("sweep.yaml"),
+        "schemaVersion: 2\nkind: Job\nmetadata:\n  name: sweep\nspec:\n  state: enabled\n  kind: workflow\n  steps:\n    - id: run\n      target: script:report\n",
+    )
+    .unwrap();
+    let refused = format!(
+        "{:?}",
+        orbit_core::app::run::run_job_v2_from_yaml(
+            &open_runtime(),
+            &repo.join("sweep.yaml"),
+            serde_json::json!({})
+        )
+    );
+    assert!(refused.contains("grant_missing"), "{refused}");
+
+    let listed = fixture.json(&["decision", "list", "--json"]);
+    let grant_req = listed["requests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["gate"] == "script_grant")
+        .expect("script_grant request should be listed");
+    let grant_id = grant_req["id"].as_str().unwrap().to_string();
+
+    let grant_card = String::from_utf8(
+        fixture
+            .command(&["decision", "show", &grant_id])
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone(),
+    )
+    .unwrap();
+    assert_card_terminal_safe(&grant_card);
+    assert!(
+        grant_card.contains(&format!("\n+echo 'line1'\n+echo '{escaped_payload}'")),
+        "script_grant diff lost line breaks or visible escapes:\n{grant_card}"
+    );
+    let grant_json = fixture.json(&["decision", "show", &grant_id, "--json"]);
+    assert!(
+        grant_json["script_grant"]["diff"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("+echo '{TERMINAL_ATTACK_PAYLOAD}'")),
+        "{grant_json}"
+    );
+
+    // Script act card (`script_card_lines`): verifies both `description:` and
+    // `diff against the granted bytes:` escape control/bidi bytes visibly.
+    let script_digest = grant_req["script_grant"]["digest"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let script_holder = add_task("Script act holder", Some("dk"));
+    let script_act_id = {
+        let runtime = open_runtime();
+        let holder_task = task::get_task(runtime.stored(), &script_holder).unwrap();
+        let mut opt1 = DecisionAnswer::plain("1", "Run report", "Runs report once.");
+        opt1.acts.push(DecisionAct::Script(ScriptAct {
+            script: "report".into(),
+            input: serde_json::json!({}),
+            reason: "Generate report.".into(),
+            script_digest,
+            grant_and_run: true,
+            digest: "sha256:v2:script-act-escape-test".into(),
+        }));
+        let request = DecisionRequest::new(
+            script_holder.clone(),
+            DecisionGate::ActRequest,
+            vec![
+                opt1,
+                DecisionAnswer::plain("2", "Leave it", "Nothing runs."),
+            ],
+            DecisionBinding::for_task(&holder_task, None),
+            "agent_request".into(),
+            chrono::Utc::now(),
+        )
+        .with_summary("Run report?".into(), Some("1".into()))
+        .with_topic_and_filer(None, "codex".into());
+        let id = request.id.clone();
+        EngineHost::new(&runtime)
+            .apply_task_automation_update(
+                &script_holder,
+                TaskAutomationUpdate {
+                    append_history: vec![request.history_entry("codex")],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        id
+    };
+
+    let script_act_card = String::from_utf8(
+        fixture
+            .command(&["decision", "show", &script_act_id])
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone(),
+    )
+    .unwrap();
+    assert_card_terminal_safe(&script_act_card);
+    assert!(
+        script_act_card.contains(&format!("description: Fixture report {escaped_payload}")),
+        "script description not visibly escaped:\n{script_act_card}"
+    );
+    assert!(
+        script_act_card.contains(&format!(
+            "\n      +echo 'line1'\n      +echo '{escaped_payload}'"
+        )),
+        "script act diff lost line breaks or visible escapes:\n{script_act_card}"
+    );
+    let script_act_json = fixture.json(&["decision", "show", &script_act_id, "--json"]);
+    assert_eq!(
+        script_act_json["answers"][0]["acts"][0]["card"]["description"], script_desc,
+        "{script_act_json}"
+    );
+    assert!(
+        script_act_json["answers"][0]["acts"][0]["card"]["diff"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("+echo '{TERMINAL_ATTACK_PAYLOAD}'")),
+        "{script_act_json}"
+    );
 }

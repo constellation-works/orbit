@@ -7,7 +7,7 @@ use clap::Command;
 use orbit_core::adapter::command::{PluginCliGroup, PluginCliVerb};
 use serde_json::{Value, json};
 
-use crate::entry::discover::cli_command;
+use crate::entry::discover::cli_command_for_test;
 use crate::help::LINE_COLUMNS;
 
 /// Longest summary, in chars, a subcommand's `-h` row may carry.
@@ -140,7 +140,7 @@ fn collect_command_help(command: &Command, path: &str, offenders: &mut Vec<Strin
 
 #[test]
 fn every_short_help_row_fits_one_short_line() {
-    let mut tree = cli_command(&[], &orbit_common::Env::default());
+    let mut tree = cli_command_for_test(&[]);
     tree.build();
     let mut offenders = Vec::new();
     collect_long_rows(&tree, "orbit", &mut offenders);
@@ -174,7 +174,7 @@ fn record(path: &str, row: &str, text: &str, offenders: &mut Vec<String>) {
 
 #[test]
 fn every_command_help_paragraph_is_bounded() {
-    let mut tree = cli_command(&[], &orbit_common::Env::default());
+    let mut tree = cli_command_for_test(&[]);
     tree.build();
     let mut offenders = Vec::new();
     collect_command_help(&tree, "orbit", &mut offenders);
@@ -211,7 +211,7 @@ fn every_command_help_paragraph_is_bounded() {
 
 #[test]
 fn command_prose_has_no_hand_placed_line_breaks() {
-    let mut tree = cli_command(&[], &orbit_common::Env::default());
+    let mut tree = cli_command_for_test(&[]);
     tree.build();
     let mut offenders = Vec::new();
     collect_hand_wrapped(&tree, "orbit", &mut offenders);
@@ -351,7 +351,7 @@ fn repeated_facts(text: &str, help: &str) -> Option<String> {
 
 #[test]
 fn every_option_shares_one_line_with_its_text() {
-    let mut tree = cli_command(&[], &orbit_common::Env::default());
+    let mut tree = cli_command_for_test(&[]);
     tree.build();
     let mut offenders = Vec::new();
     collect_option_problems(&tree, "orbit", &mut offenders);
@@ -438,7 +438,7 @@ fn option_help_prints_braces_as_written() {
             mutating: false,
         }],
     };
-    let help = cli_command(&[plugin], &orbit_common::Env::default())
+    let help = cli_command_for_test(&[plugin])
         .try_get_matches_from(["orbit", "fixture", "show", "--help"])
         .expect_err("--help stops parsing")
         .to_string();
@@ -450,4 +450,48 @@ fn option_help_prints_braces_as_written() {
             "{flag}must print {text:?}:\n{help}"
         );
     }
+}
+
+#[test]
+fn plugin_description_prints_braces_as_written_on_root_help() {
+    // Regression: plugin rows were baked into the root help template, which
+    // reads braces as tags, so `{name}` expanded and an unpaired `{` dropped
+    // the rest of the description and the line break before `Options:`.
+    let texts = [
+        ("fixture-tag", "Runs {name} jobs"),
+        ("fixture-nested", r#"Like {"a": {"b": 1}} or {{workspace}}"#),
+        ("fixture-lone-open", "Lone { drops this text"),
+        ("fixture-lone-close", "A lone } stays"),
+    ];
+    let plugins: Vec<PluginCliGroup> = texts
+        .iter()
+        .map(|(namespace, description)| PluginCliGroup {
+            namespace: (*namespace).into(),
+            version: "1.0.0".into(),
+            description: (*description).into(),
+            verbs: vec![PluginCliVerb {
+                verb: "show".into(),
+                tool_name: format!("{namespace}.show"),
+                description: String::new(),
+                input_schema: json!({"type": "object", "properties": {}}),
+                positional: Vec::new(),
+                mutating: false,
+            }],
+        })
+        .collect();
+    let help = cli_command_for_test(&plugins)
+        .try_get_matches_from(["orbit", "--help"])
+        .expect_err("--help stops parsing")
+        .to_string();
+    for (namespace, text) in texts {
+        assert!(
+            help.lines()
+                .any(|line| line.contains(namespace) && line.ends_with(text)),
+            "{namespace} row must print {text:?}:\n{help}"
+        );
+    }
+    assert!(
+        help.contains("\n\nOptions:\n"),
+        "Options must start on its own line after a blank line:\n{help}"
+    );
 }

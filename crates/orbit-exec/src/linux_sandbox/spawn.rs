@@ -1,4 +1,5 @@
 use orbit_common::OrbitError;
+use orbit_common::process::Launch;
 use std::fs::File;
 #[cfg(unix)]
 use std::os::fd::AsRawFd;
@@ -52,6 +53,14 @@ pub(super) fn inherit_mount_sources(command: &mut Command, mount_sources: &[Arc<
 }
 
 pub fn spawn_under_linux_bwrap(request: LinuxBwrapSpawnRequest<'_>) -> Result<Child, OrbitError> {
+    launch_under_linux_bwrap(request, Launch::plain())
+}
+
+/// As [`spawn_under_linux_bwrap`], started through `launch`.
+pub fn launch_under_linux_bwrap(
+    request: LinuxBwrapSpawnRequest<'_>,
+    launch: Launch<'_>,
+) -> Result<Child, OrbitError> {
     let LinuxBwrapSpawnRequest {
         plan,
         env,
@@ -85,7 +94,7 @@ pub fn spawn_under_linux_bwrap(request: LinuxBwrapSpawnRequest<'_>) -> Result<Ch
         inherit_mount_sources(&mut command, &plan.mount_sources);
         command.process_group(0);
     }
-    command.spawn().map_err(|error| {
+    launch.spawn(command).map_err(|error| {
         OrbitError::Execution(format!(
             "failed to spawn trusted Bubblewrap `{}`: {error}",
             wrapper.display()

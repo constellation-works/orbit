@@ -1,8 +1,9 @@
 ---
 title: Resident Orchestrator — Overview
+id: DS-18
 owner: claude
 created_date: 2026-07-17
-updated_date: 2026-12-10
+updated_date: 2026-12-23
 last_validated: 2026-11-27
 status: Draft
 stage: building

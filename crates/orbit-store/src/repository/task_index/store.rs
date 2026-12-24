@@ -42,6 +42,14 @@ impl TaskRegistryStore {
         }
     }
 
+    /// Refuse the registry at `path` as lost, naming its recovery, when it is
+    /// absent over retained task partitions. Opens and creates nothing, so a
+    /// write-free open can ask before it names any step that would recreate
+    /// the registry.
+    pub fn refuse_lost(path: &Path) -> Result<(), OrbitError> {
+        TaskIndexDb::refuse_lost(path)
+    }
+
     /// Whether this read-only open found an older registry, which the next
     /// writable open migrates.
     pub fn owes_migration(&self) -> bool {

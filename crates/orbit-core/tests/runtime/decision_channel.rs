@@ -25,8 +25,8 @@ use orbit_core::test_support::EngineHost;
 use orbit_engine::{HostEnvironment, RunLifecycle, TaskAutomationUpdate};
 use orbit_types::task::{
     DECISION_ANSWERED_EVENT, DECISION_REQUESTED_EVENT, DecisionAnswer, DecisionBinding,
-    DecisionGate, DecisionRequest, DecisionRequestState, DecisionRiskTier, Task, TaskComment,
-    TaskDecision, TaskHistoryEntry, TaskStatus,
+    DecisionGate, DecisionOption, DecisionRequest, DecisionRequestState, DecisionRewrite,
+    DecisionRiskTier, Task, TaskComment, TaskDecision, TaskHistoryEntry, TaskStatus,
 };
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use orbit_types::workflow::{
@@ -296,6 +296,15 @@ impl Fixture {
     }
 
     fn blocked_expiring(&self, expires_at: Option<chrono::DateTime<chrono::Utc>>) -> Blocked {
+        self.blocked_offering(expires_at, rewrite_answer("The old API stays retired."))
+    }
+
+    /// A blocked task whose open request offers `first` and a dismissal.
+    fn blocked_offering(
+        &self,
+        expires_at: Option<chrono::DateTime<chrono::Utc>>,
+        first: DecisionAnswer,
+    ) -> Blocked {
         let task = self.task();
         self.escalate(&task);
         let hist = self.history(&task);
@@ -305,7 +314,7 @@ impl Fixture {
             .expect("block")
             .at;
         let answers = vec![
-            decision_answer("1", "Drop criterion 2", "the old API stays retired"),
+            first,
             decision_answer(
                 "dismiss",
                 "Dismiss",
@@ -324,19 +333,6 @@ impl Fixture {
         );
         req.expires_at = expires_at.unwrap_or(req.expires_at);
         let stored = self.append_req(&task, &req);
-        let comment = concat!(
-            "blocked_task_triage disposition=decision outcome=proposed\n\n",
-            "Option 1: Retire the old API criterion\n",
-            "Consequences: the criterion names the retired API\n",
-            "Applies to: acceptance_criteria\nReplacement text:\n",
-            "- The old API stays retired.\n\n",
-            "Recommended: option 1 (Retire the old API criterion)",
-        );
-        let up = TaskUpdateParams {
-            comment: Some(comment.into()),
-            ..Default::default()
-        };
-        task::force_update_task_with_identity(&self.runtime, &task, up, None, None).unwrap();
         let token = self.mint(&stored);
         Blocked {
             task,
@@ -634,6 +630,45 @@ fn decision_answer(id: &str, label: &str, consequence: &str) -> DecisionAnswer {
         option: None,
         acts: Vec::new(),
     }
+}
+
+/// A request as the retired blocked-task triage raised it keeps its change in a
+/// comment, which no answer reads: it lists, expires and can be dismissed, and a
+/// numbered answer applies nothing.
+fn an_answer_with_no_change_on_its_request_applies_nothing() {
+    let fx = registered_fixture();
+    let old = || decision_answer("1", "Drop criterion 2", "the old API stays retired");
+    let b = fx.blocked_offering(None, old());
+    let comment = "blocked_task_triage disposition=decision outcome=proposed\n\n\
+                   Option 1: Drop criterion 2\nApplies to: acceptance_criteria\n\
+                   Replacement text:\n- The old API stays retired.";
+    let up = TaskUpdateParams {
+        comment: Some(comment.into()),
+        ..Default::default()
+    };
+    task::force_update_task_with_identity(&fx.runtime, &b.task, up, None, None).unwrap();
+    fx.refused_untouched(&b, "answer_not_applicable", || fx.sub_b(&b, "1"));
+
+    let token = fx.mint(&b.request);
+    let dismissed = fx.sub(&b.request, "dismiss", &token).unwrap();
+    assert_answered(&dismissed, "dismiss");
+
+    let expired = fx.blocked_offering(Some(chrono::Utc::now() - chrono::Duration::hours(1)), old());
+    assert_eq!(expired.request.state, Expired);
+    refusal(fx.sub_b(&expired, "1"), "request_expired");
+}
+
+fn rewrite_answer(criterion: &str) -> DecisionAnswer {
+    let mut answer = decision_answer("1", "Drop criterion 2", "the old API stays retired");
+    answer.option = Some(DecisionOption {
+        summary: "Retire the old API criterion".into(),
+        rewrite: Some(DecisionRewrite {
+            description: None,
+            acceptance_criteria: Some(vec![criterion.into()]),
+        }),
+        action: None,
+    });
+    answer
 }
 
 fn a_slow_decision_task_report_does_not_hold_the_channel_store_lock() {
@@ -1770,6 +1805,7 @@ crate::scenario_table!(
     a_slow_decision_task_report_does_not_hold_the_channel_store_lock,
     a_registered_channel_applies_an_answer_as_the_human_with_provenance,
     every_refusal_applies_nothing,
+    an_answer_with_no_change_on_its_request_applies_nothing,
     a_plugin_minted_token_from_the_mirrored_secret_verifies,
     an_operator_caller_may_test_a_channel,
     an_empty_plugin_sender_is_refused_with_or_without_an_allowlist,

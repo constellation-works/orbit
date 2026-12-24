@@ -18,6 +18,11 @@ use crate::executor::automation::vcs::delivery::completion_hold::{
 use crate::executor::automation::vcs::pr::answer::PullRequestStatus;
 use crate::executor::automation::vcs::pr::{PrMergeState, diagnostics};
 
+/// What a waiting stop adds once the sweep has no automatic attempt left.
+const AUTOMATIC_RETRIES_SPENT: &str = "the automatic landing attempts for this handoff are used \
+     up, so the owner waiting-gate sweep will not retry it; use Retry landing or \
+     `orbit task retry-handoff`";
+
 pub(super) fn record<H: ReviewGate + ?Sized>(
     host: &H,
     context: &LandingPass,
@@ -33,7 +38,7 @@ pub(super) fn record<H: ReviewGate + ?Sized>(
     })?;
     match step {
         HandoffLandingStep::PublishIntent { .. } => {
-            context.wrote.set(true);
+            context.record_unknown_write();
             context.intent_open.set(true);
         }
         HandoffLandingStep::ResolveIntent { .. } => context.intent_open.set(false),
@@ -175,7 +180,7 @@ pub(super) fn stop_waiting_checks<H: ReviewGate + ?Sized>(
     observation: &Value,
     reason: &str,
 ) -> Result<OrbitError, OrbitError> {
-    record_refusal(
+    let stopped = record_refusal(
         host,
         context,
         observation,
@@ -183,10 +188,13 @@ pub(super) fn stop_waiting_checks<H: ReviewGate + ?Sized>(
         reason,
         Some(LandingWaitGate::RequiredChecksPending),
     )?;
-    Ok(OrbitError::DeliveryRefused {
-        cause: None,
-        refusal: DeliveryRefusal::RequirementsUnsatisfied,
-        message: format!("handoff_land: {reason}"),
+    Ok(match stopped {
+        OrbitError::Execution(message) => OrbitError::DeliveryRefused {
+            cause: None,
+            refusal: DeliveryRefusal::RequirementsUnsatisfied,
+            message,
+        },
+        other => other,
     })
 }
 
@@ -200,10 +208,15 @@ fn record_refusal<H: ReviewGate + ?Sized>(
 ) -> Result<OrbitError, OrbitError> {
     let requeue = matches!(step, HandoffLandingStep::StopForRequeue);
     let repairable = requeue || matches!(step, HandoffLandingStep::Stop { repairable: true });
+    let reason = if waiting_gate.is_some() && context.automatic_retries_spent {
+        format!("{reason}; {AUTOMATIC_RETRIES_SPENT}")
+    } else {
+        reason.to_string()
+    };
     let refusal = OwnerLandingRefusal {
         schema_version: 1,
         kind: OwnerLandingRefusalKind::OwnerLandingRefusal,
-        reason: diagnostics::reason(reason),
+        reason: diagnostics::reason(&reason),
         repairable,
         waiting_gate,
         accepted: json!({
@@ -285,10 +298,11 @@ pub(super) fn record_stop<H: ReviewGate + ?Sized>(
 /// accepted candidate's diff or its task, record the same
 /// `completion_held` hold `pr_complete` records and stop the attempt
 /// before anything merges or lands, leaving the task in review for a
-/// person to approve. Returns the error the run fails with when held,
-/// `None` when the landing may proceed. Callers that first observe the
-/// candidate already merged or contained settle that fact instead and
-/// never reach this gate: a merge that already happened cannot be held.
+/// person. Returns the typed [`DeliveryRefusal::CompletionHeld`]
+/// error that holds the run, or `None` when the landing may proceed.
+/// Callers that first observe the candidate already merged or contained
+/// settle that fact instead and never reach this gate: a merge that
+/// already happened cannot be held.
 pub(super) fn completion_hold_stop<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
     host: &H,
     context: &LandingPass,
@@ -310,10 +324,18 @@ pub(super) fn completion_hold_stop<H: RunLifecycle + ReviewGate + HostEnvironmen
     record_landing_completion_hold(host, &context.handoff_id, &context.task_id, &hold)?;
     let reason = format!(
         "{}; the owner's landing stopped before merging anything, so the candidate \
-         stays in review for a person to approve",
+         stays in review for a person",
         hold.summary()
     );
-    Ok(Some(stop(host, context, &reason)?))
+    let stopped = stop(host, context, &reason)?;
+    Ok(Some(match stopped {
+        OrbitError::Execution(message) => OrbitError::DeliveryRefused {
+            cause: None,
+            refusal: DeliveryRefusal::CompletionHeld,
+            message,
+        },
+        other => other,
+    }))
 }
 
 /// Whether the provider reports the pull request's branch as behind its base,

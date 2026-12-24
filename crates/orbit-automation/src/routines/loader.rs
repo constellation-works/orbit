@@ -7,11 +7,12 @@
 use orbit_common::protocol::yaml::parse_routine_yaml;
 use orbit_types::workflow::RoutineDefinition;
 use orbit_types::workflow::automation::members::StateTriggerKind;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::{fmt, fs};
 
 use super::due::parse_cron;
+use super::pass_start::PassStartLog;
 use crate::condition::{ConditionCarrier, check_condition, check_guard};
 use crate::definition_directory::{self, DefinitionDirectoryError, DefinitionEntryError};
 
@@ -224,6 +225,14 @@ pub struct RoutineCollection {
     /// Routine/source load failures and catalog diagnostics reported during
     /// discovery.
     pub errors: Vec<RoutineLoadError>,
+    /// Registered workspaces this pass did not load, so their routines are
+    /// absent above.
+    pub unloaded_workspaces: BTreeSet<String>,
+    /// The pass was limited to selected workspaces. It says nothing about the
+    /// other routines on this host, so it is left out of the pass history.
+    pub partial: bool,
+    /// When this host's passes started, including any that got no further.
+    pub pass_start_log: PassStartLog,
 }
 
 /// Explicit source description prepared by Core/registry composition.

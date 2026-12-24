@@ -255,6 +255,25 @@ fn fix_has(en: &Value, needle: &str) {
     assert!(rem.is_some_and(|ms| ms.contains(needle)), "{en}: {needle}");
 }
 
+/// A record the stderr subscriber writes: `<timestamp> <LEVEL> <target>: <message>`.
+fn is_tracing_record(ln: &str) -> bool {
+    let mut words = ln.split_whitespace();
+    match (words.next(), words.next()) {
+        (Some(stamp), Some(level)) => {
+            stamp.starts_with(|ch: char| ch.is_ascii_digit())
+                && stamp.contains('T')
+                && matches!(level, "TRACE" | "DEBUG" | "INFO" | "WARN" | "ERROR")
+        }
+        _ => false,
+    }
+}
+
+/// Machine modes may carry only tracing records on stderr: an advisory lock record can land
+/// there on a slow runner, but no summary or other doctor text may.
+fn only_tracing_records(se: &str) -> bool {
+    se.lines().all(is_tracing_record)
+}
+
 fn combined(out: &Output) -> String {
     let (so, se) = (
         String::from_utf8_lossy(&out.stdout),
@@ -429,6 +448,35 @@ fn bare_doctor_startup_observes_registry_independently_of_path() {
                 .unwrap();
             assert_eq!(ver, 6, "registry left untouched");
         }
+    }
+}
+
+/// An absent store file is first-time setup: the runtime row's remedy names
+/// `orbit task list`, the step that creates it, and never the registry migration.
+#[test]
+fn bare_doctor_names_first_time_setup_for_an_absent_store() {
+    child_guard!(bare_doctor_names_first_time_setup_for_an_absent_store);
+    let cases: [(&str, &str, [&str; 2]); 2] = [
+        ("host-store", "orbit.db", ["orbit.db-wal", "orbit.db-shm"]),
+        (
+            "task-registry",
+            "tasks/index.sqlite",
+            ["tasks/index.sqlite-wal", "tasks/index.sqlite-shm"],
+        ),
+    ];
+    for (case, store, sidecars) in cases {
+        let fx = Fx::new();
+        fx.ok("workspace init --name first-time-setup");
+        fx.ok("task list");
+        let global = fx.global();
+        for nm in std::iter::once(store).chain(sidecars) {
+            drop(fs::remove_file(global.join(nm)));
+        }
+        let parsed = rows(&fx.run_env(&[], "doctor --json"));
+        let rt = expect_status(&parsed, "runtime", "error");
+        let remedy = rt["remediation"].as_str().unwrap_or_default();
+        assert!(remedy.contains("orbit task list"), "{case}: {rt}");
+        assert!(!remedy.contains("migrate"), "{case}: {rt}");
     }
 }
 
@@ -1629,10 +1677,53 @@ fn doctor_checks_executor_host_os_and_missing_cli() {
 fn doctor_prints_summary_count_orders_by_severity_and_filters_problems() {
     child_guard!(doctor_prints_summary_count_orders_by_severity_and_filters_problems);
     let is_summary = |ln: &str| ln.contains(" failure(s), ") && ln.ends_with(" warning(s).");
+    // An advisory lock warning from the stderr subscriber may precede the summary on a slow
+    // runner. The summary must still lead every line that is not a tracing record.
+    let summary_leads = |se: &str| {
+        se.lines()
+            .find(|ln| !is_tracing_record(ln))
+            .is_some_and(is_summary)
+    };
     let check_se = |out: &Output, label: &str| {
         let se = String::from_utf8_lossy(&out.stderr);
-        assert!(se.lines().next().is_some_and(is_summary), "{label}: {se}");
+        assert!(summary_leads(&se), "{label}: {se}");
     };
+    // The lock threshold has no override, so a child cannot be made to log the advisory
+    // warning. Inject its record in the subscriber's shape ahead of the summary instead.
+    let advisory = "2026-12-23T11:32:53.000000Z  WARN orbit.common.fs.file_lock: \
+        advisory file lock held past its threshold held_ms=3100 threshold_ms=3000";
+    let summary = "0 failure(s), 0 warning(s).";
+    assert!(
+        summary_leads(&format!("{advisory}\n{summary}\n")),
+        "advisory first"
+    );
+    assert!(summary_leads(&format!("{summary}\n")), "summary alone");
+    assert!(
+        !summary_leads(&format!("{advisory}\nWorkspace healthy.\n")),
+        "summary missing"
+    );
+    assert!(
+        !summary_leads(&format!("Fix: x\n{summary}\n")),
+        "summary not leading"
+    );
+    assert!(!summary_leads(""), "empty stderr");
+    assert!(
+        only_tracing_records(&format!("{advisory}\n")),
+        "advisory alone"
+    );
+    assert!(only_tracing_records(""), "empty stderr in machine modes");
+    assert!(
+        !only_tracing_records(&format!("{advisory}\n{summary}\n")),
+        "summary after advisory"
+    );
+    assert!(
+        !only_tracing_records(&format!("{summary}\n")),
+        "summary alone"
+    );
+    assert!(
+        !only_tracing_records(&format!("{advisory}\nWorkspace healthy.\n")),
+        "doctor text after advisory"
+    );
     let check_plain = |out: &Output, label: &str| -> String {
         let so = utf8(out.stdout.clone());
         assert!(
@@ -1683,7 +1774,8 @@ fn doctor_prints_summary_count_orders_by_severity_and_filters_problems() {
     let mut normal = Vec::new();
     for cmd in ["doctor --json", "doctor --format json"] {
         let out = fx.run(cmd);
-        let ok = out.status.success() && out.stderr.is_empty();
+        let se = String::from_utf8_lossy(&out.stderr);
+        let ok = out.status.success() && only_tracing_records(&se);
         assert!(ok, "{cmd}: {out:?}");
         assert!(parse_json(&out, cmd).is_array(), "{cmd} shape");
         if normal.is_empty() {
@@ -1693,7 +1785,8 @@ fn doctor_prints_summary_count_orders_by_severity_and_filters_problems() {
     let fails = normal.iter().filter(|en| en["status"] == "error").count();
     let warns = normal.iter().filter(|en| en["status"] == "warning").count();
     let nd = fx.run("doctor --format ndjson");
-    let nd_ok = nd.status.success() && nd.stderr.is_empty();
+    let nd_se = String::from_utf8_lossy(&nd.stderr);
+    let nd_ok = nd.status.success() && only_tracing_records(&nd_se);
     assert!(nd_ok, "ndjson: {nd:?}");
     let nd_txt = utf8(nd.stdout);
     let mut recs: Vec<Value> = nd_txt
@@ -1734,6 +1827,15 @@ fn stdout_trailers_go_to_stderr_for_doctors_and_migrate() {
     fx.ok("workspace init --name trailer-fixture --ship-mode local");
     #[cfg(unix)]
     set_mode(&fx.ws(), 0o700);
+    // On macOS a workspace that routes work to `claude` is healthy only when it
+    // passes a worker token.
+    #[cfg(target_os = "macos")]
+    let _token = {
+        let config = fx.ws().join("config.toml");
+        let pass = "\n[execution.env]\npass = [\"HOME\", \"PATH\", \"CLAUDE_CODE_OAUTH_TOKEN\"]\n";
+        put(&config, &format!("{}{pass}", read_str(&config)));
+        test_env::scoped([("CLAUDE_CODE_OAUTH_TOKEN", Some("fixture-worker-token"))])
+    };
     fx.ok("mcp init --claude");
     let check_plain = |out: &Output, label: &str, trailer: &str| {
         let so = utf8(out.stdout.clone());
@@ -1773,7 +1875,11 @@ fn stdout_trailers_go_to_stderr_for_doctors_and_migrate() {
     has(&utf8(dplain.stderr), "0 failure(s), 0 warning(s).");
     let djson = fx.run("doctor --format json");
     assert!(parse_json(&djson, "doctor JSON").is_array());
-    assert!(djson.stderr.is_empty(), "doctor JSON stderr: {djson:?}");
+    let djson_se = String::from_utf8_lossy(&djson.stderr);
+    assert!(
+        only_tracing_records(&djson_se),
+        "doctor JSON stderr: {djson:?}"
+    );
     fx.status("--fix-retired-config-keys", "fix-retired-config-keys", "ok");
 }
 

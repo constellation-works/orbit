@@ -3,6 +3,7 @@
 
 use orbit_common::{Env, OrbitError};
 use orbit_types::policy::{DEFAULT_POLICY_NAME, FsOperation};
+use std::path::Path;
 use std::time::Instant;
 
 use super::report::{provider_limit_findings, run_doctor_report};
@@ -24,6 +25,20 @@ pub(super) struct Report<'a, 'r> {
     pub(super) env: &'a Env,
     pub(super) host: &'a dyn Host,
     pub(super) repaired: &'r mut dyn FnMut(Repaired, Instant),
+}
+
+/// The remedy for a refusal that one writable open repairs. An absent store
+/// file is first-time setup, which `orbit task list` runs; a store that exists
+/// but needs additive setup is the registry migration. The absence test matches
+/// `DoctorCommand::degraded_report`, so both doctor paths name the same step.
+fn writable_open_remediation(global_root: &Path) -> &'static str {
+    let missing_store = !global_root.join("orbit.db").exists()
+        || !global_root.join("tasks").join("index.sqlite").exists();
+    if missing_store {
+        "Run `orbit task list` once to create the workspace stores, then rerun `orbit doctor`."
+    } else {
+        "Run `orbit migrate --confirm` from writable storage to migrate the registry, then rerun `orbit doctor`."
+    }
 }
 
 /// Run the requested repairs in order, reporting each as it finishes, then
@@ -58,7 +73,7 @@ pub(super) fn report(core: &Core, report: Report<'_, '_>) -> Result<Outcome, Orb
         {
             let message = error.to_string();
             let remediation = if error.owes_writable_store_open() {
-                "Run `orbit migrate --confirm` from writable storage to migrate the registry, then rerun `orbit doctor`."
+                writable_open_remediation(&core.base().global_root())
             } else {
                 "Follow the recovery steps in this diagnostic, then rerun `orbit doctor`."
             };

@@ -11,12 +11,15 @@
 //! at its host path ([`super::script_scratch_path_in_sandbox`]), and each
 //! declared input is copied into `in/<as>` before spawn instead of bound.
 //!
-//! SBPL's last match wins, so the order is the policy: allows first, then
-//! the masked trees (the workspace's `.orbit/`, the global root) denied,
-//! then the scratch directory allowed again (it lives under the workspace
-//! state), then the read-only carve-outs, and the credential denies last,
-//! so they win over every grant. The network is always denied: a network
-//! grant is refused before anything runs ([`NETWORK_REFUSED`]).
+//! Between two matching rules, a rule that names a single operation
+//! (`file-read-data`) wins over one with the general form (`file-read*`) on
+//! macOS 27, whatever their order; between rules of the same form the last
+//! one wins. So no path is denied and then allowed again: the deny of a
+//! masked tree (the workspace's `.orbit/`, the global root) leaves out what
+//! the step keeps there, its scratch directory and a file the grant names.
+//! After the masks come the read-only carve-outs, and the credential denies
+//! last. The network is always denied: a network grant is refused before
+//! anything runs ([`NETWORK_REFUSED`]).
 //!
 //! The gaps against Linux are stated in the design: no memory or task
 //! limits (only `RLIMIT_CPU` and `RLIMIT_NOFILE`), a timed-out descendant
@@ -88,10 +91,12 @@ pub fn compile_macos_script_profile(
 
     // The masked trees: a mask that encloses the cwd is not allowed in the
     // first place (and a root that would expose it was refused above), so
-    // only a mask inside an allowed tree is denied. A readable file the
-    // grant names inside a mask (the `orbit` binary under `~/.orbit/bin`) is
-    // allowed again; directories and everything else under a mask stay
-    // denied.
+    // only a mask inside an allowed tree is denied. Its deny leaves out what
+    // the allows above opened there on purpose: the scratch directory, which
+    // lives under the workspace state, and a readable file the grant names
+    // (the `orbit` binary under `~/.orbit/bin`). Directories and everything
+    // else under a mask stay denied.
+    let scratch_root = subpath(spec.scratch);
     let mut denied: Vec<PathBuf> = Vec::new();
     for masked in spec.masked {
         let Ok(masked) = masked.canonicalize() else {
@@ -102,24 +107,23 @@ pub fn compile_macos_script_profile(
         }
         denied.push(masked.clone());
         let filter = subpath(&masked);
-        profile.push_str(&format!(
-            "(deny file-read-data file-read-xattr file-write* process-exec {filter})\n"
-        ));
+        let mut kept = vec![scratch_root.clone()];
         for root in spec.readable {
             if let Ok(root) = root.canonicalize()
                 && root.starts_with(&masked)
                 && root.is_file()
             {
-                let literal = format!("(literal \"{}\")", sbpl_escape(&physical(&root)));
-                profile.push_str(&format!("(allow file-read* process-exec {literal})\n"));
+                kept.push(format!("(literal \"{}\")", sbpl_escape(&physical(&root))));
             }
         }
+        let kept = kept.join(" ");
+        profile.push_str(&format!(
+            "(deny file-read-data file-read-xattr process-exec \
+             (require-all {filter} (require-not (require-any {kept}))))\n\
+             (deny file-write* \
+             (require-all {filter} (require-not (require-any {scratch_writable}))))\n"
+        ));
     }
-    // The scratch directory lives under the workspace state, inside a mask.
-    let scratch_root = subpath(spec.scratch);
-    profile.push_str(&format!(
-        "(allow file-read* process-exec {scratch_root})\n(allow file-write* {scratch_writable})\n"
-    ));
     // Read-only carve-outs inside writable trees: the snapshot the grant was
     // checked against, the copied inputs, and the cwd tree's Git metadata.
     let mut read_only = vec![scratch("snapshot"), scratch("in")];

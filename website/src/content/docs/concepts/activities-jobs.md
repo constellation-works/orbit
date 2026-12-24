@@ -20,9 +20,9 @@ An activity is a YAML file with `schemaVersion: 2`, `kind: Activity`,
 | `agent_loop` | Run an agent with an instruction and a tool policy. |
 | `deterministic` | Run a registered deterministic action. |
 
-An `agent_loop` activity names no provider or model. The run resolves a
+An `agent_loop` activity needs no provider or model. The run resolves a
 [crew](/concepts/agents/#crews) at dispatch and applies its provider, model
-and effort.
+and effort, over any the activity names.
 
 The activity's [tool policy](/concepts/agents/#tool-policy) is a baseline for
 every task it runs:
@@ -48,7 +48,9 @@ Each step has exactly one body:
 
 - `target: activity:<name>` runs a catalog activity.
 - `target: script:<name>` runs a granted workspace script, and
-  `target: auto-task:<name>` files one task from an auto-task definition.
+  `target: auto-task:<name>` files one task from an auto-task definition and
+  [waits for it](/reference/job-yaml/#auto-task-steps); that job declares
+  `schemaVersion: 3`.
 - `spec` inlines an activity.
 - `parallel`, `fan_out` with `fan_in`, or `loop` controls other steps.
 

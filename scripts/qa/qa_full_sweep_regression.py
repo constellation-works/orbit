@@ -564,6 +564,125 @@ def builtin_readback_self_test(harness, scratch):
             assert artifact["outcome"] == ("FAIL" if mode == "unchanged-artifact" else "PASS"), (mode, artifact)
 
 
+def builtin_wrong_shape_self_test(harness, scratch):
+    """A valid JSON answer of the wrong shape is a FAIL row, not a lost sweep."""
+    namespace = runpy.run_path(str(harness))
+    builtins = namespace["run_builtins"]
+    scope = builtins.__globals__
+    original_finalize = scope["finalize_result"]
+
+    class StopFixture(Exception):
+        pass
+
+    for mode in ("valid", "wrong-shape"):
+        with fixture_repo(scratch, "wrong-shape", directories=[]) as root:
+            captured = []
+
+            def finalize(*args, **kwargs):
+                result = original_finalize(*args, **kwargs)
+                captured.append(result)
+                return result
+
+            def run(argv, **kwargs):
+                stdout = ""
+                if "workspace" in argv and "show" in argv:
+                    stdout = json.dumps({"checkout": {"repo_root": str(root / "workspace")}})
+                elif "task" in argv and "add" in argv:
+                    stdout = "[]" if mode == "wrong-shape" else json.dumps(
+                        {"id": "QAF-1", "title": "QA behavioral fixture"})
+                elif "task" in argv and "show" in argv:
+                    stdout = json.dumps({"id": "QAF-1", "title": "QA behavioral fixture",
+                                         "acceptance_criteria": ["fixture round trip"]})
+                elif "artifact" in argv and "put" in argv:
+                    stdout = "{}"
+                elif "artifact" in argv and "get" in argv:
+                    stdout = "qa evidence payload\n"
+                elif "task" in argv and "list" in argv:
+                    raise StopFixture()
+                return {"command": argv, "exit_code": 0, "stdout": stdout, "stderr": "",
+                        "cleanup_verified": True}
+
+            scope["run"] = run
+            scope["finalize_result"] = finalize
+            scope["scenario_sandbox_probe"] = lambda *args: None
+            try:
+                results, halt = builtins(root, "orbit", root, {}, "fixture")
+                reached_list = False
+            except StopFixture:
+                results, halt, reached_list = None, None, True
+            task_add = next(row for row in captured
+                            if "task" in row["command"] and "add" in row["command"])
+            if mode == "wrong-shape":
+                assert not reached_list and halt and "task add failed" in halt, (halt, captured)
+                assert task_add["outcome"] == "FAIL", task_add
+                assert "list" in task_add["stderr"] and "no attribute 'get'" in task_add["stderr"], task_add
+                assert task_add in results, (task_add, results)
+            else:
+                assert reached_list, "a correct task add answer did not pass and proceed"
+                assert task_add["outcome"] == "PASS", task_add
+                assert task_add["assertions"] == ["task-add-returns-requested-fields"], task_add
+
+
+def builtin_unwritten_file_self_test(harness, scratch):
+    """A candidate that exits 0 without writing a file a builtin snapshots is one
+    FAIL row that names the file. The control that compares against that snapshot
+    cannot pass, and the sweep keeps its other rows and returns."""
+    namespace = runpy.run_path(str(harness))
+    builtins = namespace["run_builtins"]
+    scope = builtins.__globals__
+    identity_controls = {"immutable-machine-id-refused-without-mutation",
+                         "immutable-task-prefix-refused-without-mutation",
+                         "workspace-scoped-machine-key-refused-without-mutation",
+                         "invalid-rename-refused-without-mutation"}
+    # The negative controls that compare each withheld file's bytes.
+    controls = {"config": {"invalid-setting-refused-without-byte-change"}, "identity": identity_controls,
+                "registry": identity_controls, "migration": {"newer-state-refused-without-mutation"}}
+    refused_argv = {"not-a-real-mode", "hm_forged", "ZZ", "workspace-scoped", "invalid/name"}
+    for withheld in (None, *controls):
+        with fixture_repo(scratch, "unwritten-file", directories=[]) as root:
+            orbit_root, work = root / "home/.orbit", root / "workspace"
+            # Each snapshot file the candidate writes, and the scenario that reads it.
+            written = {
+                "config": (work / ".orbit/config.toml", "config-transaction"),
+                "identity": (orbit_root / "config.toml", "machine-identity-transaction"),
+                "registry": (orbit_root / "workspaces.json", "machine-identity-transaction"),
+                "migration": (root / "migration-root/config.toml", "migration-lifecycle"),
+            }
+
+            def run(argv, **kwargs):
+                # Every command answers. The candidate's files appear with the first
+                # command, except the one this round withholds. Refusals exit 1.
+                for name, (path, _) in written.items():
+                    if name != withheld and not path.exists():
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        path.write_text("candidate-written\n")
+                refused = bool(refused_argv.intersection(argv)) or (
+                    "migrate" in argv and "--dry-run" in argv)
+                stdout = "{}"
+                if "task" in argv and "add" in argv:
+                    stdout = json.dumps({"id": "QAF-1", "title": "QA behavioral fixture"})
+                return {"command": argv, "exit_code": 1 if refused else 0, "stdout": stdout,
+                        "stderr": "newer migration state" if refused else "", "cleanup_verified": True}
+
+            scope["run"] = run
+            scope["scenario_sandbox_probe"] = lambda *args: None
+            results, halt = builtins(root, "orbit", root, {}, "fixture")
+            unreadable = [row for row in results if "missing or unreadable" in row.get("stderr", "")]
+            passed = {name for row in results if row["outcome"] == "PASS" for name in row["assertions"]}
+            assert halt is None and any(row["scenario"] == "dashboard-api-boundary" for row in results), (
+                withheld, halt, [row["scenario"] for row in results])
+            if withheld is None:
+                # Every file present: no snapshot row, and each byte control passes on real bytes.
+                assert not unreadable and set().union(*controls.values()) <= passed, (
+                    withheld, unreadable, passed)
+            else:
+                path, scenario = written[withheld]
+                assert len(unreadable) == 1 and unreadable[0]["outcome"] == "FAIL", (withheld, unreadable)
+                assert unreadable[0]["scenario"] == scenario and str(path) in unreadable[0]["stderr"], (
+                    withheld, unreadable)
+                assert not controls[withheld] & passed, (withheld, passed)
+
+
 def discovery_cleanup_self_test(harness, scratch):
     qa = load_harness(harness, "qa_discovery_control")
     inventory = {"scenarios": [{"id": "fixture", "capability": "local",
@@ -856,6 +975,8 @@ def self_test_cases():
     return [
         case(discovery_cleanup_self_test, False),
         case(builtin_readback_self_test, False),
+        case(builtin_wrong_shape_self_test, False),
+        case(builtin_unwritten_file_self_test, False),
         case(observation_rejection_self_test, False),
         case(observation_gap_self_test, False),
         case(report_output_self_test, False),
@@ -970,7 +1091,10 @@ def evidence_regression_self_test(harness, scratch):
                     and claim[0]["certificate_assertions"] == native["assertions"]
                     and len(claim[0]["native_certificate_sha256"]) == 64
                     and report["decision"] == "INCOMPLETE"
-                    and report["findings"] == ["macos-platform: missing, failed, or unrun evidence"])
+                    and report["findings"] == ["macos-platform: unrun evidence"]
+                    and report["finding_records"] == [{
+                        "scenario": "macos-platform", "kind": "unrun-evidence",
+                        "finding": "macos-platform: unrun evidence"}])
 
         def native_unrun(report):
             result = row(report, "macos-platform")
@@ -1919,7 +2043,7 @@ def native_emitter_cleanup_self_test(harness, scratch):
         skipped = announced + "SKIP: sandbox-exec cannot apply a profile: Operation not permitted\n"
         for record, refusal in [
             (missing, "cleanup was not verified"),
-            (dict(base, exit_code=101), "failed or names a different revision"),
+            (dict(base, exit_code=101), "macOS execution exited 101"),
             (dict(base, stdout="running 0 tests\n" + suite_summary(0)), "zero passing tests"),
             (dict(base, stderr=skipped), "self-skipped"),
             (dict(base, output_truncated=True), "truncated"),
@@ -2267,7 +2391,8 @@ def darwin_process_observation_self_test(harness, scratch):
         def fake_identity(candidate, with_cmdline=True):
             if candidate == pid:
                 darwin["DARWIN_DENIED"].append(
-                    f"process info for process {pid} failed: Operation not permitted")
+                    (f"process info for process {pid} failed: Operation not permitted",
+                     errno.EPERM))
                 return None
             return original_identity(candidate, with_cmdline)
         darwin["darwin_identity"] = fake_identity
@@ -2290,7 +2415,8 @@ def darwin_process_observation_self_test(harness, scratch):
                 if candidate == child.pid and refusals["left"] > 0:
                     refusals["left"] -= 1
                     darwin["DARWIN_DENIED"].append(
-                        f"process info for process {candidate} failed: Operation not permitted")
+                        (f"process info for process {candidate} failed: Operation not permitted",
+                         errno.EPERM))
                     return None
                 return original_identity(candidate, with_cmdline)
             darwin["darwin_identity"] = refuse_then_read
@@ -2400,6 +2526,16 @@ body = {"/healthz": health,
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         payload = body.get(self.path, "").encode()
+        if self.path == "/api/tasks" and shape in ("short-body", "tasks-500"):
+            # A truncated or refused task listing ends the stand-in so the
+            # probe reports its last error instead of polling to its deadline.
+            self.send_response(500 if shape == "tasks-500" else 200)
+            self.send_header("Content-Length",
+                             str(len(payload) if shape == "tasks-500" else len(payload) + 16))
+            self.end_headers()
+            self.wfile.write(payload)
+            self.wfile.flush()
+            os._exit(3)
         self.send_response(200 if payload else 404)
         self.end_headers()
         self.wfile.write(payload)
@@ -2491,6 +2627,33 @@ def dashboard_builtin_self_test(harness, scratch):
             result = boundary("ready", shape)
             assert result["outcome"] == "FAIL" and result["assertions"] == [], (shape, result)
             assert result["cleanup_verified"] is True, (shape, result)
+
+        def assertion_text(result):
+            return "\n".join(line for line in result["stderr"].splitlines()
+                             if line.startswith("assertion: "))
+
+        # A body shorter than its Content-Length reaches the probe as an
+        # IncompleteRead, which the probe must name instead of dying on; an
+        # HTTP 500 control keeps naming its observed request error.
+        for shape, error_name in (("short-body", "IncompleteRead"), ("tasks-500", "HTTPError")):
+            print(f"dashboard builtin request-error control: {shape}", flush=True)
+            result = boundary("ready", shape)
+            text = assertion_text(result)
+            assert result["outcome"] == "FAIL" and result["assertions"] == [], (shape, result)
+            assert result["cleanup_verified"] is True, (shape, result)
+            assert error_name in text and "server exit status=3" in text, (shape, text, result)
+        # A missing binary never starts the server: the probe reports no
+        # diagnostics, so the refusal must say it did not report rather than
+        # present unobserved values as an outcome.
+        print("dashboard builtin request-error control: missing-binary", flush=True)
+        env = {**os.environ, "TMPDIR": str(temp), "QA_DASHBOARD_MODE": "ready"}
+        result = qa["dashboard_api_boundary"](str(temp / "missing-orbit"), temp / "home",
+                                              temp / "workspace", env, "QAF-1", "fixture-candidate")
+        text = assertion_text(result)
+        assert result["outcome"] == "FAIL" and result["assertions"] == [], result
+        assert result["cleanup_verified"] is True, result
+        assert "did not report" in text, (text, result)
+        assert "last request error" not in text and "server exit status" not in text, (text, result)
         for mode in ("ready", "descendant-pipe", "cleanup-refused"):
             print(f"dashboard builtin regression: {mode}", flush=True)
             started = time.monotonic()

@@ -106,6 +106,25 @@ impl LandingBudget {
     }
 }
 
+/// External write state of one landing pass.
+///
+/// The fence protects against repeating a write whose outcome is unknown:
+/// - `None`: no external write has run in this pass, so a transport failure
+///   may retry further passes before holding behind the waiting gate.
+/// - `Answered`: a check rerun or branch update was answered by the provider,
+///   and no merge intent was published; a subsequent lost verdict read holds
+///   behind the waiting gate at once without retrying another pass.
+/// - `Unknown`: a check rerun or branch update failed with an unknown outcome,
+///   or a merge intent was published; keeps the existing stop and intent
+///   reconciliation behavior.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum PassWrite {
+    #[default]
+    None,
+    Answered,
+    Unknown,
+}
+
 /// One pass over the owner's current landing state, and what it recorded.
 ///
 /// Every durable landing step goes through [`record`](super::record::record),
@@ -117,9 +136,10 @@ pub(super) struct LandingPass {
     pub(super) settled: Cell<bool>,
     /// A retryable hold whose stop could not be recorded due to a store lock.
     pub(super) hold_without_stop: Cell<bool>,
-    /// A merge intent was recorded or a check recovery requested, so an
-    /// external write may have happened and the pass is not retried.
-    pub(super) wrote: Cell<bool>,
+    /// External write state for this pass: once any write runs, the pass is
+    /// not retried; only an answered recovery write may still hold behind the
+    /// waiting gate on a later lost verdict read.
+    write: Cell<PassWrite>,
     /// A merge intent stands unresolved.
     pub(super) intent_open: Cell<bool>,
     /// The landing run and step its merge request names [ORB-26389].
@@ -133,10 +153,28 @@ impl LandingPass {
             context,
             settled: Cell::new(false),
             hold_without_stop: Cell::new(false),
-            wrote: Cell::new(false),
+            write: Cell::new(PassWrite::None),
             intent_open: Cell::new(intent_open),
             merge_attribution,
         }
+    }
+
+    pub(super) fn wrote(&self) -> bool {
+        self.write.get() != PassWrite::None
+    }
+
+    pub(super) fn record_answered_write(&self) {
+        if self.write.get() == PassWrite::None {
+            self.write.set(PassWrite::Answered);
+        }
+    }
+
+    pub(super) fn record_unknown_write(&self) {
+        self.write.set(PassWrite::Unknown);
+    }
+
+    pub(super) fn write_outcome_unknown(&self) -> bool {
+        self.write.get() == PassWrite::Unknown
     }
 }
 
@@ -173,7 +211,7 @@ pub fn handoff_land<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
             return Err(error);
         }
         if passes < TRANSPORT_PASSES
-            && !pass.wrote.get()
+            && !pass.wrote()
             && transport_failure(&error)
             && let Some(backoff) = TRANSPORT_BACKOFF.get((passes - 1) as usize).copied()
             && budget.allows(backoff)?
@@ -292,19 +330,29 @@ fn settle_failure<H: ReviewGate + ?Sized>(
         });
         return hold_forge_unavailable(host, pass, &observation, &reason, error);
     }
-    // [ORB-29163] [ORB-29422] A transport failure before any external write is
-    // inconclusive evidence, not a verdict on the candidate: the forge never
-    // answered, so hold the run instead of failing it. For pull requests,
-    // `hold_pr` records `LandingWaitGate::ForgeObservationUnavailable` so the
-    // owner waiting-gate sweep re-observes the forge and opens the next attempt
-    // automatically within its retry budget (or an operator retries the handoff).
-    // A write (or an open intent above) keeps the existing failure and
-    // intent-reconciliation behavior, as does every non-transient error.
-    if !pass.wrote.get() && transport_failure(&error) {
+    // [ORB-29163] [ORB-29422] A transport failure when no write has an unknown
+    // outcome and no merge intent is open is inconclusive evidence, not a
+    // verdict on the candidate: the forge never answered, so hold the run
+    // instead of failing it. For pull requests, `hold_pr` records
+    // `LandingWaitGate::ForgeObservationUnavailable` so the owner waiting-gate
+    // sweep re-observes the forge and opens the next attempt automatically
+    // within its retry budget (or an operator retries the handoff). After an
+    // answered check rerun or branch update, `handoff_land` skips further
+    // in-run passes and lands here at once. A write whose own request failed
+    // with an unknown outcome (or an open intent above) keeps the existing
+    // failure and intent-reconciliation behavior, as does every non-transient
+    // error. The last base read before a merge is the exception: it holds where
+    // it is read.
+    if !pass.write_outcome_unknown() && transport_failure(&error) {
         let target = held_target(pass);
+        let no_write = if pass.wrote() {
+            "no merge was sent"
+        } else {
+            "no merge or other external write was sent"
+        };
         let reason = format!(
-            "{target} could not be observed{tries}: {detail}; no merge or other external write \
-             was sent, so the candidate stays in review"
+            "{target} could not be observed{tries}: {detail}; {no_write}, so the candidate \
+             stays in review"
         );
         let observation = json!({
             "transport_retry_exhausted": true,
@@ -318,7 +366,7 @@ fn settle_failure<H: ReviewGate + ?Sized>(
     // the next attempt rechecks the pinned candidate before it may merge. A
     // write that may have happened is excluded above (`wrote`, open intent) and
     // keeps the failure path, whose next attempt reconciles the intent first.
-    if !pass.wrote.get() && error.is_lock_busy() {
+    if !pass.wrote() && error.is_lock_busy() {
         let target = held_target(pass);
         let reason = format!(
             "{target} could not be landed{tries}: {detail}; the owner's task store stayed \
@@ -358,14 +406,15 @@ fn held_target(pass: &LandingPass) -> String {
 
 /// How a held run resumes once its stop is recorded. Only a pull request's
 /// stop carries the typed waiting gate the owner sweep reads; every other
-/// delivery waits for an explicit retry.
-fn recorded_stop_recovery(pass: &LandingPass) -> &'static str {
+/// delivery waits for an explicit retry. A pull request with no automatic
+/// attempt left gets nothing here: recording its stop says so.
+fn recorded_stop_recovery(pass: &LandingPass) -> Option<&'static str> {
     match &pass.candidate.delivery {
-        HandoffDelivery::PullRequest { .. } => {
+        HandoffDelivery::PullRequest { .. } => (!pass.automatic_retries_spent).then_some(
             "the owner waiting-gate sweep will re-observe the forge and retry the handoff \
-             once it recovers, or you can use Retry landing or `orbit task retry-handoff`"
-        }
-        _ => "retry the handoff with Retry landing or `orbit task retry-handoff`",
+             once it recovers, or you can use Retry landing or `orbit task retry-handoff`",
+        ),
+        _ => Some("retry the handoff with Retry landing or `orbit task retry-handoff`"),
     }
 }
 
@@ -380,7 +429,10 @@ pub(super) fn hold_forge_unavailable<H: ReviewGate + ?Sized>(
     held: &str,
     error: OrbitError,
 ) -> OrbitError {
-    let reason = format!("{held}; {}", recorded_stop_recovery(pass));
+    let reason = match recorded_stop_recovery(pass) {
+        Some(recovery) => format!("{held}; {recovery}"),
+        None => held.to_string(),
+    };
     match hold_pr(
         host,
         pass,

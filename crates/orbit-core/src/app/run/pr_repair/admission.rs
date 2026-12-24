@@ -115,7 +115,7 @@ pub(crate) fn admit_pr_auto_fix(
         .tasks()
         .with_task_write_lock(primary, &mut || {
             let history = task::get_task_history(rt.stored(), primary)?;
-            let attempts = pr_auto_fix_attempts(&history, &request.pr_number);
+            let attempts = pr_auto_fix_attempts(&history, &request.pr_number)?;
             // An earlier run's attempt on this head that ended without
             // publishing a new head leaves the head repairable.
             let ended = |attempt: &orbit_types::workflow::PrAutoFixAttempt| {
@@ -503,13 +503,14 @@ pub(crate) fn pr_auto_fix_budget(
 }
 
 /// The repairs `pr_number` has spent in all, against [`PR_AUTO_FIX_BUDGET`]:
-/// its admitted watcher attempts plus the source repairs reserved for it.
+/// its admitted watcher attempts plus the source repairs reserved for it. An
+/// unreadable ledger is an error, never a refund of its budget.
 pub(crate) fn pr_auto_fix_spent(
     history: &[TaskHistoryEntry],
     pr_number: &str,
 ) -> Result<u32, OrbitError> {
     let admitted =
-        u32::try_from(pr_auto_fix_attempts(history, pr_number).len()).unwrap_or(u32::MAX);
+        u32::try_from(pr_auto_fix_attempts(history, pr_number)?.len()).unwrap_or(u32::MAX);
     Ok(admitted.saturating_add(source_repairs_reserved(history, pr_number)?))
 }
 

@@ -12,7 +12,13 @@ pub(in crate::executor::automation::vcs) enum CiRerunStep {
     /// for this reason. Unlike [`CiRerunStep::Wait`], nothing is in flight:
     /// the landing bounds how often it repeats before it escalates.
     Unreadable(String),
-    Acted(Box<CiRerunPlan>),
+    /// A rerun request was sent. `answered` is `true` when the provider
+    /// accepted the request and `false` when its own reply failed with an
+    /// unknown outcome.
+    Acted {
+        plan: Box<CiRerunPlan>,
+        answered: bool,
+    },
     /// Admitted reruns are spent. The reason names the stopped jobs or the
     /// exhausted infrastructure classification and count; no repair runs.
     BudgetSpent(String),

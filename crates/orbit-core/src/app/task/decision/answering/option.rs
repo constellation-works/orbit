@@ -1,4 +1,4 @@
-//! One-click option answers: proposal admissibility, triage edits and re-pilot.
+//! One-click option answers: proposal admissibility, rewrites and re-pilot.
 
 use orbit_common::{DecisionRefusalCode, OrbitError};
 use orbit_types::task::{
@@ -7,24 +7,22 @@ use orbit_types::task::{
     TaskRelationType, TaskStatus, readiness_gaps,
 };
 
-use super::{CANDIDATE_DISCARDED_NOTE, DecisionAnswerEffects, TriageEdit, decision_comment};
+use super::{CANDIDATE_DISCARDED_NOTE, DecisionAnswerEffects, decision_comment};
 use crate::app::port::TaskJob;
 use crate::app::port::TaskReview;
 use crate::app::task;
 use crate::app::task::TaskRecordUpdateParams;
-use crate::app::task::TriageTarget;
 use crate::app::task::decision::candidate_disposition::open_review_finding_lines;
 use crate::app::task::pilot;
 use crate::app::task::pilot::STABLE_TIER_BREAKING_HOLD;
 use crate::app::task::pilot::verified_no_diff;
-use crate::app::task::pilot::{PilotAdmissionHold, pilot_assessable_status};
+use crate::app::task::pilot::{PilotAdmissionHold, TaskPilotSubmitError, pilot_assessable_status};
 use crate::app::task::{
     OwnerQuestionEvidence, TaskDispatchPort, TaskPublicationPort, TaskRecords, TaskReviewPort,
 };
 use crate::app::task::{TaskAddParams, TaskUpdateParams};
 use crate::runtime::Host;
 use crate::runtime::Run;
-use crate::runtime::Stored;
 
 /// Apply a one-click option as the human: its rewrite, then its action,
 /// then the move out of `blocked` (or the approval or re-pilot of a held
@@ -71,7 +69,10 @@ pub(super) fn apply_option_answer(
     if matches!(option.action, Some(DecisionAction::RePilot)) {
         TaskJob(rt)
             .decision_pilot_preflight(task_id)
-            .map_err(|error| refuse(&error))?;
+            .map_err(|error| match error {
+                TaskPilotSubmitError::Refused(refusal) => refuse(&refusal.to_string()),
+                TaskPilotSubmitError::Runtime(error) => error,
+            })?;
     }
     let mut params = TaskUpdateParams::default();
     let mut applied = Vec::new();
@@ -448,102 +449,6 @@ pub(super) fn ensure_proposal_admissible(rt: &Host, task_id: &str) -> Result<(),
         ));
     }
     Ok(())
-}
-
-/// The edit the chosen option of the triage proposal on `task_id`
-/// makes, read back from the proposal comment that raised the request
-/// (the request record carries only answer ids, labels and
-/// consequences). Refuses, before anything is written, an option whose
-/// target or replacement cannot be determined or that would leave the
-/// task as it is: returning such work to backlog would re-admit it with
-/// its blocker unresolved.
-pub(super) fn triage_option_edit(
-    rt: &Stored,
-    task_id: &str,
-    answer_id: &str,
-) -> Result<TriageEdit, OrbitError> {
-    let refuse = |reason: &str| {
-        OrbitError::decision_refused(
-            DecisionRefusalCode::AnswerNotApplicable,
-            format!(
-                "option `{answer_id}` cannot be applied ({reason}); nothing was applied and the task stays blocked"
-            ),
-        )
-    };
-    let option = answer_id
-        .parse::<usize>()
-        .ok()
-        .filter(|option| *option > 0)
-        .ok_or_else(|| refuse("it is not an option number"))?;
-    let comments = task::get_task_comments(rt, task_id)?;
-    let proposal = comments
-        .iter()
-        .rev()
-        .find(|comment| {
-            comment
-                .message
-                .starts_with("blocked_task_triage disposition=decision")
-        })
-        .ok_or_else(|| refuse("the proposal comment is gone"))?;
-    let marker = format!("\n\nOption {option}: ");
-    let section = proposal
-        .message
-        .find(&marker)
-        .map(|start| &proposal.message[start + marker.len()..])
-        .ok_or_else(|| refuse("the proposal comment does not list it"))?;
-    let (head, replacement) = section
-        .split_once("\nReplacement text:\n")
-        .ok_or_else(|| refuse("the proposal comment records no replacement text"))?;
-    let target = head
-        .lines()
-        .last()
-        .and_then(|line| line.strip_prefix("Applies to: "))
-        .and_then(TriageTarget::parse)
-        .ok_or_else(|| refuse("the proposal names no field its replacement rewrites"))?;
-    let end = [
-        "\n\nOption ",
-        "\n\nRecommended:",
-        "\nNothing else on this task",
-    ]
-    .iter()
-    .filter_map(|needle| replacement.find(needle))
-    .min()
-    .unwrap_or(replacement.len());
-    let replacement = replacement[..end].trim();
-    if replacement.is_empty() {
-        return Err(refuse("its replacement text is empty"));
-    }
-    if replacement.contains("[REDACTED") {
-        return Err(refuse("its replacement text was redacted"));
-    }
-    let task = task::get_task(rt, task_id)?;
-    let criteria: Vec<String> = replacement
-        .lines()
-        .map(|line| {
-            let line = line.trim();
-            line.strip_prefix("- ")
-                .or_else(|| line.strip_prefix("* "))
-                .unwrap_or(line)
-                .trim()
-                .to_string()
-        })
-        .filter(|line| !line.is_empty())
-        .collect();
-    let unchanged = match target {
-        TriageTarget::AcceptanceCriteria => criteria == task.acceptance_criteria,
-        TriageTarget::Description => replacement == task.description.trim(),
-    };
-    if unchanged {
-        return Err(refuse(&format!(
-            "its replacement leaves the task's {} unchanged",
-            target.as_str()
-        )));
-    }
-    Ok(TriageEdit {
-        target,
-        replacement: replacement.to_string(),
-        criteria,
-    })
 }
 
 /// Whether a block-triage option returns the blocked task to `backlog`.

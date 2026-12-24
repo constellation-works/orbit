@@ -27,8 +27,8 @@ use orbit_types::task::{
     SCRIPT_GRANT_REJECT, Task, TaskStatus,
 };
 use orbit_types::workflow::activity_job::{
-    SCRIPT_GRANT_TASK_TAG, ScriptGrantCapabilities, ScriptGrantRequest, ScriptHostRole,
-    script_grant_diff,
+    SCRIPT_GRANT_SCRIPT_TAG_PREFIX, SCRIPT_GRANT_TASK_TAG, ScriptGrantCapabilities,
+    ScriptGrantRequest, ScriptHostRole, script_grant_diff, script_grant_script_tag,
 };
 
 use crate::app::task;
@@ -239,21 +239,34 @@ pub(crate) fn raise_script_grant_request(
 /// The open holder task for `script`'s grant requests, filed as a
 /// `someday` task when `create` is set and none exists.
 fn script_grant_holder(rt: &Run, script: &str, create: bool) -> Result<Option<Task>, OrbitError> {
-    let title = holder_title(script);
-    let found = task::list_task_metadata(rt.stored())?
+    let script_tag = script_grant_script_tag(script);
+    let open_holders: Vec<Task> = task::list_task_metadata(rt.stored())?
         .into_iter()
-        .find(|task| {
-            task.title == title
-                && task.tags.iter().any(|tag| tag == SCRIPT_GRANT_TASK_TAG)
-                && holder_open(task)
-        });
-    if found.is_some() || !create {
-        return Ok(found);
+        .filter(|task| {
+            task.tags.iter().any(|tag| tag == SCRIPT_GRANT_TASK_TAG) && holder_open(task)
+        })
+        .collect();
+    if let Some(found) = open_holders
+        .iter()
+        .find(|task| task.tags.iter().any(|tag| tag == &script_tag))
+    {
+        return Ok(Some(found.clone()));
+    }
+    if let Some(legacy) = find_legacy_script_grant_holder(rt, &open_holders, script)? {
+        let holder = if create {
+            backfill_script_grant_tag(rt, legacy, &script_tag)?
+        } else {
+            legacy
+        };
+        return Ok(Some(holder));
+    }
+    if !create {
+        return Ok(None);
     }
     let task = task::add_task(
         rt,
         TaskAddParams {
-            title,
+            title: holder_title(script),
             description: format!(
                 "Holds the `script_grant` decision requests Orbit raises when a job step refuses script `{script}` for a missing, stale or insufficient grant. \
                  Each request names the digest, the requested and granted capabilities and the diff against the last granted bytes. \
@@ -266,6 +279,7 @@ fn script_grant_holder(rt: &Run, script: &str, create: bool) -> Result<Option<Ta
             )],
             tags: vec![
                 SCRIPT_GRANT_TASK_TAG.to_string(),
+                script_tag,
                 "script-steps".to_string(),
             ],
             status: Some(TaskStatus::Someday),
@@ -274,6 +288,75 @@ fn script_grant_holder(rt: &Run, script: &str, create: bool) -> Result<Option<Ta
         },
     )?;
     Ok(Some(task))
+}
+
+/// Find an open `script-grant` holder persisted before scoped
+/// `script-grant:<script>` tags existed: it carries no `script-grant:<other>`
+/// tag and its structured decision history holds a `script_grant` request
+/// bound to `script`.
+fn find_legacy_script_grant_holder(
+    rt: &Run,
+    open_holders: &[Task],
+    script: &str,
+) -> Result<Option<Task>, OrbitError> {
+    for task in open_holders {
+        if task
+            .tags
+            .iter()
+            .any(|tag| tag.starts_with(SCRIPT_GRANT_SCRIPT_TAG_PREFIX))
+        {
+            continue;
+        }
+        if holder_history_binds_script(rt, &task.id, script)? {
+            return Ok(Some(task.clone()));
+        }
+    }
+    Ok(None)
+}
+
+fn holder_history_binds_script(rt: &Run, task_id: &str, script: &str) -> Result<bool, OrbitError> {
+    let history = task::get_task_history(rt.stored(), task_id)?;
+    Ok(history
+        .iter()
+        .filter_map(DecisionRequest::from_entry)
+        .any(|request| {
+            request.gate == DecisionGate::ScriptGrant
+                && matches!(
+                    &request.binding,
+                    DecisionBinding::ScriptGrant { script: bound, .. } if bound == script
+                )
+        }))
+}
+
+fn backfill_script_grant_tag(rt: &Run, legacy: Task, script_tag: &str) -> Result<Task, OrbitError> {
+    let mut updated = None;
+    rt.stored()
+        .stores()
+        .tasks()
+        .with_task_write_lock(&legacy.id, &mut || {
+            let current = task::get_task(rt.stored(), &legacy.id)?;
+            if current
+                .tags
+                .iter()
+                .any(|tag| tag.starts_with(SCRIPT_GRANT_SCRIPT_TAG_PREFIX))
+            {
+                updated = Some(current);
+                return Ok(());
+            }
+            let mut tags = current.tags.clone();
+            tags.push(script_tag.to_string());
+            let task = rt.stored().stores().task_records().update(
+                &legacy.id,
+                TaskRecordUpdateParams {
+                    actor: SYSTEM_ACTOR_LABEL.to_string(),
+                    tags: Some(tags),
+                    ..Default::default()
+                },
+            )?;
+            updated = Some(task);
+            Ok(())
+        })?;
+    Ok(updated.unwrap_or(legacy))
 }
 
 /// The open `script_grant` requests in this workspace, newest last.
@@ -509,10 +592,19 @@ fn script_change_commit(
 ) -> Option<String> {
     // Most commits walked back from HEAD; an older change is not named.
     const MAX_COMMITS: usize = 500;
-    let root = rt.paths().repo_root.clone();
+    // Compare physical paths: the entry path is resolved when the script
+    // loads, so a repo root spelled through a symlink (macOS `/var`) is
+    // not a prefix of it until both sides take the same form.
+    let root = orbit_common::fs::physical::physical_with_missing_tail(&rt.paths().repo_root);
+    let relative = |path: &std::path::Path| {
+        orbit_common::fs::physical::physical_with_missing_tail(path)
+            .strip_prefix(&root)
+            .ok()
+            .map(|relative| relative.to_path_buf())
+    };
     let paths = [
-        asset.manifest_path.strip_prefix(&root).ok()?.to_path_buf(),
-        asset.entry_path.strip_prefix(&root).ok()?.to_path_buf(),
+        relative(&asset.manifest_path)?,
+        relative(&asset.entry_path)?,
     ];
     let repo = git2::Repository::open(&root).ok()?;
     let mut walk = repo.revwalk().ok()?;
@@ -601,7 +693,9 @@ pub fn grant_script_from_dashboard(
         .ok_or_else(|| OrbitError::Execution(format!("script `{name}` grant was not recorded")))
 }
 
-/// The title of a script's holder task; with the tag it identifies it.
+/// Display title of a script's holder task; lookup matches its
+/// `script-grant:<script>` tag (or, for legacy untagged holders, its
+/// persisted `DecisionBinding::ScriptGrant` history).
 fn holder_title(script: &str) -> String {
     format!("Script grant requests: `{script}`")
 }

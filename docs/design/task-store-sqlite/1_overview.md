@@ -1,8 +1,9 @@
 ---
 title: "SQLite task store — Overview"
+id: DS-76
 owner: codex
 created_date: 2026-12-03
-updated_date: 2026-12-07
+updated_date: 2026-12-23
 status: Accepted
 stage: building
 next: "ORB-28173: resolve access, confirmation and restore gaps; verify managed access"

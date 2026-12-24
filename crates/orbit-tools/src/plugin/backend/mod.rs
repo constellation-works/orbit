@@ -15,6 +15,7 @@ mod model;
 mod programs;
 mod sandbox;
 mod write_file;
+mod write_folder;
 
 use orbit_common::OrbitError;
 use orbit_common::security::child_env::allowlisted_child_env_from;

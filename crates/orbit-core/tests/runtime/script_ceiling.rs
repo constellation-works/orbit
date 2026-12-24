@@ -67,6 +67,7 @@ fn host_ceilings_cap_a_granted_scripts_timeout_and_scratch() {
                 workspace_path: None,
                 timeout_seconds: None,
             },
+            orbit_common::process::Launch::plain(),
         );
         let ran = match run {
             ScriptStepRun::Refused { code, message, .. }

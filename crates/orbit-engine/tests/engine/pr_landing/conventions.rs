@@ -1072,7 +1072,9 @@ fn only_required_evidence_failure_routes_to_source_repair() {
                         let completed = action_ok(&host, "pr_complete", &input);
                         assert_eq!(completed["merge"]["reason"], "auto_fix_mergeable");
                         assert!(
-                            pr_auto_fix_attempts(&host.history(TASK_ID), PR_NUMBER).is_empty(),
+                            pr_auto_fix_attempts(&host.history(TASK_ID), PR_NUMBER)
+                                .unwrap()
+                                .is_empty(),
                             "optional evidence failure must not spend source repair budget"
                         );
                     }
@@ -1083,7 +1085,9 @@ fn only_required_evidence_failure_routes_to_source_repair() {
                             .to_string();
                         assert!(error.contains("only optional checks failed"), "{error}");
                         assert!(
-                            pr_auto_fix_attempts(&host.history(TASK_ID), PR_NUMBER).is_empty(),
+                            pr_auto_fix_attempts(&host.history(TASK_ID), PR_NUMBER)
+                                .unwrap()
+                                .is_empty(),
                             "optional evidence failure must not spend source repair budget"
                         );
                     }
@@ -1113,7 +1117,9 @@ fn only_required_evidence_failure_routes_to_source_repair() {
                             "required failure must retain normal repair routing: {error}"
                         );
                         assert_eq!(
-                            pr_auto_fix_attempts(&host.history(TASK_ID), PR_NUMBER).len(),
+                            pr_auto_fix_attempts(&host.history(TASK_ID), PR_NUMBER)
+                                .unwrap()
+                                .len(),
                             1
                         );
                     }

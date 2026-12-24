@@ -77,7 +77,8 @@ pub struct ToolCommandCall<'a> {
 enum ForwardedSubject {
     /// Whatever the opened workspace holds.
     OpenedWorkspace,
-    /// The GitHub repository the input names, whichever workspace sends it.
+    /// The GitHub repository the input names, or none (the auth probe),
+    /// whichever workspace sends it.
     NamedRepository,
 }
 
@@ -172,9 +173,10 @@ pub fn execute_tool_command_dispatch_with_session_context(
 }
 
 /// A host-credentialed read a use case makes of a workspace it opened itself,
-/// naming that workspace's repository in `input`. It is not a read the adapter
-/// opened in that workspace, so a sandboxed caller forwards it without the
-/// workspace and the run's broker reads the named repository.
+/// naming that workspace's repository in `input`, or the auth probe ahead of
+/// such reads, which reads no repository. It is not a read the adapter opened
+/// in that workspace, so a sandboxed caller forwards it without the workspace
+/// and the run's broker reads the named repository.
 pub(crate) fn execute_named_repository_read(
     rt: &Run,
     name: &str,

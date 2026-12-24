@@ -674,6 +674,7 @@ fn agent_input_cannot_select_host_updates_or_escape_the_worker_allowlist() {
             status: orbit_types::task::TaskStatus::InProgress,
             expected_status: orbit_types::task::TaskStatus::InProgress,
             note: Some("activity host note".into()),
+            status_decision: None,
             execution_summary: Some("activity host summary".into()),
             comment: None,
             calling_run_id: None,

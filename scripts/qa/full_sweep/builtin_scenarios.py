@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shlex
 import socket
 import sys
 from pathlib import Path
@@ -23,6 +24,14 @@ def run_builtins(repo: Path, orbit_bin: str, temp: Path, env: dict, candidate_id
     root = temp / "home/.orbit"
     work = temp / "workspace"
     other = temp / "other-workspace"
+
+    def fixture_halt(command, label, evidence):
+        halt = f"fixture setup failed: {label} exited {evidence.get('exit_code')} ({shlex.join(command)})"
+        detail = str(evidence.get("stderr") or "").strip()
+        if detail:
+            halt += f": {detail}"
+        return halt + "; later built-in scenarios depend on disposable workspace fixtures"
+
     for path in (work, other):
         path.mkdir()
         for argv in (["git", "init", "-q", "-b", "main"], ["git", "add", "README.md"]):
@@ -30,12 +39,12 @@ def run_builtins(repo: Path, orbit_bin: str, temp: Path, env: dict, candidate_id
                 (path / "README.md").write_text("fixture\n")
             evidence = observe_local_command(run(argv, cwd=path, env=env))
             if evidence["exit_code"] != 0:
-                raise RuntimeError(f"fixture setup failed: {evidence}")
-        evidence = observe_local_command(run(
-            ["git", "-c", "user.name=Orbit QA", "-c", "user.email=qa@example.invalid",
-             "commit", "-qm", "fixture"], cwd=path, env=env))
+                return results, fixture_halt(argv, f"git {argv[1]}", evidence)
+        commit = ["git", "-c", "user.name=Orbit QA", "-c", "user.email=qa@example.invalid",
+                  "commit", "-qm", "fixture"]
+        evidence = observe_local_command(run(commit, cwd=path, env=env))
         if evidence["exit_code"] != 0:
-            raise RuntimeError(f"fixture commit failed: {evidence}")
+            return results, fixture_halt(commit, "git commit", evidence)
 
     def checked(scenario, argv, cwd, assertions, validator, *, accept_nonzero=False):
         probe = scenario_sandbox_probe(scenario, temp, env, repo, sandbox_probes)
@@ -49,7 +58,7 @@ def run_builtins(repo: Path, orbit_bin: str, temp: Path, env: dict, candidate_id
         failure = None
         try:
             validator(evidence)
-        except (AssertionError, KeyError, OSError, TypeError, ValueError) as error:
+        except (AssertionError, AttributeError, KeyError, OSError, TypeError, ValueError) as error:
             failure = str(error)
         add_result(results, scenario, finalize_result(evidence, assertions, candidate_id, failure,
                                                        accept_nonzero=accept_nonzero))
@@ -58,6 +67,22 @@ def run_builtins(repo: Path, orbit_bin: str, temp: Path, env: dict, candidate_id
     def succeeds(evidence):
         if evidence["exit_code"] != 0:
             raise ValueError(f"command exited {evidence['exit_code']}")
+
+    def snapshot(path, scenario):
+        """Bytes of a file the candidate must already have written, or None.
+
+        A missing or unreadable file is a FAIL row for `scenario` that names it. A
+        negative control compares its later bytes against this snapshot, and no
+        bytes equal None, so that control fails too instead of passing."""
+        try:
+            return path.read_bytes()
+        except OSError as error:
+            evidence = {"command": [], "exit_code": None, "stdout": "", "stderr": "",
+                        "cleanup_verified": True}
+            failure = (f"expected candidate-written file is missing or unreadable: {path} "
+                       f"({error.strerror or error})")
+            add_result(results, scenario, finalize_result(evidence, [], candidate_id, failure))
+            return None
 
     initialized = checked("isolated-cli-lifecycle",
             [orbit_bin, "init", "--non-interactive", "--skip-host-prerequisites",
@@ -182,7 +207,7 @@ updated_at: 2026-01-01T00:00:00Z
             [orbit_bin, "--root", str(root), "--workspace", str(work), "config", "get",
              "workflow.base_branch", "--scope", "workspace", "--format", "json"], work,
             ["exact-setting-readback"], config_readback)
-    config_before_invalid = config_path.read_bytes()
+    config_before_invalid = snapshot(config_path, "config-transaction")
 
     def invalid_config_refused(evidence):
         refused(evidence)
@@ -229,8 +254,8 @@ updated_at: 2026-01-01T00:00:00Z
             [orbit_bin, "--root", str(root), "--workspace", str(work),
              "config", "show", "--scope", "global", "--format", "json"], work,
             ["rename-preserves-machine-id-and-reads-back"], renamed_identity)
-    identity_before_invalid = identity_path.read_bytes()
-    registry_before_invalid = registry_path.read_bytes()
+    identity_before_invalid = snapshot(identity_path, "machine-identity-transaction")
+    registry_before_invalid = snapshot(registry_path, "machine-identity-transaction")
 
     def invalid_identity_refused(evidence):
         refused(evidence)
@@ -367,7 +392,7 @@ updated_at: 2026-01-01T00:00:00Z
     migration_marker.write_text("99\n")
     newer_before = migration_marker.read_bytes()
     migration_identity_path = migration_root / "config.toml"
-    migration_identity_before = migration_identity_path.read_bytes()
+    migration_identity_before = snapshot(migration_identity_path, "migration-lifecycle")
 
     def newer_migration_refused(evidence):
         refused(evidence)
@@ -384,8 +409,11 @@ updated_at: 2026-01-01T00:00:00Z
 
     def auto_task_show(evidence):
         body = parse_json(evidence, "auto-task show")
-        if body.get("name") != "qa-full-sweep" or body.get("enabled") is not False:
-            raise ValueError("manual full sweep registration is missing or enabled")
+        if body.get("name") != "qa-full-sweep":
+            raise ValueError(f"manual full sweep registration name is {body.get('name')!r}, "
+                             f"expected 'qa-full-sweep'")
+        if body.get("enabled") is not False:
+            raise ValueError(f"manual full sweep registration enabled={body.get('enabled')!r}, expected False")
 
     checked("auto-task-registration-mint",
             [orbit_bin, "--root", str(root), "--workspace", str(work), "auto-task", "show",
@@ -580,10 +608,15 @@ spec:
             if not isinstance(body, dict) or body.get("jsonrpc") != "2.0":
                 raise ValueError("MCP response is not a JSON-RPC 2.0 envelope")
             response_id = body.get("id")
-            if (type(response_id) is not int or response_id not in range(1, 6)
-                    or response_id in responses
-                    or ("result" in body) == ("error" in body)):
-                raise ValueError("MCP response has an invalid/duplicate id or result/error envelope")
+            if type(response_id) is not int:
+                raise ValueError(f"MCP response id {response_id!r} is not an integer")
+            if response_id not in range(1, 6):
+                raise ValueError(f"MCP response id {response_id} is not one of the requested ids 1..5")
+            if response_id in responses:
+                raise ValueError(f"MCP response id {response_id} duplicates an earlier response")
+            if ("result" in body) == ("error" in body):
+                raise ValueError(f"MCP response {response_id} must carry exactly one of result/error: "
+                                 f"has_result={'result' in body}, has_error={'error' in body}")
             responses[response_id] = body
         if set(responses) != set(range(1, 6)):
             raise ValueError("MCP did not respond to every request")
@@ -637,12 +670,14 @@ spec:
 # group sweep and descendant settlement as every other command (run()). The
 # server inherits the command's output; the responses come back on one
 # marked line.
-_DASHBOARD_PROBE = r"""import json, subprocess, sys, time, urllib.request
+_DASHBOARD_PROBE = r"""import http.client, json, subprocess, sys, time, urllib.request
 orbit, root, port, ready_seconds = sys.argv[1:5]
 base = f"http://127.0.0.1:{port}"
 web = subprocess.Popen([orbit, "--root", root, "web", "serve", "--host", "127.0.0.1",
                         "--port", port, "--no-open"], stdin=subprocess.DEVNULL)
 answer = None
+last_error = None
+server_exit_status = None
 try:
     deadline = time.monotonic() + float(ready_seconds)
     while answer is None and web.poll() is None and time.monotonic() < deadline:
@@ -652,8 +687,10 @@ try:
             workspaces = json.loads(urllib.request.urlopen(base + "/api/workspaces", timeout=1).read())
             tasks = json.loads(urllib.request.urlopen(base + "/api/tasks", timeout=1).read())
             answer = {"health": health, "workspaces": workspaces, "tasks": tasks}
-        except (OSError, ValueError):
+        except (OSError, ValueError, http.client.HTTPException) as error:
+            last_error = f"{type(error).__name__}: {error}"
             time.sleep(.1)
+    server_exit_status = web.poll()
 finally:
     web.terminate()
     try:
@@ -662,6 +699,9 @@ finally:
         web.kill()
         web.wait(timeout=5)
 print("qa-dashboard-responses: " + json.dumps(answer), flush=True)
+if answer is None:
+    diagnostics = {"last_error": last_error, "server_exit_status": server_exit_status}
+    print("qa-dashboard-diagnostics: " + json.dumps(diagnostics), flush=True)
 raise SystemExit(0 if answer is not None else 1)
 """
 _DASHBOARD_READY_SECONDS = 20
@@ -725,7 +765,23 @@ def dashboard_api_boundary(orbit_bin, root, work, env, task_id, candidate_id, *,
                   if line.startswith("qa-dashboard-responses: ")]
         answer = json.loads(marked[-1].split(": ", 1)[1]) if marked else None
         if not isinstance(answer, dict):
-            raise ValueError("dashboard did not become ready")
+            diagnostics = None
+            diag_lines = [line for line in evidence["stdout"].splitlines()
+                          if line.startswith("qa-dashboard-diagnostics: ")]
+            if diag_lines:
+                try:
+                    parsed = json.loads(diag_lines[-1].split(": ", 1)[1])
+                    if (isinstance(parsed, dict) and "last_error" in parsed
+                            and "server_exit_status" in parsed):
+                        diagnostics = parsed
+                except (ValueError, json.JSONDecodeError):
+                    diagnostics = None
+            if diagnostics is None:
+                raise ValueError("dashboard probe did not report diagnostics "
+                                 "(it may have crashed, been killed, or never started the server)")
+            raise ValueError("dashboard request round never succeeded: "
+                             f"last request error={diagnostics.get('last_error')!r}, "
+                             f"server exit status={diagnostics.get('server_exit_status')!r}")
         check_dashboard_answer(answer, Path(work).resolve(), task_id, env.get("HOME"))
     except (ValueError, json.JSONDecodeError) as error:
         failure = str(error)

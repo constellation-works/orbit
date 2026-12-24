@@ -404,7 +404,7 @@ pub enum TaskDecision {
     /// A drain's resume of a completion the merge quota guard held, recorded
     /// on
     /// [`MERGE_QUOTA_RECOVERY_EVENT`](crate::workflow::MERGE_QUOTA_RECOVERY_EVENT).
-    /// Read it through [`MergeQuotaRecoveryRecord::from_history_entry`], which
+    /// Read it through [`MergeQuotaRecoveryRecord::from_ledger_entry`], which
     /// decodes legacy notes only when no decision is recorded.
     MergeQuotaRecovery(MergeQuotaRecoveryRecord),
     /// An auto-fix a drain or the dashboard started outside the delivery run,
@@ -419,7 +419,21 @@ pub enum TaskDecision {
     /// Read it through [`PrAutoFixAttempt::from_entry`], which decodes legacy
     /// notes only when no decision is recorded.
     PrAutoFixAdmitted(PrAutoFixAttempt),
+    /// A pull request merged by Orbit's delivery completion path, recorded on
+    /// the status transition into `done`.
+    PullRequestDelivered(PullRequestDeliveryEvidence),
 }
+}
+
+/// Verified pull request delivery recorded on a `done` transition by Orbit's
+/// delivery completion path.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PullRequestDeliveryEvidence {
+    /// Pull request number that landed the task.
+    pub pr_number: u64,
+    /// Commit created by the merge, when reported by the forge.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub merge_commit: String,
 }
 
 impl Serialize for TaskDecision {

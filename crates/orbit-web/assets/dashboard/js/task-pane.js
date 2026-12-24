@@ -7,7 +7,7 @@ import * as taskShared from './task-shared.js';
 import { closeTaskPane, filterTasks, focusTaskRow, openTaskPage, revealTaskRow, selectTask, stopRowInteraction } from './task-nav.js';
 import { taskDetailState, taskDrainSignature, taskDrainState } from './task-data.js';
 import { buildTaskDetail, buildTaskDetailPlaceholder, detailFeedbackSignature, refreshTaskHold } from './task-detail.js';
-import { buildHostPill, buildWorkspaceRow, sizeCrewSelect, workspaceRowShown } from './task-lifecycle.js';
+import { buildHostPill, buildWorkspaceRow, refreshDeliverySummary, sizeCrewSelect, workspaceRowShown } from './task-lifecycle.js';
 import { buildRiskChip, riskinessSignature } from './task-riskiness.js';
 import { buildCrewUpdateControl, buildStatusUpdateControl } from './task-status-controls.js';
 import { fixPrSignature, fixPrState, pilotSignature, recoverySignature, refreshAgentRefusals, refreshFixPrControls, taskPullRequestNumber, triageSignature } from './task-agent-actions.js';
@@ -57,6 +57,8 @@ function refreshDraftDetails(wrap, task, context, readinessTask = task) {
   }
   const current = wrap.querySelector(".readiness-list");
   const drain = taskDrainState(task, context);
+  // A Readiness row kept without a drain read keeps the summary's words too.
+  if (drain || !current) refreshDeliverySummary(wrap, readinessTask, drain);
   if (!current) return;
   if (!drain) return;
   const signature = taskDrainSignature(drain);
@@ -111,7 +113,7 @@ function refreshDraftWorkspaceRow(wrap, task) {
   if (!workspaceRowShown(task)) {
     if (current) current.remove();
   } else if (!current) {
-    card.insertBefore(buildWorkspaceRow(task), card.firstChild);
+    card.insertBefore(buildWorkspaceRow(task), card.querySelector(":scope > .task-delivery-row"));
   }
 }
 

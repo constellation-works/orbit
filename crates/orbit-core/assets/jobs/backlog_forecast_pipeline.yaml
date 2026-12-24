@@ -1,0 +1,25 @@
+# The owner clock's hourly backlog forecast, in a run of its own.
+#
+# Trigger
+# - The owner's clock tick submits one run of this job for a workspace with
+#   open work and, in the past hour, no stored forecast and no submitted run,
+#   so a failing forecast is retried hourly. A pass submits at most one run and
+#   none while one is live on the host, because a forecast is heavy and the
+#   tick holds the host's sweep lock. Followers and claimed workers never
+#   submit.
+#
+# Step
+# - `record` computes the forecast and stores it. The store keeps at most one
+#   per workspace per hour.
+
+schemaVersion: 2
+kind: Job
+metadata:
+  name: backlog_forecast_pipeline
+spec:
+  state: enabled
+  kind: workflow
+  max_active_runs: 1
+  steps:
+    - id: record
+      target: activity:record_backlog_forecast

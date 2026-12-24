@@ -16,6 +16,12 @@ use crate::store::{Snapshot, Tx};
 const COLUMNS: &str = "execution_id, plugin_name, check_name, message, claim_json, \
      first_seen_at, last_seen_at, refused_loads, ended_at";
 
+/// The SQL condition, on an `audit_events` row, that keeps it from pruning:
+/// the plugin load refusal it began still stands (`ended_at IS NULL`).
+pub(crate) const HELD_BY_STANDING_REFUSAL: &str = "EXISTS (SELECT 1 \
+     FROM plugin_load_refusals AS held \
+     WHERE held.execution_id = audit_events.execution_id AND held.ended_at IS NULL)";
+
 /// Concrete plugin-refusal repository scoped to a [`Snapshot`] (read-only) or
 /// a [`Tx`] (read-write).
 pub struct PluginLoadRefusalRepository<'a, Access> {
@@ -143,9 +149,23 @@ impl<'a, 'tx> PluginLoadRefusalRepository<'a, Tx<'tx>> {
     }
 }
 
+/// Whether `plugin_load_refusals` exists in this store (migration v122).
+pub(crate) fn table_exists(conn: &Connection) -> Result<bool, OrbitError> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master \
+         WHERE type = 'table' AND name = 'plugin_load_refusals')",
+        [],
+        |row| row.get(0),
+    )
+    .map_err(sqlite_store_error)
+}
+
 /// Delete refusals that ended before `cutoff`, as an audit prune drops the
 /// rows they began with. A standing refusal stays, however old.
 pub(crate) fn delete_ended_before(conn: &Connection, cutoff: &str) -> Result<(), OrbitError> {
+    if !table_exists(conn)? {
+        return Ok(());
+    }
     conn.execute(
         "DELETE FROM plugin_load_refusals WHERE ended_at < ?1",
         params![cutoff],

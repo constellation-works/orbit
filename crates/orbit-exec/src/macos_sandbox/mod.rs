@@ -46,8 +46,9 @@ pub use probe::{
 };
 pub use provider_dirs::claude_state_dir_from_env;
 pub use spawn::{
-    MacosSandboxSpawnRequest, sandbox_exec_available, sandbox_exec_path,
-    sandbox_exec_program_for_audit, sandbox_exec_unavailable_message, spawn_under_macos_sandbox,
+    MacosSandboxSpawnRequest, launch_under_macos_sandbox, sandbox_exec_available,
+    sandbox_exec_path, sandbox_exec_program_for_audit, sandbox_exec_unavailable_message,
+    spawn_under_macos_sandbox,
 };
 
 #[cfg(feature = "test-support")]

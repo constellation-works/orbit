@@ -5,7 +5,11 @@
 //! given another policy between that read and the merge request, and
 //! GitHub's merge conditions only the head sha. Immediately before the merge
 //! request, the base name, its tip and its policy are read again; any change,
-//! or any of them unread, refuses the merge.
+//! or any of them unread, refuses the merge. [`MergeBaseRefusal`] keeps a
+//! same-base, same-policy tip advance and an unread failure apart from other
+//! stale changes: completion's poll loop can re-read an advanced tip within
+//! its attempt ceiling and deadline, while owner landing retries only a failed
+//! read and keeps every change stale.
 
 use orbit_common::OrbitError;
 use orbit_types::workflow::DeliveryRefusal;
@@ -29,9 +33,63 @@ impl MergeBaseEvidence {
     pub(super) fn new(base: &str, tip: Option<&str>, document: &Value) -> Self {
         Self {
             base: base.to_string(),
-            tip: tip.map(ToOwned::to_owned),
+            tip: tip
+                .map(str::trim)
+                .filter(|tip| !tip.is_empty())
+                .map(ToOwned::to_owned),
             policy: policy_of(document),
         }
+    }
+}
+
+/// Why [`confirm_merge_base`] refused a merge. It converts to the
+/// `delivery_evidence_stale` [`OrbitError`] either way; a caller that can
+/// retry a failed read takes [`Self::Unread`] apart first, and one that can
+/// re-judge a same-base, same-policy tip advance takes [`Self::TipAdvanced`]
+/// apart first.
+#[derive(Debug)]
+pub(in crate::executor::automation::vcs) enum MergeBaseRefusal {
+    /// The base was retargeted or its policy changed, or the landing verdict
+    /// or reread left no base tip to compare.
+    Stale(OrbitError),
+    /// The base kept its name and required-check policy, and only its tip
+    /// advanced since the landing verdict was read.
+    TipAdvanced {
+        /// What changed, naming the pull request, base and both tips.
+        detail: String,
+        /// The unchanged base branch name.
+        base: String,
+        /// The base tip the landing verdict judged.
+        from: String,
+        /// The newer base tip observed before the merge request.
+        to: String,
+    },
+    /// The base, its tip or its policy could not be read again.
+    Unread {
+        /// What could not be read, naming the pull request and `error`.
+        detail: String,
+        /// The failed read, carrying the provider boundary's classification.
+        error: Box<OrbitError>,
+    },
+}
+
+impl From<MergeBaseRefusal> for OrbitError {
+    fn from(refusal: MergeBaseRefusal) -> Self {
+        match refusal {
+            MergeBaseRefusal::Stale(stale) => stale,
+            MergeBaseRefusal::TipAdvanced { detail, .. }
+            | MergeBaseRefusal::Unread { detail, .. } => stale_evidence(&detail),
+        }
+    }
+}
+
+fn stale_evidence(detail: &str) -> OrbitError {
+    OrbitError::DeliveryRefused {
+        cause: None,
+        refusal: DeliveryRefusal::EvidenceStale,
+        message: format!(
+            "delivery_evidence_stale: {detail}; no merge was sent, so the task stays in review"
+        ),
     }
 }
 
@@ -52,14 +110,12 @@ pub(in crate::executor::automation::vcs) fn confirm_merge_base(
     pr: &str,
     evidence: Option<&MergeBaseEvidence>,
     deadline_ms: Option<u64>,
-) -> Result<(), OrbitError> {
-    let refuse = |why: String| OrbitError::DeliveryRefused {
-        cause: None,
-        refusal: DeliveryRefusal::EvidenceStale,
-        message: format!(
-            "delivery_evidence_stale: pull request #{pr} {why}; no merge was sent, so the task \
-             stays in review"
-        ),
+) -> Result<(), MergeBaseRefusal> {
+    let refuse =
+        |why: String| MergeBaseRefusal::Stale(stale_evidence(&format!("pull request #{pr} {why}")));
+    let unread = |what: &str, error: OrbitError| MergeBaseRefusal::Unread {
+        detail: format!("pull request #{pr} {what} could not be read again ({error})"),
+        error: Box::new(error),
     };
     let Some(evidence) = evidence else {
         return Err(refuse(
@@ -79,7 +135,7 @@ pub(in crate::executor::automation::vcs) fn confirm_merge_base(
     let current = view
         .required_checks(input.clone())
         .and_then(|answer| RequiredChecks::from_response(&answer))
-        .map_err(|error| refuse(format!("base could not be read again ({error})")))?;
+        .map_err(|error| unread("base", error))?;
     let base = current.reported_base.as_deref().unwrap_or("<none>");
     if base != evidence.base {
         return Err(refuse(format!(
@@ -87,22 +143,37 @@ pub(in crate::executor::automation::vcs) fn confirm_merge_base(
             evidence.base
         )));
     }
-    let now = current.base_sha.as_deref().unwrap_or("<none>");
-    if now != tip {
+    let Some(now) = current
+        .base_sha
+        .as_deref()
+        .map(str::trim)
+        .filter(|sha| !sha.is_empty())
+    else {
         return Err(refuse(format!(
-            "base '{base}' moved from {tip} to {now} after its landing evidence was read"
+            "did not report the tip of base '{base}' when rechecking its landing evidence"
         )));
-    }
+    };
     input["policy_rest_only"] = json!(true);
     input["base_branch"] = json!(evidence.base);
     input[operations::FINAL_PASS_FIELD] = json!(true);
     let policy = view
         .required_checks(input)
-        .map_err(|error| refuse(format!("base policy could not be read again ({error})")))?;
+        .map_err(|error| unread("base policy", error))?;
     if policy_of(&policy) != evidence.policy {
         return Err(refuse(format!(
             "base '{base}' changed its required-check policy after its landing evidence was read"
         )));
+    }
+    if now != tip {
+        return Err(MergeBaseRefusal::TipAdvanced {
+            detail: format!(
+                "pull request #{pr} base '{base}' moved from {tip} to {now} after its landing \
+                 evidence was read"
+            ),
+            base: base.to_string(),
+            from: tip.to_string(),
+            to: now.to_string(),
+        });
     }
     Ok(())
 }

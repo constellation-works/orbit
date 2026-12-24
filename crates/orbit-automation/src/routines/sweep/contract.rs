@@ -8,6 +8,7 @@ use std::time::Instant;
 use crate::condition::GuardVerdict;
 use crate::routines::breaker::ObservedFire;
 use crate::routines::loader::{LoadedRoutine, RoutineLoadError};
+use crate::routines::sweep::PassTiming;
 
 /// Core-supplied owner facts, independent of persisted run status.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -177,6 +178,9 @@ pub struct RoutineSweepReport {
     /// Members of the batch a state routine would admit, is admitting, or has
     /// in flight, each with why it is there [ORB-12746]. Empty otherwise.
     pub batch: Vec<orbit_types::workflow::automation::members::BatchMember>,
+    /// Wall time this pass spent evaluating and firing the routine; zero for
+    /// a row the pass reports without evaluating it.
+    pub elapsed_ms: u64,
 }
 
 /// Per-auto-task outcome included in the host tick report.
@@ -240,4 +244,6 @@ pub struct SweepOutcome {
     pub no_workspace_loaded: Option<String>,
     /// Tasks settled from merged delivery PRs on this pass (owner only).
     pub external_merge_settlements: Vec<ExternalMergeSweepReport>,
+    /// Where the pass spent its time. A pass sets it as it ends.
+    pub timing: Option<PassTiming>,
 }

@@ -28,9 +28,11 @@ use crate::executor::automation::vcs::delivery::complete::mutation::{
     request_merge, resolved_capabilities,
 };
 use crate::executor::automation::vcs::delivery::complete::reviewed::merge_condition_sha;
-use crate::executor::automation::vcs::delivery::gate::confirm_merge_base;
+use crate::executor::automation::vcs::delivery::gate::{MergeBaseRefusal, confirm_merge_base};
 use crate::executor::automation::vcs::delivery::merge::PermittedMerge;
-use crate::executor::automation::vcs::operations::BASE_MODIFIED_MERGE_ATTEMPTS;
+use crate::executor::automation::vcs::operations::{
+    BASE_MODIFIED_MERGE_ATTEMPTS, BASE_TIP_ADVANCE_REREAD_ATTEMPTS,
+};
 use crate::executor::automation::vcs::pr::answer::{PullRequestStatus, ReviewedMergeOutcome};
 use crate::executor::automation::vcs::pr::merge_state::PrMergeBlock;
 use crate::executor::automation::vcs::pr::{PrMergeState, StatusQuery, classify_pr_state};
@@ -474,17 +476,30 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
         .map(ToOwned::to_owned);
         // The verdict judged the head against one base, tip and policy.
         // Confirm all three are unchanged immediately before the merge: the
-        // merge conditions only the head sha. A retarget, advance or policy
+        // merge conditions only the head sha. When only the base tip advanced
+        // (same base name and policy), re-read the verdict against the new
+        // tip within the attempt ceiling and completion deadline instead of
+        // sending a merge on stale evidence. A retarget, advance or policy
         // change in the seconds between this read and the merge request
         // below is not detected; GitHub offers no base condition to close
         // that window, so it is accepted.
-        confirm_merge_base(
+        if let Err(refusal) = confirm_merge_base(
             &scope.observation.pull_requests,
             scope.workspace(),
             pr_number,
             self.checks.unreported.merge_base(),
             self.budget.observation_budget(),
-        )?;
+        ) {
+            return match refusal {
+                MergeBaseRefusal::TipAdvanced {
+                    detail,
+                    base,
+                    from,
+                    to,
+                } => self.note_base_tip_advanced(&detail, &base, &from, &to),
+                other => Err(other.into()),
+            };
+        }
         let requested = request_merge(scope, capabilities.strategy, false, condition.as_deref())
             .map_err(|error| {
                 merge_request_failure(
@@ -524,6 +539,71 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
                 self.note_base_modified(condition.as_deref(), &diagnostic)
             }
         }
+    }
+
+    /// Count a pre-merge base-tip advance (same base name and policy) before
+    /// any merge is sent: hold as `delivery_evidence_stale` at the attempt
+    /// ceiling or once the completion deadline leaves no poll to re-read
+    /// against the new tip; otherwise wait one poll and re-read the pull
+    /// request and its required checks afresh.
+    fn note_base_tip_advanced(
+        &mut self,
+        detail: &str,
+        base: &str,
+        from: &str,
+        to: &str,
+    ) -> Result<DispatchFlow, OrbitError> {
+        let pr_number = self.scope.pr_number;
+        self.merge.base_tip_advances += 1;
+        let advances = self.merge.base_tip_advances;
+        let hold = |exhaustion: String| OrbitError::DeliveryRefused {
+            cause: None,
+            refusal: DeliveryRefusal::EvidenceStale,
+            message: format!(
+                "delivery_evidence_stale: {detail} ({exhaustion}); no merge was sent, so the \
+                 task stays in review. Next step: let an --auto-fix drain pass (or dashboard \
+                 Fix PR) hand the task back to completion once the base settles, or start a new \
+                 delivery attempt"
+            ),
+        };
+        if advances >= BASE_TIP_ADVANCE_REREAD_ATTEMPTS {
+            return Err(hold(format!(
+                "attempt {advances} of {BASE_TIP_ADVANCE_REREAD_ATTEMPTS}; reread attempt ceiling \
+                 reached"
+            )));
+        }
+        self.budget.catch_up()?;
+        if self.budget.exhausted() || self.budget.last_poll() {
+            return Err(hold(format!(
+                "attempt {advances} of {BASE_TIP_ADVANCE_REREAD_ATTEMPTS}; completion deadline \
+                 reached after {}s of {}s budget",
+                self.budget.waited_seconds, self.budget.max_wait_seconds
+            )));
+        }
+        tracing::warn!(
+            pr_number,
+            base,
+            from,
+            to,
+            attempt = advances,
+            ceiling = BASE_TIP_ADVANCE_REREAD_ATTEMPTS,
+            "pr_complete: base tip advanced before merge; waiting one poll to re-read the pull \
+             request and required checks against the new tip"
+        );
+        // The base moved, so clear cached merge capabilities and base/check
+        // evidence so the next poll judges the new tip from fresh reads.
+        self.merge.capabilities = None;
+        self.checks.unreported.invalidate_base_evidence();
+        self.budget.sleep_poll();
+        self.budget.catch_up()?;
+        if self.budget.exhausted() {
+            return Err(hold(format!(
+                "attempt {advances} of {BASE_TIP_ADVANCE_REREAD_ATTEMPTS}; completion deadline \
+                 reached after {}s of {}s budget",
+                self.budget.waited_seconds, self.budget.max_wait_seconds
+            )));
+        }
+        Ok(DispatchFlow::ContinuePoll)
     }
 
     /// [ORB-14205] Count a merge refused because the base moved, failing at

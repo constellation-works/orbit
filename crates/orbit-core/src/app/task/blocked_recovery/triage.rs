@@ -4,9 +4,10 @@
 //! it can mechanically and otherwise opens one decision request on the task
 //! (see `final_recovery`). The retired blocked-task triage left
 //! [`BLOCKED_TASK_TRIAGED_EVENT`] markers and `block_triage` requests
-//! whose options live in a proposal comment. [`LegacyBlockedTriageRecord`] is
-//! the only reader of a marker's outcome, disposition, actor and run; the
-//! proposal's replacement text stays with the decision channel.
+//! whose options live in a proposal comment. Nothing reads the change from
+//! that comment, so such a request can only be dismissed.
+//! [`LegacyBlockedTriageRecord`] is the only reader of a marker's outcome,
+//! disposition, actor and run.
 //! `triage_candidacy` stays as the one rule the auto-task
 //! `skip_unless_blocked_candidates` precondition reads: a block episode
 //! qualifies while final recovery's escalation, or the backstop's silence,
@@ -111,34 +112,6 @@ pub struct BlockedTriageView {
     pub task: Task,
     /// Its current episode's candidacy.
     pub candidacy: TriageCandidacy,
-}
-
-/// The task field a retired triage proposal's option rewrote, as its comment
-/// spelled it. Answering a `block_triage` request raised before options
-/// carried their own payload still reads it back.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TriageTarget {
-    /// The whole acceptance-criteria list, one criterion per line.
-    AcceptanceCriteria,
-    /// The whole description.
-    Description,
-}
-
-impl TriageTarget {
-    /// The spelling a proposal carried and its comment recorded.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::AcceptanceCriteria => "acceptance_criteria",
-            Self::Description => "description",
-        }
-    }
-
-    /// The target `value` spells, if any.
-    pub fn parse(value: &str) -> Option<Self> {
-        [Self::AcceptanceCriteria, Self::Description]
-            .into_iter()
-            .find(|target| target.as_str() == value)
-    }
 }
 
 /// What a retired blocked-task triage marker recorded as its outcome.

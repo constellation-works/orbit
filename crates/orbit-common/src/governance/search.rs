@@ -3,7 +3,7 @@
 use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
 
 use crate::governance::operation::{
-    CliArgKind, CliHelp, Effect, EnumValue, NounSpec, OperationSpec, ParamType, RetiredField,
+    CliArgKind, CliHelp, Effect, EnumValue, NounSpec, OperationSpec, ParamType,
     ToolOnlyRegistration, UnknownFields, aliased, both, defaulted, operation_registry,
     preserve_empty,
 };
@@ -160,60 +160,7 @@ const QUERY: OperationSpec<SearchVerb> = OperationSpec {
         ),
     ]],
     at_least_one_of: &[],
-    retired_fields: &[
-        RetiredField::verbatim(
-            "related",
-            "unknown parameter `related`; search supports lexical queries only",
-        ),
-        RetiredField::verbatim(
-            "path",
-            "unknown parameter `path`; search supports lexical queries only",
-        ),
-        RetiredField::verbatim(
-            "hybrid",
-            "unknown parameter `hybrid`; search supports lexical queries only",
-        ),
-        RetiredField::verbatim(
-            "semantic",
-            "unknown parameter `semantic`; search supports lexical queries only",
-        ),
-        RetiredField::verbatim(
-            "id",
-            "unknown parameter `id`; search supports lexical queries only",
-        ),
-        RetiredField::verbatim(
-            "task_id",
-            "unknown parameter `task_id`; search supports lexical queries only",
-        ),
-        RetiredField::verbatim(
-            "taskId",
-            "unknown parameter `taskId`; search supports lexical queries only",
-        ),
-        RetiredField::verbatim(
-            "field",
-            "unknown parameter `field`; search supports lexical queries only",
-        ),
-        RetiredField::verbatim(
-            "embedding_model",
-            "unknown parameter `embedding_model`; search supports lexical queries only",
-        ),
-        RetiredField::verbatim(
-            "embeddingModel",
-            "unknown parameter `embeddingModel`; search supports lexical queries only",
-        ),
-        RetiredField::verbatim(
-            "embedding-model",
-            "unknown parameter `embedding-model`; search supports lexical queries only",
-        ),
-        RetiredField::verbatim(
-            "semantic_model",
-            "unknown parameter `semantic_model`; search supports lexical queries only",
-        ),
-        RetiredField::verbatim(
-            "semanticModel",
-            "unknown parameter `semanticModel`; search supports lexical queries only",
-        ),
-    ],
+    retired_fields: &[],
     unknown_fields: UnknownFields::Refuse,
     additional_properties: false,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),

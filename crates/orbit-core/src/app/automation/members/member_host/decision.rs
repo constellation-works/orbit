@@ -242,6 +242,7 @@ impl Host<'_> {
 
         // Drain legacy task-keyed records (key != fingerprint) not currently
         // owned by an in-flight attempt.
+        // compat-until: 2027-01-16 (4bffe0a501, ORB-38274)
         let legacy_assessed_keys: Vec<String> = members
             .assessed
             .iter()

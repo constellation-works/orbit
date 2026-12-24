@@ -567,7 +567,7 @@ impl_test_host! {
 
         fn admit_pr_auto_fix(&self, request: &PrAutoFixRequest) -> Res<PrAutoFixAdmission> {
             let history = self.history(TASK_ID);
-            let attempts = pr_auto_fix_attempts(&history, &request.pr_number);
+            let attempts = pr_auto_fix_attempts(&history, &request.pr_number).unwrap();
             let source_repairs = orbit_types::workflow::source_repair_reservations(&history)
                 .unwrap()
                 .iter()

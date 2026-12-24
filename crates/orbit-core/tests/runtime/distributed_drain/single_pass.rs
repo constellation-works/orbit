@@ -151,15 +151,17 @@ fn run_single_pass_drain(
     for_seconds: Option<u64>,
 ) -> String {
     let root = pair._root.path().to_path_buf();
-    // The drain executes here. Its substitute child test waits until
-    // the drain has run; leaf substitutes exit at once.
-    // The drain is told apart by its own marker, not by when its worker first
-    // checks: a drain worker that starts after `leaves-exit` exists must still
-    // wait, or the supervisor interrupts the drain before it runs here.
-    crate::worker_fixture::install(&root, "drain");
     // The job and its activities as `orbit init` deploys them.
     install_pull_job_assets(pair);
     let (follower, selector) = bound_follower(pair);
+    // The drain executes here. Its owned substitute waits until the drain has
+    // run; leaf substitutes exit at once. The guard releases and reaps every
+    // substitute before the pair's root is removed, on success and on unwind.
+    let mut owned = crate::worker_fixture::install_owned_drain_workers(
+        &root,
+        follower.base().paths().repo_root.clone(),
+    );
+    owned.retain_workspace(pair._root.clone());
     let submitted = orbit_core::unit::distributed::submit_workspace_pull_run(
         &follower,
         orbit_core::unit::distributed::WorkspacePullRequest {
@@ -200,6 +202,7 @@ fn run_single_pass_drain(
     std::fs::write(root.join("leaves-exit"), "").unwrap();
     let executed = orbit_core::app::run::execute_pipeline_run_worker(&follower, &run_id);
     std::fs::write(root.join(format!("started-{run_id}")), "").unwrap();
+    owned.release_and_wait(std::slice::from_ref(&run_id));
     executed.expect("the drain runs to its end");
     let state = orbit_core::app::run::read_run_state(pair.follower.stored(), &run_id)
         .unwrap()
@@ -500,9 +503,13 @@ fn a_legacy_zero_window_checkpoint_resumed_through_the_job_api_cannot_claim() {
     // No worker runs either drain; the test drives their state itself. Each
     // substitute stays alive until released, so the supervisor never
     // interrupts a pending run under the writes below.
-    let release = pair._root.path().join("release");
-    crate::worker_fixture::install(&release, "created");
     let (follower, selector) = bound_follower(&pair);
+    let release = pair._root.path().join("release");
+    let mut owned = crate::worker_fixture::install_owned_workers(
+        &release,
+        follower.base().paths().repo_root.clone(),
+    );
+    owned.retain_workspace(pair._root.clone());
     let source = orbit_core::unit::distributed::submit_workspace_pull_run(
         &follower,
         orbit_core::unit::distributed::WorkspacePullRequest {
@@ -648,7 +655,7 @@ fn a_legacy_zero_window_checkpoint_resumed_through_the_job_api_cannot_claim() {
             .is_none(),
         "a replay cannot mint a new marker"
     );
-    std::fs::write(&release, "").unwrap();
+    owned.release_and_wait(&[source, resumed]);
 }
 
 // Related boundary scenarios share the isolated table fixture.

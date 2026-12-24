@@ -20,6 +20,18 @@ pub(in crate::app::codebase) const LARGE_FOOTPRINT_CAP: usize = 12;
 pub(in crate::app::codebase) const PATH_RANKINGS: [&str; 4] =
     ["regressions", "footprint_misses", "blocked", "rejected"];
 
+/// Coverage reason: the record names no path to count under.
+pub(in crate::app::codebase) const NO_PATH: &str = "no_path";
+
+/// Coverage reason: the group reaches support but falls past the row limit.
+pub(in crate::app::codebase) const ROW_LIMIT_CUT: &str = "row_limit";
+
+/// Coverage reason: the group falls below the minimum support.
+pub(in crate::app::codebase) const BELOW_SUPPORT: &str = "below_support";
+
+/// Coverage reason: nothing the ranking counts happened in the group.
+const NOTHING_TO_RANK: &str = "nothing_to_rank";
+
 /// How footprint paths are grouped before counting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::app::codebase) enum Rollup {
@@ -99,6 +111,26 @@ impl Params {
 pub(in crate::app::codebase) struct Tally {
     pub(in crate::app::codebase) numerator: usize,
     pub(in crate::app::codebase) denominator: usize,
+}
+
+/// The coverage of a ranking that found `groups` overlapping groups, ranked
+/// `ranked` of them and lists the first [`ROW_LIMIT`]. The caller adds the
+/// records it excluded.
+pub(super) fn ranking_coverage(
+    unit: &str,
+    counted: usize,
+    groups: usize,
+    ranked: usize,
+    below_support: usize,
+) -> FigureCoverage {
+    FigureCoverage::new(unit, counted as u64, groups as u64)
+        .overlapping()
+        .omitting(ROW_LIMIT_CUT, ranked.saturating_sub(ROW_LIMIT) as u64)
+        .omitting(BELOW_SUPPORT, below_support as u64)
+        .omitting(
+            NOTHING_TO_RANK,
+            groups.saturating_sub(ranked + below_support) as u64,
+        )
 }
 
 pub(super) fn rate(numerator: usize, denominator: usize) -> f64 {

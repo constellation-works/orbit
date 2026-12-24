@@ -1,7 +1,7 @@
 //! The host store as the ledger of task bundle writes: it hands each write
 //! its generation and, inside a reserved call, its prepared step, and keeps
 //! the receipt that settles the step (see
-//! `driver/file/task_bundle/bundle_io/commit.rs`).
+//! `driver/file/task_bundle/bundle_io/commit/mod.rs`).
 //!
 //! Both are audit bookkeeping, written under a paused step frame, so they
 //! are never recorded as a store commit of the call around them.

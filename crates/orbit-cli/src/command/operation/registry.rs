@@ -1,6 +1,10 @@
 use orbit_common::Env;
 
+use super::plugin::plugin_operation;
+use super::run::run_operation;
 use super::spec::*;
+use super::task::task_command_operation;
+use super::workspace::workspace_operation;
 use crate::command::{Commands, ExecuteCore};
 
 impl Commands {
@@ -43,107 +47,7 @@ impl Commands {
                 dispatch_init,
             )
             .beside_run_broker(BesideRunBroker::RefusedOnHost),
-            Commands::Workspace(command) => {
-                use crate::command::workspace::WorkspacePublicationSubcommand;
-                use crate::command::workspace::WorkspaceSourceRemoteSubcommand;
-                use crate::command::workspace::WorkspaceSubcommand;
-                // `app::workspace::exec` authorizes the governed `remove` and confirmed
-                // `teardown`, so no governed operation is declared here.
-                let (subcommand, runtime_need) = match &command.command {
-                    WorkspaceSubcommand::Init(_) => ("init", RuntimeNeed::Forbidden),
-                    WorkspaceSubcommand::Sync(_) => ("sync", RuntimeNeed::Forbidden),
-                    WorkspaceSubcommand::Rebind(_) => ("rebind", RuntimeNeed::Forbidden),
-                    WorkspaceSubcommand::List(_) => ("list", RuntimeNeed::HostReadOnly),
-                    WorkspaceSubcommand::Show(_) => ("show", RuntimeNeed::HostReadOnly),
-                    // The readiness report changes no durable state (STD-01
-                    // §R31): it opens the write-free runtime, as bare `orbit
-                    // doctor` does, and writes no invocation audit row.
-                    WorkspaceSubcommand::Readiness(_) => {
-                        return CommandOperation::new(
-                            RuntimeNeed::Inspection,
-                            None,
-                            None,
-                            dispatch_workspace,
-                        )
-                        .beside_run_broker(BesideRunBroker::Reads);
-                    }
-                    WorkspaceSubcommand::SourceRemote(command) => match &command.command {
-                        WorkspaceSourceRemoteSubcommand::Show(_) => {
-                            ("source-remote-show", RuntimeNeed::Report)
-                        }
-                        WorkspaceSourceRemoteSubcommand::Rebind(_) => {
-                            ("source-remote-rebind", RuntimeNeed::Required)
-                        }
-                    },
-                    WorkspaceSubcommand::ShipMode(_) => ("ship-mode", RuntimeNeed::Required),
-                    WorkspaceSubcommand::Role(_) => ("role", RuntimeNeed::Required),
-                    WorkspaceSubcommand::Publication(command) => match &command.command {
-                        WorkspacePublicationSubcommand::Bind(_) => {
-                            ("publication-bind", RuntimeNeed::Required)
-                        }
-                        WorkspacePublicationSubcommand::Show(_) => {
-                            ("publication-show", RuntimeNeed::Report)
-                        }
-                        WorkspacePublicationSubcommand::Rebind(_) => {
-                            ("publication-rebind", RuntimeNeed::Required)
-                        }
-                        WorkspacePublicationSubcommand::Remove(_) => {
-                            ("publication-remove", RuntimeNeed::Required)
-                        }
-                    },
-                    WorkspaceSubcommand::Remove(_) => ("remove", RuntimeNeed::Required),
-                    WorkspaceSubcommand::Rename(args) => (
-                        "rename",
-                        RuntimeNeed::SelectedWorkspace {
-                            selector: args.workspace.clone(),
-                        },
-                    ),
-                    WorkspaceSubcommand::Teardown(_) => ("teardown", RuntimeNeed::Required),
-                };
-                let mut operation = CommandOperation::new(
-                    runtime_need,
-                    Some(admin_meta(
-                        "workspace",
-                        Some(subcommand),
-                        Some("workspace"),
-                        None,
-                    )),
-                    None,
-                    dispatch_workspace,
-                );
-                operation.workspace_rebind =
-                    matches!(&command.command, WorkspaceSubcommand::Rebind(_));
-                operation.beside_run_broker = match &command.command {
-                    WorkspaceSubcommand::List(_)
-                    | WorkspaceSubcommand::Show(_)
-                    | WorkspaceSubcommand::Readiness(_) => BesideRunBroker::Reads,
-                    WorkspaceSubcommand::SourceRemote(command) => match &command.command {
-                        WorkspaceSourceRemoteSubcommand::Show(_) => BesideRunBroker::Reads,
-                        WorkspaceSourceRemoteSubcommand::Rebind(_) => {
-                            BesideRunBroker::Refused { tool: None }
-                        }
-                    },
-                    WorkspaceSubcommand::Publication(command) => match &command.command {
-                        WorkspacePublicationSubcommand::Show(_) => BesideRunBroker::Reads,
-                        WorkspacePublicationSubcommand::Bind(_)
-                        | WorkspacePublicationSubcommand::Rebind(_)
-                        | WorkspacePublicationSubcommand::Remove(_) => {
-                            BesideRunBroker::Refused { tool: None }
-                        }
-                    },
-                    // Each writes a checkout's `.orbit` or the host registry,
-                    // whatever root it names.
-                    WorkspaceSubcommand::Init(_)
-                    | WorkspaceSubcommand::Sync(_)
-                    | WorkspaceSubcommand::Rebind(_) => BesideRunBroker::RefusedOnHost,
-                    WorkspaceSubcommand::ShipMode(_)
-                    | WorkspaceSubcommand::Role(_)
-                    | WorkspaceSubcommand::Remove(_)
-                    | WorkspaceSubcommand::Rename(_)
-                    | WorkspaceSubcommand::Teardown(_) => BesideRunBroker::Refused { tool: None },
-                };
-                operation
-            }
+            Commands::Workspace(command) => workspace_operation(command),
             Commands::Config(command) => {
                 use crate::command::config::ConfigSubcommand;
                 let (subcommand, runtime_need) = match &command.command {
@@ -257,124 +161,7 @@ impl Commands {
                 operation.skip_generation_pin = true;
                 operation.beside_run_broker(BesideRunBroker::Reads)
             }
-            Commands::Run(command) => {
-                use crate::command::run::RunSubcommand;
-                let (subcommand, target_type, target_id, runtime_need) = match &command.command {
-                    RunSubcommand::Auto(_) => (
-                        "auto",
-                        Some("workflow"),
-                        Some("auto"),
-                        RuntimeNeed::Required,
-                    ),
-                    RunSubcommand::Ship(_) => (
-                        "ship",
-                        Some("workflow"),
-                        Some("ship"),
-                        RuntimeNeed::Required,
-                    ),
-                    RunSubcommand::TaskPilot(_) => (
-                        "task-pilot",
-                        Some("workflow"),
-                        Some("task-pilot"),
-                        RuntimeNeed::Required,
-                    ),
-                    RunSubcommand::Readiness(_) => (
-                        "readiness",
-                        Some("workspace"),
-                        Some("auto_readiness"),
-                        RuntimeNeed::ReadOnly,
-                    ),
-                    RunSubcommand::Profiles(_) => (
-                        "profiles",
-                        Some("host"),
-                        Some("resource_profiles"),
-                        RuntimeNeed::ReadOnly,
-                    ),
-                    RunSubcommand::History(args) => (
-                        "history",
-                        Some("job_run"),
-                        args.job_id.as_deref(),
-                        observation_runtime_need(args.no_reconcile, RuntimeNeed::ReadOnly),
-                    ),
-                    RunSubcommand::Show(args) => (
-                        "show",
-                        Some("job_run"),
-                        args.run_id.as_deref(),
-                        observation_runtime_need(args.no_reconcile, RuntimeNeed::ReadOnly),
-                    ),
-                    RunSubcommand::Logs(args) => (
-                        "logs",
-                        Some("job_run"),
-                        args.run_id.as_deref(),
-                        observation_runtime_need(args.no_reconcile, RuntimeNeed::Required),
-                    ),
-                    RunSubcommand::Events(args) => (
-                        "events",
-                        Some("job_run"),
-                        args.run_id.as_deref(),
-                        observation_runtime_need(args.no_reconcile, RuntimeNeed::Required),
-                    ),
-                    RunSubcommand::Trace(args) => (
-                        "trace",
-                        Some("job_run"),
-                        args.run_id.as_deref(),
-                        RuntimeNeed::Report,
-                    ),
-                    RunSubcommand::Settlements(args) => (
-                        "settlements",
-                        Some("execution_claim"),
-                        None,
-                        observation_runtime_need(args.no_reconcile, RuntimeNeed::Required),
-                    ),
-                    RunSubcommand::SettlementsHydrate(_) => (
-                        "settlements-hydrate",
-                        Some("execution_claim"),
-                        None,
-                        // It stores evidence, but promises to change no run.
-                        RuntimeNeed::RequiredNoReconcile,
-                    ),
-                    RunSubcommand::Cancel(args) => (
-                        "cancel",
-                        Some("job_run"),
-                        Some(args.run_id.as_str()),
-                        RuntimeNeed::Required,
-                    ),
-                    RunSubcommand::Concurrency(args) => (
-                        "concurrency",
-                        Some("job_run"),
-                        Some(args.run_id.as_str()),
-                        RuntimeNeed::Required,
-                    ),
-                    RunSubcommand::Extend(args) => (
-                        "extend",
-                        Some("job_run"),
-                        Some(args.run_id.as_str()),
-                        RuntimeNeed::Required,
-                    ),
-                    RunSubcommand::Job(args) => (
-                        "job",
-                        Some("job"),
-                        Some(args.job_id.as_str()),
-                        RuntimeNeed::Required,
-                    ),
-                };
-                CommandOperation::new(
-                    runtime_need,
-                    Some(admin_meta("run", Some(subcommand), target_type, target_id)),
-                    None,
-                    dispatch_run,
-                )
-                .reads_when(matches!(
-                    command.command,
-                    RunSubcommand::Readiness(_)
-                        | RunSubcommand::Profiles(_)
-                        | RunSubcommand::History(_)
-                        | RunSubcommand::Show(_)
-                        | RunSubcommand::Logs(_)
-                        | RunSubcommand::Events(_)
-                        | RunSubcommand::Settlements(_)
-                ))
-            }
+            Commands::Run(command) => run_operation(command),
             Commands::Gc(command) => {
                 use crate::command::gc::GcTarget;
                 let (target, runtime_need) = match &command.target {
@@ -475,8 +262,8 @@ impl Commands {
                 let (subcommand, target_id, toggle) = match &command.command {
                     RoutineSubcommand::List(_) => ("list", None, None),
                     RoutineSubcommand::Show(_) => ("show", None, None),
-                    RoutineSubcommand::Pause(_) => ("pause", None, None),
-                    RoutineSubcommand::Resume(_) => ("resume", None, None),
+                    RoutineSubcommand::Pause(args) => ("pause", Some(args.name.as_str()), None),
+                    RoutineSubcommand::Resume(args) => ("resume", Some(args.name.as_str()), None),
                     RoutineSubcommand::Init(_) => ("init", None, None),
                     RoutineSubcommand::Breaker(args) => ("breaker", Some(args.name()), None),
                     RoutineSubcommand::Enable(args) => {
@@ -516,6 +303,10 @@ impl Commands {
                                 BesideRunBroker::Refused { tool: None }
                             }
                         });
+                operation.audit_without_runtime = matches!(
+                    command.command,
+                    RoutineSubcommand::Pause(_) | RoutineSubcommand::Resume(_)
+                );
                 // `list`/`show` only read scheduler state (STD-01 §R31), and
                 // `init` without `--install-clock` only reads the machine
                 // identity; pin those read-only so they never record the
@@ -567,99 +358,7 @@ impl Commands {
                         | ScriptSubcommand::History(_)
                 ))
             }
-            Commands::Task(command) => {
-                use crate::command::task::TaskInvocation;
-                use crate::command::task::TaskPublicationSubcommand;
-                use crate::command::task::TaskSubcommand;
-                let (subcommand, target_type, target_id) = match &command.command {
-                    // The registry-derived task verbs take their runtime need,
-                    // audit metadata and id routing from the spec.
-                    TaskSubcommand::Operation(TaskInvocation::Registry(invocation)) => {
-                        let mut operation =
-                            task_operation(invocation, boxed_context_dispatch!(Task));
-                        operation.retry_owner_workspace =
-                            crate::command::task::operation::retry_owner_workspace(
-                                &command.command,
-                            )
-                            .map(ToOwned::to_owned);
-                        return operation;
-                    }
-                    TaskSubcommand::Operation(TaskInvocation::Contention(_)) => {
-                        ("locks-contention", None, None)
-                    }
-                    TaskSubcommand::Archive(args) => {
-                        ("archive", Some("task"), Some(args.id.as_str()))
-                    }
-                    TaskSubcommand::Export(_) => ("export", None, None),
-                    TaskSubcommand::Import(args) => (
-                        "import",
-                        None,
-                        Some(args.archive.to_str().unwrap_or_default()),
-                    ),
-                    TaskSubcommand::Publication(command) => match &command.command {
-                        TaskPublicationSubcommand::Publish(_) => {
-                            ("publication-publish", Some("workspace"), None)
-                        }
-                        TaskPublicationSubcommand::Status(_) => {
-                            ("publication-status", Some("workspace"), None)
-                        }
-                        TaskPublicationSubcommand::Inspect(_) => {
-                            ("publication-inspect", Some("publication"), None)
-                        }
-                        TaskPublicationSubcommand::Restore(_) => {
-                            ("publication-restore", Some("workspace"), None)
-                        }
-                    },
-                    TaskSubcommand::RecheckBlocked(_) => ("recheck-blocked", None, None),
-                    TaskSubcommand::SettleMerged(args) => (
-                        "settle-merged",
-                        args.id.as_ref().map(|_| "task"),
-                        args.id.as_deref(),
-                    ),
-                    TaskSubcommand::Reindex(_) => ("reindex", None, None),
-                };
-                let runtime_need = match &command.command {
-                    TaskSubcommand::RecheckBlocked(args) if !args.confirm => RuntimeNeed::ReadOnly,
-                    TaskSubcommand::Operation(TaskInvocation::Contention(_))
-                    | TaskSubcommand::Export(_) => RuntimeNeed::Report,
-                    TaskSubcommand::Publication(command)
-                        if matches!(
-                            command.command,
-                            TaskPublicationSubcommand::Status(_)
-                                | TaskPublicationSubcommand::Inspect(_)
-                        ) =>
-                    {
-                        RuntimeNeed::Report
-                    }
-                    // Every task verb here keeps cwd (or `--workspace`) as its
-                    // binding: only a read addressed by a globally unique ID can
-                    // be routed from the ID alone.
-                    _ => RuntimeNeed::Required,
-                };
-                // The task app's `exec` authorizes the command and writes
-                // its audit row; the metadata here covers a refusal before
-                // the command reaches it, and lock contention, which has no
-                // app yet.
-                let mut operation = CommandOperation::new(
-                    runtime_need,
-                    Some(admin_meta("task", Some(subcommand), target_type, target_id)),
-                    None,
-                    boxed_context_dispatch!(Task),
-                );
-                operation.retry_owner_workspace =
-                    crate::command::task::operation::retry_owner_workspace(&command.command)
-                        .map(ToOwned::to_owned);
-                operation.reads_when(match &command.command {
-                    TaskSubcommand::Operation(TaskInvocation::Contention(_)) => true,
-                    TaskSubcommand::Publication(command) => matches!(
-                        command.command,
-                        TaskPublicationSubcommand::Status(_)
-                            | TaskPublicationSubcommand::Inspect(_)
-                    ),
-                    TaskSubcommand::RecheckBlocked(args) => !args.confirm,
-                    _ => false,
-                })
-            }
+            Commands::Task(command) => task_command_operation(command),
             Commands::Search(command) => {
                 let mut operation = registry_operation(&command.query, core_dispatch!(Search));
                 if command.command.is_some() {
@@ -873,81 +572,7 @@ impl Commands {
             // `orbit <ns> <verb>` is `orbit tool run <ns>.<verb>` in another
             // spelling (§4.6), so it shares that operation's routing.
             Commands::PluginGroup(invocation) => plugin_group_operation(invocation, env),
-            Commands::Plugin(command) => {
-                use crate::command::plugin::{PluginSecretSubcommand, PluginSubcommand};
-                let (subcommand, target_id) = match &command.command {
-                    PluginSubcommand::Add(args) => ("add", Some(args.source.clone())),
-                    PluginSubcommand::Upgrade(args) => ("upgrade", Some(args.name.clone())),
-                    PluginSubcommand::Enable(args) => ("enable", Some(args.name.clone())),
-                    PluginSubcommand::Disable(args) => ("disable", Some(args.name.clone())),
-                    PluginSubcommand::Remove(args) => ("remove", Some(args.name.clone())),
-                    PluginSubcommand::List(_) => ("list", None),
-                    PluginSubcommand::Show(args) => ("show", Some(args.name.clone())),
-                    PluginSubcommand::Doctor => ("doctor", None),
-                    PluginSubcommand::Secret(command) => {
-                        let (subcommand, plugin) = command.command.audit_identity();
-                        (subcommand, Some(plugin.to_string()))
-                    }
-                    PluginSubcommand::Validate(args) => {
-                        ("validate", Some(args.dir.to_string_lossy().into_owned()))
-                    }
-                    PluginSubcommand::Test(args) => {
-                        ("test", Some(args.dir.to_string_lossy().into_owned()))
-                    }
-                    PluginSubcommand::Scaffold(args) => ("scaffold", Some(args.namespace.clone())),
-                    PluginSubcommand::Sync(_) => ("sync", None),
-                    PluginSubcommand::Migrate(args) => ("migrate", Some(args.binary.clone())),
-                };
-                // `list`, `show`, `doctor`, `validate`, `scaffold` and
-                // `secret list` only read Orbit state — `scaffold` writes a
-                // new directory, never a record — while `test` records the
-                // certification it earned and the rest write the host's plugin
-                // records, install root or secret store. No `secret` verb is a
-                // callback entry point, so a plugin backend is refused all of
-                // them with `policy_denied`.
-                let runtime_need = match &command.command {
-                    PluginSubcommand::List(_)
-                    | PluginSubcommand::Show(_)
-                    | PluginSubcommand::Doctor
-                    | PluginSubcommand::Scaffold(_)
-                    | PluginSubcommand::Validate(_) => RuntimeNeed::PluginReadOnly,
-                    PluginSubcommand::Secret(secret)
-                        if matches!(secret.command, PluginSecretSubcommand::List(_)) =>
-                    {
-                        RuntimeNeed::PluginReadOnly
-                    }
-                    PluginSubcommand::Sync(args) if args.dry_run => RuntimeNeed::ReadOnly,
-                    _ => RuntimeNeed::Required,
-                };
-                CommandOperation::new(
-                    runtime_need,
-                    Some(admin_meta(
-                        "plugin",
-                        Some(subcommand),
-                        Some("plugin"),
-                        target_id.as_deref(),
-                    )),
-                    None,
-                    |command, context| match command {
-                        Commands::Plugin(command) => {
-                            command.execute_with_env(context.core()?, context.env)
-                        }
-                        _ => dispatch_mismatch("Plugin"),
-                    },
-                )
-                // `scaffold` writes a new directory, so it is not opted in.
-                .reads_when(match &command.command {
-                    PluginSubcommand::List(_)
-                    | PluginSubcommand::Show(_)
-                    | PluginSubcommand::Doctor
-                    | PluginSubcommand::Validate(_) => true,
-                    PluginSubcommand::Secret(secret) => {
-                        matches!(secret.command, PluginSecretSubcommand::List(_))
-                    }
-                    PluginSubcommand::Sync(args) => args.dry_run,
-                    _ => false,
-                })
-            }
+            Commands::Plugin(command) => plugin_operation(command),
             Commands::Mcp(command) => {
                 use crate::command::mcp::McpSubcommand;
                 let subcommand = match &command.command {

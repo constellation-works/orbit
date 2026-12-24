@@ -95,24 +95,15 @@ def validate_inventory(repo: Path, inventory: dict):
         if is_cargo_test(scenario.get("command", [])) and "required_tests" not in scenario:
             errors.append(f"scenario {scenario['id']} has no required behavioral cases")
         if "required_tests" in scenario:
-            tests = scenario["required_tests"]
-            if (not isinstance(tests, list) or not tests
-                    or any(not isinstance(name, str) or not name.strip() for name in tests)
-                    or len(tests) != len(set(tests))):
+            if not _nonempty_unique_strings(scenario["required_tests"]):
                 errors.append(f"scenario {scenario['id']} has invalid required behavioral cases")
         if "required_rows" in scenario:
-            rows = scenario["required_rows"]
-            if (not isinstance(rows, list) or not rows
-                    or any(not isinstance(row, str) or not row.strip() for row in rows)
-                    or len(rows) != len(set(rows))):
+            if not _nonempty_unique_strings(scenario["required_rows"]):
                 errors.append(f"scenario {scenario['id']} has invalid required behavioral rows")
         if is_node_test(scenario.get("command", [])) and "required_cases" not in scenario:
             errors.append(f"scenario {scenario['id']} has no required browser cases")
         if "required_cases" in scenario:
-            cases = scenario["required_cases"]
-            if (not isinstance(cases, list) or not cases
-                    or any(not isinstance(name, str) or not name.strip() for name in cases)
-                    or len(cases) != len(set(cases))):
+            if not _nonempty_unique_strings(scenario["required_cases"]):
                 errors.append(f"scenario {scenario['id']} has invalid required browser cases")
         for case, reason in scenario.get("coverage_gaps", {}).items():
             if not case or not isinstance(reason, str) or not reason.strip():
@@ -285,9 +276,14 @@ def unverified_only_by_observation(evidence):
 def require_discovery_evidence(evidence, description, *, observation_refused=False):
     verified = (evidence.get("cleanup_verified") is True
                 or (observation_refused and unverified_only_by_observation(evidence)))
-    if (evidence.get("exit_code") != 0 or not verified
-            or evidence.get("output_truncated") or not evidence.get("stdout", "").strip()):
-        raise ValueError(f"{description} failed or cleanup/output was unverified: {evidence.get('stderr', '')}")
+    if evidence.get("exit_code") != 0:
+        raise ValueError(f"{description} exited {evidence.get('exit_code')!r}: {evidence.get('stderr', '')}")
+    if not verified:
+        raise ValueError(f"{description} cleanup was not verified: {evidence.get('stderr', '')}")
+    if evidence.get("output_truncated"):
+        raise ValueError(f"{description} output was truncated: {evidence.get('stderr', '')}")
+    if not evidence.get("stdout", "").strip():
+        raise ValueError(f"{description} returned empty output: {evidence.get('stderr', '')}")
 
 
 def cargo_inventory_errors(repo, inventory, *, list_cases=False, offline=False, observation_refused=False):
@@ -474,6 +470,14 @@ def changed_file_hashes(repo, candidate):
     }
 
 
+def demote_macos_listing(scenario, row):
+    """A local macOS PASS only lists the workflow inventory: record it as NOT_RUN."""
+    if scenario.get("capability") == "macos" and row["outcome"] == "PASS":
+        row.update(outcome="NOT_RUN", assertions=[], evidence_type="inventory-listing",
+                   inventory_assertions=["macos-required-workflow-is-current"],
+                   missing_capabilities=["actual matching-candidate macOS execution evidence"])
+
+
 def execute_retired_case_commands(scenario, *, repo, env, candidate_id, excluded_paths):
     """Run each disposition command as its own result row.
 
@@ -498,10 +502,7 @@ def execute_retired_case_commands(scenario, *, repo, env, candidate_id, excluded
         extra = finalize_result(evidence, [], candidate_id, failure)
         extra["scenario"] = scenario["id"]
         extra["retired_case"] = case.get("retired")
-        if scenario.get("capability") == "macos" and extra["outcome"] == "PASS":
-            extra.update(outcome="NOT_RUN", assertions=[], evidence_type="inventory-listing",
-                         inventory_assertions=["macos-required-workflow-is-current"],
-                         missing_capabilities=["actual matching-candidate macOS execution evidence"])
+        demote_macos_listing(scenario, extra)
         rows.append(extra)
     return rows
 

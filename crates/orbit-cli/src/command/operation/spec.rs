@@ -25,6 +25,7 @@ use super::args::Invocation;
 use crate::command::tool::{ToolRunArgs, ToolRunBootstrap};
 use crate::command::{CommandOut, CommandOutput, Commands, ExecuteCore};
 use crate::entry::resolved::Resolved;
+use crate::output::common::sink::OutputMode;
 use crate::plugin_cli::PluginGroupInvocation;
 
 pub use orbit_core::app::CommandMeta;
@@ -121,6 +122,9 @@ pub struct DispatchContext<'a> {
     /// The roots, worker invocation, actor and managed workspace the entry
     /// resolved once from `env`.
     pub(super) resolved: &'a Resolved,
+    /// The resolved output mode, for a command that owes stdout a line when it
+    /// fails and so returns no payload for the renderer.
+    output_mode: OutputMode,
     /// The entry's pin, which a drained stdio server releases before exec.
     generation: &'a mut Option<GenerationGuard>,
 }
@@ -132,6 +136,7 @@ impl<'a> DispatchContext<'a> {
         workspace_selector: Option<&'a str>,
         env: &'a Env,
         resolved: &'a Resolved,
+        output_mode: OutputMode,
         generation: &'a mut Option<GenerationGuard>,
     ) -> Self {
         Self {
@@ -140,6 +145,7 @@ impl<'a> DispatchContext<'a> {
             workspace_selector,
             env,
             resolved,
+            output_mode,
             generation,
         }
     }
@@ -149,6 +155,7 @@ impl<'a> DispatchContext<'a> {
         workspace_selector: Option<&'a str>,
         env: &'a Env,
         resolved: &'a Resolved,
+        output_mode: OutputMode,
         generation: &'a mut Option<GenerationGuard>,
     ) -> Self {
         Self {
@@ -157,6 +164,7 @@ impl<'a> DispatchContext<'a> {
             workspace_selector,
             env,
             resolved,
+            output_mode,
             generation,
         }
     }
@@ -217,6 +225,9 @@ pub struct CommandOperation {
     /// [`BesideRunBroker::Reads`] or [`BesideRunBroker::Forwards`]; the
     /// default refuses.
     pub beside_run_broker: BesideRunBroker,
+    /// Whether this runtime-free invocation writes its own audit row once it
+    /// ends. No app `exec` runs to write one.
+    pub audit_without_runtime: bool,
 }
 
 impl CommandOperation {
@@ -245,6 +256,7 @@ impl CommandOperation {
             dispatch,
             plugin_callback_entry_point: false,
             beside_run_broker: BesideRunBroker::Refused { tool: None },
+            audit_without_runtime: false,
         }
     }
 
@@ -577,6 +589,7 @@ pub(super) fn dispatch_sweep(command: Commands, context: DispatchContext<'_>) ->
             context.root_override,
             context.workspace_selector,
             context.env,
+            context.output_mode,
         ),
         _ => dispatch_mismatch("Sweep"),
     }
@@ -589,6 +602,7 @@ pub(super) fn dispatch_clock(command: Commands, context: DispatchContext<'_>) ->
             context.workspace_selector,
             context.env,
             context.resolved,
+            context.output_mode,
         ),
         _ => dispatch_mismatch("Clock"),
     }

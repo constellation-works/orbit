@@ -11,12 +11,13 @@ created_date: 2026-11-27
 Where each feature in `docs/design/` stands, from the `stage` and `next` fields of its
 entry doc. Stages run idea, designing, building, shipped, with parked for work on hold.
 Live task progress is in Orbit; this board records what the feature lead last set.
+The last table lists every design by its permanent id.
 
-### Building (16)
+### Building (15)
 
 | Feature | Next | Lead |
 | --- | --- | --- |
-| [Orbit](./0-orbit/1_overview.md) | Owner reviews the vision; ids for the feature designs follow the STD-06 amendment. | claude |
+| [Orbit](./0-orbit/1_overview.md) | Owner reviews the vision. | claude |
 | [Backlog Forecast](./backlog-forecast/1_overview.md) | Residual rules (review phases, shadow resource-fit, follower capacity, richer calibration) are not filed | claude |
 | [Claude Code Mod](./claude-code-mod/1_overview.md) | Trial peer-message links in Claude Code [ORB-28918] | claude |
 | [Condition Triggers](./condition-triggers/1_overview.md) | File phase 3: host scope and notifications | claude |
@@ -24,16 +25,15 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Friction](./friction/1_overview.md) | Confirm rollout status and stage with the feature lead. | codex |
 | [GitHub App Auth](./github-app-auth/1_overview.md) | Verify installation authentication for gh before adding network Git and task publication | claude |
 | [Model Ranking](./model-ranking/1_overview.md) | R4 has no open task (ORB-23305 rejected): file the freeze and 4-week shadow run | claude |
-| [Operations as Data](./operations-as-data/1_overview.md) | Audit friction warnings, then refuse unknown fields: ORB-31428 | claude |
 | [Operator Acts](./operator-act/1_overview.md) | Pre-approved lines (ORB-34932, ORB-34933); then the attention page (ORB-34941). | claude |
 | [Pilot Notes](./pilot-notes/1_overview.md) | Task-pilot stays owner-side; no claimed note capture [ORB-29590] | claude |
 | [Process Inventory](./process-inventory/1_overview.md) | Slice 2: the endpoint table, with the dashboard server recording its listeners | claude |
 | [Resident Orchestrator](./resident-orchestrator/1_overview.md) | Re-file slice 10 pilot (ORB-21251 archived) once mandate, authority grant & manager are ready | claude |
-| [Routines](./routines/1_overview.md) | Build scheduler pass slice 1, one timing line per pass [ORB-40838]; slices 2 to 4 follow. | claude |
+| [Routines](./routines/1_overview.md) | Scheduler pass slices 2 to 4 [ORB-40365]: measure passes on a release with slice 1, then build the forecast run and the index change. | claude |
 | [Script Steps](./script-steps/1_overview.md) | File the explicit script_grant raise surface for orbit-office proposals (phase 4 part; unfiled) | claude |
 | [SQLite task store](./task-store-sqlite/1_overview.md) | ORB-28173: resolve access, confirmation and restore gaps; verify managed access | codex |
 
-### Shipped (45)
+### Shipped (46)
 
 | Feature | Next | Lead |
 | --- | --- | --- |
@@ -59,6 +59,7 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Orbit MCP](./mcp-bridge/1_overview.md) | — | codex |
 | [MCP Session Context](./mcp-session-context/1_overview.md) | — | codex |
 | [Mid-Run Operator Steering](./mid-run-steering/1_overview.md) | — | codex |
+| [Operations as Data](./operations-as-data/1_overview.md) | — | claude |
 | [Operator Attention](./operator-attention/1_overview.md) | — | claude |
 | [Orbit Core](./orbit-core/1_overview.md) | — | codex |
 | [Task Search](./orbit-search/1_overview.md) | — | codex |
@@ -114,3 +115,96 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Ux Rules](./_archived/ux-rules/1_scope.md) |
 | [Visual Review](./_archived/visual-review/1_scope.md) |
 | [Web Terminal](./_archived/web-terminal/1_scope.md) |
+
+### By id
+
+| Id | Feature | Stage |
+| --- | --- | --- |
+| DS-00 | [Orbit](./0-orbit/1_overview.md) | Building |
+| DS-01 | [Activity / Job](./activity-job/1_overview.md) | Shipped |
+| DS-02 | [Auditability](./auditability/1_overview.md) | Shipped |
+| DS-03 | [Policy & Sandboxing](./policy-sandbox/1_overview.md) | Shipped |
+| DS-04 | [User Interface](./user-interface/1_overview.md) | Shipped |
+| DS-05 | [Task Search](./orbit-search/1_overview.md) | Shipped |
+| DS-06 | [Project Learnings](./_archived/project-learnings/1_overview.md) | Archived |
+| DS-07 | [Task Artifacts](./task-artifacts/1_overview.md) | Shipped |
+| DS-08 | [Agent Families](./agent-families/1_overview.md) | Shipped |
+| DS-09 | [MCP Session Context](./mcp-session-context/1_overview.md) | Shipped |
+| DS-10 | [Executors](./executors/1_overview.md) | Shipped |
+| DS-11 | [Remote Access](./remote-access/1_overview.md) | Shipped |
+| DS-12 | [Routines](./routines/1_overview.md) | Building |
+| DS-13 | [Task Migration](./task-migration/1_overview.md) | Shipped |
+| DS-14 | [Orbit Core](./orbit-core/1_overview.md) | Shipped |
+| DS-15 | [Auto-tasks](./auto-tasks/1_overview.md) | Shipped |
+| DS-16 | [Host Registry](./host-registry/1_overview.md) | Shipped |
+| DS-17 | [Orbit MCP](./mcp-bridge/1_overview.md) | Shipped |
+| DS-18 | [Resident Orchestrator](./resident-orchestrator/1_overview.md) | Building |
+| DS-19 | [Operations as Data](./operations-as-data/1_overview.md) | Shipped |
+| DS-20 | [Terminal Interface](./terminal-interface/1_overview.md) | Shipped |
+| DS-21 | [Federated MCP](./federated-mcp/1_overview.md) | Shipped |
+| DS-22 | [Task Publication](./task-publication/1_overview.md) | Shipped |
+| DS-23 | [Automation Triggers](./automation-triggers/1_overview.md) | Shipped |
+| DS-24 | [State Compatibility](./state-compatibility/1_overview.md) | Shipped |
+| DS-25 | [Distributed Drain](./distributed-drain/1_overview.md) | Shipped |
+| DS-26 | [Plugins](./plugins/1_overview.md) | Shipped |
+| DS-27 | [Review Gate](./review-gate/1_overview.md) | Shipped |
+| DS-28 | [Cloud Dispatch](./_archived/cloud-dispatch/1_overview.md) | Archived |
+| DS-29 | [Finding Verification](./_archived/finding-verification/1_overview.md) | Archived |
+| DS-30 | [Auto-concurrency](./auto-concurrency/1_overview.md) | Shipped |
+| DS-31 | [Process Supervision](./process-supervision/1_overview.md) | Shipped |
+| DS-32 | [Mid-Run Operator Steering](./mid-run-steering/1_overview.md) | Shipped |
+| DS-33 | [Agent Scorecards](./agent-scorecards/1_overview.md) | Shipped |
+| DS-34 | [Crew Credentials](./crew-credentials/1_overview.md) | Shipped |
+| DS-35 | [Usage Pressure](./usage-pressure/1_overview.md) | Shipped |
+| DS-36 | [Crew Performance](./_archived/crew-performance/1_scope.md) | Archived |
+| DS-37 | [Hidden Acceptance](./_archived/hidden-acceptance/1_scope.md) | Archived |
+| DS-38 | [Human Decision Channel](./human-decision-channel/1_overview.md) | Shipped |
+| DS-39 | [Conflict Budget](./_archived/conflict-budget/1_overview.md) | Archived |
+| DS-40 | [Granted Tools](./granted-tools/1_overview.md) | Shipped |
+| DS-41 | [Explore Brief](./_archived/explore-brief/1_scope.md) | Archived |
+| DS-42 | [Path Leases](./_archived/path-leases/1_overview.md) | Archived |
+| DS-43 | [Backlog Forecast](./backlog-forecast/1_overview.md) | Building |
+| DS-44 | [Experiments](./experiments/1_overview.md) | Building |
+| DS-45 | [Web Terminal](./_archived/web-terminal/1_scope.md) | Archived |
+| DS-46 | [Distributions](./distributions/1_overview.md) | Shipped |
+| DS-47 | [Scheduled Tasks](./scheduled-tasks/1_overview.md) | Shipped |
+| DS-48 | [Condition Triggers](./condition-triggers/1_overview.md) | Building |
+| DS-49 | [Script Steps](./script-steps/1_overview.md) | Building |
+| DS-50 | [Symbol Risk Index](./_archived/symbol-risk-index/1_overview.md) | Archived |
+| DS-51 | [Visual Review](./_archived/visual-review/1_scope.md) | Archived |
+| DS-52 | [Decision Assistance](./_archived/decision-assistance/1_scope.md) | Archived |
+| DS-53 | [Ux Rules](./_archived/ux-rules/1_scope.md) | Archived |
+| DS-54 | [Crew Ladder](./_archived/crew-ladder/1_scope.md) | Archived |
+| DS-55 | [Task Risk](./_archived/task-risk/1_overview.md) | Archived |
+| DS-56 | [Owner Failover](./_archived/owner-failover/1_overview.md) | Archived |
+| DS-57 | [Application Approvals](./_archived/application-approvals/1_overview.md) | Archived |
+| DS-58 | [Operator Attention](./operator-attention/1_overview.md) | Shipped |
+| DS-59 | [Fleet Notices](./fleet-notices/1_overview.md) | Shipped |
+| DS-60 | [Crew Memory](./_archived/crew-memory/1_overview.md) | Archived |
+| DS-61 | [Model Ranking](./model-ranking/1_overview.md) | Building |
+| DS-62 | [Task Pilot](./task-pilot/1_overview.md) | Shipped |
+| DS-63 | [Context Index](./_archived/context-index/1_overview.md) | Archived |
+| DS-64 | [Eval Harness](./_archived/eval-harness/1_overview.md) | Archived |
+| DS-65 | [Standing Drain](./standing-drain/1_overview.md) | Shipped |
+| DS-66 | [Signal Acknowledgement](./_archived/signal-acknowledgement/1_overview.md) | Archived |
+| DS-67 | [Architecture Restructure](./architecture-restructure/1_overview.md) | Shipped |
+| DS-68 | [Claude Code Mod](./claude-code-mod/1_overview.md) | Building |
+| DS-69 | [Doc Layout](./doc-layout/1_overview.md) | Shipped |
+| DS-70 | [Plugin Pages](./plugin-pages/1_overview.md) | Shipped |
+| DS-71 | [Pilot Notes](./pilot-notes/1_overview.md) | Building |
+| DS-72 | [Host onboarding](./host-onboarding/1_overview.md) | Shipped |
+| DS-73 | [Corpus Issue Recency](./_archived/corpus-issue-recency/1_overview.md) | Archived |
+| DS-74 | [Friction](./friction/1_overview.md) | Building |
+| DS-75 | [Orbit Hooks](./_archived/orbit-hook/1_overview.md) | Archived |
+| DS-76 | [SQLite task store](./task-store-sqlite/1_overview.md) | Building |
+| DS-77 | [Performance admission](./_archived/performance-admission/1_overview.md) | Archived |
+| DS-78 | [Resident Consensus](./_archived/resident-consensus/1_overview.md) | Archived |
+| DS-79 | [Standing Residents](./standing-residents/1_overview.md) | Shipped |
+| DS-80 | [Process Inventory](./process-inventory/1_overview.md) | Building |
+| DS-81 | [Workspace Rename](./workspace-rename/1_overview.md) | Shipped |
+| DS-82 | [GitHub App Auth](./github-app-auth/1_overview.md) | Building |
+| DS-83 | [Operator Command Form](./_archived/operator-command-form/1_overview.md) | Archived |
+| DS-84 | [Operator Acts](./operator-act/1_overview.md) | Building |
+| DS-85 | [Host Job Identity](./_archived/host-job-identity/1_overview.md) | Archived |
+| DS-86 | [VCS domains](./vcs-domain/1_overview.md) | Shipped |
+| DS-87 | [Run execution boundaries](./run-execution/1_overview.md) | Shipped |

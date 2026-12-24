@@ -668,16 +668,52 @@ fn a_fresh_run_carrying_a_candidate_delivers_guidance_written_after_its_source_p
     }
 }
 
-// A requeue's own reason, written after the source's prompt, explains why
-// the carried candidate runs again; it is no steering, so the carried run
-// commits without a round. Guidance beside it is still delivered, alone.
+// A requeue's own reason, linked by persisted `operation_id` to an
+// `operator_requeued` history event, explains why the carried candidate runs
+// again; it is no steering, so the carried run commits without a round. An
+// ordinary operator comment that happens to begin with the rendered lead
+// (`operator requeue: …` or `resident requeue (candidate discarded): …`) is
+// NOT linked to a requeue event and IS delivered as steering.
 fn a_requeue_reason_is_not_steering_for_the_candidate_it_carries() {
     for pipeline in PIPELINES {
         let fx = admitted(ENABLED);
         let source = fx.run(None);
         fx.prompt(&source, "implement_one");
-        fx.operator_comment("operator requeue: PR #17 checks finished; re-run completion");
-        fx.operator_comment("operator requeue (candidate discarded): implement it again");
+        // Run a real operator requeue so the store writes the linked
+        // `operator_requeued` history event and requeue comment sharing one
+        // persisted `operation_id`.
+        orbit_core::test_support::EngineHost::new(&fx.runtime)
+            .finalize_job_run(&source, JobRunState::Failed, chrono::Utc::now(), None)
+            .unwrap();
+        task::force_update_task_with_identity(
+            &fx.runtime,
+            &fx.task,
+            TaskUpdateParams {
+                status: Some(TaskStatus::Blocked),
+                ..Default::default()
+            },
+            None,
+            None,
+        )
+        .unwrap();
+        task::requeue_task_as_operator(
+            &fx.runtime,
+            &fx.task,
+            "PR #17 checks finished; re-run completion",
+            task::OperatorRequeueDisposition::Resume,
+            Some("human:operator"),
+        )
+        .unwrap();
+        task::update_task_as_human(
+            &fx.runtime,
+            &fx.task,
+            TaskUpdateParams {
+                status: Some(TaskStatus::InProgress),
+                ..Default::default()
+            },
+            "human:operator".into(),
+        )
+        .unwrap();
         let run = fx.run(None);
         let mut host = Pipeline::new(&fx, &run);
         host.carry(&source);
@@ -692,7 +728,13 @@ fn a_requeue_reason_is_not_steering_for_the_candidate_it_carries() {
         );
         assert_eq!(rounds(&fx, &run), 0, "{pipeline}");
 
-        fx.operator_comment("STEER-AFTER: guidance beside the requeue.");
+        // An ordinary comment quoting or starting with the rendered requeue
+        // lead has no linked `operator_requeued` operation_id, so it MUST be
+        // delivered as operator steering rather than suppressed.
+        fx.operator_comment("operator requeue: quoted prefix in ordinary guidance.");
+        fx.operator_comment(
+            "resident requeue (candidate discarded): incidental lead in operator note.",
+        );
         let run = fx.run(None);
         let mut host = Pipeline::new(&fx, &run);
         host.carry(&source);
@@ -701,10 +743,17 @@ fn a_requeue_reason_is_not_steering_for_the_candidate_it_carries() {
         assert_eq!(rounds(&fx, &run), 1, "{pipeline}");
         let prompts = host.prompts.lock().unwrap();
         let block = prompts[0]["steering"]["comments"].as_str().unwrap();
-        assert!(block.contains("STEER-AFTER"), "{pipeline}: {block}");
         assert!(
-            !block.contains("operator requeue"),
-            "{pipeline}: the requeue reasons are not delivered: {block}"
+            block.contains("quoted prefix in ordinary guidance"),
+            "{pipeline}: unlinked comment starting with rendered lead must steer: {block}"
+        );
+        assert!(
+            block.contains("incidental lead in operator note"),
+            "{pipeline}: unlinked resident-requeue lead must steer: {block}"
+        );
+        assert!(
+            !block.contains("PR #17 checks finished"),
+            "{pipeline}: the linked requeue record is not delivered: {block}"
         );
     }
 }

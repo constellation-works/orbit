@@ -34,6 +34,11 @@ NATIVE_SOURCE_PATHS = (
 )
 
 
+def _string_collection(value):
+    """True for a list, tuple or set whose members are all strings."""
+    return isinstance(value, (list, tuple, set)) and all(isinstance(item, str) for item in value)
+
+
 def validate_hosted_macos_evidence(body, scenario, candidate, repo, *, source_files=None):
     """Check a native certificate's content against candidate files.
 
@@ -43,18 +48,36 @@ def validate_hosted_macos_evidence(body, scenario, candidate, repo, *, source_fi
     and a source hash proves content, not execution origin. A certificate
     earns credit only through owner-recorded artifact authority for its exact
     digest (see native_certificate_claim and the readiness adapter)."""
-    if body.get("evidence_type") != "orbit-macos-platform" or body.get("platform") != "macos":
-        raise ValueError("hosted evidence has the wrong type or platform")
+    if body.get("evidence_type") != "orbit-macos-platform":
+        raise ValueError(f"hosted evidence type is {body.get('evidence_type')!r}, expected 'orbit-macos-platform'")
+    if body.get("platform") != "macos":
+        raise ValueError(f"hosted evidence platform is {body.get('platform')!r}, expected 'macos'")
     if candidate.get("status"):
         raise ValueError("hosted evidence requires a clean exact-checkout candidate")
     if body.get("source_revision") != candidate.get("head"):
-        raise ValueError("hosted evidence is stale or for a different checkout")
+        raise ValueError(f"hosted evidence source_revision is {body.get('source_revision')!r}, "
+                         f"expected candidate head {candidate.get('head')!r}")
     if body.get("command") != scenario.get("command"):
         raise ValueError("hosted evidence command does not match the required check")
     if body.get("outcome") != "PASS":
-        raise ValueError("hosted evidence check failed or was not run")
+        raise ValueError(f"hosted evidence outcome is {body.get('outcome')!r}, expected 'PASS'")
     if body.get("assertions") != scenario.get("assertions"):
-        raise ValueError("hosted evidence assertions are missing or unexpected")
+        observed = body.get("assertions")
+        expected = scenario.get("assertions")
+        # Certificate JSON is unchecked: set() and sorted() need hashable, orderable
+        # strings, so any other shape takes the generic refusal below.
+        if _string_collection(observed) and _string_collection(expected):
+            missing = sorted(set(expected) - set(observed))
+            unexpected = sorted(set(observed) - set(expected))
+            if missing and unexpected:
+                raise ValueError(f"hosted evidence assertions are missing {missing!r} "
+                                 f"and unexpected {unexpected!r}")
+            if missing:
+                raise ValueError(f"hosted evidence assertions are missing {missing!r}")
+            if unexpected:
+                raise ValueError(f"hosted evidence assertions are unexpected {unexpected!r}")
+            raise ValueError(f"hosted evidence assertions are {observed!r}, expected {expected!r}")
+        raise ValueError(f"hosted evidence assertions are {observed!r}, expected {expected!r}")
 
     producer = body.get("producer", {})
     required_producer = ["repository", "run_id", "run_attempt", "workflow_ref", "workflow_sha"]
@@ -111,12 +134,18 @@ def validate_native_execution(records, repo, head, *, workflow_path=None):
     if sorted(json.dumps(row.get("command")) for row in records) != sorted(json.dumps(cmd) for cmd in expected):
         raise ValueError("macOS evidence does not record every exact required execution command")
     for row in records:
-        if row.get("source_revision") != head or row.get("exit_code") != 0:
-            raise ValueError("macOS execution failed or names a different revision")
+        if row.get("exit_code") != 0:
+            raise ValueError(f"macOS execution exited {row.get('exit_code')!r} for command {row.get('command')!r}")
+        if row.get("source_revision") != head:
+            raise ValueError(f"macOS execution source_revision is {row.get('source_revision')!r}, expected {head!r}")
         if native_execution_refused(row):
             raise ValueError("macOS execution cleanup was not verified")
-        if row.get("source_status") != [] or row.get("source_stable") is not True:
-            raise ValueError("macOS execution requires a clean source candidate stable through each command")
+        if row.get("source_status") != []:
+            raise ValueError(f"macOS execution source candidate is not clean: "
+                             f"source_status={row.get('source_status')!r}")
+        if row.get("source_stable") is not True:
+            raise ValueError(f"macOS execution source candidate changed during the command: "
+                             f"source_stable={row.get('source_stable')!r}")
         if execution_notices(row):
             raise ValueError("macOS execution self-skipped: " + "; ".join(execution_notices(row)))
         command = row["command"]
@@ -211,6 +240,14 @@ def import_platform_evidence(paths, inventory, candidate, repo):
     return imported
 
 
+def _require_matching_row(path, result, command, candidate_id):
+    """Refuse an imported row that ran another command or another candidate."""
+    if result.get("command") != command:
+        raise ValueError(f"{path}: imported command does not match the required check")
+    if result.get("candidate_id") != candidate_id:
+        raise ValueError(f"{path}: result candidate does not match report candidate")
+
+
 def _import_platform_evidence(paths, inventory, candidate, repo):
     imported = []
     candidate_id = candidate["candidate_id"]
@@ -225,8 +262,11 @@ def _import_platform_evidence(paths, inventory, candidate, repo):
             digest = hashlib.sha256(path.read_bytes()).hexdigest()
             imported.append(native_certificate_claim(body, scenario, candidate_id, digest, str(path), digest))
             continue
-        if body.get("schema_version") != 2 or body.get("candidate", {}).get("id") != candidate_id:
-            raise ValueError(f"{path}: evidence is for a different or unsupported candidate")
+        if body.get("schema_version") != 2:
+            raise ValueError(f"{path}: evidence schema_version is {body.get('schema_version')!r}, expected 2")
+        if body.get("candidate", {}).get("id") != candidate_id:
+            raise ValueError(f"{path}: evidence candidate id is {body.get('candidate', {}).get('id')!r}, "
+                             f"expected {candidate_id!r}")
         for key in ("browser", "environment"):
             if key in body and not isinstance(body[key], dict):
                 raise ValueError(f"{path}: {key} must be an object")
@@ -245,10 +285,7 @@ def _import_platform_evidence(paths, inventory, candidate, repo):
             if scenario.get("capability") == "macos" and "native_evidence" in result:
                 # A re-imported certificate stays a claim bound to its
                 # original digest; a report row cannot promote it to PASS.
-                if result.get("command") != scenario.get("command"):
-                    raise ValueError(f"{path}: imported command does not match the required check")
-                if result.get("candidate_id") != candidate_id:
-                    raise ValueError(f"{path}: result candidate does not match report candidate")
+                _require_matching_row(path, result, scenario.get("command"), candidate_id)
                 validate_hosted_macos_evidence(result["native_evidence"], scenario, candidate, repo)
                 imported.append(native_certificate_claim(
                     result["native_evidence"], scenario, candidate_id,
@@ -265,10 +302,7 @@ def _import_platform_evidence(paths, inventory, candidate, repo):
                 if not isinstance(module, str) or not module or not isinstance(directory, str) or not directory:
                     raise ValueError(f"{path}: browser evidence lacks its recorded runtime paths")
                 expected_command = expand_scenario_command(expected_command, module, directory)
-            if result.get("command") != expected_command:
-                raise ValueError(f"{path}: imported command does not match the required check")
-            if result.get("candidate_id") != candidate_id:
-                raise ValueError(f"{path}: result candidate does not match report candidate")
+            _require_matching_row(path, result, expected_command, candidate_id)
             if set(result.get("assertions", [])) != set(scenario["assertions"]):
                 raise ValueError(f"{path}: imported assertions do not match the required guarantees")
             if scenario.get("capability") == "macos":

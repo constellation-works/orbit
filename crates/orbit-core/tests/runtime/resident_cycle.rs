@@ -65,8 +65,10 @@ const CONFIG: &str = "[workflow]\ndefault_crew = \"sol\"\n\n\
      [crews.gem]\nprovider = \"gemini\"\nmodel = \"test\"\n\n\
      [crews.dk]\nkind = \"human\"\ndescription = \"Daniel's own work\"\n";
 
-const TOOL_ENV: [&str; 11] = [
+const TOOL_ENV: [&str; 13] = [
+    "ORBIT_ACTOR",
     "ORBIT_OPERATOR",
+    "ORBIT_WORKSPACE",
     "ORBIT_PLUGIN_BROKER",
     "ORBIT_MANAGED_RUN_CONTEXT",
     "ORBIT_RUN_ID",
@@ -91,6 +93,10 @@ struct Fixture {
     /// The cycle run `as_cycle_agent` is serving, whose notice writes carry
     /// its activity binding.
     cycle_run: std::cell::RefCell<Option<String>>,
+    /// The `ORBIT_WORKSPACE` selector the cycle's envelope carries, as a
+    /// dispatch sets it for a registered workspace; unset unless a test
+    /// needs the nested client to tell another opened workspace from its own.
+    managed_workspace: std::cell::RefCell<Option<String>>,
 }
 
 impl Fixture {
@@ -116,10 +122,12 @@ impl Fixture {
         socket: Option<&str>,
         body: impl FnOnce() -> T,
     ) -> T {
+        let workspace = self.managed_workspace.borrow().clone();
         let vars = [
             ("ORBIT_MANAGED_RUN_CONTEXT", Some("1")),
             ("ORBIT_RUN_ID", Some(run_id)),
             ("ORBIT_PLUGIN_BROKER", socket),
+            ("ORBIT_WORKSPACE", workspace.as_deref()),
         ];
         self.with_tool_env(&vars, body)
     }
@@ -846,13 +854,7 @@ fn git_in(dir: &std::path::Path, args: &[&str]) -> String {
 fn fixture_at(repo_dir: &str) -> Fixture {
     crate::scenarios::require_isolated_mutable_fixture("resident_cycle::fixture");
     let env = std::cell::RefCell::new(Some(orbit_common::test_env::unset(TOOL_ENV)));
-    // The default macOS temp path leaves too little room for the broker socket.
-    let tmp = if cfg!(target_os = "macos") {
-        PathBuf::from("/tmp")
-    } else {
-        orbit_common::test_env::bulk_write_temp_dir()
-    };
-    let _root = TempDir::new_in(tmp).unwrap();
+    let _root = TempDir::new_in(crate::fixture_root::bulk_root()).unwrap();
     let (global, repo) = (_root.path().join("global"), _root.path().join(repo_dir));
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(repo.join(".orbit")).unwrap();
@@ -872,6 +874,7 @@ fn fixture_at(repo_dir: &str) -> Fixture {
         runtime,
         jobs,
         cycle_run: Default::default(),
+        managed_workspace: Default::default(),
     }
 }
 
@@ -1500,6 +1503,39 @@ fn resident_worktree_lookup_falls_back_to_legacy_worktree_list_without_z() {
         "legacy ambiguous finalize",
     );
     assert!(wt.join(".git").exists(), "finalize preserves it too");
+}
+
+#[test]
+fn inside_a_live_cycle_only_a_persons_exact_label_wakes_the_mandate() {
+    let fx = isolated_fixture!(inside_a_live_cycle_only_a_persons_exact_label_wakes_the_mandate);
+    let cases = [
+        ("humanoid-bot", false),
+        ("human:", false),
+        ("codex", false),
+        ("human", true),
+        ("human:daniel", true),
+    ];
+    for (index, (label, wakes)) in cases.into_iter().enumerate() {
+        // A mandate of its own, so its first cycle is due now. The comment
+        // goes on the mandate: any change to a watched task wakes.
+        let (_, mandate) = fx.watched_mandate(&format!("Ship slice {index}"));
+        let key = format!("resident-cycle-live-{index}");
+        let (run, brief) = fx.start_cycle(&mandate, &key, Utc::now());
+        let comment = TaskUpdateParams {
+            comment: Some(format!("Note {index}.")),
+            ..Default::default()
+        };
+        task::update_task_as_human(&fx.runtime, &mandate, comment, label.into()).unwrap();
+        fx.checkpoint(&brief, &run);
+        resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
+        fx.stop_run(&run, JobRunState::Success);
+        let later = Utc::now() + Duration::minutes(11);
+        assert_eq!(
+            fx.due_mandates(later).contains(&mandate),
+            wakes,
+            "comment by `{label}`"
+        );
+    }
 }
 
 #[test]

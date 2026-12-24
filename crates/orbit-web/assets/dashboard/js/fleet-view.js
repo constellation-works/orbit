@@ -198,7 +198,9 @@ export function fleetDrainSection(hosts, health, selectScope) {
     list.append(button);
   }
   if (!list.childElementCount) list.append(el('p', { class: 'muted', text: pending ? 'Checking drains…' : 'No live drains.' }));
-  return section('Drains', list, null, items.length ? `${items.length} live` : null);
+  // The list is its whole tab, so it shows in full: a held or stopped drain
+  // must not fold out of view.
+  return fleetSection('Drains', list, { summary: items.length ? `${items.length} live` : null, collapse: false });
 }
 
 const SETTINGS_LINK = '#config/machine?key=machine.web.trusted_hosts';

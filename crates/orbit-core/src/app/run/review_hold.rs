@@ -4,14 +4,29 @@
 
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
+use orbit_common::process::shell::{quote_posix_arg, quote_posix_arg_if_needed};
+use orbit_store::contract::ExecutionClaimPhase;
 use orbit_types::task::{Task, TaskDecision, TaskHistoryEntry, TaskStatus};
+use orbit_types::workflow::handoff::HandoffDelivery;
 use orbit_types::workflow::{
     COMPLETION_HELD_EVENT, CompletionHold, DeliveryRefusal, JobRun, JobRunState,
     current_completion_hold,
 };
 
 use crate::app::run::newest_single_task_delivery_run;
+use crate::app::task;
 use crate::runtime::Stored;
+
+/// Open `handed_off` execution claim keeping ordinary approval refused on a
+/// task in review.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HandedOffReviewClaim {
+    /// The open claim's id, for `orbit task recover-claim <claim-id>`.
+    pub claim_id: String,
+    /// True when the accepted handoff has no pull request (such as a local
+    /// candidate), so `orbit task settle-merged` cannot settle it.
+    pub local_candidate: bool,
+}
 
 /// Which hold is keeping the task in review.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,41 +73,60 @@ pub struct ReviewHold {
     pub reason: String,
     /// The documented next step. Reading it changes nothing.
     pub next_summary: String,
+    /// Open `handed_off` claim blocking ordinary approval of a completion hold.
+    pub handed_off_claim: Option<HandedOffReviewClaim>,
 }
 
 impl ReviewHold {
-    /// The command the next step names. A completion hold's command approves
-    /// the task after the pull request is merged. Forge-observation and
-    /// unsent merge quota holds resume their runs.
+    /// The command the next step names. A completion hold without an open
+    /// handed-off claim approves the task after the pull request is merged;
+    /// with an open handed-off claim, approval is refused, so it names
+    /// `settle-merged` (or `recover-claim` for a non-PR local candidate).
+    /// Forge-observation and unsent merge quota holds resume their runs.
     #[must_use]
     pub fn next_command(&self, workspace_id: &str, task_id: &str) -> String {
         match self.kind {
-            ReviewHoldKind::CompletionHold => {
-                format!("orbit --workspace '{workspace_id}' task update {task_id} --approve")
-            }
+            ReviewHoldKind::CompletionHold => match &self.handed_off_claim {
+                Some(claim) if claim.local_candidate => {
+                    recover_handed_off_claim_command(workspace_id, &claim.claim_id)
+                }
+                Some(_) => settle_merged_command(workspace_id, task_id),
+                None => format!(
+                    "orbit --workspace {} task update {} --approve",
+                    quote_posix_arg(workspace_id),
+                    quote_posix_arg_if_needed(task_id),
+                ),
+            },
             ReviewHoldKind::DeliveryHold if self.resumes_completion() => {
                 format!(
-                    "orbit --workspace '{workspace_id}' job resume {}",
-                    self.run_id
+                    "orbit --workspace {} job resume {}",
+                    quote_posix_arg(workspace_id),
+                    quote_posix_arg_if_needed(&self.run_id),
                 )
             }
             ReviewHoldKind::DeliveryHold => {
                 format!(
-                    "orbit --workspace '{workspace_id}' run show {}",
-                    self.run_id
+                    "orbit --workspace {} run show {}",
+                    quote_posix_arg(workspace_id),
+                    quote_posix_arg_if_needed(&self.run_id),
                 )
             }
         }
     }
 
     /// The MCP tool that performs the next step, when one does. A completion
-    /// hold completes the task in review through `orbit.task.update`. A
-    /// resumable delivery hold uses the resume tool. Other delivery holds show
-    /// their runs.
+    /// hold completes an unclaimed task in review through `orbit.task.update`,
+    /// uses no MCP tool for `settle-merged`, and uses `orbit.task.recover_claim`
+    /// for a local candidate's open handed-off claim. A resumable delivery hold
+    /// uses the resume tool. Other delivery holds show their runs.
     #[must_use]
     pub fn next_tool(&self) -> Option<&'static str> {
         match self.kind {
-            ReviewHoldKind::CompletionHold => Some("orbit.task.update"),
+            ReviewHoldKind::CompletionHold => match &self.handed_off_claim {
+                Some(claim) if claim.local_candidate => Some("orbit.task.recover_claim"),
+                Some(_) => None,
+                None => Some("orbit.task.update"),
+            },
             ReviewHoldKind::DeliveryHold if self.resumes_completion() => {
                 Some("orbit.workflow.run.resume")
             }
@@ -105,15 +139,41 @@ impl ReviewHold {
     #[must_use]
     pub fn next_input(&self, workspace_id: &str, task_id: &str) -> Option<serde_json::Value> {
         match self.kind {
-            ReviewHoldKind::CompletionHold => Some(serde_json::json!({
-                "id": task_id,
-                "workspace": workspace_id,
-                "status": "done",
-            })),
+            ReviewHoldKind::CompletionHold => match &self.handed_off_claim {
+                Some(claim) if claim.local_candidate => Some(serde_json::json!({
+                    "claim_id": claim.claim_id,
+                    "workspace": workspace_id,
+                    "expected_phase": "handed_off",
+                    "status": "done",
+                })),
+                Some(_) => None,
+                None => Some(serde_json::json!({
+                    "id": task_id,
+                    "workspace": workspace_id,
+                    "status": "done",
+                })),
+            },
             ReviewHoldKind::DeliveryHold => Some(serde_json::json!({
                 "id": self.run_id,
                 "workspace": workspace_id,
             })),
+        }
+    }
+
+    /// Arguments the operator must supply for [`Self::next_tool`] /
+    /// [`Self::next_command`].
+    #[must_use]
+    pub fn next_needs(&self) -> Vec<String> {
+        match self.kind {
+            ReviewHoldKind::CompletionHold
+                if self
+                    .handed_off_claim
+                    .as_ref()
+                    .is_some_and(|claim| claim.local_candidate) =>
+            {
+                vec!["reason".into(), "request_key".into()]
+            }
+            _ => Vec::new(),
         }
     }
 
@@ -125,6 +185,52 @@ impl ReviewHold {
             Some(DeliveryRefusal::ForgeObservationUnavailable | DeliveryRefusal::MergeQuotaUnsent)
         )
     }
+}
+
+/// The task's open `handed_off` claim, if one is active on this owner.
+///
+/// Strictly read-only: uses claim inspection and observational handoff reads so
+/// pending commits are never recovered as a side effect.
+pub(crate) fn open_handed_off_claim(
+    rt: &Stored,
+    task_id: &str,
+) -> Result<Option<HandedOffReviewClaim>, OrbitError> {
+    let Some(claim) = task::inspect_task_execution_claims(rt, task_id)?
+        .into_iter()
+        .find(|claim| claim.claim.phase == ExecutionClaimPhase::HandedOff)
+    else {
+        return Ok(None);
+    };
+    let accepted = rt
+        .stores()
+        .tasks()
+        .observe_accepted_handoff(&claim.claim.claim_id)?;
+    let local_candidate = accepted.is_some_and(|accepted| {
+        !matches!(
+            accepted.handoff.candidate.delivery,
+            HandoffDelivery::PullRequest { .. }
+        )
+    });
+    Ok(Some(HandedOffReviewClaim {
+        claim_id: claim.claim.claim_id,
+        local_candidate,
+    }))
+}
+
+pub(crate) fn settle_merged_command(workspace_id: &str, task_id: &str) -> String {
+    format!(
+        "orbit --workspace {} task settle-merged {}",
+        quote_posix_arg(workspace_id),
+        quote_posix_arg_if_needed(task_id),
+    )
+}
+
+pub(crate) fn recover_handed_off_claim_command(workspace_id: &str, claim_id: &str) -> String {
+    format!(
+        "orbit --workspace {} task recover-claim {} --phase handed_off --status done --reason '<reason>' --request '<key>'",
+        quote_posix_arg(workspace_id),
+        quote_posix_arg_if_needed(claim_id),
+    )
 }
 
 /// The hold keeping `task` in review, if the operator should see one.
@@ -163,10 +269,19 @@ pub fn current_review_hold(
             since: run.finished_at.unwrap_or(run.recency_at()),
             reason: code.to_string(),
             next_summary: refusal.operator_next_step(&run.run_id),
+            handed_off_claim: None,
         }));
     }
     let Some(hold) = current_completion_hold(task.status, history) else {
         return Ok(None);
+    };
+    let handed_off_claim = open_handed_off_claim(rt, &task.id)?;
+    let next_summary = match &handed_off_claim {
+        Some(claim) if claim.local_candidate => {
+            "Land the local candidate, then recover the handed-off claim to done"
+        }
+        Some(_) => "Merge the pull request, then settle the merged task on the owner",
+        None => "Merge the pull request and approve the task",
     };
     Ok(Some(ReviewHold {
         kind: ReviewHoldKind::CompletionHold,
@@ -179,7 +294,8 @@ pub fn current_review_hold(
         pr_number: task.github_pr_number().map(str::to_string),
         since: completion_recorded_at(history, hold).unwrap_or(task.updated_at),
         reason: hold.summary(),
-        next_summary: "Merge the pull request and approve the task".to_string(),
+        next_summary: next_summary.to_string(),
+        handed_off_claim,
     }))
 }
 

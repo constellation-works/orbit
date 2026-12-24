@@ -11,7 +11,9 @@ mod tick;
 mod workspaces;
 
 pub use orbit_automation::routines::sweep::{
-    AutoTaskSweepReport, ExternalMergeSweepReport, RoutineDispatch, RoutineSweepReport,
-    RunOwnerLiveness, SweepOptions, SweepOutcome,
+    AutoTaskSweepReport, ExternalMergeSweepReport, PassTimer, PassTiming, RoutineDispatch,
+    RoutineSweepReport, RunOwnerLiveness, SweepOptions, SweepOutcome,
 };
-pub use tick::{SweepContext, run_sweep, run_sweep_pass};
+pub use tick::{
+    SweepContext, record_failed_pass_start, run_sweep, run_sweep_pass, run_sweep_pass_timed,
+};

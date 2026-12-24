@@ -368,6 +368,14 @@ impl UnreportedChecks {
     pub(super) fn note_merge_base(&mut self, evidence: super::base_guard::MergeBaseEvidence) {
         self.merge_base = Some(evidence);
     }
+
+    /// Drop cached required-check and base-tip evidence after the base tip
+    /// advances, so the next completion poll rereads everything afresh.
+    pub(in crate::executor::automation::vcs) fn invalidate_base_evidence(&mut self) {
+        self.merge_base = None;
+        self.cached_required_checks = None;
+        self.cached_required_observation = json!({"state":"not_collected"});
+    }
 }
 
 /// Why a BLOCKED head's check wait could not be refined. Displays as its
@@ -383,10 +391,14 @@ impl CheckWaitRefusal {
     /// A provider read failed before a verdict. A delivery refusal on `error`
     /// stays that refusal.
     pub(in crate::executor::automation::vcs) fn from_cause(error: OrbitError) -> Self {
-        let reason = error.to_string();
+        Self::unread(error.to_string(), error)
+    }
+
+    /// [`Self::from_cause`] with a `reason` that says which read failed.
+    pub(super) fn unread(reason: String, cause: OrbitError) -> Self {
         Self {
             reason,
-            cause: Some(Box::new(error)),
+            cause: Some(Box::new(cause)),
             refusal: None,
         }
     }

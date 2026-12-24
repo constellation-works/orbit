@@ -15,6 +15,7 @@ if [ -z "${FAKE_GH_BASE_TIP:-}" ] && [ "$1 ${2:-}" = "api graphql" ]; then
         code=0
         answer=$(FAKE_GH_BASE_TIP=1 "$0" "$@") || code=$?
         [ "$code" = 0 ] || { printf '%s\n' "$answer"; exit "$code"; }
+        [ ! -f "$forge/omit-base-tip" ] || { printf '%s\n' "$answer"; exit 0; }
         printf '%s\n' "$answer" | python3 -c '
 import json, subprocess, sys
 remote, default_base = sys.argv[1], sys.argv[2]
@@ -971,10 +972,27 @@ PYVIEW
         esac
         # The base moves while the merge strategy is being resolved, after
         # the landing verdict read it: `retarget` points the pull request at
-        # a copy of its base, `advance` adds a commit to its base and
-        # `policy` makes classic protection require another check.
-        if [ -f "$forge/move-base" ] && [ ! -f "$forge/base-moved" ]; then
-            touch "$forge/base-moved"
+        # a copy of its base, `advance` adds a commit to its base, `policy`
+        # makes classic protection require another check, `advance+policy`
+        # does both, `omit_base_tip` drops `baseRef.target` on the reread,
+        # `fail_base_reread` makes the base reread fail, and
+        # `fail_policy_reread` makes the policy reread fail. When
+        # `move-base-remaining` holds a positive integer, the move repeats
+        # that many times instead of firing once.
+        do_move_base=0
+        if [ -f "$forge/move-base" ]; then
+            if [ -f "$forge/move-base-remaining" ]; then
+                rem=$(cat "$forge/move-base-remaining")
+                if [ "$rem" -gt 0 ]; then
+                    printf '%s\n' "$((rem - 1))" > "$forge/move-base-remaining"
+                    do_move_base=1
+                fi
+            elif [ ! -f "$forge/base-moved" ]; then
+                touch "$forge/base-moved"
+                do_move_base=1
+            fi
+        fi
+        if [ "$do_move_base" = 1 ]; then
             case "$(cat "$forge/move-base")" in
                 retarget)
                     tip=$(git --git-dir="$remote" rev-parse "refs/heads/$(cat "$forge/pr-base")")
@@ -982,6 +1000,12 @@ PYVIEW
                     printf 'other-base\n' > "$forge/pr-base" ;;
                 advance) advance "$(cat "$forge/pr-base")" "Concurrent landing" ;;
                 policy) printf '%s' '{"required_status_checks":{"strict":false,"contexts":["late"],"checks":[{"context":"late","app_id":null}]}}' > "$forge/classic-protection" ;;
+                advance+policy)
+                    advance "$(cat "$forge/pr-base")" "Concurrent landing"
+                    printf '%s' '{"required_status_checks":{"strict":false,"contexts":["late"],"checks":[{"context":"late","app_id":null}]}}' > "$forge/classic-protection" ;;
+                omit_base_tip) touch "$forge/omit-base-tip" ;;
+                fail_base_reread) touch "$forge/required-auth" ;;
+                fail_policy_reread) printf 'HTTP 500: unavailable\n' > "$forge/classic-protection-error" ;;
             esac
         fi
         # An unreviewed push that lands after the freshness check, while the

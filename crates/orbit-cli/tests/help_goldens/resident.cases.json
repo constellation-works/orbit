@@ -1,0 +1,8 @@
+[
+  {
+    "argv": [
+      "resident"
+    ],
+    "golden": "resident/root.txt"
+  }
+]

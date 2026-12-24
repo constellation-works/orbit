@@ -18,6 +18,7 @@ use orbit_types::workflow::{
 };
 
 use super::*;
+use crate::dispatch_admission::PressureProbe;
 
 /// Each call owns fresh state; the starter keeps queued versus live drains explicit.
 fn drain_pair(pair: Pair, start: fn(&Pair) -> String) -> (Pair, String) {
@@ -628,7 +629,7 @@ fn an_older_owner_is_refused_before_a_newer_request_is_sent() {
         "orbit.drain.probe",
         json!({
             "caller_version": orbit_core::unit::distributed::owner_binary_version(),
-            "caller_schema": 1, "caller_review_policy": "none",
+            "caller_schema": 1,
         }),
     )
     .unwrap();
@@ -646,7 +647,7 @@ fn fingerprintless_older_revision_pull_keeps_the_invalid_input_refusal() {
     let probe = owner_call(&pair, "orbit.drain.probe", json!({})).unwrap();
     let pull = |request_id: &str, caller_fingerprint: Option<&str>| {
         let mut request = json!({"request_id": request_id, "caller_version": probe["binary_version"],
-            "caller_schema": 1, "caller_review_policy": "none", "ship": probe["ship"],
+            "caller_schema": 1, "ship": probe["ship"],
             "run_context": {"run_id": "old-drain", "job_name": "workspace_pull_pipeline"}});
         if let Some(fingerprint) = caller_fingerprint {
             request["caller_fingerprint"] = json!(fingerprint);
@@ -1933,7 +1934,7 @@ fn a_red_base_failure_releases_the_claim_until_the_command_passes() {
 /// memory is back below its resume mark the next pass pulls again.
 fn a_throttled_pull_drain_keeps_settling_and_pulls_again_below_resume() {
     let mut pair = Pair::new(2);
-    let probe = crate::dispatch_admission::PressureProbe::calm();
+    let probe = PressureProbe::calm();
     pair.follower =
         orbit_core::runtime::with_host_resource_probe(pair.follower.clone(), probe.clone());
     let drain = pair.start_drain();
@@ -2002,11 +2003,11 @@ fn a_throttled_pull_drain_keeps_settling_and_pulls_again_below_resume() {
 /// the follower held on CPU and the owner calm, the follower requests nothing
 /// and reports its own throttle, not an admission refusal.
 fn a_pull_claim_is_gated_by_the_follower_host_never_the_owner() {
-    let owner_probe = crate::dispatch_admission::PressureProbe::calm();
+    let owner_probe = PressureProbe::calm();
     let mut pair = Pair::with_owner(2, |owner| {
         orbit_core::runtime::with_host_resource_probe(owner, owner_probe.clone())
     });
-    let follower_probe = crate::dispatch_admission::PressureProbe::calm();
+    let follower_probe = PressureProbe::calm();
     pair.follower = orbit_core::runtime::with_host_resource_probe(
         pair.follower.clone(),
         follower_probe.clone(),

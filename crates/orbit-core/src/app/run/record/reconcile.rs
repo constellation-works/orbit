@@ -23,6 +23,8 @@ use super::owner::{
     running_run_owner_is_stale, running_run_owner_stale_reason, stale_job_run_message,
     stale_pending_run_message,
 };
+#[cfg(unix)]
+use super::step_child::group_left_behind;
 use super::worker_exit::{self, reconciled_worker_exit_clause, recorded_host_manager_stop};
 use crate::app::run::log_best_effort;
 use crate::runtime::Run;
@@ -349,6 +351,19 @@ pub(crate) fn stale_job_run_candidates(stored: &Stored) -> Result<Vec<String>, O
         .collect())
 }
 
+/// Whether some workspace in this host's store has a pending or running run of
+/// `job_id` whose worker is not conclusively gone. Reads only: an orphaned row,
+/// left to the usual reconciliation, does not count as live.
+pub(crate) fn job_live_on_host(rt: &Stored, job_id: &str) -> Result<bool, OrbitError> {
+    Ok(rt
+        .sqlite_store()?
+        .read()?
+        .job_run()
+        .list_active_in_all_workspaces(job_id)?
+        .iter()
+        .any(|run| stale_job_run_diagnostic(run).is_none()))
+}
+
 /// Reconcile the one run `run_id` names, rereading it first, when
 /// [`stale_job_run_finalizable`] still accepts it; whether it was changed.
 pub(crate) fn reconcile_stale_job_run_by_id(rt: &Run, run_id: &str) -> Result<bool, OrbitError> {
@@ -577,8 +592,11 @@ pub(crate) fn provider_evidence_allows_orphan_finalization<P>(
 where
     P: Fn(u32, Option<&str>) -> ProcessLiveness,
 {
-    let processes = match rt.collect_run_provider_processes_with(run_id, provider_probe) {
-        Ok(processes) => processes,
+    let evidence = rt
+        .collect_run_provider_processes_with(run_id, provider_probe)
+        .and_then(|providers| Ok((providers, rt.open_step_processes(run_id)?)));
+    let (processes, step_processes) = match evidence {
+        Ok(evidence) => evidence,
         Err(error) => {
             tracing::warn!(
                 target: "orbit.core.job_run",
@@ -596,18 +614,27 @@ where
     let mut open = 0usize;
     let mut alive = 0usize;
     let mut unknown = 0usize;
-    for process in &processes {
-        if process.finished {
-            continue;
-        }
+    let providers = processes
+        .iter()
+        .filter(|process| !process.finished)
+        .map(|process| (process.liveness, process.pid_start_time.as_deref()));
+    // The child of a shell or script step holds the worktree the same way.
+    let steps = step_processes.iter().map(|process| {
+        let token = process.pid_start_time.as_deref();
+        let liveness = match provider_probe(process.pid, token) {
+            // Its programs may go on in the group it led.
+            #[cfg(unix)]
+            ProcessLiveness::Exited if group_left_behind(process.pid, token) => {
+                ProcessLiveness::Alive
+            }
+            liveness => liveness,
+        };
+        (liveness, token)
+    });
+    for (liveness, token) in providers.chain(steps) {
         open += 1;
-        match process.liveness {
-            ProcessLiveness::Alive
-                if process
-                    .pid_start_time
-                    .as_deref()
-                    .is_some_and(is_stable_token) =>
-            {
+        match liveness {
+            ProcessLiveness::Alive if token.is_some_and(is_stable_token) => {
                 alive += 1;
             }
             ProcessLiveness::Alive => unknown += 1,

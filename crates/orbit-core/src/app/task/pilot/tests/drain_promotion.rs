@@ -1160,6 +1160,7 @@ fn resident_promote_held_uses_current_holding_findings_at_task_update_boundary()
                 "utility_warnings": [{
                     "text": "The required source is unreadable.",
                     "holds_promotion": true,
+                    "hold": "footprint_unresolved",
                 }],
             }),
         ),

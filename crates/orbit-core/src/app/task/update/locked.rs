@@ -1,7 +1,7 @@
 use orbit_common::OrbitError;
 use orbit_common::governance::authorization::agent_context_declared;
 use orbit_common::security::redaction::redact_all;
-use orbit_types::identity::normalize_attribution_label;
+use orbit_types::identity::{RecordActorKind, normalize_attribution_label};
 use orbit_types::task::{
     ArtifactWriter, CANDIDATE_DISCARDED_EVENT, CREW_ASSIGNED_EVENT, CrewAssignmentState,
     CrewSource, FINAL_RECOVERY_DECIDED_EVENT, FINDING_ACCEPTANCE_EVENT,
@@ -94,17 +94,26 @@ pub(super) fn update_task_applied(
             Some(run_id) => rt.host().automated_record_actor(Some(run_id)),
             None => rt.host().local_record_actor(),
         };
-        if actor.job_run_id.is_some() {
+        if actor.job_run_id.is_some()
+            || (context.calling_run_id.is_none()
+                && context.actor_override.is_none()
+                && context.agent.is_none()
+                && context.model.is_none()
+                && !context.system_writer
+                && actor.actor_kind == RecordActorKind::Human)
+        {
             provenance.actor = Some(Box::new(actor));
         }
     }
-    // [ORB-16723] An operator's comment-only update may land under an
-    // execution claim. Its lock admits the claim; the write itself is
+    // [ORB-16723, ORB-40870] An operator's comment-only update (including a
+    // post-deploy measurement record under a `handed_off` claim) may land under
+    // an execution claim. Its lock admits the claim; the write itself is
     // re-classified below and by the store, which refuses anything more.
     let operator_comment = context.operator_decision_authority
         && !context.system_writer
         && context.agent.is_none()
         && context.model.is_none()
+        && !agent_context_declared(&orbit_common::Env::capture())
         && params.is_comment_only();
     // A write that can publish a live mandate takes the seat admission
     // boundary before the task lock: the seat check scans other tasks'
@@ -262,6 +271,7 @@ pub(super) fn update_task_locked(
 ) -> Result<LockedTaskUpdate, OrbitError> {
     let TaskUpdateContext {
         status_note,
+        status_decision,
         actor_override,
         agent,
         model,
@@ -798,6 +808,7 @@ pub(super) fn update_task_locked(
             crew_source: crew_source.clone(),
             status_event: status_event.clone(),
             status_note,
+            status_decision,
             append_history: append_history.clone(),
             append_comments: append_comments.clone(),
             expected_status: expected_status.map(|status| vec![status]),

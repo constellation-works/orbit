@@ -13,12 +13,14 @@ use orbit_types::plugin::{InstalledPlugin, PluginProvenance};
 use serde_json::json;
 use std::path::Path;
 
+use super::store_support;
+
 const ORBIT_PLUGIN_ENV: &str = "ORBIT_PLUGIN";
 
 fn record_callback_plugin(runtime: &Run, orbit_tools: &[&str]) {
     let root = plugin_install_path(&runtime.base().global_root(), "callback", "1.0.0");
     record_callback_plugin_tree(&root, orbit_tools);
-    crate::admission_audit::store_support::plugins(runtime)
+    store_support::plugins(runtime)
         .write(|tx| {
             tx.plugin().put(&InstalledPlugin {
                 name: "callback".to_string(),
@@ -93,7 +95,7 @@ fn bind_live_callback_session_with_ceiling(
     runtime: &Run,
     effective_tools: &[String],
 ) -> PluginCallbackSession {
-    let installed = crate::admission_audit::store_support::plugins(runtime)
+    let installed = store_support::plugins(runtime)
         .read()
         .and_then(|snapshot| snapshot.plugin().get("callback"))
         .expect("read plugin")
@@ -139,7 +141,7 @@ fn present_callback_descriptor(session: &PluginCallbackSession) -> std::fs::File
 
 /// What the recorded manifest asks for under `permissions.orbit_tools`.
 fn recorded_orbit_tools_request(runtime: &Run) -> Vec<String> {
-    let installed = crate::admission_audit::store_support::plugins(runtime)
+    let installed = store_support::plugins(runtime)
         .read()
         .and_then(|snapshot| snapshot.plugin().get("callback"))
         .expect("read plugin")

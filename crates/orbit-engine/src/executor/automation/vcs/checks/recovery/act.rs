@@ -141,7 +141,7 @@ pub(in crate::executor::automation::vcs) fn recover_failed_checks<
             return Ok(CheckRecoveryStep::WaitForBase(reason));
         }
         CiRerunStep::Unreadable(_) => {}
-        CiRerunStep::Acted(plan) => {
+        CiRerunStep::Acted { plan, answered } => {
             recovery.rerun = true;
             recovery
                 .handled_checks
@@ -150,7 +150,7 @@ pub(in crate::executor::automation::vcs) fn recover_failed_checks<
                 "reserved unchanged-head failed-jobs retry for run {} attempt {}",
                 plan.run_id, plan.run_attempt
             ));
-            return Ok(CheckRecoveryStep::Acted);
+            return Ok(CheckRecoveryStep::Acted { answered });
         }
         CiRerunStep::BudgetSpent(reason) | CiRerunStep::NoEditRerunFailed(reason) => {
             return Ok(CheckRecoveryStep::Stop(format!(
@@ -237,7 +237,7 @@ pub(in crate::executor::automation::vcs) fn recover_failed_checks<
             Some(&context.handoff_id),
             &jobs,
         ) {
-            Ok(Some(plan)) => {
+            Ok(Some((plan, answered))) => {
                 recovery.rerun = true;
                 recovery
                     .handled_checks
@@ -246,7 +246,7 @@ pub(in crate::executor::automation::vcs) fn recover_failed_checks<
                     "reran run {} attempt {} on the unchanged head to establish the failure's cause: {classified}",
                     plan.run_id, plan.run_attempt
                 ));
-                return Ok(CheckRecoveryStep::Acted);
+                return Ok(CheckRecoveryStep::Acted { answered });
             }
             Ok(None) => {}
             Err(error) => {
@@ -376,7 +376,7 @@ pub(in crate::executor::automation::vcs) fn recover_failed_checks<
             }
             // The reservation survives an unknown provider reply. Re-observe
             // its actual head; never repeat the expected-head update.
-            let _reply = host.run_private_vcs_operation(
+            let reply = host.run_private_vcs_operation(
                 operations::PR_UPDATE_BRANCH,
                 json!({
                     "pr": pr.to_string(),
@@ -390,7 +390,9 @@ pub(in crate::executor::automation::vcs) fn recover_failed_checks<
             recovery.actions.push(format!(
                 "merged base tip {tip} into the pull request's branch: {classified}"
             ));
-            Ok(CheckRecoveryStep::Acted)
+            Ok(CheckRecoveryStep::Acted {
+                answered: reply.is_ok(),
+            })
         }
         CheckFailureClass::Candidate if context.automatic_repair_spent => {
             Ok(CheckRecoveryStep::Requeue(evidence(REQUEUE_OUTCOME)))

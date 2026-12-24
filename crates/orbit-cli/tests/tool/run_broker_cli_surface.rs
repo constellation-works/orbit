@@ -383,3 +383,125 @@ fn a_command_beside_a_run_broker_that_does_not_open_leaves_one_report_of_the_fai
     );
     assert_eq!(run.reports().len(), 1);
 }
+
+/// Parses `stderr` as exactly one JSON object, so a warning line before it
+/// fails the parse.
+#[cfg(unix)]
+fn one_json_object(stderr: &[u8]) -> serde_json::Value {
+    let text = String::from_utf8_lossy(stderr);
+    serde_json::from_str(text.trim())
+        .unwrap_or_else(|error| panic!("stderr is not one JSON object ({error}): {text}"))
+}
+
+/// Asserts a failed machine-mode run left stdout empty and stderr as one JSON
+/// error object whose `audit_warning` names the undelivered report.
+#[cfg(unix)]
+fn assert_one_json_error_with_report_warning(output: &std::process::Output, format: &str) {
+    assert!(
+        !output.status.success(),
+        "{format}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        output.stdout.is_empty(),
+        "{format}: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let error = one_json_object(&output.stderr);
+    assert!(error["error"].is_string(), "{format}: {error}");
+    let warning = error["audit_warning"].as_str().unwrap_or_default();
+    assert!(
+        warning.starts_with("warning: audit report"),
+        "{format}: {error}"
+    );
+}
+
+/// A command beside a run's broker whose runtime does not open, and whose
+/// report no host can take, leaves stderr as one JSON object in each machine
+/// mode. Table mode keeps the warning line and the error line.
+#[cfg(unix)]
+#[test]
+fn an_unopened_command_beside_a_run_broker_reports_its_failure_as_one_json_object() {
+    let run = RunHost::prepare();
+    let (broker, socket) = run.start_broker("unopened-machine-mode");
+    // Valid when the broker opened, refused by every open after it.
+    std::fs::write(run.home.join(".orbit/config.toml"), "crews = 7\n").expect("break config");
+
+    // While the host hears the report, the error object carries no warning.
+    let heard = orbit(
+        &run.home,
+        &run.work,
+        Some(&socket),
+        &["task", "list", "--format", "json"],
+    );
+    assert!(!heard.status.success());
+    assert!(one_json_object(&heard.stderr)["audit_warning"].is_null());
+    assert_eq!(run.reports().len(), 1, "the host heard the first report");
+
+    drop(broker);
+    for format in ["json", "ndjson"] {
+        let failed = orbit(
+            &run.home,
+            &run.work,
+            Some(&socket),
+            &["task", "list", "--format", format],
+        );
+        assert_one_json_error_with_report_warning(&failed, format);
+    }
+
+    let plain = orbit(&run.home, &run.work, Some(&socket), &["task", "list"]);
+    let stderr = String::from_utf8_lossy(&plain.stderr);
+    assert!(stderr.contains("warning: audit report"), "{stderr}");
+    assert!(stderr.contains("error: "), "{stderr}");
+}
+
+/// A plain command refused beside a run's broker that no host can take the
+/// report of leaves stderr as one JSON object in each machine mode. Table mode
+/// keeps the warning line and the refusal line.
+#[cfg(unix)]
+#[test]
+fn a_refused_command_beside_a_run_broker_reports_its_refusal_as_one_json_object() {
+    let run = RunHost::prepare();
+    let (broker, socket) = run.start_broker("refused-machine-mode");
+    drop(broker);
+
+    for format in ["json", "ndjson"] {
+        let refused = orbit(
+            &run.home,
+            &run.work,
+            Some(&socket),
+            &[
+                "friction",
+                "add",
+                "--title",
+                "beside a broker",
+                "--body",
+                "recorded",
+                "--model",
+                "claude",
+                "--format",
+                format,
+            ],
+        );
+        assert_one_json_error_with_report_warning(&refused, format);
+    }
+
+    let plain = orbit(
+        &run.home,
+        &run.work,
+        Some(&socket),
+        &[
+            "friction",
+            "add",
+            "--title",
+            "beside a broker",
+            "--body",
+            "recorded",
+            "--model",
+            "claude",
+        ],
+    );
+    let stderr = String::from_utf8_lossy(&plain.stderr);
+    assert!(stderr.contains("warning: audit report"), "{stderr}");
+    assert!(stderr.contains("error: "), "{stderr}");
+}

@@ -749,6 +749,7 @@ fn applied_proposals_still_complete_case() {
             execution_summary: None,
             comment: None,
             note: Some("completion authorized".to_string()),
+            status_decision: None,
             agent: None,
             model: None,
             calling_run_id: Some(run_id),

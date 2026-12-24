@@ -18,13 +18,15 @@ use crate::executor::automation::vcs::delivery::landing::observe::observe_candid
 use crate::executor::automation::vcs::delivery::landing::record::{
     behind_base, complete, record, refuse_pr,
 };
-use crate::executor::automation::vcs::delivery::landing::run::hold_forge_unavailable;
+use crate::executor::automation::vcs::delivery::landing::run::{
+    hold_forge_unavailable, quota_failure, transport_failure,
+};
 use crate::executor::automation::vcs::delivery::unmet_criteria::{
     PreflightBubblewrap, landed_pull_request_evidence, landing_preflight_bubblewrap,
     require_bubblewrap_before_merge,
 };
 use crate::executor::automation::vcs::delivery::{
-    confirm_merge_base, draft_recovery, resolve_permitted_merge,
+    MergeBaseRefusal, confirm_merge_base, draft_recovery, resolve_permitted_merge,
 };
 use crate::executor::automation::vcs::operations;
 use crate::executor::automation::vcs::operations::PR_MERGE_ATTRIBUTION_FIELD;
@@ -40,6 +42,13 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         diagnose: bool,
     ) -> Result<RefreshStep, OrbitError> {
         let context = self.context;
+        let record_update = |answered: bool| {
+            if answered {
+                context.record_answered_write();
+            } else {
+                context.record_unknown_write();
+            }
+        };
         base_refresh::recover(
             self.host,
             BaseRefreshOwner {
@@ -48,12 +57,19 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
                 execution: &context.handoff_id,
                 candidate: &context.candidate,
                 handoff_id: Some(&context.handoff_id),
+                on_branch_update: Some(&record_update),
             },
             status,
             self.deadline_ms,
             diagnose,
         )
-        .map_err(|error| self.stop_on(error))
+        .map_err(|error| {
+            if transport_failure(&error) || quota_failure(&error).is_some() {
+                error
+            } else {
+                self.stop_on(error)
+            }
+        })
     }
 
     /// Every non-merged state is read against the pinned identity first: a
@@ -180,6 +196,49 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
             // read, so it never reaches this phase.
             PrMergeState::Merged | PrMergeState::Mergeable | PrMergeState::Pending => Ok(()),
         }
+    }
+
+    /// The stop for a merge the final base read refused.
+    ///
+    /// A read lost to the forge (transport or quota) says nothing about the
+    /// base, so it is returned as that failure: the run's settlement retries
+    /// the pass and then holds it behind the typed waiting gate the owner
+    /// sweep reads. After a rerun or branch update of unknown outcome the pass is
+    /// not retried and a transport failure holds here.
+    ///
+    /// Every other refusal, including a permanent read refusal, stops as
+    /// `delivery_evidence_stale`; a moved base needs a fresh landing, not a
+    /// repair of the candidate.
+    fn refuse_merge_base(&self, refusal: MergeBaseRefusal) -> Result<OrbitError, OrbitError> {
+        let (detail, error) = match refusal {
+            MergeBaseRefusal::Unread { detail, error }
+                if transport_failure(&error) || quota_failure(&error).is_some() =>
+            {
+                (detail, error)
+            }
+            refusal => {
+                return match OrbitError::from(refusal) {
+                    OrbitError::DeliveryRefused {
+                        refusal, message, ..
+                    } => self.hold(false, refusal, &message),
+                    other => Ok(other),
+                };
+            }
+        };
+        let unread = operations::carry_class(&error, OrbitError::Execution(detail.clone()));
+        // Settlement does not hold a transport failure that follows a rerun or
+        // branch update of unknown outcome. This read sent no merge, so hold it
+        // here, with no retry of the pass.
+        if self.context.write_outcome_unknown() && transport_failure(&unread) {
+            return Ok(hold_forge_unavailable(
+                self.host,
+                self.context,
+                &json!({"transport_retry_exhausted": true}),
+                &format!("{detail}; no merge was sent, so the candidate stays in review"),
+                unread,
+            ));
+        }
+        Ok(unread)
     }
 
     /// Settles a merged pull request as this handoff's delivery.
@@ -335,20 +394,14 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         // only the head sha: a retarget, advance or policy change in the
         // seconds between this read and the merge request below is not
         // detected, and that window is accepted.
-        // A moved base needs a fresh landing, not a repair of the candidate.
-        if let Err(error) = confirm_merge_base(
+        if let Err(refusal) = confirm_merge_base(
             &read_view(host),
             &self.workspace,
             &pr_number,
             self.unreported.merge_base(),
             (self.max_wait_seconds > 0).then_some(self.deadline_ms),
         ) {
-            return Err(match error {
-                OrbitError::DeliveryRefused {
-                    refusal, message, ..
-                } => self.hold(false, refusal, &message)?,
-                other => other,
-            });
+            return Err(self.refuse_merge_base(refusal)?);
         }
         let mut intent_evidence = json!({
             "sending": "pull_request_merge",

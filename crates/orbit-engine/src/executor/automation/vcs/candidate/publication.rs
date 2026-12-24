@@ -51,6 +51,54 @@ enum PreservedRepair {
     Unpushed(String),
 }
 
+/// A before-landing reviewer push (`landing_push`), bound onto the PR's
+/// host-recorded published-head chain so completion conflict recovery and
+/// repair adoption authenticate the post-review head.
+struct LandingPublication {
+    primary_task: String,
+    run_id: String,
+    pr_number: String,
+    lease: String,
+}
+
+impl LandingPublication {
+    fn from_input(context: &HandoffContext, input: &Value) -> Option<Self> {
+        Some(Self {
+            primary_task: context.tasks.iter().map(|task| task.id.clone()).min()?,
+            run_id: input_string_field(input, "run_id").unwrap_or_else(|| context.batch_id.clone()),
+            pr_number: input_string_field(input, "pr_number")?,
+            lease: input_string_field(input, "lease_remote_sha")?,
+        })
+    }
+
+    /// Refuse before the push when the chain it would extend cannot be read:
+    /// a head published past that chain could not be recorded.
+    fn require_readable_ledger<H: RunLifecycle + ?Sized>(
+        &self,
+        host: &H,
+    ) -> Result<(), OrbitError> {
+        if host.worker_claim().is_none() {
+            pr_auto_fix_pushes(&host.get_task_history(&self.primary_task)?, &self.pr_number)?;
+        }
+        Ok(())
+    }
+
+    fn record<H: RunLifecycle + ?Sized>(&self, host: &H, output: &Value) -> Result<(), OrbitError> {
+        let Some(local_sha) = output.get("local_sha").and_then(Value::as_str) else {
+            return Ok(());
+        };
+        record_published_pr_head(
+            host,
+            &self.primary_task,
+            &self.run_id,
+            &self.pr_number,
+            &self.lease,
+            local_sha,
+            PrAutoFixBlocker::LandingReview,
+        )
+    }
+}
+
 /// Delete the published `branch` once its pull request merged. Best effort: a
 /// repository that deletes merged branches itself has already removed it.
 pub(in crate::executor::automation::vcs) fn delete_merged_branch(
@@ -89,10 +137,18 @@ pub fn push_batch_changes<H: RunLifecycle + ReviewGate + HostEnvironment + ?Size
     let executing = executing_git_run(host, input)?;
     let fallback = operations::HostWriter::new(host);
     let writer = host.git_writer(executing.as_deref())?.unwrap_or(&fallback);
-    match push_with_writer(host, input, &workspace_path, writer, executing.as_deref()) {
+    let landing = handoff
+        .as_ref()
+        .and_then(|context| LandingPublication::from_input(context, input));
+    let pushed = match &landing {
+        Some(landing) => landing.require_readable_ledger(host),
+        None => Ok(()),
+    }
+    .and_then(|()| push_with_writer(host, input, &workspace_path, writer, executing.as_deref()));
+    match pushed {
         Ok(output) => {
-            if let Some(context) = handoff.as_ref() {
-                record_landing_push(host, context, input, &output)?;
+            if let Some(landing) = &landing {
+                landing.record(host, &output)?;
             }
             Ok(output)
         }
@@ -112,37 +168,6 @@ pub fn push_batch_changes<H: RunLifecycle + ReviewGate + HostEnvironment + ?Size
             Err(error)
         }
     }
-}
-
-/// Bind a before-landing reviewer push (`landing_push`) onto the PR's
-/// host-recorded published-head chain so completion conflict recovery and
-/// repair adoption authenticate the post-review head.
-fn record_landing_push<H: RunLifecycle + ?Sized>(
-    host: &H,
-    context: &HandoffContext,
-    input: &Value,
-    output: &Value,
-) -> Result<(), OrbitError> {
-    let (Some(lease), Some(pr_number), Some(local_sha)) = (
-        input_string_field(input, "lease_remote_sha"),
-        input_string_field(input, "pr_number"),
-        output.get("local_sha").and_then(Value::as_str),
-    ) else {
-        return Ok(());
-    };
-    let Some(primary_task) = context.tasks.iter().map(|task| task.id.as_str()).min() else {
-        return Ok(());
-    };
-    let run_id = input_string_field(input, "run_id").unwrap_or_else(|| context.batch_id.clone());
-    record_published_pr_head(
-        host,
-        primary_task,
-        &run_id,
-        &pr_number,
-        &lease,
-        local_sha,
-        PrAutoFixBlocker::LandingReview,
-    )
 }
 
 /// Record a head this run published on the pull request.
@@ -165,7 +190,7 @@ pub(in crate::executor::automation::vcs) fn record_published_pr_head<H: RunLifec
         blocker,
         run_id: run_id.to_string(),
     };
-    if pr_auto_fix_pushes(&host.get_task_history(task_id)?, pr_number).contains(&push) {
+    if pr_auto_fix_pushes(&host.get_task_history(task_id)?, pr_number)?.contains(&push) {
         return Ok(());
     }
     let note = serde_json::to_string(&push).map_err(|error| {

@@ -32,6 +32,7 @@
 //! launchd [ORB-13987].
 
 use orbit_common::OrbitError;
+use orbit_common::process::Launch;
 use orbit_common::security::child_env::upsert_env;
 use orbit_common::security::redaction::redact_all;
 use orbit_exec::spawn_owned_supervised_cancellable;
@@ -43,7 +44,9 @@ use super::StateExecutionContext;
 use super::input::{canonicalize_existing_dir, input_string_field};
 use crate::context::dispatch_contract::{DispatchError, ResolvedShellExecutor};
 use crate::context::{Dispatch, HostEnvironment};
-use crate::sandbox_spawn::{prepare_sandbox_for_dispatch, spawn_child_with_optional_sandbox};
+use crate::sandbox_spawn::{
+    ChildStart, prepare_sandbox_for_dispatch, spawn_child_with_optional_sandbox,
+};
 
 /// Executor definition consulted when `config.executor` is absent. Orbit ships
 /// this definition for deterministic shell steps.
@@ -90,7 +93,8 @@ pub fn local_shell<H: HostEnvironment + Dispatch + ?Sized>(
     input: &Value,
     state_context: Option<&StateExecutionContext>,
 ) -> Result<Value, OrbitError> {
-    let (output, failure) = execute_local_shell(host, config, input, state_context)?;
+    let (output, failure) =
+        execute_local_shell(host, config, input, state_context, Launch::plain())?;
     match failure {
         Some(message) => Err(OrbitError::Execution(message)),
         None => Ok(output),
@@ -98,13 +102,15 @@ pub fn local_shell<H: HostEnvironment + Dispatch + ?Sized>(
 }
 
 /// Preserve a failed command's summary without turning it into a success.
+/// The command is started through `launch`.
 pub(crate) fn dispatch_local_shell<H: HostEnvironment + Dispatch + ?Sized>(
     host: &H,
     config: &Value,
     input: &Value,
     state_context: Option<&StateExecutionContext>,
+    launch: Launch<'_>,
 ) -> Result<Value, DispatchError> {
-    let (output, failure) = execute_local_shell(host, config, input, state_context)
+    let (output, failure) = execute_local_shell(host, config, input, state_context, launch)
         .map_err(|error| DispatchError::action_failed("local_shell", error.to_string()))?;
     if let Some(message) = failure {
         let diagnostic = json!({
@@ -125,6 +131,7 @@ fn execute_local_shell<H: HostEnvironment + Dispatch + ?Sized>(
     config: &Value,
     input: &Value,
     state_context: Option<&StateExecutionContext>,
+    launch: Launch<'_>,
 ) -> Result<(Value, Option<String>), OrbitError> {
     let config = parse_shell_config(config)?;
     let executor = host
@@ -170,10 +177,13 @@ fn execute_local_shell<H: HostEnvironment + Dispatch + ?Sized>(
     let process_env = host.run_settings().execution.provider.clone();
     let mut spawned = spawn_child_with_optional_sandbox(
         &process_env,
-        &program,
-        &args,
-        &environment,
-        Some(&cwd),
+        ChildStart {
+            program: &program,
+            args: &args,
+            env: &environment,
+            cwd: Some(&cwd),
+            launch,
+        },
         prepared.effective,
         &config.executor,
     )

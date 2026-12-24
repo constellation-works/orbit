@@ -526,7 +526,7 @@ fn owner_process_group_id(pid: u32) -> Option<libc::pid_t> {
 }
 
 #[cfg(unix)]
-fn process_group_is_alive(pgid: libc::pid_t) -> bool {
+pub(super) fn process_group_is_alive(pgid: libc::pid_t) -> bool {
     !matches!(probe_process_group_liveness(pgid), KernelLiveness::Exited)
 }
 

@@ -229,6 +229,49 @@ fn a_binary_id_is_matched_whole_before_the_test_path() {
             "other-orbit-web::http_api friction_writes::shared_reads",
             false,
         ),
+        // A different qualified binary ID after a space names another binary, even
+        // when the same test path sits under it.
+        (
+            NAMED_TEST,
+            "orbit-cli::cli friction_writes::shared_reads",
+            false,
+        ),
+        (
+            NAMED_TEST,
+            "orbit-web::other_api friction_writes::shared_reads",
+            false,
+        ),
+        (
+            NAMED_TEST,
+            "orbit-cli::bin/orbit friction_writes::shared_reads",
+            false,
+        ),
+        (
+            "store::contracts migration::roundtrip",
+            "store::other migration::roundtrip",
+            false,
+        ),
+        // An earlier test path before the space is not a binary ID.
+        (
+            NAMED_TEST,
+            "friction_writes::shared_writes friction_writes::shared_reads pass on base CI",
+            true,
+        ),
+        (
+            NAMED_TEST,
+            "orbit-web::http_api friction_writes::shared_writes friction_writes::shared_reads pass",
+            true,
+        ),
+        (
+            NAMED_TEST,
+            "orbit-web::http_api::friction_writes::shared_writes friction_writes::shared_reads",
+            true,
+        ),
+        (
+            NAMED_TEST,
+            "After OrbitError::Io. friction_writes::shared_reads passes",
+            true,
+        ),
         // A module segment that equals a binary name is not a binary ID.
         (
             "cli friction_writes::shared_reads",
@@ -252,6 +295,64 @@ fn a_binary_id_is_matched_whole_before_the_test_path() {
         ),
         ("bar test_x", "bar test_x", true),
         ("bar test_x", "foo::bar::test_x", false),
+    ] {
+        let output = owed_to_base_ci(named_tests(&[identity]));
+        let checked = check_new(&output, &[criterion]);
+        assert_eq!(
+            checked.is_ok(),
+            named,
+            "`{criterion}` against `{identity}`: {checked:?}"
+        );
+    }
+}
+
+#[test]
+fn a_plain_word_before_the_path_is_prose_unless_it_is_a_binary_id() {
+    for (identity, criterion, named) in [
+        // An English word that merely ends in the binary's letters names no other binary.
+        (
+            "store migration::roundtrip",
+            "Restore migration::roundtrip passes on base CI",
+            true,
+        ),
+        (
+            "run workflow::settle",
+            "Rerun workflow::settle passes on base CI",
+            true,
+        ),
+        (
+            "test workflow::settle",
+            "Run latest workflow::settle passes on base CI",
+            true,
+        ),
+        ("bar test_x", "Verify toolbar test_x passes", true),
+        // A word with an empty `::` segment is prose, not a qualified binary ID.
+        (
+            NAMED_TEST,
+            "Run tests:: friction_writes::shared_reads",
+            true,
+        ),
+        // A binary ID with a separator or digit before the binary is another binary.
+        (
+            "store migration::roundtrip",
+            "re-store migration::roundtrip passes",
+            false,
+        ),
+        (
+            "store migration::roundtrip",
+            "my_store migration::roundtrip passes",
+            false,
+        ),
+        (
+            "store migration::roundtrip",
+            "v2store migration::roundtrip passes",
+            false,
+        ),
+        (
+            "store migration::roundtrip",
+            "foo::Restore migration::roundtrip passes",
+            false,
+        ),
     ] {
         let output = owed_to_base_ci(named_tests(&[identity]));
         let checked = check_new(&output, &[criterion]);

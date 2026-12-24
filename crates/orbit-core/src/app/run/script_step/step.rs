@@ -25,6 +25,7 @@
 //! the recorded argv before any of them leaves this host boundary, so the
 //! audit record, `orbit run show` and `orbit script history` never hold it.
 
+use orbit_common::process::Launch;
 use orbit_engine::activity_job::{ScriptSnapshot, load_script_snapshot, render_script_args};
 use orbit_engine::{ScriptStepRan, ScriptStepRequest, ScriptStepRun};
 use orbit_exec::{ScriptRootAccess, ScriptSandboxInput, ScriptSandboxNetwork};
@@ -100,13 +101,17 @@ fn refuse_for_grant(code: &'static str, message: impl Into<String>) -> Refusal {
 }
 
 /// Run one attempt, or refuse it before spawning anything.
-pub(crate) fn run_script_step(runtime: &Run, request: &ScriptStepRequest) -> ScriptStepRun {
+pub(crate) fn run_script_step(
+    runtime: &Run,
+    request: &ScriptStepRequest,
+    launch: Launch<'_>,
+) -> ScriptStepRun {
     let mut record = ScriptExecutionRecord {
         script: request.script.clone(),
         ..ScriptExecutionRecord::default()
     };
     let mut snapshot = None;
-    match prepare_and_run(runtime, request, &mut record, &mut snapshot) {
+    match prepare_and_run(runtime, request, launch, &mut record, &mut snapshot) {
         Ok(ran) => ScriptStepRun::Ran(Box::new(ran)),
         Err(Refusal {
             code,
@@ -173,6 +178,7 @@ fn with_grant_request(
 fn prepare_and_run(
     runtime: &Run,
     request: &ScriptStepRequest,
+    launch: Launch<'_>,
     record: &mut ScriptExecutionRecord,
     loaded: &mut Option<ScriptSnapshot>,
 ) -> Result<ScriptStepRan, Refusal> {
@@ -349,6 +355,7 @@ fn prepare_and_run(
         launcher: &launcher,
         launcher_env: &launcher_env,
         stdin: input_text.into_bytes(),
+        launch,
         record,
     });
     // Keep declared outputs while `out/` still exists.

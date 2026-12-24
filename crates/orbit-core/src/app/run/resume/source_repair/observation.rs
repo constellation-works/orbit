@@ -611,25 +611,26 @@ pub(super) fn resolves_to_commit(repo: &std::path::Path, sha: &str) -> Result<bo
 /// The head `published` reaches through the repaired heads any run in `lineage`
 /// recorded as `pr_auto_fix_pushed` on pull request `number`, each one taken
 /// only from the head before it. A push another run or actor recorded, or one
-/// that does not continue the chain, is not followed.
+/// that does not continue the chain, is not followed. An unreadable system
+/// record is an error: the chain may continue through it.
 pub(super) fn auto_fix_advanced_head(
     history: &[TaskHistoryEntry],
     lineage: &[String],
     number: &str,
     published: &str,
-) -> String {
+) -> Result<String, OrbitError> {
     let recorded = history
         .iter()
         .filter(|entry| entry.by == "system")
         .cloned()
         .collect::<Vec<_>>();
     let mut head = published.to_string();
-    for push in pr_auto_fix_pushes(&recorded, number) {
+    for push in pr_auto_fix_pushes(&recorded, number)? {
         if lineage.iter().any(|run_id| run_id == &push.run_id) && push.from_head_sha == head {
             head = push.to_head_sha;
         }
     }
-    head
+    Ok(head)
 }
 
 pub(super) fn authenticated_checkpoint<'a>(

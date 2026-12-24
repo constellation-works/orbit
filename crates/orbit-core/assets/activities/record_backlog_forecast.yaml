@@ -1,0 +1,22 @@
+schemaVersion: 2
+kind: Activity
+metadata:
+  name: record_backlog_forecast
+spec:
+  type: deterministic
+  description: >
+    Computes this workspace's canonical backlog forecast and stores it for the
+    Analytics Forecast view. It stores nothing when a forecast is already
+    stored for the past hour, when there is no open work to forecast, or in a
+    replica checkout, and changes no task.
+  input_schema_json:
+    type: object
+  output_schema_json:
+    type: object
+    required: [recorded]
+    properties:
+      # Whether this run stored a forecast.
+      recorded:
+        type: boolean
+  action: record_backlog_forecast
+  config: {}

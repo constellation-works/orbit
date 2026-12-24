@@ -2,7 +2,8 @@
 //! method the dashboard's handler called before.
 
 use orbit_common::OrbitError;
-use orbit_types::task::{TaskWriteProvenance, TaskWriteSurface};
+use orbit_types::identity::{RecordActor, RecordActorKind};
+use orbit_types::task::{TaskWriteProvenance, TaskWriteSurface, is_human_attributed_task_actor};
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -23,6 +24,7 @@ use crate::app::task::{
     TaskWriteScreen, screened_task_write_response_json, with_task_write_provenance,
 };
 use crate::runtime::Run;
+use crate::runtime::record_actor::{actor_for_label, is_human_label};
 
 /// What one dashboard write produced, before its answer is rendered.
 enum Applied {
@@ -54,7 +56,22 @@ pub(super) fn write(
     } = write;
     let mut provenance = TaskWriteProvenance::new(Some(TaskWriteSurface::Web), forwarded_caller);
     if !matches!(&action, DashboardAction::Propose(_)) {
-        provenance.actor = Some(Box::new(runtime.host().local_record_actor()));
+        let mut actor = runtime.host().local_record_actor();
+        if let DashboardAction::Comment { author, .. } = &action {
+            // The dashboard server may inherit an agent or managed-run
+            // environment, so comment attribution follows the sanitized
+            // comment author rather than the ambient process actor.
+            let author = author.trim();
+            if is_human_attributed_task_actor(author)
+                && !matches!(author, "agent" | "workflow" | "unknown")
+                && !(author.starts_with("human:") && !is_human_label(author))
+            {
+                actor = RecordActor::new(RecordActorKind::Human, author);
+            } else if actor.actor_kind == RecordActorKind::Human {
+                actor = actor_for_label(author);
+            }
+        }
+        provenance.actor = Some(Box::new(actor));
     }
     let actor = provenance
         .caller

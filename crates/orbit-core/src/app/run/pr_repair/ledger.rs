@@ -6,6 +6,7 @@ use orbit_types::task::{TaskDecision, TaskHistoryEntry};
 use orbit_types::workflow::{
     PR_AUTO_FIX_BUDGET, PR_AUTO_FIX_OUT_OF_RUN_EVENT, PrAutoFixBlocker, PrAutoFixClaim,
     PrAutoFixDecision, PrAutoFixOutOfRunStart, decide_pr_auto_fix_settled, pr_auto_fix_attempts,
+    pr_auto_fix_out_of_run_starts,
 };
 
 use super::admission::{pr_auto_fix_budget, pr_auto_fix_spent};
@@ -53,19 +54,6 @@ pub(super) fn record_out_of_run_start(rt: &Run, task_id: &str, start: &PrAutoFix
     }
 }
 
-/// Every out-of-run auto-fix recorded for `pr_number`; an unreadable record
-/// is skipped.
-pub(super) fn out_of_run_starts(
-    history: &[TaskHistoryEntry],
-    pr_number: &str,
-) -> Vec<PrAutoFixOutOfRunStart> {
-    history
-        .iter()
-        .filter_map(|entry| PrAutoFixOutOfRunStart::from_entry(entry).ok().flatten())
-        .filter(|start| start.pr_number == pr_number)
-        .collect()
-}
-
 /// The repair attempts `pr_number` has spent and has left, for a skip's
 /// detail, or why the ledger evidence is unavailable when it cannot be read.
 /// Spent counts the watcher's admitted attempts and the source repairs
@@ -101,16 +89,16 @@ fn unavailable_budget_note(error: &OrbitError) -> String {
 /// as the budget allows. A repair that published nothing leaves its head
 /// repairable while the budget lasts: the next run's watcher admits another
 /// attempt on it. A held hand-back without a blocker repairs nothing, so it
-/// spends none of this budget (`held` bounds those).
+/// spends none of this budget (`held` bounds those). A ledger entry that
+/// cannot be read is the skip `store_unreadable`.
 pub(super) fn ledger_admits(
     history: &[TaskHistoryEntry],
     pr_number: &str,
     head_sha: &str,
     blocker: PrAutoFixBlocker,
 ) -> Result<(), Verdict> {
-    let budget = pr_auto_fix_budget(history, pr_number)
-        .map_err(|error| Verdict::Skip("store_unreadable", error.to_string()))?;
-    let attempts = pr_auto_fix_attempts(history, pr_number);
+    let budget = pr_auto_fix_budget(history, pr_number).map_err(unreadable)?;
+    let attempts = pr_auto_fix_attempts(history, pr_number).map_err(unreadable)?;
     let claim = PrAutoFixClaim {
         pr_number,
         head_sha,
@@ -132,15 +120,15 @@ pub(super) fn ledger_admits(
             ));
         }
         PrAutoFixDecision::Exhausted(_) => {
-            let spent = pr_auto_fix_spent(history, pr_number)
-                .map_err(|error| Verdict::Skip("store_unreadable", error.to_string()))?;
+            let spent = pr_auto_fix_spent(history, pr_number).map_err(unreadable)?;
             return Err(Verdict::Skip(
                 "budget_exhausted",
                 format!("#{pr_number} spent its {spent} auto-fix repairs, so no attempt remains"),
             ));
         }
     }
-    let starts: Vec<_> = out_of_run_starts(history, pr_number)
+    let starts: Vec<_> = pr_auto_fix_out_of_run_starts(history, pr_number)
+        .map_err(unreadable)?
         .into_iter()
         .filter(|start| start.blocker.is_some())
         .collect();
@@ -175,4 +163,9 @@ pub(super) fn ledger_admits(
         ));
     }
     Ok(())
+}
+
+/// The skip of a pull request whose ledger cannot be read.
+fn unreadable(error: impl std::fmt::Display) -> Verdict {
+    Verdict::Skip("store_unreadable", error.to_string())
 }

@@ -44,6 +44,7 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
                 execution: &auto_fix.run_id,
                 candidate,
                 handoff_id: None,
+                on_branch_update: None,
             },
             status,
             self.budget.deadline_ms,
@@ -284,6 +285,7 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
                 status,
                 self.budget.deadline_ms,
             )
+            .map_err(|error| stopped(scope.pr_number, &error.to_string()))?
         } else {
             None
         };

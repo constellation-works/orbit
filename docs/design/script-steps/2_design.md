@@ -225,8 +225,11 @@ whatever can write `orbit.db` has no matching witness.
    sets. A repeat refusal for the same digest and capability set reuses the open
    request, and a newer request for the same script supersedes the older one.
    Requests live on one `someday` holder task per script, titled
-   ``Script grant requests: `<name>` `` and tagged `script-grant`, which no agent
-   dispatches. The answers are `grant` and `reject`. A `grant` answer re-reads the
+   ``Script grant requests: `<name>` `` and tagged `script-grant` and
+   `script-grant:<name>`, which no agent dispatches; holder lookup matches the
+   tags rather than the rendered title, falling back to an untagged
+   `script-grant` holder whose persisted `script_grant` decision history binds
+   `<name>` and backfilling `script-grant:<name>` on reuse. The answers are `grant` and `reject`. A `grant` answer re-reads the
    catalog: when the script's digest or requested capabilities no longer match the
    binding, the answer is refused as superseded and nothing is written. Otherwise it
    writes the grant with the answering human as grantor and `cli`, `dashboard` or
@@ -439,10 +442,14 @@ it is listed in `read_roots` and isn't under a credential-deny path. A dedicated
 deny-default SBPL preamble and allows the paths of the table above: the runtime
 table, the recorded interpreters and read roots, the cwd tree (writable only for a
 run worktree) and its Git directories, the granted write roots and the scratch
-directory. SBPL's last match wins, so the order is the policy: the allows, then the
-masked trees (`.orbit/` and the global root) denied, then the scratch directory
-allowed again (it lives under the workspace state), then `snapshot/`, `in/` and the
-Git metadata made read-only, and the credential denies last. Seatbelt filters paths
+directory. After the allows, the masked trees (`.orbit/` and the global root) are
+denied, then `snapshot/`, `in/` and the Git metadata are made read-only, and the
+credential denies come last. A mask's deny leaves out what the step keeps inside it:
+its scratch directory, which lives under the workspace state, and a file the grant
+names. It is not denied and then allowed again, because the order alone does not
+decide: on macOS 27 a rule that names a single operation (`file-read-data`) wins over
+one with the general form (`file-read*`) whichever comes later, and only between rules
+of the same form does the last one win. Seatbelt filters paths
 but cannot remount them, so the script sees the scratch directory at its host path
 (`$HOME`, `$TMPDIR`, `$ORBIT_SCRIPT_IN`, `$ORBIT_SCRIPT_OUT` and the entry argument
 name it), and declared inputs are copied into `in/` before spawn. `orbit doctor`
