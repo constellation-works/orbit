@@ -1984,6 +1984,9 @@ input.field-editor-input {
 .task-detail-pane .row-detail .task-action-footer .actions,
 .friction-pane .row-detail .task-action-footer .actions { padding-top: 0; border-top: 0; }
 .task-action-footer .reject-form { animation: none; }
+/* Answer and More lead the bar on a phone only; a wider pane shows the
+   decision and every action at once. */
+.action.answer-first, .action.answer-more { display: none; }
 /* ORB-25102: let the comments region meet its pinned composer across the
    task-detail gap. */
 .task-action-footer[data-footer-tab="comments"] { margin-top: calc(-1 * var(--space-16)); }
@@ -2005,6 +2008,11 @@ input.field-editor-input {
   .task-detail-pane .task-detail-body:not(:has(.task-action-footer:not([hidden]))) {
     padding-bottom: env(safe-area-inset-bottom);
   }
+  .action.answer-first, .action.answer-more { display: inline-block; }
+  .action.answer-first { flex: 1 1 auto; border-color: var(--accent); background: var(--accent); color: var(--bg); }
+  .task-action-row:has(> .answer-first) > .action { height: 44px; }
+  .task-action-row > .answer-first-note,
+  .answer-folded > :not(.answer-first, .answer-more, .action-error, .host-read-only-note) { display: none; }
 }
 
 .reject-form,
@@ -2094,8 +2102,12 @@ input.field-editor-input {
 .owed-criterion { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8) var(--space-12); }
 .owed-criterion > span { flex: 1 1 240px; min-width: 0; color: var(--fg-soft); overflow-wrap: anywhere; }
 
-.decision-requests { display: grid; align-content: start; gap: var(--space-12); }
-.decision-request { display: grid; gap: var(--space-8); }
+/* An open decision leads the task: one attention card per request. */
+.task-decision:focus { outline: none; }
+.task-decision-title { display: flex; justify-content: space-between; gap: var(--space-12); }
+.task-decision-more { flex: none; color: var(--fg-dim); font-size: var(--text-sm); font-weight: 400; line-height: inherit; }
+.decision-facts { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-14); margin: 0; color: var(--fg-mute); font-size: var(--text-sm); overflow-wrap: anywhere; }
+.decision-facts .mono { font-family: var(--font-mono); }
 .decision-note {
   background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: var(--radius-2xs);
   padding: var(--space-4) var(--space-8); font-size: var(--text-sm); width: 100%; box-sizing: border-box;
@@ -2205,12 +2217,26 @@ a.act-row-run:focus-visible { outline: 2px solid var(--accent); outline-offset: 
   font: var(--text-md) var(--font-sans);
 }
 .act-press-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }
+@media (max-width: 760px) {
+  /* A choice is one card to tap: its button carries the label, and the
+     button's hit area covers the whole card with what the choice does. */
+  .decision-option { position: relative; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); padding: var(--space-12); }
+  .decision-option .decision-recommended { order: -1; }
+  .decision-option .decision-answer {
+    grid-row: auto; justify-self: stretch; min-height: 0; padding: 0; border: 0; background: none;
+    color: var(--accent-hi); font-size: var(--text-md); line-height: 1.4;
+  }
+  .decision-option .decision-answer::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+  .decision-option:active:has(> .decision-answer:enabled) { background: var(--bg-hover); }
+  .decision-option:has(> .decision-answer:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .decision-option .decision-answer:focus-visible { outline: none; }
+  .decision-option .decision-consequence { grid-column: 1; padding-right: 0; }
+  .decision-act-answers .decision-answer { flex: 1 1 auto; }
+  .task-decision :is(.action:not(.decision-option > *), .attention-action, .decision-note) { min-height: 44px; }
+}
 @media (max-width: 480px) {
-  .decision-option { grid-template-columns: minmax(0, 1fr); }
   .act-call-fields, .act-raiser-fields { grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
   .act-call-fields > dd, .act-raiser-fields > dd { margin-bottom: var(--space-6); }
-  .decision-option .decision-answer { grid-row: auto; justify-self: start; }
-  .decision-option .decision-consequence { grid-column: 1; }
 }
 
 /* The Risk pill describes itself with the complete estimate. The tooltip

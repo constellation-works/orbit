@@ -230,10 +230,8 @@ export function buildDeliveryAttentionBanner(task) {
   ]);
 }
 
-// The pilot-hold callout on a proposed task: the pilot warning triage's summary
-// and one button per option when it opened a decision, else the findings and
-// the plain hold explanation. The raw findings sit under a collapsed "Details".
-export function buildPilotWarnings(task, detail, context) {
+// The pilot's findings on a proposed task as a list, or null without any.
+export function buildPilotFindings(task) {
   const findings = pilotWarnings(task);
   if (!findings.length) return null;
   const labels = {
@@ -241,27 +239,26 @@ export function buildPilotWarnings(task, detail, context) {
     validation_tool_warnings: "Validation tool", blocked_by: "Prerequisite",
     adr_conflicts: "Conflict",
   };
-  const decision = taskDecision.pilotHoldDecision(task);
-  const list = el("ul", { class: "pilot-warning-findings" }, findings.map(finding => el("li", {}, [
+  return el("ul", { class: "pilot-warning-findings" }, findings.map(finding => el("li", {}, [
     el("strong", { text: `${labels[finding.kind] || String(finding.kind).replaceAll("_", " ")}: ` }),
     el("span", { text: finding.text }),
   ])));
+}
+
+// The pilot-hold callout on a proposed task: the findings and the plain hold
+// explanation. When the pilot warning triage opened a decision, the decision
+// section shows the findings instead.
+export function buildPilotWarnings(task) {
+  const list = buildPilotFindings(task);
+  if (!list || taskDecision.pilotHoldDecision(task)) return null;
   const content = el("div", { class: "task-attention-content" }, [
     el("h3", { class: "task-attention-title", text: "Pilot warnings" }),
-  ]);
-  if (decision && detail && context) {
-    content.appendChild(taskDecision.buildDecisionCard(task, decision, detail, context));
-    content.appendChild(el("details", { class: "task-block-details" }, [
-      el("summary", { text: "Details" }),
-      list,
-    ]));
-  } else {
-    content.appendChild(el("p", {
+    el("p", {
       class: "task-attention-body",
       text: "The drain holds this task while these warnings remain. An unenforced prerequisite warning clears automatically when its named task finishes or a dependency edge enforces it. If warnings remain, editing its description, acceptance criteria or context files re-pilots it automatically; a comment does not. An operator can also re-pilot it explicitly.",
-    }));
-    content.appendChild(list);
-  }
+    }),
+    list,
+  ]);
   return el("section", { class: "task-attention warning pilot-warnings", "aria-label": "Pilot warnings" }, [
     el("span", { class: "task-attention-icon", "aria-hidden": "true" }),
     content,
