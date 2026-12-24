@@ -256,7 +256,7 @@ For ongoing selection and reconciliation, follow [Seeding policy](configuration-
   recorded local-candidate source commit, `orbit update --check`, how far that
   commit trails the workspace integration branch, `orbit update --preflight`,
   `orbit migrate --dry-run` per workspace (`orbit workspace list --all`), and
-  doctor's `retired-config-keys` findings. It covers the owner host only.
+  doctor's `retired-config-keys` findings.
 
   Preparation records `required_machine` for that owner and refuses any other
   machine, so automatically pinned follower collectors are unavailable and
@@ -268,6 +268,9 @@ For ongoing selection and reconciliation, follow [Seeding policy](configuration-
   if they carry no deadline) — routing operator fixes to the human crew with
   runnable `## Resolve` steps naming the install-type command or the printed
   migrate remediation.
+
+  Doctor findings only this run's sandbox sees stay `unconfirmed` and are not
+  filed unless a host log agrees.
 
   It never installs, confirms a migration, adopts authority, or removes retired
   keys.
