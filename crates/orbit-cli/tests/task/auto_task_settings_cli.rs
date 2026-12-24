@@ -1776,3 +1776,66 @@ fn security_review_previous_body_upgrades_and_local_overrides_stay_preserved() {
         assert_eq!(shown["layering"]["body"], "forked", "{label}: {shown}");
     }
 }
+
+/// The five audit and review definitions updated to stop asking managed runs
+/// to fetch keep their previous shipped bodies in body history so installed
+/// copies upgrade on `orbit workspace sync` instead of being treated as forks.
+#[test]
+fn non_fetching_audit_and_review_bodies_upgrade_without_forking() {
+    let sources: Value = serde_json::from_str(include_str!(
+        "../fixtures/auto-task-body-history/sources.json"
+    ))
+    .unwrap();
+    let fixture = Fixture::new();
+    for (name, revision) in [
+        (
+            "architecture-audit",
+            "ece2cce0fa66cdec8e5bf16d30cfd813df4bc1a6",
+        ),
+        (
+            "code-health-sweep",
+            "813982b3621280bef92b618675aa3c71bcf417ec",
+        ),
+        ("code-review", "337e03ec6c213c5e59588333b3fcc77c17b264dd"),
+        (
+            "full-code-review",
+            "21290f9b1c7f2487c28e8b232b7f7736eebeafc3",
+        ),
+        ("qa-full-sweep", "cd610b8d831faae24faa0a7d5e6560fe0d22164c"),
+    ] {
+        let previous = sources[name][revision]
+            .as_str()
+            .unwrap_or_else(|| panic!("missing previous {name} body at {revision}"));
+        let path = definition_path(&fixture, name);
+        let dir = path.parent().unwrap();
+        let bundled = fs::read_to_string(&path).unwrap();
+        assert_ne!(
+            previous, bundled,
+            "{name}: shipped body must differ from previous revision {revision}"
+        );
+        assert!(
+            bundled.contains("Do not fetch"),
+            "{name}: updated body must tell managed runs not to fetch"
+        );
+        fs::write(&path, previous).unwrap();
+        set_manifest_digest(dir, name, None);
+        let doctor = auto_task_doctor_row(&fixture);
+        let message = doctor["message"].as_str().unwrap();
+        assert!(
+            message.contains(&format!(
+                "`{name}` has a stale shipped body (will upgrade on sync)"
+            )),
+            "{name}: {message}"
+        );
+        assert!(!message.contains("body fork"), "{name}: {message}");
+        let sync = fixture.json(&["workspace", "sync", "--json"]);
+        assert_eq!(sync_outcome(&sync, name), "migrated", "{name}: {sync}");
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            bundled,
+            "{name}: sync must write the new shipped body"
+        );
+        let shown = fixture.json(&["auto-task", "show", name, "--json"]);
+        assert_eq!(shown["layering"]["body"], "managed", "{name}: {shown}");
+    }
+}

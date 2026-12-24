@@ -63,10 +63,13 @@ template:
 
     ## Pin the commit
 
-    Fetch the workspace's integration branch and record the full 40-character
-    SHA of its tip. Every area task and the roll-up name this SHA; testers
-    build and run the product as it stands there, so later merges cannot shift
-    an area under them.
+    Do not fetch (a managed worktree's `FETCH_HEAD` is read-only). Use the
+    base revision this worktree was made from (`git merge-base HEAD` with the
+    workspace's integration branch ref as it already is in this checkout —
+    `origin/<integration branch>` if present, else `<integration branch>`) and
+    record the full 40-character SHA. Every area task and the roll-up name this
+    SHA; testers build and run the product as it stands there, so later merges
+    cannot shift an area under them.
 
     ## Inventory the user-facing surface
 
