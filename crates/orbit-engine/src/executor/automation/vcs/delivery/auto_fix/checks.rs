@@ -13,7 +13,7 @@ use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::candidate::{PrBase, PrBaseError, resolve_pr_base};
 use crate::executor::automation::vcs::checks::rerun_diagnostic::CiRerunDiagnostic;
 use crate::executor::automation::vcs::checks::{
-    BaseComparison, BaseTipOutcome, CheckReadGap, DeferredLogRead, HeadCheckEvidence,
+    BaseComparison, BaseTipOutcome, CheckReadGap, CiRerunStep, DeferredLogRead, HeadCheckEvidence,
     HeadCheckRead, dependency_base, head_check_evidence, unmoved_red_base,
 };
 use crate::executor::automation::vcs::pr::answer::{
@@ -291,7 +291,7 @@ pub(in crate::executor::automation::vcs::delivery) fn recover_ci_rerun<
             | crate::executor::automation::vcs::checks::CiRerunStep::Unreadable(reason) => {
                 return Ok(CiRerunRecovery::Waiting(reason));
             }
-            crate::executor::automation::vcs::checks::CiRerunStep::Acted(_) => {
+            CiRerunStep::Acted { .. } => {
                 return Ok(CiRerunRecovery::Retried);
             }
             // The repair was already admitted and its one rerun is already
@@ -345,9 +345,7 @@ pub(in crate::executor::automation::vcs::delivery) fn recover_ci_rerun<
             // records the hold on the task and bounds it.
             Ok(CiRerunRecovery::Waiting(reason))
         }
-        crate::executor::automation::vcs::checks::CiRerunStep::Acted(_) => {
-            Ok(CiRerunRecovery::Retried)
-        }
+        CiRerunStep::Acted { .. } => Ok(CiRerunRecovery::Retried),
         crate::executor::automation::vcs::checks::CiRerunStep::BudgetSpent(reason) => {
             Ok(CiRerunRecovery::Stopped(reason))
         }
