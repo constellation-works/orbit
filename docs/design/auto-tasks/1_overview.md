@@ -3,7 +3,7 @@ title: Auto-tasks — Overview
 id: DS-15
 owner: claude
 created_date: 2026-07-12
-updated_date: 2026-12-23
+updated_date: 2026-12-24
 last_validated: 2026-11-15
 status: Accepted
 stage: shipped
