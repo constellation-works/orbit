@@ -1,6 +1,3 @@
-#![allow(clippy::expect_used, clippy::unwrap_used)]
-#![allow(missing_docs)]
-
 //! [ORB-14273] Clock sweep auto-resume for upgrade-interrupted runs:
 //! after the executable generation settles, the clock resumes each
 //! upgrade-interrupted run at most once. Runs interrupted for other

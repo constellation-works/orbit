@@ -1,6 +1,3 @@
-#![allow(clippy::expect_used, clippy::unwrap_used)]
-#![allow(missing_docs)]
-
 use chrono::{TimeZone, Utc};
 use orbit_common::OrbitError;
 use orbit_core::app::task;
