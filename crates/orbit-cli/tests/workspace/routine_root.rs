@@ -936,11 +936,11 @@ fn routine_pause_and_resume_warn_when_their_audit_row_cannot_be_written() {
     }
 }
 
-/// `routine pause` and `resume` given `--root` audit their rows in the store
-/// they changed, whether or not the invoking HOME has a database, and a refused
-/// pause records its failure in that same store. Without `--root` each row
-/// stays where it is written today: the HOME store for an unmanaged call, the
-/// registry root for a managed run.
+/// `routine pause` and `resume` given `--root` or `ORBIT_ROOT` audit their
+/// rows in the store they changed, whether or not the invoking HOME has a
+/// database, and a refused pause records its failure in that same store.
+/// Without either override each row stays where it is written today: the HOME
+/// store for an unmanaged call, the registry root for a managed run.
 #[test]
 fn routine_pause_and_resume_audit_the_store_that_root_selects() {
     if crate::isolated_test::run_in_child(
@@ -1040,11 +1040,58 @@ fn routine_pause_and_resume_audit_the_store_that_root_selects() {
             "--root routine rows reached the HOME store (HOME store: {home_has_store})"
         );
 
+        let orbit_root_env = [("ORBIT_ROOT", root_arg.as_str())];
+        assert_success(
+            &run_unmanaged(repo, home, &["routine", "pause", &name], &orbit_root_env),
+            "pause with ORBIT_ROOT",
+        );
+        assert_success(
+            &run_unmanaged(repo, home, &["routine", "resume", &name], &orbit_root_env),
+            "resume with ORBIT_ROOT",
+        );
+        let refused_env = run_unmanaged(
+            repo,
+            home,
+            &["routine", "pause", "no-such-routine"],
+            &orbit_root_env,
+        );
+        assert!(
+            !refused_env.status.success(),
+            "a pause of an unknown routine with ORBIT_ROOT must be refused"
+        );
+        let rows = routine_audit_rows(&fixture.root);
+        let shape: Vec<(&str, &str)> = rows
+            .iter()
+            .map(|(subcommand, status)| (subcommand.as_str(), status.as_str()))
+            .collect();
+        assert_eq!(
+            shape,
+            [
+                ("pause", "success"),
+                ("resume", "success"),
+                ("pause", "failure"),
+                ("pause", "success"),
+                ("resume", "success"),
+                ("pause", "failure"),
+            ],
+            "ORBIT_ROOT must audit each routine row in the store it changed (HOME store: {home_has_store})"
+        );
+        assert!(
+            routine_audit_rows(&home_store).is_empty(),
+            "ORBIT_ROOT routine rows reached the HOME store (HOME store: {home_has_store})"
+        );
+        assert_eq!(
+            home_store.join("orbit.db").exists(),
+            home_has_store,
+            "ORBIT_ROOT must not create a HOME store when none existed"
+        );
+
         if !home_has_store {
             continue;
         }
-        // Without `--root`, the HOME store is the one the command changes and
-        // audits, so the routine is seeded in a workspace registered there.
+        // Without `--root` or `ORBIT_ROOT`, the HOME store is the one the
+        // command changes and audits, so the routine is seeded in a workspace
+        // registered there.
         let home_repo = fixture._temp.path().join("home-repo");
         fs::create_dir_all(&home_repo).expect("create HOME workspace repo");
         SeededRepo::new(&home_repo)
@@ -1073,8 +1120,8 @@ fn routine_pause_and_resume_audit_the_store_that_root_selects() {
         );
         assert_eq!(
             routine_audit_rows(&fixture.root).len(),
-            3,
-            "a call without --root must not add rows to the --root store"
+            6,
+            "a call without --root or ORBIT_ROOT must not add rows to the selected store"
         );
         // A managed run without `--root` keeps its registry root as the audit
         // store, as it does today.

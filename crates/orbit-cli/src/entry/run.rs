@@ -394,15 +394,16 @@ fn succeeded(result: &command::CommandOut) -> bool {
     result.as_ref().is_ok_and(|output| output.exit_code() == 0)
 }
 
-/// The root a runtime-free audit row is written under. With `--root` that is
-/// the store the command changed, resolved as the command resolves it; without
-/// `--root` it stays the host-global root it has always been.
+/// The root a runtime-free audit row is written under. With `--root` or
+/// `ORBIT_ROOT` that is the store the command changed, resolved as the command
+/// resolves it; without either it stays the host-global root it has always
+/// been.
 fn runtime_free_audit_root(
     env: &orbit_common::Env,
     root_override: Option<&std::path::Path>,
     resolved: &Resolved,
 ) -> Result<std::path::PathBuf, orbit_common::OrbitError> {
-    if root_override.is_none() {
+    if explicit_root_source(root_override, env).is_none() {
         return resolved.global_root().map(std::path::Path::to_path_buf);
     }
     let cwd =
