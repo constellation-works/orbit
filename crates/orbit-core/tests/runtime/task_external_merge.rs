@@ -101,6 +101,7 @@ crate::scenario_table!(
     an_unreadable_unmet_criteria_report_on_an_unclaimed_blocked_task_holds_fail_closed,
     a_revoked_handoff_with_an_unmet_criteria_report_settles_only_once_cleared,
     a_revoked_handoff_held_for_unmet_criteria_recovers_through_the_suggested_claim_command,
+    a_claimed_shortfall_is_accepted_by_its_claim_recovery_not_refused_by_the_merge_path,
     approving_a_task_held_for_unmet_criteria_reaches_done
 );
 
@@ -1985,6 +1986,44 @@ fn a_revoked_handoff_with_an_unmet_criteria_report_settles_only_once_cleared() {
             }
         }
     }
+}
+
+/// For a claimed shortfall that no merge can discharge, settlement refuses the
+/// merge and names the claim recovery, and that recovery accepts the shortfall.
+fn a_claimed_shortfall_is_accepted_by_its_claim_recovery_not_refused_by_the_merge_path() {
+    // A partial with no `owed_to` cannot be discharged by a merge: settlement
+    // refuses it and names the claim recovery, which must accept it.
+    let fx = Fixture::new();
+    *fx.handoff_unmet_criteria.borrow_mut() = Some(partial_criterion());
+    let handoff = fx.handed_off(4971, Authority::Revoked);
+    let task = handoff.task.as_str();
+    fx.merge(4971, task, "alice", LANDING);
+    let msg = fx.settle_err(task, "a merge cannot discharge the held partial");
+    has_all(
+        &msg,
+        &["held for review", "criterion 2 partial", "recover-claim"],
+        "non-dischargeable hold",
+    );
+    // The refusal names the claim recovery that accepts the shortfall; the
+    // attention item's first step for this claimed hold is that command
+    // (`attention_observation` seeds this state and asserts it, since a live
+    // claim refuses the history writes that would record the hold here).
+    assert!(
+        msg.contains(&handoff.claim_id),
+        "refusal names the claim: {msg}"
+    );
+    let out = recover_claim_as_operator(
+        &fx.runtime,
+        &handoff.claim_id,
+        "handed_off",
+        Done,
+        "operator",
+        "accept the criterion 2 shortfall",
+        ("operator-recover", "accept-shortfall"),
+    )
+    .expect("the named recover-claim accepts the shortfall");
+    assert_eq!(out["task_status"], "done", "{out}");
+    fx.assert_done(task, "the named step accepted the shortfall");
 }
 
 fn a_revoked_handoff_held_for_unmet_criteria_recovers_through_the_suggested_claim_command() {
