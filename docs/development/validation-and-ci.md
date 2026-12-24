@@ -191,7 +191,7 @@ A diff touching neither skips the check. A replayed `ORBIT_VALIDATION_SELECTION`
 
 Nextest runs with `--success-output immediate`. The gate archives its complete merged stdout and stderr in a unique `ci-test-affected-nextest-*.log` under `.orbit/tmp/`. It streams progress, summaries, diagnostics and failing-test blocks.
 
-Passing-test blocks stream only host-evidence notices: `DEFERRED:`, `SKIP:`, `skipping:` or `skipping `, and sandbox-unavailable markers. So a full selection stays within the executor's default capture limit, while the host judge still sees every refusal.
+Passing-test blocks stream only host-evidence notices: `DEFERRED:`, `SKIP:`, `skipping:` or `skipping `, and sandbox-unavailable markers. They also stream a Git-feature note, `test-note: git feature unavailable:` ([why](testing.md#git-features-the-installed-git-lacks)), but it is relayed without being listed in the summary's `notices`. So a full selection stays within the executor's default capture limit, while the host judge still sees every refusal.
 
 The gate reads the runner in 64 KiB chunks and writes each chunk to the log before decoding it. It judges and relays a longer line in pieces of at most that size, so one endless line cannot grow gate memory.
 

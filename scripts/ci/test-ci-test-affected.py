@@ -943,6 +943,13 @@ class NextestOutputTransportTests(unittest.TestCase):
                 self.assertEqual(self.summary["notices"], [self.NOTICE], output)
                 self.assertEqual(self.summary["bubblewrap_tests"], ["suite::fixture deferred"], output)
 
+    def test_a_passing_tests_git_feature_note_reaches_the_gate_output_but_not_its_notices(self):
+        note = ("test-note: git feature unavailable: git version 2.43.0 lacks config get: "
+                "suite::fixture: exit status and output skipped")
+        output = self.run_gate(f'#[test]\nfn skipped() {{ eprintln!("{note}"); }}\n')
+        self.assertIn(note, [line.strip() for line in output.splitlines()], output)
+        self.assertEqual(self.summary["notices"], [], output)
+
     def test_a_passing_child_tests_genuine_skip_notice_is_relayed_and_recorded(self):
         notice = "SKIP: genuine child host capability gap"
         body = f"""
@@ -1848,7 +1855,7 @@ class NextestRelayBoundTests(unittest.TestCase):
                 self.assertEqual(notices, [])
                 self.assertIn(line, relayed)
 
-    def test_git_feature_note_is_not_collected_as_a_host_notice(self):
+    def test_git_feature_note_is_relayed_but_not_collected_as_a_host_notice(self):
         note = (
             "test-note: git feature unavailable: git version 2.43.0 lacks config get: "
             "proc_spawn_lockdown::direct_git_config_and_remote_reads_remain_available: "
@@ -1858,6 +1865,7 @@ class NextestRelayBoundTests(unittest.TestCase):
         code, notices, relayed, archived = self.relay([stream])
         self.assertEqual(code, 0)
         self.assertEqual(notices, [self.NOTICE])
+        self.assertIn(note, relayed)
         self.assertIn(self.NOTICE, relayed)
         self.assertIn(note.encode(), archived)
 
