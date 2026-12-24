@@ -418,7 +418,7 @@ A job-level diagnostic names the pipeline, so it never supplies `STEP`. Without 
 
 An auto drain dispatches its leaves detached and never observes their outcomes, so the drain's own `State: success` only means the coordinator ran. `orbit run show <drain-run-id>` adds these:
 
-- A `Leaves:` line: admitted, succeeded, failed, running and cancelled counts, and `held_in_review` when a leaf's task is in review under a delivery hold or a current completion hold.
+- A `Leaves:` line: admitted, succeeded, failed, running and cancelled counts, `held` when a leaf ended held for another reason, such as a host-manager stop, and `held_in_review` when a leaf's task is in review under a delivery hold or a current completion hold.
 - A `WARNING:` with each failed leaf.
 - A `Still waiting:` block naming the backlog tasks the drain's last pass never started and what blocked them.
 

@@ -67,8 +67,23 @@ pub(crate) fn auto_resume_forge_held_runs(
             ..JobRunQuery::default()
         })?;
     for run in held {
-        let Some(state) = read_run_state(rt.stored(), &run.run_id)? else {
-            continue;
+        // One run's unreadable record defers only that run, so the other
+        // held runs of this pass still resume or expire.
+        let defer = |what: &str, error: &OrbitError| {
+            tracing::warn!(
+                target: "orbit.core.sweep",
+                run_id = %run.run_id,
+                error = %error,
+                "could not read a held run's {what}; deferred to the next tick",
+            );
+        };
+        let state = match read_run_state(rt.stored(), &run.run_id) {
+            Ok(Some(state)) => state,
+            Ok(None) => continue,
+            Err(error) => {
+                defer("state", &error);
+                continue;
+            }
         };
         if state.pull_drain.forge_hold_expired_at.is_some() {
             continue;
@@ -78,30 +93,24 @@ pub(crate) fn auto_resume_forge_held_runs(
         };
         // A retry already resumed this run; that retry is the lineage's
         // current attempt, held again or not.
-        if !rt
-            .stored()
-            .stores()
-            .jobs()
-            .job_run_retries(&run.run_id, 1)?
-            .is_empty()
-            || run_owner_liveness(&run) == RunOwnerLiveness::Alive
-        {
+        let retries = match rt.stored().stores().jobs().job_run_retries(&run.run_id, 1) {
+            Ok(retries) => retries,
+            Err(error) => {
+                defer("retries", &error);
+                continue;
+            }
+        };
+        if !retries.is_empty() || run_owner_liveness(&run) == RunOwnerLiveness::Alive {
             continue;
         }
         // A claimed leaf retried inside its claim's push window and
         // released the claim naming its head [ORB-14634]; the next
-        // claim continues that candidate. An unreadable claim defers only
-        // this run, so the other held runs of this pass still resume.
+        // claim continues that candidate.
         match is_claimed_execution(rt.stored(), &run.run_id) {
             Ok(false) => {}
             Ok(true) => continue,
             Err(error) => {
-                tracing::warn!(
-                    target: "orbit.core.sweep",
-                    run_id = %run.run_id,
-                    error = %error,
-                    "could not read a held run's claim; deferred to the next tick",
-                );
+                defer("claim", &error);
                 continue;
             }
         }

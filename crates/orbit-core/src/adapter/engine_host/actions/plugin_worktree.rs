@@ -486,7 +486,7 @@ fn authenticated_worktree_checkpoint(
         let JobV2StepBody::Target(target) = &step.body else {
             continue;
         };
-        if target.spec.deterministic_action() != Some(orbit_types::workflow::WORKTREE_SETUP_STEP_ID)
+        if target.spec.deterministic_action() != Some(orbit_types::workflow::WORKTREE_SETUP_ACTION)
         {
             continue;
         }

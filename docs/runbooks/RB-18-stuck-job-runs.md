@@ -209,6 +209,7 @@ An `Agent:` line marked `blocked=stopped-descendant` (`.provider_processes[].blo
 `.drain_summary` is set for an auto **drain** (the coordinator loop that admits queued work) only, shown on the `Leaves:` line. A drain's own `.run.state` says the coordinator ran, not that its leaves shipped.
 
 - Leaf counts: `admitted`, `succeeded`, `failed`, `running`, and `cancelled`.
+- `held`: leaves that ended `held` with no task in review under a current hold, such as one the host manager stopped. The `held=` token appears only above zero.
 - `held_in_review`, `held_in_review_by_reason`, and `held_leaves`: leaves whose task is in review under a `delivery_*` hold or current completion hold, counted outside `succeeded` and `failed`. The `held_in_review=` token and `Held in review:` lines appear only above zero.
 - `failed_leaves`, and the backlog its last pass left `waiting`.
 - `capacity` (the `Capacity:` line): workspace `active_leaf_runs`, `inherited_leaf_runs` outside this coordinator, and `max_active_leaf_runs`, sampled before the last admission wave.

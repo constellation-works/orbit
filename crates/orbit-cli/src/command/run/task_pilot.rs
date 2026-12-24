@@ -4,7 +4,7 @@ use clap::Args;
 use orbit_core::Core;
 use orbit_core::app::run::{Command, PilotRequest, exec};
 
-use super::support::{WaitArgs, workflow_dispatch_payload};
+use super::support::{WaitArgs, pilot_dispatch_payload};
 use crate::command::{CommandOut, ExecuteCore};
 
 #[derive(Args)]
@@ -46,7 +46,7 @@ impl ExecuteCore for TaskPilotCommand {
             max_tasks: self.max_tasks,
             max_partition_size: self.max_partition_size,
         };
-        let runs = exec(core, Command::task_pilot(request, timeout))?.value;
-        workflow_dispatch_payload("task-pilot", &runs)
+        let dispatch = exec(core, Command::task_pilot(request, timeout))?.value;
+        pilot_dispatch_payload(&dispatch)
     }
 }

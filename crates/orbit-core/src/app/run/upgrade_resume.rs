@@ -15,8 +15,10 @@
 //! - it is a claimed execution, which only the owner's claim recovery may
 //!   re-admit (a claim that cannot be read is not a decision: the run is left
 //!   for a later tick, as a live worker is). The same deferral covers one
-//!   run whose retries, earlier decision, or skip check cannot be read: that
-//!   run is left, no decision is recorded, and the rest of the page continues;
+//!   run whose retries, earlier decision, or skip check cannot be read, or
+//!   whose resume cannot be planned for a reason other than its validation,
+//!   such as an activity catalog that does not load: that run is left, no
+//!   decision is recorded, and the rest of the page continues;
 //! - it is a drain whose admissions were stopped or whose window has
 //!   elapsed — a resumed drain's first pass
 //!   admits before it re-reads the window;
@@ -352,7 +354,7 @@ pub(crate) fn auto_resume_upgrade_interrupted_runs(
                     target: "orbit.core.sweep",
                     source_run_id = %run.run_id,
                     error = %error,
-                    "could not read an upgrade-interrupted run's skip check; deferred to the next tick",
+                    "could not complete an upgrade-interrupted run's skip check; deferred to the next tick",
                 );
                 continue;
             }
@@ -519,10 +521,20 @@ fn upgrade_resume_skip(
         ));
     }
 
-    if let Err(error) = plan_job_run_resume(rt, &run.run_id) {
-        return Ok(Skip::new("not_resumable", error.to_string()));
+    // Resume planning reports an unloadable activity catalog as a validation
+    // refusal, which would read as final. Load it first so that case defers.
+    rt.host()
+        .v2_activity_catalog()
+        .map_err(|error| OrbitError::Execution(format!("load the activity catalog: {error}")))?;
+    match plan_job_run_resume(rt, &run.run_id) {
+        Ok(_) => Ok(None),
+        // Validation is the planner's answer about this run; anything else
+        // may answer differently on a later tick.
+        Err(error) if error.job_validation_message().is_some() => {
+            Ok(Skip::new("not_resumable", error.to_string()))
+        }
+        Err(error) => Err(error),
     }
-    Ok(None)
 }
 
 /// A run of the same job created after `run`, fired by `routine` when one

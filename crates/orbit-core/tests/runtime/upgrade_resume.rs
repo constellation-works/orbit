@@ -1160,3 +1160,82 @@ fn clock_sweep_defers_one_unreadable_upgrade_run_and_resumes_the_later_page() {
     assert_eq!(decided.len(), 1, "{decided:?}");
     assert_eq!(decided[0]["decision"], "resumed", "{decided:?}");
 }
+
+/// Only the planner's validation answers for the run. A job or activity
+/// catalog that does not load is a passing condition, so the run waits for a
+/// tick that can plan it.
+#[test]
+fn clock_sweep_defers_an_unplannable_upgrade_resume_and_skips_a_refused_one() {
+    let test_name =
+        "upgrade_resume::clock_sweep_defers_an_unplannable_upgrade_resume_and_skips_a_refused_one";
+    if run_isolated_test(test_name) {
+        return;
+    }
+    // This test binary cannot be re-executed as a worker; a resumed run's
+    // substitute exits at once, so submission itself succeeds.
+    orbit_core::test_support::install_substitute_pipeline_worker(["true".to_string()]);
+    let ctx = setup_context();
+    let run_id = upgrade_interrupted_run(&ctx, "test_pipeline", Utc::now(), |_| {});
+    let refused = ctx
+        .jobs
+        .insert_job_run(
+            "test_pipeline",
+            1,
+            Utc::now(),
+            Some(json!({orbit_types::workflow::SOURCE_REPAIR_KEY: {}})),
+            None,
+        )
+        .unwrap()
+        .run_id;
+    record_upgrade_interruption(ctx.jobs.as_ref(), &refused);
+
+    let provider = SingleWorkspace(ctx.runtime.clone());
+    let machine = RoutineMachineIdentity {
+        machine_id: "test-mach".into(),
+        machine_name: "test-host".into(),
+    };
+    let tick = || {
+        let sweep = orbit_core::test_support::run_sweep_at(
+            &ctx.global,
+            SweepOptions::default(),
+            machine.clone(),
+            &provider,
+            chrono::Utc::now(),
+        )
+        .expect("sweep runs");
+        assert!(!sweep.lock_busy);
+    };
+    let assert_deferred = |cause: &str| {
+        assert!(
+            ctx.jobs.job_run_retries(&run_id, 1).unwrap().is_empty(),
+            "{cause}: the run is not resumed"
+        );
+        let decided = decisions(&ctx, &run_id);
+        assert!(decided.is_empty(), "{cause} is no decision: {decided:?}");
+    };
+
+    // An activity file caught mid-edit.
+    let activities = ctx.global.join("resources/activities");
+    std::fs::create_dir_all(&activities).unwrap();
+    let broken = activities.join("mid_edit.yaml");
+    std::fs::write(&broken, "schemaVersion: 2\nkind: Activity\nmetadata: [").unwrap();
+    assert!(ctx.runtime.host().v2_activity_catalog().is_err());
+    tick();
+    assert_deferred("an unloadable activity catalog");
+    std::fs::remove_file(&broken).unwrap();
+
+    // A job definition that is briefly absent: an error, but no validation.
+    let job = ctx.global.join("resources/jobs/test_pipeline.yaml");
+    let definition = std::fs::read(&job).unwrap();
+    std::fs::remove_file(&job).unwrap();
+    tick();
+    assert_deferred("an absent job definition");
+    std::fs::write(&job, definition).unwrap();
+
+    tick();
+    let decided = decisions(&ctx, &run_id);
+    assert_eq!(decided.len(), 1, "{decided:?}");
+    assert_eq!(decided[0]["decision"], "resumed", "{decided:?}");
+    assert_eq!(ctx.jobs.job_run_retries(&run_id, 10).unwrap().len(), 1);
+    assert_skipped(&ctx, &refused, "not_resumable");
+}

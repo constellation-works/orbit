@@ -66,7 +66,7 @@ impl PilotRequest {
         self,
         runtime: &Run,
         timeout_seconds: Option<u64>,
-    ) -> Result<Vec<WorkflowDispatchResult>, OrbitError> {
+    ) -> Result<PilotDispatch, OrbitError> {
         let input = build_task_pilot_input(
             &self.task_ids,
             self.base_branch.as_deref(),
@@ -121,7 +121,10 @@ impl PilotRequest {
         } else {
             by_crew.into_iter().map(|(_, ids)| ids).collect()
         };
-        let mut runs = Vec::new();
+        let mut dispatch = PilotDispatch {
+            runs: Vec::new(),
+            error: None,
+        };
         for task_ids in selections {
             let run_input = if task_ids.is_empty() {
                 input.clone()
@@ -133,9 +136,17 @@ impl PilotRequest {
                     self.max_partition_size,
                 )?
             };
-            runs.push(dispatch_pilot(runtime, run_input, timeout_seconds)?);
+            if let Err(error) =
+                dispatch_pilot(runtime, run_input, timeout_seconds, &mut dispatch.runs)
+            {
+                if dispatch.runs.is_empty() {
+                    return Err(error);
+                }
+                dispatch.error = Some(error);
+                break;
+            }
         }
-        Ok(runs)
+        Ok(dispatch)
     }
 }
 
@@ -247,16 +258,31 @@ impl<'a> Command<'a, ()> {
     }
 }
 
-impl Command<'static, Vec<WorkflowDispatchResult>> {
+/// The runs a task-pilot request submitted, one per stored crew.
+pub struct PilotDispatch {
+    pub runs: Vec<WorkflowDispatchResult>,
+    /// Why the request stopped after submitting `runs`. A crew it had not
+    /// reached was not submitted.
+    pub error: Option<OrbitError>,
+}
+
+impl PilotDispatch {
+    /// Whether the request stopped early or a run it waited for failed.
+    pub fn failed(&self) -> bool {
+        self.error.is_some() || self.runs.iter().any(WorkflowDispatchResult::failed)
+    }
+}
+
+impl Command<'static, PilotDispatch> {
     pub fn task_pilot(request: PilotRequest, timeout: Option<u64>) -> Self {
         Self {
             operation: Operation::command("run", "task-pilot")
                 .target(Some("workflow"), Some("task-pilot".into())),
             flow: Box::new(move |core| {
-                let runs = request.submit(core.run()?, timeout)?;
-                let exit_code = i32::from(runs.iter().any(WorkflowDispatchResult::failed));
+                let dispatch = request.submit(core.run()?, timeout)?;
+                let exit_code = i32::from(dispatch.failed());
                 Ok(Outcome {
-                    value: runs,
+                    value: dispatch,
                     exit_code,
                     row: super::RowDue::Declared,
                 })
@@ -325,27 +351,32 @@ fn wait_for_run(
     Ok((entry, wait_timeout))
 }
 
+/// Submit one pilot run and add it to `runs` before waiting for it, so a
+/// failed wait still leaves the submitted run reported.
 fn dispatch_pilot(
     runtime: &Run,
     input: Value,
     timeout_seconds: Option<u64>,
-) -> Result<WorkflowDispatchResult, OrbitError> {
+    runs: &mut Vec<WorkflowDispatchResult>,
+) -> Result<(), OrbitError> {
     let workflow_alias = TASK_PILOT_WORKFLOW;
     let workflow = find_workflow(workflow_alias)
         .ok_or_else(|| OrbitError::InvalidInput(format!("unknown workflow '{workflow_alias}'")))?;
     let invoke = submit_pipeline_run(runtime, workflow.job_id, input, None, None)?;
+    let state = if invoke.queued { "queued" } else { "submitted" };
+    let submitted = runs.len();
+    runs.push(WorkflowDispatchResult {
+        workflow_alias,
+        job_id: invoke.job_name,
+        run_id: invoke.run_id.clone(),
+        state: state.to_string(),
+        wait_timeout: false,
+        attempt: 1,
+        error_code: None,
+        error_message: None,
+    });
     let Some(timeout_seconds) = timeout_seconds else {
-        let state = if invoke.queued { "queued" } else { "submitted" };
-        return Ok(WorkflowDispatchResult {
-            workflow_alias,
-            job_id: invoke.job_name,
-            run_id: invoke.run_id,
-            state: state.to_string(),
-            wait_timeout: false,
-            attempt: 1,
-            error_code: None,
-            error_message: None,
-        });
+        return Ok(());
     };
 
     let (wait_entry, wait_timeout) = wait_for_run(runtime, &invoke.run_id, timeout_seconds)?;
@@ -353,7 +384,7 @@ fn dispatch_pilot(
     let run_details = job_history(runtime, workflow.job_id)?
         .into_iter()
         .find(|entry| entry.run_id == run.run_id);
-    Ok(WorkflowDispatchResult {
+    runs[submitted] = WorkflowDispatchResult {
         workflow_alias,
         job_id: run.job_id,
         run_id: run.run_id,
@@ -370,7 +401,8 @@ fn dispatch_pilot(
                 .and_then(run_error_step)
                 .and_then(|step| step.error_message.clone())
         }),
-    })
+    };
+    Ok(())
 }
 
 fn build_task_pilot_input(
