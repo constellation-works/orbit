@@ -212,7 +212,11 @@ impl TaskCoordination {
     /// `unmet_criteria_held` entry and returns the comment to write beside
     /// it, whether or not a post-deploy criterion is also owed. An operator's
     /// approval of this handoff is the person's decision the hold waits for,
-    /// so it lands as approved. A `partial` criterion owed to post-handoff
+    /// so a readable shortfall lands as approved and completes. Approval
+    /// does not accept a report nobody can read: it names the unreadable
+    /// report when recorded, and this landing still leaves the task in
+    /// `review` after the merge, held on that report. A `partial` criterion
+    /// owed to post-handoff
     /// evidence the landing step observed on the merged head (the evidence's
     /// `post_handoff_evidence` list) does not hold: it is recorded met by the
     /// pipeline in an `unmet_criteria_met_by_pipeline` entry.
@@ -256,7 +260,7 @@ impl TaskCoordination {
         // its own record.
         let CriteriaSettlement {
             hold: unmet, met, ..
-        } = self.owner_policy_unmet_hold(auth, || {
+        } = self.owner_policy_unmet_hold(auth, history, || {
             UnmetCriteriaReport::settle(
                 history,
                 &ObservedEvidence::from_completion_evidence(evidence),
@@ -325,11 +329,14 @@ impl TaskCoordination {
     /// Why a completion the owner's policy authorized must leave the task in
     /// `review`, as `weigh` judges its current unmet-criteria report: the
     /// report names a criterion the observed evidence did not meet, or is
-    /// unreadable. Nothing holds under an operator's approval, and nothing is
-    /// recorded met then.
+    /// unreadable. An operator's approval accepts a readable shortfall, so
+    /// nothing holds for it and nothing is recorded met then. It does not
+    /// accept a report nobody can read: an unreadable current report still
+    /// holds, with the unreadability reason `weigh` would have returned.
     pub(super) fn owner_policy_unmet_hold(
         &self,
         auth: &ClaimInvocation,
+        history: &[TaskHistoryEntry],
         weigh: impl FnOnce() -> CriteriaSettlement,
     ) -> Result<CriteriaSettlement, OrbitError> {
         let authorization =
@@ -337,7 +344,14 @@ impl TaskCoordination {
         Ok(match authorization.source {
             HandoffAuthorizationSource::OwnerPolicy { .. } => weigh(),
             HandoffAuthorizationSource::Operator | HandoffAuthorizationSource::Grant { .. } => {
-                CriteriaSettlement::default()
+                match UnmetCriteriaReport::current_unmet(history) {
+                    Err(reason) => CriteriaSettlement {
+                        hold: Some(format!("held for review: {reason}")),
+                        met: None,
+                        remaining: None,
+                    },
+                    Ok(_) => CriteriaSettlement::default(),
+                }
             }
         })
     }
