@@ -19,7 +19,7 @@ To find work, search from the top bar on any page across every active owned work
 
 Task ID-prefix matches rank ahead of title or text matches, preferring the selected workspace within each group. For example, searching `ABC-1` puts `ABC-123` from another workspace ahead of a selected-workspace task `XYZ-5` titled “Investigate ABC-1”.
 
-Status chips pick which tasks load from the server; changing them can fetch tasks not yet listed. Double-Shift filters only loaded rows. Uncommon filters—such as **Done**, **Not ready**, **Pilot warnings**, and **My work**—sit under **More**. **New task** proposes a task.
+Above 760px, status chips pick which tasks load from the server; changing them can fetch tasks not yet listed. Uncommon filters—such as **Done**, **Not ready**, **Pilot warnings**, and **My work**—sit under **More**. At 760px and below there are no chips and no **More**: one filter button, labelled **Open** by default, opens a menu whose status rows pick which tasks load (**Done** included) and whose extra-filters group holds **My work** and the other extra filters. Double-Shift filters only loaded rows. **New task** proposes a task.
 
 A backlog row names what it waits on, such as `Waits on ABC-2` or `Throttled`. Percentages estimate regression risk from change size and completed-task history; `~` marks partial support. If no percentage appears, open the **Risk** chip in detail for the reason.
 
@@ -173,7 +173,7 @@ orbit task update "$TASK_ID" \
 
 ### Human tasks and decisions
 
-The **My work** filter, under **More**, shows only your human crew's open tasks.
+Above 760px, the **My work** filter sits under **More**. At 760px and below there are no chips and no **More**: it is a row in the Tasks filter menu's extra-filters group. Either way, it shows only your human crew's open tasks.
 
 A decision whose options carry commands for Orbit to run shows each one whole before you press. A command line appears in a fixed-width face, followed by its host, user, directory with workspace, branch and head commit, environment names, timeout and what it runs with, then the raiser's reason. After the press, the row shows the exit code and links the run.
 
