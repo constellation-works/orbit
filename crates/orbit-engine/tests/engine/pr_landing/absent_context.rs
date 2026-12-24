@@ -1012,8 +1012,26 @@ fn live_pr_gate_emission_contract_and_push_only_platform_workflows() {
                     "update\nmerge\n"
                 );
             });
+            // The scope checkout may keep the job token in the working copy
+            // or not. Both forms are set here, whatever ci.yml holds.
+            for with in [
+                json!({"token": "${{ secrets.GITHUB_TOKEN }}"}),
+                json!({"token": "${{ secrets.GITHUB_TOKEN }}", "persist-credentials": false}),
+            ] {
+                in_fresh_row(sandbox, |row| {
+                    let mut source = ci();
+                    source["jobs"]["scope"]["steps"][0]["with"] = with.clone();
+                    let (fx, result) = full(row, &source);
+                    result.unwrap_or_else(|error| panic!("scope checkout {with}: {error}"));
+                    assert_eq!(
+                        fs::read_to_string(fx.forge.join("mutations")).unwrap(),
+                        "update\nmerge\n"
+                    );
+                });
+            }
             for case in [
                 "scope_script",
+                "scope_persist_credentials",
                 "scope_output",
                 "scope_condition",
                 "scope_failure",
@@ -1049,6 +1067,9 @@ fn live_pr_gate_emission_contract_and_push_only_platform_workflows() {
                     match case {
                         "scope_script" => {
                             scope["steps"][1]["run"] = json!("scripts/ci-change-scope.sh --docs")
+                        }
+                        "scope_persist_credentials" => {
+                            scope["steps"][0]["with"]["persist-credentials"] = json!(true)
                         }
                         "scope_output" => {
                             scope["outputs"]["mode"] = json!("${{ steps.foreign.outputs.mode }}")
