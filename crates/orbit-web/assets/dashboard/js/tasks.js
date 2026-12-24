@@ -5,7 +5,7 @@ import { findRegisteredHost, getHost, getRegisteredHosts, getServingHost, getUno
 import { DRAIN_POOLS, backlogReadiness, drainReadinessFor, drainWaitSignature } from './drain-waits.js';
 import { elapsedLabel, runStartedAt, taskLockFiles } from './task-runtime.js';
 import { buildRiskRowPart, riskinessSignature } from './task-riskiness.js';
-import { $, absTimeNode, rerender, taskState, setRenderer, taskList, tasksMeta, plural, isOsTag, taskDispatchIdentity, isSelectedTask, isSmallViewport, isTaskPaneCovered, isTaskPaneVisible, TASK_SECTION_STEP } from './task-shared.js';
+import { $, GROUP_ORDER, absTimeNode, rerender, taskState, setRenderer, taskList, tasksMeta, plural, isOsTag, taskDispatchIdentity, isSelectedTask, isSmallViewport, isTaskPaneCovered, isTaskPaneVisible, TASK_SECTION_STEP } from './task-shared.js';
 import { aggregateCrewPayload, aggregateCrewUnavailable, buildMutationFeedback, crewOptionsSignature, explicitCrewValue, feedbackSignature, hasStaleExplicitCrew, humanCrewFor } from './task-crew.js';
 import { invalidateDistributedConsole } from './distributed.js';
 import { clearTaskAgentActionState } from './task-agent-actions.js';
@@ -61,10 +61,6 @@ onWorkspaceChange(() => {
   taskComments.rawComments.clear();
   taskState.restoredCommentHash = null;
 });
-// Groups read in the order a person has to act on them: tasks waiting on a
-// human decision first, then running work, then the queue. The chips keep the
-// lifecycle order; only the grouped list is reordered.
-const GROUP_ORDER = ["proposed", "review", "blocked", "in-progress", "backlog", "someday", "done", "rejected", "archived"];
 const GROUP_LABELS = {
   proposed: "Awaiting approval",
   review: "Ready for review",
