@@ -375,7 +375,9 @@ pub use workflow_rule::{CompletionPolicy, ShipMode, resolved_ship_mode};
 // Entry points a shipped build reaches only through `exec`; fixtures drive them directly.
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
-pub use delivery_attention::{delivery_attention, delivery_attention_map};
+pub use delivery_attention::{
+    delivery_attention, delivery_attention_map, with_review_read_budget_for_test,
+};
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use exec::{

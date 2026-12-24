@@ -148,6 +148,10 @@ impl TaskPrForge for AuditedTaskPrForge {
         self.inner.cached_review_delivery(repo_root, number)
     }
 
+    fn fresh_review_delivery(&self, repo_root: &Path, number: u64) -> Option<ReviewDelivery> {
+        self.inner.fresh_review_delivery(repo_root, number)
+    }
+
     fn base_branch_checks(
         &self,
         repo_root: &Path,
