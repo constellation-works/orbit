@@ -37,6 +37,7 @@ mod child;
 mod env;
 #[cfg(unix)]
 mod fifo;
+mod git_feature;
 mod orphan_watchdog;
 mod process;
 mod process_scrub;
@@ -57,6 +58,7 @@ pub use env::{
 };
 #[cfg(unix)]
 pub use fifo::{create_fixture_fifo, release_fixture_fifo};
+pub use git_feature::report_git_feature_deferral;
 pub(crate) use process::classify_ps;
 pub use process::{
     PsRun, harden_dir, host_load, prime_executable, ps_denied_deferral_notice, ps_lstart_utc,

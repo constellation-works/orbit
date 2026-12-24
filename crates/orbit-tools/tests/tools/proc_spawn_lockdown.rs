@@ -4,6 +4,7 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use orbit_common::OrbitError;
+use orbit_common::test_env::report_git_feature_deferral;
 use orbit_policy::PolicyEngine;
 use orbit_tools::{ToolContext, ToolRegistry};
 use orbit_types::policy::{FsProfile, PolicyDef, PolicyTimestamp};
@@ -509,8 +510,34 @@ fn dashed_git_builtins_cannot_write_persistent_git_config() {
     }
 }
 
+/// Whether the installed Git runs `git config get`. An older Git reads that call
+/// as a `set` of the key `get` and refuses it without writing. The probe sets
+/// and reads a key in a scratch repository, so the read is asserted only where
+/// Git has the subcommand.
+fn git_has_config_get() -> bool {
+    let scratch = tempdir().expect("scratch repository");
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(scratch.path())
+            .args(args)
+            .output()
+            .expect("run git probe")
+    };
+    assert!(git(&["init", "-q"]).status.success(), "git init probe");
+    assert!(
+        git(&["config", "--local", "orbit.probe", "value"])
+            .status
+            .success(),
+        "git config probe"
+    );
+    let read = git(&["config", "get", "orbit.probe"]);
+    read.status.success() && String::from_utf8_lossy(&read.stdout).trim() == "value"
+}
+
 #[test]
 fn direct_git_config_and_remote_reads_remain_available() {
+    const TEST: &str = "proc_spawn_lockdown::direct_git_config_and_remote_reads_remain_available";
     assert!(
         on_path("git"),
         "Git is required to exercise read-only queries"
@@ -569,6 +596,7 @@ fn direct_git_config_and_remote_reads_remain_available() {
             "false",
         ),
     ];
+    let has_config_get = git_has_config_get();
     for &(args, expected) in cases {
         let value = registry
             .execute(
@@ -577,6 +605,16 @@ fn direct_git_config_and_remote_reads_remain_available() {
                 json!({ "program": "git", "args": args }),
             )
             .expect("direct read-only queries must remain available");
+        // The policy admits the call on every Git; only the result of a Git
+        // without `config get` is not checked.
+        if !has_config_get && args.starts_with(&["config", "get"]) {
+            report_git_feature_deferral(
+                TEST,
+                "config get",
+                &format!("exit status and output of {args:?}"),
+            );
+            continue;
+        }
         assert_eq!(value["exit_code"], json!(0), "{args:?}: {value:?}");
         assert!(stdout_of(&value).contains(expected), "{args:?}: {value:?}");
     }
