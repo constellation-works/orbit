@@ -564,9 +564,7 @@ fn kernel_confinement_is_observed_in_a_child() {
         return;
     }
     // SAFETY: Restrict only this disposable test process, with no pointer arguments.
-    assert_eq!(
-        unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) },
-        0
-    );
+    let status = unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) };
+    assert_eq!(status, 0);
     assert!(orbit_common::governance::authorization::process_is_confined());
 }

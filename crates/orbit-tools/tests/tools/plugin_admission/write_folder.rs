@@ -68,6 +68,7 @@ fn confines() -> bool {
     {
         let probe = orbit_exec::probe_landlock();
         if !probe.available {
+            // Reported instead of counted as a pass of the Landlock boundary.
             #[allow(clippy::print_stdout)]
             {
                 println!("skipping the native Landlock run: {}", probe.detail);
