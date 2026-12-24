@@ -135,6 +135,11 @@ shows no labels.
 
 ### Navigation at small: bottom bar
 
+> **Slots changed by [ORB-41329]:** the bar is now **For you**, **Tasks**, **Drain**, **Jobs**,
+> **More**. **For you** is the start page at small, and Health sits in the **More** sheet, whose
+> slot carries a dot while Health has failures. See
+> [phone-journeys.md](phone-journeys.md#for-you). The rest of this section holds.
+
 A bar at the foot of the viewport with five equal slots: **Tasks**, **Drain**, **Jobs**,
 **Health**, **More**. It replaces the navigation strip under the header, which scrolls
 sideways today (R39), and the log line.

@@ -54,6 +54,8 @@ let current = null;
 let failure = null;
 // In-flight read for the current visit.
 let running = null;
+// When the last read of the current visit ended, well or not.
+let settledAt = 0;
 // Monotonic sequence number for out-of-order response fencing.
 let issued = 0;
 // Currently selected item id, or null for default (first item on desktop,
@@ -61,6 +63,31 @@ let issued = 0;
 let selectedId = null;
 // Rendered items by id for the current response.
 let itemsById = new Map();
+
+// Views that show the same read (For you) repaint with this page.
+const readListeners = new Set();
+
+/// Run `listener` after each repaint of the shared attention read. `redraw` is
+/// true when a press, an answer or a decision load changed an item's detail.
+export function onAttentionRead(listener) {
+  readListeners.add(listener);
+}
+
+function tellReadListeners({ redraw = false } = {}) {
+  for (const listener of readListeners) listener({ redraw });
+}
+
+/// The shared read for the current visit: the last good envelope (or null),
+/// when it arrived, the last failure (or null), and whether a read runs.
+export function attentionRead() {
+  const good = visitIsCurrent(current) ? current : null;
+  return {
+    body: good ? good.body : null,
+    receivedAt: good ? good.receivedAt : null,
+    failure: failure && failure.visit.isCurrent() ? failure : null,
+    busy: Boolean(running && running.visit.isCurrent()),
+  };
+}
 
 onWorkspaceChange(() => {
   current = null;
@@ -70,6 +97,7 @@ onWorkspaceChange(() => {
   itemsById = new Map();
   resetAttentionActionState();
   setAttentionRailCount(null);
+  tellReadListeners();
 });
 
 function visitIsCurrent(entry) {
@@ -82,8 +110,9 @@ function attentionScopeQuery() {
   return ws ? `?workspace=${encodeURIComponent(ws)}` : "?workspace=all";
 }
 
-async function requestAttention(visit) {
-  const query = attentionScopeQuery();
+/// One attention read: `{ body }`, or `{ unavailable: true }` on a host
+/// without the route. Rejects with the server's message.
+export async function requestAttention(visit, query = attentionScopeQuery()) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), ATTENTION_TIMEOUT_MS);
   try {
@@ -148,8 +177,10 @@ async function load(mode) {
       }
     } catch (error) {
       if (!settles()) return;
-      failure = { visit, message: error.message || String(error) };
+      // `fetch` rejects with a TypeError when no answer came at all.
+      failure = { visit, message: error.message || String(error), unanswered: error instanceof TypeError };
     } finally {
+      if (visit.isCurrent()) settledAt = Date.now();
       if (running === entry) running = null;
       if (visit.isCurrent()) renderAttention();
     }
@@ -161,9 +192,11 @@ async function load(mode) {
 
 /// Called when the Attention view opens or on a dashboard tick while it is
 /// open: reads once for this visit, and on subsequent ticks only repaints the
-/// age of the last good read so a 25 s attention read is never polled.
-export function openAttention() {
-  if (visitIsCurrent(current) || (failure && failure.visit.isCurrent())) {
+/// age of the last good read so a 25 s attention read is never polled. A view
+/// people leave open can pass `rereadAfterMs` to read again once that old.
+export function openAttention({ rereadAfterMs = Infinity } = {}) {
+  const settled = visitIsCurrent(current) || (failure && failure.visit.isCurrent());
+  if (settled && Date.now() - settledAt < rereadAfterMs) {
     renderMeta();
     return Promise.resolve();
   }
@@ -180,21 +213,21 @@ function plural(n, word) {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
 
-function hostsOf(body) {
+export function hostsOf(body) {
   return Array.isArray(body?.hosts) ? body.hosts : [];
 }
 
-function acknowledgedOf(body) {
+export function acknowledgedOf(body) {
   return Array.isArray(body?.acknowledged) ? body.acknowledged : [];
 }
 
-function unansweredHosts(body) {
+export function unansweredHosts(body) {
   return hostsOf(body).filter((host) => host && host.reachability !== "reachable");
 }
 
 /// Every degraded host or source reported by the read, combining `degraded[]`
 /// with any non-reachable entry in `hosts[]` that lacks its own degraded row.
-function degradedEntries(body) {
+export function degradedEntries(body) {
   const raw = Array.isArray(body?.degraded) ? body.degraded : [];
   const entries = raw.map((entry) => ({
     scope: String(entry?.scope || ""),
@@ -309,12 +342,16 @@ function triageNode() {
 function redrawDetail() {
   const triage = triageNode();
   const detail = triage && triage.querySelector(".attention-detail");
-  if (!detail) return;
-  detail.dataset.shown = "";
-  applySelection(triage);
+  if (detail) {
+    detail.dataset.shown = "";
+    applySelection(triage);
+  }
+  tellReadListeners({ redraw: true });
 }
 
-const actionHooks = {
+/// What a press or an answer calls back. A load one view started may end while
+/// another shows, so a redraw reaches every view of the read.
+export const attentionActionHooks = {
   redrawDetail,
   keepSelected: (id) => { selectedId = id; },
   refresh: () => { void load("refresh"); },
@@ -384,7 +421,7 @@ function applySelection(triage = triageNode()) {
   if (detail.dataset.shown !== chosen.dataset.item) {
     detail.dataset.shown = chosen.dataset.item;
     const item = itemsById.get(chosen.dataset.item);
-    detail.replaceChildren(...(item ? buildAttentionDetail(item, actionHooks).filter(Boolean) : []));
+    detail.replaceChildren(...(item ? buildAttentionDetail(item, attentionActionHooks) : []));
     detail.scrollTop = 0;
   }
   if (pane) {
@@ -439,7 +476,7 @@ function degradedScopeLabel(scope) {
 // One readable sentence: no backticks, collapsed whitespace, closing stop.
 // A message the source itself cut off keeps its ellipsis rather than a
 // fabricated ending.
-function degradedMessageText(message) {
+export function degradedMessageText(message) {
   const text = String(message || "").replace(/`/g, "").replace(/\s+/g, " ").trim();
   if (!text) return "This source could not be read.";
   const sentence = text.charAt(0).toUpperCase() + text.slice(1);
@@ -637,6 +674,7 @@ export function renderAttention() {
   renderMeta();
   renderBody();
   setAttentionRailCount(visitIsCurrent(current) ? current.body : null);
+  tellReadListeners();
 }
 
 export function wireAttentionPanel() {
