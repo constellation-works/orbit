@@ -392,8 +392,8 @@ pub(crate) use query::{
 };
 pub(crate) use query::{
     dependency_task_is_readable, get_task_artifact_inline, get_task_histories,
-    in_task_read_section, observe_task, observe_task_artifact, search_tasks_visit,
-    task_bundle_stamps, task_has_all_normalized_tags, task_history_stamps,
+    given_or_read_history, in_task_read_section, observe_task, observe_task_artifact,
+    search_tasks_visit, task_bundle_stamps, task_has_all_normalized_tags, task_history_stamps,
     task_lifecycle_stamps_matching, with_task_comment_write_locked, with_task_write_locked,
 };
 pub(crate) use readiness_waiver::{

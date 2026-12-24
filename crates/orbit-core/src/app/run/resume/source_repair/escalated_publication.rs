@@ -214,21 +214,14 @@ pub(crate) fn escalated_publication_local_gate_with(
             }
         };
     super::published_owner::require_stopped_published_requeue_source(&source)?;
-    let loaded_entries;
-    let entries = match history {
-        Some(history) => history,
-        None => {
-            loaded_entries = task::get_task_history(rt.stored(), &task.id)?;
-            &loaded_entries
-        }
-    };
+    let entries = task::given_or_read_history(rt.stored(), &task.id, history)?;
     if entries
         .iter()
         .any(|e| e.event == orbit_types::task::CANDIDATE_DISCARDED_EVENT && e.at >= discard_since)
     {
         return Err(refuse("an operator discarded this run's candidate"));
     }
-    require_current_requeue_source(rt.stored(), task, &source, &source_id, entries)?;
+    require_current_requeue_source(rt.stored(), task, &source, &source_id, &entries)?;
     let state = read_run_state(rt.stored(), &source_id)?
         .ok_or_else(|| refuse("source checkpoints missing"))?;
     // A failed run's failure handoff keeps its pull request with a receipt.
@@ -238,7 +231,7 @@ pub(crate) fn escalated_publication_local_gate_with(
     // specification is checked below as for any run without one.
     let preserved_by_final_recovery = source.state == JobRunState::Failed
         && state.failure_activity_checkpoint.is_none()
-        && super::published_owner::final_recovery_preserved_publication(&source_id, entries)
+        && super::published_owner::final_recovery_preserved_publication(&source_id, &entries)
         && task::recorded_final_recovery(rt.stored(), &task.id, &source_id)?
             == Some(FinalRecoveryOutcome::Requeued);
     if source.state == JobRunState::Failed && !preserved_by_final_recovery {
