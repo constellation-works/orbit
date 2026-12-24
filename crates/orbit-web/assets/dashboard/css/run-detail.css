@@ -121,6 +121,17 @@ a.failure-id-link:focus-visible {
 .pilot-warning { border-left: 3px solid var(--warn-fg); overflow-wrap: anywhere; }
 .pilot-warning .child-dispatch-notice { margin-bottom: 0; color: var(--warn-fg); }
 .requests-held .child-dispatch-notice:last-child { margin-bottom: 0; }
+.pass-warning { overflow-wrap: anywhere; }
+.pass-warning-message {
+  margin: 0;
+  color: var(--fg-soft);
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+}
 .settlement-remedy { margin: 0 0 var(--space-8); color: var(--fg-dim); line-height: 1.5; }
 .waiting-task { color: var(--fg-dim); }
 .waiting-task-link { color: var(--accent); text-decoration: none; }

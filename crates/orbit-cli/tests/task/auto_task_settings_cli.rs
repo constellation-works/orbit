@@ -1839,3 +1839,212 @@ fn non_fetching_audit_and_review_bodies_upgrade_without_forking() {
         assert_eq!(shown["layering"]["body"], "managed", "{name}: {shown}");
     }
 }
+
+#[test]
+fn update_reports_fork_notice_once_and_restore_command_reverts_it() {
+    let fixture = Fixture::new();
+    let doc_path = definition_path(&fixture, "doc-duties");
+    let bundled_doc = fs::read_to_string(&doc_path).unwrap();
+
+    // Non-forking settings edits stay silent in both JSON and text output.
+    let settings_json = fixture.json(&[
+        "auto-task",
+        "update",
+        "doc-duties",
+        "--crew",
+        "opus",
+        "--priority",
+        "high",
+        "--json",
+    ]);
+    assert!(
+        settings_json.get("forked").is_none(),
+        "settings-only JSON update must stay silent: {settings_json}"
+    );
+    let settings_text = fixture
+        .command(&[
+            "auto-task",
+            "update",
+            "doc-duties",
+            "--every-minutes",
+            "120",
+        ])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let settings_text = String::from_utf8(settings_text).unwrap();
+    assert!(
+        !settings_text.contains("forked") && !settings_text.contains("restore"),
+        "settings-only text update must stay silent: {settings_text}"
+    );
+
+    // Mixing a body edit and a settings edit names only the body field.
+    let forked_json = fixture.json(&[
+        "auto-task",
+        "update",
+        "doc-duties",
+        "--title",
+        "Custom doc-duties",
+        "--crew",
+        "haiku",
+        "--json",
+    ]);
+    let forked = &forked_json["forked"];
+    assert_eq!(
+        forked["fields"],
+        json!(["template.title"]),
+        "only forking body fields belong in forked.fields: {forked_json}"
+    );
+    assert_eq!(
+        forked["effect"],
+        "future Orbit releases no longer update this definition"
+    );
+    let restore_command = forked["restore_command"].as_str().unwrap();
+    assert_eq!(
+        restore_command,
+        "orbit auto-task delete doc-duties && orbit auto-task restore doc-duties"
+    );
+
+    // A second edit of the already-forked definition stays silent.
+    let second_json = fixture.json(&[
+        "auto-task",
+        "update",
+        "doc-duties",
+        "--title",
+        "Second custom doc-duties",
+        "--json",
+    ]);
+    assert!(
+        second_json.get("forked").is_none(),
+        "second edit of a fork must stay silent in JSON: {second_json}"
+    );
+    let second_text = fixture
+        .command(&[
+            "auto-task",
+            "update",
+            "doc-duties",
+            "--description",
+            "Second custom description",
+        ])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let second_text = String::from_utf8(second_text).unwrap();
+    assert!(
+        !second_text.contains("forked") && !second_text.contains("restore"),
+        "second edit of a fork must stay silent in text: {second_text}"
+    );
+
+    // Running the exact emitted restore command takes the definition back.
+    for step in restore_command.split(" && ") {
+        let args: Vec<&str> = step
+            .strip_prefix("orbit ")
+            .expect("emitted command starts with `orbit `")
+            .split_whitespace()
+            .collect();
+        let mut command = fixture.command(&args);
+        if args.get(1) == Some(&"delete") {
+            command.env("ORBIT_OPERATOR", "1");
+        }
+        command.assert().success();
+    }
+    let restored = fixture.json(&["auto-task", "show", "doc-duties", "--json"]);
+    assert_eq!(restored["layering"]["body"], "managed", "{restored}");
+    assert_eq!(fs::read_to_string(&doc_path).unwrap(), bundled_doc);
+
+    // Plain text output names the field, effect and restore command.
+    let text_fork = fixture
+        .command(&[
+            "auto-task",
+            "update",
+            "security-review",
+            "--title",
+            "Custom security review",
+        ])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let text_fork = String::from_utf8(text_fork).unwrap();
+    assert!(text_fork.contains("template.title"), "{text_fork}");
+    assert!(
+        text_fork.contains("future Orbit releases no longer update this definition"),
+        "{text_fork}"
+    );
+    assert!(
+        text_fork.contains(
+            "orbit auto-task delete security-review && orbit auto-task restore security-review"
+        ),
+        "{text_fork}"
+    );
+
+    // The tool/MCP surface emits the same typed field only on the fork transition.
+    let tool_setting = auto_task_tool(
+        &fixture,
+        json!({"action": "update", "name": "code-review", "enabled": true}),
+    );
+    assert!(
+        tool_setting.get("forked").is_none(),
+        "tool settings-only update must stay silent: {tool_setting}"
+    );
+    let tool_fork = auto_task_tool(
+        &fixture,
+        json!({
+            "action": "update",
+            "name": "code-review",
+            "template": {"title": "Tool fork"},
+        }),
+    );
+    let tool_fields = tool_fork["forked"]["fields"].as_array().unwrap();
+    assert!(
+        tool_fields.iter().any(|field| field == "template.title"),
+        "tool fork must name template.title: {tool_fork}"
+    );
+    assert_eq!(
+        tool_fork["forked"]["effect"],
+        "future Orbit releases no longer update this definition"
+    );
+    assert_eq!(
+        tool_fork["forked"]["restore_command"],
+        "orbit auto-task delete code-review && orbit auto-task restore code-review"
+    );
+    let tool_second = auto_task_tool(
+        &fixture,
+        json!({
+            "action": "update",
+            "name": "code-review",
+            "template": {"title": "Second tool fork"},
+        }),
+    );
+    assert!(
+        tool_second.get("forked").is_none(),
+        "second tool edit of a fork must stay silent: {tool_second}"
+    );
+
+    // A demoted default still tracked by the manifest before sync has no
+    // `restore` path, so it must not emit a broken restore command.
+    let kept_path = kept_run_failure_copy(&fixture);
+    let kept_bytes = fs::read(&kept_path).unwrap();
+    set_manifest_digest(
+        kept_path.parent().unwrap(),
+        RUN_FAILURE,
+        Some(sha256_hex(&kept_bytes)),
+    );
+    let demoted_update = fixture.json(&[
+        "auto-task",
+        "update",
+        RUN_FAILURE,
+        "--title",
+        "Edited demoted copy",
+        "--json",
+    ]);
+    assert!(
+        demoted_update.get("forked").is_none(),
+        "demoted defaults must not emit a restore command: {demoted_update}"
+    );
+}

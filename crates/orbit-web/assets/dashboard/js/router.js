@@ -17,7 +17,7 @@
 // Hash routes, subtab clicks and back/forward navigation are owned here; the
 // router starts dashboard polling (polling.js) once the first route is shown.
 
-import { el, isAggregateView, renderPanelPlaceholder, getWindow, setWindow, getWorkspace, parseDashboardWindow, persistScopeToUrl, pushScopedHash, syncWindowSelectors, notifyScopeChange } from './common.js';
+import { isAggregateView, renderPanelPlaceholder, getWindow, setWindow, getWorkspace, parseDashboardWindow, persistScopeToUrl, pushScopedHash, syncWindowSelectors, notifyScopeChange } from './common.js';
 import { renderIncidentWindowHeader } from './incidents.js';
 import { adoptRunFiltersFromAddress, renderRuns, selectRunningRunFilter } from './runs.js';
 import { AGENT_ROLES, adoptAgentsSpan, agentsSpan } from './agents.js';
@@ -48,7 +48,7 @@ function markWorkspaceSelectorScope(fleetWide) {
 
 // Retired Drain and auto-drain links are
 // normalized in place so Back never gets trapped on a redirect.
-const TABS = ["tasks", "attention", "jobs", "fleet", "diagnostics", "analytics", "operations", "knowledge", "plugins", "config"];
+const TABS = ["for-you", "tasks", "attention", "jobs", "fleet", "diagnostics", "analytics", "operations", "knowledge", "plugins", "config"];
 const DIAG_SUBTABS = ["incidents", "doctor"];
 // Health › Incidents views: `#diagnostics/incidents[/events|/errors]`.
 const INCIDENTS_VIEWS = ["incidents", "events", "errors"];
@@ -80,6 +80,7 @@ const RUN_DETAIL_SUBTABS = ["steps", "events"];
 // Rail labels name destinations the way an operator reads them; some hashes
 // underneath keep older names (`diagnostics` is Health).
 const RAIL_LABELS = {
+  "for-you": "For you",
   tasks: "Tasks",
   attention: "Attention",
   jobs: "Jobs",
@@ -95,6 +96,12 @@ const RAIL_LABELS = {
 /// The operator-facing name of the destination on screen.
 export function destinationLabel(top) {
   return top === "run-detail" ? "Jobs › History" : RAIL_LABELS[top] || top;
+}
+
+// The page an address without a view opens. A phone answers first whether
+// something waits for the operator; wider screens open the task list.
+function startDestination() {
+  return window.matchMedia("(max-width: 760px)").matches ? "for-you" : "tasks";
 }
 
 // Rail destinations reopen their remembered view. A bare `tasks` reads as the
@@ -949,6 +956,8 @@ function setActiveTabImpl(ctx, raw, opts = {}) {
     hash = sub ? `#fleet/${sub}` : "#fleet";
   } else if (top === "attention") {
     hash = "#attention";
+  } else if (top === "for-you") {
+    hash = "#for-you";
   } else {
     hash = `#${top}`;
   }
@@ -1134,10 +1143,9 @@ function initPhoneNavigation() {
   const popover = $("rail-views-popover");
   const popoverTitle = $("rail-views-popover-title");
   const popoverBody = $("rail-views-popover-body");
-  const primary = ["tasks", "jobs", "diagnostics"];
+  const primary = ["for-you", "tasks", "jobs"];
   const destinations = [...document.querySelectorAll(".rail .rail-group > .tab")];
 
-  const healthHeading = el("h3", { class: "phone-health-heading", text: "Health" });
   const scopePlacements = [$("rail-host"), $("rail-workspace")].map((node) => {
     const marker = document.createComment("Rail scope position");
     node.before(marker);
@@ -1248,8 +1256,8 @@ function initPhoneNavigation() {
     if (activePopover) positionViewsPopover(activePopover.tab);
   });
 
-  // Keep the views with their destination, including Health in the sheet,
-  // and keep scope pickers in the header whenever the rail shows no labels.
+  // Keep the views with their destination, in the rail and in the sheet, and
+  // keep scope pickers in the header whenever the rail shows no labels.
   function placeNavigation() {
     closeRailViewsPopover();
     if (!phone.matches && sheet.open) sheet.close();
@@ -1269,7 +1277,6 @@ function initPhoneNavigation() {
         if (target === bar) more.before(node);
         else target.append(node);
       } else marker.after(node);
-      if (phone.matches && node.id === "diag-subtabs") node.before(healthHeading);
     }
     syncPhoneMoreSelection();
     syncDockNavigation();
@@ -1469,11 +1476,11 @@ function initTabsImpl(ctx) {
   const routeFromLocation = () => {
     if (window.location.href === routedHref) return;
     routedHref = window.location.href;
-    setActiveTabImpl(ctx, window.location.hash, { fromAddress: true });
+    setActiveTabImpl(ctx, window.location.hash || startDestination(), { fromAddress: true });
   };
   window.addEventListener("hashchange", routeFromLocation);
   window.addEventListener("popstate", routeFromLocation);
-  setActiveTabImpl(ctx, window.location.hash || "tasks", {
+  setActiveTabImpl(ctx, window.location.hash || startDestination(), {
     refresh: false,
     fromAddress: true,
   });

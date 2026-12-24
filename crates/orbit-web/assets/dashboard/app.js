@@ -15,6 +15,7 @@ import { fetchAndRenderAgents, getAgentsRole, placeholdAgentsAggregate, setAgent
 import { fetchAndRenderReliability, wireReliabilityWindowSelector } from './js/reliability.js';
 import { openDoctor, peekDoctor, wireDoctorPanel } from './js/doctor.js';
 import { openAttention, wireAttentionPanel } from './js/attention.js';
+import { openForYou, wireForYouPanel } from './js/for-you.js';
 import { initLogTail, fitLogPanelToViewport, noticesDockShown, residentsDockShown, setDockMode, setDockRouteShown } from './js/log-tail.js';
 import { initDockToggle, showDockBesideList } from './js/dock-toggle.js';
 import { initRailToggle } from './js/rail-toggle.js';
@@ -1095,6 +1096,11 @@ function activeRefreshJobs({ poll = false } = {}) {
     return jobs;
   }
 
+  if (activeTab === "for-you") {
+    add("For you", openForYou());
+    return jobs;
+  }
+
   if (activeTab === "attention") {
     add("Attention", openAttention());
     return jobs;
@@ -1699,6 +1705,7 @@ wireReliabilityWindowSelector();
 wireWindowSelector("tools-window-selector", { windows: TOOLS_WINDOWS });
 wireDoctorPanel();
 wireAttentionPanel();
+wireForYouPanel();
 setScopeChangeListener(() => {
   persistScopeToUrl();
   syncWindowSelectors();
