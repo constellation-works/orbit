@@ -161,7 +161,7 @@ __all__ = [
 ]
 
 WIDTH = 100
-ALLOWED_SINGULARS = {"status"}
+ALLOWED_SINGULARS = {"status", "pass", "process", "access", "progress", "address", "alias"}
 URL = re.compile(r"^(//[/!]?|/\*[*!]?|\*)?\s*<?[A-Za-z][A-Za-z0-9+.-]*://\S+?>?[.,;:)]*(\s*\*/)?$")
 USE_START = re.compile(r"(?:^|(?<=[;{}\]]))\s*(?:pub(?:\([^)]*\))?\s+)?use\s")
 DEEP_SUPER = re.compile(r"\bsuper\s*::\s*(?:\{[^{}]*?\bsuper\b|super\b)")

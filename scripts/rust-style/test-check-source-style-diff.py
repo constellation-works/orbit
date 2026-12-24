@@ -1651,6 +1651,81 @@ class SourceStyleDiffGate(unittest.TestCase):
         result = gate(root, base)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_singular_names_on_the_allow_list_pass(self):
+        root, base = make_repo(self)
+        commit(
+            root,
+            {
+                "src/pass.rs": ENTRY,
+                "src/process/mod.rs": ENTRY,
+                "src/access.rs": ENTRY,
+                "src/progress/mod.rs": ENTRY,
+                "src/address.rs": ENTRY,
+                "src/alias.rs": ENTRY,
+            },
+            "add files and directories named by the allow-list",
+        )
+        result = gate(root, base)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("no new findings", result.stdout)
+
+    def test_singular_module_declarations_on_the_allow_list_pass(self):
+        root, base = make_repo(self)
+        lib = (
+            "//! Fixture crate.\n\nmod access;\nmod address;\nmod alias;\nmod clean;\n"
+            "mod debt;\nmod pass;\nmod process;\nmod progress;\n"
+        )
+        files = {"src/lib.rs": lib}
+        files.update({f"src/{name}.rs": ENTRY for name in ("access", "address", "alias", "pass")})
+        files.update({"src/process.rs": ENTRY, "src/progress.rs": ENTRY})
+        commit(root, files, "declare modules named by the allow-list")
+        result = gate(root, base)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("no new findings", result.stdout)
+
+    def test_plural_files_outside_the_allow_list_fail(self):
+        for name in ("tasks", "notes", "aliases", "passes", "processes", "addresses", "pass_results"):
+            with self.subTest(name=name):
+                root, base = make_repo(self)
+                commit(root, {f"src/{name}.rs": ENTRY}, f"add {name}")
+                result = gate(root, base)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(f"src/{name}.rs: R1", result.stderr)
+
+    def test_plural_directories_outside_the_allow_list_fail(self):
+        for name in ("tasks", "passes", "processes", "addresses"):
+            with self.subTest(name=name):
+                root, base = make_repo(self)
+                commit(root, {f"src/{name}/entry.rs": ENTRY}, f"add {name}")
+                result = gate(root, base)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(f"src/{name}/: R1", result.stderr)
+
+    def test_plural_module_declarations_outside_the_allow_list_fail(self):
+        declarations = (
+            ("notes", "mod notes;\n"),
+            ("passes", "\npub mod passes {\n    pub fn live() {}\n}\n"),
+            ("aliases", '#[path = "aliases_impl.rs"]\nmod aliases;\n'),
+            ("pass_results", "mod pass_results;\n"),
+        )
+        for name, declaration in declarations:
+            with self.subTest(name=name):
+                root, base = make_repo(self)
+                commit(root, {"src/lib.rs": LIB + declaration}, f"declare {name}")
+                result = gate(root, base)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(f"module `{name}`: name it in the singular", result.stderr)
+
+    def test_widened_allow_list_with_old_pin_fails(self):
+        root, base = make_repo(self)
+        original = (SCRIPTS / "check-source-style.py").read_text(encoding="utf-8")
+        widened = original.replace("ALLOWED_SINGULARS = {", 'ALLOWED_SINGULARS = {"tasks", ', 1)
+        self.assertNotEqual(widened, original)
+        commit(root, {"scripts/rust-style/check-source-style.py": widened}, "allow a plural name")
+        result = gate(root, base)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("pinned", result.stderr)
+
     def test_edited_pinned_checker_fails(self):
         root, base = make_repo(self)
         edited = (SCRIPTS / "check-source-style.py").read_text(encoding="utf-8") + "\n# local edit\n"
