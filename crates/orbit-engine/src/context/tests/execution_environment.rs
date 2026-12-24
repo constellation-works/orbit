@@ -14,6 +14,11 @@ fn profile() -> ResolvedFsProfile {
 #[cfg(target_os = "linux")]
 #[test]
 fn projected_xdg_runtime_is_masked_in_bwrap() {
+    if orbit_exec::defer_in_worker_sandbox(
+        "context::tests::execution_environment::projected_xdg_runtime_is_masked_in_bwrap",
+    ) {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let runtime = dir.path().join("runtime");
     std::fs::create_dir(&runtime).unwrap();

@@ -433,6 +433,13 @@ These fail the test instead:
 
 The hosted `Linux plugin build sandbox gate` sets `ORBIT_REQUIRE_PLUGIN_BUILD_SANDBOX=1`, so every unavailable probe fails there.
 
+A test that cannot reach its assertions inside a worker sandbox, such as one that compiles a Bubblewrap plan, starts with `orbit_exec::defer_in_worker_sandbox("<test>")` and returns when it answers true. It prints the `DEFERRED:` notice and returns early only when both hold:
+
+- the test runs in a managed run (`ORBIT_MANAGED_RUN_CONTEXT`)
+- the capability probe reports one of the two refusals listed above
+
+Anywhere else the same refusal fails the test, so hosted checks and a developer's machine keep full coverage.
+
 ### The notices a test may print
 
 | Sandbox | Notice | Printed by |
