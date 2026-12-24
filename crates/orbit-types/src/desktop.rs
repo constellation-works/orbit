@@ -133,6 +133,9 @@ pub struct DesktopAction {
 pub struct DesktopTaskWriteResult {
     pub snapshot: DesktopTaskSnapshot,
     pub replayed: bool,
+    /// Advisory notices about a created task. None of them refused the write.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 /// Registered artifact information exposed without its private blob location.

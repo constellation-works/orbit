@@ -26,14 +26,14 @@ cause, give that task
 friction IDs are workspace-local: auto-resolve looks up that ID only in the
 task's workspace and records `resolved_by_task` when the task reaches `done`.
 
-Relations and description citations use the monthly ID in the task's own
-workspace; IDs without a workspace stay local. Filing the task does not itself resolve anything — the
-record stays open until the fix lands. Owner-side landing also recognizes
-valid friction IDs in the task description and acceptance criteria, deduplicated
-with its `resolves` relations. This includes background citations: keep
-unrelated friction references in comments instead.
+The relation uses the monthly ID in the task's own workspace; IDs without a
+workspace stay local. Filing the task does not itself resolve anything — the
+record stays open until the fix lands. Only the `resolves` relation resolves a
+friction: an ID in the description or acceptance criteria resolves nothing.
+Filing a task that names one without the relation succeeds and returns a
+warning with the IDs and the update that adds them.
 
-It resolves open or triaged
+Landing resolves open or triaged
 records transactionally, preserving the entire body and appending the task,
 delivered commit, PR number and time. Already-resolved records stay untouched,
 and the task history names each record this landing resolved. The ordinary
@@ -47,13 +47,13 @@ recovery's completion names the covering commit it verified, also with PR `none`
 
 Auto-resolve runs on the transition into `done`, not on later writes to the
 done task: a friction reopened afterwards stays open. The transition commits
-each named target as owed in the task's history.
+each linked target as owed in the task's history.
 
 A resolution that failed or
 never ran, because of a failed write, an unreadable history or a crash, is
 retried by the task's next write, retaining the original delivery evidence.
-A target named only in text, on a completion with no delivered commit, is
-closed out in the task's history and the friction stays open.
+An owed target the task does not link with `resolves` is closed out in the
+task's history and the friction stays open.
 
 A target that does not exist in this workspace and is not known to belong
 elsewhere is dangling: audit-visible, and it does not block completion. A

@@ -1,15 +1,17 @@
 //! The `resolves` side effects a task's arrival at done has on its frictions.
 //!
-//! Only a transition into done resolves the frictions a task names. An update
+//! Only a transition into done resolves the frictions a task links with a
+//! `resolves` relation; a friction ID in its text decides nothing. An update
 //! of a task that is already done (a comment, an artifact, a PR sync) must not
 //! resolve them again: a human may have reopened one because the fix was
 //! incomplete. The exception is a target whose side effect is pending or
-//! failed. Every transition into done commits a pending entry for each named
-//! target, relation or text alike, so a crash or unreadable history before
-//! these post-commit effects leaves durable retry work. Failures are recorded
-//! as failed history entries. Later writes to the
-//! done task retry unfinished targets, with the transition's own landing
-//! evidence, until a recovered entry settles them.
+//! failed. Every transition into done commits a pending entry for each linked
+//! target, so a crash or unreadable history before these post-commit effects
+//! leaves durable retry work. Failures are recorded as failed history entries.
+//! Later writes to the done task retry unfinished targets, with the
+//! transition's own landing evidence, until a recovered entry settles them.
+//! An entry the task does not link with `resolves` is settled without
+//! touching the friction.
 
 use chrono::Utc;
 use orbit_common::OrbitError;
@@ -18,8 +20,7 @@ use orbit_store::contract::FrictionLandingOutcome;
 use orbit_types::plugin::is_sha1_commit_id;
 use orbit_types::task::{
     RESOLVES_TARGET_NOTE_PREFIX, ResolvesSideEffectRecord, ResolvesSideEffectState, Task,
-    TaskHistoryEntry, TaskStatus, named_friction_targets, pending_resolves_entries,
-    resolves_relation_targets,
+    TaskHistoryEntry, TaskStatus, pending_resolves_entries, resolves_relation_targets,
 };
 use orbit_types::workflow::RESIDENT_TAG;
 use orbit_types::workflow::handoff::{
@@ -110,27 +111,21 @@ pub(crate) fn record_resolves_side_effects(rt: &Run, previous_status: TaskStatus
     };
     let pending = pending_resolves_retries(&task_history);
     let landing = landing_resolution(&task_history);
-    let relations: BTreeSet<&str> = resolves_relation_targets(&task.relations).collect();
-    // What is pending stays owed even if the task stopped naming it.
-    let mut named: BTreeSet<String> = pending.keys().cloned().collect();
-    if previous_status != TaskStatus::Done {
-        named.extend(task_friction_targets(task));
-    }
-    // Only a landing authorizes a target named by text alone.
-    let (targets, unauthorized): (Vec<&str>, Vec<&str>) = named
-        .iter()
-        .map(String::as_str)
-        .partition(|target| landing.is_some() || relations.contains(target));
-    let mut history: Vec<TaskHistoryEntry> = unauthorized
-        .into_iter()
-        .filter(|target| pending.contains_key(*target))
+    let linked: BTreeSet<&str> = resolves_relation_targets(&task.relations).collect();
+    let mut history: Vec<TaskHistoryEntry> = pending
+        .keys()
+        .filter(|target| !linked.contains(target.as_str()))
         .map(|target| {
             resolves_history_entry(
                 ResolvesSideEffectState::Recovered,
                 target,
-                Some("no landing evidence authorizes a target named only in task text"),
+                Some("the task does not link this friction with a `resolves` relation"),
             )
         })
+        .collect();
+    let targets: Vec<&str> = linked
+        .into_iter()
+        .filter(|target| previous_status != TaskStatus::Done || pending.contains_key(*target))
         .collect();
     for (target, outcome) in
         apply_resolves_side_effects(rt.stored(), task, &targets, landing.as_ref())
@@ -269,16 +264,6 @@ fn apply_resolves_side_effects<'a>(
         .collect()
 }
 
-/// Landing closes every explicitly named local friction. Scan description and
-/// criteria only, not titles, comments, plans or summaries.
-fn task_friction_targets(task: &Task) -> BTreeSet<String> {
-    named_friction_targets(
-        &task.relations,
-        std::iter::once(task.description.as_str())
-            .chain(task.acceptance_criteria.iter().map(String::as_str)),
-    )
-}
-
 fn landing_resolution(history: &[TaskHistoryEntry]) -> Option<LandingResolution> {
     // Only the latest transition into done counts: an older delivery cannot
     // authorize resolution after a task was reopened and completed again.
@@ -361,7 +346,7 @@ fn pending_resolves_retries(history: &[TaskHistoryEntry]) -> BTreeMap<String, Un
 /// Retry work for a write that bypasses the store's history commit: the
 /// desktop completion's own atomic mutation appends these with its transition.
 pub(crate) fn pending_resolves_history(task: &Task) -> Vec<TaskHistoryEntry> {
-    pending_resolves_entries(&task_friction_targets(task), SYSTEM_ACTOR_LABEL, Utc::now())
+    pending_resolves_entries(&task.relations, SYSTEM_ACTOR_LABEL, Utc::now())
 }
 
 fn resolves_history_entry(
