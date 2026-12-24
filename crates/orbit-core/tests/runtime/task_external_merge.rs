@@ -46,7 +46,8 @@ use orbit_types::workflow::handoff::{
     LandingStartState,
 };
 use orbit_types::workflow::{
-    DeliveryRefusal, JobRunState, JobTargetType, PipelineState, UNMET_CRITERIA_HELD_EVENT,
+    COMPLETION_HELD_EVENT, CompletionHold, CompletionHoldField, DeliveryRefusal, JobRunState,
+    JobTargetType, PipelineState, UNMET_CRITERIA_HELD_EVENT,
 };
 use serde_json::{Map, Value, json};
 use std::time::{Duration, Instant};
@@ -1987,6 +1988,76 @@ fn a_revoked_handoff_with_an_unmet_criteria_report_settles_only_once_cleared() {
 }
 
 fn a_revoked_handoff_held_for_unmet_criteria_recovers_through_the_suggested_claim_command() {
+    let query_review_waiting = |fx: &Fixture, task: &str| -> Value {
+        let sess = ToolSessionContext {
+            effective_capabilities: [McpCapability::Operator].into(),
+            ..Default::default()
+        };
+        let resp = dispatch_tool(
+            &fx.runtime,
+            "orbit.attention",
+            json!({"kind": "review_waiting", "task": task}),
+            None,
+            None,
+            ToolEntryPoint::Mcp,
+            sess,
+        )
+        .unwrap()
+        .value;
+        assert_eq!(resp["degraded"], json!([]), "{resp}");
+        let items = resp["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1, "{resp}");
+        items[0].clone()
+    };
+    let record_landing_completion_hold = |fx: &Fixture, handoff: &Handoff| {
+        let operator = ClaimInvocation::trusted_operator(
+            handoff.task.clone(),
+            handoff.claim_id.clone(),
+            "operator".into(),
+        );
+        mutate(
+            fx,
+            &operator,
+            "dispatch-hold",
+            ClaimMutation::DispatchLanding {
+                handoff_id: handoff.handoff_id.clone(),
+                job_run_id: None,
+            },
+        )
+        .unwrap();
+        let entry = TaskHistoryEntry::new(Utc::now(), "system", COMPLETION_HELD_EVENT)
+            .with_decision(Some(TaskDecision::CompletionHeld(CompletionHold {
+                rule: "guarded".into(),
+                field: CompletionHoldField::Paths,
+                pattern: "delivery.txt".into(),
+                matched: "delivery.txt".into(),
+                matched_task_id: None,
+                run_id: "jrun-held".into(),
+            })));
+        mutate(
+            fx,
+            &operator,
+            "record-hold",
+            ClaimMutation::RecordLandingCompletionHold {
+                handoff_id: handoff.handoff_id.clone(),
+                history: entry,
+                comment: "held for review".into(),
+            },
+        )
+        .unwrap();
+        mutate(
+            fx,
+            &operator,
+            "stop-hold",
+            ClaimMutation::StopLanding {
+                handoff_id: handoff.handoff_id.clone(),
+                reason: "held by completion.hold".into(),
+                disposition: orbit_store::contract::LandingStopDisposition::Hold,
+            },
+        )
+        .unwrap();
+    };
+
     for (idx, target) in [Done, Blocked].into_iter().enumerate() {
         let fx = Fixture::new();
         let pr = 4961 + idx as u64;
@@ -2029,12 +2100,104 @@ fn a_revoked_handoff_held_for_unmet_criteria_recovers_through_the_suggested_clai
         fx.assert_phase(&handoff.claim_id, PhaseRevoked, "recovered");
         fx.assert_status(task, target, "recovered target status");
     }
+
+    // Completion hold on an open PR handed-off claim names settle-merged
+    // (not --approve) and puts recover-claim in `also`.
+    let pr_fx = Fixture::new();
+    let pr_handoff = pr_fx.handed_off(4964, Authority::Authorized);
+    record_landing_completion_hold(&pr_fx, &pr_handoff);
+    let pr_ws = pr_fx.runtime.base().workspace_id().unwrap();
+    let pr_item = query_review_waiting(&pr_fx, &pr_handoff.task);
+    assert_eq!(pr_item["detail"]["waiting_on"], "completion_hold");
+    assert_eq!(
+        pr_item["next"]["command"],
+        format!(
+            "orbit --workspace '{pr_ws}' task settle-merged {}",
+            pr_handoff.task
+        ),
+        "{pr_item}"
+    );
+    assert!(pr_item["next"].get("tool").is_none(), "{pr_item}");
+    assert_eq!(
+        pr_item["next"]["also"][0]["command"],
+        format!(
+            "orbit --workspace '{pr_ws}' task recover-claim {} --phase handed_off --status done --reason '<reason>' --request '<key>'",
+            pr_handoff.claim_id
+        ),
+        "{pr_item}"
+    );
+    assert_eq!(
+        pr_item["next"]["also"][0]["tool"], "orbit.task.recover",
+        "{pr_item}"
+    );
+
+    // A local-candidate completion hold cannot use settle-merged and names
+    // recover-claim directly as its primary action.
+    let local_fx = Fixture::new();
+    let local_handoff = local_fx.handed_off_with_delivery(
+        4965,
+        Authority::Authorized,
+        HandoffDelivery::LocalCandidate,
+    );
+    record_landing_completion_hold(&local_fx, &local_handoff);
+    let local_ws = local_fx.runtime.base().workspace_id().unwrap();
+    let local_item = query_review_waiting(&local_fx, &local_handoff.task);
+    assert_eq!(local_item["detail"]["waiting_on"], "completion_hold");
+    assert_eq!(
+        local_item["next"]["command"],
+        format!(
+            "orbit --workspace '{local_ws}' task recover-claim {} --phase handed_off --status done --reason '<reason>' --request '<key>'",
+            local_handoff.claim_id
+        ),
+        "{local_item}"
+    );
+    assert_eq!(
+        local_item["next"]["tool"], "orbit.task.recover",
+        "{local_item}"
+    );
+    assert_eq!(
+        local_item["next"]["needs"],
+        json!(["reason", "request_key"]),
+        "{local_item}"
+    );
 }
 
 fn approving_a_task_held_for_unmet_criteria_reaches_done() {
     let fx = Fixture::new();
     let task = fx.add_task("Accepted shortfall", Review, &[]);
     fx.report_partial_criterion(&task);
+    append_history(
+        &fx,
+        &task,
+        UNMET_CRITERIA_HELD_EVENT,
+        "held for review: criterion 2 partial".into(),
+    );
+    let sess = ToolSessionContext {
+        effective_capabilities: [McpCapability::Operator].into(),
+        ..Default::default()
+    };
+    let ws = fx.runtime.base().workspace_id().unwrap();
+    let resp = dispatch_tool(
+        &fx.runtime,
+        "orbit.attention",
+        json!({"kind": "review_waiting", "task": task}),
+        None,
+        None,
+        ToolEntryPoint::Mcp,
+        sess,
+    )
+    .unwrap()
+    .value;
+    let item = &resp["items"][0];
+    assert_eq!(
+        item["detail"]["waiting_on"], "unmet_criteria_held",
+        "{resp}"
+    );
+    assert_eq!(
+        item["next"]["command"],
+        format!("orbit --workspace '{ws}' task update {task} --approve"),
+        "{resp}"
+    );
     task::approve_task(&fx.runtime, &task, None, None).expect("approval releases the hold");
     fx.assert_done(&task, "operator approval");
 }
