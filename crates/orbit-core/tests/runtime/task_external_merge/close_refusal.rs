@@ -533,6 +533,7 @@ fn recording_post_deploy_under_handed_off_claim_enforces_fence_and_keeps_recover
                 execution_summary: None,
                 comment: Some("post-deploy: met 1\nmeasured".into()),
                 note: None,
+                status_decision: None,
                 agent: Some("claude".into()),
                 model: None,
                 calling_run_id: Some("jrun-activity".into()),
