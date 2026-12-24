@@ -149,14 +149,6 @@ impl RunLifecycle for EngineHost<'_> {
         claims::read_run_state(self.runtime.stored(), run_id)
     }
 
-    fn write_run_state(
-        &self,
-        run_id: &str,
-        state: &orbit_types::workflow::PipelineState,
-    ) -> Result<(), OrbitError> {
-        claims::write_run_state(self.runtime.stored(), run_id, state)
-    }
-
     fn get_task(&self, task_id: &str) -> Result<Task, OrbitError> {
         task::get_task(self.runtime.stored(), task_id)
     }
@@ -230,18 +222,6 @@ impl RunLifecycle for EngineHost<'_> {
 
     fn list_run_tasks(&self, run_id: &str) -> Result<Vec<Task>, OrbitError> {
         task::list_run_tasks(self.runtime.stored(), run_id)
-    }
-
-    fn start_task(
-        &self,
-        task_id: &str,
-        note: Option<String>,
-        comment: Option<String>,
-    ) -> Result<Task, OrbitError> {
-        self.ensure_bound_run_not_terminal()?;
-        self.with_task_run_provenance(|| {
-            task::start_task_as_system(self.runtime, task_id, note, comment)
-        })
     }
 
     /// Admit a task into a pipeline that is about to build its worktree.
