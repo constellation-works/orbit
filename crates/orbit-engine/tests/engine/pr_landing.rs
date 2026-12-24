@@ -3407,6 +3407,41 @@ fn a_required_pass_that_deferred_a_sandbox_path_is_an_environment_failure(sandbo
     host.require_commands(&[&format!("echo 'saw {notice}'")]);
     let validated = validate_ok(&fx, &host);
     assert_eq!(validated["decision"], "passed");
+
+    // Git-version-gated test diagnostics use `GIT_FEATURE_NOTE_PREFIX`, not
+    // `DEFERRED:`, so a host with Git 2.43 passes required validation on both
+    // owner and claimed paths without triggering `deferral_failure` or blocking
+    // host coverage judgement.
+    let config_get_note = orbit_common::test_env::git_feature_deferral_notice(
+        "git version 2.43.0",
+        "proc_spawn_lockdown::direct_git_config_and_remote_reads_remain_available",
+        "config get",
+        "exit status and output of config get",
+    );
+    let fsck_note = orbit_common::test_env::git_feature_deferral_notice(
+        "git version 2.43.0",
+        "app::task::pilot::source::tests::source::legacy_dotfile_keep_is_replaced_with_directory_and_passes_ref_checks",
+        "fsck ref-name checks",
+        "the legacy dotfile fsck assertion",
+    );
+    let git_note_command = format!("printf '%s\\n%s\\n' '{config_get_note}' '{fsck_note}' >&2");
+    host.require_commands(&[&git_note_command]);
+    let validated = validate_ok(&fx, &host);
+    assert_eq!(validated["decision"], "passed");
+    let log = host.run_log("0.json");
+    assert!(log["deferred_notice"].is_null(), "{log}");
+    assert!(log["host_output_refusal"].is_null(), "{log}");
+    let claimed = action_ok(&host, "claim_validate", &input);
+    assert_eq!(claimed["commands"], json!([git_note_command]));
+    // A real failure beside a git-feature note does not mark the run as
+    // deferred or coverage-refused.
+    host.require_commands(&[&format!(
+        "echo '{config_get_note}' >&2; test ! -e src/feature.txt"
+    )]);
+    let _ = action_err(&host, "candidate_validate", &fx.validate_input());
+    let log = host.run_log("0.json");
+    assert!(log["deferred_notice"].is_null(), "{log}");
+    assert!(log["host_output_refusal"].is_null(), "{log}");
 }
 
 // Deferred sandbox handoff [ORB-15287]

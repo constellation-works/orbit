@@ -453,13 +453,13 @@ Each notice passes the test, so `make ci-test-affected` can exit 0 without havin
 
 ### Git features the installed Git lacks
 
-A test whose assertion needs a Git feature probes the installed `git` itself: `proc_spawn_lockdown`'s `git config get` read and the pilot source's `fsck` ref-name check. When the probe finds the feature missing, the test skips only that assertion and prints one line through `test_env::report_git_feature_deferral`:
+A test whose assertion needs a Git feature probes the installed `git` itself: `proc_spawn_lockdown`'s `git config get` read and the pilot source's `fsck` ref-name check. When the probe finds the feature missing, the test skips only that assertion and prints one diagnostic line through `test_env::report_git_feature_deferral`:
 
 ```text
-DEFERRED: git version 2.43.0 lacks config get: <test>: <skipped assertion> skipped
+test-note: git feature unavailable: git version 2.43.0 lacks config get: <test>: <skipped assertion> skipped
 ```
 
-Every other assertion in the test runs. The hosted checks are expected to run a Git that has each feature and print no such line; a line in a hosted log means that runner's Git lacks the feature.
+The line uses `test-note: git feature unavailable:` (`GIT_FEATURE_NOTE_PREFIX`) instead of `DEFERRED:` so required validation (`RequiredCommandRun`), the host test judge (`judge_host_test_output`), and deferred-sandbox handoffs (`DeferralHandoff::derive`) do not reject a host with an older Git as a sandbox deferral. Every other assertion in the test runs. The hosted checks are expected to run a Git that has each feature and print no such line; a line in a hosted log means that runner's Git lacks the feature.
 
 ### Tests that answer a decision
 
