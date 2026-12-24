@@ -103,7 +103,7 @@ SELF_TEST_INPUTS = {
     "dashboard/test-dashboard-free-names.py": SCRIPTS,
     "dashboard/test-refresh-dashboard-vendor.py": (*SCRIPTS, "npm/*"),
     "dashboard/test-web-memory-soak.py": SCRIPTS,
-    "dev/test-cleanup-branches.sh": SCRIPTS,
+    "dev/test-cleanup-branches.sh": (*SCRIPTS, "Makefile"),
     "dev/test-cross-revision-check.sh": (*SCRIPTS, *TOOLCHAIN),
     "docs/test-check-design-doc-paths.py": SCRIPTS,
     "docs/test-generate-doc-indexes.py": (*SCRIPTS, "Makefile"),
