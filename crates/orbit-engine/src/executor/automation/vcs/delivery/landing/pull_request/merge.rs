@@ -206,9 +206,10 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
     /// sweep reads. After a rerun or branch update of unknown outcome the pass is
     /// not retried and a transport failure holds here.
     ///
-    /// Every other refusal, including a permanent read refusal, stops as
-    /// `delivery_evidence_stale`; a moved base needs a fresh landing, not a
-    /// repair of the candidate.
+    /// A reread stopped by the expired landing deadline holds as
+    /// `delivery_completion_budget_expired`. Every other refusal, including a
+    /// permanent read refusal, stops as `delivery_evidence_stale`; a moved base
+    /// needs a fresh landing, not a repair of the candidate.
     fn refuse_merge_base(&self, refusal: MergeBaseRefusal) -> Result<OrbitError, OrbitError> {
         let LostBaseRead { detail, error } = match refusal.into_lost_read() {
             Ok(lost) => lost,
