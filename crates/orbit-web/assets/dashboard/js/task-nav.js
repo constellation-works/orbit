@@ -1,7 +1,7 @@
 // Orbit dashboard task list navigation: row selection, the task page, pins, the hash, filters.
 
 import { ALL_WORKSPACES_TOKEN, captureWorkspaceVisit, getSelectedWorkspaces, getWorkspace, isWorkspaceListReady, onWorkspaceChange, onWorkspaceNamesChange, panelCanRender, persistScopeToUrl, rememberWorkspace, setSelectedWorkspaces, setWorkspace, el, fetchJson, isAggregateView, copyText, workspaceCatalogEntries, workspaceColor, workspaceDisplayName } from './common.js';
-import { $, taskState, onDecisionAnswered, rerender, taskList, activeStatusSet, setActiveStatuses, statusOrder, refreshTasks, defaultActiveStatuses, tasksMeta, aggregateRefusalTitle, taskDetailPath, taskDispatchIdentity, isSelectedTask, isTaskPaneCovered, isTaskPaneVisible, STATUS_LABELS } from './task-shared.js';
+import { $, GROUP_ORDER, PHONE_SHEET_QUERY, taskState, onDecisionAnswered, rerender, taskList, activeStatusSet, setActiveStatuses, statusOrder, refreshTasks, defaultActiveStatuses, tasksMeta, aggregateRefusalTitle, taskDetailPath, taskDispatchIdentity, isSelectedTask, isSmallViewport, isTaskPaneCovered, isTaskPaneVisible, STATUS_LABELS } from './task-shared.js';
 import { applyUpdatedTask, forgetTaskDetailLoad, mergeTaskRecord, taskDetailSnapshot } from './task-data.js';
 import * as taskReadiness from './task-readiness.js';
 import { humanCrewFor, isOpenTask, isMyWorkTask, loadAggregateCrews, myWorkCrewNames } from './task-crew.js';
@@ -567,6 +567,7 @@ function renderChips(context) {
       chip.setAttribute("aria-label", count.textContent ? `${label}, ${count.textContent}` : label);
     }
   }
+  renderPhoneTaskFilter(context, { activeStatuses, allOn, counts, myWorkCount });
   paintWorkspaceFilter();
 }
 
@@ -835,16 +836,507 @@ export function buildChips(context) {
     secondary.classList.toggle("open", open);
   });
   primary.append(more);
+  const phoneFilter = buildPhoneTaskFilter(context);
   const workspaceFilter = buildWorkspaceFilter(context);
-  container.append(primary, workspaceFilter, secondary);
+  container.append(primary, phoneFilter, workspaceFilter, secondary);
+  wirePhoneFilterResize();
   refreshChips(context);
 }
 
-// All workspaces narrows from here, immediately after More. A single board
-// hides it. An empty filter checks every active workspace and omits
-// `workspaces=`; two or more narrow the list; one remaining opens that board.
+// Shared listbox popover behaviour for the Tasks filter menu (phone) and the
+// All workspaces filter menu. Placement stays inside the viewport and clears
+// the phone bottom bar; Escape, outside taps, Tab out and navigation close it.
+let activeFilterMenu = null;
+let pendingMenuBackRestoreHref = null;
+let filterMenuGlobalWired = false;
+
+function placeFilterMenu(anchor, list) {
+  list.hidden = false;
+  list.style.maxHeight = "";
+  const small = isSmallViewport();
+  const gutter = small ? 8 : 12;
+  const bottomBar = small ? (document.querySelector(".phone-nav")?.getBoundingClientRect().height || 56) : 0;
+  const maxWidth = Math.max(160, window.innerWidth - gutter * 2);
+  list.style.maxWidth = `${maxWidth}px`;
+  const rect = anchor.getBoundingClientRect();
+  const naturalHeight = list.scrollHeight;
+  const spaceBelow = Math.max(0, window.innerHeight - bottomBar - (rect.bottom + 4) - gutter);
+  const spaceAbove = Math.max(0, rect.top - 4 - gutter);
+  const below = naturalHeight <= spaceBelow || spaceBelow >= spaceAbove;
+  const availHeight = Math.max(120, Math.floor(below ? spaceBelow : spaceAbove));
+  list.style.maxHeight = `${availHeight}px`;
+  const height = Math.min(naturalHeight, availHeight);
+  const width = Math.min(list.offsetWidth || rect.width, maxWidth);
+  const left = Math.max(gutter, Math.min(rect.left, window.innerWidth - width - gutter));
+  const top = below
+    ? Math.round(rect.bottom + 4)
+    : Math.max(gutter, Math.round(rect.top - height - 4));
+  list.style.left = `${Math.round(left)}px`;
+  list.style.top = `${top}px`;
+}
+
+function visibleMenuOptions(list) {
+  return [...list.querySelectorAll('[role="option"]')].filter((node) => !node.hidden);
+}
+
+function wireFilterMenuGlobalListeners() {
+  if (filterMenuGlobalWired) return;
+  filterMenuGlobalWired = true;
+  document.addEventListener("pointerdown", (event) => {
+    if (!activeFilterMenu || activeFilterMenu.useBackdrop) return;
+    if (!activeFilterMenu.wrap.contains(event.target)) activeFilterMenu.close();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (!activeFilterMenu) return;
+    if (event.key !== "Escape" || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+    event.preventDefault();
+    event.stopPropagation();
+    activeFilterMenu.close({ restoreFocus: true });
+  }, true);
+  window.addEventListener("resize", () => {
+    if (activeFilterMenu) activeFilterMenu.reposition();
+  });
+  window.addEventListener("popstate", () => {
+    if (activeFilterMenu?.handlePopstate()) return;
+    if (pendingMenuBackRestoreHref) {
+      const restore = pendingMenuBackRestoreHref;
+      pendingMenuBackRestoreHref = null;
+      if (window.location.href !== restore && typeof window.history?.replaceState === "function") {
+        window.history.replaceState(window.history.state, "", restore);
+        recordRoutedHref();
+      }
+      return;
+    }
+    if (activeFilterMenu) activeFilterMenu.close({ fromNavigation: true });
+  });
+  window.addEventListener("hashchange", () => {
+    if (activeFilterMenu && !activeFilterMenu.isOwnHashChange()) {
+      activeFilterMenu.close({ fromNavigation: true });
+    }
+  });
+}
+
+function wireFilterMenu({ wrap, button, list, closeOnBack = false, useBackdrop = false, focusTarget = null }) {
+  wireFilterMenuGlobalListeners();
+  let backdrop = null;
+  if (useBackdrop) {
+    backdrop = el("div", { class: "filter-menu-backdrop", "aria-hidden": "true" });
+    backdrop.hidden = true;
+    wrap.insertBefore(backdrop, list);
+  }
+  let historyPushed = false;
+  let lastMenuHref = null;
+
+  const hideDom = () => {
+    list.hidden = true;
+    if (backdrop) backdrop.hidden = true;
+    button.setAttribute("aria-expanded", "false");
+    if (activeFilterMenu === controller) activeFilterMenu = null;
+  };
+
+  const controller = {
+    wrap,
+    useBackdrop,
+    isOpen: () => !list.hidden,
+    reposition: () => {
+      if (!list.hidden) placeFilterMenu(button, list);
+    },
+    recordHref: () => {
+      if (historyPushed) lastMenuHref = window.location.href;
+    },
+    isOwnHashChange: () => Boolean(historyPushed && lastMenuHref === window.location.href),
+    open: () => {
+      if (!list.hidden) return;
+      if (activeFilterMenu && activeFilterMenu !== controller) activeFilterMenu.close();
+      if (backdrop) backdrop.hidden = false;
+      placeFilterMenu(button, list);
+      button.setAttribute("aria-expanded", "true");
+      activeFilterMenu = controller;
+      if (closeOnBack && typeof window.history?.pushState === "function") {
+        pendingMenuBackRestoreHref = null;
+        const prevState = window.history.state && typeof window.history.state === "object" ? window.history.state : {};
+        lastMenuHref = window.location.href;
+        if (!prevState.orbitTaskFilterMenu) {
+          window.history.pushState({ ...prevState, orbitTaskFilterMenu: true }, "", window.location.href);
+        }
+        historyPushed = true;
+      }
+      const target = (focusTarget && focusTarget()) || list.querySelector('[role="option"][aria-selected="true"]:not([hidden])') || visibleMenuOptions(list)[0];
+      if (target) target.focus({ preventScroll: true });
+    },
+    close: ({ restoreFocus = false, fromNavigation = false } = {}) => {
+      if (list.hidden) return;
+      const shouldPop = historyPushed && !fromNavigation && typeof window.history?.back === "function";
+      const keepHref = shouldPop ? window.location.href : null;
+      historyPushed = false;
+      lastMenuHref = null;
+      hideDom();
+      if (restoreFocus && button.isConnected && button.getClientRects().length) button.focus();
+      if (shouldPop) {
+        pendingMenuBackRestoreHref = keepHref;
+        window.history.back();
+      }
+    },
+    handlePopstate: () => {
+      if (list.hidden || !historyPushed) return false;
+      const keepHref = lastMenuHref;
+      historyPushed = false;
+      lastMenuHref = null;
+      hideDom();
+      if (button.isConnected && button.getClientRects().length) button.focus();
+      if (keepHref && window.location.href !== keepHref && typeof window.history?.replaceState === "function") {
+        window.history.replaceState(window.history.state, "", keepHref);
+        recordRoutedHref();
+      }
+      return true;
+    },
+  };
+
+  if (backdrop) {
+    // Swallow pointerdown and click so tapping outside a phone menu dismisses
+    // the menu without activating a task row or action underneath.
+    backdrop.addEventListener("pointerdown", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+    });
+    backdrop.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      controller.close();
+    });
+  }
+
+  button.addEventListener("click", () => {
+    if (list.hidden) controller.open();
+    else controller.close();
+  });
+  button.addEventListener("keydown", (event) => {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      if (list.hidden) controller.open();
+    }
+  });
+  list.addEventListener("keydown", (event) => {
+    const option = event.target?.closest?.('[role="option"]');
+    if (!option || !list.contains(option)) return;
+    const options = visibleMenuOptions(list);
+    if (!options.length) return;
+    let index = options.indexOf(option);
+    if (event.key === " " || event.key === "Enter") {
+      event.preventDefault();
+      option.click();
+    } else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+      event.preventDefault();
+      index = event.key === "Home" ? 0
+        : event.key === "End" ? options.length - 1
+        : (index + (event.key === "ArrowDown" ? 1 : -1) + options.length) % options.length;
+      options[index].focus();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      controller.close({ restoreFocus: true });
+    }
+  });
+  wrap.addEventListener("focusout", (event) => {
+    if (!event.relatedTarget || wrap.contains(event.relatedTarget)) return;
+    controller.close();
+  });
+  return controller;
+}
+
+// Phone (<=760px) single-button Tasks filter dropdown. Above 760px CSS hides
+// this wrapper and shows the primary status pills and More unchanged.
+let phoneTaskFilterMenu = null;
+let phoneFilterResizeWired = false;
+
+function phoneStatusOrder(context) {
+  const order = statusOrder(context);
+  return GROUP_ORDER.filter((status) => order.includes(status))
+    .concat(order.filter((status) => !GROUP_ORDER.includes(status)));
+}
+
+function buildPhoneFilterOption({ label, attrs = {}, status = null, withCount = false, onSelect }) {
+  const checkbox = el("input", { type: "checkbox", "aria-hidden": "true" });
+  checkbox.tabIndex = -1;
+  const children = [checkbox];
+  if (status) {
+    children.push(el("span", { class: "task-filter-dot", "aria-hidden": "true" }));
+  }
+  children.push(el("span", { class: "task-filter-option-label", text: label }));
+  if (withCount) children.push(el("span", { class: "chip-count" }));
+  const option = el("div", {
+    role: "option",
+    "aria-selected": "false",
+  }, children);
+  Object.assign(option.dataset, attrs);
+  option.tabIndex = -1;
+  // Activate on click (not pointerdown) so touch scrolling inside a tall menu
+  // never toggles the row the finger started on.
+  option.addEventListener("click", () => {
+    onSelect();
+    if (option.isConnected && !option.hidden) option.focus({ preventScroll: true });
+  });
+  return option;
+}
+
+function buildPhoneTaskFilter(context) {
+  const wrap = el("div", { class: "task-filter-dropdown" });
+  const button = el("button", {
+    id: "task-filter-trigger",
+    class: "chip task-filter-trigger",
+    type: "button",
+    "aria-haspopup": "listbox",
+    "aria-expanded": "false",
+    "aria-controls": "task-filter-options",
+    "aria-label": "Filter tasks: Open",
+  }, [
+    el("span", { class: "chip-label", text: "Open" }),
+    el("span", { class: "chip-count" }),
+  ]);
+  const list = el("div", {
+    id: "task-filter-options",
+    class: "workspace-options task-filter-options",
+    role: "listbox",
+    "aria-multiselectable": "true",
+    "aria-label": "Task filters",
+  });
+  list.hidden = true;
+
+  const statusGroup = el("div", { role: "group", "aria-label": "Statuses", class: "task-filter-menu-group" });
+  for (const status of phoneStatusOrder(context)) {
+    statusGroup.append(buildPhoneFilterOption({
+      label: STATUS_LABELS[status] || status,
+      attrs: { status },
+      status,
+      withCount: true,
+      onSelect: () => {
+        const activeStatuses = activeStatusSet(context);
+        if (activeStatuses.has(status)) activeStatuses.delete(status);
+        else activeStatuses.add(status);
+        navigateTasksHash(context);
+        phoneTaskFilterMenu?.recordHref();
+      },
+    }));
+  }
+
+  const presetGroup = el("div", { role: "group", "aria-label": "Status presets", class: "task-filter-menu-group" });
+  presetGroup.append(
+    buildPhoneFilterOption({
+      label: "All",
+      attrs: { role: "all" },
+      onSelect: () => {
+        setActiveStatuses(context, new Set(statusOrder(context)));
+        navigateTasksHash(context);
+        phoneTaskFilterMenu?.recordHref();
+      },
+    }),
+    buildPhoneFilterOption({
+      label: "Open",
+      attrs: { role: "open" },
+      onSelect: () => {
+        setActiveStatuses(context, new Set(defaultActiveStatuses(context)));
+        navigateTasksHash(context);
+        phoneTaskFilterMenu?.recordHref();
+      },
+    }),
+  );
+
+  const extraGroup = el("div", { role: "group", "aria-label": "Extra filters", class: "task-filter-menu-group" });
+  extraGroup.append(
+    buildPhoneFilterOption({
+      label: "My work",
+      attrs: { role: "my-work" },
+      withCount: true,
+      onSelect: () => {
+        myWorkOnly = !myWorkOnly;
+        navigateTasksHash(context);
+        phoneTaskFilterMenu?.recordHref();
+      },
+    }),
+    buildPhoneFilterOption({
+      label: "Waiting on you",
+      attrs: { role: "waiting" },
+      withCount: true,
+      onSelect: () => {
+        waitingOnly = !waitingOnly;
+        navigateTasksHash(context);
+        phoneTaskFilterMenu?.recordHref();
+      },
+    }),
+    buildPhoneFilterOption({
+      label: "Not ready",
+      attrs: { role: "not-ready" },
+      onSelect: () => {
+        notReadyOnly = !notReadyOnly;
+        navigateTasksHash(context);
+        phoneTaskFilterMenu?.recordHref();
+      },
+    }),
+    buildPhoneFilterOption({
+      label: "Pilot warnings",
+      attrs: { role: "pilot-warnings" },
+      onSelect: () => {
+        pilotWarningsOnly = !pilotWarningsOnly;
+        navigateTasksHash(context);
+        phoneTaskFilterMenu?.recordHref();
+      },
+    }),
+  );
+
+  list.append(statusGroup, presetGroup, extraGroup);
+  wrap.append(button, list);
+  phoneTaskFilterMenu = wireFilterMenu({
+    wrap,
+    button,
+    list,
+    closeOnBack: true,
+    useBackdrop: true,
+  });
+  return wrap;
+}
+
+function renderPhoneTaskFilter(context, { activeStatuses, allOn, counts, myWorkCount }) {
+  const button = $("task-filter-trigger");
+  const list = $("task-filter-options");
+  if (!button || !list) return;
+
+  const order = phoneStatusOrder(context);
+  const defaults = defaultActiveStatuses(context);
+  const selected = order.filter((status) => activeStatuses.has(status));
+  const isDefaultStatuses = activeStatuses.size === defaults.length
+    && defaults.every((status) => activeStatuses.has(status));
+
+  const extras = [];
+  if (myWorkOnly) extras.push("My work");
+  if (waitingOnly) extras.push("Waiting on you");
+  if (notReadyOnly) extras.push("Not ready");
+  if (pilotWarningsOnly) extras.push("Pilot warnings");
+
+  let baseLabel = "";
+  let countText = "";
+  let singleStatus = null;
+  let ariaStatusDesc = "";
+  if (isDefaultStatuses) {
+    baseLabel = "Open";
+    ariaStatusDesc = "Open";
+    if (extras.length === 0 && counts) {
+      const total = defaults.reduce((sum, status) => sum + (counts.get(status) || 0), 0);
+      countText = String(total);
+    }
+  } else if (selected.length === 1) {
+    singleStatus = selected[0];
+    baseLabel = STATUS_LABELS[singleStatus] || singleStatus;
+    ariaStatusDesc = baseLabel;
+    if (extras.length === 0 && counts && counts.has(singleStatus)) {
+      countText = String(counts.get(singleStatus));
+    }
+  } else {
+    baseLabel = `${selected.length} statuses`;
+    ariaStatusDesc = selected.length === 0
+      ? "0 statuses"
+      : `${selected.length} statuses (${selected.map((s) => STATUS_LABELS[s] || s).join(", ")})`;
+  }
+
+  let visibleLabel = baseLabel;
+  if (extras.length === 1) visibleLabel = `${baseLabel} · ${extras[0]}`;
+  else if (extras.length > 1) visibleLabel = `${baseLabel} +${extras.length}`;
+
+  if (singleStatus) button.dataset.status = singleStatus;
+  else delete button.dataset.status;
+
+  const nonDefault = !isDefaultStatuses || extras.length > 0;
+  button.classList.toggle("active", nonDefault);
+
+  const labelNode = button.querySelector(".chip-label");
+  const countNode = button.querySelector(".chip-count");
+  if (labelNode) labelNode.textContent = visibleLabel;
+  if (countNode) countNode.textContent = countText;
+
+  const ariaParts = [ariaStatusDesc];
+  if (countText) ariaParts.push(countText);
+  if (extras.length > 0) ariaParts.push(...extras);
+  button.setAttribute("aria-label", `Filter tasks: ${ariaParts.join(", ")}`);
+
+  for (const option of list.querySelectorAll('[role="option"]')) {
+    const status = option.dataset.status;
+    const role = option.dataset.role;
+    const on = status ? activeStatuses.has(status)
+      : role === "all" ? allOn
+      : role === "open" ? isDefaultStatuses
+      : role === "my-work" ? myWorkOnly
+      : role === "waiting" ? waitingOnly
+      : role === "not-ready" ? notReadyOnly
+      : role === "pilot-warnings" ? pilotWarningsOnly
+      : false;
+    option.setAttribute("aria-selected", String(on));
+    const input = option.querySelector("input");
+    if (input) input.checked = on;
+    if (role === "my-work") {
+      option.hidden = myWorkCrewNames().length === 0 && !myWorkOnly && myWorkCount === 0;
+    }
+    const optCount = option.querySelector(".chip-count");
+    if (!optCount) continue;
+    if (role === "waiting") {
+      optCount.textContent = String(waitingCountNow(context));
+    } else if (role === "my-work") {
+      optCount.textContent = String(myWorkCount);
+    } else if (status) {
+      optCount.textContent = on && counts && counts.has(status) ? String(counts.get(status)) : "";
+    }
+  }
+}
+
+function fitPhoneFilterRow() {
+  const container = $("task-filter");
+  const wsWrap = container?.querySelector(".workspace-filter");
+  const wsButton = wsWrap?.querySelector("[data-role='workspaces']");
+  const wsLabel = wsButton?.querySelector(".chip-label");
+  if (!container || !wsWrap || !wsButton || !wsLabel) return;
+  const fullLabel = wsButton.dataset.fullLabel || "Workspaces";
+  const shortLabel = wsButton.dataset.shortLabel || "All ws";
+  wsLabel.textContent = fullLabel;
+  delete wsButton.dataset.shortened;
+  wsButton.removeAttribute("title");
+  if (!isSmallViewport() || wsWrap.hidden) return;
+  const filterButton = $("task-filter-trigger");
+  const filterLabel = filterButton?.querySelector(".chip-label");
+  const containerW = container.clientWidth;
+  if (!containerW || !filterButton) return;
+  const overflows = container.scrollWidth > containerW + 0.5
+    || Boolean(filterLabel && filterLabel.scrollWidth > filterLabel.clientWidth + 0.5)
+    || wsLabel.scrollWidth > wsLabel.clientWidth + 0.5;
+  if (overflows) {
+    wsLabel.textContent = shortLabel;
+    wsButton.dataset.shortened = "true";
+    wsButton.title = fullLabel;
+  }
+}
+
+function wirePhoneFilterResize() {
+  if (phoneFilterResizeWired) return;
+  phoneFilterResizeWired = true;
+  const onLayout = () => {
+    if (!isSmallViewport() && phoneTaskFilterMenu?.isOpen()) {
+      phoneTaskFilterMenu.close();
+    }
+    fitPhoneFilterRow();
+  };
+  window.addEventListener("resize", onLayout);
+  try {
+    window.matchMedia(PHONE_SHEET_QUERY).addEventListener("change", onLayout);
+  } catch (_) {
+    /* no media queries */
+  }
+  document.fonts?.ready.then(() => fitPhoneFilterRow());
+}
+
+// All workspaces narrows from here, immediately after More (and beside the
+// phone filter button at 760px and below). A single board hides it. An empty
+// filter checks every active workspace and omits `workspaces=`; two or more
+// narrow the list; one remaining opens that board.
 let workspaceFilterContext = null;
 let workspaceFilterOptionsKey = "";
+let workspaceFilterMenu = null;
 
 function activeWorkspaceEntries() {
   return workspaceCatalogEntries().filter((workspace) => workspace && workspace.status === "active" && workspace.id);
@@ -856,23 +1348,8 @@ function filterCoversActive(ids, activeIds) {
   return activeIds.every((id) => have.has(id));
 }
 
-function placeTaskWorkspaceList(anchor, list) {
-  list.hidden = false;
-  const rect = anchor.getBoundingClientRect();
-  const width = Math.min(list.offsetWidth || rect.width, window.innerWidth - 24);
-  const left = Math.max(12, Math.min(rect.left, window.innerWidth - width - 12));
-  const height = list.offsetHeight;
-  const below = rect.bottom + 4;
-  const top = below + height + 12 <= window.innerHeight ? below : Math.max(12, rect.top - height - 4);
-  list.style.left = `${left}px`;
-  list.style.top = `${top}px`;
-}
-
 function closeTaskWorkspaceFilter() {
-  const list = $("task-workspace-options");
-  const button = document.querySelector("#task-filter [data-role='workspaces']");
-  if (list) list.hidden = true;
-  if (button) button.setAttribute("aria-expanded", "false");
+  workspaceFilterMenu?.close();
 }
 
 function syncTaskWorkspaceOptions(list, entries) {
@@ -892,27 +1369,10 @@ function syncTaskWorkspaceOptions(list, entries) {
     option.dataset.wsColor = String(workspaceColor(workspace.id));
     option.dataset.workspace = workspace.id;
     option.tabIndex = -1;
-    const commit = () => {
+    option.addEventListener("click", () => {
       if (!available) return;
       const switched = applyTaskWorkspaceFilter(workspace.id);
-      if (!switched && option.isConnected) option.focus();
-    };
-    // pointerdown runs before focusout can close the list, and preventDefault
-    // keeps the key target so a click does not commit a second time.
-    option.addEventListener("pointerdown", (event) => { event.preventDefault(); commit(); });
-    option.addEventListener("keydown", (event) => {
-      const options = [...list.children];
-      let index = options.indexOf(option);
-      if (event.key === " " || event.key === "Enter") { event.preventDefault(); commit(); }
-      else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
-        event.preventDefault();
-        index = event.key === "Home" ? 0 : event.key === "End" ? options.length - 1 : (index + (event.key === "ArrowDown" ? 1 : -1) + options.length) % options.length;
-        options[index].focus();
-      } else if (event.key === "Escape") {
-        event.preventDefault();
-        closeTaskWorkspaceFilter();
-        document.querySelector("#task-filter [data-role='workspaces']")?.focus();
-      }
+      if (!switched && option.isConnected) option.focus({ preventScroll: true });
     });
     list.append(option);
   }
@@ -963,10 +1423,14 @@ function paintWorkspaceFilter() {
   const selected = getSelectedWorkspaces();
   const narrowing = selected.length > 0 && !filterCoversActive(selected, activeIds);
   const checked = new Set(narrowing ? selected : activeIds);
+  const fullLabel = narrowing ? `${selected.length} workspace${selected.length === 1 ? "" : "s"}` : "Workspaces";
+  const shortLabel = narrowing ? `${selected.length} ws` : "All ws";
+  button.dataset.fullLabel = fullLabel;
+  button.dataset.shortLabel = shortLabel;
   const label = button.querySelector(".chip-label");
-  if (label) label.textContent = narrowing ? `${selected.length} workspace${selected.length === 1 ? "" : "s"}` : "Workspaces";
+  if (label) label.textContent = fullLabel;
   button.classList.toggle("active", narrowing);
-  button.setAttribute("aria-pressed", narrowing ? "true" : "false");
+  button.setAttribute("aria-label", narrowing ? `Filter by workspace: ${fullLabel}` : "Filter by workspace: All workspaces");
   button.setAttribute("aria-description", narrowing ? selected.map((workspaceId) => workspaceDisplayName(workspaceId)).join(", ") : "All workspaces");
   for (const option of list.children) {
     const on = checked.has(option.dataset.workspace);
@@ -974,6 +1438,7 @@ function paintWorkspaceFilter() {
     const input = option.querySelector("input");
     if (input) input.checked = on;
   }
+  fitPhoneFilterRow();
 }
 
 function buildWorkspaceFilter(context) {
@@ -986,7 +1451,7 @@ function buildWorkspaceFilter(context) {
     "aria-haspopup": "listbox",
     "aria-expanded": "false",
     "aria-controls": "task-workspace-options",
-    "aria-label": "Filter by workspace",
+    "aria-label": "Filter by workspace: All workspaces",
     "aria-description": "All workspaces",
   }, [el("span", { class: "chip-label", text: "Workspaces" })]);
   button.dataset.role = "workspaces";
@@ -998,36 +1463,15 @@ function buildWorkspaceFilter(context) {
     "aria-label": "Workspaces",
   });
   list.hidden = true;
-  button.addEventListener("click", () => {
-    if (list.hidden) {
-      placeTaskWorkspaceList(button, list);
-      button.setAttribute("aria-expanded", "true");
-      list.querySelector('[aria-selected="true"]')?.focus();
-    } else {
-      closeTaskWorkspaceFilter();
-    }
-  });
-  button.addEventListener("keydown", (event) => {
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      event.preventDefault();
-      if (list.hidden) button.click();
-    }
-  });
-  let pointerInside = false;
-  button.addEventListener("mousedown", (event) => {
-    pointerInside = true;
-    if (event.button === 0) event.preventDefault();
-  });
-  wrap.addEventListener("click", () => { pointerInside = false; });
   wrap.append(button, list);
-  wrap.addEventListener("focusout", (event) => {
-    if (pointerInside && !event.relatedTarget) return;
-    if (!wrap.contains(event.relatedTarget)) closeTaskWorkspaceFilter();
-  });
+  workspaceFilterMenu = wireFilterMenu({ wrap, button, list });
   return wrap;
 }
 
-onWorkspaceChange(() => paintWorkspaceFilter());
+onWorkspaceChange(() => {
+  phoneTaskFilterMenu?.close();
+  paintWorkspaceFilter();
+});
 onWorkspaceNamesChange(() => paintWorkspaceFilter());
 
 // ORB-10874: a compact, always-visible restatement of the filters currently
