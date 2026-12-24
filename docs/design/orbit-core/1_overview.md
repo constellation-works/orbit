@@ -513,7 +513,7 @@ suppression, role filtering, capture authority, errors and the combined byte
 budget stay here. The guard refuses a path, grouped tree, `super::` chain or
 inherent call from the single-file module into `experiment`; the helper reads
 stay a legal `experiment -> tag_instructions` edge [ORB-23019]. Executor
-`host_os` limits (`task::executor_host_os_limit`) are a task module; the
+`host_os` limits (`task::port::executor_host_os_limit`) are a task module; the
 host-OS wait that resolves the draw's candidates is
 `unit::crew_pool::task_host_os_wait`; task execution reaches it through the
 task-owned `TaskCrewPoolPort::host_os_wait_for_task` port implemented by the run
