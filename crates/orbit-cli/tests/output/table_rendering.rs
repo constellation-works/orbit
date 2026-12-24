@@ -979,6 +979,44 @@ fn post_notice_as_operator(workspace: &TestWorkspace, kind: &str, title: &str) {
     workspace.run_as_operator(&args, title);
 }
 
+/// A notice's row says where its linked task stands, so a repair waiting for
+/// review does not read like one nobody has started.
+#[cfg(unix)]
+#[test]
+fn notice_list_shows_the_linked_task_state() {
+    let workspace = workspace();
+    init_machine(&workspace, "notice-state-host");
+    let seeds = [TaskStatus::InProgress, TaskStatus::Review].map(|status| TaskSeed {
+        status,
+        ..workspace.task_seed("Repair the build")
+    });
+    let tasks = workspace.seed_tasks(&seeds);
+    let ids: Vec<&str> = tasks
+        .iter()
+        .filter_map(|task| task["id"].as_str())
+        .collect();
+    post_notice_as_operator(&workspace, "info", "Unlinked");
+    let unlinked = stdout_of(&workspace, "notice list --format table");
+    assert_lacks("no linked task", &unlinked, &["TASK"]);
+
+    for (id, title) in ids.iter().zip(["Being-repaired", "Awaiting-review"]) {
+        let line = format!("notice post --kind incident --title {title} --link {id}");
+        operator(&workspace, &line);
+    }
+    let listed = stdout_of(&workspace, "notice list --format plain");
+    for (title, state) in [
+        ("Being-repaired", format!("\twork under way {}", ids[0])),
+        ("Awaiting-review", format!("\trepair in review {}", ids[1])),
+        ("Unlinked", "\t-".to_string()),
+    ] {
+        let row = listed.lines().find(|line| line.contains(title));
+        assert!(
+            row.is_some_and(|row| row.ends_with(&state)),
+            "{title} should end with {state:?}: {listed}"
+        );
+    }
+}
+
 #[test]
 fn enveloped_lists_format_ndjson_streams_one_record_per_row() {
     let workspace = workspace();
