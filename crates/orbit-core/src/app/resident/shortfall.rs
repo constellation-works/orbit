@@ -55,6 +55,16 @@ impl PartialShortfallHoldStatus {
     pub(crate) fn is_eligible(&self) -> bool {
         self.partial_only && self.landed_commit.is_some() && !self.excluded
     }
+
+    /// Whether post-merge evidence can discharge every held criterion, so that
+    /// settling the merged task clears the hold. A criterion it cannot
+    /// discharge (`unmet`, `base_ci`, or no `owed_to`) keeps the hold for the
+    /// shortfall to be accepted through the claim.
+    pub(crate) fn merge_can_discharge(&self) -> bool {
+        self.criteria
+            .iter()
+            .all(|criterion| criterion.dischargeable_by().is_some())
+    }
 }
 
 /// One landed partial-criteria hold that a cycle holding `accept_shortfall` can

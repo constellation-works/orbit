@@ -944,9 +944,36 @@ fn delivery_hold_attention_next_is_workspace_qualified_with_tool() {
     }
 
     // Both completion_hold (ReviewHold::next_command) and unmet_criteria_held
-    // (Subject::approve_next) keep --approve when no handed-off claim is open,
-    // and switch to settle-merged + recover-claim in `also` while one is open.
-    for waiting_on in ["completion_hold", "unmet_criteria_held"] {
+    // (Subject::approve_next) keep --approve when no handed-off claim is open.
+    // While an open claim blocks approval, a hold that settle-merged clears
+    // (completion_hold, or a partial criterion owed to merged evidence) names
+    // settle-merged with recover-claim in `also`. An unmet or non-dischargeable
+    // partial criterion names recover-claim first: settle-merged refuses it.
+    // (waiting_on, held criterion, whether settle-merged clears the hold)
+    let holds = [
+        ("completion_hold", json!(null), true),
+        (
+            "unmet_criteria_held",
+            json!({"criterion": 1, "status": "unmet", "reason": "not started"}),
+            false,
+        ),
+        (
+            "unmet_criteria_held",
+            json!({"criterion": 1, "status": "partial", "reason": "needs manual check"}),
+            false,
+        ),
+        (
+            "unmet_criteria_held",
+            json!({
+                "criterion": 1,
+                "status": "partial",
+                "reason": "needs manual check",
+                "owed_to": "merged",
+            }),
+            true,
+        ),
+    ];
+    for (waiting_on, criterion, merge_clears) in holds {
         for with_claim in [false, true] {
             let (_root, rt) = base_runtime();
             let (ws, now) = (rt.base().workspace_id().unwrap(), Utc::now());
@@ -970,17 +997,17 @@ fn delivery_hold_attention_next_is_workspace_qualified_with_tool() {
                         Some(
                             json!({
                                 "run_id": "jrun-shortfall",
-                                "criteria": [{
-                                    "criterion": 1,
-                                    "status": "partial",
-                                    "reason": "needs manual check",
-                                }],
+                                "criteria": [criterion],
                             })
                             .to_string(),
                         ),
                     ),
-                    TaskHistoryEntry::new(now, "system", UNMET_CRITERIA_HELD_EVENT)
-                        .with_note(Some("held for review: criterion 1 partial".into())),
+                    TaskHistoryEntry::new(now, "system", UNMET_CRITERIA_HELD_EVENT).with_note(
+                        Some(format!(
+                            "held for review: criterion 1 {}",
+                            criterion["status"].as_str().unwrap_or_default()
+                        )),
+                    ),
                 ]
             };
             orbit_core::test_support::EngineHost::new(&rt)
@@ -1003,12 +1030,52 @@ fn delivery_hold_attention_next_is_workspace_qualified_with_tool() {
                 );
             }
 
-            let case = format!("{waiting_on}/with_claim={with_claim}");
+            let status = criterion["status"].as_str().unwrap_or("none");
+            let case = format!("{waiting_on}/status={status}/with_claim={with_claim}");
             let r = op_kind(&rt, "review_waiting");
             let item = one_item(&r, &case);
             let next = &item["next"];
             assert_eq!(item["detail"]["waiting_on"], waiting_on, "{case}: {r}");
-            if with_claim {
+            if with_claim && !merge_clears {
+                assert_eq!(item["refs"]["claim_id"], claim_id, "{case}: {r}");
+                assert_eq!(next["tool"], "orbit.task.recover", "{case}: {r}");
+                assert_eq!(
+                    next["command"],
+                    format!(
+                        "orbit --workspace '{ws}' task recover-claim {claim_id} --phase handed_off --status done --reason '<reason>' --request '<key>'"
+                    ),
+                    "{case}: {r}"
+                );
+                assert_eq!(
+                    next["input"],
+                    json!({
+                        "action": "recover_claim",
+                        "claim_id": claim_id,
+                        "workspace": ws,
+                        "expected_phase": "handed_off",
+                        "status": "done",
+                    }),
+                    "{case}: {r}"
+                );
+                assert_eq!(
+                    next["needs"],
+                    json!(["reason", "request_key"]),
+                    "{case}: {r}"
+                );
+                let summary = next["summary"].as_str().unwrap_or_default();
+                assert!(summary.contains("unmet criteria"), "{case}: {r}");
+                assert!(summary.contains("criterion 1"), "{case}: {r}");
+                assert_eq!(next["also"][0]["tool"], "orbit.task.show", "{case}: {r}");
+                assert!(
+                    next["also"].as_array().unwrap().iter().all(|alt| {
+                        !alt["command"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .contains("settle-merged")
+                    }),
+                    "{case}: {r}"
+                );
+            } else if with_claim {
                 assert_eq!(item["refs"]["claim_id"], claim_id, "{case}: {r}");
                 assert_eq!(
                     next["command"],

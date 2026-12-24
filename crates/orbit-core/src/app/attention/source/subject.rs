@@ -11,7 +11,7 @@ use orbit_types::workflow::{REVIEW_GATE_ARTIFACT, ReviewAttemptState, ReviewCert
 use serde_json::{Value, json};
 
 use super::item;
-use crate::app::resident::ShortfallHolds;
+use crate::app::resident::{PartialShortfallHoldStatus, ShortfallHolds};
 use crate::app::run::{
     HandedOffReviewClaim, current_review_hold, open_handed_off_claim,
     recover_handed_off_claim_command, settle_merged_command,
@@ -150,9 +150,14 @@ impl Subject<'_> {
         }
     }
 
+    /// The approval step for a `review` task. `held` is the unmet-criteria
+    /// hold it settles, when there is one. While a pull-request `handed_off`
+    /// claim is open, `settle-merged` clears only a hold the merge can
+    /// discharge; any other hold is accepted through the claim's recovery.
     fn approve_next(
         &self,
         summary: &str,
+        held: Option<&PartialShortfallHoldStatus>,
     ) -> Result<(AttentionNext, Option<HandedOffReviewClaim>), OrbitError> {
         if let Some(claim) = open_handed_off_claim(self.runtime.stored(), &self.task.id)? {
             let next = if claim.local_candidate {
@@ -162,10 +167,27 @@ impl Subject<'_> {
                 );
                 recover.also.push(self.show_next());
                 recover
+            } else if let Some(held) = held.filter(|held| !held.merge_can_discharge()) {
+                // `settle-merged` refuses this shortfall, so the claim owns its acceptance.
+                let mut recover = self.recover_handed_off_claim_next(
+                    &claim.claim_id,
+                    &format!(
+                        "Accept the unmet criteria ({}) by recovering the handed-off claim to done, or follow it up",
+                        held.summary
+                    ),
+                );
+                recover.also.push(self.show_next());
+                recover
             } else {
                 AttentionNext {
-                    summary: "Merge the pull request, then settle the merged task on the owner"
-                        .into(),
+                    summary: match held {
+                        Some(held) => format!(
+                            "Merge the pull request, then settle the merged task on the owner to clear the held criteria ({})",
+                            held.summary
+                        ),
+                        None => "Merge the pull request, then settle the merged task on the owner"
+                            .into(),
+                    },
                     tool: None,
                     input: None,
                     command: settle_merged_command(&self.workspace.id, &self.task.id),
@@ -562,7 +584,7 @@ fn derive_shortfall_hold(
             } else {
                 "Inspect the unmet criteria hold and approve or return to work"
             };
-            let (next, handed_off_claim) = subject.approve_next(summary)?;
+            let (next, handed_off_claim) = subject.approve_next(summary, Some(&held))?;
             let criteria_ids: Vec<usize> = held.criteria.iter().map(|c| c.criterion).collect();
             let criteria_state: Vec<(&str, usize)> = held
                 .criteria
@@ -671,7 +693,7 @@ fn derive_settled_review_certificate(
             return Ok(None);
         };
     let (next, handed_off_claim) = if waiting_on == "approval" {
-        subject.approve_next("Approve the settled review")?
+        subject.approve_next("Approve the settled review", None)?
     } else {
         (
             AttentionNext {

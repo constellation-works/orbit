@@ -354,6 +354,16 @@ impl UnmetCriterion {
             Some(BaseCiProof::All {}) | None => &[],
         }
     }
+
+    /// The evidence kind that can discharge this criterion once a step observes
+    /// it: its `owed_to`, when the criterion is `partial` and the kind is not
+    /// `base_ci`, which no step reads (see [`UnmetCriteriaReport::settle_with`]).
+    /// `None` when no post-handoff evidence can discharge it.
+    pub fn dischargeable_by(&self) -> Option<PostHandoffEvidence> {
+        self.owed_to.filter(|kind| {
+            self.status == CriterionShortfall::Partial && *kind != PostHandoffEvidence::BaseCi
+        })
+    }
 }
 
 /// The note of an [`UNMET_CRITERIA_REPORTED_EVENT`]: the run whose
@@ -510,23 +520,17 @@ impl UnmetCriteriaReport {
         let mut met = Vec::new();
         let mut remaining = Vec::new();
         for entry in &self.criteria {
-            let evidence = entry
-                .owed_to
-                .filter(|kind| {
-                    entry.status == CriterionShortfall::Partial
-                        && *kind != PostHandoffEvidence::BaseCi
+            let evidence = entry.dischargeable_by().and_then(|kind| {
+                observed.iter().find(|seen| {
+                    seen.kind == kind
+                        && (kind != PostHandoffEvidence::BubblewrapTests
+                            || (!entry.bubblewrap_tests.is_empty()
+                                && entry
+                                    .bubblewrap_tests
+                                    .iter()
+                                    .all(|test| seen.bubblewrap_tests.contains(test))))
                 })
-                .and_then(|kind| {
-                    observed.iter().find(|seen| {
-                        seen.kind == kind
-                            && (kind != PostHandoffEvidence::BubblewrapTests
-                                || (!entry.bubblewrap_tests.is_empty()
-                                    && entry
-                                        .bubblewrap_tests
-                                        .iter()
-                                        .all(|test| seen.bubblewrap_tests.contains(test))))
-                    })
-                });
+            });
             match evidence {
                 Some(evidence) => met.push(MetCriterion {
                     criterion: entry.criterion,
