@@ -40,7 +40,6 @@
 .run-outcome[data-tone="failed"] .run-outcome-sentence strong { color: var(--danger-fg); }
 .run-outcome[data-tone="held"] { border-color: var(--held-line); background: var(--held-wash); }
 .run-outcome[data-tone="held"] .run-outcome-sentence strong { color: var(--state-held); }
-.run-outcome[data-tone="cancelled"] { border-color: var(--state-cancelled); }
 .run-outcome[data-tone="cancelled"] .run-outcome-sentence strong { color: var(--state-cancelled); }
 .run-outcome-job, .run-outcome-code { color: var(--fg-dim); font-size: var(--text-sm); }
 .run-message { white-space: pre-wrap; }
