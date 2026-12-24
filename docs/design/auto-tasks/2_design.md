@@ -2,7 +2,7 @@
 title: Auto-tasks — Design
 owner: claude
 created_date: 2026-07-12
-updated_date: 2026-12-23
+updated_date: 2026-12-24
 last_validated: 2026-11-08
 status: Accepted
 feature: auto-tasks
@@ -642,14 +642,19 @@ refreshing and the settings keep applying. A body edit — description, title,
 criteria, required tools, context files, removing a body tag, clearing a crew or
 complexity — forks the file as before: the whole effective definition is
 written to the YAML and its settings entry is dropped, so the fork alone is
-authoritative. On that transition for a shipped default (not on a settings-only
-edit, not on a further edit of an already-forked definition, and not for a
-demoted default), `orbit auto-task update` and `orbit.auto_task` action `update`
-report the fork in CLI text and as a typed `forked` JSON object carrying
-`fields` (the edited body fields), `effect` (future Orbit releases no longer
-update this definition), and `restore_command`
+authoritative. On that transition for a shipped default that `seeding.auto_tasks`
+includes (not on a settings-only edit, not on a further edit of an
+already-forked definition, and not for a demoted default),
+`orbit auto-task update` and `orbit.auto_task` action `update` report the fork
+in CLI text and as a typed `forked` JSON object carrying `fields` (the edited
+body fields), `effect` (future Orbit releases no longer update this
+definition), and `restore_command`
 (`orbit auto-task delete <name> && orbit auto-task restore <name>`, quoted when
-needed). Every later edit of a fork or user-authored definition writes
+needed). When `seeding.auto_tasks` excludes the shipped default or the workspace
+seeding policy cannot be read, both surfaces omit the `forked` notice and
+`restore_command` (the edit itself still forks), avoiding a restore command
+that would be refused or may not run. Every later edit of a fork or
+user-authored definition writes
 its file. `delete` and `restore` drop the entry, as does `add` for a reused name.
 `orbit auto-task show` reports `layering.body` (`managed`, `forked`,
 `user_authored`), the stored `layering.settings`, and for a fork its
