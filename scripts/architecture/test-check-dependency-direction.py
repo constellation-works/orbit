@@ -2661,7 +2661,7 @@ class RelativeImportTests(unittest.TestCase):
              "use crate::app;\nfn drive_task(rt: &OrbitRuntime) { app::resident::validate_resident_comment_write(rt); }\n"),
         ], rejected=True)
         self.check_files({
-            "../app/task/resident_port.rs": "pub(crate) trait TaskResidentPort {\n"
+            "../app/task/port/resident_port.rs": "pub(crate) trait TaskResidentPort {\n"
                                      "    fn admit_locked_resident_comment(&self);\n}\n",
             "../app/task/update/locked.rs":
                 "use crate::app::port::TaskResident;\n"
@@ -2696,7 +2696,7 @@ class RelativeImportTests(unittest.TestCase):
             ("../app/search/probe.rs", "use crate::bootstrap::Probe;\n"),
         ], rejected=True)
         self.check_files({
-            "../app/task/notice_port.rs":
+            "../app/task/port/notice_port.rs":
                 "pub(crate) trait TaskNoticePort {\n"
                 "    fn close_linked_notices_for_done_transition(&self);\n}\n",
             "../app/task/resolves.rs":
@@ -3102,7 +3102,7 @@ class RelativeImportTests(unittest.TestCase):
                 "use super::super::super::app::{experiment::Probe};\n",
         }, rejected=True, base=self.unit.parent)
         self.check_files({
-            "app/task/experiment_port.rs":
+            "app/task/port/experiment_port.rs":
                 "pub(crate) trait TaskExperimentPort {\n"
                 "    fn task_has_experiment_crew_pool(&self);\n}\n",
             "app/run/port/experiment_port.rs":

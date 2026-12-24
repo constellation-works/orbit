@@ -15,7 +15,7 @@ use orbit_types::workflow::ReviewAdmission;
 use orbit_types::workflow::handoff::AcceptedHandoff;
 use serde_json::Value;
 
-use super::{HandoffPullRequest, ToolCall, ToolCaller};
+use crate::app::task::{HandoffPullRequest, ToolCall, ToolCaller};
 
 /// Whether a blocked task's owner-question hold still owes Linux host
 /// evidence [ORB-29978].
@@ -85,7 +85,7 @@ pub(crate) trait TaskReviewPort {
     fn accepted_review_candidate(
         &self,
         task: &Task,
-        publication: &super::NativePublicationIdentity,
+        publication: &crate::app::task::NativePublicationIdentity,
     ) -> Result<Option<orbit_types::workflow::ReviewCertificate>, OrbitError>;
 
     /// Recheck the artifact and latest attempt locally under the settlement lock.

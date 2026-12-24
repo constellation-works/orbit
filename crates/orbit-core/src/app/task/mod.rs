@@ -25,11 +25,9 @@
 //! Tier: core. Names: none.
 
 mod add;
-mod agent_port;
 mod artifact_export;
 pub mod artifact_put_result;
 mod audit;
-mod automation_port;
 mod base_revision;
 mod baseline_hold;
 mod baseline_repair;
@@ -38,7 +36,6 @@ mod block_cause;
 mod blocked_recovery;
 mod bundle_publication;
 mod candidate_checkpoint;
-mod ci_sweep_filing;
 pub(crate) mod ci_sweep_resolution;
 mod conflict_repair;
 mod contention;
@@ -47,17 +44,12 @@ mod context_widening;
 mod contract;
 mod corpus_path;
 mod create;
-mod crew_draw;
 mod decision;
 mod decision_channel;
 mod decision_dispatch;
 mod desktop;
 mod dispatch;
-mod distributed_port;
-mod engine_host_port;
 mod escalation_triage_step;
-mod executor_host_os_limit;
-mod experiment_port;
 mod external_merge;
 mod fields_result;
 mod final_recovery;
@@ -68,7 +60,6 @@ mod helpers;
 mod human_format;
 mod input;
 mod job_name;
-mod job_port;
 mod json;
 mod warning_approval;
 // compat-until: 2026-11-11 (cbece167592f, ORB-15717)
@@ -80,7 +71,6 @@ mod list_result;
 mod listing;
 mod mutation_audit;
 mod mutation_proposal;
-mod notice_port;
 mod operation;
 mod os_readout;
 mod owner_source_identity;
@@ -89,7 +79,7 @@ mod paths;
 pub(crate) mod pilot;
 mod pilot_note;
 mod pilot_reservation;
-mod plugin_apply_port;
+mod port;
 mod post_deploy;
 mod pr_closure;
 mod projection;
@@ -105,12 +95,8 @@ pub(crate) mod record_actor;
 mod record_json;
 mod records;
 mod requeue;
-mod resident_port;
 mod resolve;
 mod retained_candidate;
-mod retry_key;
-mod review_port;
-mod riskiness_port;
 mod row;
 mod schedule;
 mod screened;
@@ -118,7 +104,6 @@ mod selector_match;
 mod show;
 mod steering;
 mod surface;
-mod sweep_filing_port;
 mod terminal_dates;
 mod transient_infra;
 mod transition;
@@ -127,15 +112,12 @@ mod update_input;
 mod upgrade_readmission;
 mod validation_tool;
 mod web;
-mod workspace_auto_port;
 mod write;
 
 #[cfg(not(feature = "test-support"))]
 pub(crate) use crate::runtime::base::path::declared_context::DeclaredContextFiles;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use add::{TaskAddOptions, add_task, add_task_with_options, validate_required_tools};
-pub(crate) use agent_port::TaskAgentPort;
-pub(crate) use automation_port::{SourceGit, TaskAutomationPort};
 pub(crate) use base_revision::{commit_at, read_blob_at};
 pub(crate) use base_revision::{fetched_base_commit, run_base_revision, workspace_base_revision};
 pub(crate) use baseline_hold::refresh_baseline_holds_step;
@@ -166,7 +148,6 @@ pub(crate) use blocked_recovery::{
     BLOCKED_TASK_RECOVERY_JOB, BlockedRecoveryInput, EpisodeDisposition, FinalRecoveryRecord,
     blocked_next_step, blocked_recovery_views,
 };
-pub(crate) use ci_sweep_filing::FailedOperatorCover;
 pub(crate) use conflict_repair::ConflictSourceRepairRoute;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use contention::task_lock_contention;
@@ -177,10 +158,6 @@ pub(crate) use context_repair::{
 pub(crate) use context_widening::widen_context_files_for_paths;
 pub(crate) use contract::{TaskCodebasePort, ToolCall, ToolCaller};
 pub(crate) use create::{TaskCreateCaller, assemble_task_add_params, parse_task_create_status};
-pub(crate) use crew_draw::{
-    AutoEffortSubject, CreationCrewAssignment, CrewCandidate, CrewPoolDraw, InspectionPool,
-    PROVIDER_LIMIT_REASSIGNMENT_PREFIX, auto_effort_note, auto_task_minted,
-};
 pub use decision::DecisionListQuery;
 pub(crate) use decision::host_acts;
 #[cfg(not(feature = "test-support"))]
@@ -227,9 +204,6 @@ pub(crate) use desktop::{
 };
 #[cfg(not(feature = "test-support"))]
 pub(crate) use desktop::{desktop_task_snapshot, desktop_task_write};
-pub(crate) use distributed_port::TaskDistributedPort;
-pub(crate) use distributed_port::execution_claim_phase_label;
-pub(crate) use engine_host_port::EngineHostPort;
 pub(crate) use escalation_triage_step::prepare as prepare_escalation_triage_step;
 pub(crate) use escalation_triage_step::{
     PILOT_WARNING_TRIAGED_EVENT, PilotWarningCandidacy, TriageInspectionProof,
@@ -241,13 +215,6 @@ pub(crate) use escalation_triage_step::{
     PilotWarningDecision, PilotWarningTriageRequest, pilot_warning_candidates_json,
     record_pilot_warning_triage,
 };
-#[cfg(not(feature = "test-support"))]
-pub(crate) use executor_host_os_limit::task_host_fleet_note;
-pub(crate) use executor_host_os_limit::{
-    crew_runs_on_host, crew_runs_on_hosts, crew_runs_on_os, crew_runs_on_serving_host,
-    refuse_unsatisfiable_os_crew,
-};
-pub(crate) use experiment_port::TaskExperimentPort;
 pub(crate) use external_merge::{
     LandingStops, PullRequestMergeAttribution, STALLED_REVIEW_AFTER, audited_delivery_refreshes,
     audited_forge_merge, audited_private_vcs_merge, confirm_forge_merge_base,
@@ -304,10 +271,6 @@ pub(crate) use helpers::{
 pub(crate) use human_format::human_task_format_warnings;
 pub(crate) use input::parse_artifacts;
 pub use job_name::{ESCALATION_TRIAGE_JOB, FINDING_VERIFICATION_JOB};
-pub(crate) use job_port::{
-    ActFailure, CrewPools, DeliveryAttentionRead, DeliveryCompletion, NativePublicationIdentity,
-    TaskCrewPoolPort, TaskDispatchPort, TaskPageRunReads, TaskPublicationPort, TaskRunReadPort,
-};
 pub(crate) use json::serialize_task;
 pub(crate) use light_delivery::owner_light_delivery;
 pub(crate) use light_delivery::{
@@ -326,7 +289,6 @@ pub(crate) use mutation_proposal::{
     admit_mutation_proposal, apply_reviewed_mutation_proposals, ensure_mutation_proposals_applied,
     unapplied_mutation_proposals,
 };
-pub(crate) use notice_port::TaskNoticePort;
 pub(crate) use operation::parse_task_status;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use os_readout::TaskOsReadout;
@@ -346,7 +308,42 @@ pub(crate) use paths::{
 };
 pub(crate) use pilot_note::{admitted_pilot_notes_at, resolve_pilot_note_at};
 pub(crate) use pilot_reservation::{PilotFingerprints, PilotTaskReservation, SUPERSEDED_BY_SOURCE};
-pub(crate) use plugin_apply_port::TaskPluginApplyPort;
+pub(crate) use port::agent_port::TaskAgentPort;
+pub(crate) use port::automation_port::{SourceGit, TaskAutomationPort};
+pub(crate) use port::ci_sweep_filing::FailedOperatorCover;
+pub(crate) use port::crew_draw::{
+    AutoEffortSubject, CreationCrewAssignment, CrewCandidate, CrewPoolDraw, InspectionPool,
+    PROVIDER_LIMIT_REASSIGNMENT_PREFIX, auto_effort_note, auto_task_minted,
+};
+pub(crate) use port::distributed_port::TaskDistributedPort;
+pub(crate) use port::distributed_port::execution_claim_phase_label;
+pub(crate) use port::engine_host_port::EngineHostPort;
+#[cfg(not(feature = "test-support"))]
+pub(crate) use port::executor_host_os_limit::task_host_fleet_note;
+pub(crate) use port::executor_host_os_limit::{
+    crew_runs_on_host, crew_runs_on_hosts, crew_runs_on_os, crew_runs_on_serving_host,
+    refuse_unsatisfiable_os_crew,
+};
+pub(crate) use port::experiment_port::TaskExperimentPort;
+pub(crate) use port::job_port::{
+    ActFailure, CrewPools, DeliveryAttentionRead, DeliveryCompletion, NativePublicationIdentity,
+    TaskCrewPoolPort, TaskDispatchPort, TaskPageRunReads, TaskPublicationPort, TaskRunReadPort,
+};
+pub(crate) use port::notice_port::TaskNoticePort;
+pub(crate) use port::plugin_apply_port::TaskPluginApplyPort;
+pub(crate) use port::resident_port::{
+    DisabledCycleRoutine, ResidentMandateAttachment, ShortfallAcceptanceRecord, TaskResidentPort,
+    TaskResidentTicket,
+};
+pub(crate) use port::retry_key::RetryKey;
+pub(crate) use port::review_port::{HandoffLandingReview, OwnerQuestionEvidence, TaskReviewPort};
+pub(crate) use port::riskiness_port::TASK_RISKINESS_ESTIMATOR_VERSION;
+pub(crate) use port::sweep_filing_port::TaskSweepFilingPort;
+pub(crate) use port::sweep_filing_port::{
+    AdmissionClosure, CiSweepAdmission, CiSweepAdmissionDecision, CiSweepAdmissionRequest,
+    CiSweepFilingEvidence, CiSweepFilingSource, PromotionDecision,
+};
+pub(crate) use port::workspace_auto_port::TaskWorkspaceAutoPort;
 pub(crate) use post_deploy::owed_criteria_json;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use post_deploy::record_post_deploy_as_human;
@@ -431,19 +428,12 @@ pub(crate) use requeue::{
 pub(crate) use requeue::{
     OperatorRequeueDisposition, requeue_task_as_operator, task_has_discardable_candidate,
 };
-pub(crate) use resident_port::{
-    DisabledCycleRoutine, ResidentMandateAttachment, ShortfallAcceptanceRecord, TaskResidentPort,
-    TaskResidentTicket,
-};
 #[cfg(test)]
 pub(crate) use resolve::FAIL_HISTORY_READ;
 pub(crate) use resolve::{append_system_history, record_resolves_side_effects};
 pub(crate) use resolve::{pending_resolves_history, pull_request_delivery};
 pub(crate) use retained_candidate::RetainedCandidate;
 pub(crate) use retained_candidate::{retained_candidate, retained_patch};
-pub(crate) use retry_key::RetryKey;
-pub(crate) use review_port::{HandoffLandingReview, OwnerQuestionEvidence, TaskReviewPort};
-pub(crate) use riskiness_port::TASK_RISKINESS_ESTIMATOR_VERSION;
 pub(crate) use row::task_bundle_scan_result;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use row::{TaskCandidateKey, TaskCandidateKeys, TaskListHydration, TaskPage, TaskRow};
@@ -471,11 +461,6 @@ pub(crate) use screened::{
 };
 pub(crate) use selector_match::task_selectors_contain_path;
 pub(crate) use steering::{admit_steering_round, steer_task_prompt, steering_gate_reading};
-pub(crate) use sweep_filing_port::TaskSweepFilingPort;
-pub(crate) use sweep_filing_port::{
-    AdmissionClosure, CiSweepAdmission, CiSweepAdmissionDecision, CiSweepAdmissionRequest,
-    CiSweepFilingEvidence, CiSweepFilingSource, PromotionDecision,
-};
 #[cfg(not(feature = "test-support"))]
 pub(crate) use terminal_dates::TerminalTaskDates;
 pub(crate) use terminal_dates::latest_status_entry_at;
@@ -524,7 +509,6 @@ pub(crate) use update_input::{
 };
 pub(crate) use upgrade_readmission::{upgrade_readmission_deferral, upgrade_settled};
 pub(crate) use validation_tool::positive_validation_tools;
-pub(crate) use workspace_auto_port::TaskWorkspaceAutoPort;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use write::{
     DashboardPageReads, TaskWriteMetadata, TaskWriteResponsePolicy, active_task_triage_map,
@@ -567,9 +551,9 @@ pub use fields_result::TaskFieldsResultPolicy;
 pub use input::parse_task_hold;
 pub use list_result::{TaskListResultPolicy, TaskListResultProfile};
 pub use params::{TaskAddParams, TaskUpdateParams};
+pub use port::riskiness_port::TaskRiskinessEstimator;
 pub use post_deploy::{PostDeployOperatorRecord, PostDeployRecordRefusal};
 pub use proposed::ProposedTaskInput;
-pub use riskiness_port::TaskRiskinessEstimator;
 pub use row::{TaskListFilter, TaskListQuery};
 pub use transient_infra::TransientInfraBlockedTask;
 pub use update_input::TaskUpdateInput;
@@ -715,9 +699,6 @@ pub use context_repair::{
 };
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
-pub use executor_host_os_limit::task_host_fleet_note;
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
 pub use finding_verification::finding_verification;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
@@ -736,6 +717,9 @@ pub use os_readout::TaskOsReadout;
 pub use pilot::{
     has_resolvable_pilot_admission_hold, task_pilot_blocker_warnings, task_pilot_warning_findings,
 };
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use port::executor_host_os_limit::task_host_fleet_note;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use post_deploy::record_post_deploy_as_human;
