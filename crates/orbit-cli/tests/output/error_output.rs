@@ -754,3 +754,171 @@ fn a_parse_time_warning_during_a_json_usage_error_stays_in_the_log_and_off_stder
         log_path.display()
     );
 }
+
+/// Beside a run's broker (`ORBIT_PLUGIN_BROKER` set without a diverting
+/// explicit root), the run's host owns the JSONL feed and the process installs
+/// stderr only. A refused machine-mode command drops its held warnings with no
+/// log copy so stderr stays one JSON object (STD-01 R19) and opens no log file.
+/// Plain mode, succeeding machine-mode commands, and an explicit `RUST_LOG`
+/// still surface the warning on stderr without opening a log file.
+#[test]
+fn a_warning_during_a_refused_machine_command_beside_a_run_broker_is_dropped_with_no_log_file() {
+    let fixture = Fixture::workspace();
+    // Create the host/workspace stores from writable storage first so
+    // observation-only reads beside a broker reach the store and load
+    // `.orbit/config.toml` instead of failing on a missing `orbit.db`.
+    let warm = fixture.run(&["task", "list"], &[]);
+    assert!(
+        warm.status.success(),
+        "store warm-up failed: {}",
+        describe(&["task", "list"], &warm)
+    );
+    let config_path = fixture.work.join(".orbit/config.toml");
+    let mut stored = std::fs::read_to_string(&config_path).unwrap_or_default();
+    stored.push_str("\n[retention]\nruns_days = 14\n");
+    std::fs::write(&config_path, &stored).expect("seed retention warning");
+
+    let logs_dir = fixture.home.join(".orbit/state/logs");
+    let log_path = logs_dir.join("orbit.jsonl");
+    let _ = std::fs::remove_dir_all(&logs_dir);
+
+    let broker_socket = fixture.home.join("nonexistent-broker.sock");
+    let broker_value = broker_socket.to_str().expect("utf-8 broker path");
+
+    struct WarningRefusalCase<'a> {
+        args: &'a [&'a str],
+        env: &'a [(&'a str, &'a str)],
+        expected_code: &'a str,
+    }
+
+    let cases = [
+        WarningRefusalCase {
+            args: &["friction", "show", MISSING_FRICTION, "--json"],
+            env: &[("ORBIT_PLUGIN_BROKER", broker_value)],
+            expected_code: "friction_not_found",
+        },
+        WarningRefusalCase {
+            args: &["friction", "show", MISSING_FRICTION, "--format", "json"],
+            env: &[("ORBIT_PLUGIN_BROKER", broker_value)],
+            expected_code: "friction_not_found",
+        },
+        WarningRefusalCase {
+            args: &["friction", "show", MISSING_FRICTION, "--format", "ndjson"],
+            env: &[("ORBIT_PLUGIN_BROKER", broker_value)],
+            expected_code: "friction_not_found",
+        },
+        WarningRefusalCase {
+            args: &["friction", "show", MISSING_FRICTION],
+            env: &[
+                ("ORBIT_PLUGIN_BROKER", broker_value),
+                ("ORBIT_FORMAT", "json"),
+            ],
+            expected_code: "friction_not_found",
+        },
+        WarningRefusalCase {
+            args: &["task", "show", MISSING_TASK, "--json"],
+            env: &[("ORBIT_PLUGIN_BROKER", broker_value)],
+            expected_code: "task_not_found",
+        },
+    ];
+
+    for case in &cases {
+        let output = fixture.run(case.args, case.env);
+        let error = json_failure(case.args, &output, 1);
+        assert_eq!(
+            error["code"], case.expected_code,
+            "{:?} {:?}: {error}",
+            case.args, case.env
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !stderr.contains("retention.runs_days"),
+            "held warning must be dropped beside a broker before the JSON error: {stderr}"
+        );
+        assert!(
+            !log_path.exists(),
+            "refused command beside a broker must not open {}: {:?}",
+            log_path.display(),
+            case.args
+        );
+        assert!(
+            !logs_dir.exists(),
+            "refused command beside a broker must not create {}: {:?}",
+            logs_dir.display(),
+            case.args
+        );
+    }
+
+    // Prove the same command beside the broker actually emits the warning:
+    // plain mode releases it ahead of the plain error, still without opening a log file.
+    let plain_args = ["friction", "show", MISSING_FRICTION];
+    let plain = fixture.run(&plain_args, &[("ORBIT_PLUGIN_BROKER", broker_value)]);
+    assert_eq!(
+        plain.status.code(),
+        Some(1),
+        "{}",
+        describe(&plain_args, &plain)
+    );
+    assert!(plain.stdout.is_empty(), "{}", describe(&plain_args, &plain));
+    let plain_stderr = String::from_utf8_lossy(&plain.stderr);
+    assert!(
+        plain_stderr.contains("retention.runs_days"),
+        "plain mode beside a broker must still surface the warning: {plain_stderr}"
+    );
+    assert!(
+        plain_stderr.lines().any(|line| line.starts_with("error: ")),
+        "plain mode beside a broker must still print the labelled error: {plain_stderr}"
+    );
+    assert!(
+        !logs_dir.exists(),
+        "plain mode beside a broker must not create {}",
+        logs_dir.display()
+    );
+
+    // An explicit valid RUST_LOG bypasses the hold even on a refused --json command.
+    let rust_log_args = ["friction", "show", MISSING_FRICTION, "--json"];
+    let with_rust_log = fixture.run(
+        &rust_log_args,
+        &[("ORBIT_PLUGIN_BROKER", broker_value), ("RUST_LOG", "warn")],
+    );
+    assert_eq!(
+        with_rust_log.status.code(),
+        Some(1),
+        "{}",
+        describe(&rust_log_args, &with_rust_log)
+    );
+    assert!(
+        with_rust_log.stdout.is_empty(),
+        "{}",
+        describe(&rust_log_args, &with_rust_log)
+    );
+    let rust_log_stderr = String::from_utf8_lossy(&with_rust_log.stderr);
+    assert!(
+        rust_log_stderr.contains("retention.runs_days"),
+        "explicit RUST_LOG beside a broker must bypass the hold: {rust_log_stderr}"
+    );
+    assert!(
+        !logs_dir.exists(),
+        "explicit RUST_LOG beside a broker must not create {}",
+        logs_dir.display()
+    );
+
+    // A succeeding machine-mode command beside the broker still releases the
+    // held warning to stderr without opening a log file.
+    let list_args = ["task", "list", "--json"];
+    let list = fixture.run(&list_args, &[("ORBIT_PLUGIN_BROKER", broker_value)]);
+    assert!(list.status.success(), "{}", describe(&list_args, &list));
+    let payload: Value =
+        serde_json::from_slice(&list.stdout).expect("succeeding list stdout is JSON");
+    assert!(payload.is_array(), "{payload}");
+    let list_stderr = String::from_utf8_lossy(&list.stderr);
+    assert!(
+        list_stderr.contains("retention.runs_days"),
+        "succeeding --json command beside a broker must release held warning: {list_stderr}"
+    );
+    assert!(
+        !logs_dir.exists(),
+        "succeeding --json command beside a broker must not create {}",
+        logs_dir.display()
+    );
+}

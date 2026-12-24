@@ -2,11 +2,15 @@
 //!
 //! Machine-mode failures owe stderr exactly one JSON error object (STD-01 R19),
 //! while successful invocations still report warnings on stderr (STD-01 R12)
-//! and every event reaches the JSONL log feed immediately. Starting the stderr
-//! writer in [`StderrLogMode::HeldUntilReady`] holds formatted stderr lines
-//! until the CLI either releases them (for human modes, long-lived servers, or
-//! a succeeding machine-mode command) or discards them before printing a JSON
-//! error.
+//! and every event reaches any installed JSONL log feed immediately. Processes
+//! whose host owns the feed (beside a run's broker without a diverting explicit
+//! root, or below a confined plugin backend) install no local JSONL layer, so
+//! held lines dropped before a JSON error — or lost to a panic while held, a
+//! closed-stdout early exit, or truncation past `MAX_HELD_STDERR_BYTES` — have
+//! no local log copy. Starting the stderr writer in
+//! [`StderrLogMode::HeldUntilReady`] holds formatted stderr lines until the CLI
+//! either releases them (for human modes, long-lived servers, or a succeeding
+//! machine-mode command) or discards them before printing a JSON error.
 
 use std::io::{self, Write};
 use std::sync::{Arc, Mutex, PoisonError};
