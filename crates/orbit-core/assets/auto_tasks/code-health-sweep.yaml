@@ -96,8 +96,9 @@ template:
        documents, API schemas, help-text snapshots and package manifests.
     3. **Gate commands.** The format, lint, test and generated-file checks the
        repository's agent guides, build files (Makefile, justfile, task
-       runner, package scripts) and CI workflow files run. Filed tasks cite
-       these commands; this task runs none of them.
+       runner, package scripts) and CI workflow files run. Record them in the
+       artifact; this task runs none of them. Filed tasks do not name them:
+       their criteria follow the **Acceptance criteria** rule below.
     4. **Documented architecture and conventions**, when they exist: an
        architecture document, design overviews, and the agent guides. Record
        which document states the intended layering or ownership rules.

@@ -828,6 +828,36 @@
         "## Rules and command surfaces",
         "## What other work owns"
       ],
+      "digest": "c5977a41e57ec0386b350276e9e902cf9df723dbf96bc4ddc185549b2a80c13e",
+      "revision": "bb8f947f898f405f854d1a017be6c8f1f4d5cfe6",
+      "settings": {
+        "complexity": "hard",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "low",
+        "schedule": {
+          "every_minutes": 4320
+        },
+        "tags": [
+          "code-health-sweep",
+          "no-diff-expected",
+          "tech-debt"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## Discover the repository's shape",
+        "## Duplicate and conflict safety",
+        "## Filing",
+        "## Handoff",
+        "## Pass A — dead code, whole repository, every run",
+        "## Pass B — one area, read in full",
+        "## Pass C — compatibility retirement, whole repository, every run",
+        "## Pin and cursor",
+        "## Rules and command surfaces",
+        "## What other work owns"
+      ],
       "digest": "d18f3b14dfbb7450162e170c51bf1620c36d6d69802be4d4fb1275ffc9a42276",
       "revision": "813982b3621280bef92b618675aa3c71bcf417ec",
       "settings": {
