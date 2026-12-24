@@ -1,4 +1,4 @@
-/* One run: failure banner, metadata, child dispatch, claims and handoff,
+/* One run: its outcome, metadata, child dispatch, claims and handoff,
    steps and their logs, the knowledge-pack panel, and the Gantt timeline. */
 
 .run-meta-grid {
@@ -19,60 +19,42 @@
   margin-bottom: var(--space-4);
 }
 .run-meta-grid .label::first-letter { text-transform: uppercase; }
-.run-failure, .run-hold {
+.run-outcome {
   display: flex;
   flex-direction: column;
-  gap: var(--space-10);
-  margin: var(--space-12) var(--space-16) 0;
+  gap: var(--space-8);
+  margin: var(--space-12) var(--space-16);
   padding: var(--space-14) var(--space-16);
-  border: 1px solid var(--danger-line);
+  border: 1px solid var(--border);
   border-radius: var(--radius-panel);
-  background: var(--danger-wash);
-}
-.run-failure-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-4) var(--space-8); color: var(--danger-fg); font-size: var(--text-base); }
-.run-failure-head strong { font-weight: 600; }
-.run-failure-where { color: var(--fg-soft); }
-.run-failure-code { margin-left: auto; color: var(--fg-dim); font-size: var(--text-sm); }
-.run-failure-message {
-  margin: 0;
-  color: var(--fg-soft);
-  font-family: var(--font-sans);
-  font-size: var(--text-sm);
-  line-height: 1.55;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  overflow-y: auto;
-}
-.run-hold-message {
-  margin: 0;
-  padding: var(--space-10) var(--space-12);
-  border: 1px solid var(--danger-line);
-  border-radius: var(--radius-sm);
-  background: var(--bg-sunk);
-  color: var(--fg-soft);
-  font-size: var(--text-sm);
-  line-height: 1.55;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  max-height: 14em;
-  overflow-y: auto;
-}
-.run-hold { border-color: var(--state-held); background: var(--held-wash); color: var(--fg); }
-.run-hold strong { color: var(--state-held); }
-.run-hold-message { border-color: var(--held-line); background: var(--bg-sunk); }
-.run-hold p { margin: 0; color: var(--fg-soft); font-size: var(--text-md); line-height: 1.55; }
-.run-failure > p { color: var(--fg-soft); }
-.run-cancelled { border-color: var(--state-cancelled); }
-.run-cancelled .run-failure-head { color: var(--state-cancelled); }
-.run-cancelled-reason,
-.run-failure-root {
-  margin: 0;
+  background: var(--bg-control);
   color: var(--fg-soft);
   font-size: var(--text-md);
   line-height: 1.55;
   overflow-wrap: anywhere;
 }
-.run-failure-root strong { color: var(--fg); }
+.run-outcome > p { margin: 0; }
+.run-outcome strong { color: var(--fg); font-weight: 600; }
+.run-outcome-sentence { color: var(--fg); font-size: var(--text-base); }
+.run-outcome[data-tone="failed"] { border-color: var(--danger-line); background: var(--danger-wash); }
+.run-outcome[data-tone="failed"] .run-outcome-sentence strong { color: var(--danger-fg); }
+.run-outcome[data-tone="held"] { border-color: var(--held-line); background: var(--held-wash); }
+.run-outcome[data-tone="held"] .run-outcome-sentence strong { color: var(--state-held); }
+.run-outcome[data-tone="cancelled"] { border-color: var(--state-cancelled); }
+.run-outcome[data-tone="cancelled"] .run-outcome-sentence strong { color: var(--state-cancelled); }
+.run-outcome-job, .run-outcome-code { color: var(--fg-dim); font-size: var(--text-sm); }
+.run-message { white-space: pre-wrap; }
+
+/* A long text or list behind one control. An opened message takes the place
+   of its excerpt. */
+.run-fold { min-width: 0; }
+.run-fold > summary { cursor: pointer; color: var(--accent); }
+.run-fold[open] > summary { margin-bottom: var(--space-6); }
+.run-message-fold > summary { display: block; color: inherit; }
+.run-message-fold > summary::-webkit-details-marker { display: none; }
+.run-message-more, .run-message-less { color: var(--accent); white-space: nowrap; }
+.run-message-fold[open] :is(.run-message-excerpt, .run-message-more), .run-message-fold:not([open]) .run-message-less { display: none; }
+.run-outcome-diagnostic pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 24em; overflow-y: auto; }
 button.failure-id-link,
 a.failure-id-link {
   display: inline;
@@ -91,8 +73,21 @@ a.failure-id-link:focus-visible {
   outline-offset: 2px;
 }
 .run-meta-grid .value { color: var(--fg); overflow-wrap: anywhere; }
-.run-meta-grid .duration { white-space: nowrap; }
-.run-meta-task { grid-column: 1 / -1; }
+
+/* On a phone a fact is one row, and every control has room to touch. */
+@media (max-width: 760px) {
+  .run-meta-grid { grid-template-columns: minmax(0, 1fr); gap: var(--space-8); }
+  .run-meta-grid > div { display: grid; grid-template-columns: 8rem minmax(0, 1fr); gap: var(--space-12); align-items: baseline; }
+  .run-meta-grid .label { margin-bottom: 0; }
+  #run-detail-panel :is(.back-action, .run-replay, .run-cancel, .subtab, .gantt-toggle) { min-height: 44px; }
+  .run-detail-actions { padding-top: var(--space-4); }
+  .run-fold > summary { min-height: 44px; align-content: center; }
+  .child-dispatch-row[data-state] { margin: 0; padding-block: var(--space-10); border-top: 1px solid var(--hair); }
+  .run-outcome { margin-bottom: 0; }
+  #run-detail-panel .step-row { min-height: 44px; }
+  #run-detail-panel .run-task-link { min-height: 44px; justify-content: center; }
+  .run-outcome .run-task-title { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+}
 
 /* Child-run lineage (ORB-10971) */
 .child-dispatch-panel {
@@ -635,6 +630,20 @@ a.back-action { display: inline-flex; align-items: center; box-sizing: border-bo
 .gantt-panel .gantt-header {
   margin-bottom: var(--space-10);
 }
+.gantt-panel .gantt-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.gantt-toggle::after { content: "▸"; color: var(--fg-dim); font-size: var(--text-base); }
+.gantt-toggle[aria-expanded="true"]::after { content: "▾"; }
+.gantt-panel:has(> .gantt-toggle:only-child) { padding-block: 0; }
+.gantt-toggle:only-child { margin-bottom: 0; }
 .gantt-svg {
   width: 100%;
   display: block;
@@ -731,7 +740,3 @@ td.run-event-detail pre {
 }
 
 .run-agent-effort { display: block; color: var(--fg-mute); font-size: var(--text-xs); white-space: normal; overflow-wrap: anywhere; }
-
-.run-failure-diagnostic { min-width: 0; }
-.run-failure-diagnostic summary { cursor: pointer; color: var(--fg-dim); }
-.run-failure-diagnostic pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 24em; overflow-y: auto; }
