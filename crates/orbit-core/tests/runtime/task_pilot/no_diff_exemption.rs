@@ -5,7 +5,7 @@
 //! unless forced, and gaining a no-diff tag continues to clear prior pilot
 //! holds and warnings.
 
-use orbit_common::{DecisionRefusalCode, TaskPilotRefusalCode};
+use orbit_common::{DecisionRefusalCode, NotFoundKind, OrbitError, TaskPilotRefusalCode};
 use orbit_core::app::run::{TaskPilotRefusal, TaskPilotSubmitError};
 use orbit_core::app::task;
 use orbit_core::app::task::TaskUpdateParams;
@@ -16,6 +16,8 @@ use orbit_types::task::{
     DecisionRequestState, NO_DIFF_WORK_CLASS, ReadinessStage, TaskComplexity, TaskPilotState,
     decision_option_answers, readiness_gaps, work_class,
 };
+use orbit_types::telemetry::AuditEventStatus;
+use orbit_types::telemetry::incident::{FailureClass, classify_failure};
 use orbit_types::workflow::{JobRunTrigger, JobRunTriggerKind};
 
 use super::admission::{assert_admission, assess_disposition, hu, task_at_status, to_backlog};
@@ -281,11 +283,15 @@ fn blocked_no_diff_decision_repilot_submits_once_and_handles_replay_and_failure(
         Some("cli".into()),
     )
     .unwrap_err();
-    assert_eq!(
-        err.wire_code(),
-        orbit_common::OrbitError::decision_refused(DecisionRefusalCode::AnswerNotApplicable, "")
-            .wire_code(),
-        "{err}"
+    assert!(
+        matches!(
+            err,
+            OrbitError::NotFound {
+                kind: NotFoundKind::Job,
+                ..
+            }
+        ),
+        "expected missing pilot job to propagate as NotFound(Job), got: {err:?}"
     );
     assert_eq!(
         task::get_task(missing_ws.runtime.stored(), &missing_task.id)
@@ -1269,9 +1275,139 @@ fn gaining_a_no_diff_tag_clears_the_pilot_hold_and_warning() {
     assert!(warnings(&workspace).is_empty());
 }
 
+/// Decision re-pilot preflight wraps `TaskPilotSubmitError::Refused` as
+/// `DecisionRefusalCode::AnswerNotApplicable` (classified `Expected`), while
+/// propagating `TaskPilotSubmitError::Runtime` errors unchanged (so a store
+/// fault stays `OrbitError::Store` and classifies as `Unexpected`).
+fn decision_repilot_preflight_keeps_refusals_expected_and_propagates_runtime_errors() {
+    // 1. Precondition refusal (`no-pilot`) still returns AnswerNotApplicable and
+    //    classifies as Expected.
+    let mut refused_ws = Workspace::new();
+    refused_ws.install_pilot_job();
+    refused_ws.own_substitute_workers();
+    let refused_task = task::add_task(
+        &refused_ws.runtime,
+        TaskAddParams {
+            title: "blocked no-pilot decision".into(),
+            description: "Task opted out of piloting.".into(),
+            tags: vec!["no-pilot".into()],
+            status: Some(TaskStatus::Backlog),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let refused_req = raise_blocked_repilot_request(&refused_ws, &refused_task.id);
+    let refused_err = task::answer_decision_request_as_human(
+        &human_actor(&refused_ws),
+        &refused_req.id,
+        "1",
+        None,
+        "human:operator".into(),
+        Some("cli".into()),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(
+            refused_err,
+            OrbitError::DecisionRefused {
+                code: DecisionRefusalCode::AnswerNotApplicable,
+                ..
+            }
+        ),
+        "expected AnswerNotApplicable for no-pilot refusal, got: {refused_err:?}"
+    );
+    assert_eq!(
+        classify_failure(
+            "orbit.task.block_triage",
+            AuditEventStatus::Failure,
+            Some(&refused_err.to_string()),
+        ),
+        FailureClass::Expected,
+        "{refused_err}"
+    );
+    assert_eq!(
+        task::get_task(refused_ws.runtime.stored(), &refused_task.id)
+            .unwrap()
+            .status,
+        TaskStatus::Blocked
+    );
+    assert_eq!(
+        task::get_decision_request(&refused_ws.runtime, &refused_req.id)
+            .unwrap()
+            .unwrap()
+            .state,
+        DecisionRequestState::Open
+    );
+    assert!(pilot_runs(&refused_ws).is_empty());
+
+    // 2. A SQLite store fault during preflight propagates as `OrbitError::Store`
+    //    instead of `AnswerNotApplicable`, and classifies as `Unexpected`.
+    let mut fault_ws = Workspace::new();
+    fault_ws.install_pilot_job();
+    fault_ws.own_substitute_workers();
+    let fault_task = task::add_task(
+        &fault_ws.runtime,
+        TaskAddParams {
+            title: "blocked decision with store fault".into(),
+            description: "Trigger store error in decision_pilot_preflight.".into(),
+            status: Some(TaskStatus::Backlog),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let fault_req = raise_blocked_repilot_request(&fault_ws, &fault_task.id);
+    let db =
+        rusqlite::Connection::open(fault_ws.runtime.base().global_root().join("orbit.db")).unwrap();
+    db.execute_batch(
+        "PRAGMA legacy_alter_table = ON; ALTER TABLE job_runs RENAME TO job_runs_hidden;",
+    )
+    .unwrap();
+    let store_err = task::answer_decision_request_as_human(
+        &human_actor(&fault_ws),
+        &fault_req.id,
+        "1",
+        None,
+        "human:operator".into(),
+        Some("cli".into()),
+    )
+    .unwrap_err();
+    db.execute_batch(
+        "PRAGMA legacy_alter_table = ON; ALTER TABLE job_runs_hidden RENAME TO job_runs;",
+    )
+    .unwrap();
+    assert!(
+        matches!(store_err, OrbitError::Store(_)),
+        "expected OrbitError::Store to propagate unchanged, got: {store_err:?}"
+    );
+    assert_eq!(
+        classify_failure(
+            "orbit.task.block_triage",
+            AuditEventStatus::Failure,
+            Some(&store_err.to_string()),
+        ),
+        FailureClass::Unexpected,
+        "{store_err}"
+    );
+    assert_eq!(
+        task::get_task(fault_ws.runtime.stored(), &fault_task.id)
+            .unwrap()
+            .status,
+        TaskStatus::Blocked
+    );
+    assert_eq!(
+        task::get_decision_request(&fault_ws.runtime, &fault_req.id)
+            .unwrap()
+            .unwrap()
+            .state,
+        DecisionRequestState::Open
+    );
+    assert!(pilot_runs(&fault_ws).is_empty());
+}
+
 crate::scenario_table!(
     no_diff_exemption_scenarios,
     blocked_no_diff_decision_repilot_submits_once_and_handles_replay_and_failure,
+    decision_repilot_preflight_keeps_refusals_expected_and_propagates_runtime_errors,
     task_pilot_routine_skips_tagged_tasks_and_downstream_preparation,
     unrelated_routine_respects_only_its_own_no_diff_filters,
     non_routine_triggers_pilot_no_diff_tasks_through_actual_selection,
