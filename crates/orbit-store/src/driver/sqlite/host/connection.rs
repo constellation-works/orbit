@@ -10,8 +10,10 @@ use rusqlite::functions::FunctionFlags;
 use rusqlite::types::{Value, ValueRef};
 use rusqlite::{Connection, MAIN_DB, OpenFlags, Transaction, TransactionBehavior};
 use std::collections::HashSet;
+use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread::{self, ThreadId};
 
 use super::ledger as schema;
 use super::read_pool::{ReadGuard, ReadPool};
@@ -26,6 +28,12 @@ pub(crate) const UNICODE_LOWER_SQL: &str = "orbit_unicode_lower";
 /// What a refused observational open calls this database.
 pub(super) const OBSERVED_STORE_NAME: &str = "host audit database";
 
+/// Why a thread that holds a store's only connection is refused it again.
+const NESTED_ACCESS: &str = "nested store access: this thread already holds the only connection \
+     of this store, so waiting for it would never return; bind the first read's result and drop \
+     that read before the next `Store::read` or `Store::write`, and inside `Store::write` read \
+     through the transaction";
+
 /// SQLite store handle: one writer connection behind a mutex (WAL permits a
 /// single writer) plus a read-only connection pool so reads never queue
 /// behind writes. See `crate::driver::sqlite::host::read_pool` for the pool shape.
@@ -36,6 +44,9 @@ pub struct Store {
     /// held across unrelated I/O. Private to this driver so every production
     /// write passes through `Store::write`.
     conn: Arc<Mutex<Connection>>,
+    /// The thread holding `conn`, tracked only when reads share it
+    /// (`readers` is `None`). Shared across clones along with `conn`.
+    holder: Arc<Mutex<Option<ThreadId>>>,
     /// Read pool for file-backed stores. `None` for in-memory stores, whose
     /// reads fall back to the writer connection (a second connection would
     /// see a different empty database).
@@ -136,6 +147,7 @@ impl Store {
         }
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
+            holder: Arc::default(),
             readers: (!read_only).then(|| ReadPool::shared(path)),
             forward_compatible: forward_compatible.map(Arc::new),
             footprint_lock_modes: FootprintLockModes::default(),
@@ -270,6 +282,7 @@ impl Store {
             (opened.currency == ObservationCurrency::Live).then(|| ReadPool::observational(path));
         Ok(Self {
             conn: Arc::new(Mutex::new(opened.connection)),
+            holder: Arc::default(),
             readers,
             forward_compatible: None,
             footprint_lock_modes: FootprintLockModes::default(),
@@ -284,6 +297,7 @@ impl Store {
         schema::apply_schema(&conn)?;
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
+            holder: Arc::default(),
             readers: None,
             forward_compatible: None,
             footprint_lock_modes: FootprintLockModes::default(),
@@ -316,8 +330,7 @@ impl Store {
         if let Some(refusal) = self.refuse_forward_compatible_write("open a write transaction") {
             return Err(refusal);
         }
-        let mut conn = orbit_common::fs::lock_wait::mutex(&self.conn)
-            .map_err(|e| OrbitError::Store(format!("mutex poisoned: {e}")))?;
+        let mut conn = self.lock_writer()?;
 
         let tx = conn
             .transaction_with_behavior(behavior)
@@ -339,25 +352,45 @@ impl Store {
         Ok(result)
     }
 
+    /// Lock the writer connection.
+    ///
+    /// Where reads share that connection (no reader pool), a thread that
+    /// already holds it gets an error: the mutex is not re-entrant, so it
+    /// would wait on itself forever. Another thread waits its turn.
+    fn lock_writer(&self) -> Result<WriterGuard<'_>, OrbitError> {
+        let holder = self.readers.is_none().then_some(&*self.holder);
+        let current = thread::current().id();
+        if holder.is_some_and(|holder| {
+            *holder.lock().unwrap_or_else(PoisonError::into_inner) == Some(current)
+        }) {
+            return Err(OrbitError::Store(NESTED_ACCESS.to_string()));
+        }
+        let conn = orbit_common::fs::lock_wait::mutex(&self.conn)
+            .map_err(|e| OrbitError::Store(format!("mutex poisoned: {e}")))?;
+        if let Some(holder) = holder {
+            *holder.lock().unwrap_or_else(PoisonError::into_inner) = Some(current);
+        }
+        Ok(WriterGuard { conn, holder })
+    }
+
     /// Check out a read-only connection for a SELECT-shaped operation.
     ///
     /// File-backed stores hand out pooled reader connections
-    /// (`query_only=ON`), so reads proceed concurrently with the writer.
-    /// In-memory stores fall back to locking the writer connection. Never
-    /// call this while already holding the writer connection (e.g. inside a
-    /// [`Store::write`] closure): the in-memory fallback would deadlock,
-    /// exactly as the old direct `conn.lock()` did.
+    /// (`query_only=ON`), so reads proceed concurrently with the writer and
+    /// one thread may hold several.
+    ///
+    /// A store without a reader pool (in-memory, or a single-connection
+    /// read-only open) locks the writer connection for the guard's life.
+    /// There a thread must not nest reads: drop the first guard before the
+    /// next read, and do not call this inside a [`Store::write`] closure.
+    /// Either returns an error; a read from another thread waits.
     pub(crate) fn read_connection(&self) -> Result<ReadGuard<'_>, OrbitError> {
         match &self.readers {
             Some(pool) => {
                 let (generation, connection) = pool.checkout()?;
                 Ok(ReadGuard::pooled(generation, connection, pool))
             }
-            None => {
-                let guard = orbit_common::fs::lock_wait::mutex(&self.conn)
-                    .map_err(|e| OrbitError::Store(format!("mutex poisoned: {e}")))?;
-                Ok(ReadGuard::Writer(guard))
-            }
+            None => Ok(ReadGuard::Writer(self.lock_writer()?)),
         }
     }
 
@@ -474,9 +507,45 @@ impl Store {
     /// database file (or its WAL sidecars) is not writable, or when the
     /// write lock cannot be obtained within the busy timeout.
     pub fn check_writable(&self) -> Result<(), OrbitError> {
-        let conn = orbit_common::fs::lock_wait::mutex(&self.conn)
-            .map_err(|e| OrbitError::Store(format!("mutex poisoned: {e}")))?;
+        let conn = self.lock_writer()?;
         check_connection_writable(&conn)
+    }
+}
+
+/// The locked writer connection. Dropping it clears the holder mark before
+/// the mutex unlocks.
+pub(crate) struct WriterGuard<'a> {
+    conn: MutexGuard<'a, Connection>,
+    /// The mark to clear; `None` when the holding thread is not tracked.
+    holder: Option<&'a Mutex<Option<ThreadId>>>,
+}
+
+impl<'a> WriterGuard<'a> {
+    /// A guard that marks no holder, for a connection outside [`Store`].
+    pub(crate) fn untracked(conn: MutexGuard<'a, Connection>) -> Self {
+        Self { conn, holder: None }
+    }
+}
+
+impl Deref for WriterGuard<'_> {
+    type Target = Connection;
+
+    fn deref(&self) -> &Connection {
+        &self.conn
+    }
+}
+
+impl DerefMut for WriterGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Connection {
+        &mut self.conn
+    }
+}
+
+impl Drop for WriterGuard<'_> {
+    fn drop(&mut self) {
+        if let Some(holder) = self.holder {
+            *holder.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        }
     }
 }
 

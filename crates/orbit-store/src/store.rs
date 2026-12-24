@@ -515,9 +515,16 @@ impl Store {
 
     /// Open one consistent read view (`BEGIN DEFERRED`) over the host store.
     ///
-    /// File-backed stores use the read-only connection pool (`query_only=ON`);
-    /// in-memory stores borrow the writer connection, so callers must not open
-    /// a [`Snapshot`] while already inside [`Store::write`].
+    /// File-backed stores use the read-only connection pool (`query_only=ON`),
+    /// and one thread may hold several snapshots.
+    ///
+    /// In-memory stores have one connection, which a [`Snapshot`] holds until
+    /// it is dropped. There a thread must not open a second snapshot, or open
+    /// one inside [`Store::write`]: the call returns an error. A temporary
+    /// lives to the end of its expression, so two `store.read()?` in one tuple
+    /// or call are nested; read into a `let` first, or share one snapshot.
+    /// Another thread's read waits its turn. A read-only open that keeps to
+    /// one connection follows the same rule.
     pub fn read(&self) -> Result<Snapshot<'_>, OrbitError> {
         let conn = self.read_connection()?;
         conn.execute_batch("BEGIN DEFERRED")
