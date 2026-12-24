@@ -69,12 +69,13 @@ dashboard shows it under **Held for review**, and the run's `complete_pr` step
 succeeds with the task in `held_task_ids`. Approve it like any review task:
 merge the PR, then `orbit task update <id> --approve`.
 
-A held owner landing ends its run `held` (`delivery_completion_held`), not
-`failed`. The exception is a held claimed leaf (an owner landing under
-`workflow.distributed_completion = "done"`). Its handed-off claim stays open, so
-`--approve` and the dashboard approval are refused. Release it on the owner
-instead: after the merge, run `orbit task settle-merged <id>`. For a local
-candidate, or if that refuses, run:
+A held claimed leaf (an owner landing under
+`workflow.distributed_completion = "done"`) ends its run `held`
+(`delivery_completion_held`), not `failed`. It is an exception only to that
+`--approve` advice: its handed-off claim stays open, so `--approve` and the
+dashboard approval are refused. Release it on the owner instead: after the
+merge, run `orbit task settle-merged <id>`. For a local candidate, or if that
+refuses, run:
 
 ```bash
 orbit task recover-claim <claim-id> --phase handed_off --status done --reason <reason> --request <key>
