@@ -8,7 +8,7 @@ tags: [operations, jobs, runs, recovery]
 paths: ["crates/orbit-core/src/app/run/**", "crates/orbit-cli/src/command/run/**"]
 related_features: [activity-job]
 related_artifacts: []
-last_validated: 2026-12-23
+last_validated: 2026-12-24
 created_date: 2026-12-10
 ---
 
@@ -182,7 +182,7 @@ Orbit settles a task only from a pull request it can prove is that task's delive
 
 `delivery_head` is the full 40-character commit that was reviewed and delivered (`gh pr view <number> --json headRefOid`).
 
-No second command closes the task. The owner sweep and `orbit task settle-merged` treat a linked task as any other candidate and complete it once the linked pull request has merged. Orbit never merges, refreshes or closes a linked pull request: a person merges it.
+No second command closes the task. The owner sweep and `orbit task settle-merged` treat a linked task as any other candidate and complete it once the linked pull request has merged. Orbit never merges or refreshes a linked pull request: a person merges it. Orbit can close a linked pull request you opened by hand when it passes the [three tests](../config/12-delivery.md#which-prs-orbit-may-close). Closure needs a pull request Orbit published for the task or an accepted follower handoff. A link records neither, so a task with only a link closes nothing.
 
 ### Who may link
 
@@ -401,14 +401,13 @@ For **Mark done**, the first matching row applies:
 
 #### A post-deploy measurement is owed
 
-The open claim refuses the record, so recover it before you record the result:
+Record the result on this owner while the `handed_off` claim is still open — recovering the claim first is not required:
 
-1. Recover the claim with the command in the refusal. It returns the task to `review`.
-2. Measure on the deployed build.
-3. Record the result as a task comment. Its first line is `post-deploy: met <N>`, with the evidence below it.
-4. Close the task.
+1. Measure on the deployed build.
+2. Record the result as a task comment. Its first line is `post-deploy: met <N>` (or `post-deploy: failed <N>`), with the evidence below it. The claim, its reservation and the task status stay unchanged.
+3. Once every owed criterion is met, run `orbit task settle-merged <task-id>` on this owner to complete the task.
 
-When a criterion is also unmet or partial, or its report cannot be read, closing the task accepts that too. To follow it up instead, recover the claim with `--status blocked` or `--status backlog`. For an unreadable report, use `--status blocked`.
+When a criterion is also unmet or partial that settlement cannot prove, or the unmet-criteria report cannot be read, settlement still holds after the measurement is recorded; retry closing the task to see the `recover-claim` command that accepts the shortfall (`--status done`), or recover the claim with `--status blocked` or `--status backlog` to follow it up (for an unreadable report, use `--status blocked`). Recovering the claim to `review` before recording still works too.
 
 #### Every other state
 

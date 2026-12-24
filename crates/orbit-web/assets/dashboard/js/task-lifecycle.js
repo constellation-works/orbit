@@ -449,7 +449,126 @@ function buildDeliveryCard(task, drain, context, { editor, showsEditor }) {
   if (task.workspace_root) {
     rows.push(deliveryRow("location", "Location", el("span", { class: "value ws-location mono", text: task.workspace_root, title: task.workspace_root })));
   }
-  return rows.length ? el("div", { class: "card card-flush card-raised task-delivery-card" }, rows) : null;
+  return rows.length ? buildFoldingCard(task, drain, rows) : null;
+}
+
+// At 760px and below the card folds into one summary row (CSS hides it above).
+// Whether it is open is the reader's choice for the browser session, held here
+// because a refresh or the next task draws new nodes.
+const DELIVERY_OPEN_KEY = "orbit.dashboard.taskDeliveryOpen";
+let deliveryOpen = null;
+
+function isDeliveryOpen() {
+  if (deliveryOpen === null) {
+    try {
+      deliveryOpen = window.sessionStorage.getItem(DELIVERY_OPEN_KEY) === "1";
+    } catch (_) {
+      deliveryOpen = false;
+    }
+  }
+  return deliveryOpen;
+}
+
+function setDeliveryOpen(open) {
+  deliveryOpen = open;
+  try {
+    window.sessionStorage.setItem(DELIVERY_OPEN_KEY, open ? "1" : "0");
+  } catch (_) {
+    /* the choice still holds for this page */
+  }
+}
+
+// An open editor or an error holds the card open: folding would hide it.
+const DELIVERY_HOLDS_OPEN = ".field-editor-input, .action-error, .mutation-feedback.error";
+
+function buildFoldingCard(task, drain, rows) {
+  const toggle = el("button", {
+    class: "task-delivery-toggle",
+    type: "button",
+    "aria-description": "Show or hide the task's delivery details",
+  });
+  const summary = el("div", { class: "task-delivery-summary" }, [
+    toggle,
+    el("span", { class: "task-delivery-chevron", "aria-hidden": "true" }),
+  ]);
+  const card = el("div", { class: "card card-flush card-raised task-delivery-card foldable" }, [summary, ...rows]);
+  paintDeliverySummary(summary, task, drain);
+  const sync = () => {
+    const held = Boolean(card.querySelector(DELIVERY_HOLDS_OPEN));
+    const open = held || isDeliveryOpen();
+    card.dataset.open = String(open);
+    toggle.setAttribute("aria-expanded", String(open));
+    if (held) toggle.setAttribute("aria-disabled", "true");
+    else toggle.removeAttribute("aria-disabled");
+  };
+  // The whole row toggles, apart from the link in it. Enter and Space reach
+  // this as the button's click.
+  summary.addEventListener("click", (event) => {
+    if (event.target.closest("a") || card.querySelector(DELIVERY_HOLDS_OPEN)) return;
+    setDeliveryOpen(card.dataset.open !== "true");
+    sync();
+  });
+  sync();
+  new MutationObserver(sync).observe(card, { childList: true, subtree: true });
+  return card;
+}
+
+// The closed row: the readiness state, a set schedule's time and, as a link of
+// its own, the pull request or else the run.
+function paintDeliverySummary(summary, task, drain) {
+  const readiness = taskReadiness.readinessSummary(taskReadiness.readinessOf(task), drain);
+  const state = el("span", { class: "task-delivery-state" });
+  if (readiness) {
+    const dot = el("span", { class: "ready-dot", "aria-hidden": "true" });
+    dot.dataset.pool = readiness.pool;
+    state.append(dot, el("span", { text: readiness.words.join(" · ") }));
+  }
+  if (task.not_before) {
+    state.appendChild(el("span", { class: "task-delivery-when" }, [
+      el("span", { class: "visually-hidden", text: "Scheduled " }),
+      absTimeNode(task.not_before),
+    ]));
+  }
+  // A task with neither still needs words to open the card by.
+  if (!state.childNodes.length) state.appendChild(el("span", { text: "Details" }));
+  const toggle = summary.querySelector(".task-delivery-toggle");
+  if (!toggle.firstChild || !toggle.firstChild.isEqualNode(state)) toggle.replaceChildren(state);
+
+  const link = buildDeliverySummaryLink(task);
+  const current = summary.querySelector(".task-delivery-summary-link");
+  if (current && link && current.isEqualNode(link)) return;
+  if (current) current.remove();
+  if (link) summary.insertBefore(link, summary.querySelector(".task-delivery-chevron"));
+}
+
+function buildDeliverySummaryLink(task) {
+  const pullRequest = pullRequestLink(task);
+  if (pullRequest || task.pr_number) {
+    const number = pullRequest ? pullRequest.number : String(task.pr_number);
+    const link = el(pullRequest ? "a" : "span", { class: "task-delivery-summary-link" }, [
+      el("span", { class: "mono", text: number ? `#${number}` : "Pull request" }),
+      task.pr_status ? el("span", { class: "fact-note", text: ` · ${task.pr_status}` }) : null,
+    ]);
+    if (pullRequest) {
+      link.href = pullRequest.url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+    }
+    return link;
+  }
+  if (task.job_run_id == null || task.job_run_id === "") return null;
+  const runId = String(task.job_run_id);
+  const navigable = task.job_run_navigable !== false;
+  const link = el(navigable ? "a" : "span", { class: "task-delivery-summary-link mono", text: runId });
+  if (navigable) link.href = taskRunHref(task, runId);
+  return link;
+}
+
+// A detail kept for an open draft, or repainted for a late drain read, keeps
+// its card, so the summary row follows the record in place.
+export function refreshDeliverySummary(wrap, task, drain) {
+  const summary = wrap.querySelector(".task-delivery-summary");
+  if (summary) paintDeliverySummary(summary, task, drain);
 }
 // Where the task may run, as a word or two: "any", or the operating systems
 // (macOS, Linux). The full sentence — which crew or tags decided it — is the

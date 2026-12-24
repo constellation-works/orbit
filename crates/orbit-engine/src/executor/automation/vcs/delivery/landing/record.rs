@@ -38,7 +38,7 @@ pub(super) fn record<H: ReviewGate + ?Sized>(
     })?;
     match step {
         HandoffLandingStep::PublishIntent { .. } => {
-            context.wrote.set(true);
+            context.record_unknown_write();
             context.intent_open.set(true);
         }
         HandoffLandingStep::ResolveIntent { .. } => context.intent_open.set(false),
@@ -298,10 +298,11 @@ pub(super) fn record_stop<H: ReviewGate + ?Sized>(
 /// accepted candidate's diff or its task, record the same
 /// `completion_held` hold `pr_complete` records and stop the attempt
 /// before anything merges or lands, leaving the task in review for a
-/// person to approve. Returns the error the run fails with when held,
-/// `None` when the landing may proceed. Callers that first observe the
-/// candidate already merged or contained settle that fact instead and
-/// never reach this gate: a merge that already happened cannot be held.
+/// person. Returns the typed [`DeliveryRefusal::CompletionHeld`]
+/// error that holds the run, or `None` when the landing may proceed.
+/// Callers that first observe the candidate already merged or contained
+/// settle that fact instead and never reach this gate: a merge that
+/// already happened cannot be held.
 pub(super) fn completion_hold_stop<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
     host: &H,
     context: &LandingPass,
@@ -323,10 +324,18 @@ pub(super) fn completion_hold_stop<H: RunLifecycle + ReviewGate + HostEnvironmen
     record_landing_completion_hold(host, &context.handoff_id, &context.task_id, &hold)?;
     let reason = format!(
         "{}; the owner's landing stopped before merging anything, so the candidate \
-         stays in review for a person to approve",
+         stays in review for a person",
         hold.summary()
     );
-    Ok(Some(stop(host, context, &reason)?))
+    let stopped = stop(host, context, &reason)?;
+    Ok(Some(match stopped {
+        OrbitError::Execution(message) => OrbitError::DeliveryRefused {
+            cause: None,
+            refusal: DeliveryRefusal::CompletionHeld,
+            message,
+        },
+        other => other,
+    }))
 }
 
 /// Whether the provider reports the pull request's branch as behind its base,

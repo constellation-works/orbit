@@ -113,7 +113,7 @@ fn sources(routines: &Value) -> Vec<String> {
 fn ps_keeps_readable_authority_when_global_root_is_invalid() {
     use orbit_common::fs::generation::{Access, GenerationGuard, Participant, ParticipantRole};
 
-    let temp = tempdir().expect("tempdir");
+    let temp = tempfile::tempdir_in(test_env::canonical_temp_dir()).expect("tempdir");
     let home = temp.path().join("home");
     fs::create_dir(&home).expect("create home");
     let global = home.join(".orbit");

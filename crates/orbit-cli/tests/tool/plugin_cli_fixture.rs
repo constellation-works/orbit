@@ -373,6 +373,40 @@ pub(super) fn write_wide_row_plugin(source: &Path) {
     .expect("write manifest");
 }
 
+/// A plugin covering parameters without descriptions, a flag name wider than
+/// the 100-column row cap, and enum parameters whose natural value headings
+/// overflow the line. Written into the source's `.orbit-plugin/`.
+pub(super) fn write_row_bounds_plugin(source: &Path) {
+    let root = write_shell_backend(
+        source,
+        "#!/bin/sh\nprintf '{\"ok\":true,\"output\":{}}\\n'\n",
+    );
+    let environments = "[development, integration, staging, production, disaster-recovery]";
+    let strategies = "[canary, blue, green, rolling, immediate]";
+    std::fs::write(
+        root.join("plugin.yaml"),
+        format!(
+            "schemaVersion: 2\nkind: Plugin\nmetadata:\n  name: rowbounds\n  version: 0.1.0\n  \
+             description: Option row bounds fixture.\nspec:\n  backend:\n    type: exec\n    \
+             command: bin/backend.sh\n  tools:\n    - name: deploy\n      \
+             description: Deploy a release.\n      execution_kind: read_only\n      \
+             mcp_scope: workspace\n      input_schema:\n        type: object\n        \
+             properties:\n          \
+             target: {{ type: string }}\n          \
+             force_apply: {{ type: boolean }}\n          \
+             retries: {{ type: integer, description: \"   \" }}\n          \
+             channel: {{ type: string, enum: [alpha, beta] }}\n          \
+             very_long_plugin_flag_name_that_alone_fills_an_entire_one_hundred_column_help_row_all_by_itself_0123456789: {{ type: string, description: \"Flag whose full name alone exceeds the line cap.\" }}\n          \
+             very_long_undescribed_flag_name_that_alone_fills_an_entire_one_hundred_column_help_row_by_itself_0123456789: {{ type: boolean }}\n          \
+             deployment_target_environment_profile_name_for_production_rollout: {{ type: string, enum: {environments}, description: \"Environment profile whose natural value heading overflows the row.\" }}\n          \
+             fallback_profile: {{ type: string, enum: {environments}, description: \"Fallback environment sharing the shortened value heading.\" }}\n          \
+             very_long_second_enum_flag_name_that_alone_fills_an_entire_one_hundred_column_help_row_with_values_0123456789: {{ type: string, enum: {strategies} }}\n      \
+             cli:\n        positional: [target]\n"
+        ),
+    )
+    .expect("write manifest");
+}
+
 /// A one-tool plugin written into the source's `.orbit-plugin/`.
 pub(super) fn write_status_plugin(source: &Path, namespace: &str, extra_spec: &str) {
     let root = write_shell_backend(

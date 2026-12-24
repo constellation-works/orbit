@@ -287,6 +287,23 @@ impl_test_host! {
 
 impl_test_host! {
     impl HostEnvironment for RecoveryHost<'_> {
+        /// The runtime's environment with a synthetic worker credential, without
+        /// which Orbit refuses to start `claude` on macOS.
+        fn agent_subprocess_environment(
+            &self,
+            required_env_vars: &[&str],
+        ) -> Vec<(String, String)> {
+            let mut environment = orbit_engine::HostEnvironment::agent_subprocess_environment(
+                &orbit_core::test_support::EngineHost::new(self.runtime),
+                required_env_vars,
+            );
+            environment.push((
+                "CLAUDE_CODE_OAUTH_TOKEN".to_string(),
+                "fixture-claude-worker-token".to_string(),
+            ));
+            environment
+        }
+
         fn validation_subprocess_environment(&self) -> orbit_exec::ValidationEnvironment {
             let mut environment = self.runtime.base().validation_environment();
             if self.change_validation_env && self.validation_env_marker.exists() {
@@ -461,7 +478,7 @@ impl_test_host! {
 }
 
 fn fixture_with_workspace_config(workspace_config_toml: &str) -> Fixture {
-    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let root = TempDir::new_in(crate::fixture_root::bulk_root()).unwrap();
     let global = root.path().join("global");
     let repo = root.path().join("repo");
     std::fs::create_dir_all(&global).unwrap();

@@ -1261,9 +1261,6 @@ fn an_over_limit_worktree_listing_refuses_branch_adoption_without_renaming() {
     isolated(
         "an_over_limit_worktree_listing_refuses_branch_adoption_without_renaming",
         |sandbox| {
-            use std::ffi::OsStr;
-            use std::os::unix::ffi::OsStrExt;
-
             let fx = Fixture::new(sandbox);
             let listing = crate::git_test_support::command()
                 .args(["worktree", "list", "--porcelain", "-z"])
@@ -1306,7 +1303,10 @@ fn an_over_limit_worktree_listing_refuses_branch_adoption_without_renaming() {
             }
 
             let fx_ok = Fixture::new(sandbox);
-            let non_utf8_earlier = fx_ok._root.path().join(OsStr::from_bytes(b"earlier-\xff"));
+            let non_utf8_earlier = fx_ok
+                ._root
+                .path()
+                .join(crate::git_fixture::raw_name("earlier-"));
             let move_output = crate::git_test_support::command()
                 .arg("worktree")
                 .arg("move")
@@ -1327,7 +1327,7 @@ fn an_over_limit_worktree_listing_refuses_branch_adoption_without_renaming() {
                 .unwrap();
             assert!(listing.status.success());
             assert!(
-                listing.stdout.windows(1).any(|b| b == [0xff]),
+                !crate::git_fixture::RAW_NAMES || listing.stdout.contains(&0xff),
                 "fixture listing must contain raw non-UTF-8 bytes"
             );
 

@@ -850,9 +850,6 @@ fn over_limit_holder_listing_is_inconclusive() {
 /// worktree on a non-UTF-8 branch does not disturb the lookup.
 #[cfg(unix)]
 fn modern_git_holder_with_exact_path_and_non_utf8_branch_is_found() {
-    use std::ffi::OsStr;
-    use std::os::unix::ffi::OsStrExt;
-
     let (fixture, host) = Fixture::hosted();
     let owner = head(&fixture.repo);
     git(&fixture.repo, &["switch", "-c", "other"]);
@@ -860,10 +857,10 @@ fn modern_git_holder_with_exact_path_and_non_utf8_branch_is_found() {
     git(&fixture.repo, &["worktree", "add", path_str(&linked), BASE]);
     let linked = canonical(&linked);
 
-    let side_branch = OsStr::from_bytes(b"side-\xff");
+    let side_branch = crate::git_fixture::raw_name("side-");
     let branch = crate::git_test_support::command()
         .arg("branch")
-        .arg(side_branch)
+        .arg(&side_branch)
         .arg("HEAD")
         .current_dir(&fixture.repo)
         .output()
@@ -878,7 +875,7 @@ fn modern_git_holder_with_exact_path_and_non_utf8_branch_is_found() {
         .arg("worktree")
         .arg("add")
         .arg(&side)
-        .arg(side_branch)
+        .arg(&side_branch)
         .current_dir(&fixture.repo)
         .output()
         .unwrap();
@@ -894,7 +891,7 @@ fn modern_git_holder_with_exact_path_and_non_utf8_branch_is_found() {
         .unwrap();
     assert!(listing.status.success());
     assert!(
-        listing.stdout.windows(1).any(|b| b == [0xff]),
+        !crate::git_fixture::RAW_NAMES || listing.stdout.contains(&0xff),
         "fixture listing must contain raw non-UTF-8 branch bytes"
     );
 

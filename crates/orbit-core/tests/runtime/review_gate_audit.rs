@@ -27,6 +27,7 @@ use tempfile::TempDir;
 pub(super) struct Fixture {
     // Declared before `_root` so any owned substitute workers are released and
     // reaped before `TempDir` removes the fixture root.
+    #[cfg(target_os = "linux")]
     workers: Option<crate::worker_fixture::FixtureWorkers>,
     pub(super) _root: Arc<TempDir>,
     pub(super) runtime: Run,
@@ -158,7 +159,7 @@ impl Fixture {
         let workspace_review = review_setting
             .map(str::to_string)
             .unwrap_or_else(|| switch.to_string());
-        let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+        let root = TempDir::new_in(crate::fixture_root::bulk_root()).unwrap();
         let global = root.path().join("global");
         let repo = root.path().join("repo");
         let workspace = repo.join(".orbit");
@@ -308,6 +309,7 @@ impl Fixture {
             "base": "main", "base_sync": "local", "mode": "pr",
         });
         Self {
+            #[cfg(target_os = "linux")]
             workers: None,
             _root: Arc::new(root),
             runtime,
@@ -320,6 +322,7 @@ impl Fixture {
     /// Own every substitute pipeline worker spawned for this fixture so
     /// teardown releases, reaps and observer-settles them before `_root` is
     /// removed, on success and on assertion unwind.
+    #[cfg(target_os = "linux")]
     pub(super) fn own_substitute_workers(&mut self, marker: &std::path::Path) {
         let mut owned = crate::worker_fixture::install_owned_workers(
             marker,

@@ -67,8 +67,10 @@ impl CheckRecovery {
 /// What the landing does next about its failed checks.
 pub(in crate::executor::automation::vcs) enum CheckRecoveryStep {
     /// The failed jobs were rerun or the branch updated; read the pull
-    /// request again.
-    Acted,
+    /// request again. `answered` is `true` when the provider answered the
+    /// write request and `false` when the request failed with an unknown
+    /// outcome.
+    Acted { answered: bool },
     /// Every failed job was already acted on; keep waiting.
     Wait,
     /// A base-suspect failure waits without authorizing candidate recovery.

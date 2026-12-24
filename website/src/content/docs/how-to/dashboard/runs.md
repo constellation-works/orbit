@@ -182,8 +182,15 @@ runs cover every task in flight. It shows `M runs in flight` from the run total
 the server reports for the query, and `in-flight runs truncated` when no total
 is reported. **All** and **Failed** show the number of runs listed instead.
 
-Click a run for its steps, events, and child runs. A failed, timed-out, or
-interrupted run opens on the step it stopped at and the error it recorded.
+Above 600px, click a run for its steps, events, and child runs. At 600px and
+below, each task (or standalone run) starts as a closed entry; tap it to open
+it in place for its task link (when present) and each run's job link, state,
+copyable run ID, age, duration, and **Cancel** button (for `pending` or
+`running` runs), then follow a run's job link for its steps, events, and child
+runs. On a phone, closed entries withhold **Cancel**, and failed entries keep **Resume** visible without opening; in a multi-run
+group, each failed run inside the opened entry also has its own **Resume**
+button. A failed, timed-out, or interrupted run opens on the step it stopped at
+and the error it recorded.
 
 | Action | Available for | Effect |
 |---|---|---|
@@ -217,15 +224,19 @@ Tasks with multiple in-flight runs are grouped.
   appears once as a plain row when none of its tasks has a group.
 - A task group's header names its task and shows the most severe state among
   its runs (failed, timeout, interrupted, running, then pending).
-- Its expanded child rows always show the job, run ID, age, and duration.
-- A child shows its state only when that differs from the header's, and lists
-  only the tasks the header does not name, leaving the cell blank when none
-  remain.
-- So a child whose state matches the header's, such as a running child of a
-  running group, has a blank State cell.
-- Its Task cell is blank only when the run names no task besides the group's
-  task: two running children that name only that task show neither cell, while
-  a running child that also names task B keeps a link to B.
+- Above 600px, an expanded group's child rows always show the job, run ID, age,
+  and duration, and omit cells that repeat the header:
+  - A child shows its state only when that differs from the header's, so a
+    child whose state matches the header's (such as a running child of a
+    running group) has a blank State cell.
+  - A child lists only the tasks the header does not name, leaving its Task
+    cell blank only when the run names no task besides the group's task: two
+    running children that name only that task show neither cell, while a
+    running child that also names task B keeps a link to B.
+- At 600px and below, every run inside an opened entry always shows its state
+  alongside its job link, copyable run ID, age, and duration, and lists only
+  the tasks the entry header does not name (omitting the line when none
+  remain).
 - A child of a group of repeated failures of one job keeps its task links,
   because that header names no task.
 

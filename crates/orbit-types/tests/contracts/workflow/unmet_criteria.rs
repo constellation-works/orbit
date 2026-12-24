@@ -229,6 +229,18 @@ fn a_binary_id_is_matched_whole_before_the_test_path() {
             "other-orbit-web::http_api friction_writes::shared_reads",
             false,
         ),
+        // A different qualified binary ID after a space names another binary, even
+        // when the same test path sits under it.
+        (
+            NAMED_TEST,
+            "orbit-cli::cli friction_writes::shared_reads",
+            false,
+        ),
+        (
+            NAMED_TEST,
+            "orbit-web::other_api friction_writes::shared_reads",
+            false,
+        ),
         // A module segment that equals a binary name is not a binary ID.
         (
             "cli friction_writes::shared_reads",
@@ -283,6 +295,12 @@ fn a_plain_word_before_the_path_is_prose_unless_it_is_a_binary_id() {
             true,
         ),
         ("bar test_x", "Verify toolbar test_x passes", true),
+        // A word with an empty `::` segment is prose, not a qualified binary ID.
+        (
+            NAMED_TEST,
+            "Run tests:: friction_writes::shared_reads",
+            true,
+        ),
         // A binary ID with a separator or digit before the binary is another binary.
         (
             "store migration::roundtrip",

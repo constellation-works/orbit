@@ -59,7 +59,7 @@ fn exact_file_grants_do_not_open_parents_siblings_or_descendants() {
     let profile = spec
         .sandbox_profile(&orbit_common::Env::capture(), None)
         .expect("existing file capability");
-    assert!(profile.write.is_empty());
+    assert!(profile.write().is_empty());
     assert_eq!(profile.write_files.as_slice(), std::slice::from_ref(&file));
     assert_eq!(
         profile.macos_fs_rules().modify,
@@ -88,7 +88,7 @@ fn exact_file_grants_do_not_open_parents_siblings_or_descendants() {
             "{}",
             allowed.display()
         );
-        assert!(profile.write.is_empty());
+        assert!(profile.write().is_empty());
     }
     let mut protected = spec.clone();
     protected.permissions.fs.write_files =
@@ -355,7 +355,7 @@ fn a_workspace_agents_md_grant_writes_that_file_only_under_landlock() {
             std::slice::from_ref(&granted),
             "linked={linked}"
         );
-        assert!(profile.write.is_empty());
+        assert!(profile.write().is_empty());
         let script = "printf managed > AGENTS.md || exit 10; \
             for target in .git/config .git/new .orbit/config.toml README.md ../outside.md; do \
             if printf forbidden > \"$target\" 2>/dev/null; then echo \"$target\"; exit 11; fi; done";

@@ -5815,8 +5815,8 @@ fn a_failed_review_revalidation_rejects_and_preserves_both_commits(sandbox: &Pat
     };
     assert_eq!(
         orbit_types::workflow::review_fix_validation_failure_times(&[], &[legacy]),
-        vec![comment.at],
-        "historical multiline escalation still counts"
+        Vec::<chrono::DateTime<chrono::Utc>>::new(),
+        "comment-only escalation prose no longer counts without the typed history event"
     );
     assert_eq!(
         host.releases()

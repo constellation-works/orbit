@@ -156,7 +156,13 @@ keeps a permanent row at small and why that row is at the thumb's end of the scr
 
 ### Status pills
 
-One row at every width (R38, R39). When the full-size row stops fitting, measured from its
+> **Superseded at small (760px and below) by [ORB-41138]:** full-label status pills wrapped onto
+> two rows on narrow phones, so at 760px and below a single filter dropdown button replaces the
+> pills and **More** to keep the filter bar on one row (beside the workspace filter under All
+> workspaces). See [2_design.md](../2_design.md#4-live-status) for the shipped phone filter
+> dropdown.
+
+Original phase 1 spec: one row at every width (R38, R39). When the full-size row stops fitting, measured from its
 content, every status pill drops its label and keeps its dot and count. **More** keeps its
 label. A pill's dot uses the status colour that marks the same status on the board's group
 headers (R11), and the pill's full name stays in its accessible name and its title (R32).

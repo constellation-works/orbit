@@ -883,6 +883,42 @@ function buildPilotSkipped(task, entry) {
   return el("div", { class: "readiness-note readiness-pilot-skipped", text });
 }
 
+const count = (number, noun, plural = `${noun}s`) => `${number} ${number === 1 ? noun : plural}`;
+
+// Why a waiting entry waits, short enough for the closed metadata card.
+function shortWait(badge) {
+  if (badge.dependencies.length) return count(badge.dependencies.length, "dependency", "dependencies");
+  if (badge.holders.length === 1) return `held by ${badge.holders[0]}`;
+  if (badge.holders.length) return count(badge.holders.length, "lock holder");
+  if (badge.reason === "unmet_dependency") return "dependencies";
+  return badge.text.replace(/^waits on /, "");
+}
+
+// The Readiness card in one line: the state in words, the reason in short and
+// the dot's pool. Null when the card has no Readiness row. A task awaiting
+// approval says so in its status already, so its gaps are the reason instead.
+export function readinessSummary(readiness, drain) {
+  if (!readiness && !drain) return null;
+  if (readiness && readiness.preparing) return { pool: "other", words: ["Preparing"] };
+  const gaps = readiness ? readinessGaps(readiness).length : 0;
+  const gapWords = gaps ? [count(gaps, "gap")] : [];
+  const blocked = Boolean(readiness) && readiness.ready === false;
+  const entry = drain && drain.entry;
+  if (!entry) {
+    if (gaps) return { pool: blocked ? "locks" : "other", words: [blocked ? "Not ready" : "Advisory", ...gapWords] };
+    // Only a drain read can say the task is eligible; with none the state is unknown.
+    return { pool: "other", words: [drain && drain.pending ? "Checking readiness…" : "Readiness unknown"] };
+  }
+  const view = drainReadinessView(entry);
+  if (!view.badge) return { pool: view.pool, words: [view.poolLabel, ...gapWords] };
+  if (gaps && view.badge.reason === "not_backlog") {
+    return { pool: view.pool, words: [blocked ? "Not ready" : "Waiting", ...gapWords] };
+  }
+  // A scheduled wait is told by the time the card shows beside these words.
+  const cause = view.badge.reason === "scheduled" ? [] : [shortWait(view.badge)];
+  return { pool: view.pool, words: ["Waiting", ...cause, ...gapWords] };
+}
+
 // The detail's Readiness card: why the drain is or is not taking the task,
 // then each preparation gap with its severity and its fix. "Ready" is claimed
 // only for a task the drain reports eligible with nothing missing.
@@ -902,7 +938,11 @@ export function buildReadinessBlock(readiness, drain, workspace, task = null, co
   const waiver = buildReadinessWaiver(task, readiness, context);
   if (gaps.length === 0) {
     const eligible = drain && drain.entry && drain.entry.eligible === true;
-    wrap.appendChild(el("div", { class: "readiness-note", text: eligible ? "Ready: nothing is missing." : "No preparation gaps." }));
+    // The phone form leaves out a note that only says nothing is wrong.
+    wrap.appendChild(el("div", {
+      class: eligible ? "readiness-note" : "readiness-note readiness-no-gaps",
+      text: eligible ? "Ready: nothing is missing." : "No preparation gaps.",
+    }));
     if (waiver) wrap.appendChild(waiver);
     return wrap;
   }

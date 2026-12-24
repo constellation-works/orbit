@@ -22,6 +22,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use tempfile::TempDir;
 
 use crate::dispatch_admission::PressureProbe;
+use crate::fixture_root::bulk_root;
 use crate::fixture_template::TreeTemplate;
 
 /// Config a fixture adds: `workflow` lines inside `[workflow]`, and `crews`
@@ -30,49 +31,6 @@ use crate::fixture_template::TreeTemplate;
 struct ConfigExtra {
     workflow: &'static str,
     crews: &'static str,
-}
-
-/// Gives a terminal run the duration that finalization writes beside
-/// `finished_at`. A run saved with `finished_at` alone is repaired by the next
-/// history read, and that write changes its evidence digest under a binding
-/// already taken, so the scenario would test a state finalization does not write.
-pub(super) fn complete_terminal_timing(run: &mut JobRun) {
-    if !run.state.is_terminal() || run.duration_ms.is_some() {
-        return;
-    }
-    if let (Some(finished), Some(started)) = (run.finished_at, run.started_at) {
-        run.duration_ms = Some(
-            finished
-                .signed_duration_since(started)
-                .num_milliseconds()
-                .max(0) as u64,
-        );
-    }
-}
-
-pub(super) fn git(repo: &Path, args: &[&str]) -> String {
-    let output = crate::git_test_support::command()
-        .current_dir(repo)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "git {args:?}: {output:?}");
-    String::from_utf8(output.stdout).unwrap().trim().into()
-}
-
-/// Bulk-write temp parent spelled the way `std::fs::canonicalize` spells it.
-///
-/// `bulk_write_temp_dir` keeps the tmpfs but returns the path it was given.
-/// macOS `TMPDIR` is under `/var`, a symlink to `/private/var`. On Linux the
-/// same helper returns `/dev/shm` when the process temp is not a tmpfs, and
-/// `/dev/shm` is often a symlink to `/run/shm`. Receipt authentication stores
-/// the canonical checkout, then compares it again after the worktree is gone.
-/// Canonicalize fails on the missing directory and falls back to the spelling
-/// worktree setup recorded, so a symlinked parent refuses a receipt that names
-/// the same directory. Creating the root here makes those spellings agree.
-fn bulk_root() -> PathBuf {
-    let dir = orbit_common::test_env::bulk_write_temp_dir();
-    std::fs::canonicalize(&dir).unwrap_or(dir)
 }
 
 /// The published, rebased candidate every fixture starts from: a checkout
@@ -326,6 +284,9 @@ impl Fixture {
             crews: crews_extra,
         } = extra;
         let command = serde_json::to_string(command).unwrap();
+        // Receipt authentication compares the canonical checkout again after the
+        // worktree is gone, when only the recorded spelling is left, so the
+        // root must be spelled physically.
         let root = TempDir::new_in(bulk_root()).unwrap();
         let repo = root.path().join("repo");
         let global = root.path().join("global");
@@ -941,6 +902,34 @@ impl Fixture {
             }),
         );
     }
+}
+
+/// Gives a terminal run the duration that finalization writes beside
+/// `finished_at`. A run saved with `finished_at` alone is repaired by the next
+/// history read, and that write changes its evidence digest under a binding
+/// already taken, so the scenario would test a state finalization does not write.
+pub(super) fn complete_terminal_timing(run: &mut JobRun) {
+    if !run.state.is_terminal() || run.duration_ms.is_some() {
+        return;
+    }
+    if let (Some(finished), Some(started)) = (run.finished_at, run.started_at) {
+        run.duration_ms = Some(
+            finished
+                .signed_duration_since(started)
+                .num_milliseconds()
+                .max(0) as u64,
+        );
+    }
+}
+
+pub(super) fn git(repo: &Path, args: &[&str]) -> String {
+    let output = crate::git_test_support::command()
+        .current_dir(repo)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "git {args:?}: {output:?}");
+    String::from_utf8(output.stdout).unwrap().trim().into()
 }
 
 /// The commit `branch` names on the fixture's origin, read through its

@@ -44,6 +44,7 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
                 execution: &auto_fix.run_id,
                 candidate,
                 handoff_id: None,
+                on_branch_update: None,
             },
             status,
             self.budget.deadline_ms,

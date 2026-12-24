@@ -62,10 +62,20 @@ impl_test_host! {
     }
 }
 
-impl_test_host! { impl RuntimeHostRunSettings for AcceptedLanding {} }
+impl_test_host! {
+    impl RuntimeHostRunSettings for AcceptedLanding {
+        fn run_settings(&self) -> std::sync::Arc<orbit_engine::RunSettings> {
+            orbit_engine::RuntimeHostRunSettings::run_settings(&self.host)
+        }
+    }
+}
 
 impl_test_host! {
     impl RunLifecycle for AcceptedLanding {
+        fn get_task(&self, id: &str) -> Result<orbit_types::task::Task, OrbitError> {
+            RunLifecycle::get_task(&self.host, id)
+        }
+
         fn get_task_history(&self, id: &str) -> Result<Vec<TaskHistoryEntry>, OrbitError> {
             RunLifecycle::get_task_history(&self.host, id)
         }
@@ -110,6 +120,29 @@ impl_test_host! {
             }
             self.updates.lock().unwrap().push(update.clone());
             Ok(())
+        }
+
+        fn record_handoff_landing_completion_hold(
+            &self,
+            _handoff_id: &str,
+            history: &TaskHistoryEntry,
+            comment: &str,
+        ) -> Result<(), OrbitError> {
+            RunLifecycle::apply_task_automation_update(
+                &self.host,
+                &self.context.task_id,
+                TaskAutomationUpdate {
+                    append_comments: vec![TaskComment {
+                        actor: None,
+                        at: history.at,
+                        by: history.by.clone(),
+                        message: comment.to_string(),
+                        operation_id: None,
+                    }],
+                    append_history: vec![history.clone()],
+                    ..Default::default()
+                },
+            )
         }
     }
 }
@@ -251,4 +284,160 @@ pub(super) fn accepted_landing(fx: &Fixture, host: DeliveryHost) -> AcceptedLand
         updates: Mutex::default(),
         stop_errors: Mutex::default(),
     }
+}
+
+#[test]
+fn completion_hold_rule_holds_owner_landing_and_non_matching_rule_lands() {
+    use orbit_engine::HandoffLandingStep;
+    use orbit_types::workflow::{
+        COMPLETION_HELD_EVENT, CompletionHoldField, CompletionHoldRule, DeliveryRefusal,
+    };
+
+    isolated(
+        "accepted_landing::completion_hold_rule_holds_owner_landing_and_non_matching_rule_lands",
+        |sandbox| {
+            let run_land = |owner: &AcceptedLanding| {
+                execute_deterministic_action(
+                    owner,
+                    "handoff_land",
+                    &json!({}),
+                    &json!({
+                        "handoff_id": "accepted-fixture",
+                        "run_id": RUN_ID,
+                        "max_wait_seconds": 0,
+                    }),
+                    false,
+                    &HashMap::new(),
+                    None,
+                )
+            };
+
+            // Matching completion.hold rule: stop unmerged with completion_held history,
+            // comment, non-repairable Stop, task left in review, and a typed hold refusal.
+            in_fresh_row(sandbox, |row| {
+                let (fx, host) = setup(row, NEW);
+                fs::write(fx.forge.join("base-applied"), "current").unwrap();
+                host.set_completion_hold_rules(vec![CompletionHoldRule {
+                    name: Some("protected-feature".into()),
+                    paths: vec!["src/**".into()],
+                    complexity_at_least: None,
+                    types: Vec::new(),
+                    tags: Vec::new(),
+                }]);
+                let mut owner = accepted_landing(&fx, host);
+                owner.context.owner_distributed_completion_done = true;
+
+                let error = run_land(&owner).expect_err("matching completion.hold stops landing");
+                let OrbitError::DeliveryRefused {
+                    refusal, message, ..
+                } = &error
+                else {
+                    panic!(
+                        "completion-held owner landing must return DeliveryRefused, got: {error:?}"
+                    );
+                };
+                assert_eq!(*refusal, DeliveryRefusal::CompletionHeld);
+                assert_eq!(refusal.error_code(), "delivery_completion_held");
+                assert_eq!(
+                    HeldFailure::of(Some(refusal.error_code()), Some(message)),
+                    Some(HeldFailure::DeliveryRefused(
+                        DeliveryRefusal::CompletionHeld
+                    ))
+                );
+                assert!(
+                    message.contains("held for review")
+                        && message.contains("src/feature.txt")
+                        && message.contains("protected-feature"),
+                    "{message}"
+                );
+
+                assert_eq!(owner.host.status(TASK_ID), TaskStatus::Review);
+                let history = owner.host.history(TASK_ID);
+                let hold_entry = history
+                    .iter()
+                    .find(|entry| entry.event == COMPLETION_HELD_EVENT)
+                    .expect("completion_held history entry recorded");
+                let Some(TaskDecision::CompletionHeld(hold)) = &hold_entry.decision else {
+                    panic!("expected typed CompletionHeld decision: {hold_entry:?}");
+                };
+                assert_eq!(hold.rule, "protected-feature");
+                assert_eq!(hold.field, CompletionHoldField::Paths);
+                assert_eq!(hold.pattern, "src/**");
+                assert_eq!(hold.matched, "src/feature.txt");
+                assert_eq!(hold.run_id, RUN_ID);
+
+                let comments = owner.host.comments(TASK_ID);
+                assert_eq!(
+                    comments.len(),
+                    1,
+                    "one system comment recorded: {comments:?}"
+                );
+                assert!(
+                    comments[0].message.contains("held for review")
+                        && comments[0].message.contains(RUN_ID),
+                    "{}",
+                    comments[0].message
+                );
+
+                let updates = owner.updates.lock().unwrap();
+                assert_eq!(updates.len(), 1, "single stop update recorded: {updates:?}");
+                assert_eq!(
+                    updates[0].step,
+                    HandoffLandingStep::Stop { repairable: false }
+                );
+                assert!(
+                    updates[0].evidence.contains("held for review"),
+                    "{}",
+                    updates[0].evidence
+                );
+
+                assert!(!fx.forge.join("merged").exists(), "no merge happened");
+                let mutations = fs::read_to_string(fx.forge.join("mutations")).unwrap_or_default();
+                assert!(mutations.is_empty(), "no forge mutation sent: {mutations}");
+                let calls = fs::read_to_string(fx.forge.join("calls")).unwrap_or_default();
+                assert!(
+                    !calls.contains("pulls/42/merge"),
+                    "no merge request sent: {calls}"
+                );
+            });
+
+            // Non-matching rule on the same fixture lands as it does today.
+            in_fresh_row(sandbox, |row| {
+                let (fx, host) = setup(row, NEW);
+                fs::write(fx.forge.join("base-applied"), "current").unwrap();
+                host.set_completion_hold_rules(vec![CompletionHoldRule {
+                    name: Some("docs-only".into()),
+                    paths: vec!["docs/**".into()],
+                    complexity_at_least: None,
+                    types: Vec::new(),
+                    tags: Vec::new(),
+                }]);
+                let mut owner = accepted_landing(&fx, host);
+                owner.context.owner_distributed_completion_done = true;
+
+                let landed = run_land(&owner)
+                    .unwrap_or_else(|error| panic!("non-matching rule should land: {error}"));
+                assert_eq!(landed["phase"], "landed");
+                assert!(fx.forge.join("merged").exists(), "PR merged");
+                assert!(
+                    owner
+                        .host
+                        .history(TASK_ID)
+                        .iter()
+                        .all(|entry| entry.event != COMPLETION_HELD_EVENT),
+                    "no completion_held history recorded"
+                );
+                assert!(owner.host.comments(TASK_ID).is_empty(), "no hold comment");
+                assert!(
+                    owner
+                        .updates
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .any(|update| update.step == HandoffLandingStep::Complete),
+                    "landing completed"
+                );
+            });
+        },
+    );
 }

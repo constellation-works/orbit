@@ -34,6 +34,7 @@ pub(super) enum StatusAuthority {
 #[derive(Default)]
 pub(super) struct TaskUpdateContext {
     pub(super) status_note: Option<String>,
+    pub(super) status_decision: Option<orbit_types::task::TaskDecision>,
     pub(super) actor_override: Option<String>,
     pub(super) agent: Option<String>,
     pub(super) model: Option<String>,
@@ -410,6 +411,7 @@ pub fn update_task_from_activity(
         execution_summary,
         comment,
         note,
+        status_decision,
         agent,
         model,
         calling_run_id,
@@ -425,6 +427,7 @@ pub fn update_task_from_activity(
         },
         TaskUpdateContext {
             status_note: note,
+            status_decision,
             actor_override: Some(SYSTEM_ACTOR_LABEL.to_string()),
             agent,
             model,

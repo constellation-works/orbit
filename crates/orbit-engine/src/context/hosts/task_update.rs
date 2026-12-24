@@ -46,6 +46,9 @@ pub struct TaskActivityUpdate {
     pub execution_summary: Option<String>,
     pub comment: Option<String>,
     pub note: Option<String>,
+    /// Typed decision recorded on the status transition event, such as
+    /// [`TaskDecision::PullRequestDelivered`] on pull-request completion.
+    pub status_decision: Option<TaskDecision>,
     pub agent: Option<String>,
     pub model: Option<String>,
     /// Trusted completion activity's owning run, exempted while that run
