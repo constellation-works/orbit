@@ -226,11 +226,12 @@ pub(crate) fn run(env: orbit_common::Env) {
         // stderr through `finish_command`, so a JSON error stays one object.
         let audit_failure = if audit_without_runtime
             && let Some(meta) = &audit_meta
-            && let Ok(global_root) = resolved.global_root()
+            && let Ok(global_root) =
+                runtime_free_audit_root(&env, root_override.as_deref(), &resolved)
         {
             orbit_core::app::record_runtime_free_audit(
                 &env,
-                global_root,
+                &global_root,
                 meta,
                 result.as_ref().err(),
             )
@@ -374,6 +375,23 @@ fn dispatch_command(
 /// Whether the command returned a result that exits 0.
 fn succeeded(result: &command::CommandOut) -> bool {
     result.as_ref().is_ok_and(|output| output.exit_code() == 0)
+}
+
+/// The root a runtime-free audit row is written under. With `--root` that is
+/// the store the command changed, resolved as the command resolves it; without
+/// `--root` it stays the host-global root it has always been.
+fn runtime_free_audit_root(
+    env: &orbit_common::Env,
+    root_override: Option<&std::path::Path>,
+    resolved: &Resolved,
+) -> Result<std::path::PathBuf, orbit_common::OrbitError> {
+    if root_override.is_none() {
+        return resolved.global_root().map(std::path::Path::to_path_buf);
+    }
+    let cwd =
+        std::env::current_dir().map_err(|error| orbit_common::OrbitError::Io(error.to_string()))?;
+    RegisteredRuntimeFactory::resolve_roots_for_cwd(env, &cwd, root_override)
+        .map(|roots| roots.global_root)
 }
 
 fn pin_generation(
