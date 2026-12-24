@@ -830,7 +830,7 @@ fn names_test(text: &str, identity: &str) -> bool {
         let starts = if let Some(prefix) = before.strip_suffix("::") {
             ends_with_binary_id(prefix, binary)
         } else if let Some(prefix) = before.strip_suffix(' ') {
-            if is_qualified_binary_id(trailing_binary_word(prefix)) {
+            if is_qualified_binary_id(trailing_binary_word(prefix), binary) {
                 // A qualified binary ID before the space is `binary` or another one.
                 ends_with_binary_id(prefix, binary)
             } else if prefix.ends_with(binary) {
@@ -873,10 +873,20 @@ fn trailing_binary_word(text: &str) -> &str {
     &text[text.trim_end_matches(is_binary_id_char).len()..]
 }
 
-/// Whether `word` is a qualified binary ID: `::`-separated segments, such as
-/// `orbit-cli::cli`. A word with an empty segment, such as `tests::`, is prose.
-fn is_qualified_binary_id(word: &str) -> bool {
-    word.contains("::") && word.split("::").all(|segment| !segment.is_empty())
+/// Whether `word`, written before a test path, is a qualified binary ID and not
+/// an earlier test path or prose. It is one `package::target` pair, such as
+/// `orbit-cli::cli`, that holds a `-` or `/`, which no Rust path can, or names a
+/// target of `binary`'s own package.
+fn is_qualified_binary_id(word: &str, binary: &str) -> bool {
+    let own_package = binary
+        .split_once("::")
+        .map_or(binary, |(package, _)| package);
+    word.split_once("::").is_some_and(|(package, target)| {
+        !package.is_empty()
+            && !target.is_empty()
+            && !target.contains("::")
+            && (word.contains(['-', '/']) || package == own_package)
+    })
 }
 
 /// The note of an [`UNMET_CRITERIA_HELD_EVENT`]: the hold's `reason` and the
