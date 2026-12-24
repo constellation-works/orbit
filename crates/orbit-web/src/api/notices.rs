@@ -19,11 +19,12 @@ use orbit_types::record::{EffectiveStatus, Notice, NoticeKind};
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use super::{bad_request, blocking};
-use crate::state::DashboardState;
+use crate::api::workspaces::entry_is_owned;
+use crate::state::{DashboardState, Pinned};
 
 /// `?workspace=<id|all>` selects the shown workspaces.
 #[derive(Debug, Default, Deserialize)]
@@ -62,9 +63,47 @@ pub(super) struct NoticeCloseBody {
     reason: Option<String>,
 }
 
+/// Pinned lookup from a notice's stored `linked_task.workspace_id` (a store
+/// partition ID, or an already-logical workspace ID) to the dashboard's active,
+/// owned workspace selector (`WsEntry.id`).
+struct NoticeWorkspaceIds {
+    by_partition: HashMap<String, String>,
+    active_ids: HashSet<String>,
+}
+
+impl NoticeWorkspaceIds {
+    fn from_pinned(pinned: &Pinned) -> Self {
+        let mut by_partition = HashMap::new();
+        let mut active_ids = HashSet::new();
+        for entry in pinned.entries() {
+            if !entry.active || !entry_is_owned(entry) {
+                continue;
+            }
+            active_ids.insert(entry.id.clone());
+            if let Some(binding) = entry.binding.as_ref() {
+                by_partition
+                    .entry(binding.task_partition_id.clone())
+                    .or_insert_with(|| entry.id.clone());
+            }
+        }
+        Self {
+            by_partition,
+            active_ids,
+        }
+    }
+
+    fn resolve(&self, raw: &str) -> Option<&str> {
+        self.by_partition
+            .get(raw)
+            .map(String::as_str)
+            .or_else(|| self.active_ids.get(raw).map(String::as_str))
+    }
+}
+
 struct ResolvedNoticeWorkspaces {
     cores: Vec<Arc<Core>>,
     degraded: Vec<String>,
+    workspaces: NoticeWorkspaceIds,
 }
 
 fn ended_at(notice: &Notice) -> Option<DateTime<Utc>> {
@@ -110,10 +149,25 @@ fn ended_label(notice: &Notice) -> Option<String> {
     }
 }
 
-fn notice_json(notice: &Notice) -> Value {
+fn notice_json(notice: &Notice, workspaces: &NoticeWorkspaceIds) -> Value {
     let mut value = serde_json::to_value(notice)
         .unwrap_or_else(|_| json!({"id": notice.id, "title": notice.title}));
     if let Some(object) = value.as_object_mut() {
+        if let Some(linked) = object.get_mut("linked_task").and_then(Value::as_object_mut) {
+            match linked
+                .get("workspace_id")
+                .and_then(Value::as_str)
+                .and_then(|raw| workspaces.resolve(raw))
+                .map(str::to_string)
+            {
+                Some(workspace_id) => {
+                    linked.insert("workspace_id".into(), json!(workspace_id));
+                }
+                None => {
+                    linked.remove("workspace_id");
+                }
+            }
+        }
         object.insert("ended_label".into(), json!(ended_label(notice)));
         object.insert("ended_at".into(), json!(ended_at(notice)));
     }
@@ -125,6 +179,7 @@ fn notice_cores(
     workspace: Option<&str>,
 ) -> Result<ResolvedNoticeWorkspaces, Box<Response>> {
     let pinned = state.pin();
+    let workspaces = NoticeWorkspaceIds::from_pinned(&pinned);
     match workspace {
         Some("all") => {
             let mut cores = Vec::new();
@@ -144,7 +199,11 @@ fn notice_cores(
                     }
                 }
             }
-            Ok(ResolvedNoticeWorkspaces { cores, degraded })
+            Ok(ResolvedNoticeWorkspaces {
+                cores,
+                degraded,
+                workspaces,
+            })
         }
         other => {
             let id = match other.filter(|value| !value.is_empty()) {
@@ -165,6 +224,7 @@ fn notice_cores(
             Ok(ResolvedNoticeWorkspaces {
                 cores: vec![core],
                 degraded: Vec::new(),
+                workspaces,
             })
         }
     }
@@ -173,17 +233,18 @@ fn notice_cores(
 fn notice_core(
     state: &DashboardState,
     workspace: Option<&str>,
-) -> Result<Arc<Core>, Box<Response>> {
+) -> Result<(Arc<Core>, NoticeWorkspaceIds), Box<Response>> {
     if workspace == Some("all") {
         return Err(Box::new(bad_request(
             "select one workspace to write a notice".to_string(),
         )));
     }
     let mut resolved = notice_cores(state, workspace)?;
-    resolved
+    let core = resolved
         .cores
         .pop()
-        .ok_or_else(|| Box::new(bad_request("no workspace selected".to_string())))
+        .ok_or_else(|| Box::new(bad_request("no workspace selected".to_string())))?;
+    Ok((core, resolved.workspaces))
 }
 
 fn operator_caller(state: &DashboardState) -> Result<NoticeCaller, Box<Response>> {
@@ -238,6 +299,7 @@ pub(super) async fn list_notices(
     let ResolvedNoticeWorkspaces {
         cores,
         mut degraded,
+        workspaces,
     } = match resolved {
         Ok(resolved) => resolved,
         Err(response) => return *response,
@@ -309,11 +371,19 @@ pub(super) async fn list_notices(
                         NoticeKind::Warn | NoticeKind::Incident | NoticeKind::Maintenance
                     )
                 })
-                .map(|notice| notice_json(notice))
+                .map(|notice| notice_json(notice, &workspaces))
+                .collect();
+            let open_json: Vec<Value> = open
+                .iter()
+                .map(|notice| notice_json(notice, &workspaces))
+                .collect();
+            let recent_json: Vec<Value> = recent
+                .iter()
+                .map(|notice| notice_json(notice, &workspaces))
                 .collect();
             Json(json!({
-                "open": open.iter().map(|notice| notice_json(notice)).collect::<Vec<_>>(),
-                "recent": recent.iter().map(|notice| notice_json(notice)).collect::<Vec<_>>(),
+                "open": open_json,
+                "recent": recent_json,
                 "banner": banner,
                 "can_write": can_write,
                 "degraded": degraded,
@@ -334,12 +404,12 @@ pub(super) async fn post_notice(
         Ok(caller) => caller,
         Err(response) => return *response,
     };
-    let core = match blocking("resolve notice workspace", move || {
+    let (core, workspaces) = match blocking("resolve notice workspace", move || {
         Ok::<_, orbit_common::OrbitError>(notice_core(&state, query.workspace.as_deref()))
     })
     .await
     {
-        Ok(Ok(core)) => core,
+        Ok(Ok(resolved)) => resolved,
         Ok(Err(response)) | Err(response) => return *response,
     };
     match blocking("post notice", move || {
@@ -365,7 +435,7 @@ pub(super) async fn post_notice(
     .await
     {
         Ok(result) => Json(json!({
-            "notice": notice_json(&result.notice),
+            "notice": notice_json(&result.notice, &workspaces),
             "outcome": result.outcome,
             "narrowed": result.narrowed,
         }))
@@ -385,12 +455,12 @@ pub(super) async fn close_notice(
         Ok(caller) => caller,
         Err(response) => return *response,
     };
-    let core = match blocking("resolve notice workspace", move || {
+    let (core, workspaces) = match blocking("resolve notice workspace", move || {
         Ok::<_, orbit_common::OrbitError>(notice_core(&state, query.workspace.as_deref()))
     })
     .await
     {
-        Ok(Ok(core)) => core,
+        Ok(Ok(resolved)) => resolved,
         Ok(Err(response)) | Err(response) => return *response,
     };
     let reason = body.reason.unwrap_or_default();
@@ -403,7 +473,7 @@ pub(super) async fn close_notice(
     .await
     {
         Ok(result) => Json(json!({
-            "notice": notice_json(&result.notice),
+            "notice": notice_json(&result.notice, &workspaces),
             "already_inactive": result.already_inactive,
         }))
         .into_response(),
