@@ -36,8 +36,8 @@ is a pull request, the exact head `H` and the base tip `T`.
 
 1. **Need.** If `H` already contains `T`, the hosted checks ran on the result. If every
    path that changed on the base since the merge base matches
-   `workflow.unlocked_context_paths`, the combination changes nothing that builds. Both
-   answer `not_needed` and name the reason.
+   `workflow.merged_result_skip_paths`, nothing that the build reads has moved. Both answer
+   `not_needed` and name the reason.
 2. **Tree.** `git merge-tree --write-tree T H` gives the tree a merge would land. A
    conflict is the existing landing conflict.
 3. **Build.** The tree is checked out in a worktree of its own and
@@ -52,6 +52,15 @@ is a pull request, the exact head `H` and the base tip `T`.
 | `failed` | The combination does not build and `T` alone does | No merge |
 | `base_red` | `T` alone does not build either, shown by a second build | The existing red-base hold; the pull request is not blamed |
 | `not_run` | No sandbox, no space, time over, host busy | No merge, and no statement about the change |
+
+`workflow.merged_result_skip_paths` is a list of its own and empty by default. It must name
+only files that no build reads. `workflow.unlocked_context_paths` does not fit: it says
+which files need no lock, and its default holds `mod.rs` and every TOML, the files two
+changes collide in most. Documents are not safe by their kind either: this repository
+compiles Markdown, YAML and JSON from `crates/*/assets` into the program, and a test
+compiles in a JSON file from `docs/design/plugins/fixtures`. For this repository the list
+would be `docs/**/*.md` and `website/**`, which no `include_str!`, `include_bytes!` or
+build script reads (searched on 2026-12-24). A guard keeps that true.
 
 An empty command list keeps today's behavior. Orbit ships no default, as with
 `workflow.post_sync_check_commands`: that check covers a branch Orbit has rebased, and this
@@ -89,6 +98,11 @@ one without a word.
   own, a macOS owner refuses the setting with that reason.
 
 The commands come from the configuration of the owner, never from the tree under check.
+
+**A receipt guards against accidents, not against a hostile tree.** Merged code can write
+into the build folder, and the folder stays for the next check. So the folder is thrown away
+after every check that failed or was broken off, and a change that is meant to deceive the
+check remains the business of the review.
 Nobody has run cargo in this sandbox yet: the first slice is also that proof.
 
 ## Orbit's own landing
@@ -127,7 +141,12 @@ host's build budget. While a landing waits or builds, it carries the typed waiti
 `sandbox_unavailable`), its place in the queue and the time it began. The task, the
 dashboard and `orbit attention` show it as waiting.
 
-After `workflow.merged_result_wait_limit` (default two hours) the item changes to one that
+An attempt that ends as `not_run`, for lack of space, a sandbox or time, goes back into the
+queue and keeps its first waiting time. It is tried again when the reason is gone, and at
+most three times.
+
+After `workflow.merged_result_wait_limit` (default two hours), or after the third `not_run`,
+the item changes to one that
 waits for the operator and says what stood in the way. It offers to wait on or to stop the
 landing. It does not offer to merge unchecked.
 
@@ -178,8 +197,13 @@ between four and twelve hours of building. Three things keep that bearable: one 
 folder per repository that stays warm, the shared build budget, and no build when only
 documents moved. A failed check costs a second build, of the base alone.
 
-If landings wait longer than they do today at the median, the next step is one check for
-several waiting landings together, not a second build at the same time.
+Slice 1 also counts, from the base's CI of the last four weeks, how many breaks the check
+would have caught.
+
+**When it goes off again.** If after 30 days the median landing takes more than five minutes
+longer than before and the check has stopped nothing, the setting is emptied. If it has
+stopped something and landings still wait too long, the next step is one check for several
+waiting landings together, not a second build at the same time.
 
 ## What it does not catch
 
@@ -227,4 +251,8 @@ security review and the operator's approval before it lands.
 - An agent and a managed run are refused `merge`; in App mode so is a pull request without a
   delivery.
 - A red base blames no pull request.
+- A base that moved only in a `mod.rs`, a `Cargo.toml` or an asset that is compiled in is
+  built, with the default list and with the one for this repository.
+- A failed check and one that was broken off leave no build folder behind.
+- A third `not_run` ends in the same question as the time limit.
 - With no commands configured, every landing route sends the same requests as before.
