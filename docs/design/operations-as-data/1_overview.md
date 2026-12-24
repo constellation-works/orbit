@@ -6,8 +6,8 @@ created_date: 2026-07-26
 updated_date: 2026-12-23
 last_validated: 2026-12-03
 status: Accepted
-stage: building
-next: "Audit friction warnings, then refuse unknown fields: ORB-31428"
+stage: shipped
+next: "—"
 feature: operations-as-data
 doc_role: overview
 type: design
@@ -15,7 +15,7 @@ summary: "One spec per operation drives the CLI, MCP and runtime adapters for fr
 tags: [operations-as-data, architecture, adr-0209]
 paths: ["crates/orbit-common/src/governance/operation/**", "crates/orbit-common/src/governance/drain.rs", "crates/orbit-common/src/governance/workspace_claim.rs", "crates/orbit-common/src/governance/friction/**", "crates/orbit-common/src/governance/auto_task/**", "crates/orbit-common/src/governance/codebase.rs", "crates/orbit-tools/src/builtin/orbit/operation.rs", "crates/orbit-tools/src/builtin/orbit/auto_task.rs", "crates/orbit-cli/src/command/operation/args.rs", "crates/orbit-cli/src/command/auto_task/**", "crates/orbit-cli/src/command/codebase.rs", "crates/orbit-common/src/governance/task/**", "crates/orbit-cli/src/command/task/operation.rs", "crates/orbit-common/src/governance/workflow.rs", "crates/orbit-tools/src/builtin/orbit/workflow.rs", "crates/orbit-core/src/adapter/tool_host/dispatch.rs", "crates/orbit-core/src/app/codebase/**", "crates/orbit-common/src/governance/search.rs", "crates/orbit-common/src/governance/agents.rs", "crates/orbit-cli/src/command/agents/**"]
 related_features: [operations-as-data, orbit-core]
-related_artifacts: [ORB-10358, ORB-15932, ORB-15933, ORB-15935, ORB-15936, ORB-15937, ORB-15938, ORB-15940, ORB-15941, ORB-15942, ORB-16787, ORB-16957, ORB-23582, ORB-21243, ORB-21248]
+related_artifacts: [ORB-10358, ORB-15932, ORB-15933, ORB-15935, ORB-15936, ORB-15937, ORB-15938, ORB-15940, ORB-15941, ORB-15942, ORB-16787, ORB-16957, ORB-23582, ORB-21243, ORB-21248, ORB-31428]
 ---
 
 # Operations as Data — Overview
@@ -57,10 +57,9 @@ touch-it-move-it ratchet, which migrated no noun in the eleven weeks it
 governed. [ORB-15932] built kernel v2's structure and ported friction onto it:
 read/write class and redaction are now declared in the spec. [ORB-15933]
 declared accepted aliases, retired fields and the "change something" rule, and
-validates friction input once at the tool entry, warning about unknown fields
-before a later step refuses them. The 30-day window ended on 2026-11-12, but
-refusal is not implemented: [ORB-15934] is archived and backlog task [ORB-31428]
-tracks the warning audit and refusal follow-up. [ORB-15935] added the switch, enum, object
+validates friction input once at the tool entry, first warning about unknown
+fields. After the 30-day window, [ORB-31428] audited those warnings and made
+friction refuse them. [ORB-15935] added the switch, enum, object
 and CLI-only parameter kinds, flag defaults and aliases, and moved every
 `orbit auto-task` verb onto the tool, including the six that were CLI-only. The
 work is tracked as
@@ -109,7 +108,8 @@ and again in the tool handler.
   [The spec holds cross-surface facts; single-surface facts are an exhaustive match in that surface](./4_decisions.md#the-spec-holds-cross-surface-facts-single-surface-facts-are-an-exhaustive-match-in-that-surface).
 - **Operation input** — the tool input after the spec has validated it once at
   the tool entry: aliases resolved, retired fields refused, types and required
-  fields checked, and unknown fields reported (refused in a later step).
+  fields checked, and unknown fields refused (or reported, on the few operations
+  still in warn mode).
 
 ## 3. At a Glance
 
@@ -161,6 +161,8 @@ and again in the tool handler.
   structure and ported friction onto it.
 - [ORB-15933] — phase 0b: input validation at the tool entry in warn mode, with
   declared aliases, retired fields and `at_least_one_of`.
+- [ORB-31428] — phase 0c: audited the friction unknown-field warnings and
+  switched friction to refusal.
 - [ORB-15935] — phase 1: migrated the auto-task noun, adding the switch, enum,
   object and CLI-only parameter kinds.
 - [ORB-15936] — phase 2: migrated the drain and workspace-claim tool-only nouns,

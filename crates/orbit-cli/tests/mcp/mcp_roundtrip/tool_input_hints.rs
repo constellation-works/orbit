@@ -794,6 +794,10 @@ fn mcp_unknown_fields_are_refused_with_suggestions_across_nouns() {
         ("orbit_resident_list", json!({"bogus_field": 1})),
         ("orbit_workspace_list", json!({"bogus_field": 1})),
         (
+            "orbit_friction",
+            json!({"action": "stats", "bogus_field": 1}),
+        ),
+        (
             "orbit_codebase",
             json!({"action": "analytics", "bogus_field": 1}),
         ),
@@ -823,23 +827,23 @@ fn mcp_unknown_fields_are_refused_with_suggestions_across_nouns() {
     assert_eq!(ws_typo["code"], "invalid_input", "{ws_typo}");
     assert_eq!(ws_typo["did_you_mean"], json!(["include"]), "{ws_typo}");
 
-    // `orbit_friction` stays in warn mode (ORB-31428), but surfaces a warning
-    // naming the public MCP tool and ignored field in the response itself.
-    let friction_stats = client.call_tool_ok(
-        "orbit_friction",
-        json!({"action": "stats", "bogus_field": 1}),
+    // `orbit_codebase` action `related` stays in warn mode, and surfaces a
+    // warning naming the public MCP tool and ignored field in the response.
+    let related = client.call_tool_ok(
+        "orbit_codebase",
+        json!({"action": "related", "path": "src/lib.rs", "bogus_field": 1}),
     );
-    let warnings = friction_stats["warnings"]
+    let warnings = related["warnings"]
         .as_array()
-        .expect("warn-mode friction result must carry warnings");
+        .expect("warn-mode result must carry warnings");
     assert!(
         warnings.iter().any(|warning| {
             warning.as_str().is_some_and(|text| {
-                text.contains("`orbit_friction` action `stats`")
+                text.contains("`orbit_codebase` action `related`")
                     && text.contains("`bogus_field`")
                     && dotted_tool_names(text).is_empty()
             })
         }),
-        "friction warn-mode result must name public MCP tool and ignored field: {friction_stats}"
+        "warn-mode result must name public MCP tool and ignored field: {related}"
     );
 }
