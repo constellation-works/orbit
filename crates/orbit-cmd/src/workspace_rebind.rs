@@ -465,10 +465,7 @@ fn record_checkout_rebind_audit(
         return Ok(());
     }
     let params = AuditEventInsertParams {
-        execution_id: decision.execution_id.clone(),
-        command: "workspace".into(),
         subcommand: Some("rebind".into()),
-        tool_name: None,
         target_type: Some("workspace".into()),
         target_id: Some(decision.workspace_id.clone()),
         role: decision.audit_role.clone(),
@@ -480,26 +477,8 @@ fn record_checkout_rebind_audit(
             serde_json::to_string(decision)
                 .map_err(|error| OrbitError::Store(error.to_string()))?,
         ),
-        stdout_truncated: None,
-        stderr_truncated: None,
-        error_message: None,
-        host: None,
-        pid: std::process::id(),
-        session_id: None,
         workspace_id: Some(decision.partition_id.clone()),
-        caller_machine_id: None,
-        caller_machine_name: None,
-        process_machine_id: None,
-        process_machine_name: None,
-        transport: None,
-        effective_capabilities: Default::default(),
-        origin_session_id: None,
-        mcp_call_id: None,
-        lease_id: None,
-        task_id: None,
-        job_run_id: None,
-        activity_id: None,
-        step_index: None,
+        ..AuditEventInsertParams::unattributed(decision.execution_id.clone(), "workspace")
     };
     orbit_store::Store::append_audit_event_at_path(
         &global_root.join("orbit.db"),

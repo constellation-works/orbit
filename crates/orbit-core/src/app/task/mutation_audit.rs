@@ -96,8 +96,6 @@ pub fn record_task_mutation_audit(rt: &Stored, event: TaskMutationAudit<'_>) {
         .and_then(|context| context.origin_session_id.clone())
         .or_else(|| caller.map(ToOwned::to_owned));
     let params = AuditEventInsertParams {
-        execution_id: audit_execution_id("task-mutation"),
-        command: TASK_MUTATION_AUDIT_COMMAND.to_string(),
         subcommand: Some(verb.to_string()),
         tool_name: Some(TASK_MUTATION_AUDIT_COMMAND.to_string()),
         target_type: Some("task".to_string()),
@@ -108,12 +106,8 @@ pub fn record_task_mutation_audit(rt: &Stored, event: TaskMutationAudit<'_>) {
         duration_ms: duration_ms.max(0),
         working_directory: rt.base().paths().repo_root.display().to_string(),
         arguments_json: serde_json::to_string(&payload).ok(),
-        stdout_truncated: None,
-        stderr_truncated: None,
         error_message: error_message.map(|message| redact_sensitive_env_text(&message)),
         host: rt.base().environment().hostname.clone(),
-        pid: std::process::id(),
-        session_id: None,
         workspace_id,
         caller_machine_id: session_context.and_then(|context| context.caller_machine_id.clone()),
         caller_machine_name: session_context
@@ -129,11 +123,14 @@ pub fn record_task_mutation_audit(rt: &Stored, event: TaskMutationAudit<'_>) {
             .unwrap_or_default(),
         origin_session_id,
         mcp_call_id: session_context.and_then(|context| context.mcp_call_id.clone()),
-        lease_id: None,
         task_id: target_id.map(ToOwned::to_owned),
         job_run_id: rt.base().environment().audit_run_id.clone(),
         activity_id: rt.base().environment().audit_activity_id.clone(),
         step_index: rt.base().environment().audit_step_index,
+        ..AuditEventInsertParams::unattributed(
+            audit_execution_id("task-mutation"),
+            TASK_MUTATION_AUDIT_COMMAND,
+        )
     };
     let invocation = || AuditInvocationFields {
         trace_id: session_context.and_then(|context| context.trace_id.as_deref()),

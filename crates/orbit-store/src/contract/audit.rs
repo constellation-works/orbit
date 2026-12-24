@@ -51,6 +51,49 @@ pub struct AuditEventInsertParams {
     pub step_index: Option<i64>,
 }
 
+impl AuditEventInsertParams {
+    /// A row for `command` as its writer finds it: this process, a failure
+    /// that has not run, and no attribution. A writer fills the rest by struct
+    /// update, and states its own role, status, exit code, duration and
+    /// working directory. Nothing here is redacted.
+    pub fn unattributed(execution_id: String, command: &str) -> Self {
+        Self {
+            execution_id,
+            command: command.to_string(),
+            subcommand: None,
+            tool_name: None,
+            target_type: None,
+            target_id: None,
+            role: String::new(),
+            status: AuditEventStatus::Failure,
+            exit_code: -1,
+            duration_ms: 0,
+            working_directory: String::new(),
+            arguments_json: None,
+            stdout_truncated: None,
+            stderr_truncated: None,
+            error_message: None,
+            host: None,
+            pid: std::process::id(),
+            session_id: None,
+            workspace_id: None,
+            caller_machine_id: None,
+            caller_machine_name: None,
+            process_machine_id: None,
+            process_machine_name: None,
+            transport: None,
+            effective_capabilities: Default::default(),
+            origin_session_id: None,
+            mcp_call_id: None,
+            lease_id: None,
+            task_id: None,
+            job_run_id: None,
+            activity_id: None,
+            step_index: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct AuditEventFilter {
     pub since: Option<DateTime<Utc>>,
