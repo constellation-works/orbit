@@ -349,6 +349,7 @@ impl FederatedMcpHost {
                         },
                     ));
                     merged.degraded.push(AttentionDegraded {
+                        awaits: Default::default(),
                         scope: format!("host:{}", host.name),
                         kind: AttentionKind::HostUnhealthy.as_str().into(),
                         code: cause.into(),
@@ -361,6 +362,7 @@ impl FederatedMcpHost {
                     if !refused.is_empty() {
                         let message = format_refused_workspaces(&refused);
                         merged.degraded.push(AttentionDegraded {
+                            awaits: Default::default(),
                             scope: format!("host:{}", host.name),
                             kind: AttentionKind::HostUnhealthy.as_str().into(),
                             code: READ_REFUSED.into(),
@@ -729,6 +731,7 @@ fn note_unread_owners(
             workspace.name.as_str()
         };
         degraded.push(AttentionDegraded {
+            awaits: Default::default(),
             scope: format!("host:{name}"),
             kind: AttentionKind::HostUnhealthy.as_str().into(),
             code: "source_unavailable".into(),
@@ -805,6 +808,7 @@ fn complete_candidate_set(envelope: &AttentionEnvelope) -> bool {
 
 fn truncated_entry(host: &AttentionHost, message: String) -> AttentionDegraded {
     AttentionDegraded {
+        awaits: Default::default(),
         scope: format!("host:{}", host.name),
         kind: "all".into(),
         code: "response_truncated".into(),

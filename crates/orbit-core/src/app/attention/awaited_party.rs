@@ -6,17 +6,28 @@
 //! outside Orbit. It is held when someone holds it on purpose. Otherwise an
 //! agent or Orbit settles it. What cannot be classified waits for the
 //! operator: an item too many is seen, one too few is missed.
+//!
+//! Each kind has one rule, read for its items and for a gap in its source, so
+//! a gap never names a narrower party than the items it could hide.
 
 use orbit_types::record::NoticeKind;
-use orbit_types::tool::{AttentionAwaits, AttentionItem, AttentionKind};
+use orbit_types::tool::{AttentionAwaits, AttentionDegraded, AttentionItem, AttentionKind};
 use orbit_types::workflow::DeliveryRefusal;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::app::run::ReviewHoldKind;
 use crate::app::task::MergeSettlementRefusalCode;
 
 /// The detail key set on an item carrying an open decision for the operator.
 pub(super) const DECISION_AWAITS_OPERATOR: &str = "decision_awaits_operator";
+
+/// How the items of one kind get their value.
+enum Rule {
+    /// Every item of the kind waits for this party.
+    All(AttentionAwaits),
+    /// The item's typed detail decides.
+    ByDetail(fn(&Value) -> AttentionAwaits),
+}
 
 /// Whether a failing host check is a sign-in only a person can do.
 pub(super) fn is_sign_in_check(check: &str) -> bool {
@@ -25,30 +36,51 @@ pub(super) fn is_sign_in_check(check: &str) -> bool {
 
 /// Who `item` waits for.
 pub(super) fn attention_awaits(item: &AttentionItem) -> AttentionAwaits {
+    if item.detail[DECISION_AWAITS_OPERATOR] == true {
+        return AttentionAwaits::Operator;
+    }
+    match rule(item.kind) {
+        Rule::All(party) => party,
+        Rule::ByDetail(by_detail) => by_detail(&item.detail),
+    }
+}
+
+/// Whose items the gap `entry` could hide: one party only when every item of
+/// its kind waits for it. A cut list, a host and an unknown kind could hide an
+/// operator item.
+pub(super) fn gap_awaits(entry: &AttentionDegraded) -> AttentionAwaits {
+    let cut = matches!(entry.code.as_str(), "item_cap" | "response_truncated");
+    let kind = serde_json::from_value::<AttentionKind>(json!(entry.kind));
+    match kind {
+        Ok(kind) if !cut && !entry.scope.starts_with("host:") => match rule(kind) {
+            Rule::All(party) => party,
+            Rule::ByDetail(_) => AttentionAwaits::Operator,
+        },
+        _ => AttentionAwaits::Operator,
+    }
+}
+
+fn rule(kind: AttentionKind) -> Rule {
     use AttentionAwaits::{Agent, Held, Operator};
     use AttentionKind as K;
-    let detail = &item.detail;
-    if detail[DECISION_AWAITS_OPERATOR] == true {
-        return Operator;
-    }
-    match item.kind {
+    use Rule::{All, ByDetail};
+    match kind {
         K::DecisionOpen
         | K::ActOpen
         | K::ActFailed
         | K::Blocked
         | K::DrainBreakerOpen
-        | K::DeliveryStaleBase => Operator,
+        | K::DeliveryStaleBase => All(Operator),
         K::RunFailed
         | K::RunStuck
         | K::ParkedLock
         | K::FrictionUntriaged
         | K::ProviderLimitWait
         | K::FinalRecoveryWait
-        | K::RoutineTripped => Agent,
-        K::HeldReady | K::DrainPaused => Held,
-        K::PilotWarning if detail["held"] == true => Held,
-        K::PilotWarning => Agent,
-        K::PilotHold => match detail["hold"].as_str() {
+        | K::RoutineTripped => All(Agent),
+        K::HeldReady | K::DrainPaused => All(Held),
+        K::PilotWarning => ByDetail(|detail| if detail["held"] == true { Held } else { Agent }),
+        K::PilotHold => ByDetail(|detail| match detail["hold"].as_str() {
             Some(
                 "pilot_duplicate"
                 | "pilot_already_landed"
@@ -56,15 +88,15 @@ pub(super) fn attention_awaits(item: &AttentionItem) -> AttentionAwaits {
                 | "pilot_footprint_unresolved",
             ) => Agent,
             _ => Operator,
-        },
-        K::ReviewWaiting => review_waiting(detail),
-        K::ReviewDeliveryStalled => match detail["blocker"].as_str() {
+        }),
+        K::ReviewWaiting => ByDetail(review_waiting),
+        K::ReviewDeliveryStalled => ByDetail(|detail| match detail["blocker"].as_str() {
             // Retrying a stopped landing on a green base is the operator's.
-            Some("landing_stopped") if detail["base_green"] != true => Agent,
+            Some("landing_stopped") if detail["base_green"] == false => Agent,
             Some("conflict" | "failed_checks") => Agent,
             _ => Operator,
-        },
-        K::MergeSettlementRefused => {
+        }),
+        K::MergeSettlementRefused => ByDetail(|detail| {
             match serde_json::from_value::<MergeSettlementRefusalCode>(detail["code"].clone()) {
                 Ok(MergeSettlementRefusalCode::SettlementRefused) => Agent,
                 Ok(
@@ -73,27 +105,38 @@ pub(super) fn attention_awaits(item: &AttentionItem) -> AttentionAwaits {
                 )
                 | Err(_) => Operator,
             }
-        }
+        }),
         // A claim whose run is still alive is inspected, not ended.
-        K::ClaimStale if detail["run_alive"] == true => Agent,
-        K::ClaimStale => Operator,
+        K::ClaimStale => ByDetail(|detail| {
+            if detail["run_alive"] == true {
+                Agent
+            } else {
+                Operator
+            }
+        }),
         // A repair no serving host can run needs a host brought up.
-        K::CiRed if detail["os_stranded_repair"].is_null() => Agent,
-        K::CiRed => Operator,
-        K::HostUnhealthy => host_unhealthy(detail),
-        K::NoticeOpen => {
+        K::CiRed => ByDetail(|detail| {
+            if detail["os_stranded_repair"].is_null() {
+                Agent
+            } else {
+                Operator
+            }
+        }),
+        K::HostUnhealthy => ByDetail(host_unhealthy),
+        K::NoticeOpen => ByDetail(|detail| {
             match serde_json::from_value::<NoticeKind>(detail["notice_kind"].clone()) {
                 Ok(NoticeKind::Incident | NoticeKind::Info) => Agent,
                 Ok(NoticeKind::Maintenance) => Held,
                 Ok(NoticeKind::Warn) | Err(_) => Operator,
             }
-        }
-        K::ResidentStalled
-            if detail["kind"] == "seat_unfilled" || detail["cycle_routine_disabled"] == true =>
-        {
-            Operator
-        }
-        K::ResidentStalled => Agent,
+        }),
+        K::ResidentStalled => ByDetail(|detail| {
+            if detail["kind"] == "seat_unfilled" || detail["cycle_routine_disabled"] == true {
+                Operator
+            } else {
+                Agent
+            }
+        }),
     }
 }
 
@@ -105,7 +148,7 @@ fn host_unhealthy(detail: &Value) -> AttentionAwaits {
     let warnings_only = detail["checks"]
         .as_array()
         .is_some_and(|checks| checks.iter().all(|check| check["status"] == "warning"));
-    if detail["cause"] == "doctor" && warnings_only && detail["sign_in_needed"] != true {
+    if detail["cause"] == "doctor" && warnings_only && detail["sign_in_needed"] == false {
         AttentionAwaits::Agent
     } else {
         AttentionAwaits::Operator

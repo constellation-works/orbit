@@ -350,6 +350,48 @@ fn an_item_from_an_older_host_waits_for_the_operator() {
     assert!(hops.iter().all(|(_, call)| call.get("awaits").is_none()));
 }
 
+/// A gap from a host that predates `awaits`, and a host that does not answer,
+/// could hide an operator item.
+#[test]
+fn a_gap_that_does_not_say_could_hide_an_operator_item() {
+    let fleet = Fleet::default();
+    fleet.set(FOLLOWER_MACHINE, Behaviour::Answer(candidate_read(vec![])));
+    let gap = |kind: &str| {
+        json!({"scope": "workspace:ws_orbit", "kind": kind,
+               "code": "source_unavailable", "message": "unread"})
+    };
+    let mut newer = gap("run_failed");
+    newer["awaits"] = json!("agent");
+    let mut body = candidate_read(vec![]);
+    body["degraded"] = json!([gap("claim_stale"), newer]);
+    fleet.set(OWNER_MACHINE, Behaviour::Answer(body));
+    let mux = mux(&fleet, Duration::from_secs(20));
+    let parties = |response: &Value| {
+        response["degraded"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| format!("{} {}", entry["kind"], entry["awaits"]))
+            .collect::<Vec<_>>()
+    };
+
+    let answered = attention(&mux, json!({"all": true}));
+    let mut said = parties(&answered);
+    said.sort();
+    assert_eq!(
+        said,
+        [r#""claim_stale" "operator""#, r#""run_failed" "agent""#],
+        "{answered}"
+    );
+    fleet.set(OWNER_MACHINE, Behaviour::Down);
+    let silent = attention(&mux, json!({"all": true}));
+    assert_eq!(
+        parties(&silent),
+        [r#""host_unhealthy" "operator""#],
+        "{silent}"
+    );
+}
+
 /// A host that goes unreachable and comes back must not re-inject what the
 /// caller already saw: the cursor minted while `degraded` was non-empty
 /// carries the seen hashes forward (attention-cursor rule 4).

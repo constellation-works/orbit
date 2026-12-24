@@ -41,7 +41,9 @@ is authoritative for, from its catalog role for each workspace
 
 Task, decision, review, claim, notice, resident, standing-drain and friction records on a replica are not authoritative, so a
 replica never reports them, and no caller substitutes a replica's copy for an unreachable
-owner. `routine_tripped` reads host-local scheduler state (`routine_breakers`), so every checkout reports it for the routines its workspace defines. This matches the rule that Orbit does not fail over to a cached or substitute route
+owner. A direct read of a replica says it cannot inspect claims (`claim_stale`,
+`source_unavailable`); on the aggregator's candidate read it says nothing about them, because the
+owner is asked and an owner that does not answer is a gap of its own. `routine_tripped` reads host-local scheduler state (`routine_breakers`), so every checkout reports it for the routines its workspace defines. This matches the rule that Orbit does not fail over to a cached or substitute route
 ([federated-mcp 2_design.md §6](../../federated-mcp/2_design.md)). Runs are authoritative on the
 host that executes them, so a follower reports its own leaf runs; when that run fails and
 settles to the owner, the owner's `blocked` item carries the task-level consequence.
@@ -68,7 +70,9 @@ one. No other condition is reported twice.
    the same way instead of rejecting sibling workspaces in its batch. Per workspace,
    at most 200 items are kept, highest severity
    first, with `degraded` code `item_cap` when it cuts. The public response limit is applied
-   once, after this merge, not once per workspace.
+   once, after this merge, not once per workspace. A host also applies this cap before the
+   aggregator filters by `awaits`, so with more than 200 items in one workspace an operator item
+   of low severity can be cut; the `item_cap` entry says so.
 3. **All hosts.** The caller-side aggregator described next.
 
 An unbound destination may borrow any active local checkout to open the attention

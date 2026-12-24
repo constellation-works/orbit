@@ -401,6 +401,9 @@ pub struct AttentionDegraded {
     pub kind: String,
     /// Stable degradation code.
     pub code: String,
+    /// Whose items could be missing from the read.
+    #[serde(default)]
+    pub awaits: AttentionAwaits,
     /// Source error or capability explanation.
     pub message: String,
     /// Stable subject identity within `(scope, kind, code)` when a source

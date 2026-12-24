@@ -347,6 +347,16 @@ A held delivery (`review_waiting` with `detail.waiting_on: "delivery_hold"`) is 
 `delivery_dependency_not_delivered`, `delivery_check_runs_absent` and
 `delivery_landing_repair_requeue`. Every other code, and one Orbit cannot read, is `operator`.
 
+### Who a gap could miss
+
+Every `degraded` entry carries `awaits` too: whose items could be missing from the read. It is
+`agent` or `held` only when every item of the entry's kind waits for that party, taken from the
+same rule per kind as the items (`run_failed` is `agent`, `held_ready` is `held`). A kind whose
+value depends on the detail, a kind Orbit does not know, a host scope, a cut (`item_cap`,
+`response_truncated`) and an entry from a host that predates the field are `operator`. So a
+reader may call a read complete for the operator when no entry says `operator`. Nothing is left
+out of `degraded`.
+
 `awaits` is not part of the fingerprint: adding it, or a host learning to say it, marks no item as
 changed.
 
@@ -451,6 +461,8 @@ Ordering of the list: `severity` descending, then `since` ascending (`null` last
   `unsupported`; see [attention-cursor](./attention-cursor.md).
 - `hosts` is present when more than the local host was in scope.
 - `acknowledged` lists registered peers skipped because an operator marked them offline (`machine_id`, `name`, `reason`, `set_by`, `since`, and optional `until`); omitted when empty. See [attention-federation](./attention-federation.md#unreachable-hosts-are-items).
+- `degraded[].awaits` says whose items could be missing
+  ([Who a gap could miss](#who-a-gap-could-miss)).
 - `degraded[].code` is one of `capability`, `source_unavailable`, `source_timeout`, `item_cap`
   (per kind and workspace), `response_truncated` (a destination body the aggregator could not
   take as a complete candidate read;

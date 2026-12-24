@@ -1,10 +1,10 @@
 use orbit_common::governance::attention::cursor::attention_fingerprint;
-use orbit_types::tool::{AttentionAwaits, AttentionItem, AttentionKind};
+use orbit_types::tool::{AttentionAwaits, AttentionDegraded, AttentionItem, AttentionKind};
 use orbit_types::workflow::DeliveryRefusal;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
-use crate::app::attention::awaited_party::attention_awaits;
+use crate::app::attention::awaited_party::{attention_awaits, gap_awaits};
 
 fn item(kind: &str, detail: Value) -> AttentionItem {
     serde_json::from_value(json!({
@@ -16,6 +16,37 @@ fn item(kind: &str, detail: Value) -> AttentionItem {
         "next": {"summary": "s", "command": "c"}, "fingerprint": "",
     }))
     .unwrap()
+}
+
+fn gap(scope: &str, kind: &str, code: &str) -> AttentionDegraded {
+    serde_json::from_value(json!({
+        "scope": scope, "kind": kind, "code": code, "message": "unread",
+    }))
+    .unwrap()
+}
+
+/// A gap names one party only when no item of its kind can wait for another,
+/// so a reader may pass over it without missing an operator item.
+#[test]
+fn a_gap_never_names_a_narrower_party_than_its_items() {
+    use AttentionAwaits::{Agent, Held, Operator};
+    let said = |scope, kind, code| gap_awaits(&gap(scope, kind, code));
+    let of = |kind| said("workspace:ws", kind, "source_unavailable");
+    for kind in AttentionKind::NAMES {
+        let party = of(kind);
+        if party == Operator {
+            continue;
+        }
+        for detail in [json!({}), json!({"held": true}), json!({"run_alive": true})] {
+            assert_eq!(attention_awaits(&item(kind, detail)), party, "{kind}");
+        }
+    }
+    assert_eq!(of("run_failed"), Agent);
+    assert_eq!(of("held_ready"), Held);
+    assert_eq!(of("claim_stale"), Operator);
+    assert_eq!(of("all"), Operator);
+    assert_eq!(said("workspace:ws", "run_failed", "item_cap"), Operator);
+    assert_eq!(said("host:h", "run_failed", "source_unavailable"), Operator);
 }
 
 /// Every kind has a value, and so does every detail that changes it. Naming
@@ -101,6 +132,11 @@ fn each_kind_and_detail_waits_for_one_party() {
             json!({"blocker": "landing_stopped", "base_green": false}),
             A,
         ),
+        (
+            "review_delivery_stalled",
+            json!({"blocker": "landing_stopped"}),
+            O,
+        ),
         ("review_delivery_stalled", json!({"blocker": "conflict"}), A),
         (
             "review_delivery_stalled",
@@ -134,6 +170,11 @@ fn each_kind_and_detail_waits_for_one_party() {
         ("host_unhealthy", check("warning", false), A),
         ("host_unhealthy", check("warning", true), O),
         ("host_unhealthy", check("error", false), O),
+        (
+            "host_unhealthy",
+            json!({"cause": "doctor", "checks": [{"status": "warning"}]}),
+            O,
+        ),
         ("host_unhealthy", json!({"cause": "unreachable"}), O),
         ("notice_open", json!({"notice_kind": "warn"}), O),
         ("notice_open", json!({"notice_kind": "incident"}), A),
