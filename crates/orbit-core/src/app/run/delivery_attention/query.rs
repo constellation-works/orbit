@@ -53,26 +53,17 @@ pub(crate) enum ReviewDeliverySource<'a> {
     Cached,
 }
 
-#[derive(Clone, Copy, Default)]
-struct ReviewReadHistory {
-    observed_seq: Option<u64>,
-    attempted_seq: Option<u64>,
-}
-
-impl ReviewReadHistory {
-    fn latest_seq(self) -> u64 {
-        self.observed_seq.max(self.attempted_seq).unwrap_or(0)
-    }
-}
-
 /// Process-local ordering of review-delivery reads per `(repo, pr_number)`.
-/// Unobserved pull requests run ahead of previously observed ones, and older
-/// observations run ahead of newer ones, so repeated reads reach every waiting
-/// pull request even when more are parked in review than fit in one budget.
+/// A pull request never attempted runs first; the others run by their latest
+/// attempt, oldest first, whether that attempt answered or not. A pull request
+/// that keeps failing therefore cannot hold the read workers ahead of healthy
+/// ones, so repeated reads reach every waiting pull request even when more are
+/// parked in review than fit in one budget.
 #[derive(Default)]
 struct ReviewReadOrder {
     next_seq: u64,
-    entries: HashMap<(PathBuf, u64), ReviewReadHistory>,
+    /// The sequence number of each pull request's latest read attempt.
+    latest_attempt: HashMap<(PathBuf, u64), u64>,
 }
 
 impl ReviewReadOrder {
@@ -84,35 +75,26 @@ impl ReviewReadOrder {
     fn bump_seq(&mut self) -> u64 {
         self.next_seq = self.next_seq.wrapping_add(1);
         if self.next_seq == 0 {
-            self.entries.clear();
+            self.latest_attempt.clear();
             self.next_seq = 1;
         }
         self.next_seq
     }
 
-    fn entry_for(&mut self, repo: &Path, number: u64) -> &mut ReviewReadHistory {
-        let key = (repo.to_path_buf(), number);
-        if !self.entries.contains_key(&key)
-            && self.entries.len() >= MAX_TRACKED_REVIEW_READS
-            && let Some(oldest) = self
-                .entries
-                .iter()
-                .min_by_key(|(_, entry)| entry.latest_seq())
-                .map(|(key, _)| key.clone())
-        {
-            self.entries.remove(&oldest);
-        }
-        self.entries.entry(key).or_default()
-    }
-
     fn record_attempt(&mut self, repo: &Path, number: u64) {
         let seq = self.bump_seq();
-        self.entry_for(repo, number).attempted_seq = Some(seq);
-    }
-
-    fn record_observed(&mut self, repo: &Path, number: u64) {
-        let seq = self.bump_seq();
-        self.entry_for(repo, number).observed_seq = Some(seq);
+        let key = (repo.to_path_buf(), number);
+        if !self.latest_attempt.contains_key(&key)
+            && self.latest_attempt.len() >= MAX_TRACKED_REVIEW_READS
+            && let Some(oldest) = self
+                .latest_attempt
+                .iter()
+                .min_by_key(|(_, attempt)| **attempt)
+                .map(|(key, _)| key.clone())
+        {
+            self.latest_attempt.remove(&oldest);
+        }
+        self.latest_attempt.insert(key, seq);
     }
 }
 
@@ -479,16 +461,15 @@ fn sort_review_reads_oldest_first(repo: &Path, pending: &[(&TaskRow, u64)], indi
         .lock()
         .unwrap_or_else(|poison| poison.into_inner());
     let mut key = (repo.to_path_buf(), 0u64);
-    let keys: Vec<(Option<u64>, Option<u64>)> = pending
+    let keys: Vec<Option<u64>> = pending
         .iter()
         .map(|(_, number)| {
             key.1 = *number;
-            let history = order.entries.get(&key).copied().unwrap_or_default();
-            (history.observed_seq, history.attempted_seq)
+            order.latest_attempt.get(&key).copied()
         })
         .collect();
     drop(order);
-    indices.sort_by_key(|&idx| (keys[idx].0, keys[idx].1, idx));
+    indices.sort_by_key(|&idx| (keys[idx], idx));
 }
 
 fn record_review_read_attempt(repo: &Path, number: u64) {
@@ -496,13 +477,6 @@ fn record_review_read_attempt(repo: &Path, number: u64) {
         .lock()
         .unwrap_or_else(|poison| poison.into_inner())
         .record_attempt(repo, number);
-}
-
-fn record_review_read_observed(repo: &Path, number: u64) {
-    ReviewReadOrder::shared()
-        .lock()
-        .unwrap_or_else(|poison| poison.into_inner())
-        .record_observed(repo, number);
 }
 
 #[cfg(feature = "test-support")]
@@ -615,9 +589,6 @@ fn read_pending_review_deliveries(
                     ReviewDeliverySource::Brokered(read) => read(repo, number, deadline),
                     ReviewDeliverySource::Cached => Ok(forge.cached_review_delivery(repo, number)),
                 };
-                if matches!(outcome, Ok(Some(_))) {
-                    record_review_read_observed(repo, number);
-                }
                 completed.push((orig_idx, outcome));
             }
             completed
