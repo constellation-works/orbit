@@ -42,6 +42,19 @@ RELEASE_PREP_EXAMPLE = ROOT / "docs/development/examples/release-readiness/auto_
 ADAPTER = ROOT / "scripts/release/release-readiness-adapter.py"
 
 
+# The adapter accepts a host-run Linux row only when it runs on Linux itself.
+# The QA report cases name that host, so they judge alike on every platform.
+ADAPTER_ON_HOST = """\
+import importlib.util, os, sys
+sys.path[0] = os.path.dirname(sys.argv[1])
+spec = importlib.util.spec_from_file_location("adapter", sys.argv[1])
+adapter = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(adapter)
+adapter.HOST_OS = sys.argv[2]
+adapter.main()
+"""
+
+
 def runbook_selectors():
     """The release runbook's context selectors, in RELEASING.md section 6 order."""
     section = RELEASING.read_text().split("### 6. Create the Orbit task", 1)[1].split("### 7.", 1)[0]
@@ -1005,14 +1018,18 @@ class NativeReadinessRegression(unittest.TestCase):
                 row["native_evidence"] = native
                 row["native_certificate_sha256"] = row_digest or hashlib.sha256(
                     json.dumps(native, sort_keys=True).encode()).hexdigest()
+        return self.judge_on_host(request)
+
+    def judge_on_host(self, request, host="Linux"):
+        """The adapter's verdict on `request` when it runs on a `host` machine."""
         result = subprocess.run(
-            [sys.executable, "-B", str(ROOT / "scripts/release/release-readiness-adapter.py")],
+            [sys.executable, "-B", "-c", ADAPTER_ON_HOST, str(ADAPTER), host],
             input=json.dumps(request), text=True, capture_output=True, timeout=30,
             cwd=self.inputs, env={**os.environ, "ORBIT_SCRIPT_IN": str(self.inputs)})
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 
-    def judged(self, mutate):
+    def judged(self, mutate, host="Linux"):
         """Judge the positive QA request after `mutate(request, report)` breaks it."""
         request = copy.deepcopy(self.request)
         digest = hashlib.sha256(json.dumps(self.native, sort_keys=True).encode()).hexdigest()
@@ -1024,12 +1041,7 @@ class NativeReadinessRegression(unittest.TestCase):
                 row["native_evidence"] = self.native
                 row["native_certificate_sha256"] = digest
         mutate(request, report)
-        result = subprocess.run(
-            [sys.executable, "-B", str(ROOT / "scripts/release/release-readiness-adapter.py")],
-            input=json.dumps(request), text=True, capture_output=True, timeout=30,
-            cwd=self.inputs, env={**os.environ, "ORBIT_SCRIPT_IN": str(self.inputs)})
-        self.assertEqual(result.returncode, 0, result.stderr)
-        verdict = json.loads(result.stdout)
+        verdict = self.judge_on_host(request, host)
         return verdict["status"], verdict["reasons"][0]["code"] if verdict["reasons"] else None
 
     def test_required_linux_rows_need_trusted_host_or_authenticated_import(self):
@@ -1108,6 +1120,11 @@ class NativeReadinessRegression(unittest.TestCase):
         # when the owner authenticated an exact-digest Linux QA report for this candidate.
         self.assertEqual(self.judged(imported()), ("passed", None))
         self.assertEqual(self.judged(imported("Linux")), ("passed", None))
+        # On a host that is not Linux, a Linux row counts only when imported: the
+        # report's own claim to have run on Linux does not replace the host.
+        self.assertEqual(self.judged(lambda request, report: None, host="Darwin"),
+                         ("unavailable", "platform-evidence-missing"))
+        self.assertEqual(self.judged(imported(), host="Darwin"), ("passed", None))
         # Truthy but unauthenticated strings (the ORB-20165 bypass) are refused.
         cases = {
             "truthy-strings": (lambda request, report: (
