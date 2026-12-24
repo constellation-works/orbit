@@ -151,7 +151,7 @@ Notes that bind implementations:
   checkout has a remote. A candidate read (Orbit's own fan-out) on a replica contributes
   nothing and no degradation; the owner's read is the one that reports.
 - **`ci_red` and repair tasks.** When Orbit's CI sweep has already filed a repair task for the
-  failing run (the filing evidence in `task/ci_sweep_filing.rs`), the item sets `refs.task_id`
+  failing run (the filing evidence in `task/port/ci_sweep_filing.rs`), the item sets `refs.task_id`
   to it and `next` points at that task instead of suggesting another filing. The match is the
   run the task recorded, else the branch and workflow its recorded checks failed: later pushes
   fail under new run ids the immutable creation identity never holds.
