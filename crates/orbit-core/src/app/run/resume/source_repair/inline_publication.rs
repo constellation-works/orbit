@@ -199,8 +199,7 @@ fn require_stopped_inline_lineage_member(
             | JobRunState::Timeout
             | JobRunState::Interrupted
             | JobRunState::Success
-    ) || run.finished_at.is_none()
-        || run_owner_liveness(run) != RunOwnerLiveness::Stopped
+    ) || !run_finished_and_owner_stopped(run)
     {
         return Err(refuse(
             "inline publication lineage contains an active or unsettled run",

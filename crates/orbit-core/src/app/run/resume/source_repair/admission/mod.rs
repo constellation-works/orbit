@@ -40,7 +40,7 @@ use crate::app::run::PipelineSubmission;
 use crate::app::run::ReviewAdmissionHook;
 use crate::app::run::resume::plan::ResumePlan;
 use crate::app::run::resume::resume_lineage_run_ids;
-use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
+use crate::app::run::{RunOwnerLiveness, run_finished_and_owner_stopped, run_owner_liveness};
 use crate::app::task;
 use crate::app::task::{ConflictSourceRepairRoute, EngineHostPort};
 use crate::runtime::Host;

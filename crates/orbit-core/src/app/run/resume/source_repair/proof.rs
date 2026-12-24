@@ -134,8 +134,7 @@ pub(crate) fn stopped_native_settlement_proof(
     // publication and again when writing. Past claims do not change who
     // published the current native candidate.
     if !source.state.is_terminal()
-        || source.finished_at.is_none()
-        || run_owner_liveness(&source) != RunOwnerLiveness::Stopped
+        || !run_finished_and_owner_stopped(&source)
         || state.run_id != run_id
         || state.job_id != source.job_id
     {
@@ -224,8 +223,7 @@ pub(crate) fn desktop_native_publication_proof(
     let source = show_job_run_observed(rt.stored(), run_id)?;
     if source.run_id != run_id
         || source.state != JobRunState::Success
-        || source.finished_at.is_none()
-        || run_owner_liveness(&source) != RunOwnerLiveness::Stopped
+        || !run_finished_and_owner_stopped(&source)
         || source
             .executed_on
             .as_ref()

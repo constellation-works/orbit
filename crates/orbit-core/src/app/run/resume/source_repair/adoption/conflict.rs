@@ -134,8 +134,7 @@ pub(in crate::app::run::resume::source_repair) fn authenticate_blocked_adoption_
 ) -> Result<VerifiedAdoptionConflict, OrbitError> {
     let id = run.run_id.as_str();
     if run.state != JobRunState::Failed
-        || run.finished_at.is_none()
-        || run_owner_liveness(run) != RunOwnerLiveness::Stopped
+        || !run_finished_and_owner_stopped(run)
         || run.job_id != orbit_types::workflow::TASK_PR_PIPELINE_JOB
         || state.run_id != id
         || state.job_id != run.job_id

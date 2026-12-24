@@ -109,10 +109,7 @@ pub(super) fn refuse_active_task_deliveries(
         {
             continue;
         }
-        if !run.state.is_terminal()
-            || run.finished_at.is_none()
-            || run_owner_liveness(&run) != RunOwnerLiveness::Stopped
-        {
+        if !run.state.is_terminal() || !run_finished_and_owner_stopped(&run) {
             return Err(refuse(format!(
                 "active or unstopped delivery run '{}' exists for this task",
                 run.run_id
@@ -229,8 +226,7 @@ pub(super) fn observe_successor_member(
             successor.state,
             JobRunState::Cancelled | JobRunState::Failed | JobRunState::Held
         )
-        || successor.finished_at.is_none()
-        || run_owner_liveness(successor) != RunOwnerLiveness::Stopped
+        || !run_finished_and_owner_stopped(successor)
         || successor.job_id != orbit_types::workflow::TASK_PR_PIPELINE_JOB
         || successor.executed_on != source.executed_on
         || successor.input.as_ref().is_none_or(|i| {

@@ -33,7 +33,7 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
-use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
+use crate::app::run::{RunOwnerLiveness, run_finished_and_owner_stopped, run_owner_liveness};
 use crate::runtime::run_input::carried_task_ids;
 use admission::source_repair_definition;
 use admission::{

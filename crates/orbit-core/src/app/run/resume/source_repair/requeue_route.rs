@@ -12,7 +12,7 @@ use super::published_owner::{failure_handoff_requeue_record_with, preservation_t
 use super::refuse_active_task_deliveries;
 use crate::app::run::get_job_run_backend;
 use crate::app::run::read_run_state;
-use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
+use crate::app::run::run_finished_and_owner_stopped;
 use crate::app::task;
 use crate::runtime::Run;
 use crate::runtime::run_input::carried_task_ids;
@@ -94,8 +94,7 @@ impl RefusedRecovery<'_> {
             && task.job_run_id.as_deref() == Some(source_id)
             && source.job_id == workflow::TASK_PR_PIPELINE_JOB
             && source.state.is_terminal()
-            && source.finished_at.is_some()
-            && run_owner_liveness(&source) == RunOwnerLiveness::Stopped
+            && run_finished_and_owner_stopped(&source)
             && source
                 .executed_on
                 .as_ref()

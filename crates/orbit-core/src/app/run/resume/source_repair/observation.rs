@@ -257,8 +257,7 @@ pub(super) fn held_completion_retry_lineage(
         if parent.job_id != orbit_types::workflow::TASK_PR_PIPELINE_JOB
             || parent.created_at >= child.created_at
             || !parent.state.is_terminal()
-            || parent.finished_at.is_none()
-            || run_owner_liveness(&parent) != RunOwnerLiveness::Stopped
+            || !run_finished_and_owner_stopped(&parent)
             || parent
                 .executed_on
                 .as_ref()

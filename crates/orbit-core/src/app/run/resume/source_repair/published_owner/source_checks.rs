@@ -32,11 +32,6 @@ pub(super) fn parse_preserved(
     PreservedPublication::from_history_entry(entry).map_err(|e| refuse(e.to_string()))
 }
 
-/// The worker that owned `source` is gone and the run has a finish time.
-fn source_owner_is_gone(source: &JobRun) -> bool {
-    source.finished_at.is_some() && run_owner_liveness(source) == RunOwnerLiveness::Stopped
-}
-
 /// A step that records the before-landing review hold: the run ended `held`
 /// so a recorded decision can land the open pull request.
 fn step_holds_review_decision(step: &JobRunStep) -> bool {
@@ -59,7 +54,7 @@ pub(in crate::app::run::resume::source_repair) fn held_for_review_decision(
 /// never become `failed`, so that conclusively stopped hold is a requeue
 /// source. A delivery that is still running is not.
 fn repairable_stopped_source(source: &JobRun) -> bool {
-    source_owner_is_gone(source)
+    run_finished_and_owner_stopped(source)
         && (source.state == JobRunState::Failed || held_for_review_decision(source))
 }
 
@@ -68,7 +63,7 @@ fn repairable_stopped_source(source: &JobRun) -> bool {
 pub(in crate::app::run::resume::source_repair) fn footprint_held(run: &JobRun) -> bool {
     run.job_id == workflow::TASK_PR_PIPELINE_JOB
         && run.state == JobRunState::Held
-        && source_owner_is_gone(run)
+        && run_finished_and_owner_stopped(run)
         && run.steps.iter().any(|step| {
             HeldFailure::of(step.error_code.as_deref(), step.error_message.as_deref())
                 == Some(HeldFailure::FootprintUnavailable)
@@ -81,14 +76,14 @@ pub(in crate::app::run::resume::source_repair) fn footprint_held(run: &JobRun) -
 pub(super) fn held_on_forge_observation(run: &JobRun) -> bool {
     run.job_id == workflow::TASK_PR_PIPELINE_JOB
         && run.state == JobRunState::Held
-        && source_owner_is_gone(run)
+        && run_finished_and_owner_stopped(run)
         && held_refusal(run) == Some(workflow::DeliveryRefusal::ForgeObservationUnavailable)
 }
 
 /// A publication the next run may adopt: a stopped failed, cancelled, or
 /// succeeded delivery, or a stopped review-decision hold.
 pub(super) fn adoptable_published_source(source: &JobRun) -> bool {
-    source_owner_is_gone(source)
+    run_finished_and_owner_stopped(source)
         && (matches!(
             source.state,
             JobRunState::Failed | JobRunState::Cancelled | JobRunState::Success
