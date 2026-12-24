@@ -596,6 +596,9 @@ pub(crate) struct Fixture {
     /// before its claim binds, as an earlier delivery's report: a bound claim
     /// refuses the owner's history writes.
     pub(crate) report_before_claim: std::cell::RefCell<Option<String>>,
+    /// Whether a completion also held the task on that report before the claim
+    /// bound, so attention reads it as a current hold while the claim is live.
+    pub(crate) hold_report_before_claim: std::cell::Cell<bool>,
     /// The `unmet_criteria` every handoff this fixture builds carries, which
     /// the owner records as the task's report when it accepts the handoff.
     pub(crate) handoff_unmet_criteria: std::cell::RefCell<Option<Vec<UnmetCriterion>>>,
@@ -662,6 +665,7 @@ impl Fixture {
             forge,
             base,
             report_before_claim: std::cell::RefCell::new(None),
+            hold_report_before_claim: std::cell::Cell::new(false),
             handoff_unmet_criteria: std::cell::RefCell::new(Some(Vec::new())),
             handoff_owed_criteria: std::cell::RefCell::new(Vec::new()),
             measured_before_claim: std::cell::RefCell::new(None),
@@ -769,6 +773,9 @@ impl Fixture {
         let task = self.add_task("Claimed delivery", TaskStatus::Backlog, &[]);
         if let Some(note) = self.report_before_claim.borrow_mut().take() {
             self.report_unmet_criteria(&task, &note);
+        }
+        if self.hold_report_before_claim.take() {
+            self.hold_unmet_criteria(&task);
         }
         if let Some((owed, outcome)) = self.measured_before_claim.borrow_mut().take() {
             self.record_earlier_measurement(&task, owed, outcome);
@@ -1160,6 +1167,26 @@ impl Fixture {
                             orbit_types::workflow::UNMET_CRITERIA_REPORTED_EVENT,
                         )
                         .with_note(Some(note.to_string())),
+                    ],
+                    ..TaskAutomationUpdate::default()
+                },
+            )
+            .unwrap();
+    }
+
+    /// The hold a completion records on the task's current report.
+    pub(crate) fn hold_unmet_criteria(&self, task: &str) {
+        orbit_core::test_support::EngineHost::new(&self.runtime)
+            .apply_task_automation_update(
+                task,
+                TaskAutomationUpdate {
+                    append_history: vec![
+                        orbit_types::task::TaskHistoryEntry::new(
+                            Utc::now(),
+                            "system",
+                            orbit_types::workflow::UNMET_CRITERIA_HELD_EVENT,
+                        )
+                        .with_note(Some("held for review: criterion 2 partial".into())),
                     ],
                     ..TaskAutomationUpdate::default()
                 },
