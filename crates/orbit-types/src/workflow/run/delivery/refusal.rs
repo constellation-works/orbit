@@ -231,11 +231,14 @@ impl DeliveryRefusal {
                 .into()
             }
             Self::CompletionHeld => concat!(
-                "Review the held candidate. Merge the pull request if it is still open, or ",
-                "land the local candidate, then approve the task ",
-                "(orbit task update <task-id> --approve, or in the dashboard). Retrying the ",
-                "landing re-evaluates completion.hold and holds again until the candidate or ",
-                "rules change. Do not resume this held run."
+                "Review the held candidate, then merge the pull request or land the local ",
+                "candidate. The handed-off claim is still open, so the task cannot be approved. ",
+                "After a merge, run `orbit task settle-merged <task-id>` on the owner. For a ",
+                "local candidate, or if that refuses, run `orbit task recover-claim <claim-id> ",
+                "--phase handed_off --status done --reason <reason> --request <key>`; the claim ",
+                "ID is in the task's pulled_by history entry. Retrying the landing re-evaluates ",
+                "completion.hold and holds again until the candidate or rules change. Do not ",
+                "resume this held run."
             )
             .into(),
             Self::RequirementsUnsatisfied => {

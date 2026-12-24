@@ -555,6 +555,8 @@ If you set rules, start strict and loosen with evidence: drop a rule once its he
 
 Approve a held task as any task in review. Merge the pull request if it is still open, or land the local candidate. Then run `orbit task update <id> --approve` (`review -> done`), or approve it in the dashboard.
 
+A held claimed leaf is the exception: its handed-off claim is still open and refuses approval. After the merge, run `orbit task settle-merged <id>` on the owner. For a local candidate, or if that refuses, run `orbit task recover-claim <claim-id> --phase handed_off --status done --reason <reason> --request <key>`, with the claim ID from the task's `pulled_by` history entry ([details](30-validation-holds.md#delivery_completion_held)).
+
 Retrying the same `--complete` run or owner landing re-decides the rules, so it holds again until the change or the rules change.
 
 ## Unmet criteria hold

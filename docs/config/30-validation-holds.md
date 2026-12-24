@@ -102,7 +102,7 @@ Completion found the pull request's branch in merge conflict and no authorized r
 
 An owner landing under `workflow.distributed_completion = "done"` matched a `[[completion.hold]]` rule against the accepted candidate's diff or task before merging or landing anything. Orbit records the `completion_held` history entry, system comment and non-repairable landing stop, leaves the pull request open and unmerged (or the local branch unlanded) and the task in `review`, and ends the landing run `held` rather than `failed`.
 
-Review the held candidate, merge the pull request if it is still open (or land the local candidate), and approve the task (`orbit task update <id> --approve`, or in the dashboard). Retrying the landing re-evaluates `completion.hold` and holds again until the candidate or rules change. This hold is not handed back by `--auto-fix` and the held run is not resumed.
+Review the held candidate, then merge the pull request or land the local candidate. The handed-off claim is still open, so the task cannot be approved (`--approve` and the dashboard refuse it). After a merge, run `orbit task settle-merged <task-id>` on the owner. For a local candidate, or if that refuses, run `orbit task recover-claim <claim-id> --phase handed_off --status done --reason <reason> --request <key>`; the claim ID is in the task's `pulled_by` history entry. Recovery to `done` does not check that anything merged, so merge or land first. Retrying the landing re-evaluates `completion.hold` and holds again until the candidate or rules change. This hold is not handed back by `--auto-fix` and the held run is not resumed.
 
 ### `delivery_merge_in_progress`
 
