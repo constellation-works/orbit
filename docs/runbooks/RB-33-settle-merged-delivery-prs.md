@@ -401,14 +401,13 @@ For **Mark done**, the first matching row applies:
 
 #### A post-deploy measurement is owed
 
-The open claim refuses the record, so recover it before you record the result:
+Record the result on this owner while the `handed_off` claim is still open — recovering the claim first is not required:
 
-1. Recover the claim with the command in the refusal. It returns the task to `review`.
-2. Measure on the deployed build.
-3. Record the result as a task comment. Its first line is `post-deploy: met <N>`, with the evidence below it.
-4. Close the task.
+1. Measure on the deployed build.
+2. Record the result as a task comment. Its first line is `post-deploy: met <N>` (or `post-deploy: failed <N>`), with the evidence below it. The claim, its reservation and the task status stay unchanged.
+3. Once every owed criterion is met, run `orbit task settle-merged <task-id>` on this owner to complete the task.
 
-When a criterion is also unmet or partial, or its report cannot be read, closing the task accepts that too. To follow it up instead, recover the claim with `--status blocked` or `--status backlog`. For an unreadable report, use `--status blocked`.
+When a criterion is also unmet or partial that settlement cannot prove, or the unmet-criteria report cannot be read, settlement still holds after the measurement is recorded; retry closing the task to see the `recover-claim` command that accepts the shortfall (`--status done`), or recover the claim with `--status blocked` or `--status backlog` to follow it up (for an unreadable report, use `--status blocked`). Recovering the claim to `review` before recording still works too.
 
 #### Every other state
 

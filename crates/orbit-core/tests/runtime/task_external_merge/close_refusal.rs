@@ -2,7 +2,12 @@
 //! names what the owner recorded and the supported next step. It never tells
 //! the operator to stop a run that already handed off, and it changes nothing.
 
-use orbit_types::workflow::OwedCriterion;
+use orbit_store::contract::TaskHistoryUpdateParams;
+use orbit_types::task::{TaskArtifact, TaskComment, TaskRelation, TaskRelationType};
+use orbit_types::workflow::{
+    OwedCriterion, POST_DEPLOY_OWED_EVENT, POST_DEPLOY_RECORDED_EVENT, PostDeployOutcome,
+    PostDeployOwed, PostDeployResult,
+};
 
 use super::*;
 
@@ -12,6 +17,7 @@ crate::scenario_table!(
     closing_a_merged_handoff_owing_a_criterion_names_the_hold_and_its_missing_proof,
     closing_a_merged_handoff_with_nothing_owed_names_the_settlement_that_completes_it,
     closing_a_merged_handoff_owing_a_measurement_names_it_and_a_route_that_records_it,
+    recording_post_deploy_under_handed_off_claim_enforces_fence_and_keeps_recovery_route,
     closing_a_merged_handoff_offers_its_route_only_once_the_measurement_is_met,
     closing_a_handoff_merged_at_an_unproven_head_never_offers_to_accept_the_shortfall,
     closing_discards_a_merge_read_for_a_claim_or_handoff_that_changed,
@@ -62,6 +68,7 @@ fn recorded(fx: &Fixture, task: &str) -> impl PartialEq + std::fmt::Debug {
     let rt = fx.runtime.stored();
     (
         task::get_task(rt, task).unwrap(),
+        task::get_task_comments(rt, task).unwrap(),
         task::get_task_history(rt, task).unwrap(),
         serde_json::to_value(task::inspect_task_execution_claims(rt, task).unwrap())
             .unwrap()
@@ -321,23 +328,23 @@ fn record_measurement(fx: &Fixture, task: &str, outcome: &str) -> Result<(), Orb
 }
 
 fn closing_a_merged_handoff_owing_a_measurement_names_it_and_a_route_that_records_it() {
-    // What closing after the measurement does to the unmet report: accepts a
-    // named shortfall, accepts an unreadable report, or nothing further.
+    // What happens after the measurement is recorded under the still-open
+    // `handed_off` claim: a remaining shortfall or unreadable report still
+    // holds settlement, whereas a clean handoff settles directly.
     let shortfall: &[&str] = &[
-        "also accepts the shortfall named here",
+        "shortfall named here still holds settlement",
         "`--status blocked` or `--status backlog`",
         "Still missing: criterion 2 (partial",
     ];
     let unreadable: &[&str] = &[
-        "also accepts a report of unmet criteria that cannot be read (",
-        "to diagnose it instead, recover the claim with `--status blocked`",
+        "a report of unmet criteria that cannot be read (",
+        "recover the claim with `--status blocked` to diagnose it",
     ];
-    let nothing: &[&str] = &["with the evidence below it. Then close the task."];
     for (number, authority, report, closing) in [
-        (4980, Authority::Stopped, "partial", shortfall),
-        (4981, Authority::Stopped, "none", nothing),
-        (4982, Authority::Revoked, "none", nothing),
-        (4986, Authority::Stopped, "unreadable", unreadable),
+        (4980, Authority::Stopped, "partial", Some(shortfall)),
+        (4981, Authority::Stopped, "none", None),
+        (4982, Authority::Revoked, "none", None),
+        (4986, Authority::Stopped, "unreadable", Some(unreadable)),
     ] {
         let case = format!("{authority:?}, unmet report {report}, measurement owed");
         let fx = Fixture::with_config(LANDS_ON_BASE);
@@ -360,27 +367,110 @@ fn closing_a_merged_handoff_owing_a_measurement_names_it_and_a_route_that_record
             &[
                 &format!("#{number} merged into {LANDING} as "),
                 "a post-deploy measurement is still needed for criterion 1",
-                &format!(
-                    "orbit task recover-claim {} --phase handed_off --status review",
-                    handoff.claim_id
-                ),
                 "`post-deploy: met 1`",
             ],
             &case,
         );
-        has_all(&message, closing, &case);
-        if report != "none" {
-            has_none(&message, &["Then close the task"], &case);
-        }
         has_none(
             &message,
-            &["--status done", "accept the shortfall", "settle-merged"],
+            &[
+                "open claim refuses",
+                "--status review",
+                "--status done",
+                "accept the shortfall",
+            ],
             &case,
         );
         has_none(&message, &STOP_ADVICE, &case);
-        // Why the message orders the recovery first.
-        let early = record_measurement(&fx, task, "met").expect_err(&case);
-        has_all(&early.to_string(), &["active execution claim"], &case);
+        if let Some(expected) = closing {
+            has_all(&message, expected, &case);
+            has_none(&message, &["settle-merged"], &case);
+        } else {
+            has_all(
+                &message,
+                &[&format!(
+                    "Then run `orbit task settle-merged {task}` on this owner to complete the task"
+                )],
+                &case,
+            );
+            has_none(&message, &["recover-claim"], &case);
+        }
+
+        // Record the measurement directly while the `handed_off` claim is open.
+        let rt = fx.runtime.stored();
+        let comments_before = task::get_task_comments(rt, task).unwrap();
+        let history_before = task::get_task_history(rt, task).unwrap();
+        let claims_before =
+            serde_json::to_value(task::inspect_task_execution_claims(rt, task).unwrap()).unwrap();
+        record_measurement(&fx, task, "met")
+            .expect("handed_off claim admits operator post-deploy record");
+
+        let comments_after = task::get_task_comments(rt, task).unwrap();
+        let history_after = task::get_task_history(rt, task).unwrap();
+        let claims_after =
+            serde_json::to_value(task::inspect_task_execution_claims(rt, task).unwrap()).unwrap();
+        assert_eq!(comments_after.len(), comments_before.len() + 1, "{case}");
+        assert_eq!(history_after.len(), history_before.len() + 1, "{case}");
+        let recorded_entry = history_after.last().unwrap();
+        assert_eq!(recorded_entry.event, POST_DEPLOY_RECORDED_EVENT, "{case}");
+        assert_eq!(
+            recorded_entry.decision,
+            Some(TaskDecision::PostDeployResult(PostDeployResult {
+                criterion: 1,
+                outcome: PostDeployOutcome::Met,
+                evidence: "measured on the deployed build".into(),
+            })),
+            "{case}"
+        );
+        assert_eq!(claims_after, claims_before, "{case}: claim unchanged");
+        review_handed_off(&fx, &handoff, &case);
+
+        // Both the dashboard close refusal and `settle-merged` now read
+        // criterion 1 as met while the claim stays open.
+        let after_refusal = refused(&fx, task, Done, &format!("{case}: after record"));
+        has_none(
+            &after_refusal,
+            &["post-deploy", "measurement is still needed"],
+            &case,
+        );
+        if report == "none" {
+            has_all(
+                &after_refusal,
+                &[&format!("orbit task settle-merged {task}")],
+                &case,
+            );
+            assert_eq!(fx.settle_one(task).pr_number, number, "{case}");
+            fx.assert_done(task, &case);
+        } else {
+            has_all(&after_refusal, &["--status done"], &case);
+            let settle_err = fx.settle_err(task, &format!("{case}: remaining hold"));
+            has_none(&settle_err, &["post-deploy"], &case);
+            recover_claim_as_operator(
+                &fx.runtime,
+                &handoff.claim_id,
+                "handed_off",
+                Done,
+                "operator",
+                "accepted after measurement",
+                ("operator-recover", "close-refusal-after-measure"),
+            )
+            .expect("the named recovery succeeds");
+            fx.assert_status(task, Done, &case);
+        }
+    }
+}
+
+/// Recording a post-deploy result under an open claim obeys every security
+/// boundary, while plain operator comments and recovering to `review` before
+/// recording keep working [ORB-40870].
+fn recording_post_deploy_under_handed_off_claim_enforces_fence_and_keeps_recovery_route() {
+    // 1. `recover-claim` to `review` followed by a record still works.
+    {
+        let fx = Fixture::with_config(LANDS_ON_BASE);
+        *fx.handoff_owed_criteria.borrow_mut() = vec![owed_measurement()];
+        let handoff = fx.handed_off(4987, Authority::Stopped);
+        let task = handoff.task.as_str();
+        merge_outside(&fx, &handoff, Authority::Stopped, 4987);
 
         recover_claim_as_operator(
             &fx.runtime,
@@ -388,13 +478,391 @@ fn closing_a_merged_handoff_owing_a_measurement_names_it_and_a_route_that_record
             "handed_off",
             Review,
             "operator",
-            "measure the deployed build",
-            ("operator-recover", "close-refusal-measure"),
+            "recover before measuring",
+            ("operator-recover", "close-refusal-recover-first"),
         )
-        .expect("the named recovery succeeds");
-        record_measurement(&fx, task, "met").expect("the released task takes the record");
-        close(&fx, task, Done, true).expect(&case);
-        fx.assert_status(task, Done, &case);
+        .expect("recover-claim to review succeeds");
+        record_measurement(&fx, task, "met").expect("record after recovery succeeds");
+        close(&fx, task, Done, true).expect("close after recovery and record succeeds");
+        fx.assert_status(task, Done, "recovery route");
+    }
+
+    // 2. Under a `handed_off` claim owing criterion 1, every refused write
+    // class fails and leaves task, comments, history and claims untouched.
+    let fx = Fixture::with_config(LANDS_ON_BASE);
+    *fx.handoff_owed_criteria.borrow_mut() = vec![owed_measurement()];
+    let handoff = fx.handed_off(4988, Authority::Stopped);
+    let task = handoff.task.as_str();
+    let sibling = fx.add_task("Sibling relation target", TaskStatus::Backlog, &[]);
+
+    let assert_refused = |case: &str, result: Result<(), OrbitError>, needle: &str| {
+        let before = recorded(&fx, task);
+        let err = result.expect_err(case).to_string();
+        assert!(
+            err.contains(needle),
+            "{case}: expected `{needle}` in `{err}`"
+        );
+        assert!(recorded(&fx, task) == before, "{case}: nothing is written");
+    };
+
+    // 2a. Non-operator / agent / run callers.
+    assert_refused(
+        "agent identity via update_task_with_identity",
+        task::update_task_with_identity(
+            &fx.runtime,
+            task,
+            task::TaskUpdateParams {
+                comment: Some("post-deploy: met 1\nmeasured".into()),
+                ..Default::default()
+            },
+            Some("claude".into()),
+            None,
+        )
+        .map(|_| ()),
+        "active execution claim",
+    );
+    assert_refused(
+        "activity run via update_task_from_activity",
+        task::update_task_from_activity(
+            &fx.runtime,
+            task,
+            orbit_engine::TaskActivityUpdate {
+                status: Review,
+                expected_status: Review,
+                execution_summary: None,
+                comment: Some("post-deploy: met 1\nmeasured".into()),
+                note: None,
+                agent: Some("claude".into()),
+                model: None,
+                calling_run_id: Some("jrun-activity".into()),
+            },
+        )
+        .map(|_| ()),
+        "active execution claim",
+    );
+    assert_refused(
+        "dashboard post-deploy without operator session",
+        task::exec(
+            &orbit_core::composition::core_for_session(
+                fx.runtime.clone(),
+                orbit_core::app::Session::new(false),
+            ),
+            task::Command::dashboard(task::DashboardWrite {
+                verb: "post_deploy",
+                target_id: Some(task.to_string()),
+                caller: None,
+                role: Some("dashboard".into()),
+                model: None,
+                detail: json!({ "criterion": 1 }),
+                origin: orbit_core::app::DashboardOrigin::default(),
+                action: task::DashboardAction::PostDeploy {
+                    id: task.to_string(),
+                    record: task::PostDeployOperatorRecord::from_operator_input(
+                        Some(1),
+                        PostDeployOutcome::Met,
+                        Some("measured"),
+                    )
+                    .unwrap(),
+                    actor: "dashboard",
+                },
+            }),
+        )
+        .map(|_| ()),
+        "operator",
+    );
+
+    // 2b. Criterion not owed or missing evidence.
+    assert_refused(
+        "criterion not owed",
+        task::update_task_as_human(
+            &fx.runtime,
+            task,
+            task::TaskUpdateParams {
+                comment: Some("post-deploy: met 2\nmeasured".into()),
+                ..Default::default()
+            },
+            "human:fixture".into(),
+        )
+        .map(|_| ()),
+        "owes no criterion 2",
+    );
+    for (case, body) in [
+        ("missing evidence line", "post-deploy: met 1"),
+        ("blank evidence line", "post-deploy: met 1\n   \n"),
+    ] {
+        assert_refused(
+            case,
+            task::update_task_as_human(
+                &fx.runtime,
+                task,
+                task::TaskUpdateParams {
+                    comment: Some(body.into()),
+                    ..Default::default()
+                },
+                "human:fixture".into(),
+            )
+            .map(|_| ()),
+            "requires the measurement's evidence",
+        );
+    }
+
+    // 2c. Combined with any other change: status, field, tags, relations,
+    // crew, context_files, artifacts.
+    let compound_cases: [(&str, task::TaskUpdateParams); 7] = [
+        (
+            "with status",
+            task::TaskUpdateParams {
+                status: Some(Done),
+                ..Default::default()
+            },
+        ),
+        (
+            "with title field",
+            task::TaskUpdateParams {
+                title: Some("Renamed".into()),
+                ..Default::default()
+            },
+        ),
+        (
+            "with tags",
+            task::TaskUpdateParams {
+                tags: Some(vec!["late".into()]),
+                ..Default::default()
+            },
+        ),
+        (
+            "with relations",
+            task::TaskUpdateParams {
+                relations: Some(vec![TaskRelation {
+                    relation_type: TaskRelationType::RelatedTo,
+                    target: sibling.clone(),
+                    regression: None,
+                }]),
+                ..Default::default()
+            },
+        ),
+        (
+            "with crew",
+            task::TaskUpdateParams {
+                crew: Some(Some("fixture".into())),
+                ..Default::default()
+            },
+        ),
+        (
+            "with context_files",
+            task::TaskUpdateParams {
+                context_files: Some(vec!["file:README.md".into()]),
+                ..Default::default()
+            },
+        ),
+        (
+            "with artifacts",
+            task::TaskUpdateParams {
+                upsert_artifacts: vec![TaskArtifact {
+                    path: "note.txt".into(),
+                    content: b"evidence".to_vec(),
+                    media_type: "text/plain".into(),
+                    created_by: None,
+                }],
+                ..Default::default()
+            },
+        ),
+    ];
+    for (case, mut params) in compound_cases {
+        params.comment = Some("post-deploy: met 1\nmeasured".into());
+        assert_refused(
+            case,
+            task::update_task_as_human(&fx.runtime, task, params, "human:fixture".into())
+                .map(|_| ()),
+            "active execution claim",
+        );
+    }
+
+    // 2d. History-entry shape guards at the public store boundary: any other
+    // entry, more than one entry, untyped/wrong decision, blank evidence,
+    // automation writer, or unowed criterion.
+    let valid_result = PostDeployResult {
+        criterion: 1,
+        outcome: PostDeployOutcome::Met,
+        evidence: "measured".into(),
+    };
+    let valid_entry =
+        TaskHistoryEntry::new(Utc::now(), "human:fixture", POST_DEPLOY_RECORDED_EVENT)
+            .with_note(Some(serde_json::to_string(&valid_result).unwrap()))
+            .with_decision(Some(TaskDecision::PostDeployResult(valid_result.clone())));
+    let store_cases: [(&str, Vec<TaskHistoryEntry>, &str); 7] = [
+        (
+            "other history event",
+            vec![TaskHistoryEntry::new(
+                Utc::now(),
+                "human:fixture",
+                "updated",
+            )],
+            "active execution claim",
+        ),
+        (
+            "two history entries",
+            vec![valid_entry.clone(), valid_entry.clone()],
+            "active execution claim",
+        ),
+        (
+            "untyped legacy note-only post_deploy_recorded",
+            vec![
+                TaskHistoryEntry::new(Utc::now(), "human:fixture", POST_DEPLOY_RECORDED_EVENT)
+                    .with_note(Some(serde_json::to_string(&valid_result).unwrap())),
+            ],
+            "active execution claim",
+        ),
+        (
+            "wrong decision variant on post_deploy_recorded",
+            vec![
+                TaskHistoryEntry::new(Utc::now(), "human:fixture", POST_DEPLOY_RECORDED_EVENT)
+                    .with_decision(Some(TaskDecision::FieldsUpdated {
+                        documents: Vec::new(),
+                    })),
+            ],
+            "active execution claim",
+        ),
+        (
+            "blank evidence in typed post_deploy_recorded",
+            vec![
+                TaskHistoryEntry::new(Utc::now(), "human:fixture", POST_DEPLOY_RECORDED_EVENT)
+                    .with_decision(Some(TaskDecision::PostDeployResult(PostDeployResult {
+                        criterion: 1,
+                        outcome: PostDeployOutcome::Met,
+                        evidence: "   ".into(),
+                    }))),
+            ],
+            "active execution claim",
+        ),
+        (
+            "automation actor on post_deploy_recorded",
+            vec![
+                TaskHistoryEntry::new(Utc::now(), "system", POST_DEPLOY_RECORDED_EVENT)
+                    .with_decision(Some(TaskDecision::PostDeployResult(valid_result.clone()))),
+            ],
+            "active execution claim",
+        ),
+        (
+            "unowed criterion bypassed to store",
+            vec![
+                TaskHistoryEntry::new(Utc::now(), "human:fixture", POST_DEPLOY_RECORDED_EVENT)
+                    .with_decision(Some(TaskDecision::PostDeployResult(PostDeployResult {
+                        criterion: 2,
+                        outcome: PostDeployOutcome::Met,
+                        evidence: "measured".into(),
+                    }))),
+            ],
+            "owes no criterion 2",
+        ),
+    ];
+    for (case, append_history, needle) in store_cases {
+        assert_refused(
+            case,
+            fx.runtime
+                .stored()
+                .stores()
+                .task_history()
+                .update_task_history(
+                    task,
+                    TaskHistoryUpdateParams {
+                        actor: "human:fixture".into(),
+                        append_history,
+                        append_comments: vec![TaskComment {
+                            at: Utc::now(),
+                            by: "human:fixture".into(),
+                            message: "post-deploy: met 1\nmeasured".into(),
+                            operation_id: None,
+                            actor: None,
+                        }],
+                        operator_comment: true,
+                        ..Default::default()
+                    },
+                )
+                .map(|_| ()),
+            needle,
+        );
+    }
+
+    // 2e. Aimed at another workspace's task.
+    let other_ws = Fixture::with_config(LANDS_ON_BASE);
+    let before_target = recorded(&fx, task);
+    let cross_ws = record_measurement(&other_ws, task, "met")
+        .expect_err("other workspace cannot write this workspace's task");
+    assert!(
+        matches!(cross_ws, OrbitError::NotFound { .. }),
+        "cross-workspace write must fail NotFound: {cross_ws}"
+    );
+    assert!(
+        recorded(&fx, task) == before_target,
+        "cross-workspace write leaves target task untouched"
+    );
+
+    // 2f. Plain operator comment under `handed_off` still works and appends no
+    // history entry.
+    let comments_before = task::get_task_comments(fx.runtime.stored(), task).unwrap();
+    let history_before = task::get_task_history(fx.runtime.stored(), task).unwrap();
+    task::update_task_as_human(
+        &fx.runtime,
+        task,
+        task::TaskUpdateParams {
+            comment: Some("Plain operator note under handed_off claim.".into()),
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .expect("plain operator comment under handed_off succeeds");
+    assert_eq!(
+        task::get_task_comments(fx.runtime.stored(), task)
+            .unwrap()
+            .len(),
+        comments_before.len() + 1
+    );
+    assert_eq!(
+        task::get_task_history(fx.runtime.stored(), task).unwrap(),
+        history_before
+    );
+
+    // 2g. Claim phases before `handed_off` (and `repair_pending`) refuse a
+    // post-deploy record even when the task already owes criterion 1.
+    for phase in ["claimed", "running", "repair_pending"] {
+        let phase_fx = Fixture::with_config(LANDS_ON_BASE);
+        let id = phase_fx.add_task(&format!("Pre-handoff {phase}"), InProgress, &[]);
+        let owed = PostDeployOwed {
+            run_id: "jrun-prior".into(),
+            criteria: vec![owed_measurement()],
+        };
+        phase_fx
+            .runtime
+            .stored()
+            .stores()
+            .task_history()
+            .update_task_history(
+                &id,
+                TaskHistoryUpdateParams {
+                    actor: "system".into(),
+                    append_history: vec![
+                        TaskHistoryEntry::new(Utc::now(), "system", POST_DEPLOY_OWED_EVENT)
+                            .with_note(Some(serde_json::to_string(&owed).unwrap()))
+                            .with_decision(Some(TaskDecision::PostDeployOwed(owed))),
+                    ],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        phase_fx.claim_with_phase(&id, phase, phase);
+        let before = recorded(&phase_fx, &id);
+        let err = record_measurement(&phase_fx, &id, "met")
+            .expect_err(&format!("phase {phase} must refuse post-deploy record"))
+            .to_string();
+        assert!(
+            err.contains("active execution claim"),
+            "phase {phase}: {err}"
+        );
+        assert!(
+            recorded(&phase_fx, &id) == before,
+            "phase {phase}: nothing written"
+        );
     }
 }
 
