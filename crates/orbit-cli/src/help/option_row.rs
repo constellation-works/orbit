@@ -10,7 +10,7 @@
 //! `--flag values`, that lists them once under the options. Arguments sharing
 //! one list share its heading.
 
-use clap::builder::PossibleValue;
+use clap::builder::{PossibleValue, Styles};
 use clap::{Arg, Command};
 use std::fmt::Write as _;
 
@@ -109,7 +109,10 @@ fn install_at(
 /// Clap's default page order around the rendered sections.
 fn default_template(command: &Command) -> String {
     let commands = if command.get_subcommands().any(|sub| !sub.is_hide_set()) {
-        format!("{}\n{{subcommands}}\n\n", heading(command, "Commands"))
+        format!(
+            "{}\n{{subcommands}}\n\n",
+            heading(command.get_styles(), "Commands")
+        )
     } else {
         String::new()
     };
@@ -118,8 +121,9 @@ fn default_template(command: &Command) -> String {
     )
 }
 
-fn heading(command: &Command, title: &str) -> String {
-    let style = command.get_styles().get_header();
+/// `title:` in the header style, as clap prints its own headings.
+pub(super) fn heading(styles: &Styles, title: &str) -> String {
+    let style = styles.get_header();
     format!("{style}{title}:{style:#}")
 }
 
@@ -148,12 +152,15 @@ fn argument_sections(command: &Command, args: &[Arg], width: usize) -> String {
     for (title, rows) in [("Arguments", positionals), ("Options", options)] {
         if !rows.is_empty() {
             let rows = lay_out_rows(command, &rows, width);
-            sections.push(format!("{}\n{rows}", heading(command, title)));
+            sections.push(format!("{}\n{rows}", heading(command.get_styles(), title)));
         }
     }
     for list in &lists {
         let rows = value_rows(&list.values, width);
-        sections.push(format!("{}\n{rows}", heading(command, &list.title)));
+        sections.push(format!(
+            "{}\n{rows}",
+            heading(command.get_styles(), &list.title)
+        ));
     }
     sections.join("\n\n")
 }
