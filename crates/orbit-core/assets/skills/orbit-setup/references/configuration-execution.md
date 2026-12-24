@@ -106,6 +106,37 @@ dispatch refuses a shipped agent executor there unless its `spec.sandbox` is
 network isolation or private host reads. See
 [first-run-machine.md](first-run-machine.md) for the Linux prerequisite.
 
+No profile changes Orbit's record boundary: sandboxed runs and plugins
+cannot write Orbit's own records (task and run state, settings, approvals,
+grants, plugin registrations and the audit log) on either platform, however
+broad the profile's workspace writes are.
+
+A sanctioned change is recorded before it is made and refused when it cannot
+be recorded; a mutating `orbit` command in a sandboxed run is refused with
+the tool call to use instead. Treat that as the boundary holding — never
+widen a profile for it.
+
+A sandboxed run is refused at launch when the full path of `ORBIT_ROOT`
+exceeds 54 bytes on macOS or 58 bytes on Linux. Each run's plugin broker
+socket lives under that root and must fit `sun_path` (104 bytes on macOS,
+108 on Linux, including the NUL); a socket that does not fit is refused,
+never relocated to a temporary directory.
+
+Remedy: set a shorter `ORBIT_ROOT` and restart the processes that use it.
+With the default `~/.orbit`, 47 bytes (macOS) or 51 bytes (Linux) remain for
+`$HOME`. Measure with `printf '%s' "${ORBIT_ROOT:-$HOME/.orbit}" | wc -c`.
+
+On Linux, compiling the sandbox reads `/proc/self/mountinfo` and refuses the
+run when a masked file or directory — or a mount inside it — is also
+reachable through another mount, including a bind the sandbox plan itself
+would create. The refusal names the masked target and the alias path.
+
+Remedy: remove or rework the other mount; never weaken the mask. These
+launch refusals are separate from sandbox readiness: verify readiness with
+`orbit doctor providers --json` (`sandbox_ready` and
+`sandbox_readiness_detail` per executor), then diagnose a launch refusal
+from the cause it names.
+
 ## Executor definitions
 
 Four executor settings decide whether a crew can run on a host and how it
