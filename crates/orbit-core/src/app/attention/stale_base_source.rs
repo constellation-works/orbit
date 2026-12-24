@@ -215,6 +215,7 @@ fn observe(
     let mut item = AttentionItem {
         id: cursor::attention_item_id(KIND, &context.host.machine_id, &context.workspace.id, &refs),
         kind: KIND,
+        awaits: Default::default(),
         severity: AttentionSeverity::Medium,
         workspace: context.workspace.clone(),
         host: context.host.clone(),

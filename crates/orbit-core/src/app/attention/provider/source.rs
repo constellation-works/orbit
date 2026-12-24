@@ -695,6 +695,7 @@ pub(in crate::app::attention) fn read_ci_attention(
                 &json!(workflow_key),
             ),
             kind: AttentionKind::CiRed,
+            awaits: Default::default(),
             severity,
             workspace: workspace.clone(),
             host: host.clone(),

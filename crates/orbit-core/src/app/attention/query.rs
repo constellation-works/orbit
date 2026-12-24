@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::partial::ReadProgress;
-use super::{host, provider, runtime_source, source};
+use super::{awaited_party, host, provider, runtime_source, source};
 use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::authorization::resolved_caller_capabilities;
@@ -423,6 +423,9 @@ impl AttentionQueryExec<'_> {
                 }
             };
             source_costs.insert(workspace.id.clone(), candidates.timings);
+            for item in &mut candidates.items {
+                item.awaits = awaited_party::attention_awaits(item);
+            }
             candidates.items.retain(|item| filter.matches(item));
             // A global notice is listed by every workspace read; keep the first.
             candidates.items.retain(|item| {

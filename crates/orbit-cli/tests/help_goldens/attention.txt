@@ -11,6 +11,7 @@ Options:
       --host <HOST>            Host name or machine id (repeatable); narrows which hosts are read
       --kind <KIND>            Include kinds (repeatable) [see "--kind values"]
       --exclude-kind <EXCLUDE_KIND>  Exclude kinds (repeatable) [see "--kind values"]
+      --awaits <AWAITS>        Who the item waits for (repeatable) [see "--awaits values"]
       --severity <SEVERITY>    Minimum severity [values: low, medium, high, critical]
       --status <STATUS>        Task lifecycle states (repeatable)
       --tag <TAG>              Task tags (repeatable)
@@ -28,6 +29,11 @@ Options:
   friction_untriaged, host_unhealthy, notice_open, resident_stalled, routine_tripped, drain_paused,
   drain_breaker_open, held_ready, provider_limit_wait, final_recovery_wait, parked_lock, act_open,
   act_failed
+
+--awaits values:
+  operator  an act only an operator or a person can do
+  agent     an agent or Orbit settles it
+  held      held on purpose
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

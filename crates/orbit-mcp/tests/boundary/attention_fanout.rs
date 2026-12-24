@@ -323,6 +323,33 @@ fn older_destination_retries_unknown_candidate_field() {
     assert!(calls[1].1.get("candidate_read").is_none());
 }
 
+/// A host that predates `awaits` sends items without it: they read as
+/// `operator`, and the filter is applied here instead of being sent to it.
+#[test]
+fn an_item_from_an_older_host_waits_for_the_operator() {
+    let fleet = Fleet::default();
+    fleet.set(FOLLOWER_MACHINE, Behaviour::Answer(candidate_read(vec![])));
+    let older = item("pilot_warning", OWNER_MACHINE, "ORB-1", "fp_1");
+    let mut newer = item("friction_untriaged", OWNER_MACHINE, "ORB-2", "fp_2");
+    newer["awaits"] = json!("agent");
+    fleet.set(
+        OWNER_MACHINE,
+        Behaviour::Answer(candidate_read(vec![older, newer])),
+    );
+    let mux = mux(&fleet, Duration::from_secs(20));
+
+    for (awaits, kind) in [
+        ("operator", "pilot_warning"),
+        ("agent", "friction_untriaged"),
+    ] {
+        let response = attention(&mux, json!({"all": true, "awaits": [awaits]}));
+        assert_eq!(kinds(&response), [kind], "{response}");
+        assert_eq!(response["items"][0]["awaits"], awaits, "{response}");
+    }
+    let hops = fleet.hops.lock().unwrap();
+    assert!(hops.iter().all(|(_, call)| call.get("awaits").is_none()));
+}
+
 /// A host that goes unreachable and comes back must not re-inject what the
 /// caller already saw: the cursor minted while `degraded` was non-empty
 /// carries the seen hashes forward (attention-cursor rule 4).

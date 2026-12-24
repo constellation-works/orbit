@@ -696,6 +696,44 @@ fn pilot_warning_distinguishes_operator_held_proposals() {
     }
 }
 
+fn attention_reads_say_and_filter_who_each_item_waits_for() {
+    let (_root, runtime) = attention_runtime();
+    let msg =
+        json!({"contract_conflicts": [{"criterion": 1, "evidence": "Conflicting requirement"}]});
+    let warned = add_proposed_warning(&runtime, "Proposed warning", &[], &[], msg.clone());
+    let held = add_proposed_warning(&runtime, "Held proposal", &["no-drain"], &[], msg);
+    let blocked = add_task_with(&runtime, "Blocked work", TaskStatus::InProgress, &[], &[]);
+    let block = TaskUpdateParams {
+        status: Some(TaskStatus::Blocked),
+        ..Default::default()
+    };
+    task::update_task_with_identity(&runtime, &blocked, block, Some("codex".into()), None).unwrap();
+    let escalated = TaskHistoryEntry::new(Utc::now(), "system", "final_recovery_escalated");
+    orbit_core::test_support::EngineHost::new(&runtime)
+        .apply_task_automation_update(
+            &blocked,
+            TaskAutomationUpdate {
+                append_history: vec![escalated],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let operator = session(McpCapability::Operator);
+    let read = |awaits: Value| {
+        let input = json!({"kind": ["pilot_warning", "blocked"], "awaits": awaits});
+        call(&runtime, input, &operator)
+    };
+
+    for (awaits, id) in [("operator", &blocked), ("agent", &warned), ("held", &held)] {
+        let response = read(json!([awaits]));
+        let item = one_item(&response, awaits);
+        assert_eq!(item["refs"]["task_id"], id.as_str(), "{response}");
+        assert_eq!(item["awaits"], awaits, "{response}");
+    }
+    let either = read(json!(["operator", "held"]));
+    assert_eq!(either["items"].as_array().unwrap().len(), 2, "{either}");
+}
+
 fn pilot_warning_attention_disappears_after_reassignment_to_human_crew() {
     let (_root, runtime) = attention_runtime();
     let msg =
@@ -2308,6 +2346,7 @@ crate::scenario_table!(
     attention_does_not_recover_a_pending_task_commit,
     pilot_warning_attention_preserves_a_commit_interrupted_during_traversal,
     pilot_warning_distinguishes_operator_held_proposals,
+    attention_reads_say_and_filter_who_each_item_waits_for,
     pilot_warning_attention_disappears_after_reassignment_to_human_crew,
     friction_attention_does_not_recover_a_pending_task_commit,
     delivery_hold_attention_next_is_workspace_qualified_with_tool,

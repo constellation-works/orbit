@@ -609,6 +609,17 @@
         ]
       },
       {
+        "name": "awaits",
+        "description": "Who settles: operator, agent or held.",
+        "param_type": "string_list",
+        "required": false,
+        "enum": [
+          "operator",
+          "agent",
+          "held"
+        ]
+      },
+      {
         "name": "severity",
         "description": "Min severity.",
         "param_type": "string",

@@ -233,7 +233,18 @@ impl FederatedMcpHost {
         let selectors = attention_strings(input, "workspace");
         let mut hop = input.clone();
         if let Some(object) = hop.as_object_mut() {
-            for key in ["since", "limit", "host", "workspace", "all", "wait_grant"] {
+            // `awaits` is applied to the merged items: a destination that
+            // predates it would refuse the field, and its items read as
+            // `operator` here.
+            for key in [
+                "since",
+                "limit",
+                "host",
+                "workspace",
+                "all",
+                "wait_grant",
+                "awaits",
+            ] {
                 object.remove(key);
             }
             object.insert("candidate_read".into(), Value::Bool(true));
@@ -445,7 +456,10 @@ impl FederatedMcpHost {
             )));
         }
         // Aggregator-built items pass the same item filters the hops applied.
-        items.retain(|item| item.kind != AttentionKind::HostUnhealthy || filter.matches(item));
+        items.retain(|item| {
+            filter.matches_awaits(item)
+                && (item.kind != AttentionKind::HostUnhealthy || filter.matches(item))
+        });
 
         let mut echoed = input.clone();
         if let Some(object) = echoed.as_object_mut() {
