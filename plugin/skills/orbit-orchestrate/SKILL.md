@@ -80,7 +80,7 @@ stays within its assigned task.
 | Use a crew allowlist or select the owner of a pull drain | [`references/orchestration-drain-routing.md`](references/orchestration-drain-routing.md) |
 | Requeue or resume a task after a failed run | [`references/orchestration-failed-runs.md`](references/orchestration-failed-runs.md) |
 | Add an authorized review to one run or diagnose a review refusal | [`references/orchestration-per-run-review.md`](references/orchestration-per-run-review.md) |
-| Run or re-run task-pilot, interpret stale assessments or admit a task with an empty footprint | [`references/orchestration-pilot-admission.md`](references/orchestration-pilot-admission.md) |
+| Run or re-run task-pilot, interpret stale assessments, admit a task with an empty footprint or clear a stable-tier breaking hold | [`references/orchestration-pilot-admission.md`](references/orchestration-pilot-admission.md) |
 | Trace the pinned pilot checkout, routine and partition outcomes | [`references/orchestration-pilot-apply.md`](references/orchestration-pilot-apply.md) |
 | Use --approve-proposed and interpret the resulting pilot decisions | [`references/orchestration-proposed-approval.md`](references/orchestration-proposed-approval.md) |
 | Explain drain eligibility, capacity and waits | [`references/orchestration-readiness.md`](references/orchestration-readiness.md) |
