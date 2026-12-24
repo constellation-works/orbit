@@ -161,8 +161,18 @@ For ongoing selection and reconciliation, follow [Seeding policy](configuration-
   A security-behaviour finding is filed tagged `security-review` as well as
   `delivery-code-review`, with a title that names the change, not the gap. The
   pull request body carries the task's description, acceptance criteria and
-  execution summary by default, so the gap's evidence stays in `context_files`
-  and a task comment.
+  execution summary by default.
+
+  The gap's evidence therefore stays in `context_files` and in the finding entry
+  of the review's `automation-coverage.json`. The filed description points to it
+  by review task ID without describing the gap. A run granted
+  `orbit.task.update` (claimed runs are not) also comments it on the filed task.
+
+  A defect in a copy that the workspace guide, a header or a lock/checksum file
+  marks as owned elsewhere gets no task to edit it. The review follows the
+  guide's route for it or, if there is none, records it in the delivery
+  examination and execution summary. A confirmed defect with no filed task ID
+  appears in the delivery's verdict as `unfiled: <path>: <defect>`.
 - **`doc-duties`** (`low`) — daily. Validates a small batch of the
   least-recently-attempted workspace documentation against current behavior,
   correcting factual drift and broken links. Each run attaches a
