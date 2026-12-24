@@ -16,7 +16,7 @@ use crate::app::task::decision::candidate_disposition::open_review_finding_lines
 use crate::app::task::pilot;
 use crate::app::task::pilot::STABLE_TIER_BREAKING_HOLD;
 use crate::app::task::pilot::verified_no_diff;
-use crate::app::task::pilot::{PilotAdmissionHold, pilot_assessable_status};
+use crate::app::task::pilot::{PilotAdmissionHold, TaskPilotSubmitError, pilot_assessable_status};
 use crate::app::task::{
     OwnerQuestionEvidence, TaskDispatchPort, TaskPublicationPort, TaskRecords, TaskReviewPort,
 };
@@ -69,7 +69,10 @@ pub(super) fn apply_option_answer(
     if matches!(option.action, Some(DecisionAction::RePilot)) {
         TaskJob(rt)
             .decision_pilot_preflight(task_id)
-            .map_err(|error| refuse(&error))?;
+            .map_err(|error| match error {
+                TaskPilotSubmitError::Refused(refusal) => refuse(&refusal.to_string()),
+                TaskPilotSubmitError::Runtime(error) => error,
+            })?;
     }
     let mut params = TaskUpdateParams::default();
     let mut applied = Vec::new();
