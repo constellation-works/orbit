@@ -11,7 +11,7 @@ use crate::runtime::Run;
 /// workspace per poll. Matches the fleet drains/tasks aggregates.
 const MAX_FLEET_READERS: usize = 8;
 
-pub(super) fn read<T: Send>(
+pub(in crate::app::run) fn read<T: Send>(
     first: &Core,
     others: &[&Core],
     query: impl Fn(&Run) -> Result<T, crate::Error> + Sync,

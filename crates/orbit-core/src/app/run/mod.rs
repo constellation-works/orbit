@@ -5,36 +5,24 @@
 //! Tier: core. Names: task.
 
 mod activity_tool_requirements;
-mod admission_port;
 mod agent;
 mod auto;
-mod auto_concurrency_port;
-mod auto_task_port;
-mod automation_port;
 mod binding;
 mod cancel_request;
 mod catalog;
 mod catalog_command;
 mod claimed;
-mod claimed_leaf;
 mod dashboard;
 mod dashboard_drain;
 mod delivery;
 mod delivery_attention;
 mod detail;
-mod drain_entry;
-mod drain_leaf_port;
-mod drain_port;
 mod exec;
 mod execution;
-mod experiment_port;
 mod failure;
 mod fields;
 mod final_recovery;
-mod fleet;
-mod forecast_delivery;
 mod forge_hold_resume;
-mod gc_port;
 mod history;
 mod inspection;
 mod job;
@@ -49,17 +37,13 @@ mod pilot_submit;
 mod pipeline;
 mod pipeline_action;
 mod pipeline_command;
+mod port;
 mod pr_repair;
-mod published_delivery;
-mod pull_run_detail;
-mod pull_settlement;
 mod read;
 mod record;
 mod reliability;
 mod resume;
 mod review_hold;
-mod review_hook;
-mod review_layer;
 mod run_stage;
 mod run_worktree;
 mod script;
@@ -101,11 +85,7 @@ pub(crate) use activity_tool_requirements::{
     drops_disallowed_requirements, granted_tool_refusal, implementing_activity_disallow_list,
     unliftable_required_tool_error,
 };
-pub(crate) use admission_port::{JobAdmissionPort, OPERATOR_READINESS_OVERRIDE_INPUT};
 pub use agent::{AgentInvokeResult, agent_invoke_result};
-pub(crate) use auto_concurrency_port::JobAutoConcurrencyPort;
-pub(crate) use auto_task_port::JobAutoTaskPort;
-pub(crate) use automation_port::JobAutomationPort;
 pub use binding::{RunBindingView, run_binding_view};
 pub(crate) use binding::{
     admit_submission_binding, plugin_call_binding, recheck_plugin_call_binding,
@@ -140,20 +120,14 @@ pub(crate) use delivery_attention::{
 };
 #[cfg(not(feature = "test-support"))]
 pub(crate) use delivery_attention::{delivery_attention, delivery_attention_map};
-pub use drain_entry::DrainEntryPoint;
-pub(crate) use drain_leaf_port::JobDrainLeafPort;
-pub(crate) use drain_port::{JobDrainPort, JobPullSettlementPort};
 pub use exec::V2JobRunResult;
 pub(crate) use exec::{V2RunFinalizationOptions, finalize_v2_pipeline_run, seed_v2_pipeline_run};
 #[cfg(not(feature = "test-support"))]
 pub(crate) use exec::{replay_job_run_with_claim, submit_replay_run};
 pub(crate) use execution::{AdmittedInvocation, ExecutionPort};
-pub(crate) use experiment_port::JobExperimentPort;
 pub(crate) use failure::failure_root_line;
 pub(crate) use final_recovery::{admit_run_final_recovery, apply_run_final_recovery};
-pub(crate) use forecast_delivery::is_forecast_delivery_run;
 pub(crate) use forge_hold_resume::auto_resume_forge_held_runs;
-pub(crate) use gc_port::JobGcPort;
 pub use history::{
     FailureRow, RUN_FAILURE_OUTCOMES, RunHistory, RunListFilter, RunListProfile, RunStateRefusal,
     RunStateSelector,
@@ -213,6 +187,21 @@ pub(crate) use pipeline_action::{
     wait_success_status,
 };
 pub(crate) use pipeline_command::{answer_pipeline_wait_check, validate_resident_job_call};
+pub(crate) use port::admission_port::{JobAdmissionPort, OPERATOR_READINESS_OVERRIDE_INPUT};
+pub(crate) use port::auto_concurrency_port::JobAutoConcurrencyPort;
+pub(crate) use port::auto_task_port::JobAutoTaskPort;
+pub(crate) use port::automation_port::JobAutomationPort;
+pub use port::drain_entry::DrainEntryPoint;
+pub(crate) use port::drain_leaf_port::JobDrainLeafPort;
+pub(crate) use port::drain_port::{JobDrainPort, JobPullSettlementPort};
+pub(crate) use port::experiment_port::JobExperimentPort;
+pub(crate) use port::forecast_delivery::is_forecast_delivery_run;
+pub(crate) use port::gc_port::JobGcPort;
+pub(crate) use port::published_delivery::PublishedDelivery;
+pub use port::pull_run_detail::{
+    OwnerBusyBackoff, PullCrewWindow, PullLeafClaim, RefusedPullSettlement,
+};
+pub(crate) use port::pull_settlement::SETTLEMENT_REFUSAL_REMEDY;
 pub use pr_repair::{TaskAutoFixError, TaskAutoFixRefusal};
 pub(crate) use pr_repair::{
     admit_ci_rerun, admit_handoff_base_update, admit_pr_auto_fix, admit_pr_base_update,
@@ -222,9 +211,6 @@ pub(crate) use pr_repair::{
 pub(crate) use pr_repair::{handed_back_hold, held_refusal};
 #[cfg(not(feature = "test-support"))]
 pub(crate) use pr_repair::{start_task_pr_auto_fix, task_pr_auto_fix_readiness};
-pub(crate) use published_delivery::PublishedDelivery;
-pub use pull_run_detail::{OwnerBusyBackoff, PullCrewWindow, PullLeafClaim, RefusedPullSettlement};
-pub(crate) use pull_settlement::SETTLEMENT_REFUSAL_REMEDY;
 pub use read::RunRead;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) use record::watchdog_diagnostic_step;
@@ -283,14 +269,15 @@ pub(crate) use record::{
     terminal_run_error, trim_full_show_agent_invocation_answer, validate_step_recovery_mutation,
 };
 // Linux sender capture only; unix tests read these at `record::worker_exit`.
+pub(crate) use port::review_layer::{review_layer_json, review_layer_json_for_run};
 #[cfg(target_os = "linux")]
 pub(crate) use record::{SENDER_CGROUP_MAX_BYTES, SENDER_COMM_MAX_BYTES};
-pub(crate) use review_layer::{review_layer_json, review_layer_json_for_run};
 pub(crate) use workflow_rule::{
     AUTO_WORKFLOW_ALIAS, MAX_DRAIN_WINDOW_SECONDS, SHIP_WORKFLOW_ALIAS, build_ship_input,
     drain_window_input_error, find_workflow, validate_drain_window,
 };
 // Linux workers write stop evidence and unix tests read it back; no other build uses these names.
+pub(crate) use port::review_hook::ReviewAdmissionHook;
 #[cfg(any(target_os = "linux", all(unix, test)))]
 pub(crate) use record::{
     SIGNAL_SENDER_MARKER, STOP_EVIDENCE_HEADER, StopEvidenceHeader, stop_evidence_path,
@@ -317,7 +304,6 @@ pub(crate) use review_hold::{
     current_review_hold, open_handed_off_claim, recover_handed_off_claim_command,
     settle_merged_command,
 };
-pub(crate) use review_hook::ReviewAdmissionHook;
 pub(crate) use run_stage::job_run_stage;
 pub(crate) use run_worktree::{job_run_worktree, local_run_branches, recorded_run_worktree};
 pub use script::DashboardScriptGrant;
@@ -355,7 +341,6 @@ pub(crate) use upgrade_resume::{
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.
 pub use crate::unit::change_watch::{RunStateStamp, TaskChangeStamp};
 pub use crate::unit::crew_pool::TaskCrewBackfill;
-pub use claimed_leaf::{ClaimedLeafStage, DrainClaimedLeaf};
 pub use orbit_runtime::audit::run::{
     AuditStepOutcome, RunAuditEvent, RunAuditStep, RunProviderProcess, RunScriptExecution,
 };
@@ -371,8 +356,9 @@ pub use orbit_runtime::host_resource::profile::{
 };
 pub use orbit_runtime::host_resource::{HostResourceMonitor, HostResourceStatus};
 pub use orbit_runtime::scripts::{ScriptGrantOptions, ScriptGrantState, ScriptStatus};
-pub use pull_settlement::{PullSettlementEntry, PullSettlementOutcome};
-pub use review_layer::SUPERVISOR_LOCAL_REVIEW_SCOPE;
+pub use port::claimed_leaf::{ClaimedLeafStage, DrainClaimedLeaf};
+pub use port::pull_settlement::{PullSettlementEntry, PullSettlementOutcome};
+pub use port::review_layer::SUPERVISOR_LOCAL_REVIEW_SCOPE;
 pub use workflow_rule::{CompletionPolicy, ShipMode, resolved_ship_mode};
 
 // Entry points a shipped build reaches only through `exec`; fixtures drive them directly.

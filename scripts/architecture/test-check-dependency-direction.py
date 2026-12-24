@@ -3105,7 +3105,7 @@ class RelativeImportTests(unittest.TestCase):
             "app/task/experiment_port.rs":
                 "pub(crate) trait TaskExperimentPort {\n"
                 "    fn task_has_experiment_crew_pool(&self);\n}\n",
-            "app/run/experiment_port.rs":
+            "app/run/port/experiment_port.rs":
                 "pub(crate) trait JobExperimentPort {\n"
                 "    fn job_experiment_crew_pool(&self);\n}\n",
             "app/experiment/task_port.rs":
