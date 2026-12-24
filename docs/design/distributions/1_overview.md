@@ -3,8 +3,8 @@ title: Distributions — Overview
 id: DS-46
 owner: claude
 created_date: 2026-10-27
-updated_date: 2026-12-23
-last_validated: 2026-12-20
+updated_date: 2026-12-24
+last_validated: 2026-12-24
 status: Accepted
 stage: shipped
 next: "—"
@@ -85,8 +85,8 @@ The mechanisms are in [2_design.md](./2_design.md); decisions that qualify are k
 | Concern | File | Task |
 |---------|------|------|
 | Vocabulary and ownership split | [2_design.md](./2_design.md#vocabulary) | — |
-| Seeding policy | [2_design.md](./2_design.md#seeding-policy) | [ORB-10800] |
-| Workspace presets | [2_design.md](./2_design.md#workspace-presets) | — |
+| Seeding policy | [2_design.md](./2_design.md#seeding-policy) | [ORB-10800], [ORB-19186] |
+| Workspace presets | [2_design.md](./2_design.md#workspace-presets) | [ORB-19186] |
 | How a distribution installs | [2_design.md](./2_design.md#how-a-distribution-installs) | — |
 | Default routines and auto-tasks seeded enabled or disabled | [2_design.md](./2_design.md#seeding-policy) | [ORB-17816], [ORB-22804], [ORB-21596], [ORB-24934] |
 | Ideas not part of the shipped scope | [2_design.md](./2_design.md#future-ideas-not-part-of-the-shipped-scope) | — |
@@ -95,6 +95,7 @@ The mechanisms are in [2_design.md](./2_design.md); decisions that qualify are k
 ## Task References
 
 - [ORB-10800] — gave seeded definitions managed provenance and digest-based retirement.
+- [ORB-19186] — implemented the seeding policy, workspace presets and their CLI surfaces.
 - [ORB-17816] — added `crew_performance_refresh`, the one default routine seeded enabled.
 - [ORB-22804] — retired `crew_performance_refresh` with crew-performance weighting.
 - [ORB-21596] — shipped the host-health auto-task enabled by default (superseded by ORB-24934).
