@@ -102,12 +102,18 @@ run in Orbit's offline build sandbox, which denies by default and has no network
 - **One standing worktree for each build folder, one tree at a time.** Cargo decides by a
   file's date whether a crate must be built again. If two trees are written before the first
   one is built, the second counts as built already, and a tree that does not compile passes
-  (tried with cargo 1.98.1). So no worktree is made for a tree. The next tree is written into
-  the standing worktree only after the last build in its folder has ended. Git then rewrites
-  exactly the files that differ, with the time of that moment, and removes what the tree does
-  not hold; nothing gives a file an older date. The same trial, done this way, failed the
-  broken tree and passed the good one again. If the worktree is not exactly the tree, or the
-  clock has gone back since the last build, the folder is thrown away first.
+  (tried with cargo 1.98.1). So no worktree is made for a tree. The next tree, also `T`
+  alone after a failure, is written into the standing worktree only after the last build in
+  its folder has ended. Git then rewrites exactly the files that differ and removes what the
+  tree does not hold. The same trial, done this way, failed the broken tree and passed the
+  good one again.
+- **The dates are checked, not assumed.** Each build leaves a marker file in its folder when
+  it ends, on the same filesystem as the worktree. Every rewritten file must be strictly
+  newer than that marker. If one is not, or the worktree is not exactly the tree, the folder
+  is thrown away first. A date cannot show a changed file mode, a symbolic link that now
+  points to an older file, or a file that a build script reads without declaring it. A tree
+  that changes a mode or a link gets a fresh folder; an undeclared file is a fault of the
+  build script.
 - **A receipt guards against accidents, not against a hostile tree.** A change that is meant
   to deceive the check remains the business of the review.
 - **Linux owners only.** On macOS the profile cannot read the developer tools a build script
@@ -270,7 +276,7 @@ Slice 1:
   outside the build folder. All three fail.
 - A tree that does not compile, prepared before a good one has been built, is `failed`; so is
   one that follows a good one in the same build folder. The scenario passes wrongly when each
-  tree gets a worktree of its own.
+  tree gets a worktree of its own. Equal dates give a fresh folder.
 - Without a sandbox, or with a missing toolchain or cache, the outcome is `not_run`, and
   nothing of the tree has run.
 - A compiler wrapper, a credential provider or a fetch program named by the tree does not run,
