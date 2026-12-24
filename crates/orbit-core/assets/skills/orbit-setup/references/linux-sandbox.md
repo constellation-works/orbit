@@ -1,5 +1,9 @@
 # Linux sandbox onboarding
 
+## Contents
+
+- [Launch-time refusals](#launch-time-refusals)
+
 Run the shell installer or `orbit init` as the unprivileged account that will
 execute Orbit; both prepare and verify the Linux host. npm postinstall only
 installs the binary; `orbit init` prepares npm and direct-binary installs without
@@ -65,3 +69,38 @@ executor off as automatic recovery.
 
 `linux-bwrap` confines writes per the resolved policy; host reads and network
 stay available. Non-Linux hosts are unaffected.
+
+## Launch-time refusals
+
+A ready sandbox can still refuse a run at launch. Three refusals are the
+hardening working, not a readiness failure `orbit doctor providers --json`
+would report: the probe checks Bubblewrap and user namespaces, while these
+checks run when the run's sandbox is compiled.
+
+Sandboxed runs and plugins cannot write Orbit's own records — task and run
+state, settings, approvals, grants, plugin registrations and the audit log.
+
+A change through a sanctioned call is recorded before it is made and refused
+when it cannot be recorded. A mutating `orbit` command inside a sandboxed
+run is refused with the tool call to use instead; treat that refusal as the
+boundary holding, never widen a profile to write records directly.
+
+A sandboxed run is refused when the full path of `ORBIT_ROOT` exceeds 54
+bytes on macOS or 58 bytes on Linux. Each run's plugin broker socket lives
+under that root and must fit `sun_path` (104 bytes on macOS, 108 on Linux,
+including the NUL); a socket that does not fit is refused, never relocated
+to a temporary directory.
+
+Remedy: set a shorter `ORBIT_ROOT` and restart the processes that use it.
+With the default `~/.orbit`, 47 bytes (macOS) or 51 bytes (Linux) remain for
+`$HOME`. Measure with `printf '%s' "${ORBIT_ROOT:-$HOME/.orbit}" | wc -c`.
+
+On Linux, compiling the sandbox reads `/proc/self/mountinfo` and refuses a
+run when a masked file or directory — or a mount inside it — is also
+reachable through another mount. The refusal names the masked target and
+the alias path, including a bind the sandbox plan itself would create.
+
+Remedy: remove or rework the other mount; never weaken the mask. This check
+depends on the run's masks, so `orbit doctor providers --json` can report
+ready while a launch still refuses. Verify readiness there (`sandbox_ready`,
+`sandbox_readiness_detail`), then act on the cause the refusal names.
