@@ -72,8 +72,13 @@ Both must hold. No working tree is touched. "On the base before the landing" mea
 of `M^`, the commit the landing was put on.
 
 `M^` stands for the base only when a landing made `M`. Before a landing the base cannot hold
-the approved head. So when `M` is the merged head itself, or `M^` already holds `A`, no landing
-made a commit of its own on the base, and the task closes only when `H` is `A`.
+the approved head, so two shapes say that no landing did:
+
+- `M` is the merged head itself: the base was moved forward to the head. The task closes
+  only when `H` is `A`.
+- `M` is another commit and `M^` already holds `A`. The task stays open, whatever `H` is.
+  No landing a forge makes has that shape: a squash and a merge commit sit on the old tip of
+  the base, and a rebase landing makes new commits.
 
 One comparison of the landed tree with the approved head would not do. A rebase landing puts
 the pull request's own earlier commits under `M`, and a commit added after the approval would
@@ -87,7 +92,8 @@ then count as base. With two comparisons no commit of the pull request is taken 
 | Another head than the approved one | open, `head_differs` |
 | A head refreshed by a rebase, or a commit and its revert after the approved head | open, `head_differs`. The content is the approved one; the first comparison cannot show it |
 | A landing that added content of its own to the merged head | open, `tree_differs` |
-| The merge commit is the merged head itself, or its first parent already holds the approved head: no landing made a commit of its own on the base | closes only when the merged head is the approved head; else open, `head_differs` |
+| The merge commit is the merged head itself: the base was moved forward to the head | closes only when the merged head is the approved head; else open, `head_differs` |
+| The merge commit is another commit, and its first parent already holds the approved head | open, `base_unknown`, also when the merged head is the approved head |
 
 Each row was replayed with plain Git on a toy repository
 ([§12](#12-how-the-counts-were-made)). The forge was not tried.
@@ -132,9 +138,11 @@ approval and a merge exist and both comparisons hold.
 
 **An approval after the merge is the operator's alone.** An approval written after the merge
 names the merged head, so the comparisons hold by construction and prove nothing by themselves.
-What counts then is who approves. So a link by a session counts only when it was recorded
-before the forge's merge time and names the head of a pull request that is still open. A link a
-session writes later is kept on record and leaves the doubt `not_approved`. After the merge only
+What counts then is who approves. So a link by a session counts only when the forge itself
+answers, at the moment the link is written, that the pull request is open and that its head is
+the named one. Orbit records that answer with the link. The times of the link and of the merge
+are compared as a second line only; where the two clocks differ, the doubt is `not_approved`.
+A link a session writes later is kept on record and leaves the same doubt. After the merge only
 the operator's own approval may name what landed: the merged head, or the merge commit when the
 landing itself added content.
 
@@ -201,6 +209,7 @@ reason, and it is an expected outcome with a code, never an execution failure.
 | The merged head is not the approved head and does not reach it by clean merges of the base | `head_differs` | approved head, merged head, and the first commit on the way that is no clean merge of the base | the operator's approval of the merged head, after reading the difference |
 | The landed tree is not the clean merge of the merged head | `tree_differs` | merged head, merge commit, and up to 20 differing paths | the operator's approval of the merge commit, after reading the difference |
 | A tree cannot be computed: an object is missing, a computed merge conflicts, or the merge commit has no parent | `tree_unknown` | what could not be read | a later pass that can read it, or the operator's approval of what landed |
+| The merge commit's first parent already holds the approved head, so it does not stand for the base before the landing | `base_unknown` | the merge commit and its first parent | the operator's approval of the merge commit, after reading what lies under it |
 | The reported merge commit is not on the fetched base branch | `merge_not_on_base` | the merge commit and the branch | a later pass that finds it there, or the operator |
 | It merged into another branch than the task's delivery branch | `wrong_base` | both branches | the operator |
 | The pull request on record was closed without a merge | `delivery_closed` | the pull request | a new link or a new publication |
@@ -218,9 +227,12 @@ task.
 that is a task in progress, in review or blocked, as today. Every other route keeps the
 statuses it accepts today; this design widens none.
 
-**More than one pull request.** Each merged pull request on the task's record is compared with
-its own approval, and the task closes when every one of them holds. Today the newest one
-decides (the second reader's reading of the code).
+**More than one pull request.** What counts is the current pull request of each delivery: the
+newest link and the newest publication. One that was replaced is history and raises no
+`delivery_closed`. Each current one is compared with its own approval, and the task closes
+when every current one has merged and holds. Today the newest one decides
+(`external_merge/candidate/landing.rs:299-311` and `external_merge/manual_link.rs:300-305`,
+the second reader's reading).
 
 **What must stay open.** Four cases, each a scenario for the builder. Each fails when its rule
 is left out.
@@ -342,8 +354,9 @@ Shortest first. Each step works without the next.
 
 Steps 1 and 2 are the shortest version that removes hand work. Step 1 changes who may link and
 decides the hold rules on the linked diff; the rest is the code that runs today, which needs
-the merged head to be the linked head itself. Step 2 is a decision already taken for `unmet`;
-for a limit it needs choice 3 of [§10](#10-choices-for-the-operator).
+the merged head to be the linked head itself. So the first comparison is not used before
+step 4, and nothing in steps 1 to 3 depends on it. Step 2 is a decision already taken for
+`unmet`; for a limit it needs choice 3 of [§10](#10-choices-for-the-operator).
 
 **After step 4, if wanted.**
 
@@ -369,7 +382,7 @@ Each part goes in the step that replaces it, as its own change.
 | The merge and the approval as two acts on a held task | `docs/config/11-review.md`, "Release a held task" | step 3 | one answer |
 | The match of every candidate against the 100 most recent merges | `external_merge/entry.rs:28` | step 4 | a read of each recorded pull request |
 | Reading required checks again after the merge, with the recovery of a skipped close run | `external_merge/interrupted.rs:140-165` | step 4 | nothing in closing, where the forge enforces the required checks for whoever merges: checks gate the merge, and a red base is the CI sweep's subject. Elsewhere the reading stays |
-| Three refusal codes and free text | `external_merge/refusal.rs:15-35` | step 4 | the nine codes of [§4](#4-when-a-fact-is-missing) |
+| Three refusal codes and free text | `external_merge/refusal.rs:15-35` | step 4 | the ten codes of [§4](#4-when-a-fact-is-missing) |
 
 The proof of a clean refresh from the base stays. It is the first comparison of
 [§2](#2-the-facts-and-the-comparison).
@@ -461,11 +474,14 @@ limit names.
   must be fetched into the owner's repository. A computed merge that conflicts gives
   `tree_unknown`, not a close.
 - **The forge was not tried.** The comparisons were replayed on a toy repository. That a rebase
-  landing reports its last commit as the merge commit, and what the forge reports when the
-  base is moved forward by a push, are assumptions. Every merge counted here was a squash.
+  landing makes new commits and reports the last of them as the merge commit, and what the
+  forge reports when the base is moved forward by a push, are assumptions. Every merge
+  counted here was a squash.
 - **A head refreshed by a rebase stays open** though its content is the approved one. A
   comparison of trees in place of the chain of merges would admit it. It was tried on the toy
-  repository and is not proposed, because no listed task needed it.
+  repository and is not proposed, because no listed task needed it. A head that was refreshed
+  from the base and then moved onto the base by a fast-forward stays open too. That costs
+  nothing where every landing is a squash.
 - **A link by a session is weaker than a review.** [§3](#3-who-approves) says what it proves.
 - **A dependent may start on work with an open criterion.** The code it builds on is merged
   either way.
@@ -485,7 +501,7 @@ limit names.
   that an `unmet_criteria_met_by_pipeline` event of the same run names.
 - **Reasons read:** the 64 reasons of criteria partly met with nothing named, in one workspace,
   from tasks without the security tag.
-- **Landing shapes:** eighteen ways a head can land, each built in a toy repository with git
+- **Landing shapes:** nineteen ways a head can land, each built in a toy repository with git
   2.56.1, and both comparisons replayed on it with plain Git commands. The forge's `base.sha`
   was read on six merged pull requests and is not the merge commit's first parent, so the
   first parent is read from Git.
