@@ -7,6 +7,7 @@ Contents:
 - [Select the store before reading or writing](#select-the-store-before-reading-or-writing)
 - [Task IDs and host selection](#task-ids-and-host-selection)
   - [Routing failures and remedies](#routing-failures-and-remedies)
+- [Commands inside an agent run](#commands-inside-an-agent-run)
 - [Common MCP arguments](#common-mcp-arguments)
 
 Orbit exposes a curated MCP surface and a larger CLI catalog. Use the installed
@@ -199,6 +200,32 @@ drain still requires operator authorization.
 
 Registration errors, the doctor's `hosts` row and the retired destinations file
 recovery are in [remote-access-mcp.md](../../orbit-setup/references/remote-access-mcp.md).
+
+## Commands inside an agent run
+
+With `ORBIT_PLUGIN_BROKER` set, the CLI runs inside an agent's sandboxed run,
+whose host owns the stores. There it refuses:
+
+- Plain `orbit` commands that change state, such as `orbit task update`
+  (and `orbit task locks`, which writes when it lists).
+- `orbit audit export`, `orbit task export` and `orbit run trace`, though they
+  only read.
+- Host installation, such as `orbit host add`, `orbit browser-kit install` and
+  `orbit clock tick`, whatever root they name. The operator runs these outside
+  the run.
+
+Reads still run, and so does `orbit tool run`. When a refusal names a call,
+make that call instead, with arguments from `orbit tool show <tool>`:
+
+```bash
+orbit tool run orbit.task.update --input '{"id":"<task-id>","comment":"<progress>"}'
+```
+
+A refusal that names no call, as for the export and trace commands, goes to the
+operator. For a disposable fixture, `--root <dir>` or `ORBIT_ROOT=<dir>` naming
+a root that shares no directory with `~/.orbit` or the workspace `.orbit/` runs
+without the broker; an overlapping root is refused. Never unset
+`ORBIT_PLUGIN_BROKER`, or aim a root at the run's, to get past a refusal.
 
 ## Common MCP arguments
 
