@@ -217,7 +217,10 @@ re-init does not overwrite a workspace-authored definition of the same name.
   capability (authentication, a provider, another OS, a browser, public
   post-release state) is recorded as an explicit, evidenced `BLOCKED` or
   `NOT_RUN` with that capability named, never `PASS`. Recording an outcome for
-  every scenario completes the area. The roll-up reports `INCOMPLETE` for a
+  every scenario completes the area. A failed build at the pinned commit is
+  recorded the same way: its output is filed or matched as a finding, and the
+  scenarios it prevents are `BLOCKED` or `NOT_RUN`. The roll-up reports
+  `INCOMPLETE` for a
   non-passing required scenario or incomplete area evidence; a non-passing
   optional outcome does not affect its verdict when the area's evidence is
   otherwise complete. For example, complete, matching area progress with all
