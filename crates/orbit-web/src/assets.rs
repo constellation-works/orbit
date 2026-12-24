@@ -526,6 +526,11 @@ pub(super) const DASHBOARD_FILES: &[(&str, &str, &[u8])] = &[
         include_bytes!("../assets/dashboard/js/runs.js"),
     ),
     (
+        "/static/js/run-outcome.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/run-outcome.js"),
+    ),
+    (
         "/static/js/run-detail.js",
         JS,
         include_bytes!("../assets/dashboard/js/run-detail.js"),

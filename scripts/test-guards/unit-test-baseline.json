@@ -873,6 +873,7 @@
         "task/tests/coordination/admission.rs::an_owner_wave_after_a_grant_refuses_the_claimed_footprint",
         "task/tests/coordination/admission.rs::one_admission_section_reads_only_the_candidate_in_flight_and_dependency_bundles",
         "task/tests/coordination/claim_index.rs::a_task_write_and_a_footprint_guard_decode_only_live_claims",
+        "task/tests/coordination/claim_read_hold.rs::a_claim_mutation_commits_while_overlapping_claim_reads_are_still_reading",
         "task/tests/coordination/claim_section.rs::a_claim_mutation_section_decodes_its_own_claim_and_syncs_only_its_commit",
         "task/tests/coordination/claim_section.rs::a_listing_during_a_commit_apply_waits_for_the_writer_and_does_not_rebuild_the_index",
         "task/tests/coordination/claim_section.rs::a_slow_claim_apply_holds_its_bundle_and_not_its_partition",
@@ -902,8 +903,8 @@
     },
     "orbit-tools": {
       "test_function_paths": [
-        "builtin/github/classic_protection.rs::checks_and_contexts_union_and_null_means_none",
-        "builtin/github/classic_protection.rs::not_found_is_absent_and_other_failures_are_not",
+        "builtin/github/tests/classic_protection.rs::checks_and_contexts_union_and_null_means_none",
+        "builtin/github/tests/classic_protection.rs::not_found_is_absent_and_other_failures_are_not",
         "builtin/proc/tests/git_config.rs::config_writes_are_refused_in_flag_and_subcommand_form",
         "github_auth/tests/mod.rs::gh_environment_is_the_baseline_and_allowlist_without_provider_keys",
         "github_auth/tests/mod.rs::github_refusals_classify_as_credential_or_permission",

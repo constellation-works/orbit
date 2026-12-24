@@ -69,7 +69,10 @@ template:
 
     ## Pin and cursor
 
-    Fetch `__ORBIT_BASE_BRANCH__` and record the full SHA of its tip; read every
+    Do not fetch (a managed worktree's `FETCH_HEAD` is read-only). Use the
+    base revision this worktree was made from (`git merge-base HEAD` with
+    `origin/__ORBIT_BASE_BRANCH__` if present, else `__ORBIT_BASE_BRANCH__`,
+    as it already is in this checkout), record the full SHA, and read every
     file at that SHA. Read the previous pass's `code-health.json` (see above):
     it holds each area's last reviewed SHA and the candidates deferred last
     time. Absent or unreadable means this is the baseline pass; say so.

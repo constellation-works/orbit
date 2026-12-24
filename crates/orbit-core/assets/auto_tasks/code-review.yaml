@@ -63,10 +63,12 @@ template:
 
     ## Pin the commit
 
-    Fetch the workspace's integration branch and record the full 40-character
-    SHA of its tip. Partition, selection counts and every read use the tree as
-    it stands at that SHA (`git show <sha>:<path>` when the checkout has
-    moved), so later merges cannot shift a module under the review.
+    Do not fetch (`FETCH_HEAD` is read-only). Pin the worktree's base revision
+    via `git merge-base HEAD` with the existing integration branch ref
+    (`origin/<branch>` or `<branch>`) and record the full 40-character SHA.
+    Partition, selection counts and every read use the tree as it stands at
+    that SHA (`git show <sha>:<path>` when the checkout has moved), so later
+    merges cannot shift a module under the review.
 
     ## Partition the tree into modules
 

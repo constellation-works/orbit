@@ -1,5 +1,6 @@
 mod admission;
 mod claim_index;
+mod claim_read_hold;
 mod claim_section;
 mod commit_replay;
 mod diagnostic_read;

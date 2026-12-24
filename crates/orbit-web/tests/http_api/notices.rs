@@ -3,8 +3,10 @@
 use chrono::{Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_core::app::notice::{NoticeCaller, NoticePostRequest, NoticeSelector};
+use orbit_core::app::task::{self, TaskAddParams};
 use orbit_core::runtime::Run;
-use orbit_types::record::NoticeKind;
+use orbit_types::record::{NoticeKind, NoticeScope};
+use orbit_types::task::TaskStatus;
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use orbit_types::workspace::{WorkspaceCheckout, WorkspaceStatus};
 use serde_json::{Value, json};
@@ -498,6 +500,187 @@ fn post_notice_reply_flags_only_a_global_notice_narrowed_to_workspace() {
             assert_eq!(narrowed["outcome"], "updated");
             assert_eq!(narrowed["notice"]["scope"], "workspace");
             assert_eq!(narrowed["narrowed"], true, "{narrowed}");
+        },
+    );
+}
+
+fn find_notice<'a>(payload: &'a Value, list: &str, id: &str) -> &'a Value {
+    payload[list]
+        .as_array()
+        .unwrap_or_else(|| panic!("{list} must be an array: {payload}"))
+        .iter()
+        .find(|notice| notice["id"] == id)
+        .unwrap_or_else(|| panic!("{list} must include {id}: {payload}"))
+}
+
+fn assert_linked_workspace(
+    notice: &Value,
+    task_id: &str,
+    expected_workspace: Option<&str>,
+    expected_status: Option<&str>,
+) {
+    let linked = notice["linked_task"]
+        .as_object()
+        .unwrap_or_else(|| panic!("notice must include linked_task object: {notice}"));
+    assert_eq!(linked.get("id").and_then(Value::as_str), Some(task_id));
+    if let Some(status) = expected_status {
+        assert_eq!(linked.get("status").and_then(Value::as_str), Some(status));
+    }
+    assert_eq!(
+        linked.get("workspace_id").and_then(Value::as_str),
+        expected_workspace,
+        "unexpected linked_task.workspace_id in {notice}"
+    );
+}
+
+#[test]
+fn linked_task_workspace_id_maps_partition_id_to_dashboard_workspace_id() {
+    isolated(
+        "notices::linked_task_workspace_id_maps_partition_id_to_dashboard_workspace_id",
+        || {
+            let fixture = Fixture::new();
+            let repo = fixture.path("partitioned");
+            let work = repo.join(".orbit");
+            std::fs::create_dir_all(&work).unwrap();
+            std::fs::write(
+                work.join("config.yaml"),
+                "schema_version: 1\nworkspace_id: partitioned-5c61b3\n",
+            )
+            .unwrap();
+            std::fs::write(work.join("config.toml"), "").unwrap();
+
+            let registry_path =
+                orbit_registry::workspace_registry::registry_path_for(&fixture.global);
+            let mut registry =
+                orbit_registry::workspace_registry::load_registry_from(&registry_path).unwrap();
+            let mut workspace = registry.workspaces[0].clone();
+            workspace.id = "ws_partitioned".into();
+            workspace.name = "partitioned".into();
+            workspace.status = WorkspaceStatus::Active;
+            let checkout = WorkspaceCheckout::owner(workspace.id.clone(), repo.clone(), work);
+            let second_runtime = orbit_cmd::test_support::open_registered_checkout(
+                &fixture.global,
+                &workspace,
+                &checkout,
+            )
+            .and_then(orbit_core::composition::Opening::into_run)
+            .unwrap();
+            registry.workspaces.push(workspace);
+            registry.checkouts.push(checkout);
+            orbit_registry::workspace_registry::save_registry_to(&registry, &registry_path)
+                .unwrap();
+
+            let repair = task::add_task(
+                &second_runtime,
+                TaskAddParams {
+                    title: "Repair partition mismatch".into(),
+                    description: "linked repair task in partitioned workspace".into(),
+                    status: Some(TaskStatus::Review),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let posted = orbit_core::app::notice::post_notice(
+                &second_runtime,
+                &operator_caller(),
+                NoticePostRequest {
+                    kind: NoticeKind::Incident,
+                    title: "Partitioned workspace incident".into(),
+                    body: None,
+                    scope: Some(NoticeScope::Global),
+                    dedupe_key: Some("partitioned-global".into()),
+                    linked_task: Some(repair.id.clone()),
+                    close_on_linked_done: None,
+                    evidence: Vec::new(),
+                    hosts: Vec::new(),
+                    expires_in_hours: None,
+                    expires_at: None,
+                },
+            )
+            .unwrap();
+            // Confirm core stored the store partition ID, distinct from the
+            // dashboard logical workspace ID (`ws_partitioned`).
+            assert_eq!(
+                posted.notice.linked_task.as_ref().unwrap().workspace_id,
+                "partitioned-5c61b3"
+            );
+            let global_notice_id = posted.notice.id;
+
+            let server = fixture.server(true);
+            // The raw partition ID is not a valid dashboard workspace selector.
+            error_code(
+                server.get(&format!(
+                    "/api/tasks/{}?workspace=partitioned-5c61b3",
+                    repair.id
+                )),
+                404,
+                "unknown_workspace",
+            );
+
+            // Same-workspace, cross-workspace, and All-workspaces reads all map
+            // `linked_task.workspace_id` to `ws_partitioned`.
+            for path in [
+                "/api/notices?workspace=ws_partitioned",
+                "/api/notices?workspace=ws_http_fixture",
+                "/api/notices?workspace=all",
+            ] {
+                let payload = json_ok(server.get(path));
+                let open = find_notice(&payload, "open", &global_notice_id);
+                let banner = find_notice(&payload, "banner", &global_notice_id);
+                assert_linked_workspace(open, &repair.id, Some("ws_partitioned"), Some("review"));
+                assert_linked_workspace(banner, &repair.id, Some("ws_partitioned"), Some("review"));
+
+                let mapped = open["linked_task"]["workspace_id"].as_str().unwrap();
+                let task_payload =
+                    json_ok(server.get(&format!("/api/tasks/{}?workspace={mapped}", repair.id)));
+                assert_eq!(task_payload["id"], repair.id);
+            }
+
+            // POST and close replies in another workspace also map the linked
+            // task's workspace_id to the dashboard logical workspace ID.
+            let cross_post = json_ok(server.send(
+                "POST",
+                "/api/notices?workspace=ws_http_fixture",
+                json!({
+                    "kind": "warn",
+                    "title": "Cross-workspace linked notice",
+                    "linked_task": repair.id,
+                }),
+            ));
+            assert_linked_workspace(
+                &cross_post["notice"],
+                &repair.id,
+                Some("ws_partitioned"),
+                None,
+            );
+            let cross_id = cross_post["notice"]["id"].as_str().unwrap().to_string();
+            let cross_close = json_ok(server.send(
+                "POST",
+                &format!("/api/notices/{cross_id}/close?workspace=ws_http_fixture"),
+                json!({"reason": "verified"}),
+            ));
+            assert_linked_workspace(
+                &cross_close["notice"],
+                &repair.id,
+                Some("ws_partitioned"),
+                None,
+            );
+            let with_recent = json_ok(server.get("/api/notices?workspace=ws_http_fixture"));
+            let recent = find_notice(&with_recent, "recent", &cross_id);
+            assert_linked_workspace(recent, &repair.id, Some("ws_partitioned"), None);
+
+            // Once the linked task's checkout disappears (marking the workspace
+            // inactive in the pinned snapshot), omit `linked_task.workspace_id`
+            // so the dashboard does not navigate to an unknown or inactive
+            // workspace selector.
+            drop(second_runtime);
+            std::fs::remove_dir_all(&repo).unwrap();
+
+            let after_inactive = json_ok(server.get("/api/notices?workspace=ws_http_fixture"));
+            let open_after = find_notice(&after_inactive, "open", &global_notice_id);
+            assert_linked_workspace(open_after, &repair.id, None, Some("review"));
+            let recent_after = find_notice(&after_inactive, "recent", &cross_id);
+            assert_linked_workspace(recent_after, &repair.id, None, None);
         },
     );
 }
