@@ -129,7 +129,7 @@ impl<'a> Command<'a, Vec<Result<FleetCandidates, OrbitError>>> {
         Self::new(
             Operation::command("job", "fleet-candidates"),
             move |first| {
-                Ok(super::fleet::read(first, others, |rt| {
+                Ok(super::port::fleet::read(first, others, |rt| {
                     let runs = list_job_runs_observed(rt.host(), params.clone())?;
                     let total = count_job_runs_observed(
                         rt.stored(),
