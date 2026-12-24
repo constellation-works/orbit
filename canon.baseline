@@ -703,7 +703,6 @@ STD-12 §R13	3	crates/orbit-store/src/migrate/task/tests/publish.rs
 STD-12 §R13	2	crates/orbit-store/src/repository/invocation/mod.rs
 STD-12 §R13	1	crates/orbit-store/src/repository/job_run/tests/queries.rs
 STD-12 §R13	1	crates/orbit-store/src/repository/task_bundle/envelope_cache.rs
-STD-12 §R13	3	crates/orbit-store/src/repository/task_bundle/store.rs
 STD-12 §R13	1	crates/orbit-store/src/repository/task_index/action.rs
 STD-12 §R13	5	crates/orbit-store/src/repository/task_index/decision_snapshots.rs
 STD-12 §R13	1	crates/orbit-store/src/repository/task_index/workspaces.rs
@@ -1045,7 +1044,6 @@ STD-12 §R22	1	crates/orbit-runtime/src/run/engine/invocation.rs
 STD-12 §R22	5	crates/orbit-runtime/src/stored/audit/run/trail.rs
 STD-12 §R22	8	crates/orbit-search/src/lexical/store.rs
 STD-12 §R22	1	crates/orbit-store/src/claim/admission/lookup.rs
-STD-12 §R22	8	crates/orbit-store/src/claim/landing.rs
 STD-12 §R22	2	crates/orbit-store/src/claim/owner_wave.rs
 STD-12 §R22	2	crates/orbit-store/src/claim/perf_lane.rs
 STD-12 §R22	1	crates/orbit-store/src/contract/drain_intent.rs
@@ -1056,13 +1054,11 @@ STD-12 §R22	3	crates/orbit-store/src/contract/task/coordination/census.rs
 STD-12 §R22	2	crates/orbit-store/src/contract/task/coordination/claim.rs
 STD-12 §R22	1	crates/orbit-store/src/contract/task/coordination/journal.rs
 STD-12 §R22	2	crates/orbit-store/src/contract/task/coordination/settlement.rs
-STD-12 §R22	1	crates/orbit-store/src/driver/file/task_bundle/bundle_io/commit.rs
 STD-12 §R22	15	crates/orbit-store/src/driver/sqlite/host/connection.rs
 STD-12 §R22	1	crates/orbit-store/src/driver/sqlite/task_index/connection.rs
 STD-12 §R22	1	crates/orbit-store/src/migrate/task/publication.rs
 STD-12 §R22	2	crates/orbit-store/src/repository/invocation/records/query.rs
 STD-12 §R22	3	crates/orbit-store/src/repository/routine/fires.rs
-STD-12 §R22	27	crates/orbit-store/src/repository/task_bundle/store.rs
 STD-12 §R22	2	crates/orbit-store/src/repository/task_commit_journal.rs
 STD-12 §R22	1	crates/orbit-store/src/repository/task_coordination.rs
 STD-12 §R22	3	crates/orbit-store/src/repository/task_index/binding.rs
