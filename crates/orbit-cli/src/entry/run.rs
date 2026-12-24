@@ -21,8 +21,13 @@ pub(crate) fn run(env: orbit_common::Env) {
     // Provider lines are retained for `run logs --follow`, while diagnostics
     // stay quiet on stderr. The last-resort actor fallback is expected in a
     // scrubbed environment (no USER/USERNAME/LOGNAME); it stays in the JSONL
-    // feed, and a machine-mode error must remain one JSON object on stderr
-    // (STD-01 R19). An explicit RUST_LOG still overrides both defaults.
+    // feed. Stderr diagnostics start held until the command and output mode
+    // settle so a warning never precedes a machine-mode JSON error on stderr
+    // (STD-01 R19), while the JSONL feed receives every event immediately.
+    // Human modes and long-lived server commands release the hold right after
+    // mode resolution; machine-mode commands release it when output is ready
+    // and discard it before printing a JSON error. An explicit RUST_LOG still
+    // overrides both defaults and bypasses the hold.
     //
     // A confined plugin backend's child keeps stderr only: the host that
     // spawned the backend owns the feed, and nothing here opens it. This is
@@ -34,18 +39,15 @@ pub(crate) fn run(env: orbit_common::Env) {
             .as_deref()
             .ok(),
     );
-    if host_owns_feed {
-        orbit_common::observability::logging::init_stderr_subscriber(
-            &env,
-            "warn,orbit.core.actor=off",
-        );
-    } else {
-        orbit_common::observability::logging::init_subscriber_with_file_filter(
-            &env,
-            "warn,orbit.core.actor=off",
-            "warn,orbit_engine::activity_job::cli_runner::supervisor=info,orbit::mcp_config=info",
-        );
-    }
+    let file_filter = (!host_owns_feed).then_some(
+        "warn,orbit_engine::activity_job::cli_runner::supervisor=info,orbit::mcp_config=info",
+    );
+    orbit_common::observability::logging::init_subscriber_with_stderr_mode(
+        &env,
+        "warn,orbit.core.actor=off",
+        file_filter,
+        orbit_common::observability::logging::StderrLogMode::HeldUntilReady,
+    );
     output::common::pipe::install_handler();
 
     let (mut cli, requested_format, legacy_json, header) = parse_cli(&env);
@@ -63,6 +65,21 @@ pub(crate) fn run(env: orbit_common::Env) {
     let sink =
         OutputSink::from_process(&env, requested_format, legacy_json).with_plain_header(header);
     sink.apply_color_policy();
+    // Human modes and long-lived server/worker processes emit diagnostics live
+    // on stderr; machine modes hold stderr logs until the command succeeds (or
+    // a stream opens) so a refusal stays one JSON object (STD-01 R19).
+    let long_lived = matches!(
+        operation.participant_role,
+        orbit_common::fs::generation::ParticipantRole::McpServe
+            | orbit_common::fs::generation::ParticipantRole::McpListen
+            | orbit_common::fs::generation::ParticipantRole::Dashboard
+            | orbit_common::fs::generation::ParticipantRole::Drain
+    );
+    let machine_errors = matches!(sink.mode(), OutputMode::Json | OutputMode::Ndjson)
+        || operation.json_error_preference.is_some();
+    if long_lived || !machine_errors {
+        orbit_common::observability::logging::release_stderr_logs();
+    }
     tracing::debug!(
         mode = ?sink.mode(),
         is_tty = sink.is_tty(),
