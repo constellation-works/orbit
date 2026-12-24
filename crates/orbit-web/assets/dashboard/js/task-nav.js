@@ -847,8 +847,15 @@ export function buildChips(context) {
 // All workspaces filter menu. Placement stays inside the viewport and clears
 // the phone bottom bar; Escape, outside taps, Tab out and navigation close it.
 let activeFilterMenu = null;
-let pendingMenuBackRestoreHref = null;
+let filterMenuHistoryToken = 0;
+let pendingMenuBack = null;
 let filterMenuGlobalWired = false;
+
+function stripFilterMenuState(state) {
+  if (!state || typeof state !== "object") return state ?? null;
+  const { orbitTaskFilterMenu: _menu, orbitTaskFilterOrigin: _origin, ...rest } = state;
+  return Object.keys(rest).length ? rest : null;
+}
 
 function placeFilterMenu(anchor, list) {
   list.hidden = false;
@@ -883,8 +890,10 @@ function wireFilterMenuGlobalListeners() {
   if (filterMenuGlobalWired) return;
   filterMenuGlobalWired = true;
   document.addEventListener("pointerdown", (event) => {
-    if (!activeFilterMenu || activeFilterMenu.useBackdrop) return;
-    if (!activeFilterMenu.wrap.contains(event.target)) activeFilterMenu.close();
+    if (!activeFilterMenu) return;
+    if (!activeFilterMenu.wrap.contains(event.target)) {
+      activeFilterMenu.close({ deferHistoryBack: true });
+    }
   });
   document.addEventListener("keydown", (event) => {
     if (!activeFilterMenu) return;
@@ -898,12 +907,34 @@ function wireFilterMenuGlobalListeners() {
   });
   window.addEventListener("popstate", () => {
     if (activeFilterMenu?.handlePopstate()) return;
-    if (pendingMenuBackRestoreHref) {
-      const restore = pendingMenuBackRestoreHref;
-      pendingMenuBackRestoreHref = null;
-      if (window.location.href !== restore && typeof window.history?.replaceState === "function") {
-        window.history.replaceState(window.history.state, "", restore);
+    if (pendingMenuBack) {
+      const state = window.history.state && typeof window.history.state === "object" ? window.history.state : null;
+      const matchesPending = state?.orbitTaskFilterOrigin === pendingMenuBack.token
+        || state?.orbitTaskFilterMenu === pendingMenuBack.token;
+      if (!matchesPending) {
+        // Another navigation landed while the menu's async history.back() was
+        // still in flight; remember it so the pending back restores the Tasks
+        // filter on the origin entry and returns to that destination.
+        pendingMenuBack.navigatedHref = window.location.href;
+        return;
+      }
+      const pending = pendingMenuBack;
+      pendingMenuBack = null;
+      clearTimeout(pending.timer);
+      if (typeof window.history?.replaceState === "function") {
+        window.history.replaceState(stripFilterMenuState(window.history.state), "", pending.restoreHref);
         recordRoutedHref();
+      }
+      if (pending.reopen) {
+        pending.reopen();
+      } else if (pending.navigatedHref && pending.navigatedHref !== window.location.href) {
+        const dest = new URL(pending.navigatedHref, window.location.href);
+        if (dest.origin === window.location.origin && dest.pathname === window.location.pathname && dest.search === window.location.search) {
+          window.location.hash = dest.hash;
+        } else if (typeof window.history?.pushState === "function") {
+          window.history.pushState(null, "", dest.href);
+          window.dispatchEvent(new HashChangeEvent("hashchange"));
+        }
       }
       return;
     }
@@ -925,6 +956,7 @@ function wireFilterMenu({ wrap, button, list, closeOnBack = false, useBackdrop =
     wrap.insertBefore(backdrop, list);
   }
   let historyPushed = false;
+  let menuToken = 0;
   let lastMenuHref = null;
 
   const hideDom = () => {
@@ -932,6 +964,21 @@ function wireFilterMenu({ wrap, button, list, closeOnBack = false, useBackdrop =
     if (backdrop) backdrop.hidden = true;
     button.setAttribute("aria-expanded", "false");
     if (activeFilterMenu === controller) activeFilterMenu = null;
+  };
+
+  const pushMenuHistory = () => {
+    if (!closeOnBack || typeof window.history?.pushState !== "function") return;
+    const token = ++filterMenuHistoryToken;
+    const baseState = stripFilterMenuState(window.history.state);
+    const originState = baseState ? { ...baseState, orbitTaskFilterOrigin: token } : { orbitTaskFilterOrigin: token };
+    const menuState = baseState ? { ...baseState, orbitTaskFilterMenu: token } : { orbitTaskFilterMenu: token };
+    lastMenuHref = window.location.href;
+    if (typeof window.history?.replaceState === "function") {
+      window.history.replaceState(originState, "", window.location.href);
+    }
+    window.history.pushState(menuState, "", window.location.href);
+    menuToken = token;
+    historyPushed = true;
   };
 
   const controller = {
@@ -943,6 +990,7 @@ function wireFilterMenu({ wrap, button, list, closeOnBack = false, useBackdrop =
     },
     recordHref: () => {
       if (historyPushed) lastMenuHref = window.location.href;
+      else if (pendingMenuBack?.reopen) pendingMenuBack.restoreHref = window.location.href;
     },
     isOwnHashChange: () => Boolean(historyPushed && lastMenuHref === window.location.href),
     open: () => {
@@ -953,39 +1001,64 @@ function wireFilterMenu({ wrap, button, list, closeOnBack = false, useBackdrop =
       button.setAttribute("aria-expanded", "true");
       activeFilterMenu = controller;
       if (closeOnBack && typeof window.history?.pushState === "function") {
-        pendingMenuBackRestoreHref = null;
-        const prevState = window.history.state && typeof window.history.state === "object" ? window.history.state : {};
-        lastMenuHref = window.location.href;
-        if (!prevState.orbitTaskFilterMenu) {
-          window.history.pushState({ ...prevState, orbitTaskFilterMenu: true }, "", window.location.href);
+        if (pendingMenuBack) {
+          pendingMenuBack.reopen = () => {
+            if (activeFilterMenu === controller && !list.hidden && !historyPushed) {
+              pushMenuHistory();
+            }
+          };
+        } else {
+          pushMenuHistory();
         }
-        historyPushed = true;
       }
       const target = (focusTarget && focusTarget()) || list.querySelector('[role="option"][aria-selected="true"]:not([hidden])') || visibleMenuOptions(list)[0];
       if (target) target.focus({ preventScroll: true });
     },
-    close: ({ restoreFocus = false, fromNavigation = false } = {}) => {
+    close: ({ restoreFocus = false, fromNavigation = false, deferHistoryBack = false } = {}) => {
       if (list.hidden) return;
-      const shouldPop = historyPushed && !fromNavigation && typeof window.history?.back === "function";
+      const token = menuToken;
+      const shouldPop = historyPushed && !fromNavigation && token > 0 && typeof window.history?.back === "function";
       const keepHref = shouldPop ? window.location.href : null;
       historyPushed = false;
+      menuToken = 0;
       lastMenuHref = null;
+      if (pendingMenuBack?.reopen && activeFilterMenu === controller) {
+        pendingMenuBack.reopen = null;
+      }
       hideDom();
       if (restoreFocus && button.isConnected && button.getClientRects().length) button.focus();
-      if (shouldPop) {
-        pendingMenuBackRestoreHref = keepHref;
+      if (!shouldPop) {
+        if (token > 0 && window.history.state?.orbitTaskFilterMenu === token && typeof window.history?.replaceState === "function") {
+          window.history.replaceState(stripFilterMenuState(window.history.state), "", window.location.href);
+        }
+        return;
+      }
+      const popNow = () => {
+        if (window.history.state?.orbitTaskFilterMenu !== token) return;
+        const timer = setTimeout(() => {
+          if (pendingMenuBack?.token === token) pendingMenuBack = null;
+        }, 500);
+        pendingMenuBack = { token, restoreHref: keepHref, navigatedHref: null, reopen: null, timer };
         window.history.back();
+      };
+      if (deferHistoryBack) {
+        queueMicrotask(popNow);
+      } else {
+        popNow();
       }
     },
     handlePopstate: () => {
       if (list.hidden || !historyPushed) return false;
+      const state = window.history.state && typeof window.history.state === "object" ? window.history.state : null;
+      if (state?.orbitTaskFilterOrigin !== menuToken) return false;
       const keepHref = lastMenuHref;
       historyPushed = false;
+      menuToken = 0;
       lastMenuHref = null;
       hideDom();
       if (button.isConnected && button.getClientRects().length) button.focus();
-      if (keepHref && window.location.href !== keepHref && typeof window.history?.replaceState === "function") {
-        window.history.replaceState(window.history.state, "", keepHref);
+      if (typeof window.history?.replaceState === "function") {
+        window.history.replaceState(stripFilterMenuState(window.history.state), "", keepHref || window.location.href);
         recordRoutedHref();
       }
       return true;
@@ -1039,7 +1112,7 @@ function wireFilterMenu({ wrap, button, list, closeOnBack = false, useBackdrop =
   });
   wrap.addEventListener("focusout", (event) => {
     if (!event.relatedTarget || wrap.contains(event.relatedTarget)) return;
-    controller.close();
+    controller.close({ deferHistoryBack: true });
   });
   return controller;
 }
@@ -1469,7 +1542,7 @@ function buildWorkspaceFilter(context) {
 }
 
 onWorkspaceChange(() => {
-  phoneTaskFilterMenu?.close();
+  phoneTaskFilterMenu?.close({ fromNavigation: true });
   paintWorkspaceFilter();
 });
 onWorkspaceNamesChange(() => paintWorkspaceFilter());

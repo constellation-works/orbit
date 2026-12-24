@@ -97,6 +97,13 @@ main.tasks-layout > .controls {
 #task-filter[data-compact] .task-filter-primary { flex-wrap: wrap; }
 #task-filter[data-compact] .task-filter-primary .chip[data-status] { flex: none; }
 
+/* Lift the Tasks tab-pane stacking context above shell chrome (topbar z-index
+   30, phone-nav z-index 25) while a Tasks filter menu is open, so its fixed
+   backdrop and listbox cover the header and bottom bar too. */
+.main-col > .tab-pane[data-tab="tasks"].active:has(:is(.filter-menu-backdrop, .workspace-options):not([hidden])) {
+  z-index: 100;
+}
+
 .filter-menu-backdrop {
   position: fixed;
   inset: 0;
