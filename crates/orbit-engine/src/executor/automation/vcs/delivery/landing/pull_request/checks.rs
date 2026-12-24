@@ -157,8 +157,10 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
             )?);
         }
         let tip = landing_tip(process_env, context, self.view);
-        // A rerun or branch update is an external write, and one that
-        // failed may have been applied, so neither retries the pass.
+        // A rerun or branch update is an external write, so neither retries
+        // the pass. An answered write leaves no unknown outcome: a later lost
+        // verdict read holds behind the waiting gate at once, while a write
+        // whose own request failed keeps the existing stop.
         let recovered = recover_failed_checks(
             host,
             context,
@@ -168,9 +170,13 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
             &mut self.recovery,
             &reason,
         )
-        .inspect_err(|_| context.wrote.set(true))?;
-        if matches!(recovered, CheckRecoveryStep::Acted) {
-            context.wrote.set(true);
+        .inspect_err(|_| context.record_unknown_write())?;
+        if let CheckRecoveryStep::Acted { answered } = recovered {
+            if answered {
+                context.record_answered_write();
+            } else {
+                context.record_unknown_write();
+            }
         }
         if let Some(observation) = self.recovery.required_observation.take() {
             self.diagnostic["required_checks"] = observation;
@@ -184,7 +190,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
             diagnostic.remove("log_read_gap");
         }
         match recovered {
-            CheckRecoveryStep::Acted => {
+            CheckRecoveryStep::Acted { .. } => {
                 self.recovery.waiting_for_base = None;
                 return Ok(Step::Continue);
             }
@@ -299,7 +305,13 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
                 "base_branch":status.base_branch,"deadline_ms":self.deadline_ms,
                 "poll_interval_seconds":self.poll_interval_seconds}),
         )
-        .map_err(|error| self.stop_on(error))?;
+        .map_err(|error| {
+            if transport_failure(&error) || quota_failure(&error).is_some() {
+                error
+            } else {
+                self.stop_on(error)
+            }
+        })?;
         if current.gates_passed() {
             return Ok(Step::Proceed);
         }

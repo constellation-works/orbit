@@ -38,7 +38,7 @@ pub(super) fn record<H: ReviewGate + ?Sized>(
     })?;
     match step {
         HandoffLandingStep::PublishIntent { .. } => {
-            context.wrote.set(true);
+            context.record_unknown_write();
             context.intent_open.set(true);
         }
         HandoffLandingStep::ResolveIntent { .. } => context.intent_open.set(false),

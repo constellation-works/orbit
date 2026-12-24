@@ -38,6 +38,9 @@ pub(in crate::executor::automation::vcs) struct BaseRefreshOwner<'a> {
     pub(in crate::executor::automation::vcs) execution: &'a str,
     pub(in crate::executor::automation::vcs) candidate: &'a HandoffCandidate,
     pub(in crate::executor::automation::vcs) handoff_id: Option<&'a str>,
+    /// Called immediately after `PR_UPDATE_BRANCH` with whether the provider
+    /// answered the write (`true`) or failed with an unknown outcome (`false`).
+    pub(in crate::executor::automation::vcs) on_branch_update: Option<&'a dyn Fn(bool)>,
 }
 
 /// Called only with captured auto-fix or accepted landing authority. The
@@ -58,6 +61,7 @@ pub(in crate::executor::automation::vcs) fn recover<
         execution,
         candidate,
         handoff_id,
+        on_branch_update,
     } = owner;
     let primary = tasks.iter().min().ok_or_else(|| refused("no owner task"))?;
     let history = host.get_task_history(primary)?;
@@ -233,7 +237,17 @@ pub(in crate::executor::automation::vcs) fn recover<
                     "handoff base-update reservation changed before mutation",
                 ));
             }
-            let _reply = host.run_private_vcs_operation(operations::PR_UPDATE_BRANCH, json!({"workspace_path":workspace,"pr":number,"expected_head_sha":request.head_sha}));
+            let reply = host.run_private_vcs_operation(
+                operations::PR_UPDATE_BRANCH,
+                json!({
+                    "workspace_path": workspace,
+                    "pr": number,
+                    "expected_head_sha": request.head_sha,
+                }),
+            );
+            if let Some(on_update) = on_branch_update {
+                on_update(reply.is_ok());
+            }
             // Even an error may be an applied write with a lost response.
             let observed = read_pr_status_before(host, workspace, &number, deadline_ms)?;
             if observed.head_sha.as_deref() != Some(&request.head_sha) {
