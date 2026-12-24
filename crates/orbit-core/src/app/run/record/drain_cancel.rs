@@ -34,15 +34,14 @@ use orbit_common::{NotFoundKind, OrbitError};
 use orbit_store::contract::{
     ClaimMutation, LocalPullAdmission, LocalPullPhase, TaskReservationReleaseReason,
 };
-use orbit_types::record::OrbitEvent;
 use orbit_types::telemetry::AuditEventStatus;
-use orbit_types::workflow::{
-    JobRun, JobRunState, PipelineState, RunCancellationProvenance, TaskCancellationPolicy,
-    WORKSPACE_AUTO_PIPELINE_JOB,
-};
+use orbit_types::workflow::{JobRun, JobRunState, PipelineState, WORKSPACE_AUTO_PIPELINE_JOB};
 use serde_json::json;
 
-use super::action::{CancellationRequest, cancellation_note, cancellation_result};
+use super::action::{
+    CancelChildSettlement, CancelSignal, CancellationRequest, cancellation_note,
+    cancellation_result,
+};
 use super::owner::{
     RunOwnerLiveness, run_owner_liveness, run_owner_unstoppable_reason, signal_run_owner_confirmed,
 };
@@ -180,13 +179,7 @@ fn request_graceful_drain_cancel(
             request.source.into(),
             request.reason.map(Into::into),
         );
-        let provenance =
-            RunCancellationProvenance::new(request.actor, request.source, request.reason);
-        state.task_cancellation_policy = Some(TaskCancellationPolicy {
-            block: request.block_task,
-            note: cancellation_note(&provenance.actor, provenance.reason.as_deref()),
-            provenance: Some(provenance),
-        });
+        state.task_cancellation_policy = Some(super::action::task_cancellation_policy(request));
         Ok(())
     };
     super::state_write::update_or_create_run_state(
@@ -257,27 +250,31 @@ pub(crate) fn complete_graceful_drain_cancel(rt: &Run, run_id: &str) -> Result<(
     let cancel = state.pull_drain.drain_cancel.ok_or_else(|| {
         OrbitError::JobValidation(format!("job run '{run_id}' is not being cancelled"))
     })?;
-    let (actor, source) = (cancel.actor.as_str(), cancel.source.as_str());
-    let reason = cancel.reason.as_deref();
-    let block_task = state
-        .task_cancellation_policy
-        .as_ref()
-        .is_none_or(|policy| policy.block);
+    let request = CancellationRequest {
+        actor: cancel.actor.as_str(),
+        source: cancel.source.as_str(),
+        reason: cancel.reason.as_deref(),
+        block_task: state
+            .task_cancellation_policy
+            .as_ref()
+            .is_none_or(|policy| policy.block),
+        keep_candidate: false,
+    };
     let request_id = audit_execution_id("cancel");
     super::action::record_cancellation_request(
         rt.stored(),
         &run,
         &request_id,
-        actor,
-        source,
-        reason,
-        block_task,
+        request.actor,
+        request.source,
+        request.reason,
+        request.block_task,
     )?;
     let now = Utc::now();
     let duration_ms = run
         .started_at
         .map(|started| now.signed_duration_since(started).num_milliseconds().max(0) as u64);
-    let diagnostic = cancellation_note(actor, reason);
+    let diagnostic = cancellation_note(request.actor, request.reason);
     super::conflict::finalize_job_run_with_reservation_cleanup_and_diagnostic(
         rt,
         run_id,
@@ -299,36 +296,14 @@ pub(crate) fn complete_graceful_drain_cancel(rt: &Run, run_id: &str) -> Result<(
             None,
         );
     }
-    super::action::record_run_cancelled_audit(
-        rt.stored(),
+    super::action::record_cancelled_run(
+        rt,
         &cancelled,
         &request_id,
-        actor,
-        source,
-        reason,
+        request,
         run.state,
-    )?;
-    super::action::mark_cancelled_pipeline_state(rt.stored(), &cancelled)?;
-    crate::runtime::record_event(
-        rt.base(),
-        OrbitEvent::JobRunCancelled {
-            job_id: run.job_id.clone(),
-            run_id: run_id.to_string(),
-            previous_state: Some(run.state.to_string()),
-            final_state: Some(JobRunState::Cancelled.to_string()),
-            actor: Some(actor.to_string()),
-            source: Some(source.to_string()),
-            signal_attempted: Some(false),
-            signal_outcome: None,
-        },
-    )?;
-    super::action::record_cancellation_completion(
-        rt.stored(),
-        &cancelled,
-        &request_id,
-        "cancelled",
-        None,
-        None,
+        CancelChildSettlement::DoNotSettle,
+        CancelSignal::default(),
     )
 }
 
