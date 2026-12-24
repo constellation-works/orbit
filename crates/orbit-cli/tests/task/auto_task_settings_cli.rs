@@ -2048,3 +2048,68 @@ fn update_reports_fork_notice_once_and_restore_command_reverts_it() {
         "demoted defaults must not emit a restore command: {demoted_update}"
     );
 }
+
+#[test]
+fn update_emits_no_fork_notice_for_a_shipped_default_left_out_by_seeding() {
+    let fixture = Fixture::new();
+    let doc_path = definition_path(&fixture, "doc-duties");
+    let dir = doc_path.parent().unwrap().to_path_buf();
+
+    // The seeded copy is manifest-tracked, so a body edit is the managed ->
+    // forked transition that normally emits the notice.
+    let manifest = read_json(&dir.join(MANIFEST_FILE));
+    assert!(
+        manifest["assets"]["doc-duties"].is_string(),
+        "doc-duties must start manifest-tracked: {manifest}"
+    );
+
+    // Exclude both defaults edited below from `seeding.auto_tasks` before
+    // any sync retires them; `restore` would refuse them in this state.
+    let config_path = dir.parent().unwrap().join("config.toml");
+    let mut config = fs::read_to_string(&config_path).unwrap_or_default();
+    assert!(
+        !config.contains("[seeding]"),
+        "fixture config must not already set seeding: {config}"
+    );
+    config.push_str("\n[seeding]\nauto_tasks = [\"code-review\"]\n");
+    fs::write(&config_path, config).unwrap();
+
+    // The text surface stays silent on the transition edit.
+    let text = fixture
+        .command(&[
+            "auto-task",
+            "update",
+            "security-review",
+            "--title",
+            "Custom security review",
+        ])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let text = String::from_utf8(text).unwrap();
+    assert!(
+        !text.contains("forked") && !text.contains("restore"),
+        "a seeding-excluded default must not emit a restore command: {text}"
+    );
+    let shown = fixture.json(&["auto-task", "show", "security-review", "--json"]);
+    assert_eq!(shown["layering"]["body"], "forked", "{shown}");
+
+    // The JSON surface emits no `forked` object either, though the edit
+    // itself still forks the definition.
+    let updated = fixture.json(&[
+        "auto-task",
+        "update",
+        "doc-duties",
+        "--title",
+        "Custom doc-duties",
+        "--json",
+    ]);
+    assert!(
+        updated.get("forked").is_none(),
+        "a seeding-excluded default must not emit a fork notice: {updated}"
+    );
+    let shown = fixture.json(&["auto-task", "show", "doc-duties", "--json"]);
+    assert_eq!(shown["layering"]["body"], "forked", "{shown}");
+}
