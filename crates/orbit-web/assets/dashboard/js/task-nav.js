@@ -373,7 +373,8 @@ function writeOpenTaskToUrl(taskId, { push = false, clearSheetState = false } = 
   const query = params.toString();
   const next = query ? `#tasks?${query}` : "#tasks";
   if (push) {
-    window.history.pushState({ ...prevState, orbitTaskSheet: true }, "", next);
+    const sheetBase = stripFilterMenuState(prevState) || {};
+    window.history.pushState({ ...sheetBase, orbitTaskSheet: true }, "", next);
     recordRoutedHref();
   } else if (next !== hash || (clearSheetState && prevState.orbitTaskSheet)) {
     const nextState = clearSheetState ? { ...prevState, orbitTaskSheet: false } : prevState;
@@ -849,9 +850,23 @@ export function buildChips(context) {
 // All workspaces filter menu. Placement stays inside the viewport and clears
 // the phone bottom bar; Escape, outside taps, Tab out and navigation close it.
 let activeFilterMenu = null;
+const filterMenuSession = `${Date.now()}:${Math.random()}`;
 let filterMenuHistoryToken = 0;
 let pendingMenuBack = null;
 let filterMenuGlobalWired = false;
+
+function nextFilterMenuToken() {
+  filterMenuHistoryToken += 1;
+  return `${filterMenuSession}:${filterMenuHistoryToken}`;
+}
+
+function existingFilterMenuToken(state) {
+  if (!state || typeof state !== "object") return null;
+  const token = state.orbitTaskFilterMenu;
+  if (typeof token === "string" && token.length > 0) return token;
+  if (typeof token === "number" && token > 0) return token;
+  return null;
+}
 
 function stripFilterMenuState(state) {
   if (!state || typeof state !== "object") return state ?? null;
@@ -924,7 +939,9 @@ function wireFilterMenuGlobalListeners() {
       pendingMenuBack = null;
       clearTimeout(pending.timer);
       if (typeof window.history?.replaceState === "function") {
-        window.history.replaceState(stripFilterMenuState(window.history.state), "", pending.restoreHref);
+        // Keep orbitTaskFilterOrigin on the origin entry so pressing Forward
+        // back onto the leftover menu entry and reopening still pairs with it.
+        window.history.replaceState(window.history.state, "", pending.restoreHref);
         recordRoutedHref();
       }
       if (pending.reopen) {
@@ -958,7 +975,7 @@ function wireFilterMenu({ wrap, button, list, closeOnBack = false, useBackdrop =
     wrap.insertBefore(backdrop, list);
   }
   let historyPushed = false;
-  let menuToken = 0;
+  let menuToken = null;
   let lastMenuHref = null;
 
   const hideDom = () => {
@@ -970,7 +987,18 @@ function wireFilterMenu({ wrap, button, list, closeOnBack = false, useBackdrop =
 
   const pushMenuHistory = () => {
     if (!closeOnBack || typeof window.history?.pushState !== "function") return;
-    const token = ++filterMenuHistoryToken;
+    const existingToken = existingFilterMenuToken(window.history.state);
+    if (existingToken) {
+      // Standing on a leftover menu entry (after reloading with the menu open
+      // or closing by browser Back then pressing Forward): reuse it so closing
+      // pops directly back to the original origin entry instead of adding a
+      // second Tasks Back step.
+      lastMenuHref = window.location.href;
+      menuToken = existingToken;
+      historyPushed = true;
+      return;
+    }
+    const token = nextFilterMenuToken();
     const baseState = stripFilterMenuState(window.history.state);
     const originState = baseState ? { ...baseState, orbitTaskFilterOrigin: token } : { orbitTaskFilterOrigin: token };
     const menuState = baseState ? { ...baseState, orbitTaskFilterMenu: token } : { orbitTaskFilterMenu: token };
@@ -1019,10 +1047,10 @@ function wireFilterMenu({ wrap, button, list, closeOnBack = false, useBackdrop =
     close: ({ restoreFocus = false, fromNavigation = false, deferHistoryBack = false } = {}) => {
       if (list.hidden) return;
       const token = menuToken;
-      const shouldPop = historyPushed && !fromNavigation && token > 0 && typeof window.history?.back === "function";
+      const shouldPop = historyPushed && !fromNavigation && Boolean(token) && typeof window.history?.back === "function";
       const keepHref = shouldPop ? window.location.href : null;
       historyPushed = false;
-      menuToken = 0;
+      menuToken = null;
       lastMenuHref = null;
       if (pendingMenuBack?.reopen && activeFilterMenu === controller) {
         pendingMenuBack.reopen = null;
@@ -1030,7 +1058,7 @@ function wireFilterMenu({ wrap, button, list, closeOnBack = false, useBackdrop =
       hideDom();
       if (restoreFocus && button.isConnected && button.getClientRects().length) button.focus();
       if (!shouldPop) {
-        if (token > 0 && window.history.state?.orbitTaskFilterMenu === token && typeof window.history?.replaceState === "function") {
+        if (token && window.history.state?.orbitTaskFilterMenu === token && typeof window.history?.replaceState === "function") {
           window.history.replaceState(stripFilterMenuState(window.history.state), "", window.location.href);
         }
         return;
@@ -1052,15 +1080,17 @@ function wireFilterMenu({ wrap, button, list, closeOnBack = false, useBackdrop =
     handlePopstate: () => {
       if (list.hidden || !historyPushed) return false;
       const state = window.history.state && typeof window.history.state === "object" ? window.history.state : null;
-      if (state?.orbitTaskFilterOrigin !== menuToken) return false;
+      if (!menuToken || state?.orbitTaskFilterOrigin !== menuToken) return false;
       const keepHref = lastMenuHref;
       historyPushed = false;
-      menuToken = 0;
+      menuToken = null;
       lastMenuHref = null;
       hideDom();
       if (button.isConnected && button.getClientRects().length) button.focus();
       if (typeof window.history?.replaceState === "function") {
-        window.history.replaceState(stripFilterMenuState(window.history.state), "", keepHref || window.location.href);
+        // Keep orbitTaskFilterOrigin on the origin entry so Forward -> reopen
+        // still pairs with this origin entry.
+        window.history.replaceState(window.history.state, "", keepHref || window.location.href);
         recordRoutedHref();
       }
       return true;
