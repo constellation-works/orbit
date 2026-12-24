@@ -8,7 +8,7 @@ created_date: 2026-12-24
 
 # Spec: Check the Merged Result Before Landing
 
-**Status: draft, nothing built.** Hosted checks run on a pull request's own branch. Two
+**Status: draft. Nothing is built before the operator approves it.** Hosted checks run on a pull request's own branch. Two
 pull requests that are green alone can break the base branch together. This spec has Orbit
 build the combination just before it merges, and gives a person who merges by hand the
 same check.
@@ -43,14 +43,14 @@ is a pull request, the exact head `H` and the base tip `T`.
 3. **Build.** The tree is checked out in a worktree of its own and
    `workflow.merged_result_commands` run there, in order. The first failure ends it.
 4. **Receipt.** `T`, `H`, the tree, the command list, the sandbox, start, end and outcome
-   are stored with the log. A later request for the same tree and command list reuses a
-   passing receipt.
+   are stored with the log and the versions of toolchain and sandbox. A later request with
+   the same tree, commands and versions reuses a passing receipt.
 
 | Outcome | Meaning | What follows |
 | --- | --- | --- |
 | `passed`, `not_needed` | The combination builds | The merge may go on, for this `T` only |
 | `failed` | The combination does not build and `T` alone does | No merge |
-| `base_red` | `T` alone does not build either | The existing red-base hold; the pull request is not blamed |
+| `base_red` | `T` alone does not build either, shown by a second build | The existing red-base hold; the pull request is not blamed |
 | `not_run` | No sandbox, no space, time over, host busy | No merge, and no statement about the change |
 
 An empty command list keeps today's behavior. Orbit ships no default, as with
@@ -59,31 +59,64 @@ one covers the base that moved afterwards.
 
 ### The commands run confined
 
-Build scripts and procedural macros of the merged code run during a compile. They get
-nothing a worker's build does not get:
+Build scripts and procedural macros of the merged code run during a compile, so the check
+is confined more tightly than a worker's build, which has a network, and more tightly than
+`workflow.post_sync_check_commands`, which run without a sandbox.
 
-- They run in Orbit's offline build sandbox on both platforms. The child reads the
-  checked-out tree, the toolchain and the dependency cache. It writes only the check's
-  build folder.
-- It has no network, no credentials and a constructed environment. The cache is filled
-  before, by a separate fetch that runs no code of the tree. A dependency that is missing
-  ends the check as `not_run`.
-- **There is no fallback.** A host that cannot apply the sandbox answers `not_run`. The
-  check never runs with the rights of the owner or of the person who asked.
+It uses Orbit's offline build sandbox (`run_build_phase`), which denies by default, has no
+network and no fallback. Today only the plugin installer calls it, with a cargo home of its
+own for each build. The check is a **new caller**:
+
+| It sets | Why |
+| --- | --- |
+| The tree, the toolchain and the dependency cache as readable roots | Nothing outside them can be read |
+| One build folder as the only writable path, with `CARGO_TARGET_DIR` and `TMPDIR` in it | The folder stays warm between checks |
+| Cargo's offline mode | A missing dependency is an answer, not a download |
+| `ORBIT_COMPILER_CACHE=0` and no compiler wrapper from the tree | The tree under check must not choose what wraps the compiler |
+| An environment made from nothing, without credentials | As for a plugin build |
+
+Before the build, a separate step fills the dependency cache from the lock file and runs no
+code of the tree. Every root is checked to exist first, because the sandbox skips a missing
+one without a word.
+
+- **`not_run` and `failed` must differ.** Today a sandbox that cannot start comes back as an
+  exit code, like a failed compile. The caller starts a known command in the same sandbox
+  first. If that does not run, the outcome is `not_run`.
+- **There is no fallback.** The check never runs with the rights of the owner or of the
+  person who asked.
+- **The owner host must be Linux.** On macOS the profile cannot read the developer tools a
+  build script needs, and a step with a network is refused. Until that has a design of its
+  own, a macOS owner refuses the setting with that reason.
 
 The commands come from the configuration of the owner, never from the tree under check.
+Nobody has run cargo in this sandbox yet: the first slice is also that proof.
 
 ## Orbit's own landing
 
-Owner landing, native completion and the batch merge all reread the base just before they
-record a merge intent. The check belongs there, behind that one read, so no route can
-forget it.
+Six routes merge a pull request. They read the base for the last time in two functions:
 
-- The receipt is valid for one `T`. If the last read shows another tip, the check runs
-  again, at most three times in one attempt. Then the attempt waits.
-- After the merge, the landed tree is compared with the checked one. A difference is
-  recorded and raised as attention; it means something else landed in between.
-- `failed` stops as a repairable refusal. The existing repair brings the base into the
+| Last read | Routes | Slice |
+| --- | --- | --- |
+| `confirm_merge_base` (engine) | Owner landing, native completion, batch merge | 3 |
+| `confirm_forge_merge_base` (core) | `orbit.workflow.land`, the sweep's merge, an operator's answer that lands a blocked handoff | 4 |
+
+Both call one new function with the tip they read, and it answers with a receipt for that
+tip or a refusal. A merge request carries the receipt, so a route that never asked cannot
+send one. The local fast-forward landing moves a base without a pull request and is outside
+this design.
+
+- **The tip moves during the build.** The receipt is valid for one `T`. Completion keeps its
+  present limit of rereads and checks again within it. Owner landing stops at once today
+  when the tip moved. With a build in between that would happen often, so it may check
+  again, at most three times in one attempt, and then waits.
+- **Routes that answer at once.** The three routes of the second row are one call of at most
+  90 seconds, too short for a build and a queue. They start the check, refuse with
+  `merged_result_pending` and send nothing. The caller comes back and finds the receipt. The
+  sweep does so on its next pass; an operator's answer is not used up, and its question stays
+  open and says that the check is running.
+- **After the merge** the landed tree is compared with the checked one. A difference is
+  recorded and raised as attention: something else landed in between.
+- **`failed`** stops as a repairable refusal. The existing repair brings the base into the
   branch, where the hosted checks show the same error and the repair agent can work on it.
 
 ### Waiting is visible and ends
@@ -105,21 +138,36 @@ orbit landing check <pull-request>...
 orbit landing merge <pull-request> --head <sha>
 ```
 
-`check` writes nothing to the forge. It prints the outcome, the head, the tip and the tree.
-With several numbers it builds them together, in the order given.
+Both run on the owner host, where the sandbox, the build folder and the receipts are.
 
-`merge` takes one exact head. It confirms that the head is unchanged and the required
-checks are green, runs the check on the tip of that moment, sends one merge pinned to that
-head and compares the landed tree. If the tip moves meanwhile it starts over, with the same
-limit of three.
+`check` sends nothing to the forge. It prints the outcome, the head, the tip and the tree.
+With several numbers it builds them together, in the order given. For a pull request that
+has merged it says whether the landed tree is the one that was checked.
 
-**Neither verb grants a right to merge.** A pull request that belongs to an Orbit delivery
-goes through the same authorization as `orbit.workflow.land`; holds stay holds. For any
-other, the caller's own forge credential decides, as it does for `gh pr merge`. A forge
-bypass is never used. An agent that may not merge today cannot merge with this verb.
+`merge` takes one exact head. It confirms that the head is unchanged and the required checks
+are green, runs the check on the tip of that moment, sends one merge pinned to that head and
+compares the landed tree.
 
-Until these verbs exist, whoever merges by hand compiles the merge on the current tip
-first and compares the landed tree afterwards.
+**Neither verb gives anybody a right to merge.** Each gets its own row in the authorization
+table:
+
+| Verb | Who | Why |
+| --- | --- | --- |
+| `check` | Any named caller outside a managed run | It runs merged code confined and uses build time; it changes nothing on the forge |
+| `merge` | The operator only, like `orbit.workflow.land` | It merges |
+
+- A receipt says that a tree builds. It is never leave to merge, whoever asked for it.
+- A pull request that belongs to an Orbit delivery goes through the path of
+  `orbit.workflow.land`. Its holds stay holds, and its task settles as it does there.
+- When Orbit talks to the forge as a GitHub App, a merge uses the App's token and not the
+  caller's. There `merge` refuses a pull request that is no Orbit delivery.
+- A forge bypass is never used.
+
+A seat that may merge by hand today, with its own forge credential, runs `check`, merges
+exactly that head as before, and runs `check` once more on the merged pull request.
+
+Until these verbs exist, whoever merges by hand compiles the merge on the current tip first
+and compares the landed tree afterwards.
 
 ## Cost
 
@@ -128,7 +176,7 @@ minutes on a free machine. That is the experience of about a dozen hand merges, 
 measurement; slice 1 measures it on the owner host. At 230 landings a day it adds up to
 between four and twelve hours of building. Three things keep that bearable: one build
 folder per repository that stays warm, the shared build budget, and no build when only
-documents moved.
+documents moved. A failed check costs a second build, of the base alone.
 
 If landings wait longer than they do today at the median, the next step is one check for
 several waiting landings together, not a second build at the same time.
@@ -153,12 +201,16 @@ window. The base's own CI still finds one afterwards.
 
 | Slice | What lands | Changes how something is merged |
 | --- | --- | --- |
-| 1 | The check, its sandbox, receipt and `orbit landing check`; the measurement | No |
+| 1 | The check on a Linux owner, its sandbox caller, the receipt and `orbit landing check`; the proof that cargo runs there, and the measurement | No |
 | 2 | `orbit landing merge` | Yes, for a merge by hand |
-| 3 | The check in owner landing and native completion, the waiting gate, the limit | Yes, when commands are configured |
-| 4 | The batch merge and the check for several landings together | Yes, when commands are configured |
+| 3 | The one function, and the three routes of the engine; the waiting gate and the limit | Yes, when commands are configured |
+| 4 | The three routes of the core | Yes, when commands are configured |
+| 5 | One check for several waiting landings, if the measured wait asks for it | Yes, when commands are configured |
 
-Slices 2 to 4 change how code is merged and slice 1 runs merged code. Each needs a
+The setting is offered to users only when slice 4 has landed, so that it never covers half
+of the routes.
+
+Slices 2 to 5 change how code is merged and slice 1 runs merged code. Each needs a
 security review and the operator's approval before it lands.
 
 ### Proof each slice needs
@@ -167,7 +219,12 @@ security review and the operator's approval before it lands.
   combination is `failed`, and no merge is sent.
 - A build script in the merged tree tries to read a credential, to reach the network and
   to write outside the build folder. All three fail.
-- Without a sandbox the outcome is `not_run`, and nothing of the tree has run.
+- Without a sandbox, or with a missing toolchain or cache, the outcome is `not_run`, and
+  nothing of the tree has run.
+- A compiler wrapper configured in the tree does not run.
 - The tip moves during the build: no merge on the old receipt, and a fourth move waits.
+- Each of the six routes is refused without a receipt, by a test for each route.
+- An agent and a managed run are refused `merge`; in App mode so is a pull request without a
+  delivery.
 - A red base blames no pull request.
 - With no commands configured, every landing route sends the same requests as before.
