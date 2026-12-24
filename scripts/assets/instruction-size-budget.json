@@ -8,7 +8,7 @@
     "crates/orbit-core/assets/activities/resident_cycle.yaml": 1429,
     "crates/orbit-core/assets/activities/review_reconciliation_review.yaml": 355,
     "crates/orbit-core/assets/activities/step_failure_recovery.yaml": 2321,
-    "crates/orbit-core/assets/activities/task_pilot.yaml": 9211,
+    "crates/orbit-core/assets/activities/task_pilot.yaml": 9281,
     "crates/orbit-core/assets/activities/triage_escalation.yaml": 731,
     "crates/orbit-core/assets/auto_tasks/agent-guidance-audit.yaml": 1637,
     "crates/orbit-core/assets/auto_tasks/architecture-audit.yaml": 3682,
