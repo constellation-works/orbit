@@ -957,7 +957,10 @@ button.provider-usage:focus-visible { outline: 2px solid var(--accent); outline-
 
 @media (max-width: 760px) {
   :root { --phone-nav-height: calc(56px + env(safe-area-inset-bottom)); }
-  body { height: 100dvh; }
+  /* html keeps base.css's 100vh otherwise, which exceeds the visible page
+     while a mobile address bar shows and lets the page scroll behind the
+     bottom navigation. Both take the same dynamic viewport height. */
+  html, body { height: 100dvh; }
   .shell {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: 48px minmax(0, 1fr) var(--phone-nav-height);
