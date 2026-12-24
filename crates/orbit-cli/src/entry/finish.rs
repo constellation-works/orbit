@@ -63,9 +63,13 @@ pub(super) fn finish_command(
         .ok()
         .and_then(command::CommandOutput::audit_message)
         .map(str::to_owned);
+    let mut ready_with_logs = || {
+        orbit_common::observability::logging::release_stderr_logs();
+        ready();
+    };
     let rendered = result.and_then(|output| {
         output::common::pipe::catch_closed_stdout(|| {
-            output::common::render::emit(output, sink, ready)
+            output::common::render::emit(output, sink, &mut ready_with_logs)
         })
     });
     // logging::exit uses process::exit, which does not run destructors. Persist
@@ -126,6 +130,7 @@ pub(super) fn report_error(
     audit_failure: Option<&AuditWriteFailure>,
 ) {
     if let Some(pretty) = json_error_format(sink, tool_run_json_output) {
+        orbit_common::observability::logging::discard_stderr_logs();
         let mut payload = error_payload(error);
         if let (Some(failure), Some(fields)) = (audit_failure, payload.as_object_mut()) {
             let warning = Value::String(failure.to_string());
@@ -137,6 +142,7 @@ pub(super) fn report_error(
         }
     }
 
+    orbit_common::observability::logging::release_stderr_logs();
     if let Some(failure) = audit_failure {
         eprintln!("{failure}");
     }

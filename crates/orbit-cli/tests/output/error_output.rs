@@ -105,6 +105,7 @@ fn orbit_command(
         .env("HOME", home)
         .env("USERPROFILE", home)
         .env_remove("ORBIT_FORMAT")
+        .env_remove("RUST_LOG")
         .env_remove("NO_COLOR")
         .env_remove("CLICOLOR_FORCE")
         .env_remove("COLUMNS");
@@ -586,4 +587,170 @@ fn an_unreadable_layout_marker_reports_storage_access_denied() {
     std::fs::set_permissions(&marker, original).unwrap();
     let error = json_failure(&args, &output, 1);
     assert_eq!(error["code"], "storage_access_denied", "{error}");
+}
+
+/// A tracing warning logged during a refused machine-mode command stays out of
+/// stderr so stderr carries exactly one JSON error object (STD-01 R19), while
+/// the JSONL log file still records the warning. Plain failures and succeeding
+/// machine-mode commands still release the warning to stderr.
+#[test]
+fn a_warning_during_a_refused_machine_command_stays_in_the_log_and_off_stderr() {
+    let fixture = Fixture::workspace();
+    let config_path = fixture.work.join(".orbit/config.toml");
+    let mut stored = std::fs::read_to_string(&config_path).unwrap_or_default();
+    stored.push_str("\n[retention]\nruns_days = 14\n");
+    std::fs::write(&config_path, &stored).expect("seed retention warning");
+
+    let log_path = fixture.home.join(".orbit/state/logs/orbit.jsonl");
+    let reset_log = || {
+        let _ = std::fs::remove_file(&log_path);
+    };
+    let read_log_events = || -> Vec<Value> {
+        let text = std::fs::read_to_string(&log_path)
+            .unwrap_or_else(|err| panic!("expected JSONL log at {}: {err}", log_path.display()));
+        text.lines()
+            .filter(|line| !line.trim().is_empty())
+            .map(|line| serde_json::from_str::<Value>(line).expect("JSONL log event"))
+            .collect()
+    };
+
+    struct WarningRefusalCase<'a> {
+        args: &'a [&'a str],
+        env: &'a [(&'a str, &'a str)],
+        expected_code: &'a str,
+    }
+
+    let tool_input = format!("{{\"id\":\"{MISSING_TASK}\",\"title\":\"x\"}}");
+    let cases = [
+        WarningRefusalCase {
+            args: &["friction", "resolve", MISSING_FRICTION, "--json"],
+            env: &[],
+            expected_code: "friction_not_found",
+        },
+        WarningRefusalCase {
+            args: &["task", "update", MISSING_TASK, "--title", "x", "--json"],
+            env: &[],
+            expected_code: "task_not_found",
+        },
+        WarningRefusalCase {
+            args: &[
+                "task",
+                "update",
+                MISSING_TASK,
+                "--title",
+                "x",
+                "--format",
+                "json",
+            ],
+            env: &[],
+            expected_code: "task_not_found",
+        },
+        WarningRefusalCase {
+            args: &[
+                "task",
+                "update",
+                MISSING_TASK,
+                "--title",
+                "x",
+                "--format",
+                "ndjson",
+            ],
+            env: &[],
+            expected_code: "task_not_found",
+        },
+        WarningRefusalCase {
+            args: &["task", "update", MISSING_TASK, "--title", "x"],
+            env: &[("ORBIT_FORMAT", "json")],
+            expected_code: "task_not_found",
+        },
+        WarningRefusalCase {
+            args: &["tool", "run", "orbit.task.update", "--input", &tool_input],
+            env: &[],
+            expected_code: "task_not_found",
+        },
+    ];
+    for case in &cases {
+        reset_log();
+        let output = fixture.run(case.args, case.env);
+        let error = json_failure(case.args, &output, 1);
+        assert_eq!(
+            error["code"], case.expected_code,
+            "{:?} {:?}: {error}",
+            case.args, case.env
+        );
+
+        let events = read_log_events();
+        assert!(
+            events.iter().any(|event| {
+                event["level"] == "WARN" && event["fields"]["key"] == "retention.runs_days"
+            }),
+            "warning must still reach {}: {events:?}",
+            log_path.display()
+        );
+    }
+
+    // Outside machine mode the same warning still prints ahead of the plain error.
+    let plain_args = ["task", "update", MISSING_TASK, "--title", "x"];
+    let plain = fixture.run(&plain_args, &[]);
+    assert_eq!(
+        plain.status.code(),
+        Some(1),
+        "{}",
+        describe(&plain_args, &plain)
+    );
+    assert!(plain.stdout.is_empty(), "{}", describe(&plain_args, &plain));
+    let plain_stderr = String::from_utf8_lossy(&plain.stderr);
+    assert!(
+        plain_stderr.contains("retention.runs_days"),
+        "plain mode must still show the warning on stderr: {plain_stderr}"
+    );
+    assert!(
+        plain_stderr.lines().any(|line| line.starts_with("error: ")),
+        "plain mode must still print the labelled error: {plain_stderr}"
+    );
+
+    // On a succeeding machine-mode command the held warning is released to stderr (STD-01 R12).
+    let list_args = ["task", "list", "--json"];
+    let list = fixture.run(&list_args, &[]);
+    assert!(list.status.success(), "{}", describe(&list_args, &list));
+    let payload: Value =
+        serde_json::from_slice(&list.stdout).expect("succeeding list stdout is JSON");
+    assert!(payload.is_array(), "{payload}");
+    let list_stderr = String::from_utf8_lossy(&list.stderr);
+    assert!(
+        list_stderr.contains("retention.runs_days"),
+        "a succeeding --json command releases its held warning to stderr: {list_stderr}"
+    );
+}
+
+/// Even a warning logged during pre-dispatch plugin CLI discovery stays off
+/// stderr when parsing ends in a JSON usage error, while remaining in the
+/// JSONL log feed.
+#[test]
+fn a_parse_time_warning_during_a_json_usage_error_stays_in_the_log_and_off_stderr() {
+    let fixture = Fixture::bare();
+    std::fs::create_dir_all(fixture.home.join(".orbit/plugins")).expect("plugins dir");
+    std::fs::write(fixture.home.join(".orbit/orbit.db"), b"not a sqlite db")
+        .expect("corrupt host db");
+
+    let log_path = fixture.home.join(".orbit/state/logs/orbit.jsonl");
+    let args = ["--format", "json", "friction", "show", "--bogus"];
+    let output = fixture.run(&args, &[]);
+    let error = json_failure(&args, &output, 2);
+    assert_eq!(error["code"], "usage_error", "{error}");
+
+    let text = std::fs::read_to_string(&log_path)
+        .unwrap_or_else(|err| panic!("expected JSONL log at {}: {err}", log_path.display()));
+    let events: Vec<Value> = text
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| serde_json::from_str::<Value>(line).expect("JSONL log event"))
+        .collect();
+    assert!(
+        events
+            .iter()
+            .any(|event| event["level"] == "WARN" && event["target"] == "orbit.cli.plugin"),
+        "parse-time plugin warning must reach {}: {events:?}",
+        log_path.display()
+    );
 }

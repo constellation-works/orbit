@@ -15,8 +15,9 @@ use orbit_tools::plugin::{
     validate_loaded_plugin,
 };
 use orbit_types::plugin::{
-    InstalledPlugin, PluginDisabledLayer, PluginMcpScope, PluginStatus, RenderedShellArg,
-    is_valid_namespace, parse_stored_grants, render_shell_arg,
+    InstalledPlugin, ORBIT_NAMESPACE_PREFIX, PluginDisabledLayer, PluginMcpScope, PluginStatus,
+    RenderedShellArg, is_valid_namespace, is_valid_verb, namespace_collides_with_tool,
+    parse_stored_grants, render_shell_arg,
 };
 use orbit_types::tool::McpToolScope;
 use serde_json::Value;
@@ -137,6 +138,50 @@ impl PluginHostLoad {
     pub fn workspace_disabled_owner(&self, tool: &str) -> Option<&RegisteredPlugin> {
         self.workspace_disabled()
             .find(|entry| entry.tools.iter().any(|name| name == tool))
+    }
+
+    /// Diagnostic for a refused plugin whose namespace owns `tool`, when the
+    /// plugin was refused without registering inactive tools (for example,
+    /// because its grant witness, install path, or build record failed
+    /// verification).
+    ///
+    /// Never reads the plugin's manifest or install tree: matches only the
+    /// verified-syntax namespace already recorded on the installed row, and
+    /// ignores any first-party claim that collides with a built-in namespace.
+    pub fn refused_tool_diagnostic(
+        &self,
+        tool: &str,
+        tool_registry: &ToolRegistry,
+    ) -> Option<&str> {
+        let orbit_tail = tool
+            .strip_prefix(ORBIT_NAMESPACE_PREFIX)
+            .and_then(|rest| rest.strip_prefix('.'));
+        self.registered.iter().find_map(|entry| {
+            if entry.status != PluginStatus::Inactive || !entry.tools.is_empty() {
+                return None;
+            }
+            if !is_valid_namespace(&entry.name) {
+                return None;
+            }
+            let diagnostic = entry.diagnostic.as_deref()?;
+            let first_party = self
+                .installed
+                .iter()
+                .find(|row| row.name == entry.name)
+                .is_some_and(|row| row.first_party);
+            let tail = if first_party {
+                if tool_registry.all_schemas().iter().any(|schema| {
+                    schema.builtin && namespace_collides_with_tool(&entry.name, true, &schema.name)
+                }) {
+                    return None;
+                }
+                orbit_tail.and_then(|rest| rest.strip_prefix(&entry.name))
+            } else {
+                tool.strip_prefix(&entry.name)
+            };
+            let verb = tail.and_then(|rest| rest.strip_prefix('.'))?;
+            is_valid_verb(verb).then_some(diagnostic)
+        })
     }
 
     /// The active plugin whose job definition file is `path`: the

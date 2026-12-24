@@ -9,8 +9,6 @@
 // Tests use unwrap/expect to keep fixture setup readable.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-#[path = "plugin_cli_fixture.rs"]
-mod fixture;
 #[cfg(unix)]
 #[path = "plugin_page_cli.rs"]
 mod plugin_page_cli;
@@ -21,7 +19,7 @@ use serde_json::{Value, json};
 use std::path::Path;
 use unicode_width::UnicodeWidthStr;
 
-use fixture::*;
+use crate::plugin_cli_fixture::*;
 
 #[test]
 fn enabled_plugin_named_reserved_command_is_refused_without_breaking_cli() {
