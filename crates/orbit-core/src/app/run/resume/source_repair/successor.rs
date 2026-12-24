@@ -307,9 +307,8 @@ pub(super) fn observe_successor_member(
         .iter()
         .enumerate()
         .filter(|(_, step)| {
-            matches!(&step.body, JobV2StepBody::Target(t) if matches!(&t.spec,
-                ActivityV2Spec::Deterministic(s)
-                    if ["git_commit", "git_push", "pr_open"].contains(&s.action.as_str())))
+            step.deterministic_action()
+                .is_some_and(|action| ["git_commit", "git_push", "pr_open"].contains(&action))
         })
         .map(|(index, step)| (index as u32, step.id.as_str()))
         .collect::<Vec<_>>();
@@ -327,10 +326,7 @@ pub(super) fn observe_successor_member(
         let adoption = definition
             .steps
             .iter()
-            .position(|step| {
-                matches!(&step.body, JobV2StepBody::Target(t) if matches!(&t.spec,
-                        ActivityV2Spec::Deterministic(s) if s.action == "candidate_resume"))
-            })
+            .position(|step| step.deterministic_action() == Some("candidate_resume"))
             .ok_or_else(|| refuse(format!("newer {kind} execution has no adoption boundary")))?;
         let adoption_id = definition.steps[adoption].id.as_str();
         // Step rows are keyed by step id; a worker's job-level diagnostic

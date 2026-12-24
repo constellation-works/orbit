@@ -575,11 +575,7 @@ fn pilot_step_when_inactive_at_admission(
 }
 
 fn is_prepare_task_pilot_spec(spec: &ActivityV2Spec) -> bool {
-    matches!(
-        spec,
-        ActivityV2Spec::Deterministic(det)
-            if det.action == CoreDeterministicAction::PrepareTaskPilot.name()
-    )
+    spec.deterministic_action() == Some(CoreDeterministicAction::PrepareTaskPilot.name())
 }
 
 fn default_input_may_use_caller_task_ids(default_input: Option<&Value>) -> bool {

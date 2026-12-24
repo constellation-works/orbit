@@ -1,9 +1,7 @@
 use orbit_automation::AutomationError;
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_types::workflow::automation::members::{MemberEvidence, StateTriggerKind};
-use orbit_types::workflow::{
-    ActivityV2Spec, JobRun, JobV2, JobV2StepBody, PipelineState, SuccessfulCheckpoint, TargetStep,
-};
+use orbit_types::workflow::{JobRun, JobV2, PipelineState, SuccessfulCheckpoint};
 use serde_json::Value;
 
 use crate::app::run::resolve_run_definition;
@@ -98,14 +96,7 @@ impl PilotSteps {
 /// The top-level step `id` of `job`, when it runs the deterministic `action`.
 pub(super) fn deterministic_step(job: &JobV2, id: &'static str, action: &str) -> Option<PilotStep> {
     let index = job.steps.iter().position(|step| step.id == id)?;
-    let JobV2StepBody::Target(TargetStep {
-        spec: ActivityV2Spec::Deterministic(spec),
-        ..
-    }) = &job.steps[index].body
-    else {
-        return None;
-    };
-    (spec.action == action).then_some(PilotStep {
+    (job.steps[index].deterministic_action() == Some(action)).then_some(PilotStep {
         id,
         index: u32::try_from(index).ok()?,
     })

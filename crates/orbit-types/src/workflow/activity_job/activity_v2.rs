@@ -61,6 +61,16 @@ pub enum ActivityV2Spec {
     Deterministic(DeterministicSpec),
 }
 
+impl ActivityV2Spec {
+    /// The registered action name of a deterministic activity.
+    pub fn deterministic_action(&self) -> Option<&str> {
+        match self {
+            Self::Deterministic(spec) => Some(&spec.action),
+            Self::AgentLoop(_) => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct AgentLoopSpec {
     /// System prompt / instruction delivered to the agent loop.

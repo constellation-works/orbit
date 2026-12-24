@@ -26,9 +26,9 @@ use orbit_common::security::release::sha256_hex;
 use orbit_store::contract::JobRunQuery;
 use orbit_types::task::{Task, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::{
-    ActivityV2Spec, CommitObservationStatus, JobRun, JobRunState, JobV2, JobV2StepBody,
-    PipelineState, SOURCE_REPAIR_KEY, SOURCE_REPAIR_LINKED, SourceRepairAdmission,
-    SourceRepairBinding, SourceRepairLink,
+    CommitObservationStatus, JobRun, JobRunState, JobV2, JobV2StepBody, PipelineState,
+    SOURCE_REPAIR_KEY, SOURCE_REPAIR_LINKED, SourceRepairAdmission, SourceRepairBinding,
+    SourceRepairLink,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;

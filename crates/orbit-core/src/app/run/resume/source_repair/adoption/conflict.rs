@@ -104,12 +104,8 @@ pub(super) fn collect_step_activities<'a>(step: &'a JobV2Step, out: &mut BTreeSe
 }
 
 fn is_protected_action(step: &JobV2Step) -> bool {
-    matches!(
-        &step.body,
-        JobV2StepBody::Target(target)
-            if matches!(&target.spec, ActivityV2Spec::Deterministic(spec)
-                if PROTECTED_POST_ADOPTION_ACTIONS.contains(&spec.action.as_str()))
-    )
+    step.deterministic_action()
+        .is_some_and(|action| PROTECTED_POST_ADOPTION_ACTIONS.contains(&action))
 }
 
 pub(super) fn step_has_protected_action(step: &JobV2Step) -> bool {
@@ -203,16 +199,7 @@ pub(in crate::app::run::resume::source_repair) fn authenticate_blocked_adoption_
     let adoption = definition
         .steps
         .iter()
-        .position(|step| {
-            matches!(
-                &step.body,
-                JobV2StepBody::Target(target)
-                    if matches!(
-                        &target.spec,
-                        ActivityV2Spec::Deterministic(spec) if spec.action == "candidate_resume"
-                    )
-            )
-        })
+        .position(|step| step.deterministic_action() == Some("candidate_resume"))
         .ok_or_else(|| refuse("blocked_adoption_conflict execution has no adoption boundary"))?;
     let adoption_id = definition.steps[adoption].id.as_str();
     let resumed = authenticated_checkpoint(definition, state, adoption_id, "candidate_resume")?;

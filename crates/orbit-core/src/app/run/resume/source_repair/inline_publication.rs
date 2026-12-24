@@ -245,12 +245,7 @@ fn observe_inline_completion_retry(
         .steps
         .iter()
         .find(|step| step.id == failed)
-        .is_some_and(|step| {
-            matches!(&step.body, JobV2StepBody::Target(target)
-                if matches!(
-                    &target.spec,
-                    ActivityV2Spec::Deterministic(spec) if spec.action == "pr_complete"))
-        });
+        .is_some_and(|step| step.deterministic_action() == Some("pr_complete"));
     let failed_index = definition
         .steps
         .iter()
