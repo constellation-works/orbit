@@ -545,3 +545,52 @@ crate::scenario_table!(
     a_retained_forecast_reports_the_current_status_of_a_done_task,
     a_terminal_built_forecast_is_projected_as_current_history,
 );
+
+/// A finished drain submitted through the generic job surface persists its
+/// ceiling as a string (`--input max_active_leaf_runs=7`), so readiness must
+/// report that submitted ceiling once the drain has finished, exactly as it
+/// does while the drain is live. Numeric input keeps its value, and an
+/// absent or unparseable ceiling still falls back to the default of 5.
+fn a_finished_drain_reports_its_submitted_ceiling() {
+    for (input, expected) in [
+        (json!({ "max_active_leaf_runs": "7" }), 7),
+        (json!({ "max_active_leaf_runs": 7 }), 7),
+        (json!({}), 5),
+        (json!({ "max_active_leaf_runs": "soon" }), 5),
+    ] {
+        let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+        let global = root.path().join("global");
+        let workspace = root.path().join("repo/.orbit");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let runtime = orbit_core::runtime::with_host_resource_probe(
+            orbit_core::composition::from_roots(&global, &workspace).unwrap(),
+            PressureProbe::calm(),
+        );
+        let now = Utc::now();
+        let jobs = runtime.stored().stores().jobs();
+        let run = jobs
+            .insert_job_run("workspace_auto_pipeline", 1, now, Some(input.clone()), None)
+            .unwrap();
+        jobs.mark_job_run_running(&run.run_id, now, std::process::id())
+            .unwrap();
+        let state = PipelineState::new(
+            run.run_id.clone(),
+            "workspace_auto_pipeline".into(),
+            json!({}),
+        );
+        orbit_core::app::run::write_run_state(runtime.stored(), &run.run_id, &state).unwrap();
+        jobs.finalize_job_run(&run.run_id, JobRunState::Success, now, Some(0))
+            .unwrap();
+
+        let report = readiness(&runtime, &[]).unwrap();
+        assert_eq!(
+            report["capacity"]["last_drain_max_active_leaf_runs"], expected,
+            "a finished drain submitted with {input} reports a last ceiling of {expected}: {report}"
+        );
+    }
+}
+
+crate::scenario_table!(
+    readiness_finished_drain_ceiling_scenarios,
+    a_finished_drain_reports_its_submitted_ceiling,
+);

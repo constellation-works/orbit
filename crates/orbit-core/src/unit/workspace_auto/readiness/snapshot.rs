@@ -25,8 +25,8 @@ use crate::unit::workspace_auto::classify::{
     retain_leaf_load_failure_holds,
 };
 use crate::unit::workspace_auto::drains::{
-    DRAIN_JOB_NAME, drain_ceiling, live_pull_drain, read_live_leaf_runs, shared_leaf_occupancy,
-    workspace_drains,
+    DRAIN_JOB_NAME, drain_ceiling, json_u32, live_pull_drain, read_live_leaf_runs,
+    shared_leaf_occupancy, workspace_drains,
 };
 use crate::unit::workspace_auto::live_agents;
 use crate::unit::workspace_auto::mode::auto_concurrency_view;
@@ -492,7 +492,7 @@ pub(super) fn readiness_snapshot_with_detail(
             "last_drain_max_active_leaf_runs": active_drain.as_ref().map(|drain| u64::from(drain.effective_max_active_leaf_runs()))
                 .or_else(|| recent_drain.as_ref().map(|run| {
                     let submitted = run.input.as_ref().and_then(|input| input.get("max_active_leaf_runs"))
-                        .and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()).unwrap_or(5);
+                        .and_then(json_u32).unwrap_or(5);
                     u64::from(status_state.as_ref().map_or(submitted, |state| state.effective_max_active_leaf_runs(submitted)))
                 })),
             "active_leaf_runs": shared_occupancy.occupied,
