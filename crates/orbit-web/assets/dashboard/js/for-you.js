@@ -118,9 +118,10 @@ function forYouRead() {
   const near = attentionRead();
   const selected = getWorkspace();
   const far = hasElsewhere() && elsewhereIsCurrent(elsewhere) ? elsewhere : null;
+  const nearIds = new Set(Array.isArray(near.body?.items) ? near.body.items.map((item) => item?.id).filter(Boolean) : []);
   const outside = (body) => (near.body ? {
     ...body,
-    items: body.items.filter((item) => item.workspace?.id !== selected),
+    items: body.items.filter((item) => item.workspace?.id !== selected && !nearIds.has(item?.id)),
     degraded: (Array.isArray(body.degraded) ? body.degraded : []).filter((entry) => entry?.scope !== `workspace:${selected}`),
   } : body);
   const bodies = [near.body, far?.body ? outside(far.body) : null].filter(Boolean);
