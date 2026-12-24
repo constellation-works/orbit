@@ -26,6 +26,7 @@ built. The five choices and their answers are in the
 ## A merge closes a task on the approved head, and a criterion never holds the close
 
 **Recorded:** 2026-12-24 · [ORB-39798]
+**Principles:** CP-1 over CP-4: a doubtful head stays open with one typed reason, at the cost of one more operator act after a hand repair. CP-3 and CP-6: the merged head and the owed criteria are settled apart, and every route that closes from a merge keeps that split. CP-4 over CP-5: a merged task is not held open on an owed criterion, which a follow-up task keeps, at the cost of a close that no longer proves every criterion met.
 
 ### Context
 
