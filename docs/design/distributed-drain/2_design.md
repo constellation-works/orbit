@@ -1252,7 +1252,7 @@ verdict read (pull request status, pending check runs, required-check evidence, 
 policy, base-refresh or post-update current-gates checks, merge-method capabilities, or the final
 base read before merge) records that same hold and waiting gate at once without retrying another
 pass; a rerun or branch update whose own request failed with an unknown outcome keeps the un-gated
-stop.
+stop, except for a lost final base read, which holds behind the same waiting gate.
 The verdict's read of the base's required-check policy is one of these reads; a permission or
 not-found answer to it stops the landing without a waiting gate.
 Exhausted GitHub quota records the same hold and gate: a rate-limited landing read, or a merge the

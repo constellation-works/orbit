@@ -173,7 +173,7 @@ impl LandingPass {
         self.write.set(PassWrite::Unknown);
     }
 
-    fn write_outcome_unknown(&self) -> bool {
+    pub(super) fn write_outcome_unknown(&self) -> bool {
         self.write.get() == PassWrite::Unknown
     }
 }
@@ -341,7 +341,8 @@ fn settle_failure<H: ReviewGate + ?Sized>(
     // in-run passes and lands here at once. A write whose own request failed
     // with an unknown outcome (or an open intent above) keeps the existing
     // failure and intent-reconciliation behavior, as does every non-transient
-    // error.
+    // error. The last base read before a merge is the exception: it holds where
+    // it is read.
     if !pass.write_outcome_unknown() && transport_failure(&error) {
         let target = held_target(pass);
         let no_write = if pass.wrote() {

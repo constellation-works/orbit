@@ -872,6 +872,73 @@ fn a_verdict_read_lost_after_an_answered_rerun_holds_and_sweep_resumes_without_r
 
 /// When the rerun's own request fails with an unknown outcome, a subsequent
 /// transport failure on a verdict read keeps the existing un-gated stop.
+/// The rerun request fails with an unknown outcome, the run turns out to have
+/// been rerun and passes, and the last base read before the merge is lost. No
+/// merge was sent, so the pass holds without a retry.
+#[test]
+fn a_final_base_read_lost_after_a_failed_rerun_request_holds_behind_the_forge_gate() {
+    isolated(
+        "ci_rerun::a_final_base_read_lost_after_a_failed_rerun_request_holds_behind_the_forge_gate",
+        |sandbox| {
+            let (fx, host, _) = fixture(sandbox);
+            let config_path = fx.forge.join("retry-config.json");
+            let mut config: Value =
+                serde_json::from_slice(&fs::read(&config_path).unwrap()).unwrap();
+            config["reply"] = json!("unknown");
+            fs::write(&config_path, serde_json::to_vec(&config).unwrap()).unwrap();
+
+            let mut claimed = claimed(&fx, &host);
+            claimed.lose_final_policy_read = true;
+            let applied = fx.forge.join("retry-applied");
+            let error = with_completion_clock(|| {
+                orbit_engine::test_support::with_vcs_retry_wait(
+                    move |_| fs::write(&applied, "2").unwrap(),
+                    || {
+                        execute_deterministic_action(
+                            &claimed,
+                            "handoff_land",
+                            &json!({}),
+                            &json!({"handoff_id":"handoff-retry","task_id":TASK_ID,"run_id":RUN_ID,
+                                "max_wait_seconds":30,"poll_interval_seconds":5}),
+                            false,
+                            &HashMap::new(),
+                            None,
+                        )
+                    },
+                )
+            })
+            .expect_err("the lost read refuses the merge");
+            assert!(
+                matches!(
+                    error,
+                    OrbitError::DeliveryRefused {
+                        refusal:
+                            orbit_types::workflow::DeliveryRefusal::ForgeObservationUnavailable,
+                        ..
+                    }
+                ),
+                "{error:?}"
+            );
+            assert_eq!(
+                fx.forge_lines("retry-sends"),
+                vec!["run rerun 700 --failed"]
+            );
+            assert_eq!(
+                locked(&claimed.steps).as_slice(),
+                [orbit_engine::HandoffLandingStep::Stop { repairable: false }],
+                "one pass, and no merge intent was recorded"
+            );
+            let stops = locked(&claimed.stops);
+            assert_eq!(
+                stops[0]["waiting_gate"], "forge_observation_unavailable",
+                "{}",
+                stops[0]
+            );
+            assert!(!fx.forge.join("retry-merged").exists());
+        },
+    );
+}
+
 #[test]
 fn a_failed_rerun_request_keeps_the_stop_without_a_waiting_gate() {
     isolated(

@@ -203,9 +203,12 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
     /// A read lost to the forge (transport or quota) says nothing about the
     /// base, so it is returned as that failure: the run's settlement retries
     /// the pass and then holds it behind the typed waiting gate the owner
-    /// sweep reads. Every other refusal, including a permanent read refusal,
-    /// stops as `delivery_evidence_stale`; a moved base needs a fresh
-    /// landing, not a repair of the candidate.
+    /// sweep reads. After a rerun or branch update of unknown outcome the pass is
+    /// not retried and a transport failure holds here.
+    ///
+    /// Every other refusal, including a permanent read refusal, stops as
+    /// `delivery_evidence_stale`; a moved base needs a fresh landing, not a
+    /// repair of the candidate.
     fn refuse_merge_base(&self, refusal: MergeBaseRefusal) -> Result<OrbitError, OrbitError> {
         let (detail, error) = match refusal {
             MergeBaseRefusal::Unread { detail, error }
@@ -222,10 +225,20 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
                 };
             }
         };
-        Ok(operations::carry_class(
-            &error,
-            OrbitError::Execution(detail),
-        ))
+        let unread = operations::carry_class(&error, OrbitError::Execution(detail.clone()));
+        // Settlement does not hold a transport failure that follows a rerun or
+        // branch update of unknown outcome. This read sent no merge, so hold it
+        // here, with no retry of the pass.
+        if self.context.write_outcome_unknown() && transport_failure(&unread) {
+            return Ok(hold_forge_unavailable(
+                self.host,
+                self.context,
+                &json!({"transport_retry_exhausted": true}),
+                &format!("{detail}; no merge was sent, so the candidate stays in review"),
+                unread,
+            ));
+        }
+        Ok(unread)
     }
 
     /// Settles a merged pull request as this handoff's delivery.
