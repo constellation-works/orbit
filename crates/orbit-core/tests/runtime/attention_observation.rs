@@ -1808,6 +1808,40 @@ fn run_failed_settled_claims_are_not_held_and_a_live_claim_is() {
     );
 }
 
+fn a_replica_leaves_claims_to_the_owner_and_says_who_a_gap_could_miss() {
+    let (_root, rt) = attention_runtime();
+    fail_task_run(&rt, "Failed on a follower", TaskStatus::Backlog);
+    let replica = replica_rt(rt);
+    let mut aggregator = session(McpCapability::Operator);
+    aggregator.mcp_client_name = Some("orbit-federated-mux".into());
+    let gaps = |response: &Value| {
+        response["degraded"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| (entry["kind"].to_string(), entry["awaits"].to_string()))
+            .collect::<BTreeMap<_, _>>()
+    };
+    let run_failed = (r#""run_failed""#.to_string(), r#""agent""#.to_string());
+    let claim_stale = (r#""claim_stale""#.to_string(), r#""operator""#.to_string());
+    let input = json!({"kind": ["run_failed", "claim_stale"]});
+
+    let direct = call(&replica, input.clone(), &session(McpCapability::Operator));
+    assert_eq!(
+        gaps(&direct),
+        BTreeMap::from([run_failed.clone(), claim_stale]),
+        "{direct}"
+    );
+    let mut candidate = input;
+    candidate["candidate_read"] = json!(true);
+    let candidate = call(&replica, candidate, &aggregator);
+    assert_eq!(
+        gaps(&candidate),
+        BTreeMap::from([run_failed]),
+        "{candidate}"
+    );
+}
+
 fn follower_run_failed_settled_local_pull_is_not_a_held_claim() {
     use LocalPullPhase::{Launched, Settled};
     let (_root, rt) = attention_runtime();
@@ -2361,4 +2395,5 @@ crate::scenario_table!(
     follower_run_failed_degrades_when_the_owner_task_status_cannot_be_read,
     run_failed_settled_claims_are_not_held_and_a_live_claim_is,
     follower_run_failed_settled_local_pull_is_not_a_held_claim,
+    a_replica_leaves_claims_to_the_owner_and_says_who_a_gap_could_miss,
 );

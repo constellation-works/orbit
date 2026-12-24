@@ -30,6 +30,7 @@ pub(in crate::app::attention) fn workspace_degraded(
     message: impl Into<String>,
 ) -> AttentionDegraded {
     AttentionDegraded {
+        awaits: Default::default(),
         scope: format!("workspace:{}", workspace.id),
         kind: kind.into(),
         code: code.into(),
