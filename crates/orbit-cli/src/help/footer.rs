@@ -1,87 +1,13 @@
-//! Compact inherited options without changing a command's own help.
-//!
-//! Grouped command lists share one layout in [`group`]: a single description
-//! column per template derived from the longest command name in that template,
-//! plus a two-space gap. On a terminal the descriptions wrap to the available
-//! width with continuation lines indented to the column, or stack with a
-//! smaller indent when the terminal is narrow. Off a terminal (width 0, the
-//! piped/golden path) every row stays on one line. The column is computed from
-//! the real names, not hand-typed spaces, so a longer name widens the column
-//! instead of drifting [ORB-19912].
-//!
-//! The [`option_row`] module renders each argument on one line and has every
-//! command's template print the rows.
-//!
-//! What Clap still renders (about text, its command lists) is wrapped by Clap
-//! itself once `wrap_help` is on and the command
-//! carries the sink width. Footer text is the exception: Clap re-flows a long
-//! footer line from column 0, which strands a continuation of an indented
-//! example away from its command, so [`hang_wrap_footers`] wraps footers first.
+//! Hanging-indent wrapping for help footers and aligned two-column blocks.
 
-mod group;
-mod option_row;
+use clap::Command;
 
-use clap::{Command, Id};
-
+use super::MIN_EXPLANATION_WIDTH;
 use crate::output::common::wrap::{Overflow, display_width, wrap_hanging};
-
-pub(crate) use self::group::{
-    MAX_GROUP_COMMANDS, plugin_group_help_template, root_help_template, run_help_template,
-    task_help_template,
-};
-#[cfg(test)]
-pub(crate) use self::option_row::LINE_COLUMNS;
-pub(crate) use self::option_row::{fit_option_texts, install_option_rows};
 
 /// Extra columns a continuation sits under the line it continues, when that
 /// line is itself indented.
 const HANG_INDENT: usize = 2;
-
-/// Fewest columns an aligned explanation needs to wrap into readable phrases.
-/// A shared description column that leaves less than this stacks the block's
-/// explanations under their commands instead of wrapping them a word per line.
-const MIN_EXPLANATION_WIDTH: usize = 24;
-
-/// Spaces before a grouped row.
-const GROUP_INDENT: usize = 2;
-
-/// Minimum spaces between the longest name and its description.
-const GROUP_GAP: usize = 2;
-
-/// Render the inherited options as a compact reference instead, ahead of any
-/// existing footer. Root help remains the source of their full descriptions.
-pub(crate) fn compact_globals(mut command: Command, global_ids: &[Id]) -> Command {
-    let mut section = String::from("Global options (see 'orbit --help' for descriptions):");
-    for id in global_ids {
-        if let Some(arg) = command.get_arguments().find(|arg| arg.get_id() == id) {
-            section.push_str(&format!("\n  --{}", arg.get_long().unwrap_or(id.as_str())));
-            if arg.get_action().takes_values() {
-                let value = arg
-                    .get_value_names()
-                    .and_then(|names| names.first())
-                    .map(ToString::to_string)
-                    .unwrap_or_else(|| id.as_str().to_uppercase());
-                section.push_str(&format!(" <{value}>"));
-            }
-        }
-    }
-    let short = match command.get_after_help() {
-        Some(footer) => format!("{section}\n\n{footer}"),
-        None => section.clone(),
-    };
-    let long = command
-        .get_after_long_help()
-        .map(|footer| format!("{section}\n\n{footer}"));
-    for id in global_ids {
-        // Keep the flags in usage and suggestions; only their help is custom.
-        command = command.mut_arg(id, |arg| arg.hide_short_help(true).hide_long_help(true));
-    }
-    command = command.after_help(short);
-    if let Some(long) = long {
-        command = command.after_long_help(long);
-    }
-    command
-}
 
 /// Wrap every footer in `command`'s tree to `width` columns with a hanging
 /// indent: a continuation of an indented line sits two columns deeper than the
@@ -121,7 +47,7 @@ pub(crate) fn hang_wrap_footers(mut command: Command, width: usize) -> Command {
 /// every aligned row of the block stacks onto its own indented lines instead,
 /// so the block keeps one layout. Single-column rows in the same block keep the
 /// plain hanging indent.
-fn hang_wrap_text(text: &str, width: usize) -> String {
+pub(super) fn hang_wrap_text(text: &str, width: usize) -> String {
     let mut out: Vec<String> = Vec::new();
     let mut paragraph: Vec<&str> = Vec::new();
     let mut block: Vec<&str> = Vec::new();

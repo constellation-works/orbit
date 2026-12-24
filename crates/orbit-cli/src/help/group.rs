@@ -17,8 +17,9 @@ use clap::Command;
 use clap::builder::Styles;
 use clap::builder::styling::Style;
 
+use super::footer::hang_wrap_text;
 use super::option_row::{SECTIONS_TAG, heading};
-use super::{GROUP_GAP, GROUP_INDENT, hang_wrap_text};
+use super::{GROUP_GAP, GROUP_INDENT};
 use crate::output::common::wrap::{Overflow, display_width, wrap_words};
 
 /// Maximum commands allowed under one heading (other than root `Setup`), and
