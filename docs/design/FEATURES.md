@@ -38,7 +38,7 @@ The last table lists every design by its permanent id.
 
 | Feature | Next | Lead |
 | --- | --- | --- |
-| [Task Closure](./task-closure/1_overview.md) | The operator decides the rule and its first two steps; nothing is filed before that. | claude |
+| [Task Closure](./task-closure/1_overview.md) | ORB-41497 builds step 1; ORB-37981 and ORB-41498 build step 2. | claude |
 
 ### Shipped (45)
 

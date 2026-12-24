@@ -4,7 +4,7 @@ owner: claude
 created_date: 2026-12-23
 updated_date: 2026-12-24
 last_validated: 2026-12-24
-status: Draft
+status: Accepted
 feature: task-closure
 doc_role: design
 type: design
@@ -418,6 +418,9 @@ at most 26 more where evidence is red or missing after a day, and those the judg
 limit names.
 
 ## 10. Choices for the operator
+
+Decided on 2026-12-24: the operator approved the recommended answer to each of the five. Each
+step still waits for the operator's yes before it lands.
 
 1. **The rule.** A merge closes a task on the comparison with an approved head, and a criterion
    never holds the close. Recommended. Its price comes with step 4: a pull request the operator

@@ -5,9 +5,9 @@ owner: claude
 created_date: 2026-12-23
 updated_date: 2026-12-24
 last_validated: 2026-12-24
-status: Draft
+status: Accepted
 stage: designing
-next: "The operator decides the rule and its first two steps; nothing is filed before that."
+next: "ORB-41497 builds step 1; ORB-37981 and ORB-41498 build step 2."
 feature: task-closure
 doc_role: overview
 type: design
@@ -15,7 +15,7 @@ summary: "A task closes when its pull request has merged and what landed is the 
 tags: [task-closure, delivery, review-gate]
 paths: ["crates/orbit-core/src/app/task/external_merge/**"]
 related_features: [review-gate, activity-job, human-decision-channel, distributed-drain, operator-act]
-related_artifacts: [ORB-39798, ORB-40319, ORB-40919, ORB-39797, ORB-37981]
+related_artifacts: [ORB-39798, ORB-40319, ORB-40919, ORB-39797, ORB-37981, ORB-41497, ORB-41498]
 ---
 
 # Task Closure — Overview
@@ -62,6 +62,9 @@ closes it by hand.
 
 Steps 1 and 2 are the shortest version. They cover 26 of the 30 listed tasks. Step 3 covers
 the other four.
+
+**Decided on 2026-12-24.** The operator approved the design with the recommended answer to each
+[choice](2_design.md#10-choices-for-the-operator); steps 1 and 2 come first. The recommendation read:
 
 **One recommendation.** Approve the rule and steps 1 and 2. Step 1 needs one decision that is
 the operator's alone: whether a session may name a hand-built pull request, or only he. Step 2
