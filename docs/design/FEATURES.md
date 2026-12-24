@@ -34,6 +34,12 @@ The last table lists every design by its permanent id.
 | [SQLite task store](./task-store-sqlite/1_overview.md) | ORB-28173: resolve access, confirmation and restore gaps; verify managed access | codex |
 | [User Interface](./user-interface/1_overview.md) | Phone journeys, slice 1: say on each attention item who it waits for (no task yet) | gemini |
 
+### Designing (1)
+
+| Feature | Next | Lead |
+| --- | --- | --- |
+| [Task Closure](./task-closure/1_overview.md) | The operator decides the rule and its first two steps; nothing is filed before that. | claude |
+
 ### Shipped (45)
 
 | Feature | Next | Lead |
@@ -208,3 +214,4 @@ The last table lists every design by its permanent id.
 | DS-85 | [Host Job Identity](./_archived/host-job-identity/1_overview.md) | Archived |
 | DS-86 | [VCS domains](./vcs-domain/1_overview.md) | Shipped |
 | DS-87 | [Run execution boundaries](./run-execution/1_overview.md) | Shipped |
+| DS-88 | [Task Closure](./task-closure/1_overview.md) | Designing |
