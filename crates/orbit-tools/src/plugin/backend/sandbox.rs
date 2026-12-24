@@ -205,16 +205,8 @@ impl Sandbox for PluginSandboxProfile {
         // A plugin's state is host-owned and always readable to that plugin,
         // even without an fs.write grant. Materialize it before any backend
         // launch so its parent never has to be created inside the sandbox.
-        // The state folder itself is never reached through a link.
-        if std::fs::symlink_metadata(&self.state_dir)
-            .is_ok_and(|metadata| metadata.file_type().is_symlink())
-        {
-            return Err(OrbitError::InvalidInput(format!(
-                "plugin state folder `{}` must not be a symbolic link",
-                self.state_dir.display()
-            )));
-        }
         materialize_write_directory(
+            &self.state_dir,
             &physical_with_missing_tail(&self.state_dir),
             &self.materialization_roots,
         )?;
@@ -230,7 +222,11 @@ impl Sandbox for PluginSandboxProfile {
         // SQLite and the generation protocol own, and creating one as an
         // empty directory would break the store rather than confine it.
         for folder in &self.write_folders {
-            materialize_write_directory(&folder.granted, &self.materialization_roots)?;
+            materialize_write_directory(
+                &folder.requested,
+                &folder.granted,
+                &self.materialization_roots,
+            )?;
             folder.refuse_moved()?;
         }
         // The callback credential reaches the child the same way under every
@@ -262,25 +258,42 @@ fn negated(patterns: &[String]) -> impl Iterator<Item = String> + '_ {
     patterns.iter().map(|pattern| format!("!{pattern}"))
 }
 
-/// Create an absent write root only when it is contained by a host-owned
+/// Create an absent write root only when its path is contained by a host-owned
 /// materialization root. Other granted roots must already exist.
 ///
-/// `root` is the resolved folder the sandbox rule names
-/// ([`WriteFolder::granted`]), never the spelling that led there: collapsing
-/// `link/..` by name would check one folder and grant another. Existing
-/// prefixes are inspected with `symlink_metadata`, so directory creation never
-/// walks through a link into an unrelated host tree.
-fn materialize_write_directory(root: &Path, allowed_roots: &[PathBuf]) -> Result<(), OrbitError> {
+/// `granted` is the resolved folder the sandbox rule names. A path that starts
+/// or ends inside a materialization root must lead there by name too: `link/..`
+/// collapses to one folder and resolves to another, so it is refused.
+/// Existing prefixes are inspected with `symlink_metadata`, so directory
+/// creation never walks through a link into an unrelated host tree.
+fn materialize_write_directory(
+    requested: &Path,
+    granted: &Path,
+    allowed_roots: &[PathBuf],
+) -> Result<(), OrbitError> {
+    let root = orbit_common::fs::physical::lexical_normalize(requested);
+    let within = |allowed: &PathBuf| {
+        let allowed = orbit_common::fs::physical::lexical_normalize(allowed);
+        requested.starts_with(&allowed) || root.starts_with(&allowed)
+    };
+    if allowed_roots.iter().any(within) && physical_with_missing_tail(&root) != granted {
+        return Err(OrbitError::InvalidInput(format!(
+            "granted write directory `{}` resolves through a symbolic link to `{}`; plugin \
+             write directories may not follow symbolic links",
+            requested.display(),
+            granted.display()
+        )));
+    }
     let Some(allowed) = allowed_roots
         .iter()
-        .map(|allowed| physical_with_missing_tail(allowed))
-        .find(|allowed| root.starts_with(allowed))
+        .map(|allowed| orbit_common::fs::physical::lexical_normalize(allowed))
+        .find(|allowed| root == *allowed || root.starts_with(allowed))
     else {
-        return match std::fs::metadata(root) {
+        return match std::fs::metadata(granted) {
             Ok(metadata) if metadata.is_dir() => Ok(()),
             Ok(_) => Err(OrbitError::InvalidInput(format!(
                 "granted write directory `{}` is not a directory",
-                root.display()
+                granted.display()
             ))),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 Err(OrbitError::InvalidInput(format!(
@@ -288,19 +301,22 @@ fn materialize_write_directory(root: &Path, allowed_roots: &[PathBuf]) -> Result
                      write directories only inside the selected workspace, the plugin state \
                      directory, or the Orbit stores the `orbit_tools` grant opens; create this \
                      consented directory before running the plugin",
-                    root.display()
+                    granted.display()
                 )))
             }
             Err(error) => Err(OrbitError::Io(format!(
                 "inspect granted write directory `{}`: {error}",
-                root.display()
+                granted.display()
             ))),
         };
     };
 
-    // Start at the closest existing ancestor of the trusted root. Every
-    // component beneath it remains subject to the no-link walk below.
-    let mut anchor = allowed;
+    // Start at the closest existing ancestor of the trusted root. This lets
+    // platform aliases before that root (for example macOS `/var` ->
+    // `/private/var`) resolve once, while every component controlled beneath
+    // the workspace/plugin-state boundary remains subject to the no-link
+    // walk below.
+    let mut anchor = allowed.clone();
     loop {
         match std::fs::symlink_metadata(&anchor) {
             Ok(metadata) if metadata.file_type().is_symlink() => {
@@ -325,6 +341,12 @@ fn materialize_write_directory(root: &Path, allowed_roots: &[PathBuf]) -> Result
             }
         }
     }
+    let canonical_anchor = anchor.canonicalize().map_err(|error| {
+        OrbitError::Io(format!(
+            "canonicalize plugin write materialization root `{}`: {error}",
+            anchor.display()
+        ))
+    })?;
     let relative = root.strip_prefix(&anchor).map_err(|error| {
         OrbitError::InvalidInput(format!(
             "granted write directory `{}` is not below materialization anchor `{}`: {error}",
@@ -332,8 +354,9 @@ fn materialize_write_directory(root: &Path, allowed_roots: &[PathBuf]) -> Result
             anchor.display()
         ))
     })?;
+    let root = canonical_anchor.join(relative);
 
-    let mut current = anchor.clone();
+    let mut current = canonical_anchor;
     for component in relative.components() {
         current.push(component);
         match std::fs::symlink_metadata(&current) {
