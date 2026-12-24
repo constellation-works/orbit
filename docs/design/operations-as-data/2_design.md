@@ -402,9 +402,8 @@ unchanged. See
 [Declare effect, aliases, and redaction in the spec, and validate input once at the tool entry](./4_decisions.md#declare-effect-aliases-and-redaction-in-the-spec-and-validate-input-once-at-the-tool-entry).
 
 The claimed-worker artifact-put route removes the family action before parsing
-the nested operation input ([ORB-24753]). Friction refusal is still pending:
-every friction operation now refuses undeclared fields (phase 0c,
-[ORB-31428]).
+the nested operation input ([ORB-24753]). Every friction operation refuses
+undeclared fields (phase 0c, [ORB-31428]).
 
 Before the switch, phase 0c read the friction `unknown_field` audit rows for
 2026-10-13T00:00:00Z up to 2026-11-12T13:34:42Z on all three deployed hosts.
