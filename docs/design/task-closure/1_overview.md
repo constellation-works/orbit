@@ -3,15 +3,15 @@ title: Task Closure — Overview
 id: DS-88
 owner: claude
 created_date: 2026-12-23
-updated_date: 2026-12-23
-last_validated: 2026-12-23
+updated_date: 2026-12-24
+last_validated: 2026-12-24
 status: Draft
 stage: designing
 next: "The operator decides the rule and its first two steps; nothing is filed before that."
 feature: task-closure
 doc_role: overview
 type: design
-summary: "A task closes when its pull request has merged and the landed tree is the approved head merged onto the base; an approval names a head, a doubt leaves the task open with one typed reason, and what a criterion still owes becomes a follow-up task"
+summary: "A task closes when its pull request has merged and what landed is the approved head, refreshed from the base at most; an approval names a head, a doubt leaves the task open with one typed reason, and what a criterion still owes is settled after the close"
 tags: [task-closure, delivery, review-gate]
 paths: ["crates/orbit-core/src/app/task/external_merge/**"]
 related_features: [review-gate, activity-job, human-decision-channel, distributed-drain, operator-act]
@@ -31,8 +31,8 @@ closes it by hand.
 
 - From 10 to 24 December `orbit task settle-merged` was called 89 times and closed a task 7
   times.
-- 29 tasks from two days are listed on [ORB-39798]: closed by hand, or left open because
-  nothing could close them. 23 of them were built by hand.
+- 30 tasks from two days are listed on [ORB-39798]: closed by hand, or left open because
+  nothing could close them. 24 of them were built by hand.
 - A close by hand records no comparison of what was approved and what landed, so nobody can
   read later that it was right. The proof is a sentence somebody typed on the task.
 - A held task needs two acts, the merge and the approval. The approval names no head. In the two
@@ -40,29 +40,35 @@ closes it by hand.
 
 **The rule.** Closing answers two questions and keeps them apart.
 
-1. *Is what landed what was approved?* Orbit compares the tree of the merge commit with the tree
-   Git computes when it merges the approved head onto the commit it landed on. Equal: the task
-   closes. A doubt leaves it open, with one typed reason.
-2. *Is everything the task asked for met?* This never decides the close. What a criterion still
-   owes becomes one follow-up task, as the operator decided on 17 December ([ORB-37981]).
+1. *Is what landed what was approved?* Orbit checks two things with Git: the head that merged
+   is the approved head, refreshed from the base at most, and the landing added nothing to it.
+   Both hold: the task closes. A doubt leaves it open, with one typed reason.
+2. *Is everything the task asked for met?* This never decides the close. Evidence Orbit can
+   read, it reads itself afterwards. A person's act becomes a question to that person. An unmet
+   criterion becomes one follow-up task, as the operator decided on 17 December ([ORB-37981]).
 
 **The steps.**
 
-1. A pull request built by hand is named once, at handoff, with its head. Its merge then closes
-   the task. Today only the operator names it.
-2. What is not met becomes a follow-up task.
+1. A pull request built by hand is named once, at handoff and before the merge, with the head
+   that was read. Its merge then closes the task. Today only the operator names it.
+2. What is not met no longer holds the close. A follow-up for everything still owed would be
+   130 new tasks in two weeks. By kind it is 9, and at most 26 more when evidence is red or
+   missing.
 3. An approval names a head. A held landing is answered once, in Orbit, and the merge of that
-   head closes the task. Approving a head that already merged closes it too.
-4. Every route that closes from a merge uses the same comparison and the same reasons. The parts
-   this replaces are removed.
+   head closes the task. After the merge only the operator's own approval names the merged head.
+4. Every route that closes from a merge uses the same comparisons and the same reasons. The
+   parts this replaces are removed. A task whose run was told to stop at review then closes on
+   the operator's approval and not on the run's own publication, if he chooses so.
 
-Steps 1 and 2 are the shortest version. They cover 25 of the 29 listed tasks. Step 3 covers
+Steps 1 and 2 are the shortest version. They cover 26 of the 30 listed tasks. Step 3 covers
 the other four.
 
 **One recommendation.** Approve the rule and steps 1 and 2. Step 1 needs one decision that is
-the operator's alone: whether a session may name a hand-built pull request, or only he. Every
-step edits a path under the security rule, so each waits for the operator's yes and an
-independent reader.
+the operator's alone: whether a session may name a hand-built pull request, or only he. Step 2
+needs one more: what happens to a criterion that is partly met and names nothing that could
+prove the rest (97 tasks in two weeks). Recommended is a judgement after the close, not a task
+for each. Every step edits a path under the security rule, so each waits for the operator's yes
+and an independent reader.
 
 ## 1. Motivation
 
@@ -70,12 +76,12 @@ independent reader.
 `orbit task settle-merged` was called 89 times on the owner host, in all workspaces, and closed
 a task 7 times. The count holds only what somebody tried by hand, on one host.
 
-**Then a person closes, or nobody can.** The 29 task numbers on [ORB-39798] are from 23 and
+**Then a person closes, or nobody can.** The 30 task numbers on [ORB-39798] are from 23 and
 24 December.
 
 | Kind | Tasks | What happened |
 |---|---|---|
-| Built by hand | 23 | Orbit knew no pull request for the task, so the session that landed it closed the task by hand |
+| Built by hand | 24 | Orbit knew no pull request for the task, so the session that landed it closed the task by hand |
 | Repaired by hand after the reviewed head | 3 | The merged head carried a commit no record covers; one of the three is still open |
 | Approved, and still held | 3 | A completion hold or a partly met criterion kept the task open after the approval |
 
@@ -91,8 +97,8 @@ question elsewhere, and the answer names no head.
 
 **The machinery is large.** About eighteen routes reach `done`. The settlement code under
 `app/task/external_merge/` is 21 files and 9,134 lines, with 11,743 lines of tests and a
-runbook of 478 lines. The comparison this design is built on already exists as one helper, used
-in a single proof. The design asks for one comparison in every route.
+runbook of 478 lines. The two comparisons this design is built on exist already, used for one
+kind of delivery. The design asks for them in every route.
 
 ## 2. Core Concepts
 
@@ -100,11 +106,14 @@ in a single proof. The design asks for one comparison in every route.
   records the one it publishes. A pull request built by hand is recorded by a link.
 - **Approved head.** The commit somebody with the right to approve has approved for this task.
   It is a record: task, repository, base branch, head, who approved, and with what authority.
+- **Merged head.** The head of the pull request when it merged, as the forge reports it.
 - **Landed tree.** The tree of the commit the forge reports as the merge.
-- **The comparison.** The landed tree equals the tree Git computes when it merges the approved
-  head onto the merge commit's first parent. It says what landed. It is never the authority.
+- **The comparisons.** The merged head is the approved head or reaches it by clean merges of
+  the base. The landed tree equals the tree Git computes when it merges the merged head onto
+  the merge commit's first parent. They say what landed. They are never the authority.
 - **Doubt.** A fact is missing or differs. The task stays open and one typed reason says why.
-- **Follow-up.** One task that carries what the closed task's criteria still owe.
+- **Follow-up.** One task that carries the criteria a closed task left unmet. It never makes
+  a third task.
 
 ## 3. At a Glance
 
@@ -112,6 +121,7 @@ in a single proof. The design asks for one comparison in every route.
 |---|---|---|
 | The two questions | [design §1](2_design.md#1-two-questions-kept-apart) | |
 | The facts compared, and how | [design §2](2_design.md#2-the-facts-and-the-comparison) | [ORB-39798] |
+| The cases that must stay open, and those that must not make a task | [design §4](2_design.md#4-when-a-fact-is-missing), [design §5](2_design.md#5-what-is-not-met) | |
 | Who approves which delivery | [design §3](2_design.md#3-who-approves) | [ORB-39798] |
 | What happens when a fact is missing | [design §4](2_design.md#4-when-a-fact-is-missing) | [ORB-40319], [ORB-40919] |
 | What is not met | [design §5](2_design.md#5-what-is-not-met) | [ORB-37981], [ORB-39797] |
