@@ -262,10 +262,10 @@ Slice 1:
 - A compiler wrapper, a credential provider or a fetch program named by the tree does not run,
   on the host or in the sandbox.
 - A toolchain file that names a path, a channel with a slash, or a component that is not
-  installed: `not_run`, and nothing was fetched or started. A `config.toml` left in the cache by an earlier
-  check has no effect.
-- What one check writes into its cache reaches no build outside this check. A failed or broken-off check
-  leaves no folder behind.
+  installed: `not_run`, and nothing was fetched or started. A `config.toml` left in the cache
+  by an earlier check has no effect.
+- What one check writes into its cache reaches no build outside this check. A failed or
+  broken-off check leaves no folder behind.
 - A base that moved only in a `mod.rs`, a `Cargo.toml` or an asset that is compiled in is
   built, with the empty skip list and with the one for this repository.
 - A managed run is refused `check`.
