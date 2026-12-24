@@ -1673,6 +1673,15 @@ function phoneEntryKey(entry) {
   return `run:${runIdentity(run)}`;
 }
 
+// The names an entry's open state is stored under. Under Running a task keeps
+// one name as its runs come and go. Elsewhere a plain row becomes a group, and
+// back, as runs join or leave, and the entry's key changes with it, so the
+// state follows the runs themselves.
+function phoneOpenKeys(entry) {
+  if (runFilter === "running") return [phoneEntryKey(entry)];
+  return (entry.runs || [entry.run]).map((run) => `run:${runIdentity(run)}`);
+}
+
 function phoneSafeId(key) {
   return `run-phone-detail-${encodeURIComponent(key).replace(/%/g, "_")}`;
 }
@@ -1759,7 +1768,10 @@ function phoneEntryRow(entry, attributed, body, top) {
   const runs = entry.runs || [entry.run];
   const first = runs[0];
   const key = phoneEntryKey(entry);
-  const expanded = expandedPhoneEntries.has(key);
+  const openKeys = phoneOpenKeys(entry);
+  const expanded = openKeys.some((name) => expandedPhoneEntries.has(name));
+  // Runs that joined an open entry hold it open once the earlier ones leave.
+  if (expanded) openKeys.forEach((name) => expandedPhoneEntries.add(name));
   const state = entry.runs ? runGroupState(runs) : first.state;
   const failed = runs.filter(runIsResumable);
   const failure = entry.runs
@@ -1889,8 +1901,10 @@ function phoneEntryRow(entry, attributed, body, top) {
     expanded,
     controls: detailId,
     onToggle: () => {
-      if (expandedPhoneEntries.has(key)) expandedPhoneEntries.delete(key);
-      else expandedPhoneEntries.add(key);
+      openKeys.forEach((name) => {
+        if (expanded) expandedPhoneEntries.delete(name);
+        else expandedPhoneEntries.add(name);
+      });
       renderRuns(currentRuns());
     },
   });
