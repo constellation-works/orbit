@@ -112,13 +112,19 @@ floor (resident writes are refused).
 | `acts.council_ceiling.env_pass` | `[]` | Env names (no `ORBIT_*`) | Env names allowed in sandbox; others get no council. |
 | `acts.allow` | `[]` | `[[acts.allow]]` tables | Pre-approved plain `free_form` lines for an exact `cwd`. |
 
-- See [configuration-crews.md](configuration-crews.md) for host-global crew
-  admission rules.
+- `acts.council` resolves only against the host-global crew registry:
+  workspace-only crews and overlays are ignored/refused. Any global
+  `[crews.<name>]` agent table replaces shipped built-ins; no global
+  `[crews]` table, or only non-colliding human crews, keeps them. Human
+  crews and duplicate base crews across efforts fail load.
 - Under `sandbox`, `free_form` lines run with `PATH=/usr/bin:/bin`, scratch
   `HOME`/`TMPDIR`, `LANG=C.UTF-8`, and `TZ` (host or `UTC`) plus approved
   `env_pass`. Hosts without a script sandbox give no council to `free_form`; an
   unreadable workspace registry refuses execution.
-- Changing any `[acts]` key while a council sits voids its approval.
+- Changing a council-read `[acts]` key while a council sits voids its
+  approval: `machine_approval`, `orbit`, `script`, `free_form`, `council`,
+  `council_runs`, `council_ceiling.*`. Changing `host_workspace`,
+  `env_pass` or `allow` does not.
 
 ### Pre-approve command lines
 
@@ -151,19 +157,21 @@ No `[acts]` setting lowers these acts, even with `acts.machine_approval = "on"`:
 - `script` acts that would first grant the script ("Grant and run").
 - `free_form` acts naming `ORBIT_*` (checked after quote/backslash removal; any
   word containing `ORBIT_` counts, including `[[acts.allow]]`) or with
-  unreadable shell words (unquoted `$`/backtick, unclosed quote, trailing
+  unreadable shell words (`$`/backtick outside single quotes — unquoted
+  or inside double quotes, e.g. `"$HOME"`; unclosed quote, trailing
   backslash, control char; `'$HOME'` stays literal).
 - Any act with `needs` (refused at raise).
 
 ### Enablement order
 
-`act-council` seeds disabled, pinned to this host
-([automation-routines.md](automation-routines.md)). Enable in order:
+`act-council-<workspace>` seeds disabled, pinned to this host
+([automation-routines.md](automation-routines.md)); `orbit routine list`
+shows the exact name. Enable in order:
 
 ```bash
 orbit config set --global acts.council '["crew-a","crew-b","crew-c"]'
 orbit config set --global acts.machine_approval shadow
-orbit routine enable act-council
+orbit routine enable act-council-<workspace>
 ```
 
 Any `pass_up`, decline under `all`/`single`, unrecoverable split, or two hours
