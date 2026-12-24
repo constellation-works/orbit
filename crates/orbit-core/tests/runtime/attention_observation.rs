@@ -35,6 +35,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, mpsc};
 
+use crate::external_merge_fixture::{Authority, Fixture, partial_criterion_report};
+
 const ATTENTION_HOST: &str = "attention-host";
 
 const CONFIG: &str = "[workflow]\ndefault_crew = \"sol\"\n\n\
@@ -692,6 +694,44 @@ fn pilot_warning_distinguishes_operator_held_proposals() {
         assert_eq!(item["detail"]["held"], idx < 2);
         assert_eq!(item["severity"], if idx < 2 { "low" } else { "high" });
     }
+}
+
+fn attention_reads_say_and_filter_who_each_item_waits_for() {
+    let (_root, runtime) = attention_runtime();
+    let msg =
+        json!({"contract_conflicts": [{"criterion": 1, "evidence": "Conflicting requirement"}]});
+    let warned = add_proposed_warning(&runtime, "Proposed warning", &[], &[], msg.clone());
+    let held = add_proposed_warning(&runtime, "Held proposal", &["no-drain"], &[], msg);
+    let blocked = add_task_with(&runtime, "Blocked work", TaskStatus::InProgress, &[], &[]);
+    let block = TaskUpdateParams {
+        status: Some(TaskStatus::Blocked),
+        ..Default::default()
+    };
+    task::update_task_with_identity(&runtime, &blocked, block, Some("codex".into()), None).unwrap();
+    let escalated = TaskHistoryEntry::new(Utc::now(), "system", "final_recovery_escalated");
+    orbit_core::test_support::EngineHost::new(&runtime)
+        .apply_task_automation_update(
+            &blocked,
+            TaskAutomationUpdate {
+                append_history: vec![escalated],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let operator = session(McpCapability::Operator);
+    let read = |awaits: Value| {
+        let input = json!({"kind": ["pilot_warning", "blocked"], "awaits": awaits});
+        call(&runtime, input, &operator)
+    };
+
+    for (awaits, id) in [("operator", &blocked), ("agent", &warned), ("held", &held)] {
+        let response = read(json!([awaits]));
+        let item = one_item(&response, awaits);
+        assert_eq!(item["refs"]["task_id"], id.as_str(), "{response}");
+        assert_eq!(item["awaits"], awaits, "{response}");
+    }
+    let either = read(json!(["operator", "held"]));
+    assert_eq!(either["items"].as_array().unwrap().len(), 2, "{either}");
 }
 
 fn pilot_warning_attention_disappears_after_reassignment_to_human_crew() {
@@ -1768,6 +1808,40 @@ fn run_failed_settled_claims_are_not_held_and_a_live_claim_is() {
     );
 }
 
+fn a_replica_leaves_claims_to_the_owner_and_says_who_a_gap_could_miss() {
+    let (_root, rt) = attention_runtime();
+    fail_task_run(&rt, "Failed on a follower", TaskStatus::Backlog);
+    let replica = replica_rt(rt);
+    let mut aggregator = session(McpCapability::Operator);
+    aggregator.mcp_client_name = Some("orbit-federated-mux".into());
+    let gaps = |response: &Value| {
+        response["degraded"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| (entry["kind"].to_string(), entry["awaits"].to_string()))
+            .collect::<BTreeMap<_, _>>()
+    };
+    let run_failed = (r#""run_failed""#.to_string(), r#""agent""#.to_string());
+    let claim_stale = (r#""claim_stale""#.to_string(), r#""operator""#.to_string());
+    let input = json!({"kind": ["run_failed", "claim_stale"]});
+
+    let direct = call(&replica, input.clone(), &session(McpCapability::Operator));
+    assert_eq!(
+        gaps(&direct),
+        BTreeMap::from([run_failed.clone(), claim_stale]),
+        "{direct}"
+    );
+    let mut candidate = input;
+    candidate["candidate_read"] = json!(true);
+    let candidate = call(&replica, candidate, &aggregator);
+    assert_eq!(
+        gaps(&candidate),
+        BTreeMap::from([run_failed]),
+        "{candidate}"
+    );
+}
+
 fn follower_run_failed_settled_local_pull_is_not_a_held_claim() {
     use LocalPullPhase::{Launched, Settled};
     let (_root, rt) = attention_runtime();
@@ -2248,11 +2322,65 @@ fn stale_owner_base_attention_reports_incomplete_coverage_when_scan_budget_exhau
     );
 }
 
+/// On a real handoff, completion authority decides the first step for a hold a
+/// merge could discharge: revoked authority observes no post-handoff evidence,
+/// so only the claim recovery is offered, while standing authority still
+/// settles the merge.
+fn revoked_completion_authority_routes_a_dischargeable_partial_to_claim_recovery() {
+    let rows = [
+        (Authority::Revoked, "merged"),
+        (Authority::Revoked, "required_checks"),
+        (Authority::Revoked, "bubblewrap_tests"),
+        (Authority::Stopped, "merged"),
+    ];
+    for (authority, owed_to) in rows {
+        let case = format!("{authority:?}/owed_to={owed_to}");
+        let fx = Fixture::new();
+        let mut report = partial_criterion_report();
+        report["criteria"][0]["owed_to"] = json!(owed_to);
+        if owed_to == "bubblewrap_tests" {
+            report["criteria"][0]["bubblewrap_tests"] = json!(["orbit-exec::sandbox masks"]);
+        }
+        *fx.report_before_claim.borrow_mut() = Some(report.to_string());
+        fx.hold_report_before_claim.set(true);
+        *fx.handoff_unmet_criteria.borrow_mut() = None;
+        let handoff = fx.handed_off(4973, authority);
+        let (task_id, claim_id) = (handoff.task.as_str(), handoff.claim_id.as_str());
+        let ws = fx.runtime.base().workspace_id().unwrap();
+        let recover = format!(
+            "orbit --workspace '{ws}' task recover-claim {claim_id} --phase handed_off --status done --reason '<reason>' --request '<key>'"
+        );
+        let settle = format!("orbit --workspace '{ws}' task settle-merged {task_id}");
+
+        let r = op_kind(&fx.runtime, "review_waiting");
+        let item = one_item(&r, &case);
+        assert_eq!(
+            item["detail"]["waiting_on"], "unmet_criteria_held",
+            "{case}: {r}"
+        );
+        let next = &item["next"];
+        if authority == Authority::Revoked {
+            assert_eq!(next["command"], recover, "{case}: {r}");
+            assert_eq!(next["tool"], "orbit.task.recover", "{case}: {r}");
+            assert_eq!(next["also"][0]["tool"], "orbit.task.show", "{case}: {r}");
+            assert!(!next.to_string().contains("settle-merged"), "{case}: {r}");
+            fx.merge(4973, task_id, "alice", "agent-main");
+            let refusal = fx.settle_err(task_id, &case);
+            assert!(refusal.contains("held for review"), "{case}: {refusal}");
+        } else {
+            assert_eq!(next["command"], settle, "{case}: {r}");
+            assert_eq!(next["also"][0]["command"], recover, "{case}: {r}");
+        }
+    }
+}
+
 crate::scenario_table!(
     attention_observation,
+    revoked_completion_authority_routes_a_dischargeable_partial_to_claim_recovery,
     attention_does_not_recover_a_pending_task_commit,
     pilot_warning_attention_preserves_a_commit_interrupted_during_traversal,
     pilot_warning_distinguishes_operator_held_proposals,
+    attention_reads_say_and_filter_who_each_item_waits_for,
     pilot_warning_attention_disappears_after_reassignment_to_human_crew,
     friction_attention_does_not_recover_a_pending_task_commit,
     delivery_hold_attention_next_is_workspace_qualified_with_tool,
@@ -2267,4 +2395,5 @@ crate::scenario_table!(
     follower_run_failed_degrades_when_the_owner_task_status_cannot_be_read,
     run_failed_settled_claims_are_not_held_and_a_live_claim_is,
     follower_run_failed_settled_local_pull_is_not_a_held_claim,
+    a_replica_leaves_claims_to_the_owner_and_says_who_a_gap_could_miss,
 );

@@ -7,7 +7,7 @@ use orbit_common::OrbitError;
 use orbit_common::process::shell::{quote_posix_arg, quote_posix_arg_if_needed};
 use orbit_store::contract::ExecutionClaimPhase;
 use orbit_types::task::{Task, TaskDecision, TaskHistoryEntry, TaskStatus};
-use orbit_types::workflow::handoff::HandoffDelivery;
+use orbit_types::workflow::handoff::{HandoffDelivery, LandingStartState};
 use orbit_types::workflow::{
     COMPLETION_HELD_EVENT, CompletionHold, DeliveryRefusal, JobRun, JobRunState,
     current_completion_hold,
@@ -26,6 +26,9 @@ pub struct HandedOffReviewClaim {
     /// True when the accepted handoff has no pull request (such as a local
     /// candidate), so `orbit task settle-merged` cannot settle it.
     pub local_candidate: bool,
+    /// True when the handoff's completion authority was revoked. A merge of
+    /// its pull request then records no held criterion met.
+    pub authority_revoked: bool,
 }
 
 /// Which hold is keeping the task in review.
@@ -205,15 +208,24 @@ pub(crate) fn open_handed_off_claim(
         .stores()
         .tasks()
         .observe_accepted_handoff(&claim.claim.claim_id)?;
-    let local_candidate = accepted.is_some_and(|accepted| {
+    let local_candidate = accepted.as_ref().is_some_and(|accepted| {
         !matches!(
             accepted.handoff.candidate.delivery,
             HandoffDelivery::PullRequest { .. }
         )
     });
+    let authority_revoked = match &accepted {
+        Some(accepted) => rt
+            .stores()
+            .tasks()
+            .observe_landing_start_request(&accepted.handoff_id)?
+            .is_some_and(|start| start.state == LandingStartState::Revoked),
+        None => false,
+    };
     Ok(Some(HandedOffReviewClaim {
         claim_id: claim.claim.claim_id,
         local_candidate,
+        authority_revoked,
     }))
 }
 

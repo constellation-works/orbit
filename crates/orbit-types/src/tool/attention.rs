@@ -198,6 +198,21 @@ impl AttentionKind {
     }
 }
 
+/// Who the act that settles an item is waited from.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AttentionAwaits {
+    /// Settling it needs operator authority, a decision for the operator is
+    /// open on it, or a person must act outside Orbit. Also an item Orbit
+    /// cannot classify, and one from a host that does not say.
+    #[default]
+    Operator,
+    /// An agent or Orbit itself settles it.
+    Agent,
+    /// Someone holds it on purpose.
+    Held,
+}
+
 /// Severity in increasing order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -345,6 +360,9 @@ pub struct AttentionItem {
     pub id: String,
     /// Source condition.
     pub kind: AttentionKind,
+    /// Who it waits for.
+    #[serde(default)]
+    pub awaits: AttentionAwaits,
     /// Derived urgency.
     pub severity: AttentionSeverity,
     /// Authoritative workspace.
@@ -383,6 +401,9 @@ pub struct AttentionDegraded {
     pub kind: String,
     /// Stable degradation code.
     pub code: String,
+    /// Whose items could be missing from the read.
+    #[serde(default)]
+    pub awaits: AttentionAwaits,
     /// Source error or capability explanation.
     pub message: String,
     /// Stable subject identity within `(scope, kind, code)` when a source

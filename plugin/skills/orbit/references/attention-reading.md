@@ -48,21 +48,24 @@ While its home workspace has a pending task commit, the cycle cannot verify its 
 
 MCP advertises `orbit.attention` in `tasks-read`, included by the default surface and every role: operator, manager, resident, agent and reader. A role selects the tool surface; it grants no operator capability and never widens a bound workspace.
 
-Filters are `workspace`, `all`, `host`, `kind`, `exclude_kind`, `severity`, `status`, `tag`, `task`, `crew`, `orchestrator`, `older_than`, `since`, `limit`. CLI flags use kebab-case. Repeated tool filters accept strings or arrays. Filters combine AND across fields, OR within a field; exclusions win. Task filters exclude taskless items. Durations accept `90m`, `36h`, `3d`. The public page defaults to 100, maximum 500.
+Filters are `workspace`, `all`, `host`, `kind`, `exclude_kind`, `awaits`, `severity`, `status`, `tag`, `task`, `crew`, `orchestrator`, `older_than`, `since`, `limit`. CLI flags use kebab-case. Repeated tool filters accept strings or arrays. Filters combine AND across fields, OR within a field; exclusions win. Task filters exclude taskless items. Durations accept `90m`, `36h`, `3d`. The public page defaults to 100, maximum 500.
 
 ```sh
 orbit attention --kind pilot_warning --status proposed --json
 orbit attention --all --severity high --json
+orbit attention --all --awaits operator --json
 orbit attention --host build-box --exclude-kind host_unhealthy --json
 orbit attention --since '<cursor.next from the previous read>' --json
 orbit tool run orbit.attention --input '{"kind":["pilot_hold","blocked"]}'
 ```
 
+Each item's `awaits` says who settles it: `operator` (only an operator or a person can), `agent` (an agent or Orbit does) or `held` (held on purpose). An item without it comes from an older host and counts as `operator`.
+
 ## Response envelope
 
 The envelope includes `items`, resolved `filters`, `counts`, `cursor`, `degraded`, an explicit `message` and, across hosts, `hosts` with each host's reachability. A workspace filter is echoed after it is resolved. An empty `message` names the hosts and workspaces actually read.
 
-`degraded` means a source or host was unreadable or capped; empty is not all-clear. An owner of a named workspace who was not among the hosts read is `degraded`, not an empty all-clear. `candidate_read` is reserved for Orbit's own fan-out; never send it. NDJSON writes items followed by a summary record.
+`degraded` means a source or host was unreadable or capped; empty is not all-clear. Each entry's `awaits` says whose items could be missing; `operator` unless every item of the unread kind waits for an agent or is held. An owner of a named workspace who was not among the hosts read is `degraded`, not an empty all-clear. `candidate_read` is reserved for Orbit's own fan-out; never send it. NDJSON writes items followed by a summary record.
 
 ## Delta cursor
 

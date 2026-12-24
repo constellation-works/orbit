@@ -1139,6 +1139,8 @@ button.provider-usage:focus-visible { outline: 2px solid var(--accent); outline-
     line-height: 14px;
     padding: 0 var(--space-4);
   }
+  /* The count of what waits sits at the icon, so the label keeps its slot. */
+  .phone-nav #rail-count-for-you { grid-area: icon; inset: calc(-1 * var(--space-2)) auto auto calc(50% + var(--space-10)); }
   .phone-nav #rail-count-routine-failures { inset-inline: var(--space-4) auto; }
   /* An alert normally shares the count grid area, so pin it to the icon row
      only while a volume count is also visible. This keeps both values clear
@@ -1153,6 +1155,20 @@ button.provider-usage:focus-visible { outline: 2px solid var(--accent); outline-
   .phone-nav .rail-drain:has(.rail-drain-state:not([hidden])) .rail-ico { color: var(--state-running); }
   .phone-nav .rail-drain:has(.rail-drain-state:is([data-drain-state="winding_down"], .held)) .rail-ico { color: var(--warn-fg); }
   .phone-nav .rail-drain:has(.rail-drain-state[data-drain-state="pulling"]) .rail-ico { color: var(--accent); }
+  /* Something inside the sheet needs a look (Health's failures): its count is
+     out of sight, so the slot that opens the sheet carries a dot. Attention's
+     count does not light it: For you says what of that waits. */
+  body:has(#phone-more-entries .rail-count.alert:not(#rail-count-attention, [hidden], :empty)) #phone-more-open::after {
+    content: "";
+    content: "" / "Something in More needs a look";
+    position: absolute;
+    top: var(--space-6);
+    left: calc(50% + var(--space-10));
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--danger-fg);
+  }
   .phone-nav .tab:focus-visible, .phone-more :focus-visible { outline-offset: -2px; }
   .shell:has(.tab-pane.active > main.dock-route):has(#side-dock[data-mode="drain"]) .phone-nav .tab[data-tab="tasks"] {
     background: transparent;
@@ -1187,7 +1203,7 @@ button.provider-usage:focus-visible { outline: 2px solid var(--accent); outline-
     padding: 0 var(--space-12);
     border-bottom: 1px solid var(--hair);
   }
-  .phone-more > header h2, .phone-health-heading { margin: 0; font-size: var(--text-md); font-weight: 600; }
+  .phone-more > header h2 { margin: 0; font-size: var(--text-md); font-weight: 600; }
   .phone-more > header .esc-close { height: 44px; }
   #phone-more-entries { overflow: auto; padding: var(--space-4) var(--space-8) var(--space-8); overscroll-behavior: contain; }
   .phone-more .tab { min-height: 44px; }
@@ -1203,7 +1219,6 @@ button.provider-usage:focus-visible { outline: 2px solid var(--accent); outline-
     text-align: right;
     background: var(--bg);
   }
-  .phone-health-heading { display: flex; align-items: center; min-height: 44px; padding-inline: var(--space-10); }
   .phone-more .rail-subtabs {
     display: flex;
     flex-flow: row wrap;

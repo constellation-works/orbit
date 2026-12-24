@@ -14,6 +14,7 @@ use orbit_types::tool::{
 };
 use serde_json::json;
 
+use super::awaited_party::is_sign_in_check;
 use super::source::attention_reason;
 use crate::runtime::Run;
 
@@ -89,6 +90,7 @@ fn doctor_item(
     let mut item = AttentionItem {
         id: cursor::attention_item_id(kind, &host.machine_id, &workspace.id, &json!("doctor")),
         kind,
+        awaits: Default::default(),
         severity: doctor_severity(&failing, owner),
         workspace: workspace.clone(),
         host: host.clone(),
@@ -102,6 +104,7 @@ fn doctor_item(
             "cause": "doctor",
             "checks": failing.iter().take(DETAIL_CHECK_CAP).collect::<Vec<_>>(),
             "checks_truncated": failing.len() > DETAIL_CHECK_CAP,
+            "sign_in_needed": failing.iter().any(|check| is_sign_in_check(&check.check)),
         }),
         next,
         fingerprint: String::new(),
@@ -125,6 +128,7 @@ pub(super) fn host_capability_degraded(
     host: &AttentionHost,
 ) -> orbit_types::tool::AttentionDegraded {
     orbit_types::tool::AttentionDegraded {
+        awaits: Default::default(),
         scope: format!("host:{}", host.name),
         kind: AttentionKind::HostUnhealthy.as_str().into(),
         code: "capability".into(),

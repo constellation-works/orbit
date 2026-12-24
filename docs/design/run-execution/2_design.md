@@ -79,7 +79,7 @@ One host is bound to the target for each invocation. The invocation refuses a jo
 
 A replacement worker takes the same path. It reloads B's own progress, so finished steps are not repeated and the source plan is never applied again.
 
-The engine entry takes `&dyn RuntimeHost`. Preflight and repair callers use the [host access port](../../../crates/orbit-core/src/app/task/engine_host_port.rs).
+The engine entry takes `&dyn RuntimeHost`. Preflight and repair callers use the [host access port](../../../crates/orbit-core/src/app/task/port/engine_host_port.rs).
 
 ## From a checkpoint to a PR observation
 
@@ -175,7 +175,7 @@ Two operations discard finished steps, and they discard different things on purp
 | Final recovery | The earlier steps and any the engine asks to keep, in `step_states`, `step_outputs` and `skipped_steps`. Only the earlier steps in `compound_outputs` and `script_output_sets` |
 | [Completion repair](../../../crates/orbit-core/src/app/run/resume/completion_repair.rs) | Only the earlier steps in all five. It also removes the replayed steps from `step_output_pointers`, `pipeline_patches` and `pipeline`, then resets the next step and the completion deadlines |
 
-[`PipelineState`](../../../crates/orbit-types/src/workflow/run/state/pipeline.rs) has one method for each: `rewind_for_final_recovery` and `rewind_for_completion_repair`. The stored format did not change, and the fields stay public because many readers use them.
+[`PipelineState`](../../../crates/orbit-types/src/workflow/run/state/pipeline/step.rs) has one method for each: `rewind_for_final_recovery` and `rewind_for_completion_repair`. The stored format did not change, and the fields stay public because many readers use them.
 
 For a decision that changes a task, record the intent first, then apply the effect, then record the outcome. Use the admitting run's key, even after a restart. A claimed worker leaves the task to its owner. Repeating a recorded outcome on a finished run is a read.
 

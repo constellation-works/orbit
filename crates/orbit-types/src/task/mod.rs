@@ -173,8 +173,8 @@ pub use regression::{
 pub use reservation_owner::{PipelineChildAdmissionMeta, ReservationOwnerMetadata};
 pub use resolves::{
     RESOLVES_SIDE_EFFECT_PENDING_EVENT, RESOLVES_TARGET_NOTE_PREFIX, ResolvesSideEffectRecord,
-    ResolvesSideEffectState, named_friction_targets, pending_resolves_entries,
-    resolves_relation_targets,
+    ResolvesSideEffectState, pending_resolves_entries, resolves_relation_targets,
+    unlinked_friction_mentions,
 };
 pub use schedule::{
     NOT_BEFORE_FIELD, RecordedScheduleOverride, SCHEDULE_OVERRIDDEN_EVENT, SCHEDULED_HOLD_PREFIX,

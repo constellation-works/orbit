@@ -497,7 +497,10 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
                     from,
                     to,
                 } => self.note_base_tip_advanced(&detail, &base, &from, &to),
-                other => Err(other.into()),
+                other => Err(match other.into_lost_read() {
+                    Ok(lost) => self.context().base_read_error(lost),
+                    Err(stale) => stale,
+                }),
             };
         }
         let requested = request_merge(scope, capabilities.strategy, false, condition.as_deref())

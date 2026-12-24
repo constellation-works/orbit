@@ -122,7 +122,7 @@ impl TaskCoordination {
         let CriteriaSettlement { hold, met, .. } = if revoked {
             UnmetCriteriaReport::settle_unmet(history, &[])
         } else {
-            self.owner_policy_unmet_hold(auth, || {
+            self.owner_policy_unmet_hold(auth, history, || {
                 UnmetCriteriaReport::settle_unmet(history, observed)
             })?
         };

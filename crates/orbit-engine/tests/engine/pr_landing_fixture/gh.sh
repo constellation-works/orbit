@@ -929,6 +929,7 @@ PYVIEW
                         *) echo "fake gh: unknown required-checks outcome '$rc_outcome'" >&2; exit 2 ;;
                     esac
                 fi
+                if [ -f "$forge/required-read-error" ]; then cat "$forge/required-read-error" >&2; exit 1; fi
                 if [ -f "$forge/required-auth" ]; then echo 'HTTP 401: Bad credentials' >&2; exit 1; fi
                 if [ -f "$forge/required-policy" ]; then cat "$forge/required-policy"; exit; fi
                 rollup=$(check "$observed")
@@ -975,8 +976,10 @@ PYVIEW
         # a copy of its base, `advance` adds a commit to its base, `policy`
         # makes classic protection require another check, `advance+policy`
         # does both, `omit_base_tip` drops `baseRef.target` on the reread,
-        # `fail_base_reread` makes the base reread fail, and
-        # `fail_policy_reread` makes the policy reread fail. When
+        # `fail_base_reread` refuses the base reread's credential,
+        # `deny_policy_reread` and `missing_rules_reread` refuse the policy
+        # reread, `lose_*_reread` loses a reread to transport, and
+        # `throttle_*_reread` loses it to quota. When
         # `move-base-remaining` holds a positive integer, the move repeats
         # that many times instead of firing once.
         do_move_base=0
@@ -1005,7 +1008,12 @@ PYVIEW
                     printf '%s' '{"required_status_checks":{"strict":false,"contexts":["late"],"checks":[{"context":"late","app_id":null}]}}' > "$forge/classic-protection" ;;
                 omit_base_tip) touch "$forge/omit-base-tip" ;;
                 fail_base_reread) touch "$forge/required-auth" ;;
-                fail_policy_reread) printf 'HTTP 500: unavailable\n' > "$forge/classic-protection-error" ;;
+                deny_policy_reread) printf 'gh: Resource not accessible by integration (HTTP 403)\n' > "$forge/classic-protection-error" ;;
+                missing_rules_reread) printf 'gh: Not Found (HTTP 404)\n' > "$forge/required-rules-error" ;;
+                lose_base_reread) printf 'HTTP 502: Bad Gateway\n' > "$forge/required-read-error" ;;
+                lose_policy_reread) printf 'HTTP 500: unavailable\n' > "$forge/classic-protection-error" ;;
+                throttle_base_reread) printf 'gh: API rate limit exceeded for user ID 42. (HTTP 403)\n' > "$forge/required-read-error" ;;
+                throttle_policy_reread) printf 'gh: API rate limit exceeded for user ID 42. (HTTP 403)\n' > "$forge/classic-protection-error" ;;
             esac
         fi
         # An unreviewed push that lands after the freshness check, while the

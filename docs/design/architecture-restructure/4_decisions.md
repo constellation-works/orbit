@@ -422,8 +422,10 @@ Three tiers of apps above a frame that names none: leaf apps, the core chain and
   [ORB-39956] (`fa6ecc964c`) split the checker into rule modules under
   `scripts/rust-style/source_style/`, it was 60,749 bytes with SHA-256
   `626e3dd521d9d68c9dd5e6c8b702cc7b14b89f1251c8b205219b9c51c1c1f487`. The live pin is
-  `scripts/rust-style/check-source-style.py`, 18,634 bytes with SHA-256
-  `606a4f8d1809b4e3a88593d66cacd9580e69fc929dd3e3a1b7eb59e604001b1e`;
+  `scripts/rust-style/check-source-style.py`, 18,695 bytes with SHA-256
+  `f1a784ccfaff25fc6600ff823d4736c844dbec5f3af351549e9cb4f23d736dc3` (its R1
+  `ALLOWED_SINGULARS` gained `pass`, `process`, `access`, `progress`, `address` and `alias`
+  under [ORB-41404], and the pin moved with that edit);
   `scripts/rust-style/check-source-style-diff.py` verifies it and the six
   `source_style/` modules. The wrapper also pins
   `rustfmt.toml` and `desktop/rustfmt.toml` at SHA-256

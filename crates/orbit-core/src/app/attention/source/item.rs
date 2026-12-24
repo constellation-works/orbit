@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use super::subject::{self, Subject};
 use crate::app::attention::ATTENTION_AGE_BUMP_HOURS;
+use crate::app::attention::awaited_party::DECISION_AWAITS_OPERATOR;
 use crate::app::run::{ReviewHold, ReviewHoldKind};
 
 /// The task projection every attention item carries.
@@ -29,6 +30,7 @@ pub(in crate::app::attention) fn workspace_degraded(
     message: impl Into<String>,
 ) -> AttentionDegraded {
     AttentionDegraded {
+        awaits: Default::default(),
         scope: format!("workspace:{}", workspace.id),
         kind: kind.into(),
         code: code.into(),
@@ -92,6 +94,9 @@ pub(in crate::app::attention) fn finalize_attention_item(
     };
     if let Some(request) = request {
         item.refs["decision_id"] = json!(request.id);
+        if request.awaits_operator() {
+            item.detail[DECISION_AWAITS_OPERATOR] = json!(true);
+        }
         if !request.wait_history.is_empty() {
             item.detail["wait_history"] = json!(request.wait_history);
         }

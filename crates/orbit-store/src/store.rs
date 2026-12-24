@@ -515,14 +515,39 @@ impl Store {
 
     /// Open one consistent read view (`BEGIN DEFERRED`) over the host store.
     ///
-    /// File-backed stores use the read-only connection pool (`query_only=ON`);
-    /// in-memory stores borrow the writer connection, so callers must not open
-    /// a [`Snapshot`] while already inside [`Store::write`].
+    /// File-backed stores use the read-only connection pool (`query_only=ON`),
+    /// and one thread may hold several snapshots.
+    ///
+    /// In-memory stores have one connection, which a [`Snapshot`] holds until
+    /// it is dropped. There a thread must not open a second snapshot, or open
+    /// one inside [`Store::write`]: the call returns an error. A temporary
+    /// lives to the end of its expression, so two `store.read()?` in one tuple
+    /// or call are nested; read into a `let` first, or share one snapshot.
+    /// Another thread's read waits its turn. A read-only open that keeps to
+    /// one connection follows the same rule.
     pub fn read(&self) -> Result<Snapshot<'_>, OrbitError> {
         let conn = self.read_connection()?;
         conn.execute_batch("BEGIN DEFERRED")
             .map_err(sqlite_store_error)?;
         Ok(Snapshot { conn })
+    }
+
+    /// [`Self::read`] whose view is fixed before this returns.
+    ///
+    /// A deferred transaction takes its view at its first read, so a snapshot
+    /// opened under a lock and first read after it would see commits made in
+    /// between. This one reads once, so the caller may release the lock.
+    pub(crate) fn read_pinned(&self) -> Result<Snapshot<'_>, OrbitError> {
+        let snapshot = self.read()?;
+        snapshot
+            .connection()
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM sqlite_schema)",
+                [],
+                |_| Ok(()),
+            )
+            .map_err(sqlite_store_error)?;
+        Ok(snapshot)
     }
 
     /// Execute `op` inside one `IMMEDIATE` write transaction.

@@ -20,7 +20,7 @@ use orbit_types::workflow::{
 };
 use serde_json::{Value, json};
 
-use super::automation_port::JobAutomationPort;
+use super::port::automation_port::JobAutomationPort;
 use crate::app::port::JobAutomation;
 use crate::app::run::JobRunListParams;
 use crate::app::run::in_flight_ship_run_for_tasks;

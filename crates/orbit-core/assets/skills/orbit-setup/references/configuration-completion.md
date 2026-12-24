@@ -191,11 +191,17 @@ path. If the evidence observed after a merge falls short of the anticipated
 evidence, the same post-merge hold applies.
 
 An operator's approval of the handoff (`review` policy or **Approve handoff**)
-is exempt from the unmet-criteria hold and writes no
-`unmet_criteria_met_by_pipeline` entry, while outstanding post-deploy
-measurements still hold completion in `review`. It also skips the Bubblewrap
-preflight, though the merge still waits for the forge to report the pull
-request mergeable and for any owed hosted check to pass.
+accepts a readable shortfall: it is exempt from the unmet-criteria hold and
+writes no `unmet_criteria_met_by_pipeline` entry, while outstanding
+post-deploy measurements still hold completion in `review`. It also skips
+the Bubblewrap preflight, though the merge still waits for the forge to
+report the pull request mergeable and for any owed hosted check to pass.
+
+It does not accept an unreadable newest report: approving a handoff whose
+newest report cannot be read says so on the approval (the report cannot be
+read, with the unreadability reason), the change may still land, and after
+the merge the task stays in `review` under an `unmet_criteria_held` entry
+naming the unreadable report until a person resolves it.
 
 Verify the readback and the effective layer:
 

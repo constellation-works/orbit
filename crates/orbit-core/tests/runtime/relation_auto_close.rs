@@ -6,14 +6,16 @@ use orbit_common::OrbitError;
 use orbit_core::app::task;
 use orbit_core::runtime::Run;
 use orbit_core::runtime::stored::friction::WorkspaceFrictions as FrictionStore;
-use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
+use orbit_engine::{HostEnvironment, RunLifecycle};
 use orbit_store::contract::FrictionAddParams;
+use orbit_tools::ToolContext;
 use orbit_types::desktop::{DesktopTaskOperation, DesktopTaskRequest};
 use orbit_types::record::FrictionStatus;
 use orbit_types::task::{ExternalRef, GITHUB_PR_EXTERNAL_REF_SYSTEM, TaskStatus};
-use orbit_types::tool::ToolSessionContext;
+use orbit_types::tool::{McpCapability, ToolSessionContext};
 use serde_json::json;
+use std::collections::BTreeSet;
 use tempfile::TempDir;
 
 fn test_runtime() -> (TempDir, Run, std::path::PathBuf) {
@@ -135,6 +137,97 @@ fn assert_friction_resolved_by(runtime: &Run, friction_id: &str, task_id: &str) 
     assert_eq!(friction["status"], json!("resolved"));
     assert!(friction["resolved_at"].as_str().is_some());
     assert_eq!(friction["resolved_by_task"], json!(task_id));
+}
+
+fn filing_names_the_frictions_a_task_quotes_without_a_resolves_relation_scenario() {
+    let (_root, runtime, repo_root) = test_runtime();
+    let linked = add_test_friction(&runtime);
+    let in_description = add_test_friction(&runtime);
+    let in_criterion = add_test_friction(&runtime);
+    let file = |description: String, criterion: String| {
+        orbit_core::adapter::tool_execution::run_tool(
+            &runtime,
+            "orbit.task.add",
+            json!({
+                "title": "Fixture filing",
+                "description": description,
+                "acceptance_criteria": [criterion],
+                "complexity": "low",
+                "workspace": repo_root.to_string_lossy(),
+                "relations": [{ "type": "resolves", "target": linked }],
+                "model": "codex"
+            }),
+        )
+        .expect("filing succeeds")
+    };
+    let notice = |warnings: &serde_json::Value| -> Option<String> {
+        warnings
+            .as_array()?
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .find(|warning| warning.contains("`resolves` relation"))
+            .map(str::to_string)
+    };
+
+    let linked_only = file(format!("Fix {linked}."), "Fixed.".to_string());
+    assert_eq!(notice(&linked_only["warnings"]), None, "{linked_only}");
+
+    let filed = file(
+        format!("Fix {linked}; {in_description} is background."),
+        format!("Unlike {in_criterion}."),
+    );
+    let warning = notice(&filed["warnings"]).expect("notice");
+    assert!(
+        warning.contains(&format!("names {in_description}, {in_criterion} without")),
+        "{warning}"
+    );
+
+    // The shown update is accepted and keeps the relation the task had.
+    let (_, shown) = warning.split_once("--input '").expect("shown input");
+    let (input, _) = shown.split_once('\'').expect("closing quote");
+    orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.update",
+        serde_json::from_str(input).expect("shown input is JSON"),
+    )
+    .expect("add the relations");
+    let task = orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.show",
+        json!({ "id": filed["id"] }),
+    )
+    .expect("show task");
+    let targets: Vec<_> = task["relations"]
+        .as_array()
+        .expect("relations")
+        .iter()
+        .map(|relation| relation["target"].as_str().expect("target"))
+        .collect();
+    assert_eq!(targets, [&linked, &in_description, &in_criterion]);
+
+    // Retry-safe creation takes no relations, so it says the same.
+    let operator = ToolContext {
+        session_context: ToolSessionContext {
+            effective_capabilities: BTreeSet::from([McpCapability::Operator]),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let guarded = orbit_core::test_support::EngineHost::new(&runtime)
+        .run_tool_with_context(
+            "orbit.task.add",
+            json!({
+                "title": "Guarded filing",
+                "description": format!("Fix {in_description}."),
+                "acceptance_criteria": ["Fixed."],
+                "workspace": repo_root.to_string_lossy(),
+                "request_id": "friction-notice-1",
+            }),
+            operator,
+        )
+        .expect("guarded filing succeeds");
+    let warning = notice(&guarded["warnings"]).expect("guarded notice");
+    assert!(warning.contains(&in_description), "{warning}");
 }
 
 fn review_approval_resolves_related_friction_and_surfaces_json_fields_scenario() {
@@ -496,10 +589,9 @@ fn a_resolves_side_effect_that_failed_at_done_is_retried_by_a_later_write_scenar
     assert_friction_still_open(&runtime, &friction_id);
 }
 
-/// A manual move to done has no landing to authorize a text target: its
-/// relation target resolves, and its text target is settled on the record
-/// rather than left owed forever.
-fn manual_done_settles_a_text_target_without_resolving_it_scenario() {
+/// Completion owes only the linked target: a friction the text quotes is
+/// neither resolved nor recorded as owed.
+fn manual_done_ignores_a_quoted_friction_scenario() {
     let (_root, runtime, repo_root) = test_runtime();
     let text = add_test_friction(&runtime);
     let related = add_test_friction(&runtime);
@@ -513,7 +605,7 @@ fn manual_done_settles_a_text_target_without_resolving_it_scenario() {
             "description": format!("Background: {text}."),
         }),
     )
-    .expect("name the text target");
+    .expect("quote the friction");
     move_backlog_task_to_review(&runtime, &task);
     orbit_core::test_support::EngineHost::new(&runtime)
         .apply_task_automation_update(
@@ -526,16 +618,13 @@ fn manual_done_settles_a_text_target_without_resolving_it_scenario() {
         .expect("complete task");
     assert_friction_resolved_by(&runtime, &related, &task);
     assert_friction_still_open(&runtime, &text);
-    let settled = format!("target={text}");
+    let history = task::get_task_history(runtime.stored(), &task).expect("task history");
     assert!(
-        task::get_task_history(runtime.stored(), &task)
-            .expect("task history")
-            .iter()
-            .any(|entry| entry.event == "resolves_side_effect_recovered"
-                && entry
-                    .note
-                    .as_deref()
-                    .is_some_and(|note| note.starts_with(&settled)))
+        history.iter().all(|entry| entry
+            .note
+            .as_deref()
+            .is_none_or(|note| !note.contains(&text))),
+        "{history:?}"
     );
 }
 
@@ -590,6 +679,11 @@ crate::scenario_table!(
 );
 
 crate::scenario_table!(
-    manual_done_settles_a_text_target_without_resolving_it,
-    manual_done_settles_a_text_target_without_resolving_it_scenario
+    manual_done_ignores_a_quoted_friction,
+    manual_done_ignores_a_quoted_friction_scenario
+);
+
+crate::scenario_table!(
+    filing_names_the_frictions_a_task_quotes_without_a_resolves_relation,
+    filing_names_the_frictions_a_task_quotes_without_a_resolves_relation_scenario
 );

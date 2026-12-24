@@ -93,6 +93,20 @@ pub struct StaleAutoTaskContract {
     pub remediation: String,
 }
 
+/// Notice returned when an edit converts a managed shipped auto-task default
+/// into a local fork.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AutoTaskForkNotice {
+    /// Edited body fields that forked this definition away from the shipped
+    /// default.
+    pub fields: Vec<&'static str>,
+    /// Consequence of the fork: future Orbit releases no longer update it.
+    pub effect: &'static str,
+    /// Command that replaces the fork with the shipped default so releases
+    /// refresh it again.
+    pub restore_command: String,
+}
+
 /// Differences from a shipped body, with stale historical copies distinguished
 /// from settings-only edits of the current template.
 pub(crate) struct BundledFileOverrides {
@@ -132,13 +146,16 @@ fn managed_auto_task_body(rt: &Base, name: &str) -> Result<Option<AutoTaskDefini
 /// fork or a user-authored definition; the file then holds the whole
 /// effective definition and its settings entry is dropped, so the file
 /// alone is authoritative.
+///
+/// Returns [`AutoTaskForkNotice`] only on the edit that transitions a
+/// managed shipped default into a fork.
 pub(super) fn persist_auto_task_edit(
     rt: &Base,
     definition: &AutoTaskDefinition,
-) -> Result<(), OrbitError> {
+) -> Result<Option<AutoTaskForkNotice>, OrbitError> {
     let dir = auto_task_settings_dir(rt);
     let mut table = load_settings_table(&dir).map_err(settings_error)?;
-    if let Some(body) = managed_auto_task_body(rt, &definition.name)? {
+    let forked = if let Some(body) = managed_auto_task_body(rt, &definition.name)? {
         let overrides = split_overrides(&body, definition);
         if overrides.body_fields.is_empty() {
             // The entry stays even with no override left: its edit stamp
@@ -147,14 +164,32 @@ pub(super) fn persist_auto_task_edit(
             settings.updated_by = definition.updated_by.clone();
             settings.updated_at = definition.updated_at.clone();
             table.insert(definition.name.clone(), settings);
-            return write_settings_table(&dir, &table);
+            write_settings_table(&dir, &table)?;
+            return Ok(None);
         }
-    }
+        // Only shipped defaults can be reinstated with `restore`; a demoted
+        // default still awaiting sync is no longer updated by releases.
+        super::delete::is_shipped_default(&definition.name)
+            .then(|| fork_notice(&definition.name, overrides.body_fields))
+    } else {
+        None
+    };
     super::crud::write_auto_task(rt, definition)?;
     if table.remove(&definition.name).is_some() {
         write_settings_table(&dir, &table)?;
     }
-    Ok(())
+    Ok(forked)
+}
+
+fn fork_notice(name: &str, fields: Vec<&'static str>) -> AutoTaskForkNotice {
+    let quoted = orbit_common::process::shell::quote_posix_arg_if_needed(name);
+    AutoTaskForkNotice {
+        fields,
+        effect: "future Orbit releases no longer update this definition",
+        restore_command: format!(
+            "orbit auto-task delete {quoted} && orbit auto-task restore {quoted}"
+        ),
+    }
 }
 
 /// Drop the settings entry of a definition that no longer exists or is

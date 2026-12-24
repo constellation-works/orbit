@@ -97,6 +97,7 @@
         <div class="tabs" id="tabs">
           <div class="rail-group">
             <div class="rail-group-label">Work</div>
+          <button class="tab" data-tab="for-you" type="button"><svg class="rail-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="6.5" r="3"/><path d="M4 16.5c.6-3.4 3-5 6-5s5.4 1.6 6 5"/></svg><span class="rail-label">For you</span><span class="rail-count" id="rail-count-for-you"></span></button>
           <button class="tab" data-tab="tasks" type="button"><svg class="rail-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h9"/></svg><span class="rail-label">Tasks</span><span class="rail-count" id="rail-count-tasks"></span></button>
           <button class="tab" data-tab="attention" type="button"><svg class="rail-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8.5a5 5 0 0 1 10 0c0 3.5 1.4 5 2 5.5H3c.6-.5 2-2 2-5.5"/><path d="M8.5 16.5a1.5 1.5 0 0 0 3 0"/></svg><span class="rail-label">Attention</span><span class="rail-count" id="rail-count-attention"></span></button>
           <!-- Drain is a place in the Tasks dock, not a destination of its own. Above
@@ -355,6 +356,21 @@
       </form>
     </dialog>
     </section>
+    <section class="tab-pane" data-tab="for-you" tabindex="0" role="region" aria-labelledby="topbar-crumb">
+      <!-- The items of the attention read that only the operator can settle, in
+           words. Shares Attention's read; opens first at 760px and below. -->
+      <main id="for-you-main" style="grid-template-columns: minmax(0, 1fr);">
+        <section class="panel" id="for-you-panel">
+          <header>
+            <span>For you</span>
+            <span class="count" id="for-you-count"></span>
+            <span class="for-you-read" id="for-you-meta"></span>
+            <button class="action preview" id="for-you-refresh" type="button" aria-description="Read again what waits for you">Refresh</button>
+          </header>
+          <div class="body for-you-body" id="for-you-body" tabindex="0" role="region" aria-label="What waits for you" aria-live="polite"></div>
+        </section>
+      </main>
+    </section>
     <section class="tab-pane" data-tab="attention" tabindex="0" role="region" aria-labelledby="topbar-crumb">
       <!-- Operator acts stage 6: `orbit attention` for the selected host and
            workspace scope, including other registered hosts. Reads on open and
@@ -387,7 +403,6 @@
               <div class="skeleton skeleton-row" style="width: 70%"></div>
             </div>
           </div>
-          <div class="knowledge-panel" id="run-knowledge-panel" style="display: none;"></div>
           <div class="gantt-panel" id="run-gantt-panel" style="display: none;"></div>
           <nav class="subtabs" id="run-detail-subtabs">
             <button class="subtab" data-subtab="steps" type="button">Steps</button>
@@ -395,6 +410,8 @@
           </nav>
           <div class="body" id="run-steps-body" style="display: none;"></div>
           <div class="body scoreboard-table-wrap" id="run-events-body" style="display: none;"></div>
+          <div class="body" id="run-detail-facts"></div>
+          <div class="knowledge-panel" id="run-knowledge-panel" style="display: none;"></div>
         </section>
       </main>
     </section>

@@ -151,7 +151,7 @@ Notes that bind implementations:
   checkout has a remote. A candidate read (Orbit's own fan-out) on a replica contributes
   nothing and no degradation; the owner's read is the one that reports.
 - **`ci_red` and repair tasks.** When Orbit's CI sweep has already filed a repair task for the
-  failing run (the filing evidence in `task/ci_sweep_filing.rs`), the item sets `refs.task_id`
+  failing run (the filing evidence in `task/port/ci_sweep_filing.rs`), the item sets `refs.task_id`
   to it and `next` points at that task instead of suggesting another filing. The match is the
   run the task recorded, else the branch and workflow its recorded checks failed: later pushes
   fail under new run ids the immutable creation identity never holds.
@@ -233,6 +233,7 @@ description. `required` fields are always present; others are omitted, not `null
 | `id` | string, required | Stable identity: `att_<kind>_<16 hex>`, a hash of `kind`, `host.machine_id`, `workspace.id` and the subject ids. The same condition keeps the same `id` across calls and across material changes. |
 | `kind` | enum, required | One of the kinds above. |
 | `severity` | enum, required | `critical`, `high`, `medium` or `low`; derivation below. |
+| `awaits` | enum | Who the item waits for: `operator`, `agent` or `held` ([below](#who-an-item-waits-for)). A host that predates the field omits it, and readers take that as `operator`. |
 | `workspace` | object, required | `{id, name}`; `selector` is added in federated results. Items with no workspace (an unreachable host) use `null` for both and carry `host`. |
 | `host` | object, required | `{machine_id, name}` of the host whose state the item describes. |
 | `refs` | object | Subject ids that apply: `task_id`, `run_id`, `claim_id`, `decision_id`, `friction_id`, `pr_number`, `notice_id`, `seat`, `routine`. An unfilled-seat `resident_stalled` item carries `seat` and no `task_id`. |
@@ -270,7 +271,7 @@ The task-level implementation returns at most 32 warning findings in `detail.fin
 | `decision_open` | `orbit.decision` action `show` (read the options); `also`: one `orbit decision answer` per allowed answer |
 | `act_open` | `orbit.decision` action `show` (inspect Orbit's card for the act request); `also`: one `orbit decision answer` per allowed answer |
 | `act_failed` | `orbit.decision` action `show` (read what the pre-approved line ran); `also`: `orbit.task.show` |
-| `review_waiting` | merge the pull request and `orbit.task.update` (`status: done`, CLI `orbit --workspace '<ws>' task update <id> --approve`) for `completion_hold`; `orbit.task.update` (`status: done`, CLI `orbit --workspace '<ws>' task update <id> --approve`, or `accept_shortfall` for eligible partial holds) for `unmet_criteria_held`; for `delivery_hold`, `orbit.run` action `resume` with `orbit --workspace '<ws>' job resume <run>` only for `delivery_forge_observation_unavailable` or `delivery_merge_quota_unsent`, otherwise `orbit.run` action `show` with `orbit --workspace '<ws>' run show <run>`, each with `input {id: <run>, workspace: <ws>}`; `orbit.task.update` (`status: done`, CLI `orbit --workspace '<ws>' task update <id> --approve`) for `approval`; `orbit.task.recover` action `review_reset` (needs `lineage_key`, `reason`) for `review_budget`. While an open `handed_off` claim blocks ordinary approval (`completion_hold`, `unmet_criteria_held` or `approval`), `next` names `orbit --workspace '<ws>' task settle-merged <id>` on the owner (no MCP tool) with `orbit.task.recover` action `recover_claim` (`expected_phase: handed_off`, `status: done`, needs `reason`, `request_key`, CLI `orbit --workspace '<ws>' task recover-claim <claim-id> --phase handed_off --status done --reason '<reason>' --request '<key>'`) in `also`, or names that `recover_claim` action directly when the accepted handoff has no pull request (such as a local candidate). An `unmet_criteria_held` item whose held criteria a merge cannot discharge (an `unmet` criterion, or a `partial` with no `owed_to` or owed to `base_ci`) names that `recover_claim` action directly, with `next.summary` naming the unmet criteria and `orbit.task.show` in `also`, because `settle-merged` refuses that shortfall; `settle-merged` stays first, with `recover_claim` in `also`, when every held criterion is a `partial` owed to `required_checks`, `bubblewrap_tests` or `merged` (`UnmetCriterion::dischargeable_by`) |
+| `review_waiting` | merge the pull request and `orbit.task.update` (`status: done`, CLI `orbit --workspace '<ws>' task update <id> --approve`) for `completion_hold`; `orbit.task.update` (`status: done`, CLI `orbit --workspace '<ws>' task update <id> --approve`, or `accept_shortfall` for eligible partial holds) for `unmet_criteria_held`; for `delivery_hold`, `orbit.run` action `resume` with `orbit --workspace '<ws>' job resume <run>` only for `delivery_forge_observation_unavailable` or `delivery_merge_quota_unsent`, otherwise `orbit.run` action `show` with `orbit --workspace '<ws>' run show <run>`, each with `input {id: <run>, workspace: <ws>}`; `orbit.task.update` (`status: done`, CLI `orbit --workspace '<ws>' task update <id> --approve`) for `approval`; `orbit.task.recover` action `review_reset` (needs `lineage_key`, `reason`) for `review_budget`. While an open `handed_off` claim blocks ordinary approval (`completion_hold`, `unmet_criteria_held` or `approval`), `next` names `orbit --workspace '<ws>' task settle-merged <id>` on the owner (no MCP tool) with `orbit.task.recover` action `recover_claim` (`expected_phase: handed_off`, `status: done`, needs `reason`, `request_key`, CLI `orbit --workspace '<ws>' task recover-claim <claim-id> --phase handed_off --status done --reason '<reason>' --request '<key>'`) in `also`, or names that `recover_claim` action directly when the accepted handoff has no pull request (such as a local candidate). An `unmet_criteria_held` item whose held criteria a merge cannot discharge (an `unmet` criterion, or a `partial` with no `owed_to` or owed to `base_ci`) names that `recover_claim` action directly, with `next.summary` naming the unmet criteria and `orbit.task.show` in `also`, because `settle-merged` refuses that shortfall. A revoked `handed_off` claim observes no post-handoff evidence, so every `unmet_criteria_held` item on it names `recover_claim` directly, `orbit.task.show` in `also`. Otherwise `settle-merged` stays first, with `recover_claim` in `also`, when every held criterion is a `partial` owed to `required_checks`, `bubblewrap_tests` or `merged` (`UnmetCriterion::dischargeable_by`) |
 | `review_delivery_stalled` | re-dispatch stopped landing on the owner when the base is green. Inspect and repair the PR for a red or unknown base, a conflict or a failed required check |
 | `merge_settlement_refused` | for `unmet_criteria_held`, `orbit.task.update` (`status: done`, CLI `orbit --workspace '<ws>' task update <id> --approve`, naming partial shortfall acceptance when eligible) with `orbit --workspace '<ws>' task settle-merged <id>` and `orbit.task.show` under `also` (or `orbit.task.show` when the report is unreadable or a handed-off claim must be recovered); for `unverified_merged_head` on a protected stopped follower handoff, `orbit --workspace '<ws>' task reconcile-review inspect <id>` with `orbit.task.show` under `also` (no `--approve` or `settle-merged`); for an unclaimed `unverified_merged_head` task, `gh pr view <pr_number>` to review the merged head, with `orbit.task.update` (`--approve`), `orbit --workspace '<ws>' task settle-merged <id>` and `orbit.task.show` under `also`; for `settlement_refused` when required or hosted checks lack passing proof, `gh pr view <pr_number>` to inspect the merged PR checks, with `orbit.task.update` (`--approve`), `orbit --workspace '<ws>' task settle-merged <id>` and `orbit.task.show` under `also`; for other `settlement_refused` holds, `orbit --workspace '<ws>' task settle-merged <id>` with `orbit.task.show` under `also` |
 | `run_failed` | `orbit.run` action `resume` when the run is resumable, else `orbit.run` action `show`; `also`: run logs. A superseded PR watcher (`detail.superseded`, condition in the `run_failed` and the owner's task note above) instead gets `orbit.task.show` on its task (`input {id, workspace}`); `also`: run logs |
@@ -310,6 +311,57 @@ alone do not change a fingerprint.
 
 `next` is a suggestion with the right shape, never an action the tool takes. Choosing among
 `also` answers, supplying `needs`, and running the call are the operator's.
+
+## Who an item waits for
+
+An item waits for the **operator** when the act that settles it needs operator authority, when a
+decision for the operator is open on it, or when a person must act outside Orbit (a sign-in, a
+host no one serves). It is **held** when someone holds it on purpose. Otherwise an **agent**, or
+Orbit itself, settles it. What Orbit cannot classify is `operator`: an item too many is seen,
+one too few is missed. Every new kind takes its value from this rule.
+
+One exhaustive match over `kind` and typed `detail` (`app/attention/awaited_party.rs` in `orbit-core`)
+derives the value, never the words of a reason; a new kind does not compile without one. An item
+with `detail.decision_awaits_operator` is `operator` whatever its kind. Otherwise:
+
+| Kind | `operator` | `agent` | `held` |
+|---|---|---|---|
+| `decision_open`, `act_open`, `act_failed`, `blocked`, `drain_breaker_open`, `delivery_stale_base` | always | | |
+| `run_failed`, `run_stuck`, `parked_lock`, `friction_untriaged`, `provider_limit_wait`, `final_recovery_wait`, `routine_tripped` | | always | |
+| `held_ready`, `drain_paused` | | | always |
+| `pilot_warning` | | `detail.held` false | `detail.held` true |
+| `pilot_hold` | `stable_tier_breaking`, `operator_validation`, `host_operational`, `native_os` | `pilot_duplicate`, `pilot_already_landed`, `pilot_assessment_stale`, `pilot_footprint_unresolved` | |
+| `review_waiting` | `approval`, `completion_hold`, `review_budget`, `unmet_criteria_held`; a `delivery_hold` that only a new or resumed delivery settles | a `delivery_hold` that a repair or a later pass settles (below) | |
+| `review_delivery_stalled` | landing stopped with a green base (the retry is an operator act) | otherwise | |
+| `merge_settlement_refused` | `unmet_criteria_held`, `unverified_merged_head` (approving and reconciling are operator acts) | `settlement_refused` | |
+| `claim_stale` | no live run | `detail.run_alive` | |
+| `ci_red` | its repair waits for an OS no serving host has | otherwise | |
+| `host_unhealthy` | a sign-in check (`detail.sign_in_needed`), an error, or an unreachable or skewed host | doctor warnings only | |
+| `notice_open` | `warn` | `incident`, `info` | `maintenance` |
+| `resident_stalled` | an unfilled seat or a disabled cycle routine | otherwise | |
+
+A held delivery (`review_waiting` with `detail.waiting_on: "delivery_hold"`) is `agent` for
+`delivery_repair_dispatched`, `delivery_landing_conflict`, `delivery_base_checks_pending`,
+`base_chase_exhausted`, `delivery_check_evidence_inconclusive`,
+`delivery_runner_or_network`, `delivery_origin_unavailable`,
+`delivery_dependency_not_delivered`, `delivery_check_runs_absent` and
+`delivery_landing_repair_requeue`. Every other code, and one Orbit cannot read, is `operator`.
+(`review_hold::delivery_refusal_code` currently selects only `delivery_*` codes on held runs,
+so `base_chase_exhausted` is classified as `agent` in `awaited_party.rs` but not emitted as a
+`delivery_hold` item.)
+
+### Who a gap could miss
+
+Every `degraded` entry carries `awaits` too: whose items could be missing from the read. It is
+`agent` or `held` only when every item of the entry's kind waits for that party, taken from the
+same rule per kind as the items (`run_failed` is `agent`, `held_ready` is `held`). A kind whose
+value depends on the detail, a kind Orbit does not know, a host scope, a cut (`item_cap`,
+`response_truncated`) and an entry from a host that predates the field are `operator`. So a
+reader may call a read complete for the operator when no entry says `operator`. Nothing is left
+out of `degraded`.
+
+`awaits` is not part of the fingerprint: adding it, or a host learning to say it, marks no item as
+changed.
 
 ## Severity
 
@@ -412,6 +464,8 @@ Ordering of the list: `severity` descending, then `since` ascending (`null` last
   `unsupported`; see [attention-cursor](./attention-cursor.md).
 - `hosts` is present when more than the local host was in scope.
 - `acknowledged` lists registered peers skipped because an operator marked them offline (`machine_id`, `name`, `reason`, `set_by`, `since`, and optional `until`); omitted when empty. See [attention-federation](./attention-federation.md#unreachable-hosts-are-items).
+- `degraded[].awaits` says whose items could be missing
+  ([Who a gap could miss](#who-a-gap-could-miss)).
 - `degraded[].code` is one of `capability`, `source_unavailable`, `source_timeout`, `item_cap`
   (per kind and workspace), `response_truncated` (a destination body the aggregator could not
   take as a complete candidate read;

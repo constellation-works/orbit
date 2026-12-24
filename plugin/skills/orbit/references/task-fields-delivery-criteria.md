@@ -66,7 +66,8 @@ completion authority was revoked.
 
 Settlement of a `handed_off` claim whose landing stopped, with that authority
 intact, observes the owed `merged`, `required_checks` and `bubblewrap_tests` on
-the merged head. An operator's approval of that handoff accepts its shortfall.
+the merged head. An operator's approval of that handoff accepts its readable
+shortfall; an unreadable report still holds.
 
 Batch preflight also observes `required_checks`.
 External-merge settlement observes `merged` from the forge and can reuse
@@ -93,9 +94,16 @@ remaining criteria or the unreadability reason.
 Operator approval and operator merges follow separate rules:
 
 - Claimed handoff approval (`workflow.distributed_completion = "review"` or
-  **Approve handoff**) is exempt from the unmet-criteria hold and records no
-  `unmet_criteria_met_by_pipeline` entry; outstanding post-deploy criteria
-  still hold completion in `review`.
+  **Approve handoff**) accepts a readable shortfall: it is exempt from the
+  unmet-criteria hold, records no `unmet_criteria_met_by_pipeline` entry,
+  and skips the Bubblewrap preflight; outstanding post-deploy criteria still
+  hold completion in `review`.
+- It does not accept an unreadable newest report: approving a handoff whose
+  newest report cannot be read says so on the approval (the report cannot
+  be read, with the unreadability reason), the change may still land, and
+  after the merge the task stays in `review`
+  under an `unmet_criteria_held` entry naming the unreadable report until a
+  person resolves it.
 - On external-merge settlement of an unclaimed `review` task with no
   `unmet_criteria_held` entry on its current report whose newest delivery run
   (single-task or multi-task) never carried completion authority, the

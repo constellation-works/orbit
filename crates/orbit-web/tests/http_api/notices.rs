@@ -3,8 +3,10 @@
 use chrono::{Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_core::app::notice::{NoticeCaller, NoticePostRequest, NoticeSelector};
+use orbit_core::app::task::{self, TaskAddParams};
 use orbit_core::runtime::Run;
-use orbit_types::record::NoticeKind;
+use orbit_types::record::{NoticeKind, NoticeScope};
+use orbit_types::task::TaskStatus;
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use orbit_types::workspace::{WorkspaceCheckout, WorkspaceStatus};
 use serde_json::{Value, json};
@@ -498,6 +500,383 @@ fn post_notice_reply_flags_only_a_global_notice_narrowed_to_workspace() {
             assert_eq!(narrowed["outcome"], "updated");
             assert_eq!(narrowed["notice"]["scope"], "workspace");
             assert_eq!(narrowed["narrowed"], true, "{narrowed}");
+        },
+    );
+}
+
+/// Seed one workspace whose checkout shares the fixture's global root as
+/// its orbit dir, the explicit shared-root layout. The root's single
+/// compatibility `config.yaml` names the first workspace (`ws_alpha`), so
+/// every such entry's binding carries that partition id.
+fn seed_shared_root_workspace(
+    fixture: &Fixture,
+    name: &str,
+    id: &str,
+) -> (
+    orbit_types::workspace::Workspace,
+    WorkspaceCheckout,
+    orbit_core::runtime::Run,
+) {
+    let repo = fixture.path(name);
+    std::fs::create_dir_all(&repo).unwrap();
+    let registry_path = orbit_registry::workspace_registry::registry_path_for(&fixture.global);
+    let registry = orbit_registry::workspace_registry::load_registry_from(&registry_path).unwrap();
+    let mut workspace = registry.workspaces[0].clone();
+    workspace.id = id.into();
+    workspace.name = name.into();
+    workspace.status = WorkspaceStatus::Active;
+    let checkout = WorkspaceCheckout::owner(id.into(), repo, fixture.global.clone());
+    let runtime =
+        orbit_cmd::test_support::open_registered_checkout(&fixture.global, &workspace, &checkout)
+            .and_then(orbit_core::composition::Opening::into_run)
+            .unwrap();
+    (workspace, checkout, runtime)
+}
+
+fn find_notice<'a>(payload: &'a Value, list: &str, id: &str) -> &'a Value {
+    payload[list]
+        .as_array()
+        .unwrap_or_else(|| panic!("{list} must be an array: {payload}"))
+        .iter()
+        .find(|notice| notice["id"] == id)
+        .unwrap_or_else(|| panic!("{list} must include {id}: {payload}"))
+}
+
+fn assert_linked_workspace(
+    notice: &Value,
+    task_id: &str,
+    expected_workspace: Option<&str>,
+    expected_status: Option<&str>,
+) {
+    let linked = notice["linked_task"]
+        .as_object()
+        .unwrap_or_else(|| panic!("notice must include linked_task object: {notice}"));
+    assert_eq!(linked.get("id").and_then(Value::as_str), Some(task_id));
+    if let Some(status) = expected_status {
+        assert_eq!(linked.get("status").and_then(Value::as_str), Some(status));
+    }
+    assert_eq!(
+        linked.get("workspace_id").and_then(Value::as_str),
+        expected_workspace,
+        "unexpected linked_task.workspace_id in {notice}"
+    );
+}
+
+#[test]
+fn linked_task_workspace_id_maps_partition_id_to_dashboard_workspace_id() {
+    isolated(
+        "notices::linked_task_workspace_id_maps_partition_id_to_dashboard_workspace_id",
+        || {
+            let fixture = Fixture::new();
+            let repo = fixture.path("partitioned");
+            let work = repo.join(".orbit");
+            std::fs::create_dir_all(&work).unwrap();
+            std::fs::write(
+                work.join("config.yaml"),
+                "schema_version: 1\nworkspace_id: partitioned-5c61b3\n",
+            )
+            .unwrap();
+            std::fs::write(work.join("config.toml"), "").unwrap();
+
+            let registry_path =
+                orbit_registry::workspace_registry::registry_path_for(&fixture.global);
+            let mut registry =
+                orbit_registry::workspace_registry::load_registry_from(&registry_path).unwrap();
+            let mut workspace = registry.workspaces[0].clone();
+            workspace.id = "ws_partitioned".into();
+            workspace.name = "partitioned".into();
+            workspace.status = WorkspaceStatus::Active;
+            let checkout = WorkspaceCheckout::owner(workspace.id.clone(), repo.clone(), work);
+            let second_runtime = orbit_cmd::test_support::open_registered_checkout(
+                &fixture.global,
+                &workspace,
+                &checkout,
+            )
+            .and_then(orbit_core::composition::Opening::into_run)
+            .unwrap();
+            registry.workspaces.push(workspace);
+            registry.checkouts.push(checkout);
+            orbit_registry::workspace_registry::save_registry_to(&registry, &registry_path)
+                .unwrap();
+
+            let repair = task::add_task(
+                &second_runtime,
+                TaskAddParams {
+                    title: "Repair partition mismatch".into(),
+                    description: "linked repair task in partitioned workspace".into(),
+                    status: Some(TaskStatus::Review),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let posted = orbit_core::app::notice::post_notice(
+                &second_runtime,
+                &operator_caller(),
+                NoticePostRequest {
+                    kind: NoticeKind::Incident,
+                    title: "Partitioned workspace incident".into(),
+                    body: None,
+                    scope: Some(NoticeScope::Global),
+                    dedupe_key: Some("partitioned-global".into()),
+                    linked_task: Some(repair.id.clone()),
+                    close_on_linked_done: None,
+                    evidence: Vec::new(),
+                    hosts: Vec::new(),
+                    expires_in_hours: None,
+                    expires_at: None,
+                },
+            )
+            .unwrap();
+            // Confirm core stored the store partition ID, distinct from the
+            // dashboard logical workspace ID (`ws_partitioned`).
+            assert_eq!(
+                posted.notice.linked_task.as_ref().unwrap().workspace_id,
+                "partitioned-5c61b3"
+            );
+            let global_notice_id = posted.notice.id;
+
+            let server = fixture.server(true);
+            // The raw partition ID is not a valid dashboard workspace selector.
+            error_code(
+                server.get(&format!(
+                    "/api/tasks/{}?workspace=partitioned-5c61b3",
+                    repair.id
+                )),
+                404,
+                "unknown_workspace",
+            );
+
+            // Same-workspace, cross-workspace, and All-workspaces reads all map
+            // `linked_task.workspace_id` to `ws_partitioned`.
+            for path in [
+                "/api/notices?workspace=ws_partitioned",
+                "/api/notices?workspace=ws_http_fixture",
+                "/api/notices?workspace=all",
+            ] {
+                let payload = json_ok(server.get(path));
+                let open = find_notice(&payload, "open", &global_notice_id);
+                let banner = find_notice(&payload, "banner", &global_notice_id);
+                assert_linked_workspace(open, &repair.id, Some("ws_partitioned"), Some("review"));
+                assert_linked_workspace(banner, &repair.id, Some("ws_partitioned"), Some("review"));
+
+                let mapped = open["linked_task"]["workspace_id"].as_str().unwrap();
+                let task_payload =
+                    json_ok(server.get(&format!("/api/tasks/{}?workspace={mapped}", repair.id)));
+                assert_eq!(task_payload["id"], repair.id);
+            }
+
+            // POST and close replies in another workspace also map the linked
+            // task's workspace_id to the dashboard logical workspace ID.
+            let cross_post = json_ok(server.send(
+                "POST",
+                "/api/notices?workspace=ws_http_fixture",
+                json!({
+                    "kind": "warn",
+                    "title": "Cross-workspace linked notice",
+                    "linked_task": repair.id,
+                }),
+            ));
+            assert_linked_workspace(
+                &cross_post["notice"],
+                &repair.id,
+                Some("ws_partitioned"),
+                None,
+            );
+            let cross_id = cross_post["notice"]["id"].as_str().unwrap().to_string();
+            let cross_close = json_ok(server.send(
+                "POST",
+                &format!("/api/notices/{cross_id}/close?workspace=ws_http_fixture"),
+                json!({"reason": "verified"}),
+            ));
+            assert_linked_workspace(
+                &cross_close["notice"],
+                &repair.id,
+                Some("ws_partitioned"),
+                None,
+            );
+            let with_recent = json_ok(server.get("/api/notices?workspace=ws_http_fixture"));
+            let recent = find_notice(&with_recent, "recent", &cross_id);
+            assert_linked_workspace(recent, &repair.id, Some("ws_partitioned"), None);
+
+            // Once the linked task's checkout disappears (marking the workspace
+            // inactive in the pinned snapshot), omit `linked_task.workspace_id`
+            // so the dashboard does not navigate to an unknown or inactive
+            // workspace selector.
+            drop(second_runtime);
+            std::fs::remove_dir_all(&repo).unwrap();
+
+            let after_inactive = json_ok(server.get("/api/notices?workspace=ws_http_fixture"));
+            let open_after = find_notice(&after_inactive, "open", &global_notice_id);
+            assert_linked_workspace(open_after, &repair.id, None, Some("review"));
+            let recent_after = find_notice(&after_inactive, "recent", &cross_id);
+            assert_linked_workspace(recent_after, &repair.id, None, None);
+        },
+    );
+}
+
+/// Two workspaces on one explicit shared root: tasks are stored under the
+/// logical workspace id, while every entry's binding carries the root's
+/// first workspace (`ws_alpha`) as its task partition id. Registering beta
+/// before alpha (alpha removed and re-registered) must not make alpha's
+/// notice link resolve to beta, and removing alpha must omit the link's
+/// workspace instead of naming beta.
+#[test]
+fn linked_task_workspace_id_on_shared_explicit_root_resolves_to_owning_workspace() {
+    isolated(
+        "notices::linked_task_workspace_id_on_shared_explicit_root_resolves_to_owning_workspace",
+        || {
+            let fixture = Fixture::new();
+            // The shared root's single compatibility config names its first
+            // workspace, exactly as a registered shared root keeps it.
+            std::fs::write(
+                fixture.global.join("config.yaml"),
+                "schema_version: 1\nworkspace_id: ws_alpha\n",
+            )
+            .unwrap();
+
+            let (beta_workspace, beta_checkout, beta_runtime) =
+                seed_shared_root_workspace(&fixture, "beta", "ws_beta");
+            let (alpha_workspace, alpha_checkout, alpha_runtime) =
+                seed_shared_root_workspace(&fixture, "alpha", "ws_alpha");
+
+            // Beta precedes alpha in registry checkout order, as after
+            // alpha was removed and registered again.
+            let registry_path =
+                orbit_registry::workspace_registry::registry_path_for(&fixture.global);
+            let mut registry =
+                orbit_registry::workspace_registry::load_registry_from(&registry_path).unwrap();
+            registry.workspaces.push(beta_workspace);
+            registry.checkouts.push(beta_checkout);
+            registry.workspaces.push(alpha_workspace);
+            registry.checkouts.push(alpha_checkout);
+            orbit_registry::workspace_registry::save_registry_to(&registry, &registry_path)
+                .unwrap();
+
+            let alpha_task = task::add_task(
+                &alpha_runtime,
+                TaskAddParams {
+                    title: "Alpha shared-root task".into(),
+                    description: "linked task in the alpha shared-root workspace".into(),
+                    status: Some(TaskStatus::Review),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let beta_task = task::add_task(
+                &beta_runtime,
+                TaskAddParams {
+                    title: "Beta shared-root task".into(),
+                    description: "linked task in the beta shared-root workspace".into(),
+                    status: Some(TaskStatus::Review),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+
+            let post_linked = |runtime: &Run, task_id: &str, title: &str, dedupe_key: &str| {
+                orbit_core::app::notice::post_notice(
+                    runtime,
+                    &operator_caller(),
+                    NoticePostRequest {
+                        kind: NoticeKind::Incident,
+                        title: title.into(),
+                        body: None,
+                        scope: Some(NoticeScope::Global),
+                        dedupe_key: Some(dedupe_key.into()),
+                        linked_task: Some(task_id.into()),
+                        close_on_linked_done: None,
+                        evidence: Vec::new(),
+                        hosts: Vec::new(),
+                        expires_in_hours: None,
+                        expires_at: None,
+                    },
+                )
+                .unwrap()
+            };
+            let alpha_posted = post_linked(
+                &alpha_runtime,
+                &alpha_task.id,
+                "Shared-root alpha incident",
+                "shared-alpha",
+            );
+            let beta_posted = post_linked(
+                &beta_runtime,
+                &beta_task.id,
+                "Shared-root beta incident",
+                "shared-beta",
+            );
+            // Core stored each task's own logical partition on the shared
+            // root, distinct from the binding partition both entries carry.
+            assert_eq!(
+                alpha_posted
+                    .notice
+                    .linked_task
+                    .as_ref()
+                    .unwrap()
+                    .workspace_id,
+                "ws_alpha"
+            );
+            assert_eq!(
+                beta_posted
+                    .notice
+                    .linked_task
+                    .as_ref()
+                    .unwrap()
+                    .workspace_id,
+                "ws_beta"
+            );
+            let alpha_notice_id = alpha_posted.notice.id;
+            let beta_notice_id = beta_posted.notice.id;
+
+            let server = fixture.server(false);
+            for path in [
+                "/api/notices?workspace=all",
+                "/api/notices?workspace=ws_alpha",
+                "/api/notices?workspace=ws_beta",
+                "/api/notices?workspace=ws_http_fixture",
+            ] {
+                let payload = json_ok(server.get(path));
+                let alpha_notice = find_notice(&payload, "open", &alpha_notice_id);
+                let beta_notice = find_notice(&payload, "open", &beta_notice_id);
+                assert_linked_workspace(
+                    alpha_notice,
+                    &alpha_task.id,
+                    Some("ws_alpha"),
+                    Some("review"),
+                );
+                assert_linked_workspace(
+                    beta_notice,
+                    &beta_task.id,
+                    Some("ws_beta"),
+                    Some("review"),
+                );
+            }
+            // The mapped alpha workspace selector opens the linked task.
+            let task_payload =
+                json_ok(server.get(&format!("/api/tasks/{}?workspace=ws_alpha", alpha_task.id)));
+            assert_eq!(task_payload["id"], alpha_task.id);
+
+            // Removing alpha leaves beta alone on the root: its binding
+            // still carries `ws_alpha` as partition id, but an alpha notice
+            // must omit `workspace_id` rather than name beta.
+            drop(alpha_runtime);
+            drop(beta_runtime);
+            let mut registry =
+                orbit_registry::workspace_registry::load_registry_from(&registry_path).unwrap();
+            registry
+                .workspaces
+                .retain(|workspace| workspace.id != "ws_alpha");
+            registry
+                .checkouts
+                .retain(|checkout| checkout.workspace_id != "ws_alpha");
+            orbit_registry::workspace_registry::save_registry_to(&registry, &registry_path)
+                .unwrap();
+
+            let payload = json_ok(server.get("/api/notices?workspace=ws_beta"));
+            let alpha_notice = find_notice(&payload, "open", &alpha_notice_id);
+            let beta_notice = find_notice(&payload, "open", &beta_notice_id);
+            assert_linked_workspace(alpha_notice, &alpha_task.id, None, Some("review"));
+            assert_linked_workspace(beta_notice, &beta_task.id, Some("ws_beta"), Some("review"));
         },
     );
 }

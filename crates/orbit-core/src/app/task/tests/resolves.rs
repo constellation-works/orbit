@@ -7,7 +7,10 @@ use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
 use orbit_store::contract::FrictionAddParams;
 use orbit_types::record::{FrictionRecord, FrictionStatus};
-use orbit_types::task::{TaskDecision, TaskRelation, TaskRelationType, TaskStatus};
+use orbit_types::task::{
+    ResolvesSideEffectRecord, ResolvesSideEffectState, TaskDecision, TaskRelation,
+    TaskRelationType, TaskStatus, pending_resolves_entries,
+};
 use orbit_types::workflow::handoff::{
     EXTERNAL_MERGE_SETTLED_EVENT, ExternalMergeSettlementEvidence,
 };
@@ -17,18 +20,19 @@ use super::task::{enter_isolated_child, test_runtime};
 use crate::adapter::tool_execution::run_tool;
 use crate::app::task;
 use crate::app::task::EngineHostPort;
-use crate::app::task::resolve::FAIL_HISTORY_READ;
+use crate::app::task::resolve::{FAIL_HISTORY_READ, append_system_history};
 use crate::app::task::{TaskAddParams, TaskUpdateParams};
 use crate::runtime::stored::friction::WorkspaceFrictions as FrictionStore;
 
-/// The repaired read failure: a description-only, a criterion-only and a
-/// relation target stay owed through one failed read, then resolve once with
-/// the delivery's own commit and PR, leaving an already-resolved friction alone.
+/// The repaired read failure: relation targets stay owed through one failed
+/// read, then resolve once with the delivery's own commit and PR, leaving an
+/// already-resolved friction alone. IDs quoted only in text resolve nothing,
+/// including one an older text scan left owed.
 #[test]
-fn landing_keeps_every_named_target_through_a_failed_history_read() {
+fn landing_keeps_every_linked_target_through_a_failed_history_read() {
     if !enter_isolated_child(
         module_path!(),
-        "landing_keeps_every_named_target_through_a_failed_history_read",
+        "landing_keeps_every_linked_target_through_a_failed_history_read",
     ) {
         return;
     }
@@ -58,8 +62,10 @@ fn landing_keeps_every_named_target_through_a_failed_history_read() {
     let described = add(FrictionStatus::Open);
     let criterion = add(FrictionStatus::Open);
     let related = add(FrictionStatus::Open);
+    let triaged = add(FrictionStatus::Triaged);
     let settled = add(FrictionStatus::Resolved);
-    let targets = [&described, &criterion, &related];
+    let targets = [&related, &triaged];
+    let quoted = [&described, &criterion];
     let show = |record: &FrictionRecord| -> FrictionRecord {
         frictions.show(&record.id).unwrap().unwrap().record
     };
@@ -68,13 +74,15 @@ fn landing_keeps_every_named_target_through_a_failed_history_read() {
         &runtime,
         TaskAddParams {
             title: "Landing resolves its frictions".to_string(),
-            description: format!("Fix {}; {} is already settled.", described.id, settled.id),
+            description: format!("Background: {}.", described.id),
             acceptance_criteria: vec![format!("Friction {} is resolved.", criterion.id)],
-            relations: vec![TaskRelation {
-                relation_type: TaskRelationType::Resolves,
-                target: related.id.clone(),
-                regression: None,
-            }],
+            relations: [&related, &triaged, &settled]
+                .map(|record| TaskRelation {
+                    relation_type: TaskRelationType::Resolves,
+                    target: record.id.clone(),
+                    regression: None,
+                })
+                .to_vec(),
             plan: "1) implement 2) validate".to_string(),
             status: Some(TaskStatus::InProgress),
             ..Default::default()
@@ -132,7 +140,35 @@ fn landing_keeps_every_named_target_through_a_failed_history_read() {
         )
         .expect("write to the done task");
     };
+    // A task landed under the retired text scan may still owe a quoted ID.
+    append_system_history(
+        runtime.stored(),
+        &task.id,
+        pending_resolves_entries(
+            &[TaskRelation {
+                relation_type: TaskRelationType::Resolves,
+                target: described.id.clone(),
+                regression: None,
+            }],
+            "system",
+            Utc::now(),
+        ),
+    )
+    .expect("record the older pending entry");
+
     write("A later write retries the landing's targets.");
+    for target in quoted {
+        assert_eq!(show(target), *target, "a quoted ID resolves nothing");
+    }
+    let history = task::get_task_history(runtime.stored(), &task.id).unwrap();
+    assert!(
+        history
+            .iter()
+            .filter_map(ResolvesSideEffectRecord::from_history_entry)
+            .any(|record| record.target == described.id
+                && record.state == ResolvesSideEffectState::Recovered),
+        "{history:?}"
+    );
     for target in targets {
         let resolved = show(target);
         assert_eq!(resolved.status, FrictionStatus::Resolved);
@@ -146,25 +182,25 @@ fn landing_keeps_every_named_target_through_a_failed_history_read() {
     assert_eq!(show(&settled), settled);
 
     // Settled: a reopened target stays open, and its body gains nothing twice.
-    let resolved_body = show(&described).body;
+    let resolved_body = show(&related).body;
     run_tool(
         &runtime,
         "orbit.friction.update",
-        json!({"id": described.id, "status": "open"}),
+        json!({"id": related.id, "status": "open"}),
     )
     .expect("human reopens target");
     write("A write after settlement resolves nothing.");
-    let reopened = show(&described);
+    let reopened = show(&related);
     assert_eq!(reopened.status, FrictionStatus::Open);
     assert_eq!(reopened.body, resolved_body);
 }
 
 /// Both settlement writers emit this typed transition; its targets retain landing evidence.
 #[test]
-fn external_merge_resolves_named_targets_with_landing_evidence() {
+fn external_merge_resolves_linked_targets_with_landing_evidence() {
     if !enter_isolated_child(
         module_path!(),
-        "external_merge_resolves_named_targets_with_landing_evidence",
+        "external_merge_resolves_linked_targets_with_landing_evidence",
     ) {
         return;
     }
@@ -194,8 +230,10 @@ fn external_merge_resolves_named_targets_with_landing_evidence() {
     let described = add(FrictionStatus::Open);
     let criterion = add(FrictionStatus::Open);
     let related = add(FrictionStatus::Open);
+    let triaged = add(FrictionStatus::Triaged);
     let settled = add(FrictionStatus::Resolved);
-    let targets = [&described, &criterion, &related];
+    let targets = [&related, &triaged];
+    let quoted = [&described, &criterion];
     let show = |record: &FrictionRecord| -> FrictionRecord {
         frictions.show(&record.id).unwrap().unwrap().record
     };
@@ -204,13 +242,15 @@ fn external_merge_resolves_named_targets_with_landing_evidence() {
         &runtime,
         TaskAddParams {
             title: "Landing resolves its frictions".to_string(),
-            description: format!("Fix {}; {} is already settled.", described.id, settled.id),
+            description: format!("Background: {}.", described.id),
             acceptance_criteria: vec![format!("Friction {} is resolved.", criterion.id)],
-            relations: vec![TaskRelation {
-                relation_type: TaskRelationType::Resolves,
-                target: related.id.clone(),
-                regression: None,
-            }],
+            relations: [&related, &triaged, &settled]
+                .map(|record| TaskRelation {
+                    relation_type: TaskRelationType::Resolves,
+                    target: record.id.clone(),
+                    regression: None,
+                })
+                .to_vec(),
             plan: "1) implement 2) validate".to_string(),
             status: Some(TaskStatus::InProgress),
             ..Default::default()
@@ -279,6 +319,9 @@ fn external_merge_resolves_named_targets_with_landing_evidence() {
         );
     }
     assert_eq!(show(&settled), settled);
+    for target in quoted {
+        assert_eq!(show(target), *target, "a quoted ID resolves nothing");
+    }
     let history = task::get_task_history(runtime.stored(), &task.id).unwrap();
     for target in targets {
         assert!(
@@ -296,15 +339,15 @@ fn external_merge_resolves_named_targets_with_landing_evidence() {
     }
 
     // Settled: a reopened target stays open, and its body gains nothing twice.
-    let resolved_body = show(&described).body;
+    let resolved_body = show(&related).body;
     run_tool(
         &runtime,
         "orbit.friction.update",
-        json!({"id": described.id, "status": "open"}),
+        json!({"id": related.id, "status": "open"}),
     )
     .expect("human reopens target");
     write("A write after settlement resolves nothing.");
-    let reopened = show(&described);
+    let reopened = show(&related);
     assert_eq!(reopened.status, FrictionStatus::Open);
     assert_eq!(reopened.body, resolved_body);
 }

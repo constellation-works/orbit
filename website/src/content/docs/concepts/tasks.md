@@ -237,12 +237,17 @@ A `regression_from` relation takes an optional `regression` object:
 ### Closing frictions
 
 Friction reports are separate records under `orbit friction`, not task
-statuses. A task closes a friction in two ways:
+statuses. Only a `resolves` relation closes a friction. When the task reaches
+`done`, Orbit closes each friction its `resolves` relations name, whether a
+landed pull request or a manual move got it there. Naming a friction ID in the
+title, description or acceptance criteria closes nothing.
 
-- A `resolves` relation closes its friction when the task reaches `done`.
-- A task that reaches `done` through a landed pull request also closes the
-  frictions named in its description or acceptance criteria. A manual move
-  to `done` closes only the `resolves` relations.
+Filing a task that names a friction ID without a `resolves` relation still
+succeeds. Orbit warns with the unlinked IDs and how to add the relation. Add
+the relation with `orbit tool run orbit.task.update` only for a friction the
+task should close, and leave out one the task cites as background. `relations`
+replaces the task's whole list, so include the relations it already has. See
+[Relation types](#relation-types).
 
 A `resolves` target in another workspace refuses the move to `done`: remove
 the relation, or resolve the friction where it lives. To close a friction

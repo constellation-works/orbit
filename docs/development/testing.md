@@ -444,6 +444,16 @@ The hosted `Linux plugin build sandbox gate` sets `ORBIT_REQUIRE_PLUGIN_BUILD_SA
 
 Each notice passes the test, so `make ci-test-affected` can exit 0 without having run it. Inside the agent sandbox that is expected. [Hand off a gate that deferred sandbox tests](deferred-sandbox-validation.md) says how to hand the gap off [ORB-15287] [ORB-15409] [ORB-15587].
 
+### Git features the installed Git lacks
+
+A test whose assertion needs a Git feature probes the installed `git` itself: `proc_spawn_lockdown`'s `git config get` read and the pilot source's `fsck` ref-name check. When the probe finds the feature missing, the test skips only that assertion and prints one line through `test_env::report_git_feature_deferral`:
+
+```text
+DEFERRED: git version 2.43.0 lacks config get: <test>: <skipped assertion> skipped
+```
+
+Every other assertion in the test runs. The hosted checks are expected to run a Git that has each feature and print no such line; a line in a hosted log means that runner's Git lacks the feature.
+
 ### Tests that answer a decision
 
 Answering a decision refuses a kernel-confined process with `caller_not_allowed`, and a child inherits its parent's confinement.

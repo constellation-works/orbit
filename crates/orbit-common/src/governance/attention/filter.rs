@@ -1,7 +1,7 @@
 //! Shared validation and AND-across / OR-within item filters.
 
 use orbit_types::task::TaskStatus;
-use orbit_types::tool::{AttentionItem, AttentionKind, AttentionSeverity};
+use orbit_types::tool::{AttentionAwaits, AttentionItem, AttentionKind, AttentionSeverity};
 use serde_json::Value;
 use std::str::FromStr;
 
@@ -17,6 +17,8 @@ pub struct AttentionFilter {
     pub input: Value,
     /// Kinds whose sources are read, after `kind` and `exclude_kind`.
     pub kinds: Vec<AttentionKind>,
+    /// Who an item may wait for; empty means anyone.
+    pub awaits: Vec<AttentionAwaits>,
     /// Minimum severity.
     pub severity: Option<AttentionSeverity>,
     /// Minimum age in seconds.
@@ -66,6 +68,16 @@ impl AttentionFilter {
                 )
             })
             .transpose()?;
+        let awaits = attention_strings(&input, "awaits")
+            .into_iter()
+            .map(|value| {
+                serde_json::from_value::<AttentionAwaits>(Value::String(value)).map_err(|_| {
+                    OrbitError::InvalidInput(
+                        "unknown awaits; expected operator, agent or held".into(),
+                    )
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         for status in attention_strings(&input, "status") {
             TaskStatus::from_str(&status).map_err(|_| OrbitError::InvalidInput(format!("unknown_status: {status}; expected proposed, backlog, in-progress, review, done, blocked, rejected, archived or someday")))?;
         }
@@ -99,6 +111,7 @@ impl AttentionFilter {
         Ok(Self {
             input,
             kinds,
+            awaits,
             severity,
             older_than,
             limit: limit as usize,
@@ -114,6 +127,7 @@ impl AttentionFilter {
     /// Whether a derived item passes every item filter (AND across, OR within).
     pub fn matches(&self, item: &AttentionItem) -> bool {
         if !self.selected(item.kind)
+            || !self.matches_awaits(item)
             || self.severity.is_some_and(|min| item.severity < min)
             || self
                 .older_than
@@ -122,6 +136,11 @@ impl AttentionFilter {
             return false;
         }
         self.matches_task(item.task.as_ref(), item.refs["task_id"].as_str())
+    }
+
+    /// Whether `item` waits for one of the selected parties.
+    pub fn matches_awaits(&self, item: &AttentionItem) -> bool {
+        self.awaits.is_empty() || self.awaits.contains(&item.awaits)
     }
 
     /// Apply the task filters before reading a task-backed source.

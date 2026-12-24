@@ -37,6 +37,7 @@ pub(crate) const DASHBOARD_CSS: &str = concat!(
     include_str!("../assets/dashboard/css/log-tail.css"),
     include_str!("../assets/dashboard/css/audit.css"),
     include_str!("../assets/dashboard/css/health.css"),
+    include_str!("../assets/dashboard/css/for-you.css"),
     include_str!("../assets/dashboard/css/forecast.css"),
     include_str!("../assets/dashboard/css/experiments.css"),
     include_str!("../assets/dashboard/css/scoreboard.css"),
@@ -249,6 +250,11 @@ pub(super) const DASHBOARD_FILES: &[(&str, &str, &[u8])] = &[
         "/static/js/task-decision.js",
         JS,
         include_bytes!("../assets/dashboard/js/task-decision.js"),
+    ),
+    (
+        "/static/js/task-decision-section.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/task-decision-section.js"),
     ),
     (
         "/static/js/task-fields.js",
@@ -481,6 +487,16 @@ pub(super) const DASHBOARD_FILES: &[(&str, &str, &[u8])] = &[
         include_bytes!("../assets/dashboard/js/attention-actions.js"),
     ),
     (
+        "/static/js/attention-words.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/attention-words.js"),
+    ),
+    (
+        "/static/js/for-you.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/for-you.js"),
+    ),
+    (
         "/static/js/log-tail.js",
         JS,
         include_bytes!("../assets/dashboard/js/log-tail.js"),
@@ -519,6 +535,11 @@ pub(super) const DASHBOARD_FILES: &[(&str, &str, &[u8])] = &[
         "/static/js/runs.js",
         JS,
         include_bytes!("../assets/dashboard/js/runs.js"),
+    ),
+    (
+        "/static/js/run-outcome.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/run-outcome.js"),
     ),
     (
         "/static/js/run-detail.js",

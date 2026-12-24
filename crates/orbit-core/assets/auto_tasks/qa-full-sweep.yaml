@@ -16,9 +16,8 @@ template:
     execution summary is the audit trail. Narrative-only output does not count
     as delivery.
 
-    This sweep runs the product. The incremental QA sweep validates only the
-    changes since its cursor, and the full code review reads the whole tree
-    without running it; neither replaces this sweep.
+    This sweep runs the product; the incremental QA sweep and the full code
+    review do not replace it.
 
     ## Rules and command surfaces
 
@@ -63,10 +62,13 @@ template:
 
     ## Pin the commit
 
-    Fetch the workspace's integration branch and record the full 40-character
-    SHA of its tip. Every area task and the roll-up name this SHA; testers
-    build and run the product as it stands there, so later merges cannot shift
-    an area under them.
+    Do not fetch (a managed worktree's `FETCH_HEAD` is read-only). Use the
+    base revision this worktree was made from (`git merge-base HEAD` with the
+    workspace's integration branch ref as it already is in this checkout —
+    `origin/<integration branch>` if present, else `<integration branch>`) and
+    record the full 40-character SHA. Every area task and the roll-up name this
+    SHA; testers build and run the product as it stands there, so later merges
+    cannot shift an area under them.
 
     ## Inventory the user-facing surface
 
@@ -138,9 +140,13 @@ template:
     > it or pretend this is a new run.
     >
     > Build the candidate at the pinned SHA by following the repository's own
-    > build and run instructions. Exercise each scenario as a user would,
-    > through the product's real command line, API, UI or documented workflow,
-    > covering the normal path, failure and recovery, and boundary inputs.
+    > build and run instructions. A failed build is a result: record its
+    > command and output in `qa-progress.json`'s `candidate`, file or match the
+    > failure as a finding, and mark each scenario it prevents `BLOCKED` or
+    > `NOT_RUN`, naming the failed build. Otherwise, exercise each scenario as
+    > a user would, through the product's real command line, API, UI or
+    > documented workflow, covering the normal path, failure and recovery, and
+    > boundary inputs.
     > Re-running the test suite is not QA: a passing suite is supporting
     > evidence at most, never a scenario result.
     >
@@ -299,18 +305,19 @@ template:
     > and each filed task ID in the execution summary.
 
     Give each area task these acceptance criteria: the candidate was built at
-    the pinned SHA; every runnable scenario was exercised through the
-    product's real boundaries in isolated disposable roots, and every
-    remaining scenario has an explicit, evidenced BLOCKED or NOT_RUN outcome
-    with its missing capability named in `qa-progress.json`; every scenario
-    has a PASS, FAIL, BLOCKED or NOT_RUN outcome with its command and
-    evidence in `qa-progress.json`, and resumed runs continued from it; no
-    capability-gated scenario is recorded as PASS; every failure maps to a
-    verified, non-duplicate `bug` tagged `qa-full-sweep` with a reproducer,
-    the pinned SHA and source/test context selectors, or to an existing task
-    that already covers it; every filed finding carries a `regression_from`
-    classified with nature, escape and severity, or its description states why no landed
-    task can be held responsible.
+    the pinned SHA, or its failed build is recorded with its command and output,
+    filed or matched as a finding, and every scenario it prevents is BLOCKED or
+    NOT_RUN; every runnable scenario was exercised through the product's real
+    boundaries in isolated disposable roots; every scenario has a PASS, FAIL,
+    BLOCKED or NOT_RUN outcome with its command and evidence in
+    `qa-progress.json`, every BLOCKED or NOT_RUN names its missing capability or
+    failed build, and resumed runs continued from it; no capability-gated
+    scenario is recorded as PASS; every failure maps to a verified,
+    non-duplicate `bug` tagged `qa-full-sweep` with a reproducer, the pinned SHA
+    and source/test context selectors, or to an existing task that already
+    covers it; every filed finding carries a `regression_from` classified with
+    nature, escape and severity, or its description states why no landed task
+    can be held responsible.
 
     ## File the roll-up
 

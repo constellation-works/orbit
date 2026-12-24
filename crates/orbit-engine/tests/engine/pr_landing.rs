@@ -63,15 +63,16 @@ use orbit_types::workflow::handoff::{
 };
 use orbit_types::workflow::{
     AgentBlocker, BASELINE_RED_HOLD_EVENT, BUBBLEWRAP_NAMESPACE_PROBE, BaselineRedHold,
-    ClaimFailureClass, DEFERRED_SANDBOX_ARTIFACT, EvidenceHostOs, HeldFailure, JobV2,
-    JobV2StepBody, KNOWN_RED_VALIDATION_EVENT, KnownRedValidation, PR_AUTO_FIX_ADMITTED_EVENT,
-    PR_AUTO_FIX_BUDGET, PR_AUTO_FIX_PUSHED_EVENT, PR_BASE_UPDATE_RESERVED_EVENT, PS_EXEC_PROBE,
-    PipelineState, PrAutoFixAttempt, PrAutoFixBlocker, PrAutoFixPush, PrBaseUpdateReservation,
-    ProviderFailureClass, REVIEW_MANIFEST_ARTIFACT, REVIEW_REPORT_ARTIFACT, ReviewBudget,
-    ReviewConsumption, ReviewGateAdmissionOutput, ReviewGateAdmitted, ReviewGateDecision,
-    ReviewGateRefusal, ReviewGateReviewer, ReviewTiming, ReviewVerdict, SEATBELT_APPLY_PROBE,
-    is_baseline_red_failure, is_task_blocked_by_agent, is_validation_environment_failure,
-    pr_auto_fix_attempts, provider_failure_text, task_blocked_by_agent_message,
+    ClaimFailureClass, DEFERRED_SANDBOX_ARTIFACT, DeliveryRefusal, EvidenceHostOs, HeldFailure,
+    JobV2, JobV2StepBody, KNOWN_RED_VALIDATION_EVENT, KnownRedValidation,
+    PR_AUTO_FIX_ADMITTED_EVENT, PR_AUTO_FIX_BUDGET, PR_AUTO_FIX_PUSHED_EVENT,
+    PR_BASE_UPDATE_RESERVED_EVENT, PS_EXEC_PROBE, PipelineState, PrAutoFixAttempt,
+    PrAutoFixBlocker, PrAutoFixPush, PrBaseUpdateReservation, ProviderFailureClass,
+    REVIEW_MANIFEST_ARTIFACT, REVIEW_REPORT_ARTIFACT, ReviewBudget, ReviewConsumption,
+    ReviewGateAdmissionOutput, ReviewGateAdmitted, ReviewGateDecision, ReviewGateRefusal,
+    ReviewGateReviewer, ReviewTiming, ReviewVerdict, SEATBELT_APPLY_PROBE, is_baseline_red_failure,
+    is_task_blocked_by_agent, is_validation_environment_failure, pr_auto_fix_attempts,
+    provider_failure_text, task_blocked_by_agent_message,
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -1628,6 +1629,36 @@ fn a_pr_merge_batch_refuses_a_head_that_moved_after_its_freshness_check(sandbox:
     assert_eq!(fx.remote_tip(BASE), fx.base_sha);
     assert!(fx.forge_state("merged").is_none(), "the PR stays open");
     assert_eq!(host.status(TASK_ID), TaskStatus::Review);
+}
+
+/// The batch's last base read: one lost to transport or quota holds as an
+/// unavailable observation, a refused one stays stale. Neither sends a merge.
+fn a_pr_merge_batch_tells_a_lost_base_read_from_a_changed_base(sandbox: &Path) {
+    let lost = configured_gate::LOST_BASE_READS
+        .map(|(case, needle, _)| (case, needle, DeliveryRefusal::ForgeObservationUnavailable));
+    let refused = [
+        ("fail_base_reread", "base could not be read again"),
+        ("deny_policy_reread", "base policy could not be read again"),
+        ("policy", "changed its required-check policy"),
+    ]
+    .map(|(case, needle)| (case, needle, DeliveryRefusal::EvidenceStale));
+    for (case, needle, expected) in lost.into_iter().chain(refused) {
+        let (fx, host) = fx_host(sandbox);
+        approve_batch(&fx, &host);
+        fx.write_forge("move-base", case);
+        let error = action_err(&host, "git_merge", &batch_merge_input(&fx));
+        assert!(
+            matches!(&error, OrbitError::DeliveryRefused { refusal, .. } if *refusal == expected),
+            "{case}: {error:?}"
+        );
+        let message = error.to_string();
+        for needle in [needle, expected.error_code(), "no merge was sent"] {
+            assert!(message.contains(needle), "{case}: {needle:?} in {message}");
+        }
+        assert!(fx.merge_requests().is_empty(), "{case}: no merge was sent");
+        assert_eq!(fx.remote_tip(BASE), fx.base_sha, "{case}");
+        assert_eq!(host.status(TASK_ID), TaskStatus::Review, "{case}");
+    }
 }
 
 /// A batch merge keeps a task in review that owes a post-deploy criterion and
@@ -6335,6 +6366,7 @@ test_groups! {
         a_pr_merge_batch_lands_the_checked_head_at_its_pin,
         a_pr_merge_batch_waits_for_the_required_check_gate,
         a_pr_merge_batch_refuses_a_head_that_moved_after_its_freshness_check,
+        a_pr_merge_batch_tells_a_lost_base_read_from_a_changed_base,
         a_pr_merge_batch_records_the_unmet_hold_beside_an_owed_criterion,
     ],
     supervisor_and_truncated_failures => [supervisor_stops_are_environment_failures_and_never_poison_the_base_cache, a_failure_only_the_truncated_middle_names_still_requires_candidate_repair],

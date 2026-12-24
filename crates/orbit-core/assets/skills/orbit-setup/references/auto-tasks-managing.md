@@ -45,6 +45,13 @@ written, stops refreshing it, and `show` reports `body: forked` with the
 differing fields. `orbit workspace sync` moves an older fork differing only in
 settings back under management.
 
+On the edit that first forks a shipped default, `orbit auto-task update` and
+`orbit.auto_task` action `update` report the body fields, that future releases
+no longer update the definition, and the restore command
+(`orbit auto-task delete <name> && orbit auto-task restore <name>`). JSON and
+tool responses carry this under `forked` (`fields`, `effect`,
+`restore_command`). Settings-only edits and further edits of a fork omit it.
+
 ### Granting tools to every minted task
 
 A task's `granted_tools` is an operator's grant, and a minted task has no

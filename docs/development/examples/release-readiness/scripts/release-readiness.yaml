@@ -26,6 +26,8 @@ spec:
         as: darwin_observation.py
       - from: scripts/qa/full_sweep/evidence.py
         as: evidence.py
+      - from: scripts/qa/full_sweep/group_cleanup_self_tests.py
+        as: group_cleanup_self_tests.py
       - from: scripts/qa/full_sweep/inventory.py
         as: inventory.py
       - from: scripts/qa/full_sweep/native_evidence.py

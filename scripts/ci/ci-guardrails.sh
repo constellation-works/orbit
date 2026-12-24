@@ -662,6 +662,18 @@ skipped() {
         # in --fast/full mode, outside the static lane.
         return 0
         ;;
+      test-pilot-fixtures.py)
+        # Offline and about a second. Run it on every handoff so a fixture
+        # that contradicts the pilot activity fails here, not only in CI.
+        return 1
+        ;;
+      test-*)
+        # The one static-lane line covers every other self-test. Do not print
+        # one SKIPPED line per suite. The QA inventory is not one of them.
+        if [[ "$name" != test-qa-full-sweep.py ]]; then
+          return 0
+        fi
+        ;;
     esac
   fi
   if [[ "$name" == test-ci-fast-guards.py && "$run_dashboard_fixture" == true && "$static" == false ]]; then
@@ -826,6 +838,11 @@ guard_pool_started=$SECONDS
   # Save both the pool boundary and the end of its out-of-pool waiting guard.
   trap 'printf "%s %s %s\n" "${pool_finished:-$SECONDS}" "${pool_status:-$?}" "$SECONDS" >"$guard_logs/pool.phase"' EXIT
   open_done_fifo
+  # The pilot-fixture check runs below. Every other self-test stays in
+  # make ci-fast and full CI; one line says so, instead of one line each.
+  if [[ "$static" == true ]]; then
+    echo "ci-guardrails: other self-tests were not run; they run in make ci-fast and full CI"
+  fi
   # Beside the exclusive lane, each pool command starts at lowered priority.
   # About 6 s of CPU time across about 63 s of wall time, nearly all of it
   # fixed slow-child and hang delays. The helper's deadlines run on an

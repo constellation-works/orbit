@@ -1,9 +1,10 @@
-//! The frictions a task names, and the retry work its arrival at done leaves.
+//! The frictions a task resolves, and the retry work its arrival at done leaves.
 //!
-//! Every write that moves a task into done commits one pending entry per named
-//! target with the transition itself. A crash or unreadable history after that
-//! commit therefore cannot lose a target: the post-commit side effects retry
-//! whatever those entries still hold open.
+//! Only a `resolves` relation resolves a friction; a friction ID in the task's
+//! text decides nothing. Every write that moves a task into done commits one
+//! pending entry per linked target with the transition itself. A crash or
+//! unreadable history after that commit therefore cannot lose a target: the
+//! post-commit side effects retry whatever those entries still hold open.
 
 use chrono::{DateTime, Utc};
 use std::collections::BTreeSet;
@@ -88,37 +89,36 @@ pub fn resolves_relation_targets(relations: &[TaskRelation]) -> impl Iterator<It
         .filter(|target| is_valid_friction_id(target))
 }
 
-/// Every friction a task names: its `resolves` relations plus each valid
-/// friction ID in `texts`, its description and criteria. Delimiters keep a
-/// prefix of an unrelated identifier from being read as a target.
-pub fn named_friction_targets<'a>(
+/// The valid friction IDs that `texts` name and no `resolves` link of
+/// `relations` targets. Naming one resolves nothing; this is what a filing
+/// surface tells its caller about. Delimiters keep a prefix of an unrelated
+/// identifier from being read as an ID.
+pub fn unlinked_friction_mentions<'a>(
     relations: &[TaskRelation],
     texts: impl IntoIterator<Item = &'a str>,
 ) -> BTreeSet<String> {
-    let mut targets: BTreeSet<String> = resolves_relation_targets(relations)
+    let linked: BTreeSet<&str> = resolves_relation_targets(relations).collect();
+    texts
+        .into_iter()
+        .flat_map(|text| text.split(|ch: char| ch != '-' && ch != '_' && !ch.is_alphanumeric()))
+        .filter(|token| is_valid_friction_id(token) && !linked.contains(token))
         .map(str::to_string)
-        .collect();
-    for text in texts {
-        for token in text.split(|ch: char| ch != '-' && ch != '_' && !ch.is_alphanumeric()) {
-            if is_valid_friction_id(token) {
-                targets.insert(token.to_string());
-            }
-        }
-    }
-    targets
+        .collect()
 }
 
-/// The pending entries a transition into done commits for `targets`.
+/// The pending entries a transition into done commits for `relations`'
+/// `resolves` targets.
 pub fn pending_resolves_entries(
-    targets: &BTreeSet<String>,
+    relations: &[TaskRelation],
     actor: &str,
     at: DateTime<Utc>,
 ) -> Vec<TaskHistoryEntry> {
-    targets
-        .iter()
+    resolves_relation_targets(relations)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
         .map(|target| {
             ResolvesSideEffectRecord {
-                target: target.clone(),
+                target: target.to_string(),
                 state: ResolvesSideEffectState::Pending,
                 detail: None,
             }

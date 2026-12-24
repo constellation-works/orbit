@@ -233,7 +233,18 @@ impl FederatedMcpHost {
         let selectors = attention_strings(input, "workspace");
         let mut hop = input.clone();
         if let Some(object) = hop.as_object_mut() {
-            for key in ["since", "limit", "host", "workspace", "all", "wait_grant"] {
+            // `awaits` is applied to the merged items: a destination that
+            // predates it would refuse the field, and its items read as
+            // `operator` here.
+            for key in [
+                "since",
+                "limit",
+                "host",
+                "workspace",
+                "all",
+                "wait_grant",
+                "awaits",
+            ] {
                 object.remove(key);
             }
             object.insert("candidate_read".into(), Value::Bool(true));
@@ -338,6 +349,7 @@ impl FederatedMcpHost {
                         },
                     ));
                     merged.degraded.push(AttentionDegraded {
+                        awaits: Default::default(),
                         scope: format!("host:{}", host.name),
                         kind: AttentionKind::HostUnhealthy.as_str().into(),
                         code: cause.into(),
@@ -350,6 +362,7 @@ impl FederatedMcpHost {
                     if !refused.is_empty() {
                         let message = format_refused_workspaces(&refused);
                         merged.degraded.push(AttentionDegraded {
+                            awaits: Default::default(),
                             scope: format!("host:{}", host.name),
                             kind: AttentionKind::HostUnhealthy.as_str().into(),
                             code: READ_REFUSED.into(),
@@ -445,7 +458,10 @@ impl FederatedMcpHost {
             )));
         }
         // Aggregator-built items pass the same item filters the hops applied.
-        items.retain(|item| item.kind != AttentionKind::HostUnhealthy || filter.matches(item));
+        items.retain(|item| {
+            filter.matches_awaits(item)
+                && (item.kind != AttentionKind::HostUnhealthy || filter.matches(item))
+        });
 
         let mut echoed = input.clone();
         if let Some(object) = echoed.as_object_mut() {
@@ -715,6 +731,7 @@ fn note_unread_owners(
             workspace.name.as_str()
         };
         degraded.push(AttentionDegraded {
+            awaits: Default::default(),
             scope: format!("host:{name}"),
             kind: AttentionKind::HostUnhealthy.as_str().into(),
             code: "source_unavailable".into(),
@@ -791,6 +808,7 @@ fn complete_candidate_set(envelope: &AttentionEnvelope) -> bool {
 
 fn truncated_entry(host: &AttentionHost, message: String) -> AttentionDegraded {
     AttentionDegraded {
+        awaits: Default::default(),
         scope: format!("host:{}", host.name),
         kind: "all".into(),
         code: "response_truncated".into(),

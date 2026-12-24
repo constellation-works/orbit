@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex, TryLockError};
 use super::ledger::SUPPORTED_REGISTRY_VERSION;
 use super::open::{assert_readable_schema, migrate_writable, refuse_lost_registry};
 use crate::driver::sqlite::commit_step::{self, REGISTRY_COMMIT_STEP};
+use crate::driver::sqlite::host::connection::WriterGuard;
 use crate::driver::sqlite::host::read_pool::{ReadGuard, ReadPool};
 
 /// Task index database handle: one writer connection behind a mutex plus a
@@ -164,7 +165,7 @@ impl TaskIndexDb {
             None => {
                 let guard = orbit_common::fs::lock_wait::mutex(&self.conn)
                     .map_err(|e| OrbitError::Store(format!("mutex poisoned: {e}")))?;
-                Ok(ReadGuard::Writer(guard))
+                Ok(ReadGuard::Writer(WriterGuard::untracked(guard)))
             }
         }
     }
