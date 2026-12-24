@@ -26,13 +26,15 @@ pub(super) fn plugin_operation(command: &PluginCommand) -> CommandOperation {
         PluginSubcommand::Sync(_) => ("sync", None),
         PluginSubcommand::Migrate(args) => ("migrate", Some(args.binary.clone())),
     };
-    // `list`, `show`, `doctor`, `validate`, `scaffold` and
-    // `secret list` only read Orbit state — `scaffold` writes a
-    // new directory, never a record — while `test` records the
-    // certification it earned and the rest write the host's plugin
-    // records, install root or secret store. No `secret` verb is a
-    // callback entry point, so a plugin backend is refused all of
-    // them with `policy_denied`.
+    // `list`, `show`, `doctor`, `validate`, `scaffold`,
+    // `secret list` and `sync --dry-run` only read Orbit state —
+    // `scaffold` writes a new directory, never a record — while
+    // `migrate` reads v1 sidecars and returns the manifest or
+    // writes it and a backend copy into `--out-dir`, `test`
+    // records the certification it earned and the rest write the
+    // host's plugin records, install root or secret store. No
+    // `secret` verb is a callback entry point, so a plugin backend
+    // is refused all of them with `policy_denied`.
     let runtime_need = match &command.command {
         PluginSubcommand::List(_)
         | PluginSubcommand::Show(_)

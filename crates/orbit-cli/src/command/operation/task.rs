@@ -70,8 +70,7 @@ pub(super) fn task_command_operation(command: &TaskCommand) -> CommandOperation 
     };
     // The task app's `exec` authorizes the command and writes
     // its audit row; the metadata here covers a refusal before
-    // the command reaches it, and lock contention, which has no
-    // app yet.
+    // the command reaches it.
     let mut operation = CommandOperation::new(
         runtime_need,
         Some(admin_meta("task", Some(subcommand), target_type, target_id)),
