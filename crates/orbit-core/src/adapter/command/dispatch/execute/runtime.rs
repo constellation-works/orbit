@@ -2,7 +2,7 @@
 //! the runtime-backed dispatch that resolves identity, policy and capability.
 
 use orbit_common::observability::audit_id::audit_execution_id;
-use orbit_common::{Env, NoticeRefusalCode, OrbitError};
+use orbit_common::{EnvSnapshot, NoticeRefusalCode, OrbitError};
 use orbit_tools::{ToolContext, ToolExecutionKind};
 use orbit_types::tool::{
     ToolSessionContext, is_tool_family_operation, tool_family, tool_family_action,
@@ -208,7 +208,7 @@ pub(crate) fn execute_named_repository_read(
 /// the environment captured when the runtime was composed.
 pub fn execute_tool_command_dispatch_with_session_context_and_env(
     rt: &Run,
-    env: &Env,
+    env: &EnvSnapshot,
     call: ToolCommandCall<'_>,
 ) -> Result<ToolDispatchOutcome, OrbitError> {
     dispatch_tool_call(rt, env, call, ForwardedSubject::OpenedWorkspace)
@@ -216,7 +216,7 @@ pub fn execute_tool_command_dispatch_with_session_context_and_env(
 
 fn dispatch_tool_call(
     rt: &Run,
-    env: &Env,
+    env: &EnvSnapshot,
     call: ToolCommandCall<'_>,
     subject: ForwardedSubject,
 ) -> Result<ToolDispatchOutcome, OrbitError> {
@@ -724,7 +724,7 @@ where
 
 fn execute_tool_dispatch_with<F>(
     rt: &Host,
-    env: &Env,
+    env: &EnvSnapshot,
     name: &str,
     input: Value,
     audit: ToolDispatchAuditContext,
@@ -742,7 +742,7 @@ where
 /// unchanged.
 fn record_error_in_hand(
     rt: &Host,
-    env: &Env,
+    env: &EnvSnapshot,
     name: &str,
     input: Value,
     audit: ToolDispatchAuditContext,
@@ -753,7 +753,7 @@ fn record_error_in_hand(
 
 fn execute_tool_dispatch_reserving<F>(
     rt: &Host,
-    env: &Env,
+    env: &EnvSnapshot,
     name: &str,
     input: Value,
     audit: ToolDispatchAuditContext,
@@ -823,7 +823,7 @@ where
 /// Whether `rt` serves a workspace other than the one the managed run's
 /// envelope names. A run with no recorded workspace has no other one.
 #[cfg(unix)]
-fn serves_another_workspace(rt: &Run, env: &Env) -> bool {
+fn serves_another_workspace(rt: &Run, env: &EnvSnapshot) -> bool {
     let Some(run_workspace) = env
         .orbit_workspace()
         .and_then(std::ffi::OsStr::to_str)

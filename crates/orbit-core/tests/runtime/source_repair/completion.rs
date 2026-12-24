@@ -1455,7 +1455,7 @@ pub(super) fn timing_alias_rewrites_preserve_published_completion_authentication
         for save in [false, true] {
             if save {
                 let mut store = orbit_config::ConfigStore::open(
-                    &orbit_common::Env::capture(),
+                    &orbit_common::EnvSnapshot::capture(),
                     orbit_config::ConfigScope::Workspace,
                     &config,
                 )

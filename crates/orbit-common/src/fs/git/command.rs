@@ -106,13 +106,13 @@ pub struct GitCommandOutput {
 /// entries and settings used by Git itself. Consumers can run the repository
 /// operation without taking ownership of the launching process's environment.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct GitCommandEnvironment(crate::Env);
+pub struct GitCommandEnvironment(crate::EnvSnapshot);
 
 impl GitCommandEnvironment {
     /// Resolve the child environment from the startup snapshot.
-    pub fn from_startup(env: &crate::Env) -> Self {
+    pub fn from_startup(env: &crate::EnvSnapshot) -> Self {
         Self(
-            crate::Env::from_vars(
+            crate::EnvSnapshot::from_vars(
                 env.vars()
                     .filter(|(name, value)| git_child_inherits(name, value))
                     .chain([
@@ -259,7 +259,7 @@ fn is_admitted_config_override(setting: &str) -> bool {
 /// before any process starts. A network or whole-checkout command passes its
 /// own deadline through [`run_git_within`].
 pub fn run_git(
-    env: &crate::Env,
+    env: &crate::EnvSnapshot,
     workspace_path: &Path,
     args: &[&str],
 ) -> Result<GitCommandOutput, OrbitError> {
@@ -268,7 +268,7 @@ pub fn run_git(
 
 /// Until network Git has its own installation credential route, forbid
 /// switching silently to an operator helper or SSH agent in App mode.
-pub fn require_network_auth(env: &crate::Env, args: &[&str]) -> Result<(), OrbitError> {
+pub fn require_network_auth(env: &crate::EnvSnapshot, args: &[&str]) -> Result<(), OrbitError> {
     if env.github_app().is_none() {
         return Ok(());
     }
@@ -299,7 +299,7 @@ pub fn require_network_auth(env: &crate::Env, args: &[&str]) -> Result<(), Orbit
 ///
 /// The child environment is that of [`sanitized_git_command`].
 pub fn git_command(
-    env: &crate::Env,
+    env: &crate::EnvSnapshot,
     workspace_path: &Path,
     args: &[&str],
 ) -> Result<Command, OrbitError> {
@@ -321,7 +321,7 @@ pub fn git_command(
 /// (`GIT_TERMINAL_PROMPT=0`), and has `GIT_DIR`, `GIT_COMMON_DIR`,
 /// `GIT_WORK_TREE` and `GIT_CONFIG*` overrides removed (except
 /// `GIT_CONFIG_NOSYSTEM=1`, which opts out of host system config).
-pub fn sanitized_git_command(env: &crate::Env, workspace_path: &Path) -> Command {
+pub fn sanitized_git_command(env: &crate::EnvSnapshot, workspace_path: &Path) -> Command {
     let mut command = Command::new("git");
     command
         .current_dir(workspace_path)
@@ -352,7 +352,7 @@ pub fn sanitized_git_command(env: &crate::Env, workspace_path: &Path) -> Command
 /// Callers select repositories and admitted configuration explicitly through
 /// argv.
 pub fn run_git_within(
-    env: &crate::Env,
+    env: &crate::EnvSnapshot,
     workspace_path: &Path,
     args: &[&str],
     deadline: Duration,
@@ -374,7 +374,7 @@ pub fn run_git_within(
 /// The spawn, environment, deadline and output-limit rules are those of
 /// [`run_git_within`].
 pub fn run_git_bytes_within(
-    env: &crate::Env,
+    env: &crate::EnvSnapshot,
     workspace_path: &Path,
     args: &[&str],
     deadline: Duration,

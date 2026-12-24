@@ -240,7 +240,7 @@ impl HeldRegistry {
         let root = temp.path().join("live-registry");
         std::fs::create_dir_all(&root).expect("create live registry");
         let pin = GenerationGuard::acquire(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &root,
             FOREIGN_GENERATION_DIGEST,
         )

@@ -327,7 +327,7 @@ const PROTECTED_PATH_WIDENING: &str =
 /// Orbit call, the settle-only stop, and its card admits it as the operator.
 fn assert_doctor_names_the_settle_only_stop(follower: &orbit_core::runtime::Run) {
     use orbit_core::app::doctor::{Command, Outcome, doctor_report_probes, exec};
-    let env = orbit_common::Env::from_vars(Vec::<(String, String)>::new());
+    let env = orbit_common::EnvSnapshot::from_vars(Vec::<(String, String)>::new());
     let probe = doctor_report_probes()
         .find(|probe| probe.name == "pull-settlements")
         .expect("the doctor reports pull settlements");

@@ -13,14 +13,16 @@ fn assert_selected(
     source_path: Option<&Path>,
 ) {
     let resolved =
-        ResolvedConfig::load(&orbit_common::Env::capture(), roots).expect("runtime admission");
+        ResolvedConfig::load(&orbit_common::EnvSnapshot::capture(), roots)
+            .expect("runtime admission");
     assert_eq!(resolved.default_crew.as_deref(), Some(expected));
     assert_eq!(
         resolved.snapshot.workflow_default_crew,
         resolved.default_crew
     );
     let effective =
-        load_effective_config(&orbit_common::Env::capture(), roots).expect("effective admission");
+        load_effective_config(&orbit_common::EnvSnapshot::capture(), roots)
+            .expect("effective admission");
     let row = effective
         .values()
         .iter()
@@ -134,18 +136,18 @@ fn default_crew_admission_and_provenance_do_not_depend_on_file_presence() {
         }
         if provider.as_deref() == Some(INVALID_PROVIDER) {
             assert_invalid_provider(
-                ResolvedConfig::load(&orbit_common::Env::capture(), &roots)
+                ResolvedConfig::load(&orbit_common::EnvSnapshot::capture(), &roots)
                     .expect_err("invalid provider"),
             );
             assert_invalid_provider(
-                load_effective_config(&orbit_common::Env::capture(), &roots)
+                load_effective_config(&orbit_common::EnvSnapshot::capture(), &roots)
                     .expect_err("invalid provider"),
             );
         } else {
             assert_selected(&roots, expected, source, None);
             if workspace.is_some_and(|body| !body.is_empty()) {
                 assert_eq!(
-                    ResolvedConfig::load(&orbit_common::Env::capture(), &roots)
+                    ResolvedConfig::load(&orbit_common::EnvSnapshot::capture(), &roots)
                         .expect("plugin-only file")
                         .plugin_enablement
                         .get("graph"),
@@ -187,7 +189,7 @@ fn default_crew_refuses_a_lone_claude_crew_without_a_fallback() {
         "[crews.claude]\nprovider = \"claude\"\nmodel = \"claude-opus-5-5\"\n",
     );
     // No provider variable: the refusal must not depend on the runner's environment.
-    let env = orbit_common::Env::from_vars(Vec::<(String, String)>::new());
+    let env = orbit_common::EnvSnapshot::from_vars(Vec::<(String, String)>::new());
     let error =
         ResolvedConfig::load(&env, &roots).expect_err("a lone claude crew must not be selected");
     let OrbitError::InvalidInput(message) = error else {
@@ -203,7 +205,7 @@ fn default_crew_refuses_a_lone_claude_crew_without_a_fallback() {
 
 #[test]
 fn workspace_review_seeding_names_muse_ember_and_legacy_crews_still_load() {
-    let env = orbit_common::Env::from_vars(Vec::<(String, String)>::new());
+    let env = orbit_common::EnvSnapshot::from_vars(Vec::<(String, String)>::new());
     for (families, expected_timing, expected_pool, expected_comment_fragment) in [
         (
             vec!["muse"],

@@ -40,7 +40,7 @@ pub(crate) fn render_bwrap_plan(
     managed_worktree: bool,
 ) -> Result<orbit_exec::LinuxBwrapPlan, orbit_common::OrbitError> {
     orbit_exec::compile_linux_bwrap_golden_argv(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         profile,
         &orbit_exec::LinuxBwrapCommand {
             program: "/bin/true",

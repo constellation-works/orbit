@@ -112,7 +112,7 @@ fn doctor_returns_the_cli_report_rows_with_remediation() {
             let checks = body["checks"].as_array().expect("doctor rows");
             let expected = orbit_core::app::doctor::run_doctor_report(
                 &fixture.runtime,
-                &orbit_common::Env::capture(),
+                &orbit_common::EnvSnapshot::capture(),
                 false,
                 orbit_cmd::doctor_host().as_ref(),
             )
@@ -209,7 +209,7 @@ fn doctor_report_is_complete_and_ordered_when_workers_cannot_start() {
             let fixture = Fixture::new();
             let expected = orbit_core::app::doctor::run_doctor_report(
                 &fixture.runtime,
-                &orbit_common::Env::capture(),
+                &orbit_common::EnvSnapshot::capture(),
                 false,
                 orbit_cmd::doctor_host().as_ref(),
             )
@@ -220,7 +220,7 @@ fn doctor_report_is_complete_and_ordered_when_workers_cannot_start() {
             let refusal = orbit_core::app::doctor::DoctorWorkerSpawnRefusal::install();
             let degraded = orbit_core::app::doctor::run_doctor_report(
                 &fixture.runtime,
-                &orbit_common::Env::capture(),
+                &orbit_common::EnvSnapshot::capture(),
                 false,
                 orbit_cmd::doctor_host().as_ref(),
             )

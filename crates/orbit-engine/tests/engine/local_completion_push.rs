@@ -5,7 +5,7 @@
 //! landed commits, and a publication that cannot succeed leaves the task in
 //! `review` with the reason [ORB-25144].
 
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use orbit_engine::activity_job::{V2ActivityCatalog, load_job_asset};
 use orbit_engine::git::{IntegrationRequest, IntegrationStep, Integrator};
 use orbit_engine::test_support::impl_test_host;
@@ -222,7 +222,7 @@ impl ScriptedIntegrator {
     ) -> Result<Outcome<String>, OrbitError> {
         let action = slot.lock().unwrap().take().unwrap_or(StepAction::Run);
         let execute = |request: IntegrationRequest<'_>| {
-            let settings = orbit_engine::ExecutionSettings::resolve(&Env::capture());
+            let settings = orbit_engine::ExecutionSettings::resolve(&EnvSnapshot::capture());
             request.execute(settings.delivery_environment())
         };
         match action {
@@ -271,7 +271,7 @@ impl Integrator for ScriptedIntegrator {
             "rebase" => self.run_slot(&self.on_rebase, request),
             "abort_rebase" => self.run_slot(&self.on_abort_rebase, request),
             _ => {
-                let settings = orbit_engine::ExecutionSettings::resolve(&Env::capture());
+                let settings = orbit_engine::ExecutionSettings::resolve(&EnvSnapshot::capture());
                 request.execute(settings.delivery_environment())
             }
         }
@@ -426,7 +426,7 @@ impl_test_host! {
             input: Value,
         ) -> Result<Value, OrbitError> {
             orbit_engine::run_private_vcs_operation(
-                &orbit_common::Env::capture(),
+                &orbit_common::EnvSnapshot::capture(),
                 operation,
                 &input,
             )
@@ -441,7 +441,9 @@ impl_test_host! {
             pr_config.conventions.commit_emails =
                 self.commit_emails.lock().expect("commit_emails").clone();
             std::sync::Arc::new(orbit_engine::RunSettings {
-                execution: orbit_engine::ExecutionSettings::resolve(&orbit_common::Env::capture()),
+                execution: orbit_engine::ExecutionSettings::resolve(
+                    &orbit_common::EnvSnapshot::capture(),
+                ),
                 completion_hold_rules: self.hold_rules.lock().expect("hold_rules").clone(),
                 repo_root: Some(self.repo.to_string_lossy().into_owned()),
                 pr_config,

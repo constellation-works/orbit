@@ -112,7 +112,7 @@ pub(super) fn with_output_drain_budget<T>(budget: Duration, operation: impl FnOn
 /// the child before supervision starts (the orchestrator takes the Linux
 /// post-run guard off it) spawns here and passes it as `spawned_child`.
 pub(in crate::activity_job::cli_runner) fn spawn_for_supervision(
-    process_env: &orbit_common::Env,
+    process_env: &orbit_common::EnvSnapshot,
     program: &str,
     args: &[String],
     env: &[(String, String)],
@@ -139,7 +139,7 @@ pub(in crate::activity_job::cli_runner) fn spawn_for_supervision(
 }
 
 pub(in crate::activity_job::cli_runner) fn spawn_with_timeout(
-    process_env: &orbit_common::Env,
+    process_env: &orbit_common::EnvSnapshot,
     request: SpawnWithTimeoutRequest<'_>,
 ) -> Result<SpawnOutput, SpawnError> {
     let SpawnWithTimeoutRequest {

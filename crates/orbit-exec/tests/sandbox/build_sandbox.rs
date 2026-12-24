@@ -56,7 +56,7 @@ mod macos {
         let env = Vec::new();
 
         let error = run_build_phase(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &request(&build_dir, BuildPhaseNetwork::Https, &argv, &env),
             &mut BuildLog::default(),
         )
@@ -74,7 +74,7 @@ mod macos {
     #[test]
     fn an_offline_phase_sees_nothing_of_a_credential_folder() {
         if !orbit_exec::macos_sandbox_test_guard(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             "an_offline_phase_sees_nothing_of_a_credential_folder",
         ) {
             return;
@@ -108,7 +108,7 @@ mod macos {
         request.sandbox.home = Some(home.as_os_str());
         let mut log = BuildLog::default();
 
-        let end = run_build_phase(&orbit_common::Env::capture(), &request, &mut log)
+        let end = run_build_phase(&orbit_common::EnvSnapshot::capture(), &request, &mut log)
             .expect("run the phase");
 
         let output = String::from_utf8_lossy(&log.render()).into_owned();
@@ -125,7 +125,7 @@ mod macos {
     #[test]
     fn an_offline_phase_reaches_only_its_build_directory() {
         if !orbit_exec::macos_sandbox_test_guard(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             "an_offline_phase_reaches_only_its_build_directory",
         ) {
             return;
@@ -153,7 +153,7 @@ mod macos {
         let mut log = BuildLog::default();
 
         let end = run_build_phase(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &request(&build_dir, BuildPhaseNetwork::None, &argv, &env),
             &mut log,
         )
@@ -294,7 +294,7 @@ mod script_linked_worktree {
             network: orbit_exec::ScriptSandboxNetwork::None,
         };
         let argv = compile_linux_script_argv(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &spec,
             &[],
             &["/usr/bin/true".to_string()],
@@ -354,7 +354,7 @@ mod script_linked_worktree {
             network: orbit_exec::ScriptSandboxNetwork::None,
         };
         let argv = compile_linux_script_argv(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &spec,
             &[],
             &["/bin/true".into()],
@@ -437,8 +437,8 @@ mod script_linked_worktree {
             scratch_cap_bytes: 64 * 1024 * 1024,
             launch: orbit_common::process::Launch::plain(),
         };
-        let run =
-            run_script_sandboxed(&orbit_common::Env::capture(), request).expect("run the script");
+        let run = run_script_sandboxed(&orbit_common::EnvSnapshot::capture(), request)
+            .expect("run the script");
         assert_eq!(
             run.end,
             ScriptRunEnd::Exited(0),
@@ -490,7 +490,7 @@ fn build_sandbox_available(test: &str) -> bool {
         }
     }
     #[cfg(target_os = "macos")]
-    if !orbit_exec::macos_sandbox_test_guard(&orbit_common::Env::capture(), test) {
+    if !orbit_exec::macos_sandbox_test_guard(&orbit_common::EnvSnapshot::capture(), test) {
         return false;
     }
     true
@@ -571,7 +571,8 @@ fn a_phase_gets_only_its_environment_and_no_core_dumps() {
         timeout: Duration::from_secs(20),
         build_dir_cap_bytes: u64::MAX,
     };
-    let end = run_build_phase(&orbit_common::Env::capture(), &request, &mut log).expect("run");
+    let end =
+        run_build_phase(&orbit_common::EnvSnapshot::capture(), &request, &mut log).expect("run");
     assert_eq!(end, BuildPhaseEnd::Exited(0));
     let output = String::from_utf8_lossy(&log.render()).into_owned();
     assert_eq!(
@@ -611,7 +612,7 @@ fn build_directory_size_does_not_follow_symlinks() {
         build_dir_cap_bytes: 0,
     };
     let end = run_build_phase(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &request,
         &mut BuildLog::default(),
     )
@@ -652,7 +653,7 @@ fn script_grants_cannot_override_state_or_git_protections() {
         network: orbit_exec::ScriptSandboxNetwork::None,
     };
     let args = compile_linux_script_argv(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &spec,
         &[],
         &["/bin/true".into()],
@@ -685,7 +686,7 @@ fn script_grants_cannot_override_state_or_git_protections() {
     };
     assert!(
         compile_linux_script_argv(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &spec,
             &[],
             &["/bin/true".into()]
@@ -727,7 +728,7 @@ fn script_read_grants_cannot_expose_enclosing_state() {
             network: orbit_exec::ScriptSandboxNetwork::None,
         };
         compile_linux_script_argv(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &spec,
             &[],
             &["/bin/true".into()],
@@ -784,7 +785,7 @@ fn script_profile_preserves_masks_with_overlapping_grant() {
     );
     let argv = vec!["/bin/sh".into(), "-c".into(), script];
     let run = run_script_sandboxed(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         ScriptSandboxRequest {
             sandbox: ScriptSandboxSpec {
                 cwd: &cwd,
@@ -899,7 +900,7 @@ fn script_read_root_under_masked_global_root_starts_and_keeps_state_hidden() {
     );
     let argv = vec!["/bin/sh".into(), "-c".into(), script];
     let run = run_script_sandboxed(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         ScriptSandboxRequest {
             sandbox: spec,
             argv: &argv,
@@ -923,7 +924,7 @@ fn script_read_root_under_masked_global_root_starts_and_keeps_state_hidden() {
 
     fn compile_args(spec: &ScriptSandboxSpec<'_>) -> Vec<String> {
         orbit_exec::compile_linux_script_argv(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             spec,
             &[],
             &["/bin/true".into()],
@@ -978,7 +979,7 @@ fn script_inputs_are_read_only_at_in_and_never_expose_masked_state() {
         network: orbit_exec::ScriptSandboxNetwork::None,
     };
     let argv = compile_linux_script_argv(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &spec,
         &[],
         &["/bin/true".into()],
@@ -1001,7 +1002,7 @@ fn script_inputs_are_read_only_at_in_and_never_expose_masked_state() {
         };
         assert!(
             compile_linux_script_argv(
-                &orbit_common::Env::capture(),
+                &orbit_common::EnvSnapshot::capture(),
                 &spec,
                 &[],
                 &["/bin/true".into()]
@@ -1022,7 +1023,7 @@ fn script_inputs_are_read_only_at_in_and_never_expose_masked_state() {
                   && echo writes-refused";
     let argv = vec!["/bin/sh".into(), "-c".into(), script.to_string()];
     let run = run_script_sandboxed(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         ScriptSandboxRequest {
             sandbox: spec,
             argv: &argv,
@@ -1090,7 +1091,7 @@ fn script_network_grants_reach_only_what_they_allow() {
     };
     let compiled = |network| {
         orbit_exec::compile_linux_script_argv(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &ScriptSandboxSpec { network, ..spec },
             &[],
             &["/bin/true".into()],
@@ -1168,7 +1169,7 @@ fn script_network_grants_reach_only_what_they_allow() {
     let argv = vec!["/bin/bash".to_string(), "-c".to_string(), script];
     let run = |network| {
         let run = run_script_sandboxed(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             ScriptSandboxRequest {
                 sandbox: ScriptSandboxSpec { network, ..spec },
                 argv: &argv,

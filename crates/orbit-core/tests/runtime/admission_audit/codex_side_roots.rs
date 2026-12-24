@@ -318,7 +318,7 @@ fn macos_codex_side_roots_from_a_managed_checkout_reach_no_orbit_store() {
             .expect("resolve Codex sandbox")
             .expect("descriptor");
         let sbpl = orbit_exec::compile_macos_sandbox_profile(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &resolved.fs_profile,
             "codex",
         )
@@ -371,7 +371,7 @@ fn macos_reviewer_profile_grants_neither_the_lexical_index_nor_any_orbit_store()
         .expect("resolve reviewer sandbox")
         .expect("descriptor");
     let sbpl = orbit_exec::compile_macos_sandbox_profile(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &resolved.fs_profile,
         "claude",
     )

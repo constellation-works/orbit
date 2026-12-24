@@ -2,7 +2,7 @@
 //! a session without the operator capability is denied and recorded once
 //! before any request is read, and only an admitted session reaches the write.
 
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use orbit_core::app::host::Ports;
 use orbit_core::app::workspace::{
     DashboardRegistration, RegisterRefusal, RegisterReplicaError, ReplicaRegistration,
@@ -15,7 +15,10 @@ use std::path::Path;
 
 use super::host_dashboard::{UnusedProbe, UnusedPullDrains};
 
-fn register_audits(global_root: &Path, env: &Env) -> Vec<orbit_types::telemetry::AuditEvent> {
+fn register_audits(
+    global_root: &Path,
+    env: &EnvSnapshot,
+) -> Vec<orbit_types::telemetry::AuditEvent> {
     let audit_db = orbit_config::resolved_audit_db_path(
         env,
         &orbit_config::ConfigRoots::global_only(global_root),
@@ -50,7 +53,7 @@ fn audit(operator: bool) -> DashboardRegistration {
 fn a_non_operator_is_denied_and_recorded_once_before_any_request_is_read() {
     let temp = tempfile::tempdir().expect("tempdir");
     let global_root = temp.path();
-    let env = Env::default();
+    let env = EnvSnapshot::default();
 
     let Err(err) = admit_register_replica(global_root, &env, audit(false)) else {
         panic!("a non-operator session must be denied");
@@ -81,7 +84,7 @@ fn a_non_operator_is_denied_and_recorded_once_before_any_request_is_read() {
 fn an_operator_is_admitted_without_a_row_and_its_run_records_one_outcome() {
     let temp = tempfile::tempdir().expect("tempdir");
     let global_root = temp.path();
-    let env = Env::default();
+    let env = EnvSnapshot::default();
 
     let admitted = admit_register_replica(global_root, &env, audit(true))
         .expect("an operator session is admitted");

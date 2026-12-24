@@ -31,7 +31,7 @@ pub struct RoutineMachineIdentity {
 #[derive(Clone, Copy)]
 pub struct RoutineStore<'a> {
     /// The snapshot the caller used for registry selection.
-    pub env: &'a orbit_common::Env,
+    pub env: &'a orbit_common::EnvSnapshot,
     /// The database opener supplied by composition.
     pub opener: StoreOpener,
     /// The root holding the host configuration.
@@ -84,7 +84,7 @@ pub(crate) fn host_routine_breakers(
 /// A host with no scheduler store has no rows and nothing to move.
 pub(crate) fn rename_host_routine_source(
     opener: StoreOpener,
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     global_root: &Path,
     old_name: &str,
     new_name: &str,

@@ -16,12 +16,12 @@ pub enum SharedReset {
 }
 
 /// The opaque record key for the GitHub host and credential `request` uses.
-pub fn request_account_key(env: &orbit_common::Env, request: &ExecRequest) -> String {
+pub fn request_account_key(env: &orbit_common::EnvSnapshot, request: &ExecRequest) -> String {
     request::request_account(env, request)
 }
 
 /// The record key a default `gh` call in this process uses.
-pub fn inherited_account_key(env: &orbit_common::Env) -> String {
+pub fn inherited_account_key(env: &orbit_common::EnvSnapshot) -> String {
     let mut request = crate::gh_request::gh_exec_request(Vec::new(), None, 0);
     request.environment_mode = orbit_exec::EnvironmentMode::Inherit;
     request::request_account(env, &request)
@@ -30,7 +30,7 @@ pub fn inherited_account_key(env: &orbit_common::Env) -> String {
 /// Resolve the effective delivery credential that the local quota guard
 /// refused. The original guard key also has to match the host request.
 pub fn bind_core_hold_credential(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     request: &ExecRequest,
     hold: &GithubCoreQuotaHold,
 ) -> Option<GithubCoreQuotaHold> {
@@ -50,7 +50,7 @@ pub fn bind_core_hold_credential(
 /// guarded delivery request was refused. The free probe is never read from the
 /// shared cache, and unknown evidence or a different credential fails closed.
 pub fn core_capacity_restored(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     request: &ExecRequest,
     hold: &GithubCoreQuotaHold,
 ) -> bool {
@@ -79,7 +79,7 @@ pub fn core_capacity_restored(
 /// the program, environment, directory and timeout budget of that read; that
 /// budget also bounds every wait for the record's lock.
 pub fn shared_exhausted_reset(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     request: &ExecRequest,
     resources: &[&str],
 ) -> SharedReset {

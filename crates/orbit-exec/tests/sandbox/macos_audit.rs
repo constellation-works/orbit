@@ -85,7 +85,7 @@ fn keychain_access_diagnostic_grants_antigravity_and_keeps_unknown_providers_den
 #[test]
 fn compiled_profile_honors_an_activity_keychain_deny_for_keychain_backed_providers() {
     if !orbit_exec::macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         "compiled_profile_honors_an_activity_keychain_deny_for_keychain_backed_providers",
     ) {
         return;
@@ -149,7 +149,7 @@ fn compiled_profile_honors_an_activity_keychain_deny_for_keychain_backed_provide
 #[test]
 fn compiled_profile_keeps_unknown_provider_keychain_access_denied() {
     if !orbit_exec::macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         "compiled_profile_keeps_unknown_provider_keychain_access_denied",
     ) {
         return;
@@ -186,7 +186,7 @@ fn compiled_profile_keeps_unknown_provider_keychain_access_denied() {
 #[test]
 fn compiled_codex_profile_reads_public_ca_material_but_not_private_credentials() {
     if !orbit_exec::macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         "compiled_codex_profile_reads_public_ca_material_but_not_private_credentials",
     ) {
         return;
@@ -294,7 +294,7 @@ fn compiled_profile_with_mid_path_glob_rule_is_accepted_by_sandbox_exec() {
     use std::process::Command;
 
     if !orbit_exec::macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         "compiled_profile_with_mid_path_glob_rule_is_accepted_by_sandbox_exec",
     ) {
         return;
@@ -314,9 +314,12 @@ fn compiled_profile_with_mid_path_glob_rule_is_accepted_by_sandbox_exec() {
             "/Users/test/repo/**/*.env".to_string(),
         ],
     };
-    let profile_text =
-        compile_macos_sandbox_profile(&orbit_common::Env::capture(), &resolved, NEUTRAL_PROVIDER)
-            .expect("compile sbpl");
+    let profile_text = compile_macos_sandbox_profile(
+        &orbit_common::EnvSnapshot::capture(),
+        &resolved,
+        NEUTRAL_PROVIDER,
+    )
+    .expect("compile sbpl");
     assert!(
         !profile_text.contains("(?i)"),
         "compiled profile must not contain the unsupported (?i) inline flag: {profile_text}"
@@ -364,7 +367,7 @@ fn compiled_profile_makes_the_cargo_download_caches_writable_but_not_bin_or_the_
     use std::process::Command;
 
     if !orbit_exec::macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         "compiled_profile_makes_the_cargo_download_caches_writable_but_not_bin_or_the_token",
     ) {
         return;
@@ -485,7 +488,7 @@ fn compiled_profile_makes_the_cargo_download_caches_writable_but_not_bin_or_the_
 #[test]
 fn read_boundary_keeps_a_sibling_state_namespace_unreadable_under_sandbox_exec() {
     if !orbit_exec::macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         "read_boundary_keeps_a_sibling_state_namespace_unreadable_under_sandbox_exec",
     ) {
         return;
@@ -504,7 +507,7 @@ fn read_boundary_keeps_a_sibling_state_namespace_unreadable_under_sandbox_exec()
         std::fs::write(plugins.join(name).join("secret"), name).expect("secret");
     }
     let resolved = profile("plugin", &[], &[]);
-    let env = orbit_common::Env::default();
+    let env = orbit_common::EnvSnapshot::default();
     let mut text =
         compile_macos_sandbox_profile(&env, &resolved, NEUTRAL_PROVIDER).expect("compile SBPL");
     orbit_exec::append_macos_read_boundary(
@@ -553,7 +556,7 @@ fn read_boundary_keeps_a_sibling_state_namespace_unreadable_under_sandbox_exec()
 #[test]
 fn subpath_mask_hides_the_tree_from_a_sandboxed_child() {
     if !orbit_exec::macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         "subpath_mask_hides_the_tree_from_a_sandboxed_child",
     ) {
         return;

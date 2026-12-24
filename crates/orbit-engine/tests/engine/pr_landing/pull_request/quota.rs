@@ -48,7 +48,7 @@ fn quota_capacity(fx: &Fixture, reset: u64, core: u64, graphql: u64) {
 /// Exhaust `resources` for this host's credential until `reset`, as an
 /// independent consumer's rate-limited answer would.
 fn exhaust(store: &GithubQuotaStore, resources: &[&str], now: u64, reset: u64) {
-    let account = github_quota::inherited_account_key(&orbit_common::Env::capture());
+    let account = github_quota::inherited_account_key(&orbit_common::EnvSnapshot::capture());
     for resource in resources {
         store.record_throttle(
             &GithubQuotaPolicy::default(),
@@ -408,7 +408,7 @@ fn an_accepted_merge_is_confirmed_at_the_delivery_reserve_through_the_rest_rollu
                     );
                     assert_eq!(steps(&host), landed_steps());
                     let account =
-                        github_quota::inherited_account_key(&orbit_common::Env::capture());
+                        github_quota::inherited_account_key(&orbit_common::EnvSnapshot::capture());
                     let core = store
                         .status(&GithubQuotaPolicy::default(), &account, now)
                         .resources

@@ -99,7 +99,10 @@ pub(super) fn runtime_read_filters() -> Vec<String> {
 
 /// The SBPL profile for an offline phase. `spec.network` is not rendered:
 /// `command` refuses a networked phase before compiling.
-pub fn compile_macos_build_profile(env: &orbit_common::Env, spec: &BuildSandboxSpec<'_>) -> String {
+pub fn compile_macos_build_profile(
+    env: &orbit_common::EnvSnapshot,
+    spec: &BuildSandboxSpec<'_>,
+) -> String {
     let mut profile = deny_default_preamble();
     let mut readable = runtime_read_filters();
     readable.extend(spec.readable.iter().map(|path| subpath(path)));
@@ -123,7 +126,7 @@ pub fn compile_macos_build_profile(env: &orbit_common::Env, spec: &BuildSandboxS
 /// only, so they also name the one operation the preamble allows by name for
 /// every path, `file-read-metadata`.
 pub(super) fn push_credential_denies(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     profile: &mut String,
     home: Option<&std::ffi::OsStr>,
 ) {
@@ -173,7 +176,7 @@ pub(super) fn probe(fetch: bool) -> Result<super::BuildSandboxProbe, String> {
 /// confined process before `sandbox-exec` reads it.
 #[cfg(target_os = "macos")]
 pub(super) fn command(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     request: &super::BuildPhaseRequest<'_>,
 ) -> Result<std::process::Command, orbit_common::OrbitError> {
     use orbit_common::OrbitError;

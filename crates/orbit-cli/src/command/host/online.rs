@@ -6,7 +6,7 @@ use super::target::HostShowArgs;
 use crate::command::CommandOut;
 
 pub(super) fn execute(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     args: HostShowArgs,
     global_root: &Path,
 ) -> CommandOut {

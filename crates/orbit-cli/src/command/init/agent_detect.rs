@@ -6,7 +6,7 @@
 //! `orbit_config::ConfigSeed`, and config loading itself never probes the
 //! host.
 
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_common::fs::path::find_in_path;
 
 /// Snapshot of which agent CLIs are available. Orbit executes agent activities
@@ -35,7 +35,7 @@ pub struct DetectedAgents {
 }
 
 /// Returns true when an executable named `name` is found on `PATH`.
-fn binary_on_path(name: &str, env: &Env) -> bool {
+fn binary_on_path(name: &str, env: &EnvSnapshot) -> bool {
     let Some(path) = env.path() else {
         return false;
     };
@@ -53,7 +53,7 @@ fn binary_on_path(name: &str, env: &Env) -> bool {
 }
 
 /// Probe the host `PATH` and return a [`DetectedAgents`] snapshot.
-pub fn detect(env: &Env) -> DetectedAgents {
+pub fn detect(env: &EnvSnapshot) -> DetectedAgents {
     DetectedAgents {
         claude_cli: binary_on_path("claude", env),
         codex_cli: binary_on_path("codex", env),

@@ -1,4 +1,4 @@
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_common::OrbitError;
 use orbit_core::Core;
 use orbit_core::app::doctor::{
@@ -29,7 +29,7 @@ impl DoctorCommand {
     /// reported alongside.
     pub(crate) fn degraded_report(
         &self,
-        env: &Env,
+        env: &EnvSnapshot,
         root_override: Option<&std::path::Path>,
         bootstrap: &OrbitError,
     ) -> Option<CommandOut> {
@@ -86,7 +86,7 @@ impl DoctorCommand {
     }
 
     /// The bare `orbit doctor` body: optional repairs, then the workspace report.
-    pub(super) fn workspace_checks(self, core: &Core, env: &Env) -> CommandOut {
+    pub(super) fn workspace_checks(self, core: &Core, env: &EnvSnapshot) -> CommandOut {
         let flags = &self.repairs;
         let repairs = Repairs {
             missing_pr_refs: flags.fix_missing_pr_refs,

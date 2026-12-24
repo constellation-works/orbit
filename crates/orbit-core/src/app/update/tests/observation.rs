@@ -1,4 +1,4 @@
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_common::fs::generation::{Access, GenerationGuard, Participant, ParticipantRole};
 use std::fs;
 use std::time::Duration;
@@ -22,7 +22,7 @@ fn inventory_keeps_later_authority_when_earlier_root_changes() {
     fs::create_dir(&first).expect("first root");
     fs::create_dir(&later).expect("later root");
     std::os::unix::fs::symlink(&later, &alias).expect("alias");
-    let env = Env::from_vars([
+    let env = EnvSnapshot::from_vars([
         ("HOME", root.as_os_str()),
         ("USERPROFILE", root.as_os_str()),
     ]);
@@ -99,7 +99,7 @@ fn inventory_keeps_global_participant_when_alias_retargets() {
     fs::create_dir(&empty).expect("empty root");
     std::os::unix::fs::symlink(&global, &alias).expect("alias");
     std::os::unix::fs::symlink(&empty, &replacement).expect("replacement alias");
-    let env = Env::from_vars([
+    let env = EnvSnapshot::from_vars([
         ("HOME", temp.path().as_os_str()),
         ("USERPROFILE", temp.path().as_os_str()),
     ]);

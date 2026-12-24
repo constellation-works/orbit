@@ -1,5 +1,5 @@
 use chrono::{DateTime, Utc};
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use orbit_engine::{CheckState, classify_rollup_context};
 use orbit_exec::ExecRequest;
 use orbit_tools::{github_cli, github_quota};
@@ -84,7 +84,7 @@ impl ReviewDeliveryCache {
 
     pub(super) fn read(
         &self,
-        env: &Env,
+        env: &EnvSnapshot,
         repo: &Path,
         number: u64,
         deadline: Instant,
@@ -151,7 +151,7 @@ impl ReviewDeliveryCache {
 }
 
 fn read_delivery(
-    env: &Env,
+    env: &EnvSnapshot,
     repo: &Path,
     number: u64,
     deadline: Instant,
@@ -314,7 +314,7 @@ fn checks_green(checks: &[Value], required: &BTreeSet<String>) -> bool {
 }
 
 pub(super) fn read_base_branch_checks(
-    env: &Env,
+    env: &EnvSnapshot,
     repo: &Path,
     branch: &str,
     deadline: Instant,
@@ -386,7 +386,7 @@ fn head_push_time(newest: &Value, branch: &str, head: &str) -> Option<DateTime<U
 }
 
 fn query(
-    env: &Env,
+    env: &EnvSnapshot,
     repo: &Path,
     deadline: Instant,
     mut request: ExecRequest,

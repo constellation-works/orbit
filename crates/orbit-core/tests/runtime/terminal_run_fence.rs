@@ -15,7 +15,7 @@
 mod local_git;
 
 use chrono::Utc;
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_core::app::task::{self, OperatorRequeueDisposition, TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::{JobRuns, Run};
 use orbit_core::test_support::{EngineHost, with_runtime_env};
@@ -57,7 +57,7 @@ struct FenceFixture {
     remote: PathBuf,
     gh_calls: PathBuf,
     task_id: String,
-    env: Env,
+    env: EnvSnapshot,
 }
 
 impl FenceFixture {
@@ -172,7 +172,7 @@ model = "fixture-model"
 
         install_fixture_job(&jobs_dir.join(format!("{JOB_NAME}.yaml")));
 
-        let mut env_entries: Vec<(String, String)> = Env::capture()
+        let mut env_entries: Vec<(String, String)> = EnvSnapshot::capture()
             .utf8_vars()
             .filter(|(k, _)| *k != "PATH")
             .map(|(k, v)| (k.to_string(), v.to_string()))
@@ -188,7 +188,7 @@ model = "fixture-model"
                 .to_string_lossy()
                 .into_owned(),
         ));
-        let env = Env::from_vars(env_entries);
+        let env = EnvSnapshot::from_vars(env_entries);
 
         let runtime = with_runtime_env(
             orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap(),
@@ -745,7 +745,7 @@ fn terminal_run_fences_direct_task_vcs_and_tool_mutations() {
 
         // Live control: a child `orbit tool run` process inheriting the
         // managed run's environment succeeds while the run is Running.
-        let managed_env = Env::from_vars(
+        let managed_env = EnvSnapshot::from_vars(
             fx.env
                 .utf8_vars()
                 .map(|(k, v)| (k.to_string(), v.to_string()))

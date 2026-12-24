@@ -1,6 +1,6 @@
 //! Each standalone runtime fixture acts as its own entry point.
 
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use std::path::Path;
 
 use super::Opening;
@@ -10,8 +10,13 @@ use crate::runtime::plugin::report_audit_row;
 use crate::runtime::{Base, OrbitRuntimeRoots, Run, StateAccess, Stored, WorkspaceRuntimeBinding};
 
 pub fn from_roots(global_root: &Path, workspace_root: &Path) -> Result<Run, OrbitError> {
-    super::from_resolved_roots(&Env::capture(), global_root, workspace_root, workspace_root)
-        .map(|run| run.map_host(|host| host.with_fixture_confinement(false)))
+    super::from_resolved_roots(
+        &EnvSnapshot::capture(),
+        global_root,
+        workspace_root,
+        workspace_root,
+    )
+    .map(|run| run.map_host(|host| host.with_fixture_confinement(false)))
 }
 
 pub fn from_roots_with_binding(
@@ -24,7 +29,7 @@ pub fn from_roots_with_binding(
         shared_root: workspace_root.into(),
         local_root: workspace_root.into(),
     };
-    Opening::bound(&Env::capture(), &roots, binding, None)?.into_run()
+    Opening::bound(&EnvSnapshot::capture(), &roots, binding, None)?.into_run()
 }
 
 pub fn in_memory() -> Result<Run, OrbitError> {
@@ -47,7 +52,7 @@ pub fn in_memory() -> Result<Run, OrbitError> {
         shared_root: workspace_root.clone(),
         local_root: workspace_root,
     };
-    let env = Env::capture();
+    let env = EnvSnapshot::capture();
     let config = prepare_resolved_config(&env, &roots.global_root, &roots.shared_root)?;
     let paths = Stored::workspace_paths(&roots, Some(&binding), false)?;
     let base = Base::open(

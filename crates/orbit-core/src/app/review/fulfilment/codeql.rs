@@ -3,7 +3,7 @@
 //! run the script there confined by Bubblewrap, and judge its SARIF.
 
 #[cfg(target_os = "linux")]
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_common::OrbitError;
 use orbit_common::fs::git::{GIT_CHECKOUT_TIMEOUT, GIT_LOCAL_TIMEOUT, GIT_REMOTE_TIMEOUT};
 use orbit_common::fs::physical::refuse_unnameable_root;
@@ -62,12 +62,12 @@ const MAX_SARIF_TEXT_BYTES: usize = 512;
 struct EvidenceCodeqlSandbox {
     checkout: PathBuf,
     profile: ResolvedFsProfile,
-    env: Env,
+    env: EnvSnapshot,
 }
 
 #[cfg(target_os = "linux")]
 impl EvidenceCodeqlSandbox {
-    fn new(checkout: &Path, env: &Env) -> Self {
+    fn new(checkout: &Path, env: &EnvSnapshot) -> Self {
         let checkout = checkout.to_path_buf();
         let mut modify = vec![checkout.display().to_string()];
         for cargo_home in cargo_home_candidates(env) {
@@ -399,7 +399,7 @@ pub(super) fn run_codeql(
 }
 
 #[cfg(target_os = "linux")]
-fn cargo_home_candidates(env: &Env) -> Vec<PathBuf> {
+fn cargo_home_candidates(env: &EnvSnapshot) -> Vec<PathBuf> {
     let mut candidates = Vec::new();
     if let Some(home) = env.cargo_home().filter(|home| !home.is_empty()) {
         candidates.push(PathBuf::from(home));

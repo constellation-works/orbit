@@ -7,7 +7,7 @@ use crate::output::common::timestamp::short_utc;
 pub(super) fn report_refused_clock_tick(
     root: &std::path::Path,
     error: &orbit_common::OrbitError,
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
 ) {
     let recorded = orbit_common::fs::generation::process_generation(env).and_then(|digest| {
         orbit_common::fs::generation::record_clock_upgrade_refusal(

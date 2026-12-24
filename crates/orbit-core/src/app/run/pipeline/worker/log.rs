@@ -462,7 +462,7 @@ pub(crate) fn configure_pipeline_worker_stdio(
     command: &mut Command,
     logs_dir: &Path,
     run_id: &str,
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
 ) -> Result<PipelineWorkerLog, OrbitError> {
     #[cfg(unix)]
     let PipelineWorkerLogDirectory {

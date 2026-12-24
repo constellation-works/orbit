@@ -42,7 +42,7 @@ pub struct RoutineListArgs {
 impl RoutineListArgs {
     pub fn execute_without_runtime(
         self,
-        env: &orbit_common::Env,
+        env: &orbit_common::EnvSnapshot,
         global_root: &Path,
         workspace_selector: Option<&str>,
     ) -> CommandOut {

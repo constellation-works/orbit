@@ -81,7 +81,7 @@ impl From<String> for FallbackGap {
 /// the bytes differ, and so does the excerpt shape. A cache hit charges no
 /// job-log admission, since no job-log request is made.
 fn fallback_job_log(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     requests: &RunLogRequests,
     bounds: LogReadBounds,
     job: &FallbackJob,
@@ -131,7 +131,7 @@ fn fallback_job_log(
 /// Read per-job logs until one yields text, keeping the empty run-scoped read
 /// as the result when none does.
 pub(super) fn recover_from_job_logs(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     requests: &RunLogRequests,
     bounds: LogReadBounds,
     empty: StreamedLog,
@@ -253,7 +253,7 @@ pub(super) fn recover_from_job_logs(
 /// already holds an equivalent, freshly projected payload — identity is still
 /// verified against it exactly as it would be against a freshly fetched one.
 fn fallback_jobs(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     requests: &RunLogRequests,
     cached_run_view: Option<&Value>,
     guard: &dyn Fn(&ExecRequest) -> Result<ExecRequest, OrbitError>,
@@ -367,7 +367,7 @@ fn lists_job(view: &Value, job: &str) -> bool {
 /// Only a provider throttle or a quota refusal is reported as such; every other
 /// failure, identity or scope mismatch refuses with the run-view reason.
 fn earlier_attempt_job(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     requests: &RunLogRequests,
     job: &str,
     guard: &dyn Fn(&ExecRequest) -> Result<ExecRequest, OrbitError>,

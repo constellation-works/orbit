@@ -30,11 +30,13 @@ fn reviewed_merge_reports_only_the_unsent_handshake_when_requested() {
             );
             fs::write(&failure, diagnostic).unwrap();
             let response =
-                run_private_operation(&orbit_common::Env::capture(), "pr.merge", &input).unwrap();
+                run_private_operation(&orbit_common::EnvSnapshot::capture(), "pr.merge", &input)
+                    .unwrap();
             assert_eq!(response["merge_not_sent"], diagnostic);
             input["report_merge_not_sent"] = json!(false);
             assert!(
-                run_private_operation(&orbit_common::Env::capture(), "pr.merge", &input).is_err()
+                run_private_operation(&orbit_common::EnvSnapshot::capture(), "pr.merge", &input)
+                    .is_err()
             );
             input["report_merge_not_sent"] = json!(true);
             for message in [
@@ -51,8 +53,12 @@ fn reviewed_merge_reports_only_the_unsent_handshake_when_requested() {
             ] {
                 fs::write(&failure, message).unwrap();
                 assert!(
-                    run_private_operation(&orbit_common::Env::capture(), "pr.merge", &input)
-                        .is_err(),
+                    run_private_operation(
+                        &orbit_common::EnvSnapshot::capture(),
+                        "pr.merge",
+                        &input
+                    )
+                    .is_err(),
                     "{message}"
                 );
             }
@@ -99,7 +105,7 @@ fn pr_status_retries_the_landed_run_graphql_failure_and_stops_on_permanent_error
             let input = json!({"pr": "123", "workspace_path": fixture});
 
             let recovered =
-                run_private_operation(&orbit_common::Env::capture(), "pr.status", &input)
+                run_private_operation(&orbit_common::EnvSnapshot::capture(), "pr.status", &input)
                     .expect("PR status should recover after the transient GraphQL error");
             assert_eq!(
                 recovered,
@@ -121,9 +127,12 @@ fn pr_status_retries_the_landed_run_graphql_failure_and_stops_on_permanent_error
             ] {
                 fs::write(&count_file, "0").expect("reset call count");
                 fs::write(&failure_file, message).expect("write permanent failure");
-                let error =
-                    run_private_operation(&orbit_common::Env::capture(), "pr.status", &input)
-                        .expect_err("permanent lookup failures must not be retried");
+                let error = run_private_operation(
+                    &orbit_common::EnvSnapshot::capture(),
+                    "pr.status",
+                    &input,
+                )
+                .expect_err("permanent lookup failures must not be retried");
                 assert!(error.to_string().contains(message), "{label}: {error}");
                 assert_eq!(
                     read_count(&count_file),
@@ -173,11 +182,12 @@ fn required_checks_retries_unprefixed_graphql_failure_and_keeps_deadline_failure
             );
             let input = json!({"pr": "123", "workspace_path": fixture});
 
-            let recovered =
-                run_private_operation(&orbit_common::Env::capture(), "pr.required_checks", &input)
-                    .expect(
-                        "required-check observation recovers after the unprefixed provider error",
-                    );
+            let recovered = run_private_operation(
+                &orbit_common::EnvSnapshot::capture(),
+                "pr.required_checks",
+                &input,
+            )
+            .expect("required-check observation recovers after the unprefixed provider error");
             assert_eq!(recovered, json!({"pull_request":{"headRefOid":"abc123"}}));
             assert_eq!(
                 read_count(&count_file),
@@ -200,7 +210,7 @@ fn required_checks_retries_unprefixed_graphql_failure_and_keeps_deadline_failure
             .expect("current milliseconds fit in u64");
             let deadline_ms = now_ms + 30_000;
             let error = run_private_operation(
-                &orbit_common::Env::capture(),
+                &orbit_common::EnvSnapshot::capture(),
                 "pr.required_checks",
                 &json!({"pr": "123", "workspace_path": fixture, "deadline_ms": deadline_ms}),
             )
@@ -219,9 +229,12 @@ fn required_checks_retries_unprefixed_graphql_failure_and_keeps_deadline_failure
             );
 
             fs::write(&count_file, "0").expect("reset call count");
-            let exhausted =
-                run_private_operation(&orbit_common::Env::capture(), "pr.required_checks", &input)
-                    .expect_err("an exhausted observation cannot provide check evidence");
+            let exhausted = run_private_operation(
+                &orbit_common::EnvSnapshot::capture(),
+                "pr.required_checks",
+                &input,
+            )
+            .expect_err("an exhausted observation cannot provide check evidence");
             assert_eq!(
                 exhausted
                     .private_vcs_failure()
@@ -238,9 +251,12 @@ fn required_checks_retries_unprefixed_graphql_failure_and_keeps_deadline_failure
             fs::write(&count_file, "0").expect("reset call count");
             fs::write(&failure_file, "HTTP 401: Bad credentials\n")
                 .expect("write a permanent authentication failure");
-            let permanent =
-                run_private_operation(&orbit_common::Env::capture(), "pr.required_checks", &input)
-                    .expect_err("permanent authentication failures do not provide check evidence");
+            let permanent = run_private_operation(
+                &orbit_common::EnvSnapshot::capture(),
+                "pr.required_checks",
+                &input,
+            )
+            .expect_err("permanent authentication failures do not provide check evidence");
             assert_eq!(
                 permanent
                     .private_vcs_failure()
@@ -252,7 +268,7 @@ fn required_checks_retries_unprefixed_graphql_failure_and_keeps_deadline_failure
 
             fs::write(&count_file, "0").expect("reset call count");
             let invalid = run_private_operation(
-                &orbit_common::Env::capture(),
+                &orbit_common::EnvSnapshot::capture(),
                 "pr.required_checks",
                 &json!({"pr": "not-a-pr", "workspace_path": fixture}),
             )
@@ -380,7 +396,11 @@ fn pr_status_reads_the_rollup_apart_from_the_pr_view_document() {
                 value
             };
             let read = |deadline: bool| {
-                run_private_operation(&orbit_common::Env::capture(), "pr.status", &input(deadline))
+                run_private_operation(
+                    &orbit_common::EnvSnapshot::capture(),
+                    "pr.status",
+                    &input(deadline),
+                )
             };
             let write_json = |path: &std::path::Path, value: serde_json::Value| {
                 fs::write(path, value.to_string()).expect("write fixture json");
@@ -710,7 +730,7 @@ fn required_checks_include_policy_reads_classic_protection_and_encoded_branch_ru
             )
             .unwrap();
             let got = run_private_operation(
-                &orbit_common::Env::capture(),
+                &orbit_common::EnvSnapshot::capture(),
                 "pr.required_checks",
                 &json!({
                     "pr": "123",
@@ -754,7 +774,7 @@ fn required_checks_include_policy_reads_classic_protection_and_encoded_branch_ru
             )
             .unwrap();
             let deleted = run_private_operation(
-                &orbit_common::Env::capture(),
+                &orbit_common::EnvSnapshot::capture(),
                 "pr.required_checks",
                 &json!({"pr": "123", "workspace_path": fixture, "include_policy": true}),
             )

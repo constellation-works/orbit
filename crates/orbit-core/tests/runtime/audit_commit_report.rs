@@ -159,7 +159,7 @@ fn committed_task_add_stays_success_when_its_audit_insert_fails() {
         )
         .expect("install update audit failure trigger");
     let scoped = orbit_common::test_env::scoped([("ORBIT_TASK_ID", Some(normal_id))]);
-    let env = orbit_common::Env::capture();
+    let env = orbit_common::EnvSnapshot::capture();
     let updated =
         orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context_and_env(
             &runtime,
@@ -272,25 +272,28 @@ fn read_only_call_makes_no_reservation() {
         "XDG_RUNTIME_DIR",
         "DBUS_SESSION_BUS_ADDRESS",
     ];
-    let mut vars: Vec<(std::ffi::OsString, std::ffi::OsString)> = orbit_common::Env::capture()
-        .vars()
-        .filter(|(name, _)| {
-            !matches!(
-                name.to_str(),
-                Some(name)
-                    if name.eq_ignore_ascii_case("PATH") || HOST_GH_ENV.contains(&name)
-            )
-        })
-        .map(|(name, value)| (name.to_os_string(), value.to_os_string()))
-        .collect();
+    let mut vars: Vec<(std::ffi::OsString, std::ffi::OsString)> =
+        orbit_common::EnvSnapshot::capture()
+            .vars()
+            .filter(|(name, _)| {
+                !matches!(
+                    name.to_str(),
+                    Some(name)
+                        if name.eq_ignore_ascii_case("PATH") || HOST_GH_ENV.contains(&name)
+                )
+            })
+            .map(|(name, value)| (name.to_os_string(), value.to_os_string()))
+            .collect();
     vars.push(("PATH".into(), bin.as_os_str().to_os_string()));
     vars.push((
         "XDG_CONFIG_HOME".into(),
         xdg_config.as_os_str().to_os_string(),
     ));
     vars.push(("GH_CONFIG_DIR".into(), gh_config.as_os_str().to_os_string()));
-    let runtime =
-        orbit_core::test_support::with_runtime_env(runtime, orbit_common::Env::from_vars(vars));
+    let runtime = orbit_core::test_support::with_runtime_env(
+        runtime,
+        orbit_common::EnvSnapshot::from_vars(vars),
+    );
 
     orbit_core::adapter::command::execute_tool_command(
         &runtime,
@@ -335,7 +338,7 @@ fn read_only_call_makes_no_reservation() {
         |effect: GlobalCallEffect,
          dispatch: fn(Value) -> Result<Value, orbit_common::OrbitError>| {
             orbit_core::adapter::command::execute_global_in_process_tool_dispatch(
-                &orbit_common::Env::capture(),
+                &orbit_common::EnvSnapshot::capture(),
                 GlobalToolCall {
                     opener: orbit_core::composition::store_opener(),
                     global_root: &global_root,
@@ -396,7 +399,7 @@ fn doctor_counts_only_reservations_of_calls_that_may_change_something() {
             .expect("the doctor reports audit reservations")
             .run(
                 &runtime,
-                &orbit_common::Env::capture(),
+                &orbit_common::EnvSnapshot::capture(),
                 false,
                 &crate::attention_host_health::NoHost,
             )
@@ -803,7 +806,7 @@ pub(super) fn mark_reservations_ended(database: &Path) {
             "UPDATE audit_reservations SET pid = ?1, pid_start_time = NULL, host = ?2",
             rusqlite::params![
                 pid,
-                orbit_common::Env::capture()
+                orbit_common::EnvSnapshot::capture()
                     .hostname()
                     .and_then(std::ffi::OsStr::to_str)
             ],
@@ -835,7 +838,7 @@ pub(super) fn test_runtime() -> (TempDir, Run, PathBuf, PathBuf) {
     let runtime = orbit_core::composition::from_roots(&global_root, &workspace_root)
         .expect("build test runtime");
     let database = orbit_config::resolved_audit_db_path(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &orbit_config::ConfigRoots::new(&global_root, &workspace_root),
     )
     .expect("audit database path");

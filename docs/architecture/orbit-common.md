@@ -14,7 +14,7 @@ created_date: 2026-11-08
 
 ## Main modules and types
 
-`error` (`OrbitError`), `fs`, `process` (`process::OwnedChild`, `process::supervisor`), `security`, `storage`, `protocol`, `observability`, `env` (`Env`, the one capture of the process environment), `env_vars` (fixed process environment names and their reference entries), `text`, `governance`, `migration`, `model`, `model_defaults`. See ``crates/orbit-common/src/lib.rs``.
+`error` (`OrbitError`), `fs`, `process` (`process::OwnedChild`, `process::supervisor`), `security`, `storage`, `protocol`, `observability`, `env` (`EnvSnapshot`, the one capture of the process environment), `env_vars` (fixed process environment names and their reference entries), `text`, `governance`, `migration`, `model`, `model_defaults`. See ``crates/orbit-common/src/lib.rs``.
 
 ## Dependencies
 
@@ -31,8 +31,8 @@ Design intent: [docs/design/orbit-core/](../../docs/design/orbit-core/) — this
 
 ## Ownership by module
 
-- `env`: `Env`, the immutable snapshot each binary's `main` takes once with `Env::capture()` and passes to composition. The snapshot supplies run-time names and the full list for child environments. Common path, authorization, logging and child-process helpers receive it from their callers. `env` also counts the live scoped test environments: `test_env` guards update the count and `security` redaction reads it.
-- `env_vars`: Names and reference entries for the fixed environment variables Orbit reads, with typed accessors on `Env`. Test hooks are available in tests and `test-support` builds. Debug CLI builds also expose the durability, image digest and JSONL fixture hooks.
+- `env`: `EnvSnapshot`, the immutable snapshot each binary's `main` takes once with `EnvSnapshot::capture()` and passes to composition. The snapshot supplies run-time names and the full list for child environments. Common path, authorization, logging and child-process helpers receive it from their callers. `env` also counts the live scoped test environments: `test_env` guards update the count and `security` redaction reads it.
+- `env_vars`: Names and reference entries for the fixed environment variables Orbit reads, with typed accessors on `EnvSnapshot`. Test hooks are available in tests and `test-support` builds. Debug CLI builds also expose the durability, image digest and JSONL fixture hooks.
 - `error`: Workspace surface error type (`OrbitError`), structured refusal payloads, and error classification helpers, including the lock-timeout evidence and read-only/access I/O classifiers that `fs` re-exports; imports `governance` and `orbit-types`.
 - `fs`: Shared filesystem, locking, path-safety, atomic I/O, Git, glob, and selector primitives; `fs::path` also owns global-root path identities shared by runtime storage and sandbox boundaries; `fs::descriptor` tells a failure caused by running out of file descriptors from any other, for surfaces that word it plainly; `fs::lock_wait` times lock waits and holder record writes per thread and tells a wait when its requester has left (`while_wanted`); `fs::file_lock` and `fs::io` re-export the lock-timeout evidence and access classifiers that `error` owns; imports `env`, `env_vars`, `error`, `process`, and `orbit-types`.
 - `governance`: Shared operation registries, capability authorization, tool schemas, and governance specs; imports `env`, `env_vars`, `error`, `protocol`, and `orbit-types`.

@@ -522,7 +522,8 @@ pub(crate) fn source_repair_request(
     session: &ToolSessionContext,
     input: &Value,
 ) -> Result<Value, OrbitError> {
-    if agent_context_declared(&orbit_common::Env::capture()) || rt.base().role().is_worker() {
+    if agent_context_declared(&orbit_common::EnvSnapshot::capture()) || rt.base().role().is_worker()
+    {
         return Err(OrbitError::CapabilityDenied(
             "source repair requires an operator on the owning host".into(),
         ));

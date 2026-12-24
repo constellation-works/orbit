@@ -94,7 +94,7 @@ Edge rules the guard enforces beyond the table:
   order and declared app-to-app names in [`docs/architecture/orbit-core.md`](docs/architecture/orbit-core.md#app-order)
   via `scripts/architecture/app_order.py`.
 - **Single environment capture and composition-only store opens.** `clippy.toml` disallows
-  `std::env` readers outside `Env::capture` and `Store::open` outside composition;
+  `std::env` readers outside `EnvSnapshot::capture` and `Store::open` outside composition;
   [`scripts/architecture/check-architecture-ratchet.py`](scripts/architecture/check-architecture-ratchet.py)
   unconditionally bans global environment accessors. The `Role` worker field and the
   underlying `OwnerRoute` stay private to `orbit-runtime` by Rust visibility; the engine host

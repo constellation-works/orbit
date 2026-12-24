@@ -28,7 +28,7 @@ use crate::credential_paths::{CredentialReadDeny, credential_read_denies};
 /// Mandatory locations to mask, resolved from this process's `HOME`,
 /// `CARGO_HOME`, `XDG_CONFIG_HOME`, UID and `XDG_RUNTIME_DIR`. Empty off Linux, where a plan is
 /// only ever compiled for tests and never handed to Bubblewrap.
-pub(super) fn host_credential_denies(env: &orbit_common::Env) -> Vec<CredentialReadDeny> {
+pub(super) fn host_credential_denies(env: &orbit_common::EnvSnapshot) -> Vec<CredentialReadDeny> {
     if !cfg!(target_os = "linux") {
         return Vec::new();
     }

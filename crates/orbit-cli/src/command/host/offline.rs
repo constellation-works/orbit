@@ -19,7 +19,7 @@ pub struct HostOfflineArgs {
 }
 
 pub(super) fn execute(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     args: HostOfflineArgs,
     global_root: &Path,
 ) -> CommandOut {

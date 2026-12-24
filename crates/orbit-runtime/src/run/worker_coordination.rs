@@ -21,7 +21,7 @@ type TestWait = fn(std::time::Duration);
 
 impl crate::Run {
     pub fn current_worker_invocation(
-        env: &orbit_common::Env,
+        env: &orbit_common::EnvSnapshot,
         global_root: &std::path::Path,
     ) -> Result<Option<WorkerInvocation>, OrbitError> {
         restore_process_binding(env, global_root)
@@ -111,7 +111,7 @@ pub fn pipeline_poll_wait_override() -> Option<TestWait> {
 /// A required child can start before the parent has recorded its PID. Wait
 /// briefly for that record; never use environment payload as a substitute.
 pub(crate) fn restore_process_binding(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     global_root: &std::path::Path,
 ) -> Result<Option<Arc<WorkerInvocation>>, OrbitError> {
     let required = env.orbit_worker_context_required().is_some();

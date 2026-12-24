@@ -795,7 +795,7 @@ fn routine_pause_and_resume_warn_when_their_audit_row_cannot_be_written() {
     let fixture = Fixture::initialized();
     let root_arg = fixture.root.to_string_lossy().into_owned();
     let database = orbit_config::resolved_audit_db_path(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &orbit_config::ConfigRoots::global_only(&fixture.root),
     )
     .expect("audit database path");

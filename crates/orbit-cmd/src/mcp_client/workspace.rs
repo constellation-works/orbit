@@ -1,4 +1,4 @@
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_common::OrbitError;
 use orbit_common::fs::path::home_dir;
 use orbit_registry::workspace_registry;
@@ -24,7 +24,7 @@ pub struct WorkspaceLayout {
 pub fn resolve_workspace_layout(
     root_override: Option<&Path>,
     global_orbit_dir: Option<&Path>,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<WorkspaceLayout, OrbitError> {
     let cwd = env::current_dir().map_err(|err| OrbitError::Io(err.to_string()))?;
     resolve_workspace_layout_for_cwd(&cwd, root_override, global_orbit_dir, env)
@@ -41,7 +41,7 @@ fn resolve_workspace_layout_for_cwd(
     cwd: &Path,
     root_override: Option<&Path>,
     global_orbit_dir: Option<&Path>,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<WorkspaceLayout, OrbitError> {
     let explicit_root = explicit_orbit_root(cwd, root_override, env)?;
     let explicit_root = explicit_root.as_deref();
@@ -76,7 +76,7 @@ fn resolve_workspace_layout_for_cwd(
 fn explicit_orbit_root(
     cwd: &Path,
     root_override: Option<&Path>,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<Option<PathBuf>, OrbitError> {
     let env_root = env.orbit_root().and_then(OsStr::to_str);
     let raw = root_override
@@ -97,7 +97,7 @@ fn explicit_orbit_root(
 /// out of the machine-global catalog behind the operator's back. A repo-local
 /// `.orbit` passed as `--root` holds no catalog of its own, so the machine's
 /// global root answers for it.
-fn registry_root(env: &Env, explicit_root: Option<&Path>) -> Option<PathBuf> {
+fn registry_root(env: &EnvSnapshot, explicit_root: Option<&Path>) -> Option<PathBuf> {
     if let Some(root) = explicit_root.filter(|root| has_registry(root)) {
         return Some(root.to_path_buf());
     }
@@ -230,7 +230,7 @@ fn unregistered_checkout_paths(
     cwd: &Path,
     root_override: Option<&Path>,
     global_orbit_dir: Option<&Path>,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<(PathBuf, PathBuf), OrbitError> {
     let Some(root) = root_override else {
         return walk_up_checkout_paths(cwd, global_orbit_dir, env);
@@ -252,7 +252,7 @@ fn unregistered_checkout_paths(
 fn walk_up_checkout_paths(
     cwd: &Path,
     global_orbit_dir: Option<&Path>,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<(PathBuf, PathBuf), OrbitError> {
     if cwd.file_name().is_some_and(|name| name == ".orbit")
         && cwd.is_dir()
@@ -295,7 +295,11 @@ fn walk_up_checkout_paths(
 /// An unregistered checkout is not an error here: the generated server simply
 /// stays unbound, exactly as it was before a binding existed, and every
 /// workspace-scoped call supplies its own selector.
-fn registered_workspace_id(env: &Env, global_root: &Path, repo_root: &Path) -> Option<String> {
+fn registered_workspace_id(
+    env: &EnvSnapshot,
+    global_root: &Path,
+    repo_root: &Path,
+) -> Option<String> {
     let selector = repo_root.to_str()?;
     RegisteredRuntimeFactory::resolve_workspace_selector(env, global_root, selector)
         .ok()

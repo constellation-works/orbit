@@ -9,7 +9,7 @@ pub(super) use orchestration::{finish_tool_response, sanitize_tool_input};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum ArtifactRedactionKind {
-    Env,
+    EnvSnapshot,
     Pattern,
     HomeDir,
 }

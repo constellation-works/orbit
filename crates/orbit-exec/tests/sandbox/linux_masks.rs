@@ -74,7 +74,7 @@ fn mask_refuses_a_tree_the_plan_aliases_elsewhere() {
     };
 
     let error = compile_linux_bwrap_argv_with_authority(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &resolved,
         &LinuxBwrapCommand {
             program: "/bin/true",
@@ -198,7 +198,7 @@ fn compile_masked(
         files: files.iter().map(|path| root.join(path)).collect(),
     };
     compile_linux_bwrap_argv_with_authority(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &profile(vec![format!("{}/**", workspace.display())]),
         &LinuxBwrapCommand {
             program: "/bin/true",

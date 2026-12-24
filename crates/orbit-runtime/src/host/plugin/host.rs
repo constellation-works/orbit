@@ -272,7 +272,7 @@ pub(crate) fn validate_plugin_contributions(
 /// Register every enabled installed plugin, plus one diagnostic per plugin
 /// the workspace pins that this host cannot serve.
 pub fn load_host_plugins(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     global_root: &Path,
     orbit_dir: &Path,
     store: &Store,
@@ -295,7 +295,7 @@ pub fn load_host_plugins(
 /// contributes nothing, and reports [`PluginDisabledLayer::Workspace`]. A
 /// toggle never enables a plugin the host has not.
 pub fn load_workspace_plugins(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     global_root: &Path,
     orbit_dir: &Path,
     store: &Store,
@@ -347,7 +347,7 @@ fn load_host_plugins_with_audit(
     registry: &mut ToolRegistry,
     plugin_config: &BTreeMap<String, Value>,
     workspace_toggles: &BTreeMap<String, bool>,
-    audit_env: Option<&orbit_common::Env>,
+    audit_env: Option<&orbit_common::EnvSnapshot>,
 ) -> PluginHostLoad {
     let installed = match store.read().and_then(|snapshot| snapshot.plugin().list()) {
         Ok(installed) => installed,

@@ -24,7 +24,7 @@ fn scoped_config_and_task_reads_open_only_the_layers_they_need() {
         shared_root,
     };
     // A session exercises the read independently of CLI invocation auditing.
-    let env = orbit_common::Env::from_vars([("HOME", root.path().join("home"))]);
+    let env = orbit_common::EnvSnapshot::from_vars([("HOME", root.path().join("home"))]);
     let core = Opening::unbound(&env, &roots, None)
         .expect("open base")
         .into_service_core();

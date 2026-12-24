@@ -579,7 +579,7 @@ fn run_git_observation(
     } else {
         GIT_LOCAL_TIMEOUT
     };
-    run_git_within(&orbit_common::Env::capture(), repo, args, timeout)
+    run_git_within(&orbit_common::EnvSnapshot::capture(), repo, args, timeout)
 }
 
 /// Non-success Git exits, including errors, never establish ancestry.
@@ -590,7 +590,7 @@ pub(super) fn is_git_ancestor(
 ) -> Result<bool, OrbitError> {
     Ok(matches!(
         orbit_common::fs::git::git_ancestry(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             repo,
             ancestor,
             descendant

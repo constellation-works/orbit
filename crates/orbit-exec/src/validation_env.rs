@@ -243,7 +243,7 @@ impl LoginShell {
     /// supplies the identity, locale and starting PATH profiles build on.
     pub fn resolve(
         &self,
-        env: &orbit_common::Env,
+        env: &orbit_common::EnvSnapshot,
         base: &[(String, String)],
     ) -> Result<LoginShellEnv, String> {
         let fallback_reason = match self.probe(env, base, LoginShellMode::InteractiveLogin) {
@@ -264,7 +264,7 @@ impl LoginShell {
 
     fn probe(
         &self,
-        env: &orbit_common::Env,
+        env: &orbit_common::EnvSnapshot,
         base: &[(String, String)],
         mode: LoginShellMode,
     ) -> Result<LoginShellEnv, String> {
@@ -340,7 +340,7 @@ impl LoginShell {
     /// most two probes per window.
     fn resolve_cached(
         &self,
-        env: &orbit_common::Env,
+        env: &orbit_common::EnvSnapshot,
         base: &[(String, String)],
     ) -> Result<LoginShellEnv, String> {
         type Cache = Mutex<HashMap<String, (Instant, Result<LoginShellEnv, String>)>>;
@@ -423,7 +423,7 @@ impl ValidationEnvironment {
 
     /// Resolve the environment for `policy`, probing `shell` (cached).
     pub fn resolve(
-        env: &orbit_common::Env,
+        env: &orbit_common::EnvSnapshot,
         base: Vec<(String, String)>,
         policy: &ValidationEnvPolicy,
         shell: &LoginShell,

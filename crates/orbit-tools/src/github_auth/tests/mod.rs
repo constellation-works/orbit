@@ -1,14 +1,14 @@
 //! Security invariants of the one `gh` request builder, and the refusal
 //! classification table every lane shares.
 
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_exec::{EnvironmentMode, ExecRequest};
 
 use crate::github_auth::refusal::{GithubRefusal, classify_github_refusal};
 use crate::github_auth::{GithubAuthMode, bind_gh_environment, gh_environment, mode};
 
-fn host_env() -> Env {
-    Env::from_vars([
+fn host_env() -> EnvSnapshot {
+    EnvSnapshot::from_vars([
         ("PATH", "/usr/bin:/bin"),
         ("HOME", "/home/operator"),
         ("GH_TOKEN", "gh-token"),
@@ -206,8 +206,9 @@ fn rejected_replacement_is_evicted_without_removing_another_credential() {
     );
     std::fs::write(&gh, script).unwrap();
     std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let env = Env::from_vars([("PATH", format!("{}:/usr/bin:/bin", home.path().display()))])
-        .with_github(env.github_app().cloned(), None);
+    let env =
+        EnvSnapshot::from_vars([("PATH", format!("{}:/usr/bin:/bin", home.path().display()))])
+            .with_github(env.github_app().cloned(), None);
     let request = crate::github_cli::gh_exec_request(vec!["api".into()], None, 10_000);
     let result = crate::github_quota::run_gh_request(
         &env,

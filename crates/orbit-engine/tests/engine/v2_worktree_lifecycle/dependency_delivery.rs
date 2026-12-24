@@ -7,14 +7,14 @@ use super::*;
 /// Counts the launches made under it, so a test can see which environment a
 /// Git command ran under.
 struct CountingEnv {
-    inner: orbit_common::Env,
+    inner: orbit_common::EnvSnapshot,
     launches: std::sync::atomic::AtomicUsize,
 }
 
 impl CountingEnv {
     fn new() -> Self {
         Self {
-            inner: orbit_common::Env::capture(),
+            inner: orbit_common::EnvSnapshot::capture(),
             launches: std::sync::atomic::AtomicUsize::new(0),
         }
     }
@@ -25,7 +25,7 @@ impl CountingEnv {
 }
 
 impl orbit_engine::VcsEnvironment for CountingEnv {
-    fn command_inputs(&self) -> &orbit_common::Env {
+    fn command_inputs(&self) -> &orbit_common::EnvSnapshot {
         self.launches
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         &self.inner

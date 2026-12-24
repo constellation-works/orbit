@@ -301,8 +301,11 @@ impl_test_host! {
             &self,
             required_env_vars: &[&str],
         ) -> Vec<(String, String)> {
-            let mut env =
-                allowlisted_child_env(&orbit_common::Env::capture(), &[], required_env_vars);
+            let mut env = allowlisted_child_env(
+                &orbit_common::EnvSnapshot::capture(),
+                &[],
+                required_env_vars,
+            );
             // Isolate fake Grok runs from the host's login.
             if required_env_vars.contains(&"GROK_HOME") {
                 env.push((

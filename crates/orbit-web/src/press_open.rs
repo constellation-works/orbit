@@ -2,7 +2,7 @@
 //! in a browser, or print its URL for a browser somewhere else.
 
 use clap::Args;
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::Path;
 
@@ -60,7 +60,7 @@ pub struct OpenReceipt {
 pub fn open_dashboard(
     args: &OpenArgs,
     root_override: Option<&Path>,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<OpenReceipt, OrbitError> {
     let dashboard = match &args.host {
         Some(name) => trusted_host_address(env, name, root_override)?,
@@ -141,7 +141,7 @@ fn local_address(ip: IpAddr, port: u16) -> Result<String, OrbitError> {
 
 /// `https://<name>`, when `name` is one of `machine.web.trusted_hosts`.
 fn trusted_host_address(
-    env: &Env,
+    env: &EnvSnapshot,
     name: &str,
     root_override: Option<&Path>,
 ) -> Result<String, OrbitError> {

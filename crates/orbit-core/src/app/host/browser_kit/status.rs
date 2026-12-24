@@ -1,7 +1,7 @@
 //! The kit's state as `orbit config browser-kit status` and `orbit doctor` report
 //! it, and its removal.
 
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use orbit_exec::browser_kit::{
     KitInspection, KitLayout, PIXEL_HELPER_PACKAGE, PIXEL_HELPER_VERSION, PLAYWRIGHT_VERSION,
     WORKER_ENV_NAMES,
@@ -126,7 +126,7 @@ pub struct KitProblem {
     pub fix: String,
 }
 
-pub fn kit_status(layout: &KitLayout, env: &Env) -> KitStatus {
+pub fn kit_status(layout: &KitLayout, env: &EnvSnapshot) -> KitStatus {
     let inspection = KitInspection::inspect(layout);
     let verified = inspection.is_verified();
     let state = if !inspection.present {
@@ -163,7 +163,7 @@ pub fn kit_status(layout: &KitLayout, env: &Env) -> KitStatus {
 fn unresolved_libraries(
     layout: &KitLayout,
     inspection: &KitInspection,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Option<Vec<String>> {
     let executable = inspection.executable.as_deref()?;
     super::libraries::unresolved(layout, executable, env).ok()
@@ -173,7 +173,7 @@ fn unresolved_libraries(
 fn unresolved_libraries(
     _layout: &KitLayout,
     _inspection: &KitInspection,
-    _env: &Env,
+    _env: &EnvSnapshot,
 ) -> Option<Vec<String>> {
     None
 }
@@ -190,7 +190,7 @@ pub(super) fn library_fix(_unresolved: &[String]) -> String {
 
 /// Delete the kit. Nothing else on the host refers to it, and workers stop
 /// receiving its variables. `false` when there was no kit.
-pub fn remove(layout: &KitLayout, env: &Env) -> Result<bool, OrbitError> {
+pub fn remove(layout: &KitLayout, env: &EnvSnapshot) -> Result<bool, OrbitError> {
     require_host_operator(env)?;
     let root = layout.root();
     if !root.exists() {

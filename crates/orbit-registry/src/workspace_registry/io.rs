@@ -127,7 +127,7 @@ fn load_validated_registry_with_context(
 }
 
 /// Return the path to the machine-global workspace registry resolved from `env`.
-pub fn registry_path(env: &orbit_common::Env) -> Result<PathBuf, OrbitError> {
+pub fn registry_path(env: &orbit_common::EnvSnapshot) -> Result<PathBuf, OrbitError> {
     Ok(registry_path_for(&global_orbit_dir(env)?))
 }
 
@@ -146,7 +146,7 @@ pub fn registry_file_fingerprint(path: &Path) -> Option<(SystemTime, u64)> {
 }
 
 /// Load the machine-global workspace registry resolved from `env`.
-pub fn load_registry(env: &orbit_common::Env) -> Result<WorkspaceRegistry, OrbitError> {
+pub fn load_registry(env: &orbit_common::EnvSnapshot) -> Result<WorkspaceRegistry, OrbitError> {
     load_registry_from(&registry_path(env)?)
 }
 

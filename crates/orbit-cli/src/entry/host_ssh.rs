@@ -14,7 +14,7 @@ fn is_plain_shell_word(word: &str) -> bool {
 /// `--host`, when the named host resolves to a remote entry.
 pub(super) fn host_ssh_command(
     args: &[std::ffi::OsString],
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
 ) -> Option<String> {
     let args = args
         .iter()

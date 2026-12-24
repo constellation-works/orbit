@@ -64,7 +64,7 @@ struct GitRemoteConfigStamp {
 }
 
 impl GitRemoteConfigStamp {
-    fn capture(repo_root: &std::path::Path, env: &orbit_common::Env) -> Option<Self> {
+    fn capture(repo_root: &std::path::Path, env: &orbit_common::EnvSnapshot) -> Option<Self> {
         for name in [
             "GIT_CONFIG",
             "GIT_CONFIG_GLOBAL",
@@ -199,7 +199,7 @@ pub(crate) fn resolve_admitted_delivery_route(
 /// of the doubt and only a remote set that cannot reach a forge is refused.
 fn missing_forge_remote(rt: &Base) -> Option<String> {
     let repo_root = &rt.paths().repo_root;
-    let env = orbit_common::Env::capture();
+    let env = orbit_common::EnvSnapshot::capture();
     let config_stamp = GitRemoteConfigStamp::capture(repo_root, &env);
     if let Some(stamp) = &config_stamp
         && let Some(cached) = cached_forge_remote(repo_root, stamp)

@@ -1,5 +1,5 @@
 use clap::{Args, Subcommand};
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_core::Core;
 
 use super::add::PluginAddArgs;
@@ -53,7 +53,7 @@ pub struct PluginCommand {
 }
 
 impl PluginCommand {
-    pub(crate) fn execute_with_env(self, core: &Core, env: &Env) -> CommandOut {
+    pub(crate) fn execute_with_env(self, core: &Core, env: &EnvSnapshot) -> CommandOut {
         self.command.execute_with_env(core, env)
     }
 }
@@ -91,7 +91,7 @@ pub enum PluginSubcommand {
 }
 
 impl PluginSubcommand {
-    fn execute_with_env(self, core: &Core, env: &Env) -> CommandOut {
+    fn execute_with_env(self, core: &Core, env: &EnvSnapshot) -> CommandOut {
         match self {
             PluginSubcommand::Add(args) => args.execute(core),
             PluginSubcommand::Upgrade(args) => args.execute(core),

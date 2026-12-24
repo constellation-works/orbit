@@ -7,7 +7,7 @@
 //! only the verification record is added.
 
 use orbit_common::fs::io::{atomic_write_text, create_private_dir_all};
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use orbit_exec::browser_kit::{
     BROWSERS_PATH_ENV, KitInspection, KitLayout, MANAGED_ENV_SCRIPT_HEADER, MODULE_ENV,
     PIXEL_HELPER_PACKAGE, PIXEL_HELPER_VERSION, PLAYWRIGHT_VERSION,
@@ -63,7 +63,7 @@ impl InstallReport {
 pub fn install(
     layout: &KitLayout,
     options: InstallOptions,
-    env: &Env,
+    env: &EnvSnapshot,
     progress: &mut dyn FnMut(&str),
 ) -> Result<InstallReport, OrbitError> {
     require_host_operator(env)?;
@@ -194,7 +194,7 @@ fn resolve_libraries(
     node: &Path,
     installed: &KitInspection,
     options: InstallOptions,
-    env: &Env,
+    env: &EnvSnapshot,
     progress: &mut dyn FnMut(&str),
 ) -> Result<Option<LibraryOutcome>, OrbitError> {
     let executable = installed.executable.as_deref().ok_or_else(|| {
@@ -212,7 +212,7 @@ fn resolve_libraries(
     _node: &Path,
     _installed: &KitInspection,
     _options: InstallOptions,
-    _env: &Env,
+    _env: &EnvSnapshot,
     _progress: &mut dyn FnMut(&str),
 ) -> Result<Option<LibraryOutcome>, OrbitError> {
     // macOS supplies Chromium's libraries and fonts.

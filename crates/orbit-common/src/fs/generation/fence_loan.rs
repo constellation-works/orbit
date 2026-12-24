@@ -77,7 +77,7 @@ mod lent {
         true
     }
 
-    pub(super) fn adopt(env: &crate::Env, root: &Path) -> Option<GenerationUpdate> {
+    pub(super) fn adopt(env: &crate::EnvSnapshot, root: &Path) -> Option<GenerationUpdate> {
         let lent = env.orbit_lent_generation_fence()?.to_str()?;
         let validated = validated_generation_root(root).ok()?;
         lent.lines().find_map(|line| {
@@ -157,7 +157,7 @@ mod lent {
         false
     }
 
-    pub(super) fn adopt(_env: &crate::Env, _root: &Path) -> Option<GenerationUpdate> {
+    pub(super) fn adopt(_env: &crate::EnvSnapshot, _root: &Path) -> Option<GenerationUpdate> {
         None
     }
 }
@@ -177,7 +177,7 @@ impl GenerationUpdate {
     /// does, unless this process inherited exactly that fence from the
     /// process that started it (see the module docs). A pending switch still
     /// refuses an adopted fence.
-    pub fn acquire_fence(env: &crate::Env, root: &Path) -> Result<Self, OrbitError> {
+    pub fn acquire_fence(env: &crate::EnvSnapshot, root: &Path) -> Result<Self, OrbitError> {
         match lent::adopt(env, root) {
             Some(update) => {
                 update.refuse_pending_switch()?;

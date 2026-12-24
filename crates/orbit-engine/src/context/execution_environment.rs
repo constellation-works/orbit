@@ -1,6 +1,6 @@
 //! Process inputs resolved from the startup snapshot when a host is composed.
 
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_common::env_vars;
 use orbit_common::security::child_env::AGENT_SUBPROCESS_BASELINE_VARS;
 use std::ffi::OsString;
@@ -17,14 +17,14 @@ pub const SUPERVISION_VARIABLES: &[&str] = &[
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ExecutionSettings {
     pub(crate) delivery: DeliverySettings,
-    pub(crate) provider: Env,
+    pub(crate) provider: EnvSnapshot,
     pub(crate) launcher: LauncherSettings,
 }
 
 impl ExecutionSettings {
     /// Project the process inputs each execution lane needs. Agent credentials
     /// and passthrough variables are resolved by the host's child policy.
-    pub fn resolve(env: &Env) -> Self {
+    pub fn resolve(env: &EnvSnapshot) -> Self {
         Self {
             delivery: DeliverySettings::resolve(env),
             provider: project(
@@ -51,7 +51,7 @@ impl ExecutionSettings {
 
     /// The inputs shared by the engine's and Core's Git and GitHub command
     /// adapters.
-    pub fn delivery_environment(&self) -> &Env {
+    pub fn delivery_environment(&self) -> &EnvSnapshot {
         self.delivery.command_inputs()
     }
 }
@@ -60,7 +60,7 @@ impl ExecutionSettings {
 /// supply their own explicit snapshot through this interface.
 pub trait VcsEnvironment: Send + Sync {
     /// Inputs to the allowlisted Git and GitHub launch policies.
-    fn command_inputs(&self) -> &Env;
+    fn command_inputs(&self) -> &EnvSnapshot;
 
     /// The host supplies transport only while executing a bound forge operation.
     fn forge_transport(&self) -> Option<&dyn super::pr_observation::Transport> {
@@ -96,25 +96,25 @@ pub trait VcsEnvironment: Send + Sync {
 /// Resolved Git, GitHub and supervision inputs for a delivery.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DeliverySettings {
-    commands: Env,
+    commands: EnvSnapshot,
     native_git: orbit_common::fs::git::GitCommandEnvironment,
 }
 
 impl DeliverySettings {
-    fn resolve(env: &Env) -> Self {
+    fn resolve(env: &EnvSnapshot) -> Self {
         Self {
             commands: delivery_environment(env),
             native_git: orbit_common::fs::git::GitCommandEnvironment::from_startup(env),
         }
     }
 
-    pub(crate) fn command_inputs(&self) -> &Env {
+    pub(crate) fn command_inputs(&self) -> &EnvSnapshot {
         &self.commands
     }
 }
 
 impl VcsEnvironment for DeliverySettings {
-    fn command_inputs(&self) -> &Env {
+    fn command_inputs(&self) -> &EnvSnapshot {
         self.command_inputs()
     }
 
@@ -139,8 +139,8 @@ impl VcsEnvironment for DeliverySettings {
     }
 }
 
-impl VcsEnvironment for Env {
-    fn command_inputs(&self) -> &Env {
+impl VcsEnvironment for EnvSnapshot {
+    fn command_inputs(&self) -> &EnvSnapshot {
         self
     }
 
@@ -175,7 +175,7 @@ pub(crate) struct LauncherSettings {
 }
 
 impl LauncherSettings {
-    pub(crate) fn resolve(env: &Env) -> Self {
+    pub(crate) fn resolve(env: &EnvSnapshot) -> Self {
         Self {
             search_path: env.path().map(ToOwned::to_owned),
             home: env.home().map(PathBuf::from),
@@ -185,7 +185,7 @@ impl LauncherSettings {
     }
 }
 
-fn delivery_environment(env: &Env) -> Env {
+fn delivery_environment(env: &EnvSnapshot) -> EnvSnapshot {
     let fixed = AGENT_SUBPROCESS_BASELINE_VARS
         .iter()
         .chain(orbit_tools::github_auth::GH_ALLOWLIST)
@@ -202,8 +202,8 @@ fn delivery_environment(env: &Env) -> Env {
     project(env, fixed)
 }
 
-fn project<'a>(env: &Env, names: impl IntoIterator<Item = &'a str>) -> Env {
-    Env::from_vars(
+fn project<'a>(env: &EnvSnapshot, names: impl IntoIterator<Item = &'a str>) -> EnvSnapshot {
+    EnvSnapshot::from_vars(
         names
             .into_iter()
             .filter_map(|name| env.var(name).map(|value| (name, value))),

@@ -95,7 +95,7 @@ fn is_endpoint(arg: &str, endpoint: &str) -> bool {
 /// the host name and a truncated SHA-256 of the token from the request's
 /// environment, or of the config location `gh` reads its stored login from.
 /// The credential itself never reaches the record.
-pub(crate) fn request_account(env: &orbit_common::Env, request: &ExecRequest) -> String {
+pub(crate) fn request_account(env: &orbit_common::EnvSnapshot, request: &ExecRequest) -> String {
     if let Some(app) = env.github_app() {
         return format!("github.com-installation-{}", app.installation_id);
     }
@@ -153,7 +153,7 @@ pub(crate) fn request_account(env: &orbit_common::Env, request: &ExecRequest) ->
 /// A quota-store key based on a config directory alone cannot detect a change
 /// of login in that directory.
 pub(super) fn authenticated_core_request(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     request: &ExecRequest,
     deadline: Option<Instant>,
 ) -> Option<(String, ExecRequest)> {
@@ -231,7 +231,7 @@ pub(crate) fn rate_limit_probe_request(request: &ExecRequest) -> Option<ExecRequ
 /// With a `deadline`, the probe gets what is left of it when the read starts,
 /// not `request`'s original budget; an expired deadline skips the read.
 pub(crate) fn read_rate_limit(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     request: &ExecRequest,
     deadline: Option<Instant>,
 ) -> RateLimitAnswer {

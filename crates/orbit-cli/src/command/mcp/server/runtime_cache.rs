@@ -47,7 +47,7 @@ pub(super) struct WorkspaceRuntimeCache {
 
 impl WorkspaceRuntimeCache {
     /// An empty cache for a server running with `env` over `global_root`.
-    pub(super) fn for_host(env: &orbit_common::Env, global_root: &Path) -> Self {
+    pub(super) fn for_host(env: &orbit_common::EnvSnapshot, global_root: &Path) -> Self {
         Self {
             reopen_per_call: orbit_core::app::workspace::StoreHost::of(env, global_root).is_some(),
             writable: Mutex::new(HashMap::new()),

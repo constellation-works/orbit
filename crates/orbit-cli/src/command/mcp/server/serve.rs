@@ -1,7 +1,7 @@
 //! MCP transports and server composition.
 
 use orbit_common::fs::generation::GenerationGuard;
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use orbit_mcp::federated;
 use orbit_mcp::{ListenerExposure, McpHost, McpListener, McpSessionAuthority};
 use orbit_types::tool::{McpToolsetSelection, ToolSessionContext, WorkerInvocation};
@@ -63,7 +63,7 @@ pub(in crate::command::mcp) struct McpServerConfig {
 pub(in crate::command::mcp) fn serve_mcp_stdio(
     config: McpServerConfig,
     launch: StdioLaunch,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<orbit_mcp::StdioExit, OrbitError> {
     let (host, mut session_context) = compose_server(config, env)?;
     session_context.worker_host_call = launch.worker_host;
@@ -94,7 +94,7 @@ pub(in crate::command::mcp) fn serve_mcp_stdio(
 pub(crate) fn federated_aggregate_client(
     global_root: PathBuf,
     authority: McpSessionAuthority,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<federated::FederatedMcpHost, OrbitError> {
     let identity = orbit_mcp::mcp_server_identity(&global_root, None, authority, env)?;
     let local_machine = Arc::new(ServerMcpHost::new(
@@ -129,7 +129,7 @@ pub(in crate::command::mcp) fn serve_mcp_federated_stdio(
     authority: McpSessionAuthority,
     toolsets: McpToolsetSelection,
     worker_invocation: Option<WorkerInvocation>,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<orbit_mcp::StdioExit, OrbitError> {
     // The mux is a client to each remote, and identifies itself with the same
     // audit label the v1 proxy forwards. `authority` is one statement serving
@@ -239,7 +239,7 @@ pub(in crate::command::mcp) fn serve_mcp_listener(
     bound_workspace: Option<String>,
     toolsets: McpToolsetSelection,
     worker_invocation: Option<WorkerInvocation>,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<(), OrbitError> {
     // A listener has no forwarding proxy in front of it, so there is no caller
     // machine label to trust; each accepted connection contributes only the
@@ -296,7 +296,7 @@ pub(in crate::command::mcp) fn serve_mcp_listener(
 /// explicit per-call `workspace`.
 fn compose_server(
     config: McpServerConfig,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<(Arc<dyn McpHost>, ToolSessionContext), OrbitError> {
     let mut identity = orbit_mcp::mcp_server_identity(
         &config.global_root,
@@ -343,7 +343,7 @@ fn with_claimed_owner_bridge(
     session_context: &ToolSessionContext,
     global_root: &Path,
     process_machine_id: &str,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Arc<dyn McpHost> {
     #[cfg(unix)]
     if session_context.worker_invocation.is_some() {

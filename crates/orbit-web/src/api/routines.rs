@@ -8,7 +8,7 @@ use orbit_cmd::registry_routines::{
     RoutineStoreFingerprint, routine_status_input_paths, routine_status_store_fingerprint,
     routine_status_task_store_paths, routine_statuses,
 };
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_common::governance::authorization::{
     DASHBOARD_CLOCK_CADENCE, DASHBOARD_CLOCK_SERVICE, DASHBOARD_JOB_RUN, DASHBOARD_ROUTINE_BREAKER,
     DASHBOARD_ROUTINE_TOGGLE, DASHBOARD_ROUTINE_TRIGGER, GovernedOperation,
@@ -488,7 +488,7 @@ pub(super) fn report_json(
     generated_at: DateTime<Utc>,
     operator_session: bool,
     include_inactive_plugins: bool,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Value {
     let mut inactive_plugin_counts = BTreeMap::<&str, usize>::new();
     for routine in report.inactive_plugin_routines() {
@@ -542,14 +542,14 @@ pub(super) fn status_json(status: &RoutineStatus) -> Value {
 /// host exposes one (`TZ`, the `/etc/localtime` link, `/etc/timezone`), else
 /// null; `offset_seconds` is the current offset from UTC, so a client can
 /// still label the zone when the name is unknown.
-pub(super) fn host_cron_zone(env: &Env) -> Value {
+pub(super) fn host_cron_zone(env: &EnvSnapshot) -> Value {
     json!({
         "name": host_zone_name(env),
         "offset_seconds": Local::now().offset().local_minus_utc(),
     })
 }
 
-fn host_zone_name(env: &Env) -> Option<String> {
+fn host_zone_name(env: &EnvSnapshot) -> Option<String> {
     let tz = env.tz().and_then(OsStr::to_str);
     let link = std::fs::read_link("/etc/localtime").ok();
     let file = std::fs::read_to_string("/etc/timezone").ok();

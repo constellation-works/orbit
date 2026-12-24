@@ -23,7 +23,7 @@
 
 use clap::Args;
 use orbit_common::process::shell::quote_posix_arg;
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::Path;
@@ -140,7 +140,7 @@ pub(crate) struct ProbedHttp {
 pub fn connect(
     args: ConnectArgs,
     root_override: Option<&Path>,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<(), OrbitError> {
     reject_root_override(root_override)?;
     let local_port = select_local_port(args.port)?;
@@ -202,7 +202,7 @@ pub fn connect(
 
 /// Open `ticket_url` through a private launch file in this machine's press
 /// directory, or the plain `url` when that cannot be done.
-fn open_enrolling(ticket_url: &str, url: &str, env: &Env) {
+fn open_enrolling(ticket_url: &str, url: &str, env: &EnvSnapshot) {
     let opened = press_binding::press_dir(env)
         .and_then(|dir| browser_launch::open_ticket_url(&dir, ticket_url));
     if let Err(error) = opened {

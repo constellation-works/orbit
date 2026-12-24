@@ -262,7 +262,7 @@ struct RetentionPass {
 
 fn retention_days(rt: &Base) -> Result<RetentionDays, OrbitError> {
     let config = orbit_config::ResolvedConfig::load(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &orbit_config::ConfigRoots::new(rt.global_root(), rt.shared_root()),
     )?;
     Ok(RetentionDays {

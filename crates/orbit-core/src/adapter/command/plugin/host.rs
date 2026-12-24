@@ -43,7 +43,7 @@ pub fn host_plugin_rows(
 /// inside Core's ordinary audited dispatch boundary and with the plugin's
 /// provenance on the row.
 pub fn execute_global_plugin_tool(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     opener: StoreOpener,
     global_root: &Path,
     name: &str,

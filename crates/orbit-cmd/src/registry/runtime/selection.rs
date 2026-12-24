@@ -1,5 +1,5 @@
 use orbit_common::fs::physical::lexical_normalize;
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use orbit_core::app::workspace::Opening;
 use orbit_registry::{MachineIdentityState, inspect_machine_identity, workspace_registry};
 use orbit_runtime::{OrbitRuntimeRoots, WorkspaceRootHint};
@@ -86,7 +86,7 @@ impl PreOpenWorkerBinding {
     /// The worker binding in the global root.
     pub fn in_global_root(
         &self,
-        env: &Env,
+        env: &EnvSnapshot,
         global_root: Result<&Path, OrbitError>,
     ) -> Result<Option<&WorkerInvocation>, OrbitError> {
         restore_worker_binding(&self.global, global_root, env)
@@ -95,7 +95,7 @@ impl PreOpenWorkerBinding {
     /// The worker binding as the MCP server reads it, in the generation root.
     pub fn in_generation_root(
         &self,
-        env: &Env,
+        env: &EnvSnapshot,
         generation_root: Result<&Path, OrbitError>,
     ) -> Result<Option<&WorkerInvocation>, OrbitError> {
         restore_worker_binding(&self.generation, generation_root, env)
@@ -107,7 +107,7 @@ impl PreOpenWorkerBinding {
     /// `selection`. Only a claimed owner call reads the binding.
     pub fn route<'a>(
         &self,
-        env: &Env,
+        env: &EnvSnapshot,
         global_root: Result<&Path, OrbitError>,
         claimed_owner_call: bool,
         selection: Option<&'a str>,
@@ -182,7 +182,10 @@ pub(super) fn load_registry_for_selector_resolution(
 /// This is the single answer to "which registry does `--root` select?", shared
 /// by every root-aware surface — including the dashboard, which used to load
 /// the machine-global registry unconditionally (ORB-11388).
-pub fn global_root_for(env: &Env, root_override: Option<&Path>) -> Result<PathBuf, OrbitError> {
+pub fn global_root_for(
+    env: &EnvSnapshot,
+    root_override: Option<&Path>,
+) -> Result<PathBuf, OrbitError> {
     let root = match root_override {
         Some(root) if root.is_absolute() => Ok(root.to_path_buf()),
         Some(root) => std::env::current_dir()
@@ -211,7 +214,7 @@ pub(super) fn cli_workspace_selector(input: &Value) -> Result<Option<String>, Or
 }
 
 pub(super) fn resolve_cli_workspace_target<'a>(
-    env: &Env,
+    env: &EnvSnapshot,
     registry: &'a WorkspaceRegistry,
     repo_root: &Path,
     selector: &str,
@@ -232,7 +235,7 @@ pub(super) fn resolve_cli_workspace_target<'a>(
 }
 
 pub(super) fn resolve_cli_workspace_binding<'a>(
-    env: &Env,
+    env: &EnvSnapshot,
     registry: &'a WorkspaceRegistry,
     selector: &str,
     local_machine_id: Option<&str>,
@@ -307,7 +310,7 @@ pub(super) fn resolve_named_cli_checkout<'a>(
 }
 
 pub(super) fn resolve_cli_workspace_path<'a>(
-    env: &Env,
+    env: &EnvSnapshot,
     registry: &'a WorkspaceRegistry,
     repo_root: Option<&Path>,
     selector: &str,
@@ -388,7 +391,7 @@ pub(super) fn find_checkout_for_raw_path<'a>(
 
 /// The canonical Git common dir of `path`, or `None` when Git cannot say. A
 /// Git that timed out is logged and, like any `None`, matches no checkout.
-fn common_dir(env: &Env, path: &Path) -> Option<PathBuf> {
+fn common_dir(env: &EnvSnapshot, path: &Path) -> Option<PathBuf> {
     let common = orbit_common::fs::git::git_common_dir(env, path)
         .inspect_err(|error| {
             if matches!(error, OrbitError::ProcessTimeout { .. }) {
@@ -402,7 +405,7 @@ fn common_dir(env: &Env, path: &Path) -> Option<PathBuf> {
 fn find_checkout_for_git_common_dir<'a>(
     registry: &'a WorkspaceRegistry,
     selected: &Path,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Option<&'a WorkspaceCheckout> {
     let selected_common = common_dir(env, selected)?;
     let mut recorded = registry.checkouts.iter().filter(|checkout| {
@@ -451,7 +454,7 @@ pub(super) fn local_root_for_selected_path(
 /// opens keep the registered primary so a linked path selector from another
 /// cwd cannot retarget mutations [ORB-12665].
 pub(super) fn local_root_for_runtime_open(
-    env: &Env,
+    env: &EnvSnapshot,
     selected: &ResolvedWorkspaceSelection,
     cwd: &Path,
     read_only: bool,
@@ -473,7 +476,7 @@ pub(super) fn local_root_for_runtime_open(
 /// `<repo>/.orbit/state/worktrees/**`, so a path-prefix test is not enough;
 /// Git's common directory is the identity.
 pub(super) fn linked_worktree_local_root(
-    env: &Env,
+    env: &EnvSnapshot,
     checkout: &WorkspaceCheckout,
     cwd: &Path,
 ) -> Option<PathBuf> {
@@ -602,7 +605,7 @@ pub(super) fn replica_owner_for_binding(
 }
 
 pub(super) fn workspace_root_hint(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     cwd: &Path,
 ) -> Option<WorkspaceRootHint> {
     let registry = workspace_registry::load_registry(env).ok()?;
@@ -629,7 +632,7 @@ pub(super) fn checkout_root_hint(
 /// walk-up gets a chance to select `<child>/.orbit`. An explicit path override
 /// rooted inside the child repository remains authoritative.
 pub(super) fn bootstrap_workspace_root_hint(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     cwd: &Path,
 ) -> Option<WorkspaceRootHint> {
     let registry = workspace_registry::load_registry(env).ok()?;
@@ -718,7 +721,7 @@ pub(super) fn registered_checkout_for_shared_root<'a>(
 }
 
 fn unregistered_record_owner(
-    env: &Env,
+    env: &EnvSnapshot,
     registry: &WorkspaceRegistry,
     checkout: &Path,
 ) -> Option<String> {
@@ -810,7 +813,7 @@ pub(super) fn attach_registry_context(
 fn restore_worker_binding<'a>(
     cell: &'a WorkerCell,
     root: Result<&Path, OrbitError>,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<Option<&'a WorkerInvocation>, OrbitError> {
     let restored = cell.get_or_init(|| Opening::current_worker_invocation(env, root?));
     match restored {

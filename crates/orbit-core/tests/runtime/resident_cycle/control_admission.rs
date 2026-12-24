@@ -475,7 +475,7 @@ fn call_attributed(
     input: Value,
     capability: McpCapability,
 ) -> Result<Value, String> {
-    let env = orbit_common::Env::capture();
+    let env = orbit_common::EnvSnapshot::capture();
     orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context_and_env(
         &orbit_core::test_support::with_runtime_env(fx.runtime.clone(), env.clone()),
         &env,

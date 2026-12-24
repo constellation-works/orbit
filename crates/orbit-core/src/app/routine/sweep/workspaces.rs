@@ -21,7 +21,7 @@ use crate::unit::pull_drain;
 /// and a Claude activity without its token then fails fast with an
 /// actionable error.
 pub(super) fn load_clock_env_for(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     global_root: &Path,
     discovered: &mut DiscoveredWorkspaces,
     load_errors: &mut Vec<RoutineLoadError>,

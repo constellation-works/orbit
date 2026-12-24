@@ -13,7 +13,7 @@ pub fn validate_task_pilot_base_branch(rt: &Base, base_branch: &str) -> Result<(
     let branch = base_branch.trim();
     let branch = branch.strip_prefix("origin/").unwrap_or(branch).trim();
     let revision = run_git(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         workspace,
         &[
             "rev-parse",
@@ -29,14 +29,18 @@ pub fn validate_task_pilot_base_branch(rt: &Base, base_branch: &str) -> Result<(
         return Ok(());
     }
     let branch_ref = format!("refs/heads/{branch}");
-    let remotes = run_git(&orbit_common::Env::capture(), workspace, &["remote"])?;
+    let remotes = run_git(
+        &orbit_common::EnvSnapshot::capture(),
+        workspace,
+        &["remote"],
+    )?;
     let has_origin = remotes
         .stdout
         .lines()
         .any(|remote| remote.trim() == "origin");
     let branch_exists = if has_origin {
         let remote = run_git_within(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             workspace,
             &["ls-remote", "--exit-code", "--heads", "origin", &branch_ref],
             GIT_REMOTE_TIMEOUT,
@@ -53,7 +57,7 @@ pub fn validate_task_pilot_base_branch(rt: &Base, base_branch: &str) -> Result<(
         })
     } else {
         run_git(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             workspace,
             &[
                 "rev-parse",

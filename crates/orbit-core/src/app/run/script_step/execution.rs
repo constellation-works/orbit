@@ -5,7 +5,7 @@ use orbit_common::security::redaction::{
     argv_redactor, redact_all_and_home, redact_secret_values_text,
     redact_secret_values_with_redactor,
 };
-use orbit_common::{Env, env_vars};
+use orbit_common::{EnvSnapshot, env_vars};
 use orbit_config::ScriptCeilingSettings;
 use orbit_engine::activity_job::ScriptSnapshot;
 use orbit_engine::{ScriptStepEnd, ScriptStepOutputs, ScriptStepRan, ScriptStepRequest};
@@ -70,7 +70,7 @@ impl ScriptScratch {
 }
 
 pub(super) struct RunPlan<'a> {
-    pub(super) env: &'a Env,
+    pub(super) env: &'a EnvSnapshot,
     pub(super) request: &'a ScriptStepRequest,
     pub(super) snapshot: &'a ScriptSnapshot,
     pub(super) grant: &'a ScriptGrant,
@@ -300,7 +300,7 @@ pub(super) fn run_in_scratch(plan: RunPlan<'_>) -> Result<ScriptStepRan, Refusal
 /// User-bus locators do not reach the script by default, but can be passed when
 /// explicitly granted. The wrapper clears its environment and sets this
 /// composed script environment inside the sandbox.
-pub(super) fn script_launcher_env(env: &Env) -> Vec<(String, String)> {
+pub(super) fn script_launcher_env(env: &EnvSnapshot) -> Vec<(String, String)> {
     orbit_common::security::child_env::allowlisted_child_env(env, &[], &USER_BUS_LOCATOR_ENV_VARS)
 }
 
@@ -308,7 +308,7 @@ pub(super) fn script_launcher_env(env: &Env) -> Vec<(String, String)> {
 /// parent environment it is reasoning about.
 #[cfg(test)]
 pub(crate) fn script_launcher_env_from(
-    env: &Env,
+    env: &EnvSnapshot,
     parent: &[(String, String)],
 ) -> Vec<(String, String)> {
     orbit_common::security::child_env::allowlisted_child_env_from(
@@ -355,7 +355,7 @@ pub(super) fn script_passed_env(
 /// Test wrapper around [`script_env_with_env`] using this process's environment.
 #[cfg(test)]
 pub(crate) fn script_env(
-    env: &Env,
+    env: &EnvSnapshot,
     request: &ScriptStepRequest,
     digest: &str,
     grant: &ScriptGrant,
@@ -370,7 +370,7 @@ pub(crate) fn script_env(
 /// back to `UTC`); `mount` is where the script sees its scratch directory
 /// ([`orbit_exec::script_scratch_path_in_sandbox`]).
 pub(super) fn script_env_with_env(
-    env: &Env,
+    env: &EnvSnapshot,
     request: &ScriptStepRequest,
     digest: &str,
     grant: &ScriptGrant,

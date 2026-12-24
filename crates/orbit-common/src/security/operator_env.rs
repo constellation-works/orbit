@@ -137,7 +137,7 @@ pub fn owner_controlled(_metadata: &std::fs::Metadata) -> bool {
 /// a symlink, a non-regular file, a file owned by another user, one readable
 /// by group or others, and a missing or empty one. The value never appears in
 /// an error.
-pub fn read_secret_file(env: &crate::Env, path: &str) -> Result<String, SecretFileError> {
+pub fn read_secret_file(env: &crate::EnvSnapshot, path: &str) -> Result<String, SecretFileError> {
     let path = expand_home(env, path);
     match std::fs::symlink_metadata(&path) {
         Ok(metadata) if metadata.file_type().is_symlink() => return Err(SecretFileError::Symlink),
@@ -171,7 +171,7 @@ pub fn read_secret_file(env: &crate::Env, path: &str) -> Result<String, SecretFi
 
 /// `path` with a leading `~/` replaced by the home directory. A path that
 /// cannot be expanded is returned as written and reads as missing.
-fn expand_home(env: &crate::Env, path: &str) -> PathBuf {
+fn expand_home(env: &crate::EnvSnapshot, path: &str) -> PathBuf {
     match path.strip_prefix("~/") {
         Some(rest) => crate::fs::path::home_dir(env)
             .map_or_else(|_| PathBuf::from(path), |home| home.join(rest)),
@@ -297,7 +297,7 @@ fn unquote(value: &str) -> &str {
 /// Callers must pass the returned values as child-environment data and report
 /// only their names; no credential is exported into the ambient process.
 pub fn load_clock_env(
-    env: &crate::Env,
+    env: &crate::EnvSnapshot,
     global_root: &Path,
     pass: &[String],
 ) -> Result<Vec<(String, String)>, OrbitError> {

@@ -265,7 +265,7 @@ fn worktree_inventory_preserves_newline_path_with_modern_git() {
         "--detach",
         linked.to_str().unwrap(),
     ]);
-    let records = list_worktrees(&orbit_common::Env::capture(), &repo).unwrap();
+    let records = list_worktrees(&orbit_common::EnvSnapshot::capture(), &repo).unwrap();
     assert!(records.iter().any(|record| record.path == linked));
 }
 
@@ -365,7 +365,7 @@ fn worktree_inventory_preserves_non_utf8_branch_with_modern_git() {
         linked.as_os_str(),
         branch,
     ]);
-    let records = list_worktrees(&orbit_common::Env::capture(), &repo).unwrap();
+    let records = list_worktrees(&orbit_common::EnvSnapshot::capture(), &repo).unwrap();
     let linked_record = records
         .iter()
         .find(|record| record.path == linked)
@@ -411,7 +411,7 @@ fn run_listing_against_stub_git(test: &str, script: &str, check: impl FnOnce(&st
     const CHILD_VAR: &str = "ORBIT_TEST_SILENT_GIT_CHILD";
     if std::env::var_os(CHILD_VAR).is_some() {
         let workspace = TempDir::new().expect("workspace");
-        let error = list_worktrees(&orbit_common::Env::capture(), workspace.path())
+        let error = list_worktrees(&orbit_common::EnvSnapshot::capture(), workspace.path())
             .expect_err("a git that fails must fail the listing");
         check(&error.to_string());
         return;

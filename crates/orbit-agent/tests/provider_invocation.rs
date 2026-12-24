@@ -184,7 +184,11 @@ fn cli_registry_adapters_deliver_stdin_flags_and_safe_environment() {
                     ];
                     let mut extras = spec.required_env_vars.to_vec();
                     extras.push("ORBIT_WORKSPACE_CLAIM_TOKEN");
-                    let env = allowlisted_child_env(&orbit_common::Env::capture(), &pass, &extras);
+                    let env = allowlisted_child_env(
+                        &orbit_common::EnvSnapshot::capture(),
+                        &pass,
+                        &extras,
+                    );
                     // A provider that cannot read stdin names a prompt-file
                     // flag; deliver the prompt the way the runner does.
                     let mut args = spec.args.clone();
@@ -317,7 +321,7 @@ fn cli_registry_adapters_deliver_stdin_flags_and_safe_environment() {
                         ("PATH".to_string(), "/usr/bin".to_string()),
                     ];
                     let absent_env = allowlisted_child_env_from(
-                        &orbit_common::Env::capture(),
+                        &orbit_common::EnvSnapshot::capture(),
                         &absent_parent,
                         &[],
                         spec.required_env_vars,

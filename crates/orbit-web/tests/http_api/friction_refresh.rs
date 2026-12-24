@@ -487,7 +487,7 @@ fn friction_tool_calls_outside_repo_do_not_spawn_git_repeatedly() {
             ));
             let runtime = orbit_core::test_support::with_runtime_env(
                 fixture.runtime.clone(),
-                orbit_common::Env::from_vars(vars),
+                orbit_common::EnvSnapshot::from_vars(vars),
             );
             let _git_ceiling_guard = orbit_common::test_env::scoped([(
                 "GIT_CEILING_DIRECTORIES",

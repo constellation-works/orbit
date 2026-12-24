@@ -5,7 +5,7 @@
 //! the setup warning; `orbit.attention` carries both rows by check name.
 //! Fixtures name variables and statuses only, never a credential value.
 
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use orbit_core::app::doctor::{
     BrowserKit, CrewSourceWarnings, Host, OrphanTaskStoreRemoval, TaskStorePartitions,
     WorkspaceDoctorResult, WorkspaceDoctorStatus, doctor_report_probes,
@@ -32,7 +32,7 @@ struct ServiceHost(NoHost);
 impl Host for ServiceHost {
     fn hosts_row(
         &self,
-        env: &orbit_common::Env,
+        env: &orbit_common::EnvSnapshot,
         global_root: &Path,
         owner: Option<&str>,
     ) -> WorkspaceDoctorResult {
@@ -44,7 +44,7 @@ impl Host for ServiceHost {
         repo_root: &Path,
         workspace_id: Option<&str>,
         home_dir: Option<&Path>,
-        env: &Env,
+        env: &EnvSnapshot,
     ) -> Vec<String> {
         self.0
             .registered_mcp_clients(repo_root, workspace_id, home_dir, env)
@@ -52,7 +52,7 @@ impl Host for ServiceHost {
 
     fn routine_statuses(
         &self,
-        env: &orbit_common::Env,
+        env: &orbit_common::EnvSnapshot,
         global_root: &Path,
     ) -> Result<RoutineStatusReport, OrbitError> {
         self.0.routine_statuses(env, global_root)
@@ -66,7 +66,7 @@ impl Host for ServiceHost {
         &self,
         _global_root: &Path,
         _crews: &[(String, Vec<CrewEnvVar>)],
-        _env: &Env,
+        _env: &EnvSnapshot,
     ) -> CrewSourceWarnings {
         CrewSourceWarnings {
             verified: vec![VERIFIED_ABSENT.to_string()],
@@ -74,7 +74,7 @@ impl Host for ServiceHost {
         }
     }
 
-    fn browser_kit(&self, layout: &KitLayout, env: &Env) -> BrowserKit {
+    fn browser_kit(&self, layout: &KitLayout, env: &EnvSnapshot) -> BrowserKit {
         self.0.browser_kit(layout, env)
     }
 
@@ -127,7 +127,7 @@ fn env_pass_rows(runtime: &Run, host: &dyn Host) -> Vec<WorkspaceDoctorResult> {
     let probe = doctor_report_probes()
         .find(|probe| probe.name == "env-pass")
         .expect("the doctor reports env-pass");
-    probe.run(runtime, &Env::capture(), false, host)
+    probe.run(runtime, &EnvSnapshot::capture(), false, host)
 }
 
 #[test]

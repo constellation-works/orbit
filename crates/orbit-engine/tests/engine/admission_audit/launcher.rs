@@ -23,13 +23,13 @@ fn launcher_lookup_refuses_parent_directory_traversal() {
 
     let explicit = launcher.to_string_lossy().into_owned();
     assert_eq!(
-        locate_provider_launcher(&orbit_common::Env::capture(), &explicit, None),
+        locate_provider_launcher(&orbit_common::EnvSnapshot::capture(), &explicit, None),
         Some(launcher.clone()),
         "an explicit launcher path still resolves"
     );
     assert_eq!(
         locate_provider_launcher(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             "bin/fake-agent",
             Some(root.path())
         ),
@@ -39,7 +39,7 @@ fn launcher_lookup_refuses_parent_directory_traversal() {
     let traversing_cwd = bin.join("..");
     assert_eq!(
         locate_provider_launcher(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             "bin/fake-agent",
             Some(&traversing_cwd)
         ),
@@ -48,7 +48,7 @@ fn launcher_lookup_refuses_parent_directory_traversal() {
     );
     assert_eq!(
         locate_provider_launcher(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &explicit,
             Some(&traversing_cwd)
         ),
@@ -60,7 +60,7 @@ fn launcher_lookup_refuses_parent_directory_traversal() {
     let traversal = traversal.to_string_lossy().into_owned();
     for program in [traversal.as_str(), "..", "../bin/fake-agent"] {
         assert_eq!(
-            locate_provider_launcher(&orbit_common::Env::capture(), program, Some(&bin)),
+            locate_provider_launcher(&orbit_common::EnvSnapshot::capture(), program, Some(&bin)),
             None,
             "lookup must not resolve {program:?}"
         );

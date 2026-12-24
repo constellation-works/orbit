@@ -24,7 +24,7 @@ pub(super) struct ClaimedOwnerBridge {
     pub(super) global_root: PathBuf,
     pub(super) process_machine_id: String,
     /// The startup environment the server was composed with.
-    pub(super) env: orbit_common::Env,
+    pub(super) env: orbit_common::EnvSnapshot,
 }
 
 impl McpHost for ClaimedOwnerBridge {

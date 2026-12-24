@@ -386,7 +386,7 @@ pub mod test_support {
     /// Supply a different caller snapshot while keeping the fixture's runtime state.
     pub fn with_runtime_env(
         runtime: crate::runtime::Run,
-        env: orbit_common::Env,
+        env: orbit_common::EnvSnapshot,
     ) -> crate::runtime::Run {
         runtime.map_host(|host| host.with_test_env(env))
     }
@@ -490,7 +490,7 @@ pub mod test_support {
             SweepContext {
                 now_utc: now,
                 ..SweepContext::production(
-                    &orbit_common::Env::capture(),
+                    &orbit_common::EnvSnapshot::capture(),
                     global_root,
                     workspace_provider,
                 )

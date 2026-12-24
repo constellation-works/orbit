@@ -1,4 +1,4 @@
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use orbit_core::app::workspace::Opening;
 use orbit_core::app::workspace::{WorkspaceAuthorityAdoption, adopt_workspace_layout_authority};
 use orbit_registry::{inspect_machine_identity, workspace_registry};
@@ -19,7 +19,7 @@ use crate::registry::runtime::selection::{
 
 impl RegisteredRuntimeFactory {
     pub fn resolve_roots_for_cwd(
-        env: &Env,
+        env: &EnvSnapshot,
         cwd: &Path,
         root_override: Option<&Path>,
     ) -> Result<OrbitRuntimeRoots, OrbitError> {
@@ -28,7 +28,7 @@ impl RegisteredRuntimeFactory {
     }
 
     pub fn resolve_bootstrap_roots_for_cwd(
-        env: &Env,
+        env: &EnvSnapshot,
         cwd: &Path,
         root_override: Option<&Path>,
     ) -> Result<OrbitRuntimeRoots, OrbitError> {
@@ -37,7 +37,7 @@ impl RegisteredRuntimeFactory {
     }
 
     pub fn try_resolve_initialized_roots(
-        env: &Env,
+        env: &EnvSnapshot,
         cwd: &Path,
         root_override: Option<&Path>,
     ) -> Result<Option<ResolvedOrbitRoots>, OrbitError> {
@@ -55,7 +55,7 @@ impl RegisteredRuntimeFactory {
     /// `Ok(None)` does not relax [`Self::try_resolve_initialized_roots`]: that
     /// entry point still errors when the same explicit path is not initialized.
     pub fn try_initialized_explicit_root(
-        env: &Env,
+        env: &EnvSnapshot,
         cwd: &Path,
         raw: &str,
     ) -> Result<Option<PathBuf>, OrbitError> {
@@ -68,7 +68,7 @@ impl RegisteredRuntimeFactory {
     /// Returns `Ok(None)` when nothing initialized is found. A broken workspace
     /// config is still an error.
     pub fn try_resolve_initialized_cwd_roots(
-        env: &Env,
+        env: &EnvSnapshot,
         cwd: &Path,
     ) -> Result<Option<ResolvedOrbitRoots>, OrbitError> {
         let hint = workspace_root_hint(env, cwd);
@@ -83,7 +83,7 @@ impl RegisteredRuntimeFactory {
     /// does not select another registered workspace. Core retains responsibility
     /// for operator admission and the owner partition guard.
     pub fn resolve_cli_owner_workspace_at(
-        env: &Env,
+        env: &EnvSnapshot,
         global_root: &Path,
         repo_root: &Path,
         owner: &str,
@@ -115,7 +115,7 @@ impl RegisteredRuntimeFactory {
     /// selectors independently on the accepting server and never falls back to
     /// process cwd.
     pub fn bind_cli_tool_workspace_for_core(
-        env: &Env,
+        env: &EnvSnapshot,
         global_root: &Path,
         repo_root: &Path,
         composition_snapshot: Option<&(dyn std::any::Any + Send + Sync)>,
@@ -181,7 +181,7 @@ impl RegisteredRuntimeFactory {
     /// `doctor`), even if the Orbit root is still readable. The command fails
     /// closed naming the status and recorded checkout path.
     pub fn resolve_workspace_selector(
-        env: &Env,
+        env: &EnvSnapshot,
         global_root: &Path,
         selector: &str,
     ) -> Result<ResolvedWorkspaceSelection, OrbitError> {
@@ -207,7 +207,7 @@ impl RegisteredRuntimeFactory {
 
     /// [`Self::resolve_workspace_selector`] against a registry already loaded.
     pub(crate) fn resolve_selector_in(
-        env: &Env,
+        env: &EnvSnapshot,
         registry: &WorkspaceRegistry,
         selector: &str,
         local_machine_id: Option<&str>,
@@ -231,7 +231,7 @@ impl RegisteredRuntimeFactory {
     /// the registration Core requires as evidence of its claim; see
     /// [`adopt_workspace_layout_authority`] for what else is validated.
     pub fn adopt_workspace_authority(
-        env: &Env,
+        env: &EnvSnapshot,
         global_root: &Path,
         shared_root: &Path,
         claimed: &Path,

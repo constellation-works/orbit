@@ -31,7 +31,7 @@ pub struct WorkspaceRebindArgs {
 impl WorkspaceRebindArgs {
     pub fn execute_workspace_rebind_without_runtime(
         self,
-        env: &orbit_common::Env,
+        env: &orbit_common::EnvSnapshot,
         workspace_selector: Option<&str>,
         resolved: &Resolved,
     ) -> CommandOut {

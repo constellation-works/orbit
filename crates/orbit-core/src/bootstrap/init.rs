@@ -108,7 +108,7 @@ struct InitTarget {
 /// claim. The workspace side stays unconditional: it only creates directories
 /// and reaps skill trees that older releases seeded into a workspace root.
 pub(crate) fn ensure_orbit_root_initialized(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     global_root: &Path,
     workspace_root: &Path,
 ) -> Result<(), OrbitError> {
@@ -186,7 +186,7 @@ fn ignore_denied_implicit_bootstrap_write<T>(
 /// Initialize the global `~/.orbit/` root. Always targets `~/.orbit/`
 /// regardless of cwd, unless `--root` override is provided.
 pub fn init_global(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     root_override: Option<&Path>,
     options: InitOptions,
 ) -> Result<InitResult, OrbitError> {
@@ -206,7 +206,7 @@ pub fn init_global(
 }
 
 pub fn init_workspace_at_root(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     orbit_root: &Path,
     options: InitOptions,
 ) -> Result<InitResult, OrbitError> {

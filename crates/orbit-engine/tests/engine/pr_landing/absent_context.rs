@@ -82,7 +82,7 @@ fn path_filtered_website_workflow_preserves_sibling_emission_recovery() {
                         move |_| recorded.set(true),
                         || {
                             orbit_engine::run_private_vcs_operation(
-                                &orbit_common::Env::capture(),
+                                &orbit_common::EnvSnapshot::capture(),
                                 "ci.emission_evidence",
                                 &json!({
                                     "workspace_path": fx.repo,

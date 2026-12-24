@@ -52,7 +52,7 @@ impl WaitingOwner {
         git(repo, &["commit", "-q", "-m", "candidate"]);
         git(repo, &["checkout", "-q", "main"]);
         delivered.candidate = orbit_engine::observe_candidate(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             orbit_engine::CandidateCheckout {
                 workspace_path: repo,
                 source: Some(&delivered.candidate.source_branch),
@@ -648,7 +648,7 @@ fn two_approved_landings() -> (OwnerLocal, Vec<(String, String)>) {
         git(&repo, &["commit", "-q", "-m", "candidate"]);
         git(&repo, &["checkout", "-q", "main"]);
         delivered.candidate = orbit_engine::observe_candidate(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             orbit_engine::CandidateCheckout {
                 workspace_path: &repo,
                 source: Some(&branch),

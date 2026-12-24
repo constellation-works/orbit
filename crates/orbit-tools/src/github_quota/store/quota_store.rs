@@ -33,6 +33,17 @@ impl GithubQuotaStore {
         }
     }
 
+    /// The store under the Orbit data root: `ORBIT_ROOT` when set, else the
+    /// machine-global `~/.orbit`.
+    pub fn in_data_root(env: &orbit_common::EnvSnapshot) -> Option<Self> {
+        let root = crate::data_root::orbit_data_root(env)?;
+        Some(Self::new(
+            STORE_DIRECTORY
+                .iter()
+                .fold(root, |path, part| path.join(part)),
+        ))
+    }
+
     /// This store counting each admitted read under `consumer` as well as its
     /// caller class, so the record shows which call site spent the window.
     #[must_use]
@@ -64,17 +75,6 @@ impl GithubQuotaStore {
                 .min(deadline.saturating_duration_since(monotonic_now()));
         }
         options
-    }
-
-    /// The store under the Orbit data root: `ORBIT_ROOT` when set, else the
-    /// machine-global `~/.orbit`.
-    pub fn in_data_root(env: &orbit_common::Env) -> Option<Self> {
-        let root = crate::data_root::orbit_data_root(env)?;
-        Some(Self::new(
-            STORE_DIRECTORY
-                .iter()
-                .fold(root, |path, part| path.join(part)),
-        ))
     }
 
     pub fn directory(&self) -> &Path {

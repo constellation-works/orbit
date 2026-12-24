@@ -1269,7 +1269,7 @@ fn trusted_host_admits_only_a_listed_tailscale_login_and_its_https_origin() {
             let Err(refused) = orbit_web::serve_from_env(
                 args,
                 Some(&fixture.global),
-                &orbit_common::Env::capture(),
+                &orbit_common::EnvSnapshot::capture(),
             ) else {
                 panic!("trusted hosts without logins must refuse startup");
             };

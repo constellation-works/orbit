@@ -56,7 +56,7 @@ impl orbit_core::runtime::workspace::catalog::WorkspaceCatalog for CoveredWorksp
             .unwrap();
         let runtime = orbit_core::test_support::with_runtime_env(
             self.runtimes[index].clone(),
-            orbit_common::Env::capture(),
+            orbit_common::EnvSnapshot::capture(),
         );
         Ok(runtime.stored().clone())
     }
@@ -124,7 +124,7 @@ fn host_broker(
         ("GITHUB_TOKEN", None),
     ];
     with_env(fx, &vars, || {
-        let env = orbit_common::Env::capture();
+        let env = orbit_common::EnvSnapshot::capture();
         let rt = orbit_core::test_support::with_runtime_env(fx.runtime.clone(), env);
         resident_broker_under(&rt, mandate, run, policy)
     })
@@ -182,7 +182,7 @@ fn try_cycle_attention_at_socket(
         ("GITHUB_TOKEN", None),
     ];
     with_env(fx, &vars, || {
-        let env = orbit_common::Env::capture();
+        let env = orbit_common::EnvSnapshot::capture();
         assert!(env.var("GH_TOKEN").is_none() && env.var("GITHUB_TOKEN").is_none());
         call(&fx.runtime, "orbit.attention", input, McpCapability::Agent)
     })

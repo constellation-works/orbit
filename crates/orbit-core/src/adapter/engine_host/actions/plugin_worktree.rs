@@ -838,15 +838,16 @@ fn verify_registered_linked_worktree(
     canonical_repo_root: &Path,
     canonical_worktree: &Path,
 ) -> Result<(), DispatchError> {
-    let records = list_worktrees(&orbit_common::Env::capture(), repo_root).map_err(|error| {
-        DispatchError::action_failed(
-            action,
-            format!(
-                "inspect registered Git worktrees for '{}': {error}",
-                repo_root.display()
-            ),
-        )
-    })?;
+    let records =
+        list_worktrees(&orbit_common::EnvSnapshot::capture(), repo_root).map_err(|error| {
+            DispatchError::action_failed(
+                action,
+                format!(
+                    "inspect registered Git worktrees for '{}': {error}",
+                    repo_root.display()
+                ),
+            )
+        })?;
     let is_linked = records
         .iter()
         .filter_map(|record| std::fs::canonicalize(&record.path).ok())

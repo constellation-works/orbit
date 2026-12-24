@@ -19,7 +19,7 @@ fn removal_without_force_fails_closed_on_a_dirty_worktree() {
     fs::write(worktree.join("uncommitted.txt"), "valuable").unwrap();
 
     let error = remove_worktree(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &repo,
         &worktree,
         Some("orbit/noforce"),
@@ -46,7 +46,7 @@ fn forced_pipeline_cleanup_removes_a_worktree_holding_a_read_only_directory() {
     let _unlock = Unlock(locked);
 
     remove_worktree(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &repo,
         &worktree,
         Some("orbit/forced"),
@@ -75,7 +75,7 @@ fn repair_never_follows_a_symlink_out_of_the_worktree() {
     std::os::unix::fs::symlink(&outside, worktree.join("escape")).unwrap();
 
     remove_worktree(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &repo,
         &worktree,
         Some("orbit/symlinked"),

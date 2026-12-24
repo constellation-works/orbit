@@ -2198,5 +2198,50 @@
     "identifier": "consensus_lease",
     "doc": "docs/runbooks/RB-48-version-ledgers-and-migrations.md",
     "reason": "Names the retired SQLite table dropped by breaking store schema v116 (`remove_consensus_lease`), not the removed `Store::consensus_lease` repository method."
+  },
+  {
+    "identifier": "Env",
+    "doc": "crates/orbit-core/assets/skills/orbit/references/setup/distributed-drain-setup.md",
+    "reason": "Names the `.Env.local` secret-file example used to show the case-insensitive env-file deny, not the removed `orbit_common::Env` type."
+  },
+  {
+    "identifier": "Env",
+    "doc": "crates/orbit-core/assets/skills/orbit/references/task-execution-post-deploy.md",
+    "reason": "Names the `.Env.local` secret-file example used to show the case-insensitive env-file deny, not the removed `orbit_common::Env` type."
+  },
+  {
+    "identifier": "Env",
+    "doc": "docs/development/validation-and-ci.md",
+    "reason": "Records the removed Env type's rustdoc page `struct.Env.html` as the before-state the sandbox deny refused, and the rename to `EnvSnapshot` that fixed it."
+  },
+  {
+    "identifier": "Env",
+    "doc": "docs/runbooks/RB-35-distributed-drain-setup.md",
+    "reason": "Names the `.Env.local` secret-file example used to show the case-insensitive env-file deny, not the removed `orbit_common::Env` type."
+  },
+  {
+    "identifier": "Env",
+    "doc": "plugin/skills/orbit/references/setup/distributed-drain-setup.md",
+    "reason": "Names the `.Env.local` secret-file example used to show the case-insensitive env-file deny, not the removed `orbit_common::Env` type."
+  },
+  {
+    "identifier": "Env",
+    "doc": "plugin/skills/orbit/references/task-execution-post-deploy.md",
+    "reason": "Names the `.Env.local` secret-file example used to show the case-insensitive env-file deny, not the removed `orbit_common::Env` type."
+  },
+  {
+    "identifier": "Env",
+    "doc": "docs/design/architecture-restructure/1_overview.md",
+    "reason": "The architecture-restructure overview names the removed Env type in its historical capture table (ORB-28365, ORB-28371, ORB-36432), not as current code."
+  },
+  {
+    "identifier": "Env",
+    "doc": "docs/design/architecture-restructure/2_design.md",
+    "reason": "The architecture-restructure design doc names the removed Env type as the before-state of its capture-at-startup design and decision record, not as current code."
+  },
+  {
+    "identifier": "Env",
+    "doc": "docs/design/distributed-drain/2_design.md",
+    "reason": "Names the `.Env.local` secret-file example used to show the case-insensitive env-file deny, not the removed `orbit_common::Env` type."
   }
 ]

@@ -132,7 +132,7 @@ impl RegistryFileIdentity {
 /// command works from a foreign checkout and from a directory that is no
 /// workspace at all.
 pub fn initialize_for_task_show(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     root_override: Option<&Path>,
     workspace_selector: Option<&str>,
     task_id: &str,

@@ -37,7 +37,7 @@ pub(super) struct ScriptInputSources<'a> {
 /// Resolve, check and digest every declared input, in manifest order. The
 /// error names the refused input.
 pub(super) fn admit_script_inputs(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     inputs: &[ScriptFileInput],
     step_input: &Value,
     sources: &ScriptInputSources<'_>,

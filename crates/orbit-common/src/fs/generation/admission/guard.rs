@@ -94,7 +94,7 @@ impl GenerationGuard {
     /// another guard on that join: no admission, no second record. A pending
     /// switch for another identity still refuses it, as it would a new join.
     pub fn for_process<F>(
-        env: &crate::Env,
+        env: &crate::EnvSnapshot,
         root: &Path,
         request: ParticipantRequest<'_>,
         store_schema: F,
@@ -363,7 +363,7 @@ fn live_joined_authorities() -> Vec<(PathBuf, CompatibilityIdentity)> {
 /// generation before re-pinning it; the new image queues behind the updater
 /// and joins what it pinned.
 pub(in crate::fs::generation) fn refresh_requested_for_this_process(
-    env: &crate::Env,
+    env: &crate::EnvSnapshot,
     capability: Option<&str>,
 ) -> bool {
     let Some(participation) = PARTICIPATION.get() else {

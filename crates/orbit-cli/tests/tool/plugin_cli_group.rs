@@ -284,7 +284,7 @@ fn upgrade_refuses_a_tampered_recorded_source_and_accepts_an_explicit_source() {
 #[test]
 fn plugin_error_is_json_on_tool_run_with_a_nonzero_exit() {
     if !orbit_exec::macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         "plugin_error_is_json_on_tool_run_with_a_nonzero_exit",
     ) {
         return;
@@ -354,7 +354,7 @@ fn derived_plugin_groups_expand_tilde_roots_and_anchor_relative_roots() {
 #[test]
 fn a_derived_group_routes_its_input_before_it_opens_a_workspace() {
     if !orbit_exec::macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         "a_derived_group_routes_its_input_before_it_opens_a_workspace",
     ) {
         return;
@@ -391,7 +391,7 @@ fn a_derived_group_routes_its_input_before_it_opens_a_workspace() {
 
     // Under a generation this binary may not write, none of these needs to.
     let _generation = orbit_common::fs::generation::GenerationGuard::acquire(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &fixture.home.join(".orbit"),
         &"a".repeat(64),
     )
@@ -419,7 +419,7 @@ fn a_derived_group_routes_its_input_before_it_opens_a_workspace() {
 #[test]
 fn a_derived_group_is_the_same_operation_and_result_as_tool_run() {
     if !orbit_exec::macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         "a_derived_group_is_the_same_operation_and_result_as_tool_run",
     ) {
         return;
@@ -772,7 +772,7 @@ fn plugin_option_rows_cover_missing_descriptions_and_overlong_names_or_headings(
 #[test]
 fn unmanaged_cli_can_read_a_plugin_but_cannot_run_its_mutating_tool() {
     if !orbit_exec::macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         "unmanaged_cli_can_read_a_plugin_but_cannot_run_its_mutating_tool",
     ) {
         return;
@@ -1528,7 +1528,7 @@ fn rendered_validation_keeps_installed_program_links() {
 #[test]
 fn scaffold_validate_test_and_install_run_end_to_end() {
     if !orbit_exec::macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         "scaffold_validate_test_and_install_run_end_to_end",
     ) {
         return;
@@ -1911,7 +1911,7 @@ fn lifecycle_verbs_refuse_a_relocated_row_and_record_only_clears_it() {
 #[test]
 fn a_uv_locked_python_backend_runs_from_plugin_state_and_follows_a_lockfile_upgrade() {
     if !orbit_exec::macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         "a_uv_locked_python_backend_runs_from_plugin_state_and_follows_a_lockfile_upgrade",
     ) {
         return;
@@ -2385,7 +2385,7 @@ fn plugin_test_inside_a_worker_seatbelt_profile_defers_to_the_host_replay() {
 
     // The outer profile must apply here: this test plays the worker.
     if !orbit_exec::macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         "plugin_test_inside_a_worker_seatbelt_profile_defers_to_the_host_replay",
     ) {
         return;
@@ -2539,7 +2539,7 @@ fn plugin_test_inside_a_worker_seatbelt_profile_defers_to_the_host_replay() {
 #[test]
 fn plugin_test_ignores_forced_seatbelt_refusal_in_the_shipped_binary() {
     if !orbit_exec::macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         "plugin_test_ignores_forced_seatbelt_refusal_in_the_shipped_binary",
     ) {
         return;

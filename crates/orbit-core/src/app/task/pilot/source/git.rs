@@ -68,7 +68,7 @@ pub(crate) fn tree_of(
 ) -> Result<Result<String, String>, OrbitError> {
     let spec = format!("{revision}^{{tree}}");
     let output = run_git(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         workspace,
         &["rev-parse", "--verify", &spec],
     )?;
@@ -150,7 +150,7 @@ pub(in crate::app::task::pilot) fn fetch_origin_branch(
         let private_ref = private_source_ref();
         let spec = format!("+refs/heads/{branch}:{private_ref}");
         match run_git_within(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             workspace,
             &[
                 "fetch",
@@ -235,7 +235,7 @@ fn private_source_ref() -> String {
 /// deleted. Best effort: a failure is logged and the fetch still runs, with the
 /// existing contention retries as the backstop.
 fn ensure_private_source_namespace(workspace: &Path) {
-    let Ok(common) = git_common_dir(&orbit_common::Env::capture(), workspace) else {
+    let Ok(common) = git_common_dir(&orbit_common::EnvSnapshot::capture(), workspace) else {
         tracing::debug!(
             workspace = %workspace.display(),
             "could not resolve the git directory for the pilot source namespace"
@@ -361,7 +361,7 @@ fn is_legacy_keep_file(keep: &Path) -> bool {
 fn delete_private_source_ref(workspace: &Path, private_ref: &str, revision: Option<&str>) {
     let mut args = vec!["update-ref", "-d", private_ref];
     args.extend(revision);
-    match run_git(&orbit_common::Env::capture(), workspace, &args) {
+    match run_git(&orbit_common::EnvSnapshot::capture(), workspace, &args) {
         Ok(output) if output.success => {}
         Ok(output) => tracing::warn!(
             private_ref,
@@ -385,52 +385,57 @@ fn delete_private_source_ref(workspace: &Path, private_ref: &str, revision: Opti
 /// fetch is never rolled back. A failure is logged, never the pin's failure.
 pub(super) fn publish_remote_tracking_ref(workspace: &Path, branch: &str, revision: &str) {
     let tracking_ref = format!("refs/remotes/origin/{branch}");
-    let published = try_with_git_fetch_lock(&orbit_common::Env::capture(), workspace, || {
-        let current = run_git(
-            &orbit_common::Env::capture(),
-            workspace,
-            &[
-                "rev-parse",
-                "--verify",
-                "--quiet",
-                &format!("{tracking_ref}^{{commit}}"),
-            ],
-        )
-        .map_err(|error| FetchLockError::Git(error.to_string()))?;
-        let current = current.success.then(|| current.stdout.trim().to_string());
-        let expected = match current.as_deref() {
-            Some(current) if current == revision => return Ok(()),
-            Some(current) => {
-                let ancestor =
-                    git_ancestry(&orbit_common::Env::capture(), workspace, current, revision)
-                        .map_err(|error| FetchLockError::Git(error.to_string()))?;
-                if ancestor != GitAncestry::Ancestor {
-                    return Ok(());
+    let published =
+        try_with_git_fetch_lock(&orbit_common::EnvSnapshot::capture(), workspace, || {
+            let current = run_git(
+                &orbit_common::EnvSnapshot::capture(),
+                workspace,
+                &[
+                    "rev-parse",
+                    "--verify",
+                    "--quiet",
+                    &format!("{tracking_ref}^{{commit}}"),
+                ],
+            )
+            .map_err(|error| FetchLockError::Git(error.to_string()))?;
+            let current = current.success.then(|| current.stdout.trim().to_string());
+            let expected = match current.as_deref() {
+                Some(current) if current == revision => return Ok(()),
+                Some(current) => {
+                    let ancestor = git_ancestry(
+                        &orbit_common::EnvSnapshot::capture(),
+                        workspace,
+                        current,
+                        revision,
+                    )
+                    .map_err(|error| FetchLockError::Git(error.to_string()))?;
+                    if ancestor != GitAncestry::Ancestor {
+                        return Ok(());
+                    }
+                    current.to_string()
                 }
-                current.to_string()
+                // An empty old value makes the update create-only.
+                None => String::new(),
+            };
+            let output = run_git(
+                &orbit_common::EnvSnapshot::capture(),
+                workspace,
+                &[
+                    "update-ref",
+                    "-m",
+                    "orbit: task-pilot source fetch",
+                    &tracking_ref,
+                    revision,
+                    &expected,
+                ],
+            )
+            .map_err(|error| FetchLockError::Git(error.to_string()))?;
+            if output.success {
+                Ok(())
+            } else {
+                Err(FetchLockError::Git(output.stderr.trim().to_string()))
             }
-            // An empty old value makes the update create-only.
-            None => String::new(),
-        };
-        let output = run_git(
-            &orbit_common::Env::capture(),
-            workspace,
-            &[
-                "update-ref",
-                "-m",
-                "orbit: task-pilot source fetch",
-                &tracking_ref,
-                revision,
-                &expected,
-            ],
-        )
-        .map_err(|error| FetchLockError::Git(error.to_string()))?;
-        if output.success {
-            Ok(())
-        } else {
-            Err(FetchLockError::Git(output.stderr.trim().to_string()))
-        }
-    });
+        });
     match published {
         Ok(Some(())) => {}
         Ok(None) => tracing::debug!(
@@ -500,7 +505,7 @@ pub(super) fn git(
     workspace: &Path,
     args: &[&str],
 ) -> Result<orbit_common::fs::git::GitCommandOutput, DispatchError> {
-    run_git(&orbit_common::Env::capture(), workspace, args).map_err(|error| {
+    run_git(&orbit_common::EnvSnapshot::capture(), workspace, args).map_err(|error| {
         DispatchError::action_failed(
             action,
             format!(

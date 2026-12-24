@@ -257,7 +257,7 @@ fn probe_for(
     orchestrator: Option<&str>,
 ) -> SshDestinationProbe {
     SshDestinationProbe::new(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         "hm_caller".into(),
         probe_timeout,
         delivery_timeout,
@@ -629,7 +629,7 @@ fn dedicated_owner_probe_cleans_up_child_and_descendants_on_timeout() {
         OWNERSHIP_PEER,
         |dir| {
             let probe = SshDestinationProbe::new(
-                &orbit_common::Env::capture(),
+                &orbit_common::EnvSnapshot::capture(),
                 "hm_caller".into(),
                 Duration::from_secs(5),
                 Duration::from_millis(250),
@@ -665,7 +665,7 @@ fn dedicated_owner_probe_never_signals_group_after_exit_code_reaps_owner() {
         |dir| {
             let mut cleanup = PeerCleanup(Vec::new());
             let probe = SshDestinationProbe::new(
-                &orbit_common::Env::capture(),
+                &orbit_common::EnvSnapshot::capture(),
                 "hm_caller".into(),
                 Duration::from_secs(5),
                 Duration::from_secs(5),

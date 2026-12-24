@@ -7,7 +7,7 @@ use std::path::{Component, Path, PathBuf};
 
 pub const ORBIT_ROOT_TOKEN: &str = "{{ORBIT_ROOT}}";
 
-pub(crate) fn home_dir(env: &orbit_common::Env) -> Option<PathBuf> {
+pub(crate) fn home_dir(env: &orbit_common::EnvSnapshot) -> Option<PathBuf> {
     orbit_common::fs::path::home_dir(env).ok()
 }
 
@@ -16,7 +16,7 @@ pub(crate) fn cwd_orbit_root(cwd: &Path) -> PathBuf {
 }
 
 pub(crate) fn resolve_path_value(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     raw: &str,
     base_dir: &Path,
     field_name: &str,
@@ -65,7 +65,10 @@ pub(crate) fn find_git_repo_root(start: &Path) -> Option<PathBuf> {
     None
 }
 
-pub(crate) fn find_git_worktree_root(env: &orbit_common::Env, start: &Path) -> Option<PathBuf> {
+pub(crate) fn find_git_worktree_root(
+    env: &orbit_common::EnvSnapshot,
+    start: &Path,
+) -> Option<PathBuf> {
     if !git_location_override_set(env)
         && let Some(root) = linked_worktree_root_from_gitfile(start)
     {
@@ -109,7 +112,7 @@ fn linked_worktree_root_from_gitfile(start: &Path) -> Option<PathBuf> {
     None
 }
 
-pub(crate) fn git_location_override_set(env: &orbit_common::Env) -> bool {
+pub(crate) fn git_location_override_set(env: &orbit_common::EnvSnapshot) -> bool {
     env.git_dir().is_some() || env.git_common_dir().is_some() || env.git_work_tree().is_some()
 }
 
@@ -123,7 +126,7 @@ pub(crate) fn git_location_override_set(env: &orbit_common::Env) -> bool {
 /// checkout's directory tree while being separate checkouts. Git's shared
 /// directory is the identity that actually distinguishes the two.
 pub fn find_linked_worktree_root(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     start: &Path,
     canonical_repo_root: &Path,
 ) -> Option<PathBuf> {
@@ -137,13 +140,13 @@ pub fn find_linked_worktree_root(
     (caller_git_dir == registered_git_dir).then_some(checkout)
 }
 
-fn shared_git_dir(env: &orbit_common::Env, checkout: &Path) -> Option<PathBuf> {
+fn shared_git_dir(env: &orbit_common::EnvSnapshot, checkout: &Path) -> Option<PathBuf> {
     let common_dir = orbit_common::fs::git::git_common_dir(env, checkout).ok()?;
     Some(common_dir.canonicalize().unwrap_or(common_dir))
 }
 
 pub(crate) fn find_git_main_worktree_root(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     start: &Path,
 ) -> Option<PathBuf> {
     // Every short command resolves its roots here; two `git rev-parse`
@@ -172,7 +175,7 @@ pub(crate) fn find_git_main_worktree_root(
 /// directory, so a plain `.git` directory or no `.git` at all rules it out.
 /// Git's own overrides (`GIT_DIR` and friends) can relocate the answer, so
 /// with one set only git can say.
-fn may_be_linked_worktree(env: &orbit_common::Env, start: &Path) -> bool {
+fn may_be_linked_worktree(env: &orbit_common::EnvSnapshot, start: &Path) -> bool {
     if git_location_override_set(env) {
         return true;
     }
@@ -193,7 +196,7 @@ fn may_be_linked_worktree(env: &orbit_common::Env, start: &Path) -> bool {
 /// `Some(None)` is Git's conclusive answer that this is not linked. Only an
 /// unavailable answer (`None`) permits the filesystem fallback.
 fn find_git_main_worktree_root_with_git(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     start: &Path,
 ) -> Option<Option<PathBuf>> {
     let git_dir = git_rev_parse_path(env, start, "--git-dir")?;
@@ -210,7 +213,11 @@ fn find_git_main_worktree_root_with_git(
 /// `None` when Git cannot answer, including when it could not run or timed
 /// out (a timeout is logged); root resolution then falls back to reading the
 /// gitfile.
-fn git_rev_parse_path(env: &orbit_common::Env, start: &Path, flag: &str) -> Option<PathBuf> {
+fn git_rev_parse_path(
+    env: &orbit_common::EnvSnapshot,
+    start: &Path,
+    flag: &str,
+) -> Option<PathBuf> {
     let output = run_git(env, start, &["rev-parse", "--path-format=absolute", flag])
         .inspect_err(|error| {
             if matches!(error, OrbitError::ProcessTimeout { .. }) {
@@ -237,7 +244,7 @@ fn main_root_from_common_git_dir(common_dir: &Path) -> Option<PathBuf> {
     None
 }
 
-fn git_worktree_list_main_root(env: &orbit_common::Env, start: &Path) -> Option<PathBuf> {
+fn git_worktree_list_main_root(env: &orbit_common::EnvSnapshot, start: &Path) -> Option<PathBuf> {
     let records = list_worktrees(env, start)
         .inspect_err(|error| tracing::warn!("cannot list Git worktrees: {error}"))
         .ok()?;

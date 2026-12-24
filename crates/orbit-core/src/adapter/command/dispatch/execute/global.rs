@@ -57,7 +57,7 @@ impl GlobalAuditStoreCache {
     /// it only when the stamps above say the cached handle is stale.
     pub fn insert_audit_event_record(
         &self,
-        env: &orbit_common::Env,
+        env: &orbit_common::EnvSnapshot,
         global_root: &Path,
         params: &AuditEventInsertParams,
         invocation: AuditInvocationFields<'_>,
@@ -66,7 +66,11 @@ impl GlobalAuditStoreCache {
             .write(|tx| tx.audit_event().insert_with_invocation(params, invocation))
     }
 
-    fn store(&self, env: &orbit_common::Env, global_root: &Path) -> Result<Store, OrbitError> {
+    fn store(
+        &self,
+        env: &orbit_common::EnvSnapshot,
+        global_root: &Path,
+    ) -> Result<Store, OrbitError> {
         let mut cached = self.cached.lock().unwrap_or_else(PoisonError::into_inner);
         let config_stamp = FileStamp::read(&global_root.join("config.toml"));
         if cached
@@ -166,7 +170,7 @@ impl GlobalCallEffect {
 /// is refused, and everything else needs a workspace: each refusal is made
 /// on the route by name, unanswered, so its caller audits it.
 struct GlobalPluginRouteHost {
-    env: orbit_common::Env,
+    env: orbit_common::EnvSnapshot,
     opener: StoreOpener,
     global_root: PathBuf,
 }
@@ -288,7 +292,7 @@ impl orbit_tools::OrbitToolHost for GlobalPluginRouteHost {
 
 /// The host store a host-global plugin call is audited in.
 fn open_global_audit_store(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     opener: StoreOpener,
     global_root: &Path,
 ) -> Result<orbit_store::Store, OrbitError> {
@@ -306,7 +310,7 @@ fn open_global_audit_store(
 /// audit store, records the supplied invocation context, and preserves the
 /// same fail-closed success semantics as runtime-backed tool dispatch.
 pub fn execute_global_in_process_tool_dispatch<F>(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     call: GlobalToolCall<'_>,
     effect: GlobalCallEffect,
     dispatch: F,
@@ -337,7 +341,7 @@ where
 /// The call is reserved, run and finalized exactly as on the open-per-call
 /// path.
 pub fn execute_global_in_process_tool_dispatch_with_audit_writer<F>(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     call: GlobalToolCall<'_>,
     effect: GlobalCallEffect,
     audit_store: &GlobalAuditStoreCache,
@@ -357,7 +361,7 @@ where
 }
 
 fn global_in_process_dispatch<F, R>(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     call: GlobalToolCall<'_>,
     effect: GlobalCallEffect,
     recorder: R,
@@ -404,7 +408,7 @@ where
 /// The registry of this host's plugin tools, composed without a workspace
 /// from the host's installed rows and its global `[plugins.<ns>]` sections.
 pub(in crate::adapter::command) fn host_global_plugin_registry(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     opener: StoreOpener,
     global_root: &Path,
 ) -> Result<orbit_tools::ToolRegistry, OrbitError> {
@@ -427,7 +431,7 @@ fn is_host_global_plugin_tool(registry: &orbit_tools::ToolRegistry, tool: &str) 
 /// this process's cwd and the registry the caller composed from the host's
 /// installed plugins.
 pub(in crate::adapter::command) fn execute_global_plugin_dispatch(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     call: GlobalToolCall<'_>,
     registry: orbit_tools::ToolRegistry,
 ) -> Result<Value, OrbitError> {
@@ -584,7 +588,7 @@ pub(in crate::adapter::command) fn execute_global_plugin_dispatch(
 
 /// Decide a plugin tool call that has no workspace runtime behind it.
 fn authorize_plugin_tool(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     mutating: bool,
     agent_callable: bool,
     entry_point: ToolEntryPoint,

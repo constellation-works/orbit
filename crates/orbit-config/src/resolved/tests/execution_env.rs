@@ -31,7 +31,7 @@ mod owner_job_clock_env {
 
     fn policy(vars: &[(&str, &str)]) -> ExecutionEnvPolicy {
         let mut policy =
-            ExecutionEnvPolicy::new(&orbit_common::Env::from_vars(vars.iter().copied()));
+            ExecutionEnvPolicy::new(&orbit_common::EnvSnapshot::from_vars(vars.iter().copied()));
         for name in [TOKEN, GITHUB] {
             if !policy.pass.iter().any(|held| held == name) {
                 policy.pass.push(name.to_string());
@@ -205,12 +205,12 @@ fn inherit_mode_omits_privilege_bearing_orbit_names() {
         ("HOME", Some("/home/inherit-fixture")),
     ]);
 
-    let mut snapshotted = ExecutionEnvPolicy::new(&orbit_common::Env::capture());
+    let mut snapshotted = ExecutionEnvPolicy::new(&orbit_common::EnvSnapshot::capture());
     snapshotted.inherit = true;
     let snapshotted = snapshotted.with_defaults(&[]);
     assert_privilege_names_omitted(&snapshotted.agent_subprocess_env(&[]), "parent snapshot");
 
-    let mut live = ExecutionEnvPolicy::new(&orbit_common::Env::capture());
+    let mut live = ExecutionEnvPolicy::new(&orbit_common::EnvSnapshot::capture());
     live.inherit = true;
     assert_privilege_names_omitted(&live.agent_subprocess_env(&[]), "live parent");
 }

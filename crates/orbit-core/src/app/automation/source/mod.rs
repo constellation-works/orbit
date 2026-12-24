@@ -12,7 +12,7 @@ pub(crate) mod test_support;
 use chrono::{DateTime, Utc};
 use orbit_automation::AutomationError;
 use orbit_automation::delivery::digest;
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -40,7 +40,7 @@ struct ObservationLimits {
 
 pub(crate) struct Source<'a> {
     root: &'a Path,
-    env: Env,
+    env: EnvSnapshot,
     started: BudgetClock,
     cache: Option<&'a SourceCache>,
     now: DateTime<Utc>,

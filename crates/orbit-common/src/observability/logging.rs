@@ -494,7 +494,7 @@ fn json_field_name(field: &Field) -> &str {
 /// first event. Path resolution reads environment variables only; it does
 /// not walk the log directory or parse `config.toml`. Beside a run's broker
 /// the run's host owns the feed, and no JSONL layer is installed.
-pub fn init_default_subscriber(env: &crate::Env, default_filter: &str) {
+pub fn init_default_subscriber(env: &crate::EnvSnapshot, default_filter: &str) {
     init_subscriber_with_file_filter(env, default_filter, default_filter);
 }
 
@@ -506,7 +506,7 @@ pub fn init_default_subscriber(env: &crate::Env, default_filter: &str) {
     reason = "the subscriber owns its stderr writer"
 )]
 pub fn init_subscriber_with_file_filter(
-    env: &crate::Env,
+    env: &crate::EnvSnapshot,
     stderr_default: &str,
     file_default: &str,
 ) {
@@ -546,7 +546,7 @@ pub fn init_subscriber_with_file_filter(
     clippy::disallowed_methods,
     reason = "the subscriber owns its stderr writer"
 )]
-pub fn init_stderr_subscriber(env: &crate::Env, stderr_default: &str) {
+pub fn init_stderr_subscriber(env: &crate::EnvSnapshot, stderr_default: &str) {
     let stderr_layer = fmt::layer()
         .with_writer(io::stderr)
         .with_ansi(stderr_ansi_enabled(env))
@@ -610,7 +610,7 @@ pub fn ansi_allowed(
     clippy::disallowed_methods,
     reason = "subscriber color depends on whether stderr is a terminal"
 )]
-fn stderr_ansi_enabled(env: &crate::Env) -> bool {
+fn stderr_ansi_enabled(env: &crate::EnvSnapshot) -> bool {
     ansi_allowed(
         io::stderr().is_terminal(),
         env.term().map(OsStr::to_string_lossy).as_deref(),
@@ -626,7 +626,7 @@ fn stderr_ansi_enabled(env: &crate::Env) -> bool {
 /// the active file is within budget. Short-lived commands skip this and
 /// only rotate on first JSONL write when a single `metadata()` check shows
 /// the active file is oversized.
-pub fn rotate_global_jsonl_best_effort(env: &crate::Env) {
+pub fn rotate_global_jsonl_best_effort(env: &crate::EnvSnapshot) {
     let Ok(path) = global_jsonl_log_path(env) else {
         return;
     };
@@ -651,7 +651,7 @@ pub fn redact_event_text(message: &str) -> String {
 
 // Visible to sibling-layout logging tests; the filter construction is a
 // focused seam for subscriber behavior.
-pub(super) fn env_filter(env: &crate::Env, default_filter: &str) -> EnvFilter {
+pub(super) fn env_filter(env: &crate::EnvSnapshot, default_filter: &str) -> EnvFilter {
     env.rust_log()
         .and_then(OsStr::to_str)
         .and_then(|value| EnvFilter::try_new(value).ok())
@@ -671,7 +671,7 @@ pub(super) fn env_filter(env: &crate::Env, default_filter: &str) -> EnvFilter {
 ///
 /// Producers and readers MUST agree on this path — `init_default_subscriber`
 /// writes here, and `orbit log tail` reads here by default.
-pub fn global_jsonl_log_path(env: &crate::Env) -> io::Result<PathBuf> {
+pub fn global_jsonl_log_path(env: &crate::EnvSnapshot) -> io::Result<PathBuf> {
     let orbit_root = match managed_registry_root(env)? {
         Some(managed_root) => match explicit_log_root(env)? {
             Some(explicit_root) if !log_paths_equivalent(&explicit_root, &managed_root) => {
@@ -697,7 +697,7 @@ pub fn global_jsonl_log_path(env: &crate::Env) -> io::Result<PathBuf> {
 /// host feed. The host owns the feed then, and the process's sandbox cannot
 /// write it, so only stderr is installed. A command an explicit root diverts
 /// to its own feed keeps that feed.
-fn run_host_owns_jsonl_feed(env: &crate::Env) -> bool {
+fn run_host_owns_jsonl_feed(env: &crate::EnvSnapshot) -> bool {
     if env.orbit_plugin_broker().is_none() {
         return false;
     }
@@ -710,7 +710,7 @@ fn run_host_owns_jsonl_feed(env: &crate::Env) -> bool {
 /// Resolve the registry root carried by an Orbit-managed child. The run ID is
 /// part of the trust boundary: an inherited locator without it must not
 /// redirect ordinary commands' logs.
-fn managed_registry_root(env: &crate::Env) -> io::Result<Option<PathBuf>> {
+fn managed_registry_root(env: &crate::EnvSnapshot) -> io::Result<Option<PathBuf>> {
     let managed = env
         .orbit_managed_run_context()
         .and_then(std::ffi::OsStr::to_str)
@@ -745,7 +745,7 @@ fn managed_registry_root(env: &crate::Env) -> io::Result<Option<PathBuf>> {
 /// `orbit clock tick --root …`), so the whole argv is scanned for its first
 /// occurrence, mirroring `plugin_root_override` in `orbit-cli`; scanning
 /// stops at `--`, after which `--root` belongs to a child command.
-fn explicit_log_root(env: &crate::Env) -> io::Result<Option<PathBuf>> {
+fn explicit_log_root(env: &crate::EnvSnapshot) -> io::Result<Option<PathBuf>> {
     if let Some(raw) = explicit_root_arg_value() {
         return resolve_explicit_log_root(env, &raw).map(Some);
     }
@@ -782,7 +782,7 @@ fn explicit_root_arg_value() -> Option<String> {
 /// Expand `~` and anchor a relative explicit root at the cwd, matching
 /// `resolve_generation_root` in `orbit-runtime`. No existence requirement:
 /// `orbit --root <new> init` logs before the root is created.
-fn resolve_explicit_log_root(env: &crate::Env, raw: &str) -> io::Result<PathBuf> {
+fn resolve_explicit_log_root(env: &crate::EnvSnapshot, raw: &str) -> io::Result<PathBuf> {
     let value = raw.trim();
     let path = if value == "~" || value.starts_with("~/") {
         let home = home_dir(env).map_err(|_| {
@@ -860,7 +860,7 @@ where
 
 /// Debug builds can stall the agent writer's first disk write on a fixture
 /// FIFO until the queue fills.
-fn agent_write_gate(_env: &crate::Env) -> Option<PathBuf> {
+fn agent_write_gate(_env: &crate::EnvSnapshot) -> Option<PathBuf> {
     #[cfg(debug_assertions)]
     {
         _env.orbit_test_agent_jsonl_gate()

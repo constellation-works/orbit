@@ -46,7 +46,7 @@ fn default_policy_excludes_benignly_named_ambient_credentials() {
         return;
     }
     let _ambient = ambient_env_with_credentials();
-    let policy = ExecutionEnvPolicy::new(&orbit_common::Env::capture());
+    let policy = ExecutionEnvPolicy::new(&orbit_common::EnvSnapshot::capture());
 
     let env = policy.agent_subprocess_env(&[]);
 
@@ -71,7 +71,7 @@ fn config_admission_pins_inherit_off() {
     );
 
     let resolved = ResolvedConfig::load(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &ConfigRoots::new(global.path(), workspace.path()),
     )
     .expect("config loads");
@@ -88,7 +88,7 @@ fn rotated_child_credentials_are_scrubbed_from_stored_output() {
     use orbit_common::storage::blob_store::BlobStore;
     let dir = tempfile::tempdir().expect("blob directory");
     let store = BlobStore::new(dir.path());
-    let env = orbit_common::Env::from_vars([("HOME", "/home/fixture")]);
+    let env = orbit_common::EnvSnapshot::from_vars([("HOME", "/home/fixture")]);
     let global = tempdir().expect("global");
     let workspace = tempdir().expect("workspace");
     default_crew_write_config(

@@ -24,7 +24,7 @@ impl StoreHost {
     /// credential its host wrote ([`orbit_tools::plugin::confined_callback_holder`]),
     /// never by its environment. A process beside a run's broker is told by
     /// the broker address its environment carries.
-    pub fn of(env: &orbit_common::Env, global_root: &Path) -> Option<Self> {
+    pub fn of(env: &orbit_common::EnvSnapshot, global_root: &Path) -> Option<Self> {
         if orbit_tools::plugin::confined_callback_holder(env, global_root) {
             return Some(Self::PluginHost);
         }

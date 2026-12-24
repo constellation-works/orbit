@@ -483,7 +483,7 @@ fn list_json(
     workspace_name: &str,
     generated_at: DateTime<Utc>,
     operator_session: bool,
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
 ) -> Value {
     let role_refusal = listing.role_refusal;
     let create_capability = role_refusal.as_deref().map_or_else(

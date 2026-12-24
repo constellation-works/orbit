@@ -1,6 +1,6 @@
 //! Routing for the engine's private VCS operations.
 
-use orbit_common::{Env, NotFoundKind, OrbitError};
+use orbit_common::{EnvSnapshot, NotFoundKind, OrbitError};
 use serde_json::Value;
 
 use super::EngineHost;
@@ -17,7 +17,7 @@ impl EngineHost<'_> {
     pub(in crate::adapter::engine_host) fn authorize_git_push(
         &self,
         requested: Option<&str>,
-    ) -> Result<&Env, OrbitError> {
+    ) -> Result<&EnvSnapshot, OrbitError> {
         self.authorize_vcs_write("git_push", requested)?;
         Ok(self.runtime.base().env())
     }

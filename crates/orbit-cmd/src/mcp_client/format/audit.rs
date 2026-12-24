@@ -1,6 +1,6 @@
 //! Evidence emitted at the actual file mutation, including runtime-free init.
 
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use std::ffi::OsStr;
 use std::panic::Location;
 use std::path::Path;
@@ -13,7 +13,7 @@ pub(super) fn record_config_write(
     target: &Path,
     action: &str,
     servers: serde_json::Value,
-    env: &Env,
+    env: &EnvSnapshot,
 ) {
     tracing::info!(
         target: "orbit::mcp_config",

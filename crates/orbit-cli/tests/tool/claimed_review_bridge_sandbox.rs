@@ -457,7 +457,7 @@ impl Node {
             &self.global(),
             None,
             orbit_mcp::McpSessionAuthority::Agent,
-            &orbit_common::Env::default(),
+            &orbit_common::EnvSnapshot::default(),
         )
         .expect("machine identity")
         .process_machine_id
@@ -678,7 +678,7 @@ impl Confined {
             files: Vec::new(),
         };
         let plan = orbit_exec::compile_linux_bwrap_argv_with_authority(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             profile,
             &orbit_exec::LinuxBwrapCommand {
                 program: "/usr/bin/python3",
@@ -713,7 +713,7 @@ impl Confined {
         prepared: orbit_core::runtime::plugin::sandbox_mask::PreparedPluginMask,
     ) -> Self {
         let mut profile_text = orbit_exec::compile_macos_sandbox_profile(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             profile,
             "codex",
         )
@@ -752,7 +752,7 @@ impl Confined {
 #[test]
 fn claimed_review_artifacts_cross_the_broker_from_a_confined_reviewer() {
     if !orbit_exec::macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         "claimed_review_artifacts_cross_the_broker_from_a_confined_reviewer",
     ) {
         return;
@@ -1326,7 +1326,7 @@ fn sandbox_fixture() {
             FederatedMcpHost::new(
                 vec![Destination::ssh("isolated-owner", &owner_machine)],
                 Arc::new(SshDestinationProbe::new(
-                    &orbit_common::Env::capture(),
+                    &orbit_common::EnvSnapshot::capture(),
                     follower_machine.clone(),
                     Duration::from_secs(60),
                     Duration::from_secs(60),

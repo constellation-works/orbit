@@ -1204,8 +1204,10 @@ fn code_scanning_without_installed_bundle_waits_on_a_prerequisite() {
         "crates/a/src/lib.rs",
         "Logs sensitive data",
     );
-    let env_runtime =
-        orbit_core::test_support::with_runtime_env(runtime.clone(), orbit_common::Env::capture());
+    let env_runtime = orbit_core::test_support::with_runtime_env(
+        runtime.clone(),
+        orbit_common::EnvSnapshot::capture(),
+    );
     let first = file(&env_runtime, code_alerts_snapshot(vec![alert.clone()]));
     let prereq_entry = assert_one_prereq(&first, 1, None);
     assert_eq!(

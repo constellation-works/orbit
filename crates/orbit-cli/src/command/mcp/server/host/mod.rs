@@ -5,7 +5,7 @@ mod surface;
 mod workspace;
 
 use orbit_cmd::task_owner::TaskOwnerLookup;
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_core::app::plugin::HostPluginMcpCache;
 use orbit_core::app::tool::GlobalAuditStoreCache;
 use orbit_mcp::federated;
@@ -38,7 +38,7 @@ pub(super) struct ServerMcpHost {
     audit_store: GlobalAuditStoreCache,
     /// The startup environment this server was composed with. Dispatch reads
     /// it instead of capturing the process environment on each call.
-    env: orbit_common::Env,
+    env: orbit_common::EnvSnapshot,
 }
 
 impl ServerMcpHost {
@@ -46,7 +46,7 @@ impl ServerMcpHost {
         global_root: PathBuf,
         process_machine_id: String,
         process_machine_name: String,
-        env: &Env,
+        env: &EnvSnapshot,
     ) -> Self {
         let host_facts = orbit_cmd::hosts::local_host_facts(&global_root, &process_machine_id);
         let workspace_runtimes = WorkspaceRuntimeCache::for_host(env, &global_root);

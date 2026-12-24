@@ -5,7 +5,7 @@
 //! turns into a local call.
 #![cfg(unix)]
 
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_core::adapter::command::{ToolCommandCall, ToolEntryPoint};
 use orbit_core::app::audit::list_audit_events;
 use orbit_core::app::task::{self, TaskAddParams};
@@ -87,13 +87,13 @@ impl Fixture {
     /// The host runtime the broker serves from, whose own process holds the
     /// operator override and a decoy run identity.
     fn host(&self) -> Run {
-        let host = Env::capture();
+        let host = EnvSnapshot::capture();
         let decoys = [
             ("ORBIT_OPERATOR", "1"),
             ("ORBIT_RUN_ID", "jrun-host-decoy"),
             ("ORBIT_TASK_ID", "ORB-HOST-DECOY"),
         ];
-        let env = Env::from_vars(
+        let env = EnvSnapshot::from_vars(
             host.vars()
                 .chain(decoys.map(|(name, value)| (OsStr::new(name), OsStr::new(value)))),
         );
@@ -195,8 +195,8 @@ impl Fixture {
 
 /// The nested caller's environment inside the sandbox: the managed run's
 /// envelope and the broker's address, here with a decoy task.
-fn nested_env(socket: &Path) -> Env {
-    Env::from_vars([
+fn nested_env(socket: &Path) -> EnvSnapshot {
+    EnvSnapshot::from_vars([
         ("ORBIT_PLUGIN_BROKER", socket.to_str().unwrap()),
         ("ORBIT_MANAGED_RUN_CONTEXT", "1"),
         ("ORBIT_RUN_ID", RUN_ID),
@@ -205,7 +205,12 @@ fn nested_env(socket: &Path) -> Env {
 }
 
 /// One call by the nested `orbit` in the agent's sandbox.
-fn nested_call(fixture: &Fixture, env: &Env, tool: &str, input: Value) -> Result<Value, String> {
+fn nested_call(
+    fixture: &Fixture,
+    env: &EnvSnapshot,
+    tool: &str,
+    input: Value,
+) -> Result<Value, String> {
     // MCP names a family action through its family.
     let (tool, input) = orbit_types::tool::tool_family_call(tool, input);
     orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context_and_env(
@@ -312,7 +317,7 @@ fn the_host_refuses_an_ordinary_call_the_run_could_not_make_itself() {
     let search_all = json!({"query": "broker", "all_workspaces": true});
     let in_process = nested_call(
         &fixture,
-        &Env::from_vars([("ORBIT_MANAGED_RUN_CONTEXT", "1"), ("ORBIT_RUN_ID", RUN_ID)]),
+        &EnvSnapshot::from_vars([("ORBIT_MANAGED_RUN_CONTEXT", "1"), ("ORBIT_RUN_ID", RUN_ID)]),
         "orbit.search",
         search_all.clone(),
     )
@@ -501,7 +506,7 @@ fn another_runs_resident_route_calls_are_ordinary_on_the_host() {
     };
     let invoke = json!({"job_id": "task_pilot_pipeline", "input": {"task_ids": ["ORB-NONE"]}});
     let in_process_env =
-        Env::from_vars([("ORBIT_MANAGED_RUN_CONTEXT", "1"), ("ORBIT_RUN_ID", RUN_ID)]);
+        EnvSnapshot::from_vars([("ORBIT_MANAGED_RUN_CONTEXT", "1"), ("ORBIT_RUN_ID", RUN_ID)]);
 
     let local_task = decision_task("[broker]: raised in process");
     let local = nested_call(
@@ -717,14 +722,14 @@ fn a_github_read_opened_in_another_workspace_is_refused() {
     std::fs::create_dir_all(&bin).unwrap();
     std::fs::write(bin.join("gh"), "#!/bin/sh\necho '[]'\n").unwrap();
     std::fs::set_permissions(bin.join("gh"), std::fs::Permissions::from_mode(0o755)).unwrap();
-    let host_env = Env::capture();
+    let host_env = EnvSnapshot::capture();
     let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(
         &std::env::var_os("PATH").unwrap_or_default(),
     )))
     .unwrap();
     let host = with_runtime_env(
         fixture.runtime.clone(),
-        Env::from_vars(
+        EnvSnapshot::from_vars(
             host_env
                 .vars()
                 .chain([(OsStr::new("PATH"), path.as_os_str())]),
@@ -737,7 +742,7 @@ fn a_github_read_opened_in_another_workspace_is_refused() {
     let env = {
         let nested = nested_env(broker.socket_path());
         let workspace = fixture.workspace_id();
-        Env::from_vars(
+        EnvSnapshot::from_vars(
             nested
                 .vars()
                 .chain([(OsStr::new("ORBIT_WORKSPACE"), OsStr::new(&workspace))]),
@@ -848,7 +853,7 @@ fn relay_once(
     })
 }
 
-fn caller_call(caller: &Run, env: &Env, tool: &str, input: Value) -> String {
+fn caller_call(caller: &Run, env: &EnvSnapshot, tool: &str, input: Value) -> String {
     orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context_and_env(
         &with_runtime_env(caller.clone(), env.clone()),
         env,
@@ -1429,7 +1434,7 @@ fn an_owed_row_is_not_carried_into_the_next_commands_report() {
 fn an_open_beside_a_broker_changes_nothing_it_opens() {
     let fixture = Fixture::new();
     let stale = stale_run(&fixture);
-    let env = Env::from_vars([(
+    let env = EnvSnapshot::from_vars([(
         "ORBIT_PLUGIN_BROKER",
         fixture.root.path().join("broker.sock").into_os_string(),
     )]);

@@ -54,7 +54,7 @@ fn truncated_candidate_status_marks_the_omitted_count_as_a_lower_bound() {
     let worktrees = root.path().join("worktrees");
     // The isolated child starts with inherited authority cleared; inject the
     // temporary worktrees root through the runtime env, not the process.
-    let env = orbit_common::Env::from_vars(
+    let env = orbit_common::EnvSnapshot::from_vars(
         runtime
             .base()
             .env()
@@ -126,7 +126,7 @@ fn stopped_uncommitted_candidates_refuse_plain_requeue() {
     // The isolated child starts with inherited authority cleared; inject the
     // temporary worktrees root through the runtime env, not the process.
     let worktrees = root.path().join("worktrees");
-    let env = orbit_common::Env::from_vars(
+    let env = orbit_common::EnvSnapshot::from_vars(
         runtime
             .base()
             .env()

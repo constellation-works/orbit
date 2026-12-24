@@ -37,7 +37,7 @@ fn run(tool: &str, input: Value) -> Result<Value, orbit_common::OrbitError> {
     let mut registry = ToolRegistry::new();
     registry.register_builtins();
     let context = ToolContext {
-        env: orbit_common::Env::from_vars([
+        env: orbit_common::EnvSnapshot::from_vars([
             (
                 "PATH".to_string(),
                 format!("{}:/usr/bin:/bin", fixture.path().display()),

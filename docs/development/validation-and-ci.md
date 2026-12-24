@@ -139,7 +139,7 @@ The wrapper fails on compiler warnings, except the recorded [STD-12 ordering deb
 
 On a macOS agent lane, the warnings-denied rustdoc command can fail with `EPERM`. Its output path matches the agent sandbox's case-insensitive secret-file deny, `**/*.env.*`. An agent lane is the sandbox an agent run executes in.
 
-The example is orbit-common's `Env` page, `struct.Env.html` in the `env` module. Rustdoc tries to create it, the deny refuses the write, and the command exits 101.
+The known example was orbit-common's `Env` page, `struct.Env.html` in the `env` module: rustdoc tried to create it, the deny refused the write, and the command exited 101. That type is now named `EnvSnapshot`; its page, `struct.EnvSnapshot.html`, has no `.env.` segment and cannot match the deny. Do not name a public type `Env` again — a pin test in `crates/orbit-common/src/env.rs` guards the name.
 
 The deny is correct and stays. Do not add a sandbox policy or test exception for it.
 

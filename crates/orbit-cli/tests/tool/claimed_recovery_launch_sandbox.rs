@@ -310,7 +310,7 @@ fn platform_sandbox(test: &str) -> Option<ExecutorSandboxKind> {
     }
     #[cfg(target_os = "macos")]
     {
-        orbit_exec::macos_sandbox_test_guard(&orbit_common::Env::capture(), test)
+        orbit_exec::macos_sandbox_test_guard(&orbit_common::EnvSnapshot::capture(), test)
             .then_some(ExecutorSandboxKind::MacosSandboxExec)
     }
 }
@@ -486,7 +486,7 @@ fn sandbox_fixture() {
         &global,
         None,
         orbit_mcp::McpSessionAuthority::Agent,
-        &orbit_common::Env::default(),
+        &orbit_common::EnvSnapshot::default(),
     )
     .expect("machine identity")
     .process_machine_id;

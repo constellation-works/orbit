@@ -28,7 +28,7 @@ pass = ["GLOBAL_SECRET"]
     default_crew_write_config(workspace.path(), "[decision_channel]\nenabled = true\n");
 
     let config = ResolvedConfig::load(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &ConfigRoots::new(global.path(), workspace.path()),
     )
     .expect("workspace config loads");
@@ -72,7 +72,7 @@ model = "workspace-model"
     );
 
     let config = ResolvedConfig::load(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &ConfigRoots::new(global.path(), workspace.path()),
     )
     .expect("layered crew config loads");
@@ -93,7 +93,7 @@ model = "workspace-model"
 
 #[test]
 fn retired_consensus_table_and_keys_warn_and_change_nothing() {
-    let env = orbit_common::Env::capture();
+    let env = orbit_common::EnvSnapshot::capture();
     let baseline_global = tempdir().expect("baseline global tempdir");
     let baseline_workspace = tempdir().expect("baseline workspace tempdir");
     default_crew_write_config(

@@ -838,7 +838,7 @@ fn clock_credentials_reach_workers_with_ambient_precedence_and_dry_run_loads_not
     // nested agent sandbox refuses to apply [ORB-15409]. Guard here, not in
     // the child, so the deferrable notice reaches this run's output.
     if !orbit_exec::macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         "clock_credentials_reach_workers_with_ambient_precedence_and_dry_run_loads_nothing",
     ) {
         return;
@@ -993,7 +993,7 @@ fn clock_credential_loader_child() {
         });
         started.recv().unwrap();
         let entries = orbit_common::security::operator_env::load_clock_env(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &root,
             &[UNSET.to_string(), SET.to_string(), EMPTY.to_string()],
         )
@@ -1006,7 +1006,7 @@ fn clock_credential_loader_child() {
             ]
         );
         let policy = orbit_config::ResolvedConfig::load(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &orbit_config::ConfigRoots::global_only(&root),
         )
         .unwrap()

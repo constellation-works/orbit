@@ -1,5 +1,5 @@
 use super::{
-    CheckoutRegistration, Env, HubCoordinationExecutor, InitOptions, MachineIdentityState,
+    CheckoutRegistration, EnvSnapshot, HubCoordinationExecutor, InitOptions, MachineIdentityState,
     OrbitError, Path, RegisteredCheckout, RoutineSeedIdentity, Utc, Workspace, WorkspaceCheckout,
     WorkspaceCheckoutRole, WorkspaceStatus, canonical_workspace_id, conflicting_checkout_identity,
     ensure_orbit_gitignore_entry, identity_conflict_message, init_workspace_at_root,
@@ -16,7 +16,7 @@ use crate::app::run::resolved_ship_mode;
 /// identity or existing registration does not allow it.
 pub fn register_checkout(
     mut request: CheckoutRegistration<'_>,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<RegisteredCheckout, OrbitError> {
     let cwd = request.checkout;
     let orbit_dir = request.orbit_dir;
@@ -377,7 +377,10 @@ fn dir_name_or_fallback(path: &Path) -> String {
 /// The `origin` URL, or `None` when there is none. A Git that timed out is
 /// an error, never read as no remote; one that could not start (no `git` on
 /// `PATH`) is logged and reads as no remote.
-pub(super) fn detect_git_remote(cwd: &Path, env: &Env) -> Result<Option<String>, OrbitError> {
+pub(super) fn detect_git_remote(
+    cwd: &Path,
+    env: &EnvSnapshot,
+) -> Result<Option<String>, OrbitError> {
     match orbit_common::fs::git::run_git(env, cwd, &["remote", "get-url", "origin"]) {
         Ok(output) => Ok(output.success.then(|| output.stdout.trim().to_string())),
         Err(error @ OrbitError::ProcessTimeout { .. }) => Err(error),
@@ -393,7 +396,7 @@ pub(super) fn detect_git_remote(cwd: &Path, env: &Env) -> Result<Option<String>,
 /// An explicit `--base-branch` always wins. Repositories without a checked-out
 /// branch retain the long-standing `main` fallback. A Git that timed out is an
 /// error rather than that fallback.
-fn checked_out_branch(cwd: &Path, env: &Env) -> Result<String, OrbitError> {
+fn checked_out_branch(cwd: &Path, env: &EnvSnapshot) -> Result<String, OrbitError> {
     let branch = match orbit_common::fs::git::run_git(env, cwd, &["branch", "--show-current"]) {
         Ok(output) if output.success => output.stdout.trim().to_string(),
         Ok(_) => String::new(),

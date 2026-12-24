@@ -286,7 +286,7 @@ fn candidate_replay_rows(test: &str, route: &str, selected: &[&str]) {
                     assert_eq!(output["decision"], "passed_with_known_red");
                     if mode != "inherited" {
                         let common = orbit_common::fs::git::git_common_dir(
-                            &orbit_common::Env::capture(),
+                            &orbit_common::EnvSnapshot::capture(),
                             &fx.repo,
                         )
                         .unwrap();

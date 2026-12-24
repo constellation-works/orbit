@@ -259,12 +259,16 @@ impl Fixture {
             )
             .unwrap();
         }
-        orbit_registry::ensure_machine_identity(&orbit_common::Env::capture(), &global, || {
-            Ok(orbit_registry::NewMachineIdentity {
-                name: machine_name.into(),
-                task_prefix: task_prefix.into(),
-            })
-        })
+        orbit_registry::ensure_machine_identity(
+            &orbit_common::EnvSnapshot::capture(),
+            &global,
+            || {
+                Ok(orbit_registry::NewMachineIdentity {
+                    name: machine_name.into(),
+                    task_prefix: task_prefix.into(),
+                })
+            },
+        )
         .unwrap();
         let id = "ws_http_fixture".to_string();
         let machine = orbit_registry::machine_identity::load_machine_identity(&global).unwrap();
@@ -906,7 +910,7 @@ fn enrol(server: &Server, home: &Path) -> String {
         .unwrap()
         .as_secs();
     let ticket = orbit_web::press_test_support::ticket_issued_at(
-        &orbit_common::Env::from_vars([("HOME", home)]),
+        &orbit_common::EnvSnapshot::from_vars([("HOME", home)]),
         now,
     )
     .expect("an operator server writes its press key before it listens");
@@ -1104,7 +1108,12 @@ pub(super) fn serve_fixture() {
             orbit_core::composition::in_memory().unwrap(),
             Arc::new(Probe(AtomicUsize::new(0))),
         );
-        orbit_web::serve(fixture_core(&runtime), args, &orbit_common::Env::capture()).unwrap();
+        orbit_web::serve(
+            fixture_core(&runtime),
+            args,
+            &orbit_common::EnvSnapshot::capture(),
+        )
+        .unwrap();
     } else if std::env::var("ORBIT_HTTP_EMBEDDED").as_deref() == Ok("1") {
         let global = root.join("global");
         let runtime = open_fixture_runtime(&global);
@@ -1114,7 +1123,12 @@ pub(super) fn serve_fixture() {
             root.canonicalize().unwrap()
         );
         assert_ne!(runtime.base().workspace_id().unwrap(), "default");
-        orbit_web::serve(fixture_core(&runtime), args, &orbit_common::Env::capture()).unwrap();
+        orbit_web::serve(
+            fixture_core(&runtime),
+            args,
+            &orbit_common::EnvSnapshot::capture(),
+        )
+        .unwrap();
     } else {
         // `ORBIT_HTTP_GLOBAL_DETOUR=1` serves a root through a missing parent
         // and a `..` component. Startup cannot canonicalize it, so it keeps
@@ -1133,7 +1147,8 @@ pub(super) fn serve_fixture() {
                 .unwrap();
             thread::spawn(move || ReaderHold { dir: dir.into() }.obey(&store));
         }
-        orbit_web::serve_from_env(args, Some(&global), &orbit_common::Env::capture()).unwrap();
+        orbit_web::serve_from_env(args, Some(&global), &orbit_common::EnvSnapshot::capture())
+            .unwrap();
     }
 }
 

@@ -4,7 +4,7 @@ use orbit_common::governance::authorization::{
     AuthorizationDenial, CallerProvenance, GovernedOperation,
 };
 use orbit_common::observability::audit_id::audit_execution_id;
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use orbit_store::AuditEventInsertParams;
 use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::tool::McpCapability;
@@ -156,7 +156,7 @@ impl GlobalDashboardAudit {
     pub(in crate::app::exec) fn finish_with(
         self,
         global_root: &Path,
-        env: &Env,
+        env: &EnvSnapshot,
         recorded: DashboardRow,
     ) {
         let caller = self.0.session.capabilities();
@@ -174,7 +174,7 @@ impl GlobalDashboardAudit {
     pub(in crate::app::exec) fn deny(
         self,
         global_root: &Path,
-        env: &Env,
+        env: &EnvSnapshot,
         denial: &AuthorizationDenial,
     ) {
         let arguments = self.0.spec.arguments.clone();
@@ -197,7 +197,7 @@ impl GlobalDashboardAudit {
     fn write(
         self,
         global_root: &Path,
-        env: &Env,
+        env: &EnvSnapshot,
         outcome: (
             AuditEventStatus,
             CallerProvenance,

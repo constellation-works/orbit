@@ -28,7 +28,7 @@ pub struct OrbitRuntimeRoots {
 impl Base {
     pub fn open(
         paths: WorkspacePaths,
-        env: &orbit_common::Env,
+        env: &orbit_common::EnvSnapshot,
         binding: Option<WorkspaceRuntimeBinding>,
         runtime_config: &ResolvedConfig,
         config_loader: RuntimeConfigLoader,

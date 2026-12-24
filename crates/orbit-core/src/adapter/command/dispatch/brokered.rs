@@ -432,7 +432,7 @@ impl RunDispatch {
                 && name != orbit_common::env_vars::ORBIT_OPERATOR
                 && name != PLUGIN_BROKER_ENV
         });
-        let env = orbit_common::Env::from_vars(
+        let env = orbit_common::EnvSnapshot::from_vars(
             host.map(|(name, value)| (name.to_owned(), value.to_owned()))
                 .chain(run.map(|(name, value)| (name.into(), value.into()))),
         );

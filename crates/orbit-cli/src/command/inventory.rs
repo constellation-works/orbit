@@ -1,5 +1,5 @@
 use clap::Args;
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_core::app::inventory::{self, ProcessRequest};
 use std::path::Path;
 
@@ -36,7 +36,11 @@ pub struct PsCommand {
 
 impl PsCommand {
     /// Read the participants of every admission authority and render them.
-    pub fn execute_without_runtime(self, root_override: Option<&Path>, env: &Env) -> CommandOut {
+    pub fn execute_without_runtime(
+        self,
+        root_override: Option<&Path>,
+        env: &EnvSnapshot,
+    ) -> CommandOut {
         let workspace = orbit_cmd::update::workspace_for_preflight(root_override, env);
         let (workspace_root, workspace_unresolved) = match &workspace {
             Ok(workspace) => (

@@ -120,7 +120,7 @@ pub fn validate_single_path_component(value: &str, kind: &str) -> Result<(), Orb
 }
 
 /// Return the machine-global Orbit directory at `~/.orbit`.
-pub fn global_orbit_dir(env: &crate::Env) -> Result<PathBuf, OrbitError> {
+pub fn global_orbit_dir(env: &crate::EnvSnapshot) -> Result<PathBuf, OrbitError> {
     Ok(home_dir(env)?.join(".orbit"))
 }
 
@@ -128,7 +128,7 @@ pub fn global_orbit_dir(env: &crate::Env) -> Result<PathBuf, OrbitError> {
 ///
 /// This follows the invoking user's home even when a runtime uses a relocated
 /// registry root. Sandboxed agents must hide this same directory.
-pub fn ssh_socket_dir(env: &crate::Env) -> Result<PathBuf, OrbitError> {
+pub fn ssh_socket_dir(env: &crate::EnvSnapshot) -> Result<PathBuf, OrbitError> {
     Ok(global_orbit_dir(env)?.join("ssh"))
 }
 
@@ -137,7 +137,7 @@ pub fn ssh_socket_dir(env: &crate::Env) -> Result<PathBuf, OrbitError> {
 /// Machine-global Orbit state hangs off this, and so do the SSH files a
 /// destination's caller authorization is read against, so both resolve it the
 /// same way rather than each spelling out its own fallback.
-pub fn home_dir(env: &crate::Env) -> Result<PathBuf, OrbitError> {
+pub fn home_dir(env: &crate::EnvSnapshot) -> Result<PathBuf, OrbitError> {
     let home = env
         .home()
         .and_then(std::ffi::OsStr::to_str)

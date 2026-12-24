@@ -44,7 +44,7 @@ fn only_page(shown: &Value) -> &Value {
 #[test]
 fn a_page_installs_lists_and_goes_inactive_alone_when_its_files_change() {
     if !orbit_exec::macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         "a_page_installs_lists_and_goes_inactive_alone_when_its_files_change",
     ) {
         return;

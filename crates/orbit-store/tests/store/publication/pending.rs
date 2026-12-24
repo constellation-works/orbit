@@ -82,7 +82,7 @@ impl Fixture {
 
     fn publish(&self) -> Result<PublicationPublishOutcome, OrbitError> {
         publish_task_snapshot(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &self.registry,
             self.request(),
             &policy(),
@@ -278,7 +278,7 @@ fn landed_evidence_survives_failed_saves_until_acknowledged() {
     let mut request = fixture.request();
     request.last_success = Some(last_success(&landed));
     let advanced = publish_task_snapshot(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &fixture.registry,
         request.clone(),
         &policy(),
@@ -290,7 +290,7 @@ fn landed_evidence_survives_failed_saves_until_acknowledged() {
         "newer unacknowledged evidence survives cleanup"
     );
     let retry = publish_task_snapshot(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &fixture.registry,
         request.clone(),
         &policy(),
@@ -300,7 +300,7 @@ fn landed_evidence_survives_failed_saves_until_acknowledged() {
     assert_eq!(retry.commit_id, advanced.commit_id);
     request.last_success = Some(last_success(&advanced));
     let unchanged = publish_task_snapshot(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &fixture.registry,
         request,
         &policy(),

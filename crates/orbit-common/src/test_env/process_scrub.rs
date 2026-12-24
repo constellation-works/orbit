@@ -41,7 +41,10 @@ macro_rules! isolate_test_process {
 /// re-executes inherits [`SCRUBBED_MARKER_ENV`] and is left alone, so a
 /// variable the parent exported for the child on purpose reaches its body.
 pub fn scrub_inherited_authority() {
-    if crate::Env::capture().get(SCRUBBED_MARKER_ENV).is_some() {
+    if crate::EnvSnapshot::capture()
+        .get(SCRUBBED_MARKER_ENV)
+        .is_some()
+    {
         return;
     }
     // SAFETY: runs from a pre-`main` initializer, before any thread exists.

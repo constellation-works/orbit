@@ -39,9 +39,12 @@ fn workspace_layout_newer_than_binary_refuses_to_open() {
     );
 
     // The dry-run surface still inspects it and flags the mismatch.
-    let status =
-        orbit_cmd::migrate_dry_run_at(&orbit_common::Env::capture(), &global_root, &workspace_root)
-            .expect("dry run status");
+    let status = orbit_cmd::migrate_dry_run_at(
+        &orbit_common::EnvSnapshot::capture(),
+        &global_root,
+        &workspace_root,
+    )
+    .expect("dry run status");
     assert_eq!(status.layout_version, 99);
     assert!(status.newer_than_binary());
     assert!(status.pending_layout.is_empty());
@@ -362,7 +365,7 @@ fn installed_binary_guard_fails_closed_when_store_schema_probe_fails() {
     installed_identity.store_schema.reader_floor = installed_identity.store_schema.version;
     let installed = install_stand_in(&install_dir, &installed_identity);
 
-    let env = orbit_common::Env::from_vars([
+    let env = orbit_common::EnvSnapshot::from_vars([
         ("HOME", home.as_os_str()),
         ("USERPROFILE", home.as_os_str()),
         ("ORBIT_INSTALL_DIR", install_dir.as_os_str()),

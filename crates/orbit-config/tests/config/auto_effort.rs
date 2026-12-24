@@ -7,7 +7,7 @@ fn auto_effort_load(body: &str) -> Result<ResolvedConfig, String> {
     let workspace = tempfile::tempdir().expect("workspace tempdir");
     fs::write(global.path().join("config.toml"), body).expect("global config");
     ResolvedConfig::load(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &ConfigRoots::new(global.path(), workspace.path()),
     )
     .map_err(|error| error.to_string())

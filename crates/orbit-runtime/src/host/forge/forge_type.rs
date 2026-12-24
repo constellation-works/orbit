@@ -479,7 +479,7 @@ pub trait TaskPrForge: Send + Sync {
     /// because `gh` gets only the snapshot's variables; substitutes answer
     /// `None` and stay as injected.
     #[cfg(any(test, feature = "test-support"))]
-    fn with_env(&self, _env: &orbit_common::Env) -> Option<Arc<dyn TaskPrForge>> {
+    fn with_env(&self, _env: &orbit_common::EnvSnapshot) -> Option<Arc<dyn TaskPrForge>> {
         None
     }
 }
@@ -549,7 +549,7 @@ pub fn store_review_delivery_answer(
 /// reach a real forge: a done or rejected fixture task must not touch a
 /// repository's PRs from whichever checkout the tests run in.
 #[must_use]
-pub fn default_task_pr_forge(env: &orbit_common::Env) -> Arc<dyn TaskPrForge> {
+pub fn default_task_pr_forge(env: &orbit_common::EnvSnapshot) -> Arc<dyn TaskPrForge> {
     if cfg!(test) {
         Arc::new(NoTaskPrForge)
     } else {

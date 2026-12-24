@@ -64,7 +64,7 @@ pub fn normalize_human_crew_name(raw: &str) -> Option<String> {
 /// The OS user as a crew name, the default `orbit init` offers for the
 /// operator's human crew: `$USER` (or `USERNAME`, `LOGNAME`), else the passwd
 /// entry, normalized. `None` when none yields a usable name.
-pub fn os_user_human_crew_name(env: &orbit_common::Env) -> Option<String> {
+pub fn os_user_human_crew_name(env: &orbit_common::EnvSnapshot) -> Option<String> {
     [env.user(), env.username(), env.logname()]
         .into_iter()
         .flatten()
@@ -108,7 +108,7 @@ pub fn human_crew_seed_collides(
 /// to write, or refuses. Runs under the config write lock, so a concurrent
 /// init cannot write a second human crew.
 pub fn seed_operator_human_crew(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     config_path: &Path,
     choose: impl FnOnce(&AgentCrewNames) -> Result<String, OrbitError>,
 ) -> Result<HumanCrewSeedOutcome, OrbitError> {

@@ -506,7 +506,7 @@ pub fn release_unreferenced_attempt_pins(
 fn top_level_refs(
     root: &Path,
     namespace: &str,
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
 ) -> Result<Vec<(String, String)>, OrbitError> {
     let mut refs = Vec::new();
     for digit in HEX_DIGITS.chars() {

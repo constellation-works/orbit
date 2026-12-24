@@ -45,7 +45,7 @@ struct Advance {
 /// fail-closed without consulting the installed binary, so a later writable
 /// open cannot migrate a store the installed binary could not keep using.
 pub(crate) fn verify_installed_binary_keeps_state(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     global_root: &Path,
     shared_root: Option<&Path>,
     opener: StoreOpener,

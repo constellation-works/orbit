@@ -1389,7 +1389,7 @@ fn forwarded_task_audit_follows_the_private_transport() {
                 );
             }
             let audit_path = orbit_config::resolved_audit_db_path(
-                &orbit_common::Env::capture(),
+                &orbit_common::EnvSnapshot::capture(),
                 &orbit_config::ConfigRoots::global_only(&b.global),
             )
             .unwrap();

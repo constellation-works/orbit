@@ -23,7 +23,7 @@ case "$*" in
 esac
 "#;
 
-fn checkout(root: &Path, origin: &str) -> orbit_common::Env {
+fn checkout(root: &Path, origin: &str) -> orbit_common::EnvSnapshot {
     let bin = root.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     std::fs::write(bin.join("gh"), GH).unwrap();
@@ -43,7 +43,7 @@ fn checkout(root: &Path, origin: &str) -> orbit_common::Env {
     };
     git(&["init", "-q"]);
     git(&["remote", "add", "origin", origin]);
-    orbit_common::Env::from_vars([
+    orbit_common::EnvSnapshot::from_vars([
         (
             "PATH".to_string(),
             format!("{}:/usr/bin:/bin", bin.display()),

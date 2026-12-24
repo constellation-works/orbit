@@ -150,7 +150,7 @@ pub fn prepare_plugin_mask(global_root: &Path) -> Result<PreparedPluginMask, Orb
 /// outside the masked trees, so no agent starts with it readable.
 #[cfg(unix)]
 pub fn prepare_agent_mask(
-    _env: &orbit_common::Env,
+    _env: &orbit_common::EnvSnapshot,
     global_root: &Path,
 ) -> Result<PreparedPluginMask, OrbitError> {
     orbit_tools::remove_legacy_github_run_log_cache(global_root);

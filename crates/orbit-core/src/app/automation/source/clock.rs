@@ -1,6 +1,6 @@
 //! Monotonic time used by source budgets, separate from delivery timestamps.
 
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 #[cfg(feature = "test-support")]
 use std::ffi::OsStr;
 use std::time::{Duration, Instant};
@@ -17,7 +17,7 @@ pub(crate) struct BudgetClock {
 }
 
 impl BudgetClock {
-    pub(crate) fn start(env: &Env) -> Self {
+    pub(crate) fn start(env: &EnvSnapshot) -> Self {
         #[cfg(not(feature = "test-support"))]
         let _ = env;
         Self {

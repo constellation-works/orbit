@@ -2,7 +2,7 @@
 
 use base64::Engine as _;
 use orbit_common::fs::generation;
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use rmcp::ServiceExt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -51,7 +51,7 @@ fn lifecycle_interval_from_env(value: Option<&str>, debug_build: bool) -> Durati
     LIFECYCLE_INTERVAL
 }
 
-pub(crate) fn lifecycle_interval(env: &Env) -> Duration {
+pub(crate) fn lifecycle_interval(env: &EnvSnapshot) -> Duration {
     #[cfg(any(test, feature = "test-support"))]
     let raw = env
         .orbit_test_mcp_lifecycle_interval_ms()
@@ -65,7 +65,7 @@ pub(crate) fn lifecycle_interval(env: &Env) -> Duration {
 }
 
 /// Read the handed-over session, when this image was exec'd to resume one.
-pub(crate) fn resumed_session(env: &Env) -> Option<Resumed> {
+pub(crate) fn resumed_session(env: &EnvSnapshot) -> Option<Resumed> {
     let raw = env.orbit_mcp_resume().and_then(OsStr::to_str)?;
     let state = match serde_json::from_str::<ResumeState>(raw) {
         Ok(state) if state.pid == std::process::id() => state,
@@ -92,7 +92,7 @@ pub(crate) fn resumed_session(env: &Env) -> Option<Resumed> {
     })
 }
 
-fn lifecycle(env: &Env) -> Lifecycle {
+fn lifecycle(env: &EnvSnapshot) -> Lifecycle {
     if generation::process_participation().is_none() {
         return Lifecycle::Continue;
     }
@@ -111,7 +111,7 @@ pub(crate) async fn serve(
     server: OrbitToolServer,
     resumed: Option<Resumed>,
     interval: Duration,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<StdioExit, OrbitError> {
     #[cfg(unix)]
     if let Some(stdin) = unix::NonBlockingStdin::new() {
@@ -204,7 +204,7 @@ async fn serve_handing_over(
     resumed: Option<Resumed>,
     stdin: unix::NonBlockingStdin,
     check_interval: Duration,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<StdioExit, OrbitError> {
     let tracker = Arc::new(Mutex::new(tracking::Tracker::default()));
     let undelivered = Arc::new(AtomicUsize::new(0));

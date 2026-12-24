@@ -44,7 +44,7 @@ fn an_input_growing_during_preparation_cannot_escape_the_scratch_cap() {
     let marker = cwd.join("ran");
     let argv = ["/usr/bin/touch".to_string(), marker.display().to_string()];
     let result = run_script_sandboxed(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         ScriptSandboxRequest {
             sandbox: ScriptSandboxSpec {
                 cwd: &cwd,

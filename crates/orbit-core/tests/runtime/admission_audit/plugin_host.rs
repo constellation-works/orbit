@@ -105,7 +105,7 @@ fn a_tampered_manifest_claiming_another_plugins_namespace_cannot_displace_its_ac
     let mut registry = ToolRegistry::new();
     registry.register_builtins();
     let load = load_host_plugins(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &global_root,
         &orbit_dir,
         &store,
@@ -179,7 +179,7 @@ fn fs_write_covering_the_plugin_root_is_refused_at_registration() {
     let mut registry = ToolRegistry::new();
     registry.register_builtins();
     let load = load_host_plugins(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &global_root,
         &orbit_dir,
         &store,
@@ -227,7 +227,7 @@ fn fs_write_traversal_to_a_protected_global_path_is_refused_at_registration() {
     let mut registry = ToolRegistry::new();
     registry.register_builtins();
     let load = load_host_plugins(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &global_root,
         &orbit_dir,
         &store,
@@ -337,7 +337,7 @@ fn tampered_host_disabled_rows_are_never_loaded_by_inactive_job_owner() {
     let mut registry = ToolRegistry::new();
     registry.register_builtins();
     let load = load_host_plugins(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &global_root,
         &orbit_dir,
         &store,
@@ -570,7 +570,7 @@ fn a_standing_refusal_is_one_audit_row_and_counts_its_repeats() {
     let load = || {
         let store = Store::open(&path).expect("reopen store");
         load_host_plugins(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &global_root,
             &orbit_dir,
             &store,
@@ -679,7 +679,12 @@ fn a_standing_refusal_is_one_audit_row_and_counts_its_repeats() {
     let probe = doctor_report_probes()
         .find(|probe| probe.name == "plugin-load")
         .expect("the doctor reports plugin loads");
-    let doctor = probe.run(&runtime, &orbit_common::Env::capture(), false, &NoHost);
+    let doctor = probe.run(
+        &runtime,
+        &orbit_common::EnvSnapshot::capture(),
+        false,
+        &NoHost,
+    );
     let message = &doctor[0].message;
     let standing = refusals();
     let active = standing

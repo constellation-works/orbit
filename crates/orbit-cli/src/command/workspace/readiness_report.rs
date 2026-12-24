@@ -1,5 +1,5 @@
 use clap::Args;
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_core::Core;
 use orbit_core::app::workspace::{Command, Outcome, ReadinessState, ReplicaReadiness, exec};
 use serde_json::Value;
@@ -20,7 +20,7 @@ const READINESS_HELP: &str = "Run in a replica checkout to check owner access, p
 pub struct WorkspaceReadinessArgs {}
 
 impl WorkspaceReadinessArgs {
-    pub(crate) fn execute_with_env(self, core: &Core, env: &Env) -> CommandOut {
+    pub(crate) fn execute_with_env(self, core: &Core, env: &EnvSnapshot) -> CommandOut {
         let Outcome::Readiness(report) = exec(
             core,
             Command::Readiness {

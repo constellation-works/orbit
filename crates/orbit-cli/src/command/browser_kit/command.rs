@@ -1,5 +1,5 @@
 use clap::{Args, Subcommand};
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_core::app::host::KitLayout;
 
 use super::install::BrowserKitInstallArgs;
@@ -24,7 +24,7 @@ pub struct BrowserKitCommand {
 }
 
 impl BrowserKitCommand {
-    pub fn execute_without_runtime(self, env: &Env) -> CommandOut {
+    pub fn execute_without_runtime(self, env: &EnvSnapshot) -> CommandOut {
         let layout = KitLayout::current_user(env)?;
         match self.command {
             BrowserKitSubcommand::Status(args) => args.execute(&layout, env),

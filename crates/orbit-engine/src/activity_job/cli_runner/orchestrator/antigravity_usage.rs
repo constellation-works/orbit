@@ -19,7 +19,7 @@ pub(super) struct AntigravityUsageRequest {
 impl AntigravityUsageRequest {
     /// A fixed built-in command, never a model prompt. agy handles its existing
     /// login itself; Orbit neither extracts credentials nor adds new secrets.
-    pub(super) fn read(&self, process_env: &orbit_common::Env) -> Option<Vec<u8>> {
+    pub(super) fn read(&self, process_env: &orbit_common::EnvSnapshot) -> Option<Vec<u8>> {
         let request = ExecRequest {
             program: self.program.clone(),
             args: quota_command_args(&self.args),

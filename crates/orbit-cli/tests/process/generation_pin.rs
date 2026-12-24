@@ -156,7 +156,7 @@ impl Workspace {
     /// binary's readers and refuses its writers.
     fn foreign_generation(&self) -> GenerationGuard {
         GenerationGuard::acquire(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &self.global_root(),
             &"a".repeat(64),
         )

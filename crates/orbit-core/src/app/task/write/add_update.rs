@@ -93,7 +93,7 @@ fn cli_options<'a>(input: &'a Value, allowed: &[&str]) -> Result<Option<&'a Valu
 /// to the managed run that spawned this process, unless the tool host bound
 /// the call to a reservation owner.
 pub(super) fn write_screen(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     cli: bool,
     allow_missing_context: bool,
     owner: Option<orbit_tools::ReservationOwnerContext>,

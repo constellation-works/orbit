@@ -18,7 +18,7 @@ mod settle_merged;
 mod show;
 pub(crate) mod support;
 
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use std::ffi::OsStr;
 
 pub(crate) use command::TaskInvocation;
@@ -31,7 +31,7 @@ pub(crate) use show::{
 
 pub(crate) fn mutation_identity(
     model: Option<String>,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> (Option<String>, Option<String>) {
     if model.is_some() {
         return (None, model);

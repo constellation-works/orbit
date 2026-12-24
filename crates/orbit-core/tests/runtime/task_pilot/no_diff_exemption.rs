@@ -879,7 +879,7 @@ fn non_routine_triggers_pilot_no_diff_tasks_through_actual_selection() {
                         &edit_ws.runtime.base().global_root(),
                         &edit_ws.repo.join(".orbit"),
                     ),
-                    orbit_common::Env::capture(),
+                    orbit_common::EnvSnapshot::capture(),
                 ),
                 ActorIdentity::human("human:operator"),
             );
@@ -989,7 +989,7 @@ fn non_routine_triggers_pilot_no_diff_tasks_through_actual_selection() {
                         &mcp_ws.runtime.base().global_root(),
                         &mcp_ws.repo.join(".orbit"),
                     ),
-                    orbit_common::Env::capture(),
+                    orbit_common::EnvSnapshot::capture(),
                 ),
                 ActorIdentity::human("human:operator"),
             );

@@ -53,12 +53,12 @@ pub(super) struct GitAttempt {
 /// Runs `git` with publication-safe defaults and a caller-supplied error label.
 pub(super) struct GitRunner<'a> {
     label: &'a str,
-    process_env: &'a orbit_common::Env,
+    process_env: &'a orbit_common::EnvSnapshot,
     env: Vec<(&'a str, String)>,
 }
 
 impl<'a> GitRunner<'a> {
-    pub(super) fn new(process_env: &'a orbit_common::Env, label: &'a str) -> Self {
+    pub(super) fn new(process_env: &'a orbit_common::EnvSnapshot, label: &'a str) -> Self {
         Self {
             label,
             process_env,

@@ -6,12 +6,12 @@ use super::*;
 /// `orbit_tools::github_cli`.
 #[derive(Debug, Clone)]
 pub struct GhTaskPrForge {
-    env: orbit_common::Env,
+    env: orbit_common::EnvSnapshot,
     pub(super) review_deliveries: review_delivery::ReviewDeliveryCache,
 }
 
 impl GhTaskPrForge {
-    pub fn new(env: &orbit_common::Env) -> Self {
+    pub fn new(env: &orbit_common::EnvSnapshot) -> Self {
         Self {
             env: env.clone(),
             review_deliveries: review_delivery::ReviewDeliveryCache::shared(),
@@ -416,7 +416,7 @@ impl TaskPrForge for GhTaskPrForge {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    fn with_env(&self, env: &orbit_common::Env) -> Option<Arc<dyn TaskPrForge>> {
+    fn with_env(&self, env: &orbit_common::EnvSnapshot) -> Option<Arc<dyn TaskPrForge>> {
         Some(Arc::new(Self {
             env: env.clone(),
             review_deliveries: self.review_deliveries.clone(),
@@ -425,7 +425,7 @@ impl TaskPrForge for GhTaskPrForge {
 }
 
 pub(super) fn view_pull_request(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     repo_root: &Path,
     number: u64,
 ) -> Result<Value, OrbitError> {
@@ -481,7 +481,7 @@ pub(super) fn forge_refusal_reason(stderr: &str) -> Option<String> {
 /// guard. A local refusal or GitHub's authenticated rate limit stays typed,
 /// so a caller can wait for the reset; nothing runs on a local refusal.
 pub(super) fn task_forge_gh_request(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     request: ExecRequest,
     repo_root: &Path,
     label: &str,
@@ -491,7 +491,7 @@ pub(super) fn task_forge_gh_request(
 
 /// [`task_forge_gh_request`] spending as `caller`.
 pub(super) fn task_forge_gh_request_as(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     caller: orbit_tools::github_quota::GithubCaller,
     mut request: ExecRequest,
     repo_root: &Path,

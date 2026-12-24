@@ -1,5 +1,5 @@
 use clap::{Args, Subcommand};
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_core::Core;
 
 use super::admission_receipts::{self, AdmissionReceiptsArgs};
@@ -43,7 +43,7 @@ pub struct DoctorCommand {
 }
 
 impl DoctorCommand {
-    pub(crate) fn execute_with_env(self, core: &Core, env: &Env) -> CommandOut {
+    pub(crate) fn execute_with_env(self, core: &Core, env: &EnvSnapshot) -> CommandOut {
         match self.command {
             Some(DoctorSubcommand::AdmissionReceipts(args)) => {
                 return admission_receipts::admission_receipts(core, args.compact);

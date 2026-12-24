@@ -215,7 +215,7 @@ fn a_pause_after_a_hand_start_does_not_reopen_the_closed_breaker() {
             .unwrap();
         let rows = probe.run(
             &fixture.runtime,
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             false,
             &super::attention_host_health::NoHost,
         );

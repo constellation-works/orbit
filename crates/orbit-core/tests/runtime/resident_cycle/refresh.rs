@@ -189,7 +189,7 @@ impl TaskPrForge for RefreshForge {
             &["rev-parse", &format!("{base_branch}^{{commit}}")],
         );
         match inspect_base_merge(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             repo_root,
             expected_head_sha,
             &base_sha,
@@ -371,7 +371,7 @@ fn live_cycle(fx: &mut Fixture, forge: &Arc<RefreshForge>, rights: &[&str]) -> (
 }
 
 fn call_refresh(runtime: &Run, task: &str, workspace: &str) -> Result<Value, String> {
-    let env = orbit_common::Env::capture();
+    let env = orbit_common::EnvSnapshot::capture();
     orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context_and_env(
         runtime,
         &env,
@@ -949,7 +949,7 @@ fn landing_accepts_conflict_free_refreshed_head_with_passing_checks_and_refuses_
     // Advance base twice and perform two conflict-free refresh merges onto the PR.
     let base1 = commit_file(&fx.repo, "main", "base_fix_1.txt", "fix 1\n", "fix: base 1");
     let tree1 = match inspect_base_merge(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &fx.repo,
         &reviewed_head,
         &base1,
@@ -973,8 +973,13 @@ fn landing_accepts_conflict_free_refreshed_head_with_passing_checks_and_refuses_
         ],
     );
     let base2 = commit_file(&fx.repo, "main", "base_fix_2.txt", "fix 2\n", "fix: base 2");
-    let tree2 = match inspect_base_merge(&orbit_common::Env::capture(), &fx.repo, &refresh1, &base2)
-        .unwrap()
+    let tree2 = match inspect_base_merge(
+        &orbit_common::EnvSnapshot::capture(),
+        &fx.repo,
+        &refresh1,
+        &base2,
+    )
+    .unwrap()
     {
         BaseMergeInspection::Clean { merged_tree } => merged_tree,
         other => panic!("expected clean merge 2, got {other:?}"),
@@ -1089,7 +1094,7 @@ fn landing_accepts_conflict_free_refreshed_head_with_passing_checks_and_refuses_
     git_out(&fx.repo, &["checkout", "-qb", "side-branch", &base0]);
     let side_commit = commit_file(&fx.repo, "side-branch", "side.txt", "side\n", "side commit");
     let side_tree = match inspect_base_merge(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &fx.repo,
         &reviewed_bad,
         &side_commit,

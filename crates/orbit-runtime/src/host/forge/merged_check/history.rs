@@ -19,7 +19,7 @@ const MAX_WORKFLOW_RUN_PAGES: usize = 5;
 const CLOSE_EVENT_MAX_DELAY_SECS: i64 = 300;
 
 pub(super) struct RecoveryInput<'a> {
-    pub(super) env: &'a orbit_common::Env,
+    pub(super) env: &'a orbit_common::EnvSnapshot,
     pub(super) repo_root: &'a Path,
     pub(super) merge: &'a MergedPullRequest,
     pub(super) pull: &'a Value,
@@ -291,7 +291,7 @@ fn parse_check_suites(pull: &Value) -> Option<Vec<HistorySuite>> {
 }
 
 fn read_commit_workflow_runs(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     repo_root: &Path,
     head_sha: &str,
 ) -> Result<WorkflowRunsRead, OrbitError> {
@@ -356,7 +356,7 @@ fn read_commit_workflow_runs(
 /// `landing_branch`, ordered by run ID. An incomplete listing is an error, so
 /// a missing run never reads as one that did not happen.
 pub(in crate::host::forge) fn read_base_ci_runs(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     repo_root: &Path,
     merge_commit: &str,
     landing_branch: &str,

@@ -257,7 +257,7 @@ fn managed_raise_keeps_shared_root_read_only() -> Outcome {
         cwd: Some(&worktree),
         managed_worktree: true,
     };
-    let compile_env = orbit_common::Env::capture();
+    let compile_env = orbit_common::EnvSnapshot::capture();
     let probe = orbit_exec::probe_bwrap();
     // Without Bubblewrap the plan is never launched, only its post-run guard is
     // used, so render it without requiring a root-owned `/`.
@@ -318,7 +318,7 @@ fn managed_raise_keeps_shared_root_read_only() -> Outcome {
             ..Default::default()
         };
         orbit_exec::spawn_under_linux_landlock_boundary(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &orbit_exec::ExecRequest {
                 program: binary.display().to_string(),
                 args: args.to_vec(),
@@ -333,9 +333,13 @@ fn managed_raise_keeps_shared_root_read_only() -> Outcome {
         )
         .expect("Landlock must enforce the resolved runtime write roots")
     };
-    let outcome =
-        orbit_exec::supervise_child(&orbit_common::Env::capture(), child, Some(60_000), None)
-            .unwrap();
+    let outcome = orbit_exec::supervise_child(
+        &orbit_common::EnvSnapshot::capture(),
+        child,
+        Some(60_000),
+        None,
+    )
+    .unwrap();
     assert!(!outcome.timed_out, "sandboxed raise timed out");
     assert_eq!(outcome.result.exit_code, Some(0), "{:?}", outcome.result);
     if let Some(guard) = guard {

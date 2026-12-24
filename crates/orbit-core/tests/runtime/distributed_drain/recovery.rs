@@ -87,7 +87,7 @@ model = "fixture-b"
     )
     .unwrap();
     orbit_core::bootstrap::init::init_workspace_at_root(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &pair.wire.owner.base().global_root(),
         orbit_core::bootstrap::init::InitOptions {
             global_only: true,

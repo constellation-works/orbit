@@ -26,7 +26,7 @@ fn load_workspace(workspace_body: &str) -> (ResolvedConfig, String) {
     review_layers_write_config(workspace.path(), workspace_body);
     let (config, logs) = capture_logs(|| {
         ResolvedConfig::load(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &ConfigRoots::new(global.path(), workspace.path()),
         )
     });
@@ -135,7 +135,7 @@ fn legacy_none_policy_turns_neither_on() {
     review_layers_write_config(workspace.path(), "[operation]\nreview_policy = \"none\"\n");
 
     let config = ResolvedConfig::load(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &ConfigRoots::new(global.path(), workspace.path()),
     )
     .expect("loads");
@@ -217,7 +217,7 @@ fn invalid_legacy_values_still_fail_closed() {
         review_layers_write_config(workspace.path(), body);
         assert!(
             ResolvedConfig::load(
-                &orbit_common::Env::capture(),
+                &orbit_common::EnvSnapshot::capture(),
                 &ConfigRoots::new(global.path(), workspace.path())
             )
             .is_err(),
@@ -240,7 +240,7 @@ fn host_evidence_rules_load_and_a_workspace_list_replaces_the_global_one() {
     review_layers_write_config(workspace.path(), CODEQL_RULE);
 
     let config = ResolvedConfig::load(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &ConfigRoots::new(global.path(), workspace.path()),
     )
     .expect("the rules load");
@@ -265,7 +265,7 @@ fn host_evidence_rules_load_and_a_workspace_list_replaces_the_global_one() {
         &format!("{CODEQL_RULE}tags = [\" Security \", \"security-review\"]\n"),
     );
     let tagged = ResolvedConfig::load(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &ConfigRoots::new(global.path(), workspace.path()),
     )
     .expect("a rule may list task tags");
@@ -279,7 +279,7 @@ fn host_evidence_rules_load_and_a_workspace_list_replaces_the_global_one() {
         &format!("{CODEQL_RULE}hosted_check = \" CodeQL / Analyze (rust) \"\n"),
     );
     let declared = ResolvedConfig::load(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &ConfigRoots::new(global.path(), workspace.path()),
     )
     .expect("a linux codeql rule may name its hosted check");
@@ -364,7 +364,7 @@ fn host_evidence_rules_orbit_could_never_fulfil_fail_the_load() {
         review_layers_write_config(workspace.path(), &body);
         assert!(
             ResolvedConfig::load(
-                &orbit_common::Env::capture(),
+                &orbit_common::EnvSnapshot::capture(),
                 &ConfigRoots::new(global.path(), workspace.path())
             )
             .is_err(),
@@ -413,7 +413,7 @@ fn invalid_review_timing_names_the_file_key_value_and_accepted_spellings() {
     for root in [global.path(), workspace.path()] {
         review_layers_write_config(root, "[review]\ntiming = \"invalid-timing\"\n");
         let error = ResolvedConfig::load(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &ConfigRoots::new(global.path(), workspace.path()),
         )
         .expect_err("invalid timing is refused")

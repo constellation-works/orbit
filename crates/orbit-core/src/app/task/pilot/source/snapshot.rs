@@ -165,7 +165,7 @@ impl SourceSnapshot {
     pub(in crate::app::task::pilot) fn age(&self, workspace: &Path) -> Value {
         // `committer <name> <email> <epoch> <zone>` in the raw commit header.
         let committed = run_git(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             workspace,
             &["cat-file", "commit", &self.source_revision],
         )

@@ -24,7 +24,7 @@ use orbit_automation::auto_tasks::loader::{AUTO_TASKS_DIR, collect_auto_tasks};
 use orbit_automation::routines::loader::{
     ROUTINES_DIR, RoutineCatalogLookup, RoutineSource, collect_routines_with_skips,
 };
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_common::OrbitError;
 use orbit_common::fs::io::atomic_write_text;
 use orbit_common::security::release::sha256_hex;
@@ -198,7 +198,7 @@ impl WorkspacePreset {
     /// enables is one a plugin seeded there whose file still loads.
     pub fn validate_for_workspace(
         &self,
-        env: &orbit_common::Env,
+        env: &orbit_common::EnvSnapshot,
         opener: StoreOpener,
         global_root: &Path,
         workspace_orbit_root: &Path,
@@ -246,7 +246,7 @@ impl WorkspacePreset {
     /// and is admitted, as `orbit config set` admits it.
     fn validate_staged_plugin_sections(
         &self,
-        env: &orbit_common::Env,
+        env: &orbit_common::EnvSnapshot,
         opener: StoreOpener,
         global_root: &Path,
         workspace_orbit_root: &Path,
@@ -298,7 +298,7 @@ impl WorkspacePreset {
     /// `orbit config set --seed-from-global` would.
     pub fn apply_config(
         &self,
-        env: &Env,
+        env: &EnvSnapshot,
         global_root: &Path,
         workspace_orbit_root: &Path,
     ) -> Result<(), OrbitError> {
@@ -315,7 +315,7 @@ impl WorkspacePreset {
 
     fn staged_store(
         &self,
-        env: &orbit_common::Env,
+        env: &orbit_common::EnvSnapshot,
         global_root: &Path,
         path: &Path,
         init: WorkspaceInitMode,
@@ -390,7 +390,7 @@ impl WorkspacePreset {
     /// when the preset is enabled, through the opened runtime.
     fn require_seeded_definitions_load(
         &self,
-        env: &orbit_common::Env,
+        env: &orbit_common::EnvSnapshot,
         opener: StoreOpener,
         global_root: &Path,
         workspace_orbit_root: &Path,
@@ -408,7 +408,7 @@ impl WorkspacePreset {
 
     fn require_routines_load(
         &self,
-        env: &orbit_common::Env,
+        env: &orbit_common::EnvSnapshot,
         opener: StoreOpener,
         global_root: &Path,
         workspace_orbit_root: &Path,
@@ -631,7 +631,7 @@ fn seeded_file_matches(dir: &Path, name: &str, loaded_path: &Path, loaded_name: 
 /// `enable_preset_definitions` re-checks every routine through the opened
 /// runtime before enabling anything.
 fn effective_routine_catalog_lookup(
-    env: &Env,
+    env: &EnvSnapshot,
     opener: StoreOpener,
     global_root: &Path,
     workspace_orbit_root: &Path,
@@ -713,7 +713,7 @@ fn effective_routine_catalog_lookup(
 /// before contribution collisions are resolved, as in the runtime. A host
 /// with no plugin store has no active plugin.
 fn active_plugin_job_files(
-    env: &Env,
+    env: &EnvSnapshot,
     opener: StoreOpener,
     global_root: &Path,
     workspace_orbit_root: &Path,

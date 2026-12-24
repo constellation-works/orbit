@@ -16,7 +16,7 @@ thread_local! {
 
 /// Guard every `gh` read this process makes with the host-shared record under
 /// the Orbit data root. Called once by the `orbit` binary.
-pub fn enable_host_guard(env: &orbit_common::Env) {
+pub fn enable_host_guard(env: &orbit_common::EnvSnapshot) {
     let Some(store) = GithubQuotaStore::in_data_root(env) else {
         return;
     };
@@ -68,7 +68,7 @@ pub(super) fn active_guard() -> Option<(GithubQuotaStore, GithubQuotaPolicy)> {
 
 /// The record for the account a default `gh` call in this process uses,
 /// refreshed first when due; `None` while the guard is off.
-pub fn host_quota_status(env: &orbit_common::Env) -> Option<GithubQuotaStatus> {
+pub fn host_quota_status(env: &orbit_common::EnvSnapshot) -> Option<GithubQuotaStatus> {
     let (store, policy) = active_guard()?;
     let mut probe = crate::gh_request::gh_exec_request(Vec::new(), None, 0);
     // Status inspection has no caller deadline; use the full refresh timeout.

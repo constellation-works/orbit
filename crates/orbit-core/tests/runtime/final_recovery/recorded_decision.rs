@@ -219,7 +219,7 @@ fn a_decision_records_its_fault_and_shows_it() {
 fn a_failed_decision_request_read_leaves_the_escalation_retryable() {
     let fixture = fixture("[\"sol\"]");
     let db = orbit_config::resolved_audit_db_path(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &orbit_config::ConfigRoots::new(&fixture.global, fixture.repo.join(".orbit")),
     )
     .unwrap();

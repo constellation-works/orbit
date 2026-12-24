@@ -2,7 +2,7 @@
 //! leaves the one `dashboard.operations` row a dashboard write is owed.
 
 use orbit_common::governance::authorization::DASHBOARD_HOST_EDIT;
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -60,7 +60,7 @@ impl DashboardHostEdit<'_> {
 /// unvalidated root cannot choose where audit storage lives.
 pub fn admit_dashboard_edit(
     global_root: Option<&Path>,
-    env: &Env,
+    env: &EnvSnapshot,
     session: Session,
     origin: DashboardOrigin,
     arguments: Value,
@@ -86,7 +86,7 @@ pub fn admit_dashboard_edit(
 pub fn dashboard_edit(
     ports: Ports<'_>,
     global_root: &Path,
-    env: &Env,
+    env: &EnvSnapshot,
     session: Session,
     origin: DashboardOrigin,
     edit: DashboardHostEdit<'_>,

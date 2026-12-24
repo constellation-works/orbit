@@ -6,7 +6,7 @@
 //! The composition tier implements [`Host`] and a surface passes it in its
 //! [`Command`](super::Command); the checks that read it stay here.
 
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use orbit_exec::browser_kit::{KitInspection, KitLayout};
 use orbit_types::identity::CrewEnvVar;
 use std::path::{Path, PathBuf};
@@ -22,7 +22,7 @@ pub trait Host: Send + Sync {
     /// with `owner` set only that machine as the host this one pulls from.
     fn hosts_row(
         &self,
-        env: &orbit_common::Env,
+        env: &orbit_common::EnvSnapshot,
         global_root: &Path,
         owner: Option<&str>,
     ) -> WorkspaceDoctorResult;
@@ -33,13 +33,13 @@ pub trait Host: Send + Sync {
         repo_root: &Path,
         workspace_id: Option<&str>,
         home_dir: Option<&Path>,
-        env: &Env,
+        env: &EnvSnapshot,
     ) -> Vec<String>;
 
     /// The routine status report across every registered workspace.
     fn routine_statuses(
         &self,
-        env: &orbit_common::Env,
+        env: &orbit_common::EnvSnapshot,
         global_root: &Path,
     ) -> Result<RoutineStatusReport, OrbitError>;
 
@@ -54,11 +54,11 @@ pub trait Host: Send + Sync {
         &self,
         global_root: &Path,
         crews: &[(String, Vec<CrewEnvVar>)],
-        env: &Env,
+        env: &EnvSnapshot,
     ) -> CrewSourceWarnings;
 
     /// The browser kit under `layout` and what is wrong with it.
-    fn browser_kit(&self, layout: &KitLayout, env: &Env) -> BrowserKit;
+    fn browser_kit(&self, layout: &KitLayout, env: &EnvSnapshot) -> BrowserKit;
 
     /// `program` on the colon-separated `path`.
     fn find_in_path(&self, program: &str, path: &str) -> Option<PathBuf>;

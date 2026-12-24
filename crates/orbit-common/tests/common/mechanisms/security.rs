@@ -62,7 +62,7 @@ fn an_explicit_pass_list_cannot_smuggle_a_privilege_bearing_orbit_name() {
     ];
 
     let env = allowlisted_child_env_from(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &parent,
         &pass,
         &["ORBIT_OPERATOR"],
@@ -203,19 +203,22 @@ fn a_secret_file_is_read_trimmed_and_every_unsafe_state_is_refused_without_the_v
     let path = secret_file(dir.path(), "sk-secret-value\n", 0o600);
     let written = path.to_str().unwrap();
     assert_eq!(
-        read_secret_file(&orbit_common::Env::capture(), written).unwrap(),
+        read_secret_file(&orbit_common::EnvSnapshot::capture(), written).unwrap(),
         "sk-secret-value"
     );
     std::fs::write(&path, "sk-secret-value\r\n\n").unwrap();
     assert_eq!(
-        read_secret_file(&orbit_common::Env::capture(), written).unwrap(),
+        read_secret_file(&orbit_common::EnvSnapshot::capture(), written).unwrap(),
         "sk-secret-value"
     );
 
     for mode in [0o644, 0o640, 0o604, 0o660] {
         let path = secret_file(dir.path(), "sk-secret-value\n", mode);
-        let error =
-            read_secret_file(&orbit_common::Env::capture(), path.to_str().unwrap()).unwrap_err();
+        let error = read_secret_file(
+            &orbit_common::EnvSnapshot::capture(),
+            path.to_str().unwrap(),
+        )
+        .unwrap_err();
         assert_eq!(error, SecretFileError::Shared { mode }, "mode {mode:o}");
         assert!(!error.to_string().contains("sk-secret-value"), "{error}");
     }
@@ -224,13 +227,17 @@ fn a_secret_file_is_read_trimmed_and_every_unsafe_state_is_refused_without_the_v
     let link = dir.path().join("link");
     std::os::unix::fs::symlink(&real, &link).unwrap();
     assert_eq!(
-        read_secret_file(&orbit_common::Env::capture(), link.to_str().unwrap()).unwrap_err(),
+        read_secret_file(
+            &orbit_common::EnvSnapshot::capture(),
+            link.to_str().unwrap()
+        )
+        .unwrap_err(),
         SecretFileError::Symlink
     );
 
     assert_eq!(
         read_secret_file(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             dir.path().join("absent").to_str().unwrap()
         )
         .unwrap_err(),
@@ -239,13 +246,21 @@ fn a_secret_file_is_read_trimmed_and_every_unsafe_state_is_refused_without_the_v
     for empty in ["", "\n", "  \n"] {
         let path = secret_file(dir.path(), empty, 0o600);
         assert_eq!(
-            read_secret_file(&orbit_common::Env::capture(), path.to_str().unwrap()).unwrap_err(),
+            read_secret_file(
+                &orbit_common::EnvSnapshot::capture(),
+                path.to_str().unwrap()
+            )
+            .unwrap_err(),
             SecretFileError::Empty,
             "{empty:?}"
         );
     }
     assert_eq!(
-        read_secret_file(&orbit_common::Env::capture(), dir.path().to_str().unwrap()).unwrap_err(),
+        read_secret_file(
+            &orbit_common::EnvSnapshot::capture(),
+            dir.path().to_str().unwrap()
+        )
+        .unwrap_err(),
         SecretFileError::NotRegular
     );
 }
@@ -257,7 +272,7 @@ fn a_secret_file_is_read_trimmed_and_every_unsafe_state_is_refused_without_the_v
 fn a_secret_file_owned_by_another_user_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let path = secret_file(dir.path(), "sk-secret-value\n", 0o600);
-    let env = orbit_common::Env::default();
+    let env = orbit_common::EnvSnapshot::default();
     let read = || read_secret_file(&env, path.to_str().unwrap());
     assert_eq!(read().unwrap(), "sk-secret-value");
 
@@ -297,7 +312,7 @@ fn a_secret_file_owned_by_another_user_is_refused() {
 fn a_tilde_secret_path_expands_to_the_home_directory() {
     let home = tempfile::tempdir().unwrap();
     secret_file(home.path(), "sk-home-value\n", 0o600);
-    let env = orbit_common::Env::from_vars([("HOME", home.path().to_str().unwrap())]);
+    let env = orbit_common::EnvSnapshot::from_vars([("HOME", home.path().to_str().unwrap())]);
     assert_eq!(
         read_secret_file(&env, "~/credits-key").unwrap(),
         "sk-home-value"
@@ -321,7 +336,7 @@ fn a_file_backed_crew_entry_sets_only_its_target_and_an_unusable_file_leaves_it_
 
     let mut child = shared.to_vec();
     apply_crew_env_from(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &mut child,
         &shared,
         std::slice::from_ref(&entry),
@@ -339,14 +354,14 @@ fn a_file_backed_crew_entry_sets_only_its_target_and_an_unusable_file_leaves_it_
     );
     assert!(
         unset_crew_env_from(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &shared,
             std::slice::from_ref(&entry)
         )
         .is_empty()
     );
     assert_eq!(
-        crew_env_file_problem(&orbit_common::Env::capture(), &entry),
+        crew_env_file_problem(&orbit_common::EnvSnapshot::capture(), &entry),
         None
     );
 
@@ -355,7 +370,7 @@ fn a_file_backed_crew_entry_sets_only_its_target_and_an_unusable_file_leaves_it_
     secret_file(dir.path(), "sk-credits-value\n", 0o640);
     let mut child = shared.to_vec();
     apply_crew_env_from(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &mut child,
         &shared,
         std::slice::from_ref(&entry),
@@ -366,13 +381,13 @@ fn a_file_backed_crew_entry_sets_only_its_target_and_an_unusable_file_leaves_it_
     );
     assert_eq!(
         unset_crew_env_from(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &shared,
             std::slice::from_ref(&entry)
         ),
         std::slice::from_ref(&entry)
     );
-    let problem = crew_env_file_problem(&orbit_common::Env::capture(), &entry)
+    let problem = crew_env_file_problem(&orbit_common::EnvSnapshot::capture(), &entry)
         .expect("a refused file has a reason");
     assert!(
         problem.contains("chmod 600") && !problem.contains("sk-credits-value"),
@@ -384,7 +399,7 @@ fn a_file_backed_crew_entry_sets_only_its_target_and_an_unusable_file_leaves_it_
     let parent = [("CREDITS_KEY".to_string(), "from-variable".to_string())];
     let mut child = shared.to_vec();
     apply_crew_env_from(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &mut child,
         &parent,
         &[variable],

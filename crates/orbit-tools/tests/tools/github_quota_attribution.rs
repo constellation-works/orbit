@@ -81,7 +81,7 @@ fn guarded_calls_are_attributed_to_their_caller_and_request_shape() {
     let gh = FixtureGh::create(bin.path(), false).unwrap();
     let store = GithubQuotaStore::new(records.path().to_path_buf());
     let policy = GithubQuotaPolicy::default();
-    let env = orbit_common::Env::capture();
+    let env = orbit_common::EnvSnapshot::capture();
     let calls: [(_, &[&str]); 6] = [
         (Delivery, &["api", "repos/{owner}/{repo}/pulls/11873"]),
         (Delivery, &["api", "repos/acme/widgets/pulls/11885"]),

@@ -839,7 +839,7 @@ fn runtime_at(global: &Path, orbit_dir: &Path) -> Run {
 fn with_current_env(runtime: &Run) -> Run {
     runtime
         .clone()
-        .map_host(|host| host.with_test_env(orbit_common::Env::capture()))
+        .map_host(|host| host.with_test_env(orbit_common::EnvSnapshot::capture()))
 }
 
 /// The owner record ref of the namespace `pin` lives in.

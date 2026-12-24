@@ -1070,7 +1070,7 @@ projections_test!(
         }
         pause_routine(
             orbit_core::app::routine::RoutineStore {
-                env: &orbit_common::Env::capture(),
+                env: &orbit_common::EnvSnapshot::capture(),
                 opener: orbit_core::composition::store_opener(),
                 global_root: &fixture.global,
             },

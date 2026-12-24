@@ -11,7 +11,7 @@ use crate::output::common::timestamp::short_utc;
 pub(super) const UNKNOWN: &str = "unknown";
 
 /// Run one host command and render what it produced.
-pub(super) fn run(env: &orbit_common::Env, command: Command) -> CommandOut {
+pub(super) fn run(env: &orbit_common::EnvSnapshot, command: Command) -> CommandOut {
     match host::run(env, orbit_cmd::hosts::HostServices(env).ports(), command)? {
         Outcome::Listed(list) => list_payload(list),
         Outcome::Shown(detail) => show_payload(*detail),

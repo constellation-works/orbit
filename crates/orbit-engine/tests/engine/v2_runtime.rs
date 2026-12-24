@@ -1354,7 +1354,7 @@ fn null_runtime_host_forwards_capability_overrides() {
     impl_test_host! {
         impl RuntimeHostRunSettings for OverrideHost {
             fn run_settings(&self) -> std::sync::Arc<orbit_engine::RunSettings> {
-                let env = orbit_common::Env::capture();
+                let env = orbit_common::EnvSnapshot::capture();
                 std::sync::Arc::new(orbit_engine::RunSettings {
                     execution: orbit_engine::ExecutionSettings::resolve(&env),
                     validation_build_output_env: vec!["override".into()],

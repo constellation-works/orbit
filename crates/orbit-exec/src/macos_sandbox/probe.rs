@@ -38,7 +38,7 @@ impl SandboxExecApplyProbe {
         clippy::disallowed_methods,
         reason = "deferral evidence must bypass test output capture"
     )]
-    pub fn test_guard(&self, env: &orbit_common::Env, test: &str) -> bool {
+    pub fn test_guard(&self, env: &orbit_common::EnvSnapshot, test: &str) -> bool {
         let required = env.orbit_require_sandbox_exec() == Some(std::ffi::OsStr::new("1"));
         match self.guard_with_writer(test, required, &mut std::io::stderr()) {
             Ok(run) => run,
@@ -127,7 +127,7 @@ pub fn force_seatbelt_refusal_for_test() {
 
 /// Shared guard for tests that actually launch a Seatbelt-confined backend.
 /// On other platforms this returns true without spawning a child.
-pub fn macos_sandbox_test_guard(env: &orbit_common::Env, test: &str) -> bool {
+pub fn macos_sandbox_test_guard(env: &orbit_common::EnvSnapshot, test: &str) -> bool {
     probe_sandbox_exec_apply().test_guard(env, test)
 }
 

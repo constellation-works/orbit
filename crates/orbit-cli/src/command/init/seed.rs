@@ -5,7 +5,7 @@
 //! `orbit-config` is plain data — the detected families plus, interactively,
 //! the names of the seeded crews the operator chose for the two workflow lanes.
 
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_common::OrbitError;
 use orbit_config::ConfigSeed;
 use std::io;
@@ -29,7 +29,7 @@ pub(crate) fn collect_config_seed_for_init(
     resolved: &Resolved,
     force: bool,
     non_interactive: bool,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<ConfigSeed, OrbitError> {
     let detected = detect(env);
     let seed = config_seed_from_detection(&detected);

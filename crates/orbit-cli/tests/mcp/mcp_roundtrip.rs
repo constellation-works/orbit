@@ -1314,11 +1314,11 @@ fn agent_task_deletion_is_denied_through_every_dispatch_path() {
         // control runs as a plain operator shell with that declaration removed.
         let _operator =
             test_env::scoped([("ORBIT_OPERATOR", Some("1")), ("ORBIT_AGENT_MODEL", None)]);
-        // The runtime resolves the caller from the Env it is built with.
+        // The runtime resolves the caller from the EnvSnapshot it is built with.
         orbit_core::adapter::tool_execution::run_tool(
             &orbit_core::test_support::with_runtime_env(
                 runtime.clone(),
-                orbit_common::Env::capture(),
+                orbit_common::EnvSnapshot::capture(),
             ),
             "orbit.task.delete",
             input,

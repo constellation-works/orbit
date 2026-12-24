@@ -27,7 +27,7 @@ fn global_plugin_enablement_is_refused_at_load() {
     );
 
     let error = ResolvedConfig::load(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &ConfigRoots::new(global.path(), workspace.path()),
     )
     .expect_err("a global toggle table is refused");
@@ -147,7 +147,7 @@ fn a_toggle_only_workspace_file_keeps_the_security_keys_inherited() {
     write_config(workspace.path(), "[plugin_enablement]\ngraph = false\n");
 
     let config = ResolvedConfig::load(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &ConfigRoots::new(global.path(), workspace.path()),
     )
     .expect("load");
@@ -170,7 +170,7 @@ fn a_toggle_only_workspace_file_keeps_the_security_keys_inherited() {
     ] {
         write_config(workspace.path(), body);
         let config = ResolvedConfig::load(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &ConfigRoots::new(global.path(), workspace.path()),
         )
         .expect("load");

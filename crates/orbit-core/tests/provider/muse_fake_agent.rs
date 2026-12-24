@@ -430,7 +430,7 @@ fn assert_muse_state_roots_are_granted(harness: &Harness, roots: [&Path; 2]) {
     #[cfg(target_os = "macos")]
     {
         let profile = orbit_exec::compile_macos_sandbox_profile(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &sandbox.fs_profile,
             "muse",
         )

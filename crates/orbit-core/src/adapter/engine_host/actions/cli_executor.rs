@@ -5,7 +5,7 @@ use orbit_types::workflow::activity_job::Provider;
 use crate::runtime::Stored;
 use crate::unit::executor::{declared_image_input, declared_inspection_args};
 
-/// Map a v2 provider name to the CLI executor that dispatches it. Env-var
+/// Map a v2 provider name to the CLI executor that dispatches it. EnvSnapshot-var
 /// overrides (`ORBIT_V2_CLI_<PROVIDER>`) let smokes substitute a fixture
 /// binary for the real provider CLI; production normally comes from the
 /// registered executor def, falling back to the provider name itself

@@ -6,7 +6,7 @@
 //! probe here is read-only; repairs stay separate functions
 //! that only the `orbit doctor` repair flags run.
 
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_config::{ConfigRoots, ResolvedConfig, canonical_crew_pool};
 use orbit_types::task::{HostOs, quoted_labels};
 use orbit_types::workflow::{ExecutorDef, provider_account_label};
@@ -281,7 +281,7 @@ pub fn doctor_report_probes() -> impl Iterator<Item = &'static DoctorProbe> {
 /// still carries its own probe's time.
 pub fn run_doctor_report(
     runtime: &Run,
-    env: &Env,
+    env: &EnvSnapshot,
     deep: bool,
     host: &dyn Host,
 ) -> Vec<WorkspaceDoctorResult> {
@@ -368,7 +368,7 @@ pub fn doctor_row_json(row: &WorkspaceDoctorResult) -> Value {
 /// config warning. Provider auth is deliberately not probed: a status command
 /// may refresh credentials or call the network, while `doctor` must stay fast
 /// and read-only.
-fn routed_provider_rows(runtime: &Stored, env: &Env) -> Vec<WorkspaceDoctorResult> {
+fn routed_provider_rows(runtime: &Stored, env: &EnvSnapshot) -> Vec<WorkspaceDoctorResult> {
     let config = match ResolvedConfig::load(
         env,
         &ConfigRoots::new(runtime.base().global_root(), runtime.base().shared_root()),

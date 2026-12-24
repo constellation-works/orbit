@@ -26,7 +26,7 @@ fn repository_table_keeps_review_fixes_in_vcs_delivery_across_the_module_move() 
     )
     .expect("write repository config");
     let config = ResolvedConfig::load(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &ConfigRoots::new(global.path(), workspace.path()),
     )
     .expect("repository workspace config loads");

@@ -261,7 +261,10 @@ pub(super) fn answer_as<T>(record: &SessionRecord, call: impl FnOnce() -> T) -> 
 /// hold: it resolves the session installed on its thread for that call and
 /// must run the call, never forward it again. An ordinary caller holds none
 /// either: it may have any file on the credential number.
-pub fn callback_holder(env: &orbit_common::Env, global_root: &Path) -> Option<CallbackHolder> {
+pub fn callback_holder(
+    env: &orbit_common::EnvSnapshot,
+    global_root: &Path,
+) -> Option<CallbackHolder> {
     if routed_callback_record().is_some() {
         return None;
     }
@@ -279,7 +282,7 @@ pub fn callback_holder(env: &orbit_common::Env, global_root: &Path) -> Option<Ca
 /// Whether this process is a confined plugin backend's descendant: the host
 /// that spawned the backend owns the stores, runs this process's host-run
 /// tools and keeps its reports.
-pub fn confined_callback_holder(env: &orbit_common::Env, global_root: &Path) -> bool {
+pub fn confined_callback_holder(env: &orbit_common::EnvSnapshot, global_root: &Path) -> bool {
     callback_holder(env, global_root) == Some(CallbackHolder::Confined)
 }
 

@@ -1,7 +1,7 @@
 //! `orbit mcp listen` — serve the same MCP host over a TCP socket.
 
 use clap::Args;
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_mcp::{DEFAULT_MCP_LISTEN_PORT, ListenerExposure};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
@@ -35,7 +35,7 @@ impl ListenArgs {
     pub fn execute_without_runtime(
         self,
         workspace_selector: Option<&str>,
-        env: &Env,
+        env: &EnvSnapshot,
         resolved: &Resolved,
     ) -> CommandOut {
         let global_root = resolved.generation_root()?.to_path_buf();

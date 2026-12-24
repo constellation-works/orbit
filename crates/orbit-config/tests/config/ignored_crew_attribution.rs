@@ -29,7 +29,7 @@ effort = "bogus"
     ignored_crew_write_config(workspace.path(), "[decision_channel]\nenabled = true\n");
 
     let config = ResolvedConfig::load(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &ConfigRoots::new(global.path(), workspace.path()),
     )
     .expect("layered config with an ignored effort loads");
@@ -76,7 +76,7 @@ effort = "bogus"
     );
 
     let config = ResolvedConfig::load(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &ConfigRoots::new(global.path(), workspace.path()),
     )
     .expect("layered config with an ignored effort loads");
@@ -115,7 +115,7 @@ provider = "antigravity"
     ignored_crew_write_config(workspace.path(), "[decision_channel]\nenabled = true\n");
 
     let config = ResolvedConfig::load(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &ConfigRoots::new(global.path(), workspace.path()),
     )
     .expect("layered config with an invalid unused antigravity model loads");
@@ -169,7 +169,7 @@ model = "gemini-helium-xhigh"
     );
 
     let config = ResolvedConfig::load(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &ConfigRoots::new(global.path(), workspace.path()),
     )
     .expect("layered config with workspace invalid antigravity model loads");
@@ -203,7 +203,8 @@ provider = "antigravity"
     .expect("write config");
 
     let store =
-        ConfigStore::open(&orbit_common::Env::capture(), ConfigScope::Global, &path).expect("open");
+        ConfigStore::open(&orbit_common::EnvSnapshot::capture(), ConfigScope::Global, &path)
+            .expect("open");
     let model_err = store
         .validate_for_set("crews.helium.model")
         .expect_err("setting invalid antigravity model must fail")
@@ -249,7 +250,7 @@ provider = "codex"
         "[crews.helium]\nprovider = \"antigravity\"\n",
     );
     let mut store = ConfigStore::open(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         ConfigScope::Global,
         global_path.clone(),
     )
@@ -282,7 +283,7 @@ provider = "codex"
         "[crews.helium]\nmodel = \"gemini-helium-xhigh\"\n",
     );
     let mut store = ConfigStore::open(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         ConfigScope::Global,
         global_path,
     )
@@ -315,10 +316,13 @@ fn resolved_audit_db_path_succeeds_when_config_is_invalid() {
 
     let roots = ConfigRoots::new(global.path(), workspace.path());
     assert!(
-        ResolvedConfig::load(&orbit_common::Env::capture(), &roots).is_err(),
+        ResolvedConfig::load(&orbit_common::EnvSnapshot::capture(), &roots).is_err(),
         "precondition: config fails admission"
     );
-    let audit_db = orbit_config::resolved_audit_db_path(&orbit_common::Env::capture(), &roots)
-        .expect("audit db path must not depend on config validation");
+    let audit_db = orbit_config::resolved_audit_db_path(
+        &orbit_common::EnvSnapshot::capture(),
+        &roots,
+    )
+    .expect("audit db path must not depend on config validation");
     assert_eq!(audit_db, global.path().join("orbit.db"));
 }

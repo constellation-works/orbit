@@ -1,6 +1,6 @@
 //! Claimed recovery files its friction before admitting a validation retry.
 
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use orbit_engine::activity_job::{load_activity_asset, load_job_asset};
 use orbit_engine::test_support::impl_test_host;
 use orbit_engine::{
@@ -38,10 +38,10 @@ impl_test_host! {
             }
             assert_eq!(action, "step_failure_recovery");
             assert_eq!(input["task_id"], TASK);
-            let parent = Env::from_vars([("ORBIT_PLUGIN_BROKER", self.socket.as_os_str())]);
-            let child = Env::from_vars(orbit_common::security::child_env::allowlisted_child_env(
-                &parent, &[], &[],
-            ));
+            let parent = EnvSnapshot::from_vars([("ORBIT_PLUGIN_BROKER", self.socket.as_os_str())]);
+            let child = EnvSnapshot::from_vars(
+                orbit_common::security::child_env::allowlisted_child_env(&parent, &[], &[]),
+            );
             let request = json!({"action": "add", "body": "validation failed",
                                  "during_task": TASK});
             let call = ClaimedOwnerCall {

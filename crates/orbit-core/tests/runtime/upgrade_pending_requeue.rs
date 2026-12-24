@@ -370,7 +370,7 @@ fn set_live_barrier(fx: &Fixture, floor: u32) {
 /// A live registered participant of this build, held until dropped.
 fn live_participant(fx: &Fixture) -> GenerationGuard {
     GenerationGuard::for_process(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &fx.runtime.base().paths().global_dir,
         ParticipantRequest {
             identity: &orbit_core::app::host::compiled_compatibility(),

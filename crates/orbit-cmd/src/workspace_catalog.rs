@@ -8,7 +8,7 @@
 //!
 //! It adds no dependency edge — `orbit-cmd` already joins Core to Registry.
 
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use orbit_core::app::workspace::Opening;
 use orbit_registry::workspace_registry;
 use orbit_runtime::Stored;
@@ -40,12 +40,12 @@ use crate::registry_runtime::RegisteredRuntimeFactory;
 #[derive(Debug, Clone)]
 pub struct RegistryWorkspaceCatalog {
     global_root: PathBuf,
-    env: Env,
+    env: EnvSnapshot,
     resolved: Arc<Mutex<BTreeMap<String, RegisteredCheckout>>>,
 }
 
 impl RegistryWorkspaceCatalog {
-    pub fn new(env: &Env, global_root: impl Into<PathBuf>) -> Self {
+    pub fn new(env: &EnvSnapshot, global_root: impl Into<PathBuf>) -> Self {
         Self {
             global_root: global_root.into(),
             env: env.clone(),

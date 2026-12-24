@@ -33,7 +33,7 @@ fn effective(
     review_layers_write_config(workspace.path(), layers.workspace);
     let roots = ConfigRoots::new(global.path(), workspace.path());
     let (config, logs) =
-        capture_logs(|| load_effective_config(&orbit_common::Env::capture(), &roots));
+        capture_logs(|| load_effective_config(&orbit_common::EnvSnapshot::capture(), &roots));
     let rows = config
         .unwrap_or_else(|error| panic!("{} / {} loads: {error}", layers.global, layers.workspace))
         .values()
@@ -49,7 +49,7 @@ fn load_error(global_body: &str, workspace_body: &str) -> String {
     review_layers_write_config(global.path(), global_body);
     review_layers_write_config(workspace.path(), workspace_body);
     ResolvedConfig::load(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &ConfigRoots::new(global.path(), workspace.path()),
     )
     .expect_err("the load is refused")
@@ -212,7 +212,7 @@ fn a_workspace_stating_only_an_undeciding_half_keeps_the_lower_layer() {
         review_layers_write_config(global.path(), global_body);
         review_layers_write_config(workspace.path(), workspace_body);
         ResolvedConfig::load(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &ConfigRoots::new(global.path(), workspace.path()),
         )
         .expect("config loads")
@@ -275,7 +275,7 @@ fn deprecated_spellings_that_cannot_merge_are_refused_with_the_keys_named() {
         "[operation]\nreview_crew = \"grok\"\n\n[workflow.purpose_crews]\nreview = \"sol\"\n",
     );
     let config = ResolvedConfig::load(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &ConfigRoots::new(global.path(), workspace.path()),
     )
     .expect("config loads");

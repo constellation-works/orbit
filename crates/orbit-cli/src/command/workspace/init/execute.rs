@@ -1,5 +1,5 @@
 use orbit_cmd::registry_runtime::RegisteredRuntimeFactory;
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_common::OrbitError;
 use orbit_core::app::workspace::{self, CheckoutRegistration, WorkspacePreset};
 use orbit_registry::workspace_registry;
@@ -22,7 +22,7 @@ impl WorkspaceInitArgs {
     pub fn execute_without_runtime(
         self,
         root_override: Option<&Path>,
-        env: &Env,
+        env: &EnvSnapshot,
         resolved: &Resolved,
     ) -> CommandOut {
         let cwd = std::env::current_dir().map_err(|e| OrbitError::Io(e.to_string()))?;
@@ -97,7 +97,7 @@ impl WorkspaceInitArgs {
         orbit_dir: &Path,
         global_root: &Path,
         preset: Option<WorkspacePreset>,
-        env: &Env,
+        env: &EnvSnapshot,
     ) -> Result<WorkspaceInitResult, OrbitError> {
         // Host detection is a CLI concern: Core seeds config from the
         // families this adapter reports, never by probing PATH itself.
@@ -135,7 +135,7 @@ impl WorkspaceInitArgs {
 /// Enable the plugin-seeded definitions `preset` names through the registered
 /// checkout's runtime, then record the preset as applied.
 fn apply_preset_definitions(
-    env: &Env,
+    env: &EnvSnapshot,
     global_root: &Path,
     init_result: &WorkspaceInitResult,
     preset: WorkspacePreset,

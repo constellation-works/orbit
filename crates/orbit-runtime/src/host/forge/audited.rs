@@ -294,7 +294,7 @@ impl TaskPrForge for AuditedTaskPrForge {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    fn with_env(&self, env: &orbit_common::Env) -> Option<Arc<dyn TaskPrForge>> {
+    fn with_env(&self, env: &orbit_common::EnvSnapshot) -> Option<Arc<dyn TaskPrForge>> {
         self.inner
             .with_env(env)
             .map(|forge| Self::wrap(forge, self.store.clone()))

@@ -1,8 +1,8 @@
-//! What the entry resolves once from the captured `Env`, then hands to the
+//! What the entry resolves once from the captured `EnvSnapshot`, then hands to the
 //! commands: the global and generation roots, the worker invocation, the
 //! actor and the managed workspace selector.
 //!
-//! The roots are plain path arithmetic over the `Env` and `--root`, so they are
+//! The roots are plain path arithmetic over the `EnvSnapshot` and `--root`, so they are
 //! resolved eagerly and a failure is kept until a command asks for the root.
 //! The worker invocation may wait on its protected record, so composition
 //! reads it on the first ask and never again, and routes the workspace a
@@ -10,13 +10,13 @@
 //! and is borrowed by the invocation value (`DispatchContext`).
 
 use orbit_cmd::registry_runtime::{PreOpenRoute, PreOpenWorkerBinding, replay_refusal};
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_common::OrbitError;
 use orbit_core::app::audit::ActorIdentity;
 use orbit_types::tool::WorkerInvocation;
 use std::path::{Path, PathBuf};
 
-/// The values the entry resolves from the `Env` for one invocation.
+/// The values the entry resolves from the `EnvSnapshot` for one invocation.
 pub(crate) struct Resolved {
     global_root: Result<PathBuf, OrbitError>,
     generation_root: Result<PathBuf, OrbitError>,
@@ -30,7 +30,7 @@ pub(crate) struct Resolved {
 impl Resolved {
     /// Resolve the roots, the actor and the managed workspace selector. `root`
     /// is the global `--root` override.
-    pub(crate) fn resolve(env: &Env, root: Option<&Path>) -> Self {
+    pub(crate) fn resolve(env: &EnvSnapshot, root: Option<&Path>) -> Self {
         Self {
             global_root: global_root(env),
             generation_root: generation_root(env, root),
@@ -72,7 +72,7 @@ impl Resolved {
     /// invocation record in the global root on the first ask.
     pub(crate) fn worker_binding(
         &self,
-        env: &Env,
+        env: &EnvSnapshot,
     ) -> Result<Option<&WorkerInvocation>, OrbitError> {
         self.worker_binding.in_global_root(env, self.global_root())
     }
@@ -81,7 +81,7 @@ impl Resolved {
     /// generation root, which `--root` and `ORBIT_ROOT` move.
     pub(crate) fn worker_binding_in_generation_root(
         &self,
-        env: &Env,
+        env: &EnvSnapshot,
     ) -> Result<Option<&WorkerInvocation>, OrbitError> {
         self.worker_binding
             .in_generation_root(env, self.generation_root())
@@ -92,7 +92,7 @@ impl Resolved {
     /// worker binding and decides.
     pub(crate) fn route<'a>(
         &self,
-        env: &Env,
+        env: &EnvSnapshot,
         claimed_owner_call: bool,
         selection: Option<&'a str>,
     ) -> Result<PreOpenRoute<'a>, OrbitError> {
@@ -112,11 +112,14 @@ impl Resolved {
 }
 
 /// The host-global Orbit root for `env`.
-pub(super) fn global_root(env: &Env) -> Result<PathBuf, OrbitError> {
+pub(super) fn global_root(env: &EnvSnapshot) -> Result<PathBuf, OrbitError> {
     orbit_core::app::workspace::resolve_global_root(env)
 }
 
 /// The Orbit root `root` (`--root`) or `env` selects.
-pub(super) fn generation_root(env: &Env, root: Option<&Path>) -> Result<PathBuf, OrbitError> {
+pub(super) fn generation_root(
+    env: &EnvSnapshot,
+    root: Option<&Path>,
+) -> Result<PathBuf, OrbitError> {
     orbit_core::app::workspace::resolve_generation_root(env, root)
 }

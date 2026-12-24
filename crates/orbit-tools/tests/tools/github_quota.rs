@@ -111,7 +111,8 @@ impl FakeGh {
         if let Some(ms) = timeout_ms {
             req.timeout_ms = Some(ms);
         }
-        let account = github_quota::request_account_key(&orbit_common::Env::capture(), &req);
+        let account =
+            github_quota::request_account_key(&orbit_common::EnvSnapshot::capture(), &req);
         (req, account)
     }
 
@@ -201,11 +202,13 @@ impl QuotaFixture {
     }
 
     fn run_gh(&self, c: GithubCaller, req: &ExecRequest) -> Result<ExecutionResult, OrbitError> {
-        self.scoped(|| github_quota::run_gh_request(&orbit_common::Env::capture(), c, req))
+        self.scoped(|| github_quota::run_gh_request(&orbit_common::EnvSnapshot::capture(), c, req))
     }
 
     fn admit_gh(&self, c: GithubCaller, req: &ExecRequest) -> Result<(), OrbitError> {
-        self.scoped(|| github_quota::admit_gh_request(&orbit_common::Env::capture(), c, req))
+        self.scoped(|| {
+            github_quota::admit_gh_request(&orbit_common::EnvSnapshot::capture(), c, req)
+        })
     }
 
     fn admit_gh_budget(
@@ -214,7 +217,11 @@ impl QuotaFixture {
         req: &ExecRequest,
     ) -> Result<ExecRequest, OrbitError> {
         self.scoped(|| {
-            github_quota::admit_gh_request_within_budget(&orbit_common::Env::capture(), c, req)
+            github_quota::admit_gh_request_within_budget(
+                &orbit_common::EnvSnapshot::capture(),
+                c,
+                req,
+            )
         })
     }
 
@@ -409,7 +416,7 @@ fn run_with_simulated_clipped_probe<T>(expected_ms: u64, body: impl FnOnce() -> 
 fn agent_run_reads_are_refused_at_the_agent_reserve_while_delivery_runs() {
     let f = QuotaFixture::new();
     let (now, reset) = (now(), now() + 1800);
-    let acct = github_quota::inherited_account_key(&orbit_common::Env::capture());
+    let acct = github_quota::inherited_account_key(&orbit_common::EnvSnapshot::capture());
     // 1,000 of 5,000 left is exactly the 20% agent reserve.
     f.seed(&acct, now, 1000, reset);
 
@@ -426,7 +433,7 @@ fn agent_run_reads_are_refused_at_the_agent_reserve_while_delivery_runs() {
                 .execute(
                     tool,
                     &ToolContext {
-                        env: orbit_common::Env::capture(),
+                        env: orbit_common::EnvSnapshot::capture(),
                         ..ToolContext::default()
                     },
                     input,
@@ -858,7 +865,7 @@ fn admission_returns_only_the_budget_left_and_never_a_request_past_it() {
     let _ = std::fs::remove_file(gh.dir.path().join("calls"));
     assert_timeout(
         github_quota::admit_gh_request_within_budget(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             Delivery,
             &zero,
         ),
@@ -911,9 +918,9 @@ fn expired_admission_over_a_readable_hold_returns_the_timeout() {
     (expired.timeout_ms, expired_spawn.timeout_ms) = (Some(40), Some(40));
     let (run, admitted) = f.scoped(|| {
         (
-            github_quota::run_gh_request(&orbit_common::Env::capture(), Delivery, &expired),
+            github_quota::run_gh_request(&orbit_common::EnvSnapshot::capture(), Delivery, &expired),
             github_quota::admit_gh_request_within_budget(
-                &orbit_common::Env::capture(),
+                &orbit_common::EnvSnapshot::capture(),
                 Delivery,
                 &expired_spawn,
             ),
@@ -941,7 +948,8 @@ fn expired_refusal_over_a_writable_hold_leaves_the_refusal_count() {
     let (exp_f, exp_gh) = (QuotaFixture::new(), FakeGh::new("hang", "ok"));
     let mut expired = exp_gh.request(&["run", "view", "456"]);
     expired.timeout_ms = Some(60);
-    let exp_acct = github_quota::request_account_key(&orbit_common::Env::capture(), &expired);
+    let exp_acct =
+        github_quota::request_account_key(&orbit_common::EnvSnapshot::capture(), &expired);
     exp_f.seed(&exp_acct, now - 600, 4000, reset);
     exp_f.record_hold(&exp_acct, now, reset);
     let (probes, run) = run_with_simulated_clipped_probe(60, || exp_f.run_gh(Delivery, &expired));
@@ -1047,7 +1055,7 @@ fn post_child_throttle_accounting_waits_only_for_the_remaining_budget() {
     let started = Instant::now();
     f.scoped(|| {
         github_quota::observe_gh_result_by_deadline(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &req,
             &throttled,
             deadline,
@@ -1064,7 +1072,7 @@ fn post_child_throttle_accounting_waits_only_for_the_remaining_budget() {
     let near = Instant::now() + Duration::from_millis(500);
     f.scoped(|| {
         github_quota::observe_gh_result_by_deadline(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &req,
             &throttled,
             Some(near),
@@ -1152,7 +1160,7 @@ fn clipped_probe_does_not_leak_its_deadline_into_a_later_short_read() {
             // The long probe's scope returned, so the enclosing real-clock deadline must run `short`'s probe.
             let reset = f.scoped(|| {
                 github_quota::shared_exhausted_reset(
-                    &orbit_common::Env::capture(),
+                    &orbit_common::EnvSnapshot::capture(),
                     &short,
                     &[RESOURCE_CORE],
                 )
@@ -1197,12 +1205,16 @@ fn refused_log_fallback_is_a_typed_throttle_for_unscoped_and_scoped_reads() {
         let _ = std::fs::remove_file(gh.dir.path().join("calls"));
         let res = f.scoped(|| {
             read_run_log_guarded(
-                &orbit_common::Env::capture(),
+                &orbit_common::EnvSnapshot::capture(),
                 &requests,
                 LogReadBounds::new(4096),
                 None,
                 &|req| {
-                    github_quota::admit_gh_request(&orbit_common::Env::capture(), Agent, req)?;
+                    github_quota::admit_gh_request(
+                        &orbit_common::EnvSnapshot::capture(),
+                        Agent,
+                        req,
+                    )?;
                     Ok(req.clone())
                 },
             )
@@ -1628,7 +1640,7 @@ fn run_log_readers_bound_post_child_throttle_recording_by_remaining_deadline() {
 
             let res = f.scoped(|| {
                 read_run_log_guarded(
-                    &orbit_common::Env::capture(),
+                    &orbit_common::EnvSnapshot::capture(),
                     &requests,
                     LogReadBounds::new(4096),
                     None,
@@ -1638,7 +1650,7 @@ fn run_log_readers_bound_post_child_throttle_recording_by_remaining_deadline() {
                             return Err(OrbitError::Execution("stop after metadata read".into()));
                         }
                         let admitted = github_quota::admit_gh_request_within_budget(
-                            &orbit_common::Env::capture(),
+                            &orbit_common::EnvSnapshot::capture(),
                             Delivery,
                             req,
                         )?;
@@ -1729,7 +1741,7 @@ fn budgeted_run_view_fallback_ends_at_its_budget_when_gh_ignores_sigterm() {
     let requests = budgeted_run_requests(&gh, json!({"run": "123", "repo": "acme/orbit"}), 1_000);
     let started = Instant::now();
     let read = read_run_log_guarded(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &requests,
         LogReadBounds::new(4096),
         None,
@@ -1764,7 +1776,7 @@ fn timed_out_fallback_job_log_is_typed_and_stops_after_first_candidate() {
     });
 
     let result = read_run_log_guarded(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &requests,
         LogReadBounds::new(4096),
         Some(&run_view),
@@ -1804,7 +1816,7 @@ fn budgeted_run_metadata_read_ends_at_its_budget_when_gh_ignores_sigterm() {
         .with_test_log_cache(cache.path());
     let started = Instant::now();
     let read = read_run_log_guarded(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &requests,
         LogReadBounds::new(4096),
         None,

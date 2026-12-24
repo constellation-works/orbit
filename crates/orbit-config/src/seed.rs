@@ -281,7 +281,7 @@ pub fn seed_new_machine_defaults(store: &mut ConfigStore) -> Result<bool, OrbitE
 /// deprecated review switches; repeated initialization writes nothing. The
 /// global config is never changed, even when both roots name the same file.
 pub fn seed_workspace_review(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     roots: &ConfigRoots,
     ship_mode: ShipMode,
 ) -> Result<bool, OrbitError> {

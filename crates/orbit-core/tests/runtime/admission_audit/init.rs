@@ -65,7 +65,7 @@ fn global_and_workspace_init_create_private_directory_trees_under_permissive_uma
     let temp = tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).expect("tempdir");
     let global_root = temp.path().join("global/.orbit");
     init_workspace_at_root(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &global_root,
         InitOptions {
             global_only: true,
@@ -78,7 +78,7 @@ fn global_and_workspace_init_create_private_directory_trees_under_permissive_uma
 
     let workspace_root = temp.path().join("workspace/.orbit");
     init_workspace_at_root(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &workspace_root,
         InitOptions {
             global_root_override: Some(global_root.clone()),
@@ -152,7 +152,7 @@ fn refresh_defaults_preserves_a_user_authored_terra_crew() {
     let seed = ConfigSeed::from_families(["codex", "claude"]);
 
     init_workspace_at_root(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &global_root,
         InitOptions {
             global_only: true,
@@ -181,7 +181,7 @@ fn refresh_defaults_preserves_a_user_authored_terra_crew() {
     .expect("write user-authored crew");
 
     init_workspace_at_root(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &global_root,
         InitOptions {
             global_only: true,
@@ -218,7 +218,7 @@ fn unlink_skills_does_not_follow_a_symlinked_discovery_directory() {
     let skills_root = global_root.join("skills");
     let catalog = temp.path().join("catalog/.orbit");
     init_workspace_at_root(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &catalog,
         InitOptions {
             global_only: true,
@@ -321,7 +321,7 @@ fn workspace_init_propagates_created_config_from_global_seed() {
     let temp = tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).expect("tempdir");
     let global_root = temp.path().join("global/.orbit");
     let workspace_root = temp.path().join("workspace/.orbit");
-    let env = orbit_common::Env::capture();
+    let env = orbit_common::EnvSnapshot::capture();
 
     let first = init_workspace_at_root(
         &env,

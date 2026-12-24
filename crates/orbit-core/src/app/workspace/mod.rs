@@ -117,7 +117,7 @@ pub enum Command<'a> {
     /// checkout that is not a replica.
     Readiness {
         /// The caller's environment, which the doctor checks judge.
-        env: orbit_common::Env,
+        env: orbit_common::EnvSnapshot,
         /// The doctor's host reads above this crate.
         host: std::sync::Arc<dyn Host>,
     },

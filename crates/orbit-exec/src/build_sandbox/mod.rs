@@ -155,7 +155,7 @@ pub fn probe_build_sandbox(fetch: bool) -> Result<BuildSandboxProbe, String> {
 /// The caller probes first; a profile that cannot be applied here is an
 /// error, never a weaker run.
 pub fn run_build_phase(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     request: &BuildPhaseRequest<'_>,
     log: &mut BuildLog,
 ) -> Result<BuildPhaseEnd, OrbitError> {
@@ -195,7 +195,10 @@ pub fn run_build_phase(
 
 /// Credential denies apply even when a credential lives under the fixed
 /// system runtime rather than one of the declared toolchain roots.
-fn credential_denies(env: &orbit_common::Env, home: Option<&OsStr>) -> Vec<(PathBuf, bool)> {
+fn credential_denies(
+    env: &orbit_common::EnvSnapshot,
+    home: Option<&OsStr>,
+) -> Vec<(PathBuf, bool)> {
     let cargo_home = env.cargo_home();
     crate::credential_paths::credential_read_denies(
         home,

@@ -63,7 +63,7 @@ struct GatedHost {
     changed: Condvar,
     /// The environment and root a dispatching thread reads its credential
     /// from, when the test presents one.
-    credential: Option<(orbit_common::Env, PathBuf)>,
+    credential: Option<(orbit_common::EnvSnapshot, PathBuf)>,
 }
 
 impl GatedHost {
@@ -435,7 +435,7 @@ fn the_host_answering_a_routed_call_holds_no_inherited_credential() {
         PluginCallbackSession::mint(root.path(), &provenance("descendant"), &[FAST.to_string()])
             .expect("mint");
     let (_credential, _env) = present_descriptor(other.path());
-    let env = orbit_common::Env::capture();
+    let env = orbit_common::EnvSnapshot::capture();
     assert_eq!(
         callback_holder(&env, root.path()),
         Some(CallbackHolder::Confined),
@@ -472,7 +472,7 @@ fn a_confined_holder_forwards_host_run_tools_and_an_unconfined_one_runs_them_its
             .bind_spawn_context(&ToolContext::default(), unconfined)
             .expect("bind the spawn");
         let (_credential, _env) = present_descriptor(session.path());
-        let found = callback_holder(&orbit_common::Env::capture(), root.path());
+        let found = callback_holder(&orbit_common::EnvSnapshot::capture(), root.path());
         assert_eq!(found, Some(holder), "unconfined: {unconfined}");
         assert_eq!(
             holder.forwards(FAST, false),

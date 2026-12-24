@@ -122,10 +122,12 @@ fn failed_first_checkout_probe_recovers_to_inspection_slot_in_same_process() {
     let pool = repo_root.join(".orbit/state/source-inspections-v1");
     let slot = inspection_slot(&pool.join("0"), &repo_root.join(".git"), &revision);
     let count = install_fail_first_git(fixture._root.path());
-    // The runtime spawns git on the PATH of the Env it is built with, so it
+    // The runtime spawns git on the PATH of the EnvSnapshot it is built with, so it
     // takes the shim's PATH from a fresh snapshot.
-    fixture.runtime =
-        crate::test_support::with_runtime_env(fixture.runtime, orbit_common::Env::capture());
+    fixture.runtime = crate::test_support::with_runtime_env(
+        fixture.runtime,
+        orbit_common::EnvSnapshot::capture(),
+    );
 
     assert_eq!(
         resolved_root(&fixture.runtime, &slot),

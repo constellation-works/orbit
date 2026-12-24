@@ -165,7 +165,7 @@ impl_test_host! {
                 return Ok(status);
             }
             orbit_engine::run_private_vcs_operation(
-                &orbit_common::Env::capture(),
+                &orbit_common::EnvSnapshot::capture(),
                 operation,
                 &input,
             )
@@ -240,7 +240,9 @@ impl_test_host! {
     impl RuntimeHostRunSettings for LifecycleHost {
         fn run_settings(&self) -> std::sync::Arc<orbit_engine::RunSettings> {
             std::sync::Arc::new(orbit_engine::RunSettings {
-                execution: orbit_engine::ExecutionSettings::resolve(&orbit_common::Env::capture()),
+                execution: orbit_engine::ExecutionSettings::resolve(
+                    &orbit_common::EnvSnapshot::capture(),
+                ),
                 workspace_base_branch: BASE.to_string(),
                 unlocked_path_validation: self.unlocked_validation.lock().unwrap().clone(),
                 post_sync_check_commands: self.post_sync_checks.lock().unwrap().clone(),

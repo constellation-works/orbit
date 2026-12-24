@@ -54,7 +54,11 @@ pub fn git_fetch_lock_target(git_common_dir: &Path) -> PathBuf {
 
 /// Run `op` while holding the exclusive lock that serializes Orbit-owned
 /// remote-tracking-ref updates across linked checkouts.
-pub fn with_git_fetch_lock<T, E, F>(env: &crate::Env, workspace: &Path, op: F) -> Result<T, E>
+pub fn with_git_fetch_lock<T, E, F>(
+    env: &crate::EnvSnapshot,
+    workspace: &Path,
+    op: F,
+) -> Result<T, E>
 where
     F: FnOnce() -> Result<T, E>,
     E: From<io::Error>,
@@ -68,7 +72,7 @@ where
 /// another Orbit fetch holds it. For an optional remote-tracking-ref update
 /// that a concurrent writer makes redundant, so it never waits on that writer.
 pub fn try_with_git_fetch_lock<T, E, F>(
-    env: &crate::Env,
+    env: &crate::EnvSnapshot,
     workspace: &Path,
     op: F,
 ) -> Result<Option<T>, E>

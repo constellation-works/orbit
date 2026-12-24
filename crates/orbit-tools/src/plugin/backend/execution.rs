@@ -77,7 +77,7 @@ impl PluginBackendSpec {
     /// root itself, which holds the backend the child must execute.
     pub fn sandbox_profile(
         &self,
-        _process_env: &orbit_common::Env,
+        _process_env: &orbit_common::EnvSnapshot,
         workspace_root: Option<&Path>,
     ) -> Result<PluginSandboxProfile, OrbitError> {
         let mut profile = self.sandbox_base_profile(_process_env, workspace_root)?;
@@ -119,7 +119,7 @@ impl PluginBackendSpec {
 
     pub(super) fn sandbox_base_profile(
         &self,
-        _process_env: &orbit_common::Env,
+        _process_env: &orbit_common::EnvSnapshot,
         workspace_root: Option<&Path>,
     ) -> Result<PluginSandboxProfile, OrbitError> {
         let vars = self.template_vars(workspace_root).map_err(plugin_refusal)?;

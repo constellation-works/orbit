@@ -81,7 +81,7 @@ fn bounded_delivery_scan_skips_quoted_fixes_without_falling_back_and_preserves_s
         );
     }
     let head = git(repo, &["rev-parse", "HEAD"]);
-    let env = orbit_common::Env::capture();
+    let env = orbit_common::EnvSnapshot::capture();
 
     // Count the Git children this thread starts, not tracing events. A tracing
     // count depends on process-global callsite interest, which another thread

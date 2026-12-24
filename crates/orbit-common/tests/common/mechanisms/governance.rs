@@ -1,6 +1,6 @@
 //! Caller capability resolution from the signals a chokepoint observed.
 
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_common::governance::authorization::{
     CallerCapabilities, CallerEnvelope, CallerProvenance, CapabilityResolution,
     GOVERNED_OPERATIONS, GovernedOperation, OPERATOR_OVERRIDE_ENV, PLUGIN_TOOL_AGENT_CALLABLE,
@@ -20,11 +20,11 @@ use std::collections::{BTreeMap, BTreeSet};
 fn headless_cli_gets_no_capability_without_a_truthy_override() {
     let control =
         governed_tool("orbit.resident.control").expect("resident control has a governed row");
-    let truthy = Env::from_vars([(OPERATOR_OVERRIDE_ENV, "1")]);
+    let truthy = EnvSnapshot::from_vars([(OPERATOR_OVERRIDE_ENV, "1")]);
     assert!(operator_override_active(&truthy), "guard: 1 is truthy");
     let non_truthy = ["0", "false", "no", "off", ""]
-        .map(|value| Env::from_vars([(OPERATOR_OVERRIDE_ENV, value)]));
-    for env in std::iter::once(Env::default()).chain(non_truthy) {
+        .map(|value| EnvSnapshot::from_vars([(OPERATOR_OVERRIDE_ENV, value)]));
+    for env in std::iter::once(EnvSnapshot::default()).chain(non_truthy) {
         let envelope = CallerEnvelope {
             operator_override: operator_override_active(&env),
             local_cli: true,
@@ -45,7 +45,7 @@ fn headless_cli_gets_no_capability_without_a_truthy_override() {
 /// capability. Asserted session grants and agent declarations still outrank it.
 #[test]
 fn truthy_override_on_a_terminal_is_audited_and_below_session_and_agent() {
-    let env = Env::from_vars([(OPERATOR_OVERRIDE_ENV, "1")]);
+    let env = EnvSnapshot::from_vars([(OPERATOR_OVERRIDE_ENV, "1")]);
     let terminal = CallerEnvelope {
         operator_override: operator_override_active(&env),
         interactive_terminal: true,

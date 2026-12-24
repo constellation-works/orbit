@@ -15,7 +15,7 @@ fn crew_naming_a_retired_provider_fails_with_named_refusal() {
             &format!("[crews.legacy]\nprovider = \"{provider}\"\nmodel = \"fixture\"\n"),
         );
         let error = ResolvedConfig::load(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &roots(global.path(), workspace.path()),
         )
         .expect_err("retired provider must not load")
@@ -37,7 +37,7 @@ fn retired_provider_refusal_is_case_insensitive() {
         "[crews.legacy]\nprovider = \"Cursor\"\nmodel = \"fixture\"\n",
     );
     let error = ResolvedConfig::load(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &roots(global.path(), workspace.path()),
     )
     .expect_err("retired provider must not load")
@@ -54,7 +54,7 @@ fn supported_provider_crew_still_loads_and_defaults_have_no_retired_crews() {
     let workspace = tempdir().expect("workspace");
     write_config(global.path(), "");
     let loaded = ResolvedConfig::load(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &roots(global.path(), workspace.path()),
     )
     .expect("defaults");
@@ -73,7 +73,7 @@ fn supported_provider_crew_still_loads_and_defaults_have_no_retired_crews() {
         "[workflow]\ndefault_crew = \"main\"\n[crews.main]\nprovider = \"copilot\"\nmodel = \"fixture\"\n",
     );
     let loaded = ResolvedConfig::load(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &roots(global.path(), workspace.path()),
     )
     .expect("supported provider loads");
@@ -84,7 +84,7 @@ fn supported_provider_crew_still_loads_and_defaults_have_no_retired_crews() {
     // explicitly defined as custom `[crews.<name>]` tables.
     write_config(global.path(), "");
     let defaults = ResolvedConfig::load(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &roots(global.path(), workspace.path()),
     )
     .expect("default crews");
@@ -121,7 +121,7 @@ fn supported_provider_crew_still_loads_and_defaults_have_no_retired_crews() {
     ] {
         write_config(global.path(), config_body);
         let error = ResolvedConfig::load(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &roots(global.path(), workspace.path()),
         )
         .expect_err("bare reference to retired built-in crew must fail")
@@ -153,7 +153,7 @@ model = "gemini-3.8-flash-high"
 "#,
     );
     let custom = ResolvedConfig::load(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &roots(global.path(), workspace.path()),
     )
     .expect("explicit custom [crews.argon] and [crews.gemini-flash] still load");

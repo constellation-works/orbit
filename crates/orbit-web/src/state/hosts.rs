@@ -8,7 +8,7 @@
 //! Mutations never read this snapshot: they call the CLI's operations, which
 //! load the file themselves and refuse a concurrent edit.
 
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_registry::hosts::{
     HostRegistry, hosts_path, legacy_destinations_path, load_host_registry, validated_host_root,
 };
@@ -66,7 +66,7 @@ pub(crate) struct HostFileState {
 }
 
 impl HostFileState {
-    pub(crate) fn new(global_root: PathBuf, env: &Env) -> Self {
+    pub(crate) fn new(global_root: PathBuf, env: &EnvSnapshot) -> Self {
         #[cfg(not(feature = "test-support"))]
         let _ = env;
         Self {

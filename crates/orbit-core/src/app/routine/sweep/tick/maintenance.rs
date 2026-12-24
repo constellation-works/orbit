@@ -32,7 +32,7 @@ pub(super) struct PreAdmissionReport {
 /// lease-lifetime sweeps happen here, and the external-merge settlements it
 /// makes are returned for the outcome. Skips and load errors update in place.
 pub(super) fn run_pre_admission_maintenance(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     global_root: &Path,
     scope: TickScope,
     discovered: &mut DiscoveredWorkspaces,

@@ -20,7 +20,7 @@ fn spawn_with_timeout_kills_grandchild_holding_output_pipes() {
 
     let started = std::time::Instant::now();
     let (stdout, stderr, exit_code, duration, timed_out, _) = spawn_with_timeout(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         spawn_test_request(
             "/bin/sh",
             &args,
@@ -64,7 +64,7 @@ fn a_running_childs_output_is_sampled_before_it_exits() {
             .push((progress.observed_bytes, progress.recent.clone()));
     };
     let (stdout, _stderr, exit_code, _duration, timed_out, _) = spawn_with_timeout(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         SpawnWithTimeoutRequest {
             on_progress: Some(ProgressReporter {
                 interval: Duration::from_millis(100),

@@ -166,7 +166,7 @@ impl InterruptedFixture {
         };
         install_fake_gh(&bin_dir.join("gh"), &forge);
 
-        let env = orbit_common::Env::from_vars([
+        let env = orbit_common::EnvSnapshot::from_vars([
             (
                 "PATH".to_string(),
                 format!("{}:/usr/bin:/bin", bin_dir.display()),

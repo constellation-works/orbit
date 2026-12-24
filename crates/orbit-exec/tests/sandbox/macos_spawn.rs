@@ -12,7 +12,7 @@ use super::macos_audit_support::{
 #[test]
 fn spawn_under_macos_sandbox_ignores_fake_sandbox_exec_on_path() {
     if !orbit_exec::macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         "spawn_under_macos_sandbox_ignores_fake_sandbox_exec_on_path",
     ) {
         return;
@@ -80,7 +80,7 @@ fn spawn_under_macos_sandbox_runs_an_option_shaped_program_as_the_program() {
     use std::os::unix::fs::PermissionsExt;
 
     if !orbit_exec::macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         "spawn_under_macos_sandbox_runs_an_option_shaped_program_as_the_program",
     ) {
         return;
@@ -125,7 +125,7 @@ fn spawn_under_macos_sandbox_runs_an_option_shaped_program_as_the_program() {
 #[test]
 fn spawn_under_macos_sandbox_gives_the_child_only_the_supplied_environment() {
     if !orbit_exec::macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         "spawn_under_macos_sandbox_gives_the_child_only_the_supplied_environment",
     ) {
         return;
@@ -217,7 +217,7 @@ fn pty_probe_process() {
 #[test]
 fn pty_allocation_is_allowed_under_compiled_profile() {
     if !orbit_exec::macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         "pty_allocation_is_allowed_under_compiled_profile",
     ) {
         return;

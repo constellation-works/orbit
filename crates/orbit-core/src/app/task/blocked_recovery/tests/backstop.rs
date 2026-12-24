@@ -627,7 +627,7 @@ fn a_recovery_applies_one_decision_recorded_with_its_run_id() {
     // assertions still run in the isolated child, whose successful output is captured.
     #[cfg(target_os = "macos")]
     let _ = orbit_exec::macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         "recovery agent kernel launch",
     );
     if !enter_isolated_child(
@@ -742,7 +742,7 @@ fn a_recovery_applies_one_decision_recorded_with_its_run_id() {
             orbit_exec::prepare_linux_bwrap_write_grants(&sandbox.fs_profile, &prepared.checkout)
                 .expect("prepare the same write anchors as the agent launcher");
             let probe = orbit_exec::probe_bwrap();
-            let env = orbit_common::Env::capture();
+            let env = orbit_common::EnvSnapshot::capture();
             let mut plan = if probe.available {
                 orbit_exec::compile_linux_bwrap_argv(
                     &env,
@@ -787,7 +787,7 @@ fn a_recovery_applies_one_decision_recorded_with_its_run_id() {
                     })
                     .expect("spawn the recovery agent step");
                 let outcome = orbit_exec::supervise_child(
-                    &orbit_common::Env::capture(),
+                    &orbit_common::EnvSnapshot::capture(),
                     child,
                     Some(30_000),
                     None,
@@ -813,13 +813,13 @@ fn a_recovery_applies_one_decision_recorded_with_its_run_id() {
         #[cfg(target_os = "macos")]
         {
             let profile_text = orbit_exec::compile_macos_sandbox_profile(
-                &orbit_common::Env::capture(),
+                &orbit_common::EnvSnapshot::capture(),
                 &sandbox.fs_profile,
                 "claude",
             )
             .expect("compile the effective recovery sandbox");
             if orbit_exec::macos_sandbox_test_guard(
-                &orbit_common::Env::capture(),
+                &orbit_common::EnvSnapshot::capture(),
                 "recovery agent kernel launch",
             ) {
                 let child =
@@ -836,7 +836,7 @@ fn a_recovery_applies_one_decision_recorded_with_its_run_id() {
                     })
                     .expect("spawn the recovery agent step");
                 let outcome = orbit_exec::supervise_child(
-                    &orbit_common::Env::capture(),
+                    &orbit_common::EnvSnapshot::capture(),
                     child,
                     Some(30_000),
                     None,
@@ -1143,7 +1143,7 @@ fn the_backstop_offers_only_its_decisions_and_names_the_retained_candidate() {
     }
     let (root, runtime) = recovery_runtime(r#"["implementer"]"#);
     init_workspace_at_root(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &runtime.base().global_root(),
         InitOptions {
             refresh_defaults: true,
@@ -1167,7 +1167,7 @@ fn the_backstop_offers_only_its_decisions_and_names_the_retained_candidate() {
         .expect("read failed run")
         .expect("failed run");
     let worktree =
-        orbit_engine::run_worktree_paths(&orbit_common::Env::capture(), &repo, &failed_run)
+        orbit_engine::run_worktree_paths(&orbit_common::EnvSnapshot::capture(), &repo, &failed_run)
             .expect("worktree")[0]
             .clone();
     let target = worktree.to_string_lossy().to_string();

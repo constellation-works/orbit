@@ -280,14 +280,14 @@ impl Fixture {
             network: orbit_exec::ScriptSandboxNetwork::None,
         };
         self.normalize(
-            &orbit_exec::compile_macos_script_profile(&orbit_common::Env::capture(), &spec)
+            &orbit_exec::compile_macos_script_profile(&orbit_common::EnvSnapshot::capture(), &spec)
                 .expect("script profile"),
         )
     }
 
     fn render_build_macos(&self, network: BuildPhaseNetwork) -> String {
         self.normalize(&orbit_exec::compile_macos_build_profile(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &self.build_spec(network),
         ))
     }
@@ -303,7 +303,7 @@ impl Fixture {
             "build".to_string(),
         ];
         let args = orbit_exec::compile_linux_build_argv(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &self.build_spec(network),
             &argv,
             &self.build_dir.join("src"),
@@ -485,7 +485,7 @@ impl Fixture {
     }
 
     fn render_macos(&self, case: &Case) -> String {
-        let env = orbit_common::Env::capture();
+        let env = orbit_common::EnvSnapshot::capture();
         let compile = |provider: &str| {
             let mut text =
                 compile_macos_sandbox_profile(&env, &case.profile, provider).expect("compile SBPL");
@@ -532,7 +532,7 @@ impl Fixture {
             files: self.mask_files(),
         };
         let plan = orbit_exec::compile_linux_bwrap_golden_argv(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &case.profile,
             &orbit_exec::LinuxBwrapCommand {
                 program: "/usr/bin/true",
@@ -632,7 +632,7 @@ impl Fixture {
             debug: false,
         };
         let grants = orbit_exec::linux_landlock_boundary_grants(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &request,
             &boundary,
         )

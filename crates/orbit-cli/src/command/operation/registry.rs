@@ -1,4 +1,4 @@
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 
 use super::plugin::plugin_operation;
 use super::run::run_operation;
@@ -11,7 +11,7 @@ impl Commands {
     /// Resolve all cross-cutting behavior for this command from one exhaustive
     /// declaration. Do not add a wildcard arm: exhaustiveness is the guardrail
     /// that keeps new CLI commands from silently inheriting policy defaults.
-    pub fn operation(&self, env: &Env) -> CommandOperation {
+    pub fn operation(&self, env: &EnvSnapshot) -> CommandOperation {
         match self {
             Commands::Completions(_) => {
                 let mut operation = CommandOperation::new(

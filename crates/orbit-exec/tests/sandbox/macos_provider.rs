@@ -136,7 +136,7 @@ fn a_reallowed_keychain_directory_can_be_looked_at_and_read() {
         return;
     }
     if !orbit_exec::macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         "a_reallowed_keychain_directory_can_be_looked_at_and_read",
     ) {
         return;

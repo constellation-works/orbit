@@ -132,7 +132,7 @@ enum ArchiveKind {
 /// Fetch or locate `request.source`. Network and filesystem work only; the
 /// manifest is read by the caller.
 pub fn resolve_plugin_source(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     request: &PluginSourceRequest<'_>,
 ) -> Result<ResolvedSource, OrbitError> {
     let resolved = resolve_plugin_source_unverified(env, request)?;
@@ -141,7 +141,7 @@ pub fn resolve_plugin_source(
 }
 
 fn resolve_plugin_source_unverified(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     request: &PluginSourceRequest<'_>,
 ) -> Result<ResolvedSource, OrbitError> {
     let source = request.source;
@@ -191,7 +191,7 @@ fn resolve_plugin_source_unverified(
 }
 
 fn clone_git_source(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     spec: &str,
     scratch_root: &Path,
 ) -> Result<ResolvedSource, OrbitError> {
@@ -247,7 +247,7 @@ fn clone_git_source(
 /// cannot name a commit, and a ref resolved by the server could be moved
 /// between the operator reading the plan and the fetch.
 fn fetch_git_commit(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     url: &str,
     commit: &str,
     scratch: tempfile::TempDir,
@@ -365,7 +365,7 @@ fn allowed_git_url(url: &str) -> bool {
 }
 
 fn run_git(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     args: Vec<String>,
     current_dir: Option<String>,
 ) -> Result<String, OrbitError> {
@@ -415,7 +415,7 @@ fn run_git(
 /// and hashes to what the pin says, so a tampered archive never reaches the
 /// extraction code at all.
 fn fetch_remote_archive(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     url: &str,
     request: &PluginSourceRequest<'_>,
 ) -> Result<ResolvedSource, OrbitError> {
@@ -495,7 +495,11 @@ fn validate_archive_url(url: &str) -> Result<(), OrbitError> {
 /// only the first: `--proto =https` admits no other scheme, `--proto-redir
 /// =https` refuses a redirect that changes scheme, and `--disable` stops a
 /// host `.curlrc` from re-enabling either.
-fn run_curl(env: &orbit_common::Env, url: &str, destination: &Path) -> Result<(), OrbitError> {
+fn run_curl(
+    env: &orbit_common::EnvSnapshot,
+    url: &str,
+    destination: &Path,
+) -> Result<(), OrbitError> {
     // `-` sends the body to stdout, where the bounded copy below reads it.
     let args = vec![
         "--disable".to_string(),

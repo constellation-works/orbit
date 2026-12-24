@@ -6,7 +6,7 @@
 //! It becomes a warning once `ui` tasks this host could otherwise start wait
 //! for it, so a single-host user's UI work never waits unexplained.
 
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_exec::browser_kit::{KIT_HOME_RELATIVE, KitLayout, WORKER_ENV_NAMES};
 use orbit_types::task::BROWSER_KIT_INSTALL_COMMAND;
 use std::path::Path;
@@ -196,7 +196,7 @@ fn node_row(probe: &Probe<'_>, node_fix: &str) -> WorkspaceDoctorResult {
 }
 
 /// The installed clock unit and the PATH it starts workers with.
-fn clock_service_path(env: &Env) -> Option<(String, String)> {
+fn clock_service_path(env: &EnvSnapshot) -> Option<(String, String)> {
     let home = orbit_common::fs::path::home_dir(env).ok()?;
     let systemd = home.join(".config/systemd/user/orbit-sweep.service");
     if let Ok(unit) = std::fs::read_to_string(&systemd) {

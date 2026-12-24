@@ -245,7 +245,7 @@ pub(crate) fn abi_version() -> i64 {
 }
 
 pub(super) fn spawn_restricted(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     req: &ExecRequest,
     grants: &[LandlockPathGrant],
     scope: RulesetScope,
@@ -263,7 +263,7 @@ pub(super) fn spawn_restricted(
 /// Split from [`spawn_restricted`] so the descriptor contract between the two
 /// hooks can be exercised against a ruleset whose number is known to collide.
 fn spawn_with_ruleset(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     req: &ExecRequest,
     ruleset: Ruleset,
     inherited_fds: &[crate::process::InheritedFd],

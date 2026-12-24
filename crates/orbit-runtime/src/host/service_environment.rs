@@ -1,7 +1,7 @@
 //! Names-only checks of the managed launcher's actual environment. A login
 //! shell is not evidence about a service that was started earlier.
 
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 #[cfg(any(target_os = "macos", test))]
 use orbit_common::process::output_capture::OUTPUT_TRUNCATED_MARKER;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -63,7 +63,7 @@ pub fn crew_env_config_write_warnings_for_root(
     global_root: &Path,
     key: &str,
     value: &serde_json::Value,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Vec<String> {
     let Some(name) = key
         .strip_prefix("crews.")
@@ -94,7 +94,7 @@ pub fn crew_env_config_write_warnings_for_root(
 pub fn crew_source_environment_warnings(
     global_root: &Path,
     crews: &[(String, Vec<CrewEnvVar>)],
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> CrewSourceWarnings {
     if crews.iter().all(|(_, entries)| entries.is_empty()) {
         return CrewSourceWarnings::default();

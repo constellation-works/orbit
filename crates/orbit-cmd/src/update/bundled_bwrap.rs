@@ -11,7 +11,7 @@
 
 use chrono::NaiveDate;
 use orbit_common::security::release::TrustedReleaseKey;
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use orbit_core::app::update::fetch_release_asset;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -78,7 +78,7 @@ pub fn stage_bundled_bwrap(
 /// the running Orbit, read from the same source and trust set `orbit update`
 /// uses (`ORBIT_UPDATE_RELEASE_DIR`, `ORBIT_INSTALL_REPO`,
 /// `ORBIT_RELEASE_TRUSTED_KEYS_FILE`).
-pub fn stage_bundled_bwrap_for_this_release(env: &Env) -> Result<StagedBwrap, OrbitError> {
+pub fn stage_bundled_bwrap_for_this_release(env: &EnvSnapshot) -> Result<StagedBwrap, OrbitError> {
     let asset = bundled_bwrap_asset_name(std::env::consts::ARCH).ok_or_else(|| {
         OrbitError::Execution(format!(
             "Orbit publishes no bundled Bubblewrap for {}",

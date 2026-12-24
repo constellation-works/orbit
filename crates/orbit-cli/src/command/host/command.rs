@@ -28,7 +28,7 @@ pub struct HostCommand {
 impl HostCommand {
     pub fn execute_without_runtime(
         self,
-        env: &orbit_common::Env,
+        env: &orbit_common::EnvSnapshot,
         resolved: &Resolved,
     ) -> CommandOut {
         let global_root = resolved.generation_root()?;
@@ -55,7 +55,11 @@ pub enum HostSubcommand {
 }
 
 impl HostSubcommand {
-    fn execute_without_runtime(self, env: &orbit_common::Env, global_root: &Path) -> CommandOut {
+    fn execute_without_runtime(
+        self,
+        env: &orbit_common::EnvSnapshot,
+        global_root: &Path,
+    ) -> CommandOut {
         match self {
             Self::Add(args) => add::execute(env, args, global_root),
             Self::List(args) => list::execute(env, args, global_root),

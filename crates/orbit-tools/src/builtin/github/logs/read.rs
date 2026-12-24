@@ -57,7 +57,7 @@ impl RunLogRead {
 /// `fallback_jobs` would project its own) hand it in so the fallback never
 /// re-queries GitHub for metadata the caller already has.
 pub fn read_run_log(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     requests: &RunLogRequests,
     bounds: LogReadBounds,
     cached_run_view: Option<&Value>,
@@ -71,7 +71,7 @@ pub fn read_run_log(
 /// including metadata and per-job fallback reads. The guard may clamp the
 /// request timeout or refuse an exhausted absolute budget.
 pub fn read_run_log_guarded(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     requests: &RunLogRequests,
     bounds: LogReadBounds,
     cached_run_view: Option<&Value>,

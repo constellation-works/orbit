@@ -33,7 +33,7 @@ impl ScriptRootAccess {
 /// in it. Returns the physical path. The error names the path and, on
 /// macOS, the privacy pane in which to allow the process that runs the job.
 pub fn probe_script_root(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     root: &Path,
     access: ScriptRootAccess,
     home: Option<&OsStr>,
@@ -141,7 +141,12 @@ fn write_probe(dir: &Path) -> std::io::Result<()> {
     std::fs::remove_file(&probe)
 }
 
-fn denied(env: &orbit_common::Env, label: &str, root: &Path, error: &std::io::Error) -> String {
+fn denied(
+    env: &orbit_common::EnvSnapshot,
+    label: &str,
+    root: &Path,
+    error: &std::io::Error,
+) -> String {
     let mut message = format!(
         "granted {label} {} is not accessible to this process: {error}",
         root.display()
@@ -158,7 +163,7 @@ fn denied(env: &orbit_common::Env, label: &str, root: &Path, error: &std::io::Er
 }
 
 /// The System Settings privacy pane that governs `root` for a process.
-fn privacy_pane(env: &orbit_common::Env, root: &Path) -> &'static str {
+fn privacy_pane(env: &orbit_common::EnvSnapshot, root: &Path) -> &'static str {
     let home = env.home().map(PathBuf::from);
     let under_home = |folder: &str| {
         home.as_ref()

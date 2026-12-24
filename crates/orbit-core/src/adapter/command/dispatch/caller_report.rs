@@ -98,7 +98,7 @@ impl ReportSource {
 /// nothing.
 pub(in crate::adapter) fn store_invocation_report(
     registry: &ToolRegistry,
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     store: &Store,
     source: ReportSource,
     input: Value,

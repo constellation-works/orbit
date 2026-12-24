@@ -664,7 +664,7 @@ fn handoff_decision_refuses_unreported_inconclusive_or_unreadable_checks() {
     )
     .unwrap();
     std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let env = orbit_common::Env::from_vars([
+    let env = orbit_common::EnvSnapshot::from_vars([
         (
             "PATH".to_string(),
             format!("{}:/usr/bin:/bin", scratch.path().display()),
@@ -767,7 +767,7 @@ fn handoff_landing_reads_draft_and_checks_from_the_real_forge_adapter() {
     for draft in [false, true] {
         document["data"]["repository"]["pullRequest"]["isDraft"] = json!(draft);
         std::fs::write(&response, document.to_string()).unwrap();
-        let read = GhTaskPrForge::new(&orbit_common::Env::capture())
+        let read = GhTaskPrForge::new(&orbit_common::EnvSnapshot::capture())
             .handoff_landing_pull_request(&f.repo, 17)
             .unwrap()
             .unwrap();
@@ -779,7 +779,7 @@ fn handoff_landing_reads_draft_and_checks_from_the_real_forge_adapter() {
     document["data"]["repository"]["pullRequest"]["state"] = json!("CLOSED");
     std::fs::write(&response, document.to_string()).unwrap();
     assert!(
-        GhTaskPrForge::new(&orbit_common::Env::capture())
+        GhTaskPrForge::new(&orbit_common::EnvSnapshot::capture())
             .handoff_landing_pull_request(&f.repo, 17)
             .unwrap()
             .is_none()

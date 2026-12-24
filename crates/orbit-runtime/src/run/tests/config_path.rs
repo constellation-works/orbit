@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 #[test]
 fn root_path_tilde_expansion_uses_home_and_only_one_prefix() {
-    let home = crate::paths::home_dir(&orbit_common::Env::capture())
+    let home = crate::paths::home_dir(&orbit_common::EnvSnapshot::capture())
         .expect("test host has a home directory");
     let cases = [
         ("~", home.clone()),
@@ -16,7 +16,7 @@ fn root_path_tilde_expansion_uses_home_and_only_one_prefix() {
 
     for (input, expected) in cases {
         let resolved = crate::paths::resolve_path_value(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             input,
             &PathBuf::from("."),
             "root path",

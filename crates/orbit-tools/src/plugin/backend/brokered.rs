@@ -41,7 +41,7 @@ impl PluginBackendSpec {
     /// widens it.
     pub fn brokered_sandbox_profile(
         &self,
-        process_env: &orbit_common::Env,
+        process_env: &orbit_common::EnvSnapshot,
         caller: &BrokeredCaller,
     ) -> Result<PluginSandboxProfile, OrbitError> {
         let mut ctx = ToolContext {

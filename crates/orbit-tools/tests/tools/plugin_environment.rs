@@ -759,7 +759,7 @@ fn write_follow_exec(path: &Path, script: &str) {
 #[test]
 fn followed_program_runs_updated_file_for_agent_and_deterministic_calls() {
     if !orbit_exec::macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         "followed_program_runs_updated_file_for_agent_and_deterministic_calls",
     ) {
         return;

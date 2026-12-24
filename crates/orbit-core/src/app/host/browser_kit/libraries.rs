@@ -10,7 +10,7 @@
 
 use orbit_common::env_vars;
 use orbit_common::fs::io::{atomic_write_text, create_private_dir_all};
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use orbit_exec::browser_kit::KitLayout;
 use std::ffi::OsStr;
 use std::path::Path;
@@ -51,7 +51,7 @@ struct SelectedArchive {
 pub(super) fn unresolved(
     layout: &KitLayout,
     executable: &Path,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<Vec<String>, OrbitError> {
     let mut command = Command::new("ldd");
     command.arg(executable);
@@ -64,7 +64,7 @@ pub(super) fn unresolved(
 
 /// The kit's unpacked library directories ahead of the caller's
 /// `LD_LIBRARY_PATH`, the way `env.sh` sets it.
-fn library_path(layout: &KitLayout, env: &Env) -> Option<String> {
+fn library_path(layout: &KitLayout, env: &EnvSnapshot) -> Option<String> {
     let mut entries: Vec<String> = layout
         .unpacked_library_dirs()
         .iter()
@@ -95,7 +95,7 @@ fn parse_not_found(ldd: &str) -> Vec<String> {
 }
 
 /// `fc-list` is missing or lists no font.
-fn fonts_missing(env: &Env) -> bool {
+fn fonts_missing(env: &EnvSnapshot) -> bool {
     let Some(fc_list) = find_on_path(env, "fc-list") else {
         return true;
     };
@@ -119,7 +119,7 @@ fn debian_like() -> bool {
     })
 }
 
-fn no_root_path_available(env: &Env) -> bool {
+fn no_root_path_available(env: &EnvSnapshot) -> bool {
     debian_like()
         && NO_ROOT_TOOLS
             .iter()
@@ -149,7 +149,7 @@ pub(super) fn resolve(
     node: &Path,
     executable: &Path,
     with_deps: bool,
-    env: &Env,
+    env: &EnvSnapshot,
     progress: &mut dyn FnMut(&str),
 ) -> Result<LibraryOutcome, OrbitError> {
     let missing = unresolved(layout, executable, env)?;

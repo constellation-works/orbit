@@ -186,7 +186,7 @@ fn open_build_cache(_cwd: &Path) -> Result<Option<Arc<File>>, OrbitError> {
 
 /// Resolve Cargo's home directory the way cargo itself does: `$CARGO_HOME`
 /// when set, otherwise the documented `$HOME/.cargo` default.
-pub(super) fn cargo_home_dir(env: &orbit_common::Env) -> Option<PathBuf> {
+pub(super) fn cargo_home_dir(env: &orbit_common::EnvSnapshot) -> Option<PathBuf> {
     crate::credential_paths::cargo_home_dir(env.home(), env.cargo_home())
 }
 

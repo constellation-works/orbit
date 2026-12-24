@@ -1393,12 +1393,16 @@ fn task_detail_under_all_never_resolves_replica_checkouts() {
             // workspace then needs a logical owner. Create the identity before
             // any task is minted so the owned and replica stores agree with
             // the host's task prefix.
-            orbit_registry::ensure_machine_identity(&orbit_common::Env::capture(), &global, || {
-                Ok(orbit_registry::NewMachineIdentity {
-                    name: "http-fixture".into(),
-                    task_prefix: "HF".into(),
-                })
-            })
+            orbit_registry::ensure_machine_identity(
+                &orbit_common::EnvSnapshot::capture(),
+                &global,
+                || {
+                    Ok(orbit_registry::NewMachineIdentity {
+                        name: "http-fixture".into(),
+                        task_prefix: "HF".into(),
+                    })
+                },
+            )
             .expect("ensure machine identity");
             let local_machine_id = orbit_registry::machine_identity::load_machine_identity(&global)
                 .expect("load machine identity")

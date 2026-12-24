@@ -1,4 +1,4 @@
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_common::OrbitError;
 use orbit_common::fs::directory_lock::with_directory_lock;
 use orbit_mcp::safe_mcp_tool_names;
@@ -18,7 +18,7 @@ use crate::mcp_client::{McpClientScope, ORBIT_MCP_SERVER_ID};
 pub(in crate::mcp_client) fn apply_claude_init(
     target: &ConfigTarget,
     launch: ServerLaunch<'_>,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<(), OrbitError> {
     apply_claude_init_with_legacy(target, launch, None, env)
 }
@@ -27,7 +27,7 @@ pub(in crate::mcp_client) fn apply_claude_init_with_legacy(
     target: &ConfigTarget,
     launch: ServerLaunch<'_>,
     inherited: Option<&JsonValue>,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<(), OrbitError> {
     let server_id = server_id(launch);
     let update_mcp = || {
@@ -91,7 +91,7 @@ pub(in crate::mcp_client) fn apply_claude_init_with_legacy(
 pub(in crate::mcp_client) fn apply_claude_remove(
     target: &ConfigTarget,
     server_id: &str,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<(), OrbitError> {
     let remove_mcp = || {
         let mut root = load_json_object(&target.mcp_path)?;
@@ -155,7 +155,7 @@ pub(in crate::mcp_client) fn apply_claude_remove(
 fn cleanup_legacy_mcp_path(
     target: &ConfigTarget,
     server_id: &str,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<(), OrbitError> {
     let Some(legacy_path) = &target.legacy_mcp_path else {
         return Ok(());

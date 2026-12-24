@@ -19,7 +19,7 @@ fn call_time_fs_write_refuses_protected_global_paths_but_allows_plugin_state() {
     covering_spec.global_root.clone_from(&global_root);
     covering_spec.state_dir.clone_from(&state_dir);
     let error = covering_spec
-        .sandbox_profile(&orbit_common::Env::capture(), None)
+        .sandbox_profile(&orbit_common::EnvSnapshot::capture(), None)
         .unwrap_err();
     // The sandbox boundary refusing a covering write is a policy refusal —
     // it must reach a caller as `PolicyDenied`, not `InvalidInput`, so an
@@ -54,7 +54,7 @@ fn call_time_fs_write_refuses_protected_global_paths_but_allows_plugin_state() {
         protected.global_root.clone_from(&global_root);
         protected.state_dir.clone_from(&state_dir);
         let error = protected
-            .sandbox_profile(&orbit_common::Env::capture(), None)
+            .sandbox_profile(&orbit_common::EnvSnapshot::capture(), None)
             .unwrap_err()
             .to_string();
         assert!(
@@ -76,7 +76,7 @@ fn call_time_fs_write_refuses_protected_global_paths_but_allows_plugin_state() {
     deferred.global_root.clone_from(&global_root);
     deferred.state_dir.clone_from(&state_dir);
     let error = deferred
-        .sandbox_profile(&orbit_common::Env::capture(), Some(&global_root))
+        .sandbox_profile(&orbit_common::EnvSnapshot::capture(), Some(&global_root))
         .expect_err("a deferred workspace path into the global root must be refused")
         .to_string();
     assert!(
@@ -95,7 +95,7 @@ fn call_time_fs_write_refuses_protected_global_paths_but_allows_plugin_state() {
     allowed.global_root = global_root;
     allowed.state_dir.clone_from(&state_dir);
     let profile = allowed
-        .sandbox_profile(&orbit_common::Env::capture(), None)
+        .sandbox_profile(&orbit_common::EnvSnapshot::capture(), None)
         .expect("the current plugin_state tree remains writable");
     assert_eq!(profile.write(), vec![state_dir]);
 }
@@ -127,7 +127,7 @@ fn a_call_time_write_tail_below_a_state_symlink_is_refused_before_creation() {
     aliased.state_dir.clone_from(&state_dir);
 
     let error = aliased
-        .sandbox_profile(&orbit_common::Env::capture(), None)
+        .sandbox_profile(&orbit_common::EnvSnapshot::capture(), None)
         .expect_err("an alias into the install namespace must be refused")
         .to_string();
     assert!(
@@ -153,7 +153,7 @@ fn a_call_time_write_tail_below_a_state_symlink_is_refused_before_creation() {
     allowed.global_root.clone_from(&global_root);
     allowed.state_dir.clone_from(&state_dir);
     let profile = allowed
-        .sandbox_profile(&orbit_common::Env::capture(), None)
+        .sandbox_profile(&orbit_common::EnvSnapshot::capture(), None)
         .expect("an absent directory inside plugin state stays writable");
     assert_eq!(profile.write(), vec![state_dir.join("cache/runs")]);
 }
@@ -237,7 +237,7 @@ fn assert_store_carved_out(
         "{launch}: nothing inside {what} is granted back"
     );
 
-    let env = orbit_common::Env::capture();
+    let env = orbit_common::EnvSnapshot::capture();
     let rules = profile.macos_fs_rules();
     let mut sbpl =
         orbit_exec::compile_macos_sandbox_profile(&env, &rules, "plugin").expect("compile SBPL");
@@ -347,11 +347,11 @@ fn an_orbit_tools_plugin_cannot_read_the_decision_channel_key_store() {
     for (launch, profile) in [
         (
             "direct",
-            unrelated.sandbox_profile(&orbit_common::Env::capture(), None),
+            unrelated.sandbox_profile(&orbit_common::EnvSnapshot::capture(), None),
         ),
         (
             "brokered",
-            unrelated.brokered_sandbox_profile(&orbit_common::Env::capture(), &caller),
+            unrelated.brokered_sandbox_profile(&orbit_common::EnvSnapshot::capture(), &caller),
         ),
     ] {
         let profile = profile.unwrap_or_else(|error| panic!("{launch} profile: {error}"));
@@ -473,11 +473,11 @@ fn an_orbit_tools_plugin_cannot_read_the_github_run_log_cache() {
     for (launch, profile) in [
         (
             "direct",
-            unrelated.sandbox_profile(&orbit_common::Env::capture(), None),
+            unrelated.sandbox_profile(&orbit_common::EnvSnapshot::capture(), None),
         ),
         (
             "brokered",
-            unrelated.brokered_sandbox_profile(&orbit_common::Env::capture(), &caller),
+            unrelated.brokered_sandbox_profile(&orbit_common::EnvSnapshot::capture(), &caller),
         ),
     ] {
         let profile = profile.unwrap_or_else(|error| panic!("{launch} profile: {error}"));
@@ -549,7 +549,7 @@ fn a_workspace_root_must_be_valid_utf8_to_render_roots() {
         permissions,
         &[PluginGrant::Fs],
     );
-    let env = orbit_common::Env::capture();
+    let env = orbit_common::EnvSnapshot::capture();
 
     for error in [
         spec.sandbox_profile(&env, Some(&unnamed))
@@ -576,7 +576,7 @@ fn a_workspace_root_must_be_valid_utf8_to_render_roots() {
 /// folder that text rules can't hold.
 #[cfg(unix)]
 fn assert_no_rules(spec: &PluginBackendSpec, workspace: &Path, expected: [&str; 2]) {
-    let env = orbit_common::Env::capture();
+    let env = orbit_common::EnvSnapshot::capture();
     for error in [
         spec.sandbox_profile(&env, Some(workspace))
             .map(|_| ())
@@ -640,7 +640,7 @@ fn folders_named_with_rule_wildcards_are_refused() {
     }
 
     let profile = ordinary
-        .sandbox_profile(&orbit_common::Env::capture(), Some(&workspace))
+        .sandbox_profile(&orbit_common::EnvSnapshot::capture(), Some(&workspace))
         .expect("profile for ordinary folders");
     assert!(profile.read.contains(&workspace), "{:?}", profile.read);
     assert_eq!(profile.write(), [workspace.join("out")]);
@@ -650,7 +650,7 @@ fn folders_named_with_rule_wildcards_are_refused() {
 #[cfg(unix)]
 fn assert_write_folder_refused(spec: &PluginBackendSpec, case: &str) {
     let error = spec
-        .sandbox_profile(&orbit_common::Env::capture(), None)
+        .sandbox_profile(&orbit_common::EnvSnapshot::capture(), None)
         .map(|_| ())
         .expect_err(case);
     assert!(
@@ -718,7 +718,7 @@ fn a_write_folder_named_with_a_wildcard_is_refused() {
     let ordinary = request(data.display().to_string(), "fs");
     refuse_covering_fs_write_roots(&ordinary, None).expect("an ordinary folder loads");
     let profile = ordinary
-        .sandbox_profile(&orbit_common::Env::capture(), None)
+        .sandbox_profile(&orbit_common::EnvSnapshot::capture(), None)
         .expect("profile for an ordinary folder");
     assert_eq!(profile.write(), std::slice::from_ref(&data));
     assert_eq!(

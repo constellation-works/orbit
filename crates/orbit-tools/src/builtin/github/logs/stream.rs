@@ -101,7 +101,7 @@ fn log_collector(
 /// Keep a single wall-clock budget for the stream and a possible replacement.
 /// Each attempt passes the caller's original admission guard.
 pub(super) fn guarded_log_read<T>(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     request: &ExecRequest,
     guard: &dyn Fn(&ExecRequest) -> Result<ExecRequest, OrbitError>,
     run: impl Fn(&ExecRequest) -> Result<(orbit_exec::ExecutionResult, T), OrbitError>,
@@ -165,7 +165,7 @@ pub(super) fn guarded_log_read<T>(
 
 /// Bound the source read and optionally retain bytes for the completed-log cache.
 pub(super) fn stream_log_source(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     request: &ExecRequest,
     bounds: LogReadBounds,
     (shape, label): (ExcerptShape, &str),
@@ -262,7 +262,7 @@ pub(super) fn store_completed_log(
 /// metadata failure falls back to the plain read: the cache can make a read
 /// cheaper, never fail it.
 pub(super) fn run_scoped_log(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     requests: &RunLogRequests,
     bounds: LogReadBounds,
     guard: &dyn Fn(&ExecRequest) -> Result<ExecRequest, OrbitError>,
@@ -355,7 +355,7 @@ pub(super) fn run_scoped_log(
 /// refusal or provider throttle a caller reports. The child is killed at its
 /// budget, even one that ignores SIGTERM.
 pub(super) fn read_api_json<T: DeserializeOwned>(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     request: ExecRequest,
     guard: &dyn Fn(&ExecRequest) -> Result<ExecRequest, OrbitError>,
 ) -> Result<Option<T>, OrbitError> {
@@ -378,7 +378,7 @@ pub(super) fn read_api_json<T: DeserializeOwned>(
 /// `None` when the job is not reported completed, is not this run's job, or
 /// the status request failed or named no source.
 pub(super) fn completed_job_source(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     requests: &RunLogRequests,
     job: &str,
     guard: &dyn Fn(&ExecRequest) -> Result<ExecRequest, OrbitError>,
@@ -398,7 +398,7 @@ pub(super) fn completed_job_source(
 /// that attempt's log archive by job name, so a mismatched pair would return
 /// another job's log. An unreadable job status is refused too.
 pub(super) fn require_job_in_attempt(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     requests: &RunLogRequests,
     job: &str,
     attempt: u64,
@@ -424,7 +424,7 @@ pub(super) fn require_job_in_attempt(
 /// The resolved source and attempt number of the run attempt being read (the
 /// chosen one, else the current one) when GitHub reports it completed.
 fn completed_run_attempt(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     requests: &RunLogRequests,
     guard: &dyn Fn(&ExecRequest) -> Result<ExecRequest, OrbitError>,
 ) -> Option<(String, u64)> {

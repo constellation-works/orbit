@@ -4,7 +4,7 @@
 //! stays in `orbit doctor`: on a long-lived host it alone outran the
 //! federated fan-out budget.
 
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use orbit_core::app::doctor::{
     BrowserKit, Host, OrphanTaskStoreRemoval, TaskStorePartitions, WorkspaceDoctorResult,
     WorkspaceDoctorStatus, attention_workspace_doctor, doctor_report_probes,
@@ -32,7 +32,7 @@ pub(super) struct NoHost;
 impl Host for NoHost {
     fn hosts_row(
         &self,
-        _env: &orbit_common::Env,
+        _env: &orbit_common::EnvSnapshot,
         _global_root: &Path,
         _owner: Option<&str>,
     ) -> WorkspaceDoctorResult {
@@ -51,14 +51,14 @@ impl Host for NoHost {
         _repo_root: &Path,
         _workspace_id: Option<&str>,
         _home_dir: Option<&Path>,
-        _env: &Env,
+        _env: &EnvSnapshot,
     ) -> Vec<String> {
         Vec::new()
     }
 
     fn routine_statuses(
         &self,
-        _env: &orbit_common::Env,
+        _env: &orbit_common::EnvSnapshot,
         _global_root: &Path,
     ) -> Result<RoutineStatusReport, OrbitError> {
         Err(OrbitError::Execution("no routines in this fixture".into()))
@@ -72,12 +72,12 @@ impl Host for NoHost {
         &self,
         _global_root: &Path,
         _crews: &[(String, Vec<CrewEnvVar>)],
-        _env: &Env,
+        _env: &EnvSnapshot,
     ) -> orbit_core::app::doctor::CrewSourceWarnings {
         Default::default()
     }
 
-    fn browser_kit(&self, _layout: &KitLayout, _env: &Env) -> BrowserKit {
+    fn browser_kit(&self, _layout: &KitLayout, _env: &EnvSnapshot) -> BrowserKit {
         unreachable!("no workspace probe reads the browser kit")
     }
 
@@ -117,7 +117,7 @@ impl WorkspaceCatalog for DoctoredWorkspace {
         self.doctor_reads.fetch_add(1, Ordering::Relaxed);
         let rows = attention_workspace_doctor(
             &orbit_runtime::Run::open(runtime.clone())?,
-            &Env::from_vars(Vec::<(String, String)>::new()),
+            &EnvSnapshot::from_vars(Vec::<(String, String)>::new()),
             self.host.as_ref(),
         )?;
         Ok(Some(
@@ -176,7 +176,7 @@ fn store_retention_scans(runtime: &Run) -> u64 {
         .find(|probe| probe.name == "store-retention")
         .expect("the doctor reports store retention");
     let before = orbit_core::test_support::retention_payload_scans();
-    let env = Env::from_vars(Vec::<(String, String)>::new());
+    let env = EnvSnapshot::from_vars(Vec::<(String, String)>::new());
     let rows = probe.run(runtime, &env, false, &NoHost);
     assert_eq!(rows.len(), 1, "{}", rows[0].message);
     orbit_core::test_support::retention_payload_scans() - before

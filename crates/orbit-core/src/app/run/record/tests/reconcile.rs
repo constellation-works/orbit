@@ -323,11 +323,12 @@ fn assert_host_manager_stop_keeps_its_candidate(record_stop: impl FnOnce(&Run, &
     git(&repo, &["commit", "-q", "-m", "base"]);
 
     let run = insert_pending_run(&runtime, "task_pr_pipeline");
-    let worktree = orbit_engine::run_worktree_paths(&orbit_common::Env::capture(), &repo, &run)
-        .expect("worktree paths")
-        .into_iter()
-        .next()
-        .expect("one worktree path");
+    let worktree =
+        orbit_engine::run_worktree_paths(&orbit_common::EnvSnapshot::capture(), &repo, &run)
+            .expect("worktree paths")
+            .into_iter()
+            .next()
+            .expect("one worktree path");
     std::fs::create_dir_all(worktree.parent().expect("worktree parent")).expect("worktree root");
     git(
         &repo,

@@ -66,7 +66,7 @@ pub(crate) fn resolve_provider_launcher(
 /// lookup policy. A final lookup path containing parent-directory traversal,
 /// including traversal supplied by `cwd`, is refused before probing it.
 pub fn locate_provider_launcher(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     program: &str,
     cwd: Option<&Path>,
 ) -> Option<PathBuf> {

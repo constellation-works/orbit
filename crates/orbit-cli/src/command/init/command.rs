@@ -1,6 +1,6 @@
 use clap::Args;
 use orbit_common::OrbitError;
-use orbit_common::{Env, env_vars};
+use orbit_common::{EnvSnapshot, env_vars};
 use orbit_core::app::workspace::{InitOptions, allocated_task_prefix, init_global};
 use orbit_registry::{
     MachineIdentityOutcome, MachineIdentityState, NewMachineIdentity, ensure_machine_identity,
@@ -74,7 +74,7 @@ pub struct InitCommand {
 impl InitCommand {
     /// Prepare the Linux sandbox prerequisites unless the operator opted out.
     #[cfg(target_os = "linux")]
-    fn prepare_linux_host(&self, env: &Env) -> Result<LinuxSandboxReadiness, OrbitError> {
+    fn prepare_linux_host(&self, env: &EnvSnapshot) -> Result<LinuxSandboxReadiness, OrbitError> {
         if self.skip_host_prerequisites {
             Ok(LinuxSandboxReadiness::skipped(
                 "host preparation skipped; `orbit doctor providers` reports readiness",
@@ -95,13 +95,18 @@ impl InitCommand {
     pub fn execute_without_runtime(
         self,
         root_override: Option<&Path>,
-        env: &Env,
+        env: &EnvSnapshot,
         resolved: &Resolved,
     ) -> CommandOut {
         self.run(root_override, env, resolved)
     }
 
-    fn run(self, root_override: Option<&Path>, env: &Env, resolved: &Resolved) -> CommandOut {
+    fn run(
+        self,
+        root_override: Option<&Path>,
+        env: &EnvSnapshot,
+        resolved: &Resolved,
+    ) -> CommandOut {
         if self.host_prerequisites_only {
             if root_override.is_some()
                 || self.force
@@ -436,7 +441,7 @@ fn minted_prefix_conflict(
 /// and task prefix are only consulted when the identity is absent (a fresh
 /// create); a present identity is preserved unchanged.
 fn ensure_machine_identity_for_init(
-    env: &Env,
+    env: &EnvSnapshot,
     root_override: Option<&Path>,
     resolved: &Resolved,
     non_interactive: bool,
@@ -674,7 +679,7 @@ fn init_payload(
     Payload::detail(doc, text).into()
 }
 
-fn reported_init_paths(root_override: Option<&Path>, env: &Env) -> ReportedInitPaths {
+fn reported_init_paths(root_override: Option<&Path>, env: &EnvSnapshot) -> ReportedInitPaths {
     if root_override
         .is_some_and(|path| !orbit_core::app::workspace::is_global_orbit_root(env, path))
     {

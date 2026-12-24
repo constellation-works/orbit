@@ -241,7 +241,7 @@ pub fn load_machine_web_settings(global_root: &Path) -> Result<MachineWebSetting
 /// when configuration fails admission [ORB-10016]. The retired `ORBIT_BACKEND`
 /// override is still refused from `env`, as `ResolvedConfig::load` refuses it.
 pub fn resolved_audit_db_path(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     roots: &ConfigRoots,
 ) -> Result<PathBuf, OrbitError> {
     let backend = env.orbit_backend().and_then(std::ffi::OsStr::to_str);

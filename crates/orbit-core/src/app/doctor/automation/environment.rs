@@ -3,7 +3,7 @@
 //! reports what it cannot see separately), and whether required
 //! validation resolves the same toolchain as agents.
 
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_common::security::operator_env::clock_env_file_names;
 use orbit_runtime::host::service_environment::evaluating_scope_hidden;
 use std::collections::BTreeSet;
@@ -38,7 +38,7 @@ const ENV_PASS_UNVERIFIED_CHECK: &str = "env-pass-unverified";
 /// service's own environment lacks, stays in the `env-pass` warning.
 pub(in crate::app::doctor) fn doctor_check_env_pass(
     runtime: &Run,
-    env: &Env,
+    env: &EnvSnapshot,
     host: &dyn Host,
 ) -> Vec<WorkspaceDoctorResult> {
     let hidden = evaluating_scope_hidden(&runtime.base().global_root());

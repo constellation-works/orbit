@@ -72,7 +72,7 @@ mod workspace;
 
 use fs2::FileExt;
 use orbit_common::governance::authorization::DASHBOARD_DOCTOR_REMEDIATION_RUN;
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use orbit_exec::BwrapProbeOutcome;
 use orbit_store::contract::AdmissionReceiptStorage;
 use orbit_store::maintenance::migration::SUPPORTED_SCHEMA_VERSION;
@@ -135,7 +135,7 @@ pub enum Command<'a> {
         /// Scan every database page with SQLite quick_check.
         deep: bool,
         /// The caller's environment, which the checks judge.
-        env: Env,
+        env: EnvSnapshot,
         /// The host reads above this crate.
         host: Arc<dyn Host>,
         /// Called as each repair finishes, with when it started.
@@ -163,7 +163,7 @@ pub enum Command<'a> {
         /// The probe to run.
         probe: DoctorProbe,
         /// The caller's environment, which the check judges.
-        env: Env,
+        env: EnvSnapshot,
         /// The host reads above this crate.
         host: Arc<dyn Host>,
     },
@@ -176,7 +176,7 @@ pub enum Command<'a> {
         /// The check whose remediation is pressed.
         check: String,
         /// The caller's environment, which the check judges.
-        env: Env,
+        env: EnvSnapshot,
         /// The host reads above this crate.
         host: Arc<dyn Host>,
     },
@@ -190,7 +190,7 @@ pub enum Command<'a> {
         /// The input the card showed.
         input: serde_json::Value,
         /// The caller's environment, which the check judges.
-        env: Env,
+        env: EnvSnapshot,
         /// The host reads above this crate.
         host: Arc<dyn Host>,
         /// The dashboard session that pressed it, for the audit row.

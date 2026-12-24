@@ -409,7 +409,7 @@ where
 /// window pulls from and, like the CLI, warns when this replica's validation
 /// gates drifted from the owner's.
 fn pull_drain_start(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     core: &Core,
     global_root: &std::path::Path,
     body: &AutoDrainBody,

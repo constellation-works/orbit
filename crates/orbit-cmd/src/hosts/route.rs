@@ -219,7 +219,7 @@ pub fn remote_task_holder(
 /// unreachable [ORB-28012]. `authority` is the caller's own; the SSH argv
 /// downgrades an operator request from an agent process again.
 pub fn routed_client(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     global_root: &Path,
     caller_machine_id: &str,
     authority: McpSessionAuthority,
@@ -267,7 +267,7 @@ pub fn local_mirror_workspace(global_root: &Path, task_id: &str) -> Option<Strin
 /// concatenation. Both hosts match with the catalog's selector grammar, and a
 /// retired name forwards with its warning on the route.
 pub fn resolve_host_workspace(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     global_root: &Path,
     host: &str,
     workspace: &str,
@@ -295,7 +295,7 @@ pub fn resolve_host_workspace(
 /// value must already be host-qualified, and a `--host` naming this machine is
 /// refused because a local backlog drains with plain `orbit run auto`.
 pub fn pull_selector(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     global_root: &Path,
     host: Option<&str>,
     pull: &str,
@@ -402,7 +402,7 @@ pub fn checkout_owned_by_local_host(
 /// Resolve `acts.host_workspace` from this host's global configuration and
 /// confirm this machine owns the workspace it names.
 pub fn resolve_acts_host_workspace(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     global_root: &Path,
 ) -> Result<crate::registry_runtime::ResolvedWorkspaceSelection, OrbitError> {
     let config = orbit_config::ResolvedConfig::load(

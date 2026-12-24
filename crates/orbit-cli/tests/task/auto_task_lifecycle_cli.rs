@@ -1214,7 +1214,7 @@ pub(crate) fn baselined_delivery_consumer(
         "--json",
     ]);
     let roots = RegisteredRuntimeFactory::resolve_roots_for_cwd(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &fixture.repo,
         Some(&fixture.root),
     )

@@ -54,7 +54,7 @@ fn schema_accepted_keys_can_be_read_set_and_unset_despite_named_properties_or_de
         let path = root.path().join("config.toml");
         let key = format!("plugins.{namespace}.extra");
         let mut store =
-            ConfigStore::open(&orbit_common::Env::capture(), ConfigScope::Global, &path)
+            ConfigStore::open(&orbit_common::EnvSnapshot::capture(), ConfigScope::Global, &path)
                 .expect("open store");
 
         admit_config_key(&key).expect("schema admits additional key");
@@ -69,7 +69,7 @@ fn schema_accepted_keys_can_be_read_set_and_unset_despite_named_properties_or_de
         store.save().expect("save valid write");
 
         let mut reopened =
-            ConfigStore::open(&orbit_common::Env::capture(), ConfigScope::Global, &path)
+            ConfigStore::open(&orbit_common::EnvSnapshot::capture(), ConfigScope::Global, &path)
                 .expect("reopen store");
         assert!(reopened.is_key_set(&key));
         assert_eq!(
@@ -81,8 +81,12 @@ fn schema_accepted_keys_can_be_read_set_and_unset_despite_named_properties_or_de
             .validate_for_set(&key)
             .expect("section remains valid");
         reopened.save().expect("save unset");
-        let unset = ConfigStore::open(&orbit_common::Env::capture(), ConfigScope::Global, &path)
-            .expect("reopen unset store");
+        let unset = ConfigStore::open(
+            &orbit_common::EnvSnapshot::capture(),
+            ConfigScope::Global,
+            &path,
+        )
+        .expect("reopen unset store");
         assert!(!unset.is_key_set(&key));
     }
 }
@@ -120,7 +124,7 @@ fn closed_schemas_refuse_unmatched_keys_before_mutation_and_keep_suggestions() {
         register(namespace, schema, BTreeMap::new());
         let root = tempfile::tempdir().expect("config root");
         let mut store = ConfigStore::open(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             ConfigScope::Global,
             root.path().join("config.toml"),
         )
@@ -166,8 +170,12 @@ fn writes_validate_values_and_the_entire_effective_section_including_layers_and_
     let workspace = tempfile::tempdir().expect("workspace root");
     let path = workspace.path().join("config.toml");
     let key = format!("plugins.{namespace}.extra");
-    let mut store = ConfigStore::open(&orbit_common::Env::capture(), ConfigScope::Workspace, &path)
-        .expect("open store");
+    let mut store = ConfigStore::open(
+        &orbit_common::EnvSnapshot::capture(),
+        ConfigScope::Workspace,
+        &path,
+    )
+    .expect("open store");
 
     store.set_value(&key, "3").expect("stage additional key");
     store
@@ -249,7 +257,7 @@ fn versionless_schema_uri_keeps_draft_7_tuple_items_for_config_writes() {
         let path = workspace.path().join("config.toml");
         let key = format!("plugins.{namespace}.pair");
         let mut store =
-            ConfigStore::open(&orbit_common::Env::capture(), ConfigScope::Workspace, &path)
+            ConfigStore::open(&orbit_common::EnvSnapshot::capture(), ConfigScope::Workspace, &path)
                 .expect("open store");
 
         store.set_value(&key, "[1, \"a\"]").expect("stage tuple");
@@ -273,7 +281,7 @@ fn plugin_section_load_error(body: &str) -> String {
     let workspace = tempfile::tempdir().expect("workspace root");
     std::fs::write(workspace.path().join("config.toml"), body).expect("workspace config");
     ResolvedConfig::load(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &ConfigRoots::new(global.path(), workspace.path()),
     )
     .expect_err("an invalid plugin section refuses the config load")

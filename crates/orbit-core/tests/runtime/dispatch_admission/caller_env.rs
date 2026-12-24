@@ -1,4 +1,4 @@
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_core::adapter::command::{
     GlobalAuditStoreCache, ToolEntryPoint, execute_global_plugin_tool,
 };
@@ -111,10 +111,10 @@ fn execute_global_plugin_tool_honors_composed_env_over_ambient() {
 
     // Ambient process env carries a retired override, no caller identity (so
     // mutating tool authorization would deny), and a restrictive activity
-    // allowlist. The composed Env carries no retired override, an agent
+    // allowlist. The composed EnvSnapshot carries no retired override, an agent
     // identity, and admits the tool.
     let path_var = std::env::var("PATH").unwrap_or_default();
-    let composed_env = Env::from_vars([
+    let composed_env = EnvSnapshot::from_vars([
         ("PATH", path_var.as_str()),
         ("ORBIT_AGENT_NAME", "codex"),
         ("ORBIT_ACTIVITY_TOOLS", "globalprobe.ping"),
@@ -157,10 +157,11 @@ fn execute_global_plugin_tool_honors_composed_env_over_ambient() {
 
     drop(ambient);
 
-    // Reverse check: when the composed Env carries the retired override while
+    // Reverse check: when the composed EnvSnapshot carries the retired override while
     // the ambient process environment is clean, global_only_config must reject it.
     let _clean_ambient = orbit_common::test_env::scoped([("ORBIT_BACKEND", None)]);
-    let rejected_env = Env::from_vars([("PATH", path_var.as_str()), ("ORBIT_BACKEND", "http")]);
+    let rejected_env =
+        EnvSnapshot::from_vars([("PATH", path_var.as_str()), ("ORBIT_BACKEND", "http")]);
     let error = execute_global_plugin_tool(
         &rejected_env,
         orbit_core::composition::store_opener(),
@@ -230,7 +231,7 @@ fn global_audit_store_cache_honors_composed_env_over_ambient() {
     let cache = GlobalAuditStoreCache::new(orbit_core::composition::store_opener());
     cache
         .insert_audit_event_record(
-            &Env::default(),
+            &EnvSnapshot::default(),
             &global_root,
             &params,
             AuditInvocationFields::default(),
@@ -239,7 +240,7 @@ fn global_audit_store_cache_honors_composed_env_over_ambient() {
     drop(ambient);
 
     let _clean_ambient = orbit_common::test_env::scoped([("ORBIT_BACKEND", None)]);
-    let rejected_env = Env::from_vars([("ORBIT_BACKEND", "http")]);
+    let rejected_env = EnvSnapshot::from_vars([("ORBIT_BACKEND", "http")]);
     let fresh_cache = GlobalAuditStoreCache::new(orbit_core::composition::store_opener());
     let error = fresh_cache
         .insert_audit_event_record(
@@ -324,7 +325,7 @@ fn workspace_preset_validate_for_workspace_honors_composed_env_over_ambient() {
 
     let custom_jobs_str = custom_jobs_dir.to_str().expect("utf8 custom_jobs_dir");
     let ambient_jobs_str = ambient_jobs_dir.to_str().expect("utf8 ambient_jobs_dir");
-    let composed_env = Env::from_vars([("ORBIT_JOB_DIR", custom_jobs_str)]);
+    let composed_env = EnvSnapshot::from_vars([("ORBIT_JOB_DIR", custom_jobs_str)]);
 
     let ambient = orbit_common::test_env::scoped([
         ("ORBIT_BACKEND", Some("http")),
@@ -352,7 +353,7 @@ fn workspace_preset_validate_for_workspace_honors_composed_env_over_ambient() {
 
     let _clean_ambient =
         orbit_common::test_env::scoped([("ORBIT_BACKEND", None), ("ORBIT_JOB_DIR", None)]);
-    let rejected_env = Env::from_vars([
+    let rejected_env = EnvSnapshot::from_vars([
         ("ORBIT_BACKEND", "http"),
         ("ORBIT_JOB_DIR", custom_jobs_str),
     ]);

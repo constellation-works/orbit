@@ -17,7 +17,7 @@ use crate::linux_landlock::{RESOLVER_FILES, RUNTIME_DIRS, RUNTIME_FILES, TRUST_D
 /// are symbolic links (`/bin` on a merged-`/usr` system), so the rendered
 /// root matches this host.
 pub fn compile_linux_build_argv(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     spec: &BuildSandboxSpec<'_>,
     argv: &[String],
     cwd: &Path,
@@ -100,7 +100,7 @@ pub(super) fn push_runtime_table(args: &mut Vec<String>, readable: &[PathBuf]) {
 
 /// The credential denies, after every bind so they win over all of them.
 pub(super) fn push_credential_denies(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     args: &mut Vec<String>,
     home: Option<&std::ffi::OsStr>,
 ) {
@@ -175,7 +175,7 @@ pub(super) fn probe(fetch: bool) -> Result<super::BuildSandboxProbe, String> {
 /// a `fetch` phase's child applies before `exec` (kept alive until spawn).
 #[cfg(target_os = "linux")]
 pub(super) fn command(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     request: &super::BuildPhaseRequest<'_>,
 ) -> Result<(std::process::Command, Option<std::os::fd::OwnedFd>), orbit_common::OrbitError> {
     let bwrap = crate::bwrap_path().ok_or_else(|| {

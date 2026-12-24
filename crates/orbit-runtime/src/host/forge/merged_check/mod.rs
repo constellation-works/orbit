@@ -57,7 +57,7 @@ enum PolicyRead {
 }
 
 pub(super) fn read_merged_pull_request_checks(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     repo_root: &Path,
     merge: &MergedPullRequest,
 ) -> Result<Option<PullRequestBlockers>, OrbitError> {
@@ -177,7 +177,7 @@ pub(super) fn read_merged_pull_request_checks(
 }
 
 fn merged_pull_request_document(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     repo_root: &Path,
     number: u64,
 ) -> Result<Value, OrbitError> {
@@ -219,7 +219,7 @@ fn matches_merged_identity(pull: &Value, merge: &MergedPullRequest) -> bool {
 }
 
 fn read_required_policy(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     repo_root: &Path,
     pull: &Value,
     base_branch: &str,

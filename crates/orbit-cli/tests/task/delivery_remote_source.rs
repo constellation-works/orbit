@@ -72,7 +72,7 @@ fn open_runtime(fixture: &Fixture) -> orbit_core::runtime::Run {
     use orbit_core::runtime::context::ActorIdentity;
 
     let roots = RegisteredRuntimeFactory::resolve_roots_for_cwd(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &fixture.repo,
         Some(&fixture.root),
     )

@@ -47,7 +47,7 @@ fn hash_executable(mut file: File) -> Result<String, OrbitError> {
 }
 
 /// Digest the running inode, even after its installed path has been replaced.
-pub fn process_generation(env: &crate::Env) -> Result<&'static str, OrbitError> {
+pub fn process_generation(env: &crate::EnvSnapshot) -> Result<&'static str, OrbitError> {
     process_digest(env, None, false)
 }
 
@@ -58,7 +58,7 @@ pub fn process_generation(env: &crate::Env) -> Result<&'static str, OrbitError> 
 /// root defers the write to [`remember_process_digest`]. Whichever call runs
 /// first fixes the process's digest; later calls return it.
 pub(super) fn process_digest(
-    env: &crate::Env,
+    env: &crate::EnvSnapshot,
     cache_root: Option<&Path>,
     record: bool,
 ) -> Result<&'static str, OrbitError> {
@@ -212,7 +212,7 @@ fn macho_uuid(mut commands: &[u8]) -> Result<[u8; 16], OrbitError> {
     ))
 }
 
-fn shared_test_digest_dir(_env: &crate::Env) -> Option<&std::ffi::OsStr> {
+fn shared_test_digest_dir(_env: &crate::EnvSnapshot) -> Option<&std::ffi::OsStr> {
     #[cfg(debug_assertions)]
     {
         _env.orbit_test_shared_image_digests()

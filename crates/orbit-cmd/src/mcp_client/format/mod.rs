@@ -3,7 +3,7 @@ mod json;
 mod target;
 mod toml;
 
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_common::OrbitError;
 use orbit_common::fs::io::atomic_write_text;
 use std::fs;
@@ -16,7 +16,7 @@ pub(super) use self::toml::*;
 fn write_or_remove_config(
     path: &Path,
     remove_if_empty: bool,
-    env: &Env,
+    env: &EnvSnapshot,
     prepare: impl FnOnce() -> Result<(PathBuf, String), OrbitError>,
     audit_args: impl FnOnce(&str) -> Result<serde_json::Value, OrbitError>,
 ) -> Result<(), OrbitError> {

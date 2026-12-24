@@ -17,7 +17,7 @@ use super::*;
 
 pub(crate) fn terminal_claimed_mutations_are_fenced() {
     let leaf = ReviewedLeaf::admit();
-    let env = orbit_common::Env::from_vars(
+    let env = orbit_common::EnvSnapshot::from_vars(
         leaf.bound
             .base()
             .env()

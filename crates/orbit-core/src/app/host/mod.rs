@@ -295,7 +295,7 @@ pub struct PullDrainDependent {
 /// dependents read may inspect matching replica checkouts read-only; this app
 /// writes no audit row.
 pub fn run(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     ports: Ports<'_>,
     command: Command,
 ) -> Result<Outcome, crate::Error> {

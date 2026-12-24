@@ -5,7 +5,7 @@ pub use orbit_common::env_vars::ORBIT_MANAGED_RUN_CONTEXT as ORBIT_MANAGED_RUN_C
 
 /// Read the managed run ID declared by this process for routing and attribution.
 /// Children can change their environment, so this ID cannot authenticate a resident.
-pub fn managed_run_context_run_id_from_env(env: &orbit_common::Env) -> Option<String> {
+pub fn managed_run_context_run_id_from_env(env: &orbit_common::EnvSnapshot) -> Option<String> {
     let managed = env
         .orbit_managed_run_context()
         .and_then(std::ffi::OsStr::to_str)
@@ -22,7 +22,7 @@ pub fn managed_run_context_run_id_from_env(env: &orbit_common::Env) -> Option<St
 /// The task a managed run's environment names (`ORBIT_TASK_ID`), honored
 /// only with the managed marker and a non-blank run id, like
 /// [`managed_run_context_run_id_from_env`].
-pub fn managed_run_context_task_id_from_env(env: &orbit_common::Env) -> Option<String> {
+pub fn managed_run_context_task_id_from_env(env: &orbit_common::EnvSnapshot) -> Option<String> {
     managed_run_context_run_id_from_env(env)?;
     env.orbit_task_id()
         .and_then(std::ffi::OsStr::to_str)
@@ -30,13 +30,13 @@ pub fn managed_run_context_task_id_from_env(env: &orbit_common::Env) -> Option<S
 }
 
 /// Whether this process declares a managed run context.
-pub fn managed_run_context_from_env(env: &orbit_common::Env) -> bool {
+pub fn managed_run_context_from_env(env: &orbit_common::EnvSnapshot) -> bool {
     managed_run_context_run_id_from_env(env).is_some()
 }
 
 /// Managed provenance sufficient to route a child to its dispatching
 /// workspace and registry. This does not grant job-run authority.
-pub fn managed_dispatch_context_from_env(env: &orbit_common::Env) -> bool {
+pub fn managed_dispatch_context_from_env(env: &orbit_common::EnvSnapshot) -> bool {
     let managed = env
         .orbit_managed_run_context()
         .and_then(std::ffi::OsStr::to_str)
@@ -54,7 +54,7 @@ pub fn managed_dispatch_context_from_env(env: &orbit_common::Env) -> bool {
 /// Honored only with Orbit's managed marker and a non-blank run or invocation
 /// identity. Source-inspection providers have an invocation session but no job
 /// run. A standalone process that merely inherits the selector must not bind.
-pub fn managed_workspace_selector_from_env(env: &orbit_common::Env) -> Option<String> {
+pub fn managed_workspace_selector_from_env(env: &orbit_common::EnvSnapshot) -> Option<String> {
     if !managed_dispatch_context_from_env(env) {
         return None;
     }

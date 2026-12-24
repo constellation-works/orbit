@@ -107,7 +107,7 @@ pub struct CallerEnvelope {
 
 impl CallerEnvelope {
     /// Observe the current process, layered under `session`'s asserted grants.
-    pub fn from_process_env(env: &crate::Env, session: &ToolSessionContext) -> Self {
+    pub fn from_process_env(env: &crate::EnvSnapshot, session: &ToolSessionContext) -> Self {
         Self {
             resolution: CapabilityResolution::ProcessEnvelope,
             session_capabilities: session.effective_capabilities.clone(),

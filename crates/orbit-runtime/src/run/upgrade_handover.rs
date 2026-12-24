@@ -46,7 +46,7 @@ pub fn bind_worker_run(run_id: &str) {
 }
 
 /// Whether this process was handed `run_id` by its previous image.
-pub fn adopts_run(env: &orbit_common::Env, run_id: &str) -> bool {
+pub fn adopts_run(env: &orbit_common::EnvSnapshot, run_id: &str) -> bool {
     env.orbit_adopt_pipeline_run() == Some(OsStr::new(run_id))
 }
 

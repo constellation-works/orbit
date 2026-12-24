@@ -188,8 +188,13 @@ fn spawn_bounded(fixture: &Fixture, boundary: &LandlockBoundary, script: &str) -
         debug: false,
     };
     Output::of(
-        spawn_under_linux_landlock_boundary(&orbit_common::Env::capture(), &request, boundary, &[])
-            .expect("spawn bounded child"),
+        spawn_under_linux_landlock_boundary(
+            &orbit_common::EnvSnapshot::capture(),
+            &request,
+            boundary,
+            &[],
+        )
+        .expect("spawn bounded child"),
     )
 }
 
@@ -340,7 +345,7 @@ fn a_bounded_child_with_deny_tcp_cannot_connect() {
             debug: false,
         };
         let error = spawn_under_linux_landlock_boundary(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &request,
             &boundary,
             &[],
@@ -566,7 +571,7 @@ fn a_write_root_inside_a_caller_read_exclusion_cannot_read_the_excluded_tree() {
     };
     let key = data.join("key");
     let grants = linux_landlock_boundary_grants(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &fixture_request(&fixture),
         &boundary,
     )
@@ -607,7 +612,7 @@ fn a_write_file_inside_a_caller_read_exclusion_cannot_read_that_file() {
         ..boundary
     };
     let grants = linux_landlock_boundary_grants(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &fixture_request(&fixture),
         &boundary,
     )
@@ -658,7 +663,7 @@ fn a_write_root_inside_a_read_deny_reads_only_where_a_read_root_reallows_it() {
         deny_tcp: false,
     };
     let grants = linux_landlock_boundary_grants(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &fixture_request(&fixture),
         &boundary,
     )
@@ -721,7 +726,7 @@ fn fixture_request(fixture: &Fixture) -> ExecRequest {
 fn a_read_deny_is_carved_out_of_the_host_tool_state_grants() {
     let state = HostToolState::new();
     let grants = linux_landlock_boundary_grants(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &state.request("true"),
         &state.boundary,
     )
@@ -790,8 +795,9 @@ fn a_host_only_wildcard_exclusion_is_carved_out_of_the_tool_state_grants() {
         read_exclusions: vec![private.display().to_string()],
         ..LandlockBoundary::default()
     };
-    let grants = linux_landlock_boundary_grants(&orbit_common::Env::capture(), &request, &exact)
-        .expect("compile boundary");
+    let grants =
+        linux_landlock_boundary_grants(&orbit_common::EnvSnapshot::capture(), &request, &exact)
+            .expect("compile boundary");
     assert!(
         !grants_read(&grants, &private),
         "an exact exclusion carves the tool state grant: {grants:?}"
@@ -804,8 +810,9 @@ fn a_host_only_wildcard_exclusion_is_carved_out_of_the_tool_state_grants() {
         write: vec![data.clone()],
         ..vault
     };
-    let grants = linux_landlock_boundary_grants(&orbit_common::Env::capture(), &request, &boundary)
-        .expect("compile boundary");
+    let grants =
+        linux_landlock_boundary_grants(&orbit_common::EnvSnapshot::capture(), &request, &boundary)
+            .expect("compile boundary");
     assert!(
         !grants_read(&grants, &private),
         "a wildcard exclusion under a host tool state grant must be carved: {grants:?}"
@@ -868,7 +875,7 @@ fn a_wildcard_read_exclusion_through_a_symlink_prefix_is_carved() {
         ..LandlockBoundary::default()
     };
     let grants = linux_landlock_boundary_grants(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &fixture_request(&fixture),
         &boundary,
     )
@@ -906,7 +913,7 @@ fn a_wildcard_read_exclusion_beneath_a_regular_file_has_no_matches() {
     };
 
     let grants = linux_landlock_boundary_grants(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &fixture_request(&fixture),
         &boundary,
     )
@@ -931,7 +938,7 @@ fn a_wildcard_read_exclusion_beneath_a_symlink_loop_is_refused() {
     };
 
     let error = linux_landlock_boundary_grants(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &fixture_request(&fixture),
         &boundary,
     )
@@ -958,9 +965,12 @@ fn a_wildcard_read_exclusion_without_slash_before_wildcard_is_refused() {
             read_exclusions: vec![rule.to_string()],
             ..LandlockBoundary::default()
         };
-        let error =
-            linux_landlock_boundary_grants(&orbit_common::Env::capture(), &request, &boundary)
-                .expect_err("rule without slash before wildcard must be refused");
+        let error = linux_landlock_boundary_grants(
+            &orbit_common::EnvSnapshot::capture(),
+            &request,
+            &boundary,
+        )
+        .expect_err("rule without slash before wildcard must be refused");
         assert!(
             matches!(error, OrbitError::InvalidInput(_)),
             "expected InvalidInput for `{rule}`, got: {error:?}"
@@ -1010,7 +1020,7 @@ fn a_linked_wildcard_exclusion_walks_its_resolved_directory_as_a_path() {
             ..LandlockBoundary::default()
         };
         let grants = linux_landlock_boundary_grants(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &fixture_request(&fixture),
             &boundary,
         )
@@ -1060,7 +1070,7 @@ fn a_wildcard_exclusion_covers_backslash_and_non_utf8_names_and_tells_siblings_a
             ..LandlockBoundary::default()
         };
         linux_landlock_boundary_grants(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &fixture_request(&fixture),
             &boundary,
         )

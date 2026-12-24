@@ -22,7 +22,7 @@ fn load_global(text: &str) -> Result<ResolvedConfig, orbit_common::OrbitError> {
     let global = tempdir().expect("global tempdir");
     fs::write(global.path().join("config.toml"), text).expect("write global config");
     ResolvedConfig::load(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &ConfigRoots::global_only(global.path()),
     )
 }

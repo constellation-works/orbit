@@ -54,7 +54,7 @@ pub struct RoutineShowArgs {
 impl RoutineShowArgs {
     pub fn execute_without_runtime(
         self,
-        env: &orbit_common::Env,
+        env: &orbit_common::EnvSnapshot,
         global_root: &Path,
     ) -> CommandOut {
         let report = routine_statuses(env, global_root)?;

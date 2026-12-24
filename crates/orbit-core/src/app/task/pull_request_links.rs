@@ -61,7 +61,7 @@ pub(crate) fn origin_repository(repo_root: &std::path::Path) -> Option<String> {
 
 fn origin_repository_url(repo_root: &std::path::Path) -> Option<String> {
     let output = run_git(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         repo_root,
         &["remote", "get-url", "origin"],
     )

@@ -12,7 +12,7 @@ created_date: 2026-11-08
 
 Composes the application for CLI and web: given flags and an optional workspace selection, it routes any claimed-worker binding (`PreOpenWorkerBinding`), opens a `Core` for the selected registered checkout, and returns nothing else that holds the runtime. It also holds command groups, routines, managed-worker transports, the doctor and host apps' ports, host routing and update.
 
-The CLI captures one `Env` before logging. Registry selection, Git checkout matching, host probes and generation admission use that snapshot. `Opening` carries it into the runtime and its configuration loader. The workspace catalog, worker routes, MCP server and dashboard keep it for later opens. Owner jobs apply `clock.env` defaults to the child execution policy only.
+The CLI captures one `EnvSnapshot` before logging. Registry selection, Git checkout matching, host probes and generation admission use that snapshot. `Opening` carries it into the runtime and its configuration loader. The workspace catalog, worker routes, MCP server and dashboard keep it for later opens. Owner jobs apply `clock.env` defaults to the child execution policy only.
 
 ## Main modules and types
 

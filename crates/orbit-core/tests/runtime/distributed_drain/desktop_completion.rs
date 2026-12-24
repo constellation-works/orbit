@@ -145,7 +145,7 @@ impl Delivery {
             ..Default::default()
         };
         init_workspace_at_root(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &pair.wire.owner.base().global_root(),
             opts,
         )

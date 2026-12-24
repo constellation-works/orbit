@@ -1,6 +1,6 @@
 //! Hosted Linux test evidence from the CI workflow on the proposed head.
 
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use orbit_tools::github_cli::{gh_exec_request, parse_gh_json};
 use orbit_types::plugin::is_full_commit_id;
 use orbit_types::workflow::{ObservedEvidence, PostHandoffEvidence, is_nextest_identity};
@@ -37,7 +37,7 @@ enum ShardExecution {
 }
 
 pub(super) fn read(
-    env: &Env,
+    env: &EnvSnapshot,
     repo_root: &Path,
     number: u64,
     head: &str,
@@ -188,7 +188,7 @@ pub(super) fn read(
 /// Resolve the latest still-effective execution attempt for each Linux test
 /// shard from the workflow run's `filter=latest` jobs listing.
 fn read_effective_shards(
-    env: &Env,
+    env: &EnvSnapshot,
     repo_root: &Path,
     run_id: u64,
     run_attempt: u64,

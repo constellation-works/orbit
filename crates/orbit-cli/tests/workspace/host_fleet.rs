@@ -134,12 +134,16 @@ impl Fleet {
         let root = home.join(".orbit");
         orbit_common::fs::io::create_private_dir_all(&root).expect("private install root");
         orbit_config::seed_default_config(&root.join("config.toml"), None).expect("install config");
-        orbit_registry::ensure_machine_identity(&orbit_common::Env::capture(), &root, || {
-            Ok(orbit_registry::NewMachineIdentity {
-                name: machine_name.into(),
-                task_prefix: prefix.into(),
-            })
-        })
+        orbit_registry::ensure_machine_identity(
+            &orbit_common::EnvSnapshot::capture(),
+            &root,
+            || {
+                Ok(orbit_registry::NewMachineIdentity {
+                    name: machine_name.into(),
+                    task_prefix: prefix.into(),
+                })
+            },
+        )
         .expect("install machine identity");
         crate::fixture_crew::configure_sol(&home.join(".orbit"));
         let config: toml::Value = toml::from_str(

@@ -8,7 +8,7 @@
 //! that records the environment it was started with. Without an applicable
 //! platform sandbox the launch cannot run, so the capture defers.
 
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_common::OrbitError;
 use orbit_common::security::child_env::PLUGIN_BROKER_ENV;
 use orbit_config::ExecutionEnvPolicy;
@@ -96,7 +96,7 @@ impl_test_host! {
             &self,
             required_env_vars: &[&str],
         ) -> Vec<(String, String)> {
-            let outer = Env::from_vars([
+            let outer = EnvSnapshot::from_vars([
                 ("HOME", "/home/agent"),
                 ("PATH", "/usr/bin:/bin"),
                 (PLUGIN_BROKER_ENV, "/outer/stale/broker.sock"),
@@ -154,7 +154,7 @@ fn platform_sandbox(test: &str) -> Option<ExecutorSandboxKind> {
     }
     #[cfg(not(target_os = "linux"))]
     {
-        orbit_exec::macos_sandbox_test_guard(&orbit_common::Env::capture(), test)
+        orbit_exec::macos_sandbox_test_guard(&orbit_common::EnvSnapshot::capture(), test)
             .then_some(ExecutorSandboxKind::MacosSandboxExec)
     }
 }

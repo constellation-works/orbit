@@ -46,7 +46,7 @@ pub struct BuildBudgetCapacity {
 
 impl BuildBudgetCapacity {
     /// Read the same environment/file/default precedence as build-budget.py.
-    pub fn read(env: &crate::Env) -> Result<Self, OrbitError> {
+    pub fn read(env: &crate::EnvSnapshot) -> Result<Self, OrbitError> {
         let directory = env
             .orbit_build_budget_dir()
             .filter(|value| !value.is_empty())

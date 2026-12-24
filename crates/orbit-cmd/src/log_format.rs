@@ -2,7 +2,7 @@
 //! shared by `orbit log` and the dashboard's log view.
 
 use chrono::{DateTime, Duration, Utc};
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_common::OrbitError;
 use orbit_common::protocol::tool_input;
 use serde_json::Value;
@@ -250,7 +250,10 @@ pub fn build_filters(
 }
 
 /// Resolve an explicit log path, then ORBIT_LOG_PATH, then the global JSONL log.
-pub fn resolve_log_path(override_path: Option<&Path>, env: &Env) -> Result<PathBuf, OrbitError> {
+pub fn resolve_log_path(
+    override_path: Option<&Path>,
+    env: &EnvSnapshot,
+) -> Result<PathBuf, OrbitError> {
     if let Some(path) = override_path {
         return Ok(path.to_path_buf());
     }

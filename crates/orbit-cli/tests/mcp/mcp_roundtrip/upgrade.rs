@@ -636,7 +636,7 @@ fn persistent_client_hands_over_to_a_local_candidate_update() {
     let record = std::fs::read(authority_root(&workspace).join(".generation.lock"))
         .expect("generation record");
     let unregistered = GenerationGuard::acquire(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &authority_root(&workspace),
         &new_digest,
     )

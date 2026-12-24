@@ -286,7 +286,7 @@ fn workspace_steps(
 /// after it fails the step too, since convergence would continue unprotected
 /// there.
 fn migrate_step(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     executable: &Path,
     workspace: &super::environment::UpdateWorkspace,
     pins: &mut CandidatePins,

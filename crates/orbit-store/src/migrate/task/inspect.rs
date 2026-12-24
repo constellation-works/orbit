@@ -166,14 +166,14 @@ struct FetchedSnapshot {
 /// read-only task state. Fail closed before returning any task when pairing,
 /// schema, lineage, or content-integrity checks fail.
 pub fn inspect_publication(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     request: PublicationInspectRequest,
 ) -> Result<PublicationInspection, OrbitError> {
     Ok(load_validated_publication(env, request)?.inspection)
 }
 
 pub(super) fn load_validated_publication(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     request: PublicationInspectRequest,
 ) -> Result<ValidatedPublicationSnapshot, OrbitError> {
     let request = validate_request(request)?;
@@ -285,7 +285,7 @@ fn validate_request(request: PublicationInspectRequest) -> Result<ValidatedReque
 }
 
 fn fetch_publication(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     request: &ValidatedRequest,
 ) -> Result<FetchedSnapshot, OrbitError> {
     let cache = request.cache_dir.join(&request.publication_id);
@@ -498,7 +498,7 @@ fn missing_envelope() -> OrbitError {
 /// of a symlink is the target path, so this listing must not be followed by
 /// `git cat-file` or a worktree read of that path.
 fn refuse_untrusted_snapshot_entries(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     git_dir: &str,
     commit_id: &str,
 ) -> Result<(), OrbitError> {
@@ -774,7 +774,7 @@ fn published_task_ids(tasks_root: &Path) -> Result<Vec<String>, OrbitError> {
     Ok(ids)
 }
 
-fn git(env: &orbit_common::Env, args: &[&str]) -> Result<String, OrbitError> {
+fn git(env: &orbit_common::EnvSnapshot, args: &[&str]) -> Result<String, OrbitError> {
     GitRunner::new(env, INSPECT_LABEL).run(args)
 }
 

@@ -3,7 +3,7 @@
 //! and which the probes cannot show. Its GitHub requests run only when the operator runs `orbit
 //! doctor`; the dashboard's report names the mode and remote without them.
 
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_tools::github_auth;
 use orbit_tools::github_auth::permission::{PermissionLevel, REQUIRED_PERMISSIONS, probe_endpoint};
 use orbit_tools::github_auth::refusal::{GithubRefusal, classify_github_refusal};
@@ -82,7 +82,7 @@ struct Remote {
 /// only for the operator's `orbit doctor`; without it no GitHub request runs.
 pub(super) fn github_auth_row(
     repo_root: &Path,
-    env: &Env,
+    env: &EnvSnapshot,
     requests: bool,
 ) -> WorkspaceDoctorResult {
     let mode = format!(
@@ -134,7 +134,7 @@ pub(super) fn github_auth_row(
     probe_github(repo_root, env, &mode, &repository)
 }
 
-fn probe_app(root: &Path, env: &Env, mode: &str, repo: &str) -> WorkspaceDoctorResult {
+fn probe_app(root: &Path, env: &EnvSnapshot, mode: &str, repo: &str) -> WorkspaceDoctorResult {
     let record = match github_auth::app::verify(env) {
         Ok(record) => record,
         Err(error) => {
@@ -192,7 +192,7 @@ fn probe_app(root: &Path, env: &Env, mode: &str, repo: &str) -> WorkspaceDoctorR
 
 fn probe_github(
     repo_root: &Path,
-    env: &Env,
+    env: &EnvSnapshot,
     mode: &str,
     repository: &str,
 ) -> WorkspaceDoctorResult {
@@ -303,7 +303,7 @@ fn probe_github(
 
 /// Run one `gh` read under the cleared `gh` environment and the host's quota
 /// guard: its stdout, or what its failure says about the credential.
-fn gh(repo_root: &Path, env: &Env, args: &[&str]) -> Result<String, ProbeAnswer> {
+fn gh(repo_root: &Path, env: &EnvSnapshot, args: &[&str]) -> Result<String, ProbeAnswer> {
     let request = orbit_tools::github_cli::gh_exec_request(
         args.iter().map(|arg| (*arg).to_string()).collect(),
         Some(repo_root.to_string_lossy().into_owned()),
@@ -343,8 +343,8 @@ fn probe_failure(stderr: &str) -> ProbeAnswer {
 
 /// `origin`'s URL after `insteadOf` rewriting. Local: it reads the checkout's
 /// configuration and contacts no remote.
-fn origin_url(repo_root: &Path, env: &Env) -> Option<String> {
-    let baseline = Env::from_vars(github_auth::baseline(env));
+fn origin_url(repo_root: &Path, env: &EnvSnapshot) -> Option<String> {
+    let baseline = EnvSnapshot::from_vars(github_auth::baseline(env));
     let mut command = orbit_common::fs::git::sanitized_git_command(&baseline, repo_root);
     command
         .args(["ls-remote", "--get-url", "origin"])

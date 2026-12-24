@@ -95,7 +95,7 @@ pub struct LandlockBoundary {
 /// then the boundary's roots. The read denies and read exclusions are carved
 /// out of the host grants as well as the roots.
 pub fn linux_landlock_boundary_grants(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     req: &ExecRequest,
     boundary: &LandlockBoundary,
 ) -> Result<Vec<LandlockPathGrant>, OrbitError> {

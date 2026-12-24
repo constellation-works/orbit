@@ -1,6 +1,6 @@
 //! Configuration reads bound to the environment supplied by composition.
 
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use std::path::{Path, PathBuf};
 
 use crate::layering::{EffectiveConfig, load_effective_config};
@@ -10,12 +10,12 @@ use crate::{ConfigRoots, ConfigScope, ConfigStore, ResolvedConfig, WorkspaceInit
 /// changes. Layer files and configured variable names are read when requested.
 #[derive(Clone)]
 pub struct ConfigReader {
-    env: Env,
+    env: EnvSnapshot,
 }
 
 impl ConfigReader {
     /// Bind subsequent reads to the startup snapshot.
-    pub fn from_startup(env: &Env) -> Self {
+    pub fn from_startup(env: &EnvSnapshot) -> Self {
         Self { env: env.clone() }
     }
 

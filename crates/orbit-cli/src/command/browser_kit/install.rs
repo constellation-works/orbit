@@ -1,5 +1,5 @@
 use clap::Args;
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_core::app::host::KitLayout;
 use orbit_core::app::host::browser_kit::{self, InstallOptions, InstallReport};
 
@@ -32,7 +32,7 @@ pub struct BrowserKitInstallArgs {
 }
 
 impl BrowserKitInstallArgs {
-    pub(super) fn execute(self, layout: &KitLayout, env: &Env) -> CommandOut {
+    pub(super) fn execute(self, layout: &KitLayout, env: &EnvSnapshot) -> CommandOut {
         let report = browser_kit::install(
             layout,
             InstallOptions {

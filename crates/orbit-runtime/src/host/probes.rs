@@ -137,7 +137,7 @@ impl Host {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub fn with_test_env(mut self, env: orbit_common::Env) -> Self {
+    pub fn with_test_env(mut self, env: orbit_common::EnvSnapshot) -> Self {
         let base = self.stored_mut().base_mut();
         base.policy.execution_env_policy = base
             .policy

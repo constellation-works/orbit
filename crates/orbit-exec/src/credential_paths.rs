@@ -217,7 +217,7 @@ pub(crate) fn credential_read_denies(
 /// Exposed for a confinement that is not compiled from an agent profile — a
 /// plugin backend the host spawns on an agent's behalf — so it carries the
 /// same credential denies on either platform.
-pub fn default_credential_read_denies(env: &orbit_common::Env) -> Vec<PathBuf> {
+pub fn default_credential_read_denies(env: &orbit_common::EnvSnapshot) -> Vec<PathBuf> {
     let home = env.home();
     credential_read_denies(
         home,

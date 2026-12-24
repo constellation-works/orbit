@@ -8,7 +8,7 @@ impl PluginBackendSpec {
     /// installed plugin can use in this workspace.
     pub fn validate_followed_programs(
         &self,
-        env: &orbit_common::Env,
+        env: &orbit_common::EnvSnapshot,
         workspace_root: Option<&Path>,
         programs: &PluginProgramGrants,
     ) -> Result<BTreeMap<String, PathBuf>, OrbitError> {
@@ -77,7 +77,7 @@ impl PluginBackendSpec {
     /// Project what a call would run without updating consent or program links.
     pub fn inspect_programs(
         &self,
-        env: &orbit_common::Env,
+        env: &orbit_common::EnvSnapshot,
         workspace_root: Option<&Path>,
     ) -> Vec<PluginProgramStatus> {
         if self.followed_programs.is_empty() {

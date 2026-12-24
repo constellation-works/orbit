@@ -111,7 +111,7 @@ fn budget_exhausted_error(request: &ExecRequest) -> OrbitError {
 /// [`OrbitError::ProcessTimeout`], the same budget error a caller returns for
 /// a request admitted too late; a caller maps it to its own timeout outcome.
 pub fn admit_gh_request(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     caller: GithubCaller,
     request: &ExecRequest,
 ) -> Result<(), OrbitError> {
@@ -123,7 +123,7 @@ pub fn admit_gh_request(
 /// request and that deadline so the caller can bound post-child accounting and
 /// any 401 refresh to the exact same instant.
 pub fn admit_gh_request_for_deadline(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     caller: GithubCaller,
     request: &ExecRequest,
 ) -> Result<(ExecRequest, Option<Instant>), OrbitError> {
@@ -139,7 +139,7 @@ pub fn admit_gh_request_for_deadline(
 /// Admit an already-bound `request` against an explicit `deadline` without
 /// re-binding its environment.
 pub fn admit_gh_request_by_deadline(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     caller: GithubCaller,
     request: &ExecRequest,
     deadline: Option<Instant>,
@@ -162,7 +162,7 @@ pub fn admit_gh_request_by_deadline(
 /// the child could start is the typed [`OrbitError::ProcessTimeout`], and the
 /// caller must not spawn. A request without a finite budget keeps its timeout.
 pub fn admit_gh_request_within_budget(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     caller: GithubCaller,
     request: &ExecRequest,
 ) -> Result<ExecRequest, OrbitError> {
@@ -188,7 +188,7 @@ pub fn admit_gh_request_within_budget(
 /// and returns instead of spawning `gh`, so no protected call follows it. A
 /// refusal comes back uncounted for the caller to [`DecidedRefusal::deliver`].
 fn admit_by_deadline(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     caller: GithubCaller,
     request: &ExecRequest,
     deadline: Option<Instant>,
@@ -224,7 +224,7 @@ fn admit_by_deadline(
 /// inside the caller's remaining budget. `None` leaves each record-lock wait
 /// at the shared file-lock default of 30 seconds.
 pub fn observe_gh_result_by_deadline(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     request: &ExecRequest,
     result: &ExecutionResult,
     deadline: Option<Instant>,
@@ -237,7 +237,7 @@ pub fn observe_gh_result_by_deadline(
 /// [`observe_gh_result_by_deadline`] for a failed `request` whose diagnostic is
 /// `stderr`.
 pub fn observe_gh_failure_by_deadline(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     request: &ExecRequest,
     stderr: &str,
     deadline: Option<Instant>,
@@ -306,7 +306,7 @@ fn timed_out_before_start(duration_ms: u64) -> ExecutionResult {
 /// admission's lock waits and probe, the child, any 401 refresh and retry, and
 /// the post-call accounting.
 pub fn run_gh_request(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     caller: GithubCaller,
     request: &ExecRequest,
 ) -> Result<ExecutionResult, OrbitError> {
@@ -341,7 +341,7 @@ pub fn run_gh_request(
 
 /// Run the single replacement attempt under a fresh admission with the remaining budget.
 pub fn run_bound_retry(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     caller: GithubCaller,
     request: &ExecRequest,
 ) -> Result<ExecutionResult, OrbitError> {
@@ -364,7 +364,7 @@ pub fn run_bound_retry(
 /// Run an already-bound replacement attempt under an explicit `deadline`
 /// without re-binding its environment.
 pub fn run_bound_retry_by_deadline(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     caller: GithubCaller,
     request: &ExecRequest,
     started: Instant,
@@ -376,7 +376,7 @@ pub fn run_bound_retry_by_deadline(
 }
 
 fn run_bound(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     caller: GithubCaller,
     request: &ExecRequest,
     started: Instant,

@@ -49,7 +49,7 @@ macro_rules! scenario_table {
     (seatbelt: $table:ident, $($(#[$attr:meta])* $row:ident),+ $(,)?) => {
         #[test]
         fn $table() {
-            let env = orbit_common::Env::capture();
+            let env = orbit_common::EnvSnapshot::capture();
             if orbit_exec::macos_sandbox_test_guard(&env, stringify!($table)) {
                 crate::scenario_table!(@run $table, $($(#[$attr])* $row),+);
             }

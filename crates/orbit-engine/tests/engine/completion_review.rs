@@ -452,7 +452,9 @@ impl_test_host! {
     impl RuntimeHostRunSettings for LocalCompletionHost {
         fn run_settings(&self) -> std::sync::Arc<orbit_engine::RunSettings> {
             std::sync::Arc::new(orbit_engine::RunSettings {
-                execution: orbit_engine::ExecutionSettings::resolve(&orbit_common::Env::capture()),
+                execution: orbit_engine::ExecutionSettings::resolve(
+                    &orbit_common::EnvSnapshot::capture(),
+                ),
                 completion_hold_rules: vec![
                     serde_json::from_value(json!({ "tags": ["sensitive"] }))
                         .expect("hold rule fixture"),
@@ -612,7 +614,9 @@ impl_test_host! {
     impl RuntimeHostRunSettings for NoDiffCompletionHost {
         fn run_settings(&self) -> std::sync::Arc<orbit_engine::RunSettings> {
             std::sync::Arc::new(orbit_engine::RunSettings {
-                execution: orbit_engine::ExecutionSettings::resolve(&orbit_common::Env::capture()),
+                execution: orbit_engine::ExecutionSettings::resolve(
+                    &orbit_common::EnvSnapshot::capture(),
+                ),
                 completion_hold_rules: vec![
                     serde_json::from_value(json!({ "tags": ["sensitive"] }))
                         .expect("hold rule fixture"),

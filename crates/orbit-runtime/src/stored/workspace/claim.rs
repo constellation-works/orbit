@@ -290,7 +290,7 @@ pub fn show(runtime: &Stored) -> Result<Value, OrbitError> {
     })
 }
 
-fn claim_token_from_env(env: &orbit_common::Env) -> Option<String> {
+fn claim_token_from_env(env: &orbit_common::EnvSnapshot) -> Option<String> {
     env.orbit_workspace_claim_token()
         .and_then(std::ffi::OsStr::to_str)
         .filter(|value| !value.trim().is_empty())

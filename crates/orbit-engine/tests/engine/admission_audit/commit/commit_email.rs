@@ -232,7 +232,7 @@ fn workflow_commits_apply_unset_partial_all_four_shared_fallback_and_multi_imple
         // Interrupted review partial commit uses reviewer_email + committer_email.
         fs::write(repo.join("README.md"), "partial-review\n").unwrap();
         let kept = orbit_engine::review_gate::preserve_interrupted_review(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             repo,
             "ORB-20",
             CommitType::Feat,
@@ -257,7 +257,7 @@ fn workflow_commits_apply_unset_partial_all_four_shared_fallback_and_multi_imple
 
         // Rescue candidate snapshot uses CommitRole::Orbit (committer_email).
         let rescue = orbit_engine::review_gate::preserve_rescue_candidate(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             repo,
             "run-rescue",
             &shared,
@@ -313,7 +313,7 @@ fn reviewer_repair_ownership_checks_configured_shared_legacy_and_rejects_email_o
         return;
     }
 
-    let env = orbit_common::Env::capture();
+    let env = orbit_common::EnvSnapshot::capture();
     let shared = CommitEmails {
         implementer: Some("shared-bot@example.com".to_string()),
         reviewer: Some("shared-bot@example.com".to_string()),
@@ -535,7 +535,7 @@ fn squash_message_maps_roles_preserves_humans_and_deduplicates_without_rewriting
         committer: Some(orbit_email.to_string()),
     });
     let squash = orbit_engine::compose_squash_merge_message(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         repo,
         std::slice::from_ref(&task),
         &all_four,
@@ -573,7 +573,7 @@ fn squash_message_maps_roles_preserves_humans_and_deduplicates_without_rewriting
         ..CommitEmails::default()
     });
     let partial_squash = orbit_engine::compose_squash_merge_message(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         repo,
         std::slice::from_ref(&task),
         &partial,
@@ -711,7 +711,7 @@ fn squash_message_preserves_configured_override_overlapping_builtin_or_legacy_ro
             committer: Some(orbit_email.to_string()),
         });
         let squash = orbit_engine::compose_squash_merge_message(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             repo,
             std::slice::from_ref(&task),
             &emails,
@@ -791,7 +791,7 @@ fn squash_message_preserves_configured_override_overlapping_builtin_or_legacy_ro
             committer: Some(orbit_email.to_string()),
         });
         let squash = orbit_engine::compose_squash_merge_message(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             repo,
             std::slice::from_ref(&task),
             &emails,
@@ -951,7 +951,7 @@ fn squash_message_normalizes_historical_model_free_identities_and_deduplicates()
         committer: Some(orbit_email.to_string()),
     });
     let squash = orbit_engine::compose_squash_merge_message(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         repo,
         std::slice::from_ref(&task),
         &emails,
@@ -1056,7 +1056,7 @@ fn squash_message_preserves_mixed_case_human_name_matching_historical_local_part
         committer: Some(orbit_email.to_string()),
     });
     let squash = orbit_engine::compose_squash_merge_message(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         repo,
         std::slice::from_ref(&task),
         &unconfigured,
@@ -1094,7 +1094,7 @@ fn squash_message_preserves_mixed_case_human_name_matching_historical_local_part
         committer: Some(orbit_email.to_string()),
     });
     let configured_squash = orbit_engine::compose_squash_merge_message(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         repo,
         std::slice::from_ref(&task),
         &configured,
@@ -1122,7 +1122,7 @@ fn squash_message_preserves_mixed_case_human_name_matching_historical_local_part
     // Isolated to the historical commit alone, the configured bypass keeps
     // the lowercase name as written instead of rewriting it to `orbit`.
     let isolated_squash = orbit_engine::compose_squash_merge_message(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         repo,
         std::slice::from_ref(&task),
         &configured,

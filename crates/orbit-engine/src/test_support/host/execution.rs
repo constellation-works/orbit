@@ -75,7 +75,7 @@ pub fn baseline_activity_tools(baseline_tools: &[String]) -> ResolvedActivityToo
 /// `agent_subprocess_environment` first, so an override applies before this
 /// overlay.
 pub fn overlay_crew_env(
-    parent_env: &orbit_common::Env,
+    parent_env: &orbit_common::EnvSnapshot,
     mut env: Vec<(String, String)>,
     crew_env: &[orbit_types::identity::CrewEnvVar],
 ) -> Vec<(String, String)> {

@@ -69,7 +69,7 @@ use orbit_common::fs::io::{
 };
 use orbit_common::security::operator_env::read_secret_file;
 use orbit_common::security::redaction::register_process_secret;
-use orbit_common::{Env, OrbitError, PrivateVcsFailure, PrivateVcsFailureClass};
+use orbit_common::{EnvSnapshot, OrbitError, PrivateVcsFailure, PrivateVcsFailureClass};
 use reqwest::blocking::Client;
 use rsa::PrivateKey;
 use rsa::pkcs1::DecodeRsaPrivateKey;
@@ -209,7 +209,7 @@ fn is_json_io_timeout(error: &serde_json::Error) -> bool {
     error.io_error_kind() == Some(std::io::ErrorKind::TimedOut)
 }
 
-fn signed_request(env: &Env, app: &GithubApp) -> Result<String, OrbitError> {
+fn signed_request(env: &EnvSnapshot, app: &GithubApp) -> Result<String, OrbitError> {
     let path = app
         .private_key
         .to_str()
@@ -290,7 +290,11 @@ fn response<T: serde::de::DeserializeOwned>(
     Ok((data, date))
 }
 
-fn mint(env: &Env, app: &GithubApp, deadline: Option<Instant>) -> Result<Installation, Failure> {
+fn mint(
+    env: &EnvSnapshot,
+    app: &GithubApp,
+    deadline: Option<Instant>,
+) -> Result<Installation, Failure> {
     let _ = request_timeout(deadline)?;
     let jwt = signed_request(env, app).map_err(Failure::Rejected)?;
     let _ = request_timeout(deadline)?;
@@ -361,7 +365,7 @@ fn mint(env: &Env, app: &GithubApp, deadline: Option<Instant>) -> Result<Install
     })
 }
 
-fn cached(env: &Env, app: &GithubApp, path: &Path) -> Option<Installation> {
+fn cached(env: &EnvSnapshot, app: &GithubApp, path: &Path) -> Option<Installation> {
     let raw = read_secret_file(env, path.to_str()?).ok()?;
     let record: Installation = serde_json::from_str(&raw).ok()?;
     if record.schema != SCHEMA
@@ -379,7 +383,7 @@ fn cached(env: &Env, app: &GithubApp, path: &Path) -> Option<Installation> {
 
 // Clear only the credential used by the failed request, under the refresh lock.
 pub(super) fn invalidate(
-    env: &Env,
+    env: &EnvSnapshot,
     rejected: &str,
     deadline: Option<Instant>,
 ) -> Result<(), OrbitError> {
@@ -427,7 +431,7 @@ pub(super) fn invalidate(
 }
 
 fn acquire(
-    env: &Env,
+    env: &EnvSnapshot,
     app: &GithubApp,
     rejected: Option<&str>,
     verify_key: bool,
@@ -531,7 +535,7 @@ fn acquire(
 }
 
 /// Operator-requested verification must exercise the configured key even on a warm cache.
-pub fn verify(env: &Env) -> Result<VerifiedInstallation, OrbitError> {
+pub fn verify(env: &EnvSnapshot) -> Result<VerifiedInstallation, OrbitError> {
     let app = env
         .github_app()
         .ok_or_else(|| credential("no App configured"))?;
@@ -548,7 +552,7 @@ pub fn verify(env: &Env) -> Result<VerifiedInstallation, OrbitError> {
 
 /// Resolve an installation only for a workspace configured for App authentication.
 pub(super) fn installation(
-    env: &Env,
+    env: &EnvSnapshot,
     rejected: Option<&str>,
     deadline: Option<Instant>,
 ) -> Result<Installation, OrbitError> {

@@ -2,7 +2,7 @@
 //! resolved child environment. Only the host port can launch it.
 
 use orbit_common::security::child_env::env_pair;
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use orbit_exec::{
     EnvironmentMode, ExecRequest, NoSandbox, StdinMode, SupervisedOutcome, run_process_supervised,
 };
@@ -47,7 +47,7 @@ impl CommandRequest<'_> {
 
     /// Apply the host's supervision policy independently of the cleared and
     /// explicitly populated child environment.
-    pub fn execute(self, inputs: &Env) -> Result<SupervisedOutcome, OrbitError> {
+    pub fn execute(self, inputs: &EnvSnapshot) -> Result<SupervisedOutcome, OrbitError> {
         run_process_supervised(
             inputs,
             &ExecRequest {

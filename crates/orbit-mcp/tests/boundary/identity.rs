@@ -1,6 +1,6 @@
 //! Session authority stamped by the exported server-identity helper.
 
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_mcp::{McpSessionAuthority, mcp_server_identity};
 use orbit_types::tool::McpCapability;
 use std::collections::BTreeSet;
@@ -13,7 +13,7 @@ fn a_default_server_serves_agent_sessions_only() {
         root.path(),
         None,
         McpSessionAuthority::Agent,
-        &Env::default(),
+        &EnvSnapshot::default(),
     )
     .expect("MCP server identity");
 

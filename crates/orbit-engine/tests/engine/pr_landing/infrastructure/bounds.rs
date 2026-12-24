@@ -641,7 +641,24 @@ fn prerequisite_expiry_stops_next_read_and_preserves_single_shot() {
                         },
                     );
                     if case == "observation" {
-                        let response = orbit_engine::run_private_vcs_operation(&orbit_common::Env::capture(), "ci.prerequisite_evidence",&json!({"workspace_path":fx.repo,"pr":PR_NUMBER,"head_sha":fx.candidate,"head_branch":BRANCH,"base_branch":BASE,"deadline_ms":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64+60000})).unwrap();
+                        let response = orbit_engine::run_private_vcs_operation(
+                            &orbit_common::EnvSnapshot::capture(),
+                            "ci.prerequisite_evidence",
+                            &json!({
+                                "workspace_path": fx.repo,
+                                "pr": PR_NUMBER,
+                                "head_sha": fx.candidate,
+                                "head_branch": BRANCH,
+                                "base_branch": BASE,
+                                "deadline_ms": std::time::SystemTime::now()
+                                    .duration_since(std::time::UNIX_EPOCH)
+                                    .unwrap()
+                                    .as_millis()
+                                    as u64
+                                    + 60000,
+                            }),
+                        )
+                        .unwrap();
                         let evidence =
                             serde_json::from_value(response["evidence"].clone()).unwrap();
                         auto_fix::seed_auto_fix_history(
@@ -891,7 +908,7 @@ fn infrastructure_deadline_refusal_keeps_type_and_unreadable_forge_holds() {
                             )));
                         }
                         orbit_engine::run_private_vcs_operation(
-                            &orbit_common::Env::capture(),
+                            &orbit_common::EnvSnapshot::capture(),
                             operation,
                             &input,
                         )
@@ -1211,7 +1228,7 @@ fn slow_quota_probe_exhausting_budget_prevents_spawn_and_preserves_deadline() {
                             || {
                                 github_quota::with_scoped_guard(store_log, policy, || {
                                     orbit_engine::run_private_vcs_operation(
-                                        &orbit_common::Env::capture(),
+                                        &orbit_common::EnvSnapshot::capture(),
                                         "ci.job_log",
                                         &json!({
                                             "workspace_path": fx.repo,
@@ -1290,7 +1307,7 @@ fn ci_job_log_preserves_timed_out_fallback_job_log() {
     )
     .unwrap();
     fs::set_permissions(&gh, fs::Permissions::from_mode(0o700)).unwrap();
-    let env = orbit_common::Env::from_vars([
+    let env = orbit_common::EnvSnapshot::from_vars([
         ("HOME", home.to_string_lossy().into_owned()),
         ("PATH", format!("{}:/usr/bin:/bin", bin.to_string_lossy())),
         ("GH_TOKEN", "fixture-token".to_string()),
@@ -1394,7 +1411,7 @@ fn app_token_acquisition_and_401_refresh_respect_completion_deadline() {
     )
     .unwrap();
     fs::set_permissions(&gh, fs::Permissions::from_mode(0o700)).unwrap();
-    let app_env = orbit_common::Env::from_vars([
+    let app_env = orbit_common::EnvSnapshot::from_vars([
         (
             "PATH".to_string(),
             format!("{}:/usr/bin:/bin", scratch.path().display()),
@@ -1807,7 +1824,7 @@ fn job_log_retry_after_401_refresh_keeps_per_read_timeout_while_budget_remains()
     )
     .unwrap();
     fs::set_permissions(&gh, fs::Permissions::from_mode(0o700)).unwrap();
-    let app_env = orbit_common::Env::from_vars([
+    let app_env = orbit_common::EnvSnapshot::from_vars([
         (
             "PATH".to_string(),
             format!("{}:/usr/bin:/bin", scratch.path().display()),
@@ -1882,7 +1899,7 @@ fn job_log_retry_after_401_refresh_keeps_per_read_timeout_while_budget_remains()
         }
     });
 
-    let run_log = |app_env: &orbit_common::Env| {
+    let run_log = |app_env: &orbit_common::EnvSnapshot| {
         let read_clock = Arc::clone(&clock);
         orbit_engine::test_support::with_prerequisite_clock(
             move || read_clock.load(Ordering::SeqCst),
@@ -2032,7 +2049,7 @@ fn pr_status_bounded_retry_evicts_rejected_replacement_without_removing_other_cr
         .unwrap();
         fs::set_permissions(&gh, fs::Permissions::from_mode(0o700)).unwrap();
 
-        let app_env = orbit_common::Env::from_vars([
+        let app_env = orbit_common::EnvSnapshot::from_vars([
             (
                 "PATH".to_string(),
                 format!("{}:/usr/bin:/bin", scratch.path().display()),

@@ -1,5 +1,5 @@
 use orbit_cmd::agent_rules::{InjectionAction, InjectionOutcome, inject_agent_rules};
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_common::OrbitError;
 use orbit_core::app::workspace;
 use orbit_types::workspace::WorkspaceCheckoutRole;
@@ -90,7 +90,7 @@ pub(super) fn collect_init_report(
     global_root: &Path,
     global_orbit_dir: Option<&Path>,
     options: InitReportOptions,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<WorkspaceInitReport, OrbitError> {
     let onboarding = onboarding_finalize_guidance(&init_result.root, &init_result.orbit_dir);
     let mut checkout_files = BTreeSet::new();

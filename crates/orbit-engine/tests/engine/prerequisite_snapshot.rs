@@ -150,7 +150,7 @@ esac
                     },
                     || {
                         run_private_vcs_operation(
-                            &orbit_common::Env::capture(),
+                            &orbit_common::EnvSnapshot::capture(),
                             CI_CURRENT_GATES,
                             &input,
                         )

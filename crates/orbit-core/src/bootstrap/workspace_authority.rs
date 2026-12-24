@@ -188,7 +188,7 @@ enum Standing {
 /// writes; runtime composition repeats it before bootstrap and records the
 /// authority.
 pub(crate) fn verify_workspace_layout_authority(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     global_root: &Path,
     shared_root: &Path,
     opener: StoreOpener,
@@ -202,7 +202,7 @@ pub(crate) fn verify_workspace_layout_authority(
 /// record the creator of a never-stamped workspace and list this authority
 /// before the layout is written.
 pub(crate) fn admit_workspace_layout_authority(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     global_root: &Path,
     shared_root: &Path,
     opener: StoreOpener,
@@ -327,7 +327,7 @@ fn record_created_authority(shared_root: &Path, process: &Path) -> Result<(), Or
 /// authority already is a successful no-op; any other record, readable or
 /// not, is never replaced.
 pub fn adopt_workspace_layout_authority(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     global_root: &Path,
     shared_root: &Path,
     claimed: &Path,
@@ -496,7 +496,7 @@ fn layout_authority_standing(process: &Path, shared_root: &Path) -> Result<Stand
 /// admission files, and nobody can be live under a root that has none.
 /// `unfenced` builds the error naming an authority that could not be fenced.
 fn fence_authorities(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     shared_root: &Path,
     process: &Path,
     including_process: bool,

@@ -13,7 +13,10 @@ use std::os::unix::net::UnixListener;
 #[cfg(unix)]
 macro_rules! require_plugin_sandbox {
     ($case:ident) => {
-        if !orbit_exec::macos_sandbox_test_guard(&orbit_common::Env::capture(), stringify!($case)) {
+        if !orbit_exec::macos_sandbox_test_guard(
+            &orbit_common::EnvSnapshot::capture(),
+            stringify!($case),
+        ) {
             return;
         }
     };

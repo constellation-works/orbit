@@ -1,5 +1,5 @@
 use clap::Args;
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_core::app::host::KitLayout;
 use orbit_core::app::host::browser_kit;
 
@@ -10,7 +10,7 @@ use crate::command::{CommandOut, Payload};
 pub struct BrowserKitVerifyArgs {}
 
 impl BrowserKitVerifyArgs {
-    pub(super) fn execute(self, layout: &KitLayout, env: &Env) -> CommandOut {
+    pub(super) fn execute(self, layout: &KitLayout, env: &EnvSnapshot) -> CommandOut {
         let report = browser_kit::verify(layout, env)?;
         let exit_code = i32::from(!report.passed);
         Ok(Payload::detail(to_json(&report)?, verify_text(&report))

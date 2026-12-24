@@ -161,7 +161,9 @@ impl_test_host! {
     impl RuntimeHostRunSettings for ClaimedRetry<'_> {
         fn run_settings(&self) -> std::sync::Arc<orbit_engine::RunSettings> {
             std::sync::Arc::new(orbit_engine::RunSettings {
-                execution: orbit_engine::ExecutionSettings::resolve(&orbit_common::Env::capture()),
+                execution: orbit_engine::ExecutionSettings::resolve(
+                    &orbit_common::EnvSnapshot::capture(),
+                ),
                 repo_root: Some(self.inner.repo.to_string_lossy().into_owned()),
                 data_root: self.data_root.clone(),
                 pr_config: RuntimeHostRunSettings::run_settings(self.inner).pr_config.clone(),
@@ -331,9 +333,12 @@ fn first_dependency_failure_repairs_without_owner_rerun() {
         "ci_rerun::first_dependency_failure_repairs_without_owner_rerun",
         |sandbox| {
             let (fx, host, request) = fixture(sandbox);
-            let plan =
-                run_private_vcs_operation(&orbit_common::Env::capture(), "ci.rerun_plan", &request)
-                    .unwrap();
+            let plan = run_private_vcs_operation(
+                &orbit_common::EnvSnapshot::capture(),
+                "ci.rerun_plan",
+                &request,
+            )
+            .unwrap();
             assert_eq!(plan["plan"]["failed_jobs"].as_array().unwrap().len(), 2);
             let mut input = fx.complete_ungated_input();
             input["auto_fix"] = json!(true);
@@ -503,7 +508,7 @@ fn assert_dependency_adapter_refusals(test: &str, cases: &[&str]) {
                     bounded::bounded_logs(&fx, raw);
                     assert!(
                         run_private_vcs_operation(
-                            &orbit_common::Env::capture(),
+                            &orbit_common::EnvSnapshot::capture(),
                             "ci.rerun_plan",
                             &request
                         )
@@ -574,7 +579,7 @@ fn reserved_owner_retry_never_resends_an_unknown_reply() {
 
 fn claimed<'a>(fx: &Fixture, host: &'a DeliveryHost) -> ClaimedRetry<'a> {
     let mut candidate = orbit_engine::observe_candidate(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         orbit_engine::CandidateCheckout {
             workspace_path: &fx.repo,
             source: Some(BRANCH),

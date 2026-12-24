@@ -46,7 +46,7 @@ fn configure_pipeline_worker_stdio_rejects_symlinked_log_directory() {
         &mut command,
         &logs_dir,
         "jrun-child",
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
     );
 
     let error = match result {
@@ -92,7 +92,7 @@ fn configure_pipeline_worker_stdio_binds_missing_suffix_to_validated_authority()
         &mut command,
         &logs_dir,
         "jrun-child",
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
     ) {
         Ok(_) => panic!("replaced authority must fail closed"),
         Err(error) => error,
@@ -133,7 +133,7 @@ fn configure_pipeline_worker_stdio_rejects_final_file_symlink_without_effects() 
             &mut command,
             &logs_dir,
             "jrun-child",
-            &orbit_common::Env::capture()
+            &orbit_common::EnvSnapshot::capture()
         )
         .is_err(),
         "a final-file symlink must fail closed"
@@ -168,7 +168,7 @@ fn configure_pipeline_worker_stdio_rejects_traversal_in_log_directory() {
         &mut command,
         &logs_dir,
         "jrun-child",
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
     ) {
         Ok(_) => panic!("traversal components must fail closed"),
         Err(error) => error,

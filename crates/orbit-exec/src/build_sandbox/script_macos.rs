@@ -54,7 +54,7 @@ pub const SCRIPT_MACOS_PROFILE_GAPS: &str = "no memory or task limits (only RLIM
 /// the Linux profile refuses (a root or input overlapping protected state)
 /// plus any network.
 pub fn compile_macos_script_profile(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     spec: &ScriptSandboxSpec<'_>,
 ) -> Result<String, OrbitError> {
     if spec.network != ScriptSandboxNetwork::None {
@@ -174,7 +174,7 @@ pub(super) fn probe() -> Result<&'static str, String> {
 /// `sandbox-exec` reads it).
 #[cfg(target_os = "macos")]
 pub(super) fn script_sandbox_command(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     request: &super::script::ScriptSandboxRequest<'_>,
 ) -> Result<std::process::Command, OrbitError> {
     let spec = &request.sandbox;

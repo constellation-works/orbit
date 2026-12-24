@@ -19,7 +19,7 @@ pub use run::{record_failed_pass_start, run_sweep, run_sweep_pass, run_sweep_pas
 /// sets the instant or the probe it needs.
 pub struct SweepContext<'a> {
     /// Entry snapshot for the scheduler store and clock child defaults.
-    pub env: &'a orbit_common::Env,
+    pub env: &'a orbit_common::EnvSnapshot,
     /// The global root. The sweep lock and the host's scheduler state live
     /// under it.
     pub global_root: &'a Path,
@@ -35,7 +35,7 @@ impl<'a> SweepContext<'a> {
     /// The default context: this host's shutdown probe and the wall clock.
     #[must_use]
     pub fn production(
-        env: &'a orbit_common::Env,
+        env: &'a orbit_common::EnvSnapshot,
         global_root: &'a Path,
         workspace_provider: &'a dyn RoutineWorkspaceProvider,
     ) -> Self {

@@ -214,7 +214,9 @@ impl_test_host! {
     impl RuntimeHostRunSettings for CommitTestHost {
         fn run_settings(&self) -> std::sync::Arc<orbit_engine::RunSettings> {
             std::sync::Arc::new(orbit_engine::RunSettings {
-                execution: orbit_engine::ExecutionSettings::resolve(&orbit_common::Env::capture()),
+                execution: orbit_engine::ExecutionSettings::resolve(
+                    &orbit_common::EnvSnapshot::capture(),
+                ),
                 repo_root: Some(self.repo_root.to_string_lossy().to_string()),
                 data_root: self.data_root.clone(),
                 pr_config: self.pr_config.clone(),

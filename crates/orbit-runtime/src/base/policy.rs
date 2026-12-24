@@ -145,7 +145,10 @@ pub fn is_resident_act_route_operation(tool: &str) -> bool {
 
 /// Route a cross-workspace write through the resident's home broker so it
 /// can authenticate the cycle and verify coverage before opening the target.
-pub fn route_resident_workspace_write_to_broker(env: &orbit_common::Env, tool: &str) -> bool {
+pub fn route_resident_workspace_write_to_broker(
+    env: &orbit_common::EnvSnapshot,
+    tool: &str,
+) -> bool {
     (resident_workspace_write_right(tool).is_some() || is_resident_act_route_operation(tool))
         && env.orbit_plugin_broker().is_some()
         && crate::base::managed_env::managed_run_context_run_id_from_env(env).is_some()
@@ -167,7 +170,7 @@ pub fn route_resident_workspace_write_to_broker(env: &orbit_common::Env, tool: &
 /// asserts nothing does not reach a handler that calls this, because the
 /// governed floor on that handler's tool refused it first.
 pub fn resolved_caller_capabilities(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     session: &ToolSessionContext,
 ) -> BTreeSet<McpCapability> {
     CallerCapabilities::resolve(&CallerEnvelope::from_process_env(env, session))

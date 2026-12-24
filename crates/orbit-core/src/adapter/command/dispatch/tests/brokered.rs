@@ -96,7 +96,7 @@ impl FamilyDispatch for Run {
         input: Value,
     ) -> Result<ToolDispatchOutcome, OrbitError> {
         let (tool, input) = orbit_types::tool::tool_family_call(operation, input);
-        let env = orbit_common::Env::capture();
+        let env = orbit_common::EnvSnapshot::capture();
         execute_tool_command_dispatch_with_session_context_and_env(
             self,
             &env,
@@ -642,7 +642,7 @@ fn a_brokered_rotation_is_stored_by_compare_and_swap_and_never_returned() {
         return;
     }
     if !orbit_exec::macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         "a_brokered_rotation_is_stored_by_compare_and_swap_and_never_returned",
     ) {
         return;
@@ -1102,7 +1102,7 @@ fn a_sandboxed_resident_landing_and_completion_are_decided_on_the_host() {
         .expect_err("no pull request to land")
         .to_string();
     assert!(error.contains("task_landing_refused"), "{error}");
-    let env = orbit_common::Env::capture();
+    let env = orbit_common::EnvSnapshot::capture();
     let completed = execute_tool_command_dispatch_with_session_context_and_env(
         &runtime,
         &env,

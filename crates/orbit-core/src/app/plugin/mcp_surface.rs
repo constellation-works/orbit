@@ -284,13 +284,13 @@ fn ensure_cached_host<'a>(
 pub(crate) fn global_only_config(
     global_root: &Path,
 ) -> Result<orbit_config::ResolvedConfig, OrbitError> {
-    global_only_config_with_env(&orbit_common::Env::capture(), global_root)
+    global_only_config_with_env(&orbit_common::EnvSnapshot::capture(), global_root)
 }
 
 /// Same as [`global_only_config`], using the caller-supplied environment
 /// snapshot rather than recapturing the ambient process environment.
 pub(crate) fn global_only_config_with_env(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     global_root: &Path,
 ) -> Result<orbit_config::ResolvedConfig, OrbitError> {
     orbit_config::ResolvedConfig::load(env, &orbit_config::ConfigRoots::global_only(global_root))

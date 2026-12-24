@@ -62,7 +62,7 @@ impl From<orbit_tools::plugin::HostRouteEntryPoint> for ToolEntryPoint {
 /// Resolve the activity grants relevant to recovery hints using the same
 /// trusted-envelope rule as dispatch. Unmanaged MCP sessions ignore process policy.
 pub fn tool_suggestion_context(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     entry_point: ToolEntryPoint,
     session_context: ToolSessionContext,
 ) -> ToolContext {

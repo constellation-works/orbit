@@ -279,7 +279,7 @@ fn a_drain_defers_an_admission_pass_held_out_by_a_sqlite_writer() {
         seed(&runtime, Seed::default());
         let drain = running_run(&runtime, "workspace_auto_pipeline", json!({}));
         let database = orbit_config::resolved_audit_db_path(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &orbit_config::ConfigRoots::new(
                 root.path().join("home/.orbit"),
                 root.path().join("repo/.orbit"),

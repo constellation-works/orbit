@@ -379,7 +379,7 @@ fn a_plugin_call_whose_backend_never_answered_stays_unsettled() {
         return;
     }
     if !orbit_exec::macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         "a_plugin_call_whose_backend_never_answered_stays_unsettled",
     ) {
         return;

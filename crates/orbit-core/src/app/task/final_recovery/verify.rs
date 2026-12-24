@@ -12,7 +12,7 @@ const REMOTE_REF_REFRESH_OUTPUT_LIMIT: usize = 16 * 1024;
 /// full SHA. The decision parser already admitted `commit` as hexadecimal, so
 /// neither value can be read as a Git option.
 pub(super) fn verify_on_base(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     repo_root: &Path,
     base_ref: &str,
     commit: &str,
@@ -93,7 +93,7 @@ pub(super) fn verify_on_base(
 /// remote-tracking ref directly. Revision expressions are deliberately not
 /// treated as fetch targets.
 fn remote_tracking_target(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     repo_root: &Path,
     base_ref: &str,
 ) -> Result<Option<(String, String)>, String> {
@@ -155,7 +155,7 @@ fn is_fetchable_remote_branch(branch: &str) -> bool {
 /// Refresh just one remote-tracking branch while holding Orbit's shared fetch
 /// lock. The process runner bounds both the wait and captured output.
 fn refresh_remote_tracking_ref(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     repo_root: &Path,
     remote: &str,
     branch: &str,

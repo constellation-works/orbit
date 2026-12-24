@@ -12,7 +12,7 @@ use orbit_common::env_vars::ORBIT_RELEASE_PUBLIC_KEY_FILE as PUBLIC_KEY_FILE_ENV
 use orbit_common::env_vars::ORBIT_RELEASE_TRUSTED_KEYS_FILE as TRUSTED_KEYS_FILE_ENV;
 use orbit_common::env_vars::ORBIT_RELEASE_TRUSTED_KEYS_FILE_ACKNOWLEDGE_TRUST_CHANGE;
 use orbit_common::security::release::{TRUSTED_RELEASE_KEYS, TrustedReleaseKey};
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use std::ffi::OsStr;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -30,7 +30,9 @@ const MAX_PEM_BYTES: u64 = 64 * 1024;
 /// trust set for the rest of the process. An override is leaked once per
 /// process; `orbit update` loads it a single time.
 /// Resolve release trust from the captured environment.
-pub fn trusted_keys_from_env(env: &Env) -> Result<&'static [TrustedReleaseKey], OrbitError> {
+pub fn trusted_keys_from_env(
+    env: &EnvSnapshot,
+) -> Result<&'static [TrustedReleaseKey], OrbitError> {
     let public_override = env
         .orbit_release_public_key_file()
         .is_some_and(|value| !value.is_empty());

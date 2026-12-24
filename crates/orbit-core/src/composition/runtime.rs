@@ -5,7 +5,7 @@ use orbit_common::fs::generation::{
     Access, GenerationGuard, ParticipantRequest, ParticipantRole, process_handover,
     process_participation,
 };
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use orbit_config::{ConfigRoots, ResolvedConfig};
 use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
 use orbit_store::migrate::{compiled_compatibility, layout};
@@ -63,14 +63,14 @@ pub(super) enum LayoutScope {
     Host,
 }
 
-pub fn initialize(env: &Env) -> Result<Run, OrbitError> {
+pub fn initialize(env: &EnvSnapshot) -> Result<Run, OrbitError> {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let roots = resolve_roots_for_cwd(env, &cwd, None)?;
     initialize_from_resolved_roots(env, roots, None)
 }
 
 pub fn initialize_from_resolved_roots(
-    env: &Env,
+    env: &EnvSnapshot,
     roots: OrbitRuntimeRoots,
     binding: Option<WorkspaceRuntimeBinding>,
 ) -> Result<Run, OrbitError> {
@@ -80,7 +80,7 @@ pub fn initialize_from_resolved_roots(
 /// Whether another process owns the stores under `global_root`: the host of
 /// the agent's run this process runs inside, or the host that spawned the
 /// confined plugin backend it descends from ([`StoreHost`]).
-pub(crate) fn host_owns_stores(env: &Env, global_root: &Path) -> bool {
+pub(crate) fn host_owns_stores(env: &EnvSnapshot, global_root: &Path) -> bool {
     StoreHost::of(env, global_root).is_some()
 }
 
@@ -91,7 +91,7 @@ pub(crate) fn host_owns_stores(env: &Env, global_root: &Path) -> bool {
 /// Command surfaces call this before their own incidental writes; runtime
 /// composition repeats it before bootstrap and records the authority.
 pub fn verify_workspace_layout_authority(
-    env: &Env,
+    env: &EnvSnapshot,
     global_root: &Path,
     shared_root: &Path,
 ) -> Result<(), OrbitError> {
@@ -104,7 +104,7 @@ pub fn verify_workspace_layout_authority(
 }
 
 /// Initialize defaults before a write-capable command.
-pub(super) fn bootstrap(env: &Env, roots: &OrbitRuntimeRoots) -> Result<(), OrbitError> {
+pub(super) fn bootstrap(env: &EnvSnapshot, roots: &OrbitRuntimeRoots) -> Result<(), OrbitError> {
     validate_roots(&[&roots.global_root, &roots.shared_root, &roots.local_root])?;
     // Another process owns these roots, beside a run's broker or below a
     // confined plugin backend: nothing here initializes or migrates them,
@@ -125,7 +125,7 @@ pub(super) fn bootstrap(env: &Env, roots: &OrbitRuntimeRoots) -> Result<(), Orbi
 }
 
 pub fn resolve_roots_for_cwd(
-    env: &Env,
+    env: &EnvSnapshot,
     cwd: &Path,
     root_override: Option<&Path>,
 ) -> Result<OrbitRuntimeRoots, OrbitError> {
@@ -137,7 +137,7 @@ pub fn resolve_roots_for_cwd(
 }
 
 pub fn resolve_roots_for_cwd_with_hint(
-    env: &Env,
+    env: &EnvSnapshot,
     cwd: &Path,
     root_override: Option<&Path>,
     hint: Option<&WorkspaceRootHint>,
@@ -150,7 +150,7 @@ pub fn resolve_roots_for_cwd_with_hint(
 }
 
 pub fn resolve_bootstrap_roots_for_cwd_with_hint(
-    env: &Env,
+    env: &EnvSnapshot,
     cwd: &Path,
     root_override: Option<&Path>,
     hint: Option<&WorkspaceRootHint>,
@@ -163,7 +163,7 @@ pub fn resolve_bootstrap_roots_for_cwd_with_hint(
 }
 
 pub fn from_resolved_roots(
-    env: &Env,
+    env: &EnvSnapshot,
     global_root: &Path,
     shared_root: &Path,
     local_root: &Path,
@@ -180,7 +180,7 @@ pub fn from_resolved_roots(
 /// handover capability this process already joined with (a plain command
 /// otherwise). See [`pin_executable_generation_as`].
 pub fn pin_executable_generation(
-    env: &Env,
+    env: &EnvSnapshot,
     root: &Path,
     read_only: bool,
 ) -> Result<GenerationGuard, OrbitError> {
@@ -199,7 +199,7 @@ pub fn pin_executable_generation(
 /// candidate is renamed over its executable, if it can; an updater admitting
 /// that candidate then admits beside it.
 pub fn pin_executable_generation_as(
-    env: &Env,
+    env: &EnvSnapshot,
     root: &Path,
     read_only: bool,
     role: ParticipantRole,
@@ -225,7 +225,7 @@ pub fn pin_executable_generation_as(
 }
 
 pub(super) fn prepare(
-    env: &Env,
+    env: &EnvSnapshot,
     roots: &OrbitRuntimeRoots,
     binding: Option<WorkspaceRuntimeBinding>,
     access: StateAccess,
@@ -307,7 +307,7 @@ pub(super) fn prepare(
 }
 
 pub(super) fn runtime_config_loader(
-    env: Env,
+    env: EnvSnapshot,
     global_root: &Path,
     shared_root: &Path,
 ) -> RuntimeConfigLoader {
@@ -453,7 +453,7 @@ pub(super) fn apply_id_start(global_root: &Path, start: Option<u32>) -> Result<(
 }
 
 pub(super) fn prepare_resolved_config(
-    env: &Env,
+    env: &EnvSnapshot,
     global_root: &Path,
     workspace_root: &Path,
 ) -> Result<ResolvedConfig, OrbitError> {
@@ -485,7 +485,7 @@ pub(super) fn prepare_resolved_config(
 }
 
 fn roots_from_resolved(
-    env: &Env,
+    env: &EnvSnapshot,
     resolved: ResolvedOrbitRoots,
     pin_global_to_shared: bool,
 ) -> Result<OrbitRuntimeRoots, OrbitError> {
@@ -501,7 +501,7 @@ fn roots_from_resolved(
     })
 }
 
-fn has_explicit_root_override(root_override: Option<&Path>, env: &Env) -> bool {
+fn has_explicit_root_override(root_override: Option<&Path>, env: &EnvSnapshot) -> bool {
     if root_override.is_some() {
         return true;
     }

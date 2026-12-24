@@ -1,5 +1,5 @@
 use clap::{Command, CommandFactory, FromArgMatches};
-use orbit_common::{Env, env_vars};
+use orbit_common::{EnvSnapshot, env_vars};
 use std::ffi::OsStr;
 
 use super::host_ssh::host_ssh_command;
@@ -46,7 +46,7 @@ fn repair_crew_flag_suggestion(mut err: clap::error::Error) -> clap::error::Erro
 /// Where an explicitly chosen Orbit root came from, if it was chosen at all.
 pub(super) fn explicit_root_source(
     root_override: Option<&std::path::Path>,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Option<&'static str> {
     if root_override.is_some() {
         return Some("--root");
@@ -85,7 +85,7 @@ fn plugin_root_override() -> Option<std::path::PathBuf> {
 /// does not use. Any failure below that is this host's plugin problem, not
 /// this command's: the built-in CLI must stay usable, so it is logged and
 /// the groups are simply absent (§4.9).
-fn plugin_cli_groups(env: &Env) -> Vec<orbit_core::app::plugin::PluginCliGroup> {
+fn plugin_cli_groups(env: &EnvSnapshot) -> Vec<orbit_core::app::plugin::PluginCliGroup> {
     let Ok(root) = generation_root(env, plugin_root_override().as_deref()) else {
         return Vec::new();
     };
@@ -115,7 +115,7 @@ fn plugin_cli_groups(env: &Env) -> Vec<orbit_core::app::plugin::PluginCliGroup> 
 /// the binary prints rather than the bare derive.
 pub(super) fn cli_command(
     groups: &[orbit_core::app::plugin::PluginCliGroup],
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Command {
     // Grouped rows share one description column per template derived from the
     // longest name, wrapping to the sink width on a terminal [ORB-19912].
@@ -200,7 +200,7 @@ pub(crate) fn builtin_cli_command() -> Command {
 }
 
 /// Report a clap parse failure in the invocation's output mode and exit.
-fn exit_parse_error(err: clap::error::Error, args: &[std::ffi::OsString], env: &Env) -> ! {
+fn exit_parse_error(err: clap::error::Error, args: &[std::ffi::OsString], env: &EnvSnapshot) -> ! {
     let (requested, legacy) = usage_error::pre_parse_format(args);
     let err = usage_error::suggest_help_flag(repair_crew_flag_suggestion(err));
     let err = if usage_error::is_unknown_host_flag(&err) {
@@ -213,7 +213,7 @@ fn exit_parse_error(err: clap::error::Error, args: &[std::ffi::OsString], env: &
 
 /// Parse argv into the derived CLI, the two inputs to mode resolution, and
 /// whether `--header` asked for a plain-form header row.
-pub(super) fn parse_cli(env: &Env) -> (command::Cli, Option<FormatArg>, bool, bool) {
+pub(super) fn parse_cli(env: &EnvSnapshot) -> (command::Cli, Option<FormatArg>, bool, bool) {
     let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
     // Try the built-in tree first: a successful parse cannot be a plugin
     // group, so it pays no plugin discovery. A plugin namespace equal to a

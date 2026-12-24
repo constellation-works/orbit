@@ -122,7 +122,7 @@ impl TaskPrForge for FakeForge {
         }
         if state.gh_blocker_reads.contains(&number) {
             drop(state);
-            return GhTaskPrForge::new(&orbit_common::Env::capture())
+            return GhTaskPrForge::new(&orbit_common::EnvSnapshot::capture())
                 .pull_request_blockers(_repo_root, number);
         }
         Ok(state.blockers.get(&number).cloned())

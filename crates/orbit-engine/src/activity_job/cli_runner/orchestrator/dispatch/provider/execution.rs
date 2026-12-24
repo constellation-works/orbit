@@ -93,7 +93,7 @@ impl PreparedProviderArgv {
 /// applies runtime arg fixups, computes the redacted audit argv, and records
 /// the stdin prompt blob.
 fn stage_provider_argv(
-    process_env: &orbit_common::Env,
+    process_env: &orbit_common::EnvSnapshot,
     ctx: &ProviderArgvContext<'_>,
     prompt_file_flag: Option<&'static str>,
     invocation_args: &[String],
@@ -165,7 +165,7 @@ fn stage_provider_argv(
 }
 
 pub(in crate::activity_job::cli_runner::orchestrator::dispatch) fn dispatch_prepared_provider(
-    process_env: &orbit_common::Env,
+    process_env: &orbit_common::EnvSnapshot,
     context: CliDispatchContext<'_>,
     prepared: dispatch_preparation::PreparedCliDispatch<'_>,
 ) -> Result<DispatchOutcome, DispatchError> {

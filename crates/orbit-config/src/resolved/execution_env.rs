@@ -81,7 +81,7 @@ impl OwnerJobOrigin {
 /// `[execution.env]`.
 #[derive(Clone)]
 pub struct ExecutionEnvPolicy {
-    env: orbit_common::Env,
+    env: orbit_common::EnvSnapshot,
     /// Whether a child inherits the parent environment wholesale.
     ///
     /// `ConfigSnapshot::execution_env_inherit` is a derived invariant pinned to
@@ -108,7 +108,7 @@ pub struct ExecutionEnvPolicy {
 
 impl ExecutionEnvPolicy {
     /// The default allowlist applied to the supplied parent environment.
-    pub fn new(env: &orbit_common::Env) -> Self {
+    pub fn new(env: &orbit_common::EnvSnapshot) -> Self {
         Self {
             env: env.clone(),
             inherit: false,
@@ -121,7 +121,10 @@ impl ExecutionEnvPolicy {
 }
 
 impl ExecutionEnvPolicy {
-    pub(super) fn from_snapshot(env: &orbit_common::Env, snapshot: &ConfigSnapshot) -> Self {
+    pub(super) fn from_snapshot(
+        env: &orbit_common::EnvSnapshot,
+        snapshot: &ConfigSnapshot,
+    ) -> Self {
         Self {
             env: env.clone(),
             inherit: snapshot.execution_env_inherit,
@@ -167,38 +170,9 @@ impl ExecutionEnvPolicy {
         Ok(self.with_defaults(&defaults))
     }
 
-    /// The parent process snapshot before runtime-supplied child defaults.
-    #[cfg(test)]
-    pub(super) fn process_env(&self) -> &orbit_common::Env {
-        &self.env
-    }
-
-    /// Whether the full process environment is inherited rather than
-    /// allow-listed.
-    pub fn inherit(&self) -> bool {
-        self.inherit
-    }
-
-    /// The `execution.env.pass` names the operator admits.
-    pub fn pass_names(&self) -> &[String] {
-        &self.pass
-    }
-
-    /// Every name a runtime default may supply: the `pass` names and the
-    /// crews' `env` sources.
-    pub fn default_names(&self) -> Vec<String> {
-        let mut names = self.pass.clone();
-        for source in &self.crew_sources {
-            if !names.contains(source) {
-                names.push(source.clone());
-            }
-        }
-        names
-    }
-
     /// Use the environment captured by the composition root.
     #[must_use]
-    pub fn with_parent_env(mut self, env: &orbit_common::Env) -> Self {
+    pub fn with_parent_env(mut self, env: &orbit_common::EnvSnapshot) -> Self {
         self.env = env.clone();
         self.parent = Arc::new(parent_vars(env));
         self
@@ -224,6 +198,35 @@ impl ExecutionEnvPolicy {
         orbit_common::security::redaction::register_child_secrets(&parent);
         self.parent = Arc::new(parent);
         self
+    }
+
+    /// The parent process snapshot before runtime-supplied child defaults.
+    #[cfg(test)]
+    pub(super) fn process_env(&self) -> &orbit_common::EnvSnapshot {
+        &self.env
+    }
+
+    /// Whether the full process environment is inherited rather than
+    /// allow-listed.
+    pub fn inherit(&self) -> bool {
+        self.inherit
+    }
+
+    /// The `execution.env.pass` names the operator admits.
+    pub fn pass_names(&self) -> &[String] {
+        &self.pass
+    }
+
+    /// Every name a runtime default may supply: the `pass` names and the
+    /// crews' `env` sources.
+    pub fn default_names(&self) -> Vec<String> {
+        let mut names = self.pass.clone();
+        for source in &self.crew_sources {
+            if !names.contains(source) {
+                names.push(source.clone());
+            }
+        }
+        names
     }
 
     /// `execution.env.pass` names the child environment actually receives.
@@ -375,7 +378,7 @@ impl std::fmt::Debug for ExecutionEnvPolicy {
     }
 }
 
-fn parent_vars(env: &orbit_common::Env) -> Vec<(String, String)> {
+fn parent_vars(env: &orbit_common::EnvSnapshot) -> Vec<(String, String)> {
     env.utf8_vars()
         .map(|(name, value)| (name.to_owned(), value.to_owned()))
         .collect()

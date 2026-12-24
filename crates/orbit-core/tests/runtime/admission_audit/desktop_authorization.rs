@@ -109,7 +109,7 @@ fn desktop_status_receipt_does_not_grant_authority() {
     };
     let mismatched = orbit_core::runtime::with_automation_machine_identity(
         orbit_core::composition::Opening::bound(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &roots,
             binding,
             None,

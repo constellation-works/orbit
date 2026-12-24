@@ -23,7 +23,8 @@ fn local_graphql_pr_list_refusal_reaches_owner_recovery() {
                 let now = u64::try_from(Utc::now().timestamp()).unwrap();
                 let reset = now + 300;
                 let store = GithubQuotaStore::new(fx.forge.join("graphql-quota"));
-                let account = github_quota::inherited_account_key(&orbit_common::Env::capture());
+                let account =
+                    github_quota::inherited_account_key(&orbit_common::EnvSnapshot::capture());
                 store.record_throttle(
                     &GithubQuotaPolicy::default(),
                     &account,
@@ -237,7 +238,8 @@ fn merge_spends_the_delivery_reserve_that_polling_reads_may_not() {
             let result = complete_at(&host, &fx.complete_input(), now, store.clone()).unwrap();
             assert_eq!(result["merge"]["merged"], true, "{result}");
             assert_eq!(fx.merge_requests(), squash(&fx.candidate));
-            let account = github_quota::inherited_account_key(&orbit_common::Env::capture());
+            let account =
+                github_quota::inherited_account_key(&orbit_common::EnvSnapshot::capture());
             let core = store
                 .status(&GithubQuotaPolicy::default(), &account, now)
                 .resources
@@ -286,7 +288,8 @@ fn accepted_merge_is_confirmed_at_the_delivery_reserve_through_the_rest_rollup()
                     "the confirmation took the REST rollup fallback"
                 );
                 assert_eq!(host.status(TASK_ID), TaskStatus::Done);
-                let account = github_quota::inherited_account_key(&orbit_common::Env::capture());
+                let account =
+                    github_quota::inherited_account_key(&orbit_common::EnvSnapshot::capture());
                 let core = store
                     .status(&GithubQuotaPolicy::default(), &account, now)
                     .resources
@@ -309,7 +312,7 @@ fn policy_reads(fx: &Fixture) -> usize {
 }
 
 fn core_status(store: &GithubQuotaStore, now: u64) -> GithubResourceStatus {
-    let account = github_quota::inherited_account_key(&orbit_common::Env::capture());
+    let account = github_quota::inherited_account_key(&orbit_common::EnvSnapshot::capture());
     store
         .status(&GithubQuotaPolicy::default(), &account, now)
         .resources
@@ -610,7 +613,7 @@ fn refuse_next_merge(
     // An independent request exhausts the same credential's quota after the
     // status/check/capability reads. Only then can the guard refuse this call.
     *locked(&host.before_merge) = Some(Box::new(move || {
-        let account = github_quota::inherited_account_key(&orbit_common::Env::capture());
+        let account = github_quota::inherited_account_key(&orbit_common::EnvSnapshot::capture());
         store.record_throttle(
             &GithubQuotaPolicy::default(),
             &account,

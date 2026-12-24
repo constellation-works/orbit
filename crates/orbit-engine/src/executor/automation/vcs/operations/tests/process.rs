@@ -8,6 +8,7 @@ use orbit_exec::{EnvironmentMode, ExecRequest, StdinMode};
 use orbit_tools::github_quota::{self, FixtureGh, GithubQuotaPolicy, GithubQuotaStore};
 use tempfile::TempDir;
 
+use crate::executor::automation::vcs::git::gh_environment;
 use crate::executor::automation::vcs::operations::process::execute_with_transient_retry;
 
 const CHECK_RUNS: [&str; 2] = ["api", "repos/o/r/commits/abc/check-runs"];
@@ -34,12 +35,12 @@ fn held_core_refuses_a_delivery_read_before_gh_runs() {
         timeout_ms: None,
         stdin_mode: StdinMode::Null,
         environment_mode: EnvironmentMode::ClearAndSet(
-            crate::executor::automation::vcs::git::gh_environment(&orbit_common::Env::capture())
-                .unwrap(),
+            gh_environment(&orbit_common::EnvSnapshot::capture()).unwrap(),
         ),
         debug: false,
     };
-    let account = github_quota::request_account_key(&orbit_common::Env::capture(), &request);
+    let account =
+        github_quota::request_account_key(&orbit_common::EnvSnapshot::capture(), &request);
     let store = GithubQuotaStore::new(records.path().to_path_buf());
     let policy = GithubQuotaPolicy::default();
     let now = std::time::SystemTime::now()
@@ -61,7 +62,7 @@ fn held_core_refuses_a_delivery_read_before_gh_runs() {
 
     let error = github_quota::with_scoped_guard(store, policy, || {
         execute_with_transient_retry(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &gh.program(),
             &args(),
             None,
@@ -87,7 +88,7 @@ fn rate_limited_private_vcs_read_carries_the_typed_throttle() {
     let scratch = TempDir::new().unwrap();
     let gh = FixtureGh::create(scratch.path(), true).unwrap();
     let error = execute_with_transient_retry(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &gh.program(),
         &args(),
         None,
@@ -107,7 +108,7 @@ fn rate_limited_private_vcs_read_carries_the_typed_throttle() {
 fn delivery_gh_children_get_only_the_gh_environment() {
     let scratch = TempDir::new().unwrap();
     let gh = FixtureGh::create(scratch.path(), false).unwrap();
-    let env = orbit_common::Env::from_vars([
+    let env = orbit_common::EnvSnapshot::from_vars([
         ("PATH".to_string(), "/usr/bin:/bin".to_string()),
         ("HOME".to_string(), scratch.path().display().to_string()),
         ("GH_TOKEN".to_string(), "operator-token".to_string()),

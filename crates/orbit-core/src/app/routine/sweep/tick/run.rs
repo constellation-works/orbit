@@ -31,7 +31,7 @@ use crate::unit::store_opener::StoreOpener;
 /// workspace provider, using the production context.
 pub fn run_sweep(
     opener: StoreOpener,
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     options: SweepOptions,
     local_machine: RoutineMachineIdentity,
     workspace_provider: &dyn RoutineWorkspaceProvider,

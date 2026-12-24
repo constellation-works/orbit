@@ -58,7 +58,7 @@ pub struct PluginBuildRun<'a> {
 /// under the build profile, and keep the log. Refuses before creating
 /// anything when this host cannot apply the profile.
 pub fn run_plugin_build(
-    process_env: &orbit_common::Env,
+    process_env: &orbit_common::EnvSnapshot,
     run: &PluginBuildRun<'_>,
 ) -> Result<PluginBuildResult, OrbitError> {
     let plan = run.plan;

@@ -597,7 +597,9 @@ impl_test_host! {
     impl RuntimeHostRunSettings for Host {
         fn run_settings(&self) -> std::sync::Arc<orbit_engine::RunSettings> {
             std::sync::Arc::new(orbit_engine::RunSettings {
-                execution: orbit_engine::ExecutionSettings::resolve(&orbit_common::Env::capture()),
+                execution: orbit_engine::ExecutionSettings::resolve(
+                    &orbit_common::EnvSnapshot::capture(),
+                ),
                 repo_root: Some(self.repo.to_string_lossy().into_owned()),
                 pr_config: PrConfig {
                     close_superseded: self.close_superseded,

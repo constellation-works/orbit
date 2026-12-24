@@ -9,7 +9,7 @@ fn delivery_templates_refuse_unknown_placeholders_and_missing_markers_at_load() 
     let roots = ConfigRoots::new(global.path(), workspace.path());
     let load_workspace = |body: &str| {
         fs::write(workspace.path().join("config.toml"), body).expect("write workspace config");
-        ResolvedConfig::load(&orbit_common::Env::capture(), &roots)
+        ResolvedConfig::load(&orbit_common::EnvSnapshot::capture(), &roots)
             .map_err(|error| error.to_string())
     };
 
@@ -78,7 +78,7 @@ fn non_reviewable_paths_default_empty_and_refuse_an_invalid_glob() {
     let roots = ConfigRoots::new(global.path(), workspace.path());
     let load_workspace = |body: &str| {
         fs::write(workspace.path().join("config.toml"), body).expect("write workspace config");
-        ResolvedConfig::load(&orbit_common::Env::capture(), &roots)
+        ResolvedConfig::load(&orbit_common::EnvSnapshot::capture(), &roots)
             .map_err(|error| error.to_string())
     };
 
@@ -119,7 +119,7 @@ fn pr_required_fields_defaults_empty_normalizes_and_refuses_invalid_entries() {
     let roots = ConfigRoots::new(global.path(), workspace.path());
     let load_workspace = |body: &str| {
         fs::write(workspace.path().join("config.toml"), body).expect("write workspace config");
-        ResolvedConfig::load(&orbit_common::Env::capture(), &roots)
+        ResolvedConfig::load(&orbit_common::EnvSnapshot::capture(), &roots)
             .map_err(|error| error.to_string())
     };
 
@@ -154,7 +154,7 @@ fn commit_role_emails_cover_unset_partial_all_four_shared_layering_and_invalid_v
     let global = tempfile::tempdir().expect("global tempdir");
     let workspace = tempfile::tempdir().expect("workspace tempdir");
     let roots = ConfigRoots::new(global.path(), workspace.path());
-    let env = orbit_common::Env::capture();
+    let env = orbit_common::EnvSnapshot::capture();
     let load_workspace = |body: &str| {
         fs::write(workspace.path().join("config.toml"), body).expect("write workspace config");
         ResolvedConfig::load(&env, &roots)

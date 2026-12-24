@@ -53,7 +53,7 @@ pub(crate) fn exit(
     error: clap::Error,
     requested: Option<FormatArg>,
     legacy_json: bool,
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
 ) -> ! {
     if error.use_stderr() && error.kind() != ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand {
         let sink = OutputSink::from_process(env, requested, legacy_json);

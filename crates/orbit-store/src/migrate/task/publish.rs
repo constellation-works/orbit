@@ -140,14 +140,17 @@ struct ValidatedRequest {
 
 /// Orbit-owned private clone plus object cache for one publication lineage.
 struct PublicationCache<'a> {
-    process_env: &'a orbit_common::Env,
+    process_env: &'a orbit_common::EnvSnapshot,
     root: PathBuf,
     git_dir: PathBuf,
     pending_dir: PathBuf,
 }
 
 impl<'a> PublicationCache<'a> {
-    fn open(env: &'a orbit_common::Env, request: &ValidatedRequest) -> Result<Self, OrbitError> {
+    fn open(
+        env: &'a orbit_common::EnvSnapshot,
+        request: &ValidatedRequest,
+    ) -> Result<Self, OrbitError> {
         let root = request
             .cache_dir
             .join(&request.publication_id)
@@ -615,7 +618,7 @@ struct PendingPublication {
 /// compare-and-swap creation already prevent adopting or overwriting anything
 /// Orbit did not create for this lineage.
 pub fn publish_task_snapshot(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     registry: &TaskRegistryStore,
     request: PublicationPublishRequest,
     policy: &AttachmentPolicy,
@@ -631,7 +634,7 @@ pub fn publish_task_snapshot(
 }
 
 pub(super) fn publish_task_snapshot_inner(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     registry: &TaskRegistryStore,
     request: PublicationPublishRequest,
     policy: &AttachmentPolicy,

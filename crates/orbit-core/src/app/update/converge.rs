@@ -14,7 +14,7 @@ use orbit_common::process::{
     BoundedRunError, run_bounded_capped_complete_typed, run_bounded_capped_typed,
 };
 use orbit_common::test_process::retry_executable_busy_when;
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use serde::Serialize;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -132,7 +132,7 @@ pub(super) struct AdmissionContract {
 
 /// The configured bound on one probe (see [`PROBE_TIMEOUT_ENV`]).
 #[doc(hidden)]
-pub fn probe_timeout_from_env(env: &Env) -> Duration {
+pub fn probe_timeout_from_env(env: &EnvSnapshot) -> Duration {
     env.orbit_update_probe_timeout_secs()
         .and_then(OsStr::to_str)
         .and_then(|value| value.trim().parse::<u64>().ok())

@@ -433,7 +433,7 @@ fn write_golden_file(loaded: &LoadedPluginTestFile) -> Result<(), OrbitError> {
 
 /// Run one golden and compare the output to what the manifest promises.
 fn run_case(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     plugin: &LoadedPlugin,
     backend: &PluginBackend,
     workspace_root: &Path,

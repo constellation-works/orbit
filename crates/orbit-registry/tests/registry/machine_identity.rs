@@ -26,7 +26,7 @@ fn concurrent_ensure_on_absent_root_creates_one_identity() {
                 scope.spawn(|| {
                     barrier.wait();
                     ensure_machine_identity(
-                        &orbit_common::Env::capture(),
+                        &orbit_common::EnvSnapshot::capture(),
                         root,
                         requested("dk-server-1", "DE"),
                     )

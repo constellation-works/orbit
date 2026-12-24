@@ -39,7 +39,7 @@ pub(crate) enum SshConnection {
 /// defaults, including the relative `%C` fallback, override an explicit
 /// opt-out. `~` has expanded from `HOME` for as long as `Include` has existed.
 pub(crate) fn ssh_command(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     target: &str,
     connection: SshConnection,
 ) -> Result<Command, OrbitError> {

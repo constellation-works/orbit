@@ -112,7 +112,7 @@ impl CheckoutGit {
     /// configured program for them nor writes the index.
     pub fn run_read_only(
         &self,
-        env: &crate::Env,
+        env: &crate::EnvSnapshot,
         args: &[&str],
     ) -> Result<GitCommandOutput, OrbitError> {
         let text = |path: &Path| {
@@ -137,7 +137,10 @@ impl CheckoutGit {
 
     /// [`current_branch`](super::current_branch) of this checkout, read through
     /// [`Self::run_read_only`].
-    pub fn current_branch(&self, env: &crate::Env) -> Result<CurrentBranchStatus, OrbitError> {
+    pub fn current_branch(
+        &self,
+        env: &crate::EnvSnapshot,
+    ) -> Result<CurrentBranchStatus, OrbitError> {
         branch_status(|args| self.run_read_only(env, args))
     }
 }

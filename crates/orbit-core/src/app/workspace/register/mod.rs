@@ -12,7 +12,7 @@ mod identity;
 mod replica;
 
 use chrono::Utc;
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use orbit_config::ConfigSeed;
 use orbit_registry::workspace_registry;
 use orbit_registry::{MachineIdentityState, inspect_machine_identity};

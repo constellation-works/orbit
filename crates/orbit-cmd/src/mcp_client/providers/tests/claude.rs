@@ -72,7 +72,7 @@ fn check_concurrent_update(action: McpAction<'static>) {
                 scope: McpClientScope::Home,
                 global_orbit_dir: None,
             },
-            &orbit_common::Env::default(),
+            &orbit_common::EnvSnapshot::default(),
         )
     });
 

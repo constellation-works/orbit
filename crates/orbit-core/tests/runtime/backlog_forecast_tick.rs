@@ -102,7 +102,7 @@ impl Host {
         let outcome = run_sweep_pass(
             orbit_core::composition::store_opener(),
             SweepContext {
-                env: &orbit_common::Env::capture(),
+                env: &orbit_common::EnvSnapshot::capture(),
                 global_root: &self.global(),
                 workspace_provider: self,
                 host_signals: Arc::new(signals),

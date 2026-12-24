@@ -225,7 +225,7 @@ pub fn load_machine_identity(global_root: &Path) -> Result<MachineIdentity, Orbi
 /// racing second create observes the identity and returns `Unchanged` instead
 /// of minting a second `machine.id`.
 pub fn ensure_machine_identity(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     global_root: &Path,
     new: impl FnOnce() -> Result<NewMachineIdentity, OrbitError>,
 ) -> Result<MachineIdentityOutcome, OrbitError> {
@@ -259,7 +259,7 @@ pub fn ensure_machine_identity(
 /// run under the config write lock, so a concurrent `orbit config` write is
 /// not erased.
 fn write_machine_identity(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     global_root: &Path,
     identity: &MachineIdentity,
 ) -> Result<(), OrbitError> {

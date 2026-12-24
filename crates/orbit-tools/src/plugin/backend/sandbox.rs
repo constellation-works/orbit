@@ -5,7 +5,7 @@ use super::*;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PluginSandboxProfile {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    pub(crate) process_env: orbit_common::Env,
+    pub(crate) process_env: orbit_common::EnvSnapshot,
     /// Readable (and executable) roots: the plugin root plus granted reads,
     /// each declared program at the path recorded when the operator enabled
     /// the plugin, and — for `orbit_tools` — Orbit's global root and the

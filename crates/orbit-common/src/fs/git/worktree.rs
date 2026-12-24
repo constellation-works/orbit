@@ -133,7 +133,7 @@ pub fn unsupported_worktree_z(stderr: &[u8]) -> bool {
 
 /// Run the worktree listing with the common bounded Git command policy.
 pub fn list_worktrees(
-    env: &crate::Env,
+    env: &crate::EnvSnapshot,
     workspace: &Path,
 ) -> Result<Vec<GitWorktreePorcelainRecord>, OrbitError> {
     list_worktrees_with(|args| {

@@ -1,7 +1,7 @@
 //! The installation, platform, and workspace an update runs against.
 
 use orbit_common::security::release::TrustedReleaseKey;
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use orbit_core::app::update::channel::{self, InstallChannel};
 use orbit_core::app::update::converge;
 use orbit_core::app::update::{UpdateEnvironment, UpdateWorkspace, admission_authorities};
@@ -18,7 +18,7 @@ use crate::registry_runtime::RegisteredRuntimeFactory;
 /// can probe an uninitialized generation root without this requirement.
 pub fn workspace_for_process(
     root_override: Option<&Path>,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<Option<UpdateWorkspace>, OrbitError> {
     let cwd = std::env::current_dir().map_err(|error| OrbitError::Io(error.to_string()))?;
     let root_was_explicit = root_override.is_some()
@@ -47,7 +47,7 @@ pub fn workspace_for_process(
 /// Malformed roots and broken workspace configs still fail.
 pub fn workspace_for_preflight(
     root_override: Option<&Path>,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<Option<UpdateWorkspace>, OrbitError> {
     let cwd = std::env::current_dir().map_err(|error| OrbitError::Io(error.to_string()))?;
     let Some(explicit) = explicit_root_specification(root_override, env) else {
@@ -62,7 +62,7 @@ pub fn workspace_for_preflight(
 /// Read this process's own installation, platform, and workspace.
 pub fn from_process(
     root_override: Option<&Path>,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<UpdateEnvironment, OrbitError> {
     let executable =
         converge::resolve_installed_executable(&std::env::current_exe().map_err(|error| {
@@ -90,7 +90,7 @@ pub fn from_process(
 pub fn for_install_target(
     root_override: Option<&Path>,
     install_target: &Path,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<UpdateEnvironment, OrbitError> {
     let executable = if install_target.is_absolute() {
         install_target.to_path_buf()
@@ -109,7 +109,7 @@ fn assemble(
     executable: PathBuf,
     install_channel: InstallChannel,
     trusted_keys: &'static [TrustedReleaseKey],
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<UpdateEnvironment, OrbitError> {
     let workspace = workspace_for_process(root_override, env)?;
     let admission_roots = admission_authorities(
@@ -139,7 +139,7 @@ fn assemble(
 /// Matches the explicit-root precedence in `try_resolve_initialized_roots`:
 /// the flag wins, and the environment value is returned untrimmed so path
 /// resolution sees the same string the strict resolver does.
-fn explicit_root_specification(root_override: Option<&Path>, env: &Env) -> Option<String> {
+fn explicit_root_specification(root_override: Option<&Path>, env: &EnvSnapshot) -> Option<String> {
     if let Some(root) = root_override {
         return Some(root.to_string_lossy().into_owned());
     }
@@ -150,7 +150,10 @@ fn explicit_root_specification(root_override: Option<&Path>, env: &Env) -> Optio
 }
 
 /// Initialized workspace selected from `cwd`, ignoring an explicit generation root.
-fn cwd_convergence_workspace(env: &Env, cwd: &Path) -> Result<Option<UpdateWorkspace>, OrbitError> {
+fn cwd_convergence_workspace(
+    env: &EnvSnapshot,
+    cwd: &Path,
+) -> Result<Option<UpdateWorkspace>, OrbitError> {
     let roots = RegisteredRuntimeFactory::try_resolve_initialized_cwd_roots(env, cwd)?;
     Ok(roots.map(|roots| UpdateWorkspace {
         cwd: cwd.to_path_buf(),

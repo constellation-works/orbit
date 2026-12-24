@@ -251,7 +251,7 @@ pub(crate) fn council_masked_trees(
 /// Orbit's own state runs nothing: no council-approved line writes the
 /// global root or a workspace's `.orbit/`.
 fn ceiling_write_roots(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     ceiling: &CouncilCeiling,
     masked: &[PathBuf],
     home: Option<&OsStr>,
@@ -299,7 +299,7 @@ fn ceiling_write_roots(
 /// [`ceiling_write_roots`] with its refusal as the message a card shows.
 #[cfg(test)]
 pub(crate) fn ceiling_write_roots_or_message(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     ceiling: &CouncilCeiling,
     masked: &[PathBuf],
     home: Option<&OsStr>,
@@ -310,7 +310,7 @@ pub(crate) fn ceiling_write_roots_or_message(
 /// The line's complete environment inside the profile: the profile's fixed
 /// names, then the passed names. A passed name never replaces a fixed one.
 fn line_env_in_profile(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     mount: &Path,
     passed: &[(String, String)],
 ) -> Vec<(String, String)> {

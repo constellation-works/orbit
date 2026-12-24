@@ -17,7 +17,7 @@
 //! `NO_COLOR` [ADR-0308].
 
 use clap::ValueEnum;
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use std::ffi::OsStr;
 use std::io::IsTerminal;
 
@@ -76,7 +76,7 @@ pub struct SinkEnv {
 
 impl SinkEnv {
     /// Read the sink-relevant variables from the captured process environment.
-    pub fn from_process(env: &Env) -> Self {
+    pub fn from_process(env: &EnvSnapshot) -> Self {
         Self {
             columns: read_var(env.columns()),
             format: read_var(env.orbit_format()),
@@ -107,7 +107,11 @@ impl OutputSink {
     /// value, absent when the flag was not passed; `legacy_json` is whether the
     /// global `--json` or command-local `--ops` boolean was set (mode
     /// precedence rung 2, migration step 2).
-    pub fn from_process(env: &Env, requested: Option<FormatArg>, legacy_json: bool) -> Self {
+    pub fn from_process(
+        env: &EnvSnapshot,
+        requested: Option<FormatArg>,
+        legacy_json: bool,
+    ) -> Self {
         let is_tty = std::io::stdout().is_terminal();
         // Only ask the terminal for its size when there is a terminal; a
         // non-TTY sink has width 0 no matter what the ioctl would report.

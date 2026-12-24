@@ -707,7 +707,7 @@ fn apply_remote_trail(
     max_wait_minutes: u32,
     observed: Option<&str>,
     now: DateTime<Utc>,
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
 ) -> Result<(), OrbitError> {
     let observation = match Source::new(root, env).remote_observation(branch, observed) {
         Ok(observation) => observation,

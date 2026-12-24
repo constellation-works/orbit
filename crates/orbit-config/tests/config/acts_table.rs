@@ -21,7 +21,7 @@ fn load_global(text: &str) -> Result<ResolvedConfig, orbit_common::OrbitError> {
     let global = tempdir().expect("global tempdir");
     fs::write(global.path().join("config.toml"), text).expect("write global config");
     ResolvedConfig::load(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &ConfigRoots::global_only(global.path()),
     )
 }
@@ -149,7 +149,7 @@ fn an_acts_table_in_a_workspace_file_fails_the_load() {
         "[[acts.allow]]\nline = \"make install\"\ncwd = \"/srv/checkouts/orbit\"\n",
     ] {
         fs::write(workspace_file, section).expect("write workspace config");
-        let error = ResolvedConfig::load(&orbit_common::Env::capture(), &roots)
+        let error = ResolvedConfig::load(&orbit_common::EnvSnapshot::capture(), &roots)
             .expect_err(section)
             .to_string();
         assert!(
@@ -173,7 +173,7 @@ fn a_council_crew_only_the_workspace_defines_fails_the_layered_and_host_loads() 
         &format!("{CREWS}[acts]\ncouncil = [\"local\"]\n"),
         WORKSPACE_CREW,
     );
-    let env = orbit_common::Env::capture();
+    let env = orbit_common::EnvSnapshot::capture();
     let layered = ResolvedConfig::load(&env, &ConfigRoots::new(global.path(), workspace.path()))
         .expect_err("a workspace-only crew cannot seat the council")
         .to_string();
@@ -197,7 +197,7 @@ fn a_council_resolves_against_the_global_crew_a_workspace_overlays() {
          [acts]\ncouncil = [\"fast@xhigh\", \"sol\"]\n",
         "[crews.fast]\nmodel = \"grok-4.5\"\n",
     );
-    let env = orbit_common::Env::capture();
+    let env = orbit_common::EnvSnapshot::capture();
     let layered = ResolvedConfig::load(&env, &ConfigRoots::new(global.path(), workspace.path()))
         .expect("the council follows the global crew, not the overlay");
     assert_eq!(layered.snapshot.acts().council, ["fast@xhigh", "sol"]);
@@ -211,7 +211,7 @@ fn a_council_resolves_against_the_global_crew_a_workspace_overlays() {
 
 #[test]
 fn a_council_refuses_multiple_efforts_of_the_same_global_crew() {
-    let env = orbit_common::Env::capture();
+    let env = orbit_common::EnvSnapshot::capture();
     for council in [
         "council = [\"fast\", \"fast@xhigh\"]\n",
         "council = [\"fast@high\", \"fast@xhigh\"]\n",
@@ -242,7 +242,7 @@ fn a_council_refuses_multiple_efforts_of_the_same_global_crew() {
 
 #[test]
 fn unrelated_crew_layering_succeeds_when_acts_council_is_set() {
-    let env = orbit_common::Env::capture();
+    let env = orbit_common::EnvSnapshot::capture();
     for (global_patch, workspace_patch) in [
         (
             "[crews.patch]\nprovider = \"grok\"\n",
@@ -293,7 +293,7 @@ fn unrelated_crew_layering_succeeds_when_acts_council_is_set() {
 
 #[test]
 fn council_preflight_layers_overwritten_unrelated_invalid_fields() {
-    let env = orbit_common::Env::capture();
+    let env = orbit_common::EnvSnapshot::capture();
     for (global_fields, workspace_fields, invalid_field) in [
         ("model = 7\n", "model = \"grok-4.7\"\n", "model"),
         (
@@ -334,7 +334,7 @@ fn council_preflight_layers_overwritten_unrelated_invalid_fields() {
 
 #[test]
 fn council_preflight_rejects_invalid_selected_global_fields_despite_workspace_overrides() {
-    let env = orbit_common::Env::capture();
+    let env = orbit_common::EnvSnapshot::capture();
     for (global_fields, workspace_fields, invalid_field) in [
         ("model = 7\n", "model = \"grok-4.7\"\n", "model"),
         (
@@ -370,7 +370,7 @@ fn council_preflight_rejects_invalid_selected_global_fields_despite_workspace_ov
 
 #[test]
 fn council_ignores_workspace_completion_and_uses_global_definition_with_partial_unrelated_crews() {
-    let env = orbit_common::Env::capture();
+    let env = orbit_common::EnvSnapshot::capture();
 
     // Workspace-only council member is still rejected when an unrelated crew layers.
     let (global, workspace) = write_layers(
@@ -428,7 +428,7 @@ fn council_ignores_workspace_completion_and_uses_global_definition_with_partial_
 
 #[test]
 fn human_only_global_crews_keep_builtin_council_while_partial_agent_crew_blocks_builtin_council() {
-    let env = orbit_common::Env::capture();
+    let env = orbit_common::EnvSnapshot::capture();
 
     // Global defines only a human crew, so built-in agent crews remain available to the council.
     let (global, workspace) = write_layers(
@@ -463,7 +463,7 @@ fn effective_provenance_preserves_council_global_crews() {
          [acts]\ncouncil = [\"fast@xhigh\"]\n",
         "[workflow]\nbase_branch = \"topic\"\n\n[crews.fast]\nmodel = \"grok-4.5\"\n",
     );
-    let env = orbit_common::Env::capture();
+    let env = orbit_common::EnvSnapshot::capture();
     let roots = ConfigRoots::new(global.path(), workspace.path());
     let effective = load_effective_config(&env, &roots).expect("effective config loads");
     let branch = effective
@@ -481,7 +481,7 @@ fn effective_provenance_preserves_council_global_crews() {
 /// The layered and host-only refusals for one council, as `(layered, host)`.
 fn council_refusals(global: &str, workspace: &str) -> (String, String) {
     let (global, workspace) = write_layers(global, workspace);
-    let env = orbit_common::Env::capture();
+    let env = orbit_common::EnvSnapshot::capture();
     let layered = ResolvedConfig::load(&env, &ConfigRoots::new(global.path(), workspace.path()))
         .expect_err("the layered load refuses the council")
         .to_string();
@@ -532,7 +532,7 @@ fn a_workspace_default_crew_naming_a_human_crew_keeps_the_workspace_diagnosis() 
         "[workflow]\ndefault_crew = \"dk\"\n\n[crews.dk]\nkind = \"human\"\n",
     );
     let error = ResolvedConfig::load(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &ConfigRoots::new(global.path(), workspace.path()),
     )
     .expect_err("a workspace default crew cannot be a human crew")
@@ -546,7 +546,7 @@ fn a_workspace_default_crew_naming_a_human_crew_keeps_the_workspace_diagnosis() 
 
 #[test]
 fn a_global_human_crew_named_for_a_builtin_crew_is_refused_with_workspace_agent_crews() {
-    let env = orbit_common::Env::capture();
+    let env = orbit_common::EnvSnapshot::capture();
     let local = format!("[workflow]\ndefault_crew = \"local\"\n\n{WORKSPACE_CREW}");
     let overlay = "[workflow]\ndefault_crew = \"sol\"\n\n[crews.sol]\nkind = \"agent\"\n\
                    provider = \"claude\"\nmodel = \"claude-opus-5-5\"\n";
@@ -586,7 +586,7 @@ fn a_global_human_crew_named_for_a_builtin_crew_is_refused_with_workspace_agent_
 
 #[test]
 fn a_non_colliding_global_human_crew_keeps_builtin_council_crews_in_staged_validation() {
-    let env = orbit_common::Env::capture();
+    let env = orbit_common::EnvSnapshot::capture();
     let (global, workspace) = write_layers(
         "[crews.dk]\nkind = \"human\"\n\n[acts]\ncouncil = [\"sol\"]\n",
         &format!("[workflow]\ndefault_crew = \"local\"\n\n{WORKSPACE_CREW}"),

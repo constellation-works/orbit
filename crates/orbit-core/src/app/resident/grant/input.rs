@@ -29,7 +29,7 @@ impl ResidentGrantCaller {
     /// Whether this caller is the human operator on this host. An MCP
     /// session never is: a relay through a session is a request, whatever
     /// capability the session holds.
-    pub(crate) fn is_native_operator(&self, env: &orbit_common::Env) -> bool {
+    pub(crate) fn is_native_operator(&self, env: &orbit_common::EnvSnapshot) -> bool {
         self.agent.is_none()
             && self.model.is_none()
             && self.orchestrator.is_none()

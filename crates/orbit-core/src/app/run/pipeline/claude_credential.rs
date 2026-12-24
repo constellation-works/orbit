@@ -53,7 +53,7 @@ fn crew_unrunnable(rt: &Run, crew: &Crew) -> Option<Unrunnable> {
         let file_problems = unset
             .iter()
             .filter_map(|entry| {
-                crew_env_file_problem(&orbit_common::Env::capture(), entry)
+                crew_env_file_problem(&orbit_common::EnvSnapshot::capture(), entry)
                     .map(|problem| (entry.name.clone(), problem))
             })
             .collect();

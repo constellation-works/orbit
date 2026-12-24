@@ -1,4 +1,4 @@
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use orbit_core::app::workspace::Opening;
 use orbit_core::app::workspace::verify_workspace_layout_authority;
 use orbit_registry::{MachineIdentityState, inspect_machine_identity, workspace_registry};
@@ -43,7 +43,7 @@ impl RegisteredRuntimeFactory {
 
     /// Bootstrap the hidden detached worker with lock-only bounded recovery.
     pub fn initialize_pipeline_worker_with_overrides(
-        env: &Env,
+        env: &EnvSnapshot,
         root_override: Option<&Path>,
         workspace_selector: Option<&str>,
         actor: ActorIdentity,
@@ -81,7 +81,7 @@ impl RegisteredRuntimeFactory {
     /// state stays on the registered primary. A logical selector from a cwd that
     /// is not such a worktree still opens the primary as `local_root`.
     pub fn initialize_with_overrides(
-        env: &Env,
+        env: &EnvSnapshot,
         root_override: Option<&Path>,
         workspace_selector: Option<&str>,
         actor: ActorIdentity,
@@ -99,7 +99,7 @@ impl RegisteredRuntimeFactory {
     /// Open a writable CLI runtime with the owner's admitted job defaults.
     /// Claimed-owner calls and detached workers keep their launch environment.
     pub fn initialize_cli_with_overrides(
-        env: &Env,
+        env: &EnvSnapshot,
         root_override: Option<&Path>,
         workspace_selector: Option<&str>,
         actor: ActorIdentity,
@@ -122,7 +122,7 @@ impl RegisteredRuntimeFactory {
     /// Construct a workspace runtime for an observation command without the
     /// usual stale-run reconciliation performed during normal runtime open.
     pub fn initialize_read_only_with_overrides(
-        env: &Env,
+        env: &EnvSnapshot,
         root_override: Option<&Path>,
         workspace_selector: Option<&str>,
         actor: ActorIdentity,
@@ -141,7 +141,7 @@ impl RegisteredRuntimeFactory {
     /// migrate (STD-01 §R31): a pending layout, task-registry or host-store
     /// migration is left in place and the open is write-free.
     pub fn initialize_report_with_overrides(
-        env: &Env,
+        env: &EnvSnapshot,
         root_override: Option<&Path>,
         workspace_selector: Option<&str>,
         actor: ActorIdentity,
@@ -161,7 +161,7 @@ impl RegisteredRuntimeFactory {
     /// first (`orbit doctor`, STD-01 §R31). A store that is missing fails the
     /// open, and the report names the setup step.
     pub fn initialize_observational_with_overrides(
-        env: &Env,
+        env: &EnvSnapshot,
         root_override: Option<&Path>,
         workspace_selector: Option<&str>,
         actor: ActorIdentity,
@@ -182,7 +182,7 @@ impl RegisteredRuntimeFactory {
     /// side effect, and a foreign-generation join must not open the shared
     /// unbound task partition for it [ORB-19676].
     pub fn initialize_host_read_only_with_overrides(
-        env: &Env,
+        env: &EnvSnapshot,
         root_override: Option<&Path>,
         workspace_selector: Option<&str>,
         actor: ActorIdentity,
@@ -202,7 +202,7 @@ impl RegisteredRuntimeFactory {
     /// This open does not read `clock.env`. `orbit mcp serve` uses
     /// [`Self::open_mcp_serve_checkout_core_for`].
     pub fn open_registered_checkout_core_for(
-        env: &Env,
+        env: &EnvSnapshot,
         global_root: &Path,
         workspace: &Workspace,
         checkout: &WorkspaceCheckout,
@@ -217,7 +217,7 @@ impl RegisteredRuntimeFactory {
     /// defaults a clock tick would give them. A missing file changes nothing.
     /// A refused file is logged and the open still returns the core.
     pub fn open_mcp_serve_checkout_core_for(
-        env: &Env,
+        env: &EnvSnapshot,
         global_root: &Path,
         workspace: &Workspace,
         checkout: &WorkspaceCheckout,
@@ -232,7 +232,7 @@ impl RegisteredRuntimeFactory {
     /// Open an explicitly selected registered checkout for observational
     /// service reads as an [`orbit_core::Core`].
     pub fn open_registered_checkout_observational_core(
-        env: &Env,
+        env: &EnvSnapshot,
         global_root: &Path,
         workspace: &Workspace,
         checkout: &WorkspaceCheckout,
@@ -253,7 +253,7 @@ impl RegisteredRuntimeFactory {
     /// defaults a clock tick would give them. A missing file changes nothing.
     /// A refused file is logged and the open still returns the core.
     pub fn open_resolved_checkout_core_for(
-        env: &Env,
+        env: &EnvSnapshot,
         global_root: &Path,
         shared_root: &Path,
         local_root: &Path,
@@ -274,7 +274,7 @@ impl RegisteredRuntimeFactory {
     /// the open. The core is the caller's, never a
     /// server's cached writable runtime.
     pub fn open_resolved_checkout_observational_core(
-        env: &Env,
+        env: &EnvSnapshot,
         global_root: &Path,
         shared_root: &Path,
         binding: WorkspaceRuntimeBinding,
@@ -298,7 +298,7 @@ impl RegisteredRuntimeFactory {
     /// checkout, if any. Only downstream tests open this way.
     #[cfg(feature = "test-support")]
     pub(crate) fn open_resolved_roots(
-        env: &Env,
+        env: &EnvSnapshot,
         roots: OrbitRuntimeRoots,
     ) -> Result<Opening, OrbitError> {
         crate::workspace_rebind::refuse_pending_checkout_rebind(
@@ -330,7 +330,7 @@ impl RegisteredRuntimeFactory {
     }
 
     pub(crate) fn open_registered_checkout(
-        env: &Env,
+        env: &EnvSnapshot,
         global_root: &Path,
         workspace: &Workspace,
         checkout: &WorkspaceCheckout,
@@ -341,7 +341,7 @@ impl RegisteredRuntimeFactory {
     /// Open a registered checkout for an observation command without stale-run
     /// reconciliation or other normal runtime-open writes.
     pub(crate) fn open_registered_checkout_read_only(
-        env: &Env,
+        env: &EnvSnapshot,
         global_root: &Path,
         workspace: &Workspace,
         checkout: &WorkspaceCheckout,
@@ -365,7 +365,7 @@ impl RegisteredRuntimeFactory {
     /// Open existing registered state for routine inspection with no incidental
     /// database or task-index writes. Scheduling keeps its normal writable open.
     pub(crate) fn open_registered_checkout_observational(
-        env: &Env,
+        env: &EnvSnapshot,
         global_root: &Path,
         workspace: &Workspace,
         checkout: &WorkspaceCheckout,
@@ -395,7 +395,7 @@ impl RegisteredRuntimeFactory {
     /// `registry`, when the caller already loaded it, is the snapshot later
     /// CLI binds reuse. `None` leaves that fallback reading `workspaces.json`.
     pub(super) fn open_registered_checkout_with_identity(
-        env: &Env,
+        env: &EnvSnapshot,
         global_root: &Path,
         workspace: &Workspace,
         checkout: &WorkspaceCheckout,
@@ -414,7 +414,7 @@ impl RegisteredRuntimeFactory {
     }
 
     fn initialize_with_overrides_mode(
-        env: &Env,
+        env: &EnvSnapshot,
         root_override: Option<&Path>,
         workspace_selector: Option<&str>,
         access: OpenAccess,
@@ -562,7 +562,7 @@ impl RegisteredRuntimeFactory {
     }
 
     fn open_registered_checkout_for(
-        env: &Env,
+        env: &EnvSnapshot,
         global_root: &Path,
         workspace: &Workspace,
         checkout: &WorkspaceCheckout,
@@ -588,7 +588,7 @@ impl RegisteredRuntimeFactory {
     /// tracked definitions (auto-task YAML) write there instead of the
     /// registered primary [ORB-12665].
     fn open_registered_checkout_with_identity_and_local_root(
-        env: &Env,
+        env: &EnvSnapshot,
         global_root: &Path,
         workspace: &Workspace,
         checkout: &WorkspaceCheckout,
@@ -622,7 +622,7 @@ impl RegisteredRuntimeFactory {
     }
 
     fn open_registered_checkout_read_only_with_identity(
-        env: &Env,
+        env: &EnvSnapshot,
         roots: OrbitRuntimeRoots,
         workspace: &Workspace,
         checkout: &WorkspaceCheckout,
@@ -654,7 +654,7 @@ impl RegisteredRuntimeFactory {
     }
 
     fn open_resolved_checkout_for(
-        env: &Env,
+        env: &EnvSnapshot,
         global_root: &Path,
         shared_root: &Path,
         local_root: &Path,

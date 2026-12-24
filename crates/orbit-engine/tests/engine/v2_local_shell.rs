@@ -111,7 +111,9 @@ impl_test_host! {
     impl RuntimeHostRunSettings for ShellHost {
         fn run_settings(&self) -> std::sync::Arc<orbit_engine::RunSettings> {
             std::sync::Arc::new(orbit_engine::RunSettings {
-                execution: orbit_engine::ExecutionSettings::resolve(&orbit_common::Env::capture()),
+                execution: orbit_engine::ExecutionSettings::resolve(
+                    &orbit_common::EnvSnapshot::capture(),
+                ),
                 orbit_registry_root: Some("/authoritative/registry".to_string()),
                 orbit_workspace_selector: Some("ws_owner".to_string()),
                 repo_root: Some(self.root.to_string_lossy().into_owned()),

@@ -94,7 +94,7 @@ fn read_response_without_finishing_request_body(
 
 fn host_edit_audit_rows(fixture: &Fixture) -> Vec<orbit_types::telemetry::AuditEvent> {
     let audit_path = orbit_config::resolved_audit_db_path(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &orbit_config::ConfigRoots::global_only(&fixture.global),
     )
     .unwrap();

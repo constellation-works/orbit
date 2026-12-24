@@ -11,7 +11,7 @@
 //! cannot pass it. macOS refuses a manifest that declares a network `fetch`
 //! phase (§3.3); its offline builds run.
 
-use orbit_common::{Env, OrbitError, env_vars};
+use orbit_common::{EnvSnapshot, OrbitError, env_vars};
 use orbit_tools::plugin::{
     LoadedPlugin, PluginBuildHostEnv, PluginBuildPlan, PluginBuildResult, PluginBuildRun,
     ResolvedSource, install_plugin_build_outputs, plan_plugin_build, plugin_artifact_digest,
@@ -37,7 +37,7 @@ pub(super) struct PreparedBuild {
 
 /// Environment names whose presence means no operator is at this command
 /// line (§3.8): a managed-run envelope, or a plugin backend child.
-fn first_unattended_env(env: &Env) -> Option<&'static str> {
+fn first_unattended_env(env: &EnvSnapshot) -> Option<&'static str> {
     [
         (
             env_vars::ORBIT_MANAGED_RUN_CONTEXT,
@@ -216,7 +216,7 @@ pub(super) fn finish_build(
 }
 
 /// Why no operator can be consenting here, if so.
-fn unattended_reason(global_root: &Path, env: &Env) -> Option<String> {
+fn unattended_reason(global_root: &Path, env: &EnvSnapshot) -> Option<String> {
     if let Some(name) = first_unattended_env(env) {
         return Some(format!(
             "this process carries `{name}`, so it is a managed run or a plugin backend"

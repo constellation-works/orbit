@@ -125,7 +125,7 @@ fn create_resident_cycle_worktree_inner(rt: &Base, run_id: &str) -> Result<PathB
         std::thread::available_parallelism().map_or(1, |count| count.get().clamp(1, 16))
     );
     let output = run_git_within(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &rt.paths().repo_root,
         &[
             "-c", &workers, "worktree", "add", "--detach", "--quiet", &target, &head,
@@ -198,7 +198,7 @@ fn remove_registered_worktree(
     }
     let path_arg = utf8_path(path)?;
     let output = run_git_within(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &rt.paths().repo_root,
         &["worktree", "remove", "--force", &path_arg],
         GIT_CHECKOUT_TIMEOUT,
@@ -306,7 +306,7 @@ fn remove_if_owned(
 
 fn warn_if_prune_fails(repo_root: &Path, target: &str) {
     match run_git(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         repo_root,
         &["worktree", "prune"],
     ) {

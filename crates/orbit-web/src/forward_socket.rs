@@ -3,7 +3,7 @@
 
 use orbit_common::fs::io::create_private_dir;
 use orbit_common::security::token::random_hex;
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
@@ -33,7 +33,7 @@ const SOCKET_SUFFIX: &str = "/s";
 pub(crate) struct PrivateSocketDirectory(PathBuf);
 
 impl PrivateSocketDirectory {
-    fn create(env: &Env) -> Result<Self, OrbitError> {
+    fn create(env: &EnvSnapshot) -> Result<Self, OrbitError> {
         let run = press_dir(env)?;
         let candidate = run
             .join(format!(
@@ -134,7 +134,7 @@ fn check_socket_length(path: &Path) -> Result<(), OrbitError> {
 }
 
 pub(crate) fn bind(
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<(UnixListener, PrivateSocketDirectory, String), OrbitError> {
     let dir = PrivateSocketDirectory::create(env)?;
     let path = dir.socket();
@@ -178,7 +178,7 @@ pub(crate) fn valid_path(path: &str) -> bool {
 }
 
 pub(crate) async fn connect(
-    env: &Env,
+    env: &EnvSnapshot,
     program: &str,
     ssh_host: &str,
     options: &[String],

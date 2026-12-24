@@ -8,7 +8,7 @@
 
 use orbit_common::env_vars::ORBIT_BROWSER_KIT_SCREENSHOT as SCREENSHOT_ENV;
 use orbit_common::fs::io::{atomic_write_text, create_private_dir_all};
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use orbit_exec::browser_kit::{
     BROWSERS_PATH_ENV, ENV_SCRIPT_ENV, KitInspection, KitLayout, KitVerification, MODULE_ENV,
     PIXEL_HELPER_VERSION,
@@ -72,7 +72,7 @@ pub struct VerifyReport {
     pub note: &'static str,
 }
 
-pub fn verify(layout: &KitLayout, env: &Env) -> Result<VerifyReport, OrbitError> {
+pub fn verify(layout: &KitLayout, env: &EnvSnapshot) -> Result<VerifyReport, OrbitError> {
     require_host_operator(env)?;
     // Revoke the previous pass before any fallible work: preparation errors,
     // probe spawn failures and timeouts must all leave the kit unverified.

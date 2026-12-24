@@ -2,7 +2,7 @@
 //! through the reporter composition gives it; `orbit-runtime` alone cannot
 //! reach the broker, so this needs a runtime composed by this crate.
 
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_store::contract::AuditEventInsertParams;
 
 use crate::runtime::{StateAccess, Stored};
@@ -58,7 +58,7 @@ fn beside_a_broker_no_row_or_reservation_is_written_here() {
     let socket = root.path().join("broker.sock");
     let runtime = crate::test_support::with_runtime_env(
         runtime,
-        Env::from_vars([("ORBIT_PLUGIN_BROKER", socket.as_os_str())]),
+        EnvSnapshot::from_vars([("ORBIT_PLUGIN_BROKER", socket.as_os_str())]),
     );
     let store = runtime.stored().sqlite_store().expect("store");
     let stored = Stored::open(

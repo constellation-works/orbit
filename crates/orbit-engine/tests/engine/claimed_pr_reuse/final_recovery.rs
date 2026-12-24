@@ -309,7 +309,9 @@ impl_test_host! {
     impl RuntimeHostRunSettings for ReplayHost<'_> {
         fn run_settings(&self) -> std::sync::Arc<orbit_engine::RunSettings> {
             std::sync::Arc::new(orbit_engine::RunSettings {
-                execution: orbit_engine::ExecutionSettings::resolve(&orbit_common::Env::capture()),
+                execution: orbit_engine::ExecutionSettings::resolve(
+                    &orbit_common::EnvSnapshot::capture(),
+                ),
                 repo_root: Some(path_str(&self.fx.repo).into()),
                 ..orbit_engine::RunSettings::default()
             })

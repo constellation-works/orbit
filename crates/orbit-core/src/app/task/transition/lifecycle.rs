@@ -86,7 +86,7 @@ pub(crate) fn run_ownership_recovery_for_caller(
         || canonical_model.is_some()
         || actor_kind == ActorKind::Agent
         || orbit_common::governance::authorization::agent_context_declared(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
         );
     if agent_declared {
         return RunOwnershipRecovery::WaitOrAskOperator;

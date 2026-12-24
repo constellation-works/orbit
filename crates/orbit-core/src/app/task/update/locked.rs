@@ -113,7 +113,7 @@ pub(super) fn update_task_applied(
         && !context.system_writer
         && context.agent.is_none()
         && context.model.is_none()
-        && !agent_context_declared(&orbit_common::Env::capture())
+        && !agent_context_declared(&orbit_common::EnvSnapshot::capture())
         && params.is_comment_only();
     // A write that can publish a live mandate takes the seat admission
     // boundary before the task lock: the seat check scans other tasks'
@@ -307,7 +307,7 @@ pub(super) fn update_task_locked(
         operator_decision_authority
             && canonical_agent.is_none()
             && canonical_model.is_none()
-            && !agent_context_declared(&orbit_common::Env::capture()),
+            && !agent_context_declared(&orbit_common::EnvSnapshot::capture()),
     )?;
     if !tool_approval {
         ensure_seat_admitted(&TaskResident(rt), id, &task, &params)?;
@@ -418,7 +418,7 @@ pub(super) fn update_task_locked(
             && operator_decision_authority
             && canonical_agent.is_none()
             && canonical_model.is_none()
-            && !agent_context_declared(&orbit_common::Env::capture());
+            && !agent_context_declared(&orbit_common::EnvSnapshot::capture());
         if !human_force {
             ensure_post_deploy_criteria_met(rt.stored(), &task)?;
             task::ensure_mutation_proposals_applied(rt.stored(), &task)?;
@@ -564,7 +564,7 @@ pub(super) fn update_task_locked(
     // that declares an agent envelope or a managed run is never an operator.
     let artifact_writer = if system_writer {
         Some(ArtifactWriter::System)
-    } else if operator_write && !agent_context_declared(&orbit_common::Env::capture()) {
+    } else if operator_write && !agent_context_declared(&orbit_common::EnvSnapshot::capture()) {
         Some(ArtifactWriter::Operator)
     } else {
         None
@@ -771,7 +771,7 @@ pub(super) fn update_task_locked(
         Some(PROPOSAL_APPROVED_EVENT.to_string())
     } else if guard_work_start
         && requested_status == Some(TaskStatus::InProgress)
-        && !(operator_write && !agent_context_declared(&orbit_common::Env::capture()))
+        && !(operator_write && !agent_context_declared(&orbit_common::EnvSnapshot::capture()))
     {
         // An agent or managed-run shell moving a task into `in-progress`
         // starts work. Only a trusted operator's move (including the
@@ -814,7 +814,7 @@ pub(super) fn update_task_locked(
             expected_status: expected_status.map(|status| vec![status]),
             operator_comment: comment_only
                 && operator_write
-                && !agent_context_declared(&orbit_common::Env::capture()),
+                && !agent_context_declared(&orbit_common::EnvSnapshot::capture()),
             ..TaskRecordUpdateParams::from(params)
         },
     )?;

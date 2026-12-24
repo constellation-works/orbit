@@ -49,14 +49,14 @@ impl ResolvedConfig {
     /// omissions to built-in defaults when a workspace policy layer exists.
     /// A workspace file counts as a policy layer unless its only setting is
     /// `[plugin_enablement]`. Empty and comment-only files also count.
-    pub fn load(env: &orbit_common::Env, roots: &ConfigRoots) -> Result<Self, OrbitError> {
+    pub fn load(env: &orbit_common::EnvSnapshot, roots: &ConfigRoots) -> Result<Self, OrbitError> {
         load_layered_resolved(env, roots).map(|loaded| loaded.resolved)
     }
 }
 
 /// Load the layered config and attribute every value to the layer it came from.
 pub fn load_effective_config(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     roots: &ConfigRoots,
 ) -> Result<EffectiveConfig, OrbitError> {
     let loaded = load_layered_resolved(env, roots)?;
@@ -74,7 +74,7 @@ pub fn load_effective_config(
 }
 
 fn load_layered_resolved(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     roots: &ConfigRoots,
 ) -> Result<LoadedResolvedConfig, OrbitError> {
     load_layered_resolved_with_staged(env, roots, None, None)
@@ -84,7 +84,7 @@ fn load_layered_resolved(
 /// the edited document is written. This uses the same merge and per-layer
 /// checks as a normal load, including validation of plugin toggles.
 pub(crate) fn validate_staged_workspace_document(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     roots: &ConfigRoots,
     workspace_path: &Path,
     raw: &str,
@@ -109,7 +109,7 @@ pub(crate) fn validate_staged_workspace_document(
 /// cannot repair an unloadable config: runtime construction refuses it before
 /// the command runs.
 pub(crate) fn validate_staged_global_document(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     roots: &ConfigRoots,
     global_path: &Path,
     raw: &str,
@@ -124,7 +124,7 @@ pub(crate) fn validate_staged_global_document(
 /// Resolve workspace file values with only crew definitions inherited from
 /// global. Other global settings must not appear in a scoped file snapshot.
 pub(crate) fn resolve_workspace_file_document(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     global_path: &Path,
     global_raw: &str,
     workspace_path: &Path,
@@ -167,7 +167,7 @@ pub(crate) fn resolve_workspace_file_document(
 /// The layered load, with an in-memory global or workspace document standing
 /// in for the file it will be written to.
 fn load_layered_resolved_with_staged(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     roots: &ConfigRoots,
     staged_global: Option<(&Path, &str)>,
     staged_workspace: Option<(&Path, &str)>,

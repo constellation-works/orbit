@@ -20,7 +20,7 @@ use crate::macos_sandbox::sbpl_filter;
 pub(super) const HOST_SCRATCH_WRITE_ROOTS: [&str; 3] =
     ["/tmp", "/private/tmp", "/private/var/folders"];
 
-/// Env inputs that influence per-provider state-directory allowances in the
+/// EnvSnapshot inputs that influence per-provider state-directory allowances in the
 /// compiled SBPL profile. The public compiler resolves them from the host
 /// snapshot and passes them together to the profile renderer.
 #[derive(Default, Clone, Copy)]
@@ -95,7 +95,7 @@ struct SandboxCompileEnv<'a> {
 /// Each filter resolves the literal prefix of its absolute rule to the path
 /// Seatbelt sees; wildcard suffixes stay dynamic for future files.
 pub fn compile_macos_sandbox_profile(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     rules: &ResolvedFsProfile,
     provider: &str,
 ) -> Result<String, OrbitError> {
@@ -105,7 +105,7 @@ pub fn compile_macos_sandbox_profile(
 /// Compile a Seatbelt profile with workspace policy grants checked separately
 /// from host-owned grants.
 pub fn compile_macos_scoped_sandbox_profile(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     rules: &ResolvedFsProfile,
     provider: &str,
     scope: Option<&WorkspaceWriteScope>,
@@ -132,7 +132,7 @@ pub fn compile_macos_scoped_sandbox_profile(
 
 /// Implicit write locations in a Seatbelt profile for a plugin backend.
 pub fn macos_plugin_implicit_write_paths(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     candidate: &Path,
     grants_write: bool,
 ) -> Vec<PathBuf> {
@@ -159,7 +159,7 @@ pub fn macos_plugin_implicit_write_paths(
 }
 
 pub(super) fn macos_plugin_implicit_write_dirs(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     grants_write: bool,
 ) -> Vec<PathBuf> {
     let home = env.home();

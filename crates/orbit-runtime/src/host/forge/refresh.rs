@@ -58,7 +58,7 @@ pub enum BaseMergeInspection {
 /// Inspect a merge of `base_sha` into `head_sha` purely in the Git object
 /// store, without modifying the working tree, index or any ref.
 pub fn inspect_base_merge(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     repo_root: &Path,
     head_sha: &str,
     base_sha: &str,
@@ -148,7 +148,7 @@ fn parse_merge_tree_conflicting_paths(stdout: &str) -> Vec<String> {
 }
 
 pub(super) fn update_pull_request_branch_with_gh(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     repo_root: &Path,
     number: u64,
     head_branch: &str,
@@ -351,7 +351,7 @@ fn refreshed_head(
     )
 }
 
-fn refresh_git_env(env: &orbit_common::Env, network: bool) -> orbit_common::Env {
+fn refresh_git_env(env: &orbit_common::EnvSnapshot, network: bool) -> orbit_common::EnvSnapshot {
     let mut vars: Vec<(OsString, OsString)> = Vec::new();
     let mut push_var = |name: &str| {
         if let Some(value) = env.var(name) {
@@ -374,11 +374,11 @@ fn refresh_git_env(env: &orbit_common::Env, network: bool) -> orbit_common::Env 
     {
         vars.push((OsString::from("GIT_CONFIG_NOSYSTEM"), value.to_os_string()));
     }
-    orbit_common::Env::from_vars(vars).inherit_github(env)
+    orbit_common::EnvSnapshot::from_vars(vars).inherit_github(env)
 }
 
 fn run_git(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     repo_root: &Path,
     args: &[&str],
 ) -> Result<GitCommandOutput, OrbitError> {

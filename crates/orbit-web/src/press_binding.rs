@@ -16,7 +16,7 @@
 
 use orbit_common::fs::io as private_io;
 use orbit_common::security::token::random_hex;
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -188,7 +188,7 @@ impl PressKey {
 
 /// `~/.orbit/run`, where the press key lives. It belongs to the machine, so it
 /// does not follow `--root`, and it is the directory every sandbox hides.
-pub(crate) fn press_dir(env: &Env) -> Result<PathBuf, OrbitError> {
+pub(crate) fn press_dir(env: &EnvSnapshot) -> Result<PathBuf, OrbitError> {
     Ok(orbit_common::fs::path::global_orbit_dir(env)?.join("run"))
 }
 

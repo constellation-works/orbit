@@ -87,7 +87,7 @@ fn brokered_program_policy_resolves_bare_names_against_process_path() {
     fixture.spec.programs.push("restricted-tool".into());
     let mut caller = fixture.caller(&["**"], &["**"]);
     caller.proc_disallowed_programs = Some(vec![disallowed_path.to_string_lossy().into_owned()]);
-    let process_env = orbit_common::Env::from_vars([("PATH", bin_dir.as_os_str())]);
+    let process_env = orbit_common::EnvSnapshot::from_vars([("PATH", bin_dir.as_os_str())]);
 
     let error = fixture
         .spec
@@ -161,7 +161,7 @@ fn a_replayed_write_wildcard_never_reaches_siblings_of_a_kept_root() {
     let caller = fixture.caller(&["**"], &["./**", "!.env", "build*", "build/out*"]);
     let profile = fixture
         .spec
-        .brokered_sandbox_profile(&orbit_common::Env::capture(), &caller)
+        .brokered_sandbox_profile(&orbit_common::EnvSnapshot::capture(), &caller)
         .expect("the caller may write the plugin's root");
     let root = fixture.worktree.join("build");
     let rules = profile.macos_fs_rules().modify;
@@ -192,7 +192,10 @@ fn the_callers_rules_match_a_root_by_its_real_name() {
     let profile = |read: &[&str], modify: &[&str]| {
         fixture
             .spec
-            .brokered_sandbox_profile(&orbit_common::Env::capture(), &fixture.caller(read, modify))
+            .brokered_sandbox_profile(
+                &orbit_common::EnvSnapshot::capture(),
+                &fixture.caller(read, modify),
+            )
             .expect("profile")
     };
 
@@ -224,7 +227,7 @@ fn the_callers_rules_are_anchored_at_the_worktrees_real_name() {
     let profile = fixture
         .spec
         .brokered_sandbox_profile(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &fixture.caller(&["**"], &["**", "!denied/**"]),
         )
         .expect("profile");
@@ -258,7 +261,7 @@ fn an_absolute_rule_keeps_the_worktrees_real_name() {
     let profile = fixture
         .spec
         .brokered_sandbox_profile(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &fixture.caller(&read.map(String::as_str), &modify.map(String::as_str)),
         )
         .expect("profile");
@@ -310,7 +313,7 @@ fn a_non_utf8_root_is_matched_only_by_a_wildcard() {
         let caller = fixture.caller(&["**"], &["**", rule]);
         let profile = fixture
             .spec
-            .brokered_sandbox_profile(&orbit_common::Env::capture(), &caller)
+            .brokered_sandbox_profile(&orbit_common::EnvSnapshot::capture(), &caller)
             .expect("profile");
         profile.write().contains(&root) || profile.write().contains(&target)
     };
@@ -332,7 +335,7 @@ fn a_worktree_name_no_rule_can_spell_is_refused_before_anything_uses_it() {
         let error = fixture
             .spec
             .brokered_sandbox_profile(
-                &orbit_common::Env::capture(),
+                &orbit_common::EnvSnapshot::capture(),
                 &fixture.caller(&["**"], &["**"]),
             )
             .expect_err("rules cannot be anchored at a name they cannot spell");

@@ -58,7 +58,7 @@ fn blockers(contexts: Vec<Value>, protection: Option<Value>) -> PullRequestBlock
     )
     .unwrap();
     std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let env = orbit_common::Env::from_vars([
+    let env = orbit_common::EnvSnapshot::from_vars([
         (
             "PATH".to_string(),
             format!("{}:/usr/bin:/bin", scratch.path().display()),

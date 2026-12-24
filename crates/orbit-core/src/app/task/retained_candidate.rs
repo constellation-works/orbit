@@ -3,7 +3,7 @@
 //! blocked-task backstop names it to its agent and in every escalation; it
 //! only ever reads it.
 
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_common::fs::git::sanitized_git_command;
 use orbit_common::process::output_capture::OUTPUT_TRUNCATED_MARKER;
 use orbit_common::process::run_bounded_capped;
@@ -410,7 +410,7 @@ fn candidate_status_limit() -> usize {
 
 /// The read-only Git invocation [`read_only_git`] runs, for a caller that
 /// supervises the process itself.
-fn read_only_git_command(env: &Env, worktree: &Path, args: &[&str]) -> Command {
+fn read_only_git_command(env: &EnvSnapshot, worktree: &Path, args: &[&str]) -> Command {
     let mut command = sanitized_git_command(env, worktree);
     command
         .args([
@@ -431,7 +431,7 @@ fn read_only_git_command(env: &Env, worktree: &Path, args: &[&str]) -> Command {
 /// could run a filter command on the host. Returns stdout without the
 /// truncation marker, and whether the capture stopped at `limit`.
 fn read_only_git(
-    env: &Env,
+    env: &EnvSnapshot,
     worktree: &Path,
     args: &[&str],
     limit: usize,
@@ -461,7 +461,7 @@ fn read_only_git(
 /// index lock nor refreshes the index, and no fsmonitor program runs. Status
 /// never recurses into a gitlink's checkout, whose own config could run a
 /// filter command on the host.
-fn changed_paths(env: &Env, worktree: &Path) -> Result<CandidatePathListing, String> {
+fn changed_paths(env: &EnvSnapshot, worktree: &Path) -> Result<CandidatePathListing, String> {
     let (stdout, truncated) = read_only_git(
         env,
         worktree,
@@ -498,7 +498,7 @@ fn changed_paths(env: &Env, worktree: &Path) -> Result<CandidatePathListing, Str
 /// The path of the first Git link (mode `160000`) in the checkout's own
 /// index, or `None`. Reads the whole listing, however long, without writing
 /// to the checkout.
-pub(super) fn first_git_link(env: &Env, worktree: &Path) -> Result<Option<String>, String> {
+pub(super) fn first_git_link(env: &EnvSnapshot, worktree: &Path) -> Result<Option<String>, String> {
     let mut command = read_only_git_command(env, worktree, &["ls-files", "--stage", "-z"]);
     command
         .stdin(Stdio::null())

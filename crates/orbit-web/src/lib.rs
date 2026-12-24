@@ -43,14 +43,14 @@ mod state;
 /// Only `test-support` builds have them.
 #[cfg(feature = "test-support")]
 pub mod press_test_support {
-    use orbit_common::{Env, OrbitError};
+    use orbit_common::{EnvSnapshot, OrbitError};
 
     /// A token under this fixture host's press key, stamped `issued` Unix seconds.
     ///
     /// # Errors
     ///
     /// Fails when the fixture has no readable press key or cannot mint a token.
-    pub fn token_issued_at(env: &Env, issued: u64) -> Result<String, OrbitError> {
+    pub fn token_issued_at(env: &EnvSnapshot, issued: u64) -> Result<String, OrbitError> {
         let dir = crate::press_binding::press_dir(env)?;
         crate::press_binding::PressKey::load(&dir)?
             .ok_or_else(|| OrbitError::InvalidInput("no press key".to_string()))?
@@ -62,7 +62,7 @@ pub mod press_test_support {
     /// # Errors
     ///
     /// Fails when the home in `env` has no readable press key.
-    pub fn ticket_issued_at(env: &Env, issued: u64) -> Result<String, OrbitError> {
+    pub fn ticket_issued_at(env: &EnvSnapshot, issued: u64) -> Result<String, OrbitError> {
         let dir = crate::press_binding::press_dir(env)?;
         crate::press_binding::PressKey::load(&dir)?
             .ok_or_else(|| OrbitError::InvalidInput("no press key".to_string()))?

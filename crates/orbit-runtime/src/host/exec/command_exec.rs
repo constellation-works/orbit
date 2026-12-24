@@ -257,7 +257,7 @@ impl Stored {
 }
 
 /// The environment an `orbit.command.exec` child is launched with.
-fn command_exec_child_env(env: &orbit_common::Env) -> Vec<(String, String)> {
+fn command_exec_child_env(env: &orbit_common::EnvSnapshot) -> Vec<(String, String)> {
     let pass = COMMAND_EXEC_PASS
         .iter()
         .map(|name| (*name).to_string())

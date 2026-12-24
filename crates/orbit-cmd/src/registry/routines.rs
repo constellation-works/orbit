@@ -5,7 +5,7 @@
 //! `workspaces.json`.
 
 use chrono::Utc;
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use orbit_core::app::routine::{
     DiscoveredWorkspaces, PassTimer, RoutineLoadError, RoutineMachineIdentity, RoutineStatusReport,
     RoutineWorkspaceProvider, SweepOptions, SweepOutcome,
@@ -20,7 +20,7 @@ use std::time::Instant;
 use crate::registry_runtime::RegisteredRuntimeFactory;
 
 struct RegistryRoutineEnvironment {
-    env: Env,
+    env: EnvSnapshot,
     identity: MachineIdentity,
     /// Registered workspace this pass is restricted to, resolved from the
     /// caller's `--workspace` selector. `None` visits every local workspace.
@@ -33,7 +33,7 @@ impl RegistryRoutineEnvironment {
     /// before the sweep touches any scheduler state: an operator asking for
     /// one workspace must never silently get the whole machine.
     fn load(
-        env: &Env,
+        env: &EnvSnapshot,
         global_root: &Path,
         workspace_selector: Option<&str>,
     ) -> Result<Self, OrbitError> {
@@ -117,7 +117,7 @@ impl RoutineWorkspaceProvider for RegistryRoutineEnvironment {
 }
 
 type CheckoutOpener = fn(
-    &Env,
+    &EnvSnapshot,
     &Path,
     &orbit_types::workspace::Workspace,
     &orbit_types::workspace::WorkspaceCheckout,
@@ -146,7 +146,7 @@ pub struct RoutineStoreFingerprint {
 /// [ORB-16354]. The provider delegates here so this production path can be
 /// exercised with an explicit global root.
 pub(crate) fn discover_registered_workspaces(
-    env: &Env,
+    env: &EnvSnapshot,
     global_root: &Path,
     workspace_filter: Option<&str>,
 ) -> Result<DiscoveredWorkspaces, OrbitError> {
@@ -175,7 +175,7 @@ fn load_registry_and_opener(
 }
 
 fn discover_registered_workspaces_until(
-    env: &Env,
+    env: &EnvSnapshot,
     global_root: &Path,
     workspace_filter: Option<&str>,
     deadline: Option<Instant>,
@@ -226,7 +226,7 @@ fn discover_registered_workspaces_until(
 }
 
 fn discover_registered_name_collision_peers(
-    env: &Env,
+    env: &EnvSnapshot,
     global_root: &Path,
     selected_id: &str,
     discovered: &DiscoveredWorkspaces,
@@ -282,7 +282,10 @@ fn discover_registered_name_collision_peers(
     Ok(peers)
 }
 
-pub fn routine_statuses(env: &Env, global_root: &Path) -> Result<RoutineStatusReport, OrbitError> {
+pub fn routine_statuses(
+    env: &EnvSnapshot,
+    global_root: &Path,
+) -> Result<RoutineStatusReport, OrbitError> {
     routine_statuses_with_workspace_filter(env, global_root, None)
 }
 
@@ -361,7 +364,7 @@ pub fn routine_status_store_fingerprint(global_root: &Path) -> Option<RoutineSto
 
 /// Read host routine status from one registered workspace.
 pub fn routine_statuses_for_workspace(
-    env: &Env,
+    env: &EnvSnapshot,
     global_root: &Path,
     workspace_selector: &str,
 ) -> Result<RoutineStatusReport, OrbitError> {
@@ -369,7 +372,7 @@ pub fn routine_statuses_for_workspace(
 }
 
 fn routine_statuses_with_workspace_filter(
-    env: &Env,
+    env: &EnvSnapshot,
     global_root: &Path,
     workspace_selector: Option<&str>,
 ) -> Result<RoutineStatusReport, OrbitError> {
@@ -395,7 +398,7 @@ fn routine_statuses_with_workspace_filter(
 /// The provider one pass reads. A host-wide pass that fails here never reaches
 /// the sweep, so its start is logged here.
 fn sweep_environment(
-    env: &Env,
+    env: &EnvSnapshot,
     global_root: &Path,
     options: SweepOptions,
     workspace_selector: Option<&str>,
@@ -415,7 +418,7 @@ fn sweep_environment(
 /// Run one sweep pass over this host's registered workspaces, or only the one
 /// named by `workspace_selector`.
 pub fn run_sweep(
-    env: &Env,
+    env: &EnvSnapshot,
     options: SweepOptions,
     workspace_selector: Option<&str>,
     timer: &mut PassTimer,
@@ -434,7 +437,7 @@ pub fn run_sweep(
 
 /// As [`run_sweep`], against an explicit global root.
 pub fn run_sweep_at(
-    env: &Env,
+    env: &EnvSnapshot,
     global_root: &Path,
     options: SweepOptions,
     workspace_selector: Option<&str>,

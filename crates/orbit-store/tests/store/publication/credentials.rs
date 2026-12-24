@@ -208,7 +208,7 @@ exec "$ORBIT_REAL_GIT" "$@"
     };
     let publish = || {
         publish_task_snapshot(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &registry,
             request.clone(),
             &policy,
@@ -241,7 +241,7 @@ esac
     });
     let publish = || {
         publish_task_snapshot(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &registry,
             acknowledged.clone(),
             &policy,

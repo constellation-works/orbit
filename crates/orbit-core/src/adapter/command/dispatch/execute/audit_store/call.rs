@@ -1,7 +1,7 @@
 //! One audited tool call: its inputs, its outcome, and the dispatch that
 //! reserves, runs and records it.
 
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use orbit_store::AuditStepScope;
 use orbit_store::contract::{
     AuditCallKey, AuditEventInsertParams, AuditInvocationFields, AuditReservationParams,
@@ -123,7 +123,7 @@ pub(in crate::adapter::command::dispatch::execute) struct AuditedToolCall<'a> {
 }
 
 pub(in crate::adapter::command::dispatch::execute) fn execute_tool_dispatch_with_audit_store<F, R>(
-    env: &Env,
+    env: &EnvSnapshot,
     store_host: Option<StoreHost>,
     call: AuditedToolCall<'_>,
     audit: ToolDispatchAuditContext,

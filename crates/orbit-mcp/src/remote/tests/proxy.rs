@@ -28,7 +28,7 @@ fn a_client_running_as_an_agent_never_propagates_operator() {
 
         assert_eq!(
             remote_serve_command(
-                &orbit_common::Env::capture(),
+                &orbit_common::EnvSnapshot::capture(),
                 "hm_machine",
                 None,
                 McpSessionAuthority::Operator

@@ -42,7 +42,7 @@ pub(crate) fn upgrade_settled(global_dir: &Path) -> Result<(), String> {
 /// installed executable when this process is not it, else this process.
 fn candidate_identity() -> Result<CompatibilityIdentity, String> {
     let Some(installed) =
-        installed_executable_other_than_this_process(&orbit_common::Env::capture())
+        installed_executable_other_than_this_process(&orbit_common::EnvSnapshot::capture())
     else {
         return Ok(orbit_store::migrate::compiled_compatibility());
     };

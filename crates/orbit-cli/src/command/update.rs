@@ -1,5 +1,5 @@
 use clap::Args;
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_common::OrbitError;
 use orbit_common::fs::generation;
 use orbit_core::app::update::{
@@ -96,7 +96,11 @@ pub struct UpdateCommand {
 
 impl UpdateCommand {
     /// Run the update and render its report.
-    pub fn execute_without_runtime(self, root_override: Option<&Path>, env: &Env) -> CommandOut {
+    pub fn execute_without_runtime(
+        self,
+        root_override: Option<&Path>,
+        env: &EnvSnapshot,
+    ) -> CommandOut {
         if self.contract {
             let identity = orbit_core::app::host::compiled_compatibility();
             return Ok(Payload::detail(
@@ -210,7 +214,7 @@ fn local_candidate(
     write_manifest: Option<PathBuf>,
     install: Option<(PathBuf, PathBuf)>,
     allow_downgrade: bool,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> CommandOut {
     if let Some(output) = write_manifest {
         let manifest = write_candidate_manifest(&CandidateManifestRequest {

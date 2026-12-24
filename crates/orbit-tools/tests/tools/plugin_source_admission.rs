@@ -76,7 +76,7 @@ fn unsafe_git_sources_are_refused_before_git_is_spawned() {
         "git+https://example.com/demo.git#-upload-pack=payload",
     ] {
         let error = resolve_plugin_source(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &unpinned(source, args_capture.parent().unwrap()),
         )
         .expect_err("unsafe Git source must be refused")

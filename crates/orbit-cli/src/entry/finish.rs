@@ -19,7 +19,7 @@ use crate::output::common::sink::{OutputMode, OutputSink};
 pub(super) fn refuse_plugin_child_cli(
     audit_meta: &Option<command::operation::CommandMeta>,
     resolved: &Resolved,
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
 ) -> Result<(), orbit_common::OrbitError> {
     let Ok(root) = resolved.generation_root() else {
         return Ok(());

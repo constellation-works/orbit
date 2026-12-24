@@ -1,4 +1,4 @@
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_common::process::output_capture::OUTPUT_TRUNCATED_MARKER;
 use orbit_types::identity::CrewEnvVar;
 
@@ -10,7 +10,7 @@ fn launchd_truncation_leaves_environment_unverified() {
     let agents = home.path().join("Library/LaunchAgents");
     std::fs::create_dir_all(&agents).unwrap();
     std::fs::write(agents.join("com.orbit.web.plist"), "fixture").unwrap();
-    let env = Env::from_vars([
+    let env = EnvSnapshot::from_vars([
         ("HOME", home.path().as_os_str()),
         ("FIXTURE_TOKEN", std::ffi::OsStr::new("shell-value")),
     ]);

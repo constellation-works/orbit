@@ -108,7 +108,7 @@ pub struct SupervisedBytesOutcome {
 /// On Unix, termination signals are intercepted before spawning and forwarded
 /// to the previous disposition after the child's process group is cleaned up.
 pub fn run_process(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     req: &ExecRequest,
     sandbox: &dyn Sandbox,
 ) -> Result<ExecutionResult, OrbitError> {
@@ -119,7 +119,7 @@ pub fn run_process(
 /// stop cause alongside the captured result. Use this when classifying an
 /// inconclusive run: child output may contain any supervision diagnostic.
 pub fn run_process_supervised(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     req: &ExecRequest,
     sandbox: &dyn Sandbox,
 ) -> Result<SupervisedOutcome, OrbitError> {
@@ -129,7 +129,7 @@ pub fn run_process_supervised(
 /// Run a process like [`run_process_supervised`], keeping raw stdout bytes
 /// up to `ORBIT_EXEC_OUTPUT_CAPTURE_LIMIT_BYTES` without lossy UTF-8 decoding.
 pub fn run_process_supervised_bytes(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     req: &ExecRequest,
     sandbox: &dyn Sandbox,
 ) -> Result<SupervisedBytesOutcome, OrbitError> {
@@ -147,7 +147,7 @@ pub fn run_process_supervised_bytes(
 /// child ignores the termination signal (an interactive shell does until it
 /// execs).
 pub(crate) fn run_probe_process(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     req: &ExecRequest,
 ) -> Result<ExecutionResult, OrbitError> {
     struct ProbeSandbox;
@@ -171,7 +171,7 @@ pub(crate) fn run_probe_process(
 /// the child ignores the termination signal. A child that may need the grace
 /// period to clean up stays on [`run_process`].
 pub fn run_process_kill_at_once(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     req: &ExecRequest,
     sandbox: &dyn Sandbox,
 ) -> Result<ExecutionResult, OrbitError> {
@@ -179,7 +179,7 @@ pub fn run_process_kill_at_once(
 }
 
 fn run_supervised(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     req: &ExecRequest,
     sandbox: &dyn Sandbox,
     kill_at_once: bool,
@@ -189,7 +189,7 @@ fn run_supervised(
 }
 
 fn run_supervised_outcome(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     req: &ExecRequest,
     sandbox: &dyn Sandbox,
     kill_at_once: bool,
@@ -242,7 +242,7 @@ fn stdin_payload(req: &ExecRequest) -> Option<Vec<u8>> {
 /// [`run_process`] and [`spawn_supervised_cancellable`] also protect their own spawn
 /// operation from termination signals; prefer the latter when post-spawn work follows.
 pub fn supervise_child(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     child: Child,
     timeout_ms: Option<u64>,
     stdin_payload: Option<Vec<u8>>,
@@ -253,7 +253,7 @@ pub fn supervise_child(
 /// Supervise a child with host-requested cancellation. Cancellation kills the
 /// whole process group from the owning wait loop, before reaping the child.
 pub fn supervise_child_cancellable(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     child: Child,
     timeout_ms: Option<u64>,
     stdin_payload: Option<Vec<u8>>,
@@ -290,7 +290,7 @@ pub fn supervise_child_cancellable(
 /// post-spawn setup, use [`spawn_owned_supervised_cancellable`] to retain
 /// cleanup ownership throughout the closure.
 pub fn spawn_supervised_cancellable(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     spawn: impl FnOnce() -> Result<Child, OrbitError>,
     timeout_ms: Option<u64>,
     stdin_payload: Option<Vec<u8>>,
@@ -313,7 +313,7 @@ pub fn spawn_supervised_cancellable(
 /// setup and return the same handle; errors and panics then kill and reap its
 /// group without an unguarded transfer into supervision.
 pub fn spawn_owned_supervised_cancellable(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     spawn: impl FnOnce() -> Result<orbit_common::process::OwnedChild, OrbitError>,
     timeout_ms: Option<u64>,
     stdin_payload: Option<Vec<u8>>,
@@ -384,7 +384,7 @@ fn supervised_bytes_outcome(outcome: Outcome, started: Instant) -> SupervisedByt
 /// kills the child's process group and reaps the child before returning the error.
 /// As with [`run_process`], termination signals are intercepted before spawning.
 pub fn run_process_streaming_stdout<T, F>(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     req: &ExecRequest,
     sandbox: &dyn Sandbox,
     consume: F,

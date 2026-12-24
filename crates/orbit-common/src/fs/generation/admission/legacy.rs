@@ -16,7 +16,11 @@ impl GenerationGuard {
     /// Pin an exact digest under `executable-generation-v1` rules. Exclusive
     /// admission makes lock conversion atomic with respect to other
     /// participants (flock conversion alone is not atomic).
-    pub fn acquire(env: &crate::Env, root: &Path, digest: &str) -> Result<Self, OrbitError> {
+    pub fn acquire(
+        env: &crate::EnvSnapshot,
+        root: &Path,
+        digest: &str,
+    ) -> Result<Self, OrbitError> {
         let bound = quiesce_bound(env);
         let admission = admission(root, Admission::Exclusive, bound, None)?;
         let mut generation = open(root, GENERATION_LOCK)?;

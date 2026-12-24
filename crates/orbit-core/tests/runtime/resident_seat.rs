@@ -543,7 +543,8 @@ fn fail_opening_audits(temp: &tempfile::TempDir) -> rusqlite::Connection {
         temp.path().join("home/.orbit"),
         temp.path().join("alpha/.orbit"),
     );
-    let database = orbit_config::resolved_audit_db_path(&orbit_common::Env::capture(), &roots);
+    let database =
+        orbit_config::resolved_audit_db_path(&orbit_common::EnvSnapshot::capture(), &roots);
     let connection = rusqlite::Connection::open(database.unwrap()).unwrap();
     connection
         .execute_batch(
@@ -1659,7 +1660,7 @@ fn observational_owner_refuses_pending_seat_control() {
         local_root: temp.path().join("alpha/.orbit"),
     };
     let observed = orbit_core::composition::Opening::initialize_observational(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         roots,
         None,
     )

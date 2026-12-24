@@ -124,7 +124,7 @@ impl Fixture {
 
     fn publish(&self, lineage: &Lineage) -> Result<PublicationPublishOutcome, OrbitError> {
         publish_task_snapshot(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &self.registry,
             self.request(lineage),
             &policy(),
@@ -255,7 +255,7 @@ fn shared_repo_refuses_a_bound_branch_that_is_not_this_lineages_envelope() {
     };
     let request = fixture.request(&mismatched);
     let error = publish_task_snapshot(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &fixture.registry,
         request,
         &policy(),

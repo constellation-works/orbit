@@ -106,7 +106,7 @@ fn compile(
     managed: bool,
 ) -> Result<LinuxBwrapPlan, OrbitError> {
     compile_linux_bwrap_argv(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         resolved,
         program,
         args,
@@ -549,7 +549,7 @@ fn bwrap_child_cannot_read_a_masked_file_beside_readable_siblings() {
         global = global.display()
     );
     let plan = compile_linux_bwrap_argv_with_authority(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &profile(vec![subtree(&workspace)]),
         &LinuxBwrapCommand {
             program: "/bin/sh",
@@ -611,7 +611,7 @@ fn kernel_descriptor_mount_never_writes_the_replacement_object() {
     fs::rename(&target, &original).expect("move validated object");
     fs::write(&target, b"replacement").expect("replacement file");
     let plan = compile_linux_bwrap_argv_with_authority(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &profile(vec![exact(&target)]),
         &LinuxBwrapCommand {
             program: "/bin/sh",
@@ -2492,7 +2492,7 @@ fn a_granted_directory_is_mounted_by_descriptor_at_every_path() {
         workspace.display()
     );
     let plan = compile_linux_bwrap_argv_with_authority(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &profile(vec![subtree(&workspace)]),
         &LinuxBwrapCommand {
             program: "/bin/sh",
@@ -2614,7 +2614,7 @@ fn compile_with_granted_directory(
 ) -> Result<LinuxBwrapPlan, OrbitError> {
     let source = fs::File::open(directory).expect("open the granted directory");
     compile_linux_bwrap_argv_with_authority(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         resolved,
         &LinuxBwrapCommand {
             program: "/bin/sh",

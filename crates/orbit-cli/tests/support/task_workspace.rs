@@ -342,7 +342,7 @@ fn seed_if_requested() -> bool {
         serde_json::from_slice(&fs::read(request).unwrap()).unwrap();
     let work = std::env::current_dir().unwrap();
     let roots = orbit_cmd::registry_runtime::RegisteredRuntimeFactory::resolve_roots_for_cwd(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &work,
         None,
     )

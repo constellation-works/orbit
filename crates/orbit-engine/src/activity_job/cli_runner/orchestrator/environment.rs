@@ -88,7 +88,7 @@ pub(super) fn require_claude_worker_credential(
 /// provider falls back to, which is exactly what the crew's entry exists to
 /// avoid. Names only, never values.
 pub(super) fn require_crew_env(
-    process_env: &orbit_common::Env,
+    process_env: &orbit_common::EnvSnapshot,
     crew_env: &[CrewEnvVar],
     child_env: &[(String, String)],
 ) -> Result<(), DispatchError> {

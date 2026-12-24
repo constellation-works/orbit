@@ -55,7 +55,7 @@ pub(in crate::app::doctor) fn doctor_check_routine_freshness(
 
 /// `None` when every enabled cron routine is inside the window.
 fn stale_routine_message(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     global_root: &std::path::Path,
     host: &dyn Host,
 ) -> Result<Option<String>, OrbitError> {

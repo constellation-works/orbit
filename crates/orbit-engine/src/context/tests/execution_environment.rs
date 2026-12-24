@@ -1,4 +1,4 @@
-use orbit_common::{Env, env_vars};
+use orbit_common::{EnvSnapshot, env_vars};
 use orbit_types::policy::ResolvedFsProfile;
 
 use crate::context::ExecutionSettings;
@@ -17,7 +17,7 @@ fn projected_xdg_runtime_is_masked_in_bwrap() {
     let dir = tempfile::tempdir().unwrap();
     let runtime = dir.path().join("runtime");
     std::fs::create_dir(&runtime).unwrap();
-    let env = Env::from_vars([(env_vars::XDG_RUNTIME_DIR, runtime.as_os_str())]);
+    let env = EnvSnapshot::from_vars([(env_vars::XDG_RUNTIME_DIR, runtime.as_os_str())]);
     let settings = ExecutionSettings::resolve(&env);
     let command = orbit_exec::LinuxBwrapCommand {
         program: "/usr/bin/true",
@@ -44,7 +44,7 @@ fn projected_xdg_runtime_is_masked_in_bwrap() {
 
 #[test]
 fn projected_xdg_state_roots_are_granted_in_seatbelt() {
-    let env = Env::from_vars([
+    let env = EnvSnapshot::from_vars([
         (env_vars::HOME, "/fixture/home"),
         (env_vars::XDG_CACHE_HOME, "/fixture/cache"),
         (env_vars::XDG_DATA_HOME, "/fixture/data"),

@@ -25,7 +25,9 @@ impl_test_host! {
     impl RuntimeHostRunSettings for DraftLanding<'_> {
         fn run_settings(&self) -> std::sync::Arc<orbit_engine::RunSettings> {
             std::sync::Arc::new(orbit_engine::RunSettings {
-                execution: orbit_engine::ExecutionSettings::resolve(&orbit_common::Env::capture()),
+                execution: orbit_engine::ExecutionSettings::resolve(
+                    &orbit_common::EnvSnapshot::capture(),
+                ),
                 pr_config: RuntimeHostRunSettings::run_settings(self.follower).pr_config.clone(),
                 ..orbit_engine::RunSettings::default()
             })

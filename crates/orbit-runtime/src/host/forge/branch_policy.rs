@@ -10,7 +10,7 @@ use super::FORGE_QUOTA_CALLER;
 /// answer, read from its status, is no classic protection; any other failure
 /// or unreadable document is an error, never an empty requirement.
 pub(super) fn rest_classic_gates(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     repo_root: &Path,
     base_branch: &str,
 ) -> Result<Vec<RequiredGate>, String> {

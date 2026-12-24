@@ -126,7 +126,7 @@ fn approve_by_council(fx: &Fixture, holder: &str, request: &str, key: &str) -> V
         ("ORBIT_RUN_ID", Some(run.as_str())),
     ];
     let broker = fx.with_tool_env(&host, || {
-        let env = orbit_common::Env::capture();
+        let env = orbit_common::EnvSnapshot::capture();
         let rt = orbit_core::test_support::with_runtime_env(fx.runtime.clone(), env);
         member_broker(&rt, &run, JUDGE)
     });
@@ -144,7 +144,7 @@ fn approve_by_council(fx: &Fixture, holder: &str, request: &str, key: &str) -> V
     });
     fx.with_tool_env(&member, || {
         let (tool, input) = orbit_types::tool::tool_family_call("orbit.decision.answer", ballot);
-        let env = orbit_common::Env::capture();
+        let env = orbit_common::EnvSnapshot::capture();
         let rt = orbit_core::test_support::with_runtime_env(fx.runtime.clone(), env.clone());
         dispatch::execute_tool_command_dispatch_with_session_context_and_env(
             &rt,

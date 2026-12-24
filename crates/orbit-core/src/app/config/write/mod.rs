@@ -44,7 +44,7 @@ pub(super) mod write_gate {
     }
 }
 
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use orbit_config::{
     ConfigRoots, ConfigScope, ConfigStore, ConfigValueSourceKind, WorkspaceInitMode,
     admit_config_key,

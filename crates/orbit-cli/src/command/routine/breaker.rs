@@ -53,7 +53,7 @@ impl RoutineBreakerArgs {
 
     pub fn execute_without_runtime(
         self,
-        env: &orbit_common::Env,
+        env: &orbit_common::EnvSnapshot,
         global_root: &Path,
     ) -> CommandOut {
         let (name, action) = match self.command {

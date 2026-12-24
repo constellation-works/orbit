@@ -14,7 +14,7 @@ use super::selection::canonical_path;
 /// Older live sessions cannot prove a workspace binding, so explicit selectors
 /// are refused until their backend restarts.
 pub fn refuse_cli_callback_workspace(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     global_root: &Path,
     tool: &str,
     selector: &str,

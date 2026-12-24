@@ -1,4 +1,4 @@
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_common::OrbitError;
 use serde_json::{Map as JsonMap, Value as JsonValue};
 use std::fs;
@@ -65,7 +65,7 @@ pub(in crate::mcp_client) fn load_json_object(
 pub(in crate::mcp_client) fn write_json_object(
     path: &Path,
     root: &JsonMap<String, JsonValue>,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<(), OrbitError> {
     write_json(path, root, false, env)
 }
@@ -75,7 +75,7 @@ pub(in crate::mcp_client) fn write_json_object(
 pub(in crate::mcp_client) fn write_or_remove_json_object(
     path: &Path,
     root: &JsonMap<String, JsonValue>,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<(), OrbitError> {
     write_json(path, root, root.is_empty(), env)
 }
@@ -85,7 +85,7 @@ fn write_json(
     path: &Path,
     root: &JsonMap<String, JsonValue>,
     remove: bool,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<(), OrbitError> {
     write_or_remove_config(
         path,

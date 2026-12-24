@@ -531,7 +531,7 @@ fn platform_sandbox(test: &str) -> Option<ExecutorSandboxKind> {
     }
     #[cfg(not(target_os = "linux"))]
     {
-        orbit_exec::macos_sandbox_test_guard(&orbit_common::Env::capture(), test)
+        orbit_exec::macos_sandbox_test_guard(&orbit_common::EnvSnapshot::capture(), test)
             .then_some(ExecutorSandboxKind::MacosSandboxExec)
     }
 }

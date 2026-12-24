@@ -76,7 +76,7 @@ impl Delivery {
         });
         let run_record = orbit_core::app::run::show_job_run(&runtime, &run).unwrap();
         let worktree_path = orbit_core::test_support::fixture_engine::run_worktree_paths(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &cli.repo,
             &run_record,
         )

@@ -14,7 +14,7 @@ use crate::output;
 use crate::output::common::sink::{OutputMode, OutputSink};
 use crate::root_check;
 
-pub(crate) fn run(env: orbit_common::Env) {
+pub(crate) fn run(env: orbit_common::EnvSnapshot) {
     // This is the production entry point for CLI, MCP, sweep clock, and the
     // dashboard (`orbit web serve`). Test harnesses never execute this main.
     orbit_core::app::run::mark_process_as_pipeline_worker_binary();
@@ -380,7 +380,7 @@ fn pin_generation(
     operation: &CommandOperation,
     resolved: &Resolved,
     root_override: Option<&std::path::Path>,
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     sink: &OutputSink,
 ) -> Option<orbit_common::fs::generation::GenerationGuard> {
     let clock_tick = operation.is_clock_tick;
@@ -470,7 +470,7 @@ fn pin_generation(
 /// Print the one-line summary of the ticks a generation hold refused, once the
 /// refused generation can run again. Finishing the hold clears its record, so
 /// a caller prints the summary only once the pass it belongs to has succeeded.
-fn print_clock_hold_summary(root: &std::path::Path, env: &orbit_common::Env) {
+fn print_clock_hold_summary(root: &std::path::Path, env: &orbit_common::EnvSnapshot) {
     if let Ok(digest) = orbit_common::fs::generation::process_generation(env)
         && let Ok(Some(summary)) = orbit_common::fs::generation::finish_clock_generation_hold(
             root,
@@ -486,7 +486,7 @@ fn guard_invocation(
     operation: &CommandOperation,
     resolved: &Resolved,
     root_override: Option<&std::path::Path>,
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     sink: &OutputSink,
 ) {
     let refusal = if operation.plugin_callback_entry_point {
@@ -525,7 +525,10 @@ fn guard_invocation(
 
 /// Whether this process descends from a confined plugin backend whose host
 /// owns the stores under `root`.
-fn below_confined_plugin_backend(env: &orbit_common::Env, root: Option<&std::path::Path>) -> bool {
+fn below_confined_plugin_backend(
+    env: &orbit_common::EnvSnapshot,
+    root: Option<&std::path::Path>,
+) -> bool {
     root.is_some_and(|root| {
         orbit_core::app::workspace::StoreHost::of(env, root)
             == Some(orbit_core::app::workspace::StoreHost::PluginHost)
@@ -533,7 +536,7 @@ fn below_confined_plugin_backend(env: &orbit_common::Env, root: Option<&std::pat
 }
 
 fn bootstrap(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     runtime_need: &RuntimeNeed,
     route: PreOpenRoute<'_>,
     root_override: Option<&std::path::Path>,

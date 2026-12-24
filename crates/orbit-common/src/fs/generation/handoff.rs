@@ -158,7 +158,7 @@ fn installed_if_replaced() -> Option<PathBuf> {
 /// image is the one running, so it resumes whatever this process registered.
 ///
 /// [`GenerationUpdate::acquire_current`]: super::GenerationUpdate::acquire_current
-pub fn handover_target(env: &crate::Env, capability: Option<&str>) -> Option<PathBuf> {
+pub fn handover_target(env: &crate::EnvSnapshot, capability: Option<&str>) -> Option<PathBuf> {
     static REFUSED: Mutex<Option<RefusedKey>> = Mutex::new(None);
     match replaced_installation() {
         Some(installed) => judge_candidate(&REFUSED, installed, capability, PROBE_TIMEOUT),

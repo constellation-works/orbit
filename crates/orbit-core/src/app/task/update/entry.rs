@@ -450,7 +450,7 @@ pub(crate) fn task_field_writer(
     canonical_model: Option<&str>,
     actor_label: &str,
 ) -> TaskFieldWriter {
-    if agent_context_declared(&orbit_common::Env::capture())
+    if agent_context_declared(&orbit_common::EnvSnapshot::capture())
         || attributed_agent_identity(canonical_agent, canonical_model)
     {
         TaskFieldWriter::Agent

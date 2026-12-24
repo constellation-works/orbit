@@ -1,7 +1,7 @@
 //! The plugin callback boundary: which Orbit tools a plugin backend's child
 //! may reach, and the provenance its calls are audited with.
 
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use orbit_store::Store;
 use orbit_tools::ProcSpawnBudget;
 use orbit_tools::plugin::{
@@ -87,7 +87,7 @@ pub(super) fn current_decision_apply_attribution() -> Option<DecisionApplyProven
 /// unloadable manifest, or a row whose install path is not one this host
 /// installed refuses everything.
 pub(super) fn enforce_plugin_callback_allowlist(
-    process_env: &orbit_common::Env,
+    process_env: &orbit_common::EnvSnapshot,
     global_root: &Path,
     plugins: &Store,
     name: &str,
@@ -105,7 +105,7 @@ pub(super) fn enforce_plugin_callback_allowlist(
 }
 
 pub(super) fn enforce_plugin_callback_allowlist_from_root(
-    process_env: &orbit_common::Env,
+    process_env: &orbit_common::EnvSnapshot,
     opener: StoreOpener,
     global_root: &Path,
     name: &str,
@@ -157,7 +157,7 @@ pub(super) fn enforce_plugin_callback_allowlist_from_root(
 /// pinning and runtime bootstrap, so a refused plugin child performs no part
 /// of the command it asked for.
 pub fn refuse_plugin_child_cli_command(
-    process_env: &orbit_common::Env,
+    process_env: &orbit_common::EnvSnapshot,
     global_root: &Path,
     invocation: Option<&str>,
 ) -> Result<(), OrbitError> {
@@ -191,7 +191,7 @@ pub fn refuse_plugin_child_cli_command(
 /// Preflight has no runtime audit guard, so retain the refusal in the
 /// operational log with plugin attribution as well as returning it to the child.
 pub fn refuse_plugin_child_remote_callback(
-    process_env: &orbit_common::Env,
+    process_env: &orbit_common::EnvSnapshot,
     global_root: &Path,
     tool: &str,
     destination: &str,
@@ -372,7 +372,7 @@ fn recorded_orbit_tools(
     Ok(loaded.manifest.spec.permissions.orbit_tools.clone())
 }
 
-pub(super) fn read_proc_allowed_programs_from_env(env: &Env) -> Vec<String> {
+pub(super) fn read_proc_allowed_programs_from_env(env: &EnvSnapshot) -> Vec<String> {
     env.orbit_proc_allowed_programs()
         .and_then(OsStr::to_str)
         .map(split_env_list)
@@ -381,7 +381,7 @@ pub(super) fn read_proc_allowed_programs_from_env(env: &Env) -> Vec<String> {
 
 /// Only a complete, explicit deny envelope selects the new program mode.
 /// Missing or unknown markers retain the legacy allowlist boundary.
-pub(super) fn read_proc_disallowed_programs_from_env(env: &Env) -> Option<Vec<String>> {
+pub(super) fn read_proc_disallowed_programs_from_env(env: &EnvSnapshot) -> Option<Vec<String>> {
     if env.orbit_proc_program_policy().and_then(OsStr::to_str) != Some("deny") {
         return None;
     }
@@ -393,7 +393,7 @@ pub(super) fn read_proc_disallowed_programs_from_env(env: &Env) -> Option<Vec<St
 /// The `proc.spawn` budget of the managed activity this process serves: the
 /// deadline its CLI runner stamped, under the fixed per-call ceiling.
 /// A missing or malformed deadline keeps the unscoped ceiling.
-pub(super) fn read_proc_spawn_budget_from_env(env: &Env) -> Option<ProcSpawnBudget> {
+pub(super) fn read_proc_spawn_budget_from_env(env: &EnvSnapshot) -> Option<ProcSpawnBudget> {
     let mut deadline_ms = env
         .orbit_activity_deadline_unix_ms()
         .and_then(OsStr::to_str)?
@@ -421,7 +421,7 @@ pub(super) fn read_proc_spawn_budget_from_env(env: &Env) -> Option<ProcSpawnBudg
     })
 }
 
-pub(super) fn read_activity_tool_policy_from_env(env: &Env) -> ActivityToolPolicyEnv {
+pub(super) fn read_activity_tool_policy_from_env(env: &EnvSnapshot) -> ActivityToolPolicyEnv {
     if env.orbit_task_actor_kind().and_then(OsStr::to_str) != Some("agent") {
         return ActivityToolPolicyEnv::default();
     }

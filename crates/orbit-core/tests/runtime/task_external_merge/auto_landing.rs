@@ -1295,7 +1295,7 @@ fn landing_refuses_unreported_inconclusive_or_unreadable_checks() {
         )
         .unwrap();
         std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let env = orbit_common::Env::from_vars([
+        let env = orbit_common::EnvSnapshot::from_vars([
             (
                 "PATH".to_string(),
                 format!("{}:/usr/bin:/bin", scratch.path().display()),

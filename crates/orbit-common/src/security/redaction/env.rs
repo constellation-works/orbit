@@ -132,7 +132,7 @@ pub(crate) fn issued_secret_count() -> usize {
 }
 
 /// Prepare the process redactor from the application's captured environment.
-pub fn init_process_redaction(env: &crate::Env) {
+pub fn init_process_redaction(env: &crate::EnvSnapshot) {
     PROCESS_REDACTION.get_or_init(|| {
         extend_values(collect_sensitive_env_values(env));
         ProcessRedaction {
@@ -142,7 +142,7 @@ pub fn init_process_redaction(env: &crate::Env) {
 }
 
 // ---------------------------------------------------------------------------
-// Env-var value scrubbing
+// EnvSnapshot-var value scrubbing
 // ---------------------------------------------------------------------------
 
 /// Replace occurrences of any sensitive env-var value (as seen in the live
@@ -287,7 +287,7 @@ pub fn redact_sensitive_env_json(value: Value) -> Value {
     redact_json_with(value, redact_sensitive_env_text)
 }
 
-fn collect_sensitive_env_values(env: &crate::Env) -> Vec<String> {
+fn collect_sensitive_env_values(env: &crate::EnvSnapshot) -> Vec<String> {
     let mut values = env
         .utf8_vars()
         .filter(|(name, value)| is_sensitive_env_name(name) && is_redactable_value(value))
@@ -443,10 +443,10 @@ pub(super) fn redaction_home() -> Option<Cow<'static, str>> {
     process_redaction()?.home.as_deref().map(Cow::Borrowed)
 }
 
-fn fixture_env() -> Option<crate::Env> {
+fn fixture_env() -> Option<crate::EnvSnapshot> {
     // ScopedEnv fixtures deliberately change variables between calls.
     if cfg!(test) || crate::env::scoped_env_active() {
-        Some(crate::Env::capture())
+        Some(crate::EnvSnapshot::capture())
     } else {
         None
     }
@@ -456,7 +456,7 @@ fn process_redaction() -> Option<&'static ProcessRedaction> {
     #[cfg(feature = "test-support")]
     if PROCESS_REDACTION.get().is_none() {
         // Integration harnesses do not run the application's startup.
-        init_process_redaction(&crate::Env::capture());
+        init_process_redaction(&crate::EnvSnapshot::capture());
     }
     PROCESS_REDACTION.get()
 }

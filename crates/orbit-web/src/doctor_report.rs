@@ -10,7 +10,7 @@
 //! timeout, so a wedged probe costs one row, not the panel.
 
 use chrono::{DateTime, Utc};
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_core::Core;
 use orbit_core::app::doctor::{
     self, DoctorProbe, WorkspaceDoctorResult, WorkspaceDoctorStatus, doctor_report_probes,
@@ -62,7 +62,7 @@ impl DoctorReports {
     pub(crate) async fn read(
         &self,
         runtime: &Arc<Core>,
-        env: &Env,
+        env: &EnvSnapshot,
         read: DoctorRead,
     ) -> Option<(Arc<Report>, Instant)> {
         let requested = Instant::now();
@@ -173,7 +173,7 @@ impl Report {
 
 /// Run every report probe in order, each under [`CHECK_TIMEOUT`] and all
 /// under [`RUN_BUDGET`]. Always `deep = false`.
-async fn run_bounded(runtime: Arc<Core>, env: Env) -> Report {
+async fn run_bounded(runtime: Arc<Core>, env: EnvSnapshot) -> Report {
     let ran_at = Utc::now();
     let started = Instant::now();
     let host = orbit_cmd::doctor_host();

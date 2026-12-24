@@ -3,7 +3,7 @@
 //! operator answers or passes `--human-name`. `orbit-config` owns the write;
 //! the terminal side lives here.
 
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_common::OrbitError;
 use orbit_config::{
     AgentCrewNames, HumanCrewSeedOutcome, human_crew_seed_collides, normalize_human_crew_name,
@@ -36,7 +36,7 @@ pub(super) fn reject_unusable_human_name(
     force: bool,
     non_interactive: bool,
     requested: Option<&str>,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<(), OrbitError> {
     let (name, flag) = match requested {
         Some(raw) => (
@@ -68,7 +68,7 @@ pub(super) fn ensure_human_crew_for_init(
     config_path: &Path,
     non_interactive: bool,
     requested: Option<String>,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<HumanCrewReport, OrbitError> {
     let flag = requested.clone();
     let outcome = seed_operator_human_crew(env, config_path, |agent_crews| {

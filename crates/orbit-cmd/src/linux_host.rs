@@ -9,7 +9,7 @@
 
 use orbit_common::OrbitError;
 use orbit_common::fs::path::is_executable_file;
-use orbit_common::{Env, env_vars};
+use orbit_common::{EnvSnapshot, env_vars};
 use orbit_core::app::host::{
     BUNDLED_BWRAP_PATH, BUNDLED_BWRAP_VERSION, BwrapProbeOutcome, BwrapSource, probe_bwrap_fresh,
     probe_bwrap_fresh_for_user,
@@ -120,13 +120,13 @@ struct RealHost<'a> {
     /// Whether stderr is a terminal where an administrator prompt can be answered.
     can_prompt: bool,
     probe_user: Option<(u32, u32)>,
-    env: &'a Env,
+    env: &'a EnvSnapshot,
     /// Kept until preparation ends so the staged file outlives `install`.
     staged: Option<crate::update::bundled_bwrap::StagedBwrap>,
 }
 
 impl<'a> RealHost<'a> {
-    fn new(env: &'a Env, can_prompt: bool) -> Result<Self, OrbitError> {
+    fn new(env: &'a EnvSnapshot, can_prompt: bool) -> Result<Self, OrbitError> {
         let probe_user = intended_probe_user(
             effective_uid(),
             env.sudo_uid().and_then(OsStr::to_str),
@@ -694,7 +694,7 @@ fn ready_after_bundled_install(
 pub fn prepare(
     non_interactive: bool,
     stderr_is_terminal: bool,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<String, OrbitError> {
     let mut host = RealHost::new(env, stderr_is_terminal)?;
     prepare_with(&mut host, non_interactive)

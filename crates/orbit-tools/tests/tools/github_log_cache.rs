@@ -149,7 +149,7 @@ fn a_cached_log_keeps_no_secret_the_redactor_removes() {
             .execute(
                 "github.run.logs",
                 &ToolContext {
-                    env: orbit_common::Env::capture(),
+                    env: orbit_common::EnvSnapshot::capture(),
                     ..ToolContext::default()
                 },
                 json!({"run": "123", "job": "9", "scope": "all", "repo": "acme/orbit"}),
@@ -249,7 +249,7 @@ fn a_rerun_between_metadata_and_download_never_crosses_attempt_keys() {
             .execute(
                 "github.run.logs",
                 &ToolContext {
-                    env: orbit_common::Env::capture(),
+                    env: orbit_common::EnvSnapshot::capture(),
                     ..ToolContext::default()
                 },
                 json!({"run": run, "scope": "all", "repo": "acme/orbit"}),
@@ -357,7 +357,7 @@ fn each_chosen_attempt_reads_its_own_log() {
         registry.execute(
             "github.run.logs",
             &ToolContext {
-                env: orbit_common::Env::capture(),
+                env: orbit_common::EnvSnapshot::capture(),
                 ..ToolContext::default()
             },
             input,
@@ -420,7 +420,7 @@ fn a_stalled_cache_lock_skips_the_store_instead_of_hanging_the_read() {
         registry.execute(
             "github.run.logs",
             &ToolContext {
-                env: orbit_common::Env::capture(),
+                env: orbit_common::EnvSnapshot::capture(),
                 ..ToolContext::default()
             },
             json!({"run": "123", "job": "9", "scope": "all", "repo": "acme/orbit"}),

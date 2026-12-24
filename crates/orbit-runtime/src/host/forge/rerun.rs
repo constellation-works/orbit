@@ -46,7 +46,7 @@ fn workflow_rerun_now() -> Instant {
 }
 
 pub(super) fn rerun_failed_head_workflows(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     repo_root: &Path,
     number: u64,
     head_sha: &str,
@@ -121,7 +121,7 @@ pub(super) fn rerun_failed_head_workflows(
 }
 
 fn latest_workflows(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     repo_root: &Path,
     head_sha: &str,
     budget: Duration,

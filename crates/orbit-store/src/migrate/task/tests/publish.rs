@@ -81,7 +81,7 @@ impl Fixture {
 
     fn publish(&self) -> Result<PublicationPublishOutcome, OrbitError> {
         publish_task_snapshot(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &self.registry,
             self.request(),
             &policy(),
@@ -202,7 +202,7 @@ fn inspect_with_swapped_envelope(
             .with_file_name(format!("inspect-{cache_name}-cache")),
         commit: None,
     };
-    inspect_publication(&orbit_common::Env::capture(), request)
+    inspect_publication(&orbit_common::EnvSnapshot::capture(), request)
         .expect_err("swapped publication envelope must be refused")
         .to_string()
 }
@@ -230,7 +230,7 @@ fn concurrent_losing_push_preserves_landed_evidence_across_failed_saves() {
         let (winner, losing_commit) = std::thread::scope(|scope| {
             let winner = scope.spawn(move || {
                 let outcome = publish_task_snapshot_inner(
-                    &orbit_common::Env::capture(),
+                    &orbit_common::EnvSnapshot::capture(),
                     &registry,
                     winner_request,
                     &policy(),
@@ -261,7 +261,7 @@ fn concurrent_losing_push_preserves_landed_evidence_across_failed_saves() {
             losing_request.cache_dir = fixture.cache.with_file_name("other-cache");
             let losing_commit = RefCell::new(String::new());
             let error = publish_task_snapshot_inner(
-                &orbit_common::Env::capture(), &fixture.registry, losing_request, &policy(),
+                &orbit_common::EnvSnapshot::capture(), &fixture.registry, losing_request, &policy(),
                 Some(&|stage, commit| {
                     if stage == PendingWriteStage::Before {
                         assert_ne!(commit, landed_commit, "attempts must stage distinct commits from the same parent");
@@ -320,7 +320,7 @@ fn concurrent_losing_push_preserves_landed_evidence_across_failed_saves() {
         // Model repeated interrupted/failed saves by keeping last_success stale.
         for _ in 0..3 {
             let retry = publish_task_snapshot_inner(
-                &orbit_common::Env::capture(),
+                &orbit_common::EnvSnapshot::capture(),
                 &fixture.registry,
                 request.clone(),
                 &policy(),
@@ -342,7 +342,7 @@ fn concurrent_losing_push_preserves_landed_evidence_across_failed_saves() {
             let mut foreign_request = request.clone();
             foreign_request.last_success = last;
             let error = publish_task_snapshot(
-                &orbit_common::Env::capture(),
+                &orbit_common::EnvSnapshot::capture(),
                 &fixture.registry,
                 foreign_request,
                 &policy(),

@@ -27,7 +27,7 @@ fn process_join(
     access: Access,
 ) -> Result<GenerationGuard, orbit_common::OrbitError> {
     GenerationGuard::for_process(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         root,
         ParticipantRequest {
             identity,

@@ -46,7 +46,7 @@ pub struct RemoteProxyArgs {
 /// Relay this process's MCP stdio directly through one non-PTY SSH child.
 pub fn serve_mcp_remote_proxy(
     args: RemoteProxyArgs,
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
 ) -> Result<(), OrbitError> {
     let caller_machine_id = local_caller_machine_id(env);
     let mut command = ssh_command(env, &args, &caller_machine_id)?;
@@ -83,7 +83,7 @@ pub fn serve_mcp_remote_proxy(
 /// control bytes, corrupting the MCP JSON-RPC stream. Explicit inherited stdio
 /// keeps this process out of the protocol entirely.
 fn ssh_command(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     args: &RemoteProxyArgs,
     caller_machine_id: &str,
 ) -> Result<Command, OrbitError> {
@@ -136,7 +136,7 @@ pub(crate) fn remote_surface_args(selection: &McpToolsetSelection) -> String {
 /// `orchestrator` is the caller's attribution default for the session it is
 /// opening [ORB-11313]. Unlike the authority it grants nothing.
 pub(crate) fn remote_serve_command(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     caller_machine_id: &str,
     orchestrator: Option<&str>,
     authority: McpSessionAuthority,
@@ -162,7 +162,7 @@ pub(crate) fn remote_serve_command(
 /// One chokepoint for both client paths — the v1 proxy and the federated mux —
 /// so neither can forget the agent downgrade.
 fn propagated_authority(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     requested: McpSessionAuthority,
 ) -> McpSessionAuthority {
     if requested == McpSessionAuthority::Operator && agent_context_declared(env) {
@@ -194,7 +194,7 @@ pub(super) fn caller_machine_id_at(global_root: Option<&Path>) -> String {
     }
 }
 
-fn local_caller_machine_id(env: &orbit_common::Env) -> String {
+fn local_caller_machine_id(env: &orbit_common::EnvSnapshot) -> String {
     let global_root = orbit_common::fs::path::global_orbit_dir(env).ok();
     caller_machine_id_at(global_root.as_deref())
 }

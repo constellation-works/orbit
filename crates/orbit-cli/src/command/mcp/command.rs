@@ -1,5 +1,5 @@
 use clap::{Args, Subcommand, ValueEnum};
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_common::OrbitError;
 use orbit_common::fs::generation::GenerationGuard;
 use orbit_common::security::child_env::ACTIVITY_MCP_TOOLSETS_ENV;
@@ -134,7 +134,7 @@ impl ServeArgs {
     pub fn execute_without_runtime(
         self,
         root_override: Option<&Path>,
-        env: &Env,
+        env: &EnvSnapshot,
         resolved: &Resolved,
         generation: &mut Option<GenerationGuard>,
     ) -> CommandOut {
@@ -274,7 +274,7 @@ pub(super) fn resolve_mcp_toolsets(
     global_root: &Path,
     role_flag: Option<&str>,
     toolset_flag: Option<&str>,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<McpToolsetSelection, OrbitError> {
     let Some(stamped) = env
         .orbit_activity_mcp_toolsets()
@@ -316,7 +316,7 @@ fn configured_mcp_toolsets(
     global_root: &Path,
     role_flag: Option<&str>,
     toolset_flag: Option<&str>,
-    env: &Env,
+    env: &EnvSnapshot,
     ignore_config: bool,
 ) -> Result<McpToolsetSelection, OrbitError> {
     let flagged_role = role_flag

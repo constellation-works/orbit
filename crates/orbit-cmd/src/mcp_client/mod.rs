@@ -12,7 +12,7 @@ mod format;
 mod providers;
 mod workspace;
 
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -102,7 +102,7 @@ pub fn client_config_paths(
     client: McpClient,
     repo_root: &Path,
     home_dir: Option<&Path>,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<McpClientConfigPaths, OrbitError> {
     use McpClientScope::{Home, Workspace};
 
@@ -199,7 +199,11 @@ pub fn client_config_paths(
 /// Grok stops reading project `.mcp.json` after Claude import, and its
 /// `~/.claude.json` reader can be disabled separately. Use Grok's native
 /// config when the shared reader is unavailable or cannot be checked.
-fn grok_reads_shared_location(scope: McpClientScope, home_dir: Option<&Path>, env: &Env) -> bool {
+fn grok_reads_shared_location(
+    scope: McpClientScope,
+    home_dir: Option<&Path>,
+    env: &EnvSnapshot,
+) -> bool {
     let Some(home) = home_dir else {
         return false;
     };
@@ -284,7 +288,7 @@ pub(crate) fn registered_clients_for_workspace(
     repo_root: &Path,
     workspace_id: Option<&str>,
     home_dir: Option<&Path>,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Vec<String> {
     let mut found = Vec::new();
     for scope in [McpClientScope::Workspace, McpClientScope::Home] {

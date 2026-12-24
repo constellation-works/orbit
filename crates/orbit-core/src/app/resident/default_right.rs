@@ -16,7 +16,7 @@
 //! mandate observe-only when the key is empty).
 
 use chrono::{DateTime, Utc};
-use orbit_common::{DecisionRefusalCode, Env, OrbitError};
+use orbit_common::{DecisionRefusalCode, EnvSnapshot, OrbitError};
 use orbit_config::{
     ConfigRoots, ConfigScope, ConfigStore, ConfigValueSourceKind, WorkspaceInitMode,
     load_effective_config,
@@ -109,7 +109,7 @@ pub(crate) enum DefaultRightsWritePlan {
 
 /// Inputs required to plan a `resident.default_rights` config change.
 pub(crate) struct DefaultRightsPlanInput<'a> {
-    pub(crate) env: &'a Env,
+    pub(crate) env: &'a EnvSnapshot,
     pub(crate) roots: &'a ConfigRoots,
     pub(crate) actor: &'a ActorIdentity,
     pub(crate) scope: ConfigScope,

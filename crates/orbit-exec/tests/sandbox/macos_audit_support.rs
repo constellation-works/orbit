@@ -48,7 +48,7 @@ pub(super) fn compile_with_env(
         ("XDG_STATE_HOME", env.xdg_state_home),
         ("CARGO_HOME", env.cargo_home),
     ]);
-    compile_macos_sandbox_profile(&orbit_common::Env::capture(), resolved, provider)
+    compile_macos_sandbox_profile(&orbit_common::EnvSnapshot::capture(), resolved, provider)
         .expect("compile")
 }
 

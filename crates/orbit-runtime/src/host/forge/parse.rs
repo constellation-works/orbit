@@ -84,7 +84,7 @@ pub(super) fn pull_request_identity_from_json(
 }
 
 pub(super) fn open_pull_request_document(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     repo_root: &Path,
     number: u64,
 ) -> Result<Option<Value>, OrbitError> {
@@ -93,7 +93,7 @@ pub(super) fn open_pull_request_document(
 }
 
 pub(super) fn pull_request_document(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     repo_root: &Path,
     number: u64,
 ) -> Result<Value, OrbitError> {
@@ -122,7 +122,7 @@ pub(super) fn pull_request_document(
 /// merge, or an unreadable rollup. Check reads use
 /// `pull_request_required_checks` instead.
 pub(super) fn known_mergeability_blockers(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     repo_root: &Path,
     number: u64,
 ) -> Result<Option<(Value, PullRequestBlockers)>, OrbitError> {
@@ -274,7 +274,7 @@ pub(super) fn ruleset_required_contexts(rules: &Value) -> Option<Vec<String>> {
 }
 
 pub(super) fn populate_requires_status_checks(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     repo_root: &Path,
     pull: &Value,
     blockers: &mut PullRequestBlockers,

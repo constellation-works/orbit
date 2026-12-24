@@ -10,7 +10,7 @@ use crate::executor::automation::vcs::operations::read_cache::{
 fn rerun_snapshots_prune_expired_and_bound_fresh_worktree_identities() {
     let root = tempfile::tempdir().unwrap();
     let gh = FixtureGh::create(root.path(), false).unwrap();
-    let env = orbit_common::Env::from_vars([
+    let env = orbit_common::EnvSnapshot::from_vars([
         (
             "PATH".to_owned(),
             format!("{}:/usr/bin:/bin", root.path().display()),

@@ -449,7 +449,7 @@ pub(super) fn script_masked_trees(runtime: &Base, cwd: &Path) -> Vec<PathBuf> {
 /// writable) by this process. On macOS, privacy permissions are granted to
 /// the process that runs the job, which need not be the one that granted.
 fn probe_granted_roots(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     grant: &ScriptGrant,
     home: Option<&std::ffi::OsStr>,
 ) -> Result<(), Refusal> {

@@ -1,26 +1,26 @@
 //! Names and documentation for the fixed environment variables Orbit reads.
 //!
-//! Each entry also names its typed accessor on [`Env`], the one capture of the
+//! Each entry also names its typed accessor on [`EnvSnapshot`], the one capture of the
 //! process environment. Test-hook accessors exist in two tiers: those marked
 //! `#[test_support]` only in tests and `test-support` builds, and those marked
 //! `#[debug_hook]` in debug builds (`debug_assertions`) as well as in tests
 //! and `test-support` builds. Those build conditions gate only the typed
-//! accessors and the named lookup in [`Env::var`], which reports every
+//! accessors and the named lookup in [`EnvSnapshot::var`], which reports every
 //! `ORBIT_TEST_*` name as unset outside tests and `test-support` builds —
 //! including in debug builds, where a `#[debug_hook]` accessor still reads
-//! its value. They do not gate captured-value enumeration: [`Env::vars`]
-//! yields every pair retained by capture, while [`Env::utf8_vars`] yields
+//! its value. They do not gate captured-value enumeration: [`EnvSnapshot::vars`]
+//! yields every pair retained by capture, while [`EnvSnapshot::utf8_vars`] yields
 //! only pairs whose names and values are both Unicode, and
-//! [`Env::from_vars`] keeps `ORBIT_TEST_*` pairs unconditionally, so a
+//! [`EnvSnapshot::from_vars`] keeps `ORBIT_TEST_*` pairs unconditionally, so a
 //! captured test-hook pair appears in enumeration in every build,
-//! subject for [`Env::utf8_vars`] to both parts being Unicode.
+//! subject for [`EnvSnapshot::utf8_vars`] to both parts being Unicode.
 //!
 //! Callers retain their own Unicode, parsing, precedence and fallback rules.
 //! The CLI golden suite renders the reference from this same list.
 
 use std::ffi::OsStr;
 
-use crate::env::Env;
+use crate::env::EnvSnapshot;
 
 macro_rules! env_vars {
     ($(
@@ -44,7 +44,7 @@ macro_rules! env_vars {
             )+
         ];
 
-        impl Env {
+        impl EnvSnapshot {
             $(
                 env_vars!(@accessor [$($hook)?]
                     #[doc = concat!("The captured value of `", stringify!($name), "`: ", $meaning)]

@@ -1,6 +1,6 @@
 //! A resident continues an exact reviewed PR after a host-recorded quota hold.
 
-use orbit_common::{Env, GithubCoreQuotaHold};
+use orbit_common::{EnvSnapshot, GithubCoreQuotaHold};
 use orbit_core::app::resident;
 use orbit_core::app::task;
 use orbit_core::runtime::JobRuns;
@@ -41,8 +41,8 @@ fn held_fixture(exercise_dispatch: bool) -> (Fixture, PathBuf) {
         1,
     );
     std::fs::write(gh, script).unwrap();
-    let env = Env::capture();
-    let env = Env::from_vars(
+    let env = EnvSnapshot::capture();
+    let env = EnvSnapshot::from_vars(
         env.utf8_vars()
             .filter(|(name, _)| !matches!(*name, "GH_HOST" | "GH_TOKEN" | "GITHUB_TOKEN")),
     );

@@ -1,4 +1,4 @@
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 #[cfg(target_os = "macos")]
 use orbit_common::fs::physical::canonicalize_existing_prefix;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -25,7 +25,7 @@ use crate::runtime::recovery_authority::append_recovery_authority_denies;
 
 pub(crate) fn resolve_executor_sandbox(
     runtime: &Stored,
-    env: &Env,
+    env: &EnvSnapshot,
     provider: &str,
     fs_profile: Option<&str>,
     subprocess_cwd: Option<&Path>,
@@ -62,7 +62,7 @@ pub(super) fn resolve_executor_sandbox_on(
 
 fn resolve_executor_sandbox_on_with_env(
     runtime: &Stored,
-    env: &Env,
+    env: &EnvSnapshot,
     provider: &str,
     fs_profile: Option<&str>,
     subprocess_cwd: Option<&Path>,

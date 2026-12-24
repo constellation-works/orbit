@@ -1,7 +1,7 @@
 //! Managed-run notice authority and fail-closed rejection scenarios.
 
 use chrono::Utc;
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_core::adapter::command::{ToolCommandCall, ToolEntryPoint};
 use orbit_core::app::resident;
 use orbit_core::app::task;
@@ -38,7 +38,7 @@ fn local_cli_session(runtime: &Run) -> ToolSessionContext {
 
 fn call_with_env(
     runtime: &Run,
-    env: &Env,
+    env: &EnvSnapshot,
     tool: &str,
     input: Value,
     entry_point: ToolEntryPoint,
@@ -60,7 +60,7 @@ fn call_with_env(
     .map_err(|error| error.to_string())
 }
 
-fn managed_pipeline_env(run_id: &str, task_id: Option<&str>) -> Env {
+fn managed_pipeline_env(run_id: &str, task_id: Option<&str>) -> EnvSnapshot {
     let mut vars = vec![
         ("ORBIT_MANAGED_RUN_CONTEXT", "1"),
         ("ORBIT_RUN_ID", run_id),
@@ -72,7 +72,7 @@ fn managed_pipeline_env(run_id: &str, task_id: Option<&str>) -> Env {
         vars.push(("ORBIT_TASK_ID", task_id));
         vars.push(("ORBIT_ACTIVE_TASK_ID", task_id));
     }
-    Env::from_vars(vars)
+    EnvSnapshot::from_vars(vars)
 }
 
 fn insert_run(runtime: &Run, job_id: &str, input: Option<Value>) -> String {
@@ -130,7 +130,7 @@ fn dispatched_agent_implement_env(
     task_id: Option<&str>,
     activity_input: Value,
     inherited: &[(&str, &str)],
-) -> Env {
+) -> EnvSnapshot {
     use std::os::unix::fs::PermissionsExt as _;
 
     // One guard per thread: the credential and any inherited identity share it.
@@ -139,8 +139,10 @@ fn dispatched_agent_implement_env(
     let _parent = orbit_common::test_env::scoped(parent);
     // The engine host reads the runtime's environment snapshot, taken when the
     // runtime opened, so the launching process's variables must be re-applied.
-    let launching =
-        orbit_core::test_support::with_runtime_env(runtime.clone(), orbit_common::Env::capture());
+    let launching = orbit_core::test_support::with_runtime_env(
+        runtime.clone(),
+        orbit_common::EnvSnapshot::capture(),
+    );
     let recorded = root.join("agent_implement.env");
     let bin = root.join("agent_implement-env-provider");
     std::fs::write(
@@ -199,7 +201,7 @@ fn dispatched_agent_implement_env(
         .filter_map(|line| line.split_once('='))
         .map(|(k, v)| (k.to_string(), v.to_string()))
         .collect();
-    let env = Env::from_vars(vars);
+    let env = EnvSnapshot::from_vars(vars);
     assert_eq!(
         env.orbit_managed_run_context()
             .and_then(std::ffi::OsStr::to_str),
@@ -268,7 +270,7 @@ pub(super) fn managed_run_notice_authority_preserves_fail_closed_rejections() {
     refused(
         call_with_env(
             &home,
-            &Env::default(),
+            &EnvSnapshot::default(),
             "orbit.notice.post",
             post_for(&task),
             ToolEntryPoint::Mcp,
@@ -413,7 +415,7 @@ pub(super) fn managed_run_notice_authority_preserves_fail_closed_rejections() {
     refused(
         call_with_env(
             &home,
-            &Env::default(),
+            &EnvSnapshot::default(),
             "orbit.notice.post",
             json!({
                 "kind": "info",
@@ -435,7 +437,7 @@ pub(super) fn managed_run_notice_authority_preserves_fail_closed_rejections() {
     ] {
         for env in [
             managed_pipeline_env(&valid_run, Some(&task)),
-            Env::from_vars([("ORBIT_MANAGED_RUN_CONTEXT", "1")]),
+            EnvSnapshot::from_vars([("ORBIT_MANAGED_RUN_CONTEXT", "1")]),
         ] {
             refused(
                 call_with_env(
@@ -459,7 +461,7 @@ pub(super) fn managed_run_notice_authority_preserves_fail_closed_rejections() {
     // Ensure the fixture config's configured crew ("sol") really works when unbound.
     let unbound_orch = call_with_env(
         &home,
-        &Env::default(),
+        &EnvSnapshot::default(),
         "orbit.notice.post",
         json!({
             "kind": "info",
@@ -643,7 +645,7 @@ pub(super) fn managed_notice_mutations_follow_the_host_attested_activity() {
     // Even matching metadata for a real run and task cannot post, corroborate
     // or close through the nested CLI or MCP adapter.
     let matching = managed_pipeline_env(&run, Some(&selected));
-    let conflicting = Env::from_vars([
+    let conflicting = EnvSnapshot::from_vars([
         ("ORBIT_MANAGED_RUN_CONTEXT", "1"),
         ("ORBIT_RUN_ID", run.as_str()),
         ("ORBIT_TASK_ID", first.as_str()),
@@ -746,7 +748,7 @@ pub(super) fn managed_notice_writes_use_the_brokers_activity_task() {
     )
     .unwrap();
     let socket = broker.socket_path().to_str().unwrap().to_string();
-    let env = Env::from_vars([
+    let env = EnvSnapshot::from_vars([
         ("ORBIT_PLUGIN_BROKER", socket.as_str()),
         ("ORBIT_MANAGED_RUN_CONTEXT", "1"),
         ("ORBIT_RUN_ID", run.as_str()),

@@ -6,7 +6,7 @@ use orbit_common::process::supervisor::{
     Outcome, Periodic, ProcessStopCause, Stdin, Stream, SupervisedChild, Supervision, Termination,
 };
 use orbit_common::security::child_env::upsert_env;
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use std::io::{BufRead, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -46,11 +46,11 @@ struct Admission {
 impl<'a> Source<'a> {
     /// `env` is the environment the runtime was composed with; a source never
     /// reads the ambient process environment itself.
-    pub(crate) fn new(root: &'a Path, env: &Env) -> Self {
+    pub(crate) fn new(root: &'a Path, env: &EnvSnapshot) -> Self {
         Self::at(root, Utc::now(), env)
     }
 
-    pub(crate) fn at(root: &'a Path, now: DateTime<Utc>, env: &Env) -> Self {
+    pub(crate) fn at(root: &'a Path, now: DateTime<Utc>, env: &EnvSnapshot) -> Self {
         let started = BudgetClock::start(env);
         Self {
             root,
@@ -64,14 +64,18 @@ impl<'a> Source<'a> {
 
     /// Inspect evidence against existing refs without fetching origin. Missing
     /// tracking refs stay deferred; the local branch is not a substitute.
-    pub(crate) fn read_only(root: &'a Path, env: &Env) -> Self {
+    pub(crate) fn read_only(root: &'a Path, env: &EnvSnapshot) -> Self {
         Self {
             fetch_origin: false,
             ..Self::new(root, env)
         }
     }
 
-    pub(crate) fn read_only_with_cache(root: &'a Path, cache: &'a SourceCache, env: &Env) -> Self {
+    pub(crate) fn read_only_with_cache(
+        root: &'a Path,
+        cache: &'a SourceCache,
+        env: &EnvSnapshot,
+    ) -> Self {
         Self {
             cache: Some(cache),
             ..Self::read_only(root, env)
@@ -82,7 +86,7 @@ impl<'a> Source<'a> {
         root: &'a Path,
         cache: &'a SourceCache,
         now: DateTime<Utc>,
-        env: &Env,
+        env: &EnvSnapshot,
     ) -> Self {
         Self {
             cache: Some(cache),
@@ -672,7 +676,7 @@ fn gh_quota_request(program: &str, args: &[&str], root: &Path) -> Option<orbit_e
 }
 
 fn apply_source_gh_env(
-    process_env: &Env,
+    process_env: &EnvSnapshot,
     request: &mut orbit_exec::ExecRequest,
     env: &[(&str, &str)],
 ) {

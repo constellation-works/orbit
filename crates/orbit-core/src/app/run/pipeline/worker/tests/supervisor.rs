@@ -228,7 +228,7 @@ fn store_read_faults_retain_supervision_and_reap_in_a_live_parent() {
             database,
             paths.clone(),
             EventLog::default(),
-            WorkerCommandConfig::for_paths(&paths, &orbit_common::Env::capture()),
+            WorkerCommandConfig::for_paths(&paths, &orbit_common::EnvSnapshot::capture()),
             Arc::new(StoreHost(runs.clone())),
         );
         let log_path = root.path().join("worker.log");
@@ -397,7 +397,7 @@ fn a_sigterm_stopped_worker_keeps_its_rescue_candidate_before_terminalizing() {
         database,
         paths.clone(),
         EventLog::default(),
-        WorkerCommandConfig::for_paths(&paths, &orbit_common::Env::capture()),
+        WorkerCommandConfig::for_paths(&paths, &orbit_common::EnvSnapshot::capture()),
         Arc::new(RescueHost {
             inner: runs.clone(),
             preserved: preserved.clone(),
@@ -463,7 +463,7 @@ fn a_sigkilled_worker_keeps_its_rescue_candidate_before_terminalizing() {
         database,
         paths.clone(),
         EventLog::default(),
-        WorkerCommandConfig::for_paths(&paths, &orbit_common::Env::capture()),
+        WorkerCommandConfig::for_paths(&paths, &orbit_common::EnvSnapshot::capture()),
         Arc::new(RescueHost {
             inner: runs.clone(),
             preserved: preserved.clone(),
@@ -595,7 +595,7 @@ fn a_reserved_calls_worker_start_is_its_step_named_by_the_run() {
         database.clone(),
         paths.clone(),
         EventLog::default(),
-        WorkerCommandConfig::for_paths(&paths, &orbit_common::Env::capture()),
+        WorkerCommandConfig::for_paths(&paths, &orbit_common::EnvSnapshot::capture()),
         Arc::new(StoreHost(runs.clone())),
     );
     let logs = root.path().join("logs");
@@ -609,7 +609,7 @@ fn a_reserved_calls_worker_start_is_its_step_named_by_the_run() {
             &mut command,
             &logs,
             &run.run_id,
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
         )
         .unwrap();
         let exits = worker_exits_seen();

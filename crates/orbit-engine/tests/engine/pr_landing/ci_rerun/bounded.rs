@@ -59,7 +59,16 @@ fn bounded_dependency_failure_authenticates_and_reruns_once() {
                     let (fx, host, request) = fixture(row);
                     bounded_logs(&fx, raw);
                     for id in [1000, 1001] {
-                        let read = run_private_vcs_operation(&orbit_common::Env::capture(), "ci.job_log", &json!({"workspace_path":fx.repo,"run_id":"700","job_id":id.to_string()})).unwrap();
+                        let read = run_private_vcs_operation(
+                            &orbit_common::EnvSnapshot::capture(),
+                            "ci.job_log",
+                            &json!({
+                                "workspace_path": fx.repo,
+                                "run_id": "700",
+                                "job_id": id.to_string(),
+                            }),
+                        )
+                        .unwrap();
                         assert_eq!(read["truncated"], true);
                         assert_eq!(read["source_complete"], true);
                         assert_eq!(read["source"], if raw { "job_api_log" } else { "run_log" });
@@ -71,7 +80,7 @@ fn bounded_dependency_failure_authenticates_and_reruns_once() {
                         }
                     }
                     let plan = run_private_vcs_operation(
-                        &orbit_common::Env::capture(),
+                        &orbit_common::EnvSnapshot::capture(),
                         "ci.rerun_plan",
                         &request,
                     )
@@ -305,7 +314,7 @@ fn bounded_retry_keeps_refusal_boundaries() {
                         }
                         fs::write(path, serde_json::to_vec(&config).unwrap()).unwrap();
                         let result = run_private_vcs_operation(
-                            &orbit_common::Env::capture(),
+                            &orbit_common::EnvSnapshot::capture(),
                             "ci.rerun_plan",
                             &request,
                         );
@@ -368,7 +377,7 @@ fn bounded_nextest_retry_observes_results_and_never_resends_unknown_replies() {
                         .text
                     );
                     let plan = run_private_vcs_operation(
-                        &orbit_common::Env::capture(),
+                        &orbit_common::EnvSnapshot::capture(),
                         "ci.rerun_plan",
                         &request,
                     )
@@ -507,7 +516,7 @@ fn bounded_dependency_cycle_cannot_cover_failed_siblings() {
                     ]);
                     fs::write(path, serde_json::to_vec(&config).unwrap()).unwrap();
                     let error = run_private_vcs_operation(
-                        &orbit_common::Env::capture(),
+                        &orbit_common::EnvSnapshot::capture(),
                         "ci.rerun_plan",
                         &request,
                     )
@@ -563,7 +572,7 @@ fn no_edit_repair_authenticates_waiter_and_ambiguous_raw_log() {
                     },
                 ]);
                 let raw_err = run_private_vcs_operation(
-                    &orbit_common::Env::capture(),
+                    &orbit_common::EnvSnapshot::capture(),
                     "ci.rerun_plan",
                     &flaky_request,
                 )
@@ -574,7 +583,7 @@ fn no_edit_repair_authenticates_waiter_and_ambiguous_raw_log() {
                 let mut mixed_request = flaky_request.clone();
                 mixed_request["roots"][0]["classification"] = json!("no_edit_repair");
                 let mixed_err = run_private_vcs_operation(
-                    &orbit_common::Env::capture(),
+                    &orbit_common::EnvSnapshot::capture(),
                     "ci.rerun_plan",
                     &mixed_request,
                 )
@@ -603,7 +612,7 @@ fn no_edit_repair_authenticates_waiter_and_ambiguous_raw_log() {
                     },
                 ]);
                 let plan_val = run_private_vcs_operation(
-                    &orbit_common::Env::capture(),
+                    &orbit_common::EnvSnapshot::capture(),
                     "ci.rerun_plan",
                     &no_edit_request,
                 )

@@ -1265,7 +1265,7 @@ fn doctor_retired_repair_keeps_host_evidence_rules_in_each_layer() {
     );
     let host_ev = |fx: &Fx| -> (OperationLayerSource, Vec<String>) {
         let roots = ConfigRoots::new(fx.0.home.join(".orbit"), fx.ws());
-        let res = ResolvedConfig::load(&orbit_common::Env::capture(), &roots).expect("cfg");
+        let res = ResolvedConfig::load(&orbit_common::EnvSnapshot::capture(), &roots).expect("cfg");
         let ev = res.operation.review_host_evidence;
         (ev.source, ev.value.into_iter().map(|ru| ru.name).collect())
     };

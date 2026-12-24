@@ -323,7 +323,7 @@ enum UnopenedWriteFailure {
 /// delivered is the caller's to warn about, never reported itself. Does
 /// nothing in a process that owns its stores, or without a root to tell.
 pub fn report_refused_invocation(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     global_root: Option<&std::path::Path>,
     meta: Option<&CommandMeta>,
     error: &Error,
@@ -495,7 +495,7 @@ pub fn take_tool_audit_recorded() -> InvocationRow {
 /// write them, so the row is reported to that host instead. A report that
 /// cannot be delivered is the caller's to warn about.
 pub fn record_bootstrap_failure_audit(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     global_root: &std::path::Path,
     meta: &CommandMeta,
     error: &Error,
@@ -517,7 +517,7 @@ pub fn record_bootstrap_failure_audit(
 /// host's audit database, when that already exists. A row the store refuses
 /// is returned for the caller to warn about, whichever outcome the command had.
 pub fn record_runtime_free_audit(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     global_root: &std::path::Path,
     meta: &CommandMeta,
     error: Option<&Error>,
@@ -540,7 +540,7 @@ pub fn record_runtime_free_audit(
 /// Write the row of an invocation that opened no runtime into `audit_db`, or
 /// report it to the process that owns the stores under `global_root`.
 fn write_unopened_row(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     global_root: &std::path::Path,
     audit_db: &std::path::Path,
     meta: &CommandMeta,

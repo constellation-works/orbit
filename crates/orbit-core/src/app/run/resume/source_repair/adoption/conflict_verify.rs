@@ -409,7 +409,7 @@ pub(super) fn non_empty_string_array(value: Option<&Value>) -> Option<Vec<&str>>
 }
 
 pub(super) fn read_only_git_bytes(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     workspace_path: &Path,
     args: &[&str],
 ) -> Result<Vec<u8>, OrbitError> {
@@ -424,7 +424,7 @@ pub(super) fn read_only_git_bytes(
 }
 
 pub(super) fn read_only_git_text(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     workspace_path: &Path,
     args: &[&str],
 ) -> Result<String, OrbitError> {
@@ -433,7 +433,7 @@ pub(super) fn read_only_git_text(
 }
 
 pub(super) fn read_worktree_dirty_paths(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     worktree: &Path,
 ) -> Result<Vec<String>, OrbitError> {
     let raw = read_only_git_bytes(

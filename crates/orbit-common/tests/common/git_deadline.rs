@@ -47,7 +47,7 @@ fn hung_git_child(stub_dir: &Path) {
     let deadline = Duration::from_millis(500);
     let started = Instant::now();
     let error = run_git_within(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         workspace.path(),
         &["rev-parse", "HEAD"],
         deadline,

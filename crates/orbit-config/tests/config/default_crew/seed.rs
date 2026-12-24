@@ -11,7 +11,7 @@ fn seeded_and_builtin_configs_load_valid_crew_registries() {
     // Built-in registry: no `[crews]` table at all.
     default_crew_write_config(workspace.path(), "[workflow]\n");
     let config = orbit_config::ResolvedConfig::load(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &ConfigRoots::new(global.path(), workspace.path()),
     )
     .expect("config without crews loads");
@@ -33,7 +33,7 @@ fn seeded_and_builtin_configs_load_valid_crew_registries() {
             &format!("[workflow]\ndefault_crew = {name:?}\n"),
         );
         let selected = orbit_config::ResolvedConfig::load(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &ConfigRoots::new(global.path(), workspace.path()),
         )
         .expect("built-in crew can be selected");
@@ -66,7 +66,7 @@ fn seeded_and_builtin_configs_load_valid_crew_registries() {
         default_crew_write_config(global.path(), &seeded_body);
         default_crew_write_config(workspace.path(), "[workflow]\n");
         let loaded = orbit_config::ResolvedConfig::load(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &ConfigRoots::new(global.path(), workspace.path()),
         )
         .expect("seeded config loads with its pools");

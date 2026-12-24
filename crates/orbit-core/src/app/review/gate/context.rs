@@ -26,7 +26,7 @@ use crate::runtime::Stored;
 
 /// Shared inputs of both gate steps.
 pub(super) struct GateContext {
-    pub(super) env: orbit_common::Env,
+    pub(super) env: orbit_common::EnvSnapshot,
     pub(super) run_id: String,
     /// First run of the delivery run lineage `run_id` resumes.
     lineage_root: String,

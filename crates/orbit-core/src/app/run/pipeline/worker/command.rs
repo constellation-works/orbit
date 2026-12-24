@@ -111,14 +111,14 @@ pub(crate) struct WorkerCommandConfig {
     strict_containment: bool,
     environment: Option<orbit_config::ExecutionEnvPolicy>,
     /// The launch metadata and audit inputs resolved at runtime open.
-    env: orbit_common::Env,
+    env: orbit_common::EnvSnapshot,
     /// Native child environment for the trusted user-scope probe.
     scope_environment: std::sync::Arc<[(std::ffi::OsString, std::ffi::OsString)]>,
 }
 
 impl WorkerCommandConfig {
     /// Launch policy without resource containment.
-    pub(crate) fn for_paths(paths: &WorkspacePaths, env: &orbit_common::Env) -> Self {
+    pub(crate) fn for_paths(paths: &WorkspacePaths, env: &orbit_common::EnvSnapshot) -> Self {
         Self {
             root_override: pipeline_worker_root_override(paths).map(Path::to_path_buf),
             containment: None,
@@ -141,7 +141,7 @@ impl WorkerCommandConfig {
     }
 
     /// The environment this worker config launches under.
-    pub(crate) fn env(&self) -> &orbit_common::Env {
+    pub(crate) fn env(&self) -> &orbit_common::EnvSnapshot {
         &self.env
     }
 
@@ -170,7 +170,7 @@ impl WorkerCommandConfig {
     pub(crate) fn for_prepared_worker(
         limits: Option<WorkerLimits>,
         policy: orbit_config::ExecutionEnvPolicy,
-        env: orbit_common::Env,
+        env: orbit_common::EnvSnapshot,
     ) -> Self {
         Self {
             root_override: None,

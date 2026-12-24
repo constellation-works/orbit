@@ -72,7 +72,7 @@ fn audit_warning_survives_cli_field_and_artifact_put_projections() {
     let task_id = seed["id"].as_str().expect("seed task ID").to_string();
 
     let database = orbit_config::resolved_audit_db_path(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &orbit_config::ConfigRoots::new(home.join(".orbit"), work.join(".orbit")),
     )
     .expect("audit database path");

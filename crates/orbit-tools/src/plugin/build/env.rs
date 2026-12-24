@@ -51,7 +51,7 @@ pub struct PluginBuildHostEnv {
 }
 
 impl PluginBuildHostEnv {
-    pub fn from_env(env: &orbit_common::Env) -> Self {
+    pub fn from_env(env: &orbit_common::EnvSnapshot) -> Self {
         Self {
             path: env.path().map(ToOwned::to_owned),
             home: env

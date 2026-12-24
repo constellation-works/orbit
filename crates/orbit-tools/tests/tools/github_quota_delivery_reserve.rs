@@ -203,7 +203,7 @@ fn a_jobs_listing_is_refused_and_a_merge_put_runs_at_the_reserve() {
     let gh = FixtureGh::create(bin.path(), false).unwrap();
     let store = GithubQuotaStore::new(records.path().to_path_buf());
     let policy = GithubQuotaPolicy::default();
-    let env = orbit_common::Env::capture();
+    let env = orbit_common::EnvSnapshot::capture();
     let jobs = request(&gh, &["api", "repos/{owner}/{repo}/actions/runs/9/jobs"]);
     let merge = request(
         &gh,

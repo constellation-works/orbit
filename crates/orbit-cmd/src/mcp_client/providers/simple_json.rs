@@ -1,4 +1,4 @@
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_common::OrbitError;
 
 use super::common::{
@@ -12,7 +12,7 @@ pub(in crate::mcp_client) fn apply_simple_json_init(
     target: &ConfigTarget,
     top_level_key: &str,
     launch: ServerLaunch<'_>,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<(), OrbitError> {
     let mut root = load_json_object(&target.mcp_path)?;
     let servers = ensure_json_object(&mut root, top_level_key)?;
@@ -36,7 +36,7 @@ pub(in crate::mcp_client) fn apply_simple_json_remove(
     target: &ConfigTarget,
     top_level_key: &str,
     server_id: &str,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<(), OrbitError> {
     let mut root = load_json_object(&target.mcp_path)?;
     remove_json_server(&mut root, top_level_key, server_id);

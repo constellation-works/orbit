@@ -32,9 +32,11 @@ pub(super) fn registered_worktree_state(
     // and refuses ambiguous legacy listings. Every failure to list or
     // decode therefore stays a `preserved(...)` refusal for this path.
     let records =
-        list_worktrees(&orbit_common::Env::capture(), repo_root).map_err(|error| match error {
-            OrbitError::Execution(reason) => preserved(&path_text(path), &reason),
-            other => preserved(&path_text(path), &other.to_string()),
+        list_worktrees(&orbit_common::EnvSnapshot::capture(), repo_root).map_err(|error| {
+            match error {
+                OrbitError::Execution(reason) => preserved(&path_text(path), &reason),
+                other => preserved(&path_text(path), &other.to_string()),
+            }
         })?;
     select_registered_worktree(&records, path)
 }

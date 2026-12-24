@@ -2,7 +2,7 @@
 //! `~/.grok/config.toml`). These are the user's own files, so only Orbit's
 //! server entry changes; comments, key order, and formatting survive.
 
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_common::OrbitError;
 use std::fs;
 use std::path::Path;
@@ -30,7 +30,7 @@ pub(in crate::mcp_client) fn load_toml_document(path: &Path) -> Result<DocumentM
 pub(in crate::mcp_client) fn write_toml_document(
     path: &Path,
     doc: &DocumentMut,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<(), OrbitError> {
     write_toml(path, doc, false, env)
 }
@@ -40,13 +40,18 @@ pub(in crate::mcp_client) fn write_toml_document(
 pub(in crate::mcp_client) fn write_or_remove_toml_document(
     path: &Path,
     doc: &DocumentMut,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<(), OrbitError> {
     write_toml(path, doc, doc.to_string().trim().is_empty(), env)
 }
 
 #[track_caller]
-fn write_toml(path: &Path, doc: &DocumentMut, remove: bool, env: &Env) -> Result<(), OrbitError> {
+fn write_toml(
+    path: &Path,
+    doc: &DocumentMut,
+    remove: bool,
+    env: &EnvSnapshot,
+) -> Result<(), OrbitError> {
     write_or_remove_config(
         path,
         remove,

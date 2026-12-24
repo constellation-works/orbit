@@ -1,7 +1,7 @@
 //! Reuse Git delivery evidence while the inputs to the history walk are current.
 //! Each pass still selects its own completed prerequisites and current base.
 
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use orbit_engine::{BaseSyncMode, DependencyDeliveryEvidence, DependencyDeliveryScan};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, VecDeque};
@@ -95,7 +95,7 @@ struct CachedEvidence {
 }
 
 pub(super) fn read(
-    env: &Env,
+    env: &EnvSnapshot,
     root: &Path,
     base: &str,
     mode: BaseSyncMode,

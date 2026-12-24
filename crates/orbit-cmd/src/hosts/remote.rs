@@ -13,7 +13,7 @@ use orbit_types::workspace::Workspace;
 use super::probe::{self, LiveHost, error_class, error_detail};
 
 pub(super) fn remote_row(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     target: &HostEntry,
     caller_machine_id: &str,
     probe: bool,
@@ -24,7 +24,7 @@ pub(super) fn remote_row(
 }
 
 pub(super) fn doctor_row(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     target: &HostEntry,
     caller_machine_id: &str,
 ) -> HostRow {

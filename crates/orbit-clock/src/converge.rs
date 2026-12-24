@@ -197,7 +197,7 @@ pub fn converge_clock_unit(global_root: &Path) -> Result<ClockUnitConvergence, O
         &running.path,
         ClockPlatform::current(),
         &NativeClockCommandRunner,
-        &orbit_common::fs::path::home_dir(&orbit_common::Env::capture())?,
+        &orbit_common::fs::path::home_dir(&orbit_common::EnvSnapshot::capture())?,
     )
 }
 
@@ -343,7 +343,7 @@ pub(super) fn installed_clock_unit_at(
 /// returns the repair warning, and the tick continues.
 pub fn clock_unit_drift_warning() -> Option<String> {
     let running = RunningBinary::current().ok()?;
-    let home = orbit_common::fs::path::home_dir(&orbit_common::Env::capture()).ok()?;
+    let home = orbit_common::fs::path::home_dir(&orbit_common::EnvSnapshot::capture()).ok()?;
     clock_unit_drift_warning_at(&home, ClockPlatform::current(), &running.path)
 }
 

@@ -3,10 +3,10 @@ use super::write_gate;
 use super::{
     ActorIdentity, Base, ConfigRoots, ConfigScope, ConfigStore, ConfigWriteInit,
     ConfigWriteOutcome, DecisionRequest, DefaultRightsCommit, DefaultRightsPlanInput,
-    DefaultRightsWritePlan, Env, Host, JsonValue, OrbitError, PathBuf, RESIDENT_DEFAULT_RIGHTS_KEY,
-    ResidentGrantCaller, ResidentRight, WorkspaceInitMode, config_roots, crew_rows, effective_row,
-    global_config_path, json, plan_default_rights_change, save_default_rights_record,
-    workspace_config_path,
+    DefaultRightsWritePlan, EnvSnapshot, Host, JsonValue, OrbitError, PathBuf,
+    RESIDENT_DEFAULT_RIGHTS_KEY, ResidentGrantCaller, ResidentRight, WorkspaceInitMode,
+    config_roots, crew_rows, effective_row, global_config_path, json, plan_default_rights_change,
+    save_default_rights_record, workspace_config_path,
 };
 
 pub(super) enum ConditionalEdit<T, R> {
@@ -34,7 +34,7 @@ pub(super) enum FallbackLock {
 }
 
 pub(super) struct DefaultRightsEditArgs<'a, T> {
-    pub(super) env: &'a Env,
+    pub(super) env: &'a EnvSnapshot,
     pub(super) roots: &'a ConfigRoots,
     pub(super) actor: &'a ActorIdentity,
     pub(super) caller: &'a ResidentGrantCaller,

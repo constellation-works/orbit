@@ -16,7 +16,7 @@ pub struct HostRenameArgs {
 }
 
 pub(super) fn execute(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     args: HostRenameArgs,
     global_root: &Path,
 ) -> CommandOut {

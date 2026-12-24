@@ -1,6 +1,6 @@
 //! One operation, with a stable quota class through every provider attempt.
 
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use orbit_engine::{DeliverySettings, VcsEnvironment, pr};
 use orbit_exec::{ExecRequest, ExecutionResult};
 use orbit_tools::github_quota::{self, GithubCaller};
@@ -9,12 +9,12 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub(super) struct Forge<'a> {
-    env: &'a Env,
+    env: &'a EnvSnapshot,
     caller: GithubCaller,
 }
 
 impl<'a> Forge<'a> {
-    pub(super) fn new(env: &'a Env, operation: &str, input: &Value) -> Self {
+    pub(super) fn new(env: &'a EnvSnapshot, operation: &str, input: &Value) -> Self {
         let caller = if pr::spends_delivery_reserve(operation, input) {
             GithubCaller::DeliveryMutation
         } else {
@@ -49,7 +49,7 @@ impl pr::Transport for Forge<'_> {
 }
 
 impl VcsEnvironment for Forge<'_> {
-    fn command_inputs(&self) -> &Env {
+    fn command_inputs(&self) -> &EnvSnapshot {
         self.env
     }
 

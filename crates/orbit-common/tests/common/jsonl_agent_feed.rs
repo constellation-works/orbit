@@ -42,7 +42,11 @@ fn agent_feed_keeps_lines_while_its_writer_is_stalled() {
 fn agent_feed_keeps_lines_while_its_writer_is_stalled_child() {
     const AGENT_FEED_TARGET: &str = "orbit.test.agent_feed";
     let lines = logging::JSONL_QUEUE_LINES + 2;
-    logging::init_subscriber_with_file_filter(&orbit_common::Env::capture(), "error", "info");
+    logging::init_subscriber_with_file_filter(
+        &orbit_common::EnvSnapshot::capture(),
+        "error",
+        "info",
+    );
 
     let completed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let attempted = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -112,7 +116,7 @@ fn agent_feed_keeps_lines_while_its_writer_is_stalled_child() {
     logging::shutdown_jsonl_writer();
     drop(release);
 
-    let operational = logging::global_jsonl_log_path(&orbit_common::Env::capture())
+    let operational = logging::global_jsonl_log_path(&orbit_common::EnvSnapshot::capture())
         .expect("operational log path");
     let agent = logging::agent_jsonl_log_path(&operational).expect("agent log path");
     let raw = std::fs::read_to_string(&agent).unwrap_or_default();

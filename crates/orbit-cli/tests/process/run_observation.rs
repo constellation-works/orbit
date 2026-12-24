@@ -1330,7 +1330,7 @@ fn cancel_stops_a_run_on_a_replica_checkout(fx: &Fixture) {
         load_registry_from, registry_path_for, save_registry_to,
     };
     let global = fx.home.join(".orbit");
-    orbit_registry::ensure_machine_identity(&orbit_common::Env::capture(), &global, || {
+    orbit_registry::ensure_machine_identity(&orbit_common::EnvSnapshot::capture(), &global, || {
         Ok(orbit_registry::NewMachineIdentity {
             name: "follower".into(),
             task_prefix: "FW".into(),

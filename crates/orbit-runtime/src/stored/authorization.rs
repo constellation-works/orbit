@@ -59,7 +59,7 @@ impl Stored {
     }
 
     /// Routing hint for the nested client. Only the broker authenticates the run.
-    pub fn env_names_resident_cycle(&self, env: &orbit_common::Env) -> bool {
+    pub fn env_names_resident_cycle(&self, env: &orbit_common::EnvSnapshot) -> bool {
         crate::base::managed_env::managed_run_context_run_id_from_env(env)
             .is_some_and(|run_id| self.is_resident_cycle_run(&run_id))
     }
@@ -69,7 +69,7 @@ impl Stored {
     /// and what it reads is shown blind. A member reads a pinned source
     /// inspection, whose invocation names its run as the session and
     /// carries no job-run authority.
-    pub fn env_names_act_council(&self, env: &orbit_common::Env) -> bool {
+    pub fn env_names_act_council(&self, env: &orbit_common::EnvSnapshot) -> bool {
         let named = |value: Option<&std::ffi::OsStr>| {
             value
                 .and_then(std::ffi::OsStr::to_str)

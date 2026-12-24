@@ -5,7 +5,7 @@
 
 use axum::extract::State;
 use axum::response::{IntoResponse, Json, Response};
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::net::{IpAddr, SocketAddr};
@@ -139,7 +139,7 @@ fn remote_access_json(state: &DashboardState) -> Value {
 
 /// Run `tailscale <args>` with only `PATH` in its environment, bounded in
 /// time and output, and read its stdout as JSON.
-fn tailscale(env: &Env, args: &[&str]) -> TailscaleReading {
+fn tailscale(env: &EnvSnapshot, args: &[&str]) -> TailscaleReading {
     let mut command = Command::new("tailscale");
     command.args(args).env_clear().stdin(Stdio::null());
     if let Some(path) = env.var("PATH") {
@@ -177,7 +177,7 @@ fn tailscale(env: &Env, args: &[&str]) -> TailscaleReading {
     }
 }
 
-fn serve_status(access: &RemoteAccess, env: &Env) -> TailscaleReading {
+fn serve_status(access: &RemoteAccess, env: &EnvSnapshot) -> TailscaleReading {
     access.serve_status_or_probe(SERVE_STATUS_TTL, || {
         tailscale(env, &["serve", "status", "--json"])
     })
@@ -185,7 +185,12 @@ fn serve_status(access: &RemoteAccess, env: &Env) -> TailscaleReading {
 
 /// The device's tailnet name from `tailscale whois`, cached per IP. A new
 /// lookup spends one of the request's `budget`.
-fn device_name(access: &RemoteAccess, env: &Env, ip: IpAddr, budget: &mut usize) -> Option<String> {
+fn device_name(
+    access: &RemoteAccess,
+    env: &EnvSnapshot,
+    ip: IpAddr,
+    budget: &mut usize,
+) -> Option<String> {
     let reading = access.whois_or_probe(ip, WHOIS_TTL, budget, || {
         tailscale(env, &["whois", "--json", &ip.to_string()])
     })?;

@@ -27,7 +27,7 @@ use std::collections::BTreeSet;
 /// not registered either way. Read-only host discovery skips this function;
 /// its following writable runtime load records the refusal.
 pub(super) fn record_refused_row(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     store: &Store,
     installed: &InstalledPlugin,
     check: &str,
@@ -133,7 +133,7 @@ pub(super) fn end_settled_refusals(
 }
 
 fn refusal_audit_row(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     reason: &PluginLoadRefusalReason,
 ) -> AuditEventInsertParams {
     AuditEventInsertParams {

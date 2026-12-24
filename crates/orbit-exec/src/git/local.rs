@@ -1,7 +1,7 @@
 //! Supervised local Git writes. Callers select exact paths and identities and
 //! decide how to recover from a failed rebase.
 
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use std::path::Path;
 
 use super::{Command, Outcome};
@@ -30,7 +30,7 @@ impl IndexChange<'_> {
         }
     }
 
-    pub fn execute(self, env: &Env, dir: &Path, timeout_ms: u64) -> Result<(), OrbitError> {
+    pub fn execute(self, env: &EnvSnapshot, dir: &Path, timeout_ms: u64) -> Result<(), OrbitError> {
         match self {
             Self::Remove(paths) => return remove_cached(env, dir, paths, timeout_ms, &[]),
             Self::Add(paths) => {
@@ -108,7 +108,7 @@ impl Rewrite<'_> {
     /// and does not change repository Git identity.
     pub fn execute(
         self,
-        env: &Env,
+        env: &EnvSnapshot,
         dir: &Path,
         timeout_ms: u64,
         committer: Option<(&str, &str)>,
@@ -139,7 +139,7 @@ pub fn literal_pathspec(path: &str) -> String {
 /// Remove literal byte paths from the real or scratch index. Patch capture
 /// selects its isolated index with the supplied environment overrides.
 pub fn remove_cached(
-    env: &Env,
+    env: &EnvSnapshot,
     dir: &Path,
     paths: &[Vec<u8>],
     timeout_ms: u64,

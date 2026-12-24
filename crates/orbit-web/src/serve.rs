@@ -10,7 +10,7 @@ use axum::response::Response;
 use axum::routing::get;
 use clap::Args;
 use orbit_cmd::registry_runtime;
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_common::OrbitError;
 /// Set on a dashboard exec'd to take over from a replaced image.
 use orbit_common::env_vars::ORBIT_DASHBOARD_HANDOVER as HANDOVER_ENV;
@@ -84,7 +84,7 @@ pub struct ServeArgs {
 /// The supplied workspace is retained for the server's lifetime. Config writes
 /// still update its files, but config and plugin changes do not reopen
 /// it; the caller controls when to open and serve a new one.
-pub fn serve(core: Core, args: ServeArgs, env: &Env) -> Result<(), OrbitError> {
+pub fn serve(core: Core, args: ServeArgs, env: &EnvSnapshot) -> Result<(), OrbitError> {
     heap::configure();
     let state = state::DashboardState::single_with_env(Arc::new(core), env.clone());
     state.set_operator_session(args.operator);
@@ -110,7 +110,7 @@ pub fn serve(core: Core, args: ServeArgs, env: &Env) -> Result<(), OrbitError> {
 pub fn serve_from_env(
     args: ServeArgs,
     root_override: Option<&Path>,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<(), OrbitError> {
     heap::configure();
     let trusted = trusted_hosts_from_config(env, root_override)?;
@@ -130,7 +130,7 @@ pub fn serve_from_env(
 /// The trusted-host policy from the global `machine.web.trusted_hosts` and
 /// `machine.web.trusted_logins` keys. Hosts without logins refuse startup.
 fn trusted_hosts_from_config(
-    env: &Env,
+    env: &EnvSnapshot,
     root_override: Option<&Path>,
 ) -> Result<state::TrustedHosts, OrbitError> {
     let global_root = registry_runtime::global_root_for(env, root_override)?;
@@ -175,7 +175,7 @@ fn trusted_hosts_from_config(
 pub(crate) fn build_state(
     root_override: Option<&Path>,
     workspace_selector: Option<&str>,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<state::DashboardState, OrbitError> {
     let global_root = registry_runtime::global_root_for(env, root_override)?;
     let registry_path = workspace_registry::registry_path_for(&global_root);
@@ -260,7 +260,11 @@ pub(crate) async fn security_headers(mut response: Response) -> Response {
 }
 
 /// Build the axum app and block on the tokio runtime until graceful shutdown.
-fn run_server(args: &ServeArgs, state: state::DashboardState, env: &Env) -> Result<(), OrbitError> {
+fn run_server(
+    args: &ServeArgs,
+    state: state::DashboardState,
+    env: &EnvSnapshot,
+) -> Result<(), OrbitError> {
     check_bindable_host(args.host, args.port)?;
     #[cfg(unix)]
     let write_socket = if state.operator_session() {
@@ -425,7 +429,7 @@ pub(crate) fn teardown_runtime(runtime: tokio::runtime::Runtime) {
 /// executable to hand over to when a newer one replaced it, or `None` to
 /// exit so a pending breaking upgrade can proceed (a supervisor restarts it
 /// under the new binary).
-async fn lifecycle_boundary(env: Env) -> Option<std::path::PathBuf> {
+async fn lifecycle_boundary(env: EnvSnapshot) -> Option<std::path::PathBuf> {
     use orbit_common::fs::generation;
     let mut interval = tokio::time::interval(LIFECYCLE_INTERVAL);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);

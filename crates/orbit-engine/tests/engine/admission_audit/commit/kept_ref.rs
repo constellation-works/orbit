@@ -4,7 +4,7 @@
 
 #![cfg(unix)]
 
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use orbit_engine::review_gate::{
     ReviewInFlight, preserve_interrupted_review, preserve_rescue_candidate,
 };
@@ -34,7 +34,7 @@ fn keep_review(repo: &Path, task_id: &str, run_id: &str) -> Result<(), OrbitErro
         reviewer_model: None,
     };
     preserve_interrupted_review(
-        &Env::capture(),
+        &EnvSnapshot::capture(),
         repo,
         task_id,
         CommitType::Feat,
@@ -59,9 +59,13 @@ fn kept_work_refuses_names_that_are_not_plain_refs() {
     let before = state(repo);
     let objects = git_output(repo, &["count-objects"]).unwrap();
     for name in NOT_PLAIN {
-        let error =
-            preserve_rescue_candidate(&Env::capture(), repo, name, &CommitEmails::default())
-                .unwrap_err();
+        let error = preserve_rescue_candidate(
+            &EnvSnapshot::capture(),
+            repo,
+            name,
+            &CommitEmails::default(),
+        )
+        .unwrap_err();
         assert!(
             matches!(&error, OrbitError::InvalidInput(message) if *message
                 == format!("rescue candidate: run '{name}' does not name a plain ref")),
@@ -87,8 +91,13 @@ fn kept_work_refuses_names_that_are_not_plain_refs() {
     assert_eq!(git_output(repo, &["count-objects"]).unwrap(), objects);
 
     keep_review(repo, "ORB-1", "run-1").unwrap();
-    let kept = preserve_rescue_candidate(&Env::capture(), repo, "run-1", &CommitEmails::default())
-        .unwrap();
+    let kept = preserve_rescue_candidate(
+        &EnvSnapshot::capture(),
+        repo,
+        "run-1",
+        &CommitEmails::default(),
+    )
+    .unwrap();
     assert_eq!(kept.rescue_ref, "refs/orbit/rescue/run-1");
     assert_eq!(
         git_output(repo, &["for-each-ref", "--format=%(refname)", "refs/orbit"]).unwrap(),
@@ -114,8 +123,13 @@ fn a_rescue_refuses_staged_content_its_commit_would_drop() {
     git_output(repo, &["add", "README.md"]).unwrap();
     fs::write(repo.join("README.md"), "working version\n").unwrap();
     let before = state(repo);
-    let error = preserve_rescue_candidate(&Env::capture(), repo, "run-1", &CommitEmails::default())
-        .unwrap_err();
+    let error = preserve_rescue_candidate(
+        &EnvSnapshot::capture(),
+        repo,
+        "run-1",
+        &CommitEmails::default(),
+    )
+    .unwrap_err();
     assert!(
         matches!(&error, OrbitError::Execution(message)
             if message.starts_with("staged paths differ from the working candidate;")),

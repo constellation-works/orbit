@@ -29,7 +29,7 @@ mod remote;
 mod stdio_session;
 mod toolset;
 
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use orbit_types::tool::{McpToolDefinition, ToolSessionContext};
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -174,7 +174,7 @@ pub trait McpHost: Send + Sync + 'static {
 pub async fn serve_stdio_with_context(
     host: Arc<dyn McpHost>,
     trusted_context: ToolSessionContext,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<StdioExit, OrbitError> {
     let server = OrbitToolServer::new_with_context(host, trusted_context);
     stdio_session::serve(
@@ -191,7 +191,7 @@ pub async fn serve_stdio_with_context(
 pub async fn serve_internal_drain_stdio(
     host: Arc<dyn McpHost>,
     trusted_context: ToolSessionContext,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<StdioExit, OrbitError> {
     let mut server = OrbitToolServer::new_with_context(host, trusted_context);
     server.internal_drain = true;

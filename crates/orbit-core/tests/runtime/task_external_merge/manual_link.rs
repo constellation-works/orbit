@@ -261,7 +261,7 @@ fn command_with(
         orbit_common::test_env::scoped(vars.iter().map(|(name, value)| (*name, Some(*value))));
     let runtime = orbit_core::test_support::with_runtime_env(
         fx.runtime.clone(),
-        orbit_common::Env::capture(),
+        orbit_common::EnvSnapshot::capture(),
     );
     fields["id"] = json!(task);
     fields[TASK_CLI_OPTIONS_PARAM] = options;

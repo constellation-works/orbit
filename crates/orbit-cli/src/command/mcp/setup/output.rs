@@ -3,7 +3,7 @@
 use orbit_cmd::mcp_client::{
     McpAction, McpClient, McpClientScope, client_config_paths, require_home_dir,
 };
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_common::OrbitError;
 use std::path::Path;
 
@@ -27,7 +27,7 @@ pub(super) fn action_payload(
     home_dir: Option<&Path>,
     scope: McpClientScope,
     workspace_id: Option<&str>,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<CommandOutput, OrbitError> {
     let text = format_action_summary(
         action,
@@ -59,7 +59,7 @@ fn format_action_summary(
     home_dir: Option<&Path>,
     scope: McpClientScope,
     workspace_id: Option<&str>,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<String, OrbitError> {
     if providers.is_empty() {
         return Ok(format!("mcp {}: no providers selected", action.label()));

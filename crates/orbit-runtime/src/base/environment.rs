@@ -3,7 +3,7 @@
 use orbit_common::security::child_env::{
     AGENT_SUBPROCESS_BASELINE_VARS, MCP_MANAGED_BINDING_ENV_VARS,
 };
-use orbit_common::{Env, OrbitError, env_vars};
+use orbit_common::{EnvSnapshot, OrbitError, env_vars};
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
@@ -41,11 +41,11 @@ pub struct BaseEnvironment {
     cli_overrides: BTreeMap<String, String>,
     browser_kit_home: Option<PathBuf>,
     execution: orbit_engine::ExecutionSettings,
-    validation_supervision: Env,
+    validation_supervision: EnvSnapshot,
     config: orbit_config::ConfigReader,
-    dispatch: Env,
-    worker: Env,
-    script: Env,
+    dispatch: EnvSnapshot,
+    worker: EnvSnapshot,
+    script: EnvSnapshot,
     script_launcher: Vec<(String, String)>,
     script_scope_launcher: Vec<(String, String)>,
     worker_scope_environment: std::sync::Arc<[(OsString, OsString)]>,
@@ -54,7 +54,7 @@ pub struct BaseEnvironment {
 }
 
 impl BaseEnvironment {
-    pub(super) fn resolve(env: &Env) -> Self {
+    pub(super) fn resolve(env: &EnvSnapshot) -> Self {
         const CLI_OVERRIDE_PREFIX: &str = "ORBIT_V2_CLI_";
         let cli_overrides = env
             .vars()
@@ -116,7 +116,7 @@ impl BaseEnvironment {
             cli_overrides,
             browser_kit_home: orbit_common::fs::path::home_dir(env).ok(),
             execution: orbit_engine::ExecutionSettings::resolve(env),
-            validation_supervision: Env::from_vars(
+            validation_supervision: EnvSnapshot::from_vars(
                 orbit_engine::SUPERVISION_VARIABLES
                     .iter()
                     .filter_map(|&name| env.var(name).map(|value| (name, value))),
@@ -203,12 +203,12 @@ impl BaseEnvironment {
     }
 
     /// Captured bindings used by tool admission and audit.
-    pub fn tool_dispatch_environment(&self) -> &Env {
+    pub fn tool_dispatch_environment(&self) -> &EnvSnapshot {
         &self.dispatch
     }
 
     /// Host-process inputs for the detached worker launcher and log setup.
-    pub fn worker_launch_environment(&self) -> &Env {
+    pub fn worker_launch_environment(&self) -> &EnvSnapshot {
         &self.worker
     }
 
@@ -227,12 +227,12 @@ impl BaseEnvironment {
     }
 
     /// Host-process inputs for compiling and supervising a script sandbox.
-    pub fn script_sandbox_environment(&self) -> &Env {
+    pub fn script_sandbox_environment(&self) -> &EnvSnapshot {
         &self.script
     }
 
     /// Host-process supervision inputs for a configured child command.
-    pub fn validation_supervision(&self) -> &Env {
+    pub fn validation_supervision(&self) -> &EnvSnapshot {
         &self.validation_supervision
     }
 }
@@ -297,7 +297,7 @@ impl Base {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_test_environment(&mut self, env: &Env) {
+    pub(crate) fn set_test_environment(&mut self, env: &EnvSnapshot) {
         self.env = env.clone();
         self.environment = std::sync::Arc::new(BaseEnvironment::resolve(env));
         self.store_host = super::StoreHost::of(env, &self.paths.global_dir);
@@ -308,7 +308,7 @@ impl Base {
     /// actor included, is resolved again; `working_directory` is the caller's
     /// directory. Paths, configuration, the opened stores and whose they
     /// are ([`Self::store_host`]) are unchanged.
-    pub fn serving_caller(mut self, env: Env, working_directory: PathBuf) -> Self {
+    pub fn serving_caller(mut self, env: EnvSnapshot, working_directory: PathBuf) -> Self {
         self.environment = std::sync::Arc::new(BaseEnvironment::resolve(&env));
         self.set_actor(super::actor::ActorIdentity::from_env(&env));
         self.env = env;
@@ -324,8 +324,8 @@ fn non_empty_text(value: &OsStr) -> Option<String> {
         .map(ToOwned::to_owned)
 }
 
-fn project<'a>(env: &Env, names: impl IntoIterator<Item = &'a str>) -> Env {
-    Env::from_vars(
+fn project<'a>(env: &EnvSnapshot, names: impl IntoIterator<Item = &'a str>) -> EnvSnapshot {
+    EnvSnapshot::from_vars(
         names
             .into_iter()
             .filter_map(|name| env.var(name).map(|value| (name, value))),

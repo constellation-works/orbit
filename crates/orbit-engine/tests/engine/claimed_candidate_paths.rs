@@ -75,7 +75,7 @@ fn claimed_candidate_protected_names_ignore_ascii_case_on_every_host() {
         for selector in [format!("file:{path}"), "file:other.md".into()] {
             let covered = selector == format!("file:{path}");
             let validated = validate_claim_new_paths(
-                &orbit_common::Env::capture(),
+                &orbit_common::EnvSnapshot::capture(),
                 repo,
                 &[selector],
                 &base,
@@ -162,7 +162,7 @@ fn claimed_candidate_type_changes_refuse_non_regular_files_without_widening_exis
         // owner. Both an exact selector and an uncovered path must be safe.
         for selector in ["file:doc.md", "file:other.md"] {
             let validated = validate_claim_new_paths(
-                &orbit_common::Env::capture(),
+                &orbit_common::EnvSnapshot::capture(),
                 repo,
                 &[selector.into()],
                 &base,

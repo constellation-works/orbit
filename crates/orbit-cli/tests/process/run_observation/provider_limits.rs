@@ -158,7 +158,7 @@ fn every_surface_reads_the_seeded_provider_limit_store() {
     let fixture = Fixture::init();
     configure_crews(&fixture);
     orbit_registry::ensure_machine_identity(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &fixture.home.join(".orbit"),
         || {
             Ok(orbit_registry::NewMachineIdentity {

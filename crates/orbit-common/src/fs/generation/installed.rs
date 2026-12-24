@@ -17,7 +17,7 @@ pub use crate::env_vars::ORBIT_INSTALL_DIR as INSTALL_DIR_ENV;
 
 /// The managed install directory for this process: `$ORBIT_INSTALL_DIR`, else
 /// `$HOME/.orbit/bin`.
-pub fn managed_install_dir(env: &crate::Env) -> Option<PathBuf> {
+pub fn managed_install_dir(env: &crate::EnvSnapshot) -> Option<PathBuf> {
     if let Some(explicit) = env.orbit_install_dir().filter(|value| !value.is_empty()) {
         return Some(PathBuf::from(explicit));
     }
@@ -28,7 +28,7 @@ pub fn managed_install_dir(env: &crate::Env) -> Option<PathBuf> {
 
 /// The `orbit` executable in the managed install directory, when one exists
 /// and this process is not running it.
-pub fn installed_executable_other_than_this_process(env: &crate::Env) -> Option<PathBuf> {
+pub fn installed_executable_other_than_this_process(env: &crate::EnvSnapshot) -> Option<PathBuf> {
     let installed =
         managed_install_dir(env)?.join(format!("orbit{}", std::env::consts::EXE_SUFFIX));
     let installed_metadata = std::fs::metadata(&installed).ok()?;

@@ -52,7 +52,7 @@ pub fn local_host_facts(global_root: &Path, machine_id: &str) -> HostFacts {
 /// Transport errors name the host by its SSH target, which an operator can
 /// check with `ssh` itself, and carry the tail of ssh's stderr.
 pub(super) fn probe_ssh(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     ssh: &str,
     caller_machine_id: &str,
 ) -> Result<LiveHost, OrbitError> {
@@ -60,7 +60,7 @@ pub(super) fn probe_ssh(
 }
 
 pub(super) fn doctor_probe_ssh(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     ssh: &str,
     caller_machine_id: &str,
 ) -> Result<LiveHost, OrbitError> {
@@ -68,7 +68,7 @@ pub(super) fn doctor_probe_ssh(
 }
 
 fn probe_ssh_with_timeout(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     ssh: &str,
     caller_machine_id: &str,
     timeout: Duration,

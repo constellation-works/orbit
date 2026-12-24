@@ -8,7 +8,7 @@ use crate::runtime::host_resource::{HostResourceMonitor, default_host_resource_p
 /// Compose a serving-host resource monitor from global configuration only,
 /// without opening or repairing a workspace runtime.
 pub fn host_resource_monitor(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     global_root: &Path,
 ) -> Result<HostResourceMonitor, OrbitError> {
     let snapshot = orbit_config::ConfigStore::open(

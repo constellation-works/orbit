@@ -1,7 +1,7 @@
 //! A write folder is resolved once: the folder that was checked is the folder
 //! the sandbox rule names, and a start is refused when the path has moved.
 
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_common::test_env::{create_fixture_fifo, release_fixture_fifo};
 use orbit_exec::{EnvironmentMode, ExecRequest, StdinMode, run_process};
 use orbit_tools::plugin::PluginSandboxProfile;
@@ -33,7 +33,7 @@ fn profile(root: &Path, permissions: PluginPermissions) -> PluginSandboxProfile 
         permissions,
         &[PluginGrant::Fs],
     )
-    .sandbox_profile(&Env::capture(), Some(&root.join("workspace")))
+    .sandbox_profile(&EnvSnapshot::capture(), Some(&root.join("workspace")))
     .expect("an ordinary profile")
 }
 
@@ -82,7 +82,7 @@ fn a_write_folder_that_leads_elsewhere_at_the_start_is_refused() {
         std::fs::remove_file(&link).expect("remove link");
         symlink(root.join(target), &link).expect("link");
 
-        let error = run_process(&Env::capture(), &shell("exit 0"), &profile)
+        let error = run_process(&EnvSnapshot::capture(), &shell("exit 0"), &profile)
             .map(|_| ())
             .expect_err("not started");
 
@@ -115,7 +115,7 @@ fn an_absent_write_folder_is_created_where_it_was_checked() {
     let entry = writing("{{workspace}}/new/out");
 
     let output = run_process(
-        &Env::capture(),
+        &EnvSnapshot::capture(),
         &shell(&format!("echo x > '{}/file'", out.display())),
         &profile(&root, entry.clone()),
     )
@@ -126,7 +126,7 @@ fn an_absent_write_folder_is_created_where_it_was_checked() {
     std::fs::remove_dir_all(root.join("workspace/new")).expect("absent again");
     let profile = profile(&root, entry);
     symlink(root.join("other"), root.join("workspace/new")).expect("link");
-    let error = run_process(&Env::capture(), &shell("exit 0"), &profile)
+    let error = run_process(&EnvSnapshot::capture(), &shell("exit 0"), &profile)
         .map(|_| ())
         .expect_err("not started");
     assert!(error.to_string().contains("now resolves to"), "{error}");
@@ -138,7 +138,7 @@ fn refused_with_state(root: &Path, entry: &str) -> String {
     let mut permissions = writing(entry);
     permissions.fs.write.push("{{plugin_state}}".to_string());
     run_process(
-        &Env::capture(),
+        &EnvSnapshot::capture(),
         &shell("exit 0"),
         &profile(root, permissions),
     )
@@ -233,7 +233,7 @@ fn an_existing_spelling_does_not_stand_in_for_an_absent_write_folder() {
     let entry = format!("{}/plain/link/../target", root.display());
 
     let error = run_process(
-        &Env::capture(),
+        &EnvSnapshot::capture(),
         &shell("exit 0"),
         &profile(&root, writing(&entry)),
     )
@@ -268,7 +268,7 @@ fn a_link_changed_after_the_start_opens_nothing() {
     );
 
     let output = std::thread::scope(|scope| {
-        let child = scope.spawn(|| run_process(&Env::capture(), &shell(&script), &profile));
+        let child = scope.spawn(|| run_process(&EnvSnapshot::capture(), &shell(&script), &profile));
         let deadline = Instant::now() + Duration::from_secs(20);
         while !root.join("plain/before").exists() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(20));
@@ -302,7 +302,7 @@ fn a_read_folder_named_with_a_wildcard_is_taken_literally() {
     let profile = profile(&root, permissions);
 
     let sbpl = orbit_exec::compile_macos_sandbox_profile(
-        &Env::capture(),
+        &EnvSnapshot::capture(),
         &profile.macos_fs_rules(),
         "plugin",
     )
@@ -315,7 +315,8 @@ fn a_read_folder_named_with_a_wildcard_is_taken_literally() {
             named.display(),
             sibling.display()
         );
-        let output = run_process(&Env::capture(), &shell(&script), &profile).expect("started");
+        let output =
+            run_process(&EnvSnapshot::capture(), &shell(&script), &profile).expect("started");
         assert!(output.success, "{output:?}");
     }
 }

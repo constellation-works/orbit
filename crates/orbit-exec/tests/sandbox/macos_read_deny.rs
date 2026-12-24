@@ -61,7 +61,7 @@ fn read_deny_fixture() -> (tempfile::TempDir, PathBuf, String) {
         modify: vec![format!("{ws}/**")],
     };
     let profile_text =
-        compile_macos_sandbox_profile(&orbit_common::Env::capture(), &profile, "codex")
+        compile_macos_sandbox_profile(&orbit_common::EnvSnapshot::capture(), &profile, "codex")
             .expect("compile");
     (fixture, workspace, profile_text)
 }
@@ -102,7 +102,7 @@ fn probe_verdicts(profile_text: &str, workspace: &Path) -> Vec<String> {
 #[test]
 fn sandbox_exec_holds_a_read_denied_entry_in_a_writable_tree_at_its_name() {
     if !macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         "sandbox_exec_holds_a_read_denied_entry_in_a_writable_tree_at_its_name",
     ) {
         return;
@@ -235,7 +235,7 @@ fn read_boundary_fixture() -> (tempfile::TempDir, PathBuf, PathBuf, String, Stri
         read: vec![format!("{}/**", root.display())],
         modify: vec![format!("{}/**", root.display())],
     };
-    let host_env = orbit_common::Env::capture();
+    let host_env = orbit_common::EnvSnapshot::capture();
     let compiled = compile_macos_sandbox_profile(&host_env, &profile, "plugin").expect("compile");
     let mut with_boundary = compiled.clone();
     append_macos_read_boundary(
@@ -320,7 +320,7 @@ fn read_boundary_expected(parent: &str) -> Vec<String> {
 #[test]
 fn read_boundary_holds_a_denied_tree_in_a_writable_tree_at_its_name() {
     if !macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         "read_boundary_holds_a_denied_tree_in_a_writable_tree_at_its_name",
     ) {
         return;

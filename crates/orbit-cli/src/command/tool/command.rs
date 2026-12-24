@@ -1,5 +1,5 @@
 use clap::{Args, Subcommand};
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_core::Core;
 
 use super::add::ToolAddArgs;
@@ -31,7 +31,7 @@ pub struct ToolCommand {
 }
 
 impl ToolCommand {
-    pub(crate) fn execute_with_env(self, core: &Core, env: &Env) -> CommandOut {
+    pub(crate) fn execute_with_env(self, core: &Core, env: &EnvSnapshot) -> CommandOut {
         self.command.execute_with_env(core, env)
     }
 }
@@ -59,7 +59,7 @@ pub enum ToolSubcommand {
 }
 
 impl ToolSubcommand {
-    fn execute_with_env(self, core: &Core, env: &Env) -> CommandOut {
+    fn execute_with_env(self, core: &Core, env: &EnvSnapshot) -> CommandOut {
         match self {
             ToolSubcommand::List(args) => args.execute(core),
             ToolSubcommand::Show(args) => args.execute(core),

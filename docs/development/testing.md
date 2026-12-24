@@ -60,7 +60,7 @@ Each helper is in `orbit_common::test_env` unless the row says otherwise.
 | Checks a process-identity token | `start_identity_probe_blocker`, `spawn_unrelated_process` | [Visibility](#tests-that-depend-on-host-process-visibility) |
 | Tests a sync, or a crash-recovery path | `require_durable_syncs()` | [Durability](#skip-durability-syncs-in-test-runs) |
 | Builds a runtime in a crate that has none yet | `orbit_common::isolate_test_process!()` | [Environment](#test-process-environment) |
-| Launches a Seatbelt-confined child | `orbit_exec::macos_sandbox_test_guard(&orbit_common::Env::capture(), test_name)` | [Environment](#test-process-environment) |
+| Launches a Seatbelt-confined child | `orbit_exec::macos_sandbox_test_guard(&orbit_common::EnvSnapshot::capture(), test_name)` | [Environment](#test-process-environment) |
 
 <a id="fixtures-on-a-loaded-host"></a>
 
@@ -377,7 +377,7 @@ This keeps a successful fallback from depending on native startup fitting within
 
 ### Seatbelt on macOS
 
-Tests that launch Seatbelt-confined children call `orbit_exec::macos_sandbox_test_guard(&orbit_common::Env::capture(), test_name)`. Seatbelt is macOS's sandbox. A probe that exits 71 with the `sandbox_apply` marker (a nested macOS executor) yields a named notice:
+Tests that launch Seatbelt-confined children call `orbit_exec::macos_sandbox_test_guard(&orbit_common::EnvSnapshot::capture(), test_name)`. Seatbelt is macOS's sandbox. A probe that exits 71 with the `sandbox_apply` marker (a nested macOS executor) yields a named notice:
 
 ```text
 SKIP: sandbox-exec cannot apply a profile: <test>: <reason>

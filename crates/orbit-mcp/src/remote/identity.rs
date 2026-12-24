@@ -1,6 +1,6 @@
 //! Server-local identity facts attached to one MCP stdio session.
 
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use orbit_registry::{MachineIdentityState, inspect_machine_identity, os_hostname};
 use orbit_types::tool::{McpCapability, McpTransport, ToolSessionContext};
 use std::collections::BTreeSet;
@@ -66,7 +66,7 @@ pub fn mcp_server_identity(
     global_root: &Path,
     remote_caller_machine_id: Option<String>,
     authority: McpSessionAuthority,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<McpServerIdentity, OrbitError> {
     let (process_machine_id, process_machine_name) = local_identity(global_root)?;
     // A forwarded label is the whole origination test. The destination no
@@ -109,7 +109,7 @@ pub(super) fn local_identity(global_root: &Path) -> Result<(String, String), Orb
     }
 }
 
-fn observed_ssh_caller_ip(env: &Env) -> Option<String> {
+fn observed_ssh_caller_ip(env: &EnvSnapshot) -> Option<String> {
     env.ssh_connection()
         .and_then(OsStr::to_str)
         .and_then(ssh_caller_ip)

@@ -118,7 +118,7 @@ fn stdin_lifecycle_child() {
                     let (stdout, stderr, exit_code, _, timed_out, _) =
                         with_supervisor_seam(seam(), || {
                             spawn_with_timeout(
-                                &orbit_common::Env::capture(),
+                                &orbit_common::EnvSnapshot::capture(),
                                 SpawnWithTimeoutRequest {
                                     stdin_bytes: &payload,
                                     output_capture_limit: Some(payload.len() + 1),
@@ -147,7 +147,7 @@ fn stdin_lifecycle_child() {
                 let payload = vec![b'x'; 4 * 1024 * 1024];
                 let (_, stderr, code, _, timed_out, _) = with_supervisor_seam(seam(), || {
                     spawn_with_timeout(
-                        &orbit_common::Env::capture(),
+                        &orbit_common::EnvSnapshot::capture(),
                         SpawnWithTimeoutRequest {
                             stdin_bytes: &payload,
                             ..spawn_test_request(
@@ -248,7 +248,7 @@ fn exercise_escaped_stdin(root: &Path, without_wakeup: bool) {
             || {
                 with_supervisor_seam(seam, || {
                     spawn_with_timeout(
-                        &orbit_common::Env::capture(),
+                        &orbit_common::EnvSnapshot::capture(),
                         SpawnWithTimeoutRequest {
                             stdin_bytes: &payload,
                             env: &env,
@@ -467,7 +467,7 @@ fn a_provider_blocked_on_a_stopped_descendant_finishes_once_the_supervisor_ends_
         let reports = std::cell::RefCell::new(Vec::<StoppedDescendant>::new());
         let report = |stopped: &StoppedDescendant| reports.borrow_mut().push(stopped.clone());
         let outcome = spawn_with_timeout(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             SpawnWithTimeoutRequest {
                 stopped_descendants: Some(StoppedDescendantReporter {
                     threshold,

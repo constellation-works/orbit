@@ -3,7 +3,7 @@
 //  the plumbing Orbit drives still runs.
 
 fn git_ok(repo: &Path, args: &[&str]) -> String {
-    let output = run_git(&orbit_common::Env::capture(), repo, args).expect("admitted argv");
+    let output = run_git(&orbit_common::EnvSnapshot::capture(), repo, args).expect("admitted argv");
     assert!(output.success, "git {args:?}: {}", output.stderr);
     output.stdout.trim().to_string()
 }
@@ -91,7 +91,7 @@ fn program_running_argv_is_refused_before_git_runs() {
         vec!["--git-dir", ""],
     ];
     for args in refused {
-        match run_git(&orbit_common::Env::capture(), repo.path(), &args) {
+        match run_git(&orbit_common::EnvSnapshot::capture(), repo.path(), &args) {
             Err(OrbitError::InvalidInput(message)) => {
                 assert!(message.starts_with("refusing to run git"), "{message}");
             }
@@ -203,7 +203,10 @@ fn app_mode_refuses_network_git_before_spawn_but_allows_local_git() {
         global_dir: bin.path().into(),
     };
     let sentinel_env =
-        orbit_common::Env::from_vars([("PATH".to_string(), bin.path().display().to_string())]);
+        orbit_common::EnvSnapshot::from_vars([(
+            "PATH".to_string(),
+            bin.path().display().to_string(),
+        )]);
     let app_sentinel_env = sentinel_env
         .clone()
         .with_github(Some(app.clone()), Some("test"));
@@ -226,7 +229,7 @@ fn app_mode_refuses_network_git_before_spawn_but_allows_local_git() {
         assert!(!marker.exists(), "git {args:?} spawned in App mode");
     }
 
-    let local_env = orbit_common::Env::capture().with_github(Some(app), Some("test"));
+    let local_env = orbit_common::EnvSnapshot::capture().with_github(Some(app), Some("test"));
     let local = run_git(&local_env, repo.path(), &["rev-parse", "HEAD"]).unwrap();
     assert!(local.success, "{}", local.stderr);
     assert!(!local.stdout.trim().is_empty());

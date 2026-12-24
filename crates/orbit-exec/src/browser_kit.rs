@@ -72,7 +72,7 @@ impl KitLayout {
     }
 
     /// The kit of the current user.
-    pub fn current_user(env: &orbit_common::Env) -> Result<Self, orbit_common::OrbitError> {
+    pub fn current_user(env: &orbit_common::EnvSnapshot) -> Result<Self, orbit_common::OrbitError> {
         orbit_common::fs::path::home_dir(env).map(|home| Self::for_home(&home))
     }
 

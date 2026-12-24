@@ -6,7 +6,7 @@
 //! dispatch it again on every pass. The snapshot withholds it until the
 //! dependency's commits reach the base, which is the engine's own question.
 
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use orbit_engine::{
     BaseSyncMode, DependencyDeliveryEvidence, fetch_remote_base,
     undelivered_dependency_for_admission,
@@ -22,7 +22,7 @@ use super::{BacklogTaskExclusion, BacklogTaskExclusionReason};
 use crate::app::task::EngineHostPort;
 
 pub(super) struct DependencyDeliveryContext<'a> {
-    pub(super) env: &'a Env,
+    pub(super) env: &'a EnvSnapshot,
     pub(super) repo_root: &'a Path,
     pub(super) base: &'a str,
     pub(super) statuses: &'a BTreeMap<String, TaskStatus>,

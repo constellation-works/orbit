@@ -74,7 +74,11 @@ pub struct RunHydrateSettlementsArgs {
 }
 
 impl RunHydrateSettlementsArgs {
-    pub(super) fn execute_with_env(self, core: &Core, env: &orbit_common::Env) -> CommandOut {
+    pub(super) fn execute_with_env(
+        self,
+        core: &Core,
+        env: &orbit_common::EnvSnapshot,
+    ) -> CommandOut {
         let report = exec(
             core,
             drain::hydrate(move |global_root, caller| {
@@ -132,7 +136,7 @@ impl RunHydrateSettlementsArgs {
 /// federated client, opened as the operator, asking the follower for
 /// `orbit.run` action `observe` in the workspace the operator named.
 struct OperatorRunObserver {
-    env: orbit_common::Env,
+    env: orbit_common::EnvSnapshot,
     global_root: PathBuf,
     caller: String,
     workspace: String,

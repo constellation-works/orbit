@@ -208,7 +208,7 @@ fn pushes_recover_from_transient_remote_failures() {
                     let mut input = fixture.input(operation, false);
                     input["forge_retry"] = fast_retry(3);
                     let output = match run_private_operation(
-                        &orbit_common::Env::capture(),
+                        &orbit_common::EnvSnapshot::capture(),
                         operation,
                         &input,
                     ) {
@@ -262,7 +262,7 @@ error: failed to push some refs to 'https://github.com/example/orbit.git'\n";
                 let mut input = fixture.input(operation, lease);
                 input["forge_retry"] = fast_retry(3);
                 let output =
-                    run_private_operation(&orbit_common::Env::capture(), operation, &input)
+                    run_private_operation(&orbit_common::EnvSnapshot::capture(), operation, &input)
                         .expect("a missing-objects refusal must be retried");
                 assert_eq!(output["stdout"], "pushed\n", "{operation} lease={lease}");
                 assert_eq!(
@@ -294,7 +294,7 @@ error: failed to push some refs to 'https://github.com/example/orbit.git'\n";
                     );
                     fixture.reset(&mixed, 9, false);
                     let error = run_private_operation(
-                        &orbit_common::Env::capture(),
+                        &orbit_common::EnvSnapshot::capture(),
                         operation,
                         &fixture.input(operation, false),
                     )
@@ -353,7 +353,7 @@ fn pushes_do_not_retry_permanent_refusals_even_with_transport_diagnostics() {
                     };
                     fixture.reset(failure, 9, false);
                     let error = run_private_operation(
-                        &orbit_common::Env::capture(),
+                        &orbit_common::EnvSnapshot::capture(),
                         operation,
                         &fixture.input(operation, true),
                     )
@@ -387,7 +387,7 @@ fn pushes_confirm_lost_replies_without_reusing_a_consumed_lease() {
                 {
                     fixture.reset(message, 1, true);
                     let output = run_private_operation(
-                        &orbit_common::Env::capture(),
+                        &orbit_common::EnvSnapshot::capture(),
                         operation,
                         &fixture.input(operation, lease),
                     )
@@ -417,8 +417,9 @@ fn a_push_outlasts_a_forge_outage_that_fits_its_backoff_budget() {
                 fixture.reset(GITHUB_INTERNAL_SERVER_ERROR, refusals, false);
                 let mut input = fixture.input("push", false);
                 input["forge_retry"] = fast_retry(6);
-                let output = run_private_operation(&orbit_common::Env::capture(), "push", &input)
-                    .expect("an outage inside the budget must not fail the push");
+                let output =
+                    run_private_operation(&orbit_common::EnvSnapshot::capture(), "push", &input)
+                        .expect("an outage inside the budget must not fail the push");
                 assert_eq!(output["stdout"], "pushed\n");
                 assert_eq!(output["attempts"], refusals as u64 + 1);
                 assert_eq!(fixture.push_count(), refusals + 1);
@@ -453,9 +454,12 @@ fn pushes_bound_retries_and_stop_when_remote_confirmation_fails() {
                     fixture.reset(message, 9, false);
                     let mut input = fixture.input(operation, true);
                     input["forge_retry"] = fast_retry(3);
-                    let error =
-                        run_private_operation(&orbit_common::Env::capture(), operation, &input)
-                            .expect_err("repeated transient failures must exhaust the push budget");
+                    let error = run_private_operation(
+                        &orbit_common::EnvSnapshot::capture(),
+                        operation,
+                        &input,
+                    )
+                    .expect_err("repeated transient failures must exhaust the push budget");
                     assert!(
                         error.to_string().contains(message.trim()),
                         "{operation}: {error}"
@@ -519,7 +523,7 @@ fn pushes_bound_retries_and_stop_when_remote_confirmation_fails() {
                 fixture.reset("fatal: early EOF", 1, false);
                 fixture.write("lookup-failure", "fatal: unable to read remote ref");
                 let error = run_private_operation(
-                    &orbit_common::Env::capture(),
+                    &orbit_common::EnvSnapshot::capture(),
                     operation,
                     &fixture.input(operation, false),
                 )

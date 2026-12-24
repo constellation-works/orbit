@@ -66,7 +66,7 @@ impl MigrateCommand {
     /// opening a runtime would auto-apply the very migrations being listed.
     pub fn execute_without_runtime(
         self,
-        env: &orbit_common::Env,
+        env: &orbit_common::EnvSnapshot,
         root_override: Option<&std::path::Path>,
         workspace_selector: Option<&str>,
     ) -> CommandOut {

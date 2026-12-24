@@ -125,8 +125,11 @@ pub(super) fn write_workspace_toggle(
     enabled: bool,
 ) -> Result<(), OrbitError> {
     ConfigStore::with_write_lock(path, || {
-        let mut store =
-            ConfigStore::open(&orbit_common::Env::capture(), ConfigScope::Workspace, path)?;
+        let mut store = ConfigStore::open(
+            &orbit_common::EnvSnapshot::capture(),
+            ConfigScope::Workspace,
+            path,
+        )?;
         store.set_document_value(
             &orbit_config::plugin_enablement_key(name),
             if enabled { "true" } else { "false" },

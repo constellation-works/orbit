@@ -13,7 +13,7 @@
 mod log_read;
 
 use HandoffLandingStep::{Complete, PublishIntent, ResolveIntent, Stop, StopForRequeue};
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use orbit_engine::git::Integrator;
 use orbit_engine::test_support::handoff_land;
 use orbit_engine::test_support::impl_test_host;
@@ -127,7 +127,9 @@ impl_test_host! {
     impl RuntimeHostRunSettings for LandingHost {
         fn run_settings(&self) -> std::sync::Arc<orbit_engine::RunSettings> {
             std::sync::Arc::new(orbit_engine::RunSettings {
-                execution: orbit_engine::ExecutionSettings::resolve(&orbit_common::Env::capture()),
+                execution: orbit_engine::ExecutionSettings::resolve(
+                    &orbit_common::EnvSnapshot::capture(),
+                ),
                 repo_root: Some(self.repo.to_string_lossy().into_owned()),
                 ..orbit_engine::RunSettings::default()
             })
@@ -618,7 +620,7 @@ impl_test_host! {
                     if s.real_rerun_plan {
                         drop(s);
                         return orbit_engine::run_private_vcs_operation(
-                            &Env::capture(),
+                            &EnvSnapshot::capture(),
                             op,
                             &input,
                         );
@@ -824,7 +826,7 @@ impl_test_host! {
                 "ci.commit_jobs" => {
                     if s.base_push_provider && input["base_push_tip"].is_string() {
                         return orbit_engine::run_private_vcs_operation(
-                            &Env::capture(),
+                            &EnvSnapshot::capture(),
                             op,
                             &input,
                         );
@@ -1014,7 +1016,9 @@ impl_test_host! {
     impl RuntimeHostRunSettings for FakeForge {
         fn run_settings(&self) -> std::sync::Arc<orbit_engine::RunSettings> {
             std::sync::Arc::new(orbit_engine::RunSettings {
-                execution: orbit_engine::ExecutionSettings::resolve(&orbit_common::Env::capture()),
+                execution: orbit_engine::ExecutionSettings::resolve(
+                    &orbit_common::EnvSnapshot::capture(),
+                ),
                 pr_config: PrConfig {
                     ci_infrastructure_retry: self.ci_retry_policy,
                     ..Default::default()
@@ -1279,7 +1283,7 @@ fn observe_local(
     base: &str,
 ) -> orbit_types::workflow::handoff::HandoffCandidate {
     observe_candidate(
-        &Env::capture(),
+        &EnvSnapshot::capture(),
         CandidateCheckout {
             workspace_path: repo,
             source: Some(src),

@@ -131,7 +131,7 @@ impl Drop for RestoreGuard<'_> {
 /// Restore a task publication without renumbering, implicit identity adoption,
 /// or partial canonical mutation.
 pub fn restore_publication(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     registry: &TaskRegistryStore,
     request: PublicationRestoreRequest,
 ) -> Result<PublicationRestoreOutcome, OrbitError> {

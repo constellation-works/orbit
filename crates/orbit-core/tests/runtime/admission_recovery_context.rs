@@ -78,7 +78,7 @@ fn recovery_ls_remote_probe_runs_with_the_repository_git_environment() {
         seen.display(), real_git.display()
     )).unwrap();
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let env = orbit_common::Env::from_vars(
+    let env = orbit_common::EnvSnapshot::from_vars(
         f.runtime
             .base()
             .env()

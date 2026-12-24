@@ -353,7 +353,7 @@ impl DoctorProbe {
     pub fn run(
         &self,
         runtime: &Run,
-        env: &orbit_common::Env,
+        env: &orbit_common::EnvSnapshot,
         deep: bool,
         host: &dyn Host,
     ) -> Vec<WorkspaceDoctorResult> {
@@ -377,7 +377,7 @@ impl DoctorProbe {
 /// GitHub requests.
 pub(crate) struct Probe<'a> {
     pub(crate) runtime: &'a Run,
-    pub(crate) env: &'a orbit_common::Env,
+    pub(crate) env: &'a orbit_common::EnvSnapshot,
     pub(crate) deep: bool,
     pub(crate) host: &'a dyn Host,
     pub(crate) operator_run: bool,
@@ -491,7 +491,7 @@ pub(super) fn actionable_check(
 /// scan alone outran the federated fan-out budget.
 pub fn attention_workspace_doctor(
     runtime: &Run,
-    env: &Env,
+    env: &EnvSnapshot,
     host: &dyn Host,
 ) -> Result<Vec<WorkspaceDoctorResult>, OrbitError> {
     Ok(WORKSPACE_PROBES

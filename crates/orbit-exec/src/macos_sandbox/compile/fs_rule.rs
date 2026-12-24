@@ -417,7 +417,7 @@ pub fn append_macos_file_mask(profile: &mut String, files: &[PathBuf]) {
 /// Returns an error if a positive modify rule cannot be resolved.
 pub fn append_macos_read_boundary(
     profile: &mut String,
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     rules: &ResolvedFsProfile,
     denied_subpaths: &[PathBuf],
     readable_subpaths: &[PathBuf],

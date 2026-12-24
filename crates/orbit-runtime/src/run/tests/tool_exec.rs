@@ -89,7 +89,7 @@ mod checkout_root {
 
     fn context_at(cwd: &Path) -> ToolContext {
         ToolContext {
-            env: orbit_common::Env::capture(),
+            env: orbit_common::EnvSnapshot::capture(),
             cwd: Some(cwd.to_string_lossy().into_owned()),
             ..ToolContext::default()
         }
@@ -106,7 +106,8 @@ mod checkout_root {
         assert_eq!(active_git_checkout_root(&main, &normal), Some(main.clone()));
 
         let mut limited = context_at(&cwd);
-        limited.env = orbit_common::Env::from_vars([("GIT_CEILING_DIRECTORIES", sub.as_os_str())]);
+        limited.env =
+            orbit_common::EnvSnapshot::from_vars([("GIT_CEILING_DIRECTORIES", sub.as_os_str())]);
         assert_eq!(active_git_checkout_root(&main, &limited), None);
 
         let linked = temp.path().join("linked");
@@ -122,7 +123,7 @@ mod checkout_root {
         );
         let git_dir = git(&linked, &["rev-parse", "--absolute-git-dir"]);
         let mut overridden = context_at(&cwd);
-        overridden.env = orbit_common::Env::from_vars([
+        overridden.env = orbit_common::EnvSnapshot::from_vars([
             ("GIT_DIR", OsStr::new(&git_dir)),
             ("GIT_WORK_TREE", linked.as_os_str()),
         ]);
@@ -187,7 +188,7 @@ mod checkout_root {
         let worktree = worktree.canonicalize().expect("canonical worktree");
         let ceiling = worktree.join("ceiling");
         let with_ceiling = |cwd: &Path, entry: &str| ToolContext {
-            env: orbit_common::Env::from_vars([("GIT_CEILING_DIRECTORIES", entry)]),
+            env: orbit_common::EnvSnapshot::from_vars([("GIT_CEILING_DIRECTORIES", entry)]),
             cwd: Some(cwd.to_string_lossy().into_owned()),
             ..ToolContext::default()
         };
@@ -292,7 +293,7 @@ mod checkout_root {
             );
             std::fs::write(&count, "").expect("reset count");
             let context = ToolContext {
-                env: orbit_common::Env::from_vars([("GIT_CEILING_DIRECTORIES", entry)]),
+                env: orbit_common::EnvSnapshot::from_vars([("GIT_CEILING_DIRECTORIES", entry)]),
                 cwd: Some(cwd.to_str().expect("utf-8 symlink cwd").to_string()),
                 ..ToolContext::default()
             };

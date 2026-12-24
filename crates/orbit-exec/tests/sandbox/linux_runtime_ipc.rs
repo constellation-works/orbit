@@ -126,7 +126,7 @@ print('runtime sockets hidden; control connected; descendant and manager query r
         control.display().to_string(),
     ];
     let plan = compile_linux_bwrap_argv(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &profile,
         "/usr/bin/python3",
         &args,
@@ -159,7 +159,7 @@ print('runtime sockets hidden; control connected; descendant and manager query r
         assert!(
             matches!(
                 compile_linux_bwrap_argv(
-                    &orbit_common::Env::capture(),
+                    &orbit_common::EnvSnapshot::capture(),
                     &granted,
                     "/bin/true",
                     &[],
@@ -177,7 +177,7 @@ print('runtime sockets hidden; control connected; descendant and manager query r
     assert!(
         matches!(
             compile_linux_bwrap_argv_with_authority(
-                &orbit_common::Env::capture(),
+                &orbit_common::EnvSnapshot::capture(),
                 &profile,
                 &LinuxBwrapCommand {
                     program: "/bin/true",

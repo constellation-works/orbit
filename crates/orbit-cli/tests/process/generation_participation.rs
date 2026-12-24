@@ -122,7 +122,7 @@ fn ps_keeps_readable_authority_when_global_root_is_invalid() {
     fs::create_dir(&root).expect("create authority");
     let identity = orbit_core::composition::compiled_compatibility();
     let digest = "a".repeat(64);
-    let _record = GenerationGuard::acquire(&orbit_common::Env::capture(), &root, &digest)
+    let _record = GenerationGuard::acquire(&orbit_common::EnvSnapshot::capture(), &root, &digest)
         .expect("record generation");
     let _participant = GenerationGuard::join(
         &root,
@@ -246,7 +246,7 @@ fn ps_format_ndjson_streams_process_records_and_preserves_incomplete_notice() {
     fs::create_dir(&root).expect("create authority");
     let identity = orbit_core::composition::compiled_compatibility();
     let digest = "a".repeat(64);
-    let _record = GenerationGuard::acquire(&orbit_common::Env::capture(), &root, &digest)
+    let _record = GenerationGuard::acquire(&orbit_common::EnvSnapshot::capture(), &root, &digest)
         .expect("record generation");
     let _participant = GenerationGuard::join(
         &root,
@@ -329,7 +329,7 @@ fn ps_json_survives_non_utf8_authority_path() {
     std::os::unix::fs::symlink(&root, home.join(".orbit")).expect("link global authority");
     let identity = orbit_core::composition::compiled_compatibility();
     let digest = "a".repeat(64);
-    let _record = GenerationGuard::acquire(&orbit_common::Env::capture(), &root, &digest)
+    let _record = GenerationGuard::acquire(&orbit_common::EnvSnapshot::capture(), &root, &digest)
         .expect("record generation");
     let _participant = GenerationGuard::join(
         &root,
@@ -422,7 +422,7 @@ fn workspace_list_from_unregistered_cwd_joins_foreign_generation_without_writes(
     let root = host.home.join(".orbit");
     let identity = orbit_core::composition::compiled_compatibility();
     let digest = "a".repeat(64);
-    let _record = GenerationGuard::acquire(&orbit_common::Env::capture(), &root, &digest)
+    let _record = GenerationGuard::acquire(&orbit_common::EnvSnapshot::capture(), &root, &digest)
         .expect("record foreign digest");
     let _generation = GenerationGuard::join(
         &root,
@@ -677,7 +677,7 @@ fn task_list_from_unregistered_cwd_does_not_return_unbound_tasks() {
     fs::create_dir(&cwd).expect("unregistered cwd");
     let identity = orbit_core::composition::compiled_compatibility();
     let digest = "a".repeat(64);
-    let _record = GenerationGuard::acquire(&orbit_common::Env::capture(), &root, &digest)
+    let _record = GenerationGuard::acquire(&orbit_common::EnvSnapshot::capture(), &root, &digest)
         .expect("record foreign digest");
     let _generation = GenerationGuard::join(
         &root,

@@ -2,7 +2,7 @@
 //! client files, registered workspaces' routines, browser kit, task-store
 //! partitions and service environments.
 
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use orbit_core::app::doctor::{
     BrowserKit, Host, KitProblem, OrphanTaskStoreRemoval, TaskStorePartitions,
     WorkspaceDoctorResult,
@@ -22,7 +22,7 @@ pub(crate) struct DoctorHost;
 impl Host for DoctorHost {
     fn hosts_row(
         &self,
-        env: &orbit_common::Env,
+        env: &orbit_common::EnvSnapshot,
         global_root: &Path,
         owner: Option<&str>,
     ) -> WorkspaceDoctorResult {
@@ -38,14 +38,14 @@ impl Host for DoctorHost {
         repo_root: &Path,
         workspace_id: Option<&str>,
         home_dir: Option<&Path>,
-        env: &Env,
+        env: &EnvSnapshot,
     ) -> Vec<String> {
         crate::mcp_client::registered_clients_for_workspace(repo_root, workspace_id, home_dir, env)
     }
 
     fn routine_statuses(
         &self,
-        env: &orbit_common::Env,
+        env: &orbit_common::EnvSnapshot,
         global_root: &Path,
     ) -> Result<RoutineStatusReport, OrbitError> {
         crate::registry_routines::routine_statuses(env, global_root)
@@ -59,7 +59,7 @@ impl Host for DoctorHost {
         &self,
         global_root: &Path,
         crews: &[(String, Vec<CrewEnvVar>)],
-        env: &Env,
+        env: &EnvSnapshot,
     ) -> orbit_core::app::doctor::CrewSourceWarnings {
         orbit_runtime::host::service_environment::crew_source_environment_warnings(
             global_root,
@@ -68,7 +68,7 @@ impl Host for DoctorHost {
         )
     }
 
-    fn browser_kit(&self, layout: &KitLayout, env: &Env) -> BrowserKit {
+    fn browser_kit(&self, layout: &KitLayout, env: &EnvSnapshot) -> BrowserKit {
         let status = browser_kit::kit_status(layout, env);
         let problem = |problem: browser_kit::KitProblem| KitProblem {
             problem: problem.problem,

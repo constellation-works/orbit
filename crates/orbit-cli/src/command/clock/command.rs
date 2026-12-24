@@ -1,6 +1,6 @@
 use clap::{Args, Subcommand};
 use orbit_cmd::registry_runtime::RegisteredRuntimeFactory;
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_common::OrbitError;
 use orbit_core::app::routine::{
     ClockHealth, ClockStatus, ClockUnitInspection, ClockUnitVerdict, clock_status,
@@ -35,7 +35,7 @@ impl ClockCommand {
         self,
         root_override: Option<&Path>,
         workspace_selector: Option<&str>,
-        env: &Env,
+        env: &EnvSnapshot,
         resolved: &Resolved,
         output_mode: OutputMode,
     ) -> CommandOut {
@@ -228,7 +228,7 @@ fn clock_program_doc(unit: &ClockUnitInspection) -> Value {
 
 fn selected_global_root(
     root_override: Option<&Path>,
-    env: &Env,
+    env: &EnvSnapshot,
     resolved: &Resolved,
 ) -> Result<std::path::PathBuf, OrbitError> {
     let has_env_override = env

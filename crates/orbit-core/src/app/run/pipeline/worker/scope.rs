@@ -461,7 +461,7 @@ pub(crate) fn scoped_worker_command(base: &Command, unit: &str, limits: &WorkerL
     // validation subprocesses still clear their environments at dispatch.
     // Deliberate worker edits take precedence over the ambient allowlist.
     let mut environment: BTreeMap<OsString, OsString> =
-        allowlisted_child_env(&orbit_common::Env::capture(), &[], &[])
+        allowlisted_child_env(&orbit_common::EnvSnapshot::capture(), &[], &[])
             .into_iter()
             .map(|(key, value)| (key.into(), value.into()))
             .collect();
@@ -506,7 +506,7 @@ pub(crate) fn scoped_worker_command(base: &Command, unit: &str, limits: &WorkerL
 /// `machine.worker_containment = "strict"` a script without its scope never
 /// starts; `warn` and `off` run it in the worker's cgroup instead.
 pub(crate) fn script_scope_launcher(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     run_id: &str,
     step_id: &str,
     settings: &WorkerContainmentSettings,
@@ -530,7 +530,7 @@ pub(crate) fn script_scope_launcher(
 /// itself will use.
 #[cfg(test)]
 pub(crate) fn script_scope_launcher_with_availability(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     run_id: &str,
     step_id: &str,
     settings: &WorkerContainmentSettings,
@@ -550,7 +550,7 @@ pub(crate) fn script_scope_launcher_with_availability(
 }
 
 fn script_scope_launcher_with_env_and_availability(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     run_id: &str,
     step_id: &str,
     settings: &WorkerContainmentSettings,
@@ -624,7 +624,7 @@ fn physical_memory_bytes() -> Option<u64> {
 /// inherited from a strict parent run, the same rule
 /// [`script_scope_launcher`] applies.
 pub(crate) fn script_containment_is_strict(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     settings: &WorkerContainmentSettings,
 ) -> bool {
     let inherited = env.orbit_worker_containment_strict();

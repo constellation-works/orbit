@@ -16,7 +16,7 @@ use crate::sandbox_spawn::linux_bwrap_mask;
 /// profile is passed inline at spawn time; a placeholder keeps its SBPL text
 /// out of the audit record.
 fn audit_argv_for_dispatch(
-    process_env: &orbit_common::Env,
+    process_env: &orbit_common::EnvSnapshot,
     program: &str,
     args: &[String],
     sandbox: Option<&ResolvedSandbox>,
@@ -69,7 +69,7 @@ pub(super) fn codex_mcp_server_launch_args(
 }
 
 pub(super) fn try_audit_argv_for_dispatch(
-    process_env: &orbit_common::Env,
+    process_env: &orbit_common::EnvSnapshot,
     program: &str,
     args: &[String],
     sandbox: Option<&ResolvedSandbox>,
@@ -145,7 +145,7 @@ pub(super) fn neutralize_inner_sandbox(
 /// this only normalizes Claude's `--debug-file` path so the log lands at a
 /// sandbox-allowed location regardless of how the executor YAML spelled it.
 pub(super) fn apply_provider_static_arg_fixups(
-    process_env: &orbit_common::Env,
+    process_env: &orbit_common::EnvSnapshot,
     provider: &str,
     static_args: &mut [String],
 ) {
@@ -160,7 +160,10 @@ pub(super) fn apply_provider_static_arg_fixups(
 /// `CLAUDE_CONFIG_DIR` both unset) — the original relative path still
 /// works in non-sandboxed runs, and the sandbox failure mode is what the
 /// caller is opting into.
-fn rewrite_claude_debug_file_path(process_env: &orbit_common::Env, static_args: &mut [String]) {
+fn rewrite_claude_debug_file_path(
+    process_env: &orbit_common::EnvSnapshot,
+    static_args: &mut [String],
+) {
     let Some(state_dir) = claude_state_dir_from_env(process_env) else {
         return;
     };

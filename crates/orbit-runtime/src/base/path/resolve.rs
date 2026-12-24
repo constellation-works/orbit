@@ -69,7 +69,7 @@ struct RootOnlyConfig {
 ///
 /// Direct commands use `~/.orbit/`. A trusted managed child may instead carry
 /// the dispatching host's registry locator; this never selects its workspace.
-pub fn resolve_global_root(env: &orbit_common::Env) -> Result<PathBuf, OrbitError> {
+pub fn resolve_global_root(env: &orbit_common::EnvSnapshot) -> Result<PathBuf, OrbitError> {
     if managed_dispatch_context_from_env(env)
         && let Some(value) = env.orbit_registry_root().and_then(std::ffi::OsStr::to_str)
         && !value.trim().is_empty()
@@ -100,7 +100,7 @@ pub fn resolve_global_root(env: &orbit_common::Env) -> Result<PathBuf, OrbitErro
 /// refused: pinning it would write generation files into the checkout and
 /// register the process where no other participant looks.
 pub fn resolve_generation_root(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     root_override: Option<&Path>,
 ) -> Result<PathBuf, OrbitError> {
     if let Some(root) = root_override {
@@ -144,7 +144,7 @@ fn explicit_generation_root(root: PathBuf, source: &str) -> Result<PathBuf, Orbi
 /// workspace generation record may not exist and the sandbox cannot create it.
 /// Update admission still checks the explicit override and the host root.
 pub fn resolve_process_generation_root(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     root_override: Option<&Path>,
 ) -> Result<PathBuf, OrbitError> {
     #[cfg(target_os = "macos")]
@@ -190,7 +190,7 @@ pub fn resolve_process_generation_root(
 /// local `.orbit/` is not that fixture, so ordinary commands there still use
 /// the main shared root.
 pub fn resolve_initialize_roots(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     cwd: &Path,
     root_override: Option<&Path>,
 ) -> Result<ResolvedOrbitRoots, OrbitError> {
@@ -199,7 +199,7 @@ pub fn resolve_initialize_roots(
 
 /// Resolve initialized roots using a caller-supplied workspace catalog hint.
 pub fn resolve_initialize_roots_with_hint(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     cwd: &Path,
     root_override: Option<&Path>,
     hint: Option<&WorkspaceRootHint>,
@@ -215,7 +215,7 @@ pub fn resolve_initialize_roots_with_hint(
 
 /// Resolves `.orbit` roots for commands that are allowed to create them.
 pub fn resolve_bootstrap_roots(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     cwd: &Path,
     root_override: Option<&Path>,
 ) -> Result<ResolvedOrbitRoots, OrbitError> {
@@ -224,7 +224,7 @@ pub fn resolve_bootstrap_roots(
 
 /// Resolve bootstrap roots using a caller-supplied workspace catalog hint.
 pub fn resolve_bootstrap_roots_with_hint(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     cwd: &Path,
     root_override: Option<&Path>,
     hint: Option<&WorkspaceRootHint>,
@@ -248,7 +248,7 @@ pub fn resolve_bootstrap_roots_with_hint(
 /// mode refuses an uninitialized working-directory `.orbit/` that lost to
 /// one of those indirect roots.
 fn resolve_roots(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     cwd: &Path,
     root_override: Option<&Path>,
     explicit_root_mode: ExplicitRootMode,
@@ -267,7 +267,7 @@ fn resolve_roots(
 }
 
 fn resolve_orbit_roots(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     cwd: &Path,
     root_override: Option<&Path>,
     explicit_root_mode: ExplicitRootMode,
@@ -312,7 +312,7 @@ fn resolve_orbit_roots(
 }
 
 fn resolve_explicit_overrides(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     cwd: &Path,
     root_override: Option<&Path>,
     explicit_root_mode: ExplicitRootMode,
@@ -348,7 +348,7 @@ fn resolve_explicit_overrides(
 }
 
 fn discover_workspace_roots(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     cwd: &Path,
     hint: Option<&WorkspaceRootHint>,
     explicit_root_mode: ExplicitRootMode,
@@ -409,7 +409,7 @@ fn discover_workspace_roots(
     Ok(None)
 }
 
-fn orbit_root_env_is_set(env: &orbit_common::Env) -> bool {
+fn orbit_root_env_is_set(env: &orbit_common::EnvSnapshot) -> bool {
     env.orbit_root()
         .and_then(std::ffi::OsStr::to_str)
         .is_some_and(|value| !value.trim().is_empty())
@@ -421,7 +421,7 @@ fn orbit_root_env_is_set(env: &orbit_common::Env) -> bool {
 /// `Ok(None)` leaves the rest of resolution unchanged, including ordinary
 /// commands standing in the linked checkout itself.
 fn initialized_nested_caller_orbit(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     cwd: &Path,
 ) -> Result<Option<PathBuf>, OrbitError> {
     let caller = paths::cwd_orbit_root(cwd);
@@ -443,7 +443,7 @@ fn initialized_nested_caller_orbit(
 /// `.orbit/` is not this fixture. Pass `explicit_root` when `--root` was
 /// set; `ORBIT_ROOT` is detected here. Either one is the escape hatch.
 pub fn refuse_indirect_uninitialized_caller_orbit(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     cwd: &Path,
     resolved_shared: &Path,
     explicit_root: bool,
@@ -469,11 +469,11 @@ pub fn refuse_indirect_uninitialized_caller_orbit(
     )))
 }
 
-fn find_main_worktree_orbit_dir(env: &orbit_common::Env, cwd: &Path) -> Option<PathBuf> {
+fn find_main_worktree_orbit_dir(env: &orbit_common::EnvSnapshot, cwd: &Path) -> Option<PathBuf> {
     Some(paths::find_git_main_worktree_root(env, cwd)?.join(".orbit"))
 }
 
-fn local_worktree_orbit_dir(env: &orbit_common::Env, cwd: &Path) -> PathBuf {
+fn local_worktree_orbit_dir(env: &orbit_common::EnvSnapshot, cwd: &Path) -> PathBuf {
     let worktree_root =
         paths::find_git_worktree_root(env, cwd).unwrap_or_else(|| cwd.to_path_buf());
     paths::normalize_path_components(&worktree_root.join(".orbit"))
@@ -487,7 +487,7 @@ fn local_worktree_orbit_dir(env: &orbit_common::Env, cwd: &Path) -> PathBuf {
 /// discover the global root before the git-repo bootstrap fallback and then
 /// write workspace state into `$HOME/.orbit`.
 fn find_orbit_dir_walk_up(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     start: &Path,
     boundaries: &[PathBuf],
 ) -> Option<PathBuf> {
@@ -508,7 +508,7 @@ fn find_orbit_dir_walk_up(
 }
 
 fn walk_up_boundaries(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     cwd: &Path,
     explicit_root_mode: ExplicitRootMode,
 ) -> Vec<PathBuf> {
@@ -527,7 +527,7 @@ fn walk_up_boundaries(
     boundaries
 }
 
-fn home_dir_boundary(env: &orbit_common::Env) -> Option<PathBuf> {
+fn home_dir_boundary(env: &orbit_common::EnvSnapshot) -> Option<PathBuf> {
     paths::home_dir(env)
 }
 
@@ -535,7 +535,7 @@ fn home_dir_boundary(env: &orbit_common::Env) -> Option<PathBuf> {
 /// (`$HOME/.orbit`, or `%USERPROFILE%\.orbit`). Root resolution and path
 /// reporting use this distinction; skill discovery paths derive from the
 /// selected global root's parent.
-pub fn is_global_orbit_root(env: &orbit_common::Env, candidate: &Path) -> bool {
+pub fn is_global_orbit_root(env: &orbit_common::EnvSnapshot, candidate: &Path) -> bool {
     let Some(global) = paths::home_dir(env).map(|home| home.join(".orbit")) else {
         return false;
     };
@@ -553,7 +553,7 @@ fn paths_equivalent(left: &Path, right: &Path) -> bool {
 }
 
 fn resolve_orbit_dir_candidate(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     orbit_dir: &Path,
 ) -> Result<PathBuf, OrbitError> {
     let config_path = orbit_dir.join("config.toml");
@@ -581,7 +581,7 @@ fn log_resolved_roots(
 }
 
 fn configured_root_from_config(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     config_path: &Path,
 ) -> Result<Option<PathBuf>, OrbitError> {
     let raw = fs::read_to_string(config_path).map_err(|err| {
@@ -610,7 +610,7 @@ fn configured_root_from_config(
 }
 
 fn resolve_explicit_root_path_value(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     raw: &str,
     base_dir: &Path,
     mode: ExplicitRootMode,
@@ -638,7 +638,7 @@ fn resolve_initialized_root(root: PathBuf) -> Result<PathBuf, OrbitError> {
 /// its own contract: the same uninitialized explicit path remains a hard error
 /// there, because that caller asked to open the workspace.
 pub fn initialized_explicit_workspace_root(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     raw: &str,
     cwd: &Path,
 ) -> Result<Option<PathBuf>, OrbitError> {
@@ -677,7 +677,7 @@ fn is_initialized_orbit_root(path: &Path) -> bool {
 /// Workspace discovery, generation admission and runtime-less surfaces share
 /// this path interpretation; it does not require the root to exist.
 pub fn resolve_root_path_value(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     raw: &str,
     base_dir: &Path,
 ) -> Result<PathBuf, OrbitError> {
@@ -707,7 +707,7 @@ pub fn resolve_existing_root_traversal(root: PathBuf) -> PathBuf {
 /// semantics: pointing at an uninitialized path is still a hard error, since
 /// the user explicitly asked for that root.
 pub fn try_resolve_initialized_roots(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     cwd: &Path,
     root_override: Option<&Path>,
 ) -> Result<Option<ResolvedOrbitRoots>, OrbitError> {
@@ -717,7 +717,7 @@ pub fn try_resolve_initialized_roots(
 /// Resolve an existing workspace using a caller-supplied catalog hint without
 /// reading the legacy registry compatibility surface.
 pub fn try_resolve_initialized_roots_with_hint(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     cwd: &Path,
     root_override: Option<&Path>,
     hint: Option<&WorkspaceRootHint>,
@@ -741,7 +741,7 @@ pub fn try_resolve_initialized_roots_with_hint(
 /// initialized workspace is discovered from the worktree, catalog hint, or
 /// walk-up. A broken workspace config is still an error.
 pub fn try_resolve_initialized_cwd_roots_with_hint(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     cwd: &Path,
     hint: Option<&WorkspaceRootHint>,
 ) -> Result<Option<ResolvedOrbitRoots>, OrbitError> {

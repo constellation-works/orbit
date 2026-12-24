@@ -3,7 +3,7 @@
 //! result kept in place of it.
 
 use orbit_cmd::registry_runtime::ResolvedWorkspaceSelection;
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use orbit_types::workspace::WorkspaceCheckout;
 use serde_json::json;
 use std::sync::Arc;
@@ -16,7 +16,7 @@ use crate::command::mcp::server::runtime_cache::WorkspaceRuntimeCache;
 fn an_open_that_fails_beside_a_broker_fails_its_own_call_only() {
     let root = tempfile::tempdir().expect("tempdir");
     let cache = WorkspaceRuntimeCache::for_host(
-        &Env::from_vars([(
+        &EnvSnapshot::from_vars([(
             "ORBIT_PLUGIN_BROKER",
             root.path().join("broker.sock").as_os_str(),
         )]),

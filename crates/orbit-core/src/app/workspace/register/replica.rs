@@ -9,7 +9,7 @@
 //! or removes a host entry.
 
 use orbit_common::governance::authorization::DASHBOARD_WORKSPACE_REGISTER;
-use orbit_common::{Env, HostRegistryCode, OrbitError};
+use orbit_common::{EnvSnapshot, HostRegistryCode, OrbitError};
 use orbit_registry::hosts::{HostEntry, load_host_registry};
 use orbit_registry::workspace_registry;
 use orbit_registry::{MachineIdentityState, inspect_machine_identity};
@@ -273,7 +273,7 @@ pub struct AdmittedRegistration(DashboardRegistration);
 /// the registration's outcome once it runs.
 pub fn admit_register_replica(
     global_root: &Path,
-    env: &Env,
+    env: &EnvSnapshot,
     audit: DashboardRegistration,
 ) -> Result<AdmittedRegistration, OrbitError> {
     exec::admit_global_request(
@@ -297,7 +297,7 @@ pub fn admit_register_replica(
 pub fn register_replica(
     ports: Ports<'_>,
     global_root: &Path,
-    env: &Env,
+    env: &EnvSnapshot,
     admitted: AdmittedRegistration,
     request: ReplicaRegistration,
 ) -> Result<RegisteredReplica, RegisterReplicaError> {
@@ -352,7 +352,7 @@ pub fn register_replica(
 fn run(
     ports: Ports<'_>,
     global_root: &Path,
-    env: &Env,
+    env: &EnvSnapshot,
     request: &ReplicaRegistration,
     host_entry_added: &mut bool,
 ) -> Result<RegisteredReplica, RegisterReplicaError> {
@@ -438,7 +438,7 @@ fn run(
 
 fn plan(
     global_root: &Path,
-    env: &Env,
+    env: &EnvSnapshot,
     request: &ReplicaRegistration,
 ) -> Result<Plan, RegisterReplicaError> {
     use RegisterRefusal as R;
@@ -646,7 +646,7 @@ fn plan(
 
 /// The checkout `raw` names: absolute or `~/…`, existing, and the top of a
 /// git work tree.
-fn checkout_root(raw: &str, env: &Env) -> Result<PathBuf, RegisterReplicaError> {
+fn checkout_root(raw: &str, env: &EnvSnapshot) -> Result<PathBuf, RegisterReplicaError> {
     use RegisterRefusal as R;
     let raw = raw.trim();
     let path = match raw.strip_prefix("~/") {

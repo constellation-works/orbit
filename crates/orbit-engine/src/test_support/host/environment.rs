@@ -10,7 +10,7 @@ macro_rules! __orbit_test_host_run_settings {
             /// The default settings, with the build output bindings of this
             /// fixture's validation environment.
             fn run_settings(&self) -> fixture::Arc<$crate::RunSettings> {
-                let env = fixture::orbit_common::Env::capture();
+                let env = fixture::orbit_common::EnvSnapshot::capture();
                 fixture::Arc::new($crate::RunSettings {
                     execution: $crate::ExecutionSettings::resolve(&env),
                     validation_build_output_env:
@@ -107,7 +107,7 @@ macro_rules! __orbit_test_host_environment {
                 required_env_vars: &[&str],
             ) -> Vec<(String, String)> {
                 fixture::orbit_common::security::child_env::allowlisted_child_env(
-                    &fixture::orbit_common::Env::capture(),
+                    &fixture::orbit_common::EnvSnapshot::capture(),
                     &[],
                     required_env_vars,
                 )
@@ -124,7 +124,11 @@ macro_rules! __orbit_test_host_environment {
                     self,
                     required_env_vars,
                 );
-                fixture::overlay_crew_env(&fixture::orbit_common::Env::capture(), env, crew_env)
+                fixture::overlay_crew_env(
+                    &fixture::orbit_common::EnvSnapshot::capture(),
+                    env,
+                    crew_env,
+                )
             }
 
             fn validation_command(&self) -> &dyn $crate::validation::CommandPort {
@@ -261,7 +265,7 @@ macro_rules! __orbit_test_host_environment {
                 input: fixture::Value,
             ) -> Result<fixture::Value, fixture::OrbitError> {
                 $crate::run_private_vcs_operation(
-                    &fixture::orbit_common::Env::capture(),
+                    &fixture::orbit_common::EnvSnapshot::capture(),
                     operation,
                     &input,
                 )

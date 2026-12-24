@@ -173,7 +173,7 @@ impl LogCache {
     /// The default cache under the Orbit data root: `ORBIT_ROOT` when set,
     /// else the machine-global `~/.orbit`. `None` when neither resolves, which
     /// leaves reads uncached.
-    pub(crate) fn in_data_root(env: &orbit_common::Env) -> Option<Self> {
+    pub(crate) fn in_data_root(env: &orbit_common::EnvSnapshot) -> Option<Self> {
         crate::data_root::orbit_data_root(env).map(|root| Self::in_root(&root))
     }
 

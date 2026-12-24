@@ -59,7 +59,7 @@ pub struct Base {
     pub(crate) policy: OrbitPolicyContext,
     /// The admitted settings, which carry the actor.
     pub(crate) settings: OrbitRuntimeSettings,
-    env: orbit_common::Env,
+    env: orbit_common::EnvSnapshot,
     environment: Arc<BaseEnvironment>,
     /// The process that owns this runtime's stores when this one does not,
     /// decided once at open: a session that ends later does not hand the

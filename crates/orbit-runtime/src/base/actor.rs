@@ -57,7 +57,7 @@ impl ActorIdentity {
     /// otherwise records the OS user (`human:<username>`). A caller with
     /// no remaining signal is also recorded as `unknown`, and then only with a
     /// warning: write paths must not construct that literal themselves.
-    pub fn from_env(env: &orbit_common::Env) -> Self {
+    pub fn from_env(env: &orbit_common::EnvSnapshot) -> Self {
         let agent = env
             .orbit_agent_name()
             .and_then(std::ffi::OsStr::to_str)
@@ -118,7 +118,7 @@ impl ActorIdentity {
     /// Name the person behind a generic operator label when the process has
     /// an OS user. The existing actor label remains the authorization and
     /// command-audit spelling.
-    pub fn named_human(&self, env: &orbit_common::Env) -> Option<String> {
+    pub fn named_human(&self, env: &orbit_common::EnvSnapshot) -> Option<String> {
         if self.kind != ActorKind::Human {
             return None;
         }
@@ -192,7 +192,7 @@ pub fn trusted_write_identity(
     (trim(agent), trim(model))
 }
 
-fn os_user_name(env: &orbit_common::Env) -> Option<String> {
+fn os_user_name(env: &orbit_common::EnvSnapshot) -> Option<String> {
     [env.user(), env.username(), env.logname()]
         .into_iter()
         .flatten()

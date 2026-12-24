@@ -162,7 +162,7 @@ impl Fixture {
     ) -> T {
         use orbit_engine::PluginBrokerHandle;
         let broker = self.with_cycle_environment(run_id, None, || {
-            let env = orbit_common::Env::capture();
+            let env = orbit_common::EnvSnapshot::capture();
             let rt = orbit_core::test_support::with_runtime_env(self.runtime.clone(), env);
             resident_broker_under(&rt, mandate, run_id, policy)
         });
@@ -909,7 +909,7 @@ fn dispatch_tool(
     session_context: ToolSessionContext,
 ) -> Result<Value, String> {
     let (tool, input) = orbit_types::tool::tool_family_call(tool, input);
-    let env = orbit_common::Env::capture();
+    let env = orbit_common::EnvSnapshot::capture();
     let rt = orbit_core::test_support::with_runtime_env(runtime.clone(), env.clone());
     let tc = orbit_core::adapter::command::ToolCommandCall {
         name: &tool,
@@ -1709,7 +1709,7 @@ fn a_cycle_with_dispatch_ships_a_leaf_run_and_every_other_caller_is_refused() {
         ..Default::default()
     };
     orbit_core::bootstrap::init::init_workspace_at_root(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &fx.global,
         init,
     )
@@ -1834,7 +1834,7 @@ fn restoring_lint_refuses_resident_cycles_without_partial_context_writes() {
     fx.grant(&mandate, &grants);
     let (run, brief) = fx.start_cycle(&mandate, "resident-restoring-lint", Utc::now());
     let lint = |input| {
-        let env = orbit_common::Env::capture();
+        let env = orbit_common::EnvSnapshot::capture();
         let rt = orbit_core::test_support::with_runtime_env(fx.runtime.clone(), env);
         orbit_core::adapter::tool_execution::run_tool(&rt, "orbit.task.lint", input)
             .map_err(|e| e.to_string())

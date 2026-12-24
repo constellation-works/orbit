@@ -168,7 +168,7 @@ pub(super) fn ci_sweep_integration_branch(
     // Standalone workspaces can explicitly configure integration identity.
     // The built-in "main" fallback is not evidence of that identity.
     let config = orbit_config::load_effective_config(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &orbit_config::ConfigRoots::new(rt.global_root(), rt.shared_root()),
     )?;
     config
@@ -615,7 +615,7 @@ pub(crate) fn check_auto_task_job(
 }
 
 pub(super) fn validate_ci_integration_branch(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     repo_root: &Path,
     branch: &str,
 ) -> Result<String, OrbitError> {

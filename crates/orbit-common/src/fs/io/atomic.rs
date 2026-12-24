@@ -550,7 +550,7 @@ pub fn relaxed_durability_requested(value: Option<&OsStr>, debug_build: bool) ->
 }
 
 /// Set the existing process-wide durability policy at application startup.
-pub fn init_durability(_env: &crate::Env) {
+pub fn init_durability(_env: &crate::EnvSnapshot) {
     #[cfg(debug_assertions)]
     {
         let relaxed = relaxed_durability_requested(_env.orbit_test_relaxed_durability(), true);
@@ -563,7 +563,7 @@ pub fn durability_syncs_relaxed() -> bool {
     #[cfg(all(debug_assertions, any(test, feature = "test-support")))]
     if RELAXED_DURABILITY.get().is_none() {
         // Unit tests and test-support harnesses do not run Orbit's main.
-        init_durability(&crate::Env::capture());
+        init_durability(&crate::EnvSnapshot::capture());
     }
     RELAXED_DURABILITY.get().copied().unwrap_or(false)
         && DURABLE_SYNC_HOLDS.load(Ordering::SeqCst) == 0

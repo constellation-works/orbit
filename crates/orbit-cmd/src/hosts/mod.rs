@@ -12,7 +12,7 @@ mod probe;
 mod remote;
 mod route;
 
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use orbit_core::app::host::{HostRow, Ports, Probe, ProbedHost, PullDrains};
 use orbit_registry::hosts::HostEntry;
 use orbit_types::workspace::{Workspace, WorkspaceCheckout};
@@ -33,7 +33,7 @@ pub use route::{
 };
 
 /// Host adapters bound to the invoking command or service.
-pub struct HostServices<'a>(pub &'a Env);
+pub struct HostServices<'a>(pub &'a EnvSnapshot);
 
 impl HostServices<'_> {
     /// The host app's ports for this invocation.

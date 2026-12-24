@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use tempfile::TempDir;
 
 use crate::executor::automation::github_host::run_gh;
+use crate::executor::automation::vcs::git::gh_environment;
 
 #[test]
 fn background_read_at_the_background_reserve_runs_nothing() {
@@ -23,12 +24,12 @@ fn background_read_at_the_background_reserve_runs_nothing() {
         timeout_ms: Some(10_000),
         stdin_mode: StdinMode::Null,
         environment_mode: EnvironmentMode::ClearAndSet(
-            crate::executor::automation::vcs::git::gh_environment(&orbit_common::Env::capture())
-                .unwrap(),
+            gh_environment(&orbit_common::EnvSnapshot::capture()).unwrap(),
         ),
         debug: false,
     };
-    let account = github_quota::request_account_key(&orbit_common::Env::capture(), &request);
+    let account =
+        github_quota::request_account_key(&orbit_common::EnvSnapshot::capture(), &request);
     let store = GithubQuotaStore::new(records.path().to_path_buf());
     let policy = GithubQuotaPolicy::default();
     let now = std::time::SystemTime::now()
@@ -50,7 +51,7 @@ fn background_read_at_the_background_reserve_runs_nothing() {
 
     let error = github_quota::with_scoped_guard(store, policy, || {
         run_gh(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             scratch.path(),
             request,
             "gh run list",
@@ -68,8 +69,8 @@ fn background_read_at_the_background_reserve_runs_nothing() {
 
 /// The host environment a lane test gives `gh`: the operator's token beside
 /// provider keys and the `ORBIT_*` envelope that must never reach it.
-fn host_env_with_provider_keys(home: &std::path::Path) -> orbit_common::Env {
-    orbit_common::Env::from_vars([
+fn host_env_with_provider_keys(home: &std::path::Path) -> orbit_common::EnvSnapshot {
+    orbit_common::EnvSnapshot::from_vars([
         ("PATH".to_string(), "/usr/bin:/bin".to_string()),
         ("HOME".to_string(), home.display().to_string()),
         ("GH_TOKEN".to_string(), "operator-token".to_string()),

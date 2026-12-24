@@ -364,7 +364,10 @@ pub fn inspect_distributed_claims(
     }
 }
 
-fn probe_session(env: &orbit_common::Env, session: &ToolSessionContext) -> DrainProbeSession {
+fn probe_session(
+    env: &orbit_common::EnvSnapshot,
+    session: &ToolSessionContext,
+) -> DrainProbeSession {
     DrainProbeSession {
         capabilities: resolved_caller_capabilities(env, session)
             .iter()

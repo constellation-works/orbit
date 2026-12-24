@@ -183,7 +183,7 @@ impl Fixture {
 
     fn store_path(&self) -> PathBuf {
         orbit_config::resolved_audit_db_path(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &orbit_config::ConfigRoots::new(&self.global, self.repo.join(".orbit")),
         )
         .unwrap()
@@ -402,7 +402,7 @@ fn execute_tool_command_with_current_env(
     name: &str,
     input: Value,
 ) -> Result<Value, orbit_common::OrbitError> {
-    let env = orbit_common::Env::capture();
+    let env = orbit_common::EnvSnapshot::capture();
     orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context_and_env(
         runtime,
         &env,

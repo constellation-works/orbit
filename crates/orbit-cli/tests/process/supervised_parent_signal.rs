@@ -161,7 +161,7 @@ fn mcp_listen_exits_on_sigterm_while_plugin_child_runs() {
         "the supervising plugin tool must be advertised: {listed}"
     );
     if !orbit_exec::macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         "mcp_listen_exits_on_sigterm_while_plugin_child_runs",
     ) {
         return;
@@ -339,7 +339,7 @@ fn cli_ctrl_c_during_proc_spawn_reports_interrupt() {
     // `proc.spawn` confines its child with Seatbelt on macOS, which a nested
     // agent sandbox refuses to apply [ORB-15409].
     if !orbit_exec::macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         "cli_ctrl_c_during_proc_spawn_reports_interrupt",
     ) {
         return;

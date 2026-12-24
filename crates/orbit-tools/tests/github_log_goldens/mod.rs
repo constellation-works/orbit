@@ -90,7 +90,7 @@ impl CachedLogRead {
         self.registry.execute(
             "github.run.logs",
             &ToolContext {
-                env: orbit_common::Env::capture(),
+                env: orbit_common::EnvSnapshot::capture(),
                 ..ToolContext::default()
             },
             input,
@@ -159,7 +159,7 @@ impl CachedLogRead {
         self.registry.execute(
             "github.run.logs",
             &ToolContext {
-                env: orbit_common::Env::capture(),
+                env: orbit_common::EnvSnapshot::capture(),
                 ..ToolContext::default()
             },
             input,
@@ -794,7 +794,7 @@ fn fallback_fixture_goldens() {
             registry.execute(
                 tool,
                 &ToolContext {
-                    env: orbit_common::Env::capture(),
+                    env: orbit_common::EnvSnapshot::capture(),
                     workspace_root: selected.then(|| workspace.clone()),
                     ..ToolContext::default()
                 },
@@ -806,7 +806,13 @@ fn fallback_fixture_goldens() {
                 let program = PathBuf::from(std::env::var_os("HOME").unwrap()).join("bin/gh").to_string_lossy().into_owned();
                 requests.run_log.program.clone_from(&program);
                 requests.run_view.program = program;
-                gh::read_run_log(&orbit_common::Env::capture(), &requests, gh::LogReadBounds::new(case["max_bytes"].as_u64().unwrap() as usize), None).map(|read| {
+                gh::read_run_log(
+                    &orbit_common::EnvSnapshot::capture(),
+                    &requests,
+                    gh::LogReadBounds::new(case["max_bytes"].as_u64().unwrap() as usize),
+                    None,
+                )
+                .map(|read| {
                     json!({"source": read.source, "source_jobs": read.source_jobs, "fallback_error": read.fallback_error, "parsed": streamed(read.log)})
                 })
             })
@@ -1021,7 +1027,7 @@ fn two_windows_of_a_completed_fallback_job_download_its_log_once() {
         input["run"] = json!("123");
         let requests = gh::RunLogRequests::from_input(&input).unwrap();
         let uncached = gh::read_run_log(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &requests,
             gh::LogReadBounds::new(262_144),
             None,

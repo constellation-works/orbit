@@ -15,7 +15,7 @@ use super::source::ReleaseSource;
 /// a real installation.
 pub struct UpdateEnvironment {
     /// Entry snapshot for generation admission and migration fences.
-    pub env: orbit_common::Env,
+    pub env: orbit_common::EnvSnapshot,
     /// Generation-admission authorities for this invocation, in the order they
     /// are locked. Built by [`super::admission_authorities`]; `--preflight` reports
     /// the same list.

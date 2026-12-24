@@ -15,7 +15,7 @@ pub use crate::env_vars::ORBIT_OPERATOR as OPERATOR_OVERRIDE_ENV;
 /// particular — can tell "an operator deliberately raised this" apart from
 /// "nothing identified the caller" without re-deriving the truthy spellings
 /// this module already owns.
-pub fn operator_override_active(env: &crate::Env) -> bool {
+pub fn operator_override_active(env: &crate::EnvSnapshot) -> bool {
     env_truthy(env.orbit_operator())
 }
 
@@ -28,7 +28,7 @@ pub fn operator_override_active(env: &crate::Env) -> bool {
 /// operator authority onward to another machine [ORB-12564]. It is the same
 /// observation [`super::CallerEnvelope::from_process_env`] makes, named once so the
 /// two cannot disagree about what an agent looks like.
-pub fn agent_context_declared(env: &crate::Env) -> bool {
+pub fn agent_context_declared(env: &crate::EnvSnapshot) -> bool {
     agent_declared_in_env(env)
 }
 
@@ -53,7 +53,7 @@ fn env_present(value: Option<&std::ffi::OsStr>) -> bool {
         .is_some_and(|value| !value.trim().is_empty())
 }
 
-pub(super) fn agent_declared_in_env(env: &crate::Env) -> bool {
+pub(super) fn agent_declared_in_env(env: &crate::EnvSnapshot) -> bool {
     if [env.orbit_agent_name(), env.orbit_agent_model()]
         .into_iter()
         .any(env_present)

@@ -3,7 +3,7 @@
 
 use orbit_common::fs::path::{find_in_colon_path, find_in_path};
 use orbit_common::process::{CapturedOutput, run_bounded_capped};
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -17,7 +17,7 @@ pub const NODE_FIX: &str = "Install Node.js 18 or newer (https://nodejs.org or t
 const PROBE_OUTPUT_LIMIT: usize = 8 * 1024 * 1024;
 
 /// The first executable `program` on this process's PATH.
-pub(super) fn find_on_path(env: &Env, program: &str) -> Option<PathBuf> {
+pub(super) fn find_on_path(env: &EnvSnapshot, program: &str) -> Option<PathBuf> {
     find_in_path(program, env.path()?)
 }
 
@@ -30,7 +30,7 @@ pub fn find_in_path_value(program: &str, path: &str) -> Option<PathBuf> {
 ///
 /// A worker cannot build the kit reliably (no `sudo`, a private `/tmp`), and
 /// a kit built as root lands in root's home, where workers never look.
-pub(super) fn require_host_operator(env: &Env) -> Result<(), OrbitError> {
+pub(super) fn require_host_operator(env: &EnvSnapshot) -> Result<(), OrbitError> {
     let non_empty = |value: Option<&std::ffi::OsStr>| value.is_some_and(|v| !v.is_empty());
     if non_empty(env.orbit_managed_run_context()) || non_empty(env.orbit_worker_context_required())
     {
@@ -52,7 +52,7 @@ pub(super) fn require_host_operator(env: &Env) -> Result<(), OrbitError> {
     Ok(())
 }
 
-pub(super) fn require_tool(env: &Env, program: &str) -> Result<PathBuf, OrbitError> {
+pub(super) fn require_tool(env: &EnvSnapshot, program: &str) -> Result<PathBuf, OrbitError> {
     find_on_path(env, program)
         .ok_or_else(|| OrbitError::InvalidInput(format!("`{program}` is not on PATH. {NODE_FIX}")))
 }

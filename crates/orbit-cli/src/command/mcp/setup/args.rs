@@ -3,7 +3,7 @@ use orbit_cmd::mcp_client::{
     McpAction, McpActionContext, McpClient, McpClientScope, ProviderSelection, ServerLaunch,
     WorkspaceLayout, resolve_workspace_layout, run_action,
 };
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_common::OrbitError;
 use orbit_common::fs::path::home_dir;
 use std::path::Path;
@@ -178,7 +178,7 @@ impl InitArgs {
     pub fn execute_without_runtime(
         self,
         root_override: Option<&Path>,
-        env: &Env,
+        env: &EnvSnapshot,
         resolved: &Resolved,
     ) -> CommandOut {
         let global_orbit_dir = resolved.global_orbit_dir().ok();
@@ -242,7 +242,7 @@ impl RemoveArgs {
     pub fn execute_without_runtime(
         self,
         root_override: Option<&Path>,
-        env: &Env,
+        env: &EnvSnapshot,
         resolved: &Resolved,
     ) -> CommandOut {
         let global_orbit_dir = resolved.global_orbit_dir().ok();
@@ -292,7 +292,7 @@ fn federated_layout(
     scope: ScopeArg,
     root_override: Option<&Path>,
     global_orbit_dir: Option<&Path>,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<Option<WorkspaceLayout>, OrbitError> {
     if federated && scope == ScopeArg::Home {
         return Ok(None);

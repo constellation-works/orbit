@@ -1,4 +1,4 @@
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_common::fs::physical::{canonicalize_existing_prefix_checked, refuse_unnameable_root};
 use orbit_engine::DispatchError;
 use orbit_types::policy::ResolvedFsProfile;
@@ -13,7 +13,7 @@ use super::runtime_paths::linux_path_inspection_error;
 /// a folder of the program it starts. Another program's folder of that kind
 /// gets no rule instead, so its setting never stops this run.
 pub(super) fn append_linux_provider_state_roots(
-    env: &Env,
+    env: &EnvSnapshot,
     provider: &str,
     resolved: &mut ResolvedFsProfile,
 ) -> Result<(), DispatchError> {
@@ -215,7 +215,7 @@ fn xdg_scoped_root(
 /// so an unconditional entry would mkdir a `~/.config/muse` on hosts that
 /// never installed Muse. [ORB-16577]
 fn linux_muse_state_roots(
-    env: &Env,
+    env: &EnvSnapshot,
     provider: &str,
     home: Option<&Path>,
 ) -> Vec<(&'static str, PathBuf)> {
@@ -248,7 +248,7 @@ fn linux_muse_state_roots(
 
 /// Captured-env wrapper around [`linux_copilot_state_roots_with`].
 fn linux_copilot_state_roots(
-    env: &Env,
+    env: &EnvSnapshot,
     provider: &str,
     home: Option<&Path>,
 ) -> Vec<(&'static str, PathBuf)> {

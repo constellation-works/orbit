@@ -89,7 +89,7 @@ impl CandidatePins {
     /// restored first.
     pub(super) fn fence_for_layout_migration(
         &mut self,
-        env: &orbit_common::Env,
+        env: &orbit_common::EnvSnapshot,
         child_root: &Path,
         shared_root: &Path,
     ) -> Result<MigrationFences, String> {
@@ -233,7 +233,7 @@ impl MigrationFences {
 /// would treat a second open of the same lock as a foreign holder and refuse
 /// the update against itself.
 pub fn admission_authorities(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     root_override: Option<&Path>,
     workspace_root: Option<&Path>,
 ) -> Result<Vec<PathBuf>, OrbitError> {
@@ -251,7 +251,7 @@ pub fn admission_authorities(
 /// Resolve the same authorities for a read-only inventory, retaining each
 /// readable root when another cannot be resolved or validated.
 pub fn observed_admission_authorities(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     root_override: Option<&Path>,
     workspace_root: Option<&Path>,
 ) -> (Vec<PathBuf>, Vec<String>) {
@@ -325,7 +325,7 @@ fn push_unique_authority(roots: &mut Vec<PathBuf>, root: PathBuf) -> Result<(), 
 /// a record naming the generation that is gone. Refusing here also makes
 /// `--preflight`, which takes the same admissions, answer for the pin.
 pub fn acquire_admissions(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     roots: &[PathBuf],
 ) -> Result<Vec<GenerationUpdate>, OrbitError> {
     admit_each(roots, |root| {
@@ -344,7 +344,7 @@ pub fn acquire_admissions(
 /// exclusive generation lock, which proves no unregistered holder stands
 /// behind it, as a candidate handover does.
 pub(super) fn acquire_current_admissions(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     roots: &[PathBuf],
     digest: &str,
     identity: Option<&CompatibilityIdentity>,
@@ -374,7 +374,7 @@ pub(super) fn current_of(admissions: &[CurrentAdmission]) -> Vec<ParticipantReco
 /// the candidate after the rename is admitted beside (see
 /// [`handover_of`]). Pinning waits for those processes to hand over.
 pub(super) fn acquire_candidate_admissions(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     roots: &[PathBuf],
     candidate: &HandoverCandidate,
 ) -> Result<Vec<CandidateAdmission>, OrbitError> {
@@ -409,7 +409,7 @@ fn once_each(mut holders: Vec<ParticipantRecord>) -> Vec<ParticipantRecord> {
 /// and name each process that would hand over. The admissions are released
 /// on return, so this reserves nothing.
 pub fn candidate_preflight(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     roots: &[PathBuf],
     candidate: &Path,
 ) -> Result<Vec<ParticipantRecord>, OrbitError> {

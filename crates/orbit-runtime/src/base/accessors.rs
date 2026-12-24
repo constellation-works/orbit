@@ -21,7 +21,7 @@ impl Base {
     }
 
     /// The immutable environment supplied by composition.
-    pub fn env(&self) -> &orbit_common::Env {
+    pub fn env(&self) -> &orbit_common::EnvSnapshot {
         &self.env
     }
 

@@ -33,7 +33,7 @@ isolate_test_process!();
 pub mod test_fixtures;
 pub mod test_process;
 
-pub use env::Env;
+pub use env::EnvSnapshot;
 pub use error::{
     ArtifactOrigin, ArtifactOriginMode, ArtifactPayloadFault, BoundWorkspace, BoundWorkspaceRemedy,
     CandidateAbsorbed, ClaimRefusalKind, ConflictedFile, DecisionRefusalCode,

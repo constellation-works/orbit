@@ -112,7 +112,7 @@ pub(super) fn authenticate_base_only_merge(
     }
 
     let merge_tree = run_git_within(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         repo,
         &[
             "merge-tree",
@@ -224,7 +224,7 @@ fn ensure_remote_commit_present(
         })
         .is_ok();
     if !locally_present {
-        with_git_fetch_lock(&orbit_common::Env::capture(), repo, || {
+        with_git_fetch_lock(&orbit_common::EnvSnapshot::capture(), repo, || {
             observation::read_git_observation(
                 repo,
                 &[

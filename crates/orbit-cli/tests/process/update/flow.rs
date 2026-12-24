@@ -433,7 +433,7 @@ fn a_hanging_candidate_probe_times_out_without_holding_an_authority() {
     fixture.publish_script("0.19.0", candidate.as_bytes());
     let digest = executable_generation(&fixture.executable).expect("installed digest");
     drop(
-        GenerationGuard::acquire(&orbit_common::Env::capture(), authority, &digest)
+        GenerationGuard::acquire(&orbit_common::EnvSnapshot::capture(), authority, &digest)
             .expect("initialize generation"),
     );
     let generation = authority.join(".generation.lock");
@@ -490,7 +490,7 @@ fn a_hanging_candidate_probe_times_out_without_holding_an_authority() {
                     let roots = clock_roots.clone();
                     let probe = std::thread::spawn(move || {
                         let available = match orbit_cmd::update::acquire_admissions(
-                            &orbit_common::Env::capture(),
+                            &orbit_common::EnvSnapshot::capture(),
                             &roots,
                         ) {
                             Ok(admissions) => {

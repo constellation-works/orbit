@@ -111,7 +111,7 @@ pub(super) fn quote_argv(argv: &[String]) -> String {
 /// `forbidden` are the paths no root may be or contain besides `$HOME` and
 /// the credential paths: the global Orbit root and the workspace roots.
 pub fn plan_plugin_build(
-    process_env: &orbit_common::Env,
+    process_env: &orbit_common::EnvSnapshot,
     spec: &PluginBuildSpec,
     source: &str,
     commit: &ResolvedCommit,
@@ -246,7 +246,7 @@ pub(super) fn recheck_build_paths(plan: &PluginBuildPlan) -> Result<(), OrbitErr
 /// never the global Orbit root, a workspace or a credential path, and is
 /// neither inside nor around one of them (§3.2).
 fn refuse_unsafe_roots(
-    process_env: &orbit_common::Env,
+    process_env: &orbit_common::EnvSnapshot,
     paths: &[&Path],
     env: &PluginBuildHostEnv,
     forbidden: &[PathBuf],

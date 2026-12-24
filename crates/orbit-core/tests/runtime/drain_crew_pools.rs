@@ -62,7 +62,7 @@ impl LocalDrainFixture {
         git(&["commit", "-m", "seed"]);
 
         init_workspace_at_root(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &global,
             InitOptions {
                 global_only: true,

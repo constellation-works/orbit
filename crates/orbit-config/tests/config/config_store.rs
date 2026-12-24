@@ -5,7 +5,7 @@
 //  validating and persisting the version that includes the other's edit.
 
 fn open(path: &Path) -> ConfigStore {
-    ConfigStore::open(&orbit_common::Env::capture(), ConfigScope::Workspace, path)
+    ConfigStore::open(&orbit_common::EnvSnapshot::capture(), ConfigScope::Workspace, path)
         .expect("open workspace store")
 }
 
@@ -29,7 +29,7 @@ fn set_toggle(store: &mut ConfigStore, global_root: &Path, plugin: &str, enabled
 fn script_ceiling_keys_are_admitted_in_the_global_config_and_bounded() {
     let roots = Roots::new();
     let global_path = roots.global.path().join("config.toml");
-    let env = orbit_common::Env::capture();
+    let env = orbit_common::EnvSnapshot::capture();
     for (key, value, refused) in [
         ("machine.script_timeout_max_seconds", "7200", "4294967296"),
         ("machine.script_scratch_max_bytes", "2147483648", "0"),
@@ -55,7 +55,7 @@ fn global_only_workspace_key_refusal_points_to_global_config_and_leaves_workspac
     let global_path = roots.global.path().join("config.toml");
     let before = std::fs::read(&workspace_path).expect("read initial workspace config");
     let mut store = ConfigStore::open_for_workspace_set(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &workspace_path,
         &global_path,
         WorkspaceInitMode::RequireExisting,
@@ -99,7 +99,7 @@ fn global_only_workspace_key_refusal_points_to_global_config_and_leaves_workspac
     std::fs::write(&global_path, "[acts]\nhost_workspace = \"ws_host\"\n")
         .expect("write global acts");
     let config_roots = ConfigRoots::new(roots.global.path(), roots.workspace.path());
-    let loaded = ResolvedConfig::load(&orbit_common::Env::capture(), &config_roots)
+    let loaded = ResolvedConfig::load(&orbit_common::EnvSnapshot::capture(), &config_roots)
         .expect("global [acts] loads");
     assert_eq!(
         loaded.snapshot.acts_host_workspace.as_deref(),
@@ -114,7 +114,7 @@ fn global_only_workspace_key_refusal_points_to_global_config_and_leaves_workspac
         "[acts]\nenv_pass = [\"GH_TOKEN\", \"CARGO_HOME\", \"GH_TOKEN\"]\n",
     )
     .expect("write global acts.env_pass");
-    let loaded = ResolvedConfig::load(&orbit_common::Env::capture(), &config_roots)
+    let loaded = ResolvedConfig::load(&orbit_common::EnvSnapshot::capture(), &config_roots)
         .expect("global acts.env_pass loads");
     assert_eq!(loaded.snapshot.acts_env_pass, ["CARGO_HOME", "GH_TOKEN"]);
     for (value, why) in [
@@ -123,7 +123,7 @@ fn global_only_workspace_key_refusal_points_to_global_config_and_leaves_workspac
     ] {
         std::fs::write(&global_path, format!("[acts]\nenv_pass = {value}\n"))
             .expect("write a refused acts.env_pass");
-        let refusal = ResolvedConfig::load(&orbit_common::Env::capture(), &config_roots)
+        let refusal = ResolvedConfig::load(&orbit_common::EnvSnapshot::capture(), &config_roots)
             .expect_err("acts.env_pass must refuse the name")
             .to_string();
         assert!(refusal.contains(why), "{value}: {refusal}");
@@ -141,7 +141,7 @@ fn global_only_workspace_key_refusal_points_to_global_config_and_leaves_workspac
 
     std::fs::write(&workspace_path, "[acts]\nhost_workspace = \"ws_other\"\n")
         .expect("write workspace acts");
-    let load_refusal = ResolvedConfig::load(&orbit_common::Env::capture(), &config_roots)
+    let load_refusal = ResolvedConfig::load(&orbit_common::EnvSnapshot::capture(), &config_roots)
         .expect_err("workspace [acts] section must fail load")
         .to_string();
     assert!(
@@ -408,8 +408,11 @@ fn quoted_dotted_crew_keys_and_table_removal_preserve_same_prefix_crews() {
     store.save().expect("save dotted crew writes");
 
     let effective =
-        orbit_config::load_effective_config(&orbit_common::Env::capture(), &roots.config_roots())
-            .expect("load effective config");
+        orbit_config::load_effective_config(
+            &orbit_common::EnvSnapshot::capture(),
+            &roots.config_roots(),
+        )
+        .expect("load effective config");
     assert_eq!(
         effective.value_for("crews.gpt-5.3.model"),
         Some(serde_json::json!("gpt-5.3-codex"))
@@ -445,8 +448,11 @@ fn quoted_dotted_crew_keys_and_table_removal_preserve_same_prefix_crews() {
     store.save().expect("save after removal");
 
     let after =
-        orbit_config::load_effective_config(&orbit_common::Env::capture(), &roots.config_roots())
-            .expect("reload effective config after removal");
+        orbit_config::load_effective_config(
+            &orbit_common::EnvSnapshot::capture(),
+            &roots.config_roots(),
+        )
+        .expect("reload effective config after removal");
     assert_eq!(after.value_for("crews.gpt-5.3.model"), None);
     assert_eq!(
         after.value_for("crews.gpt-5.3.effort"),

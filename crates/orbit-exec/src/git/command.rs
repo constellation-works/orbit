@@ -1,5 +1,5 @@
 use orbit_common::security::child_env::AGENT_SUBPROCESS_BASELINE_VARS;
-use orbit_common::{Env, OrbitError, env_vars};
+use orbit_common::{EnvSnapshot, OrbitError, env_vars};
 use std::io::Read;
 use std::path::Path;
 
@@ -10,14 +10,14 @@ use crate::{
 
 /// A Git invocation with the caller's resolved process inputs and time budget.
 pub struct Command<'a> {
-    env: &'a Env,
+    env: &'a EnvSnapshot,
     dir: &'a Path,
     args: &'a [&'a str],
     timeout_ms: u64,
 }
 
 impl<'a> Command<'a> {
-    pub fn new(env: &'a Env, dir: &'a Path, args: &'a [&'a str], timeout_ms: u64) -> Self {
+    pub fn new(env: &'a EnvSnapshot, dir: &'a Path, args: &'a [&'a str], timeout_ms: u64) -> Self {
         Self {
             env,
             dir,
@@ -203,7 +203,7 @@ fn is_output_capture_limit(cause: &ProcessStopCause) -> bool {
 
 /// Git needs the SSH agent socket for authenticated remotes. Only the
 /// allowlisted baseline and socket enter the default child environment.
-fn git_environment(process_env: &Env) -> Vec<(String, String)> {
+fn git_environment(process_env: &EnvSnapshot) -> Vec<(String, String)> {
     let mut environment: Vec<_> = AGENT_SUBPROCESS_BASELINE_VARS
         .iter()
         .copied()

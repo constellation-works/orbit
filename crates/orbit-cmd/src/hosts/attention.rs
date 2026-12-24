@@ -8,7 +8,7 @@
 //! offline acknowledgements, degraded reporting, and item order.
 
 use orbit_common::governance::attention::ATTENTION_AGGREGATOR_CLIENT;
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use orbit_core::Core;
 use orbit_core::app::tool::{self, ToolEntryPoint};
 use orbit_mcp::federated::{
@@ -31,7 +31,7 @@ use crate::registry_runtime::{RegisteredRuntimeFactory, ResolvedWorkspaceSelecti
 /// Host coordinates for an unbound local `orbit.attention` read.
 pub struct LocalAttentionHost<'a> {
     /// Entry snapshot for selector resolution.
-    pub env: &'a Env,
+    pub env: &'a EnvSnapshot,
     /// Global Orbit root holding the workspace registry.
     pub global_root: &'a Path,
     /// Machine ID stamped on the tool session context.
@@ -54,7 +54,7 @@ pub struct LocalAttentionRead {
 /// `orbit.attention` candidate/direct reads for the dashboard's attention
 /// aggregator without spawning SSH to this machine.
 struct LocalAttentionMcpHost {
-    env: Env,
+    env: EnvSnapshot,
     global_root: PathBuf,
     process_machine_id: String,
     process_machine_name: String,
@@ -224,7 +224,7 @@ pub fn read_local_attention<C: Borrow<Core>>(
 /// The caller supplies its local adapter and trusted session context.
 pub fn federated_attention_client(
     global_root: &Path,
-    env: &Env,
+    env: &EnvSnapshot,
     local_host: Arc<dyn McpHost>,
     machine: (&str, &str),
     session: ToolSessionContext,
@@ -261,7 +261,7 @@ pub fn federated_attention_client(
 /// capability (including runtime and host-health sources) or Agent capability.
 pub fn attention_read(
     global_root: &Path,
-    env: &Env,
+    env: &EnvSnapshot,
     workspace: Option<&str>,
     operator_session: bool,
 ) -> Result<Value, OrbitError> {
@@ -294,7 +294,7 @@ pub fn attention_read(
 }
 
 fn open_candidate_attention_core<C>(
-    env: &Env,
+    env: &EnvSnapshot,
     global_root: &Path,
     selectors: &[String],
     forward_warnings: &mut Vec<String>,

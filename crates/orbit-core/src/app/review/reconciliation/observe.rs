@@ -173,7 +173,7 @@ pub(super) fn observe(runtime: &Run, task_id: &str) -> Result<Observation, Orbit
 
 fn merge_base(repo: &std::path::Path, head: &str, landed_on: &str) -> Result<String, OrbitError> {
     let output = run_git(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         repo,
         &["merge-base", "--end-of-options", head, landed_on],
     )?;

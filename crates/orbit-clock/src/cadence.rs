@@ -30,7 +30,7 @@ pub fn set_clock_cadence(
         &orbit_bin,
         ClockPlatform::current(),
         &NativeClockCommandRunner,
-        &home_dir(&orbit_common::Env::capture())?,
+        &home_dir(&orbit_common::EnvSnapshot::capture())?,
     )
 }
 

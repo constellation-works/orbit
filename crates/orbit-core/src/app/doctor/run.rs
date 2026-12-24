@@ -1,7 +1,7 @@
 //! The doctor commands' flows: the repairs and the report, the admission
 //! receipt storage, the provider rows' facts and the policy verdicts.
 
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use orbit_types::policy::{DEFAULT_POLICY_NAME, FsOperation};
 use std::path::Path;
 use std::time::Instant;
@@ -22,7 +22,7 @@ pub(super) struct Report<'a, 'r> {
     pub(super) repairs: Repairs,
     pub(super) confirm: bool,
     pub(super) deep: bool,
-    pub(super) env: &'a Env,
+    pub(super) env: &'a EnvSnapshot,
     pub(super) host: &'a dyn Host,
     pub(super) repaired: &'r mut dyn FnMut(Repaired, Instant),
 }

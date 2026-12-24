@@ -75,7 +75,7 @@ fn macos_implementer_worktree_denies_registered_and_linked_git_metadata() {
                 .expect("resolve implementer sandbox")
                 .expect("sandbox");
             let sbpl = orbit_exec::compile_macos_sandbox_profile(
-                &orbit_common::Env::capture(),
+                &orbit_common::EnvSnapshot::capture(),
                 &sandbox.fs_profile,
                 provider,
             )
@@ -106,7 +106,7 @@ fn macos_implementer_worktree_denies_registered_and_linked_git_metadata() {
                 "the implementer must retain source writes: {sbpl}"
             );
             if orbit_exec::macos_sandbox_test_guard(
-                &orbit_common::Env::capture(),
+                &orbit_common::EnvSnapshot::capture(),
                 "macos_implementer_worktree_denies_registered_and_linked_git_metadata",
             ) {
                 assert_native_writes(&sbpl, &source, &protected);

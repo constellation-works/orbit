@@ -44,7 +44,7 @@ fn macos_audit_argv_records_option_terminator_before_program() {
         ),
     ] {
         let argv = try_audit_argv_for_dispatch(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             program,
             &args,
             Some(&sandbox),

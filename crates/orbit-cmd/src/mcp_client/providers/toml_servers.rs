@@ -3,7 +3,7 @@
 
 use orbit_common::OrbitError;
 use orbit_common::security::child_env::MCP_MANAGED_BINDING_ENV_VARS;
-use orbit_common::{Env, env_vars};
+use orbit_common::{EnvSnapshot, env_vars};
 use toml_edit::{Array, Item, Table, value};
 
 use super::common::{ServerLaunch, missing_root_args, preserve_operator, server_args, server_id};
@@ -16,7 +16,7 @@ pub(in crate::mcp_client) fn apply_toml_init(
     target: &ConfigTarget,
     launch: ServerLaunch<'_>,
     codex: bool,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<(), OrbitError> {
     let mut doc = load_toml_document(&target.mcp_path)?;
     let preserved = doc
@@ -50,7 +50,7 @@ pub(in crate::mcp_client) fn apply_toml_init(
 pub(in crate::mcp_client) fn apply_toml_remove(
     target: &ConfigTarget,
     server_id: &str,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<(), OrbitError> {
     let mut doc = load_toml_document(&target.mcp_path)?;
     if let Some(servers) = doc.get_mut(SERVERS_KEY).and_then(Item::as_table_like_mut) {

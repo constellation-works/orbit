@@ -60,7 +60,7 @@ use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use orbit_common::governance::task::{
     TASK_ID_WIRE_ALIAS, normalize_task_id_alias, task_id_alias_conflict_error,
 };
-use orbit_common::{Env, OrbitError, RemoteToolCode};
+use orbit_common::{EnvSnapshot, OrbitError, RemoteToolCode};
 use orbit_types::task::{MAX_TASK_ARTIFACT_CONTENT_BYTES, media_type_for_artifact_path};
 use orbit_types::tool::{
     CLAIMED_OWNER_TOOLS, ToolSessionContext, WorkerInvocation, is_claimed_owner_tool,
@@ -195,7 +195,7 @@ pub(super) fn remote_owner<'a>(
 /// owner, or an unsandboxed worker without a broker, which can reach the
 /// owner itself.
 pub fn bridge_claimed_owner_call(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     global_root: &Path,
     call: ClaimedOwnerCall<'_>,
 ) -> Option<ClaimedOwnerRoute> {
@@ -203,7 +203,7 @@ pub fn bridge_claimed_owner_call(
 }
 
 pub(in crate::adapter::command::dispatch) fn bridge_claimed_owner_call_with_env(
-    env: &Env,
+    env: &EnvSnapshot,
     global_root: &Path,
     call: ClaimedOwnerCall<'_>,
 ) -> Option<ClaimedOwnerRoute> {

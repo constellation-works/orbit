@@ -154,7 +154,7 @@ fn relay_setup_errors_kill_the_group_and_reap_the_child() {
         let consumed = Arc::new(AtomicBool::new(false));
         let consumer_called = Arc::clone(&consumed);
         let result = run_process_streaming_stdout(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &request("exec sleep 60"),
             &sandbox,
             move |_| {
@@ -232,7 +232,7 @@ fn streaming_preserves_output_timeout_and_consumer_errors() {
     let payload = vec![b'x'; 256 * 1024];
     req.stdin_mode = StdinMode::Bytes(payload.clone());
     let (result, bytes) = run_process_streaming_stdout(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &req,
         &NoSandbox,
         |mut stdout| {
@@ -252,7 +252,7 @@ fn streaming_preserves_output_timeout_and_consumer_errors() {
     let mut req = request("printf partial; exec sleep 60");
     req.timeout_ms = Some(250);
     let (result, bytes) = run_process_streaming_stdout(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &req,
         &NoSandbox,
         |mut stdout| {
@@ -268,7 +268,7 @@ fn streaming_preserves_output_timeout_and_consumer_errors() {
     assert_eq!(bytes, b"partial");
 
     let result = run_process_streaming_stdout(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &request("printf rejected"),
         &NoSandbox,
         |mut stdout| {

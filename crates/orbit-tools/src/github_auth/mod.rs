@@ -15,7 +15,7 @@ pub mod permission;
 pub mod refusal;
 
 use orbit_common::security::child_env::{AGENT_SUBPROCESS_BASELINE_VARS, env_pair};
-use orbit_common::{Env, OrbitError, env_vars};
+use orbit_common::{EnvSnapshot, OrbitError, env_vars};
 use orbit_exec::{EnvironmentMode, ExecRequest};
 use std::time::Instant;
 
@@ -57,7 +57,7 @@ impl GithubAuthMode {
 }
 
 /// Report selection without touching a private key or contacting GitHub.
-pub fn mode(env: &Env) -> GithubAuthMode {
+pub fn mode(env: &EnvSnapshot) -> GithubAuthMode {
     if env.github_app().is_some() {
         GithubAuthMode::App
     } else {
@@ -66,7 +66,7 @@ pub fn mode(env: &Env) -> GithubAuthMode {
 }
 
 /// Public baseline for local host probes. Never includes an installation credential.
-pub fn baseline(env: &Env) -> Vec<(String, String)> {
+pub fn baseline(env: &EnvSnapshot) -> Vec<(String, String)> {
     AGENT_SUBPROCESS_BASELINE_VARS
         .iter()
         .filter_map(|name| env.var(name)?.to_str().map(|v| ((*name).into(), v.into())))
@@ -75,7 +75,7 @@ pub fn baseline(env: &Env) -> Vec<(String, String)> {
 
 /// Build the environment of a GitHub CLI child. Installation credentials are
 /// selected only from the runtime's admitted settings.
-pub fn gh_environment(env: &Env) -> Result<Vec<(String, String)>, OrbitError> {
+pub fn gh_environment(env: &EnvSnapshot) -> Result<Vec<(String, String)>, OrbitError> {
     gh_environment_by_deadline(env, None)
 }
 
@@ -83,7 +83,7 @@ pub fn gh_environment(env: &Env) -> Result<Vec<(String, String)>, OrbitError> {
 /// Lock acquisition and both GitHub App token mint requests stay within
 /// `deadline`, returning [`OrbitError::ProcessTimeout`] once it expires.
 pub fn gh_environment_by_deadline(
-    env: &Env,
+    env: &EnvSnapshot,
     deadline: Option<Instant>,
 ) -> Result<Vec<(String, String)>, OrbitError> {
     let mut pairs = baseline(env);
@@ -105,7 +105,10 @@ pub fn gh_environment_by_deadline(
 /// A cleared, already composed login request may carry caller-specific settings.
 /// App mode replaces even a precomposed environment so a stale login cannot win.
 /// Finite `request.timeout_ms` budgets bound App token acquisition and minting.
-pub fn bind_gh_environment(env: &Env, request: &ExecRequest) -> Result<ExecRequest, OrbitError> {
+pub fn bind_gh_environment(
+    env: &EnvSnapshot,
+    request: &ExecRequest,
+) -> Result<ExecRequest, OrbitError> {
     let deadline =
         crate::gh_budget::gh_request_deadline(request, crate::gh_budget::monotonic_now());
     bind_gh_environment_by_deadline(env, request, deadline)
@@ -113,7 +116,7 @@ pub fn bind_gh_environment(env: &Env, request: &ExecRequest) -> Result<ExecReque
 
 /// [`bind_gh_environment`] bounded by an explicit caller `deadline`.
 pub fn bind_gh_environment_by_deadline(
-    env: &Env,
+    env: &EnvSnapshot,
     request: &ExecRequest,
     deadline: Option<Instant>,
 ) -> Result<ExecRequest, OrbitError> {
@@ -148,7 +151,7 @@ pub fn bind_gh_environment_by_deadline(
 /// A confirmed HTTP 401 did not perform the operation. Never retry a permission
 /// refusal, timeout or ambiguous transport failure.
 pub fn retry_rejected(
-    env: &Env,
+    env: &EnvSnapshot,
     request: &ExecRequest,
     result: &orbit_exec::ExecutionResult,
 ) -> Result<Option<ExecRequest>, OrbitError> {
@@ -157,7 +160,7 @@ pub fn retry_rejected(
 
 /// [`retry_rejected`] bounded by the caller's remaining monotonic `deadline`.
 pub fn retry_rejected_by_deadline(
-    env: &Env,
+    env: &EnvSnapshot,
     request: &ExecRequest,
     result: &orbit_exec::ExecutionResult,
     deadline: Option<Instant>,
@@ -170,7 +173,7 @@ pub fn retry_rejected_by_deadline(
 
 /// Prepare a replacement for a supervised child with a confirmed authentication refusal.
 pub fn retry_diagnostic(
-    env: &Env,
+    env: &EnvSnapshot,
     request: &ExecRequest,
     diagnostic: &str,
 ) -> Result<Option<ExecRequest>, OrbitError> {
@@ -179,7 +182,7 @@ pub fn retry_diagnostic(
 
 /// [`retry_diagnostic`] bounded by the caller's remaining monotonic `deadline`.
 pub fn retry_diagnostic_by_deadline(
-    env: &Env,
+    env: &EnvSnapshot,
     request: &ExecRequest,
     diagnostic: &str,
     deadline: Option<Instant>,
@@ -210,7 +213,7 @@ fn confirmed_401(diagnostic: &str) -> bool {
 
 /// Invalidate the credential used by a final confirmed authentication refusal.
 pub fn invalidate_diagnostic(
-    env: &Env,
+    env: &EnvSnapshot,
     request: &ExecRequest,
     diagnostic: &str,
 ) -> Result<(), OrbitError> {
@@ -219,7 +222,7 @@ pub fn invalidate_diagnostic(
 
 /// [`invalidate_diagnostic`] bounded by the caller's remaining monotonic `deadline`.
 pub fn invalidate_diagnostic_by_deadline(
-    env: &Env,
+    env: &EnvSnapshot,
     request: &ExecRequest,
     diagnostic: &str,
     deadline: Option<Instant>,
@@ -235,7 +238,7 @@ pub fn invalidate_diagnostic_by_deadline(
 
 /// Invalidate a failed replacement without retrying it.
 pub fn invalidate_rejected(
-    env: &Env,
+    env: &EnvSnapshot,
     request: &ExecRequest,
     result: &orbit_exec::ExecutionResult,
 ) -> Result<(), OrbitError> {
@@ -244,7 +247,7 @@ pub fn invalidate_rejected(
 
 /// [`invalidate_rejected`] bounded by the caller's remaining monotonic `deadline`.
 pub fn invalidate_rejected_by_deadline(
-    env: &Env,
+    env: &EnvSnapshot,
     request: &ExecRequest,
     result: &orbit_exec::ExecutionResult,
     deadline: Option<Instant>,

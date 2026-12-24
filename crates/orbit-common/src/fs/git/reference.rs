@@ -35,7 +35,7 @@ pub enum GitAncestry {
 
 /// Read symbolic HEAD first, then probe the commit to distinguish a detached checkout.
 pub fn current_branch(
-    env: &crate::Env,
+    env: &crate::EnvSnapshot,
     workspace_path: &Path,
 ) -> Result<CurrentBranchStatus, OrbitError> {
     branch_status(|args| run_git(env, workspace_path, args))
@@ -64,7 +64,7 @@ pub(super) fn branch_status(
 
 /// Prefer a recorded remote default, then a conventional local branch or the sole local branch.
 pub fn default_branch(
-    env: &crate::Env,
+    env: &crate::EnvSnapshot,
     workspace_path: &Path,
 ) -> Result<Option<String>, OrbitError> {
     for remote in preferred_remotes(env, workspace_path)? {
@@ -87,7 +87,10 @@ pub fn default_branch(
     Ok(None)
 }
 
-fn preferred_remotes(env: &crate::Env, workspace_path: &Path) -> Result<Vec<String>, OrbitError> {
+fn preferred_remotes(
+    env: &crate::EnvSnapshot,
+    workspace_path: &Path,
+) -> Result<Vec<String>, OrbitError> {
     let remotes = run_git(env, workspace_path, &["remote"])?;
     if !remotes.success {
         return Ok(Vec::new());
@@ -109,7 +112,7 @@ fn preferred_remotes(env: &crate::Env, workspace_path: &Path) -> Result<Vec<Stri
 }
 
 fn remote_default_branch(
-    env: &crate::Env,
+    env: &crate::EnvSnapshot,
     workspace_path: &Path,
     remote: &str,
 ) -> Result<Option<String>, OrbitError> {
@@ -137,7 +140,10 @@ fn remote_default_branch(
     Ok(None)
 }
 
-fn local_branches(env: &crate::Env, workspace_path: &Path) -> Result<Vec<String>, OrbitError> {
+fn local_branches(
+    env: &crate::EnvSnapshot,
+    workspace_path: &Path,
+) -> Result<Vec<String>, OrbitError> {
     let branches = run_git(
         env,
         workspace_path,
@@ -157,7 +163,10 @@ fn local_branches(env: &crate::Env, workspace_path: &Path) -> Result<Vec<String>
 }
 
 /// Resolve Git's absolute common directory, shared by every linked worktree.
-pub fn git_common_dir(env: &crate::Env, workspace_path: &Path) -> Result<PathBuf, OrbitError> {
+pub fn git_common_dir(
+    env: &crate::EnvSnapshot,
+    workspace_path: &Path,
+) -> Result<PathBuf, OrbitError> {
     let output = run_git(
         env,
         workspace_path,
@@ -186,7 +195,7 @@ pub fn git_common_dir(env: &crate::Env, workspace_path: &Path) -> Result<PathBuf
 /// caller decides whether [`GitAncestry::Unanswered`] reads as "not an
 /// ancestor" or as an error.
 pub fn git_ancestry(
-    env: &crate::Env,
+    env: &crate::EnvSnapshot,
     repo: &Path,
     ancestor: &str,
     descendant: &str,

@@ -87,7 +87,7 @@ fn private_append_rejects_a_final_symlink() {
 #[test]
 #[ignore = "re-executed by the feed tests above"]
 fn warn_then_exit_child() {
-    logging::init_default_subscriber(&orbit_common::Env::capture(), "warn");
+    logging::init_default_subscriber(&orbit_common::EnvSnapshot::capture(), "warn");
     tracing::warn!(
         target: "orbit.test.exit",
         code = jsonl_exit_code(),

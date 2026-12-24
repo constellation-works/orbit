@@ -76,7 +76,7 @@ pub struct IndexWrite<'a> {
 
 impl IndexWrite<'_> {
     /// Use the delivery environment selected by the adapter after authorization.
-    pub fn execute(self, env: &orbit_common::Env) -> Result<(), OrbitError> {
+    pub fn execute(self, env: &orbit_common::EnvSnapshot) -> Result<(), OrbitError> {
         self.change.execute(env, self.workspace, self.timeout_ms)
     }
 }
@@ -100,7 +100,7 @@ impl RewriteRequest<'_> {
     /// Preserve a failed Git exit for the caller's recovery decision.
     pub fn execute(
         self,
-        env: &orbit_common::Env,
+        env: &orbit_common::EnvSnapshot,
     ) -> Result<orbit_exec::git::Outcome<String>, OrbitError> {
         self.action
             .execute(env, self.workspace, self.timeout_ms, self.committer)
@@ -222,7 +222,7 @@ impl<'a> IntegrationRequest<'a> {
 
     pub fn execute(
         self,
-        env: &orbit_common::Env,
+        env: &orbit_common::EnvSnapshot,
     ) -> Result<orbit_exec::git::Outcome<String>, OrbitError> {
         let overrides = self.commit_identity_env()?;
         orbit_exec::git::Command::new(env, self.workspace, &self.step.args(), self.timeout_ms)

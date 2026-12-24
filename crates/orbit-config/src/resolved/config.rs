@@ -148,7 +148,7 @@ impl ResolvedConfig {
     /// Built-in defaults for every setting, with caller-supplied persistence
     /// paths. There is no cwd-derived variant: persistence is always a
     /// function of the roots the caller resolved.
-    pub fn built_in(env: &orbit_common::Env, persistence: PersistenceConfig) -> Self {
+    pub fn built_in(env: &orbit_common::EnvSnapshot, persistence: PersistenceConfig) -> Self {
         let snapshot = ConfigSnapshot::default();
         let SnapshotProjection {
             pr,
@@ -198,7 +198,7 @@ impl ResolvedConfig {
     /// persistence paths are derived from the two data roots, not from the
     /// config document itself.
     pub(crate) fn from_raw_str(
-        env: &orbit_common::Env,
+        env: &orbit_common::EnvSnapshot,
         raw: &str,
         config_path: &Path,
         persistence: PersistenceConfig,
@@ -239,7 +239,7 @@ impl ResolvedConfig {
     /// and never re-parsed here. `config_path` is the merged document's path;
     /// `crew_field_path` attributes an ignored crew field to the layer that set it.
     pub(crate) fn from_layered_value(
-        env: &orbit_common::Env,
+        env: &orbit_common::EnvSnapshot,
         document: toml::Value,
         config_path: &Path,
         crew_field_path: &dyn Fn(&str, &str) -> PathBuf,
@@ -273,7 +273,7 @@ impl ResolvedConfig {
     /// Admit a file snapshot with contextual crews, without requiring the
     /// scoped file to choose a runtime default crew when it omits that key.
     pub(crate) fn from_scoped_value(
-        env: &orbit_common::Env,
+        env: &orbit_common::EnvSnapshot,
         document: toml::Value,
         config_path: &Path,
         crew_field_path: &dyn Fn(&str, &str) -> PathBuf,
@@ -297,7 +297,7 @@ impl ResolvedConfig {
     }
 
     fn from_document_with_warnings(
-        env: &orbit_common::Env,
+        env: &orbit_common::EnvSnapshot,
         document: toml::Value,
         config_path: &Path,
         crew_field_path: &dyn Fn(&str, &str) -> PathBuf,

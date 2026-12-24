@@ -122,7 +122,7 @@ impl Host {
 
     /// Fire details, newest slot first.
     fn details(&self) -> Vec<String> {
-        let env = orbit_common::Env::capture();
+        let env = orbit_common::EnvSnapshot::capture();
         let store = RoutineStore {
             env: &env,
             opener: orbit_core::app::workspace::store_opener(),

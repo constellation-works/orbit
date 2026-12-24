@@ -11,7 +11,7 @@
 //! exhaustive matches on [`TaskVerb`].
 
 use orbit_cmd::registry_runtime::RegisteredRuntimeFactory;
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_common::OrbitError;
 use orbit_common::governance::task::{TASK_CLI_OPTIONS_PARAM, TaskVerb};
 use orbit_core::app::task::{self, Command, Input, Outcome};
@@ -250,7 +250,7 @@ fn shape_hold_flags(input: &mut Map<String, Value>) -> Result<(), OrbitError> {
 
 /// Attribute a write without `--model` to the agent the environment names,
 /// as every other CLI write does.
-fn insert_env_model(input: &mut Map<String, Value>, env: &Env) {
+fn insert_env_model(input: &mut Map<String, Value>, env: &EnvSnapshot) {
     if input.contains_key("model") {
         return;
     }
@@ -295,7 +295,7 @@ fn artifact_entries(raw_values: &Value) -> Result<Value, OrbitError> {
 pub(crate) fn remote_update_input(
     input: &Map<String, Value>,
     host_ssh: &str,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<Value, OrbitError> {
     let id = input.get("id").and_then(Value::as_str).unwrap_or_default();
     let refusals = unroutable_update_refusals(input, id, host_ssh);

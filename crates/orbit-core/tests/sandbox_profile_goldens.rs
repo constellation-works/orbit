@@ -416,7 +416,7 @@ fn bwrap_plan(sandbox: &ResolvedSandbox, cwd: &Path) -> LinuxBwrapPlan {
         files: mask.files.clone(),
     });
     compile_linux_bwrap_golden_argv(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &sandbox.fs_profile,
         &LinuxBwrapCommand {
             program: "/usr/bin/true",

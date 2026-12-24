@@ -40,7 +40,7 @@ impl Drop for ChildGuard {
 #[test]
 fn sandbox_exec_build_budget_self_test_passes_under_worker_profile() {
     if !macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         "sandbox_exec_build_budget_self_test_passes_under_worker_profile",
     ) {
         return;
@@ -56,7 +56,7 @@ fn sandbox_exec_build_budget_self_test_passes_under_worker_profile() {
         modify: vec![format!("{}/**", root.path().display())],
     };
     let profile_text =
-        compile_macos_sandbox_profile(&orbit_common::Env::capture(), &profile, "codex")
+        compile_macos_sandbox_profile(&orbit_common::EnvSnapshot::capture(), &profile, "codex")
             .expect("compile");
     let env = [
         (
@@ -155,7 +155,7 @@ fn sandbox_exec_scheduling_changes_are_self_only_and_unprivileged() {
         );
         return;
     }
-    if !macos_sandbox_test_guard(&orbit_common::Env::capture(), TEST_NAME) {
+    if !macos_sandbox_test_guard(&orbit_common::EnvSnapshot::capture(), TEST_NAME) {
         return;
     }
     let root = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("fixture root");
@@ -165,7 +165,7 @@ fn sandbox_exec_scheduling_changes_are_self_only_and_unprivileged() {
         modify: vec![format!("{}/**", root.path().display())],
     };
     let profile_text =
-        compile_macos_sandbox_profile(&orbit_common::Env::capture(), &profile, "codex")
+        compile_macos_sandbox_profile(&orbit_common::EnvSnapshot::capture(), &profile, "codex")
             .expect("compile");
     let program = std::env::current_exe().expect("test binary");
     let env = [(PROBE_ENV.to_string(), std::process::id().to_string())];
@@ -245,7 +245,7 @@ pub(super) fn fixture_root_outside_profile_write_grants() -> tempfile::TempDir {
 #[test]
 fn sandbox_exec_denies_masked_trees_and_allows_only_the_granted_write_root() {
     if !macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         "sandbox_exec_denies_masked_trees_and_allows_only_the_granted_write_root",
     ) {
         return;
@@ -272,7 +272,7 @@ fn sandbox_exec_denies_masked_trees_and_allows_only_the_granted_write_root() {
         modify: vec![format!("{}/**", write_root.display())],
     };
     let mut profile_text =
-        compile_macos_sandbox_profile(&orbit_common::Env::capture(), &profile, "codex")
+        compile_macos_sandbox_profile(&orbit_common::EnvSnapshot::capture(), &profile, "codex")
             .expect("compile");
     append_macos_subpath_mask(&mut profile_text, &[masked.clone(), secrets.clone()]);
 
@@ -349,7 +349,7 @@ fn sandbox_exec_denies_listing_and_connecting_to_ssh_control_sockets() {
     use std::os::unix::net::{UnixListener, UnixStream};
 
     if !macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         "sandbox_exec_denies_listing_and_connecting_to_ssh_control_sockets",
     ) {
         return;
@@ -369,7 +369,7 @@ fn sandbox_exec_denies_listing_and_connecting_to_ssh_control_sockets() {
         modify: vec![format!("{}/**", write_root.display())],
     };
     let mut profile_text =
-        compile_macos_sandbox_profile(&orbit_common::Env::capture(), &profile, "codex")
+        compile_macos_sandbox_profile(&orbit_common::EnvSnapshot::capture(), &profile, "codex")
             .expect("compile");
     let binary = std::env::current_exe().expect("test binary");
     let args = [
@@ -449,7 +449,7 @@ fn ssh_socket_probe_process() {
 #[test]
 fn sandbox_exec_denies_absent_and_prepared_recovery_orbit_roots() {
     if !macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         "sandbox_exec_denies_absent_and_prepared_recovery_orbit_roots",
     ) {
         return;
@@ -477,7 +477,7 @@ fn sandbox_exec_denies_absent_and_prepared_recovery_orbit_roots() {
             ],
         };
         let profile_text =
-            compile_macos_sandbox_profile(&orbit_common::Env::capture(), &profile, "codex")
+            compile_macos_sandbox_profile(&orbit_common::EnvSnapshot::capture(), &profile, "codex")
                 .expect("compile");
         let script = r#"
 set -eu
@@ -548,7 +548,7 @@ deny sh -c 'printf created > "$1/created.txt"' sh "$DENIED"
 #[test]
 fn sandbox_exec_keeps_existing_glob_deny_matches_inside_the_workspace() {
     if !macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         "sandbox_exec_keeps_existing_glob_deny_matches_inside_the_workspace",
     ) {
         return;
@@ -576,7 +576,7 @@ fn sandbox_exec_keeps_existing_glob_deny_matches_inside_the_workspace() {
         modify: vec![format!("{ws}/**"), format!("!{ws}/**/.env")],
     };
     let profile_text =
-        compile_macos_sandbox_profile(&orbit_common::Env::capture(), &profile, "codex")
+        compile_macos_sandbox_profile(&orbit_common::EnvSnapshot::capture(), &profile, "codex")
             .expect("compile");
 
     let script = r#"
@@ -653,7 +653,7 @@ fn rule_verdicts(
         modify,
     };
     let profile_text =
-        compile_macos_sandbox_profile(&orbit_common::Env::capture(), &profile, "codex")
+        compile_macos_sandbox_profile(&orbit_common::EnvSnapshot::capture(), &profile, "codex")
             .expect("compile");
     let script = format!(
         r#"probe() {{ if (eval "$2") >/dev/null 2>&1; then echo "$1:allowed"; else echo "$1:denied"; fi; }}
@@ -681,7 +681,7 @@ fn rule_verdicts(
 #[test]
 fn sandbox_exec_subtree_glob_denies_the_path_it_names_and_what_is_beneath_it() {
     if !macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         "sandbox_exec_subtree_glob_denies_the_path_it_names_and_what_is_beneath_it",
     ) {
         return;
@@ -771,7 +771,7 @@ probe longer-name 'cat file/.gitignore'
 #[test]
 fn sandbox_exec_subtree_glob_with_a_wildcard_last_name_denies_what_is_beneath_it() {
     if !macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         "sandbox_exec_subtree_glob_with_a_wildcard_last_name_denies_what_is_beneath_it",
     ) {
         return;
@@ -818,7 +818,7 @@ probe beside 'touch open/made'
 #[test]
 fn sandbox_exec_rule_resolved_to_a_wildcard_name_reaches_that_directory_only() {
     if !macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         "sandbox_exec_rule_resolved_to_a_wildcard_name_reaches_that_directory_only",
     ) {
         return;
@@ -870,7 +870,7 @@ probe read-sibling 'cat ab/key'
 #[test]
 fn sandbox_exec_passes_profiles_inline_without_a_writable_cache() {
     if !macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         "sandbox_exec_passes_profiles_inline_without_a_writable_cache",
     ) {
         return;
@@ -912,7 +912,7 @@ fn inline_profile_probe_process() {
         modify: vec![],
     };
     let mut profile_text =
-        compile_macos_sandbox_profile(&orbit_common::Env::capture(), &profile, "codex")
+        compile_macos_sandbox_profile(&orbit_common::EnvSnapshot::capture(), &profile, "codex")
             .expect("compile");
     append_macos_subpath_mask(&mut profile_text, std::slice::from_ref(&denied));
     let script = r#"

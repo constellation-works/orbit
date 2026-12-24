@@ -82,8 +82,8 @@ fn activity_resolved_tools(runtime: &Run, activity: &str) -> orbit_engine::Resol
 /// a variable set in the process environment afterwards never reaches the
 /// macOS guard. The process environment itself is left alone.
 fn runtime_with_worker_credential(runtime: &Run) -> Run {
-    let caller = orbit_common::Env::capture();
-    let env = orbit_common::Env::from_vars(caller.vars().chain([(
+    let caller = orbit_common::EnvSnapshot::capture();
+    let env = orbit_common::EnvSnapshot::from_vars(caller.vars().chain([(
         std::ffi::OsStr::new("CLAUDE_CODE_OAUTH_TOKEN"),
         std::ffi::OsStr::new(FIXTURE_CLAUDE_WORKER_TOKEN),
     )]));

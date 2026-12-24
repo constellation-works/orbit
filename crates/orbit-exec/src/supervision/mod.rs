@@ -45,7 +45,7 @@ pub(crate) struct ExecSupervision<'a> {
 /// Supervise `child` under exec's policy. The outcome's stderr carries the
 /// supervision diagnostics after the child's own output.
 pub(crate) fn supervise(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     child: SupervisedChild,
     run: ExecSupervision<'_>,
 ) -> Result<Outcome, OrbitError> {

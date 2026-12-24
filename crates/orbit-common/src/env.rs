@@ -1,9 +1,9 @@
 //! The one capture of the process environment.
 //!
-//! Each binary's `main` calls [`Env::capture`] once, before logging starts,
+//! Each binary's `main` calls [`EnvSnapshot::capture`] once, before logging starts,
 //! and passes the value to composition. [`env_vars`](crate::env_vars)
-//! declares every fixed name and gives each a typed accessor on [`Env`];
-//! [`Env::var`] and [`Env::vars`] serve a name known only at run time and a
+//! declares every fixed name and gives each a typed accessor on [`EnvSnapshot`];
+//! [`EnvSnapshot::var`] and [`EnvSnapshot::vars`] serve a name known only at run time and a
 //! child process's environment.
 //!
 //! It also counts the live scoped test environments, so readers of the
@@ -20,7 +20,7 @@ use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// Prefix of the test hooks. [`Env::var`] suppresses these names outside
+/// Prefix of the test hooks. [`EnvSnapshot::var`] suppresses these names outside
 /// tests and `test-support` builds, while `#[debug_hook]` typed accessors
 /// also read them in debug builds.
 const TEST_HOOK_PREFIX: &str = "ORBIT_TEST_";
@@ -46,14 +46,14 @@ pub struct GithubApp {
 /// Cloning shares the snapshot. Nothing changes it after construction, so a
 /// variable set after capture is not seen.
 #[derive(Clone, Default, PartialEq, Eq)]
-pub struct Env {
+pub struct EnvSnapshot {
     app: Option<Arc<GithubApp>>,
     app_selected: bool,
     github_source: Option<&'static str>,
     vars: Arc<BTreeMap<OsString, OsString>>,
 }
 
-impl Env {
+impl EnvSnapshot {
     /// Capture the process environment. Call this once, in `main`.
     #[must_use]
     pub fn capture() -> Self {
@@ -168,10 +168,10 @@ impl Env {
 }
 
 /// Lists names only: captured values can hold credentials.
-impl fmt::Debug for Env {
+impl fmt::Debug for EnvSnapshot {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
-            .debug_struct("Env")
+            .debug_struct("EnvSnapshot")
             .field("names", &self.vars.keys().collect::<Vec<_>>())
             .finish()
     }

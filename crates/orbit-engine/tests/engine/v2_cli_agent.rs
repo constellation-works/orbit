@@ -286,7 +286,7 @@ impl_test_host! {
             required_env_vars: &[&str],
         ) -> Vec<(String, String)> {
             let mut env = orbit_common::security::child_env::allowlisted_child_env(
-                &orbit_common::Env::capture(),
+                &orbit_common::EnvSnapshot::capture(),
                 &[],
                 required_env_vars,
             );
@@ -300,7 +300,9 @@ impl_test_host! {
     impl RuntimeHostRunSettings for ScriptHost {
         fn run_settings(&self) -> std::sync::Arc<orbit_engine::RunSettings> {
             std::sync::Arc::new(orbit_engine::RunSettings {
-                execution: orbit_engine::ExecutionSettings::resolve(&orbit_common::Env::capture()),
+                execution: orbit_engine::ExecutionSettings::resolve(
+                    &orbit_common::EnvSnapshot::capture(),
+                ),
                 requires_claude_worker_credential: self.requires_claude_credential,
                 ..orbit_engine::RunSettings::default()
             })
@@ -1978,7 +1980,11 @@ fn agent_relay_uses_an_independent_persistent_feed() {
         test_env::assert_child_test_passed(NAME, output.status, &output.stdout, &output.stderr);
         return;
     }
-    logging::init_subscriber_with_file_filter(&orbit_common::Env::capture(), "warn", "info");
+    logging::init_subscriber_with_file_filter(
+        &orbit_common::EnvSnapshot::capture(),
+        "warn",
+        "info",
+    );
     let audit = tempfile::tempdir().unwrap();
     let (writer, _) = build_writer(audit.path(), "relay-volume").unwrap();
     let payload = "x".repeat(256);
@@ -1998,7 +2004,8 @@ fn agent_relay_uses_an_independent_persistent_feed() {
     .unwrap();
     assert!(outcome.success, "fake agent must complete: {outcome:?}");
     logging::shutdown_jsonl_writer();
-    let operational = logging::global_jsonl_log_path(&orbit_common::Env::capture()).unwrap();
+    let operational =
+        logging::global_jsonl_log_path(&orbit_common::EnvSnapshot::capture()).unwrap();
     let agent = logging::agent_jsonl_log_path(&operational).unwrap();
     let bytes = fs::read_to_string(agent).unwrap();
     let records: Vec<Value> = bytes

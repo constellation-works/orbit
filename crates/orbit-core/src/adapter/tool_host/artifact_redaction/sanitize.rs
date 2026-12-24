@@ -12,7 +12,7 @@ use super::{ArtifactRedactionField, ArtifactRedactionKind, ArtifactRedactionRepo
 impl ArtifactRedactionKind {
     pub(super) fn as_str(self) -> &'static str {
         match self {
-            Self::Env => "env",
+            Self::EnvSnapshot => "env",
             Self::Pattern => "pattern",
             Self::HomeDir => "home_dir",
         }
@@ -215,7 +215,7 @@ fn classify_redaction_evidence(
     let mut kinds = BTreeSet::new();
     let mut classes = BTreeSet::new();
     if env_scrubbed != raw {
-        kinds.insert(ArtifactRedactionKind::Env);
+        kinds.insert(ArtifactRedactionKind::EnvSnapshot);
         classes.insert("sensitive_environment_value");
     }
     if pattern_scrubbed != env_scrubbed {

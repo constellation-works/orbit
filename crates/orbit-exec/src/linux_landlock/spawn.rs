@@ -20,7 +20,7 @@ use crate::runner::{EnvironmentMode, ExecRequest};
 /// numbers — the plugin callback credential — mapped between `fork` and
 /// `exec` alongside the ruleset.
 pub fn spawn_under_linux_landlock_boundary(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     req: &ExecRequest,
     boundary: &LandlockBoundary,
     inherited_fds: &[crate::process::InheritedFd],
@@ -35,7 +35,7 @@ pub fn spawn_under_linux_landlock_boundary(
 /// state grants. `Inherit` means the parent's own environment reaches the
 /// child, so it is what the grants must be read from.
 pub(super) fn child_environment(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     req: &ExecRequest,
 ) -> Vec<(String, String)> {
     match &req.environment_mode {
@@ -49,7 +49,7 @@ pub(super) fn child_environment(
 
 #[cfg(target_os = "linux")]
 fn spawn_restricted(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     req: &ExecRequest,
     grants: &[LandlockPathGrant],
     scope: RulesetScope,
@@ -60,7 +60,7 @@ fn spawn_restricted(
 
 #[cfg(not(target_os = "linux"))]
 fn spawn_restricted(
-    _env: &orbit_common::Env,
+    _env: &orbit_common::EnvSnapshot,
     _req: &ExecRequest,
     _grants: &[LandlockPathGrant],
     _scope: RulesetScope,

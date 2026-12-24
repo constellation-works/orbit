@@ -52,7 +52,7 @@ use crate::credential_paths::CredentialReadDeny;
 /// expanded up front from one walk per search root; the mount loops and the
 /// post-run guard read that expansion rather than walking again.
 pub fn compile_linux_bwrap_argv(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     profile: &ResolvedFsProfile,
     program: &str,
     args: &[String],
@@ -69,7 +69,7 @@ pub fn compile_linux_bwrap_argv(
 }
 
 fn compile_plan(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     profile: &ResolvedFsProfile,
     command: &LinuxBwrapCommand<'_>,
     mask: Option<&LinuxBwrapMask>,
@@ -90,7 +90,7 @@ fn compile_plan(
 /// so the placement can be exercised against a fixture home instead of the
 /// host account's.
 pub(super) fn compile_plan_with_credentials(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     profile: &ResolvedFsProfile,
     command: &LinuxBwrapCommand<'_>,
     mask: Option<&LinuxBwrapMask>,
@@ -110,7 +110,7 @@ pub(super) fn compile_plan_with_credentials(
 }
 
 fn compile_plan_with_namespace(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     profile: &ResolvedFsProfile,
     command: &LinuxBwrapCommand<'_>,
     mask: Option<&LinuxBwrapMask>,
@@ -327,7 +327,7 @@ fn compile_plan_with_namespace(
 /// masks follow it. A masked directory or file reachable through another path
 /// refuses the plan (see [`LinuxBwrapMask`]).
 pub fn compile_linux_bwrap_argv_with_authority(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     profile: &ResolvedFsProfile,
     command: &LinuxBwrapCommand<'_>,
     authority: Vec<LinuxBwrapMountAuthority>,
@@ -339,7 +339,7 @@ pub fn compile_linux_bwrap_argv_with_authority(
 /// Compile a Bubblewrap plan with workspace policy grants checked separately
 /// from host-owned grants.
 pub fn compile_linux_bwrap_scoped_argv(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     profile: &ResolvedFsProfile,
     command: &LinuxBwrapCommand<'_>,
     authority: Vec<LinuxBwrapMountAuthority>,
@@ -354,7 +354,7 @@ pub fn compile_linux_bwrap_scoped_argv(
 /// Never use this test-support function to launch a sandbox.
 #[cfg(all(feature = "test-support", target_os = "linux"))]
 pub fn compile_linux_bwrap_golden_argv(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     profile: &ResolvedFsProfile,
     command: &LinuxBwrapCommand<'_>,
     authority: Vec<LinuxBwrapMountAuthority>,

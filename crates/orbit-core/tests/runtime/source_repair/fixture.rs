@@ -537,7 +537,7 @@ impl Fixture {
             repo,
             runtime: orbit_core::test_support::with_runtime_env(
                 runtime,
-                orbit_common::Env::capture(),
+                orbit_common::EnvSnapshot::capture(),
             ),
             task,
             source,

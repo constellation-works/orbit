@@ -245,7 +245,7 @@ pub fn scoped<'a>(vars: impl IntoIterator<Item = (&'a str, Option<&'a str>)>) ->
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let requested = vars.into_iter().collect::<Vec<_>>();
-    let current = crate::Env::capture();
+    let current = crate::EnvSnapshot::capture();
     let saved = requested
         .iter()
         .map(|(name, _)| {

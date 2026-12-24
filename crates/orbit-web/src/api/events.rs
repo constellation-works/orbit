@@ -338,7 +338,7 @@ fn parse_test_interval(value: Option<&std::ffi::OsStr>) -> Option<StdDuration> {
         .map(StdDuration::from_millis)
 }
 
-fn scan_interval(env: &orbit_common::Env) -> StdDuration {
+fn scan_interval(env: &orbit_common::EnvSnapshot) -> StdDuration {
     #[cfg(feature = "test-support")]
     if let Some(interval) = parse_test_interval(env.orbit_test_events_scan_interval_ms()) {
         return interval;
@@ -348,7 +348,7 @@ fn scan_interval(env: &orbit_common::Env) -> StdDuration {
     SCAN_INTERVAL
 }
 
-fn host_resources_interval(env: &orbit_common::Env) -> StdDuration {
+fn host_resources_interval(env: &orbit_common::EnvSnapshot) -> StdDuration {
     #[cfg(feature = "test-support")]
     if let Some(interval) = parse_test_interval(env.orbit_test_events_host_resources_interval_ms())
     {
@@ -359,7 +359,7 @@ fn host_resources_interval(env: &orbit_common::Env) -> StdDuration {
     HOST_RESOURCES_INTERVAL
 }
 
-fn drain_recheck_interval(env: &orbit_common::Env) -> StdDuration {
+fn drain_recheck_interval(env: &orbit_common::EnvSnapshot) -> StdDuration {
     #[cfg(feature = "test-support")]
     if let Some(interval) = parse_test_interval(env.orbit_test_events_drain_recheck_interval_ms()) {
         return interval;

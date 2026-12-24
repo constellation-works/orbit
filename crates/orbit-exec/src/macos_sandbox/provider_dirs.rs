@@ -46,7 +46,7 @@ fn claude_state_dir(home: Option<&OsStr>, claude_config_dir: Option<&OsStr>) -> 
 /// auxiliary CLI outputs (e.g. `--debug-file`) at a sandbox-allowed path
 /// instead of the workspace, where `denyModify: .orbit/**` would block
 /// startup-time writes.
-pub fn claude_state_dir_from_env(env: &orbit_common::Env) -> Option<PathBuf> {
+pub fn claude_state_dir_from_env(env: &orbit_common::EnvSnapshot) -> Option<PathBuf> {
     let claude_config_dir = env.claude_config_dir();
     let home = env.home();
     claude_state_dir(home, claude_config_dir)

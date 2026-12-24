@@ -54,7 +54,7 @@ fn with_fetch_timeout<T>(
     // Git children get the environment the runtime was composed with.
     let runtime = runtime
         .clone()
-        .map_host(|host| host.with_test_env(orbit_common::Env::capture()));
+        .map_host(|host| host.with_test_env(orbit_common::EnvSnapshot::capture()));
     let clock_ready = ready.clone();
     let ticks = Cell::new(0u32);
     let origin = Instant::now();

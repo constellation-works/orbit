@@ -23,7 +23,8 @@ fn held_forge_read_is_refused_typed_and_runs_nothing() {
         environment_mode: EnvironmentMode::Inherit,
         debug: false,
     };
-    let account = github_quota::request_account_key(&orbit_common::Env::capture(), &request);
+    let account =
+        github_quota::request_account_key(&orbit_common::EnvSnapshot::capture(), &request);
     let store = GithubQuotaStore::new(records.path().to_path_buf());
     let policy = GithubQuotaPolicy::default();
     let now = std::time::SystemTime::now()
@@ -45,7 +46,7 @@ fn held_forge_read_is_refused_typed_and_runs_nothing() {
 
     let error = github_quota::with_scoped_guard(store, policy, || {
         task_forge_gh_request(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             request,
             scratch.path(),
             "gh pr list",
@@ -79,7 +80,7 @@ fn live_read_preserves_another_stale_observation() {
     )
     .unwrap();
     std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let env = orbit_common::Env::from_vars([("PATH", scratch.path().as_os_str())]);
+    let env = orbit_common::EnvSnapshot::from_vars([("PATH", scratch.path().as_os_str())]);
     let forge = GhTaskPrForge::new(&env);
     forge.review_deliveries.seed_stale(scratch.path(), 1);
     forge
@@ -99,7 +100,7 @@ fn live_read_preserves_another_stale_observation() {
 fn forge_gh_children_get_only_the_gh_environment() {
     let scratch = TempDir::new().unwrap();
     let gh = FixtureGh::create(scratch.path(), false).unwrap();
-    let env = orbit_common::Env::from_vars([
+    let env = orbit_common::EnvSnapshot::from_vars([
         (
             "PATH".to_string(),
             format!("{}:/usr/bin:/bin", scratch.path().display()),
@@ -147,7 +148,7 @@ fn merge_with_fake_gh(
     script.push_str(" *) exit 99;;\nesac\n");
     std::fs::write(&gh, script).unwrap();
     std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let env = orbit_common::Env::from_vars([
+    let env = orbit_common::EnvSnapshot::from_vars([
         (
             "PATH".to_string(),
             format!("{}:/usr/bin:/bin", scratch.display()),
@@ -249,7 +250,7 @@ fn base_checks_with_fake_gh(
     );
     std::fs::write(&gh, script).unwrap();
     std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let env = orbit_common::Env::from_vars([
+    let env = orbit_common::EnvSnapshot::from_vars([
         (
             "PATH".to_string(),
             format!("{}:/usr/bin:/bin", scratch.display()),
@@ -297,7 +298,7 @@ fn base_without_required_checks_is_green_only_when_reported_checks_pass() {
 /// Regression test [ORB-39378]: `forge::refresh` git children (both local
 /// `inspect_base_merge` and network `update_pull_request_branch`) never
 /// inherit ambient host secrets or `GIT_*` overrides (whether live in the
-/// process environment or inside the captured `Env` snapshot), and always
+/// process environment or inside the captured `EnvSnapshot` snapshot), and always
 /// receive `GIT_TERMINAL_PROMPT=0` and `LC_ALL=C`.
 #[cfg(unix)]
 #[test]
@@ -313,7 +314,7 @@ fn refresh_git_children_receive_sanitized_env_without_secrets_or_git_overrides()
         let scratch = std::path::Path::new(&dir);
         let head = "a".repeat(40);
         let base = "b".repeat(40);
-        let captured = orbit_common::Env::capture();
+        let captured = orbit_common::EnvSnapshot::capture();
         let mut vars: Vec<(std::ffi::OsString, std::ffi::OsString)> = captured
             .vars()
             .filter(|(k, _)| *k != "PATH" && *k != "GIT_CONFIG_NOSYSTEM")
@@ -327,7 +328,7 @@ fn refresh_git_children_receive_sanitized_env_without_secrets_or_git_overrides()
             std::ffi::OsString::from("GIT_CONFIG_NOSYSTEM"),
             std::ffi::OsString::from("1"),
         ));
-        let env = orbit_common::Env::from_vars(vars);
+        let env = orbit_common::EnvSnapshot::from_vars(vars);
 
         let inspected =
             crate::host::forge::inspect_base_merge(&env, scratch, &head, &base).unwrap();
@@ -536,7 +537,7 @@ fn branch_refresh_refuses_closed_pr_and_propagates_poll_throttle() {
             git_dir.display()
         ),
     );
-    let env = orbit_common::Env::from_vars([("PATH", scratch.path().as_os_str())]);
+    let env = orbit_common::EnvSnapshot::from_vars([("PATH", scratch.path().as_os_str())]);
     let forge = GhTaskPrForge::new(&env);
     let refresh = || forge.update_pull_request_branch(scratch.path(), 42, "feature", "main", &head);
     for (reply, closed) in [

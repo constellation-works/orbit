@@ -28,7 +28,7 @@ pub struct WorkspaceSyncArgs {
 impl WorkspaceSyncArgs {
     pub fn execute_without_runtime(
         self,
-        env: &orbit_common::Env,
+        env: &orbit_common::EnvSnapshot,
         root_override: Option<&Path>,
         workspace_selector: Option<&str>,
         resolved: &Resolved,

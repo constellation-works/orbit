@@ -187,7 +187,7 @@ fn linux_worktree_sandbox_preparation_revalidates_disappearing_git_entries() {
         // Render only: the plan is never launched, and `/` need not be
         // root-owned on the test host.
         let plan = compile_linux_bwrap_golden_argv(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &sandbox.fs_profile,
             &LinuxBwrapCommand {
                 program: "/bin/true",

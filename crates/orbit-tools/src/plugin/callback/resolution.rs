@@ -69,7 +69,7 @@ impl CallerProcess {
 /// `None` is an ordinary caller. Token-only callers, live backend descendants
 /// without the descriptor, and unidentified confined children are refused.
 pub fn resolve_plugin_callback(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     global_root: &Path,
 ) -> Result<Option<PluginCallbackIdentity>, OrbitError> {
     match resolve_plugin_callback_session(env, global_root)? {
@@ -85,7 +85,7 @@ pub fn resolve_plugin_callback(
 /// Full resolution used by dispatch so a missing descriptor can still stamp
 /// plugin identity on the audit row when live ancestry names the backend.
 pub fn resolve_plugin_callback_session(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     global_root: &Path,
 ) -> Result<CallbackResolution, OrbitError> {
     // The host answering a routed call resolves the session it minted for
@@ -166,7 +166,7 @@ pub(super) fn open_credential(path: &Path) -> Result<File, OrbitError> {
 /// The number the credential is expected on: [`PLUGIN_CALLBACK_FD`], or what
 /// [`ORBIT_PLUGIN_CALLBACK_FD_ENV`] names. The standard streams are never
 /// accepted — a caller with a redirected stdin is not presenting a credential.
-fn callback_descriptor(env: &orbit_common::Env) -> i32 {
+fn callback_descriptor(env: &orbit_common::EnvSnapshot) -> i32 {
     env.orbit_plugin_callback_fd()
         .and_then(std::ffi::OsStr::to_str)
         .and_then(|value| value.trim().parse::<i32>().ok())
@@ -183,7 +183,7 @@ fn callback_descriptor(env: &orbit_common::Env) -> i32 {
 /// it as a plugin child.
 #[cfg(unix)]
 pub(super) fn credential_from_descriptor(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     dir: &Path,
 ) -> Option<SessionRecord> {
     use std::os::fd::FromRawFd;
@@ -223,7 +223,7 @@ pub(super) fn credential_from_descriptor(
 /// runs a plugin under.
 #[cfg(not(unix))]
 pub(super) fn credential_from_descriptor(
-    _env: &orbit_common::Env,
+    _env: &orbit_common::EnvSnapshot,
     _dir: &Path,
 ) -> Option<SessionRecord> {
     None

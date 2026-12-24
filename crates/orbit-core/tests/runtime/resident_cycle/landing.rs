@@ -215,7 +215,7 @@ fn land(fx: &Fixture, task: &str) -> Result<Value, String> {
 }
 
 fn landing_reply(fx: &Fixture, task: &str) -> Result<Value, OrbitError> {
-    let env = orbit_common::Env::capture();
+    let env = orbit_common::EnvSnapshot::capture();
     orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context_and_env(
         &fx.runtime,
         &env,
@@ -568,7 +568,7 @@ esac
     let _env = orbit_common::test_env::scoped([("PATH", Some(path.as_str()))]);
     let merge = |script: &str| {
         std::fs::write(&answer, script).unwrap();
-        GhTaskPrForge::new(&orbit_common::Env::capture()).merge_pull_request(
+        GhTaskPrForge::new(&orbit_common::EnvSnapshot::capture()).merge_pull_request(
             root.path(),
             PR,
             HEAD,

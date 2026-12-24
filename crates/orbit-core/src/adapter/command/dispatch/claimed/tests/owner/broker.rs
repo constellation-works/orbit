@@ -123,9 +123,11 @@ fn recovery_spawned_tool_inherits_the_claimed_owner_broker() {
     let fixture = Fixture::new();
     mask(&fixture);
     let broker = fixture.serve("step_failure_recovery");
-    let parent =
-        orbit_common::Env::from_vars([("ORBIT_PLUGIN_BROKER", broker.socket_path().as_os_str())]);
-    let child = orbit_common::Env::from_vars(
+    let parent = orbit_common::EnvSnapshot::from_vars([(
+        "ORBIT_PLUGIN_BROKER",
+        broker.socket_path().as_os_str(),
+    )]);
+    let child = orbit_common::EnvSnapshot::from_vars(
         orbit_common::security::child_env::allowlisted_child_env(&parent, &[], &[]),
     );
     let input = json!({"action": "add", "body": "validation failed", "during_task": TASK});

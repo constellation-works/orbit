@@ -1,6 +1,6 @@
 use clap::Args;
 use orbit_cmd::registry_runtime::RegisteredRuntimeFactory;
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_common::OrbitError;
 use orbit_core::Core;
 use orbit_core::app::config::{
@@ -84,7 +84,7 @@ pub fn preflight_indirect_workspace_write(
     root_override: Option<&Path>,
     global: bool,
     explicit_workspace: bool,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<(), OrbitError> {
     if global || root_override.is_some() || explicit_workspace {
         return Ok(());

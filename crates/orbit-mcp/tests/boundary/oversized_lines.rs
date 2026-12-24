@@ -213,7 +213,7 @@ fn exercise(case: &str) {
         .init();
     let started = Instant::now();
     let probe = SshDestinationProbe::new(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         "hm_caller".into(),
         Duration::from_secs(5),
         Duration::from_secs(5),
@@ -406,7 +406,7 @@ fn unknown_internal_drain_operation_preserves_the_legacy_rpc_refusal() {
 
 fn exercise_legacy_rpc_refusal() {
     let probe = SshDestinationProbe::new(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         "hm_caller".into(),
         Duration::from_secs(5),
         Duration::from_secs(5),

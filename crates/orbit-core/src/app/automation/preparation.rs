@@ -424,7 +424,7 @@ fn is_partial_clone(repo: &git2::Repository) -> bool {
 fn instructions_in_process(
     repo: &git2::Repository,
     revision: &str,
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
 ) -> Result<Vec<(String, String)>, AutomationError> {
     let tree = repo
         .revparse_single(revision)

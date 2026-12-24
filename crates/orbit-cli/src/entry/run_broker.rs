@@ -6,7 +6,7 @@
 //! open is an explicit one that shares no directory with the run's roots.
 
 use orbit_cmd::registry_runtime::RegisteredRuntimeFactory;
-use orbit_common::{Env, OrbitError, env_vars};
+use orbit_common::{EnvSnapshot, OrbitError, env_vars};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
@@ -29,7 +29,7 @@ enum RootStanding {
 }
 
 /// Whether this process runs inside an agent's run, beside its broker.
-pub(super) fn present(env: &Env) -> bool {
+pub(super) fn present(env: &EnvSnapshot) -> bool {
     env.orbit_plugin_broker().is_some()
 }
 
@@ -39,7 +39,7 @@ pub(super) fn refuse_beside_run_broker(
     audit_meta: Option<&CommandMeta>,
     resolved: &Resolved,
     root_override: Option<&Path>,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<(), OrbitError> {
     if !present(env) {
         return Ok(());
@@ -99,7 +99,7 @@ pub(super) fn refuse_beside_run_broker(
 fn root_standing(
     resolved: &Resolved,
     root_override: Option<&Path>,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<RootStanding, OrbitError> {
     let Some(source) = explicit_root_source(root_override, env) else {
         return Ok(RootStanding::NotExplicit);
@@ -121,7 +121,11 @@ fn root_standing(
 /// apart from the run's, which runs as it would outside the run, so it
 /// carries on without the broker's address. Anything that cannot be proven
 /// apart keeps the address.
-pub(super) fn for_command(resolved: &Resolved, root_override: Option<&Path>, env: Env) -> Env {
+pub(super) fn for_command(
+    resolved: &Resolved,
+    root_override: Option<&Path>,
+    env: EnvSnapshot,
+) -> EnvSnapshot {
     if !present(&env)
         || !matches!(
             root_standing(resolved, root_override, &env),
@@ -130,7 +134,7 @@ pub(super) fn for_command(resolved: &Resolved, root_override: Option<&Path>, env
     {
         return env;
     }
-    Env::from_vars(
+    EnvSnapshot::from_vars(
         env.vars()
             .filter(|(name, _)| *name != OsStr::new(env_vars::ORBIT_PLUGIN_BROKER))
             .map(|(name, value)| (name.to_owned(), value.to_owned())),
@@ -140,8 +144,8 @@ pub(super) fn for_command(resolved: &Resolved, root_override: Option<&Path>, env
 /// The first of the run's roots that shares a directory with `root`, a
 /// resolved path. The run's roots are the host-global root, `~/.orbit`, and
 /// the workspace roots this checkout resolves to without an explicit root.
-fn shared_run_root(root: &Path, env: &Env) -> Result<Option<PathBuf>, OrbitError> {
-    let without_explicit_root = Env::from_vars(
+fn shared_run_root(root: &Path, env: &EnvSnapshot) -> Result<Option<PathBuf>, OrbitError> {
+    let without_explicit_root = EnvSnapshot::from_vars(
         env.vars()
             .filter(|(name, _)| *name != OsStr::new(env_vars::ORBIT_ROOT)),
     );

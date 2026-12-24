@@ -140,7 +140,7 @@ impl HostOutput {
             ],
         );
         let lease = fixture_engine::review_gate::lease_scratch_host_target(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &leased_source,
             fixture_engine::review_gate::ScratchHostTarget::Recovery,
         )
@@ -398,10 +398,13 @@ fn detach(workspace: &Workspace, checkout: &Path) {
 
 fn attach_run(runtime: &Run, workspace: &Workspace, run_id: &str) -> PathBuf {
     let run = orbit_core::app::run::show_job_run(runtime, run_id).unwrap();
-    let source =
-        fixture_engine::run_worktree_paths(&orbit_common::Env::capture(), &workspace.repo, &run)
-            .unwrap()
-            .remove(0);
+    let source = fixture_engine::run_worktree_paths(
+        &orbit_common::EnvSnapshot::capture(),
+        &workspace.repo,
+        &run,
+    )
+    .unwrap()
+    .remove(0);
     crate::git_repo::run(
         &workspace.repo,
         &[

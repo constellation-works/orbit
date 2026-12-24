@@ -1,6 +1,6 @@
 //! Reconcile Orbit's server entry into each selected client's config.
 
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_common::OrbitError;
 use orbit_common::fs::path::home_dir;
 use std::collections::BTreeSet;
@@ -34,7 +34,7 @@ impl ConfigTarget {
         client: McpClient,
         repo_root: Option<&Path>,
         home_dir: Option<&Path>,
-        env: &Env,
+        env: &EnvSnapshot,
     ) -> Result<Self, OrbitError> {
         let repo_root = match (scope, repo_root) {
             (_, Some(repo_root)) => repo_root,
@@ -118,7 +118,7 @@ fn shared_grok_target(target: &ConfigTarget) -> ConfigTarget {
 fn cleanup_legacy_grok_path(
     target: &ConfigTarget,
     server_id: &str,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<(), OrbitError> {
     let Some(path) = target.legacy_mcp_path.as_ref().filter(|path| path.exists()) else {
         return Ok(());
@@ -237,7 +237,7 @@ pub fn run_action(
     action: McpAction<'_>,
     selection: ProviderSelection,
     context: &McpActionContext<'_>,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<Vec<McpClient>, OrbitError> {
     let clients = match selection {
         ProviderSelection::Explicit(clients) => clients,
@@ -407,7 +407,7 @@ pub fn init_auto_for_workspace(
     orbit_root: &Path,
     workspace_id: &str,
     global_orbit_dir: Option<&Path>,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<(Vec<String>, Vec<PathBuf>), OrbitError> {
     // `orbit workspace init` is a per-workspace setup, so its auto-MCP path
     // writes repo-local files. `orbit mcp init` defaults to workspace scope

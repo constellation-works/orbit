@@ -145,7 +145,7 @@ pub fn add_host(
 /// Mark a registered remote host offline, or clear its mark when no reason is
 /// supplied. The write uses the same snapshot and lock as the other mutations.
 pub fn set_host_offline(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     global_root: &Path,
     selector: &str,
     offline: Option<(&str, Option<&str>)>,

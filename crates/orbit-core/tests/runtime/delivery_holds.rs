@@ -360,7 +360,7 @@ fn completion_outcome(
                 orbit_core::app::run::execute_pipeline_run_worker(
                     &orbit_core::test_support::with_runtime_env(
                         fx.runtime.clone(),
-                        orbit_common::Env::capture(),
+                        orbit_common::EnvSnapshot::capture(),
                     ),
                     &run.run_id,
                 )
@@ -385,7 +385,7 @@ fn completion_outcome(
                 orbit_core::app::run::execute_pipeline_run_worker(
                     &orbit_core::test_support::with_runtime_env(
                         fx.runtime.clone(),
-                        orbit_common::Env::capture(),
+                        orbit_common::EnvSnapshot::capture(),
                     ),
                     &run.run_id,
                 )
@@ -395,7 +395,7 @@ fn completion_outcome(
         let _ = orbit_core::app::run::execute_pipeline_run_worker(
             &orbit_core::test_support::with_runtime_env(
                 fx.runtime.clone(),
-                orbit_common::Env::capture(),
+                orbit_common::EnvSnapshot::capture(),
             ),
             &run.run_id,
         );
@@ -573,7 +573,7 @@ fn completion_outcome(
         let executed = orbit_core::app::run::execute_pipeline_run_worker(
             &orbit_core::test_support::with_runtime_env(
                 fx.runtime.clone(),
-                orbit_common::Env::capture(),
+                orbit_common::EnvSnapshot::capture(),
             ),
             &resumed.run_id,
         );

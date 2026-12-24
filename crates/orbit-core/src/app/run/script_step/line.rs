@@ -41,7 +41,7 @@ use orbit_common::security::redaction::{
     argv_redactor, redact_all_and_home, redact_secret_values_text,
     redact_secret_values_with_redactor,
 };
-use orbit_common::{Env, env_vars};
+use orbit_common::{EnvSnapshot, env_vars};
 use orbit_config::AllowBy;
 use orbit_engine::{
     ScriptStepEnd, ScriptStepLine, ScriptStepOutputs, ScriptStepRan, ScriptStepRun,
@@ -327,7 +327,7 @@ pub(crate) fn check_free_form_act(rt: &Base, cwd: &str, env: &[String]) -> Resul
 }
 
 /// The head commit of the checkout `cwd` sits in, when it has one.
-fn head_commit(env: &Env, cwd: &Path) -> Option<String> {
+fn head_commit(env: &EnvSnapshot, cwd: &Path) -> Option<String> {
     run_git(env, cwd, &["rev-parse", "--verify", "-q", "HEAD"])
         .ok()
         .filter(|output| output.success)
@@ -336,7 +336,7 @@ fn head_commit(env: &Env, cwd: &Path) -> Option<String> {
 }
 
 /// The OS user this process runs as, as its children see it.
-fn process_user(env: &Env) -> Option<String> {
+fn process_user(env: &EnvSnapshot) -> Option<String> {
     line_env(env, &[])
         .vars
         .into_iter()
@@ -456,7 +456,7 @@ pub(crate) fn prepare_free_form_act(
 /// The environment of a line that asks for `names`: the allowlisted
 /// baseline and those names, from this process, and never an `ORBIT_*`
 /// name, envelope included.
-fn line_env(env: &Env, names: &[String]) -> LineEnv {
+fn line_env(env: &EnvSnapshot, names: &[String]) -> LineEnv {
     let vars: Vec<(String, String)> =
         orbit_common::security::child_env::allowlisted_child_env(env, names, &[])
             .into_iter()

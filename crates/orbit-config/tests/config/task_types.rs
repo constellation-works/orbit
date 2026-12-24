@@ -123,7 +123,7 @@ fn task_types_retired_crew_performance_spelling_is_an_unknown_setting() {
         .with_ansi(false)
         .finish();
     let config = tracing::subscriber::with_default(subscriber, || {
-        ResolvedConfig::load(&orbit_common::Env::capture(), &roots)
+        ResolvedConfig::load(&orbit_common::EnvSnapshot::capture(), &roots)
     })
     .expect("an unknown setting does not prevent loading");
     assert!(
@@ -160,7 +160,7 @@ fn task_types_retired_crew_performance_spelling_is_an_unknown_setting() {
         "[[workflow.task_types]]\nname = \"review\"\ntags = [\"no-diff-expected\"]\n",
     )
     .expect("accepted config");
-    let config = ResolvedConfig::load(&orbit_common::Env::capture(), &roots)
+    let config = ResolvedConfig::load(&orbit_common::EnvSnapshot::capture(), &roots)
         .expect("the accepted spelling loads");
     let names: Vec<&str> = config
         .snapshot

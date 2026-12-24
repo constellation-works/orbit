@@ -1,5 +1,5 @@
 use clap::Args;
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_core::Core;
 use orbit_core::app::plugin::{Command, Outcome, exec};
 use orbit_core::app::plugin::{PluginTestOptions, PluginTestValidationGate};
@@ -35,7 +35,7 @@ pub struct PluginTestArgs {
 }
 
 impl PluginTestArgs {
-    pub(super) fn execute_with_env(self, core: &Core, env: &Env) -> CommandOut {
+    pub(super) fn execute_with_env(self, core: &Core, env: &EnvSnapshot) -> CommandOut {
         let configuration = self.fixture_config.as_ref().map_or_else(
             || "Configuration: manifest defaults; caller plugin settings excluded.".to_string(),
             |path| format!(
@@ -189,7 +189,7 @@ impl PluginTestArgs {
 /// The validation gate a runner named through `ORBIT_VALIDATION_SUMMARY`,
 /// `ORBIT_VALIDATION_GATE` and `ORBIT_VALIDATION_BASE`; `None` without a
 /// summary path.
-fn validation_gate_from_env(env: &Env) -> Option<PluginTestValidationGate> {
+fn validation_gate_from_env(env: &EnvSnapshot) -> Option<PluginTestValidationGate> {
     let trimmed = |value: Option<&OsStr>| {
         value
             .and_then(OsStr::to_str)

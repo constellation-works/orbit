@@ -10,7 +10,7 @@
 
 use clap::{Args, Subcommand};
 use orbit_cmd::registry_runtime::RegisteredRuntimeFactory;
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_common::OrbitError;
 use orbit_core::Core;
 use std::ffi::OsStr;
@@ -67,7 +67,7 @@ impl RoutineCommand {
         root_override: Option<&Path>,
         workspace_selector: Option<&str>,
         core: Option<&Core>,
-        env: &Env,
+        env: &EnvSnapshot,
         resolved: &Resolved,
     ) -> CommandOut {
         let global_root = selected_global_root(root_override, env, resolved)?;
@@ -99,7 +99,7 @@ pub enum RoutineSubcommand {
 impl RoutineSubcommand {
     fn execute_without_runtime(
         self,
-        env: &Env,
+        env: &EnvSnapshot,
         global_root: &Path,
         workspace_selector: Option<&str>,
         core: Option<&Core>,
@@ -119,7 +119,7 @@ impl RoutineSubcommand {
 
 fn selected_global_root(
     root_override: Option<&Path>,
-    env: &Env,
+    env: &EnvSnapshot,
     resolved: &Resolved,
 ) -> Result<std::path::PathBuf, OrbitError> {
     let has_env_override = env

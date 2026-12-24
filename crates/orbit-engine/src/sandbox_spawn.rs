@@ -300,7 +300,7 @@ fn prepare_linux_sandbox_for_dispatch_with_probe<'a>(
 }
 
 pub(crate) fn spawn_child_with_optional_sandbox(
-    process_env: &orbit_common::Env,
+    process_env: &orbit_common::EnvSnapshot,
     start: ChildStart<'_>,
     sandbox: Option<&ResolvedSandbox>,
     provider: &str,
@@ -333,7 +333,7 @@ pub(crate) fn spawn_child_with_optional_sandbox(
 /// disposable. Creating one grants nothing new: the effective profile already
 /// decided the path is writable.
 fn spawn_linux_bwrap(
-    process_env: &orbit_common::Env,
+    process_env: &orbit_common::EnvSnapshot,
     start: ChildStart<'_>,
     sandbox: &ResolvedSandbox,
 ) -> Result<SpawnedChild, SpawnError> {
@@ -401,7 +401,7 @@ fn spawn_linux_bwrap(
 }
 
 pub(crate) fn compile_dispatch_linux_plan(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     profile: &orbit_types::policy::ResolvedFsProfile,
     command: &LinuxBwrapCommand<'_>,
     authority: Vec<LinuxBwrapMountAuthority>,
@@ -526,7 +526,7 @@ fn spawn_bare(start: ChildStart<'_>) -> Result<SpawnedChild, SpawnError> {
 }
 
 fn spawn_macos_sandboxed(
-    process_env: &orbit_common::Env,
+    process_env: &orbit_common::EnvSnapshot,
     start: ChildStart<'_>,
     sandbox: &ResolvedSandbox,
     provider: &str,

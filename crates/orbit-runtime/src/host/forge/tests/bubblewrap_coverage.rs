@@ -2,7 +2,7 @@
 //! boundary for partial reruns (`--failed`), superseded shard results,
 //! skipped/failed effective executions, and head mismatches.
 
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use orbit_exec::ExecRequest;
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -65,7 +65,7 @@ impl Drop for Fixture {
 
 // Crate visibility lets the sibling source module bind this test-only double.
 pub(crate) fn task_forge_gh_request_as(
-    env: &Env,
+    env: &EnvSnapshot,
     caller: orbit_tools::github_quota::GithubCaller,
     request: ExecRequest,
     repo_root: &Path,
@@ -206,7 +206,7 @@ fn retains_earlier_still_effective_shard_passes_across_failed_job_reruns() {
     })];
     let fixture = Fixture::install(green_run(RUN_ID, 2), jobs, artifacts);
 
-    let evidence = GhTaskPrForge::new(&Env::capture())
+    let evidence = GhTaskPrForge::new(&EnvSnapshot::capture())
         .hosted_bubblewrap_tests(Path::new("."), PR_NUMBER, HEAD, false)
         .expect("partial rerun coverage lookup succeeds")
         .expect("retains still-effective shard passes from earlier attempt");
@@ -298,7 +298,7 @@ fn excludes_superseded_failed_skipped_and_other_head_shard_coverage() {
     })];
     let _fixture = Fixture::install(green_run(RUN_ID, 2), jobs, artifacts);
 
-    let evidence = GhTaskPrForge::new(&Env::capture())
+    let evidence = GhTaskPrForge::new(&EnvSnapshot::capture())
         .hosted_bubblewrap_tests(Path::new("."), PR_NUMBER, HEAD, false)
         .expect("coverage lookup succeeds")
         .expect("only the valid non-superseded shard pass remains");
@@ -324,7 +324,7 @@ fn returns_none_when_only_skipped_or_failed_shards_exist_without_downloading() {
     })];
     let fixture = Fixture::install(green_run(RUN_ID, 2), jobs, artifacts);
 
-    let evidence = GhTaskPrForge::new(&Env::capture())
+    let evidence = GhTaskPrForge::new(&EnvSnapshot::capture())
         .hosted_bubblewrap_tests(Path::new("."), PR_NUMBER, HEAD, false)
         .expect("skipped run returns Ok(None)");
 
@@ -356,7 +356,7 @@ fn paginates_latest_jobs_and_rejects_incomplete_job_listings() {
     ];
     let _fixture = Fixture::install(green_run(RUN_ID, 2), jobs, artifacts);
 
-    let evidence = GhTaskPrForge::new(&Env::capture())
+    let evidence = GhTaskPrForge::new(&EnvSnapshot::capture())
         .hosted_bubblewrap_tests(Path::new("."), PR_NUMBER, HEAD, false)
         .expect("paginated job listing succeeds")
         .expect("collects passes from both pages");
@@ -382,7 +382,7 @@ fn paginates_latest_jobs_and_rejects_incomplete_job_listings() {
         )]),
     );
 
-    let evidence = GhTaskPrForge::new(&Env::capture())
+    let evidence = GhTaskPrForge::new(&EnvSnapshot::capture())
         .hosted_bubblewrap_tests(Path::new("."), PR_NUMBER, HEAD, false)
         .expect("incomplete listing fails closed");
     assert!(evidence.is_none());
@@ -402,7 +402,7 @@ fn evidence_reads_spend_the_reserve_only_for_the_final_pass() {
         let scratch = tempfile::tempdir().unwrap();
         let records = tempfile::tempdir().unwrap();
         let _gh = github_quota::FixtureGh::create(scratch.path(), false).unwrap();
-        let env = Env::from_vars([
+        let env = EnvSnapshot::from_vars([
             (
                 "PATH",
                 format!("{}:/usr/bin:/bin", scratch.path().display()),
@@ -488,7 +488,7 @@ fn rejects_full_last_jobs_page_without_a_total_count() {
             manifest(1, HEAD, &["orbit-exec::sandbox linux_sandbox::shard_one"]),
         )]),
     );
-    let evidence = GhTaskPrForge::new(&Env::capture())
+    let evidence = GhTaskPrForge::new(&EnvSnapshot::capture())
         .hosted_bubblewrap_tests(Path::new("."), PR_NUMBER, HEAD, false)
         .unwrap();
     assert!(evidence.is_none());

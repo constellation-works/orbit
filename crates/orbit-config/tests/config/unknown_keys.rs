@@ -23,7 +23,7 @@ fn unknown_config_keys_warn_once_per_file_and_suggest_known_keys() {
         .finish();
     tracing::subscriber::with_default(subscriber, || {
         for _ in 0..3 {
-            ResolvedConfig::load(&orbit_common::Env::capture(), &roots)
+            ResolvedConfig::load(&orbit_common::EnvSnapshot::capture(), &roots)
                 .expect("unknown keys do not prevent loading");
         }
     });
@@ -83,7 +83,7 @@ fn retired_workflow_setting_uses_the_unknown_key_path() {
         .with_ansi(false)
         .finish();
     let config = tracing::subscriber::with_default(subscriber, || {
-        ResolvedConfig::load(&orbit_common::Env::capture(), &roots)
+        ResolvedConfig::load(&orbit_common::EnvSnapshot::capture(), &roots)
     })
     .expect("unknown workflow key does not prevent loading");
     assert_eq!(config.snapshot.workflow_base_branch, "agent-main");
@@ -144,7 +144,7 @@ review_minutes = 7
 "#;
     fs::write(&path, body).expect("config");
     ResolvedConfig::load(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &ConfigRoots::new(directory.path(), directory.path()),
     )
     .expect("unknown review fields load");
@@ -158,8 +158,12 @@ review_minutes = 7
         ]
     );
     assert_eq!(keys[0].suggestion.as_deref(), Some("crews.fixture.effort"));
-    let mut store = ConfigStore::open(&orbit_common::Env::capture(), ConfigScope::Global, &path)
-        .expect("store");
+    let mut store = ConfigStore::open(
+        &orbit_common::EnvSnapshot::capture(),
+        ConfigScope::Global,
+        &path,
+    )
+    .expect("store");
     for key in &keys {
         assert!(store.remove_unknown_key(key).expect("remove unknown"));
         assert!(
@@ -199,8 +203,12 @@ fn unknown_literal_dotted_key_cleanup_never_removes_a_known_path() {
     let keys = orbit_config::unknown_config_keys_at(&path).expect("diagnosis");
     assert_eq!(keys.len(), 1);
     assert_eq!(keys[0].key, "\"workflow.base_branch\"");
-    let mut store = ConfigStore::open(&orbit_common::Env::capture(), ConfigScope::Global, &path)
-        .expect("store");
+    let mut store = ConfigStore::open(
+        &orbit_common::EnvSnapshot::capture(),
+        ConfigScope::Global,
+        &path,
+    )
+    .expect("store");
     assert!(
         store
             .remove_unknown_key(&keys[0])
@@ -208,7 +216,7 @@ fn unknown_literal_dotted_key_cleanup_never_removes_a_known_path() {
     );
     store.save().expect("save");
     let config = ResolvedConfig::load(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &ConfigRoots::new(directory.path(), directory.path()),
     )
     .expect("load");
@@ -245,7 +253,8 @@ fn review_host_evidence_is_a_known_setting_and_its_neighbours_stay_unknown() {
         "only the neighbouring key is unknown"
     );
     let config =
-        ResolvedConfig::load(&orbit_common::Env::capture(), &roots).expect("host evidence loads");
+        ResolvedConfig::load(&orbit_common::EnvSnapshot::capture(), &roots)
+            .expect("host evidence loads");
     let rules = &config.operation.review_host_evidence;
     assert_eq!(rules.source, OperationLayerSource::Workspace);
     assert!(
@@ -253,7 +262,7 @@ fn review_host_evidence_is_a_known_setting_and_its_neighbours_stay_unknown() {
         "an explicit empty list clears the global rule: {rules:?}"
     );
     let mut store = ConfigStore::open(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         ConfigScope::Workspace,
         &workspace,
     )
@@ -322,7 +331,7 @@ model = "fixture"
     fs::write(&standalone, body).expect("standalone config");
     let logs = capture(&|| {
         let store = ConfigStore::open(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             ConfigScope::Global,
             &standalone,
         )
@@ -340,7 +349,7 @@ model = "fixture"
     let layered = roots.global().join("config.toml");
     fs::write(&layered, body).expect("layered config");
     let logs = capture(&|| {
-        ResolvedConfig::load(&orbit_common::Env::capture(), &roots)
+        ResolvedConfig::load(&orbit_common::EnvSnapshot::capture(), &roots)
             .expect("retired keys do not prevent loading");
     });
     assert_warns(&logs, &layered, "layered");

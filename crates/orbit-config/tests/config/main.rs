@@ -23,9 +23,12 @@ mod admission {
         let original = "[execution.codex]\nsandbox = \"workspace-write\"\n";
         fs::write(&path, original).expect("write config");
 
-        let mut store =
-            ConfigStore::open(&orbit_common::Env::capture(), ConfigScope::Workspace, &path)
-                .expect("open store");
+        let mut store = ConfigStore::open(
+            &orbit_common::EnvSnapshot::capture(),
+            ConfigScope::Workspace,
+            &path,
+        )
+        .expect("open store");
         store
             .set_value("execution.codex.sandbox", "not-a-real-mode")
             .expect("set_value only mutates the in-memory document");
@@ -51,11 +54,14 @@ mod admission {
         let link = config_path(dir.path());
         std::os::unix::fs::symlink(&real, &link).expect("symlink config leaf");
 
-        let error =
-            match ConfigStore::open(&orbit_common::Env::capture(), ConfigScope::Workspace, &link) {
-                Err(error) => error,
-                Ok(_) => panic!("a symlinked config file must be refused"),
-            };
+        let error = match ConfigStore::open(
+            &orbit_common::EnvSnapshot::capture(),
+            ConfigScope::Workspace,
+            &link,
+        ) {
+            Err(error) => error,
+            Ok(_) => panic!("a symlinked config file must be refused"),
+        };
         assert!(
             error
                 .to_string()
@@ -230,7 +236,7 @@ impl Roots {
     }
 
     fn load(&self) -> ResolvedConfig {
-        ResolvedConfig::load(&orbit_common::Env::capture(), &self.config_roots())
+        ResolvedConfig::load(&orbit_common::EnvSnapshot::capture(), &self.config_roots())
             .expect("final config loads")
     }
 

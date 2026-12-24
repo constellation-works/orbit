@@ -103,7 +103,7 @@ impl BelowFiles {
 }
 
 pub(super) fn effective_values(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     resolved: &ResolvedConfig,
     global: Option<&ConfigDocument>,
     workspace: Option<&ConfigDocument>,

@@ -472,7 +472,7 @@ fn meaning_edit_during_a_pilot_is_reassessed_after_the_hold_ends() {
                 &workspace.runtime.base().global_root(),
                 &workspace.repo.join(".orbit"),
             ),
-            orbit_common::Env::capture(),
+            orbit_common::EnvSnapshot::capture(),
         ),
         orbit_core::runtime::context::ActorIdentity::human("human:operator"),
     );
@@ -528,7 +528,7 @@ fn selector_only_edit_during_a_pilot_is_refused_without_saving() {
                 &workspace.runtime.base().global_root(),
                 &workspace.repo.join(".orbit"),
             ),
-            orbit_common::Env::capture(),
+            orbit_common::EnvSnapshot::capture(),
         ),
         orbit_core::runtime::context::ActorIdentity::human("human:operator"),
     );
@@ -701,8 +701,8 @@ fn explicit_repilot_tool_and_update_submit_once_with_live_dedup() {
             assert!(message.contains("`operator` capability"), "{message}");
             assert!(message.contains("orbit task repilot"), "{message}");
         }
-        // The runtime resolves the caller from the Env it is built with, so
-        // the operator grant must be in that Env.
+        // The runtime resolves the caller from the EnvSnapshot it is built with, so
+        // the operator grant must be in that EnvSnapshot.
         let _operator = orbit_common::test_env::scoped([("ORBIT_OPERATOR", Some("1"))]);
         let human = orbit_core::runtime::with_actor(
             orbit_core::test_support::with_runtime_env(
@@ -710,7 +710,7 @@ fn explicit_repilot_tool_and_update_submit_once_with_live_dedup() {
                     &workspace.runtime.base().global_root(),
                     &workspace.repo.join(".orbit"),
                 ),
-                orbit_common::Env::capture(),
+                orbit_common::EnvSnapshot::capture(),
             ),
             orbit_core::runtime::context::ActorIdentity::human("human:operator"),
         );

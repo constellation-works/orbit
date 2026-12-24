@@ -1,6 +1,6 @@
 //! Redaction of tracing fields before they reach a log writer.
 
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_common::observability::logging::{RedactingFields, global_jsonl_log_path};
 use orbit_common::test_env::scoped;
 use std::io::{self, Write};
@@ -86,14 +86,14 @@ fn capture_redacted_info(emit: impl FnOnce()) -> String {
 
 #[test]
 fn global_log_path_uses_valid_home_fallback() {
-    let env = Env::from_vars([("HOME", ""), ("USERPROFILE", "/profile")]);
+    let env = EnvSnapshot::from_vars([("HOME", ""), ("USERPROFILE", "/profile")]);
     assert_eq!(
         global_jsonl_log_path(&env).expect("profile fallback"),
         Path::new("/profile/.orbit/state/logs/orbit.jsonl")
     );
     for env in [
-        Env::default(),
-        Env::from_vars([("HOME", "  "), ("USERPROFILE", "  ")]),
+        EnvSnapshot::default(),
+        EnvSnapshot::from_vars([("HOME", "  "), ("USERPROFILE", "  ")]),
     ] {
         let error = global_jsonl_log_path(&env).expect_err("missing home");
         assert_eq!(error.kind(), io::ErrorKind::NotFound);

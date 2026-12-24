@@ -48,7 +48,7 @@ struct Operator {
 
 /// The bound delivery a proposed remediation is judged against.
 struct Delivery<'a> {
-    env: &'a orbit_common::Env,
+    env: &'a orbit_common::EnvSnapshot,
     repo: &'a std::path::Path,
     landing: String,
     number: u64,

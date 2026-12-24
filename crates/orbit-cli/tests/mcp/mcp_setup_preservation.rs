@@ -105,7 +105,7 @@ fn init_preserves_operator_launch_bytes_for_every_client_and_scope_without_a_reg
                 client,
                 &fixture.repo,
                 Some(&fixture.home),
-                &orbit_common::Env::capture(),
+                &orbit_common::EnvSnapshot::capture(),
             )
             .unwrap();
             for args in [
@@ -248,7 +248,7 @@ fn every_actual_config_mutation_logs_path_caller_and_arguments_including_cleanup
             client,
             &fixture.repo,
             Some(&fixture.home),
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
         )
         .unwrap();
         expected.insert(config.mcp_path);

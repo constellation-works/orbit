@@ -711,7 +711,7 @@ pub(super) fn refused_unanswered<'a>(result: &'a Value, kind: &str) -> &'a str {
 /// Landlock on Linux, `sandbox-exec` on macOS. A skip says why.
 pub(super) fn sandbox_available(test: &str) -> bool {
     if cfg!(target_os = "macos") {
-        return orbit_exec::macos_sandbox_test_guard(&orbit_common::Env::capture(), test);
+        return orbit_exec::macos_sandbox_test_guard(&orbit_common::EnvSnapshot::capture(), test);
     }
     let probe = orbit_exec::probe_landlock();
     if !probe.available {

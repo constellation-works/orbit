@@ -12,7 +12,7 @@ use orbit_common::process::identity::{
     ProbeOutcome, ProcessLiveness, is_stable_token, probe_process_liveness,
     probe_process_start_identity_for_token, stable_tokens_match,
 };
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use orbit_types::workflow::JobRunState;
 use orbit_types::workspace::WorkspaceCheckoutRole;
 use serde::Serialize;
@@ -135,7 +135,7 @@ pub struct ReplicaReadiness {
 /// is not a registered replica is refused with its role.
 pub(super) fn report(
     core: &Core,
-    env: &Env,
+    env: &EnvSnapshot,
     host: &dyn Host,
 ) -> Result<ReplicaReadiness, OrbitError> {
     let Some((workspace, checkout)) = super::registry::bound_registration(core)? else {

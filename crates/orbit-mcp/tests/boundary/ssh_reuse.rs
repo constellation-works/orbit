@@ -137,7 +137,7 @@ fn ssh_transports_reuse_private_bounded_sockets_and_respect_native_config() {
 }
 
 fn exercise_child(case: &str) {
-    let home = orbit_common::fs::path::home_dir(&orbit_common::Env::capture()).unwrap();
+    let home = orbit_common::fs::path::home_dir(&orbit_common::EnvSnapshot::capture()).unwrap();
     let sockets = home.join(".orbit/ssh");
     fs::create_dir(home.join(".ssh")).unwrap();
     match case {
@@ -296,11 +296,11 @@ fn invoke() -> Result<(), orbit_common::OrbitError> {
                 authority: McpSessionAuthority::Agent,
                 toolsets: orbit_types::tool::McpToolsetSelection::default_only(),
             },
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
         )
     } else {
         let probe = SshDestinationProbe::new(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             "fixture".to_string(),
             Duration::from_secs(5),
             Duration::from_secs(5),

@@ -130,7 +130,7 @@ fn a_cycle_with_dispatch_repilots_and_requeues_and_nothing_else_is_widened() {
     }
     let fx = fixture();
     orbit_core::bootstrap::init::init_workspace_at_root(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &fx.global,
         orbit_core::bootstrap::init::InitOptions {
             global_only: true,
@@ -825,7 +825,7 @@ fn a_write_opened_in_another_workspace_without_a_named_target_never_reaches_home
     let mut fx = fixture();
     let (other_id, other, _other_root) = super::friction_update::add_host_workspace(&mut fx);
     orbit_core::bootstrap::init::init_workspace_at_root(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &fx.global,
         orbit_core::bootstrap::init::InitOptions {
             global_only: true,

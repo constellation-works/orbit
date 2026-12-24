@@ -220,7 +220,7 @@ pub fn is_orbit_identity_name(name: &str) -> bool {
 /// Names outside that set are absent from the result, so the caller can launch
 /// the child from a cleared environment and get exactly this.
 pub fn allowlisted_child_env(
-    env: &crate::Env,
+    env: &crate::EnvSnapshot,
     pass: &[String],
     extras: &[&str],
 ) -> Vec<(String, String)> {
@@ -233,7 +233,7 @@ pub fn allowlisted_child_env(
 /// testable: a test states the ambient environment it is reasoning about
 /// instead of inheriting the developer's shell.
 pub fn allowlisted_child_env_from(
-    env: &crate::Env,
+    env: &crate::EnvSnapshot,
     parent: &[(String, String)],
     pass: &[String],
     extras: &[&str],
@@ -307,7 +307,7 @@ pub fn login_auth_credential_names(provider: &str) -> &'static [&'static str] {
 /// removed. Privilege-bearing `ORBIT_*` names are never admitted, whoever
 /// asks.
 pub fn apply_crew_env_from(
-    env: &crate::Env,
+    env: &crate::EnvSnapshot,
     child: &mut Vec<(String, String)>,
     parent: &[(String, String)],
     crew_env: &[CrewEnvVar],
@@ -351,7 +351,7 @@ pub fn apply_crew_env_from(
 /// its source variable, or the contents of its source file. `None` when there
 /// is none.
 fn crew_env_value(
-    env: &crate::Env,
+    env: &crate::EnvSnapshot,
     parent: &[(String, String)],
     entry: &CrewEnvVar,
 ) -> Option<String> {
@@ -369,7 +369,7 @@ fn crew_env_value(
 /// `parent` holds no non-empty value for, or a source file that is missing,
 /// empty or refused. In listed order. Names and paths only, never values.
 pub fn unset_crew_env_from(
-    env: &crate::Env,
+    env: &crate::EnvSnapshot,
     parent: &[(String, String)],
     crew_env: &[CrewEnvVar],
 ) -> Vec<CrewEnvVar> {
@@ -382,7 +382,7 @@ pub fn unset_crew_env_from(
 
 /// Why a file-backed crew `env` entry resolves to no value, for a warning that
 /// names the file's state. `None` for a variable source or a usable file.
-pub fn crew_env_file_problem(env: &crate::Env, entry: &CrewEnvVar) -> Option<String> {
+pub fn crew_env_file_problem(env: &crate::EnvSnapshot, entry: &CrewEnvVar) -> Option<String> {
     let path = entry.source.file()?;
     read_secret_file(env, path)
         .err()
@@ -430,7 +430,7 @@ pub fn upsert_env(pairs: &mut Vec<(String, String)>, name: &str, value: String) 
     }
 }
 
-fn utf8_vars_owned(env: &crate::Env) -> Vec<(String, String)> {
+fn utf8_vars_owned(env: &crate::EnvSnapshot) -> Vec<(String, String)> {
     env.utf8_vars()
         .map(|(name, value)| (name.to_owned(), value.to_owned()))
         .collect()
@@ -447,7 +447,10 @@ fn utf8_vars_owned(env: &crate::Env) -> Vec<(String, String)> {
 /// uid so the child always has a correct identity; an already-present, non-empty
 /// value is never overwritten. [ORB-00409]
 // pub(crate) for sibling-layout tests in security/tests/child_env.rs.
-pub(crate) fn backfill_login_identity(env: &crate::Env, vars: &mut BTreeMap<String, String>) {
+pub(crate) fn backfill_login_identity(
+    env: &crate::EnvSnapshot,
+    vars: &mut BTreeMap<String, String>,
+) {
     let missing = |vars: &BTreeMap<String, String>, key: &str| {
         vars.get(key).is_none_or(|value| value.is_empty())
     };
@@ -476,7 +479,7 @@ pub(crate) fn backfill_login_identity(env: &crate::Env, vars: &mut BTreeMap<Stri
 /// environment. Returns `None` when no passwd entry exists or the lookup
 /// fails. Also the fallback for the operator crew name `orbit init` offers.
 #[cfg(unix)]
-pub fn os_login_name(_env: &crate::Env) -> Option<String> {
+pub fn os_login_name(_env: &crate::EnvSnapshot) -> Option<String> {
     use std::ffi::CStr;
 
     // SAFETY: getuid cannot fail. getpwuid_r writes into caller-owned buffers
@@ -511,7 +514,7 @@ pub fn os_login_name(_env: &crate::Env) -> Option<String> {
 
 /// Non-Unix fallback: derive the login name from `USERNAME` if present.
 #[cfg(not(unix))]
-pub fn os_login_name(_env: &crate::Env) -> Option<String> {
+pub fn os_login_name(_env: &crate::EnvSnapshot) -> Option<String> {
     _env.username()
         .and_then(std::ffi::OsStr::to_str)
         .filter(|name| !name.is_empty())

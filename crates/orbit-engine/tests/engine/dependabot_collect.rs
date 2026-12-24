@@ -84,7 +84,7 @@ esac
 struct RootHost {
     root: String,
     /// The host's environment snapshot; the captured process one when `None`.
-    env: Option<orbit_common::Env>,
+    env: Option<orbit_common::EnvSnapshot>,
 }
 
 impl_test_host! {
@@ -97,7 +97,7 @@ impl_test_host! {
         fn run_settings(&self) -> std::sync::Arc<orbit_engine::RunSettings> {
             std::sync::Arc::new(orbit_engine::RunSettings {
                 execution: orbit_engine::ExecutionSettings::resolve(
-                    &self.env.clone().unwrap_or_else(orbit_common::Env::capture),
+                    &self.env.clone().unwrap_or_else(orbit_common::EnvSnapshot::capture),
                 ),
                 repo_root: Some(self.root.clone()),
                 ..orbit_engine::RunSettings::default()
@@ -337,7 +337,7 @@ fn app_host(scratch: &std::path::Path) -> (RootHost, orbit_common::env::GithubAp
         global_dir: scratch.join("global"),
     };
     fs::create_dir_all(&app.global_dir).expect("global dir");
-    let env = orbit_common::Env::from_vars([
+    let env = orbit_common::EnvSnapshot::from_vars([
         ("PATH", format!("{}:/usr/bin:/bin", scratch.display())),
         ("HOME", scratch.display().to_string()),
     ])
@@ -396,7 +396,7 @@ fn gh_that_cannot_start_is_absent() {
     let scratch = tempfile::tempdir().expect("scratch");
     let host = RootHost {
         root: scratch.path().to_string_lossy().into_owned(),
-        env: Some(orbit_common::Env::from_vars([(
+        env: Some(orbit_common::EnvSnapshot::from_vars([(
             "PATH",
             scratch.path().display().to_string(),
         )])),

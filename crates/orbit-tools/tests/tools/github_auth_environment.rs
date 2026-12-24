@@ -213,7 +213,7 @@ BCHfmiJz+zMwgBzvMH4=\n\
         }
     }
 
-    fn write_app_env(fixture: &TempDir) -> (orbit_common::Env, GithubApp) {
+    fn write_app_env(fixture: &TempDir) -> (orbit_common::EnvSnapshot, GithubApp) {
         let key_path = fixture.path().join("app.pem");
         std::fs::write(&key_path, TEST_RSA_PRIVATE_KEY_PEM).unwrap();
         std::fs::set_permissions(&key_path, std::fs::Permissions::from_mode(0o600)).unwrap();
@@ -832,8 +832,8 @@ use orbit_tools::{ToolContext, ToolRegistry};
 use serde_json::json;
 use tempfile::TempDir;
 
-fn host_env(fixture: &TempDir) -> orbit_common::Env {
-    orbit_common::Env::from_vars([
+fn host_env(fixture: &TempDir) -> orbit_common::EnvSnapshot {
+    orbit_common::EnvSnapshot::from_vars([
         (
             "PATH".to_string(),
             format!("{}:/usr/bin:/bin", fixture.path().display()),
@@ -952,7 +952,7 @@ fn review_delivery_shares_deadline_between_provider_reads() {
 }
 
 /// An App-mode lane whose key file is `key` (absent unless the test writes it).
-fn app_env(fixture: &TempDir, key: &str) -> (orbit_common::Env, GithubApp) {
+fn app_env(fixture: &TempDir, key: &str) -> (orbit_common::EnvSnapshot, GithubApp) {
     let app = GithubApp {
         client_id: "Iv1.test".to_string(),
         installation_id: 99,
@@ -966,7 +966,7 @@ fn app_env(fixture: &TempDir, key: &str) -> (orbit_common::Env, GithubApp) {
     )
 }
 
-fn auth_status(env: orbit_common::Env) -> serde_json::Value {
+fn auth_status(env: orbit_common::EnvSnapshot) -> serde_json::Value {
     let mut registry = ToolRegistry::new();
     registry.register_builtins();
     let context = ToolContext {
@@ -1036,8 +1036,10 @@ fn a_completed_gh_probe_without_credentials_reports_no_credentials() {
 #[test]
 fn a_gh_that_cannot_start_is_absent() {
     let empty = TempDir::new().unwrap();
-    let env =
-        orbit_common::Env::from_vars([("PATH".to_string(), empty.path().display().to_string())]);
+    let env = orbit_common::EnvSnapshot::from_vars([(
+        "PATH".to_string(),
+        empty.path().display().to_string(),
+    )]);
     let answer = auth_status(env);
     assert_eq!(answer["available"], false, "{answer}");
     assert_eq!(answer["authenticated"], false, "{answer}");
@@ -1097,7 +1099,7 @@ fn registered_auth_status_uses_only_installation_credentials() {
     std::fs::create_dir_all(&app.global_dir).unwrap();
     orbit_tools::github_auth::app::seed_installation_cache(&app, "fixture-installation-token")
         .unwrap();
-    let env = orbit_common::Env::from_vars([
+    let env = orbit_common::EnvSnapshot::from_vars([
         (
             "PATH".to_string(),
             format!("{}:/usr/bin:/bin", fixture.path().display()),

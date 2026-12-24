@@ -1,7 +1,7 @@
 //! Audit correlation and agent identity: the trusted context and role label
 //! a tool call is recorded under.
 
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use orbit_store::contract::{AuditCallKeyClaim, AuditCallState};
 use orbit_tools::ReservationOwnerContext;
 use orbit_types::identity::{
@@ -51,7 +51,7 @@ fn env_non_blank(value: Option<&OsStr>) -> Option<String> {
 }
 
 pub(super) fn resolve_audit_context(
-    env: &Env,
+    env: &EnvSnapshot,
     input: &Value,
     entry_point: ToolEntryPoint,
     session_context: Option<&ToolSessionContext>,
@@ -91,11 +91,11 @@ pub(super) fn resolve_audit_context(
 /// Resolve MCP audit correlation exclusively from the managed process
 /// envelope. Model-authored tool JSON and session audit metadata are not
 /// correlation inputs.
-pub fn trusted_mcp_audit_context(env: &orbit_common::Env) -> AuditContext {
+pub fn trusted_mcp_audit_context(env: &orbit_common::EnvSnapshot) -> AuditContext {
     trusted_mcp_audit_context_with_env(env)
 }
 
-fn trusted_mcp_audit_context_with_env(env: &Env) -> AuditContext {
+fn trusted_mcp_audit_context_with_env(env: &EnvSnapshot) -> AuditContext {
     if managed_dispatch_context_from_env(env) {
         AuditContext {
             session_id: env_trimmed(env.orbit_session_id()),
@@ -110,7 +110,7 @@ fn trusted_mcp_audit_context_with_env(env: &Env) -> AuditContext {
 }
 
 pub(super) fn reservation_owner_from_env(
-    process_env: &orbit_common::Env,
+    process_env: &orbit_common::EnvSnapshot,
 ) -> Option<ReservationOwnerContext> {
     managed_run_context_run_id_from_env(process_env).map(|owner_run_id| ReservationOwnerContext {
         owner_metadata: Some(ReservationOwnerMetadata {
@@ -121,18 +121,18 @@ pub(super) fn reservation_owner_from_env(
     })
 }
 
-pub(super) fn managed_run_context(process_env: &orbit_common::Env) -> bool {
+pub(super) fn managed_run_context(process_env: &orbit_common::EnvSnapshot) -> bool {
     managed_run_context_from_env(process_env)
 }
 
-fn read_agent_identity_from_env(env: &Env) -> (Option<String>, Option<String>) {
+fn read_agent_identity_from_env(env: &EnvSnapshot) -> (Option<String>, Option<String>) {
     let agent = env_non_empty(env.orbit_agent_name());
     let model = env_non_empty(env.orbit_agent_model());
     (agent, model)
 }
 
 fn resolve_agent_identity(
-    env: &Env,
+    env: &EnvSnapshot,
     agent_override: Option<String>,
     model_override: Option<String>,
 ) -> Result<(Option<String>, Option<String>), OrbitError> {
@@ -155,7 +155,7 @@ fn resolve_agent_identity(
 }
 
 pub(super) fn resolve_agent_identity_for_entry_point(
-    env: &Env,
+    env: &EnvSnapshot,
     entry_point: ToolEntryPoint,
     agent_override: Option<String>,
     model_override: Option<String>,
@@ -170,7 +170,7 @@ pub(super) fn resolve_agent_identity_for_entry_point(
 /// calls are always `unverified`; an authenticated managed envelope may use
 /// only its engine-provided identity and never caller JSON/flags.
 pub fn audit_role_label_for_entry_point(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     input: &Value,
     agent_override: Option<&str>,
     model_override: Option<&str>,
@@ -186,7 +186,7 @@ pub fn audit_role_label_for_entry_point(
 }
 
 pub(super) fn audit_role_label_for_entry_point_with_env(
-    env: &Env,
+    env: &EnvSnapshot,
     input: &Value,
     agent_override: Option<&str>,
     model_override: Option<&str>,
@@ -219,7 +219,7 @@ pub(super) fn audit_role_label_for_entry_point_with_env(
 /// model, else MCP `clientInfo.name`. Tool-input `model` is not read. CLI
 /// calls return `None`. The value is not an authenticated role.
 pub(super) fn mcp_audit_session_model(
-    env: &Env,
+    env: &EnvSnapshot,
     entry_point: ToolEntryPoint,
     brokered_model: Option<&str>,
     orchestrator_model: Option<&str>,

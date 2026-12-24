@@ -1,7 +1,7 @@
 //! Compose a runtime with the existing owner MCP transport: a managed
 //! worker's coordination route, and a follower drain's route to its owner.
 
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use orbit_core::app::tool::{self, ToolEntryPoint};
 use orbit_core::app::workspace::Opening;
 use orbit_mcp::federated::{
@@ -117,7 +117,7 @@ impl OwnerCoordinator for WorkerOwner {
 struct FederatedDrainOwner {
     global_root: PathBuf,
     machine_id: String,
-    env: Env,
+    env: EnvSnapshot,
 }
 
 impl FederatedDrainOwner {
@@ -126,7 +126,7 @@ impl FederatedDrainOwner {
             &self.global_root,
             None,
             McpSessionAuthority::Agent,
-            &orbit_common::Env::default(),
+            &orbit_common::EnvSnapshot::default(),
         )?;
         let remotes = federated::load_destinations(&self.global_root)?;
         let mut destinations = federated::federated_membership(
@@ -237,7 +237,7 @@ impl DrainOwnerTransport for FederatedDrainOwner {
 /// same workspace-registry resolution, capability-class gate and local
 /// `agent`-scoped session context as the federated MCP server.
 struct LocalDrainMcpHost {
-    env: Env,
+    env: EnvSnapshot,
     global_root: PathBuf,
     process_machine_id: String,
     process_machine_name: String,
@@ -407,7 +407,7 @@ pub(crate) fn attach(runtime: Opening) -> Opening {
 /// when a pull drain actually calls, so a host that never pulls pays nothing
 /// and one whose destinations change picks them up on the next call.
 pub(crate) fn drain_owner_transport(
-    env: &Env,
+    env: &EnvSnapshot,
     global_root: PathBuf,
     machine_id: String,
 ) -> Arc<dyn DrainOwnerTransport> {

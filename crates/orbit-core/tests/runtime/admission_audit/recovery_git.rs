@@ -29,7 +29,7 @@ fn step_failure_recovery_cannot_write_persistent_git_configuration() {
 
     let global = tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     orbit_core::bootstrap::init::init_workspace_at_root(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         global.path(),
         orbit_core::bootstrap::init::InitOptions {
             global_only: true,
@@ -129,7 +129,7 @@ fn recovery_tool_context(workspace_root: &Path, programs: Vec<String>) -> ToolCo
         proc_allowed_programs: programs,
         proc_spawn_activity_scoped: true,
         // `proc.spawn` resolves a bare program on the context's PATH.
-        env: orbit_common::Env::capture(),
+        env: orbit_common::EnvSnapshot::capture(),
         ..Default::default()
     }
 }

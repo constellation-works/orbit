@@ -3,7 +3,7 @@
 use clap::Args;
 use orbit_cmd::registry_routines::{run_sweep, run_sweep_at};
 use orbit_cmd::registry_runtime::RegisteredRuntimeFactory;
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_common::OrbitError;
 use orbit_core::app::routine::{
     AutoTaskSweepReport, ExternalMergeSweepReport, PassTimer, RoutineSweepReport, SweepOptions,
@@ -53,7 +53,7 @@ impl ClockTickArgs {
         self,
         root_override: Option<&Path>,
         workspace_selector: Option<&str>,
-        env: &Env,
+        env: &EnvSnapshot,
         output_mode: OutputMode,
     ) -> CommandOut {
         let options = SweepOptions {
@@ -249,7 +249,7 @@ fn run_sweep_for_selected_root(
     root_override: Option<&Path>,
     workspace_selector: Option<&str>,
     options: SweepOptions,
-    env: &Env,
+    env: &EnvSnapshot,
     timer: &mut PassTimer,
 ) -> Result<SweepOutcome, OrbitError> {
     let has_env_override = env

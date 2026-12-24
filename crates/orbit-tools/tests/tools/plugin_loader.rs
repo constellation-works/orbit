@@ -654,7 +654,7 @@ fn install_zip(members: &[ZipMember<'_>]) -> (tempfile::TempDir, Result<(), Stri
     std::fs::write(&archive, bytes).expect("write zip");
     let source = archive.to_str().expect("utf-8 path").to_string();
     let result = resolve_plugin_source(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &PluginSourceRequest {
             source: &source,
             scratch_root: staging.path(),

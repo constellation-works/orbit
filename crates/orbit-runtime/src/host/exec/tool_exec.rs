@@ -414,12 +414,12 @@ pub(crate) fn active_git_checkout_root(
     }
 }
 
-fn checkout_fast_paths_allowed(env: &orbit_common::Env) -> bool {
+fn checkout_fast_paths_allowed(env: &orbit_common::EnvSnapshot) -> bool {
     !git_location_override_set(env) && env.var("GIT_CEILING_DIRECTORIES").is_none()
 }
 
 fn active_git_checkout_root_uncached(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     canonical_repo_root: &Path,
     cwd: &Path,
     canonical_cwd: &Path,
@@ -462,7 +462,7 @@ fn active_git_checkout_root_uncached(
     };
     // Resolve the candidate and registered repository's intrinsic identity
     // without caller-supplied discovery limits or location overrides.
-    let registered_env = orbit_common::Env::from_vars(env.vars().filter(|(name, _)| {
+    let registered_env = orbit_common::EnvSnapshot::from_vars(env.vars().filter(|(name, _)| {
         !name.eq_ignore_ascii_case(std::ffi::OsStr::new("GIT_CEILING_DIRECTORIES"))
     }));
     let repo_common_dir = match canonical_git_common_dir(&registered_env, canonical_repo_root) {
@@ -525,7 +525,7 @@ fn has_git_entry(path: &Path) -> bool {
 /// linked (whose main root differs from `canonical_repo_root`) — falls back to
 /// the git probes and stays identical to them.
 fn linked_worktree_root_from_gitfile(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     canonical_cwd: &Path,
     canonical_repo_root: &Path,
 ) -> GitfileResolution {
@@ -597,7 +597,7 @@ fn ceiling_names(ceiling: &Path, ancestor: &Path) -> bool {
 /// relative entries are ignored, and entries before the first empty entry are
 /// symlink-resolved (an unresolvable one is dropped) while later ones are
 /// taken as written.
-fn git_ceiling_directories(env: &orbit_common::Env) -> Vec<PathBuf> {
+fn git_ceiling_directories(env: &orbit_common::EnvSnapshot) -> Vec<PathBuf> {
     let Some(raw) = env.var("GIT_CEILING_DIRECTORIES") else {
         return Vec::new();
     };
@@ -619,7 +619,10 @@ fn git_ceiling_directories(env: &orbit_common::Env) -> Vec<PathBuf> {
 
 /// Read Git's overridden view for this discovery only. The returned paths
 /// must still pass the independent ownership check before selecting a checkout.
-fn overridden_git_checkout(env: &orbit_common::Env, cwd: &Path) -> Option<(PathBuf, PathBuf)> {
+fn overridden_git_checkout(
+    env: &orbit_common::EnvSnapshot,
+    cwd: &Path,
+) -> Option<(PathBuf, PathBuf)> {
     let mut command = git_command(
         env,
         cwd,
@@ -653,7 +656,7 @@ fn overridden_git_checkout(env: &orbit_common::Env, cwd: &Path) -> Option<(PathB
 
 /// The checkout `path` sits in; a git failure, timeout (logged) or malformed
 /// answer is inconclusive and stays retryable.
-fn git_checkout_root(env: &orbit_common::Env, path: &Path) -> CheckoutProbe<PathBuf> {
+fn git_checkout_root(env: &orbit_common::EnvSnapshot, path: &Path) -> CheckoutProbe<PathBuf> {
     let output = match run_git(env, path, &["rev-parse", "--show-toplevel"]) {
         Ok(output) => output,
         Err(error) => {
@@ -681,7 +684,10 @@ fn git_checkout_root(env: &orbit_common::Env, path: &Path) -> CheckoutProbe<Path
 
 /// Canonical common Git directory for `path`; any git failure or timeout
 /// (logged for timeouts) is inconclusive and stays retryable.
-fn canonical_git_common_dir(env: &orbit_common::Env, path: &Path) -> CheckoutProbe<PathBuf> {
+fn canonical_git_common_dir(
+    env: &orbit_common::EnvSnapshot,
+    path: &Path,
+) -> CheckoutProbe<PathBuf> {
     match git_common_dir(env, path) {
         Ok(common) => CheckoutProbe::Definite(common.canonicalize().unwrap_or(common)),
         Err(error) => {
@@ -693,7 +699,7 @@ fn canonical_git_common_dir(env: &orbit_common::Env, path: &Path) -> CheckoutPro
     }
 }
 
-fn read_activity_fs_profile_from_env(env: &orbit_common::Env) -> Option<String> {
+fn read_activity_fs_profile_from_env(env: &orbit_common::EnvSnapshot) -> Option<String> {
     let value = env
         .orbit_activity_fs_profile()
         .and_then(std::ffi::OsStr::to_str)?;

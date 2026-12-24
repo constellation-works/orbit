@@ -34,7 +34,7 @@ fn missing_commit_and_slot_ownership_are_permanent() {
     let missing = "0123456789abcdef0123456789abcdef01234567";
     assert_permanent(
         SourceInspection::from_input(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &json!({"inspection_revision": missing, "source_revision": missing}),
             Some(&repo),
             Some("reviewer"),
@@ -45,7 +45,7 @@ fn missing_commit_and_slot_ownership_are_permanent() {
     let blob = git(&repo, &["rev-parse", "HEAD:README"]);
     assert_permanent(
         SourceInspection::from_input(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &json!({"inspection_revision": blob}),
             Some(&repo),
             Some("reviewer"),
@@ -54,7 +54,7 @@ fn missing_commit_and_slot_ownership_are_permanent() {
     );
 
     let held = SourceInspection::from_input(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &json!({"inspection_revision": revision, "source_revision": revision}),
         Some(&repo),
         Some("reviewer"),
@@ -67,7 +67,7 @@ fn missing_commit_and_slot_ownership_are_permanent() {
     fs::write(slot.join("owner"), "not-orbit\n").expect("poison owner");
     assert_permanent(
         SourceInspection::from_input(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &json!({"inspection_revision": revision, "source_revision": revision}),
             Some(&repo),
             Some("reviewer"),
@@ -79,7 +79,7 @@ fn missing_commit_and_slot_ownership_are_permanent() {
     fs::create_dir_all(slot.join("checkout")).expect("unowned checkout");
     assert_permanent(
         SourceInspection::from_input(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &json!({"inspection_revision": revision, "source_revision": revision}),
             Some(&repo),
             Some("reviewer"),
@@ -103,7 +103,7 @@ fn slot_exhaustion_and_git_io_stay_retryable() {
     // repository"), while the retryable variant is what this case guards.
     assert_retryable(
         SourceInspection::from_input(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &json!({"inspection_revision": missing}),
             Some(&bare),
             Some("reviewer"),
@@ -116,7 +116,7 @@ fn slot_exhaustion_and_git_io_stay_retryable() {
     fs::write(repo.join(".orbit"), "not a directory").expect("block the pool");
     assert_retryable(
         SourceInspection::from_input(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &json!({"inspection_revision": revision, "source_revision": revision}),
             Some(&repo),
             Some("reviewer"),
@@ -134,7 +134,7 @@ fn slot_exhaustion_and_git_io_stay_retryable() {
     let mut exhausted = None;
     for _ in 0..64 {
         match SourceInspection::from_input(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &input,
             Some(&pooled),
             Some("reviewer"),
@@ -168,7 +168,7 @@ fn stalled_full_ancestry_copy_leaves_a_reusable_slot() {
 
         set_fetch_delay(stub_dir, 600);
         let error = SourceInspection::create(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &repo,
             &revision,
             Duration::from_millis(500),
@@ -195,7 +195,7 @@ fn stalled_full_ancestry_copy_leaves_a_reusable_slot() {
 
         set_fetch_delay(stub_dir, 0);
         let inspection = SourceInspection::from_input(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &input,
             Some(&repo),
             Some("reviewer"),
@@ -203,7 +203,7 @@ fn stalled_full_ancestry_copy_leaves_a_reusable_slot() {
         .expect("the next lease reuses the slot")
         .expect("inspection checkout");
         inspection
-            .verify(&orbit_common::Env::capture())
+            .verify(&orbit_common::EnvSnapshot::capture())
             .expect("the reused slot verifies");
         return;
     }
@@ -337,7 +337,7 @@ fn inspection_git_ignores_parent_locale_and_config() {
         let blob = std::env::var("ORBIT_TEST_INSPECTION_POLICY_BLOB").unwrap();
         assert_permanent(
             SourceInspection::from_input(
-                &orbit_common::Env::capture(),
+                &orbit_common::EnvSnapshot::capture(),
                 &json!({"inspection_revision": blob}),
                 Some(repo),
                 Some("reviewer"),
@@ -345,14 +345,16 @@ fn inspection_git_ignores_parent_locale_and_config() {
             "does not name a commit",
         );
         let inspection = SourceInspection::from_input(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &json!({"inspection_revision": revision}),
             Some(repo),
             Some("reviewer"),
         )
         .unwrap()
         .unwrap();
-        inspection.verify(&orbit_common::Env::capture()).unwrap();
+        inspection
+            .verify(&orbit_common::EnvSnapshot::capture())
+            .unwrap();
         return;
     }
     let temp = tempdir().unwrap();

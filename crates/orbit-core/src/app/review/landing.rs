@@ -118,7 +118,7 @@ fn certificate_for_head(
 }
 
 fn classify(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     request: &ReviewLandingRequest,
     certificate: &ReviewCertificate,
     landed_commit: &str,

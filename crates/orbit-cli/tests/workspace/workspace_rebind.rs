@@ -699,7 +699,7 @@ fn rebind_preserves_worktree_listing_timeout_error_class() {
 /// the decision is pending.
 fn refusal_message(global: &Path) -> String {
     let selected = RegisteredRuntimeFactory::resolve_workspace_selector(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         global,
         WORKSPACE,
     )
@@ -738,7 +738,7 @@ fn expect_refused(result: Result<Run, OrbitError>, label: &str) -> String {
 
 fn open_normally(global: &Path) {
     let selected = RegisteredRuntimeFactory::resolve_workspace_selector(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         global,
         WORKSPACE,
     )

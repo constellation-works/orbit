@@ -63,7 +63,7 @@ impl Judgement {
     /// refused even on an otherwise unchanged target.
     pub(in crate::app::review::gate) fn unrestored_mutation(
         &self,
-        env: &orbit_common::Env,
+        env: &orbit_common::EnvSnapshot,
         workspace_path: &std::path::Path,
         reviewed: &str,
         final_candidate: &str,

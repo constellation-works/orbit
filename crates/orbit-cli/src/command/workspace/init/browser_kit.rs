@@ -2,7 +2,7 @@
 //! UI. The kit is installed only on `--install-browser-kit` or a `y` typed at
 //! a terminal; anything else leaves a hint and installs nothing.
 
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_core::app::host::browser_kit::{self, InstallOptions};
 use orbit_core::app::host::{KitInspection, KitLayout};
 use serde_json::{Value, json};
@@ -38,7 +38,7 @@ impl BrowserKitOutcome {
 pub(super) fn offer_browser_kit(
     root: &Path,
     install_requested: bool,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> BrowserKitOutcome {
     let Some(marker) = browser_kit::web_ui_marker(root) else {
         return BrowserKitOutcome::NoWebUi;

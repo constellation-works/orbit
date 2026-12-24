@@ -2,7 +2,7 @@
 //! operator dashboard enforces, the tickets that enrol a browser, and "Add a
 //! browser", which mints one from an enrolled browser.
 
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use reqwest::blocking::{Client, Response};
 use serde_json::json;
 use std::fs;
@@ -35,8 +35,8 @@ exit "$(cat "$(dirname "$0")/status")"
 "#;
 
 /// The fixture server's home is the fixture root, so its press key is there.
-fn host_env(fixture: &Fixture) -> Env {
-    Env::from_vars([("HOME", fixture.path(""))])
+fn host_env(fixture: &Fixture) -> EnvSnapshot {
+    EnvSnapshot::from_vars([("HOME", fixture.path(""))])
 }
 
 /// What `orbit web open --no-open` returns, cut down to the ticket.

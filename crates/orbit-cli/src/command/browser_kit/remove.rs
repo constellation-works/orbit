@@ -1,5 +1,5 @@
 use clap::Args;
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_core::app::host::KitLayout;
 use orbit_core::app::host::browser_kit;
 use serde_json::json;
@@ -14,7 +14,7 @@ pub struct BrowserKitRemoveArgs {
 }
 
 impl BrowserKitRemoveArgs {
-    pub(super) fn execute(self, layout: &KitLayout, env: &Env) -> CommandOut {
+    pub(super) fn execute(self, layout: &KitLayout, env: &EnvSnapshot) -> CommandOut {
         require_confirmation(self.confirm, "removing the browser kit")?;
         let removed = browser_kit::remove(layout, env)?;
         let root = layout.root().display().to_string();

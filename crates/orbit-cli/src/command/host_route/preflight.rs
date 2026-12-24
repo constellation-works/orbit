@@ -1,5 +1,5 @@
 use orbit_cmd::hosts::{self, HostWorkspaceRoute, TaskIdRoute};
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_common::OrbitError;
 use orbit_common::governance::authorization::{CallerCapabilities, CallerEnvelope};
 use orbit_common::governance::decision::DecisionVerb;
@@ -42,7 +42,7 @@ enum AggregateRender {
 /// belongs to another host there.
 pub(crate) fn preflight(
     cli: &mut Cli,
-    env: &Env,
+    env: &EnvSnapshot,
     resolved: &Resolved,
     command_changed: &mut bool,
     forward_warning: &mut ForwardWarning,
@@ -192,7 +192,11 @@ pub(crate) fn preflight(
 /// owner through the federated client. Anything else runs locally, as
 /// before. (`--host` is a notice flag of its own — the machines a
 /// maintenance notice concerns — so the selector is the owner address.)
-fn notice_preflight(cli: &mut Cli, global_root: &Path, env: &Env) -> Result<Preflight, OrbitError> {
+fn notice_preflight(
+    cli: &mut Cli,
+    global_root: &Path,
+    env: &EnvSnapshot,
+) -> Result<Preflight, OrbitError> {
     if let Some(selector) = workspace_value(cli)? {
         if let Some(holder) = hosts::selector_remote_host(global_root, &selector)? {
             return deliver(cli, global_root, &holder, Some(selector), env);
@@ -240,7 +244,7 @@ fn attention_preflight(
     cli: &Cli,
     attention: &crate::command::attention::AttentionCommand,
     global_root: &Path,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<Preflight, OrbitError> {
     // A wait is always a local read bounded by its session grant.
     if attention.wait.is_some()
@@ -299,7 +303,7 @@ fn attention_preflight(
 
 /// Whether this invocation names no workspace at all: no selector, no
 /// explicit root, and no initialized workspace discoverable from the cwd.
-fn workspace_less(cli: &Cli, env: &Env) -> Result<bool, OrbitError> {
+fn workspace_less(cli: &Cli, env: &EnvSnapshot) -> Result<bool, OrbitError> {
     if workspace_value(cli)?.is_some() || explicit_root(cli, env) {
         return Ok(false);
     }
@@ -332,7 +336,7 @@ fn decision_raise_preflight(
     cli: &mut Cli,
     global_root: &Path,
     resolved: &Resolved,
-    env: &Env,
+    env: &EnvSnapshot,
     command_changed: &mut bool,
     forward_warning: &mut ForwardWarning,
 ) -> Result<Preflight, OrbitError> {
@@ -507,7 +511,7 @@ fn deliver_notice_aggregate(
     name: &str,
     input: Value,
     render: AggregateRender,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<Preflight, OrbitError> {
     if matches!(
         inspect_machine_identity(global_root)?,
@@ -532,7 +536,11 @@ fn deliver_notice_aggregate(
 
 /// A non-id tool call (`orbit tool run`, or a plugin verb) whose selector
 /// names a registered remote host goes there too, as the raw token does.
-fn deliver_by_selector(cli: &Cli, global_root: &Path, env: &Env) -> Result<Preflight, OrbitError> {
+fn deliver_by_selector(
+    cli: &Cli,
+    global_root: &Path,
+    env: &EnvSnapshot,
+) -> Result<Preflight, OrbitError> {
     let Some(args) = tool_call(&cli.command) else {
         return Ok(Preflight::Local);
     };
@@ -615,7 +623,7 @@ fn requested_host(command: &Commands) -> Option<String> {
         .map(ToOwned::to_owned)
 }
 
-fn explicit_root(cli: &Cli, env: &Env) -> bool {
+fn explicit_root(cli: &Cli, env: &EnvSnapshot) -> bool {
     cli.root.is_some()
         || env
             .orbit_root()

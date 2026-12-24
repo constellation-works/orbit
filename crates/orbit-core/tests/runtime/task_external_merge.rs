@@ -891,7 +891,7 @@ fn serve_open_delivery(
     let env = orbit_common::test_env::scoped([("PATH", Some(path.to_str().unwrap()))]);
     fx.runtime = orbit_core::test_support::with_runtime_env(
         fx.runtime.clone(),
-        orbit_common::Env::capture(),
+        orbit_common::EnvSnapshot::capture(),
     );
     let jobs = fx.runtime.base().global_root().join("resources/jobs");
     std::fs::create_dir_all(&jobs).unwrap();
@@ -1691,7 +1691,7 @@ fn setup_merged_pr_publication(
     ]);
     fx.runtime = orbit_core::test_support::with_runtime_env(
         fx.runtime.clone(),
-        orbit_common::Env::capture(),
+        orbit_common::EnvSnapshot::capture(),
     );
 
     let host = EngineHost::new(&fx.runtime);

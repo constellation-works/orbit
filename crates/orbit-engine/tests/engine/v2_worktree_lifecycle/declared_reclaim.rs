@@ -448,7 +448,7 @@ fn host_validation_output_is_reclaimed_only_for_terminal_inactive_attributed_che
                         let commit = commit_file(&author, "host-build.sh", script);
                         detach(&author);
                         let candidate = orbit_engine::review_gate::revision(
-                            &orbit_common::Env::capture(),
+                            &orbit_common::EnvSnapshot::capture(),
                             &fixture.repo,
                             &commit,
                         )
@@ -495,7 +495,7 @@ fn host_validation_output_is_reclaimed_only_for_terminal_inactive_attributed_che
                         attach(&checkout, BASE);
                         let source = checkout.canonicalize().unwrap();
                         let lease = orbit_engine::review_gate::lease_scratch_host_target(
-                            &orbit_common::Env::capture(),
+                            &orbit_common::EnvSnapshot::capture(),
                             &checkout,
                             orbit_engine::review_gate::ScratchHostTarget::Recovery,
                         )
@@ -813,7 +813,7 @@ fn a_reclaimed_candidate_resumes_rebuilds_with_a_fake_agent_and_completes() {
         || {
             let preserved = PreservedCandidate::new("feature.txt", "feature\n");
             let paths = orbit_engine::run_worktree_paths(
-                &orbit_common::Env::capture(),
+                &orbit_common::EnvSnapshot::capture(),
                 &preserved.fixture.repo,
                 &preserved.host.runs.lock().unwrap()[0],
             )

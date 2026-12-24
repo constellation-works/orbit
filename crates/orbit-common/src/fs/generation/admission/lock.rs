@@ -49,7 +49,7 @@ pub(in crate::fs::generation) enum Admission {
 /// The configured wait for a breaking upgrade, and for an updater waiting
 /// on short-lived participants (see [`crate::fs::generation::QUIESCE_TIMEOUT_ENV`]), at most
 /// [`MAX_QUIESCE_TIMEOUT`].
-pub fn quiesce_bound(env: &crate::Env) -> Duration {
+pub fn quiesce_bound(env: &crate::EnvSnapshot) -> Duration {
     env.orbit_upgrade_quiesce_secs()
         .and_then(std::ffi::OsStr::to_str)
         .and_then(|value| value.trim().parse::<u64>().ok())

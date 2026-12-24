@@ -140,7 +140,7 @@ fn friction_projection_follows_commit_and_silences_replays_and_rollbacks() {
     // SAFETY: this exact test runs alone in its re-executed child, before
     // installing the subscriber and starting its background writer.
     unsafe { std::env::set_var("RUST_LOG", "warn") };
-    logging::init_default_subscriber(&orbit_common::Env::capture(), "warn");
+    logging::init_default_subscriber(&orbit_common::EnvSnapshot::capture(), "warn");
     let root = TempDir::new().unwrap();
     let owner = Coordinated::open(root.path());
     owner.create_task_in("reporting", &["src/a.rs"]);
@@ -333,7 +333,7 @@ fn friction_projection_follows_commit_and_silences_replays_and_rollbacks() {
 
     logging::shutdown_jsonl_writer();
     let log = std::fs::read_to_string(
-        logging::global_jsonl_log_path(&orbit_common::Env::capture()).unwrap(),
+        logging::global_jsonl_log_path(&orbit_common::EnvSnapshot::capture()).unwrap(),
     )
     .unwrap();
     let events = log
@@ -386,7 +386,7 @@ fn pre_migration_friction_dedupe_rows_remain_readable_and_coexist_with_typed_key
 
     // SAFETY: isolated child process before subscriber initialization.
     unsafe { std::env::set_var("RUST_LOG", "warn") };
-    logging::init_default_subscriber(&orbit_common::Env::capture(), "warn");
+    logging::init_default_subscriber(&orbit_common::EnvSnapshot::capture(), "warn");
 
     let root = TempDir::new().unwrap();
     let db_path = root.path().join("state.sqlite");
@@ -702,7 +702,7 @@ fn pre_migration_friction_dedupe_rows_remain_readable_and_coexist_with_typed_key
 
     logging::shutdown_jsonl_writer();
     let log = std::fs::read_to_string(
-        logging::global_jsonl_log_path(&orbit_common::Env::capture()).unwrap(),
+        logging::global_jsonl_log_path(&orbit_common::EnvSnapshot::capture()).unwrap(),
     )
     .unwrap();
     let events = log

@@ -158,7 +158,7 @@ fn workspace_cannot_supply_bindings_or_shadow_bound_roles() {
     let roots = ConfigRoots::new(global.path(), workspace.path());
     let load = |raw: &str| {
         std::fs::write(workspace.path().join("config.toml"), raw).expect("write workspace config");
-        ResolvedConfig::load(&orbit_common::Env::capture(), &roots)
+        ResolvedConfig::load(&orbit_common::EnvSnapshot::capture(), &roots)
     };
     assert!(load("[run_bindings.governor]").is_err());
     assert!(load("[plugins.policy.roles.governor]\nmay=['all']").is_err());

@@ -56,7 +56,7 @@ fn registered_checkout_denies_live_orbit_versioned_stores() {
             .expect("resolve worktree sandbox")
             .expect("sandbox");
         let sbpl = orbit_exec::compile_macos_sandbox_profile(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &resolved.fs_profile,
             "claude",
         )
@@ -149,7 +149,7 @@ fn assert_reads_denied_in_both_checkouts(profile: &str, run_dir: &str, test: &st
     use orbit_types::workflow::ExecutorSandboxKind;
     use std::process::Stdio;
 
-    let env = orbit_common::Env::capture();
+    let env = orbit_common::EnvSnapshot::capture();
     let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir())
         .expect("create tempdir");
     let global = root.path().join("home/.orbit");
@@ -301,7 +301,7 @@ fn assert_registered_host_stores_denied(
     #[cfg(target_os = "macos")]
     {
         let sbpl = orbit_exec::compile_macos_sandbox_profile(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &resolved.fs_profile,
             provider,
         )
@@ -386,7 +386,7 @@ fn assert_no_orbit_store_is_writable(
     #[cfg(target_os = "macos")]
     {
         let sbpl = orbit_exec::compile_macos_sandbox_profile(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &resolved.fs_profile,
             provider,
         )
@@ -470,7 +470,7 @@ fn assert_registered_checkout_boundaries_unchanged(
     #[cfg(target_os = "macos")]
     {
         let sbpl = orbit_exec::compile_macos_sandbox_profile(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &resolved.fs_profile,
             "claude",
         )
@@ -704,7 +704,7 @@ fn macos_writer_from_a_managed_worktree_keeps_its_policy_inside_the_worktree() {
                 .expect("resolve writer sandbox")
                 .expect("macOS sandbox");
             let sbpl = orbit_exec::compile_macos_sandbox_profile(
-                &orbit_common::Env::capture(),
+                &orbit_common::EnvSnapshot::capture(),
                 &sandbox.fs_profile,
                 provider,
             )
@@ -732,7 +732,7 @@ fn macos_writer_from_a_managed_worktree_keeps_its_policy_inside_the_worktree() {
                 );
             }
             if orbit_exec::macos_sandbox_test_guard(
-                &orbit_common::Env::capture(),
+                &orbit_common::EnvSnapshot::capture(),
                 "macos_writer_from_a_managed_worktree_keeps_its_policy_inside_the_worktree",
             ) {
                 for path in writable {
@@ -753,7 +753,7 @@ fn macos_writer_from_a_managed_worktree_keeps_its_policy_inside_the_worktree() {
 #[test]
 fn macos_resolved_profile_applies_an_operators_subtree_globs_whole() {
     let test = "macos_resolved_profile_applies_an_operators_subtree_globs_whole";
-    if !orbit_exec::macos_sandbox_test_guard(&orbit_common::Env::capture(), test) {
+    if !orbit_exec::macos_sandbox_test_guard(&orbit_common::EnvSnapshot::capture(), test) {
         return;
     }
     let (root, runtime, repo_root) = runtime_with_workspace_layout();
@@ -794,7 +794,7 @@ fn macos_resolved_profile_applies_an_operators_subtree_globs_whole() {
             .expect("resolve writer sandbox")
             .expect("macOS sandbox");
         let profile = orbit_exec::compile_macos_scoped_sandbox_profile(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &sandbox.fs_profile,
             provider,
             sandbox.workspace_write_scope.as_ref(),
@@ -1414,8 +1414,8 @@ fn a_started_agents_state_folder_must_be_nameable_by_rules() {
         orbit_core::composition::from_roots(&global, &repo.join(".orbit")).expect("build runtime");
 
     let resolve = |provider: &str, kind, home: &Path, settings: &[(&str, &Path)]| {
-        // The runtime resolves state folders from the Env it is built with.
-        let env = orbit_common::Env::from_vars(
+        // The runtime resolves state folders from the EnvSnapshot it is built with.
+        let env = orbit_common::EnvSnapshot::from_vars(
             std::iter::once(("HOME", home.as_os_str())).chain(
                 settings
                     .iter()
@@ -1610,7 +1610,7 @@ spec:
 "#,
     )
     .expect("write workspace policy");
-    let env = orbit_common::Env::from_vars(
+    let env = orbit_common::EnvSnapshot::from_vars(
         std::env::vars_os()
             .filter(|(name, _)| name != "HOME")
             .chain([("HOME".into(), home.clone().into_os_string())]),

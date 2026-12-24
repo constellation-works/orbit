@@ -126,7 +126,7 @@ pub(crate) fn refuse_pending_checkout_rebind(
 /// replay from it, and runtime construction refuses while it exists. Task
 /// bundles and logical catalog/partition records are never rewritten.
 pub fn rebind_checkout_directory(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     global_root: &Path,
     selector: &str,
     target: &Path,
@@ -299,7 +299,7 @@ pub fn rebind_checkout_directory(
 }
 
 fn validate_target_git(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     target: &Path,
     remote: Option<&str>,
 ) -> Result<(), OrbitError> {
@@ -331,7 +331,7 @@ fn validate_target_git(
 }
 
 fn reject_managed_worktrees(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     target: &Path,
     old: &WorkspaceCheckout,
 ) -> Result<(), OrbitError> {

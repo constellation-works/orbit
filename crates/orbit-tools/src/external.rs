@@ -96,7 +96,7 @@ fn external_tool_description(base: &str) -> String {
     }
 }
 
-fn external_tool_timeout_ms(env: &orbit_common::Env) -> Result<u64, OrbitError> {
+fn external_tool_timeout_ms(env: &orbit_common::EnvSnapshot) -> Result<u64, OrbitError> {
     let Some(raw) = env
         .orbit_external_tool_timeout_ms()
         .and_then(std::ffi::OsStr::to_str)

@@ -18,7 +18,7 @@ fn a_workspace_machine_table_is_refused_at_load_naming_the_file() {
     );
 
     let error = ResolvedConfig::load(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &ConfigRoots::new(global.path(), workspace.path()),
     )
     .expect_err("a checkout must not be able to re-identify its machine")

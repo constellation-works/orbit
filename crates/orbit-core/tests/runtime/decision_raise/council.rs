@@ -214,7 +214,7 @@ impl Council {
         ];
         with_env(&vars, || {
             let (tool, input) = orbit_types::tool::tool_family_call(tool, input);
-            let env = orbit_common::Env::capture();
+            let env = orbit_common::EnvSnapshot::capture();
             let rt =
                 orbit_core::test_support::with_runtime_env(self.fx.runtime.clone(), env.clone());
             dispatch::execute_tool_command_dispatch_with_session_context_and_env(
@@ -248,7 +248,7 @@ impl Council {
         let broker = with_env(&host, || {
             let rt = orbit_core::test_support::with_runtime_env(
                 self.fx.runtime.clone(),
-                orbit_common::Env::capture(),
+                orbit_common::EnvSnapshot::capture(),
             );
             member_broker(&rt, run, seat)
         });
@@ -935,7 +935,7 @@ fn a_raiser_on_one_effort_of_a_crew_sits_out_for_the_family() {
     with_env(&vars, || {
         let rt = orbit_core::test_support::with_runtime_env(
             council.fx.runtime.clone(),
-            orbit_common::Env::capture(),
+            orbit_common::EnvSnapshot::capture(),
         );
         orbit_core::adapter::tool_execution::run_tool(
             &rt,
@@ -2144,7 +2144,7 @@ fn doctor_checks_each_council_member_for_inspection() {
         probe
             .run(
                 &council.fx.runtime,
-                &orbit_common::Env::capture(),
+                &orbit_common::EnvSnapshot::capture(),
                 false,
                 &crate::attention_host_health::NoHost,
             )

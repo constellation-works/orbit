@@ -811,8 +811,9 @@ fn pr_lookup_retry_classification_preserves_refusals_and_nonmatching_tokens(sand
         "Head sha can't be blank",
     ] {
         fx.script_pr_views(&[message]);
-        let error = run_private_vcs_operation(&orbit_common::Env::capture(), "pr.status", &input)
-            .unwrap_err();
+        let error =
+            run_private_vcs_operation(&orbit_common::EnvSnapshot::capture(), "pr.status", &input)
+                .unwrap_err();
         let failure = error.private_vcs_failure().unwrap();
         let expected = if message.starts_with("HTTP 401") || message == "bad credentials" {
             PrivateVcsFailureClass::Credential
@@ -826,19 +827,21 @@ fn pr_lookup_retry_classification_preserves_refusals_and_nonmatching_tokens(sand
     }
     fx.script_pr_views(&["HTTP 499: Bad credentials"]);
     let error =
-        run_private_vcs_operation(&orbit_common::Env::capture(), "pr.status", &input).unwrap_err();
+        run_private_vcs_operation(&orbit_common::EnvSnapshot::capture(), "pr.status", &input)
+            .unwrap_err();
     let failure = error.private_vcs_failure().unwrap();
     assert_eq!(failure.class, PrivateVcsFailureClass::Transient);
     assert_eq!(fx.pr_view_reads(), 3);
     fx.script_pr_views(&["invalid_json"]);
     let error =
-        run_private_vcs_operation(&orbit_common::Env::capture(), "pr.status", &input).unwrap_err();
+        run_private_vcs_operation(&orbit_common::EnvSnapshot::capture(), "pr.status", &input)
+            .unwrap_err();
     assert!(matches!(&error, OrbitError::Execution(_)));
     assert!(error.private_vcs_failure().is_none());
     assert_eq!(fx.pr_view_reads(), 1, "an Orbit refusal is never retried");
     fx.script_merges(&["http_499"]);
     let error = run_private_vcs_operation(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         "pr.merge",
         &json!({
             "pr": "42",
@@ -853,7 +856,7 @@ fn pr_lookup_retry_classification_preserves_refusals_and_nonmatching_tokens(sand
     assert_eq!(fx.merge_requests().len(), 1, "merge is not retried");
     fx.script_pr_close_failure("HTTP 499: 499 (https://api.github.com/graphql)");
     let error = run_private_vcs_operation(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         "pr.close",
         &json!({
             "pr": "42",
@@ -1056,16 +1059,25 @@ fn passing_checks_merge_the_reviewed_candidate_and_record_its_delivery(sandbox: 
     assert!(landing.managed_merge);
     assert_eq!(landing.landed_commit.as_deref(), Some(landed.as_str()));
     // The recorded landing is what Core checks coverage against: the reviewed tree, squashed onto the reviewed base.
-    review_gate::fetch_landed_commit(&orbit_common::Env::capture(), &fx.repo, &landed).unwrap();
+    review_gate::fetch_landed_commit(&orbit_common::EnvSnapshot::capture(), &fx.repo, &landed)
+        .unwrap();
     let landed_revision =
-        review_gate::revision(&orbit_common::Env::capture(), &fx.repo, &landed).unwrap();
-    let candidate_revision =
-        review_gate::revision(&orbit_common::Env::capture(), &fx.repo, &fx.candidate).unwrap();
-    let base_revision =
-        review_gate::revision(&orbit_common::Env::capture(), &fx.repo, &fx.base_sha).unwrap();
+        review_gate::revision(&orbit_common::EnvSnapshot::capture(), &fx.repo, &landed).unwrap();
+    let candidate_revision = review_gate::revision(
+        &orbit_common::EnvSnapshot::capture(),
+        &fx.repo,
+        &fx.candidate,
+    )
+    .unwrap();
+    let base_revision = review_gate::revision(
+        &orbit_common::EnvSnapshot::capture(),
+        &fx.repo,
+        &fx.base_sha,
+    )
+    .unwrap();
     assert_eq!(landed_revision.tree, candidate_revision.tree);
     let facts = review_gate::landed_candidate_facts(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &fx.repo,
         &landed_revision,
         &fx.candidate,
@@ -1507,7 +1519,7 @@ fn active_linear_history_blocks_merge_only_repositories(sandbox: &Path) {
     fx.write_forge("merge-only", "");
     fx.write_forge("required-rules", r#"[{"type":"required_linear_history"}]"#);
     let capabilities = orbit_engine::run_private_vcs_operation(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         "pr.merge_capabilities",
         &json!({"workspace_path":fx.repo,"pr":"https://github.com/orbit/test/pull/42"}),
     )
@@ -1523,7 +1535,7 @@ fn active_linear_history_blocks_merge_only_repositories(sandbox: &Path) {
 
 fn private_vcs_reads_reject_unsafe_selectors_and_incomplete_answers(sandbox: &Path) {
     let (fx, _host) = fx_host(sandbox);
-    let env = orbit_common::Env::capture();
+    let env = orbit_common::EnvSnapshot::capture();
     let run =
         |operation, input: Value| orbit_engine::run_private_vcs_operation(&env, operation, &input);
     for operation in [
@@ -3277,7 +3289,7 @@ fn validation_from_a_minimal_launcher_path_uses_the_login_shell_toolchain(sandbo
     let (fx, host) = fx_host(sandbox);
     let (launcher, shell, tools) = login_shell_toolchain(sandbox);
     host.resolve_validation_env(ValidationEnvironment::resolve(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         launcher,
         &ValidationEnvPolicy::default(),
         &LoginShell::new(shell, Duration::from_secs(10)),
@@ -6272,8 +6284,11 @@ fn remote_base_transport_retries_preserve_access_refusals(sandbox: &Path) {
             assert_eq!(ClaimFailureClass::of_step_failure(None, Some(&error)), None);
             assert!(host.handoffs().is_empty());
         } else {
-            let fetched =
-                orbit_engine::fetch_remote_base(&orbit_common::Env::capture(), &fx.repo, BASE);
+            let fetched = orbit_engine::fetch_remote_base(
+                &orbit_common::EnvSnapshot::capture(),
+                &fx.repo,
+                BASE,
+            );
             if recovery {
                 fetched.unwrap();
             } else {

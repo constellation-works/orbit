@@ -805,7 +805,7 @@ fn completion_with_inconclusive_check_evidence_can_be_resumed() {
         let outcome = orbit_core::app::run::execute_pipeline_run_worker(
             &orbit_core::test_support::with_runtime_env(
                 fx.runtime.clone(),
-                orbit_common::Env::capture(),
+                orbit_common::EnvSnapshot::capture(),
             ),
             &resumed.run_id,
         );

@@ -1,7 +1,7 @@
 //! Reading the participants of every admission authority.
 
 use chrono::{DateTime, Utc};
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_common::fs::generation::{
     Access, ObservedParticipant, ParticipantRole, observe_participants, process_generation,
 };
@@ -145,7 +145,7 @@ fn row(found: ObservedParticipant, own_digest: Option<&str>) -> ProcessRow {
 ///
 /// The `orbit ps` process does not join an authority, so it has no record to
 /// list.
-pub fn list(env: &Env, request: ProcessRequest<'_>) -> ProcessList {
+pub fn list(env: &EnvSnapshot, request: ProcessRequest<'_>) -> ProcessList {
     let own_digest = process_generation(env).ok();
     let mut reasons = Vec::new();
     if let Some(why) = request.workspace_unresolved {

@@ -87,7 +87,7 @@ fn cancellation_retains_claim_and_reservation_until_provider_teardown_is_confirm
             })
             .unwrap();
         let database = orbit_config::resolved_audit_db_path(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &orbit_config::ConfigRoots::new(
                 pair.follower.base().global_root(),
                 pair.follower_repo.join(".orbit"),

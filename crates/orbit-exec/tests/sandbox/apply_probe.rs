@@ -57,7 +57,7 @@ fn refused_apply_prints_a_named_skip_and_required_coverage_fails() {
 #[ignore = "child fixture with an injected Seatbelt apply refusal"]
 fn refused_apply_fixture() {
     if !SandboxExecApplyProbe::ApplyRefused(FAILURE.to_string())
-        .test_guard(&orbit_common::Env::capture(), CHILD)
+        .test_guard(&orbit_common::EnvSnapshot::capture(), CHILD)
     {
         return;
     }

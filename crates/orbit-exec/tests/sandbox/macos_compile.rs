@@ -33,7 +33,8 @@ fn unreadable_glob_subtree_does_not_abort_profile_and_sibling_match_stays_pinned
         read: Vec::new(),
         modify: vec![workspace_text.clone(), format!("!{workspace_text}/**/.env")],
     };
-    let result = compile_macos_sandbox_profile(&orbit_common::Env::capture(), &rules, "codex");
+    let result =
+        compile_macos_sandbox_profile(&orbit_common::EnvSnapshot::capture(), &rules, "codex");
 
     // Restore access before asserting so TempDir can remove the fixture even
     // when compilation fails.
@@ -68,7 +69,7 @@ fn os_compilers_keep_workspace_grants_at_their_policy_paths() {
     fs::create_dir_all(&docs).expect("workspace docs");
     fs::create_dir(&runtime).expect("host store");
     fs::write(docs.join("guide.md"), "fixture").expect("ordinary source file");
-    let env = orbit_common::Env::from_vars([("HOME", root.as_os_str())]);
+    let env = orbit_common::EnvSnapshot::from_vars([("HOME", root.as_os_str())]);
     let command = LinuxBwrapCommand {
         program: "/bin/true",
         args: &[],
@@ -172,7 +173,7 @@ fn macos_compiler_refuses_a_relative_rule() {
         .canonicalize()
         .expect("canonical fixture root");
     let ws = workspace.display();
-    let env = orbit_common::Env::from_vars([("HOME", workspace.as_os_str())]);
+    let env = orbit_common::EnvSnapshot::from_vars([("HOME", workspace.as_os_str())]);
     let cases = [
         (
             vec![format!("{ws}/**"), "!secrets/**".to_string()],
@@ -228,7 +229,7 @@ fn linux_cache_mount_requires_an_allowed_directory() {
     let workspace = root.join("workspace");
     fs::create_dir(&workspace).expect("workspace directory");
     let cache = workspace.join("target");
-    let env = orbit_common::Env::from_vars([("HOME", root.as_os_str())]);
+    let env = orbit_common::EnvSnapshot::from_vars([("HOME", root.as_os_str())]);
     let mut profile = ResolvedFsProfile {
         name: "managed workspace".into(),
         read: Vec::new(),
@@ -293,7 +294,7 @@ fn loopback_replays_multiline_socket_mask() {
 fn provider_paths_escape_regex_wildcards() {
     use orbit_exec::compile_macos_sandbox_profile;
     use orbit_types::policy::ResolvedFsProfile;
-    let env = orbit_common::Env::from_vars([("HOME", "/unlikely-orbit-a*b?c")]);
+    let env = orbit_common::EnvSnapshot::from_vars([("HOME", "/unlikely-orbit-a*b?c")]);
     let profile = ResolvedFsProfile {
         name: "wildcards".into(),
         read: vec![],
@@ -620,7 +621,7 @@ fn the_default_credential_denies_pin_the_directories_above_them() {
     ] {
         std::fs::create_dir_all(at(dir)).expect("fixture dir");
     }
-    let env = orbit_common::Env::from_vars([
+    let env = orbit_common::EnvSnapshot::from_vars([
         ("HOME", at("home")),
         ("XDG_CONFIG_HOME", at("xdg")),
         ("CARGO_HOME", at("cargo")),

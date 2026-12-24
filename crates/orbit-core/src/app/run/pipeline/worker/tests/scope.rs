@@ -158,7 +158,7 @@ fn admitted_credentials_reach_the_scoped_worker_environment_and_stay_off_argv() 
         ("CLAUDE_CODE_OAUTH_TOKEN", None),
         ("ANTHROPIC_API_KEY", None),
     ]);
-    let env = orbit_common::Env::capture();
+    let env = orbit_common::EnvSnapshot::capture();
     let policy = orbit_config::ResolvedConfig::load(
         &env,
         &orbit_config::ConfigRoots::global_only(root.path()),
@@ -317,7 +317,7 @@ fn script_scope_launcher_scopes_when_the_launch_env_reaches_the_bus() {
     .map(|(name, value)| (name.to_string(), value.to_string()))
     .collect();
     let launcher = script_scope_launcher_with_availability(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         "run-1",
         "step-1",
         &settings(MemoryLimit::Infinity, MemoryLimit::Infinity),
@@ -370,7 +370,7 @@ fn script_scope_probe_reports_a_missing_bus_in_the_launch_env() {
     }
 
     let warn = script_scope_launcher_with_availability(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         "run-1",
         "step-1",
         &settings(MemoryLimit::Infinity, MemoryLimit::Infinity),
@@ -392,7 +392,7 @@ fn script_scope_probe_reports_a_missing_bus_in_the_launch_env() {
         ..settings(MemoryLimit::Infinity, MemoryLimit::Infinity)
     };
     let refusal = script_scope_launcher_with_availability(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         "run-1",
         "step-1",
         &strict_settings,

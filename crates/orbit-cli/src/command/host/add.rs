@@ -20,7 +20,7 @@ pub struct HostAddArgs {
 }
 
 pub(super) fn execute(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     args: HostAddArgs,
     global_root: &Path,
 ) -> CommandOut {

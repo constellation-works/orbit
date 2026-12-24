@@ -715,7 +715,7 @@ fn credential_safe_location_with(raw: &str, redact: fn(&str) -> String) -> Strin
     }
 }
 
-pub(super) fn home_dir_string(env: &crate::Env) -> Option<&str> {
+pub(super) fn home_dir_string(env: &crate::EnvSnapshot) -> Option<&str> {
     env.home()
         .and_then(std::ffi::OsStr::to_str)
         .or_else(|| env.userprofile().and_then(std::ffi::OsStr::to_str))

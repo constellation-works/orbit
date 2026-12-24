@@ -76,7 +76,7 @@ fn intent_to_add_rename_reports_destination_and_source() {
             assert_git_reports_a_rename(repo.path());
 
             assert_eq!(
-                uncommitted_paths(&orbit_common::Env::capture(), repo.path()).unwrap(),
+                uncommitted_paths(&orbit_common::EnvSnapshot::capture(), repo.path()).unwrap(),
                 vec!["a.txt", "b.txt"]
             );
         },
@@ -94,7 +94,7 @@ fn staged_rename_reports_destination_and_source() {
             assert_git_reports_a_rename(repo.path());
 
             assert_eq!(
-                uncommitted_paths(&orbit_common::Env::capture(), repo.path()).unwrap(),
+                uncommitted_paths(&orbit_common::EnvSnapshot::capture(), repo.path()).unwrap(),
                 vec!["a.txt", "c.txt"]
             );
         },

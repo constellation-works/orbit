@@ -1,6 +1,6 @@
 //! Git safety shared by fixtures that publish to disposable bare repositories.
 
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use orbit_engine::{ExecutionSettings, git};
 use orbit_exec::git::Outcome;
 use std::fs;
@@ -29,7 +29,7 @@ impl git::Integrator for LocalIntegration {
         &self,
         request: git::IntegrationRequest<'_>,
     ) -> Result<Outcome<String>, OrbitError> {
-        let settings = ExecutionSettings::resolve(&Env::capture());
+        let settings = ExecutionSettings::resolve(&EnvSnapshot::capture());
         request.execute(settings.delivery_environment())
     }
 }

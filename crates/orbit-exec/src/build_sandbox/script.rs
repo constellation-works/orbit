@@ -178,7 +178,7 @@ pub struct ScriptSandboxRun {
 /// physical paths. A bind at `in/<name>` is not covered by the masks and
 /// denies, which apply at host paths, so such a source is refused instead.
 pub fn script_input_conflict(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     source: &Path,
     cwd: &Path,
     masked: &[PathBuf],
@@ -212,7 +212,7 @@ pub(super) fn valid_input_name(name: &str) -> bool {
 /// Reads the host filesystem to decide which runtime paths exist, and to
 /// find the cwd tree's Git directories.
 pub fn compile_linux_script_argv(
-    host_env: &orbit_common::Env,
+    host_env: &orbit_common::EnvSnapshot,
     spec: &ScriptSandboxSpec<'_>,
     env: &[(String, String)],
     argv: &[String],
@@ -322,7 +322,7 @@ pub fn compile_linux_script_argv(
 /// macOS, so it cannot be masked), as is an input that is not a plain name
 /// over an absolute source or that overlaps protected state.
 pub(super) fn admitted_profile_roots(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     spec: &ScriptSandboxSpec<'_>,
 ) -> Result<Vec<PathBuf>, OrbitError> {
     // An enclosing mask cannot be mounted without hiding the cwd. Reject a
@@ -639,7 +639,7 @@ pub fn script_scratch_path_in_sandbox(scratch: &Path) -> PathBuf {
 /// ([`probe_script_sandbox`], [`probe_script_sandbox_network`]); a profile
 /// that cannot be applied here is an error, never a weaker run.
 pub fn run_script_sandboxed(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     request: ScriptSandboxRequest<'_>,
 ) -> Result<ScriptSandboxRun, OrbitError> {
     let spec = &request.sandbox;

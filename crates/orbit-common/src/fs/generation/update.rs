@@ -67,7 +67,7 @@ impl GenerationUpdate {
     /// Refuse before installation/resource/store writes if a long-lived
     /// process is live or a generation switch is pending. Short-lived
     /// participants are waited for, up to [`quiesce_bound`].
-    pub fn acquire(env: &crate::Env, root: &Path) -> Result<Self, OrbitError> {
+    pub fn acquire(env: &crate::EnvSnapshot, root: &Path) -> Result<Self, OrbitError> {
         let (update, handover) = Self::admit(quiesce_bound(env), root, None, None)?;
         debug_assert!(handover.is_empty(), "no candidate, so nothing hands over");
         Ok(update)
@@ -85,7 +85,7 @@ impl GenerationUpdate {
     /// executable at their next idle boundary, and every other newcomer of
     /// another identity is refused while it stands.
     pub fn acquire_current(
-        env: &crate::Env,
+        env: &crate::EnvSnapshot,
         root: &Path,
         installed: &InstalledGeneration<'_>,
     ) -> Result<CurrentAdmission, OrbitError> {
@@ -123,7 +123,7 @@ impl GenerationUpdate {
     /// with a resume capability the candidate reports is admitted beside,
     /// and named in [`CandidateAdmission::handover`].
     pub fn acquire_for_candidate(
-        env: &crate::Env,
+        env: &crate::EnvSnapshot,
         root: &Path,
         candidate: &HandoverCandidate,
     ) -> Result<CandidateAdmission, OrbitError> {
@@ -172,7 +172,7 @@ impl GenerationUpdate {
     /// generation is pinned again, shared, before admission is released, and
     /// the restored pin is returned in the [`FenceRefusal`].
     pub fn fence_pinned(
-        env: &crate::Env,
+        env: &crate::EnvSnapshot,
         root: &Path,
         pin: GenerationGuard,
     ) -> Result<Self, Box<FenceRefusal>> {

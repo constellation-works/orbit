@@ -1,7 +1,7 @@
 //! [`Opening`]: one workspace while composition assembles it, before it
 //! becomes the [`Core`] a surface holds.
 
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
 use orbit_types::task::{ExecutionLocation, HostOs};
 use orbit_types::tool::{ToolSessionContext, WorkerInvocation};
@@ -59,7 +59,7 @@ impl Opening {
     }
 
     pub fn initialize(
-        env: &Env,
+        env: &EnvSnapshot,
         roots: OrbitRuntimeRoots,
         binding: Option<WorkspaceRuntimeBinding>,
         task_prefix: Option<&str>,
@@ -76,7 +76,7 @@ impl Opening {
     }
 
     pub fn initialize_read_only(
-        env: &Env,
+        env: &EnvSnapshot,
         roots: OrbitRuntimeRoots,
         binding: Option<WorkspaceRuntimeBinding>,
     ) -> Result<Self, OrbitError> {
@@ -93,7 +93,10 @@ impl Opening {
     /// [`Self::initialize_read_only`] for a host read that selected no
     /// checkout. Every runtime path stays at `global_root`, and no workspace
     /// layout is admitted or upgraded there.
-    pub fn initialize_host_read_only(env: &Env, global_root: &Path) -> Result<Self, OrbitError> {
+    pub fn initialize_host_read_only(
+        env: &EnvSnapshot,
+        global_root: &Path,
+    ) -> Result<Self, OrbitError> {
         let roots = OrbitRuntimeRoots {
             global_root: global_root.into(),
             shared_root: global_root.into(),
@@ -113,7 +116,7 @@ impl Opening {
     /// task-registry or host-store migration stays pending, the open is
     /// write-free, and the core carries the warning that names it.
     pub fn initialize_report(
-        env: &Env,
+        env: &EnvSnapshot,
         roots: OrbitRuntimeRoots,
         binding: Option<WorkspaceRuntimeBinding>,
     ) -> Result<Self, OrbitError> {
@@ -131,7 +134,7 @@ impl Opening {
     /// A write-free open for an inspection report, whose core carries the
     /// warning that names a pending migration.
     pub fn initialize_observational(
-        env: &Env,
+        env: &EnvSnapshot,
         roots: OrbitRuntimeRoots,
         binding: Option<WorkspaceRuntimeBinding>,
     ) -> Result<Self, OrbitError> {
@@ -148,7 +151,7 @@ impl Opening {
     }
 
     pub fn unbound(
-        env: &Env,
+        env: &EnvSnapshot,
         roots: &OrbitRuntimeRoots,
         task_prefix: Option<&str>,
     ) -> Result<Self, OrbitError> {
@@ -163,7 +166,7 @@ impl Opening {
     }
 
     pub fn bound(
-        env: &Env,
+        env: &EnvSnapshot,
         roots: &OrbitRuntimeRoots,
         binding: WorkspaceRuntimeBinding,
         task_prefix: Option<&str>,
@@ -179,7 +182,7 @@ impl Opening {
     }
 
     pub fn bound_read_only(
-        env: &Env,
+        env: &EnvSnapshot,
         roots: &OrbitRuntimeRoots,
         binding: WorkspaceRuntimeBinding,
     ) -> Result<Self, OrbitError> {
@@ -194,7 +197,7 @@ impl Opening {
     }
 
     pub fn bound_observational(
-        env: &Env,
+        env: &EnvSnapshot,
         global_root: &Path,
         shared_root: &Path,
         binding: WorkspaceRuntimeBinding,
@@ -209,7 +212,7 @@ impl Opening {
 
     /// The roots a command opens from `cwd`, with the catalog `hint`.
     pub fn resolve_roots_for_cwd(
-        env: &Env,
+        env: &EnvSnapshot,
         cwd: &Path,
         root_override: Option<&Path>,
         hint: Option<&WorkspaceRootHint>,
@@ -220,7 +223,7 @@ impl Opening {
     /// The roots a bootstrap command (`init`, `migrate`) opens from `cwd`,
     /// with the catalog `hint`.
     pub fn resolve_bootstrap_roots_for_cwd(
-        env: &Env,
+        env: &EnvSnapshot,
         cwd: &Path,
         root_override: Option<&Path>,
         hint: Option<&WorkspaceRootHint>,
@@ -231,7 +234,7 @@ impl Opening {
     /// The worker binding recorded under `global_root`, read before any
     /// workspace opens.
     pub fn current_worker_invocation(
-        env: &Env,
+        env: &EnvSnapshot,
         global_root: &Path,
     ) -> Result<Option<WorkerInvocation>, OrbitError> {
         Run::current_worker_invocation(env, global_root)
@@ -346,7 +349,7 @@ impl Opening {
     }
 
     /// The process environment used to open this workspace.
-    pub fn env(&self) -> &Env {
+    pub fn env(&self) -> &EnvSnapshot {
         self.base.env()
     }
 

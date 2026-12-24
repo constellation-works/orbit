@@ -132,7 +132,7 @@ mod macos {
             );
             request.scratch_cap_bytes = cap;
             request.timeout = timeout;
-            let error = run_script_sandboxed(&orbit_common::Env::capture(), request)
+            let error = run_script_sandboxed(&orbit_common::EnvSnapshot::capture(), request)
                 .expect_err("preparation must refuse");
             assert!(
                 matches!(&error, OrbitError::InvalidInput(message) if message.contains(reason)),
@@ -228,7 +228,7 @@ mod macos {
             name: "briefs".to_string(),
         }];
         let run = run_script_sandboxed(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             request(
                 spec(
                     &cwd,
@@ -391,9 +391,11 @@ mod macos {
             ScriptSandboxNetwork::None,
         );
         sandbox.readable = &readable;
-        let run =
-            run_script_sandboxed(&orbit_common::Env::capture(), request(sandbox, &argv, &env))
-                .expect("run the script");
+        let run = run_script_sandboxed(
+            &orbit_common::EnvSnapshot::capture(),
+            request(sandbox, &argv, &env),
+        )
+        .expect("run the script");
 
         let stdout = String::from_utf8_lossy(&run.stdout).into_owned();
         let expected: Vec<String> = probes
@@ -438,15 +440,17 @@ mod macos {
             &[],
             ScriptSandboxNetwork::TcpPort(443),
         );
-        let error = compile_macos_script_profile(&orbit_common::Env::capture(), &sandbox)
+        let error = compile_macos_script_profile(&orbit_common::EnvSnapshot::capture(), &sandbox)
             .expect_err("no networked profile");
         assert!(
             matches!(error, OrbitError::PolicyDenied(_)),
             "unexpected: {error:?}"
         );
-        let error =
-            run_script_sandboxed(&orbit_common::Env::capture(), request(sandbox, &argv, &[]))
-                .expect_err("a networked run is refused");
+        let error = run_script_sandboxed(
+            &orbit_common::EnvSnapshot::capture(),
+            request(sandbox, &argv, &[]),
+        )
+        .expect_err("a networked run is refused");
         assert!(
             matches!(error, OrbitError::PolicyDenied(_)),
             "unexpected: {error:?}"
@@ -508,7 +512,7 @@ mod macos {
         let marker = cwd.join("ran");
         let argv = vec!["/usr/bin/touch".to_string(), marker.display().to_string()];
         let error = run_script_sandboxed(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             request(
                 spec(
                     &cwd,
@@ -553,7 +557,7 @@ fn script_sandbox_available(test: &str) -> bool {
         }
     }
     #[cfg(target_os = "macos")]
-    if !orbit_exec::macos_sandbox_test_guard(&orbit_common::Env::capture(), test) {
+    if !orbit_exec::macos_sandbox_test_guard(&orbit_common::EnvSnapshot::capture(), test) {
         return false;
     }
     true
@@ -609,7 +613,7 @@ fn compiled_profiles_protect_enclosing_and_granted_checkout_metadata() {
         inputs: &[],
         network: ScriptSandboxNetwork::None,
     };
-    let env = orbit_common::Env::capture();
+    let env = orbit_common::EnvSnapshot::capture();
     let args =
         compile_linux_script_argv(&env, &spec, &[], &["/bin/true".into()]).expect("Linux profile");
     let profile = compile_macos_script_profile(&env, &spec).expect("macOS profile");
@@ -659,7 +663,7 @@ fn compiled_profiles_do_not_expose_unadmitted_ancestor_git() {
         inputs: &[],
         network: ScriptSandboxNetwork::None,
     };
-    let env = orbit_common::Env::capture();
+    let env = orbit_common::EnvSnapshot::capture();
     let args =
         compile_linux_script_argv(&env, &spec, &[], &["/bin/true".into()]).expect("Linux profile");
     let profile = compile_macos_script_profile(&env, &spec).expect("macOS profile");
@@ -699,7 +703,7 @@ fn a_script_runs_under_its_cpu_and_open_file_limits() {
     let argv = vec!["/bin/bash".to_string(), "-c".to_string(), script];
     let env = vec![("PATH".to_string(), "/usr/bin:/bin".to_string())];
     let run = run_script_sandboxed(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         ScriptSandboxRequest {
             sandbox: ScriptSandboxSpec {
                 cwd: &cwd,
@@ -762,7 +766,7 @@ fn granted_roots_are_probed_for_existence_credentials_and_access() {
     let home_os = Some(home.as_os_str());
 
     let physical = probe_script_root(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &library,
         ScriptRootAccess::Write,
         home_os,
@@ -777,7 +781,7 @@ fn granted_roots_are_probed_for_existence_credentials_and_access() {
 
     let missing = dir.path().join("gone");
     let refused = probe_script_root(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &missing,
         ScriptRootAccess::Read,
         home_os,
@@ -790,7 +794,7 @@ fn granted_roots_are_probed_for_existence_credentials_and_access() {
 
     let credential = home.join(".ssh/keys");
     let refused = probe_script_root(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &credential,
         ScriptRootAccess::Read,
         home_os,
@@ -802,7 +806,7 @@ fn granted_roots_are_probed_for_existence_credentials_and_access() {
     );
 
     let refused = probe_script_root(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         Path::new("relative"),
         ScriptRootAccess::Read,
         home_os,
@@ -818,14 +822,14 @@ fn granted_roots_are_probed_for_existence_credentials_and_access() {
     }
     std::fs::set_permissions(&sealed, std::fs::Permissions::from_mode(0o555)).expect("chmod");
     probe_script_root(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &sealed,
         ScriptRootAccess::Read,
         home_os,
     )
     .expect("a read-only directory is a usable read root");
     let refused = probe_script_root(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &sealed,
         ScriptRootAccess::Write,
         home_os,
@@ -877,7 +881,7 @@ fn nonregular_read_roots_are_refused_promptly_without_blocking() {
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
             let _ = tx.send(probe_script_root(
-                &orbit_common::Env::capture(),
+                &orbit_common::EnvSnapshot::capture(),
                 &root,
                 ScriptRootAccess::Read,
                 None,
@@ -909,7 +913,7 @@ fn nonregular_read_roots_are_refused_promptly_without_blocking() {
     let data = dir.path().join("data");
     std::fs::write(&data, "data").expect("data file");
     probe_script_root(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &data,
         ScriptRootAccess::Read,
         home,
@@ -1006,7 +1010,7 @@ fn missing_host_program_and_failed_script_launch_report_accurate_diagnostics() {
         (root.join("missing-script-cwd"), Vec::<String>::new())
     };
     let script_error = run_script_sandboxed(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         ScriptSandboxRequest {
             sandbox: ScriptSandboxSpec {
                 cwd: &script_cwd,

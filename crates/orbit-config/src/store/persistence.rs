@@ -52,7 +52,7 @@ pub enum WorkspaceInitMode {
 /// An in-memory, surgically-editable view of one `config.toml` file, plus
 /// the machinery to validate an edit and atomically persist it.
 pub struct ConfigStore {
-    pub(super) env: orbit_common::Env,
+    pub(super) env: orbit_common::EnvSnapshot,
     pub(super) scope: ConfigScope,
     pub(super) path: PathBuf,
     /// The global config path used when this workspace store was opened for
@@ -71,7 +71,7 @@ impl ConfigStore {
     /// document, matching how [`ResolvedConfig::load`](crate::ResolvedConfig::load) treats a missing
     /// config (every setting falls back to its default).
     pub fn open(
-        env: &orbit_common::Env,
+        env: &orbit_common::EnvSnapshot,
         scope: ConfigScope,
         path: impl Into<PathBuf>,
     ) -> Result<Self, OrbitError> {
@@ -120,7 +120,7 @@ impl ConfigStore {
     /// exist, `mode` decides whether to seed it from the global file, start
     /// fresh, or refuse.
     pub fn open_for_workspace_set(
-        env: &orbit_common::Env,
+        env: &orbit_common::EnvSnapshot,
         workspace_config_path: impl Into<PathBuf>,
         global_config_path: &Path,
         mode: WorkspaceInitMode,
@@ -187,7 +187,7 @@ impl ConfigStore {
     }
 
     fn from_content(
-        env: &orbit_common::Env,
+        env: &orbit_common::EnvSnapshot,
         scope: ConfigScope,
         path: PathBuf,
         content: &str,

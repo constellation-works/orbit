@@ -737,7 +737,7 @@ fn reviewer_repair_commit_keeps_trailer_values_byte_identical() {
         "haiku@xhigh",
     );
     orbit_engine::review_gate::commit_reviewer_repairs(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         repo,
         "anthropic / haiku",
         &message,

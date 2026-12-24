@@ -116,7 +116,7 @@ fn held_and_unsuccessful_runs_finalize_despite_summary_store_faults() {
                     parked: None,
                 };
                 let database = orbit_config::resolved_audit_db_path(
-                    &orbit_common::Env::capture(),
+                    &orbit_common::EnvSnapshot::capture(),
                     &orbit_config::ConfigRoots::new(&global, &workspace),
                 )
                 .unwrap();

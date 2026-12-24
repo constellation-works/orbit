@@ -30,7 +30,7 @@ async fn successful_clock_change_with_failed_follow_up_read_is_audited_and_unkno
     ]);
     let runtime = Arc::new(orbit_core::composition::in_memory().expect("build runtime"));
     orbit_registry::ensure_machine_identity(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &runtime.base().global_root(),
         || {
             Ok(orbit_registry::NewMachineIdentity {
@@ -132,7 +132,7 @@ async fn routine_health_clock_token_for_each_status_combination() {
     }
     let runtime = Arc::new(orbit_core::composition::in_memory().expect("build runtime"));
     orbit_registry::ensure_machine_identity(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &runtime.base().global_root(),
         || {
             Ok(orbit_registry::NewMachineIdentity {
@@ -210,7 +210,7 @@ async fn routine_health_clock_token_for_each_status_combination() {
 fn clock_fixture(operator: bool) -> (Arc<FixtureRuntime>, DashboardState, String) {
     let runtime = Arc::new(orbit_core::composition::in_memory().expect("build runtime"));
     orbit_registry::ensure_machine_identity(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &runtime.base().global_root(),
         || {
             Ok(orbit_registry::NewMachineIdentity {

@@ -1,5 +1,5 @@
 #[cfg(unix)]
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 #[cfg(unix)]
 use orbit_common::test_env::{SupervisorSeam, with_supervisor_seam};
 #[cfg(unix)]
@@ -25,7 +25,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(unix)]
 #[test]
 fn supervised_bytes_preserves_secondary_capture_stop_causes() {
-    let in_limit_env = Env::from_vars([("ORBIT_EXEC_OUTPUT_CAPTURE_LIMIT_BYTES", "1024")]);
+    let in_limit_env = EnvSnapshot::from_vars([("ORBIT_EXEC_OUTPUT_CAPTURE_LIMIT_BYTES", "1024")]);
     let quoted_req = ExecRequest {
         program: "/bin/sh".to_string(),
         args: vec![
@@ -86,7 +86,7 @@ fn supervised_bytes_preserves_secondary_capture_stop_causes() {
         ..Default::default()
     };
 
-    let limited_env = Env::from_vars([("ORBIT_EXEC_OUTPUT_CAPTURE_LIMIT_BYTES", "64")]);
+    let limited_env = EnvSnapshot::from_vars([("ORBIT_EXEC_OUTPUT_CAPTURE_LIMIT_BYTES", "64")]);
     let limited_req = ExecRequest {
         program: "/bin/sh".to_string(),
         args: vec![

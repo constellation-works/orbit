@@ -230,7 +230,7 @@ BCHfmiJz+zMwgBzvMH4=\n\
         orbit_common::test_env::prime_executable(&mut warm_up);
 
         let system_path = std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".to_string());
-        let env = orbit_common::Env::from_vars([
+        let env = orbit_common::EnvSnapshot::from_vars([
             (
                 "PATH".to_string(),
                 format!("{}:{system_path}", bin_dir.display()),
@@ -470,7 +470,7 @@ fn task_relations_row(runtime: &Run) -> WorkspaceDoctorResult {
         .expect("task-relations probe")
         .run(
             runtime,
-            &orbit_common::Env::default(),
+            &orbit_common::EnvSnapshot::default(),
             false,
             orbit_cmd::doctor_host().as_ref(),
         );
@@ -680,7 +680,7 @@ fn retired_graph_cleanup_unlinks_boundaries_without_following_them() {
         fs::create_dir_all(root).expect("create runtime root");
     }
     let runtime = orbit_core::composition::from_resolved_roots(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &global_root,
         &shared_root,
         &local_root,
@@ -787,7 +787,7 @@ fn browser_kit_backlog_warns_while_ui_tasks_wait_for_this_hosts_kit() {
         .expect("browser-kit probe")
         .run(
             &runtime,
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             false,
             orbit_cmd::doctor_host().as_ref(),
         );
@@ -817,7 +817,7 @@ fn standing_drain_probe_row(runtime: &Run) -> WorkspaceDoctorResult {
         .expect("standing-drain probe")
         .run(
             runtime,
-            &orbit_common::Env::default(),
+            &orbit_common::EnvSnapshot::default(),
             false,
             orbit_cmd::doctor_host().as_ref(),
         );

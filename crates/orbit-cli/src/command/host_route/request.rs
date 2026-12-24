@@ -1,5 +1,5 @@
 use orbit_cmd::hosts::{self};
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_common::OrbitError;
 use orbit_common::governance::authorization::{CallerCapabilities, CallerEnvelope};
 use orbit_common::governance::decision::DecisionVerb;
@@ -29,7 +29,7 @@ struct RoutedCall {
 /// The authority a routed call asks for: an operator only when this process
 /// resolves as one and declares no agent. An agent never propagates
 /// `--operator`; the destination's own rules decide the rest.
-pub(crate) fn caller_authority(env: &Env) -> McpSessionAuthority {
+pub(crate) fn caller_authority(env: &EnvSnapshot) -> McpSessionAuthority {
     let envelope = CallerEnvelope::from_process_env(env, &ToolSessionContext::default());
     let caller = CallerCapabilities::resolve(&envelope);
     if caller.grants().contains(&McpCapability::Operator) && !envelope.agent_declared {
@@ -61,7 +61,7 @@ fn declared_tool_run_model(
     agent: Option<&str>,
     model: Option<&str>,
     input: &Value,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Option<String> {
     input_declared_model(input)
         .or_else(|| trimmed_identity(model))
@@ -77,7 +77,7 @@ pub(super) fn carry_declared_model(
     agent: Option<&str>,
     model: Option<&str>,
     input: &mut Value,
-    env: &Env,
+    env: &EnvSnapshot,
 ) {
     if input_declared_model(input).is_some() {
         return;
@@ -95,7 +95,7 @@ pub(super) fn carry_declared_model(
 /// that declares none keeps the caller's own authority.
 pub(super) fn caller_authority_for_declared_model(
     declared: Option<&str>,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> McpSessionAuthority {
     if trimmed_identity(declared).is_some() {
         McpSessionAuthority::Agent
@@ -104,7 +104,7 @@ pub(super) fn caller_authority_for_declared_model(
     }
 }
 
-fn routed_call(cli: &Cli, holder: &HostEntry, env: &Env) -> Result<RoutedCall, OrbitError> {
+fn routed_call(cli: &Cli, holder: &HostEntry, env: &EnvSnapshot) -> Result<RoutedCall, OrbitError> {
     match &cli.command {
         Commands::Notice(notice) => {
             let invocation = &notice.command;
@@ -164,7 +164,7 @@ fn routed_call(cli: &Cli, holder: &HostEntry, env: &Env) -> Result<RoutedCall, O
 fn task_call(
     command: &TaskSubcommand,
     holder: &HostEntry,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<RoutedCall, OrbitError> {
     Ok(match command {
         TaskSubcommand::Operation(TaskInvocation::Registry(invocation)) => {
@@ -298,7 +298,7 @@ pub(super) fn deliver(
     global_root: &Path,
     holder: &HostEntry,
     selector: Option<String>,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> Result<Preflight, OrbitError> {
     let call = routed_call(cli, holder, env)?;
     let caller = match inspect_machine_identity(global_root)? {

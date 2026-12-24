@@ -1,6 +1,6 @@
 //! Deadline-bounded GitHub calls share one budget across admission and retry.
 
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use orbit_exec::{ExecRequest, ExecutionResult, NoSandbox, run_process};
 use std::time::Instant;
 
@@ -15,7 +15,7 @@ use crate::github_auth::retry_rejected_by_deadline;
 /// building the request and checks its own remaining budget after admission.
 /// A credential refresh and its replacement attempt share that deadline.
 pub fn run_gh_request_within(
-    env: &Env,
+    env: &EnvSnapshot,
     caller: GithubCaller,
     unbound: &ExecRequest,
     admit_started: Instant,

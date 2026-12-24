@@ -11,7 +11,7 @@ mod directory;
 mod http;
 mod unpack;
 
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use std::ffi::OsStr;
 use std::path::PathBuf;
 
@@ -37,7 +37,7 @@ pub const MIRROR_LATEST_FILE: &str = "latest-version.txt";
 ///
 /// A configured mirror wins over the network so an air-gapped host never
 /// silently reaches out.
-pub fn release_source_from_env(env: &Env) -> Box<dyn ReleaseSource> {
+pub fn release_source_from_env(env: &EnvSnapshot) -> Box<dyn ReleaseSource> {
     if let Some(dir) = env
         .orbit_update_release_dir()
         .filter(|value| !value.is_empty())

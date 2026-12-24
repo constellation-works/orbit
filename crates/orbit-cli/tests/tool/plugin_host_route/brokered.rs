@@ -199,10 +199,14 @@ fn broker_fixture() {
         .bind_sandbox(caller.id())
         .expect("anchor the broker to its caller");
     // supervise_child bounds the test and tears down the caller's descendants.
-    let output =
-        orbit_exec::supervise_child(&orbit_common::Env::capture(), caller, Some(120_000), None)
-            .expect("supervise the caller")
-            .result;
+    let output = orbit_exec::supervise_child(
+        &orbit_common::EnvSnapshot::capture(),
+        caller,
+        Some(120_000),
+        None,
+    )
+    .expect("supervise the caller")
+    .result;
     assert!(
         output.success,
         "brokered caller: {}\n{}",

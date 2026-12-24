@@ -26,7 +26,7 @@
 //! Everything here blocks (child processes, sleeps, blocking sockets) and is
 //! called from the blocking pool, never from an async worker.
 
-use orbit_common::{Env, HostRegistryCode, OrbitError};
+use orbit_common::{EnvSnapshot, HostRegistryCode, OrbitError};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -74,7 +74,7 @@ pub(crate) struct TunnelConfig {
 }
 
 impl TunnelConfig {
-    pub(crate) fn from_env(env: &Env) -> Self {
+    pub(crate) fn from_env(env: &EnvSnapshot) -> Self {
         #[cfg(any(test, feature = "test-support"))]
         let raw = env
             .orbit_test_host_forward_attach_timeout_ms()
@@ -275,7 +275,7 @@ impl HostTunnels {
     #[cfg(unix)]
     pub(crate) async fn private_write(
         &self,
-        env: &Env,
+        env: &EnvSnapshot,
         target: &HostTarget,
         lease: &Lease,
     ) -> Result<PrivateWrite, String> {

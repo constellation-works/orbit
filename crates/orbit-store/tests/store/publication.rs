@@ -58,9 +58,10 @@ fn inspect_and_restore_refuse_credentials_before_git_or_cache_writes() {
         let cache = root.join(format!("refused-{case}"));
         let request = request(remote, &cache);
         let inspect_error =
-            inspect_publication(&orbit_common::Env::capture(), request.clone()).unwrap_err();
+            inspect_publication(&orbit_common::EnvSnapshot::capture(), request.clone())
+                .unwrap_err();
         let restore_error = restore_publication(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             &registry,
             PublicationRestoreRequest {
                 task_workspace_id: "ws_consumer".into(),
@@ -102,7 +103,7 @@ fn inspect_and_restore_refuse_credentials_before_git_or_cache_writes() {
     .enumerate()
     {
         let error = inspect_publication(
-            &orbit_common::Env::capture(),
+            &orbit_common::EnvSnapshot::capture(),
             request(remote, &root.join(format!("allowed-{case}"))),
         )
         .unwrap_err()

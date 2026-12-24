@@ -61,7 +61,7 @@ fn pass_at(fx: &Fixture, drain: &str, completion: &str, now: DateTime<Utc>) -> V
     with_merge_quota_recovery_time(now, || fx.pass(drain, completion, false))
 }
 
-fn exhausted_store(fx: &Fixture, env: &orbit_common::Env) -> GithubQuotaStore {
+fn exhausted_store(fx: &Fixture, env: &orbit_common::EnvSnapshot) -> GithubQuotaStore {
     let store = GithubQuotaStore::new(fx._root.path().join("quota-records"));
     let policy = GithubQuotaPolicy::default();
     let account = github_quota::inherited_account_key(env);
@@ -147,8 +147,8 @@ fn held_merges_recover_one_at_a_time_oldest_first_after_the_reset() {
     let mut fx = fixture();
     // Without inherited credentials, the guard keys the shared record by the
     // same account the drain's re-check resolves.
-    let env = orbit_common::Env::from_vars(
-        orbit_common::Env::capture()
+    let env = orbit_common::EnvSnapshot::from_vars(
+        orbit_common::EnvSnapshot::capture()
             .utf8_vars()
             .filter(|(name, _)| !matches!(*name, "GH_HOST" | "GH_TOKEN" | "GITHUB_TOKEN")),
     );

@@ -27,7 +27,7 @@ pub struct RoutineEnableArgs {
 impl RoutineEnableArgs {
     pub fn execute_without_runtime(
         self,
-        env: &orbit_common::Env,
+        env: &orbit_common::EnvSnapshot,
         global_root: &Path,
         core: Option<&Core>,
     ) -> CommandOut {
@@ -44,7 +44,7 @@ pub struct RoutineDisableArgs {
 impl RoutineDisableArgs {
     pub fn execute_without_runtime(
         self,
-        env: &orbit_common::Env,
+        env: &orbit_common::EnvSnapshot,
         global_root: &Path,
         core: Option<&Core>,
     ) -> CommandOut {
@@ -58,7 +58,7 @@ impl RoutineDisableArgs {
 /// selection and atomic edit the dashboard toggle uses. The app reads the
 /// host's routine status only once the caller is admitted.
 fn set_enabled(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     global_root: &Path,
     core: Option<&Core>,
     name: String,

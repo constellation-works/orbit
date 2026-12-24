@@ -11,7 +11,7 @@
     reason = "dispatch macros must precede their pub(super) re-export for operation::registry"
 )]
 
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_common::OrbitError;
 use orbit_common::fs::generation::GenerationGuard;
 use orbit_common::governance::operation::{Effect, OperationVerb};
@@ -118,7 +118,7 @@ pub struct DispatchContext<'a> {
     /// The global `--workspace` selector, for the runtime-forbidden commands
     /// that resolve their own workspaces instead of being handed one core.
     workspace_selector: Option<&'a str>,
-    pub(super) env: &'a Env,
+    pub(super) env: &'a EnvSnapshot,
     /// The roots, worker invocation, actor and managed workspace the entry
     /// resolved once from `env`.
     pub(super) resolved: &'a Resolved,
@@ -134,7 +134,7 @@ impl<'a> DispatchContext<'a> {
         core: &'a Core,
         root_override: Option<&'a Path>,
         workspace_selector: Option<&'a str>,
-        env: &'a Env,
+        env: &'a EnvSnapshot,
         resolved: &'a Resolved,
         output_mode: OutputMode,
         generation: &'a mut Option<GenerationGuard>,
@@ -153,7 +153,7 @@ impl<'a> DispatchContext<'a> {
     pub fn without_runtime(
         root_override: Option<&'a Path>,
         workspace_selector: Option<&'a str>,
-        env: &'a Env,
+        env: &'a EnvSnapshot,
         resolved: &'a Resolved,
         output_mode: OutputMode,
         generation: &'a mut Option<GenerationGuard>,
@@ -178,14 +178,15 @@ impl<'a> DispatchContext<'a> {
     }
 
     /// The process environment the entry captured.
-    pub(crate) fn env(&self) -> &'a Env {
+    pub(crate) fn env(&self) -> &'a EnvSnapshot {
         self.env
     }
 }
 
 pub type CommandDispatch = for<'a> fn(Commands, DispatchContext<'a>) -> CommandOut;
 
-pub type DegradedReport = fn(&Commands, &Env, Option<&Path>, &OrbitError) -> Option<CommandOut>;
+pub type DegradedReport =
+    fn(&Commands, &EnvSnapshot, Option<&Path>, &OrbitError) -> Option<CommandOut>;
 
 pub struct CommandOperation {
     pub rotates_jsonl_on_start: bool,
@@ -687,7 +688,7 @@ pub(super) fn browser_kit_operation(
 
 pub(super) fn tool_operation(
     command: &crate::command::tool::ToolCommand,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> CommandOperation {
     use crate::command::tool::ToolSubcommand;
     let (subcommand, tool_name, target_type, target_id, role, json_output) = match &command.command
@@ -810,7 +811,7 @@ pub(super) fn tool_operation(
 /// and pins the generation read-only.
 pub(super) fn plugin_group_operation(
     invocation: &PluginGroupInvocation,
-    env: &Env,
+    env: &EnvSnapshot,
 ) -> CommandOperation {
     let args = &invocation.tool_run;
     let runtime_need = if let Some(message) = &invocation.input_error {
@@ -858,7 +859,7 @@ pub(super) fn plugin_group_operation(
 }
 
 /// The runtime one tool call needs, chosen from its input.
-fn tool_call_runtime_need(args: &ToolRunArgs, env: &Env) -> RuntimeNeed {
+fn tool_call_runtime_need(args: &ToolRunArgs, env: &EnvSnapshot) -> RuntimeNeed {
     match args.bootstrap_route(env) {
         Ok(ToolRunBootstrap::SelectedWorkspace(selector)) => {
             RuntimeNeed::SelectedWorkspace { selector }

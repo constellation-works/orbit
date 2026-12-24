@@ -804,7 +804,7 @@ fn denial_liveness_is_read_from_the_dispatching_env_not_the_runtime_env() {
 
     // The runtime was composed without the managed-run marker. Only this env
     // names the live cycle, and the retired token makes the callback refusal.
-    let dispatching = orbit_common::Env::from_vars([
+    let dispatching = orbit_common::EnvSnapshot::from_vars([
         ("ORBIT_MANAGED_RUN_CONTEXT", "1"),
         ("ORBIT_RUN_ID", run.as_str()),
         ("ORBIT_PLUGIN_CALLBACK", "retired-token"),

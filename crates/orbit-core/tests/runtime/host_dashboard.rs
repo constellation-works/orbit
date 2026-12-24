@@ -1,4 +1,4 @@
-use orbit_common::{Env, OrbitError};
+use orbit_common::{EnvSnapshot, OrbitError};
 use orbit_core::app::host::{
     DashboardHostEdit, HostRow, Ports, Probe, ProbedHost, PullDrains, admit_dashboard_edit,
     dashboard_edit,
@@ -39,7 +39,10 @@ impl PullDrains for UnusedPullDrains {
     }
 }
 
-fn host_edit_audits(global_root: &Path, env: &Env) -> Vec<orbit_types::telemetry::AuditEvent> {
+fn host_edit_audits(
+    global_root: &Path,
+    env: &EnvSnapshot,
+) -> Vec<orbit_types::telemetry::AuditEvent> {
     let audit_db = orbit_config::resolved_audit_db_path(
         env,
         &orbit_config::ConfigRoots::global_only(global_root),
@@ -63,7 +66,7 @@ fn host_edit_audits(global_root: &Path, env: &Env) -> Vec<orbit_types::telemetry
 fn dashboard_edit_denies_non_operator_session_and_records_audit_row() {
     let temp = tempfile::tempdir().expect("tempdir");
     let global_root = temp.path();
-    let env = Env::default();
+    let env = EnvSnapshot::default();
     let probe = UnusedProbe;
     let pull_drains = UnusedPullDrains;
     let ports = Ports {
@@ -137,7 +140,7 @@ fn dashboard_edit_denies_non_operator_session_and_records_audit_row() {
 fn admit_dashboard_edit_enforces_operator_and_audits_only_denials() {
     let temp = tempfile::tempdir().expect("tempdir");
     let global_root = temp.path();
-    let env = Env::default();
+    let env = EnvSnapshot::default();
 
     admit_dashboard_edit(
         Some(global_root),
@@ -193,7 +196,7 @@ fn admit_dashboard_edit_denies_without_an_audit_root_and_writes_no_row() {
     // Model fallback roots without changing the shared runtime test process.
     let fallback_home_str = fallback_home.path().to_string_lossy().into_owned();
     let fallback_orbit_root_str = fallback_orbit_root.path().to_string_lossy().into_owned();
-    let env = Env::from_vars([
+    let env = EnvSnapshot::from_vars([
         ("HOME", fallback_home_str.as_str()),
         ("USERPROFILE", fallback_home_str.as_str()),
         ("ORBIT_ROOT", fallback_orbit_root_str.as_str()),
@@ -240,7 +243,7 @@ fn admit_dashboard_edit_denies_without_an_audit_root_and_writes_no_row() {
 fn dashboard_edit_allows_operator_session_and_records_outcome() {
     let temp = tempfile::tempdir().expect("tempdir");
     let global_root = temp.path();
-    let env = Env::default();
+    let env = EnvSnapshot::default();
     orbit_registry::ensure_machine_identity(&env, global_root, || {
         Ok(orbit_registry::NewMachineIdentity {
             name: "local-box".into(),

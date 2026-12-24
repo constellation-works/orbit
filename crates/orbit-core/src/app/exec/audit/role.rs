@@ -1,6 +1,6 @@
 //! The audit `role` label a tool invocation is recorded under.
 
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_types::identity::{
     normalize_agent_family_for_model, normalize_optional_attribution_label,
 };
@@ -16,7 +16,7 @@ use std::ffi::OsStr;
 /// calls without an envelope keep the legacy input/flag precedence (tool JSON
 /// `model`, then flags).
 pub fn audit_role_label(
-    env: &Env,
+    env: &EnvSnapshot,
     input: &Value,
     agent_override: Option<&str>,
     model_override: Option<&str>,

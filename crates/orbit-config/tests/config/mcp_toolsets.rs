@@ -20,7 +20,7 @@ fn mcp_toolsets_load_with_logs(roots: &ConfigRoots) -> (ResolvedConfig, String) 
         .with_ansi(false)
         .finish();
     let config = tracing::subscriber::with_default(subscriber, || {
-        ResolvedConfig::load(&orbit_common::Env::capture(), roots)
+        ResolvedConfig::load(&orbit_common::EnvSnapshot::capture(), roots)
     })
     .expect("retired toolset must not fail config resolution");
     let logs = String::from_utf8(buffer.lock().expect("logs").clone()).expect("utf8 logs");

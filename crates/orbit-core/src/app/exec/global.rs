@@ -1,6 +1,6 @@
 //! Session operations that open no workspace, and read-only admission previews.
 
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_common::governance::authorization::{
     AuthorizationDenial, CallerCapabilities, GovernedOperation,
 };
@@ -29,7 +29,7 @@ pub fn dashboard_access(
 /// and only when the caller validated the global root.
 pub(crate) fn admit_global_request(
     global_root: Option<&Path>,
-    env: &Env,
+    env: &EnvSnapshot,
     session: Session,
     operation: Operation,
 ) -> Result<(), Error> {
@@ -44,7 +44,7 @@ pub(crate) fn admit_global_request(
 /// Persist a previously refused request once its global audit root is known.
 pub(crate) fn deny_global_request(
     global_root: &Path,
-    env: &Env,
+    env: &EnvSnapshot,
     session: Session,
     operation: Operation,
     denial: &AuthorizationDenial,
@@ -58,7 +58,7 @@ pub(crate) fn deny_global_request(
 /// exactly the row the app projects from the outcome.
 pub(crate) fn run_global<T, E: From<Error>>(
     global_root: &Path,
-    env: &Env,
+    env: &EnvSnapshot,
     session: Session,
     operation: Operation,
     run: impl FnOnce(Value) -> (Result<T, E>, DashboardRow),

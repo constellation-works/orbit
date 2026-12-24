@@ -168,7 +168,7 @@ fn delivery(
 fn set_global_config(fixture: &Fixture, values: &[(&str, &str)]) {
     let path = fixture.global.join("config.toml");
     let mut store = orbit_config::ConfigStore::open(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         orbit_config::ConfigScope::Global,
         &path,
     )

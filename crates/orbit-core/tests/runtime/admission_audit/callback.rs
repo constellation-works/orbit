@@ -168,7 +168,10 @@ fn dispatch_entry(
         other => panic!("dispatch fixture does not cover {other}"),
     };
     orbit_core::adapter::command::execute_tool_command_dispatch(
-        &orbit_core::test_support::with_runtime_env(runtime.clone(), orbit_common::Env::capture()),
+        &orbit_core::test_support::with_runtime_env(
+            runtime.clone(),
+            orbit_common::EnvSnapshot::capture(),
+        ),
         tool,
         input,
         None,
@@ -347,7 +350,10 @@ fn dispatch_decision_action(
 ) -> Result<serde_json::Value, OrbitError> {
     let input = json!({ "action": action });
     orbit_core::adapter::command::execute_tool_command_dispatch(
-        &orbit_core::test_support::with_runtime_env(runtime.clone(), orbit_common::Env::capture()),
+        &orbit_core::test_support::with_runtime_env(
+            runtime.clone(),
+            orbit_common::EnvSnapshot::capture(),
+        ),
         "orbit.decision",
         input,
         None,

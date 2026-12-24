@@ -1,5 +1,5 @@
 use clap::Args;
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_core::Core;
 use orbit_core::app::run::PipelineWorkerLogSnapshot;
 use orbit_core::app::run::RunCliInvocationProfile;
@@ -39,7 +39,7 @@ pub struct RunLogsArgs {
 }
 
 impl RunLogsArgs {
-    pub(super) fn execute_with_env(self, core: &Core, env: &Env) -> CommandOut {
+    pub(super) fn execute_with_env(self, core: &Core, env: &EnvSnapshot) -> CommandOut {
         if self.follow {
             return follow_logs_payload(
                 core,
@@ -83,7 +83,7 @@ struct FollowedPrefix {
 
 fn follow_logs_payload(
     core: &Core,
-    env: &Env,
+    env: &EnvSnapshot,
     run_id: Option<&str>,
     step_id: Option<&str>,
     read: RunRead,

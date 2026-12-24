@@ -1,4 +1,4 @@
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_common::OrbitError;
 use orbit_core::Core;
 use orbit_core::app::routine::ClockStatus;
@@ -32,7 +32,7 @@ pub(crate) type ClockMutationHook = Arc<dyn Fn() -> Result<(), OrbitError> + Sen
 
 pub(in crate::state) struct StateInner {
     /// Captured process environment handed in at server startup.
-    pub(super) env: Env,
+    pub(super) env: EnvSnapshot,
     /// The served Orbit root: an explicit `--root`, else `~/.orbit`. Passed as
     /// `global_root` when building per-workspace runtimes and observing host resources.
     pub(super) global_root: PathBuf,
@@ -150,10 +150,10 @@ impl DashboardState {
     /// in-memory runtime and wants a trivial single-workspace harness).
     #[cfg(test)]
     pub(crate) fn single(runtime: Arc<Core>) -> Self {
-        Self::single_with_env(runtime, Env::default())
+        Self::single_with_env(runtime, EnvSnapshot::default())
     }
 
-    pub(crate) fn single_with_env(runtime: Arc<Core>, env: Env) -> Self {
+    pub(crate) fn single_with_env(runtime: Arc<Core>, env: EnvSnapshot) -> Self {
         let entry = WsEntry {
             id: SINGLE_WORKSPACE_ID.to_string(),
             name: SINGLE_WORKSPACE_ID.to_string(),
@@ -228,7 +228,7 @@ impl DashboardState {
     pub(crate) fn from_registry(
         global_root: PathBuf,
         source: RegistrySource,
-        env: Env,
+        env: EnvSnapshot,
     ) -> Result<Self, OrbitError> {
         let loaded = source.load()?;
         Ok(Self::from_parts(
@@ -242,7 +242,7 @@ impl DashboardState {
     }
 
     fn from_parts(
-        env: Env,
+        env: EnvSnapshot,
         global_root: PathBuf,
         snapshot: SnapshotData,
         runtimes: HashMap<String, CachedRuntime>,
@@ -312,7 +312,7 @@ impl DashboardState {
     }
 
     /// Captured process environment handed in at server startup.
-    pub(crate) fn env(&self) -> &Env {
+    pub(crate) fn env(&self) -> &EnvSnapshot {
         &self.inner.env
     }
 

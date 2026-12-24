@@ -15,7 +15,7 @@
 //! child in the agent sandbox, are `orbit-cli`'s
 //! `claimed_recovery_launch_sandbox`.
 
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_common::security::child_env::{MCP_MANAGED_BINDING_ENV_VARS, PLUGIN_BROKER_ENV};
 use orbit_config::ExecutionEnvPolicy;
 use orbit_engine::PluginBrokerHandle;
@@ -42,7 +42,7 @@ struct RecoveryLaunchPath<'a> {
 /// A provider environment holding the run's broker, for the refusal checks
 /// below, which probe the bridge and not the launch.
 fn stand_in_env(socket: &Path) -> Vec<(String, String)> {
-    let outer = Env::from_vars([("HOME", "/home/agent"), ("PATH", "/usr/bin")]);
+    let outer = EnvSnapshot::from_vars([("HOME", "/home/agent"), ("PATH", "/usr/bin")]);
     let mut env = ExecutionEnvPolicy::new(&outer).crew_agent_subprocess_env(&[], &[]);
     env.push((PLUGIN_BROKER_ENV.into(), socket.display().to_string()));
     env
@@ -50,12 +50,12 @@ fn stand_in_env(socket: &Path) -> Vec<(String, String)> {
 
 /// `proc.spawn`'s child environment: the allowlist over the caller's.
 fn proc_spawn_env(caller: &[(String, String)]) -> Vec<(String, String)> {
-    let parent = Env::from_vars(caller.iter().map(|(key, value)| (key.as_str(), value)));
+    let parent = EnvSnapshot::from_vars(caller.iter().map(|(key, value)| (key.as_str(), value)));
     ExecutionEnvPolicy::new(&parent).agent_subprocess_env(&[])
 }
 
 fn friction(fixture: &Fixture, env: &[(String, String)], entry_point: ToolEntryPoint) -> Value {
-    let env = Env::from_vars(env.iter().map(|(key, value)| (key.as_str(), value)));
+    let env = EnvSnapshot::from_vars(env.iter().map(|(key, value)| (key.as_str(), value)));
     let request = json!({"action": "add", "body": "validation failed", "during_task": TASK});
     let route = bridge_claimed_owner_call(
         &env,
@@ -167,7 +167,7 @@ fn the_launch_paths_widen_nothing_the_bridge_refuses() {
     mask(&fixture);
     let broker = fixture.serve("step_failure_recovery");
     let spawned = proc_spawn_env(&stand_in_env(broker.socket_path()));
-    let env = Env::from_vars(spawned.iter().map(|(key, value)| (key.as_str(), value)));
+    let env = EnvSnapshot::from_vars(spawned.iter().map(|(key, value)| (key.as_str(), value)));
     let call = |binding, machine, name: &str, input: &Value| {
         bridge_claimed_owner_call(
             &env,

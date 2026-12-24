@@ -2737,7 +2737,7 @@ fn init_origin_and_worktree_job(pair: &Pair) -> PathBuf {
     }
 
     orbit_core::bootstrap::init::init_workspace_at_root(
-        &orbit_common::Env::capture(),
+        &orbit_common::EnvSnapshot::capture(),
         &pair.follower.base().global_root(),
         orbit_core::bootstrap::init::InitOptions {
             global_only: true,
@@ -3068,7 +3068,8 @@ fn changed_no_diff_claim_holds_at_commit() {
     let checkout = PathBuf::from(seeded["workspace_path"].as_str().unwrap());
     let head = git_head(&checkout, "HEAD");
     std::fs::write(checkout.join("base.txt"), "retained change\n").unwrap();
-    let bound = orbit_core::test_support::with_runtime_env(bound, orbit_common::Env::capture());
+    let bound =
+        orbit_core::test_support::with_runtime_env(bound, orbit_common::EnvSnapshot::capture());
     let error = orbit_core::app::run::execute_pipeline_run_worker(&bound, &leaf)
         .expect_err("changed tagged claim holds");
     assert!(

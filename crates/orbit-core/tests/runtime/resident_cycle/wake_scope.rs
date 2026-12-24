@@ -1529,7 +1529,7 @@ fn dashboard_comment_in_agent_or_managed_run_env_wakes_mandate_once() {
     }
     let fx = fixture();
     let dashboard_for = |overrides: &[(&str, Option<&str>)]| {
-        let env = fx.with_tool_env(overrides, orbit_common::Env::capture);
+        let env = fx.with_tool_env(overrides, orbit_common::EnvSnapshot::capture);
         let rt = orbit_core::test_support::with_runtime_env(fx.runtime.clone(), env);
         let ambient = rt.host().local_record_actor();
         let core =

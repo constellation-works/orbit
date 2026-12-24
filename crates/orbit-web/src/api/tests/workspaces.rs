@@ -124,7 +124,7 @@ fn registry_state(global_root: &Path) -> DashboardState {
     DashboardState::from_registry(
         global_root.to_path_buf(),
         source,
-        orbit_common::Env::default(),
+        orbit_common::EnvSnapshot::default(),
     )
     .expect("from_registry")
 }

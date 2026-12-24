@@ -99,7 +99,7 @@ impl BubblewrapReach {
 
     /// The reach of `commits`, the change from `base` to `head`.
     pub(super) fn of_candidate<'a>(
-        env: &orbit_common::Env,
+        env: &orbit_common::EnvSnapshot,
         workspace_path: &Path,
         base: &str,
         head: &str,

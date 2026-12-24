@@ -136,7 +136,7 @@ pub(in crate::api) async fn list_diagnostics_errors(
 /// and the owning run keeps the full text.
 fn diagnostics_errors(
     runtime: &Core,
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     range: &DiagnosticsRange,
     limit: usize,
 ) -> Result<Value, orbit_common::OrbitError> {
@@ -161,7 +161,7 @@ fn diagnostics_errors(
 
 fn diagnostics_error_rows(
     runtime: &Core,
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     range: &DiagnosticsRange,
     limit: usize,
 ) -> Result<ErrorRowsWithCoverage, orbit_common::OrbitError> {
@@ -274,7 +274,7 @@ fn step_attempt_for_error<'a>(steps: &'a [RunAuditStep], row: &Value) -> Option<
 /// reaches into the window, with the instant the retained segments (or the
 /// `limit` scan cap) actually start from when that is later than the window.
 fn global_error_rows_in_range(
-    env: &orbit_common::Env,
+    env: &orbit_common::EnvSnapshot,
     range: &DiagnosticsRange,
     limit: usize,
 ) -> Result<(Vec<Value>, Option<DateTime<Utc>>), orbit_common::OrbitError> {

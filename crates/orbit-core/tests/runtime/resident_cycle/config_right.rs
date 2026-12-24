@@ -65,8 +65,8 @@ fn config_set_rechecks_binding_after_a_competing_write() {
     let gate = fx.repo.join("config-gate");
     std::fs::create_dir_all(&gate).unwrap();
     std::fs::write(gate.join("resident-after-validation.armed"), b"armed").unwrap();
-    let env = orbit_common::Env::capture();
-    let env = orbit_common::Env::from_vars(env.vars().chain([(
+    let env = orbit_common::EnvSnapshot::capture();
+    let env = orbit_common::EnvSnapshot::from_vars(env.vars().chain([(
         std::ffi::OsStr::new("ORBIT_TEST_CONFIG_WRITE_GATE"),
         gate.as_os_str(),
     )]));
@@ -135,10 +135,13 @@ fn config_set_omits_empty_warnings_and_preserves_env_parity() {
     std::fs::write(fx.global.join("config.toml"), crews_only).unwrap();
     std::fs::write(fx.repo.join(".orbit/config.toml"), "# workspace\n").unwrap();
 
-    let env = orbit_common::Env::from_vars(orbit_common::Env::capture().vars().chain([(
-        std::ffi::OsStr::new("CONSTELLATION_DEFAULT_PROVIDER"),
-        std::ffi::OsStr::new("claude"),
-    )]));
+    let env =
+        orbit_common::EnvSnapshot::from_vars(orbit_common::EnvSnapshot::capture().vars().chain([
+            (
+                std::ffi::OsStr::new("CONSTELLATION_DEFAULT_PROVIDER"),
+                std::ffi::OsStr::new("claude"),
+            ),
+        ]));
     let runtime = orbit_core::test_support::with_runtime_env(fx.runtime.clone(), env);
     let core = orbit_core::composition::core_for_command(runtime);
 

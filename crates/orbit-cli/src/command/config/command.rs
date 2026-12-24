@@ -1,5 +1,5 @@
 use clap::{Args, Subcommand};
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_core::Core;
 
 use super::get::ConfigGetArgs;
@@ -18,7 +18,7 @@ pub struct ConfigCommand {
 }
 
 impl ConfigCommand {
-    pub(crate) fn execute_with_env(self, core: &Core, env: &Env) -> CommandOut {
+    pub(crate) fn execute_with_env(self, core: &Core, env: &EnvSnapshot) -> CommandOut {
         self.command.execute_with_env(core, env)
     }
 }
@@ -41,7 +41,7 @@ pub enum ConfigSubcommand {
 }
 
 impl ConfigSubcommand {
-    fn execute_with_env(self, core: &Core, env: &Env) -> CommandOut {
+    fn execute_with_env(self, core: &Core, env: &EnvSnapshot) -> CommandOut {
         match self {
             ConfigSubcommand::Show(args) => args.execute(core),
             ConfigSubcommand::Get(args) => args.execute(core),

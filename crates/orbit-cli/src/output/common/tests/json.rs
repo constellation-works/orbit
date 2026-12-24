@@ -159,8 +159,9 @@ fn failed_terminal_resident_ledger_append_keeps_started_action_key() {
         ("ORBIT_MANAGED_RUN_CONTEXT", Some("1")),
         ("ORBIT_RUN_ID", Some(run.as_str())),
     ]);
-    // The runtime reads the managed-run marker from the Env it is built with.
-    let runtime = orbit_core::test_support::with_runtime_env(runtime, orbit_common::Env::capture());
+    // The runtime reads the managed-run marker from the EnvSnapshot it is built with.
+    let runtime =
+        orbit_core::test_support::with_runtime_env(runtime, orbit_common::EnvSnapshot::capture());
     let core = orbit_core::composition::core_for_command(runtime.clone());
 
     let input = json!({
@@ -178,7 +179,7 @@ fn failed_terminal_resident_ledger_append_keeps_started_action_key() {
     ]);
     let error = orbit_core::test_support::with_resident_action_close_failure(
         || OrbitError::Store("injected terminal ledger append failure".into()),
-        || args.execute_with_env(&core, &orbit_common::Env::capture()),
+        || args.execute_with_env(&core, &orbit_common::EnvSnapshot::capture()),
     )
     .expect_err("failed terminal ledger append must remain an error");
     let payload: Value = error_payload(&error);
@@ -212,7 +213,7 @@ fn failed_terminal_resident_ledger_append_keeps_started_action_key() {
     let refused_args =
         parse_tool_run(&["orbit", "tool", "run", "orbit.task.update", "--input", "{}"]);
     let refusal = refused_args
-        .execute_with_env(&core, &orbit_common::Env::capture())
+        .execute_with_env(&core, &orbit_common::EnvSnapshot::capture())
         .expect_err("empty update input must be refused");
     let denied = error_payload(&refusal);
     assert!(denied.get("action_key").is_none(), "{denied}");

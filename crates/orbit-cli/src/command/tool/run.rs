@@ -1,7 +1,7 @@
 use clap::Args;
 use orbit_cmd::registry_runtime::{CliToolWorkspaceBinding, RegisteredRuntimeFactory};
 use orbit_cmd::task_owner::WorkspaceIdentity;
-use orbit_common::Env;
+use orbit_common::EnvSnapshot;
 use orbit_common::OrbitError;
 use orbit_common::governance::task::select_fields;
 use orbit_common::observability::audit_id::audit_execution_id;
@@ -118,7 +118,10 @@ impl ToolRunArgs {
     /// caller. Collapsing that error into "no selector" makes `main` open the
     /// cwd workspace — applying pending layout and schema migrations — or exit
     /// with the bootstrap error before `execute` can report the input error.
-    pub(crate) fn bootstrap_route(&self, env: &Env) -> Result<ToolRunBootstrap, OrbitError> {
+    pub(crate) fn bootstrap_route(
+        &self,
+        env: &EnvSnapshot,
+    ) -> Result<ToolRunBootstrap, OrbitError> {
         let value = self.parsed_input()?;
         if route_resident_workspace_write_to_broker(env, tool_operation_name(&self.name, &value)) {
             return Ok(ToolRunBootstrap::CwdWorkspace);
@@ -175,7 +178,7 @@ impl ToolRunArgs {
 }
 
 impl ToolRunArgs {
-    pub(crate) fn execute_with_env(self, core: &Core, env: &Env) -> CommandOut {
+    pub(crate) fn execute_with_env(self, core: &Core, env: &EnvSnapshot) -> CommandOut {
         // A tool invocation owns only the ledger key produced by this call.
         orbit_core::app::resident::take_failed_resident_action_key();
         let mut input = self.prepare_tool_run_input()?;

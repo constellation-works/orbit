@@ -52,7 +52,12 @@ fn audit_cli_native_reads_persist_once_in_writable_and_foreign_generations() {
     let mut writable_outputs = Vec::new();
     for foreign in [false, true] {
         let _record = foreign.then(|| {
-            GenerationGuard::acquire(&orbit_common::Env::capture(), &fixture.root, &digest).unwrap()
+            GenerationGuard::acquire(
+                &orbit_common::EnvSnapshot::capture(),
+                &fixture.root,
+                &digest,
+            )
+            .unwrap()
         });
         let _generation = foreign.then(|| {
             GenerationGuard::join(
