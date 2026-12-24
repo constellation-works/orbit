@@ -2,14 +2,15 @@
 type: design
 summary: "The task and run apps get subject folders under a small top level, an import order between those folders, and a gate that holds the order."
 tags: ["architecture-restructure", "orbit-core"]
-last_validated: 2026-12-23
+last_validated: 2026-12-24
 created_date: 2026-12-23
 ---
 
 # Spec: Subject folders and an inner order for the task and run apps
 
-> **Proposed, not compiled.** Nothing here is built, and no step of it has been compiled
-> or run. Written for the operator on 2026-12-23 against Orbit at `ae9202644e`
+> **Proposed.** Two of its nineteen moves were built as the trial on 2026-12-24, and what
+> they showed is under [Slices](#slices). Nothing else here is built,
+> compiled or run. Written for the operator on 2026-12-23 against Orbit at `ae9202644e`
 > [ORB-41285]. It continues [2_design.md §3](../2_design.md#3-apps-one-unit-per-subject)
 > and [§5, App tiers](../2_design.md#app-tiers), which order the apps and say nothing
 > about the inside of one.
@@ -30,7 +31,7 @@ one declared direction. A new file goes into the lowest folder whose sentence co
 **Three steps.**
 
 1. Move files into the folders: 19 changes, 266 files. No behaviour changes, and other
-   units keep importing the same names. The two port folders go first, as a trial. One
+   units keep importing the same names. The two port folders went first, as the trial. One
    of the 19 also rewrites a CodeQL model row and waits for the operator.
 2. Write the order into the architecture page and add a gate that refuses a new reference
    against it. Today 98 references in task and 24 in run run against it.
@@ -367,6 +368,40 @@ how many open branches had to be redone. R1 edits no
 line of `canon.baseline`; T1 edits one, so T1 waits for [ORB-41253]. R1 carries the one
 visibility change named above.
 
+**What the trial measured.** R1 landed on 2026-12-24 as pull request 16195 (`0ded3d30d2`,
+measured against `b311673237`). T1 is pull request 16200 (`3c71ee3991`, measured against
+`28fefc2b72`).
+
+| Measure | R1 | T1 |
+|---|---|---|
+| The diff against its row above | equal: 17 entries, 17 files, 3 written paths, 1 visibility change, 1 doc, the guard test | equal: 17 entries, 21 files, 3 written paths, no visibility change, 3 docs, 1 baseline line, the guard test |
+| A file at the head that spells an old path | none | none |
+| Every test target compiles | the pull request's checks passed | the pull request's checks passed |
+| Every guard says the same | `make ci-guards` passes before and after. 8 of 3,882 output lines differ, all from two guards that judge the diff and not the tree | passes before and after. 13 of 3,883 lines differ: 11 from three guards that judge the diff, and the one baselined finding printed under its new path |
+| No imported name changed | the task hub exports 886 names and the run hub 585; none differs, each with the same visibility | the same 886 and 585; none differs |
+| Open branches redone | none: of 14 open pull requests, 0 touch a moved file | none: of 16 others, 0 touch a moved file |
+
+The checks were read from the forge and not run for this spec. Branches that were not pushed
+are not seen. T1's first head failed one guard, the third cost below.
+
+**What a move costs beside its edits.** The trial showed three things the slice table does
+not count.
+
+- *Advice from the design-path guard.* `scripts/docs/check-design-doc-paths.py` prints one
+  line for each design folder whose `paths` cover a moved file and whose `2_design.md` the
+  move does not touch. R1 got 6 and T1 7. The guard passes; the lines ask the author to
+  look at those pages. Every slice gets them: six design folders declare a path that covers
+  all of `orbit-core` or all its apps, and one names `app/task/**`.
+- *A `paths` entry that names a moved file itself* turns the same guard red until the slice
+  edits the entry. No slice has one today. Of 198 entries in 61 design pages at
+  `0d5b75a166`, three name a single file under the two apps, all in
+  `run/pipeline/worker/`, which stays. A design page that lands later with such an entry
+  adds that edit to the slice that moves its file.
+- *A path written inside an item.* A moved file that writes `super::Name` in a signature or
+  an expression cannot keep it, and `crate::app::task::Name` in its place is refused by the
+  source-style guard (STD-12 R28): the name has to be imported. T1 had one. The "Paths"
+  column counts such a path like an import line. How many each slice has was not counted.
+
 The two later steps wait for the operator's word:
 
 | # | Slice | Kind | What |
@@ -493,13 +528,14 @@ These were assumed, not verified.
   follows re-exports inside the two apps; 12 sampled references were read against the
   source and all matched. It does not see method calls on values, macro-built names or
   trait implementations, and it counts written paths, not call sites.
-- **Each move compiles alone.** Unproven until the trial. One way it fails is known and
-  covered by step 4 of a move slice (visibility). The visibility count is a name search:
+- **Each move compiles alone.** Shown for the two trial moves by their pull requests'
+  checks, unproven for the other seventeen. One way it fails is known and covered by step 4
+  of a move slice (visibility). The visibility count is a name search:
   struct fields and uses from the test folders are not counted.
   `scripts/rust-style/check-parent-module-imports.py` rejects only `use super as x;` and
   `use super::{self as x}`, so a repointed `super::super::Name` passes it.
-- **No guard was run on a moved tree.** What the dependency guard does after a move is
-  read from the script, not from its output.
+- **Guards were run on two moved trees only**, R1 and T1. What the dependency guard does
+  after the other moves is read from the script, not from its output.
 - **The top-level test folders may stay for a while.** No gate was found in
   `scripts/test-guards/` that requires a test file beside its source; other gates were not
   searched for that rule.
@@ -522,7 +558,7 @@ These were assumed, not verified.
 ## Choices for the operator
 
 1. **Approve the layout and its order.** Recommended. The move slices are mechanical; the
-   two port folders run first as a trial, and G follows when the last move has landed.
+   two port folders ran first as the trial, and G follows when the last move has landed.
 2. **Open a design for decisions as their own app.** Recommended, as a separate design
    after the moves. It reopens a point the approved design left open, so it is not part of
    this spec.
