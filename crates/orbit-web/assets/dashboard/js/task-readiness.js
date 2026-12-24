@@ -906,8 +906,8 @@ export function readinessSummary(readiness, drain) {
   const entry = drain && drain.entry;
   if (!entry) {
     if (gaps) return { pool: blocked ? "locks" : "other", words: [blocked ? "Not ready" : "Advisory", ...gapWords] };
-    if (!drain) return { pool: "eligible", words: ["Ready"] };
-    return { pool: "other", words: [drain.pending ? "Checking readiness…" : "Readiness unknown"] };
+    // Only a drain read can say the task is eligible; with none the state is unknown.
+    return { pool: "other", words: [drain && drain.pending ? "Checking readiness…" : "Readiness unknown"] };
   }
   const view = drainReadinessView(entry);
   if (!view.badge) return { pool: view.pool, words: [view.poolLabel, ...gapWords] };
