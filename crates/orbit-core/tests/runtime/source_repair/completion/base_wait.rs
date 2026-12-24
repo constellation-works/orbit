@@ -388,7 +388,8 @@ pub(crate) fn push_without_pr_open_past_the_requeue_bound_qualifies_wait_guidanc
     assert_eq!(ids, ["dismiss"], "{raised:?}");
     assert_eq!(raised.recommended.as_deref(), Some("dismiss"));
     assert!(raised.wait_history.join("\n").contains("base_green"));
-    let action = raised.human_action.as_deref().unwrap_or_default();
+    assert_card_is_plain(raised);
+    let action = raised.operator_detail.as_deref().unwrap_or_default();
     assert!(
         action.contains(&f.source.run_id)
             && action.contains("no authenticated pull request")

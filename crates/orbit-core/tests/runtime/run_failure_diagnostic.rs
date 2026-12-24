@@ -86,15 +86,17 @@ fn a_stopped_run_says_in_words_only_what_its_code_says() {
         (Some("failing_test_unidentified"), limit, None),
         (None, limit, None),
     ] {
-        let run: JobRun = serde_json::from_value(json!({
+        let mut run: JobRun = serde_json::from_value(json!({
             "run_id": "jrun-stopped", "job_id": "task_pr_pipeline", "attempt": 1, "state": "held",
             "scheduled_at": "2026-12-20T20:21:00Z", "created_at": "2026-12-20T20:21:00Z",
-            "steps": [{
-                "step_index": 0, "target_type": "job", "target_id": "task_pr_pipeline",
-                "state": "held", "error_code": code, "error_message": message,
-            }],
         }))
         .unwrap();
+        let step: JobRunStep = serde_json::from_value(json!({
+            "step_index": 0, "target_type": "job", "target_id": "task_pr_pipeline",
+            "state": "held", "error_code": code, "error_message": message,
+        }))
+        .unwrap();
+        run.steps.push(step);
         let row = job_run_to_json(&run, None);
         assert_eq!(row["error_sentence"], json!(sentence), "{code:?}");
         assert_eq!(row["steps"][0]["error_sentence"], json!(sentence));

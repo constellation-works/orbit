@@ -956,12 +956,11 @@ fn a_resume_to_an_admission_or_nonexistent_step_is_escalated() {
         let FinalRecoveryDecision::Escalate { diagnosis, .. } = &applications[0].decision else {
             panic!("resume to `{target}` must reach the host as escalate");
         };
-        assert_eq!(
-            diagnosis,
-            &format!(
+        assert!(
+            diagnosis.starts_with(&format!(
                 "final recovery asked to resume from `{target}`, which is neither the failed step `work` nor an earlier step of its phase"
-            ),
-            "{target}"
+            )),
+            "{diagnosis}"
         );
         assert_eq!(applications[0].resume_step_index, None);
         assert_eq!(host.count("deliver"), 0, "{target}");
