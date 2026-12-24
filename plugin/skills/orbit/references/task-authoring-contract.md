@@ -83,6 +83,9 @@ pickup. Do not confuse a task description with a design document or a transcript
   required PR checks worded otherwise, post-merge state (a `ci-failure-sweep`
   repair omits "green after it lands"), an operator act or forbidden UI QA: move
   those to the reviewer or pipeline.
+  - Synthetic load is unmeetable: a criterion asking for stress, or for repeats
+    beside a load generator. Rewrite it as a deterministic timing check or an
+    operator step.
 - **Timing and performance criteria:** a timing criterion must be stable under
   re-measurement of an unchanged binary: repeated measurement of the same binary
   on the same fixture must not be able to flip it across its bound.
@@ -105,8 +108,7 @@ pickup. Do not confuse a task description with a design document or a transcript
   - For an Orbit CLI command or HTTP route, the default route is the checked-in
     [paired timing
     protocol](https://github.com/constellation-works/orbit/blob/agent-main/docs/runbooks/RB-13-perf-timing-protocol.md)
-    (`docs/runbooks/RB-13-perf-timing-protocol.md` with
-    `scripts/perf/fixture.py`, `build-pair.sh` and `paired.py` from the linked
+    (`scripts/perf/fixture.py`, `build-pair.sh` and `paired.py` from the linked
     `agent-main` branch):
     - paste its "Measurement protocol" paragraph and fill its slots (surface,
       command or path, parity mask, bound, artifact slug).
@@ -122,7 +124,7 @@ pickup. Do not confuse a task description with a design document or a transcript
     with matching build profiles and settings. Specify the bounded same-fixture
     protocol for both builds, including pacing, warmups, samples, repetitions,
     aggregation and the unchanged-build control.
-  - Name the lane and host or host
+  - Name the lane and host
     requirements that can actually run it, who owns any necessary serial
     host-owned run, and the exact log or task-artifact path the reviewer will use.
     Have that run retain the resolved revisions, profiles, host environment,
@@ -265,6 +267,3 @@ A later task owns the CLI retry loop. Prove this
 > slice with direct API fixtures: concurrent identical requests create one job;
 > a retry after a simulated lost reply returns that job; a changed payload with
 > the same ID is refused without another write. Preserve existing access checks.
-
-This names a deliverable and its proof without prescribing every implementation
-step or requiring the future CLI to exist first.
