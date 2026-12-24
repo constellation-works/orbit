@@ -27,8 +27,9 @@
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_runtime::Stored;
+use orbit_types::identity::RecordActorKind;
 use orbit_types::record::{EffectiveStatus, Notice, NoticeKind, NoticeScope};
-use orbit_types::task::{Task, TaskComment, TaskHistoryEntry};
+use orbit_types::task::{Task, TaskComment, TaskHistoryEntry, is_human_attributed_task_actor};
 use orbit_types::workflow::{
     RESIDENT_CONTINUITY_REBUILT_EVENT, RESIDENT_CYCLE_GRANTED_EVENT, RESIDENT_WAKE_SETTLED_EVENT,
     ResidentCheckpoint, ResidentComment, ResidentContinuityNote, ResidentCycleChange,
@@ -53,6 +54,7 @@ use crate::app::run::show_job_run;
 use crate::app::task;
 use crate::runtime::Base;
 use crate::runtime::Run;
+use crate::runtime::record_actor::is_human_label;
 
 /// Most watched tasks one digest reads.
 const MAX_WATCHED_TASKS: usize = 200;
@@ -904,9 +906,10 @@ fn digest_of(value: &serde_json::Value) -> String {
 }
 
 /// Comments a cycle reacts to: everything but the resident's own
-/// checkpoints and requests, and, while a cycle was live (until it cleared,
-/// was replaced, or its lease expired), only what a human wrote (an agent's
-/// comments inside a live cycle are the cycle's own work).
+/// checkpoints, requests and cycle-run comments, and, while a cycle was
+/// live (until it cleared, was replaced, or its lease expired), only
+/// comments attested as a person's (so neither the live cycle's own writes
+/// nor other programs wake the mandate).
 fn wake_comments(comments: &[TaskComment], cycles: &[StartedCycle]) -> Vec<serde_json::Value> {
     comments
         .iter()
@@ -916,10 +919,13 @@ fn wake_comments(comments: &[TaskComment], cycles: &[StartedCycle]) -> Vec<serde
                 Ok(ResidentComment::Checkpoint(_) | ResidentComment::Request(_)) => return false,
                 Err(_) => {}
             }
-            person_labelled(&comment.by)
-                || !cycles
-                    .iter()
-                    .any(|cycle| comment.at >= cycle.at && comment.at <= cycle.active_until())
+            if is_cycle_own_comment(comment, cycles) {
+                return false;
+            }
+            let during_live_cycle = cycles
+                .iter()
+                .any(|cycle| comment.at >= cycle.at && comment.at <= cycle.active_until());
+            !during_live_cycle || is_human_wake_comment(comment)
         })
         .map(|comment| {
             json!([
@@ -931,13 +937,30 @@ fn wake_comments(comments: &[TaskComment], cycles: &[StartedCycle]) -> Vec<serde
         .collect()
 }
 
-/// Whether `label` is one of the two shapes Orbit writes for a person:
-/// `human`, or `human:<user>`.
-fn person_labelled(label: &str) -> bool {
-    label == "human"
-        || label
-            .strip_prefix("human:")
-            .is_some_and(|user| !user.is_empty())
+/// Whether `comment` was written by one of the mandate's own cycle runs.
+fn is_cycle_own_comment(comment: &TaskComment, cycles: &[StartedCycle]) -> bool {
+    comment
+        .actor
+        .as_deref()
+        .and_then(|actor| actor.job_run_id.as_deref())
+        .is_some_and(|run_id| cycles.iter().any(|cycle| cycle.live.run_id == run_id))
+}
+
+/// Whether `comment` is attested as a person's write rather than a cycle run,
+/// agent session, automation routine or unidentified caller. Older records
+/// without structured `actor` metadata fall back to [`is_human_label`].
+fn is_human_wake_comment(comment: &TaskComment) -> bool {
+    let by = comment.by.trim();
+    match comment.actor.as_deref() {
+        Some(actor) => {
+            actor.actor_kind == RecordActorKind::Human
+                && actor.job_run_id.is_none()
+                && is_human_attributed_task_actor(by)
+                && !matches!(by, "agent" | "workflow" | "unknown")
+                && !(by.starts_with("human:") && !is_human_label(by))
+        }
+        None => is_human_label(by),
+    }
 }
 
 /// When the mandate's next unprompted cycle is due after the last cycle

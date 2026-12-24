@@ -2,7 +2,8 @@
 //! method the dashboard's handler called before.
 
 use orbit_common::OrbitError;
-use orbit_types::task::{TaskWriteProvenance, TaskWriteSurface};
+use orbit_types::identity::{RecordActor, RecordActorKind};
+use orbit_types::task::{TaskWriteProvenance, TaskWriteSurface, is_human_attributed_task_actor};
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -54,7 +55,14 @@ pub(super) fn write(
     } = write;
     let mut provenance = TaskWriteProvenance::new(Some(TaskWriteSurface::Web), forwarded_caller);
     if !matches!(&action, DashboardAction::Propose(_)) {
-        provenance.actor = Some(Box::new(runtime.host().local_record_actor()));
+        let mut actor = runtime.host().local_record_actor();
+        if let DashboardAction::Comment { author, .. } = &action
+            && actor.actor_kind == RecordActorKind::Unknown
+            && is_human_attributed_task_actor(author)
+        {
+            actor = RecordActor::new(RecordActorKind::Human, author.as_str());
+        }
+        provenance.actor = Some(Box::new(actor));
     }
     let actor = provenance
         .caller
