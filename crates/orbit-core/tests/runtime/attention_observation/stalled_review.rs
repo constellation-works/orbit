@@ -9,7 +9,7 @@ use orbit_types::task::{ExternalRef, TaskHistoryEntry};
 use orbit_types::workflow::{
     CI_BASE_SUSPECT_EVENT, PR_AUTO_FIX_ADMITTED_EVENT, PR_AUTO_FIX_BASE_RED_EVENT, PrAutoFixBaseRed,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -663,19 +663,28 @@ fn repeated_reads_reach_every_pull_request_when_more_wait_than_fit_in_one_read()
 
 fn stuck_reads_do_not_starve_healthy_pull_requests_across_repeated_reads() {
     // Four pull requests never answer before the deadline, one for each read
-    // worker; the other four answer at once.
-    let (_root, runtime, ids, _forge) =
-        slow_review_fixture(8, 1, StdDuration::ZERO, &[1, 2, 3, 4], Pace::UNLIMITED);
+    // worker; the other four answer at once. Every read starts answering
+    // 300 ms late inside the 400 ms budget, so a read may manage only one
+    // wave of four answers: stuck and healthy pull requests can alternate
+    // across reads instead of every healthy one appearing on each read.
+    let pace = Pace {
+        start_delay: StdDuration::from_millis(300),
+        answers_per_round: 4,
+    };
+    let (_root, runtime, ids, forge) =
+        slow_review_fixture(8, 1, StdDuration::ZERO, &[1, 2, 3, 4], pace);
     let expected: BTreeSet<String> = ids.iter().cloned().collect();
     let healthy: BTreeSet<String> = ids[4..].iter().cloned().collect();
     let repo_root = runtime.base().paths().repo_root.clone();
 
-    let mut observed_across_reads = BTreeSet::new();
+    let mut healthy_observations: BTreeMap<String, usize> = BTreeMap::new();
+    let mut observed_in_reads_3_to_5 = BTreeSet::new();
     orbit_core::app::run::with_review_read_budget_for_test(
         &repo_root,
         StdDuration::from_millis(400),
         || {
             for attempt in 1..=5 {
+                forge.begin_round();
                 let response = call(
                     &runtime,
                     json!({"kind": "review_delivery_stalled"}),
@@ -687,16 +696,11 @@ fn stuck_reads_do_not_starve_healthy_pull_requests_across_repeated_reads() {
                     .iter()
                     .map(|item| item["refs"]["task_id"].as_str().unwrap().to_owned())
                     .collect();
-                observed_across_reads.extend(read_now.iter().cloned());
-                // Each read tries first the pull requests no earlier read tried, and
-                // a healthy one answers whenever it is tried. The first two reads
-                // therefore reach every healthy pull request, however the stuck ones
-                // fared in the first.
-                if attempt == 2 {
-                    assert!(
-                        healthy.is_subset(&observed_across_reads),
-                        "the first two reads must reach every healthy pull request: {response}"
-                    );
+                for task_id in healthy.intersection(&read_now) {
+                    *healthy_observations.entry(task_id.clone()).or_insert(0) += 1;
+                }
+                if attempt >= 3 {
+                    observed_in_reads_3_to_5.extend(read_now.intersection(&healthy).cloned());
                 }
                 for entry in degraded {
                     assert_eq!(entry["kind"], "review_delivery_stalled", "{response}");
@@ -719,6 +723,26 @@ fn stuck_reads_do_not_starve_healthy_pull_requests_across_repeated_reads() {
                 );
             }
         },
+    );
+
+    // Slow pacing can alternate stuck and healthy waves, so a healthy pull
+    // request need not appear on every read. It must still be read again
+    // after its first observation: at least twice across the five reads, and
+    // again within reads 3..=5. An ordering that keeps never-observed stuck
+    // pull requests ahead of observed healthy ones reaches each healthy pull
+    // request only once, then starves it for the remaining reads.
+    for task_id in &healthy {
+        let observations = healthy_observations.get(task_id).copied().unwrap_or(0);
+        assert!(
+            observations >= 2,
+            "healthy pull request {task_id} must be observed again after its first \
+             observation across repeated reads, observed {observations} time(s): \
+             {healthy_observations:?}"
+        );
+    }
+    assert_eq!(
+        observed_in_reads_3_to_5, healthy,
+        "every healthy pull request must be observed again within reads 3..=5"
     );
 }
 
