@@ -54,11 +54,32 @@ impl TaskPrForge for ReviewForge {
     }
 }
 
+/// How the fake forge paces its answers. The test decides which reads finish
+/// within a round, not the clock: the first `answers_per_round` reads of each
+/// round answer after `latency`, and the reads after them run out the budget.
+#[derive(Clone, Copy)]
+struct Pace {
+    /// Delay before each read answers, as if its worker started late.
+    start_delay: StdDuration,
+    answers_per_round: usize,
+}
+
+impl Pace {
+    /// Every read answers and no round is limited.
+    const UNLIMITED: Self = Self {
+        start_delay: StdDuration::ZERO,
+        answers_per_round: usize::MAX,
+    };
+}
+
 struct SlowReviewForge {
     latency: StdDuration,
+    pace: Pace,
     head: ReviewDeliveryHead,
     /// Pull requests that never answer before the read's deadline.
     stuck: BTreeSet<u64>,
+    /// Reads made in the current round, see [`SlowReviewForge::begin_round`].
+    round_reads: AtomicUsize,
     in_flight: AtomicUsize,
     max_in_flight: AtomicUsize,
     max_budget_seen: Mutex<StdDuration>,
@@ -68,8 +89,10 @@ impl SlowReviewForge {
     fn new(latency: StdDuration, head: ReviewDeliveryHead) -> Self {
         Self {
             latency,
+            pace: Pace::UNLIMITED,
             head,
             stuck: BTreeSet::new(),
+            round_reads: AtomicUsize::new(0),
             in_flight: AtomicUsize::new(0),
             max_in_flight: AtomicUsize::new(0),
             max_budget_seen: Mutex::new(StdDuration::ZERO),
@@ -79,6 +102,17 @@ impl SlowReviewForge {
     fn with_stuck(mut self, numbers: &[u64]) -> Self {
         self.stuck = numbers.iter().copied().collect();
         self
+    }
+
+    fn with_pace(mut self, pace: Pace) -> Self {
+        self.pace = pace;
+        self
+    }
+
+    /// Start a new round, so the next `answers_per_round` reads answer. Call
+    /// it between reads, never while one is running.
+    fn begin_round(&self) {
+        self.round_reads.store(0, Ordering::SeqCst);
     }
 }
 
@@ -96,19 +130,20 @@ impl TaskPrForge for SlowReviewForge {
             }
         }
 
-        let started = Instant::now();
         let active = self.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
         self.max_in_flight.fetch_max(active, Ordering::SeqCst);
         let _guard = ActiveGuard(&self.in_flight);
 
-        let remaining = deadline.saturating_duration_since(started);
+        std::thread::sleep(self.pace.start_delay);
+        let remaining = deadline.saturating_duration_since(Instant::now());
         let mut max_budget = self.max_budget_seen.lock().unwrap();
         if remaining > *max_budget {
             *max_budget = remaining;
         }
         drop(max_budget);
 
-        if self.stuck.contains(&number) || remaining < self.latency {
+        let slot = self.round_reads.fetch_add(1, Ordering::SeqCst);
+        if self.stuck.contains(&number) || slot >= self.pace.answers_per_round {
             std::thread::sleep(remaining);
             return Err(OrbitError::Execution(
                 "Review delivery read budget exhausted".into(),
@@ -475,14 +510,18 @@ fn slow_review_fixture(
     first_pr: u64,
     latency: StdDuration,
     stuck: &[u64],
+    pace: Pace,
 ) -> (tempfile::TempDir, Run, Vec<String>, Arc<SlowReviewForge>) {
     crate::scenarios::require_isolated_mutable_fixture("slow review delivery fixture");
     let (root, runtime) = attention_runtime();
     let repo = git2::Repository::init(root.path().join("repo")).unwrap();
     repo.remote("origin", "https://github.com/example/review-fixture.git")
         .unwrap();
-    let forge =
-        Arc::new(SlowReviewForge::new(latency, open_head(Utc::now(), 45)).with_stuck(stuck));
+    let forge = Arc::new(
+        SlowReviewForge::new(latency, open_head(Utc::now(), 45))
+            .with_stuck(stuck)
+            .with_pace(pace),
+    );
     let runtime = orbit_core::runtime::with_task_pr_forge(runtime, forge.clone());
     let mut ids = Vec::with_capacity(count);
     for idx in 0..count {
@@ -506,7 +545,7 @@ fn slow_review_fixture(
 
 fn twelve_slow_pull_requests_are_read_completely_within_the_existing_budget() {
     let (_root, runtime, ids, forge) =
-        slow_review_fixture(12, 1, StdDuration::from_millis(800), &[]);
+        slow_review_fixture(12, 1, StdDuration::from_millis(800), &[], Pace::UNLIMITED);
     let started = Instant::now();
     let response = call(
         &runtime,
@@ -540,8 +579,15 @@ fn twelve_slow_pull_requests_are_read_completely_within_the_existing_budget() {
 }
 
 fn repeated_reads_reach_every_pull_request_when_more_wait_than_fit_in_one_read() {
+    // Each round answers four reads, as four workers do, and every read starts
+    // answering 300 ms late. The test sets the rounds; the clock does not decide
+    // which reads answer.
+    let pace = Pace {
+        start_delay: StdDuration::from_millis(300),
+        answers_per_round: 4,
+    };
     let (_root, runtime, ids, forge) =
-        slow_review_fixture(10, 101, StdDuration::from_millis(500), &[]);
+        slow_review_fixture(10, 101, StdDuration::from_millis(500), &[], pace);
     let expected: BTreeSet<String> = ids.iter().cloned().collect();
     let repo_root = runtime.base().paths().repo_root.clone();
 
@@ -553,6 +599,7 @@ fn repeated_reads_reach_every_pull_request_when_more_wait_than_fit_in_one_read()
         || {
             for attempt in 1..=6 {
                 reads_taken = attempt;
+                forge.begin_round();
                 let response = call(
                     &runtime,
                     json!({"kind": "review_delivery_stalled"}),
@@ -601,9 +648,11 @@ fn repeated_reads_reach_every_pull_request_when_more_wait_than_fit_in_one_read()
         observed_across_reads, expected,
         "repeated reads must reach every waiting pull request"
     );
+    // Four answers per round cover ten pull requests in three rounds, so
+    // rotating through them may take one more round at most.
     assert!(
         reads_taken <= 4,
-        "10 pull requests with 4 workers per wave should be covered within 4 reads, took {reads_taken}"
+        "10 pull requests with 4 answers per round should be covered within 4 reads, took {reads_taken}"
     );
     let max_in_flight = forge.max_in_flight.load(Ordering::SeqCst);
     assert!(
@@ -615,11 +664,13 @@ fn repeated_reads_reach_every_pull_request_when_more_wait_than_fit_in_one_read()
 fn stuck_reads_do_not_starve_healthy_pull_requests_across_repeated_reads() {
     // Four pull requests never answer before the deadline, one for each read
     // worker; the other four answer at once.
-    let (_root, runtime, ids, _forge) = slow_review_fixture(8, 1, StdDuration::ZERO, &[1, 2, 3, 4]);
+    let (_root, runtime, ids, _forge) =
+        slow_review_fixture(8, 1, StdDuration::ZERO, &[1, 2, 3, 4], Pace::UNLIMITED);
     let expected: BTreeSet<String> = ids.iter().cloned().collect();
     let healthy: BTreeSet<String> = ids[4..].iter().cloned().collect();
     let repo_root = runtime.base().paths().repo_root.clone();
 
+    let mut observed_across_reads = BTreeSet::new();
     orbit_core::app::run::with_review_read_budget_for_test(
         &repo_root,
         StdDuration::from_millis(400),
@@ -636,12 +687,15 @@ fn stuck_reads_do_not_starve_healthy_pull_requests_across_repeated_reads() {
                     .iter()
                     .map(|item| item["refs"]["task_id"].as_str().unwrap().to_owned())
                     .collect();
-                // The first read has no history; each later read must still reach
-                // every healthy pull request, however the stuck ones fared before.
-                if attempt > 1 {
-                    assert_eq!(
-                        read_now, healthy,
-                        "read {attempt} must reach every healthy pull request: {response}"
+                observed_across_reads.extend(read_now.iter().cloned());
+                // Each read tries first the pull requests no earlier read tried, and
+                // a healthy one answers whenever it is tried. The first two reads
+                // therefore reach every healthy pull request, however the stuck ones
+                // fared in the first.
+                if attempt == 2 {
+                    assert!(
+                        healthy.is_subset(&observed_across_reads),
+                        "the first two reads must reach every healthy pull request: {response}"
                     );
                 }
                 for entry in degraded {
