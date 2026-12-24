@@ -20,7 +20,9 @@ A live newest delivery run (`pending`/`running`/`retrying`) suppresses `delivery
 
 A delivery hold names `detail.code`, the PR (`detail.pr_number`/`refs.pr_number`), and the run (`detail.run_id`/`refs.run_id`). For `delivery_forge_observation_unavailable`, `next` is `orbit.run` `resume` (`orbit --workspace '<ws>' job resume <run>`); otherwise `orbit.run` `show` (`orbit --workspace '<ws>' run show <run>`); each carries `input` `{id: <run>, workspace: <ws>}`.
 
-A completion hold names `detail.rule`, `detail.field`, `detail.pattern`, and `detail.matched`; `next` merges the PR and approves the task. On one task, delivery holds precede completion holds, which precede unmet-criteria holds.
+A completion hold names `detail.rule`, `detail.field`, `detail.pattern`, and `detail.matched`; `next` merges the PR and approves the task when no claim is open. On one task, delivery holds precede completion holds, which precede unmet-criteria holds.
+
+While an open `handed_off` claim blocks approval (for `completion_hold`, `unmet_criteria_held`, or `approval`), `next` names `orbit --workspace '<ws>' task settle-merged <id>` with `orbit.task.recover` `recover_claim` (`--phase handed_off --status done`) in `also`, or names `recover_claim` directly for a non-PR/local candidate.
 
 A readable unmet-criteria report names `detail.run_id`, the `partial_only`/`landed`/`excluded` flags, and `detail.criteria`; `next` inspects the hold and approves, or accepts a partial shortfall only when `partial_only && landed && !excluded` (excluded tasks keep inspect-and-approve).
 
