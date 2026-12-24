@@ -367,6 +367,9 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
             }
         }
         let diagnostic = &mut self.diagnostic;
+        if let Some(map) = diagnostic.as_object_mut() {
+            map.remove("log_read_gap");
+        }
         diagnostic["pr"] = diagnostics::status(status);
         diagnostic["base_suspicion"] = Value::Null;
         diagnostic["required_checks"] = json!({"state":"not_collected"});
