@@ -8,7 +8,7 @@ tags: [operations, jobs, runs, recovery]
 paths: ["crates/orbit-core/src/app/run/**", "crates/orbit-cli/src/command/run/**"]
 related_features: [activity-job]
 related_artifacts: []
-last_validated: 2026-12-23
+last_validated: 2026-12-24
 created_date: 2026-12-10
 ---
 
@@ -182,7 +182,7 @@ Orbit settles a task only from a pull request it can prove is that task's delive
 
 `delivery_head` is the full 40-character commit that was reviewed and delivered (`gh pr view <number> --json headRefOid`).
 
-No second command closes the task. The owner sweep and `orbit task settle-merged` treat a linked task as any other candidate and complete it once the linked pull request has merged. Orbit never merges, refreshes or closes a linked pull request: a person merges it.
+No second command closes the task. The owner sweep and `orbit task settle-merged` treat a linked task as any other candidate and complete it once the linked pull request has merged. Orbit never merges or refreshes a linked pull request: a person merges it. Orbit can close a linked pull request you opened by hand when it passes the [three tests](../config/12-delivery.md#which-prs-orbit-may-close). Closure needs a pull request Orbit published for the task or an accepted follower handoff. A link records neither, so a task with only a link closes nothing.
 
 ### Who may link
 
