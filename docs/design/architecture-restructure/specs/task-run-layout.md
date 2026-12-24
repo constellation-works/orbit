@@ -241,8 +241,10 @@ therefore import the hub's names, and a move does not reach them. A move slice d
 things and nothing else:
 
 1. It makes the folder and moves the entries. A folder moves with the `tests/` inside it.
-   The app's own top-level `tests/` folder stays where it is, because its files import
-   through hub names; slice L moves those files beside their sources (STD-02 Rust R19).
+   The app's own top-level `tests/` folder stays where it is. Most of its imports go
+   through hub names; about 20 paths there spell a moved module (`records` five times,
+   `params` and `script_step` three times) and are repointed in step 3. Slice L moves
+   those files beside their sources (STD-02 Rust R19).
 2. It declares the moved modules visible to the app in the folder's `mod.rs` and repoints
    the hub's `use` lines. The hub keeps every name it exports.
 3. It repoints the written paths that spell a moved module's name or reach out of a moved
@@ -273,15 +275,15 @@ The move slices, in the order to file them. Each is one task and one pull reques
 | T5 | `task/hold` | 6 | 12 | 3,780 | 12 | 8 | 3 docs, 1 baseline line, fixture, guard test | none |
 | R5 | into `run/resume` | 6 | 17 | 6,110 | 3 | 1 | 5 docs, fixture, guard test, 30 visibility paths | none |
 | T6 | `task/triage` | 3 | 7 | 1,900 | 22 | 0 | 1 doc, fixture | none |
-| R6 | into `run/pipeline` | 4 folders | 24 | 7,837 | 11 | 7 | 9 docs, 1 baseline line, fixture, guard test, `crates/orbit-cli/AGENTS.md`, `scripts/architecture/check-architecture-map.py` | none |
+| R6 | into `run/pipeline` | 4 folders | 24 | 7,837 | 11 | 7 | 8 docs, 1 baseline line, fixture, guard test | none |
 | T7 | into `task/pilot` | 5 | 5 | 931 | 17 | 4 | 1 doc | none |
 | R7 | `run/read` | 17 | 18 | 4,089 | 46 | 11 | 3 docs, 5 baseline lines, guard (four exempt files) | none |
 | T8 | into `task/decision` | 3 | 16 | 2,717 | 5 | 2 | 1 baseline line, fixture, guard (one surface name) | none |
 | R8 | `run/submit` | 10 | 10 | 3,416 | 46 | 5 | 4 docs, guard (one exempt file) | none |
 | T9 | into `task/desktop`, `task/publication` | 3 | 3 | 773 | 2 | 1 | 1 doc, guard (one surface name) | none |
-| T11 | into `task/write` | 17 | 29 | 9,002 | 44 | 8 | 15 docs, 1 baseline line, fixture, guard test | none |
+| T11 | into `task/write` | 17 | 29 | 9,002 | 44 | 8 | 14 docs, 1 baseline line, fixture, guard test | none |
 | T10 | `task/recovery` | 9 | 41 | 11,466 | 42 | 7 | 11 docs, 6 baseline lines, fixture, guard (the `final_recovery` rule) and its test, 19 unit-test baseline lines, the QA sweep inventory, one CodeQL model row | Security-related: an independent reader and the operator's yes. The design sync [ORB-40832] has `docs/design/process-supervision/2_design.md` open |
-| L | `task/steering.rs` into `read`, `run/review_hold.rs` into `task_port`; the top-level test files beside their sources | 2 and the test files | | | | | the unit-test baseline lines of those test files | after [ORB-31611], [ORB-31612] and [ORB-41286] |
+| L | `task/steering.rs` into `read`, `run/review_hold.rs` into `task_port`; the top-level test files beside their sources | 2 and the test files | | | | | the unit-test baseline lines of those test files; the QA sweep inventory line that filters on `app::run::tests::scripts`; the child-runner allowlist line for `task/tests/task.rs` | after [ORB-31611], [ORB-31612] and [ORB-41286] |
 
 Together the nineteen slices move 157 entries in 266 files (66,197 lines with their
 tests): 162 files in task and 104 in run. "Open work" was read on 2026-12-24 (UTC): the
@@ -316,17 +318,26 @@ What "Also edits" names, with every file outside the two apps that names a moved
 
 | File | Lines that name a moved path | How a slice edits it |
 |---|---|---|
-| docs outside `docs/standards` | 107 | the path is rewritten |
+| docs outside `docs/standards` | 102 | the path is rewritten |
 | `canon.baseline` | 24 of the 56 that name the two apps | the line moves with its file |
 | `scripts/architecture/check-dependency-direction.sh` and its test | 31, and the name list `task_surface` | see below |
 | `scripts/architecture/dependency_guard_fixture.py` | 15 | the path is rewritten |
 | `scripts/test-guards/unit-test-baseline.json` | 19, all under `blocked_recovery/`, `final_recovery/` and `requeue/` | the test's path is rewritten and its name kept; a reviewer checks that no test is added |
-| `scripts/qa/qa-full-sweep-inventory.json` | 8 | the path is rewritten |
+| `scripts/qa/qa-full-sweep-inventory.json` | 8 | It selects tests by module path. A stale filter runs no test and still ends well, so the reader of T10 checks that each rewritten line still runs its tests |
 | `.github/codeql/extensions/orbit-rust-path-validation/path-validation.yaml` | 1 | T10 rewrites the row in the same change |
-| `RELEASING.md`, `crates/orbit-cli/AGENTS.md`, `scripts/architecture/check-architecture-map.py` | 1 each | the path is rewritten |
+| `RELEASING.md` | 1 | the path is rewritten |
 
-`scripts/test-guards/test-child-runner-allowlist.json` and `.config/nextest.toml` name only
-paths that stay.
+A mention of `app::<app>::<name>` with no further segment is read by hand, because a hub
+function can carry the name of a moved entry. `app::run::exec` is the app's entry function
+(`run/mod.rs:535`), not the folder `run/exec/` that R6 moves: `crates/orbit-cli/AGENTS.md:16`,
+`scripts/architecture/check-architecture-map.py:68` and three doc lines stay as they are.
+`app::task::add(…)` in one doc line is a function too. Two doc lines name a moved module in
+that form (`docs/design/orbit-core/1_overview.md:86-87`, T9) and are among the 102.
+
+`.config/nextest.toml`, `.github/workflows/ci-macos.yml:253-254` and
+`scripts/codeql/test-codeql-extension-schema.py` name only paths that stay.
+`scripts/test-guards/test-child-runner-allowlist.json` names one file of the top-level
+test folder (`app/task/tests/task.rs`), which no move slice touches and slice L moves.
 
 **The dependency guard keeps exactly what it exempts today.**
 `scripts/architecture/check-dependency-direction.sh` treats every top-level entry of the
