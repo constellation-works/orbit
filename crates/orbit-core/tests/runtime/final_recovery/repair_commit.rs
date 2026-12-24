@@ -1632,7 +1632,7 @@ fn patch_artifact(fixture: &Fixture, name: &str, case: &str) -> orbit_types::tas
         .unwrap_or_else(|| panic!("{case}: missing patch artifact {name}"))
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn refused_non_utf8_patch<'a>(
     fixture: &'a Fixture,
     case: &'static str,
@@ -1701,7 +1701,7 @@ fn final_recovery_refused_patch_reproduces_binary_and_final_whitespace() {
     }
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn final_recovery_refused_patch_preserves_non_utf8_paths() {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
@@ -1773,7 +1773,7 @@ fn final_recovery_refused_patch_preserves_non_utf8_paths() {
     assert!(!checkout.join(".env").exists());
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn final_recovery_refused_patch_reproduces_worktree_rename() {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
@@ -2111,6 +2111,9 @@ crate::scenario_table!(
     scratch_fallback_scenarios,
     final_recovery_scratch_fallback_refuses_redirects,
     final_recovery_evidence_refuses_unisolatable_object_store,
+    // Both need a file name that is not UTF-8, which APFS refuses (EILSEQ).
+    #[cfg(not(target_os = "macos"))]
     final_recovery_refused_patch_preserves_non_utf8_paths,
+    #[cfg(not(target_os = "macos"))]
     final_recovery_refused_patch_reproduces_worktree_rename
 );

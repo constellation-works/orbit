@@ -6,11 +6,11 @@ use orbit_common::test_env;
 use serde_json::Value;
 use std::fs;
 use std::path::Path;
-use tempfile::tempdir;
+use tempfile::{tempdir, tempdir_in};
 
 #[test]
 fn shared_explicit_root_keeps_task_bundles_isolated_by_selected_workspace() {
-    let temp = tempdir().expect("tempdir");
+    let temp = tempdir_in(test_env::canonical_temp_dir()).expect("tempdir");
     let home = temp.path().join("home");
     let root = temp.path().join("shared-root");
     let alpha_repo = temp.path().join("alpha");

@@ -147,7 +147,7 @@ pub(super) fn fixture() -> Fixture {
 
 pub(super) fn fixture_with_config(config: &str) -> Fixture {
     crate::scenarios::require_isolated_mutable_fixture("recovery_fixture::fixture");
-    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let root = TempDir::new_in(crate::fixture_root::bulk_root()).unwrap();
     // Git walks past a plain directory when looking for a repository, so a
     // fixture rooted under a checkout (a managed run's nested TMPDIR) would
     // discover the enclosing checkout's `.git` and lock/fetch it. Stop lookup

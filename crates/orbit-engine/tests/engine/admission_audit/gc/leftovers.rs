@@ -387,8 +387,7 @@ fn gc_bounds_worktree_listing_and_keeps_exact_path_bytes() {
         return;
     }
 
-    use std::ffi::{OsStr, OsString};
-    use std::os::unix::ffi::OsStrExt;
+    use std::ffi::OsString;
 
     struct CaptureLimitGuard(Option<OsString>);
     impl CaptureLimitGuard {
@@ -417,7 +416,7 @@ fn gc_bounds_worktree_listing_and_keeps_exact_path_bytes() {
     let temp = tempdir().unwrap();
     let repo = temp.path().join("repo");
     init_repo(&repo);
-    let non_utf8_worktree = temp.path().join(OsStr::from_bytes(b"wt-\xff"));
+    let non_utf8_worktree = temp.path().join(crate::git_fixture::raw_name("wt-"));
     let non_utf8_add = crate::git_test_support::command()
         .arg("worktree")
         .arg("add")
@@ -442,7 +441,7 @@ fn gc_bounds_worktree_listing_and_keeps_exact_path_bytes() {
         .unwrap();
     assert!(listing.status.success());
     assert!(
-        listing.stdout.windows(1).any(|b| b == [0xff]),
+        !crate::git_fixture::RAW_NAMES || listing.stdout.contains(&0xff),
         "fixture listing must contain raw non-UTF-8 bytes"
     );
     assert!(
