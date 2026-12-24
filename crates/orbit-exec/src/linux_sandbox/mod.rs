@@ -61,6 +61,8 @@ pub use write_grants::{
 
 #[cfg(all(feature = "test-support", target_os = "linux"))]
 pub use argv::compile_linux_bwrap_golden_argv;
+#[cfg(feature = "test-support")]
+pub use probe::{defer_in_worker_sandbox, defer_in_worker_sandbox_on, is_nested_sandbox_refusal};
 #[cfg(all(feature = "test-support", target_os = "linux"))]
 pub use root::render_test_host_entries;
 
