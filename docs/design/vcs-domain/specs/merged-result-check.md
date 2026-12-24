@@ -60,7 +60,8 @@ changes collide in most. Documents are not safe by their kind either: this repos
 compiles Markdown, YAML and JSON from `crates/*/assets` into the program, and a test
 compiles in a JSON file from `docs/design/plugins/fixtures`. For this repository the list
 would be `docs/**/*.md` and `website/**`, which no `include_str!`, `include_bytes!` or
-build script reads (searched on 2026-12-24). A guard keeps that true.
+build script reads (searched on 2026-12-24). A guard keeps that true. The list holds for a
+build only: tests do read some of these files, so commands that run tests need a shorter one.
 
 An empty command list keeps today's behavior. Orbit ships no default, as with
 `workflow.post_sync_check_commands`: that check covers a branch Orbit has rebased, and this
@@ -84,11 +85,22 @@ own for each build. The check is a **new caller**:
 | `ORBIT_COMPILER_CACHE=0` and no compiler wrapper from the tree | The tree under check must not choose what wraps the compiler |
 | An environment made from nothing, without credentials | As for a plugin build |
 
-Before the build, a separate step fills the dependency cache from the lock file. The tree's
-own `.cargo/config.toml` can name registries, a credential provider and a program to fetch
-with, so this step does not run on the host either. It runs in the networked phase of the
-same sandbox (`BuildPhaseNetwork::Https`), with the cache as its one writable folder and no
-credentials. Every root is checked to exist first, because the sandbox skips a missing
+Before the build, a separate step fills the dependency cache from the lock file:
+
+- It runs in the networked phase of the same sandbox (`BuildPhaseNetwork::Https`), never on
+  the host, with the cache as its one writable folder and no credentials.
+- It uses the owner's source settings, not the tree's. A tree's `.cargo/config.toml` can name
+  registries, a credential provider and a program to fetch with. Cargo looks for that file
+  from the folder it is started in, so the step starts outside the tree and names the
+  manifest (tried with cargo 1.98.1). A repository that needs its own registry names it in
+  the owner's configuration.
+- The cache belongs to this check alone. It is never the host's cargo home, nor one that
+  workers, seats or releases build from: cargo compiles unpacked sources again without
+  comparing them with the lock file (tried: an altered file was compiled).
+- A pull request without a delivery gets a cache of its own, as it gets its own build
+  folder. After a failed or broken-off fetch the cache is thrown away.
+
+Every root is checked to exist first, because the sandbox skips a missing
 one without a word.
 
 - **`not_run` and `failed` must differ.** Today a sandbox that cannot start comes back as an
@@ -132,8 +144,11 @@ this design.
   `merged_result_pending` and send nothing. The check they started stays. It follows the tip
   and builds again when the base moves, so a caller who comes back is not too late every
   time. It carries the waiting gate and falls under the wait limit. The sweep comes back on
-  its next pass. An operator's answer is kept for the exact head it was given for, and when
-  the receipt is there, owner landing's waiting path sends that merge.
+  its next pass. An operator's answer is kept for the exact head it was given for.
+- **A kept answer** is no blind order. When the receipt is there, owner landing's waiting
+  path reads everything else again: required checks, holds, scope and the task's status. Any
+  change sends the question back to the operator. While it waits, the question shows the
+  answer and offers to take it back.
 - **After the merge** the landed tree is compared with the checked one. A difference is
   recorded and raised as attention: something else landed in between.
 - **`failed`** stops as a repairable refusal. The existing repair brings the base into the
@@ -261,7 +276,10 @@ security review and the operator's approval before it lands.
 - A failed check and one that was broken off leave no build folder behind, and a check by
   hand of a pull request without a delivery never writes into the folder a landing uses.
 - A tree whose `.cargo/config.toml` names a credential provider or a fetch program: neither
-  runs on the host.
+  runs, on the host or in the sandbox.
+- Sources altered in one check's cache reach no worker, no release and no landing.
+- An operator's kept answer merges nothing after a check turned red, a hold was added or the
+  answer was taken back.
 - The base moves between two calls of `orbit.workflow.land`: the standing check follows, and
   the merge happens within the wait limit.
 - A third `not_run` ends in the same question as the time limit.
