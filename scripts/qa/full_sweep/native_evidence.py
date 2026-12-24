@@ -26,6 +26,7 @@ NATIVE_SOURCE_PATHS = (
     "scripts/qa/full_sweep/contract_self_tests.py",
     "scripts/qa/full_sweep/darwin_observation.py",
     "scripts/qa/full_sweep/evidence.py",
+    "scripts/qa/full_sweep/group_cleanup_self_tests.py",
     "scripts/qa/full_sweep/inventory.py",
     "scripts/qa/full_sweep/native_evidence.py",
     "scripts/qa/full_sweep/process.py",
