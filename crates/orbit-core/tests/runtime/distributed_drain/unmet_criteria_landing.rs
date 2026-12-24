@@ -10,9 +10,12 @@
 //! the owner's `handoff_land` fast-forwards `main`.
 
 use chrono::Utc;
-use orbit_engine::{RunLifecycle, TaskAutomationUpdate};
+use orbit_engine::{
+    HandoffLandingStep, HandoffLandingUpdate, ReviewGate, RunLifecycle, TaskAutomationUpdate,
+};
 use orbit_types::workflow::{
-    UNMET_CRITERIA_HELD_EVENT, UNMET_CRITERIA_REPORTED_EVENT, UnmetCriteriaReport, UnmetCriterion,
+    UNMET_CRITERIA_HELD_EVENT, UNMET_CRITERIA_MET_BY_PIPELINE_EVENT, UNMET_CRITERIA_REPORTED_EVENT,
+    UnmetCriteriaReport, UnmetCriterion,
 };
 
 use super::*;
@@ -669,6 +672,189 @@ fn a_handoff_owing_post_deploy_and_reporting_unmet_records_both_holds() {
     assert_eq!(comments.matches(&reason).count(), 1, "{comments}");
 }
 
+/// Settle `delivered` as `leaf`'s handoff and let the drain pass record it.
+fn settle_delivered(pair: &Pair, drain: &str, leaf: &str, delivered: &TaskHandoff) {
+    pair.advance(
+        leaf,
+        LocalPullMutation::Settle(Box::new(ClaimMutation::AcceptHandoff(delivered.clone()))),
+    );
+    pair.follower_jobs
+        .finalize_job_run(leaf, JobRunState::Success, Utc::now(), None)
+        .unwrap();
+    let settled = pair.pass(drain);
+    assert!(settled["error"].is_null(), "{settled}");
+}
+
+/// Approve `delivered` as the operator, dispatch its landing and record the
+/// merge, as `complete_landing` in `landing_attribution` does.
+fn approve_and_land(pair: &Pair, delivered: &TaskHandoff) {
+    let owner = &pair.wire.owner;
+    let accepted =
+        orbit_core::app::review::accepted_task_handoff(owner.stored(), &delivered.claim_id)
+            .expect("accepted handoff");
+    let context = ClaimInvocation::trusted_operator(
+        delivered.task_id.clone(),
+        delivered.claim_id.clone(),
+        "operator".into(),
+    )
+    .with_handoff_observation(HandoffObservation {
+        candidate: delivered.candidate.clone(),
+        footprint_widening: vec![],
+        required_commands: vec![],
+        owner_completion_authority: None,
+        review: None,
+        known_red: vec![],
+        light_delivery: vec![],
+    });
+    orbit_core::app::task::mutate_execution_claim(
+        owner.host(),
+        Some(&context),
+        "approve-unmet-criteria-landing",
+        &ClaimMutation::ApproveHandoff {
+            handoff_id: accepted.handoff_id.clone(),
+            candidate: delivered.candidate.clone(),
+        },
+    )
+    .expect("operator approval recorded");
+    orbit_core::app::task::mutate_execution_claim(
+        owner.host(),
+        Some(&context),
+        "dispatch-unmet-criteria-landing",
+        &ClaimMutation::DispatchLanding {
+            handoff_id: accepted.handoff_id.clone(),
+            job_run_id: None,
+        },
+    )
+    .expect("landing dispatched");
+    ReviewGate::record_handoff_landing(
+        &orbit_core::test_support::EngineHost::new(owner),
+        &HandoffLandingUpdate {
+            handoff_id: accepted.handoff_id,
+            step: HandoffLandingStep::Complete,
+            observed: Some(delivered.candidate.clone()),
+            evidence: json!({
+                "delivery": {"merge_commit": "e".repeat(40), "pr_number": 42},
+                "pull_request": 42,
+            })
+            .to_string(),
+        },
+    )
+    .expect("the approved merge lands");
+}
+
+/// An operator's approval names an unreadable newest report instead of
+/// accepting it silently, and the approved change still lands — but the
+/// landed task stays in `review` under a hold naming the report, as it does
+/// for the external-merge settlement of a stopped handoff.
+fn an_operator_approved_unreadable_report_lands_but_stays_held_in_review() {
+    let pair = Pair::new(1);
+    let task = pair.tasks[0].clone();
+    // An unreadable prior report, written before this claim binds; a legacy
+    // handoff that omits `unmet_criteria` preserves it.
+    orbit_core::test_support::EngineHost::new(&pair.wire.owner)
+        .apply_task_automation_update(
+            &task,
+            TaskAutomationUpdate {
+                append_history: vec![
+                    orbit_types::task::TaskHistoryEntry::new(
+                        Utc::now(),
+                        "system",
+                        UNMET_CRITERIA_REPORTED_EVENT,
+                    )
+                    .with_note(Some("not json".to_string())),
+                ],
+                ..TaskAutomationUpdate::default()
+            },
+        )
+        .expect("unreadable prior report");
+
+    let drain = pair.run_drain();
+    let leaf = pair.running_leaf(&drain, 1);
+    assert_eq!(pair.claimed_task(&leaf), task);
+    let mut delivered = handoff(&pair.admission(&leaf));
+    delivered.unmet_criteria = None;
+    settle_delivered(&pair, &drain, &leaf, &delivered);
+    let shown = pair.owner_task(&task);
+    assert_eq!(
+        notes(&shown, UNMET_CRITERIA_REPORTED_EVENT),
+        vec!["not json".to_string()],
+        "the legacy handoff preserves the unreadable report: {shown}"
+    );
+
+    approve_and_land(&pair, &delivered);
+
+    let shown = pair.owner_task(&task);
+    let approvals = notes(&shown, "handoff_approved");
+    assert!(
+        approvals
+            .iter()
+            .any(|note| note.contains("cannot be read") && note.contains("unreadable")),
+        "approving says the report cannot be read: {approvals:?}"
+    );
+    assert_eq!(
+        pair.owner_claim_for_leaf(&leaf)["claim"]["phase"],
+        "landed",
+        "the approved change still lands: {shown}"
+    );
+    assert_eq!(shown["status"], "review", "{shown}");
+    let held = notes(&shown, UNMET_CRITERIA_HELD_EVENT);
+    assert_eq!(held.len(), 1, "{shown}");
+    assert!(
+        held[0].contains("unmet-criteria report") && held[0].contains("unreadable"),
+        "the hold names the report: {held:?}"
+    );
+    let comments = comments_of(&shown);
+    assert!(
+        comments.contains("unreadable") && comments.contains("stays in review for a person"),
+        "the hold names the next step on the task: {comments}"
+    );
+    assert!(
+        notes(&shown, UNMET_CRITERIA_MET_BY_PIPELINE_EVENT).is_empty(),
+        "{shown}"
+    );
+}
+
+/// A readable shortfall under an operator's approval completes as it did
+/// before: approval accepts it, no hold is recorded, and the landed task
+/// reaches `done`.
+fn an_operator_approved_readable_shortfall_completes() {
+    let pair = Pair::new(1);
+    let drain = pair.run_drain();
+    let leaf = pair.running_leaf(&drain, 1);
+    let task = pair.claimed_task(&leaf);
+    let mut delivered = handoff(&pair.admission(&leaf));
+    delivered.unmet_criteria = Some(
+        UnmetCriterion::from_output(&json!({"unmet_criteria": [
+            {"criterion": 1, "status": "partial", "reason": "docs missing"}
+        ]}))
+        .unwrap(),
+    );
+    settle_delivered(&pair, &drain, &leaf, &delivered);
+    assert_eq!(
+        notes(&pair.owner_task(&task), UNMET_CRITERIA_REPORTED_EVENT).len(),
+        1
+    );
+
+    approve_and_land(&pair, &delivered);
+
+    let shown = pair.owner_task(&task);
+    let approvals = notes(&shown, "handoff_approved");
+    assert!(
+        !approvals.iter().any(|note| note.contains("cannot be read")),
+        "a readable report draws no unreadable warning: {approvals:?}"
+    );
+    assert_eq!(
+        pair.owner_claim_for_leaf(&leaf)["claim"]["phase"],
+        "landed",
+        "{shown}"
+    );
+    assert_eq!(shown["status"], "done", "{shown}");
+    assert!(
+        notes(&shown, UNMET_CRITERIA_HELD_EVENT).is_empty(),
+        "{shown}"
+    );
+}
+
 crate::scenario_table!(
     unmet_criteria_landing_scenarios,
     a_claimed_handoff_reporting_an_unmet_criterion_lands_held_in_review,
@@ -677,5 +863,7 @@ crate::scenario_table!(
     claim_handoff_distinguishes_missing_implementation_from_explicit_all_met,
     pending_handoffs_against_older_owner_settle_or_hold_for_recovery,
     a_claimed_handoff_with_a_malformed_unmet_list_is_refused,
-    a_handoff_owing_post_deploy_and_reporting_unmet_records_both_holds
+    a_handoff_owing_post_deploy_and_reporting_unmet_records_both_holds,
+    an_operator_approved_unreadable_report_lands_but_stays_held_in_review,
+    an_operator_approved_readable_shortfall_completes
 );
