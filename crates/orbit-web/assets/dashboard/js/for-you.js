@@ -296,7 +296,11 @@ function itemAction(item) {
       if (refs.friction_id) return { label: "Open report", hash: `#knowledge/frictions/${encodeURIComponent(refs.friction_id)}` };
       break;
     case "host_unhealthy":
-      return { label: "Open Doctor", hash: "#diagnostics/doctor" };
+      // Only a doctor check has a workspace to diagnose. A remote host that
+      // could not be read or is skewed has none: unfold it, and never switch
+      // the host selector to it (`subjectLinks` applies the same guard).
+      if (detail.cause === "doctor" && item.workspace?.id) return { label: "Open Doctor", hash: "#diagnostics/doctor" };
+      return { label: "See why", open: true };
     case "notice_open":
       return { label: "Open notices", hash: "#tasks?dock=notices" };
     case "routine_tripped":
