@@ -198,7 +198,7 @@ The table says who may approve an act while the operator is away. With `machine_
 - `on` lets the council release an act at its kind's value.
 - `machine_approval` set to `shadow` or `on` with an empty `acts.council` fails the load, naming both keys. Each council entry is admitted against the host-global crew registry, at the definition the global config gives it (a workspace overlay of that crew does not change it); a crew only a workspace file defines, an unknown crew or one listed twice also fails the load, naming `acts.council` and the crew. The registry is the global config's `[crews.<name>]` agent tables when it defines any. With no `[crews]` table, or one holding only [human crews](18-human-crews.md) whose names do not collide with built-in crews, it is the shipped [built-in crews](06-crews.md#the-crews-orbit-ships), so `acts.council = ["sol"]` admits the built-in `sol` with no `[crews.sol]` table in the global file. A human crew name that collides with a built-in crew refuses configuration loading before council seating. A global agent table replaces the built-ins, so a built-in name that table does not define is refused. An entry may be `<crew>@<effort>`; seating resolves its effort against the crew's workspace settings before checking whether the crew is enabled. An unsupported-effort refusal names the qualified entry, the workspace model, and accepted efforts; a disabled-crew refusal names the base `[crews.<crew>]` table. A raiser on any effort of a crew sits out for every effort of it. Set `acts.council` before `acts.machine_approval`.
 - `orbit decision show <id>` prints each act's `approval` line: who may approve it now and why. A host whose `[acts]` table cannot be read shows `operator`.
-- A council sits only while the `act-council` routine is enabled in the workspace that holds the request. See [The act council](#the-act-council).
+- A council sits only while the `act-council-<workspace>` routine is enabled in the workspace that holds the request. See [The act council](#the-act-council).
 
 **What no table lowers.** Whatever the table says, these acts stay `operator`:
 
@@ -216,12 +216,12 @@ The sandbox masks registered workspaces' Orbit state. If the host's workspace re
 
 ### The act council
 
-The council is the shipped `act_council_pipeline` job, started by the `act-council` routine. `orbit workspace init` seeds the routine disabled, pinned to this host. Turning the council on takes three steps, in this order:
+The council is the shipped `act_council_pipeline` job, started by the `act-council-<workspace>` routine. `orbit workspace init` seeds the routine disabled, pinned to this host; `orbit routine list` shows the exact seeded routine name. Turning the council on takes three steps, in this order:
 
 ```bash
 orbit config set --global acts.council '["crew-a","crew-b","crew-c"]'
 orbit config set --global acts.machine_approval shadow
-orbit routine enable act-council
+orbit routine enable act-council-<workspace>
 ```
 
 The task holding the decision can belong to a human. Its owner does not select the council or run a ballot. Each seated member uses its own crew from `acts.council`.
@@ -241,7 +241,7 @@ Admission does not make a crew dispatchable, so a built-in crew admitted at load
 - Ballots are sealed while the request is open: `orbit decision show <id> --json` gives the members and the count cast under `act_council`, and the ballots once the request closes.
 - A member is told the raiser's role only. Orbit hides crews, models and providers from the task and request records it reads; text the raiser wrote can still name one.
 - With `council_runs = "sandbox"`, a `free_form` line that asks for a name outside `acts.council_ceiling.env_pass` gets no council, and neither does any line on a host with no script sandbox.
-- Changing any `[acts]` key while a council sits voids its approval: the request stays open for you.
+- Changing a council-read `[acts]` key while a council sits voids its approval — `machine_approval`, `orbit`, `script`, `free_form`, `council`, `council_runs`, `council_ceiling.*` — and the request stays open for you. Changing `host_workspace`, `env_pass` or `allow` does not void a sitting council's approval.
 
 `orbit decision council-report` compares the council with you over every act request both judged. Read it in `shadow` before you set `machine_approval = "on"`:
 
