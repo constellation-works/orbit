@@ -9,10 +9,15 @@
 //! wrap to the sink width with continuation lines indented to that column, or
 //! stack when the terminal is narrow. Off a terminal (width 0, the piped/golden
 //! path) every row stays on one line.
+//!
+//! Headings and command names carry the command's clap header and literal
+//! styles. Clap strips them when it prints to a sink without color.
 
 use clap::Command;
+use clap::builder::Styles;
+use clap::builder::styling::Style;
 
-use super::option_row::SECTIONS_TAG;
+use super::option_row::{SECTIONS_TAG, heading};
 use super::{GROUP_GAP, GROUP_INDENT, hang_wrap_text};
 use crate::output::common::wrap::{Overflow, display_width, wrap_words};
 
@@ -396,39 +401,37 @@ fn wrap_description(description: &str, available: usize) -> Vec<String> {
     wrap_words(description, available, available, Overflow::Keep)
 }
 
-/// Render grouped rows with a uniform description column. `term_width` is the
-/// sink width: `0` (piped) keeps every row on one line; otherwise a row that
-/// would exceed the width wraps with continuation lines indented to the
-/// column so the command/description association stays readable.
+/// Render grouped rows with a uniform description column and names in
+/// `literal` style. `term_width` is the sink width: `0` (piped) keeps every row
+/// on one line; otherwise a row that would exceed the width wraps with
+/// continuation lines indented to the column so the command/description
+/// association stays readable.
 fn render_grouped_rows<'a>(
     rows: impl IntoIterator<Item = (&'a str, &'a str)>,
     column: usize,
     term_width: Option<usize>,
+    literal: &Style,
 ) -> Vec<String> {
     let global_longest = column
         .saturating_sub(GROUP_INDENT)
         .saturating_sub(GROUP_GAP);
     rows.into_iter()
         .flat_map(|(name, about)| {
+            // Widths come from the plain `name`: escapes occupy no columns.
+            let styled = format!("{literal}{name}{literal:#}");
             if about.is_empty() {
                 let indent = match term_width {
                     None | Some(0) => GROUP_INDENT,
                     Some(width) => GROUP_INDENT.min(width.saturating_sub(name_width(name))),
                 };
-                return vec![format!("{}{name}", " ".repeat(indent))];
+                return vec![format!("{}{styled}", " ".repeat(indent))];
             }
-            let mut prefix = String::from("  ");
-            prefix.push_str(name);
-            for _ in name_width(name)..global_longest {
-                prefix.push(' ');
-            }
-            for _ in 0..GROUP_GAP {
-                prefix.push(' ');
-            }
+            let padding = " ".repeat(global_longest.saturating_sub(name_width(name)) + GROUP_GAP);
+            let prefix = format!("  {styled}{padding}");
             match term_width {
                 None | Some(0) => vec![format!("{prefix}{about}")],
                 Some(width) => {
-                    let prefix_len = display_width(&prefix);
+                    let prefix_len = 2 + display_width(name) + padding.len();
                     let about_len = display_width(about);
                     if prefix_len + about_len <= width {
                         vec![format!("{prefix}{about}")]
@@ -441,7 +444,7 @@ fn render_grouped_rows<'a>(
                         // Stack rows when the description column leaves no room.
                         let name_indent = GROUP_INDENT.min(width.saturating_sub(name_width(name)));
                         let indent = GROUP_INDENT.min(width.saturating_sub(1));
-                        let mut out = vec![format!("{}{name}", " ".repeat(name_indent))];
+                        let mut out = vec![format!("{}{styled}", " ".repeat(name_indent))];
                         for part in wrap_description(about, width - indent) {
                             out.push(format!("{}{}", " ".repeat(indent), part));
                         }
@@ -465,15 +468,19 @@ fn render_grouped_rows<'a>(
 }
 
 fn render_section(
-    heading: &str,
+    title: &str,
     rows: &[(&str, &str)],
     column: usize,
     term_width: Option<usize>,
+    styles: &Styles,
 ) -> String {
-    let mut out = String::from(heading);
-    out.push_str(":\n");
-    out.push_str(&render_grouped_rows(rows.iter().copied(), column, term_width).join("\n"));
-    out
+    let rows = render_grouped_rows(
+        rows.iter().copied(),
+        column,
+        term_width,
+        styles.get_literal(),
+    );
+    format!("{}\n{}", heading(styles, title), rows.join("\n"))
 }
 
 /// Split `rows` into headings of at most [`MAX_GROUP_COMMANDS`] items.
@@ -496,25 +503,27 @@ fn chunk_sections(
 }
 
 fn render_chunked_sections(
-    heading: &str,
+    title: &str,
     rows: &[(&str, &str)],
     column: usize,
     term_width: Option<usize>,
+    styles: &Styles,
 ) -> String {
     if rows.is_empty() {
         return String::new();
     }
     if rows.len() <= MAX_GROUP_COMMANDS {
-        return render_section(heading, rows, column, term_width);
+        return render_section(title, rows, column, term_width, styles);
     }
     rows.chunks(MAX_GROUP_COMMANDS)
         .enumerate()
         .map(|(index, chunk)| {
             render_section(
-                &format!("{heading} {}", index + 1),
+                &format!("{title} {}", index + 1),
                 chunk,
                 column,
                 term_width,
+                styles,
             )
         })
         .collect::<Vec<_>>()
@@ -524,6 +533,7 @@ fn render_chunked_sections(
 fn render_dynamic_sections(
     sections: &[(String, Vec<(String, String)>)],
     term_width: Option<usize>,
+    styles: &Styles,
 ) -> String {
     let column = dynamic_column(sections);
     sections
@@ -533,7 +543,7 @@ fn render_dynamic_sections(
                 .iter()
                 .map(|(name, about)| (name.as_str(), about.as_str()))
                 .collect();
-            render_section(heading, &borrowed, column, term_width)
+            render_section(heading, &borrowed, column, term_width, styles)
         })
         .collect::<Vec<_>>()
         .join("\n\n")
@@ -558,19 +568,19 @@ fn grouped_subcommand_template() -> String {
 }
 
 /// Grouped `orbit run` help with a uniform column and width-aware wrapping.
-pub(crate) fn run_help_template(term_width: u16) -> String {
+pub(crate) fn run_help_template(term_width: u16, styles: &Styles) -> String {
     let column = template_column(&[RUN_WORKFLOWS, RUN_AUDITS, RUN_MAINTENANCE], &[]);
     let width = width_option(term_width);
     format!(
         "{{about}}\n\n{{usage-heading}} {{usage}}\n\n{}\n\n{}\n\n{}\n\n{SECTIONS_TAG}{{after-help}}",
-        render_section("Workflows", RUN_WORKFLOWS, column, width),
-        render_section("Audits", RUN_AUDITS, column, width),
-        render_section("Maintenance", RUN_MAINTENANCE, column, width),
+        render_section("Workflows", RUN_WORKFLOWS, column, width, styles),
+        render_section("Audits", RUN_AUDITS, column, width, styles),
+        render_section("Maintenance", RUN_MAINTENANCE, column, width, styles),
     )
 }
 
 /// Grouped `orbit task` help with a uniform column and width-aware wrapping.
-pub(crate) fn task_help_template(term_width: u16) -> String {
+pub(crate) fn task_help_template(term_width: u16, styles: &Styles) -> String {
     let column = template_column(
         &[
             TASK_TASKS,
@@ -584,11 +594,11 @@ pub(crate) fn task_help_template(term_width: u16) -> String {
     let width = width_option(term_width);
     format!(
         "{{about}}\n\n{{usage-heading}} {{usage}}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{SECTIONS_TAG}{{after-help}}",
-        render_section("Tasks", TASK_TASKS, column, width),
-        render_section("Inspect", TASK_INSPECT, column, width),
-        render_section("Health", TASK_HEALTH, column, width),
-        render_section("Recovery", TASK_RECOVERY, column, width),
-        render_section("Bundles", TASK_BUNDLES, column, width),
+        render_section("Tasks", TASK_TASKS, column, width, styles),
+        render_section("Inspect", TASK_INSPECT, column, width, styles),
+        render_section("Health", TASK_HEALTH, column, width, styles),
+        render_section("Recovery", TASK_RECOVERY, column, width, styles),
+        render_section("Bundles", TASK_BUNDLES, column, width, styles),
     )
 }
 
@@ -605,6 +615,7 @@ pub(crate) fn task_help_template(term_width: u16) -> String {
 pub(crate) fn root_help_template(
     term_width: u16,
     plugin_rows: &[(String, String)],
+    styles: &Styles,
 ) -> (String, String) {
     let plugin_rows: Vec<(&str, &str)> = plugin_rows
         .iter()
@@ -625,16 +636,16 @@ pub(crate) fn root_help_template(
     );
     let width = width_option(term_width);
     let sections = [
-        render_section("Setup", ROOT_SETUP, column, width),
-        render_section("Work", ROOT_WORK, column, width),
-        render_section("Operate", ROOT_OPERATE, column, width),
-        render_section("Observe", ROOT_OBSERVE, column, width),
-        render_section("Analytics", ROOT_ANALYTICS, column, width),
-        render_section("Scheduler", ROOT_SCHEDULER, column, width),
-        render_section("Services", ROOT_SERVICES, column, width),
-        render_section("Advanced", ROOT_ADVANCED, column, width),
+        render_section("Setup", ROOT_SETUP, column, width, styles),
+        render_section("Work", ROOT_WORK, column, width, styles),
+        render_section("Operate", ROOT_OPERATE, column, width, styles),
+        render_section("Observe", ROOT_OBSERVE, column, width, styles),
+        render_section("Analytics", ROOT_ANALYTICS, column, width, styles),
+        render_section("Scheduler", ROOT_SCHEDULER, column, width, styles),
+        render_section("Services", ROOT_SERVICES, column, width, styles),
+        render_section("Advanced", ROOT_ADVANCED, column, width, styles),
     ];
-    let plugins = render_chunked_sections("Plugins", &plugin_rows, column, width);
+    let plugins = render_chunked_sections("Plugins", &plugin_rows, column, width, styles);
     let details = match width {
         Some(width) => hang_wrap_text(ROOT_OPTION_DETAILS, width),
         None => ROOT_OPTION_DETAILS.to_string(),
@@ -655,10 +666,11 @@ pub(crate) fn plugin_group_help_template(
     term_width: u16,
     read_rows: &[(String, String)],
     write_rows: &[(String, String)],
+    styles: &Styles,
 ) -> (String, String) {
     let mut sections = chunk_sections("Read", read_rows);
     sections.extend(chunk_sections("Write", write_rows));
-    let prefix = render_dynamic_sections(&sections, width_option(term_width));
+    let prefix = render_dynamic_sections(&sections, width_option(term_width), styles);
     (grouped_subcommand_template(), prefix)
 }
 
@@ -690,6 +702,6 @@ pub(super) fn builtin_subcommand_group_help(
         })
         .collect();
     let width = if width == 0 { None } else { Some(width) };
-    let prefix = render_dynamic_sections(&sections, width);
+    let prefix = render_dynamic_sections(&sections, width, command.get_styles());
     Some((grouped_subcommand_template(), prefix))
 }
