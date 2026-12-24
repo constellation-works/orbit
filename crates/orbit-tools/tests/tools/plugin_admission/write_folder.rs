@@ -133,6 +133,117 @@ fn an_absent_write_folder_is_created_where_it_was_checked() {
     assert!(!root.join("other/out").exists(), "created through the link");
 }
 
+/// The refusal of a start with `entry` granted beside the plugin's own state.
+fn refused_with_state(root: &Path, entry: &str) -> String {
+    let mut permissions = writing(entry);
+    permissions.fs.write.push("{{plugin_state}}".to_string());
+    run_process(
+        &Env::capture(),
+        &shell("exit 0"),
+        &profile(root, permissions),
+    )
+    .map(|_| ())
+    .expect_err("not started")
+    .to_string()
+}
+
+/// An entry inside the workspace or the plugin's state reaches no folder
+/// through a link, although the folder exists.
+#[test]
+fn a_link_below_the_workspace_or_plugin_state_opens_no_existing_folder() {
+    for (entry, link) in [
+        ("{{workspace}}/link", "workspace/link"),
+        ("{{workspace}}/link/inner", "workspace/link"),
+        ("{{plugin_state}}/sub", "plugin/state/sub"),
+        ("{{plugin_state}}/sub/inner", "plugin/state/sub"),
+    ] {
+        for target in ["other", "workspace/real"] {
+            let (_temp, root) = fixture_root();
+            std::fs::create_dir(root.join("plugin/state")).expect("plugin state");
+            std::fs::create_dir_all(root.join(target).join("inner")).expect("link target");
+            symlink(root.join(target), root.join(link)).expect("link");
+
+            let error = refused_with_state(&root, entry);
+
+            assert!(
+                error.contains("may not follow symbolic links"),
+                "{entry} to {target}: {error}"
+            );
+        }
+    }
+}
+
+/// A `..` after a link leads where the link points, not where the spelling
+/// collapses to. The start is refused whether or not that folder exists, and
+/// nothing is created on either path.
+#[test]
+fn a_write_folder_behind_a_link_and_parent_is_refused() {
+    for (entry, link, lexical) in [
+        (
+            "{{workspace}}/link/../target",
+            "workspace/link",
+            "workspace/target",
+        ),
+        (
+            "{{plugin_state}}/sub/../target",
+            "plugin/state/sub",
+            "plugin/state/target",
+        ),
+        (
+            "{{plugin_state}}/sub/../../target",
+            "plugin/state/sub",
+            "plugin/target",
+        ),
+    ] {
+        for exists in [false, true] {
+            let (_temp, root) = fixture_root();
+            let nested = root.join("other/one/two");
+            std::fs::create_dir_all(&nested).expect("link target");
+            std::fs::create_dir(root.join("plugin/state")).expect("plugin state");
+            symlink(&nested, root.join(link)).expect("link");
+            let resolved = root.join(if entry.contains("../..") {
+                "other/target"
+            } else {
+                "other/one/target"
+            });
+            if exists {
+                std::fs::create_dir(&resolved).expect("resolved folder");
+            }
+
+            let error = refused_with_state(&root, entry);
+
+            assert!(
+                error.contains(&format!("symbolic link to `{}`", resolved.display())),
+                "{entry}: {error}"
+            );
+            assert!(!root.join(lexical).exists(), "{entry}: lexical path");
+            assert_eq!(resolved.exists(), exists, "{entry}: resolved path");
+        }
+    }
+}
+
+/// The spelling may name a folder that exists while the resolved one does not.
+#[test]
+fn an_existing_spelling_does_not_stand_in_for_an_absent_write_folder() {
+    let (_temp, root) = fixture_root();
+    let nested = root.join("other/nested");
+    std::fs::create_dir(&nested).expect("link target");
+    symlink(&nested, root.join("plain/link")).expect("link");
+    std::fs::create_dir(root.join("plain/target")).expect("lexical folder");
+    let entry = format!("{}/plain/link/../target", root.display());
+
+    let error = run_process(
+        &Env::capture(),
+        &shell("exit 0"),
+        &profile(&root, writing(&entry)),
+    )
+    .map(|_| ())
+    .expect_err("not started");
+
+    assert!(error.to_string().contains("does not exist"), "{error}");
+    assert!(!root.join("other/target").exists());
+}
+
 /// The rule names the folder that was checked: a link changed while the
 /// backend runs opens nothing new, and the checked folder stays writable.
 #[test]

@@ -106,7 +106,11 @@ fn bounded_dependency_failure_authenticates_and_reruns_once() {
                             .count(),
                         1
                     );
-                    assert!(pr_auto_fix_attempts(&host.history(TASK_ID), "42").is_empty());
+                    assert!(
+                        pr_auto_fix_attempts(&host.history(TASK_ID), "42")
+                            .unwrap()
+                            .is_empty()
+                    );
                 });
             }
         },
@@ -310,7 +314,11 @@ fn bounded_retry_keeps_refusal_boundaries() {
                             "raw={raw} case={case}: refusal was not enforced"
                         );
                         assert!(fx.forge_lines("retry-sends").is_empty());
-                        assert!(pr_auto_fix_attempts(&host.history(TASK_ID), "42").is_empty());
+                        assert!(
+                            pr_auto_fix_attempts(&host.history(TASK_ID), "42")
+                                .unwrap()
+                                .is_empty()
+                        );
                     });
                 }
             }
@@ -407,10 +415,19 @@ fn bounded_nextest_retry_observes_results_and_never_resends_unknown_replies() {
                             orbit_types::workflow::is_pr_auto_fix_check_repair(&error.to_string()),
                             "{error}"
                         );
-                        assert_eq!(pr_auto_fix_attempts(&host.history(TASK_ID), "42").len(), 1);
+                        assert_eq!(
+                            pr_auto_fix_attempts(&host.history(TASK_ID), "42")
+                                .unwrap()
+                                .len(),
+                            1
+                        );
                     } else {
                         assert!(result.is_err(), "{case}: {result:?}");
-                        assert!(pr_auto_fix_attempts(&host.history(TASK_ID), "42").is_empty());
+                        assert!(
+                            pr_auto_fix_attempts(&host.history(TASK_ID), "42")
+                                .unwrap()
+                                .is_empty()
+                        );
                     }
                     if case == "unknown" {
                         assert!(complete_with_logical_clock(&host, &input).is_err());
@@ -502,7 +519,11 @@ fn bounded_dependency_cycle_cannot_cover_failed_siblings() {
                         "{error}"
                     );
                     assert!(fx.forge_lines("retry-sends").is_empty());
-                    assert!(pr_auto_fix_attempts(&host.history(TASK_ID), "42").is_empty());
+                    assert!(
+                        pr_auto_fix_attempts(&host.history(TASK_ID), "42")
+                            .unwrap()
+                            .is_empty()
+                    );
                 });
             }
         },

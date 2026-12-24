@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use super::subject::{self, Subject};
 use crate::app::attention::ATTENTION_AGE_BUMP_HOURS;
-use crate::app::run::ReviewHold;
+use crate::app::run::{ReviewHold, ReviewHoldKind};
 
 /// The task projection every attention item carries.
 pub(in crate::app::attention) fn attention_task(task: &Task) -> AttentionTask {
@@ -179,14 +179,25 @@ pub(super) fn review_hold_attention_item(
     kind: AttentionKind,
     hold: &ReviewHold,
 ) -> AttentionItem {
+    let mut also = Vec::new();
+    if hold.kind == ReviewHoldKind::CompletionHold
+        && let Some(claim) = &hold.handed_off_claim
+        && !claim.local_candidate
+    {
+        also.push(subject.recover_handed_off_claim_next(
+            &claim.claim_id,
+            "If settle-merged refuses, or for a local candidate, recover the handed-off claim to done after merging or landing",
+        ));
+    }
+    also.push(subject.show_next());
     // `next_tool` names the serving operation; store its family call.
     let mut hold_next = AttentionNext {
         summary: hold.next_summary.clone(),
         tool: hold.next_tool().map(str::to_owned),
         input: hold.next_input(&subject.workspace.id, &subject.task.id),
         command: hold.next_command(&subject.workspace.id, &subject.task.id),
-        needs: vec![],
-        also: vec![subject.show_next()],
+        needs: hold.next_needs(),
+        also,
     };
     hold_next.name_tool_family();
     let mut item = subject.item(
@@ -208,6 +219,9 @@ pub(super) fn review_hold_attention_item(
     item.refs["run_id"] = json!(hold.run_id);
     if let Some(number) = &hold.pr_number {
         item.refs["pr_number"] = json!(number);
+    }
+    if let Some(claim) = &hold.handed_off_claim {
+        item.refs["claim_id"] = json!(claim.claim_id);
     }
     item
 }

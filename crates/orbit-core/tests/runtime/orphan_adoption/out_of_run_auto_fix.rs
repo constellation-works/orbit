@@ -23,8 +23,8 @@ use orbit_core::app::task;
 use orbit_engine::Dispatch;
 use orbit_types::task::{TaskDecision, TaskHistoryEntry};
 use orbit_types::workflow::{
-    DeliveryRefusal, PR_AUTO_FIX_ADMITTED_EVENT, PR_AUTO_FIX_OUT_OF_RUN_EVENT, PrAutoFixAttempt,
-    PrAutoFixOutOfRunStart,
+    DeliveryRefusal, PR_AUTO_FIX_ADMITTED_EVENT, PR_AUTO_FIX_OUT_OF_RUN_EVENT,
+    PR_AUTO_FIX_PUSHED_EVENT, PrAutoFixAttempt, PrAutoFixOutOfRunStart,
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
@@ -989,6 +989,51 @@ fn the_pull_requests_auto_fix_budget_bounds_out_of_run_repairs() {
     assert_eq!(fx.retries(&resumed).len(), 1);
 }
 
+/// A ledger note that cannot be read refuses the repair or hand-back it would
+/// bound, naming the entry: counted as no record it would refund the budget.
+fn an_unreadable_ledger_note_refuses_the_repair_and_the_hand_back() {
+    let fx = fixture();
+    let conflicting = |number: u64| {
+        let leaf = fx.stopped_leaf(number, "review", Shelf::Escalated);
+        fx.blocked(&leaf, "jjj1", BOT, true, &[]);
+        leaf
+    };
+    let attempts = conflicting(181);
+    let starts = conflicting(182);
+    let handed_back = fx.delivered_leaf(183, "done", Shelf::Review, LeafEnd::Held(INCONCLUSIVE));
+    fx.blocked(&handed_back, "jjj1", BOT, false, &[]);
+    let published = fx.unrepaired_leaf(184, "done", Shelf::Review);
+    fx.blocked(&published, PUBLISHED, BOT, false, &["Check"]);
+    let cases = [
+        (&attempts, PR_AUTO_FIX_ADMITTED_EVENT, "{"),
+        (&starts, PR_AUTO_FIX_OUT_OF_RUN_EVENT, "{}"),
+        (&handed_back, PR_AUTO_FIX_OUT_OF_RUN_EVENT, "one line"),
+        (&published, PR_AUTO_FIX_PUSHED_EVENT, "{"),
+    ];
+    let entries: Vec<_> = cases
+        .iter()
+        .map(|(leaf, event, note)| {
+            let entry = history_entry(event, (*note).into());
+            append_history(&fx.runtime, &leaf.task, vec![entry.clone()]);
+            entry.at.to_rfc3339()
+        })
+        .collect();
+    let drain = fx.drain();
+
+    let pass = fx.pass(&drain, "done", true);
+    for ((leaf, event, _), at) in cases.iter().zip(&entries) {
+        let named = [*event, at.as_str()];
+        assert_unreadable(
+            skip_of(&pass, &leaf.task),
+            &leaf.number.to_string(),
+            &named,
+            &[],
+        );
+        fx.assert_fix_pr_unreadable(leaf, &named);
+        fx.assert_not_resumed(leaf);
+    }
+}
+
 fn a_repair_that_published_nothing_leaves_the_heads_unspent_attempts_usable() {
     let fx = fixture();
     // One admitted repair published no head: the head is still red and two of
@@ -1557,6 +1602,7 @@ crate::scenario_table!(
     a_genuine_forge_failure_still_defers_later_blocker_reads,
     holds_opt_outs_missing_grants_and_foreign_pull_requests_are_never_repaired,
     the_pull_requests_auto_fix_budget_bounds_out_of_run_repairs,
+    an_unreadable_ledger_note_refuses_the_repair_and_the_hand_back,
     a_repair_that_published_nothing_leaves_the_heads_unspent_attempts_usable,
     a_skipped_head_lists_the_attempts_spent_and_remaining,
     an_unrepaired_check_repair_hold_retries_in_budget_reports_exhausted_and_honors_holds,

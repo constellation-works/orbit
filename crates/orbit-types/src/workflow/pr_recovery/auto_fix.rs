@@ -11,7 +11,9 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::ledger::read_pr_ledger_note;
 use crate::task::{TaskDecision, TaskHistoryEntry};
+use crate::workflow::PrLedgerError;
 
 /// Repairs one pull request may receive across every head, run and restart.
 /// Exhausting it stops the watcher with diagnostics; nothing escalates.
@@ -410,21 +412,28 @@ pub struct PrAutoFixAttempt {
 }
 
 impl PrAutoFixAttempt {
-    /// The attempt a [`PR_AUTO_FIX_ADMITTED_EVENT`] entry records.
+    /// The attempt a [`PR_AUTO_FIX_ADMITTED_EVENT`] entry records, for a
+    /// reader that only reports; `None` also for an entry that cannot be read.
+    /// A decision reads [`pr_auto_fix_attempts`], which refuses that entry.
+    #[must_use]
+    pub fn from_entry(entry: &TaskHistoryEntry) -> Option<Self> {
+        Self::from_ledger_entry(entry).ok().flatten()
+    }
+
+    /// Decode a [`PR_AUTO_FIX_ADMITTED_EVENT`] history entry; `Ok(None)` for
+    /// another event.
     ///
     /// A matching decision is authoritative even when the note disagrees. The
     /// JSON note is read only from an entry with no decision, written before
-    /// the decision existed. A decision of another kind or an unreadable
-    /// legacy note is not an attempt.
-    #[must_use]
-    pub fn from_entry(entry: &TaskHistoryEntry) -> Option<Self> {
+    /// the decision existed. A decision of another kind is not an attempt.
+    fn from_ledger_entry(entry: &TaskHistoryEntry) -> Result<Option<Self>, PrLedgerError> {
         if entry.event != PR_AUTO_FIX_ADMITTED_EVENT {
-            return None;
+            return Ok(None);
         }
         match &entry.decision {
-            Some(TaskDecision::PrAutoFixAdmitted(attempt)) => Some(attempt.clone()),
-            Some(_) => None,
-            None => serde_json::from_str(entry.note.as_deref()?).ok(),
+            Some(TaskDecision::PrAutoFixAdmitted(attempt)) => Ok(Some(attempt.clone())),
+            Some(_) => Ok(None),
+            None => read_pr_ledger_note(entry).map(Some),
         }
     }
 }
@@ -572,43 +581,100 @@ impl PrAutoFixReadDeferral {
 }
 
 /// Every no-edit repair recorded for `pr_number`, oldest first.
+///
+/// # Errors
+///
+/// A [`PR_AUTO_FIX_NO_EDIT_RERUN_EVENT`] entry of any pull request is
+/// unreadable, so what it recorded is unknown.
 pub fn pr_auto_fix_no_edit_reruns(
     history: &[TaskHistoryEntry],
     pr_number: &str,
-) -> Vec<PrAutoFixNoEditRerun> {
-    ledger_notes(history, PR_AUTO_FIX_NO_EDIT_RERUN_EVENT)
-        .filter(|record: &PrAutoFixNoEditRerun| record.pr_number == pr_number)
-        .collect()
+) -> Result<Vec<PrAutoFixNoEditRerun>, PrLedgerError> {
+    let mut reruns: Vec<PrAutoFixNoEditRerun> =
+        ledger_notes(history, PR_AUTO_FIX_NO_EDIT_RERUN_EVENT)?;
+    reruns.retain(|record| record.pr_number == pr_number);
+    Ok(reruns)
 }
 
-/// Every attempt recorded for `pr_number`, oldest first, as
-/// [`PrAutoFixAttempt::from_entry`] reads them.
+/// Every attempt recorded for `pr_number`, oldest first. A typed decision is
+/// authoritative; an entry written before it is read from its JSON note.
+///
+/// # Errors
+///
+/// A [`PR_AUTO_FIX_ADMITTED_EVENT`] entry of any pull request is unreadable:
+/// dropping it would refund the budget it may have spent.
 pub fn pr_auto_fix_attempts(
     history: &[TaskHistoryEntry],
     pr_number: &str,
-) -> Vec<PrAutoFixAttempt> {
-    history
-        .iter()
-        .filter_map(PrAutoFixAttempt::from_entry)
-        .filter(|attempt| attempt.pr_number == pr_number)
-        .collect()
+) -> Result<Vec<PrAutoFixAttempt>, PrLedgerError> {
+    let mut attempts = Vec::new();
+    for entry in history {
+        attempts.extend(
+            PrAutoFixAttempt::from_ledger_entry(entry)?
+                .filter(|attempt| attempt.pr_number == pr_number),
+        );
+    }
+    Ok(attempts)
 }
 
 /// Every repaired head published for `pr_number`, oldest first.
-pub fn pr_auto_fix_pushes(history: &[TaskHistoryEntry], pr_number: &str) -> Vec<PrAutoFixPush> {
-    ledger_notes(history, PR_AUTO_FIX_PUSHED_EVENT)
-        .filter(|push: &PrAutoFixPush| push.pr_number == pr_number)
-        .collect()
+///
+/// # Errors
+///
+/// A [`PR_AUTO_FIX_PUSHED_EVENT`] entry of any pull request is unreadable, so
+/// the published head it recorded is unknown.
+pub fn pr_auto_fix_pushes(
+    history: &[TaskHistoryEntry],
+    pr_number: &str,
+) -> Result<Vec<PrAutoFixPush>, PrLedgerError> {
+    let mut pushes: Vec<PrAutoFixPush> = ledger_notes(history, PR_AUTO_FIX_PUSHED_EVENT)?;
+    pushes.retain(|push| push.pr_number == pr_number);
+    Ok(pushes)
 }
 
-fn ledger_notes<'a, T: serde::de::DeserializeOwned + 'a>(
-    history: &'a [TaskHistoryEntry],
-    event: &'a str,
-) -> impl Iterator<Item = T> + 'a {
+/// Every out-of-run auto-fix recorded for `pr_number`, oldest first, as
+/// [`PrAutoFixOutOfRunStart::from_entry`] reads them.
+///
+/// # Errors
+///
+/// A [`PR_AUTO_FIX_OUT_OF_RUN_EVENT`] entry of any pull request is
+/// unreadable: dropping it would refund the start it may have spent.
+pub fn pr_auto_fix_out_of_run_starts(
+    history: &[TaskHistoryEntry],
+    pr_number: &str,
+) -> Result<Vec<PrAutoFixOutOfRunStart>, PrLedgerError> {
+    let mut starts = Vec::new();
+    for entry in history {
+        let start = PrAutoFixOutOfRunStart::from_entry(entry).map_err(|error| {
+            let (event, at) = (entry.event.clone(), entry.at);
+            match error {
+                PrAutoFixOutOfRunStartError::MismatchedDecision => {
+                    PrLedgerError::MismatchedDecision { event, at }
+                }
+                PrAutoFixOutOfRunStartError::MissingNote => {
+                    PrLedgerError::MissingNote { event, at }
+                }
+                PrAutoFixOutOfRunStartError::Note(error) => PrLedgerError::MalformedNote {
+                    event,
+                    at,
+                    reason: error.to_string(),
+                },
+            }
+        })?;
+        starts.extend(start.filter(|start| start.pr_number == pr_number));
+    }
+    Ok(starts)
+}
+
+fn ledger_notes<T: serde::de::DeserializeOwned>(
+    history: &[TaskHistoryEntry],
+    event: &str,
+) -> Result<Vec<T>, PrLedgerError> {
     history
         .iter()
-        .filter(move |entry| entry.event == event)
-        .filter_map(|entry| serde_json::from_str(entry.note.as_deref()?).ok())
+        .filter(|entry| entry.event == event)
+        .map(read_pr_ledger_note)
+        .collect()
 }
 
 /// Decide `claim` against the attempts already recorded for its pull request.

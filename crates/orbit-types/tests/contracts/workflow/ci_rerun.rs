@@ -173,6 +173,15 @@ fn no_edit_repair_requires_matching_ledger_entry_and_shares_head_budget() {
         "no_edit_repair requires matching head_sha"
     );
 
+    let unreadable = TaskHistoryEntry::new(at(500), "system", PR_AUTO_FIX_NO_EDIT_RERUN_EVENT)
+        .with_note(Some("{".into()));
+    let refused = decide_ci_rerun_with_policy(&[unreadable], &candidate, policy, 1_000);
+    assert_eq!(
+        refused,
+        CiRerunAdmission::Refused(CiRerunRefusal::UnreadableNoEditRepair { at: at(500) }),
+        "an unreadable no-edit entry is not a missing one"
+    );
+
     let matching = TaskHistoryEntry::new(at(500), "system", PR_AUTO_FIX_NO_EDIT_RERUN_EVENT)
         .with_note(Some(
             serde_json::to_string(&PrAutoFixNoEditRerun {

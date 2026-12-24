@@ -18,3 +18,7 @@ pub use review_gate::landing_review_gate_facts;
 pub(crate) use stalled_review::StalledReviewDelivery;
 #[cfg(test)]
 pub(super) use value::delivery_attention_value;
+
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use query::with_review_read_budget_for_test;

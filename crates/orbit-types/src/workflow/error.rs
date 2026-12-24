@@ -1,3 +1,4 @@
+use chrono::{DateTime, Utc};
 use thiserror::Error;
 
 use super::activity_job::RETIRED_BACKEND_MIGRATION;
@@ -190,6 +191,36 @@ pub enum TagInstructionError {
     /// A captured refusal or an unreadable capture, carried as recorded.
     #[error("{0}")]
     Capture(String),
+}
+
+/// A PR-repair ledger entry that cannot be read. The decision that reads it
+/// refuses, naming the entry by its event and time.
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub enum PrLedgerError {
+    /// The entry carries neither a decision nor a note.
+    #[error("unreadable `{event}` ledger entry of {}: it has no note", .at.to_rfc3339())]
+    MissingNote { event: String, at: DateTime<Utc> },
+    /// The entry's note is not the record its event names.
+    #[error("unreadable `{event}` ledger entry of {}: malformed note: {reason}", .at.to_rfc3339())]
+    MalformedNote {
+        event: String,
+        at: DateTime<Utc>,
+        reason: String,
+    },
+    /// The entry carries a decision of another kind.
+    #[error("unreadable `{event}` ledger entry of {}: mismatched decision", .at.to_rfc3339())]
+    MismatchedDecision { event: String, at: DateTime<Utc> },
+}
+
+impl PrLedgerError {
+    /// When the unreadable entry was recorded.
+    pub fn at(&self) -> DateTime<Utc> {
+        match self {
+            Self::MissingNote { at, .. }
+            | Self::MalformedNote { at, .. }
+            | Self::MismatchedDecision { at, .. } => *at,
+        }
+    }
 }
 
 /// A template refused when it is parsed. `key` names the setting.

@@ -209,6 +209,7 @@ pub(in crate::executor::automation::vcs::delivery::complete) struct MergeState {
         Option<String>,
     pub(in crate::executor::automation::vcs::delivery::complete) capabilities:
         Option<PermittedMerge>,
+    pub(in crate::executor::automation::vcs::delivery::complete) base_tip_advances: u32,
     pub(in crate::executor::automation::vcs::delivery::complete) base_modified_refusals: u32,
     /// The latest base-modification refusal, kept for the error that ends
     /// the wait.

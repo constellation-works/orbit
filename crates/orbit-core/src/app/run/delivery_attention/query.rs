@@ -4,8 +4,10 @@ use orbit_store::contract::{ExecutionClaimPhase, JobRunQuery};
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::{self, JobRun, JobRunState};
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use super::stalled_review::{ReviewDeliveryRead, live_check_repair, stalled_review};
@@ -19,17 +21,25 @@ use crate::app::task::{DeliveryAttentionRead, TaskRow};
 use crate::runtime::Host;
 use crate::runtime::Stored;
 use crate::runtime::run_input::carried_task_ids;
-use crate::runtime::task_pr_forge::ReviewDelivery;
+use crate::runtime::task_pr_forge::{ReviewDelivery, TaskPrForge, fresh_review_delivery};
 
 const REVIEW_READ_BUDGET: Duration = Duration::from_secs(8);
+
+/// Pull requests read at once for one workspace's review-delivery check.
+/// Matches the plugin broker's in-flight worker pool so direct and brokered
+/// reads stay bounded without overflowing the broker.
+const REVIEW_READ_WORKERS: usize = 4;
+
+const MAX_TRACKED_REVIEW_READS: usize = 1024;
 
 /// One pull request's observation, read by the caller's own route to the
 /// forge: the workspace checkout, the pull-request number and the read's
 /// deadline.
 pub(crate) type ReviewDeliveryReader<'a> =
-    &'a dyn Fn(&Path, u64, Instant) -> Result<Option<ReviewDelivery>, OrbitError>;
+    &'a (dyn Fn(&Path, u64, Instant) -> Result<Option<ReviewDelivery>, OrbitError> + Sync);
 
 /// How a stalled-review read obtains each pull request's forge observation.
+#[derive(Clone, Copy)]
 pub(crate) enum ReviewDeliverySource<'a> {
     /// Call the forge, using its short-lived cache when that observation is fresh.
     Live,
@@ -41,6 +51,69 @@ pub(crate) enum ReviewDeliverySource<'a> {
     /// live freshness window. A pull request with nothing cached contributes
     /// nothing and makes no provider call.
     Cached,
+}
+
+#[derive(Clone, Copy, Default)]
+struct ReviewReadHistory {
+    observed_seq: Option<u64>,
+    attempted_seq: Option<u64>,
+}
+
+impl ReviewReadHistory {
+    fn latest_seq(self) -> u64 {
+        self.observed_seq.max(self.attempted_seq).unwrap_or(0)
+    }
+}
+
+/// Process-local ordering of review-delivery reads per `(repo, pr_number)`.
+/// Unobserved pull requests run ahead of previously observed ones, and older
+/// observations run ahead of newer ones, so repeated reads reach every waiting
+/// pull request even when more are parked in review than fit in one budget.
+#[derive(Default)]
+struct ReviewReadOrder {
+    next_seq: u64,
+    entries: HashMap<(PathBuf, u64), ReviewReadHistory>,
+}
+
+impl ReviewReadOrder {
+    fn shared() -> &'static Mutex<Self> {
+        static ORDER: OnceLock<Mutex<ReviewReadOrder>> = OnceLock::new();
+        ORDER.get_or_init(|| Mutex::new(Self::default()))
+    }
+
+    fn bump_seq(&mut self) -> u64 {
+        self.next_seq = self.next_seq.wrapping_add(1);
+        if self.next_seq == 0 {
+            self.entries.clear();
+            self.next_seq = 1;
+        }
+        self.next_seq
+    }
+
+    fn entry_for(&mut self, repo: &Path, number: u64) -> &mut ReviewReadHistory {
+        let key = (repo.to_path_buf(), number);
+        if !self.entries.contains_key(&key)
+            && self.entries.len() >= MAX_TRACKED_REVIEW_READS
+            && let Some(oldest) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.latest_seq())
+                .map(|(key, _)| key.clone())
+        {
+            self.entries.remove(&oldest);
+        }
+        self.entries.entry(key).or_default()
+    }
+
+    fn record_attempt(&mut self, repo: &Path, number: u64) {
+        let seq = self.bump_seq();
+        self.entry_for(repo, number).attempted_seq = Some(seq);
+    }
+
+    fn record_observed(&mut self, repo: &Path, number: u64) {
+        let seq = self.bump_seq();
+        self.entry_for(repo, number).observed_seq = Some(seq);
+    }
 }
 
 /// Latest delivery outcome per task, independent of its current eligibility.
@@ -361,18 +434,20 @@ pub(crate) fn stalled_review_deliveries<'a>(
         return Ok(read);
     }
     let active = active_review_deliveries(rt.stored())?;
-    let forge = rt.task_pr_forge();
-    let deadline = Instant::now() + REVIEW_READ_BUDGET;
+    let mut pending = Vec::with_capacity(candidates.len());
     for (row, number) in candidates {
         if active.contains(&row.task.id) {
             read.cleared.insert(row.task.id.clone());
-            continue;
+        } else {
+            pending.push((row, number));
         }
-        let observed = match source {
-            ReviewDeliverySource::Cached => Ok(forge.cached_review_delivery(repo, number)),
-            ReviewDeliverySource::Live => forge.review_delivery(repo, number, deadline),
-            ReviewDeliverySource::Brokered(read) => read(repo, number, deadline),
-        };
+    }
+    if pending.is_empty() {
+        return Ok(read);
+    }
+    let forge = rt.task_pr_forge();
+    let observed = read_pending_review_deliveries(forge, repo, &pending, source);
+    for ((row, number), observed) in pending.into_iter().zip(observed) {
         match observed {
             Ok(Some(ReviewDelivery::Open(head))) if live_check_repair(row, number, &head) => {
                 read.cleared.insert(row.task.id.clone());
@@ -397,6 +472,201 @@ pub(crate) fn stalled_review_deliveries<'a>(
         }
     }
     Ok(read)
+}
+
+fn sort_review_reads_oldest_first(repo: &Path, pending: &[(&TaskRow, u64)], indices: &mut [usize]) {
+    let order = ReviewReadOrder::shared()
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    let mut key = (repo.to_path_buf(), 0u64);
+    let keys: Vec<(Option<u64>, Option<u64>)> = pending
+        .iter()
+        .map(|(_, number)| {
+            key.1 = *number;
+            let history = order.entries.get(&key).copied().unwrap_or_default();
+            (history.observed_seq, history.attempted_seq)
+        })
+        .collect();
+    drop(order);
+    indices.sort_by_key(|&idx| (keys[idx].0, keys[idx].1, idx));
+}
+
+fn record_review_read_attempt(repo: &Path, number: u64) {
+    ReviewReadOrder::shared()
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .record_attempt(repo, number);
+}
+
+fn record_review_read_observed(repo: &Path, number: u64) {
+    ReviewReadOrder::shared()
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .record_observed(repo, number);
+}
+
+#[cfg(feature = "test-support")]
+fn test_review_read_budgets() -> &'static Mutex<HashMap<PathBuf, Duration>> {
+    static BUDGETS: OnceLock<Mutex<HashMap<PathBuf, Duration>>> = OnceLock::new();
+    BUDGETS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+#[cfg(feature = "test-support")]
+fn review_read_budget(repo: &Path) -> Duration {
+    test_review_read_budgets()
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .get(repo)
+        .copied()
+        .unwrap_or(REVIEW_READ_BUDGET)
+}
+
+#[cfg(not(feature = "test-support"))]
+fn review_read_budget(_repo: &Path) -> Duration {
+    REVIEW_READ_BUDGET
+}
+
+/// Override [`REVIEW_READ_BUDGET`] for `repo_root` while `body` runs so
+/// slow-forge tests can exercise budget exhaustion without waiting eight
+/// seconds per read.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn with_review_read_budget_for_test<T>(
+    repo_root: &Path,
+    budget: Duration,
+    body: impl FnOnce() -> T,
+) -> T {
+    struct Guard {
+        repo_root: PathBuf,
+        previous: Option<Duration>,
+    }
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            let mut budgets = test_review_read_budgets()
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            match self.previous {
+                Some(previous) => {
+                    budgets.insert(self.repo_root.clone(), previous);
+                }
+                None => {
+                    budgets.remove(&self.repo_root);
+                }
+            }
+        }
+    }
+
+    let key = repo_root.to_path_buf();
+    let previous = test_review_read_budgets()
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .insert(key.clone(), budget);
+    let _guard = Guard {
+        repo_root: key,
+        previous,
+    };
+    body()
+}
+
+fn read_pending_review_deliveries(
+    forge: &dyn TaskPrForge,
+    repo: &Path,
+    pending: &[(&TaskRow, u64)],
+    source: ReviewDeliverySource<'_>,
+) -> Vec<Result<Option<ReviewDelivery>, OrbitError>> {
+    if matches!(source, ReviewDeliverySource::Cached) {
+        return pending
+            .iter()
+            .map(|(_, number)| Ok(forge.cached_review_delivery(repo, *number)))
+            .collect();
+    }
+    let mut results: Vec<Option<Result<Option<ReviewDelivery>, OrbitError>>> =
+        (0..pending.len()).map(|_| None).collect();
+    let mut to_fetch = Vec::with_capacity(pending.len());
+    for (idx, (_, number)) in pending.iter().enumerate() {
+        let fresh = match source {
+            ReviewDeliverySource::Live => forge.fresh_review_delivery(repo, *number),
+            ReviewDeliverySource::Brokered(_) => fresh_review_delivery(repo, *number),
+            ReviewDeliverySource::Cached => None,
+        };
+        if let Some(delivery) = fresh {
+            results[idx] = Some(Ok(Some(delivery)));
+        } else {
+            to_fetch.push(idx);
+        }
+    }
+    if !to_fetch.is_empty() {
+        sort_review_reads_oldest_first(repo, pending, &mut to_fetch);
+        let deadline = Instant::now() + review_read_budget(repo);
+        let next_pos = AtomicUsize::new(0);
+        let workers = REVIEW_READ_WORKERS.min(to_fetch.len());
+        let run_worker = || {
+            let mut completed = Vec::new();
+            while Instant::now() < deadline {
+                let pos = next_pos.fetch_add(1, Ordering::Relaxed);
+                let Some(&orig_idx) = to_fetch.get(pos) else {
+                    break;
+                };
+                let (_, number) = pending[orig_idx];
+                record_review_read_attempt(repo, number);
+                let outcome = match source {
+                    ReviewDeliverySource::Live => forge.review_delivery(repo, number, deadline),
+                    ReviewDeliverySource::Brokered(read) => read(repo, number, deadline),
+                    ReviewDeliverySource::Cached => Ok(forge.cached_review_delivery(repo, number)),
+                };
+                if matches!(outcome, Ok(Some(_))) {
+                    record_review_read_observed(repo, number);
+                }
+                completed.push((orig_idx, outcome));
+            }
+            completed
+        };
+        let completed = if workers <= 1 {
+            run_worker()
+        } else {
+            let dispatch = tracing::dispatcher::get_default(Clone::clone);
+            let run_worker = &run_worker;
+            std::thread::scope(|scope| {
+                let mut handles = Vec::with_capacity(workers - 1);
+                for _ in 1..workers {
+                    let dispatch = dispatch.clone();
+                    match std::thread::Builder::new()
+                        .name("orbit-review-delivery".into())
+                        .spawn_scoped(scope, move || {
+                            tracing::dispatcher::with_default(&dispatch, run_worker)
+                        }) {
+                        Ok(handle) => handles.push(handle),
+                        Err(error) => {
+                            tracing::warn!(%error, "could not spawn review delivery read worker");
+                            break;
+                        }
+                    }
+                }
+                let mut all = run_worker();
+                for handle in handles {
+                    match handle.join() {
+                        Ok(worker_results) => all.extend(worker_results),
+                        Err(payload) => std::panic::resume_unwind(payload),
+                    }
+                }
+                all
+            })
+        };
+        for (orig_idx, outcome) in completed {
+            results[orig_idx] = Some(outcome);
+        }
+    }
+    results
+        .into_iter()
+        .map(|observed| {
+            observed.unwrap_or_else(|| {
+                Err(OrbitError::Execution(
+                    "Review delivery read budget exhausted".into(),
+                ))
+            })
+        })
+        .collect()
 }
 
 pub(in crate::app::run) fn active_review_deliveries(

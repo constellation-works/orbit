@@ -51,7 +51,7 @@ An `--auto-fix` drain pass (or dashboard **Fix PR**) hands a `review` task held 
 | Code | Decision |
 | --- | --- |
 | `delivery_head_changed` | The PR reports a head different from the one this run published. |
-| `delivery_evidence_stale` | Pinned delivery identity is missing or cannot be confirmed, or merge evidence is contradictory. An owner landing of an already-landed or no-diff delivery also holds here when the task's scope changed after the evidence was captured. |
+| `delivery_evidence_stale` | [Details](#delivery_evidence_stale) |
 | `delivery_repair_dispatched` | [Details](#delivery_repair_dispatched) |
 | `delivery_pr_draft` | The PR is still a draft. |
 | `delivery_pr_closed` | The PR closed without merging. |
@@ -77,6 +77,14 @@ An `--auto-fix` drain pass (or dashboard **Fix PR**) hands a `review` task held 
 | `delivery_stale_branch` | [Details](#delivery_stale_branch) |
 | `no_diff_expected_changed` | [Details](#no_diff_expected_changed) |
 | `review_budget_exhausted` | [Details](#review_budget_exhausted) |
+
+### `delivery_evidence_stale`
+
+Pinned delivery identity is missing or cannot be confirmed, or merge evidence is contradictory. An owner landing of an already-landed or no-diff delivery also holds here when the task's scope changed after the evidence was captured.
+
+Immediately before requesting a merge, completion (`pr_complete`) and owner landing reread the pull request's base branch, its tip and its required-check policy. In `pr_complete`'s poll loop, when only the base tip advances (same base branch name and same required-check policy), completion sends no merge on the old evidence, waits one poll, rereads the pull request and its required checks against the new tip, and confirms again, up to three times within the completion deadline. If that attempt ceiling or the completion deadline is exhausted, completion sends no merge, leaves the task in `review`, and holds with `delivery_evidence_stale`; let an `--auto-fix` drain pass (or dashboard **Fix PR**) hand the task back to completion once the base settles, or start a new delivery attempt.
+
+A retargeted base, a changed required-check policy, an unreported base tip, or a failed reread still refuses immediately with `delivery_evidence_stale` and sends no merge. Owner landing (`handoff_land`, the owner sweep, `orbit.workflow.land`, and **Approve and land**) is unchanged: any base move stops with `delivery_evidence_stale` and sends no merge ([last base read before a merge](../runbooks/RB-39-owner-landing.md#last-base-read-before-a-merge)).
 
 ### `delivery_repair_dispatched`
 

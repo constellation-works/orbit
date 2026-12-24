@@ -427,7 +427,7 @@ pub(super) fn authenticate_publication_chain_with(
             &loaded_history
         }
     };
-    let advanced = auto_fix_advanced_head(history, push_lineage, number, head);
+    let advanced = auto_fix_advanced_head(history, push_lineage, number, head)?;
     let head = advanced.as_str();
     // An incomplete before-landing review's failure handoff may have
     // pushed the reviewer's commit onto that head [ORB-25671]. Follow

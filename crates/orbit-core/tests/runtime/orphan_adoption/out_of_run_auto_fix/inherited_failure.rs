@@ -169,6 +169,30 @@ fn a_head_is_refreshed_at_most_once_per_base_tip() {
     assert_eq!(refreshes(&fx).len(), 2);
 }
 
+/// An earlier refresh record that cannot be read may be of this head and
+/// base, so nothing is sent.
+#[test]
+fn an_unreadable_refresh_record_refuses_the_refresh() {
+    let fx = fixture();
+    let drain = fx.drain();
+    let leaf = fx.stopped_leaf(149, "review", Shelf::Review);
+    fx.blocked(&leaf, PUBLISHED, BOT, false, &[SHARD]);
+    record_inherited(&fx, &leaf, PUBLISHED, false);
+    base(&fx, "base-1", true);
+    let record = history_entry("pr_inherited_refresh", r#"{"phase":"reserved"}"#.into());
+    append_history(&fx.runtime, &leaf.task, vec![record.clone()]);
+
+    let pass = fx.pass(&drain, "review", true);
+    assert_skip_with(
+        &pass,
+        &leaf.task,
+        "store_unreadable",
+        &["pr_inherited_refresh", &record.at.to_rfc3339()],
+    );
+    assert!(refreshes(&fx).is_empty(), "{pass}");
+    fx.assert_not_resumed(&leaf);
+}
+
 #[test]
 fn unrelated_failures_and_changed_heads_take_the_ordinary_repair() {
     let fx = fixture();

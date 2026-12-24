@@ -25,10 +25,11 @@
 use chrono::{DateTime, Utc};
 use orbit_common::process::exponential_backoff_duration;
 use orbit_types::task::TaskHistoryEntry;
-use orbit_types::workflow::{DeliveryRefusal, HeldStepCause, JobRun, JobRunState};
+use orbit_types::workflow::{
+    DeliveryRefusal, HeldStepCause, JobRun, JobRunState, PrLedgerError,
+    pr_auto_fix_out_of_run_starts,
+};
 use std::time::Duration;
-
-use super::ledger::out_of_run_starts;
 
 /// Hand-backs of one pull request, head and hold code before the pass leaves
 /// the held lineage to an operator.
@@ -106,14 +107,23 @@ pub(crate) fn held_refusal(run: &JobRun) -> Option<DeliveryRefusal> {
 }
 
 /// How long after a held leaf ended the next hand-back for `code` waits,
-/// given the pull request's history.
-pub(super) fn held_backoff(history: &[TaskHistoryEntry], pr_number: &str, code: &str) -> Duration {
-    let earlier = out_of_run_starts(history, pr_number)
+/// given the pull request's history. An unreadable hand-back record is an
+/// error, never one fewer hand-back.
+pub(super) fn held_backoff(
+    history: &[TaskHistoryEntry],
+    pr_number: &str,
+    code: &str,
+) -> Result<Duration, PrLedgerError> {
+    let earlier = pr_auto_fix_out_of_run_starts(history, pr_number)?
         .iter()
         .filter(|start| start.hold_code.as_deref() == Some(code))
         .count()
         .min(HELD_HANDBACK_CEILING);
-    exponential_backoff_duration(HELD_BACKOFF_BASE, earlier as u32, Duration::MAX)
+    Ok(exponential_backoff_duration(
+        HELD_BACKOFF_BASE,
+        earlier as u32,
+        Duration::MAX,
+    ))
 }
 
 /// When a held leaf that ended at `finished_at` may next be handed back, or
@@ -128,16 +138,17 @@ pub(super) fn held_backoff_until(
 }
 
 /// How many times the pull request was handed back on `head_sha` for `code`.
+/// An unreadable hand-back record is an error, never one fewer hand-back.
 pub(super) fn held_handbacks(
     history: &[TaskHistoryEntry],
     pr_number: &str,
     head_sha: &str,
     code: &str,
-) -> usize {
-    out_of_run_starts(history, pr_number)
+) -> Result<usize, PrLedgerError> {
+    Ok(pr_auto_fix_out_of_run_starts(history, pr_number)?
         .iter()
         .filter(|start| start.head_sha == head_sha && start.hold_code.as_deref() == Some(code))
-        .count()
+        .count())
 }
 
 /// Prefer the producer's decision even if the diagnostic mentions another hold.

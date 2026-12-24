@@ -343,8 +343,30 @@ fn held_merges_that_are_owned_held_or_maybe_sent_are_left_alone() {
     assert!(recovered(&plain).is_empty(), "{plain}");
 }
 
+/// A recovery record that cannot be read refuses the merge it would number
+/// and space.
+fn an_unreadable_recovery_record_refuses_the_recovery() {
+    let fx = fixture();
+    let reset = Utc::now().timestamp() - 600;
+    let leaf = quota_leaf(&fx, 608, Utc::now() - TimeDelta::hours(1), reset);
+    let record = history_entry(MERGE_QUOTA_RECOVERY_EVENT, "{".into());
+    append_history(&fx.runtime, &leaf.task, vec![record.clone()]);
+
+    let pass = pass_at(&fx, &fx.drain(), "done", Utc::now());
+    assert_eq!(quota_skip(&pass, &leaf.task), "store_unreadable");
+    let detail = pass["merge_quota"]["skipped"][0]["detail"]
+        .as_str()
+        .unwrap();
+    assert!(
+        detail.contains(MERGE_QUOTA_RECOVERY_EVENT) && detail.contains(&record.at.to_rfc3339()),
+        "{pass}"
+    );
+    fx.assert_not_resumed(&leaf);
+}
+
 crate::scenario_table!(
     merge_quota_recovery_scenarios,
+    an_unreadable_recovery_record_refuses_the_recovery,
     held_merges_recover_one_at_a_time_oldest_first_after_the_reset,
     held_merges_that_are_owned_held_or_maybe_sent_are_left_alone,
 );

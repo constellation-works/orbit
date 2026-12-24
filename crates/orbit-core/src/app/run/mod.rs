@@ -312,8 +312,11 @@ pub(crate) use resume::{
 };
 pub(crate) use resume::{DrainResume, PublishedResume, ResumePlan, task_ids_from_input};
 pub use resume::{ResumeSubmissionProfile, ResumeSubmissionReceipt};
-pub(crate) use review_hold::current_review_hold;
-pub use review_hold::{ReviewHold, ReviewHoldKind};
+pub use review_hold::{HandedOffReviewClaim, ReviewHold, ReviewHoldKind};
+pub(crate) use review_hold::{
+    current_review_hold, open_handed_off_claim, recover_handed_off_claim_command,
+    settle_merged_command,
+};
 pub(crate) use review_hook::ReviewAdmissionHook;
 pub(crate) use run_stage::job_run_stage;
 pub(crate) use run_worktree::{job_run_worktree, local_run_branches, recorded_run_worktree};
@@ -375,7 +378,9 @@ pub use workflow_rule::{CompletionPolicy, ShipMode, resolved_ship_mode};
 // Entry points a shipped build reaches only through `exec`; fixtures drive them directly.
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
-pub use delivery_attention::{delivery_attention, delivery_attention_map};
+pub use delivery_attention::{
+    delivery_attention, delivery_attention_map, with_review_read_budget_for_test,
+};
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use exec::{

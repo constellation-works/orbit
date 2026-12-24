@@ -8,8 +8,8 @@ use orbit_store::contract::JobRunQuery;
 use orbit_tools::github_quota::SharedReset;
 use orbit_types::task::{NO_AUTO_APPROVE_TAG, NO_DRAIN_TAG, Task, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::{
-    self, DeliveryRefusal, JobRun, JobRunState, MergeQuotaRecoveryRecord, RunCompletion,
-    current_completion_hold, is_claimed_run, pr_completion_has_merge_provenance,
+    self, DeliveryRefusal, JobRun, JobRunState, MergeQuotaRecoveryRecord, PrLedgerError,
+    RunCompletion, current_completion_hold, is_claimed_run, pr_completion_has_merge_provenance,
     pr_completion_mutation_attempts, run_completion,
 };
 use serde_json::{Value, json};
@@ -250,6 +250,8 @@ fn admit(
     }
 
     let earlier = recovery_records(&history)
+        .map_err(|error| unreadable(error.into()))?
+        .iter()
         .filter(|(_, record)| record.pr_number == pr)
         .count();
     Ok(Ready {
@@ -356,15 +358,21 @@ fn active_pr_owner(rt: &Stored, pr: &str) -> Result<Option<String>, OrbitError> 
         .map(|task| task.id))
 }
 
+/// Every recovery `history` records and when. An unreadable one is an error:
+/// dropping it would renumber the attempt and lift the spacing.
 fn recovery_records(
     history: &[TaskHistoryEntry],
-) -> impl Iterator<Item = (DateTime<Utc>, MergeQuotaRecoveryRecord)> + '_ {
-    history
+) -> Result<Vec<(DateTime<Utc>, MergeQuotaRecoveryRecord)>, PrLedgerError> {
+    let mut records = Vec::new();
+    for entry in history
         .iter()
         .filter(|entry| entry.by == SYSTEM_ACTOR_LABEL)
-        .filter_map(|entry| {
-            MergeQuotaRecoveryRecord::from_history_entry(entry).map(|record| (entry.at, record))
-        })
+    {
+        records.extend(
+            MergeQuotaRecoveryRecord::from_ledger_entry(entry)?.map(|record| (entry.at, record)),
+        );
+    }
+    Ok(records)
 }
 
 /// Include landed tasks in the spacing check by locating the recent resume
@@ -399,6 +407,8 @@ fn last_recovery_at(rt: &Stored, now: DateTime<Utc>) -> Result<Option<DateTime<U
     for task_id in carried_tasks(&resumed) {
         let history = task::get_task_history(rt, &task_id)?;
         last = recovery_records(&history)
+            .map_err(|error| OrbitError::Store(format!("task {task_id}: {error}")))?
+            .into_iter()
             .filter(|(_, record)| {
                 resumed
                     .iter()
