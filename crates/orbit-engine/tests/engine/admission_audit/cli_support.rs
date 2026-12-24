@@ -77,6 +77,11 @@ impl TestHost {
         self.workspace_root = Some(root);
         self
     }
+
+    pub(super) fn with_sandbox(mut self, sandbox: ResolvedSandbox) -> Self {
+        self.sandbox = Some(sandbox);
+        self
+    }
 }
 
 impl_test_host! {
