@@ -4,6 +4,7 @@
 //! complexity assessment or pool configuration change.
 
 mod admitted_scope;
+mod release_prep_reuse;
 
 use orbit_core::app::task;
 use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
