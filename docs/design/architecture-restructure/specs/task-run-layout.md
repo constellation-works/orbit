@@ -372,14 +372,15 @@ how many open branches had to be redone. R1 edits no
 line of `canon.baseline`; T1 edits one, so T1 waits for [ORB-41253]. R1 carries the one
 visibility change named above.
 
-**What the trial measured.** R1 landed on 2026-12-24 as pull request 16195 (`0ded3d30d2`,
-measured against `b311673237`). T1 landed the same day as pull request 16200
-(`3c71ee3991`, measured against `28fefc2b72`).
+**What the trial measured.** R1 landed on 2026-12-24 as pull request 16195 (`b456e889b4`,
+parent `58c8e12881`; [ORB-41341], measured against `b311673237`). T1 landed the same day as
+pull request 16200 (`ae51429259`, parent `bb8f947f89`; [ORB-41388], measured against
+`28fefc2b72`).
 
 | Measure | R1 | T1 |
 |---|---|---|
 | The diff against its row above | equal: 17 entries, 17 files, 3 written paths, 1 visibility change, 1 doc, the guard test | equal: 17 entries, 21 files, 3 written paths, no visibility change, 3 docs, 1 baseline line, the guard test |
-| A file at the head that spells an old path | none | none |
+| A file at the head that spells an old path | none | 3 shortened `task/` and `task::` references (`crates/orbit-core/src/unit/crew_pool/host_os_wait.rs:4`, `docs/design/operator-attention/specs/attention-item.md:154`, `docs/design/orbit-core/1_overview.md:516`), repointed by pull request 16212 (`6b455434a7`, [ORB-41433]) |
 | Every test target compiles | the pull request's checks passed | the pull request's checks passed |
 | Every guard says the same | `make ci-guards` passes before and after. 8 of 3,882 output lines differ, all from two guards that judge the diff and not the tree | passes before and after. 13 of 3,883 lines differ: 11 from three guards that judge the diff, and the one baselined finding printed under its new path |
 | No imported name changed | the task hub exports 886 names and the run hub 585; none differs, each with the same visibility | the same 886 and 585; none differs |
