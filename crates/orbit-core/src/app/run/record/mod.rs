@@ -112,8 +112,8 @@ pub use drain_cancel::{cancel_job_run_with_options, cancel_job_run_with_options_
 pub(crate) use failure_streak::JOB_FAILURE_STREAK_WARN;
 pub use failure_streak::{JobFailureStreak, StreakErrorAgreement, job_failure_streaks};
 pub(crate) use owner::{
-    RunOwnerLiveness, run_owner_liveness, running_run_has_verified_owner,
-    running_run_owner_is_stale,
+    RunOwnerLiveness, run_finished_and_owner_stopped, run_owner_liveness,
+    running_run_has_verified_owner, running_run_owner_is_stale,
 };
 pub use projection::{
     ActivityInvocationEvidence, JobRunListStates, JobRunProjectionEvidence,

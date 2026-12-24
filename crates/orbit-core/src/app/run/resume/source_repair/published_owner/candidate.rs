@@ -299,8 +299,7 @@ fn resolve_owner_published_candidate(
             e.event == orbit_types::task::CANDIDATE_DISCARDED_EVENT && e.at >= stopped.created_at
         })
     {
-        if stopped.finished_at.is_none() || run_owner_liveness(stopped) != RunOwnerLiveness::Stopped
-        {
+        if !run_finished_and_owner_stopped(stopped) {
             return Err(refuse(
                 "a discarded publication's source execution is still live",
             ));
@@ -462,8 +461,7 @@ fn discard_survives_unpublished_successors(
         return Ok((names_discarded || found_none)
             && published
             && owner_source_identity(rt.stored(), &publisher, task).is_ok()
-            && publisher.finished_at.is_some()
-            && run_owner_liveness(&publisher) == RunOwnerLiveness::Stopped
+            && run_finished_and_owner_stopped(&publisher)
             && !records
                 .iter()
                 .any(|(_, r)| r.source_run_id == publisher.run_id));
@@ -484,8 +482,7 @@ fn unpublished_fresh_attempt(
 ) -> Result<Option<Value>, OrbitError> {
     if owner_source_identity(rt.stored(), member, task).is_err()
         || !matches!(member.state, JobRunState::Failed | JobRunState::Cancelled)
-        || member.finished_at.is_none()
-        || run_owner_liveness(member) != RunOwnerLiveness::Stopped
+        || !run_finished_and_owner_stopped(member)
         || records
             .iter()
             .any(|(_, r)| r.source_run_id == member.run_id)

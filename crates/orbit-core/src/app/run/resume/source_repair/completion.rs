@@ -222,9 +222,7 @@ fn classify_completion(
     // requeue a finished publication after the owner probe confirms the
     // recorded process is gone; unfinished and unverifiable owners stay
     // refused.
-    let stopped = source.state.is_terminal()
-        && source.finished_at.is_some()
-        && run_owner_liveness(&source) == RunOwnerLiveness::Stopped;
+    let stopped = source.state.is_terminal() && run_finished_and_owner_stopped(&source);
     let owns_completion = match admission {
         CompletionAdmission::QuotaHold(_) => {
             stopped && source.state == JobRunState::Held && source.retry_source_run_id.is_none()
