@@ -663,13 +663,15 @@ fn repeated_reads_reach_every_pull_request_when_more_wait_than_fit_in_one_read()
 
 fn stuck_reads_do_not_starve_healthy_pull_requests_across_repeated_reads() {
     // Four pull requests never answer before the deadline, one for each read
-    // worker; the other four answer at once. Every read starts answering
-    // 300 ms late inside the 400 ms budget, so a read may manage only one
-    // wave of four answers: stuck and healthy pull requests can alternate
-    // across reads instead of every healthy one appearing on each read.
+    // worker; the other four answer whenever they are tried, with no per-round
+    // slot limit, so a healthy read is never refused merely for starting after
+    // the first wave. Every read starts answering 300 ms late inside the
+    // 400 ms budget, so a read may manage only one wave of four answers:
+    // stuck and healthy pull requests can alternate across reads instead of
+    // every healthy one appearing on each read.
     let pace = Pace {
         start_delay: StdDuration::from_millis(300),
-        answers_per_round: 4,
+        answers_per_round: usize::MAX,
     };
     let (_root, runtime, ids, forge) =
         slow_review_fixture(8, 1, StdDuration::ZERO, &[1, 2, 3, 4], pace);
