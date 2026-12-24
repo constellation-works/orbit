@@ -7,9 +7,9 @@ use orbit_types::task::{
 
 use super::field::{DocumentOriginals, apply_envelope_fields};
 use super::history::{
-    append_comment_rows, append_history_entries, append_status_event, guard_expected_status,
-    is_operator_comment_only, record_agent_attribution, record_document_events, record_event,
-    starts_ordinary_work,
+    OperatorClaimComment, append_comment_rows, append_history_entries, append_status_event,
+    classify_operator_claim_comment, guard_claimed_post_deploy_owed, guard_expected_status,
+    record_agent_attribution, record_document_events, record_event, starts_ordinary_work,
 };
 #[cfg(test)]
 use super::pending_document_write_checkpoint;
@@ -384,13 +384,27 @@ impl TaskV2Store {
             }
             reject_forged_grant(std::slice::from_ref(entry))?;
         }
-        if status_followup.is_none() && is_operator_comment_only(fields) {
-            self.with_task_comment_lock(id, |claimed| {
-                self.write_task_history(id, fields, None, claimed)
-            })
+        if status_followup.is_none()
+            && let Some(claim_comment) = classify_operator_claim_comment(fields)
+        {
+            match claim_comment {
+                OperatorClaimComment::CommentOnly => self.with_task_comment_lock(id, |claimed| {
+                    self.write_task_history(id, fields, None, claimed, None)
+                }),
+                OperatorClaimComment::PostDeployRecord { criterion } => self
+                    .with_task_handed_off_comment_lock(id, |claimed| {
+                        self.write_task_history(
+                            id,
+                            fields,
+                            None,
+                            claimed,
+                            claimed.then_some(criterion),
+                        )
+                    }),
+            }
         } else {
             self.with_task_lock(id, || {
-                self.write_task_history(id, fields, status_followup, false)
+                self.write_task_history(id, fields, status_followup, false, None)
             })
         }
     }
@@ -430,18 +444,23 @@ impl TaskV2Store {
     }
 
     /// One history write under the lock its caller took. `claimed` is true
-    /// only for an operator comment admitted under an execution claim.
+    /// only for an operator comment or post-deploy record admitted under an
+    /// execution claim.
     fn write_task_history(
         &self,
         id: &str,
         fields: &TaskHistoryUpdateParams,
         status_followup: Option<&TaskHistoryEntry>,
         claimed: bool,
+        claimed_post_deploy_criterion: Option<usize>,
     ) -> Result<crate::contract::TaskRow, OrbitError> {
         let mut bundle = self.read_existing_bundle(id)?;
         let current_status = bundle.envelope.status;
         // A refused write begins nothing, so it records no step.
         guard_expected_status(id, fields.expected_status.as_deref(), current_status)?;
+        if let Some(criterion) = claimed_post_deploy_criterion {
+            guard_claimed_post_deploy_owed(id, &bundle, criterion)?;
+        }
         let mut pending = self.bundle_store.begin_pending_write(id)?;
         let mut pending_events: Vec<TaskEventRowV2> = Vec::new();
         let mut pending_comments: Vec<TaskCommentRowV2> = Vec::new();

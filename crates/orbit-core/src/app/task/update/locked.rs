@@ -98,13 +98,15 @@ pub(super) fn update_task_applied(
             provenance.actor = Some(Box::new(actor));
         }
     }
-    // [ORB-16723] An operator's comment-only update may land under an
-    // execution claim. Its lock admits the claim; the write itself is
+    // [ORB-16723, ORB-40870] An operator's comment-only update (including a
+    // post-deploy measurement record under a `handed_off` claim) may land under
+    // an execution claim. Its lock admits the claim; the write itself is
     // re-classified below and by the store, which refuses anything more.
     let operator_comment = context.operator_decision_authority
         && !context.system_writer
         && context.agent.is_none()
         && context.model.is_none()
+        && !agent_context_declared(&orbit_common::Env::capture())
         && params.is_comment_only();
     // A write that can publish a live mandate takes the seat admission
     // boundary before the task lock: the seat check scans other tasks'
