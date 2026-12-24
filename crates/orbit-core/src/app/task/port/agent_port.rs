@@ -9,7 +9,7 @@
 use orbit_types::task::Task;
 use serde_json::{Map, Value};
 
-use super::TaskRow;
+use crate::app::task::TaskRow;
 
 /// The attribution reads the task detail calls, implemented by `agent`.
 pub(crate) trait TaskAgentPort {

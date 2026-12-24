@@ -79,7 +79,7 @@ One host is bound to the target for each invocation. The invocation refuses a jo
 
 A replacement worker takes the same path. It reloads B's own progress, so finished steps are not repeated and the source plan is never applied again.
 
-The engine entry takes `&dyn RuntimeHost`. Preflight and repair callers use the [host access port](../../../crates/orbit-core/src/app/task/engine_host_port.rs).
+The engine entry takes `&dyn RuntimeHost`. Preflight and repair callers use the [host access port](../../../crates/orbit-core/src/app/task/port/engine_host_port.rs).
 
 ## From a checkpoint to a PR observation
 
