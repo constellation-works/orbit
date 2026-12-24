@@ -1979,6 +1979,37 @@ fn landing_pr_and_spec_escalation_read_typed_records_not_prose() {
                 None,
             );
 
+            // 1b. The completion note written before the typed decision still
+            // names its landing PR, so #99 is the one closed without merging.
+            let old_note_done = add_done_with_prs("untyped completion note");
+            append_with_decision(
+                &old_note_done,
+                now - Duration::minutes(45),
+                "status_changed",
+                Some(&format!(
+                    "completion authorized by operator 'dana' for run jrun-old; delivered by \
+                     pull request #100 merged as {}",
+                    "d".repeat(40)
+                )),
+                Some(TaskStatus::Done),
+                None,
+            );
+
+            // 1c. The same words quoted inside another note give no number.
+            let quoted_note_done = add_done_with_prs("quoted completion note");
+            append_with_decision(
+                &quoted_note_done,
+                now - Duration::minutes(42),
+                "status_changed",
+                Some(&format!(
+                    "Reopened after the note read completion authorized by run jrun-old; \
+                     delivered by pull request #99 merged as {}",
+                    "e".repeat(40)
+                )),
+                Some(TaskStatus::Done),
+                None,
+            );
+
             // 2. Typed PullRequestDelivered identifies PR #100 even when the note
             // quotes "pull request #99".
             let typed_delivered = add_done_with_prs("typed pull_request_delivered");
@@ -2126,7 +2157,12 @@ fn landing_pr_and_spec_escalation_read_typed_records_not_prose() {
                 unmerged_details(&prose_done).is_empty(),
                 "free-text 'pull request #99' must not identify a landing PR"
             );
+            assert!(
+                unmerged_details(&quoted_note_done).is_empty(),
+                "a quoted completion note must not identify a landing PR"
+            );
             for (label, id) in [
+                ("untyped completion note", &old_note_done),
                 ("PullRequestDelivered", &typed_delivered),
                 ("ExternalMergeSettled", &typed_external),
                 ("landing_completed", &typed_landing),
