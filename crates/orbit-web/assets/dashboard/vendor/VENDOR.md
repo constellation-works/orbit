@@ -56,7 +56,7 @@ version bump that does not refresh the copies fails CI.
 
 ### Marked list patch
 
-The refresh script applies `marked-list-setext-tabs` to the pinned Marked 18.4.1
+The refresh script applies `marked-list-setext-tabs` to the pinned Marked 18.4.2
 bundle before computing its digest. Upstream recognizes tabs in the underline
 pattern, but excludes tab-containing lines from its lazy-continuation check:
 `- item\n===\t` consequently becomes a heading. The patch removes that
