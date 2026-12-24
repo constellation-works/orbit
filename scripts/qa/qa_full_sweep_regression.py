@@ -1091,7 +1091,10 @@ def evidence_regression_self_test(harness, scratch):
                     and claim[0]["certificate_assertions"] == native["assertions"]
                     and len(claim[0]["native_certificate_sha256"]) == 64
                     and report["decision"] == "INCOMPLETE"
-                    and report["findings"] == ["macos-platform: missing, failed, or unrun evidence"])
+                    and report["findings"] == ["macos-platform: unrun evidence"]
+                    and report["finding_records"] == [{
+                        "scenario": "macos-platform", "kind": "unrun-evidence",
+                        "finding": "macos-platform: unrun evidence"}])
 
         def native_unrun(report):
             result = row(report, "macos-platform")
@@ -2388,7 +2391,8 @@ def darwin_process_observation_self_test(harness, scratch):
         def fake_identity(candidate, with_cmdline=True):
             if candidate == pid:
                 darwin["DARWIN_DENIED"].append(
-                    f"process info for process {pid} failed: Operation not permitted")
+                    (f"process info for process {pid} failed: Operation not permitted",
+                     errno.EPERM))
                 return None
             return original_identity(candidate, with_cmdline)
         darwin["darwin_identity"] = fake_identity
@@ -2411,7 +2415,8 @@ def darwin_process_observation_self_test(harness, scratch):
                 if candidate == child.pid and refusals["left"] > 0:
                     refusals["left"] -= 1
                     darwin["DARWIN_DENIED"].append(
-                        f"process info for process {candidate} failed: Operation not permitted")
+                        (f"process info for process {candidate} failed: Operation not permitted",
+                         errno.EPERM))
                     return None
                 return original_identity(candidate, with_cmdline)
             darwin["darwin_identity"] = refuse_then_read

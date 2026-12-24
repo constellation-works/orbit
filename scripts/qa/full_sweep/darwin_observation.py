@@ -13,14 +13,16 @@ _libproc = None
 # exiting or being replaced can refuse one read and then be gone or readable.
 DARWIN_REFUSAL_ATTEMPTS = 4
 DARWIN_REFUSAL_RETRY_SECONDS = 0.025
-# Reasons a read was refused rather than finding the process gone. A caller
-# clears it before a read and treats any entry as an unknown observation.
+# (reason, errno or None) for each read that failed other than by finding the
+# process gone. A caller clears it before a read and treats any entry as an
+# unknown observation.
 DARWIN_DENIED = []
 
 def _darwin_refused(what, pid):
     code = ctypes.get_errno()
     if code != errno.ESRCH:
-        DARWIN_DENIED.append(f"{what} for process {pid} failed: {os.strerror(code) if code else 'short read'}")
+        cause = os.strerror(code) if code else "short read"
+        DARWIN_DENIED.append((f"{what} for process {pid} failed: {cause}", code))
 
 def _libproc_handle():
     global _libproc
@@ -148,16 +150,16 @@ def darwin_snapshot(with_cmdline=True):
         return None
     count = lib.proc_listpids(1, 0, None, 0)
     if count <= 0:
-        DARWIN_DENIED.append("process listing failed")
+        DARWIN_DENIED.append(("process listing failed", None))
         return None
     pids = (ctypes.c_int * (count // 4 + 64))()
     got = lib.proc_listpids(1, 0, pids, ctypes.sizeof(pids))
     if got <= 0:
-        DARWIN_DENIED.append("process listing failed")
+        DARWIN_DENIED.append(("process listing failed", None))
         return None
     if got >= ctypes.sizeof(pids):
         # A full buffer may have dropped entries.
-        DARWIN_DENIED.append("process listing truncated")
+        DARWIN_DENIED.append(("process listing truncated", None))
         return None
     found = {}
     for pid in pids[:got // 4]:
@@ -199,7 +201,16 @@ class ProcessObservationUnavailable(OSError):
     """A process-table read failed for a reason other than the process being gone.
 
     What that read would have shown is unknown: never an empty table, a
-    missing worker or an exited one (STD-02 R29, STD-03 R29)."""
+    missing worker or an exited one (STD-02 R29, STD-03 R29).
+
+    ``refused`` says the system denied the read (EPERM or EACCES), as opposed
+    to a read that failed, was truncated or returned a malformed record.
+    ``cause_errno`` supplies the errno when the message does not carry one."""
+
+    def __init__(self, *args, cause_errno=None):
+        super().__init__(*args)
+        code = self.errno if cause_errno is None else cause_errno
+        self.refused = code in (errno.EPERM, errno.EACCES)
 
 
 def _process_gone_error(error):
@@ -283,7 +294,9 @@ def _proc_identity(pid):
             denied.clear()
             info = _DARWIN_PROC["darwin_identity_settled"](pid)
             if denied:
-                raise ProcessObservationUnavailable(f"process {pid} is unreadable: {denied[0]}")
+                reason, code = denied[0]
+                raise ProcessObservationUnavailable(
+                    f"process {pid} is unreadable: {reason}", cause_errno=code)
             return info
         return None
     stat = _proc_stat(pid)
@@ -355,13 +368,16 @@ def _proc_snapshot():
         denied.clear()
         table = _DARWIN_PROC["darwin_snapshot"]()
         if denied or table is None:
+            reason, code = denied[0] if denied else ("libproc listing failed", None)
             raise ProcessObservationUnavailable(
-                f"process table is unreadable: {denied[0] if denied else 'libproc listing failed'}")
+                f"process table is unreadable: {reason}", cause_errno=code)
         return table
     try:
         output = subprocess.check_output(["ps", "-axo", "pid=,ppid=,pgid=,sess="], text=True)
     except (OSError, subprocess.CalledProcessError) as error:
-        raise ProcessObservationUnavailable(f"process table is unreadable: {error}") from error
+        raise ProcessObservationUnavailable(
+            f"process table is unreadable: {error}",
+            cause_errno=getattr(error, "errno", None)) from error
     for line in output.splitlines():
         parts = line.split()
         if len(parts) < 4:

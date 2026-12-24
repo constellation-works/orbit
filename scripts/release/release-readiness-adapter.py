@@ -38,6 +38,9 @@ TAG_RE = re.compile(r"v\d+\.\d+\.\d+(?:[-+][A-Za-z0-9._-]+)?")
 # artifact has no class, whatever its content says about its origin.
 AUTHORITATIVE_WRITERS = {"operator", "system"}
 NATIVE_CLAIM = "native-certificate-claim"
+# Kinds of the sweep's finding records that evidence can discharge.
+UNRUN_FINDING = "unrun-evidence"
+CAPABILITY_GAP_FINDING = "capability-gap"
 # The OS this adapter itself runs on: the owner's sandbox, not the candidate's
 # report. A Linux scenario row that was not imported ran on this host.
 HOST_OS = platform.system()
@@ -474,8 +477,15 @@ def judge_capability_gaps(request, inventory, report, candidate_id, revision, na
         # INCOMPLETE must be accounted for: a gap or native finding below. A
         # report that names nothing missing cannot be incomplete.
         unavailable("report-incomplete", "the report is INCOMPLETE but records no finding that accounts for it")
-    native_findings = {f"{name}: missing, failed, or unrun evidence" for name in native_discharged}
-    findings = [finding for finding in reported if finding not in native_findings]
+    records = report.get("finding_records")
+    if not isinstance(records, list) or not all(isinstance(record, dict) for record in records):
+        unavailable("report-malformed", "the report has no structured finding records")
+    # The records are what is judged, so none of the listed findings may lack one.
+    if [record.get("finding") for record in records] != reported:
+        unavailable("report-incomplete", "the report's finding records do not match its findings")
+    findings = [record for record in records
+                if record.get("kind") != UNRUN_FINDING
+                or record.get("scenario") not in native_discharged]
     if decision in ("PASS", "INCOMPLETE") and not findings and not gaps:
         return
     if decision not in ("PASS", "INCOMPLETE"):
@@ -494,10 +504,9 @@ def judge_capability_gaps(request, inventory, report, candidate_id, revision, na
         if not isinstance(entry, dict) or entry.get("outcome") != "PASS":
             unavailable("capability-gap", f"required capability gap {surface} is not discharged")
         expect_refs_listed(request, entry.get("evidence"), f"capability gap {surface}")
-    for finding in findings:
-        surface = str(finding).split(": required capability gap:", 1)[0]
-        if surface == str(finding) or surface not in gaps:
-            unavailable("report-incomplete", f"the report records: {finding}")
+    for record in findings:
+        if record.get("kind") != CAPABILITY_GAP_FINDING or record.get("surface") not in gaps:
+            unavailable("report-incomplete", f"the report records: {record.get('finding')}")
 
 
 def judge_qa_forecast(request, candidate_id, revision):

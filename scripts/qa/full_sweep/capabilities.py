@@ -256,8 +256,7 @@ def probe_process_observation():
         table = _proc_snapshot()
     except ProcessObservationUnavailable as error:
         print(error, file=sys.stderr)
-        refusals = (os.strerror(errno.EPERM), os.strerror(errno.EACCES))
-        return _PROBE_REFUSED_EXIT if str(error).endswith(refusals) else 1
+        return _PROBE_REFUSED_EXIT if error.refused else 1
     if os.getpid() not in table:
         print("process listing omits the probe itself", file=sys.stderr)
         return 1

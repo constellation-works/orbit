@@ -191,7 +191,7 @@ def plugin_install_self_test():
         raise AssertionError(f"valid plugin candidate failed: {result}")
     # Exit-zero output without the refusal exercise earns nothing.
     synthetic = {"exit_code": 0, "stderr": "",
-                 "stdout": "Claude Code and Codex scratch installs expose Orbit MCP and skill assets\n"}
+                 "stdout": "plugin-installs-from-candidate-assets: scratch installs checked\n"}
     try:
         validate_plugin_result(repo, command, synthetic)
     except ValueError:
