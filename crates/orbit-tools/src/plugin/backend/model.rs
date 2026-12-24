@@ -377,6 +377,8 @@ pub struct RenderedFsRoots {
 /// entry it serves so a refusal can name what was asked for.
 pub(super) struct EffectiveRoot {
     pub(super) path: PathBuf,
+    /// Where `path` leads: the one resolution every check and rule uses.
+    pub(super) physical: PathBuf,
     pub(super) field: String,
     pub(super) declared: String,
 }
@@ -492,9 +494,10 @@ pub(super) fn render_root_list(
         .collect()
 }
 
-/// The spelling of `path`, as given or as resolved, that holds `*` or `?`.
-pub(super) fn wildcard_spelling(path: &Path) -> Option<PathBuf> {
-    [path.to_path_buf(), physical_with_missing_tail(path)]
+/// The one of a path's two spellings, as given and as resolved, that holds `*`
+/// or `?`.
+pub(super) fn wildcard_spelling<'a>(given: &'a Path, physical: &'a Path) -> Option<&'a Path> {
+    [given, physical]
         .into_iter()
         .find(|path| path.to_string_lossy().contains(['*', '?']))
 }
@@ -507,9 +510,10 @@ pub(super) fn wildcard_spelling(path: &Path) -> Option<PathBuf> {
 pub(crate) fn refuse_wildcard_write_folder(
     field: &str,
     declared: &str,
-    folder: &Path,
+    given: &Path,
+    physical: &Path,
 ) -> Result<(), PluginManifestError> {
-    match wildcard_spelling(folder) {
+    match wildcard_spelling(given, physical) {
         None => Ok(()),
         Some(folder) => Err(PluginManifestError::new(
             field,
@@ -545,19 +549,23 @@ pub(super) fn scope_fs_roots(
     dropped: &mut Vec<DroppedFsRoot>,
 ) -> Vec<EffectiveRoot> {
     let mut effective: Vec<EffectiveRoot> = Vec::new();
-    let mut push = |path: PathBuf, index: usize| {
+    let mut push = |(path, physical): (PathBuf, PathBuf), index: usize| {
         if effective.iter().any(|root| root.path == path) {
             return;
         }
         effective.push(EffectiveRoot {
             path,
+            physical,
             field: format!("{field}[{index}]"),
             declared: declared.get(index).cloned().unwrap_or_default(),
         });
     };
     for (index, request) in requested.iter().enumerate() {
         let Some(granted) = granted else {
-            push(request.clone(), index);
+            push(
+                (request.clone(), physical_with_missing_tail(request)),
+                index,
+            );
             continue;
         };
         let mut overlapped = false;
@@ -603,6 +611,7 @@ pub(super) fn scope_fs_files(
             {
                 effective.push(EffectiveRoot {
                     path: path.clone(),
+                    physical,
                     field,
                     declared,
                 });
@@ -619,16 +628,16 @@ pub(super) fn scope_fs_files(
 ///
 /// Both sides are resolved the way the sandbox compiles its rules before they
 /// are compared, so a symlink cannot make a granted root appear to contain a
-/// request it does not ([`physical_with_missing_tail`]). The *unresolved*
-/// winner is returned: it resolves to the same place, and keeping the path the
-/// operator or manifest wrote keeps the profile readable in a diagnostic.
-fn root_intersection(requested: &Path, granted: &Path) -> Option<PathBuf> {
+/// request it does not ([`physical_with_missing_tail`]). The winner is returned
+/// as the operator or manifest wrote it, which keeps the profile readable in a
+/// diagnostic, and as it was resolved here.
+fn root_intersection(requested: &Path, granted: &Path) -> Option<(PathBuf, PathBuf)> {
     let request = physical_with_missing_tail(requested);
     let allowed = physical_with_missing_tail(granted);
     if request == allowed || request.starts_with(&allowed) {
-        Some(requested.to_path_buf())
+        Some((requested.to_path_buf(), request))
     } else if allowed.starts_with(&request) {
-        Some(granted.to_path_buf())
+        Some((granted.to_path_buf(), allowed))
     } else {
         None
     }
