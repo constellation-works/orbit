@@ -95,9 +95,10 @@ Filing warns, and never refuses, when the body lacks one of those parts or runs 
   are no chips and no **More**: it is a row in the Tasks filter menu, in its extra-filters
   group, and that row shows the count.
 - The **My work** chip (`#tasks?crew=mine`) keeps the open tasks of the viewer's human
-  crew. Above 760px it sits under **More** beside **Waiting on you**. At 760px and below it
-  is the first row of the same extra-filters group in the filter menu. That is the only
-  human crew, or else the one matching the OS user that runs `orbit web serve`.
+  crew. The viewer's human crew is the only human crew when there is one, or else the one
+  matching the OS user that runs `orbit web serve`. Above 760px the chip sits under **More**
+  beside **Waiting on you**. At 760px and below it is the first row of the same
+  extra-filters group in the filter menu.
 
 The dashboard classifies each task by the task's own workspace. Task reads and write
 responses carry `human_crew` (`{name, description}`) for a task assigned to a human crew.
