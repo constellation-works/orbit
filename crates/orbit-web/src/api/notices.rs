@@ -20,6 +20,7 @@ use orbit_types::tool::{McpCapability, ToolSessionContext};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path as StdPath, PathBuf};
 use std::sync::Arc;
 
 use super::{bad_request, blocking};
@@ -72,18 +73,50 @@ struct NoticeWorkspaceIds {
 }
 
 impl NoticeWorkspaceIds {
-    fn from_pinned(pinned: &Pinned) -> Self {
+    fn from_pinned(pinned: &Pinned, global_root: &StdPath) -> Self {
         let mut by_partition = HashMap::new();
+        let mut ambiguous_partitions: HashSet<String> = HashSet::new();
         let mut active_ids = HashSet::new();
+        // Canonicalizing the global root once keeps the per-entry explicit
+        // root check lexical for the common case.
+        let canonical_global_root = global_root.canonicalize().ok();
         for entry in pinned.entries() {
             if !entry.active || !entry_is_owned(entry) {
                 continue;
             }
             active_ids.insert(entry.id.clone());
             if let Some(binding) = entry.binding.as_ref() {
-                by_partition
-                    .entry(binding.task_partition_id.clone())
-                    .or_insert_with(|| entry.id.clone());
+                // An entry on an explicit shared root carries the root's
+                // single compatibility partition id (its first workspace's
+                // id), not a partition of its own: tasks there are stored
+                // under the logical id, which `active_ids` already matches
+                // exactly. Never key that shared id to this entry, or a
+                // sibling's notice resolves here (and still does after the
+                // owning workspace is removed).
+                if orbit_dir_is_global_root(
+                    global_root,
+                    canonical_global_root.as_deref(),
+                    &entry.orbit_dir,
+                ) {
+                    continue;
+                }
+                let partition_id = &binding.task_partition_id;
+                if ambiguous_partitions.contains(partition_id) {
+                    continue;
+                }
+                match by_partition.get(partition_id) {
+                    Some(existing) if *existing != entry.id => {
+                        // Two entries claim one partition: the stored id
+                        // names neither unambiguously, so drop the mapping
+                        // and let the exact-id match (or omission) decide.
+                        by_partition.remove(partition_id);
+                        ambiguous_partitions.insert(partition_id.clone());
+                    }
+                    Some(_) => {}
+                    None => {
+                        by_partition.insert(partition_id.clone(), entry.id.clone());
+                    }
+                }
             }
         }
         Self {
@@ -93,10 +126,13 @@ impl NoticeWorkspaceIds {
     }
 
     fn resolve(&self, raw: &str) -> Option<&str> {
-        self.by_partition
+        // An exact active workspace id wins over any partition mapping: a
+        // stored id that already is a dashboard selector names that
+        // workspace itself.
+        self.active_ids
             .get(raw)
             .map(String::as_str)
-            .or_else(|| self.active_ids.get(raw).map(String::as_str))
+            .or_else(|| self.by_partition.get(raw).map(String::as_str))
     }
 }
 
@@ -104,6 +140,24 @@ struct ResolvedNoticeWorkspaces {
     cores: Vec<Arc<Core>>,
     degraded: Vec<String>,
     workspaces: NoticeWorkspaceIds,
+}
+
+/// Whether `orbit_dir` is the explicit global root itself, lexically or
+/// after canonicalization — the shared explicit-root layout the runtime
+/// detects the same way (`is_explicit_data_dir` in orbit-runtime).
+fn orbit_dir_is_global_root(
+    global_root: &StdPath,
+    canonical_global_root: Option<&StdPath>,
+    orbit_dir: &StdPath,
+) -> bool {
+    if global_root == orbit_dir {
+        return true;
+    }
+    let canonical_orbit_dir: Option<PathBuf> = orbit_dir.canonicalize().ok();
+    match (canonical_global_root, canonical_orbit_dir) {
+        (Some(global), Some(orbit)) => global == orbit.as_path(),
+        _ => false,
+    }
 }
 
 fn ended_at(notice: &Notice) -> Option<DateTime<Utc>> {
@@ -179,7 +233,7 @@ fn notice_cores(
     workspace: Option<&str>,
 ) -> Result<ResolvedNoticeWorkspaces, Box<Response>> {
     let pinned = state.pin();
-    let workspaces = NoticeWorkspaceIds::from_pinned(&pinned);
+    let workspaces = NoticeWorkspaceIds::from_pinned(&pinned, state.global_root());
     match workspace {
         Some("all") => {
             let mut cores = Vec::new();
