@@ -84,8 +84,11 @@ own for each build. The check is a **new caller**:
 | `ORBIT_COMPILER_CACHE=0` and no compiler wrapper from the tree | The tree under check must not choose what wraps the compiler |
 | An environment made from nothing, without credentials | As for a plugin build |
 
-Before the build, a separate step fills the dependency cache from the lock file and runs no
-code of the tree. Every root is checked to exist first, because the sandbox skips a missing
+Before the build, a separate step fills the dependency cache from the lock file. The tree's
+own `.cargo/config.toml` can name registries, a credential provider and a program to fetch
+with, so this step does not run on the host either. It runs in the networked phase of the
+same sandbox (`BuildPhaseNetwork::Https`), with the cache as its one writable folder and no
+credentials. Every root is checked to exist first, because the sandbox skips a missing
 one without a word.
 
 - **`not_run` and `failed` must differ.** Today a sandbox that cannot start comes back as an
@@ -102,7 +105,8 @@ The commands come from the configuration of the owner, never from the tree under
 **A receipt guards against accidents, not against a hostile tree.** Merged code can write
 into the build folder, and the folder stays for the next check. So the folder is thrown away
 after every check that failed or was broken off, and a change that is meant to deceive the
-check remains the business of the review.
+check remains the business of the review. Because `check` takes any pull request, one that is
+no Orbit delivery builds in a folder of its own, which no landing ever uses.
 Nobody has run cargo in this sandbox yet: the first slice is also that proof.
 
 ## Orbit's own landing
@@ -125,9 +129,11 @@ this design.
   again, at most three times in one attempt, and then waits.
 - **Routes that answer at once.** The three routes of the second row are one call of at most
   90 seconds, too short for a build and a queue. They start the check, refuse with
-  `merged_result_pending` and send nothing. The caller comes back and finds the receipt. The
-  sweep does so on its next pass; an operator's answer is not used up, and its question stays
-  open and says that the check is running.
+  `merged_result_pending` and send nothing. The check they started stays. It follows the tip
+  and builds again when the base moves, so a caller who comes back is not too late every
+  time. It carries the waiting gate and falls under the wait limit. The sweep comes back on
+  its next pass. An operator's answer is kept for the exact head it was given for, and when
+  the receipt is there, owner landing's waiting path sends that merge.
 - **After the merge** the landed tree is compared with the checked one. A difference is
   recorded and raised as attention: something else landed in between.
 - **`failed`** stops as a repairable refusal. The existing repair brings the base into the
@@ -146,9 +152,8 @@ queue and keeps its first waiting time. It is tried again when the reason is gon
 most three times.
 
 After `workflow.merged_result_wait_limit` (default two hours), or after the third `not_run`,
-the item changes to one that
-waits for the operator and says what stood in the way. It offers to wait on or to stop the
-landing. It does not offer to merge unchecked.
+the item changes to one that waits for the operator and says what stood in the way. It
+offers to wait on or to stop the landing. It does not offer to merge unchecked.
 
 ## A merge by hand
 
@@ -172,7 +177,7 @@ table:
 
 | Verb | Who | Why |
 | --- | --- | --- |
-| `check` | Any named caller outside a managed run | It runs merged code confined and uses build time; it changes nothing on the forge |
+| `check` | Agent and operator; refused when the call carries a run's scope | It runs merged code confined and uses build time; it changes nothing on the forge |
 | `merge` | The operator only, like `orbit.workflow.land` | It merges |
 
 - A receipt says that a tree builds. It is never leave to merge, whoever asked for it.
@@ -253,6 +258,11 @@ security review and the operator's approval before it lands.
 - A red base blames no pull request.
 - A base that moved only in a `mod.rs`, a `Cargo.toml` or an asset that is compiled in is
   built, with the default list and with the one for this repository.
-- A failed check and one that was broken off leave no build folder behind.
+- A failed check and one that was broken off leave no build folder behind, and a check by
+  hand of a pull request without a delivery never writes into the folder a landing uses.
+- A tree whose `.cargo/config.toml` names a credential provider or a fetch program: neither
+  runs on the host.
+- The base moves between two calls of `orbit.workflow.land`: the standing check follows, and
+  the merge happens within the wait limit.
 - A third `not_run` ends in the same question as the time limit.
 - With no commands configured, every landing route sends the same requests as before.
