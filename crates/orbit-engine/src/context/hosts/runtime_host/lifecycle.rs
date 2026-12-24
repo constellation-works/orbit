@@ -100,7 +100,6 @@ pub trait RunLifecycle: Send + Sync {
         }
     }
     fn read_run_state(&self, run_id: &str) -> Result<Option<PipelineState>, OrbitError>;
-    fn write_run_state(&self, run_id: &str, state: &PipelineState) -> Result<(), OrbitError>;
 
     fn get_task(&self, task_id: &str) -> Result<Task, OrbitError>;
     /// Retrieve only one named, complete inline evidence payload. Implementations
@@ -150,12 +149,6 @@ pub trait RunLifecycle: Send + Sync {
     /// that does not reads by run id alone.
     fn list_run_tasks(&self, run_id: &str) -> Result<Vec<Task>, OrbitError>;
 
-    fn start_task(
-        &self,
-        task_id: &str,
-        note: Option<String>,
-        comment: Option<String>,
-    ) -> Result<Task, OrbitError>;
     fn admit_task_for_workflow(&self, task_id: &str, workflow: &str) -> Result<Task, OrbitError>;
     fn update_task_from_activity(
         &self,

@@ -1,8 +1,7 @@
 use orbit_common::OrbitError;
-use orbit_types::identity::{AgentModelPair, normalize_agent_family_for_model};
+use orbit_types::identity::normalize_agent_family_for_model;
 
 use crate::base::Base;
-use crate::stored::Stored;
 
 impl Base {
     pub fn try_canonical_agent_model_identity(
@@ -17,25 +16,7 @@ impl Base {
             .map(ToOwned::to_owned);
         Ok((agent, model))
     }
-}
 
-impl Stored {
-    pub fn configured_agent_model_pair(&self, agent_cli: &str) -> Option<AgentModelPair> {
-        self.stores()
-            .executors()
-            .read()
-            .executor_def()
-            .get(agent_cli)
-            .ok()
-            .flatten()
-            .and_then(|def| {
-                def.model_pair_override()
-                    .map(|pair| AgentModelPair::new(pair.strong.clone(), pair.weak.clone()))
-            })
-    }
-}
-
-impl Base {
     pub(crate) fn canonical_agent_model_identity(
         &self,
         agent_cli: Option<&str>,

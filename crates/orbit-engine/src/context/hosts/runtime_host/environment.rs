@@ -1,12 +1,8 @@
 use orbit_common::OrbitError;
-use orbit_store::contract::{InvocationQuery, InvocationRecord};
 use orbit_tools::ToolContext;
-use orbit_types::identity::AgentModelPair;
-use orbit_types::record::OrbitEvent;
 use orbit_types::telemetry::ProviderLimitObservation;
 use orbit_types::workflow::{EngineDeterministicAction, JobRun};
 use serde_json::Value;
-use std::collections::HashMap;
 
 use crate::context::git;
 use crate::context::hosts::{ScratchGcReport, ValidatedTree, WorktreeGcTaskLookup};
@@ -15,7 +11,7 @@ use crate::context::validation_command::CommandPort;
 
 /// Host configuration and environment: the held run settings (through
 /// [`super::RuntimeHostRunSettings`]), owed criteria,
-/// validation gates, subprocess environments, events, worktree and scratch GC,
+/// validation gates, subprocess environments, worktree and scratch GC,
 /// provider telemetry, tool runs and model identity.
 pub trait HostEnvironment: super::RuntimeHostRunSettings + Send + Sync {
     /// Tests hosted Linux CI recorded passing for this pull request head.
@@ -80,12 +76,6 @@ pub trait HostEnvironment: super::RuntimeHostRunSettings + Send + Sync {
     /// The tree [`Self::record_validated_tree`] last recorded for `run_id`.
     fn validated_tree(&self, run_id: &str) -> Result<Option<ValidatedTree>, OrbitError>;
 
-    /// Returns provider-agnostic key-value configuration that is forwarded
-    /// to the selected provider factory so it can decode any provider-specific
-    /// settings (for example Codex reads `"sandbox"`, `"approval_policy"` and
-    /// `"allow_login_shell"`).
-    fn agent_provider_config(&self) -> HashMap<String, String>;
-
     /// The complete environment an agent subprocess is launched with.
     ///
     /// Launchers clear the child environment and apply exactly what this
@@ -135,7 +125,6 @@ pub trait HostEnvironment: super::RuntimeHostRunSettings + Send + Sync {
 
     // ── Runtime services ───────────────────────────────────────────────
 
-    fn record_event(&self, event: OrbitEvent) -> Result<(), OrbitError>;
     fn list_job_runs_for_gc(&self) -> Result<Vec<JobRun>, OrbitError>;
 
     /// A task's settlement state for worktree GC, read from the store that
@@ -165,11 +154,6 @@ pub trait HostEnvironment: super::RuntimeHostRunSettings + Send + Sync {
     /// `retention_hours`. `None` means the host keeps no scratch directory to
     /// sweep.
     fn gc_scratch(&self, retention_hours: u64) -> Result<Option<ScratchGcReport>, OrbitError>;
-    fn cancel_job_run(&self, run_id: &str) -> Result<(), OrbitError>;
-    fn invocation_records(
-        &self,
-        query: InvocationQuery,
-    ) -> Result<Vec<InvocationRecord>, OrbitError>;
 
     /// [ORB-14695] Record a provider usage limit a run observed in this
     /// host's provider-limit store. The latest observation per provider,
@@ -265,5 +249,4 @@ pub trait HostEnvironment: super::RuntimeHostRunSettings + Send + Sync {
     /// in-memory fake.
     fn run_private_vcs_operation(&self, operation: &str, input: Value)
     -> Result<Value, OrbitError>;
-    fn resolved_agent_model_pair(&self, agent_cli: &str) -> Option<AgentModelPair>;
 }
