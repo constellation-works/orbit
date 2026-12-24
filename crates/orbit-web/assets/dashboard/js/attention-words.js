@@ -128,15 +128,15 @@ function healthSentence(_item, detail, hosts) {
 }
 
 /// What an item is about, as a key. Items with the same key are one line: those
-/// that name the same task, and the same failing checks of one workspace on
-/// several hosts.
+/// that name the same task, and the same failing checks of a host, on however
+/// many hosts and through whichever workspaces they were read.
 export function attentionSubjectKey(item) {
   const workspace = item.workspace?.id || "";
   if (item.refs?.task_id) return `task:${workspace}:${item.refs.task_id}`;
   if (item.kind === "host_unhealthy") {
     const failing = failingChecks(item.detail);
     const checks = failing.length ? failing : Array.isArray(item.detail?.checks) ? item.detail.checks : [];
-    if (checks.length) return `health:${workspace}:${failing.length > 0}:${checks.map((check) => check?.check).sort().join(",")}`;
+    if (checks.length) return `health:${failing.length > 0}:${checks.map((check) => check?.check).sort().join(",")}`;
   }
   return `item:${item.id}`;
 }

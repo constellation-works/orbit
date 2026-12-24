@@ -60,8 +60,14 @@ const REREAD_AFTER_MS = 5 * 60_000;
 // The read of every workspace is the dearer one, so it is made less often.
 const REREAD_ELSEWHERE_AFTER_MS = 15 * 60_000;
 
+// A group of more than GROUP_MAX lines shows the first GROUP_SHOWN of them.
+const GROUP_MAX = 6;
+const GROUP_SHOWN = 5;
+
 // The item whose detail is open, or null.
 let openItemId = null;
+// Sentences of the groups shown whole.
+const wholeGroups = new Set();
 // Raised when a press or a decision load changes what an item shows.
 let redraws = 0;
 
@@ -106,8 +112,8 @@ function compareItems(left, right) {
   return since(left) === since(right) ? 0 : since(left) - since(right);
 }
 
-/// Both reads as one: `items` of every workspace, the selected one's `own`
-/// items, when the older half arrived, and what is missing, in `gaps`.
+/// Both reads as one: `items` of every workspace, the `bodies` they came in, when
+/// the older half arrived, and whether the other half is `pending` or `lost`.
 function forYouRead() {
   const near = attentionRead();
   const selected = getWorkspace();
@@ -125,18 +131,18 @@ function forYouRead() {
     bodies,
     pending,
     lost: Boolean(far?.failed),
-    own: near.body?.items || [],
-    items: bodies.length > 1 ? bodies.flatMap((body) => body.items).sort(compareItems) : bodies[0]?.items || [],
+    items: bodies.flatMap((body) => body.items).sort(compareItems),
     receivedAt: times.length ? Math.min(...times) : null,
     failure: near.failure,
     busy: near.busy || Boolean(far?.busy),
   };
 }
 
-/// Who an item waits for. An item without `awaits` (an older Orbit) is the
-/// operator's: one too many is seen, one too few is missed.
-function awaitsOf(item) {
-  return item?.awaits ?? "operator";
+/// Whether an item, or what a gap of the read may have missed, waits for the
+/// operator. Without `awaits` (an older Orbit) or with a value the page does not
+/// know it does: one too many is seen, one too few is missed.
+function waitsForOperator(entry) {
+  return entry?.awaits !== "agent" && entry?.awaits !== "held";
 }
 
 /// How much an item's action settles from here: an answer or an approval, any
@@ -161,8 +167,42 @@ function linesOf(items) {
   }
   return [...bySubject.values()].map((group) => {
     const lead = group.reduce((best, item) => (actionWeight(item) > actionWeight(best) ? item : best));
-    return { lead, others: group.filter((item) => item !== lead), items: group, severity: group[0].severity };
+    const hosts = [...new Set(group.map((item) => item.host?.name || "A host"))].sort();
+    return {
+      lead,
+      others: group.filter((item) => item !== lead),
+      items: group,
+      severity: group[0].severity,
+      sentence: attentionSentence(lead, hosts),
+    };
   });
+}
+
+// Kinds about a host, a notice or a resident. They stand below what is about
+// work, unless they are critical.
+const BESIDE_WORK = new Set(["host_unhealthy", "notice_open", "resident_stalled"]);
+
+function groupRank(lines) {
+  if (lines[0].severity === "critical") return 0;
+  if (lines.some((line) => itemAction(line.lead).primary)) return 1;
+  return BESIDE_WORK.has(lines[0].lead.kind) ? 3 : 2;
+}
+
+/// The lines by their sentence, so that it is said once. A group with something
+/// critical comes first, then what is settled right here, then the rest of the
+/// work, then what is beside it; each by its most severe and then its longest
+/// waiting line, so age still lifts one.
+function groupsOf(lines) {
+  const bySentence = new Map();
+  for (const line of lines) {
+    if (!bySentence.has(line.sentence)) bySentence.set(line.sentence, []);
+    bySentence.get(line.sentence).push(line);
+  }
+  const groups = [...bySentence].map(([sentence, members]) => {
+    const since = members.flatMap((line) => line.items).map((item) => item.since).filter(Boolean).sort((a, b) => Date.parse(a) - Date.parse(b))[0];
+    return { sentence, lines: members, severity: members[0].severity, since, rank: groupRank(members) };
+  });
+  return groups.sort((left, right) => left.rank - right.rank || compareItems(left, right));
 }
 
 function isOpenLine(line) {
@@ -281,10 +321,12 @@ function actionNode(item, action = itemAction(item)) {
   return link;
 }
 
-function factsNode(item, prefix) {
+/// The muted facts of an item. A host belongs to no workspace: the one its
+/// check was read through is named only behind the line.
+function factNodes(item, prefix) {
   const facts = [];
   if (item.refs?.task_id) facts.push(el("span", { class: "mono", text: item.refs.task_id }));
-  const workspace = item.workspace?.name || item.workspace?.id;
+  const workspace = item.kind === "host_unhealthy" ? "" : item.workspace?.name || item.workspace?.id;
   if (workspace) facts.push(el("span", { class: "for-you-name", text: workspace }));
   const age = itemAgeText(item);
   if (age) facts.push(el("span", { class: "mono", text: age, title: item.since ? `Since ${formatDateTime(item.since)}` : "" }));
@@ -293,7 +335,7 @@ function factsNode(item, prefix) {
     facts.push(el("span", { text: `closes ${relativeTime(item.expires_at)}`, title: formatDateTime(item.expires_at) }));
   }
   if (prefix && !closes) facts.push(el("span", { class: "for-you-name for-you-prefix", text: prefix }));
-  return el("span", { class: "for-you-facts" }, facts);
+  return facts;
 }
 
 function detailNode(item) {
@@ -320,26 +362,36 @@ function otherNode(item) {
   const parts = action.open ? buildAttentionDetailParts(item, itemHooksFor(item)) : null;
   return el("section", { class: "for-you-other" }, [
     el("h3", { class: "for-you-sentence", text: attentionSentence(item) }),
+    item.kind === "host_unhealthy" && item.workspace?.name
+      ? el("span", { class: "for-you-subject", text: item.workspace.name })
+      : null,
     ...(parts ? [parts.reason, parts.decision || parts.next] : [actionNode(item, action)]),
   ].filter(Boolean));
 }
 
-function lineNode(line) {
-  const { lead, others } = line;
+/// One line. On its own it says its sentence; in a group its head has said it,
+/// and the line is a row that starts with what it is about. A line without a
+/// title keeps its action beside the sentence.
+function lineNode(line, grouped = false) {
+  const { lead, others, sentence } = line;
   const open = isOpenLine(line);
   const { title, prefix } = attentionSubject(lead);
-  const hosts = [...new Set(line.items.map((item) => item.host?.name || "A host"))].sort();
-  const sentence = attentionSentence(lead, hosts);
+  const place = lead.workspace?.name || lead.host?.name || lead.id;
+  const facts = factNodes(lead, prefix);
+  const factsNode = facts.length ? el("span", { class: "for-you-facts" }, facts) : null;
+  const compact = !grouped && !title;
   const toggle = el("button", { class: "for-you-open", type: "button", "aria-expanded": String(open) }, [
-    el("span", { class: "for-you-sentence", text: sentence }),
-    title && title !== sentence ? el("span", { class: "for-you-subject", text: title }) : null,
+    grouped ? null : el("span", { class: "for-you-sentence", text: sentence }),
+    title || grouped ? el("span", { class: "for-you-subject", text: title || place }) : null,
+    compact ? factsNode : null,
   ].filter(Boolean));
   toggle.addEventListener("click", () => toggleItem(open ? openItemId : lead.id));
   const detail = open ? detailNode(lead) : null;
   if (detail) detail.append(...others.map(otherNode));
-  const node = el("article", { class: `for-you-item severity-${line.severity || "low"}` }, [
-    toggle,
-    el("div", { class: "for-you-foot" }, [factsNode(lead, prefix), open ? null : actionNode(lead)].filter(Boolean)),
+  const action = open ? null : actionNode(lead);
+  const node = el(grouped ? "li" : "article", { class: `for-you-item severity-${line.severity || "low"}${compact ? " compact" : ""}` }, [
+    grouped ? toggle : el("h2", { class: "for-you-head" }, [toggle]),
+    compact ? action : el("div", { class: "for-you-foot" }, [factsNode, action].filter(Boolean)),
     detail,
   ].filter(Boolean));
   node.dataset.key = lead.id;
@@ -347,10 +399,53 @@ function lineNode(line) {
   return node;
 }
 
+/// The frame of a group: its head, its list and the control for the rest. It
+/// stays in place over redraws; `fillGroup` puts in what changes.
+function groupNode(group) {
+  const more = el("button", { class: "for-you-more", type: "button", "aria-expanded": "false" });
+  more.addEventListener("click", () => {
+    const list = more.previousElementSibling;
+    const shown = list.children.length;
+    wholeGroups.add(group.sentence);
+    renderForYou();
+    list.children[shown]?.querySelector(".for-you-open")?.focus();
+  });
+  const node = el("div", { class: "for-you-group" }, [
+    el("h2", { class: "for-you-head" }, [
+      el("span", { class: "for-you-sentence", text: group.sentence }),
+      " ",
+      el("span", { class: "for-you-group-count" }),
+    ]),
+    el("ul", { class: "for-you-rows", role: "list", "aria-label": group.sentence }),
+    more,
+  ]);
+  node.dataset.key = `group:${group.sentence}`;
+  node.dataset.hash = "";
+  return node;
+}
+
+function fillGroup(node, group) {
+  const [head, list, more] = node.children;
+  const whole = wholeGroups.has(group.sentence) || group.lines.length <= GROUP_MAX || group.lines.slice(GROUP_SHOWN).some(isOpenLine);
+  const shown = whole ? group.lines : group.lines.slice(0, GROUP_SHOWN);
+  node.className = `for-you-group severity-${group.severity || "low"}`;
+  head.lastElementChild.textContent = String(group.lines.length);
+  syncNodes(list, shown.map((line) => lineNode(line, true)));
+  more.hidden = whole;
+  more.textContent = `${group.lines.length - shown.length} more`;
+}
+
+/// Places `nodes` and fills the frames of `groups` among them.
+function syncForYou(body, nodes, groups) {
+  syncNodes(body, nodes);
+  const frames = new Map([...body.children].map((node) => [node.dataset.key, node]));
+  for (const group of groups) if (group.lines.length > 1) fillGroup(frames.get(`group:${group.sentence}`), group);
+}
+
 function toggleItem(id) {
   openItemId = openItemId === id ? null : id;
   renderForYou();
-  const node = openItemId && [...$("for-you-body").children].find((child) => child.dataset.key === id);
+  const node = openItemId && [...$("for-you-body").querySelectorAll(".for-you-item")].find((child) => child.dataset.key === id);
   // An item opened low on the screen would unfold out of sight.
   if (node && node.getBoundingClientRect().top > window.innerHeight / 2) node.scrollIntoView({ block: "start" });
 }
@@ -364,13 +459,19 @@ function scopeName(scope) {
 
 const NAMES_SHOWN = 2;
 
+/// The gaps of a read that may hide something from the operator. The server says
+/// so with each: a failed run it could not see is an agent's either way.
+function missedEntries(read) {
+  return read.bodies.flatMap(degradedEntries).filter(waitsForOperator);
+}
+
 /// What the read does not cover, one line per part: silent hosts, workspaces
 /// read in part or not at all, and items past a read's limit. Empty when it
-/// covers everything.
+/// covers all that may wait for the operator.
 function gapsOf(read) {
   const silent = new Set(read.bodies.flatMap((body) => [...unansweredHosts(body), ...acknowledgedOf(body)])
     .map((host) => host.name || host.machine_id));
-  const partly = new Set(read.bodies.flatMap(degradedEntries)
+  const partly = new Set(missedEntries(read)
     .map((entry) => scopeName(entry.scope || "a source"))
     .filter((name) => ![...silent].some((host) => host && host.toLowerCase() === name.toLowerCase())));
   const parts = [];
@@ -389,7 +490,7 @@ function gapsOf(read) {
 /// Why, by place: each distinct cause once, however many kinds it cost.
 function gapCauses(read) {
   const causes = new Map();
-  for (const entry of read.bodies.flatMap(degradedEntries)) {
+  for (const entry of missedEntries(read)) {
     const name = scopeName(entry.scope || "a source");
     if (!causes.has(name)) causes.set(name, new Set());
     causes.get(name).add(degradedMessageText(entry.message));
@@ -451,24 +552,14 @@ function emptyNode(read, gaps) {
   ]);
 }
 
-/// The last line counts what else is open in the selection, which is what
-/// Attention lists. It counts subjects as the lines above do, each once: what
-/// already has a line is not counted again.
-function restNode(read, mine) {
-  const seen = new Set(mine.map((line) => attentionSubjectKey(line.lead)));
-  const countOf = (awaits) => {
-    const before = seen.size;
-    for (const item of read.own) if (awaitsOf(item) === awaits) seen.add(attentionSubjectKey(item));
-    return seen.size - before;
-  };
-  const agent = countOf("agent");
-  const held = countOf("held");
-  if (!agent && !held) return null;
-  const parts = [];
-  if (agent) parts.push(`${agent} with agents`);
-  if (held) parts.push(`${held} held on purpose`);
-  const selected = getWorkspace();
-  const text = `${hasElsewhere() ? `${workspaceDisplayName(selected) || selected}: ` : ""}${parts.join(" · ")}`;
+/// How the rest is doing, so that a short list reads as good news: what is open
+/// and needs nothing from the operator, by subject as the lines are, over the
+/// same reads. Without a whole read it claims no number. It leads to Attention.
+function restNode(read, mine, whole) {
+  const forYou = new Set(mine.map((line) => attentionSubjectKey(line.lead)));
+  const rest = new Set(read.items.filter((item) => !waitsForOperator(item)).map(attentionSubjectKey).filter((key) => !forYou.has(key))).size;
+  let text = "What else is open";
+  if (whole) text = rest ? `${plural(rest, "open item")} ${rest === 1 ? "needs" : "need"} nothing from you` : "Nothing else is open";
   const link = el("a", { class: "for-you-rest", href: "#attention" }, [
     el("span", { text }),
     el("span", { class: "for-you-rest-target", text: "Attention" }),
@@ -527,16 +618,16 @@ export function renderForYou() {
     syncNodes(body, nodes);
     return;
   }
-  const mine = linesOf(read.items.filter((item) => !["agent", "held"].includes(awaitsOf(item))));
+  const mine = linesOf(read.items.filter(waitsForOperator));
+  const groups = groupsOf(mine);
   if (!mine.some(isOpenLine)) openItemId = null;
   const gaps = gapsOf(read);
   if (gaps.length) nodes.push(gapsNode(read, gaps, body.querySelector(":scope > .for-you-gaps")));
-  if (mine.length) nodes.push(...mine.map(lineNode));
+  nodes.push(restNode(read, mine, !gaps.length && !read.failure));
+  if (mine.length) nodes.push(...groups.map((group) => (group.lines.length > 1 ? groupNode(group) : lineNode(group.lines[0]))));
   else nodes.push(emptyNode(read, gaps));
-  const rest = restNode(read, mine);
-  if (rest) nodes.push(rest);
   renderForYouCount(mine);
-  syncNodes(body, nodes);
+  syncForYou(body, nodes, groups);
 }
 
 /// Called when the view opens and on each dashboard tick while it is open: the

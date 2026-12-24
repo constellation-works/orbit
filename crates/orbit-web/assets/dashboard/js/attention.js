@@ -235,6 +235,7 @@ export function degradedEntries(body) {
     code: String(entry?.code || "degraded"),
     message: String(entry?.message || "Source could not be read"),
     subject: entry?.subject ? String(entry.subject) : "",
+    awaits: entry?.awaits,
   }));
   for (const host of unansweredHosts(body)) {
     const scopeName = `host:${host.name || host.machine_id}`;
