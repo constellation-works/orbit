@@ -11,8 +11,8 @@ use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
 use orbit_core::test_support::with_notice_post_time;
 use orbit_types::record::NoticeKind;
 use orbit_types::task::{
-    DecisionAct, DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest, PluginApply,
-    ScriptAct, TaskArtifact, TaskStatus,
+    DecisionAct, DecisionAnswer, DecisionBinding, DecisionGate, DecisionOption, DecisionRequest,
+    DecisionRewrite, PluginApply, ScriptAct, TaskArtifact, TaskStatus,
 };
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use std::path::Path;
@@ -285,7 +285,14 @@ fn decision_cli_lists_shows_and_answers_a_raised_request() {
                     id: "1".to_string(),
                     label: "Drop criterion 2".to_string(),
                     consequence: "the old API stays retired".to_string(),
-                    option: None,
+                    option: Some(DecisionOption {
+                        summary: "Drop criterion 2".to_string(),
+                        rewrite: Some(DecisionRewrite {
+                            description: None,
+                            acceptance_criteria: Some(vec!["Recovered.".to_string()]),
+                        }),
+                        action: None,
+                    }),
                     acts: Vec::new(),
                 },
                 DecisionAnswer {
@@ -322,21 +329,6 @@ fn decision_cli_lists_shows_and_answers_a_raised_request() {
                 },
             )
             .expect("record the decision request");
-        // The proposal comment that raised the request carries the option's
-        // target and replacement, which an answer applies.
-        task::force_update_task_with_identity(&runtime,
-                &task.id,
-                orbit_core::app::task::TaskUpdateParams {
-                    comment: Some(
-                        "blocked_task_triage disposition=decision outcome=proposed\n\nOption 1: Drop criterion 2\nConsequences: the old API stays retired\nApplies to: acceptance_criteria\nReplacement text:\n- Recovered.\n\nRecommended: option 1 (Drop criterion 2)"
-                            .to_string(),
-                    ),
-                    ..Default::default()
-                },
-                None,
-                None,
-            )
-            .expect("record the proposal comment");
 
         (task.id.to_string(), request_id)
     };
@@ -604,7 +596,14 @@ fn decision_channel_cli_registers_submits_and_revokes() {
                     id: "1".to_string(),
                     label: "Drop criterion 2".to_string(),
                     consequence: "the old API stays retired".to_string(),
-                    option: None,
+                    option: Some(DecisionOption {
+                        summary: "Drop criterion 2".to_string(),
+                        rewrite: Some(DecisionRewrite {
+                            description: None,
+                            acceptance_criteria: Some(vec!["Recovered.".to_string()]),
+                        }),
+                        action: None,
+                    }),
                     acts: Vec::new(),
                 },
                 DecisionAnswer {
@@ -632,21 +631,6 @@ fn decision_channel_cli_registers_submits_and_revokes() {
                 },
             )
             .expect("record the decision request");
-        // The proposal comment that raised the request carries the option's
-        // target and replacement, which an answer applies.
-        task::force_update_task_with_identity(&runtime,
-                &task.id,
-                orbit_core::app::task::TaskUpdateParams {
-                    comment: Some(
-                        "blocked_task_triage disposition=decision outcome=proposed\n\nOption 1: Drop criterion 2\nConsequences: the old API stays retired\nApplies to: acceptance_criteria\nReplacement text:\n- Recovered.\n\nRecommended: option 1 (Drop criterion 2)"
-                            .to_string(),
-                    ),
-                    ..Default::default()
-                },
-                None,
-                None,
-            )
-            .expect("record the proposal comment");
         task::register_decision_channel(
             runtime.base(),
             "email",
@@ -686,7 +670,14 @@ fn decision_channel_cli_registers_submits_and_revokes() {
                     id: "1".to_string(),
                     label: "Drop criterion 2".to_string(),
                     consequence: "the old API stays retired".to_string(),
-                    option: None,
+                    option: Some(DecisionOption {
+                        summary: "Drop criterion 2".to_string(),
+                        rewrite: Some(DecisionRewrite {
+                            description: None,
+                            acceptance_criteria: Some(vec!["Recovered.".to_string()]),
+                        }),
+                        action: None,
+                    }),
                     acts: Vec::new(),
                 },
                 DecisionAnswer {

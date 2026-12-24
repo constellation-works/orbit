@@ -11,82 +11,45 @@ use crate::app::port::TaskJob;
 use crate::app::port::TaskResident;
 use crate::app::task;
 use crate::app::task::TaskUpdateParams;
-use crate::app::task::TriageTarget;
 use crate::app::task::decision::allow_settle::ActAllows;
 use crate::app::task::decision::answering::act::admit_act_answer;
 use crate::app::task::decision::answering::plugin_apply::admit_plugin_apply;
-use crate::app::task::decision::answering::{
-    CANDIDATE_DISCARDED_NOTE, DecisionAnswerEffects, decision_comment, option,
-};
+use crate::app::task::decision::answering::{DecisionAnswerEffects, decision_comment, option};
 use crate::app::task::decision::council::ActCouncils;
 use crate::app::task::pilot::PilotAdmissionHold;
 use crate::app::task::pilot::pilot_admission_hold;
 use crate::app::task::{TaskDispatchPort, TaskResidentPort};
 use crate::runtime::Run;
 
+/// A block-triage answer that carries no option of its own can only dismiss
+/// the request: nothing on the request says what another one would change.
 fn prepare_block_triage_answer(
-    rt: &Run,
     request: &DecisionRequest,
     answer_id: &str,
     chosen: &str,
     via: &str,
     note: Option<&str>,
-) -> Result<(TaskUpdateParams, DecisionAnswerEffects), OrbitError> {
-    if answer_id == "dismiss" {
-        let comment = decision_comment(
-            request,
-            answer_id,
-            chosen,
-            via,
-            note,
-            "The task stays blocked for this episode.",
-        );
-        return Ok((
-            TaskUpdateParams {
-                comment: Some(comment),
-                ..Default::default()
-            },
-            DecisionAnswerEffects::default(),
+) -> Result<TaskUpdateParams, OrbitError> {
+    if answer_id != "dismiss" {
+        return Err(OrbitError::decision_refused(
+            DecisionRefusalCode::AnswerNotApplicable,
+            format!(
+                "option `{answer_id}` cannot be applied (the request records no change for it); nothing was applied and the task stays blocked"
+            ),
         ));
     }
-    let task_id = request.task_id.as_str();
-    let edit = option::triage_option_edit(rt.stored(), task_id, answer_id)?;
-    let consequence = format!(
-        "The task's {} is replaced and it returns to backlog.\nReplacement text:\n{}",
-        edit.target.as_str(),
-        edit.replacement
+    let comment = decision_comment(
+        request,
+        answer_id,
+        chosen,
+        via,
+        note,
+        "The task stays blocked for this episode.",
     );
-    let (description, acceptance_criteria) = match edit.target {
-        TriageTarget::AcceptanceCriteria => (None, Some(edit.criteria)),
-        TriageTarget::Description => (Some(edit.replacement), None),
-    };
-    let task = task::get_task(rt.stored(), task_id)?;
-    let discard_candidate = task::rewrite_strands_candidate(
-        rt,
-        &task,
-        description.as_deref(),
-        acceptance_criteria.as_deref(),
-    )?;
-    let consequence = if discard_candidate {
-        format!("{consequence}{CANDIDATE_DISCARDED_NOTE}")
-    } else {
-        consequence
-    };
-    let comment = decision_comment(request, answer_id, chosen, via, note, &consequence);
-    Ok((
-        TaskUpdateParams {
-            description,
-            acceptance_criteria,
-            comment: Some(comment),
-            status: Some(TaskStatus::Backlog),
-            discard_candidate,
-            ..Default::default()
-        },
-        DecisionAnswerEffects {
-            requirements_rewritten: true,
-            ..Default::default()
-        },
-    ))
+    Ok(TaskUpdateParams {
+        comment: Some(comment),
+        ..Default::default()
+    })
 }
 
 fn prepare_pilot_admission_comment(
@@ -199,10 +162,9 @@ pub(super) fn apply_decision_answer(
     }
     match request.gate {
         DecisionGate::BlockTriage => {
-            let (params, effects) =
-                prepare_block_triage_answer(rt, request, answer_id, chosen, via, note)?;
+            let params = prepare_block_triage_answer(request, answer_id, chosen, via, note)?;
             task::update_task_as_human(rt, task_id, params, actor_label.to_string())?;
-            Ok(effects)
+            Ok(DecisionAnswerEffects::default())
         }
         DecisionGate::PilotAdmission => {
             let comment = prepare_pilot_admission_comment(rt, request, answer_id, via, note)?;
