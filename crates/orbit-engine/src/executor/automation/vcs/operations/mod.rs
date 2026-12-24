@@ -82,6 +82,11 @@ pub(crate) const MERGE_CONFLICT_REFUSAL: &str = "merge_conflict";
 /// that keeps moving, before it stops for the owner.
 pub(crate) const BASE_MODIFIED_MERGE_ATTEMPTS: u32 = 3;
 
+/// Pre-merge base-tip confirmation attempts a completion poll allows against
+/// a base that keeps advancing (with the same branch name and required-check
+/// policy) before holding as stale evidence.
+pub(crate) const BASE_TIP_ADVANCE_REREAD_ATTEMPTS: u32 = 3;
+
 /// Marks a `pr.status`, `pr.view` or `pr.required_checks` read as part of
 /// completion's final pass and assigns its Core requests to the delivery
 /// mutation caller class. GraphQL queries have no Core delivery reserve, but

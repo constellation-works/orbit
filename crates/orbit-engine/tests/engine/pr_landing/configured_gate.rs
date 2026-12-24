@@ -802,21 +802,35 @@ fn a_base_that_moves_after_the_verdict_refuses_the_merge() {
             let passed = rollup(&[run("ci", "COMPLETED", "SUCCESS")]);
             for (case, needle) in [
                 ("retarget", "now targets base 'other-base'"),
-                ("advance", "moved from"),
                 ("policy", "changed its required-check policy"),
+                ("advance+policy", "changed its required-check policy"),
+                ("omit_base_tip", "did not report the tip of base"),
+                ("fail_base_reread", "base could not be read again"),
+                ("fail_policy_reread", "base policy could not be read again"),
             ] {
                 let (fx, host) = opened(sandbox);
                 plant(&fx, std::slice::from_ref(&passed), None, Some(&protection));
                 fx.write_forge("move-base", case);
                 let error = finish(&fx, &host, 30).expect_err(case);
+                assert!(
+                    matches!(
+                        error,
+                        OrbitError::DeliveryRefused {
+                            refusal: orbit_types::workflow::DeliveryRefusal::EvidenceStale,
+                            ..
+                        }
+                    ),
+                    "{case}: expected EvidenceStale hold, got {error:?}"
+                );
                 let needles = ["delivery_evidence_stale", needle, "no merge was sent"];
-                if case == "advance" {
+                if case == "advance+policy" {
                     // The substitute itself advanced the base, so only the
                     // merge request and the refusal show nothing landed.
                     let message = error.to_string();
                     for needle in needles {
                         assert!(message.contains(needle), "{case}: {needle:?} in {message}");
                     }
+                    assert_eq!(host.status(TASK_ID), TaskStatus::Review, "{case}");
                 } else {
                     expect_refusal(&fx, &host, &error, &needles, case);
                 }
@@ -824,13 +838,244 @@ fn a_base_that_moves_after_the_verdict_refuses_the_merge() {
                     !fx.forge.join("merge-requests").exists(),
                     "{case}: no merge request was sent"
                 );
+                assert_eq!(
+                    fx.status_reads(),
+                    1,
+                    "{case}: must refuse immediately without repolling"
+                );
             }
+
+            // An unreported base tip on the initial verdict also refuses immediately.
+            let (fx, host) = opened(sandbox);
+            plant(&fx, std::slice::from_ref(&passed), None, Some(&protection));
+            fx.write_forge("omit-base-tip", "1");
+            let error = finish(&fx, &host, 30).expect_err("unreported verdict tip");
+            assert!(
+                matches!(
+                    error,
+                    OrbitError::DeliveryRefused {
+                        refusal: orbit_types::workflow::DeliveryRefusal::EvidenceStale,
+                        ..
+                    }
+                ),
+                "unreported verdict tip: {error:?}"
+            );
+            expect_refusal(
+                &fx,
+                &host,
+                &error,
+                &[
+                    "delivery_evidence_stale",
+                    "did not report the tip of base 'agent-main'",
+                    "no merge was sent",
+                ],
+                "unreported verdict tip",
+            );
+            assert!(
+                !fx.forge.join("merge-requests").exists(),
+                "unreported verdict tip: no merge request was sent"
+            );
+            assert_eq!(fx.status_reads(), 1, "unreported verdict tip: no repoll");
 
             let (fx, host) = opened(sandbox);
             plant(&fx, std::slice::from_ref(&passed), None, Some(&protection));
             let completed =
                 finish(&fx, &host, 30).unwrap_or_else(|error| panic!("unchanged base: {error}"));
             expect_landed(&fx, &host, &completed, "unchanged base");
+        },
+    );
+}
+
+#[test]
+fn a_base_tip_advance_before_merge_rereads_and_lands_within_limits() {
+    isolated(
+        "configured_gate::a_base_tip_advance_before_merge_rereads_and_lands_within_limits",
+        |sandbox| {
+            let protection = classic(&["ci"]);
+            let passed = rollup(&[run("ci", "COMPLETED", "SUCCESS")]);
+            let pending = rollup(&[run("ci", "IN_PROGRESS", "")]);
+            let failed = rollup(&[run("ci", "COMPLETED", "FAILURE")]);
+
+            // One tip advance (same base name, same policy): no merge on old
+            // evidence; rereads PR and required checks against the new tip and
+            // merges once that verdict passes.
+            let (fx, host) = opened(sandbox);
+            let initial_base = fx.remote_tip(BASE);
+            plant(&fx, std::slice::from_ref(&passed), None, Some(&protection));
+            fx.write_forge("move-base", "advance");
+            let completed =
+                finish(&fx, &host, 30).unwrap_or_else(|error| panic!("single advance: {error}"));
+            expect_landed(&fx, &host, &completed, "single advance");
+            assert!(
+                completed["merge"]["waited_seconds"].as_u64().unwrap_or(0) > 0,
+                "single advance must wait one poll before rereading: {completed}"
+            );
+            assert!(
+                fx.status_reads() >= 2,
+                "single advance must reread status against the new tip"
+            );
+            let calls = fx.forge_lines("calls");
+            let merge_pos = calls
+                .iter()
+                .position(|call| call.contains("/merge"))
+                .expect("one merge call");
+            let status_reads_before_merge = calls[..merge_pos]
+                .iter()
+                .filter(|call| call.as_str() == "pr view")
+                .count();
+            assert!(
+                status_reads_before_merge >= 2,
+                "single advance must send no merge on the old evidence: {calls:?}"
+            );
+            let landed = completed["merge"]["landed_commit"]
+                .as_str()
+                .expect("landed commit");
+            let landed_parent = fx.remote_parent(landed);
+            assert_ne!(
+                landed_parent, initial_base,
+                "merge must land on the advanced base tip, not the stale one"
+            );
+
+            // Two consecutive advances still fit under the 3-attempt ceiling.
+            let (fx, host) = opened(sandbox);
+            plant(&fx, std::slice::from_ref(&passed), None, Some(&protection));
+            fx.write_forge("move-base", "advance");
+            fx.write_forge("move-base-remaining", "2");
+            let completed =
+                finish(&fx, &host, 30).unwrap_or_else(|error| panic!("two advances: {error}"));
+            expect_landed(&fx, &host, &completed, "two advances");
+            assert!(
+                fx.status_reads() >= 3,
+                "two advances must reread on each new tip"
+            );
+
+            // Attempt ceiling exhausted (3 advances): holds with
+            // delivery_evidence_stale, sends no merge, names ceiling and recovery.
+            let (fx, host) = opened(sandbox);
+            plant(&fx, std::slice::from_ref(&passed), None, Some(&protection));
+            fx.write_forge("move-base", "advance");
+            fx.write_forge("move-base-remaining", "4");
+            let error = finish(&fx, &host, 30).expect_err("attempt ceiling");
+            assert!(
+                matches!(
+                    error,
+                    OrbitError::DeliveryRefused {
+                        refusal: orbit_types::workflow::DeliveryRefusal::EvidenceStale,
+                        ..
+                    }
+                ),
+                "attempt ceiling: expected EvidenceStale hold, got {error:?}"
+            );
+            let message = error.to_string();
+            for needle in [
+                "delivery_evidence_stale",
+                "moved from",
+                "attempt 3 of 3",
+                "no merge was sent",
+                "stays in review",
+                "Next step:",
+                "--auto-fix",
+            ] {
+                assert!(
+                    message.contains(needle),
+                    "attempt ceiling: missing {needle:?} in {message}"
+                );
+            }
+            assert!(
+                !fx.forge.join("merge-requests").exists(),
+                "attempt ceiling: no merge request was sent"
+            );
+            assert_eq!(fx.status_reads(), 3, "attempt ceiling: three polls total");
+            assert_eq!(host.status(TASK_ID), TaskStatus::Review, "attempt ceiling");
+
+            // Completion deadline exhausted (zero budget and short budget):
+            // holds with delivery_evidence_stale, sends no merge, names recovery.
+            for (case, max_wait, expected_reads) in
+                [("zero deadline", 0, 1), ("short deadline", 10, 2)]
+            {
+                let (fx, host) = opened(sandbox);
+                plant(&fx, std::slice::from_ref(&passed), None, Some(&protection));
+                fx.write_forge("move-base", "advance");
+                fx.write_forge("move-base-remaining", "4");
+                let error = finish(&fx, &host, max_wait).expect_err(case);
+                assert!(
+                    matches!(
+                        error,
+                        OrbitError::DeliveryRefused {
+                            refusal: orbit_types::workflow::DeliveryRefusal::EvidenceStale,
+                            ..
+                        }
+                    ),
+                    "{case}: expected EvidenceStale hold, got {error:?}"
+                );
+                let message = error.to_string();
+                for needle in [
+                    "delivery_evidence_stale",
+                    "moved from",
+                    "completion deadline reached",
+                    "no merge was sent",
+                    "stays in review",
+                    "Next step:",
+                    "--auto-fix",
+                ] {
+                    assert!(
+                        message.contains(needle),
+                        "{case}: missing {needle:?} in {message}"
+                    );
+                }
+                assert!(
+                    !fx.forge.join("merge-requests").exists(),
+                    "{case}: no merge request was sent"
+                );
+                assert_eq!(
+                    fx.status_reads(),
+                    expected_reads,
+                    "{case}: poll count matches budget"
+                );
+                assert_eq!(host.status(TASK_ID), TaskStatus::Review, "{case}");
+            }
+
+            // New tip whose required checks fail is never merged.
+            let (fx, host) = opened(sandbox);
+            plant(&fx, &[passed.clone(), failed], None, Some(&protection));
+            fx.write_forge("move-base", "advance");
+            let error = finish(&fx, &host, 30).expect_err("new tip check failed");
+            let message = error.to_string();
+            assert!(
+                message.contains("required check 'ci' failed"),
+                "new tip check failed: {message}"
+            );
+            assert!(
+                !fx.forge.join("merge-requests").exists(),
+                "new tip check failed: no merge request was sent"
+            );
+            assert_eq!(
+                host.status(TASK_ID),
+                TaskStatus::Review,
+                "new tip check failed"
+            );
+
+            // New tip whose required checks stay pending past the deadline is
+            // never merged.
+            let (fx, host) = opened(sandbox);
+            plant(&fx, &[passed, pending], None, Some(&protection));
+            fx.write_forge("move-base", "advance");
+            let error = finish(&fx, &host, 10).expect_err("new tip check pending");
+            let message = error.to_string();
+            assert!(
+                message.contains("timed out")
+                    && message.contains("required checks still pending: ci"),
+                "new tip check pending: {message}"
+            );
+            assert!(
+                !fx.forge.join("merge-requests").exists(),
+                "new tip check pending: no merge request was sent"
+            );
+            assert_eq!(
+                host.status(TASK_ID),
+                TaskStatus::Review,
+                "new tip check pending"
+            );
         },
     );
 }
