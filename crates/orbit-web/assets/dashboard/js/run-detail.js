@@ -17,6 +17,7 @@ import { recordActorValue } from './record-actor.js';
 import { el, syncNodes, stateCell, positiveIntParam, makeToggleRow, getWorkspace, getWorkspaceRevision, onWorkspaceChange, fmtDuration, formatDate, formatDateTime, formatClock, elapsedDurationInfo, bindRunLink, bindTaskLink, reviewLayerText, infoHint } from './common.js';
 import { buildExecutionProvenance } from './distributed.js';
 import { drainWaitBadge } from './drain-waits.js';
+import { appendLinkified, buildRunOutcome, foldRunRows, forgetRunFolds } from './run-outcome.js';
 import { buildCancelRunButton, buildReplayRunButton, runIsCancellable, runTaskLinks } from './runs.js';
 
 const $ = (id) => document.getElementById(id);
@@ -50,6 +51,9 @@ let expandedRunEvents = new Set();
 let ganttResizeObserver = null;
 let ganttObservedPanel = null;
 let ganttDrawnWidth = 0;
+// On a phone the timeline is one row until it is opened.
+let timelineOpen = false;
+const PHONE_LAYOUT = window.matchMedia("(max-width: 760px)");
 
 let _runDetailCtx = null;
 
@@ -154,6 +158,8 @@ function retireRunDetailView() {
   activeRunLogsError = null;
   expandedStepIndices = new Set();
   expandedRunEvents = new Set();
+  timelineOpen = false;
+  forgetRunFolds();
   if (typeof document !== "undefined" && document.getElementById("run-detail-meta")) {
     renderRunDetailEmpty(activeRunId ? "Loading run…" : "No run selected.", { preserveFeedback: false });
     renderRunSteps();
@@ -262,6 +268,8 @@ export function renderRunDetailEmpty(message, { preserveFeedback = true } = {}) 
     el("div", { class: "icon", text: "✧" }),
     el("div", { class: "text", text: message }),
   ]), ...(feedback ? [feedback] : [])]);
+  const facts = $("run-detail-facts");
+  if (facts) facts.replaceChildren();
   const title = $("run-detail-title");
   if (title) title.textContent = "Run detail";
   const count = $("run-detail-count");
@@ -289,23 +297,12 @@ export function renderRunDetailMeta() {
   const addCell = (label, value) => {
     const cell = el("div");
     cell.appendChild(el("div", { class: "label", text: label }));
-    cell.appendChild(el("div", { class: label === "duration" ? "value duration" : "value", text: value == null ? "-" : String(value) }));
+    cell.appendChild(el("div", { class: "value", text: value == null ? "-" : String(value) }));
     grid.appendChild(cell);
   };
-  addCell("job", run.job_id);
-  {
-    const cell = el("div", { class: "run-meta-task" }, [
-      el("div", { class: "label", text: "task" }),
-      runTaskLinks(run),
-    ]);
-    grid.appendChild(cell);
-  }
-  {
-    const cell = el("div");
-    cell.appendChild(el("div", { class: "label", text: "state" }));
-    cell.appendChild(el("div", { class: "value" }, [stateCell(run.state || "unknown")]));
-    grid.appendChild(cell);
-  }
+  // The outcome names the task and how long the run took. A run without a task
+  // is named there by its job.
+  if (run.tasks?.length || run.task_ids?.length) addCell("job", run.job_id);
   addCell("attempt", run.attempt);
   const launches = Array.isArray(run.agent_executions) ? run.agent_executions : [];
   addCell("reasoning effort", launches.length ? [...new Set(launches.map(launch =>
@@ -317,8 +314,11 @@ export function renderRunDetailMeta() {
     ]));
   }
   addCell("started", run.started_at ? formatDateTime(run.started_at) : "-");
-  addCell("finished", run.finished_at ? formatDateTime(run.finished_at) : "-");
-  addCell("duration", recordDurationText(run));
+  const finished = run.finished_at ? formatDateTime(run.finished_at) : "-";
+  addCell("finished", finished);
+  // A graceful cancel is recorded before the run ends.
+  const cancelled = run.state === "cancelled" && run.cancellation?.at ? formatDateTime(run.cancellation.at) : finished;
+  if (cancelled !== finished) addCell("cancelled", cancelled);
   // ORB-16572: a delivery run's captured review layer and whether workspace
   // policy, the run's own `--review`, or the owner's claim decided it. Pull
   // supervisors tag their snapshot as `supervisor_local`; legacy claimed
@@ -383,33 +383,28 @@ export function renderRunDetailMeta() {
   if (!recorded && runIsCancellable(run)) actions.appendChild(buildCancelRunButton({ ...run, pull_claim: detail.pull_claim }, feedback));
   wrap.appendChild(actions);
   const steps = Array.isArray(detail.steps) ? detail.steps : [];
-  const failure = buildRunFailure(run, steps);
-  if (failure) wrap.appendChild(failure);
-  const cancelled = buildRunCancellation(run);
-  if (cancelled) wrap.appendChild(cancelled);
-  if (run.state === "held") wrap.appendChild(buildRunHold(run, steps));
-  wrap.appendChild(grid);
-  const leaves = buildClaimedLeaves(run, Array.isArray(detail.claimed_leaves) ? detail.claimed_leaves : []);
-  if (leaves) wrap.appendChild(leaves);
-  const crews = buildCrewWindow(detail.crew_window || null);
-  if (crews) wrap.appendChild(crews);
-  const requestsHeld = buildRequestsHeld(detail);
-  if (requestsHeld) wrap.appendChild(requestsHeld);
-  const unsetEnv = buildUnsetEnvPass(run.env_pass_unset);
-  if (unsetEnv) wrap.appendChild(unsetEnv);
-  const unsetCrewEnv = buildUnsetCrewEnv(run.crew_env_unset);
-  if (unsetCrewEnv) wrap.appendChild(unsetCrewEnv);
-  const passWarning = buildPassWarning(run);
-  if (passWarning) wrap.appendChild(passWarning);
-  const pilotWarning = buildPilotWarning(run);
-  if (pilotWarning) wrap.appendChild(pilotWarning);
-  const waiting = buildStillWaiting(run.drain_last_pass || null, run);
-  if (waiting) wrap.appendChild(waiting);
-  const children = buildChildDispatches(run);
-  if (children) wrap.appendChild(children);
-  const processes = buildProviderProcesses(detail.provider_processes);
-  if (processes) wrap.appendChild(processes);
+  const leaves = Array.isArray(detail.claimed_leaves) ? detail.claimed_leaves : [];
+  // What the run is waiting for or warns about comes with the outcome, above
+  // the steps. The facts and the lists follow the steps.
+  wrap.append(...[
+    buildRunOutcome(run, steps, { openStep: openRunStep }),
+    buildDrainCancel(run, leaves),
+    buildRequestsHeld(detail),
+    buildPassWarning(run),
+    buildPilotWarning(run),
+  ].filter(Boolean));
   syncNodes(meta, [wrap, feedback]);
+  const facts = $("run-detail-facts");
+  if (facts) syncNodes(facts, [
+    grid,
+    buildUnsetEnvPass(run.env_pass_unset),
+    buildUnsetCrewEnv(run.crew_env_unset),
+    buildClaimedLeaves(run, leaves),
+    buildChildDispatches(run),
+    buildStillWaiting(run.drain_last_pass || null, run),
+    buildCrewWindow(detail.crew_window || null),
+    buildProviderProcesses(detail.provider_processes),
+  ].filter(Boolean));
 }
 
 // Match the CLI's Requests held, Breaker and Settlement refused lines. The
@@ -514,45 +509,45 @@ function buildUnsetCrewEnv(crews) {
   return panel;
 }
 
-// A pull drain's launched leaves that are still running, and whether a
-// graceful cancel is waiting for them (`run.drain_cancel`), each implementing
-// or reviewing. Mirrors the `Cancelling:` and `Claimed leaves:` lines of
-// `orbit run show`.
-function buildClaimedLeaves(run, leaves) {
+// Whether a graceful cancel waits for the run's claimed leaves
+// (`run.drain_cancel`). Mirrors the `Cancelling:` line of `orbit run show`.
+function buildDrainCancel(run, leaves) {
   const cancel = run.drain_cancel || null;
-  if (leaves.length === 0 && !cancel) return null;
+  if (!cancel) return null;
+  const by = cancel.actor ? ` (requested by ${cancel.actor}${cancel.reason ? `: ${cancel.reason}` : ""})` : "";
+  const text = run.state === "running"
+    ? `Cancelling: waiting for ${leaves.length} leaves to finish and settle${by}. Cancel again and choose to stop them to end it now.`
+    : `Cancelled gracefully${by}.`;
+  return el("div", { class: "child-dispatch-panel" }, [el("div", { class: "child-dispatch-notice", text })]);
+}
+
+// A pull drain's launched leaves that are still running, each implementing or
+// reviewing. Mirrors the `Claimed leaves:` line of `orbit run show`.
+function buildClaimedLeaves(run, leaves) {
+  if (leaves.length === 0) return null;
   const panel = el("div", { class: "child-dispatch-panel" });
-  if (cancel) {
-    const by = cancel.actor ? ` (requested by ${cancel.actor}${cancel.reason ? `: ${cancel.reason}` : ""})` : "";
-    const text = run.state === "running"
-      ? `Cancelling: waiting for ${leaves.length} leaves to finish and settle${by}. Cancel again and choose to stop them to end it now.`
-      : `Cancelled gracefully${by}.`;
-    panel.appendChild(el("div", { class: "label", text }));
-  }
-  if (leaves.length > 0) {
-    // A reviewing leaf is in the before-landing review of its open PR; the
-    // drain admits a replacement beside it, up to its concurrency.
-    const reviewing = leaves.filter(leaf => leaf.stage === "reviewing").length;
-    panel.appendChild(el("div", {
-      class: "label",
-      text: `claimed leaves (${leaves.length} running: ${leaves.length - reviewing} implementing, ${reviewing} reviewing)`,
-    }));
-    for (const leaf of leaves) {
-      const parts = [`task ${leaf.task_id || "?"}`, `owner ${leaf.owner || "?"}`];
-      if (leaf.leaf_state) parts.push(`state ${leaf.leaf_state}`);
-      if (leaf.stage) parts.push(leaf.stage);
-      if (leaf.settlement_phase) parts.push(`claim ${leaf.settlement_phase}`);
-      const link = el("a", {
-        class: "back-action",
-        text: leaf.leaf_run_id,
-        title: `Open ${leaf.leaf_run_id}`,
-      });
-      bindRunLink(link, leaf.leaf_run_id, { workspace: run.workspace_id || getWorkspace() });
-      panel.appendChild(el("div", { class: "child-dispatch-row" }, [
-        link,
-        el("span", { class: "child-dispatch-meta", text: parts.join(" · ") }),
-      ]));
-    }
+  // A reviewing leaf is in the before-landing review of its open PR; the
+  // drain admits a replacement beside it, up to its concurrency.
+  const reviewing = leaves.filter(leaf => leaf.stage === "reviewing").length;
+  panel.appendChild(el("div", {
+    class: "label",
+    text: `claimed leaves (${leaves.length} running: ${leaves.length - reviewing} implementing, ${reviewing} reviewing)`,
+  }));
+  for (const leaf of leaves) {
+    const parts = [`task ${leaf.task_id || "?"}`, `owner ${leaf.owner || "?"}`];
+    if (leaf.leaf_state) parts.push(`state ${leaf.leaf_state}`);
+    if (leaf.stage) parts.push(leaf.stage);
+    if (leaf.settlement_phase) parts.push(`claim ${leaf.settlement_phase}`);
+    const link = el("a", {
+      class: "back-action",
+      text: leaf.leaf_run_id,
+      title: `Open ${leaf.leaf_run_id}`,
+    });
+    bindRunLink(link, leaf.leaf_run_id, { workspace: run.workspace_id || getWorkspace() });
+    panel.appendChild(el("div", { class: "child-dispatch-row" }, [
+      link,
+      el("span", { class: "child-dispatch-meta", text: parts.join(" · ") }),
+    ]));
   }
   return panel;
 }
@@ -686,18 +681,12 @@ function buildStillWaiting(pass, run = {}) {
     el("span", { text: summary }),
   ]));
   const workspaceId = run.workspace_id || getWorkspace();
-  for (const task of deferred) panel.appendChild(waitingTaskRow(task, "lock conflict", workspaceId));
-  if (deferredTotal > deferred.length) {
-    panel.appendChild(el("div", { class: "child-dispatch-row waiting-task" }, [
-      el("span", { class: "child-dispatch-meta", text: `... and ${deferredTotal - deferred.length} more deferred` }),
-    ]));
-  }
-  for (const task of excluded) panel.appendChild(waitingTaskRow(task, "excluded", workspaceId));
-  if (excludedTotal > excluded.length) {
-    panel.appendChild(el("div", { class: "child-dispatch-row waiting-task" }, [
-      el("span", { class: "child-dispatch-meta", text: `... and ${excludedTotal - excluded.length} more excluded` }),
-    ]));
-  }
+  const more = (text) => el("div", { class: "child-dispatch-row waiting-task" }, [el("span", { class: "child-dispatch-meta", text })]);
+  const rows = deferred.map(task => waitingTaskRow(task, "lock conflict", workspaceId));
+  if (deferredTotal > deferred.length) rows.push(more(`... and ${deferredTotal - deferred.length} more deferred`));
+  rows.push(...excluded.map(task => waitingTaskRow(task, "excluded", workspaceId)));
+  if (excludedTotal > excluded.length) rows.push(more(`... and ${excludedTotal - excluded.length} more excluded`));
+  panel.append(...foldRunRows("waiting", rows));
   const byReason = pass.waiting_by_reason || {};
   const keptOff = Object.values(byReason).reduce((sum, count) => sum + count, 0);
   if ((pass.consecutive_idle_passes || 0) >= IDLE_SUMMARY_PASSES && keptOff > 0) {
@@ -752,157 +741,6 @@ function buildPilotWarning(run) {
     el("span", { text: warning }),
   ]));
   return panel;
-}
-
-const FAILED_RUN_STATES = new Set(["failed", "timeout", "interrupted"]);
-const FAILED_STEP_STATES = new Set(["error", "failed", "timeout", "interrupted"]);
-// Task ids are a 2–5 letter prefix plus digits, outside the ADR artifact
-// namespace. Anything else that looks similar has no task to open.
-const NON_TASK_PREFIX = new Set(["ADR"]);
-const FAILURE_ID = /\bjrun-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*\b|\b[A-Z]{2,5}-\d+\b/g;
-
-function navigableTaskId(token) {
-  const match = /^([A-Z]{2,5})-(\d+)$/.exec(token);
-  return Boolean(match) && !NON_TASK_PREFIX.has(match[1]);
-}
-
-function failureRunLink(runId, workspaceId) {
-  const link = el("a", {
-    class: "failure-id-link",
-    text: runId,
-    title: `Open ${runId}`,
-  });
-  bindRunLink(link, runId, { workspace: workspaceId || getWorkspace() });
-  return link;
-}
-
-function failureTaskLink(taskId, workspaceId) {
-  const link = el("a", { class: "failure-id-link", text: taskId, title: `Open ${taskId}` });
-  bindTaskLink(link, taskId, { workspace: workspaceId || getWorkspace() });
-  return link;
-}
-
-// Run and task ids become links. A token with no run or task target (an ADR
-// id, a lowercase task lookalike) stays plain text. Strings are text nodes,
-// never HTML.
-function linkifyFailureText(text, workspaceId) {
-  const source = text == null ? "" : String(text);
-  const nodes = [];
-  const pattern = new RegExp(FAILURE_ID.source, "g");
-  let cursor = 0;
-  for (const match of source.matchAll(pattern)) {
-    const token = match[0];
-    const start = match.index;
-    if (start > cursor) nodes.push(source.slice(cursor, start));
-    if (token.startsWith("jrun-")) nodes.push(failureRunLink(token, workspaceId));
-    else if (navigableTaskId(token)) nodes.push(failureTaskLink(token, workspaceId));
-    else nodes.push(token);
-    cursor = start + token.length;
-  }
-  if (cursor < source.length) nodes.push(source.slice(cursor));
-  if (nodes.length === 0) nodes.push("");
-  return nodes;
-}
-
-function appendLinkified(parent, text, workspaceId) {
-  for (const node of linkifyFailureText(text, workspaceId)) parent.append(node);
-}
-
-function buildFailureRoot(root, workspaceId) {
-  if (!root || typeof root.run_id !== "string" || root.run_id === "") return null;
-  const line = el("p", { class: "run-failure-root" });
-  line.append(el("strong", { text: "Root cause: " }));
-  line.append(failureRunLink(root.run_id, workspaceId));
-  if (root.state) line.append(` ${root.state}`);
-  if (root.step) line.append(` at ${root.step}`);
-  if (root.message) {
-    line.append(" - ");
-    appendLinkified(line, root.message, workspaceId);
-  }
-  return line;
-}
-
-// A failed run leads with why: the step it stopped at and the error it
-// recorded, above the metadata, so nobody has to open Errors or expand every
-// step to find the one line that matters. The run-level message wins; a
-// failed step's own message stands in when the run carries none.
-function buildRunFailure(run, steps) {
-  if (!FAILED_RUN_STATES.has(run.state)) return null;
-  const step = steps.slice().reverse().find((candidate) => FAILED_STEP_STATES.has(candidate.state)) || null;
-  const pass = run.drain_last_pass || {};
-  const code = run.error_code || (step && step.error_code) || pass.last_pass_error_code;
-  const message = run.error_message || (step && step.error_message) || pass.last_pass_error || "";
-  const where = step
-    ? `at step ${Number(step.step_index) + 1} of ${steps.length} · ${step.target_id || step.target_type || "step"}`
-    : "";
-  const verb = run.state === "timeout" ? "Timed out" : run.state === "interrupted" ? "Interrupted" : "Failed";
-  const head = el("div", { class: "run-failure-head" }, [
-    el("strong", { text: verb }),
-    where ? el("span", { class: "run-failure-where", text: ` ${where}` }) : null,
-    code ? el("span", { class: "run-failure-code mono", text: code }) : null,
-  ]);
-  const box = el("section", { class: "run-failure" }, [head]);
-  box.setAttribute("aria-label", "Why this run failed");
-  const workspaceId = run.workspace_id || getWorkspace();
-  if (message) {
-    const pre = el("div", { class: "run-failure-message" });
-    appendLinkified(pre, message, workspaceId);
-    box.appendChild(pre);
-  }
-  const diagnostic = run.error_diagnostic || (step && step.error_diagnostic);
-  if (diagnostic) {
-    const raw = el("details", { class: "run-failure-diagnostic" }, [
-      el("summary", { text: "Diagnostic", "aria-description": "Show the structured failure details" }),
-      el("pre", { class: "mono", text: JSON.stringify(diagnostic, null, 2) }),
-    ]);
-    box.appendChild(raw);
-  }
-  const root = buildFailureRoot(run.failure_root, workspaceId);
-  if (root) box.appendChild(root);
-  if (code === "protocol_skew") box.appendChild(el("p", { text: "Deploy matching Orbit builds on the owner and follower, restart their long-lived processes, then start a new pull drain." }));
-  return box;
-}
-
-// A cancelled run says who cancelled it, when, and why. The reason is the
-// recorded text, or the explicit phrase when the cancel record has none.
-function buildRunCancellation(run) {
-  if (run.state !== "cancelled") return null;
-  const record = run.cancellation || {};
-  const actor = typeof record.actor === "string" ? record.actor.trim() : "";
-  const at = record.at || "";
-  const reason = typeof record.reason === "string" && record.reason.trim() ? record.reason : "no reason recorded";
-  const head = el("div", { class: "run-failure-head" }, [
-    el("strong", { text: "Cancelled" }),
-    actor ? el("span", { class: "run-failure-where", text: ` by ${actor}` }) : null,
-    at ? el("span", { class: "run-cancelled-when", text: ` at ${formatDateTime(at)}` }) : null,
-  ]);
-  const box = el("section", { class: "run-failure run-cancelled" }, [head]);
-  box.setAttribute("aria-label", "Why this run was cancelled");
-  const workspaceId = run.workspace_id || getWorkspace();
-  const reasonNode = el("p", { class: "run-cancelled-reason" });
-  appendLinkified(reasonNode, reason, workspaceId);
-  box.appendChild(reasonNode);
-  const root = buildFailureRoot(run.failure_root, workspaceId);
-  if (root) box.appendChild(root);
-  return box;
-}
-
-function buildRunHold(run, steps) {
-  const heldStep = steps.findLast(step => step.state === "held" && step.error_code);
-  const cause = heldStep?.error_code || run.error_code;
-  const guidance = cause === "forge_unavailable"
-    ? "The scheduler retries the push with the reviewed candidate. If the retry window expires, resume the held run when the forge is available."
-    : cause === "review_awaiting_evidence"
-      ? "Record the required external evidence for this task. Its receipt queues a fresh review."
-      : "";
-  const message = heldStep?.error_message || run.error_message || (guidance ? "" : "No hold reason was recorded.");
-  const box = el("section", { class: "run-hold" }, [
-    el("strong", { text: "Delivery held" }),
-    message ? el("pre", { class: "run-hold-message mono", text: message }) : null,
-    guidance ? el("p", { text: guidance }) : null,
-  ]);
-  box.setAttribute("aria-label", "Why this run is held");
-  return box;
 }
 
 /// Normalize the run's stored `executed_on` into the shape the shared
@@ -971,8 +809,27 @@ function buildChildDispatches(run) {
   return el("div", { class: "child-dispatch-panel" }, [
     el("div", { class: "label", text: `child runs (${dispatches.length})` }),
     el("div", { class: "child-dispatch-summary", text: `${dispatches.length} admitted: ${tally}` }),
-    ...rows,
+    ...foldRunRows("children", rows),
   ]);
+}
+
+// Show one step in the Steps view, with its error and logs open or closed.
+function showRunStep(step, open, block) {
+  if (open) expandedStepIndices.add(step.step_index);
+  else expandedStepIndices.delete(step.step_index);
+  setRunDetailSubtab("steps");
+  // Events to Steps is one run's views, as with the Steps button: rewrite
+  // the run's entry so Back still returns to the Jobs or task view that
+  // opened the run. renderRunSteps below paints the change, so no refetch.
+  if (activeRunId) setActiveTab(`runs/${encodeURIComponent(activeRunId)}`, { refresh: false, replace: true });
+  renderRunSteps();
+  const target = document.querySelector(`[data-key="step-${step.step_index}"]`);
+  target?.scrollIntoView?.({ block, behavior: "smooth" });
+  return target;
+}
+
+function openRunStep(step) {
+  showRunStep(step, true, "start")?.focus({ preventScroll: true });
 }
 
 export function renderRunSteps() {
@@ -1105,6 +962,7 @@ export function renderRunGantt() {
   const focusedStepIndex = activeEl && panel.contains(activeEl) && activeEl.classList?.contains("gantt-bar")
     ? activeEl.dataset.stepIndex
     : null;
+  const toggleFocused = Boolean(activeEl && panel.contains(activeEl) && activeEl.classList?.contains("gantt-toggle"));
   const detail = activeRunDetail || {};
   const run = detail.run || {};
   const steps = Array.isArray(detail.steps) ? detail.steps : [];
@@ -1116,7 +974,25 @@ export function renderRunGantt() {
   }
   panel.style.display = "block";
   panel.innerHTML = "";
-  panel.appendChild(el("div", { class: "gantt-header section-title", text: "Step timeline" }));
+  if (PHONE_LAYOUT.matches) {
+    const toggle = el("button", { class: "gantt-header gantt-toggle section-title", type: "button", text: "Step timeline" });
+    toggle.setAttribute("aria-expanded", String(timelineOpen));
+    toggle.addEventListener("click", () => {
+      timelineOpen = !timelineOpen;
+      renderRunGantt();
+      panel.querySelector(".gantt-toggle")?.focus({ preventScroll: true });
+    });
+    panel.appendChild(toggle);
+    if (toggleFocused) toggle.focus({ preventScroll: true });
+    if (!timelineOpen) {
+      ganttContentWidth(panel);
+      observeGanttWidth(panel);
+      hideGanttTooltip();
+      return;
+    }
+  } else {
+    panel.appendChild(el("div", { class: "gantt-header section-title", text: "Step timeline" }));
+  }
 
   const startMs = run.started_at ? new Date(run.started_at).getTime() : null;
   let endMs = run.finished_at ? new Date(run.finished_at).getTime() : null;
@@ -1240,22 +1116,8 @@ export function renderRunGantt() {
       bar.dispatchEvent(new MouseEvent("click"));
     });
     bar.addEventListener("click", () => {
-      // Reuse the per-step expand/collapse panel from the Steps sub-tab.
-      if (expandedStepIndices.has(step.step_index)) {
-        expandedStepIndices.delete(step.step_index);
-      } else {
-        expandedStepIndices.add(step.step_index);
-      }
-      setRunDetailSubtab("steps");
-      // Events to Steps is one run's views, as with the Steps button: rewrite
-      // the run's entry so Back still returns to the Jobs or task view that
-      // opened the run. renderRunSteps below paints the change, so no refetch.
-      if (activeRunId) setActiveTab(`runs/${encodeURIComponent(activeRunId)}`, { refresh: false, replace: true });
-      renderRunSteps();
-      const target = document.querySelector(`[data-key="step-${step.step_index}"]`);
-      if (target && target.scrollIntoView) {
-        target.scrollIntoView({ block: "nearest", behavior: "smooth" });
-      }
+      // A second press closes the step again.
+      showRunStep(step, !expandedStepIndices.has(step.step_index), "nearest");
     });
     svg.appendChild(bar);
   });
