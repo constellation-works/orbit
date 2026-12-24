@@ -138,10 +138,12 @@ Keep incomplete entry points unavailable when later slices are needed for safety
 
 ## Tasks that fix frictions
 
-Friction resolution on landing is automatic on the owner. Name each friction
-in the description or acceptance criteria, preferably also with
+Friction resolution on landing is automatic on the owner, and only for a
+friction the task links with
 `relations: [{"type":"resolves","target":"<friction-id>"}]`. Targets are
-workspace-local.
+workspace-local. An ID in the description or acceptance criteria resolves
+nothing; filing a task that names one without the relation succeeds and warns
+with the IDs and the update that adds them.
 
 Landing resolves open or triaged records, preserves their
 original bodies, and appends the task, delivered commit, PR number and time.
@@ -158,9 +160,7 @@ Local and
 already-landed handoffs use the candidate or covering commit; a verified
 no-diff handoff uses its synchronized base, and a final recovery's completion
 uses the covering commit it verified. These paths record PR `none`.
-Every valid friction ID in the description or criteria is a resolution target,
-including background citations, so mention unrelated reports in comments
-instead. See [friction](friction.md) for workspace ownership and retry rules.
+See [friction](friction.md) for workspace ownership and retry rules.
 
 ## Revise without accumulating contradictions
 

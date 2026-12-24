@@ -1,7 +1,7 @@
 use chrono::Utc;
 use orbit_types::task::{
     TAGS_CHANGED_EVENT, TASK_ARTIFACT_SCHEMA_VERSION, TagsChanged, TaskDecision, TaskEventRowV2,
-    TaskHistoryEntry, TaskStatus, named_friction_targets, pending_resolves_entries,
+    TaskHistoryEntry, TaskStatus, pending_resolves_entries,
 };
 
 use super::{TaskBundleV2, next_event_id};
@@ -103,12 +103,5 @@ pub(crate) fn pending_done_resolves(
     if !status_transition.is_some_and(|(_, to)| to == TaskStatus::Done) {
         return Vec::new();
     }
-    pending_resolves_entries(
-        &named_friction_targets(
-            &bundle.envelope.relations,
-            [bundle.description.as_str(), bundle.acceptance.as_str()],
-        ),
-        actor,
-        now,
-    )
+    pending_resolves_entries(&bundle.envelope.relations, actor, now)
 }
