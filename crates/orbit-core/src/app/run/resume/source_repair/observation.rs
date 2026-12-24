@@ -646,7 +646,7 @@ pub(super) fn authenticated_checkpoint<'a>(
         .ok_or_else(|| refuse(format!("source definition lacks {id}")))? as u32;
     if !matches!(&job.steps[index as usize].body, JobV2StepBody::Target(target)
         if target.activity_name.as_deref() == Some(action)
-        && matches!(&target.spec, ActivityV2Spec::Deterministic(spec) if spec.action == action))
+            && target.spec.deterministic_action() == Some(action))
     {
         return Err(refuse(format!(
             "{id} is not the authenticated host {action} action"

@@ -10,7 +10,7 @@
 //! completes the existing pull request.
 
 use orbit_common::OrbitError;
-use orbit_types::workflow::{ActivityV2Spec, JobRunState, JobV2, JobV2StepBody, PipelineState};
+use orbit_types::workflow::{JobRunState, JobV2, PipelineState};
 use serde_json::Value;
 
 /// Run input key naming the out-of-run auto-fix a resumed leaf performs.
@@ -56,13 +56,7 @@ pub(super) fn rewind_to_completion(
             .steps
             .iter()
             .enumerate()
-            .filter(|(_, step)| match &step.body {
-                JobV2StepBody::Target(target) => matches!(
-                    &target.spec,
-                    ActivityV2Spec::Deterministic(spec) if spec.action == action
-                ),
-                _ => false,
-            })
+            .filter(|(_, step)| step.deterministic_action() == Some(action))
             .map(|(position, _)| position)
             .collect::<Vec<_>>()
     };

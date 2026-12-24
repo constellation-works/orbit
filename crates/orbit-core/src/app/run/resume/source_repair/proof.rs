@@ -342,8 +342,7 @@ pub(super) fn authenticate_publication_chain_with(
                 && matches!(
                     &step.body,
                     JobV2StepBody::Target(t) if t.activity_name.as_deref() == Some("pr_open")
-                        && matches!(&t.spec, ActivityV2Spec::Deterministic(s)
-                            if s.action == "pr_open")
+                        && t.spec.deterministic_action() == Some("pr_open")
                 )
         });
         if !failed {

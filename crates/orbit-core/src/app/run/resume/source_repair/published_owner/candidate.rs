@@ -87,8 +87,7 @@ pub(crate) fn read_owner_publication_binding_with(
     let authenticated = matches!(
         &job.steps[index].body,
         JobV2StepBody::Target(t) if t.activity_name.as_deref() == Some("candidate_resume")
-            && matches!(&t.spec, ActivityV2Spec::Deterministic(s)
-                if s.action == "candidate_resume")
+            && t.spec.deterministic_action() == Some("candidate_resume")
     );
     if !authenticated
             || state.run_id != run_id

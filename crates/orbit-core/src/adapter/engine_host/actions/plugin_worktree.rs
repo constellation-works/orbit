@@ -19,7 +19,7 @@ use orbit_tools::plugin::PluginToolBinding;
 use orbit_types::plugin::PluginExecutionKind;
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::{
-    ActivityV2Spec, JobRun, JobRunState, JobV2, JobV2StepBody, PipelineState, SuccessfulCheckpoint,
+    JobRun, JobRunState, JobV2, JobV2StepBody, PipelineState, SuccessfulCheckpoint,
 };
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -486,10 +486,8 @@ fn authenticated_worktree_checkpoint(
         let JobV2StepBody::Target(target) = &step.body else {
             continue;
         };
-        let ActivityV2Spec::Deterministic(spec) = &target.spec else {
-            continue;
-        };
-        if spec.action != orbit_types::workflow::WORKTREE_SETUP_STEP_ID {
+        if target.spec.deterministic_action() != Some(orbit_types::workflow::WORKTREE_SETUP_STEP_ID)
+        {
             continue;
         }
         let Ok(step_index) = u32::try_from(index) else {

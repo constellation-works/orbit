@@ -257,10 +257,10 @@ fn classify_completion(
         ));
     }
     let job = source_repair_definition(rt.host(), &source)?;
-    let publication = job.steps.iter().position(|step| {
-        matches!(&step.body, JobV2StepBody::Target(t)
-                if matches!(&t.spec, ActivityV2Spec::Deterministic(s) if s.action == "git_push"))
-    });
+    let publication = job
+        .steps
+        .iter()
+        .position(|step| step.deterministic_action() == Some("git_push"));
     for (step_id, checkpoint) in &state.rebase_recovery_checkpoints {
         // Routine preparation predates the published candidate, whose head,
         // base and validation receipts are still authenticated below.
@@ -269,10 +269,7 @@ fn classify_completion(
         let preparation = checkpoint["kind"] == "delivery_preparation"
             && publication.is_some_and(|index| {
                 job.steps[..index].iter().any(|step| {
-                    step.id == *step_id
-                        && matches!(&step.body, JobV2StepBody::Target(t)
-                                if matches!(&t.spec, ActivityV2Spec::Deterministic(s)
-                                    if s.action == "pr_prepare"))
+                    step.id == *step_id && step.deterministic_action() == Some("pr_prepare")
                 })
             });
         // A fresh preparation the host issued when the base moved during
@@ -556,8 +553,7 @@ pub(super) fn completion_prefix_end(
         step.id == step_id
             && matches!(&step.body, JobV2StepBody::Target(target)
                 if target.activity_name.as_deref() == Some("pr_complete")
-                    && matches!(&target.spec, ActivityV2Spec::Deterministic(spec)
-                        if spec.action == "pr_complete"))
+                    && target.spec.deterministic_action() == Some("pr_complete"))
     })?;
     let index = u32::try_from(index).ok()?;
     (0..index)

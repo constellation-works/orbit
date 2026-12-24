@@ -2,8 +2,8 @@ use orbit_common::OrbitError;
 use orbit_engine::activity_job::V2ActivityCatalog;
 use orbit_store::contract::JobRunQuery;
 use orbit_types::workflow::{
-    ActivityV2Spec, CommitObservation, DeliveryEvidenceGap, JobRun, JobV2, JobV2Step,
-    JobV2StepBody, PipelineState, RUN_DELIVERY_SCHEMA_VERSION, RunDeliveryObservation, TargetStep,
+    CommitObservation, DeliveryEvidenceGap, JobRun, JobV2, JobV2Step, JobV2StepBody, PipelineState,
+    RUN_DELIVERY_SCHEMA_VERSION, RunDeliveryObservation,
 };
 use serde_json::Value;
 use std::cell::OnceCell;
@@ -580,17 +580,14 @@ pub(super) fn latest_delivery_run_id<'a>(
 }
 
 pub(super) fn host_activity(step: &JobV2Step) -> Option<&'static str> {
-    let JobV2StepBody::Target(TargetStep {
-        spec: ActivityV2Spec::Deterministic(spec),
-        activity_name: Some(name),
-        ..
-    }) = &step.body
-    else {
+    let JobV2StepBody::Target(target) = &step.body else {
         return None;
     };
+    let name = target.activity_name.as_deref()?;
+    let action = target.spec.deterministic_action()?;
     [COMMIT_ACTIVITY, PR_LANDING_ACTIVITY, LOCAL_LANDING_ACTIVITY]
         .into_iter()
-        .find(|activity| name == activity && spec.action == *activity)
+        .find(|activity| name == *activity && action == *activity)
 }
 
 fn no_task_delivery_run(task_id: &str) -> OrbitError {
