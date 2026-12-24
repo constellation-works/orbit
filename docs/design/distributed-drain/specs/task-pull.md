@@ -188,9 +188,12 @@ no count, slot declaration, or caller scan bound. The crew capability is part of
 request, so a replay is judged by the capability it was first sent with, and so is the
 declared OS. Protocol revision 2 adds `crews`, revision 4 adds `os`, and revision 5 replaces
 `caller_review_policy` with `caller_before_pr` and the ship contract's `review_policy` with
-`before_pr`: an older owner rejects the new field even though it is optional, and a revision-4
-caller still sending `caller_review_policy` is refused as `invalid_input` whose message begins
-`protocol_mismatch:`. Revision 6 adds the
+`before_pr`. An older owner rejects `caller_before_pr` even though it is optional. `caller_review_policy`
+is no longer accepted: a revision-4 caller still sending it is refused as `protocol_mismatch` by
+`orbit.drain.probe`, which reports the field as unknown in a warning. `orbit.task.pull` declares a
+closed schema, so it may refuse that unknown field before its `invalid_input` refusal whose message
+begins `protocol_mismatch:`. Upgrade the follower; no caller inside the support window is affected.
+Revision 6 adds the
 ship contract's `review` (below) and the typed handoff's before-PR evidence [ORB-13895]; revision 7
 sends `review_gate`, which a revision-6 owner rejects as an unknown field [ORB-13908]. Revision 8
 captures the owner's `required_validation_commands` in the before-PR `review` contract [ORB-14192].

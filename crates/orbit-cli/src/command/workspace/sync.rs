@@ -21,8 +21,6 @@ pub struct WorkspaceSyncArgs {
     pub check: bool,
 
     /// Converge every workspace registered on this host, skipping any a live run holds
-    ///
-    /// Reports one result per workspace.
     #[arg(long)]
     pub all: bool,
 }

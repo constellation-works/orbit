@@ -147,6 +147,7 @@ fn held_cause(run: &JobRun) -> Option<HeldStepCause> {
 
 /// Older steps only recorded the handoff in their diagnostic. A marker in
 /// the original error appended after recovery belongs to the earlier attempt.
+// compat-until: 2027-01-16 (2a22a2c41d, ORB-37307)
 fn legacy_held_cause(message: &str) -> Option<HeldStepCause> {
     const AUTO_FIX_STOP_DIAGNOSTIC: &str = "auto_fix_stopped:";
     if message.contains(AUTO_FIX_STOP_DIAGNOSTIC) {

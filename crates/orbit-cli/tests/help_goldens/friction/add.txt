@@ -3,23 +3,12 @@ Append a friction report
 Usage: orbit friction add [OPTIONS] --body <BODY> --model <MODEL>
 
 Options:
-      --body <BODY>
-          Markdown body describing what happened and why it caused friction
-
-      --title <TITLE>
-          One-line record handle, max 120 chars; derived when omitted
-
-      --tag <TAGS>
-          Friction taxonomy tag; repeat or comma-separate for multiple tags
-
-      --during-task <DURING_TASK>
-          Optional task ID being worked on when friction occurred; an ID that names no task is refused
-
-      --model <MODEL>
-          Agent family to attribute the record to (`codex`, `claude`, `gemini`, `grok`, or `muse`)
-
-  -h, --help
-          Print help (see a summary with '-h')
+      --body <BODY>                Markdown body describing what happened and why it caused friction
+      --title <TITLE>              One-line record handle, max 120 chars; derived when omitted
+      --tag <TAGS>                 Friction taxonomy tag; repeat or comma-separate for multiple tags
+      --during-task <DURING_TASK>  Task being worked on when it occurred; an unknown ID is refused
+      --model <MODEL>              Agent family to attribute: codex, claude, gemini, grok or muse
+  -h, --help                       Print help
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

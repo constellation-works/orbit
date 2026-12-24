@@ -1,8 +1,9 @@
 ---
 title: Claude Code Mod — Overview
+id: DS-68
 owner: claude
 created_date: 2026-11-26
-updated_date: 2026-11-28
+updated_date: 2026-12-23
 last_validated: 2026-11-27
 status: Accepted
 stage: building

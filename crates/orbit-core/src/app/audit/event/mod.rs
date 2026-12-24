@@ -5,9 +5,7 @@ mod listing;
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_store::contract::{
-    AuditActorAggregate, AuditAttributionAggregate, AuditEventFilter, AuditToolAggregate,
-    AuditToolModelAggregate, CallerReport, CallerReportFilter, FailureIncidentQuery,
-    FailureIncidentReport,
+    AuditEventFilter, CallerReport, CallerReportFilter, FailureIncidentQuery, FailureIncidentReport,
 };
 use orbit_types::identity::{infer_agent_family_from_model, normalize_attribution_label};
 use orbit_types::telemetry::{AuditEvent, AuditEventStatus, AuditStats};

@@ -976,10 +976,12 @@ fn friction_aliases_behave_as_their_parameters_and_conflicts_are_refused() {
         ));
 }
 
-fn friction_unknown_tool_fields_warn_and_audit_without_refusing() {
+fn friction_unknown_tool_fields_are_refused_without_filing() {
     let fixture = Fixture::new();
-    let input = json!({"action": "add", "body": "Unknown field fixture", "model": "codex", "severity": "high"});
-    let output = fixture
+    let input =
+        json!({"action": "add", "body": "Unknown field", "model": "codex", "titel": "Typo"})
+            .to_string();
+    fixture
         .command(&[
             "tool",
             "run",
@@ -988,38 +990,10 @@ fn friction_unknown_tool_fields_warn_and_audit_without_refusing() {
             &input.to_string(),
         ])
         .assert()
-        .success();
-    let stderr = String::from_utf8_lossy(&output.get_output().stderr).into_owned();
-    assert!(
-        stderr.contains("`orbit.friction` action `add` ignored unknown input field `severity`"),
-        "the call warns about the unknown field naming the public tool: {stderr}"
-    );
-    let created: serde_json::Value = serde_json::from_slice(&output.get_output().stdout).unwrap();
-    assert_eq!(created["body"], "Unknown field fixture");
-    assert!(
-        created["warnings"].as_array().is_some_and(|warnings| {
-            warnings.iter().any(|warning| {
-                warning.as_str().is_some_and(|text| {
-                    text.contains("`orbit.friction` action `add`") && text.contains("`severity`")
-                })
-            })
-        }),
-        "warn-mode response must carry the unknown-field warning: {created}"
-    );
-
-    let audit = fixture.json(&["audit", "list", "--json"]);
-    let rows = audit
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|row| row["command"] == "tool_input")
-        .collect::<Vec<_>>();
-    assert_eq!(rows.len(), 1, "one audit row per unknown field: {audit}");
-    assert_eq!(rows[0]["tool_name"], "orbit.friction.add");
-    let arguments: serde_json::Value =
-        serde_json::from_str(rows[0]["arguments_json"].as_str().unwrap()).unwrap();
-    assert_eq!(arguments["field"], "severity");
-    assert_eq!(arguments["tool_name"], "orbit.friction.add");
+        .failure()
+        .stderr(predicates::str::contains("unknown field 'titel'"))
+        .stderr(predicates::str::contains("did you mean 'title'?"));
+    assert_eq!(fixture.json(&["friction", "list", "--json"]), json!([]));
 }
 
 fn friction_update_without_edits_names_flags_on_the_cli_and_fields_over_the_tool() {
@@ -1201,8 +1175,8 @@ fn friction_tool_input_is_checked_against_the_spec() {
             friction_aliases_behave_as_their_parameters_and_conflicts_are_refused as fn(),
         ),
         (
-            "friction_unknown_tool_fields_warn_and_audit_without_refusing",
-            friction_unknown_tool_fields_warn_and_audit_without_refusing as fn(),
+            "friction_unknown_tool_fields_are_refused_without_filing",
+            friction_unknown_tool_fields_are_refused_without_filing as fn(),
         ),
         (
             "friction_update_without_edits_names_flags_on_the_cli_and_fields_over_the_tool",
@@ -1239,7 +1213,14 @@ fn friction_list_machine_output_surfaces_incomplete_legacy_coverage_on_stderr() 
         .unwrap();
     assert_eq!(rows, 0, "the legacy report must not be imported yet");
     drop(conn);
-    std::fs::set_permissions(&db, std::fs::Permissions::from_mode(0o444)).unwrap();
+    // Orbit cannot repair a SQLite file's permissions on macOS and refuses one
+    // other users can read, so there the fixture is owner-only from the start.
+    let (read_only, writable) = if cfg!(target_os = "macos") {
+        (0o400, 0o600)
+    } else {
+        (0o444, 0o644)
+    };
+    std::fs::set_permissions(&db, std::fs::Permissions::from_mode(read_only)).unwrap();
     if std::fs::OpenOptions::new().write(true).open(&db).is_ok() {
         // Permissions are not enforced here (for example, as root).
         return;
@@ -1264,7 +1245,7 @@ fn friction_list_machine_output_surfaces_incomplete_legacy_coverage_on_stderr() 
     }
 
     // A writable read imports the corpus, so the bare array stays compatible.
-    std::fs::set_permissions(&db, std::fs::Permissions::from_mode(0o644)).unwrap();
+    std::fs::set_permissions(&db, std::fs::Permissions::from_mode(writable)).unwrap();
     let listed = fixture.json(&["friction", "list", "--json"]);
     assert_eq!(listed.as_array().unwrap().len(), 1, "{listed}");
     let output = fixture

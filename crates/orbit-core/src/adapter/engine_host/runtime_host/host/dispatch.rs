@@ -2,6 +2,7 @@
 //! helper grouped by concern, or adapts a type on the way through.
 
 use orbit_common::OrbitError;
+use orbit_common::process::Launch;
 use orbit_engine::{
     Dispatch, DispatchError, ResolvedCliExecutor, ResolvedSandbox, ResolvedShellExecutor,
     SteeringGateReading, SteeringRoundAdmission,
@@ -40,8 +41,9 @@ impl Dispatch for EngineHost<'_> {
     fn run_script_step(
         &self,
         request: &orbit_engine::ScriptStepRequest,
+        launch: Launch<'_>,
     ) -> orbit_engine::ScriptStepRun {
-        run_script_step(self.runtime, request)
+        run_script_step(self.runtime, request, launch)
     }
 
     fn run_script_line(
@@ -49,8 +51,9 @@ impl Dispatch for EngineHost<'_> {
         run_id: &str,
         step_id: &str,
         line: &orbit_engine::ScriptStepLine,
+        launch: Launch<'_>,
     ) -> orbit_engine::ScriptStepRun {
-        run_script_line(self.runtime.stored(), run_id, step_id, line)
+        run_script_line(self.runtime.stored(), run_id, step_id, line, launch)
     }
 
     fn load_script_act(

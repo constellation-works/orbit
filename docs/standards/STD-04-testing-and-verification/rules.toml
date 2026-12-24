@@ -73,6 +73,14 @@ origin = "incident"
 refs = ["F2026-12-027"]
 check = "review"
 
+[R33]
+state = "live"
+cluster = "Test design"
+added = { version = 7, date = "2026-12-18" }
+origin = "incident"
+refs = ["F2026-12-003", "ORB-33319", "ORB-23078", "ORB-25157", "ORB-25174", "ORB-24278", "ORB-24303", "ORB-23342"]
+check = "review"
+
 [R6]
 state = "live"
 cluster = "Hermeticity and isolation"

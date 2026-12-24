@@ -109,6 +109,7 @@
 //! task the same way.
 
 mod auto_land;
+mod base_ci_scope;
 mod candidate;
 mod close_refusal;
 mod entry;

@@ -1,8 +1,8 @@
 //! A sandboxed resident cycle holds no forge credentials, so its direct
-//! `orbit.attention` read of `review_delivery_stalled` reaches GitHub through
-//! the host broker's `github.pr.delivery` read, never through a local `gh`. A
-//! refused or failed broker read degrades the source instead of reporting an
-//! all-clear, and the due check stays cache-only.
+//! `orbit.attention` reads of `review_delivery_stalled` and `ci_red` reach
+//! GitHub through the host broker, never through a local `gh`. A refused or
+//! failed broker read degrades the source instead of reporting an all-clear,
+//! and the due check stays cache-only.
 
 use orbit_core::runtime::plugin::broker::PluginBroker;
 use orbit_engine::PluginBrokerHandle;
@@ -18,12 +18,12 @@ const HOST_TOKEN: &str = "ghp_hostonlyfixturecredential0000000000";
 const PR: &str = "42";
 
 // Opening a selected workspace captures the caller's current broker environment.
-struct ReviewWorkspaces {
+struct CoveredWorkspaces {
     targets: Vec<orbit_core::runtime::workspace::catalog::FederatedWorkspaceTarget>,
     runtimes: Vec<Run>,
 }
 
-impl orbit_core::runtime::workspace::catalog::WorkspaceCatalog for ReviewWorkspaces {
+impl orbit_core::runtime::workspace::catalog::WorkspaceCatalog for CoveredWorkspaces {
     fn resolve_scope(
         &self,
         scope: &orbit_core::runtime::workspace::catalog::WorkspaceScope,
@@ -170,9 +170,12 @@ fn try_cycle_attention_at_socket(
     input: Value,
 ) -> Result<Value, String> {
     let socket = socket.to_str().unwrap().to_string();
+    let workspace = fx.runtime.base().workspace_id().unwrap();
     let vars = [
         ("ORBIT_MANAGED_RUN_CONTEXT", Some("1")),
         ("ORBIT_RUN_ID", Some(run)),
+        // A managed run's envelope names the workspace it was launched in.
+        ("ORBIT_WORKSPACE", Some(workspace.as_str())),
         ("ORBIT_PLUGIN_BROKER", Some(socket.as_str())),
         ("PATH", Some(local_path)),
         ("GH_TOKEN", None),
@@ -511,22 +514,13 @@ fn a_full_broker_queue_fails_the_forwarded_attention_read_within_its_bound() {
     resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
 }
 
-#[test]
-fn brokered_review_is_bound_to_the_selected_workspace() {
-    if !crate::dispatch_admission::isolated(
-        "resident_cycle::brokered_review_attention::brokered_review_is_bound_to_the_selected_workspace",
-    ) {
-        return;
-    }
-    let mut fx = fixture();
-    git_in(
-        &fx.repo,
-        &["remote", "add", "origin", "git@github.com:home/repo.git"],
-    );
-    let (other_id, other, _root) = super::drain_status_read::add_host_workspace(&mut fx);
+/// A second registered workspace, its checkout a repository whose `origin` is
+/// not on github.com.
+fn add_covered_workspace(fx: &mut Fixture) -> (String, Run, tempfile::TempDir) {
+    let (other_id, other, root) = super::drain_status_read::add_host_workspace(fx);
     let other_repo = other.base().paths().repo_root.clone();
     use orbit_core::runtime::workspace::catalog::FederatedWorkspaceTarget;
-    let catalog = ReviewWorkspaces {
+    let catalog = CoveredWorkspaces {
         targets: vec![
             FederatedWorkspaceTarget {
                 workspace_id: fx.runtime.base().workspace_id().unwrap(),
@@ -552,25 +546,11 @@ fn brokered_review_is_bound_to_the_selected_workspace() {
             "git@enterprise.example:target/repo.git",
         ],
     );
-    let review = task::add_task(
-        &other,
-        TaskAddParams {
-            title: "Target review".into(),
-            description: "Review in the other workspace".into(),
-            acceptance_criteria: vec!["Observe its own PR".into()],
-            status: Some(TaskStatus::Review),
-            external_refs: vec![orbit_types::task::ExternalRef::github_pr(PR).unwrap()],
-            ..Default::default()
-        },
-    )
-    .unwrap()
-    .id;
-    fx.add_task(TaskAddParams {
-        title: "Home review with same number".into(),
-        status: Some(TaskStatus::Review),
-        external_refs: vec![orbit_types::task::ExternalRef::github_pr(PR).unwrap()],
-        ..Default::default()
-    });
+    (other_id, other, root)
+}
+
+/// A granted mandate covering the home workspace and `other_id`.
+fn cover_both(fx: &Fixture, other_id: &str) -> String {
     let watched = fx.task("Watched");
     let mandate = fx.mandate(&watched);
     let home = fx.runtime.base().workspace_id().unwrap();
@@ -592,6 +572,43 @@ fn brokered_review_is_bound_to_the_selected_workspace() {
         "orbit.resident.grant",
         json!({"task_id":mandate,"add":["recover"],"workspaces":[home,other_id]}),
     );
+    mandate
+}
+
+#[test]
+fn brokered_review_is_bound_to_the_selected_workspace() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::brokered_review_attention::brokered_review_is_bound_to_the_selected_workspace",
+    ) {
+        return;
+    }
+    let mut fx = fixture();
+    git_in(
+        &fx.repo,
+        &["remote", "add", "origin", "git@github.com:home/repo.git"],
+    );
+    let (other_id, other, _root) = add_covered_workspace(&mut fx);
+    let other_repo = other.base().paths().repo_root.clone();
+    let review = task::add_task(
+        &other,
+        TaskAddParams {
+            title: "Target review".into(),
+            description: "Review in the other workspace".into(),
+            acceptance_criteria: vec!["Observe its own PR".into()],
+            status: Some(TaskStatus::Review),
+            external_refs: vec![orbit_types::task::ExternalRef::github_pr(PR).unwrap()],
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .id;
+    fx.add_task(TaskAddParams {
+        title: "Home review with same number".into(),
+        status: Some(TaskStatus::Review),
+        external_refs: vec![orbit_types::task::ExternalRef::github_pr(PR).unwrap()],
+        ..Default::default()
+    });
+    let mandate = cover_both(&fx, &other_id);
     let run = fx.cycle_run(&mandate, "cross-workspace-review");
     fx.begin_cycle(&run, Utc::now());
     let state = fx._root.path().join("cross-state");
@@ -646,6 +663,179 @@ fn brokered_review_is_bound_to_the_selected_workspace() {
         )
         .unwrap();
     assert!(cached.items.is_empty());
+    drop(broker);
+    resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
+}
+
+/// One `gh run list --json` entry of `repository` on `main`.
+fn ci_run(repository: &str, id: u64, workflow: u64, head: &str, conclusion: &str) -> Value {
+    let at = Utc::now().to_rfc3339();
+    let status = if conclusion.is_empty() {
+        "in_progress"
+    } else {
+        "completed"
+    };
+    json!({
+        "databaseId": id,
+        "number": id,
+        "workflowDatabaseId": workflow,
+        "workflowName": format!("workflow-{workflow}"),
+        "displayTitle": "CI",
+        "status": status,
+        "conclusion": conclusion,
+        "event": "push",
+        "headBranch": "main",
+        "headSha": head,
+        "createdAt": at,
+        "startedAt": at,
+        "updatedAt": at,
+        "url": format!("https://github.com/{repository}/actions/runs/{id}"),
+    })
+}
+
+#[test]
+fn a_brokered_ci_read_names_the_covered_workspaces_repository() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::brokered_review_attention::a_brokered_ci_read_names_the_covered_workspaces_repository",
+    ) {
+        return;
+    }
+    let mut fx = fixture();
+    git_in(
+        &fx.repo,
+        &["remote", "add", "origin", "git@github.com:home/repo.git"],
+    );
+    let (other_id, other, _root) = add_covered_workspace(&mut fx);
+    let other_repo = other.base().paths().repo_root.clone();
+    git_in(&other_repo, &["commit", "--allow-empty", "-m", "base"]);
+    let head = git_in(&other_repo, &["rev-parse", "HEAD"]);
+    git_in(
+        &other_repo,
+        &["update-ref", "refs/remotes/origin/main", &head],
+    );
+    let mandate = cover_both(&fx, &other_id);
+    let run = fx.cycle_run(&mandate, "cross-workspace-ci");
+    fx.begin_cycle(&run, Utc::now());
+
+    // The host's `gh` answers for the named repository only; a read that names
+    // none gets the run's own, as inferred from its checkout.
+    let state = fx._root.path().join("ci-state");
+    let (host_bin, local_bin) = (
+        fx._root.path().join("ci-host-bin"),
+        fx._root.path().join("ci-local-bin"),
+    );
+    std::fs::create_dir_all(&state).unwrap();
+    for (bin, log) in [(&host_bin, "host-calls"), (&local_bin, "local-calls")] {
+        std::fs::create_dir_all(bin).unwrap();
+        let script = format!(
+            "#!/bin/sh\nstate='{state}'\nprintf '%s\\n' \"$*\" >> \"$state/{log}\"\n\
+             [ \"${{GH_TOKEN:-}}\" = '{HOST_TOKEN}' ] || exit 4\n\
+             case \"$1 ${{2:-}}\" in\n  \"auth status\") exit 0 ;;\n  \"run list\") ;;\n  \
+             *) exit 2 ;;\nesac\n\
+             case \"$*\" in\n  \
+             *'--repo github.com/target/repo'*'--limit'*) ;;\n  \
+             *) cat \"$state/own.json\"; exit 0 ;;\nesac\n\
+             case \"$*\" in\n  *'--workflow 7'*) cat \"$state/history.json\" ;;\n  \
+             *) cat \"$state/listing.json\" ;;\nesac\n",
+            state = state.display(),
+        );
+        let gh = bin.join("gh");
+        std::fs::write(&gh, script).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let write = |name: &str, runs: Vec<Value>| {
+        std::fs::write(state.join(name), Value::Array(runs).to_string()).unwrap();
+    };
+    write(
+        "own.json",
+        vec![ci_run("home/repo", 900, 9, &head, "failure")],
+    );
+    // A full branch page leaves workflow 7, pending on the head, without its
+    // latest completed run: only its history read holds the failure.
+    let mut listing = vec![ci_run("target/repo", 200, 7, &head, "")];
+    listing.extend((1..100).map(|id| ci_run("target/repo", 200 + id, 8, &head, "success")));
+    write(
+        "history.json",
+        vec![ci_run("target/repo", 100, 7, &"b".repeat(40), "failure")],
+    );
+    let policy = ActivityToolDenyPolicy {
+        activity: "resident_cycle".into(),
+        disallow_list: fx.shipped_cycle_policy(&run).disallow_list.unwrap(),
+    };
+    let broker = host_broker(
+        &fx,
+        &mandate,
+        &run,
+        &path_with(&host_bin),
+        Some(HOST_TOKEN),
+        Some(policy),
+    );
+    let local_path = path_with(&local_bin);
+    let read = || {
+        cycle_attention_with_input(
+            &fx,
+            &run,
+            &broker,
+            &local_path,
+            json!({"kind": "ci_red", "workspace": other_id}),
+        )
+    };
+    let unavailable = |response: &Value, reason: &str| {
+        assert_eq!(response["items"], json!([]), "{response}");
+        let degraded = response["degraded"].as_array().unwrap();
+        assert_eq!(degraded.len(), 1, "{response}");
+        assert_eq!(degraded[0]["kind"], "ci_red", "{response}");
+        assert_eq!(degraded[0]["code"], "source_unavailable", "{response}");
+        assert!(
+            degraded[0]["message"].as_str().unwrap().contains(reason),
+            "{response}"
+        );
+    };
+    let host_calls = state.join("host-calls");
+
+    // No github.com repository to name: nothing is asked of the broker.
+    unavailable(&read(), "Cannot identify");
+    assert!(read_calls(&host_calls).is_empty());
+    git_in(
+        &other_repo,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "git@github.com:target/repo.git",
+        ],
+    );
+
+    // An answer holding another repository's runs is refused.
+    write(
+        "listing.json",
+        vec![ci_run("home/repo", 900, 9, &head, "failure")],
+    );
+    unavailable(&read(), "repository mismatch");
+    std::fs::write(&host_calls, "").unwrap();
+
+    write("listing.json", listing);
+    let response = read();
+    assert_eq!(response["degraded"], json!([]), "{response}");
+    let items = response["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{response}");
+    assert_eq!(items[0]["kind"], "ci_red", "{response}");
+    assert_eq!(items[0]["refs"]["run_id"], "100", "{response}");
+    let calls = read_calls(&host_calls);
+    let lists = calls
+        .lines()
+        .filter(|call| call.starts_with("run list"))
+        .collect::<Vec<_>>();
+    assert_eq!(lists.len(), 2, "{calls}");
+    assert!(
+        lists
+            .iter()
+            .all(|call| call.contains("--repo github.com/target/repo")),
+        "{calls}"
+    );
+    assert!(lists[1].contains("--workflow 7"), "{calls}");
+    assert!(read_calls(&state.join("local-calls")).is_empty());
     drop(broker);
     resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
 }

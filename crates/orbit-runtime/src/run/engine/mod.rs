@@ -14,7 +14,7 @@ pub use crew::{
 };
 pub use first_edit::{FirstImplementEdit, FirstImplementEdits};
 pub use invocation::{
-    AgentEffortUsageAccumulator, OrchestratorInvocationMetrics,
+    ActivityMetrics, AgentEffortUsageAccumulator, OrchestratorInvocationMetrics,
     OrchestratorInvocationMetricsBucket, OrchestratorMetricsBucketKind, agent_effort_usage,
     finish_agent_effort_usage, record_agent_effort_usage,
 };

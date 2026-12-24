@@ -64,7 +64,7 @@ The top-level `hosts:` key was removed. Delete it from the definition; files tha
 
 | Field | Default | Meaning |
 |---|---|---|
-| `trigger.missed_run` | `skip` | For cron slots missed while the machine was down. `skip` records each missed slot and dispatches nothing. `catch_up_once` fires one make-up run. |
+| `trigger.missed_run` | `skip` | For cron slots missed while the machine was down. `skip` records each missed slot with why it was missed (routine off, workspace not loaded, no scheduler pass in time, or not known) and dispatches nothing. `catch_up_once` fires one make-up run. |
 | `trigger.when`, `trigger.guard_miss` | None | See [Guard a schedule with `when`](/reference/scheduling-yaml/#guard-a-schedule-with-when). |
 
 ### State triggers

@@ -8,6 +8,7 @@ use super::*;
 
 crate::scenario_table!(
     close_refusal,
+    settling_a_stopped_handoff_with_an_older_base_ci_report_answers_scope_missing,
     closing_a_merged_handoff_owing_a_criterion_names_the_hold_and_its_missing_proof,
     closing_a_merged_handoff_with_nothing_owed_names_the_settlement_that_completes_it,
     closing_a_merged_handoff_owing_a_measurement_names_it_and_a_route_that_records_it,
@@ -18,7 +19,7 @@ crate::scenario_table!(
 );
 
 /// The workspace base is the handoff's landing branch, as a follower's is.
-const LANDS_ON_BASE: &str =
+pub(super) const LANDS_ON_BASE: &str =
     "[workflow]\nbase_branch = \"release-landing\"\ndistributed_completion = \"done\"\n";
 
 /// Phrases that send the operator to stop work.
@@ -98,6 +99,7 @@ fn stopped_owing_a_criterion(number: u64) -> (Fixture, Handoff) {
             "status": "partial",
             "reason": "the Linux run of the named test was not observed",
             "owed_to": "base_ci",
+            "base_ci": {"scope": "all"},
         }]))
         .unwrap(),
     );
@@ -114,7 +116,7 @@ fn merge_outside(fx: &Fixture, handoff: &Handoff, authority: Authority, number: 
 
 /// [`merge_outside`], with a commit nobody accepted on top of the candidate
 /// when `extra_commit` is set.
-fn merge_outside_at(
+pub(super) fn merge_outside_at(
     fx: &Fixture,
     handoff: &Handoff,
     authority: Authority,
@@ -122,7 +124,7 @@ fn merge_outside_at(
     extra_commit: bool,
 ) {
     fx.merge(number, &handoff.task, "alice", LANDING);
-    if authority != Authority::Stopped {
+    if !authority.stopped() {
         return;
     }
     let mut head = accepted_task_handoff(fx.runtime.stored(), &handoff.claim_id)
@@ -154,6 +156,51 @@ fn merge_outside_at(
     update_ref(&remote, &format!("refs/pull/{number}/head"), &head);
     let mut forge = fx.forge.0.lock().unwrap();
     (forge.recent[0].head_sha, forge.recent[0].merge_commit) = (head, merge);
+}
+
+/// The base CI of a stopped handoff's merge is shown only once the merged head
+/// is verified as the accepted work.
+fn settling_a_stopped_handoff_with_an_older_base_ci_report_answers_scope_missing() {
+    for (number, extra_commit) in [(4980, false), (4981, true)] {
+        let case = format!("extra commit: {extra_commit}");
+        let fx = Fixture::with_config(LANDS_ON_BASE);
+        *fx.report_before_claim.borrow_mut() = Some(
+            json!({"run_id": "jrun-earlier", "criteria": [{
+                "criterion": 1, "status": "partial", "reason": "the Linux run",
+                "owed_to": "base_ci",
+            }]})
+            .to_string(),
+        );
+        *fx.handoff_unmet_criteria.borrow_mut() = None;
+        let handoff = fx.handed_off(number, Authority::Stopped);
+        merge_outside_at(&fx, &handoff, Authority::Stopped, number, extra_commit);
+        fx.forge.0.lock().unwrap().base_ci =
+            vec![super::owed_evidence::base_ci_run("macOS", 52, "failure")];
+
+        let error = fx.settle_err(&handoff.task, &case);
+        let reads = fx.forge.0.lock().unwrap().base_ci_reads.len();
+        if extra_commit {
+            assert!(error.contains("unverified_merged_head"), "{case}: {error}");
+            has_none(&error, &["scope_missing", "recover-claim"], &case);
+            assert_eq!(reads, 0, "{case}");
+        } else {
+            let recover = format!(
+                "orbit task recover-claim {} --phase handed_off --status done",
+                handoff.claim_id
+            );
+            has_all(
+                &error,
+                &[
+                    "scope_missing",
+                    "macOS failure (run 52 attempt 1, push)",
+                    &recover,
+                ],
+                &case,
+            );
+            assert_eq!(reads, 1, "{case}");
+        }
+        review_handed_off(&fx, &handoff, &case);
+    }
 }
 
 fn closing_a_merged_handoff_owing_a_criterion_names_the_hold_and_its_missing_proof() {
@@ -401,7 +448,7 @@ fn closing_a_merged_handoff_offers_its_route_only_once_the_measurement_is_met() 
     }
 }
 
-fn owed_measurement() -> OwedCriterion {
+pub(super) fn owed_measurement() -> OwedCriterion {
     OwedCriterion {
         criterion: 1,
         host: "hm_owner".into(),

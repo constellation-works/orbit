@@ -3,50 +3,20 @@ Grant one script at its current manifest and entry digests
 Usage: orbit script grant [OPTIONS] <NAME>
 
 Arguments:
-  <NAME>
-          Script name
+  <NAME>  Script name
 
 Options:
-      --network <NETWORK>
-          Network the grant allows (default: what the manifest requests)
-
-      --read-root <READ_ROOTS>
-          Extra absolute read root to grant (repeatable)
-
-      --write-root <WRITE_ROOTS>
-          Extra absolute write root to grant (repeatable)
-
-      --env-pass <ENV_PASS>
-          Extra environment variable name to pass (repeatable)
-
-      --follower
-          Grant for a pull follower host instead of the workspace owner
-
-      --output-max-files <COUNT>
-          Most output files one step may keep, up to 64 (default 8)
-          
-          Each grant states it again; a re-grant without it returns to the default.
-
-      --output-max-file-bytes <BYTES>
-          Largest output file one step may keep, in bytes (up to 64 MiB; default 1 MiB)
-          
-          The maximum is 67108864 bytes and the default 1048576. A step's whole output set is also bounded by files times bytes and never exceeds 256 MiB.
-
-      --memory-max <SIZE>
-          Memory ceiling of the script's own systemd scope, in bytes or K/M/G/T
-          
-          Default: this host's `machine.worker_memory_max`. Never above the host's value; a re-grant without it returns to the default.
-
-      --tasks-max <COUNT>
-          Process and thread ceiling of the script's own scope (default: `machine.worker_tasks_max`). Never above the host's value
-
-      --cpu-quota <PERCENT>
-          CPU ceiling of the script's own scope, as a percentage of one core
-          
-          `200` = two cores; default: `machine.worker_cpu_quota`. Never above the host's value when that is set. Enforced only where systemd delegates the cpu controller.
-
-  -h, --help
-          Print help (see a summary with '-h')
+      --network <NETWORK>         Network the grant allows (default: what the manifest requests)
+      --read-root <READ_ROOTS>    Extra absolute read root to grant (repeatable)
+      --write-root <WRITE_ROOTS>  Extra absolute write root to grant (repeatable)
+      --env-pass <ENV_PASS>       Extra environment variable name to pass (repeatable)
+      --follower                  Grant for a pull follower host instead of the workspace owner
+      --output-max-files <COUNT>  Most output files one step may keep, up to 64 (default 8)
+      --output-max-file-bytes <BYTES>  Largest output file, in bytes (max 64 MiB, default 1 MiB)
+      --memory-max <SIZE>  Memory ceiling (default: `machine.worker_memory_max`); bytes or K/M/G/T
+      --tasks-max <COUNT>         Process and thread ceiling (default: `machine.worker_tasks_max`)
+      --cpu-quota <PERCENT>       CPU ceiling, % of one core (default: `machine.worker_cpu_quota`)
+  -h, --help                      Print help
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

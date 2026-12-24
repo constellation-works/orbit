@@ -34,7 +34,7 @@ pub struct RunProfilesArgs {
     /// Compare recorded admission forecasts with the host's measured load
     #[arg(long)]
     pub accuracy: bool,
-    /// Include forecasts at or after this RFC3339 timestamp; without --last, every one of them (accuracy only)
+    /// Accuracy only: forecasts at or after this RFC 3339 time
     #[arg(long, requires = "accuracy", value_name = "TIMESTAMP")]
     pub since: Option<DateTime<Utc>>,
     /// Include only the newest N matching forecasts, whatever their age (accuracy only)
@@ -43,8 +43,8 @@ pub struct RunProfilesArgs {
     /// Select an exact drain run id (accuracy only)
     #[arg(long, requires = "accuracy", value_name = "RUN")]
     pub drain: Option<String>,
-    /// Select the recorded admission mode: shadow or enforce (accuracy only)
-    #[arg(long, requires = "accuracy", value_parser = ["shadow", "enforce"], hide_possible_values = true)]
+    /// Select the recorded admission mode (accuracy only)
+    #[arg(long, requires = "accuracy", value_parser = ["shadow", "enforce"])]
     pub mode: Option<String>,
     /// Print every per-offset accuracy column instead of the summary (accuracy only)
     #[arg(long, requires = "accuracy")]

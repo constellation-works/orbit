@@ -56,11 +56,10 @@ impl ToolRunShape {
 pub struct ToolRunArgs {
     /// Tool name
     pub name: String,
-    /// JSON input for the tool (use --input-file to avoid shell escaping issues with rich content)
+    /// JSON input for the tool; prefer --input-file for rich content
     #[arg(long)]
     pub input: Option<String>,
-    /// Path to a JSON file to use as input (bypasses shell escaping; preferred for markdown or
-    /// multi-line content)
+    /// JSON file to use as input; best for markdown or multi-line text
     #[arg(long, conflicts_with = "input")]
     pub input_file: Option<String>,
     /// Deprecated explicit agent family for provenance attribution (prefer --model)
@@ -73,23 +72,12 @@ pub struct ToolRunArgs {
     #[arg(long)]
     pub dry_run: bool,
     /// Comma-separated top-level fields to keep from object output
-    ///
-    /// Select fields from tool output. See the installed Orbit skill reference
-    /// `cli-flag-details.md` for details.
     #[arg(long, value_delimiter = ',', conflicts_with = "full")]
     pub fields: Vec<String>,
     /// Return the tool's full unfiltered JSON output
-    ///
-    /// This still expands compact list and artifact.put output. Task writes still omit
-    /// `comments` and `history`; request them with `--input '{"fields":["comments","history"]}'`.
     #[arg(long)]
     pub full: bool,
     /// Host that the workspace selector names, by host name or `machine_id`
-    ///
-    /// The selector is the input's `workspace` field, or the global `--workspace`
-    /// when the input has none. Use a registered host name or `machine_id` (see
-    /// `orbit host list`). Orbit reads that host's live workspace list and
-    /// delivers the call to the selector it lists.
     #[arg(long, value_name = "HOST")]
     pub host: Option<String>,
     #[arg(skip)]
@@ -225,7 +213,11 @@ impl ToolRunArgs {
                 &self.name,
             )?
         };
-        if let Some(warning) = workspace_binding.forward_warning.as_deref() {
+        // The entry already raised the warning of the selector that opened
+        // this runtime, and holds it in a machine mode until success.
+        if let Some(warning) = workspace_binding.forward_warning.as_deref()
+            && orbit_core::app::workspace::workspace_forward_warning(core) != Some(warning)
+        {
             eprintln!("warning: {warning}");
         }
         let (core, binding) = match workspace_binding.core.as_ref() {

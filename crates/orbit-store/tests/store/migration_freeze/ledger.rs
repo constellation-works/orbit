@@ -905,6 +905,14 @@ fn legacy_db_adopts_versioned_ledger() {
                 "migration.v0121".to_string(),
                 "run_memory_pressure".to_string()
             ),
+            (
+                "migration.v0122".to_string(),
+                "plugin_load_refusals".to_string()
+            ),
+            (
+                "migration.v0123".to_string(),
+                "routine_pass_spans".to_string()
+            ),
         ]
     );
 }

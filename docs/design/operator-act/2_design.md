@@ -2,7 +2,7 @@
 title: Operator Acts — Design
 owner: claude
 created_date: 2026-12-10
-updated_date: 2026-12-20
+updated_date: 2026-12-23
 last_validated: 2026-12-13
 status: Accepted
 feature: operator-act
@@ -499,7 +499,7 @@ shows the commit.
 ### 6.1 The act council and the resident act route
 
 Resident consensus (standing-resident peer review, leases, disputes and elections) was removed
-at Orbit 1.0.0 ([ORB-38938], [ORB-38939], [ORB-38940]). The act council is Orbit's sole council
+in v0.62.0 ([ORB-38938], [ORB-38939], [ORB-38940]). The act council is Orbit's sole council
 approval mechanism:
 
 - **Voters:** one run on each crew listed in `acts.council`, chosen for difference and hidden
@@ -837,7 +837,9 @@ capability with a caller that names the request and the table revision and an au
 own kind, `act.council_call`, written first; a call that cannot be audited is not made. The
 call's writer and the holder's are `act:council`. A council-approved `free_form` line runs
 through `decision_act_pipeline` under the script profile with `[acts.council_ceiling]` as its
-whole capability set, the workspace's `.orbit/` and the global root masked, or unconfined with
+whole capability set, the workspace's `.orbit/` and the global root masked, its timeout and
+scratch also capped by the host's `machine.script_*` ceilings
+([script-steps configuration](../script-steps/2_design.md#configuration)), or unconfined with
 `council_runs = "host"`. Under `shadow` the ballots are recorded and nothing else changes.
 `orbit decision council-report`, an operator command, compares the council with the operator
 on every request both judged: by request, by act kind, and by ballot split on `same_family`.

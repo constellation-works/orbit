@@ -6,12 +6,12 @@ use std::path::Path;
 use std::time::Instant;
 
 use super::{AttentionCandidates, AttentionSourceContext, ProviderRead, Subject, item};
+use crate::app::attention::behind_broker;
 use crate::app::run::ReviewDeliverySource;
 use crate::app::run::StalledReviewDelivery;
 use crate::app::run::stalled_review_deliveries;
 use crate::app::task;
 use crate::app::tool_call::ToolInvocationPort;
-use crate::runtime::Base;
 use crate::runtime::task_pr_forge::{
     ReviewDelivery, fresh_review_delivery, store_review_delivery_answer,
 };
@@ -93,13 +93,6 @@ pub(super) fn read_stalled_reviews(
         .insert(KIND.as_str().into(), started.elapsed().as_micros());
 }
 
-/// Whether this caller reaches host-credentialed reads through a plugin
-/// broker: a sandboxed agent, which holds no forge credentials of its own.
-/// Tool dispatch forwards such a caller's `github.*` reads by the same test.
-fn behind_broker(runtime: &Base) -> bool {
-    cfg!(unix) && runtime.env().orbit_plugin_broker().is_some()
-}
-
 /// One pull request's observation, read through `github.pr.delivery` under the
 /// caller's own session, so its host broker runs `gh` with the host's
 /// credentials and none reach this process. The answer fills the shared
@@ -133,13 +126,9 @@ fn read_through_broker(
     let input = json!({"number": number.to_string(), "deadline_ms": deadline_ms,
         "repo": repository, "hostname": "github.com"});
     let read_started = Instant::now();
-    let answer = tools.run_tool_command_with_session(
-        PULL_REQUEST_DELIVERY_TOOL,
-        input,
-        None,
-        None,
-        session.clone(),
-    )?;
+    // `repo` may be another covered workspace's, which this process opened.
+    let answer =
+        tools.run_named_repository_read(PULL_REQUEST_DELIVERY_TOOL, input, session.clone())?;
     if !answer["repository"]
         .as_str()
         .is_some_and(|actual| actual.eq_ignore_ascii_case(&repository))

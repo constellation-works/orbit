@@ -274,6 +274,7 @@ pub(super) struct LegacyCohort {
 }
 
 impl LegacyCohort {
+    // compat-until: 2026-11-25 (72d532c51f, ORB-18691)
     pub(super) fn settle(&self, forecast_at: DateTime<Utc>) -> (bool, bool, bool, Option<Value>) {
         let settled = self.pending == 0 && self.done + self.abandoned > 0;
         let scored = settled && self.excluded.total() == 0;

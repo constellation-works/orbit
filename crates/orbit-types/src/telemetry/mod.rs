@@ -2,6 +2,7 @@
 
 mod audit_actor;
 mod audit_event;
+mod coverage;
 pub mod incident;
 mod invocation;
 mod pricing;
@@ -15,6 +16,7 @@ pub use audit_event::{
     AuditEvent, AuditEventStatus, AuditOwnerFinding, AuditOwnerResolution, AuditStats,
     audit_event_base_json,
 };
+pub use coverage::FigureCoverage;
 pub use invocation::{
     AgentEffortUsage, AgentExecutionIdentity, InvocationTrace, LONG_PROMPT_CAPTURE_FLOOR_TOKENS,
     TokenUsage, ToolCallTrace,

@@ -13,7 +13,10 @@ use orbit_common::security::redaction::{
     redact_all_json_with_keys, redact_home_dir, redact_secret_values_text,
     redact_secret_values_with_redactor, redact_sensitive_env_text, register_process_secret,
 };
-use orbit_common::security::release::{TrustedReleaseKey, verify_checksum_signature};
+use orbit_common::security::release::{
+    TrustedReleaseKey, checksum_for_asset, sha256_hex, verify_checksum_signature,
+    verify_release_version,
+};
 use orbit_common::test_env::{age_process_secrets, process_secret_count, scoped};
 use orbit_types::identity::CrewEnvVar;
 use serde_json::{Value, json};
@@ -1454,5 +1457,49 @@ fn process_secret_registry_child() {
         Ok("bounded_capacity") => assert_registered_secrets_are_bounded(),
         Ok(case) => panic!("unknown process-secret registry child case `{case}`"),
         Err(error) => panic!("missing process-secret registry child case: {error}"),
+    }
+}
+
+#[test]
+fn a_release_manifest_must_name_the_requested_version_once() {
+    let digest = "a".repeat(64);
+    let archive = format!("{digest}  ./dist/orbit-x.tar.gz\n");
+    let names = |version: &str| {
+        format!(
+            "{}  orbit-version.txt\n",
+            sha256_hex(format!("{version}\n").as_bytes())
+        )
+    };
+
+    let manifest = format!("{archive}{}", names("0.63.0"));
+    verify_release_version(&manifest, "0.63.0").unwrap();
+    assert_eq!(
+        checksum_for_asset(&manifest, "orbit-x.tar.gz").unwrap(),
+        digest
+    );
+
+    for (manifest, reason) in [
+        (archive.clone(), "does not list orbit-version.txt"),
+        (
+            format!("{archive}{}", names("0.62.0")),
+            "belongs to another release",
+        ),
+        (
+            format!("{archive}{}{}", names("0.63.0"), names("0.62.0")),
+            "lists `orbit-version.txt` more than once",
+        ),
+    ] {
+        let error = verify_release_version(&manifest, "0.63.0").unwrap_err();
+        assert!(error.to_string().contains(reason), "{error}");
+    }
+
+    // Any repeated name refuses the list, also when another asset is wanted
+    // and when only one of the two entries carries a directory or a `*`.
+    for again in ["orbit-x.tar.gz", "*orbit-x.tar.gz"] {
+        let repeated = format!("{archive}{}  {again}\n", "b".repeat(64));
+        for asset in ["orbit-x.tar.gz", "orbit-other"] {
+            let error = checksum_for_asset(&repeated, asset).unwrap_err();
+            assert!(error.to_string().contains("more than once"), "{error}");
+        }
     }
 }

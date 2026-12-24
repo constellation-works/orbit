@@ -6,17 +6,21 @@ Tasks:
   add               Create a new task
   update            Update task fields; `--approve` takes the next approval step
   repilot           Explicitly request one new pilot assessment
+  artifact          Manage task artifact files
   archive           Archive a task
+
+Inspect:
   list              List tasks with optional filters
   eligible          List backlog/proposed tasks that collide with no in-flight work
   show              Show one task in detail, by ID, across registered workspaces
-  artifact          Manage task artifact files
 
 Health:
   lint              Lint tasks for context-file and acceptance-criteria problems
   locks             Inspect, reserve, and release the file locks that gate dispatch
   review-reset      Reset one review lineage budget with an audited reason
   reconcile-review  Validate and review a recovered delivery's changed merged head
+
+Recovery:
   retry-handoff     Retry a stopped authorized handoff through normal owner landing
   recover-claim     Recover a live claim to a lifecycle-valid status with an audited reason
   revoke-handoff    Revoke a handoff's completion authority with an audited reason
@@ -31,8 +35,7 @@ Bundles:
   reindex           Rebuild the registry index from on-disk task bundles
 
 Options:
-  -h, --help
-          Print help (see a summary with '-h')
+  -h, --help  Print help
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

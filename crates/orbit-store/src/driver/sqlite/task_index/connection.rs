@@ -111,21 +111,13 @@ impl TaskIndexDb {
         })
     }
 
-    /// Whether this registry was opened for observation only. Answered from
-    /// how it was opened, without the writer mutex: every freshness scan
-    /// asks, and asking the writer connection queued a task read behind
-    /// whichever write held it.
-    pub(crate) fn is_read_only(&self) -> Result<bool, OrbitError> {
-        Ok(self.readers.is_none())
-    }
-
     /// Open an existing registry without creating files, applying schema, or
     /// taking a writer connection. Used by a differing-generation read-only join.
     /// An absent registry over retained partitions is refused as lost, naming its
     /// recovery; see [`refuse_lost_registry`].
     pub(crate) fn open_read_only(path: &Path) -> Result<Self, OrbitError> {
+        Self::refuse_lost(path)?;
         let workspaces_dir = workspaces_dir_of(path);
-        refuse_lost_registry(path, &workspaces_dir)?;
         let conn =
             orbit_common::storage::sqlite::open_existing_store_read_only(path, "task registry")?
                 .connection;
@@ -137,6 +129,20 @@ impl TaskIndexDb {
             workspaces_dir,
             ledger_version,
         })
+    }
+
+    /// Refuse an absent registry over retained partitions as lost; see
+    /// [`refuse_lost_registry`].
+    pub(crate) fn refuse_lost(path: &Path) -> Result<(), OrbitError> {
+        refuse_lost_registry(path, &workspaces_dir_of(path))
+    }
+
+    /// Whether this registry was opened for observation only. Answered from
+    /// how it was opened, without the writer mutex: every freshness scan
+    /// asks, and asking the writer connection queued a task read behind
+    /// whichever write held it.
+    pub(crate) fn is_read_only(&self) -> Result<bool, OrbitError> {
+        Ok(self.readers.is_none())
     }
 
     /// The pool behind [`Self::read`]; `None` when reads share the writer

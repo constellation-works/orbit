@@ -5,7 +5,7 @@
 //! unless forced, and gaining a no-diff tag continues to clear prior pilot
 //! holds and warnings.
 
-use orbit_common::{DecisionRefusalCode, TaskPilotRefusalCode};
+use orbit_common::{DecisionRefusalCode, NotFoundKind, OrbitError, TaskPilotRefusalCode};
 use orbit_core::app::run::{TaskPilotRefusal, TaskPilotSubmitError};
 use orbit_core::app::task;
 use orbit_core::app::task::TaskUpdateParams;
@@ -16,6 +16,8 @@ use orbit_types::task::{
     DecisionRequestState, NO_DIFF_WORK_CLASS, ReadinessStage, TaskComplexity, TaskPilotState,
     decision_option_answers, readiness_gaps, work_class,
 };
+use orbit_types::telemetry::AuditEventStatus;
+use orbit_types::telemetry::incident::{FailureClass, classify_failure};
 use orbit_types::workflow::{JobRunTrigger, JobRunTriggerKind};
 
 use super::admission::{assert_admission, assess_disposition, hu, task_at_status, to_backlog};
@@ -188,10 +190,10 @@ fn apply_verified_no_diff_result(workspace: &Workspace, prepared: &Value, task: 
 /// `force_no_diff`, records the answer, completes selection/assessment, and
 /// handles replay and genuine submission failures cleanly.
 fn blocked_no_diff_decision_repilot_submits_once_and_handles_replay_and_failure() {
-    orbit_core::test_support::install_substitute_pipeline_worker(["sh", "-c", "exec sleep 30"]);
     for no_diff_tag in NO_DIFF_TAGS {
-        let workspace = Workspace::new();
+        let mut workspace = Workspace::new();
         workspace.install_pilot_job();
+        workspace.own_substitute_workers();
         let created = task::add_task(
             &workspace.runtime,
             TaskAddParams {
@@ -281,11 +283,15 @@ fn blocked_no_diff_decision_repilot_submits_once_and_handles_replay_and_failure(
         Some("cli".into()),
     )
     .unwrap_err();
-    assert_eq!(
-        err.wire_code(),
-        orbit_common::OrbitError::decision_refused(DecisionRefusalCode::AnswerNotApplicable, "")
-            .wire_code(),
-        "{err}"
+    assert!(
+        matches!(
+            err,
+            OrbitError::NotFound {
+                kind: NotFoundKind::Job,
+                ..
+            }
+        ),
+        "expected missing pilot job to propagate as NotFound(Job), got: {err:?}"
     );
     assert_eq!(
         task::get_task(missing_ws.runtime.stored(), &missing_task.id)
@@ -367,12 +373,11 @@ fn blocked_no_diff_decision_repilot_submits_once_and_handles_replay_and_failure(
 /// excludes `no-diff-expected`, its alias `no-diff-needed`, and `no-pilot` at
 /// observation, admission and downstream preparation unless forced.
 fn task_pilot_routine_skips_tagged_tasks_and_downstream_preparation() {
-    orbit_core::test_support::install_substitute_pipeline_worker(["sh", "-c", "exec sleep 30"]);
-
     for omit_eligibility in [false, true] {
         for exempt in ["none", "no-diff-expected", "no-diff-needed", "no-pilot"] {
-            let workspace = Workspace::new();
+            let mut workspace = Workspace::new();
             workspace.install_pilot_job();
+            workspace.own_substitute_workers();
             let routine = if omit_eligibility {
                 workspace.seed_task_pilot_routine_without_eligibility()
             } else {
@@ -502,8 +507,9 @@ fn task_pilot_routine_skips_tagged_tasks_and_downstream_preparation() {
         // tagged `no-diff-expected` / `no-diff-needed` / `no-pilot` is retired
         // at admission even when `eligibility` is omitted.
         for exempt in ROUTINE_SKIP_TAGS {
-            let workspace = Workspace::new();
+            let mut workspace = Workspace::new();
             workspace.install_pilot_job();
+            workspace.own_substitute_workers();
             let routine = if omit_eligibility {
                 workspace.seed_task_pilot_routine_without_eligibility()
             } else {
@@ -789,7 +795,6 @@ fn unrelated_routine_respects_only_its_own_no_diff_filters() {
 /// child and direct unforced preparation) all submit and select `no-diff-expected`
 /// and `no-diff-needed` without `--force`.
 fn non_routine_triggers_pilot_no_diff_tasks_through_actual_selection() {
-    orbit_core::test_support::install_substitute_pipeline_worker(["sh", "-c", "exec sleep 30"]);
     let triggers = [
         ("cli", JobRunTrigger::cli()),
         ("dashboard", JobRunTrigger::dashboard()),
@@ -798,8 +803,9 @@ fn non_routine_triggers_pilot_no_diff_tasks_through_actual_selection() {
     ];
     for no_diff_tag in NO_DIFF_TAGS {
         for (label, trigger) in &triggers {
-            let workspace = Workspace::new();
+            let mut workspace = Workspace::new();
             workspace.install_pilot_job();
+            workspace.own_substitute_workers();
             let task = task::add_task(
                 &workspace.runtime,
                 TaskAddParams {
@@ -860,8 +866,9 @@ fn non_routine_triggers_pilot_no_diff_tasks_through_actual_selection() {
         }
 
         // Edit path: `orbit.task.update` with `repilot: true` on a no-diff task.
-        let edit_ws = Workspace::new();
+        let mut edit_ws = Workspace::new();
         edit_ws.install_pilot_job();
+        edit_ws.own_substitute_workers();
         let edit_task = edit_ws.task("edit repilot no-diff");
         tag(&edit_ws, &edit_task, no_diff_tag);
         {
@@ -908,8 +915,9 @@ fn non_routine_triggers_pilot_no_diff_tasks_through_actual_selection() {
 
         // Decision re_pilot via dashboard maps to JobRunTriggerKind::Dashboard
         // and succeeds for `no-diff-expected` / `no-diff-needed` too.
-        let dash_ws = Workspace::new();
+        let mut dash_ws = Workspace::new();
         dash_ws.install_pilot_job();
+        dash_ws.own_substitute_workers();
         let dash_task = task::add_task(
             &dash_ws.runtime,
             TaskAddParams {
@@ -968,8 +976,9 @@ fn non_routine_triggers_pilot_no_diff_tasks_through_actual_selection() {
         );
 
         // MCP `orbit.task.repilot` submits without force.
-        let mcp_ws = Workspace::new();
+        let mut mcp_ws = Workspace::new();
         mcp_ws.install_pilot_job();
+        mcp_ws.own_substitute_workers();
         let mcp_task = mcp_ws.task("mcp repilot no-diff");
         tag(&mcp_ws, &mcp_task, no_diff_tag);
         let mcp_res = {
@@ -1002,14 +1011,14 @@ fn non_routine_triggers_pilot_no_diff_tasks_through_actual_selection() {
 /// active pilot and delivery protections stay intact; `no-diff-expected` keeps
 /// its hold-clearing and delivery semantics.
 fn independent_protections_and_mixed_tags_hold() {
-    orbit_core::test_support::install_substitute_pipeline_worker(["sh", "-c", "exec sleep 30"]);
     for blocked_tags in [
         vec!["no-pilot"],
         vec!["no-diff-expected", "no-pilot"],
         vec!["no-diff-needed", "no-pilot"],
     ] {
-        let workspace = Workspace::new();
+        let mut workspace = Workspace::new();
         workspace.install_pilot_job();
+        workspace.own_substitute_workers();
         let task = workspace.task("no-pilot still blocks");
         set_tags(&workspace, &task, &blocked_tags);
 
@@ -1056,14 +1065,15 @@ fn independent_protections_and_mixed_tags_hold() {
 
     // Human crew, unsupported status, live pilot run, live delivery run and
     // replica owner still refuse `no-diff-expected`.
-    let workspace = Workspace::new();
+    let mut workspace = Workspace::new();
     workspace.install_pilot_job();
-    let workspace_human = Workspace::with_config(
+    let mut workspace_human = Workspace::with_config(
         "[crews.fixture]\nmodel = \"fixture-model\"\nprovider = \"codex\"\nbackend = \"cli\"\n\
          [crews.dk]\nkind = \"human\"\ndescription = \"Operator work\"\n\
          [workflow]\ndefault_crew = \"fixture\"\n",
     );
     workspace_human.install_pilot_job();
+    workspace_human.own_substitute_workers();
     let human_task = task::add_task(
         &workspace_human.runtime,
         TaskAddParams {
@@ -1098,6 +1108,7 @@ fn independent_protections_and_mixed_tags_hold() {
     );
 
     // Unsupported status (`in_progress`) refuses `no-diff-expected`.
+    workspace.own_substitute_workers();
     let in_progress_task = workspace.task("in-progress no-diff");
     tag(&workspace, &in_progress_task, "no-diff-expected");
     task::update_task_as_human(
@@ -1264,9 +1275,139 @@ fn gaining_a_no_diff_tag_clears_the_pilot_hold_and_warning() {
     assert!(warnings(&workspace).is_empty());
 }
 
+/// Decision re-pilot preflight wraps `TaskPilotSubmitError::Refused` as
+/// `DecisionRefusalCode::AnswerNotApplicable` (classified `Expected`), while
+/// propagating `TaskPilotSubmitError::Runtime` errors unchanged (so a store
+/// fault stays `OrbitError::Store` and classifies as `Unexpected`).
+fn decision_repilot_preflight_keeps_refusals_expected_and_propagates_runtime_errors() {
+    // 1. Precondition refusal (`no-pilot`) still returns AnswerNotApplicable and
+    //    classifies as Expected.
+    let mut refused_ws = Workspace::new();
+    refused_ws.install_pilot_job();
+    refused_ws.own_substitute_workers();
+    let refused_task = task::add_task(
+        &refused_ws.runtime,
+        TaskAddParams {
+            title: "blocked no-pilot decision".into(),
+            description: "Task opted out of piloting.".into(),
+            tags: vec!["no-pilot".into()],
+            status: Some(TaskStatus::Backlog),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let refused_req = raise_blocked_repilot_request(&refused_ws, &refused_task.id);
+    let refused_err = task::answer_decision_request_as_human(
+        &human_actor(&refused_ws),
+        &refused_req.id,
+        "1",
+        None,
+        "human:operator".into(),
+        Some("cli".into()),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(
+            refused_err,
+            OrbitError::DecisionRefused {
+                code: DecisionRefusalCode::AnswerNotApplicable,
+                ..
+            }
+        ),
+        "expected AnswerNotApplicable for no-pilot refusal, got: {refused_err:?}"
+    );
+    assert_eq!(
+        classify_failure(
+            "orbit.task.block_triage",
+            AuditEventStatus::Failure,
+            Some(&refused_err.to_string()),
+        ),
+        FailureClass::Expected,
+        "{refused_err}"
+    );
+    assert_eq!(
+        task::get_task(refused_ws.runtime.stored(), &refused_task.id)
+            .unwrap()
+            .status,
+        TaskStatus::Blocked
+    );
+    assert_eq!(
+        task::get_decision_request(&refused_ws.runtime, &refused_req.id)
+            .unwrap()
+            .unwrap()
+            .state,
+        DecisionRequestState::Open
+    );
+    assert!(pilot_runs(&refused_ws).is_empty());
+
+    // 2. A SQLite store fault during preflight propagates as `OrbitError::Store`
+    //    instead of `AnswerNotApplicable`, and classifies as `Unexpected`.
+    let mut fault_ws = Workspace::new();
+    fault_ws.install_pilot_job();
+    fault_ws.own_substitute_workers();
+    let fault_task = task::add_task(
+        &fault_ws.runtime,
+        TaskAddParams {
+            title: "blocked decision with store fault".into(),
+            description: "Trigger store error in decision_pilot_preflight.".into(),
+            status: Some(TaskStatus::Backlog),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let fault_req = raise_blocked_repilot_request(&fault_ws, &fault_task.id);
+    let db =
+        rusqlite::Connection::open(fault_ws.runtime.base().global_root().join("orbit.db")).unwrap();
+    db.execute_batch(
+        "PRAGMA legacy_alter_table = ON; ALTER TABLE job_runs RENAME TO job_runs_hidden;",
+    )
+    .unwrap();
+    let store_err = task::answer_decision_request_as_human(
+        &human_actor(&fault_ws),
+        &fault_req.id,
+        "1",
+        None,
+        "human:operator".into(),
+        Some("cli".into()),
+    )
+    .unwrap_err();
+    db.execute_batch(
+        "PRAGMA legacy_alter_table = ON; ALTER TABLE job_runs_hidden RENAME TO job_runs;",
+    )
+    .unwrap();
+    assert!(
+        matches!(store_err, OrbitError::Store(_)),
+        "expected OrbitError::Store to propagate unchanged, got: {store_err:?}"
+    );
+    assert_eq!(
+        classify_failure(
+            "orbit.task.block_triage",
+            AuditEventStatus::Failure,
+            Some(&store_err.to_string()),
+        ),
+        FailureClass::Unexpected,
+        "{store_err}"
+    );
+    assert_eq!(
+        task::get_task(fault_ws.runtime.stored(), &fault_task.id)
+            .unwrap()
+            .status,
+        TaskStatus::Blocked
+    );
+    assert_eq!(
+        task::get_decision_request(&fault_ws.runtime, &fault_req.id)
+            .unwrap()
+            .unwrap()
+            .state,
+        DecisionRequestState::Open
+    );
+    assert!(pilot_runs(&fault_ws).is_empty());
+}
+
 crate::scenario_table!(
     no_diff_exemption_scenarios,
     blocked_no_diff_decision_repilot_submits_once_and_handles_replay_and_failure,
+    decision_repilot_preflight_keeps_refusals_expected_and_propagates_runtime_errors,
     task_pilot_routine_skips_tagged_tasks_and_downstream_preparation,
     unrelated_routine_respects_only_its_own_no_diff_filters,
     non_routine_triggers_pilot_no_diff_tasks_through_actual_selection,

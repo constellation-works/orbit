@@ -155,6 +155,32 @@ macro_rules! assemble_config_settings {
         tier: ConfigKeyTier::Advanced,
         resolve: |raw: Option<u32>| Ok::<_, OrbitError>(raw.unwrap_or(0)),
     },
+    machine_script_timeout_max_seconds: u64 => u64 {
+        key: "machine.script_timeout_max_seconds", value_type: "integer",
+        description: "Longest timeout any script runs with on this host, whatever its grant \
+            records.",
+        section: ConfigSection::Machine, order: 80,
+        tier: ConfigKeyTier::Advanced,
+        allowed: integers(1, u32::MAX as u64, "seconds"),
+        resolve: |raw: Option<u64>| resolve_bounded_range(
+            raw,
+            ScriptGrantLimits::default().timeout_max_seconds,
+            "machine.script_timeout_max_seconds",
+        ),
+    },
+    machine_script_scratch_max_bytes: u64 => u64 {
+        key: "machine.script_scratch_max_bytes", value_type: "integer",
+        description: "Largest scratch directory any script gets on this host, whatever its grant \
+            records.",
+        section: ConfigSection::Machine, order: 81,
+        tier: ConfigKeyTier::Advanced,
+        allowed: integers_from(1, "bytes"),
+        resolve: |raw: Option<u64>| resolve_bounded_range(
+            raw,
+            ScriptGrantLimits::default().scratch_max_bytes,
+            "machine.script_scratch_max_bytes",
+        ),
+    },
     github_auth: String => String {
         key: "github.auth", value_type: "string",
         description: "GitHub authentication for this workspace: gh or app.",

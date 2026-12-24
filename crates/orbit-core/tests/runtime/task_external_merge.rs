@@ -4,6 +4,8 @@
 //! the store's guards decide.
 
 mod auto_landing;
+#[cfg(unix)]
+mod base_ci_run;
 mod close_refusal;
 mod landing_stop;
 mod manual_link;
@@ -12,6 +14,7 @@ mod owed_evidence;
 mod pinned_source;
 mod pr_supersession;
 mod settlement_refusal;
+mod stopped_evidence;
 
 use chrono::Utc;
 use orbit_common::OrbitError;
@@ -1138,6 +1141,7 @@ fn the_owner_store_settles_a_revoked_handoff_and_its_task_in_one_write_or_neithe
             merge_commit: MERGE_COMMIT.into(),
             note: format!("settled from pull request #{pr}"),
             verified_candidate_head: None,
+            observed: Vec::new(),
         };
         mutate(fx, &op, mid, mutation)
     };

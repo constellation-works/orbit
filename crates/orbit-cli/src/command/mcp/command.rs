@@ -78,7 +78,7 @@ pub enum ServeMode {
     after_help = SERVE_CONTRACT_HELP
 )]
 pub struct ServeArgs {
-    /// Run as a client to other Orbit servers instead of serving this machine
+    /// Act as a client to other Orbit servers
     #[arg(long, value_name = "MODE")]
     pub mode: Option<ServeMode>,
     /// SSH destination for `--mode remote`: a host, `user@host` or an alias
@@ -116,7 +116,7 @@ pub struct ServeArgs {
     /// Serve the operator profile with operator authority for governed operations
     #[arg(long)]
     pub operator: bool,
-    /// Bind sessions to a registered workspace: name, `ws_*` ID or checkout path
+    /// Bind sessions to a workspace: name, `ws_*` ID or checkout path
     #[arg(long, value_name = "SELECTOR", conflicts_with = "mode")]
     pub workspace: Option<String>,
     /// Attribute tasks this session creates to a crew (attribution only)

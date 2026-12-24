@@ -14,6 +14,11 @@
 //! criterion met by the pipeline ([`UNMET_CRITERIA_MET_BY_PIPELINE_EVENT`])
 //! instead of holding the task. Any other shortfall still holds.
 //!
+//! A new handoff that owes `base_ci` also states which proof it owes
+//! ([`BaseCiProof`]). Nothing observes base CI yet, so such a criterion always
+//! holds. A report stored before the proof was required stays readable
+//! ([`UnmetCriterion::lacks_base_ci_proof`]).
+//!
 //! A resident holding the `accept_shortfall` right may complete a landed
 //! task held this way when every held criterion is only partly met: it
 //! names, per held criterion, why it accepts the shortfall and the follow-up
@@ -57,6 +62,10 @@ pub const SHORTFALL_ACCEPTED_EVENT: &str = "shortfall_accepted";
 /// follow-up task.
 pub const NO_FOLLOW_UP: &str = "none";
 
+/// The two [`BaseCiProof`] shapes, as refusals show them.
+const BASE_CI_PROOF_SHAPE: &str = "{\"scope\": \"all\"} or {\"scope\": \"tests\", \
+     \"platform\": \"linux\", \"tests\": [\"binary-id test\"]}";
+
 /// Longest acceptance or no-follow-up reason, in characters.
 const MAX_ACCEPTANCE_REASON_CHARS: usize = 1000;
 
@@ -75,6 +84,7 @@ pub enum PostHandoffEvidence {
     /// The delivery merged into its target branch at the handed-off head.
     Merged,
     /// The base branch's CI passed on the commit the delivery landed as.
+    /// Which part of it is the criterion's [`BaseCiProof`].
     BaseCi,
 }
 
@@ -150,6 +160,32 @@ impl CriterionShortfall {
     }
 }
 
+/// The base CI proof a `partial` criterion owed to
+/// [`PostHandoffEvidence::BaseCi`] names, read on the commit the delivery
+/// merges as.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "scope", rename_all = "snake_case", deny_unknown_fields)]
+pub enum BaseCiProof {
+    // A struct variant, so `deny_unknown_fields` refuses a `tests` list here.
+    /// All of base CI.
+    All {},
+    /// Named tests.
+    Tests {
+        /// Where the tests run.
+        platform: BaseCiPlatform,
+        /// Exact nextest identities, each `binary-id test`.
+        tests: Vec<String>,
+    },
+}
+
+/// A platform whose base CI publishes per-test results. No macOS workflow
+/// does, so Linux is the only one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum BaseCiPlatform {
+    Linux,
+}
+
 /// One acceptance criterion a handoff does not fully meet.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -168,11 +204,17 @@ pub struct UnmetCriterion {
     /// The deferred tests that must all pass for this criterion.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bubblewrap_tests: Vec<String>,
+    /// Which base CI proof a criterion owed to `base_ci` waits for. A new
+    /// handoff must name it; an older stored report may lack it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_ci: Option<BaseCiProof>,
 }
 
 impl UnmetCriterion {
     /// The unmet criteria in an implementer's `output`: empty when it names
-    /// none, refused when the field is malformed or names a criterion twice.
+    /// none, refused when the field is malformed, names a criterion twice or
+    /// owes `base_ci` without saying which proof. [`Self::check_named_tests`]
+    /// needs the task, so the caller runs it.
     pub fn from_output(output: &Value) -> Result<Vec<Self>, String> {
         let value = match output.get(UNMET_CRITERIA_FIELD) {
             None | Some(Value::Null) => return Ok(Vec::new()),
@@ -182,16 +224,50 @@ impl UnmetCriterion {
             format!(
                 "`{UNMET_CRITERIA_FIELD}` must be `[{{\"criterion\": N, \"status\": \
                  \"unmet\"|\"partial\", \"reason\": ..., \"owed_to\": \
-                 \"required_checks\"|\"bubblewrap_tests\"|\"merged\"|\"base_ci\" (optional, partial only)}}]`: \
-                 {error}"
+                 \"required_checks\"|\"bubblewrap_tests\"|\"merged\"|\"base_ci\" (optional, partial only), \
+                 \"base_ci\": {BASE_CI_PROOF_SHAPE} (only when owed to `base_ci`)}}]`: {error}"
             )
         })?;
         Self::check_all(&unmet)?;
+        Self::check_base_ci_stated(&unmet)?;
         Ok(unmet)
     }
 
+    /// The rules a new handoff's list meets, checked against the task's
+    /// `acceptance_criteria`: [`Self::check_all`], a stated proof for every
+    /// criterion owed to `base_ci`, and [`Self::check_named_tests`].
+    pub fn check_handoff(unmet: &[Self], acceptance_criteria: &[String]) -> Result<(), String> {
+        Self::check_all(unmet)?;
+        Self::check_base_ci_stated(unmet)?;
+        Self::check_named_tests(unmet, acceptance_criteria)
+    }
+
+    /// Refuse a base CI test whose path the task's `acceptance_criteria` do
+    /// not name, so an implementer cannot choose a proof narrower than the
+    /// criterion asks for.
+    pub fn check_named_tests(unmet: &[Self], acceptance_criteria: &[String]) -> Result<(), String> {
+        for entry in unmet {
+            let unnamed = entry.base_ci_tests().iter().find(|test| {
+                !acceptance_criteria
+                    .iter()
+                    .any(|criterion| names_test(criterion, test))
+            });
+            if let Some(test) = unnamed {
+                return Err(format!(
+                    "`{UNMET_CRITERIA_FIELD}` criterion {} owes base CI test `{test}`, but no \
+                     acceptance criterion names that test's path; name a test the acceptance \
+                     criteria name, or use `{{\"scope\": \"all\"}}`",
+                    entry.criterion
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// Refuse a list that names a criterion twice, names criterion 0, leaves
-    /// a reason empty or owes an `unmet` criterion to post-handoff evidence.
+    /// a reason empty, owes an `unmet` criterion to post-handoff evidence or
+    /// gives a proof its evidence kind does not take. A stored report meets
+    /// these; a new handoff meets [`Self::check_handoff`].
     pub fn check_all(unmet: &[Self]) -> Result<(), String> {
         let mut seen = Vec::new();
         for entry in unmet {
@@ -232,9 +308,51 @@ impl UnmetCriterion {
                     entry.criterion,
                 ));
             }
+            if entry.base_ci.is_some() && entry.owed_to != Some(PostHandoffEvidence::BaseCi) {
+                return Err(format!(
+                    "`{UNMET_CRITERIA_FIELD}` criterion {} gives `base_ci` but is not owed to it; \
+                     remove `base_ci` or set `owed_to` to `base_ci`",
+                    entry.criterion
+                ));
+            }
+            if matches!(&entry.base_ci, Some(BaseCiProof::Tests { tests, .. })
+                if tests.is_empty() || tests.iter().any(|test| !is_nextest_identity(test)))
+            {
+                return Err(format!(
+                    "`{UNMET_CRITERIA_FIELD}` criterion {} must name at least one exact \
+                     `binary-id test` identity in `base_ci.tests`",
+                    entry.criterion
+                ));
+            }
             seen.push(entry.criterion);
         }
         Ok(())
+    }
+
+    fn check_base_ci_stated(unmet: &[Self]) -> Result<(), String> {
+        match unmet.iter().find(|entry| entry.lacks_base_ci_proof()) {
+            Some(entry) => Err(format!(
+                "`{UNMET_CRITERIA_FIELD}` criterion {} is owed to `base_ci` without saying which \
+                 proof; add `\"base_ci\": {BASE_CI_PROOF_SHAPE}`, or owe it to `required_checks` \
+                 when the pull request's CI proves it",
+                entry.criterion
+            )),
+            None => Ok(()),
+        }
+    }
+
+    /// Whether this criterion owes `base_ci` without saying which proof, as
+    /// only a report stored before the proof was required does.
+    pub fn lacks_base_ci_proof(&self) -> bool {
+        self.owed_to == Some(PostHandoffEvidence::BaseCi) && self.base_ci.is_none()
+    }
+
+    /// The base CI tests this criterion names; empty for any other proof.
+    pub fn base_ci_tests(&self) -> &[String] {
+        match &self.base_ci {
+            Some(BaseCiProof::Tests { tests, .. }) => tests,
+            Some(BaseCiProof::All {}) | None => &[],
+        }
     }
 }
 
@@ -351,12 +469,32 @@ impl UnmetCriteriaReport {
     /// Weigh the task's current report against the post-handoff evidence a
     /// completion or landing step `observed` on the head it landed. A
     /// `partial` criterion owed to an observed kind is met by the pipeline;
-    /// every other criterion still holds, and an unreadable report holds.
+    /// every other criterion still holds, and an unreadable report holds. A
+    /// criterion owed to `base_ci` holds whatever was observed: no step reads
+    /// the proof it names.
     pub fn settle(
         history: &[TaskHistoryEntry],
         observed: &[ObservedEvidence],
     ) -> CriteriaSettlement {
         match Self::current(history) {
+            Ok(None) => CriteriaSettlement::default(),
+            Ok(Some(report)) => report.settle_with(observed),
+            Err(reason) => CriteriaSettlement {
+                hold: Some(format!("held for review: {reason}")),
+                met: None,
+                remaining: None,
+            },
+        }
+    }
+
+    /// [`Self::settle`] for a settlement that may follow earlier ones: a
+    /// criterion the pipeline already recorded met neither holds nor is
+    /// recorded again.
+    pub fn settle_unmet(
+        history: &[TaskHistoryEntry],
+        observed: &[ObservedEvidence],
+    ) -> CriteriaSettlement {
+        match Self::current_unmet(history) {
             Ok(None) => CriteriaSettlement::default(),
             Ok(Some(report)) => report.settle_with(observed),
             Err(reason) => CriteriaSettlement {
@@ -374,7 +512,10 @@ impl UnmetCriteriaReport {
         for entry in &self.criteria {
             let evidence = entry
                 .owed_to
-                .filter(|_| entry.status == CriterionShortfall::Partial)
+                .filter(|kind| {
+                    entry.status == CriterionShortfall::Partial
+                        && *kind != PostHandoffEvidence::BaseCi
+                })
                 .and_then(|kind| {
                     observed.iter().find(|seen| {
                         seen.kind == kind
@@ -661,15 +802,81 @@ pub fn is_nextest_identity(identity: &str) -> bool {
         return false;
     };
     !binary.is_empty()
-        && binary.bytes().all(|byte| {
-            byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b':' | b'.' | b'/')
-        })
+        && binary.chars().all(is_binary_id_char)
         && test.split("::").all(|part| {
             !part.is_empty()
                 && part
                     .bytes()
                     .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
         })
+}
+
+/// Whether `c` may appear in a nextest binary ID.
+fn is_binary_id_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | ':' | '.' | '/')
+}
+
+/// Whether `text` names the test path of nextest identity `identity` as a
+/// whole path: not as part of a longer one, except after its own whole binary
+/// ID (`binary-id::path` or `binary-id path`).
+fn names_test(text: &str, identity: &str) -> bool {
+    let Some((binary, path)) = identity.split_once(' ') else {
+        return false;
+    };
+    let in_name = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    text.match_indices(path).any(|(start, _)| {
+        let before = &text[..start];
+        let after = &text[start + path.len()..];
+        let starts = if let Some(prefix) = before.strip_suffix("::") {
+            ends_with_binary_id(prefix, binary)
+        } else if let Some(prefix) = before.strip_suffix(' ') {
+            if is_qualified_binary_id(trailing_binary_word(prefix)) {
+                // A qualified binary ID before the space is `binary` or another one.
+                ends_with_binary_id(prefix, binary)
+            } else if prefix.ends_with(binary) {
+                // A longer binary ID ending in `binary` is another binary.
+                ends_with_binary_word(prefix, binary)
+            } else {
+                true
+            }
+        } else {
+            !before.ends_with(in_name)
+        };
+        let ends = !after.starts_with(in_name)
+            && !after
+                .strip_prefix("::")
+                .is_some_and(|rest| rest.starts_with(in_name));
+        starts && ends
+    })
+}
+
+/// Whether `text` ends with `binary` as a whole binary ID, not as the tail of
+/// a longer one such as `other-orbit-web::http_api` for `orbit-web::http_api`.
+fn ends_with_binary_id(text: &str, binary: &str) -> bool {
+    text.strip_suffix(binary)
+        .is_some_and(|head| !head.ends_with(is_binary_id_char))
+}
+
+/// Whether the word that ends `text` is `binary`, for a path written after a
+/// space. The word is the trailing run of binary-ID characters, so
+/// `other-orbit-web::http_api` is a longer binary ID, not `orbit-web::http_api`.
+/// A plain alphabetic prose word that only ends in the binary's letters, such as
+/// `Restore` for `store`, names no other binary; any other such word does.
+fn ends_with_binary_word(text: &str, binary: &str) -> bool {
+    let word = trailing_binary_word(text);
+    word == binary
+        || (word.ends_with(binary) && word.bytes().all(|byte| byte.is_ascii_alphabetic()))
+}
+
+/// The word that ends `text`: its trailing run of binary-ID characters.
+fn trailing_binary_word(text: &str) -> &str {
+    &text[text.trim_end_matches(is_binary_id_char).len()..]
+}
+
+/// Whether `word` is a qualified binary ID: `::`-separated segments, such as
+/// `orbit-cli::cli`. A word with an empty segment, such as `tests::`, is prose.
+fn is_qualified_binary_id(word: &str) -> bool {
+    word.contains("::") && word.split("::").all(|segment| !segment.is_empty())
 }
 
 /// The note of an [`UNMET_CRITERIA_HELD_EVENT`]: the hold's `reason` and the

@@ -1,8 +1,9 @@
 ---
 title: Plugins — Overview
+id: DS-26
 owner: claude
 created_date: 2026-09-20
-updated_date: 2026-12-12
+updated_date: 2026-12-23
 last_validated: 2026-12-09
 status: Accepted
 stage: shipped

@@ -53,8 +53,7 @@ const TEARDOWN_GRACE: Duration = Duration::from_secs(2);
 /// *how* a tunnel is opened and torn down, not *what* runs behind it.
 #[derive(Debug, Clone)]
 pub(crate) struct TunnelSpec {
-    /// SSH destination — anything `ssh` accepts (`host`, `user@host`, or a
-    /// `~/.ssh/config` alias).
+    /// SSH destination: `host`, `user@host` or a `~/.ssh/config` alias
     pub(crate) ssh_host: String,
     /// Local loopback port the forward binds.
     pub(crate) local_port: u16,

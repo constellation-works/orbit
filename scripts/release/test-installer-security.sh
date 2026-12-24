@@ -84,6 +84,8 @@ if [ "${ORBIT_TEST_BUILD_LINE:-0}" = 1 ]; then
   printf '%s\n' "0123456789abcdef (checkout)"
 fi
 BIN
+  sed "s/orbit test 0\.0\.0/orbit test ${FIXTURE_PROGRAM_VERSION:-0.0.0}/" "$dir/orbit" > "$dir/orbit.versioned"
+  mv "$dir/orbit.versioned" "$dir/orbit"
   chmod 755 "$dir/orbit"
 }
 
@@ -153,6 +155,12 @@ prepare_release_dir() {
       ;;
   esac
 
+  # The list names this release's version unless the case leaves it out.
+  if [ "${FIXTURE_LISTED_VERSION:-0.0.0}" != none ]; then
+    printf '%s\n' "${FIXTURE_LISTED_VERSION:-0.0.0}" > "$release_dir/orbit-version.txt"
+    printf '%s  %s\n' "$(sha256_file "$release_dir/orbit-version.txt")" orbit-version.txt >> "$release_dir/orbit-checksums.txt"
+  fi
+
   sign_checksums "$signing_key" "$release_dir/orbit-checksums.txt" "$release_dir/orbit-checksums.txt.sig"
   echo "$release_dir"
 }
@@ -163,8 +171,8 @@ run_shell_install() {
   local marker="$3"
   env -u ORBIT_RELEASE_PUBLIC_KEY_FILE \
     -u ORBIT_RELEASE_PUBLIC_KEY_FILE_ACKNOWLEDGE_TRUST_CHANGE \
-    -u ORBIT_VERSION \
     -u ORBIT_INSTALL_REPO \
+    ORBIT_VERSION="${FIXTURE_REQUESTED_VERSION:-}" \
     ORBIT_INSTALL_BASE_URL="file://$release_dir" \
     ORBIT_INSTALL_DIR="$install_dir" \
     ORBIT_RELEASE_TRUSTED_KEYS_FILE="$TRUSTED_KEYS_FILE" \
@@ -204,6 +212,42 @@ expect_shell_failure() {
     cat "$log_file" >&2
     exit 1
   fi
+}
+
+# Run the installer over an Orbit $3 for the requested version $2 (empty for
+# none). With an expected error $5 the installed program must stay as it was;
+# without one it must be replaced by the program reporting $4.
+expect_version_check() {
+  local release_dir="$1" requested="$2" installed="$3" program="$4" expected_error="${5:-}"
+  local label="version-$((version_case += 1))"
+  local install_dir="$TMP_ROOT/install-$label" log_file="$TMP_ROOT/$label.log" status=0
+
+  mkdir -p "$install_dir"
+  printf '#!/bin/sh\necho "orbit %s"\n' "$installed" > "$install_dir/orbit"
+  chmod 755 "$install_dir/orbit"
+  cp "$install_dir/orbit" "$TMP_ROOT/$label.before"
+
+  FIXTURE_REQUESTED_VERSION="$requested" \
+    run_shell_install "$release_dir" "$install_dir" "$TMP_ROOT/marker-$label" > "$log_file" 2>&1 || status=$?
+
+  if [ -n "$expected_error" ]; then
+    if [ "$status" -ne 0 ] && grep -qF "$expected_error" "$log_file" \
+      && cmp -s "$install_dir/orbit" "$TMP_ROOT/$label.before"; then
+      return
+    fi
+  elif [ "$status" -eq 0 ] && [ "$("$install_dir/orbit" --version | awk 'NR == 1 { print $NF }')" = "$program" ]; then
+    return
+  fi
+  echo "FAIL: shell installer $label: requested '$requested' over $installed from $release_dir, expected '${expected_error:-success}', exit $status" >&2
+  cat "$log_file" >&2
+  exit 1
+}
+
+# A release whose signed list names version $2 (or `none`) and whose program
+# reports $3.
+versioned_release() {
+  FIXTURE_LISTED_VERSION="$2" FIXTURE_PROGRAM_VERSION="$3" \
+    prepare_release_dir "$1" regular correct "$CURRENT_PRIVATE_KEY"
 }
 
 # Deliver a signal while the installed binary is in best-effort `clock repair`.
@@ -316,7 +360,7 @@ let archiveRequests = 0;
 let timer;
 const server = http.createServer((req, res) => {
   const name = req.url.slice(1);
-  if (![archive, 'orbit-checksums.txt', 'orbit-checksums.txt.sig'].includes(name)) {
+  if (![archive, 'orbit-checksums.txt', 'orbit-checksums.txt.sig', 'orbit-version.txt'].includes(name)) {
     res.writeHead(404).end();
     return;
   }
@@ -520,6 +564,201 @@ if [[ "$TARGET" == *-unknown-linux-gnu ]]; then
     exit 1
   fi
 fi
+
+version_case=0
+new_release="$(versioned_release named-0.63.0 0.63.0 0.63.0)"
+unnamed_new_release="$(versioned_release unnamed-0.63.0 none 0.63.0)"
+old_release="$(versioned_release unnamed-0.62.0 none 0.62.0)"
+repeated_release="$(versioned_release repeated 0.63.0 0.63.0)"
+printf '%064d  dist/orbit-%s.tar.gz\n' 0 "$TARGET" >> "$repeated_release/orbit-checksums.txt"
+sign_checksums "$CURRENT_PRIVATE_KEY" "$repeated_release/orbit-checksums.txt" "$repeated_release/orbit-checksums.txt.sig"
+changed_release="$(versioned_release changed-version-file 0.63.0 0.63.0)"
+echo 0.64.0 > "$changed_release/orbit-version.txt"
+
+expect_version_check "$new_release" 0.64.0 0.61.0 '' 'belongs to another release than the requested Orbit 0.64.0'
+expect_version_check "$new_release" 0.62.0 0.61.0 '' 'belongs to another release than the requested Orbit 0.62.0'
+expect_version_check "$unnamed_new_release" v0.63.0 0.61.0 '' 'does not list orbit-version.txt'
+expect_version_check "$unnamed_new_release" '' 0.61.0 '' 'does not list orbit-version.txt'
+expect_version_check "$old_release" 0.61.0 0.60.0 '' 'reports version 0.62.0, not the requested Orbit 0.61.0'
+expect_version_check "$new_release" '' 0.64.0 '' 'refusing to replace Orbit 0.64.0 with the older release 0.63.0'
+expect_version_check "$new_release" '' 0.63.1-rc.1 '' 'refusing to replace Orbit 0.63.1-rc.1'
+expect_version_check "$repeated_release" 0.63.0 0.61.0 '' "lists orbit-$TARGET.tar.gz more than once"
+expect_version_check "$changed_release" '' 0.61.0 '' 'checksum verification failed for orbit-version.txt'
+expect_version_check "$new_release" latest 0.61.0 '' 'ORBIT_VERSION must be a release version'
+
+expect_version_check "$new_release" v0.63.0 0.64.0 0.63.0
+expect_version_check "$old_release" 0.62.0 0.64.0 0.62.0
+expect_version_check "$new_release" '' 0.62.0 0.63.0
+expect_version_check "$new_release" '' 0.63.0-rc.1 0.63.0
+expect_version_check "$new_release" '' unreadable 0.63.0
+
+# A download that starts on https may be redirected to https, never to http.
+# Runs with curl, with the host's wget where it is installed, and with stand-ins
+# for wget2 and BusyBox wget.
+https_dir="$TMP_ROOT/https"
+mkdir -p "$https_dir/wget-only" "$https_dir/wget2-only" "$https_dir/busybox-only"
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=127.0.0.1 -addext 'subjectAltName=IP:127.0.0.1' \
+  -keyout "$https_dir/key.pem" -out "$https_dir/cert.pem" >/dev/null 2>&1
+printf 'ca_certificate = %s\n' "$https_dir/cert.pem" > "$https_dir/wgetrc"
+for tool in sh awk cat chmod cp date find grep install mkdir mktemp openssl rm sed sleep sort tar tr uname gzip; do
+  if tool_path="$(command -v "$tool")"; then
+    for downloader_dir in wget-only wget2-only busybox-only; do
+      ln -s "$tool_path" "$https_dir/$downloader_dir/$tool"
+    done
+  fi
+done
+if tool_path="$(command -v wget)"; then
+  ln -s "$tool_path" "$https_dir/wget-only/wget"
+fi
+# wget2 exits 0 and saves nothing for a redirect it does not follow and for a
+# 429, and exits 8 for other HTTP errors. BusyBox wget has no --max-redirect and
+# follows every redirect, http ones included.
+{
+  printf '#!%s\n' "$(command -v node)"
+  cat <<'NODE'
+const fs = require('node:fs');
+const path = require('node:path');
+
+const args = process.argv.slice(2);
+const busybox = path.basename(__dirname) === 'busybox-only';
+if (busybox) {
+  const unknown = args.find((arg) => /^--(max-redirect|version|help)/.test(arg));
+  if (unknown) {
+    console.error(`wget: unrecognized option '${unknown}'\nUsage: wget [-cqS] [-O FILE] [-T SEC] URL...`);
+    process.exit(1);
+  }
+} else if (args.includes('--version')) {
+  console.log('GNU Wget2 2.2.0');
+  process.exit(0);
+}
+
+const get = (url) => require(`node:${url.protocol.slice(0, -1)}`).get(url, (res) => {
+  console.log(`HTTP ${res.statusCode >= 400 ? 'ERROR ' : ''}response ${res.statusCode} [${url}]`);
+  res.resume();
+  if (res.headers.location) {
+    const next = new URL(res.headers.location, url);
+    const refused = args.includes('--max-redirect=0')
+      || (args.includes('--https-only') && next.protocol !== 'https:');
+    return refused ? process.exit(0) : get(next);
+  }
+  if (res.statusCode !== 200) process.exit(res.statusCode === 429 && !busybox ? 0 : 8);
+  res.pipe(fs.createWriteStream(args[args.indexOf('-O') + 1]));
+});
+get(new URL(args.at(-1)));
+NODE
+} > "$https_dir/wget2-only/wget"
+cp "$https_dir/wget2-only/wget" "$https_dir/busybox-only/wget"
+chmod 755 "$https_dir/wget2-only/wget" "$https_dir/busybox-only/wget"
+# Record the retry delays instead of waiting them out.
+mkdir -p "$https_dir/sleep-stub"
+printf '#!/bin/sh\nprintf "%%s\\n" "$1" >> "$ORBIT_TEST_SLEEPS"\n' > "$https_dir/sleep-stub/sleep"
+chmod 755 "$https_dir/sleep-stub/sleep"
+ROOT="$ROOT" RELEASE_DIR="$new_release" TRUSTED_KEYS_FILE="$TRUSTED_KEYS_FILE" HTTPS_DIR="$https_dir" node <<'NODE'
+const { spawn } = require('node:child_process');
+const fs = require('node:fs');
+const http = require('node:http');
+const https = require('node:https');
+const path = require('node:path');
+
+const dir = process.env.HTTPS_DIR;
+const serve = (res, name) => {
+  const file = path.join(process.env.RELEASE_DIR, path.basename(name));
+  if (!fs.existsSync(file)) return res.writeHead(404).end();
+  return res.end(fs.readFileSync(file));
+};
+let plainRequests = 0;
+// Requests received over https during one install, counted per file.
+const requests = new Map();
+const plain = http.createServer((req, res) => { plainRequests += 1; serve(res, req.url); });
+const secure = https.createServer({
+  key: fs.readFileSync(path.join(dir, 'key.pem')), cert: fs.readFileSync(path.join(dir, 'cert.pem')),
+}, (req, res) => {
+  const [, route, name] = req.url.split('/');
+  const seen = (requests.get(name) || 0) + 1;
+  requests.set(name, seen);
+  // flaky-N answers N once for each file; always-N never stops.
+  const [, mode, code] = route.match(/^(flaky|always)-(\d+)$/) || [];
+  if (mode === 'always' || (mode === 'flaky' && seen === 1)) return res.writeHead(Number(code)).end();
+  if (mode) return serve(res, name);
+  const target = {
+    'to-http': `http://127.0.0.1:${plain.address().port}/${name}`,
+    'to-https': `https://127.0.0.1:${secure.address().port}/to-path/${name}`,
+    'to-path': `/files/${name}`,
+  }[route];
+  if (!target) return serve(res, req.url);
+  return res.writeHead(302, { location: target }).end();
+});
+const listen = (server) => new Promise((resolve) => { server.listen(0, '127.0.0.1', resolve); });
+
+async function install(downloader, route) {
+  const installDir = path.join(dir, `install-${downloader}-${route}`);
+  const sleepLog = `${installDir}.sleeps`;
+  const toolPath = downloader === 'curl' ? process.env.PATH : path.join(dir, `${downloader}-only`);
+  requests.clear();
+  const child = spawn('/bin/sh', [path.join(process.env.ROOT, 'install.sh')], {
+    env: {
+      ...process.env,
+      PATH: `${path.join(dir, 'sleep-stub')}${path.delimiter}${toolPath}`,
+      ORBIT_TEST_SLEEPS: sleepLog,
+      CURL_CA_BUNDLE: path.join(dir, 'cert.pem'), WGETRC: path.join(dir, 'wgetrc'),
+      SYSTEM_WGET2RC: path.join(dir, 'wgetrc'),
+      NODE_EXTRA_CA_CERTS: path.join(dir, 'cert.pem'),
+      ORBIT_INSTALL_BASE_URL: `https://127.0.0.1:${secure.address().port}/${route}`,
+      ORBIT_INSTALL_DIR: installDir,
+      ORBIT_RELEASE_TRUSTED_KEYS_FILE: process.env.TRUSTED_KEYS_FILE,
+      ORBIT_RELEASE_TRUSTED_KEYS_FILE_ACKNOWLEDGE_TRUST_CHANGE: '1',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'], timeout: 60000,
+  });
+  let output = '';
+  for (const stream of [child.stdout, child.stderr]) stream.on('data', (chunk) => { output += chunk; });
+  const status = await new Promise((resolve) => { child.on('close', resolve); });
+  const sleeps = fs.existsSync(sleepLog) ? fs.readFileSync(sleepLog, 'utf8').trim().split('\n') : [];
+  return { status, output, sleeps, counts: [...requests.values()],
+    installed: fs.existsSync(path.join(installDir, 'orbit')) };
+}
+
+(async () => {
+  await Promise.all([listen(plain), listen(secure)]);
+  const hostWget = fs.existsSync(path.join(dir, 'wget-only/wget')) ? ['wget'] : [];
+  for (const downloader of ['curl', ...hostWget, 'wget2']) {
+    const allowed = await install(downloader, 'to-https');
+    if (allowed.status !== 0 || !allowed.installed) {
+      throw new Error(`${downloader} did not follow an https redirect: ${allowed.output}`);
+    }
+    const refused = await install(downloader, 'to-http');
+    if (refused.status === 0 || refused.installed || plainRequests !== 0) {
+      throw new Error(`${downloader} followed a redirect from https to http: ${refused.output}`);
+    }
+    if (refused.sleeps.length !== 0 || refused.counts.join() !== '1'
+      || (downloader === 'wget2' && !/redirects are followed only to https/.test(refused.output))) {
+      throw new Error(`${downloader} did not refuse an http redirect at once: ${refused.output}`);
+    }
+    for (const code of [429, 503]) {
+      const recovered = await install(downloader, `flaky-${code}`);
+      if (recovered.status !== 0 || !recovered.installed || recovered.counts.some((count) => count !== 2)
+        || recovered.sleeps.some((delay) => delay !== '4') || recovered.sleeps.length !== recovered.counts.length) {
+        throw new Error(`${downloader} did not retry one ${code} and install: ${recovered.output}`);
+      }
+      const exhausted = await install(downloader, `always-${code}`);
+      if (exhausted.status === 0 || exhausted.installed || exhausted.counts.join() !== '4'
+        || exhausted.sleeps.join() !== '4,8,16' || /redirect/i.test(exhausted.output)) {
+        throw new Error(`${downloader} did not give up on a lasting ${code} after four attempts: ${exhausted.output}`);
+      }
+    }
+  }
+  for (const route of ['to-https', 'to-http']) {
+    const unsupported = await install('busybox', route);
+    if (unsupported.status === 0 || unsupported.installed || plainRequests !== 0
+      || !/unsupported downloader.*Install curl/.test(unsupported.output)) {
+      throw new Error(`a wget without --max-redirect was not refused: ${unsupported.output}`);
+    }
+  }
+})().catch((error) => {
+  console.error(`FAIL: ${error.message}`);
+  process.exitCode = 1;
+}).finally(() => { plain.close(); secure.close(); secure.closeAllConnections(); plain.closeAllConnections(); });
+NODE
 
 npm_checksums="$TMP_ROOT/npm-checksums.txt"
 npm_signature="$TMP_ROOT/npm-checksums.txt.sig"

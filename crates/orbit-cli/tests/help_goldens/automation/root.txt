@@ -7,8 +7,7 @@ Commands:
   clear-stall  Clear a stalled condition on the workspace owner, audited
 
 Options:
-  -h, --help
-          Print help (see a summary with '-h')
+  -h, --help  Print help
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

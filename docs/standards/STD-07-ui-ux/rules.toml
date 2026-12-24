@@ -284,6 +284,14 @@ origin = "incident"
 refs = ["ORB-24118"]
 check = "review"
 
+[R49]
+state = "live"
+cluster = "Data display"
+added = { version = 21, date = "2026-12-19" }
+origin = "direction"
+refs = ["standard-48", "FR-0208"]
+check = "review"
+
 [R20]
 state = "live"
 cluster = "State and feedback"
@@ -389,6 +397,14 @@ cluster = "Process"
 added = { version = 1, date = "2026-11-09" }
 origin = "incident"
 refs = ["ORB-20526", "ORB-20536", "ORB-21637", "ORB-20865"]
+check = "review"
+
+[R50]
+state = "live"
+cluster = "Process"
+added = { version = 22, date = "2026-12-23" }
+origin = "incident"
+refs = ["ORB-33319", "ORB-23686", "ORB-23877", "ORB-24194", "ORB-24111", "ORB-24113", "FR-0138"]
 check = "review"
 
 [P1]

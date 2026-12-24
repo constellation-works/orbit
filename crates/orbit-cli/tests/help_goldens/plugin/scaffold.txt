@@ -3,18 +3,12 @@ Generate a starter plugin: backend, tool, panel, skill and goldens
 Usage: orbit plugin scaffold [OPTIONS] <NAMESPACE>
 
 Arguments:
-  <NAMESPACE>
-          Namespace for the new plugin: it owns `<ns>.*` tools, `orbit <ns>`, and `[plugins.<ns>]`
+  <NAMESPACE>  Plugin namespace: owns `<ns>.*` tools, `orbit <ns>` and `[plugins.<ns>]`
 
 Options:
-      --dir <DIR>
-          Source directory to create; the plugin goes in its `.orbit-plugin/` (defaults to `./<namespace>`)
-
-      --force
-          Overwrite existing files
-
-  -h, --help
-          Print help (see a summary with '-h')
+      --dir <DIR>  Source directory to create (default: `./<namespace>`)
+      --force      Overwrite existing files
+  -h, --help       Print help
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

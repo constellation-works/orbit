@@ -1,10 +1,11 @@
 ---
 title: Auto-tasks — Overview
+id: DS-15
 owner: claude
 created_date: 2026-07-12
-updated_date: 2026-12-22
+updated_date: 2026-12-23
 last_validated: 2026-11-15
-status: Implemented
+status: Accepted
 stage: shipped
 next: "—"
 feature: auto-tasks
@@ -119,6 +120,7 @@ becomes just the first definition.
 | Scheduler pass | `crates/orbit-core/src/app/auto_task/scheduler.rs` | ORB-10149 |
 | CRUD (CLI + MCP shared) | `crates/orbit-core/src/app/auto_task/crud.rs` | ORB-10149 |
 | Manual mint (`mint`, CLI + MCP) | `crates/orbit-core/src/app/auto_task/crud.rs` | ORB-10439, ORB-10798 |
+| Shared manual-mint admission and receipt | `crates/orbit-core/src/app/auto_task/mint.rs` | ORB-33726 |
 | Operator settings over bundled bodies, fork migration | `crates/orbit-automation/src/auto_tasks/settings.rs`, `crates/orbit-core/src/app/auto_task/setting.rs` | ORB-14909 |
 | Retired scheduler routine migration template | `crates/orbit-core/assets/routines/retired/auto_task_scheduler.yaml` | ORB-12237 |
 | Default auto-task catalog | `crates/orbit-core/assets/auto_tasks/…` | ORB-10549, ORB-10550, ORB-10950 |
@@ -562,6 +564,10 @@ admission still accepts, and their templates are no longer embedded.
 
 [ORB-27816] demoted `pilot-block-patterns`, `recovery-fault-audit` and
 `run-failure-patterns` the same way. Their templates left the seeded catalog.
+`pilot-block-patterns` shipped disabled in [ORB-20516] and stopped asking a
+pass to create a topic document in [ORB-25391]; `recovery-fault-audit` shipped
+disabled in [ORB-23301]; `run-failure-patterns` shipped disabled in [ORB-12931],
+became rate-driven in [ORB-18556] and files proposed fix tasks ([ORB-14439]).
 `run-failure-patterns` keeps its bundled body in `REFERENCE_AUTO_TASK_FILES`,
 a table nothing seeds: mint, the bundled-contract check and `orbit auto-task
 update --adopt-bundled-contract` read it. [ORB-22803] later
@@ -599,27 +605,27 @@ encode this repository's branches and gates. Re-init preserves them:
 
 ## Task References
 
-- ORB-20704 — Demoted eight unproven defaults to workspace-local, keeping
+- [ORB-20704] — Demoted eight unproven defaults to workspace-local, keeping
   existing copies, and made proven yield the condition for shipping a default.
 
 - [ORB-18557] — Adds the portable design-sync default and its reconciliation ledger.
 
-- ORB-10149 — Auto-task primitive.
-- ORB-10148 — qa-sweep V1 (first definition; depends on this).
-- ORB-10039 — the bespoke inline qa-sweep check sweep that auto-tasks generalize.
-- ORB-10439 — `orbit auto-task mint <name>`, the on-demand manual mint.
-- ORB-13432 — serializes manual mint with non-force deletion.
-- ORB-10798 — narrowed the auto-task MCP surface to list and mint.
-- ORB-10440 — Daily friction-curation definition.
-- ORB-10514 — Original workspace-authored CI-failure auto-task.
-- ORB-10549 — Embedded the portable, disabled friction-curation default and
+- [ORB-10149] — Auto-task primitive.
+- [ORB-10148] — qa-sweep V1 (first definition; depends on this).
+- [ORB-10039] — the bespoke inline qa-sweep check sweep that auto-tasks generalize.
+- [ORB-10439] — `orbit auto-task mint <name>`, the on-demand manual mint.
+- [ORB-13432] — serializes manual mint with non-force deletion.
+- [ORB-10798] — narrowed the auto-task MCP surface to list and mint.
+- [ORB-10440] — Daily friction-curation definition.
+- [ORB-10514] — Original workspace-authored CI-failure auto-task.
+- [ORB-10549] — Embedded the portable, disabled friction-curation default and
   workspace materialization contract; [Auto-task primitive: file-backed recurring task templates + one generic scheduler routine](./4_decisions.md#auto-task-primitive-file-backed-recurring-task-templates--one-generic-scheduler-routine) should be updated through the
   Orbit ADR surface after this task lands.
-- ORB-10550 — Added the disabled qa-sweep default and standardized agent-facing
+- [ORB-10550] — Added the disabled qa-sweep default and standardized agent-facing
   friction tool invocations on the registered `orbit tool run` surface.
-- ORB-10950 — Added the disabled weekly `security-review` default to the
+- [ORB-10950] — Added the disabled weekly `security-review` default to the
   embedded catalog so new workspaces can opt into a recurring security review.
-- ORB-37206 — Upgraded the shipped weekly `security-review` default to pin the
+- [ORB-37206] — Upgraded the shipped weekly `security-review` default to pin the
   reviewed commit, require supporting evidence or an explicit gap and follow-up
   owner for five calibrated trust boundaries (role and room authorization,
   secret handling in shipped procedures, update provenance, command rendering,
@@ -628,37 +634,37 @@ encode this repository's branches and gates. Re-init preserves them:
   change and a surviving regression guard while keeping undisclosed details
   private, distinguish `clean` from `incomplete` coverage in
   `security-review-evidence.json`, and preserve local body forks on upgrade.
-- ORB-11054 — Split this overview so repo-local workspace-authored definitions
+- [ORB-11054] — Split this overview so repo-local workspace-authored definitions
   are no longer listed as if they were embedded defaults.
-- ORB-11095 — Added centralized finding-title provenance and established the
+- [ORB-11095] — Added centralized finding-title provenance and established the
   shipped definition's canonical `code-review` name.
-- ORB-12237 — moved auto-task evaluation into the host clock tick and retired
+- [ORB-12237] — moved auto-task evaluation into the host clock tick and retired
   the scheduler routine, job and activity.
-- ORB-14909 — keeps settings-only enable or crew changes to a managed bundled
+- [ORB-14909] — keeps settings-only enable or crew changes to a managed bundled
   definition in the settings table without forking its body; body edits and
   edits to existing forks or user-authored definitions still write a file.
-- ORB-12931 — Added the disabled weekly `run-failure-patterns` default that
+- [ORB-12931] — Added the disabled weekly `run-failure-patterns` default that
   mines unfiled recurring run failures.
-- ORB-14439 — `run-failure-patterns` files proposed fix tasks, reads follower
+- [ORB-14439] — `run-failure-patterns` files proposed fix tasks, reads follower
   leaf settlements, folds cascades by `root_cause`, splits review refusals by
   escalation category, and files blocking one-offs.
-- ORB-18556 — Made `run-failure-patterns` rate-driven: a rolling 7-day window
+- [ORB-18556] — Made `run-failure-patterns` rate-driven: a rolling 7-day window
   with 30-day trend and per-job raw/folded rates, Pareto classes with a
   category and disposition and no dismissal by kind, deployment-aware
   regression checks, fix-effectiveness verdicts, and owner placement through
   the `required_machine` contract with a `wrong_host` stop.
-- ORB-12932 — Added the disabled weekly, report-only `backlog-hygiene` default.
-- ORB-13636 — Added the disabled `full-code-review` coordinator default and
+- [ORB-12932] — Added the disabled weekly, report-only `backlog-hygiene` default.
+- [ORB-13636] — Added the disabled `full-code-review` coordinator default and
   keyed the `code-review` cursor selector on its provenance tag after
   hand-filed full-review chores shadowed the last real sweep.
-- ORB-15327 — Added the disabled, product-agnostic `qa-full-sweep`
+- [ORB-15327] — Added the disabled, product-agnostic `qa-full-sweep`
   coordinator default with per-area surface-QA chores and a roll-up release
   decision.
-- ORB-18069 — The generic roll-up carries an owner-evidence contract so
+- [ORB-18069] — The generic roll-up carries an owner-evidence contract so
   preparation holds it on the owner machine, and the coordinator wires
   dependencies with `orbit.task.update` or a blocker handoff rather than a
   comment.
-- ORB-18126 — Added the disabled, portable `structure-sweep` default
+- [ORB-18126] — Added the disabled, portable `structure-sweep` default
   (weekly): one pass over source and test files at the thresholds of 1,000
   lines for a non-test source file, 400 lines of mostly logic for a module
   index file and 2,000 lines for a test file, with layout candidates keyed
@@ -667,57 +673,55 @@ encode this repository's branches and gates. Re-init preserves them:
   per run, largest first and grouped by package or subsystem. A
   test-reduction task keeps that file's coverage and reports the test
   count before and after.
-- ORB-18124 — Added the disabled, portable `code-health-sweep` default
+- [ORB-18124] — Added the disabled, portable `code-health-sweep` default
   (3-day cadence): language-neutral dead-code evidence rules, compatibility
   retirement gated on a documented support window, and a churn-selected area
   read in full, capped at 6 proposed tasks per run.
-- ORB-18125 — Added the disabled, portable `architecture-audit` default
+- [ORB-18125] — Added the disabled, portable `architecture-audit` default
   (14-day cadence): graph discovery from the ecosystem's metadata tool or an
   import scan, documented-architecture layering checks with an
   inferred-layers fallback that files only cycles and up-calls, and
   measurement-first split, merge, and move filing capped at 3 improvement
   tasks per run.
-- ORB-18135 — Added the disabled monthly `auto-task-yield-review` default:
+- [ORB-18135] — Added the disabled monthly `auto-task-yield-review` default:
   per-definition runs, cost, filed-task outcomes, regressions and
   duplicate or invalid rejections over 30 days in an
   `auto-task-yield.json` artifact diffed against the previous run, with at
   most 3 proposed retuning tasks per run and no definition edits.
-- ORB-18127 — Added the disabled, portable `ci-budget-watch` default
+- [ORB-18127] — Added the disabled, portable `ci-budget-watch` default
   (daily cadence): job discovery from the CI workflow files, budget
   discovery from the repository's documented CI budget, a
   `ci-budget-watch/report.md` artifact with the last 20 runs and the
   trend, no-op paths for no hosted CI, no documented budget, and
   unreachable history, and the one-open-`ci-budget`-task rule.
-- ORB-18134 — Added the disabled, portable `flaky-test-hunt` default
+- [ORB-18134] — Added the disabled, portable `flaky-test-hunt` default
   (weekly cadence): same-SHA rerun and adjacent-commit flake signals
   over a 14-day hosted-CI window, unparseable logs recorded as gaps, a
   `flaky-test-hunt.json` artifact diffed against the previous run, and
   at most 4 proposed `ci-flake` tasks per run that reject silent
   retries or quarantine without an exit plan.
-- ORB-18129 — Added the disabled, portable `agent-guidance-audit` default
+- [ORB-18129] — Added the disabled, portable `agent-guidance-audit` default
   (3-day cadence): a least-recently-audited batch of agent guidance files,
   checked at one pinned commit, with at most 3 proposed findings per run.
-- ORB-18128 — Added the disabled `path-risk-review` default (3-day cadence)
+- [ORB-18128] — Added the disabled `path-risk-review` default (3-day cadence)
   over the codebase analytics rankings: min-support no-op reporting each
   ranking's below-support counts, at most five paths investigated, and fixes capped at 3
   proposed tasks per run that change a footprint or lock rule, a generator
   check, or a coupling hotspot.
-- ORB-17245 — Added the disabled hourly `blocked-task-triage` default and the
+- [ORB-17245] — Added the disabled hourly `blocked-task-triage` default and the
   `skip_unless_blocked_candidates` precondition.
-- ORB-17744 — Retired the `blocked-task-triage` default in favour of the
+- [ORB-17744] — Retired the `blocked-task-triage` default in favour of the
   `blocked_task_triage` routine on the escalation triage pipeline.
-- ORB-20629 — Retired that routine: final recovery is the single decider for
+- [ORB-20629] — Retired that routine: final recovery is the single decider for
   blocked tasks and opens the decision card.
-- ORB-11115 / ORB-11383 — Retired the shipped CI-failure auto-task;
+- [ORB-11115] / [ORB-11383] — Retired the shipped CI-failure auto-task;
   runner workflows only emit fail-open run/job/commit provenance, while the
   host-owned `ci_failure_sweep` routine performs durable CI-failure filing.
-- ORB-13992 — preserves deprecated, warned `operation.review_policy` as a
+- [ORB-13992] — preserves deprecated, warned `operation.review_policy` as a
   legacy input: `after-landing` enables an otherwise-unconfigured
   `delivery-code-review` definition until its flag is explicitly configured.
-- ORB-18948 — corrected the `full-code-review` partition rules after a run
+- [ORB-18948] — corrected the `full-code-review` partition rules after a run
   diverged from what the docs stated.
-- ORB-19455 — corrected the follower-settlement dedupe rule to the three-part
-  machine, run and task match.
 - [ORB-10318] — added the recurring learning-deprecation review, which reports
   stale candidates through `execution_summary`.
 - [ORB-10348] — generalized the learning-deprecation review into
@@ -738,11 +742,11 @@ encode this repository's branches and gates. Re-init preserves them:
 - [ORB-22803] — retired `crew-ladder-review` with the crew ladder it reviewed, moving it to `RETIRED_DEFAULT_AUTO_TASKS` so sync removes unedited copies.
 - [ORB-23925] — kept the regression-label-audit helper from reading recorded labels until the model's second labels are saved.
 - [ORB-25391] — stopped `pilot-block-patterns` from creating a corpus topic document in the same pass; a group with no document gets a follow-up task naming that path.
-- [ORB-21840] — separated follower review-decision holds from failure
-  accounting, with a separate `held_7d` counter.
 - [ORB-23301] — Shipped the disabled weekly `recovery-fault-audit` default
   with the fault final recovery records.
 - [ORB-23842] — Shipped the disabled weekly `regression-label-audit` default,
   a blind cross-family sample of regression escape, nature and severity.
+- [ORB-27816] — demoted `pilot-block-patterns`, `run-failure-patterns` and `recovery-fault-audit` from the shipped defaults.
+- [ORB-33726] — shared manual-mint admission and receipt across the surfaces in `app/auto_task/mint.rs`.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

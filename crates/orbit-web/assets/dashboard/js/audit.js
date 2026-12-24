@@ -2,7 +2,7 @@
 // Incidents › Events) and the tool-call summary (Analytics › Reliability › Tools).
 // Pure vanilla JS, split into ES modules with no build step.
 
-import { auditActorLabel, captureWorkspaceVisit, currentHostToken, INCIDENT_CLASS_TITLES, el, fetchJson, fetchJsonPage, fmtDuration, formatAge, formatDateTime, getHost, getHostRevision, isCurrentHostToken, syncNodes, makeToggleRow, pinnedInfoHint, positiveIntParam, isAggregateView, isMultiWorkspace, isWorkspaceListReady, renderPanelPlaceholder, requestPanel, onWorkspaceChange, onWorkspaceNamesChange, workspaceDisplayName, getWindow, setWindow, getWorkspace, setWorkspace, persistScopeToUrl, runHref, DEFAULT_DASHBOARD_WINDOW } from './common.js';
+import { auditActorLabel, captureWorkspaceVisit, currentHostToken, figureCoverageText, groupsPastLimit, INCIDENT_CLASS_TITLES, el, fetchJson, fetchJsonPage, fmtDuration, formatAge, formatDateTime, getHost, getHostRevision, isCurrentHostToken, syncNodes, makeToggleRow, pinnedInfoHint, positiveIntParam, isAggregateView, isMultiWorkspace, isWorkspaceListReady, renderPanelPlaceholder, requestPanel, onWorkspaceChange, onWorkspaceNamesChange, workspaceDisplayName, getWindow, setWindow, getWorkspace, setWorkspace, persistScopeToUrl, runHref, DEFAULT_DASHBOARD_WINDOW } from './common.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -597,18 +597,35 @@ function appendToolIdentifier(container, value) {
 // The headline failure rate is the first line of the per-tool failures panel it
 // summarises (STD-07 §R29). Its definition sits behind an info icon (§R13), so
 // it reads on hover, keyboard focus or tap rather than as a caption.
-function toolCallFailureRateLine(stats) {
+function toolCallFailureRateLine(stats, coverage) {
   const failed = Number(stats && stats.failed) || 0;
   const total = Number(stats && stats.total) || 0;
   const rate = stats && stats.rate != null ? Number(stats.rate) : (total ? failed / total : 0);
   const denied = Number(stats && stats.denied) || 0;
   return el("div", { class: "tool-call-failure-rate" }, [
     el("span", { text: `${formatFailureRatePct(rate)} · ${failed} failed / ${total} tool calls` }),
-    pinnedInfoHint(`Raw status=failure over successful + failed callable tool calls (tool run + tool run-mcp). ${denied} denied calls excluded. Distinct from unexpected failure rate.`),
+    pinnedInfoHint(`Raw status=failure over successful + failed callable tool calls (tool run + tool run-mcp). ${denied} denied calls excluded. Distinct from unexpected failure rate. ${figureCoverageText(coverage, "tools")}`.trim()),
   ]);
 }
 
-function renderFailuresByToolCard(rateRows, failuresRows, onCardClick, capped = false, scanLimit = 0) {
+// The model table's population, in the same line as the per-tool rate.
+function toolCallCoverageLine(coverage) {
+  return el("div", { class: "tool-call-failure-rate" }, [
+    el("span", { text: `${(Number(coverage.counted) || 0).toLocaleString()} tool calls` }),
+    pinnedInfoHint(figureCoverageText(coverage, "model and tool pairs"), { label: "About the calls counted by model" }),
+  ]);
+}
+
+// How many ranked tools a cut table leaves out; nothing when it lists them all.
+function rankingCutNote(shown, coverage) {
+  const past = groupsPastLimit(coverage);
+  if (!past) return null;
+  return el("div", { class: "rel-table-footer" }, [
+    el("span", { class: "rel-table-meta", text: `Showing top ${shown} of ${(shown + past).toLocaleString()} tools` }),
+  ]);
+}
+
+function renderFailuresByToolCard(rateRows, failuresRows, onCardClick, capped = false, scanLimit = 0, coverage = null) {
   const failByTool = new Map();
   for (const f of failuresRows) {
     if (isNamedTool(f.tool)) failByTool.set(f.tool, f);
@@ -619,7 +636,7 @@ function renderFailuresByToolCard(rateRows, failuresRows, onCardClick, capped = 
   const panel = el("div", { class: "card card-flush audit-summary-card" });
   panel.appendChild(el("h3", { class: "card-title section-title" }, [
     `Unexpected failures by callable tool${capped ? " · capped counts" : ""}`,
-    pinnedInfoHint("Comparable calls = successful + unexpected failed callable tool calls.", {
+    pinnedInfoHint(`Comparable calls = successful + unexpected failed callable tool calls. ${figureCoverageText(coverage, "tools")}`.trim(), {
       id: "unexpected-failures-hint-text",
       label: "About unexpected failure counts",
     }),
@@ -668,6 +685,8 @@ function renderFailuresByToolCard(rateRows, failuresRows, onCardClick, capped = 
 
   body.appendChild(grid);
   panel.appendChild(body);
+  const cut = rankingCutNote(rateRows.length, coverage);
+  if (cut) panel.appendChild(cut);
   return panel;
 }
 
@@ -843,7 +862,7 @@ function renderAuditSummary(data, ctx) {
     cards.push(card);
   };
 
-  const createCard = (title, renderBody, scrollableBody = false, titleControls = null) => {
+  const createCard = (title, renderBody, scrollableBody = false, titleControls = null, hint = null) => {
     const card = el("div", { class: "card card-flush audit-summary-card" });
     const head = el("div", { class: titleControls ? "card-title section-title card-title-controls" : "card-title section-title" });
     if (titleControls) {
@@ -852,6 +871,7 @@ function renderAuditSummary(data, ctx) {
     } else {
       head.textContent = title;
     }
+    if (hint) head.appendChild(hint);
     card.appendChild(head);
     const body = el("div", { class: "card-body" });
     if (scrollableBody) {
@@ -891,6 +911,7 @@ function renderAuditSummary(data, ctx) {
   // One card, two tabs: By tool (the default) and By model. The headline rate
   // opens the By tool tab it summarises (STD-07 §R29), so the card also appears
   // with no rows when only the rate is present.
+  const coverage = data.coverage || {};
   const failureRate = data.tool_call_failure_rate;
   const namedToolFailures = (data.tool_call_failures_by_tool || []).filter((row) => isNamedTool(row.tool));
   const namedModelFailures = (data.tool_call_failures_by_model || []).filter((row) => isNamedTool(row.tool));
@@ -924,10 +945,11 @@ function renderAuditSummary(data, ctx) {
       "Tool call failures",
       (body) => {
         if (tab === "model") {
+          if (coverage.tool_call_failures_by_model) body.appendChild(toolCallCoverageLine(coverage.tool_call_failures_by_model));
           renderModelRows(body);
           return;
         }
-        if (failureRate) body.appendChild(toolCallFailureRateLine(failureRate));
+        if (failureRate) body.appendChild(toolCallFailureRateLine(failureRate, coverage.tool_call_failures_by_tool));
         renderToolRows(body);
       },
       true,
@@ -937,6 +959,8 @@ function renderAuditSummary(data, ctx) {
       namedModelFailures,
       windowLabel,
       failureRate,
+      coverage.tool_call_failures_by_tool,
+      coverage.tool_call_failures_by_model,
       tab,
       expandedAuditSummaryCards.has(AUDIT_TOOL_FAILURES_TOOL_TAB_KEY),
       expandedAuditSummaryCards.has(AUDIT_TOOL_FAILURES_MODEL_TAB_KEY),
@@ -954,7 +978,8 @@ function renderAuditSummary(data, ctx) {
       filterByTool,
       incidentScanCapped,
       incidentScanLimit,
-    ), [namedRates, namedFailures, incidentScanCapped, incidentScanLimit]);
+      coverage.failure_rate_by_tool,
+    ), [namedRates, namedFailures, incidentScanCapped, incidentScanLimit, coverage.failure_rate_by_tool]);
   }
 
   const categoryOrder = ["unexpected", "expected", "denied", "diagnostic", "deferred"];
@@ -979,7 +1004,7 @@ function renderAuditSummary(data, ctx) {
         } },
         { key: "incidents", label: "inc.", num: true, title: "Incidents" },
         { key: "raw_events", label: "events", num: true, title: "Raw events" },
-        { key: "affected_runs", label: "runs", num: true, title: "Affected runs" },
+        { key: "affected_runs", label: "runs", num: true, title: "Affected runs. A run with failures in several classes counts in each, so the classes do not add up to a total" },
       ]),
     );
     if (capped) {
@@ -1028,7 +1053,11 @@ function renderAuditSummary(data, ctx) {
 
   if (data.duration_by_tool) {
     const durations = data.duration_by_tool.filter(row => isNamedTool(row.tool));
-    addCard("duration-by-tool", createCard("Top duration (avg)", renderTable(
+    const durationCoverage = coverage.duration_by_tool;
+    const durationHint = durationCoverage
+      ? pinnedInfoHint(figureCoverageText(durationCoverage, "tools"), { id: "duration-by-tool-hint-text", label: "About the duration ranking" })
+      : null;
+    const durationCard = createCard("Top duration (avg)", renderTable(
       durations,
       [
         { key: "tool", label: "tool" },
@@ -1037,7 +1066,10 @@ function renderAuditSummary(data, ctx) {
         { key: "p95", label: "p95", num: true, format: (v) => fmtDuration(v) }
       ],
       filterByTool
-    )), durations);
+    ), false, null, durationHint);
+    const cut = rankingCutNote(durations.length, durationCoverage);
+    if (cut) durationCard.appendChild(cut);
+    addCard("duration-by-tool", durationCard, [durations, durationCoverage]);
   }
 
   syncNodes(container, cards);

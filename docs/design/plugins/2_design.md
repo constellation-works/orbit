@@ -2,7 +2,7 @@
 title: Plugins — Design
 owner: claude
 created_date: 2026-09-20
-updated_date: 2026-12-22
+updated_date: 2026-12-23
 last_validated: 2026-12-09
 status: Accepted
 feature: plugins
@@ -164,7 +164,9 @@ Rules:
   `{{config.<key>}}`. Filesystem templates render against the effective `[plugins.<ns>]`
   values (workspace config over global config over manifest defaults), stringifying non-string
   scalars. Conformance instead uses manifest defaults plus explicit fixture overrides (§5),
-  excluding caller settings. A workspace root that is not valid UTF-8 is refused.
+  excluding caller settings. A workspace root, plugin root or plugin state folder is refused
+  when its path is not valid UTF-8 or contains `*` or `?`: filesystem rules are text and read
+  those two characters as wildcards.
 - Every path is canonicalised and must stay inside the plugin root or the granted fs profile.
   A rendered relative fs root is relative to the plugin root everywhere (validation,
   registration, conformance, call-time sandboxing), never to Orbit's working directory.
@@ -425,7 +427,7 @@ plugin that is not installed or lacks requested grants gets its tools registered
 **The recorded grant set is tamper-evident.** `orbit plugin enable` and an upgrading `--grant`
 write an integrity value over the authorized set to `~/.orbit/plugins/.grants/<ns>.json`. The
 loader refuses a row whose grants do not match it: no tools, a `doctor` finding, and a `denied`
-audit row per load pass. The value is
+audit row when the refusal begins (§4.4). The value is
 `sha256("orbit.plugin.grants.v1\n<ns>\n<enabled|disabled>\n<sorted grants>")` — a plain
 digest, not a MAC, because the child can read the whole global root. What bounds an attacker
 is the write boundary: `orbit_tools` makes no Orbit store writable and never `plugins/` (the
@@ -562,7 +564,15 @@ Refused:
 - a root that contains the plugin install tree or Orbit's global root;
 - any root beneath the global root outside the plugin's own `{{plugin_state}}`;
 - a root that contains or lies inside the workspace's `.orbit` or `.git` (compared by path
-  component, so `{{workspace}}/.orbit-graph` is fine).
+  component, so `{{workspace}}/.orbit-graph` is fine);
+- a root whose path contains `*` or `?`, as given or once its links are resolved: a write
+  entry names one exact folder, and the macOS compiler reads those characters as wildcards.
+  Linux refuses it too, so a manifest means the same on both.
+
+A write path is resolved once, when the profile for a start is built: these checks, the
+operator's roots, a calling agent's rules and the sandbox rule all use that one path. A link
+in the path can change before the child runs. The start then refuses (`now resolves to …
+rather than the granted …`), and the next start resolves and checks the path anew.
 
 The rule runs at `orbit plugin validate`, registration (against a synthetic workspace) and
 call time (against the real one). An `fs` grant therefore cannot reopen `bin/`,
@@ -1278,8 +1288,15 @@ granting no ancestor of a denied path and granting each allowed sibling in its o
 
 ### 4.4 Audit and provenance
 
-- A plugin refused for mismatched grants is audited at load as `plugin.load` / `denied` with
-  the claimed grant set (§3).
+- A plugin whose record is refused at load (grants, install path or build record) is audited
+  as `plugin.load` / `denied` with the claimed grant set (§3). Only the load pass that first
+  meets a refusal writes the row. Later passes in any process add to its count and last-seen
+  time in `plugin_load_refusals`, whose `execution_id` names that row. Another plugin, check,
+  message or claim (version, grants, install path, manifest digest or build) writes its own
+  row at once. A pass that finds the plugin no longer refused ends its refusals, so the same
+  refusal returning later writes a new row. While a refusal
+  stands, the `plugin-load` row of `orbit doctor` warns, and through it `host_unhealthy` in
+  `orbit attention`. `orbit audit stats` lists refusals met in its window.
 - Every call goes through the audited dispatch with `ToolEntryPoint` plus
   `plugin: {name, version, manifest_digest}`, where `manifest_digest` is the SHA-256 of the
   `plugin.yaml` bytes loaded for that call.
@@ -1440,7 +1457,9 @@ removed. A typed task field would do the same job as the tag but change the pers
   through the audited dispatch with `plugin_disabled_in_workspace`.
   `orbit --help` lists groups under `Plugins:`; `orbit <ns> --help` lists verbs. Those rows and
   each `-h` line show only the first sentence of the manifest description, cut to one line; the
-  full description is in `--help` and `orbit plugin show`.
+  full description is in `--help` and `orbit plugin show`. A flag's schema description is cut
+  to fit its one help line of 100 columns; `orbit tool show <ns>.<verb> --parameter
+  <NAME>` prints it whole.
 - The tree is built at startup from the enabled `plugins` rows (SQLite opened read-only; no
   enabled row, no manifest read). Each load revalidates the plugin tree and resolves its
   schemas and definition patterns, including when `plugin.yaml` is unchanged. Parsed

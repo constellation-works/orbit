@@ -1,8 +1,9 @@
 ---
 title: Crew Credentials — Overview
+id: DS-34
 owner: claude
 created_date: 2026-10-20
-updated_date: 2026-11-28
+updated_date: 2026-12-23
 last_validated: 2026-12-08
 status: Draft
 stage: shipped

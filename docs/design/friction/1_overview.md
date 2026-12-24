@@ -1,8 +1,9 @@
 ---
 title: Friction — Overview
+id: DS-74
 owner: codex
 created_date: 2026-12-03
-updated_date: 2026-12-18
+updated_date: 2026-12-23
 last_validated: 2026-12-03
 status: Draft
 stage: building

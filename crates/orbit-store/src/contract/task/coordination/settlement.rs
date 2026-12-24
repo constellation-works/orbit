@@ -546,14 +546,15 @@ pub enum ClaimMutation {
         handoff_id: String,
         evidence: String,
     },
-    /// Settle a handed-off claim whose completion authority an operator
-    /// revoked and whose candidate pull request then merged outside Orbit.
-    /// The claim ends `revoked` and the task moves `review -> done` with
-    /// `note` in this one commit. It grants no completion authorization,
-    /// records no merge intent or landing attempt and leaves the revoked
-    /// landing request revoked. Refused for any other pull request or branch,
-    /// an unrevoked handoff, a dispatched landing attempt or an unresolved
-    /// merge intent.
+    /// Settle a handed-off claim whose landing stopped, or whose completion
+    /// authority an operator revoked, and whose candidate pull request then
+    /// merged outside Orbit. The task moves `review -> done` with `note` in
+    /// the commit that ends the claim: `landed` under authority that still
+    /// stands, else `revoked`. It grants no completion authorization, records
+    /// no merge intent and leaves a revoked landing request revoked. Refused
+    /// for any other pull request or branch, a dispatched landing attempt, an
+    /// unresolved merge intent, or a task whose unmet-criteria report still
+    /// holds in this commit.
     SettleExternalMerge {
         handoff_id: String,
         pull_request: u64,
@@ -564,6 +565,11 @@ pub enum ClaimMutation {
         /// Absent on the historical operator-revoked settlement path.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         verified_candidate_head: Option<String>,
+        /// Post-handoff evidence the owner observed on the verified merge,
+        /// weighed against the task's report as it stands in this commit.
+        /// Refused when completion authority is revoked.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        observed: Vec<orbit_types::workflow::ObservedEvidence>,
     },
     /// Stop the live attempt with durable evidence, leaving the task in review.
     /// A `repairable` stop — the candidate conflicts with, or is stale

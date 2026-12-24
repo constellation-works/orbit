@@ -14,6 +14,7 @@
 //! is the operator's opt-in to run it as his own press does.
 
 use orbit_common::env_vars;
+use orbit_common::process::Launch;
 use orbit_config::CouncilCeiling;
 use orbit_exec::{
     ScriptRootAccess, ScriptSandboxNetwork, ScriptSandboxRequest, ScriptSandboxRun,
@@ -52,6 +53,7 @@ pub(super) struct CouncilLine<'a> {
     pub(super) timeout: Duration,
     /// The asked `env` names this process holds, with their values.
     pub(super) passed: &'a [(String, String)],
+    pub(super) launch: Launch<'a>,
 }
 
 /// What a council-approved line runs with, read now from the host's global
@@ -145,7 +147,10 @@ pub(super) fn run_council_line(
         )
     })?;
 
+    // A line has no grant: it takes the default limits, under the same host
+    // ceilings as a granted script.
     let limits = ScriptGrantLimits::default();
+    let ceilings = rt.settings().script_ceilings();
     let mut launcher_env = script_launcher_env(env);
     let scope = script_scope_launcher(
         env,
@@ -208,8 +213,11 @@ pub(super) fn run_council_line(
             launcher: &launcher,
             launcher_env: &launcher_env,
             stdin: Vec::new(),
-            timeout: line.timeout,
-            scratch_cap_bytes: limits.scratch_max_bytes,
+            timeout: line
+                .timeout
+                .min(Duration::from_secs(ceilings.timeout_max_seconds)),
+            scratch_cap_bytes: limits.scratch_max_bytes.min(ceilings.scratch_max_bytes),
+            launch: line.launch,
         },
     )
     .map_err(|error| {

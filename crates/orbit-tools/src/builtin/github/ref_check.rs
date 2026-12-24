@@ -42,6 +42,7 @@ super::gh_tool! {
             false,
         ),
     ];
+    execution_kind: ReadOnly;
     execute: |ctx, input| {
         reject_commit_ref(&input)?;
         orbit_common::protocol::tool_input::reject_unknown_tool_fields(

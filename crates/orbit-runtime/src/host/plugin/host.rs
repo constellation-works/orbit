@@ -7,22 +7,20 @@
 //! diagnostic and registered inactive; every built-in and every other plugin is
 //! untouched.
 
-use orbit_common::observability::audit_id::audit_execution_id;
+use chrono::Utc;
 use orbit_store::Store;
-use orbit_store::contract::{AuditEventInsertParams, AuditInvocationFields};
 use orbit_tools::ToolRegistry;
 use orbit_tools::plugin::{
     LoadedPlugin, PluginToolBinding, PluginValidationPolicy, refuse_covering_fs_write_roots,
     validate_loaded_plugin,
 };
 use orbit_types::plugin::{
-    InstalledPlugin, PluginDisabledLayer, PluginMcpScope, PluginProvenance, PluginStatus,
-    RenderedShellArg, is_valid_namespace, parse_stored_grants, render_shell_arg,
+    InstalledPlugin, PluginDisabledLayer, PluginMcpScope, PluginStatus, RenderedShellArg,
+    is_valid_namespace, parse_stored_grants, render_shell_arg,
 };
-use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::tool::McpToolScope;
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -30,6 +28,7 @@ use super::backend::{installed_plugin_backend, plugin_backend, plugin_tool};
 use super::cache::load_installed_plugin;
 use super::grants::{verify_install_path, verify_recorded_grants};
 use super::paths::read_pin_file;
+use super::refusal::{end_settled_refusals, record_refused_row};
 use super::requirements::unmet_requirement;
 
 /// Why a plugin is not on the active tool surface, and what would fix it.
@@ -372,6 +371,8 @@ fn load_host_plugins_with_audit(
         ..PluginHostLoad::default()
     };
     let mut active_definition_owners = ActiveDefinitionOwners::default();
+    let checked_at = Utc::now();
+    let mut refused_rows = BTreeSet::new();
     for plugin in &installed {
         // The grant set a row records is only authority when `orbit plugin
         // enable` wrote it. A backend that can write `orbit.db` can write its
@@ -393,8 +394,9 @@ fn load_host_plugins_with_audit(
         };
         if let Err((check, message)) = row_check {
             if let Some(env) = audit_env {
-                audit_refused_row(env, store, plugin, check, &message);
+                record_refused_row(env, store, plugin, check, &message);
             }
+            refused_rows.insert(plugin.name.as_str());
             load.diagnostics.push(PluginDiagnostic {
                 plugin: plugin.name.clone(),
                 status: PluginStatus::Inactive,
@@ -438,6 +440,9 @@ fn load_host_plugins_with_audit(
             });
         }
         load.registered.push(registered);
+    }
+    if audit_env.is_some() {
+        end_settled_refusals(store, &refused_rows, checked_at);
     }
 
     // A pin this host has not installed cannot contribute tools — their names
@@ -498,100 +503,6 @@ fn verify_enabled_row(
     super::build_witness::verify_build_record(global_root, installed)
         .map_err(|message| ("verify_build_record", message))?;
     Ok(())
-}
-
-/// Write the refusal of a `plugins` row — an unauthorized grant set
-/// [ORB-12778] or a relocated install [ORB-12785] — to the audit trail.
-///
-/// The load pass is the only place this is visible, and a refusal that left no
-/// durable record would be indistinguishable from a plugin the operator had
-/// disabled. One row per load pass: the trail then says how often the
-/// tampered row was presented, not just that it exists once.
-///
-/// A failed write is logged and swallowed, like every other audit write on a
-/// path that is already refusing (`record_authorization_event`): the plugin is
-/// not registered either way. Read-only host discovery skips this function;
-/// its following writable runtime load records the durable refusal event.
-fn audit_refused_row(
-    env: &orbit_common::Env,
-    store: &Store,
-    installed: &InstalledPlugin,
-    check: &str,
-    message: &str,
-) {
-    let params = AuditEventInsertParams {
-        execution_id: audit_execution_id("plugin-load"),
-        command: "plugin.load".to_string(),
-        subcommand: Some(check.to_string()),
-        tool_name: None,
-        target_type: Some("plugin".to_string()),
-        target_id: Some(installed.name.clone()),
-        role: "admin".to_string(),
-        status: AuditEventStatus::Denied,
-        exit_code: 1,
-        duration_ms: 0,
-        working_directory: std::env::current_dir()
-            .map(|path| path.to_string_lossy().into_owned())
-            .unwrap_or_else(|_| ".".to_string()),
-        // The claimed set and path, not the authorized ones: what the row
-        // asked this host to honour is the fact an operator investigating needs.
-        arguments_json: Some(
-            serde_json::json!({
-                "plugin": installed.name,
-                "version": installed.version,
-                "claimed_grants": installed.grants,
-                "install_path": installed.install_path,
-            })
-            .to_string(),
-        ),
-        stdout_truncated: None,
-        stderr_truncated: None,
-        error_message: Some(message.to_string()),
-        host: env
-            .hostname()
-            .and_then(std::ffi::OsStr::to_str)
-            .map(ToOwned::to_owned),
-        pid: std::process::id(),
-        session_id: None,
-        workspace_id: None,
-        caller_machine_id: None,
-        caller_machine_name: None,
-        process_machine_id: None,
-        process_machine_name: None,
-        transport: None,
-        effective_capabilities: Default::default(),
-        origin_session_id: None,
-        mcp_call_id: None,
-        lease_id: None,
-        task_id: None,
-        job_run_id: None,
-        activity_id: None,
-        step_index: None,
-    };
-    // The dedicated plugin columns carry the identity, so `orbit audit` reads
-    // this row beside the plugin's tool calls. Its grant set is empty on
-    // purpose: those columns record what a plugin *ran under*, and this one
-    // ran nothing — the set it claimed is in `arguments_json` above.
-    let provenance = PluginProvenance {
-        name: installed.name.clone(),
-        version: installed.version.clone(),
-        manifest_digest: installed.manifest_digest.clone(),
-        grants: Vec::new(),
-    };
-    let invocation = AuditInvocationFields {
-        plugin: Some(&provenance),
-        ..Default::default()
-    };
-    if let Err(error) =
-        store.write(|tx| tx.audit_event().insert_with_invocation(&params, invocation))
-    {
-        tracing::error!(
-            target: "orbit.core.plugin",
-            plugin = %installed.name,
-            check,
-            "could not audit the refused plugin row: {error}",
-        );
-    }
 }
 
 fn register_installed_plugin(

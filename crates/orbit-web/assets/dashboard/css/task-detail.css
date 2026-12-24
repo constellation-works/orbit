@@ -806,6 +806,95 @@
 .task-delivery-relations.regression > .relation-more { display: block; margin-top: var(--space-4); }
 .task-delivery-relations.regression > .relation-more[hidden] { display: none; }
 .task-delivery-card .property-row.relation .label::first-letter { text-transform: uppercase; }
+/* The card's one-line form, a phone's; wider screens show the rows alone. */
+.task-delivery-summary { display: none; }
+@media (max-width: 760px) {
+  .task-delivery-summary {
+    display: flex;
+    align-items: center;
+    gap: var(--space-10);
+    min-height: 44px;
+    padding: 0 var(--space-12);
+    cursor: pointer;
+  }
+  .task-delivery-toggle {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    align-self: stretch;
+    min-width: 0;
+    padding: var(--space-4) 0;
+    border: 0;
+    background: none;
+    color: var(--fg);
+    font: inherit;
+    font-size: var(--text-sm);
+    text-align: left;
+    cursor: pointer;
+  }
+  .task-delivery-toggle[aria-disabled="true"],
+  .task-delivery-summary:has([aria-disabled="true"]) { cursor: default; }
+  .task-delivery-toggle:focus-visible,
+  .task-delivery-summary-link:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .task-delivery-state { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-8); min-width: 0; }
+  .task-delivery-when { color: var(--fg-dim); }
+  .task-delivery-summary-link {
+    display: inline-flex;
+    flex: 0 1 auto;
+    align-items: center;
+    white-space: pre;
+    justify-content: flex-end;
+    min-width: 44px;
+    min-height: 44px;
+    color: var(--fg);
+    font-size: var(--text-sm);
+    text-decoration: none;
+  }
+  a.task-delivery-summary-link > .mono:first-child,
+  a.task-delivery-summary-link.mono { color: var(--accent); font-weight: 500; }
+  .task-delivery-summary-link .fact-note { color: var(--fg-mute); }
+  .task-delivery-chevron {
+    flex: none;
+    width: 6px;
+    height: 6px;
+    border-right: 1.5px solid var(--fg-mute);
+    border-bottom: 1.5px solid var(--fg-mute);
+    transform: translateY(-2px) rotate(45deg);
+  }
+  .task-delivery-card[data-open="true"] .task-delivery-chevron { transform: translateY(2px) rotate(225deg); }
+  .task-delivery-card.foldable[data-open="false"] > .task-delivery-row { display: none; }
+
+  /* Open: each label stands above its value, which takes the full width. */
+  .task-delivery-card.foldable > .property-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+    padding: var(--space-4) var(--space-12);
+    border-top: 1px solid var(--hair);
+    --hint-left: var(--space-12);
+  }
+  .task-delivery-card.foldable > .property-row > .label { font-size: var(--text-xs); line-height: 14px; }
+  .task-delivery-card.foldable > .property-row > .value,
+  .task-delivery-card.foldable .schedule > .field-editor-cell { justify-self: stretch; }
+  .task-delivery-card.foldable .task-hands { gap: var(--space-2) var(--space-4); }
+  .task-delivery-card.foldable .task-hand-sep { display: none; }
+  .task-delivery-card.foldable .task-hand { gap: var(--space-4); padding: 0 var(--space-6); line-height: 18px; }
+  .task-delivery-card.foldable .readiness-list,
+  .task-delivery-card.foldable .readiness-drain { gap: var(--space-2); }
+  .task-delivery-card.foldable .readiness-no-gaps:not(:only-child) { display: none; }
+  .task-delivery-card.foldable .readiness-drain-value:has(> .readiness-dependency) { flex-direction: column; gap: 0; }
+  .task-delivery-card.foldable .readiness-dependency { flex-wrap: nowrap; align-items: center; }
+  /* A dependency reads as one line of text, as a relation row's ids do. */
+  .task-delivery-card.foldable .readiness-dependency .relation-target {
+    padding: 0;
+    border: 0;
+    background: none;
+    font-size: var(--text-sm);
+    line-height: 20px;
+  }
+  /* The summary row above already says the pool and its reason. The head stays
+     where nothing else is under the label. */
+  .task-delivery-card.foldable .readiness-drain-head:not(:only-child) { display: none; }
+}
 .task-hands { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-6); }
 .task-hand {
   --hand: var(--fg-mute);
@@ -2056,7 +2145,6 @@ input.field-editor-input {
 .task-block-details { margin-top: var(--space-12); font-size: var(--text-sm); color: var(--fg-mute); }
 .task-block-details > summary { cursor: pointer; color: var(--fg-dim); }
 .task-block-diagnosis { margin: var(--space-6) 0 0; color: var(--fg-soft); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 16em; overflow: auto; }
-.task-block-details .task-attention-actions { margin-top: var(--space-8); }
 .decision-answered-list { display: grid; align-content: start; gap: var(--space-6); }
 .decision-answered { display: flex; flex-wrap: wrap; gap: var(--space-4) var(--space-10); font-size: var(--text-sm); }
 .decision-answered-option { font-weight: 600; color: var(--fg-strong); }

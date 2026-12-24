@@ -2,7 +2,7 @@
 title: Operations as Data — Design
 owner: claude
 created_date: 2026-07-26
-updated_date: 2026-12-20
+updated_date: 2026-12-23
 last_validated: 2026-12-10
 status: Accepted
 feature: operations-as-data
@@ -12,7 +12,7 @@ summary: The operation spec kernel v2, generic MCP/CLI adapters, and tool-entry 
 tags: [operations-as-data, architecture]
 paths: ["crates/orbit-common/src/governance/operation/**", "crates/orbit-common/src/governance/drain.rs", "crates/orbit-common/src/governance/workspace_claim.rs", "crates/orbit-common/src/governance/friction/**", "crates/orbit-common/src/governance/codebase.rs", "crates/orbit-tools/src/builtin/orbit/operation.rs", "crates/orbit-cli/src/command/operation/args.rs", "crates/orbit-cli/src/command/operation/spec.rs", "crates/orbit-cli/src/command/friction/**", "crates/orbit-common/src/governance/auto_task/**", "crates/orbit-tools/src/builtin/orbit/auto_task.rs", "crates/orbit-cli/src/command/auto_task/**", "crates/orbit-cli/src/command/codebase.rs", "crates/orbit-core/src/adapter/tool_host/dispatch.rs", "crates/orbit-core/src/app/codebase/**", "crates/orbit-core/src/adapter/tool_host/artifact_redaction/policy.rs", "crates/orbit-core/src/adapter/tool_host/worker_tools.rs", "crates/orbit-common/src/protocol/tool_input.rs", "crates/orbit-web/src/api/frictions.rs", "crates/orbit-common/src/governance/task/**", "crates/orbit-tools/src/builtin/orbit/task/operation.rs", "crates/orbit-core/src/app/task/**", "crates/orbit-tools/src/builtin/orbit/task/guarded.rs", "crates/orbit-cli/src/command/task/operation.rs", "crates/orbit-common/src/governance/workflow.rs", "crates/orbit-tools/src/builtin/orbit/workflow.rs", "crates/orbit-common/src/governance/search.rs", "crates/orbit-common/src/governance/agents.rs", "crates/orbit-cli/src/command/agents/**", "crates/orbit-core/src/app/agent/**"]
 related_features: [operations-as-data, orbit-core]
-related_artifacts: [ORB-10358, ORB-15932, ORB-15933, ORB-15935, ORB-15936, ORB-15937, ORB-15938, ORB-15939, ORB-15940, ORB-15941, ORB-15942, ORB-16787, ORB-16957, ORB-23582, ORB-21243, ORB-21248]
+related_artifacts: [ORB-10358, ORB-15932, ORB-15933, ORB-15935, ORB-15936, ORB-15937, ORB-15938, ORB-15939, ORB-15940, ORB-15941, ORB-15942, ORB-16787, ORB-16957, ORB-23582, ORB-21243, ORB-21248, ORB-31428]
 ---
 
 # Operations as Data — Design
@@ -22,8 +22,8 @@ This doc describes the friction implementation and the revisions accepted on
 is **Implemented** (true of the code today, on the migrated nouns) or
 **Planned** (accepted but not yet built). Kernel v2's structure, its richer
 parameter kinds and its input validation are implemented. Every migrated noun
-refuses unknown fields except friction (tracked by [ORB-31428]), drain
-(non-MCP cross-machine RPC), `orbit.decision.answer`, and
+refuses unknown fields except drain (non-MCP cross-machine RPC),
+`orbit.decision.answer`, and
 `orbit.codebase.related`, which stay in warn mode and surface warnings in
 stderr and JSON object results (§4). The decision answer keeps caller-supplied
 policy fields from changing request classification; related keeps accepting
@@ -321,13 +321,13 @@ enum order and `--help` order. The noun's `NounSpec` const sits beside it.
 
 ## 4. Input validation at the tool entry
 
-**Implemented (refuse mode)** on task, search, attention, workflow (`orbit.run`
+**Implemented (refuse mode)** on friction, task, search, attention, workflow (`orbit.run`
 and `orbit.workflow`), decision (except `orbit.decision.answer`), auto-task,
 notice, agents, experiment, resident, codebase (except
 `orbit.codebase.related`), automation, and workspace claim (plus direct and
 federated `orbit.workspace.list`): every operation declares
 `unknown_fields: Refuse` (or enforces `reject_unknown_tool_fields`). **Warn
-mode** remains on friction (tracked separately by [ORB-31428]), drain (non-MCP
+mode** remains on drain (non-MCP
 internal cross-machine RPC that tolerates additive follower fields across
 rolling upgrades), `orbit.decision.answer` (caller-supplied policy fields do
 not alter request classification), and `orbit.codebase.related` (analytics-only
@@ -402,9 +402,23 @@ unchanged. See
 [Declare effect, aliases, and redaction in the spec, and validate input once at the tool entry](./4_decisions.md#declare-effect-aliases-and-redaction-in-the-spec-and-validate-input-once-at-the-tool-entry).
 
 The claimed-worker artifact-put route removes the family action before parsing
-the nested operation input ([ORB-24753]). Friction refusal is still pending:
-the compatibility window expired on 2026-11-12, [ORB-15934] remains archived,
-and backlog task [ORB-31428] tracks the warning audit and refusal.
+the nested operation input ([ORB-24753]). Every friction operation refuses
+undeclared fields (phase 0c, [ORB-31428]).
+
+Before the switch, phase 0c read the friction `unknown_field` audit rows for
+2026-10-13T00:00:00Z up to 2026-11-12T13:34:42Z on all three deployed hosts.
+The owner held eight and the two other hosts none. No field became an alias or
+a parameter:
+
+| Field seen | Rows | Now refused because |
+|---|---|---|
+| `add.run_id` | 2 | a friction record stores no run |
+| `add.source_task` | 1 | `during_task` (alias `task_id`) already names the task |
+| `add.summary` | 2 | `title` is the one-line handle and `body` the text |
+| `add.task_ids` | 2 | a record names one task, in `during_task` |
+| `update.note` | 1 | `update` appends no note, and `body` replaces the text, so an alias would overwrite it |
+
+In warn mode each of these was ignored, so refusing them loses no stored data.
 
 ## 5. Effect-derived runtime wiring
 
@@ -573,8 +587,9 @@ because the adapter reproduces what `#[derive(Args)]` generates:
   spec is contract;
 - `Vec`-shaped params use `ArgAction::Append` plus the spec's value delimiter;
 - `Enum` uses a `PossibleValuesParser` whose values carry their help and hidden
-  aliases, so `--help` prints `[possible values: …]` or one value per line as
-  `value_enum` does, and a parsed alias is sent as its value's name;
+  aliases, so `--help` prints `[values: …]` on the option's line, or lists the
+  values under a `--flag values:` heading when they do not fit or have help of
+  their own, and a parsed alias is sent as its value's name;
 - `Switch` is `ArgAction::SetTrue` and sends `true` only when present;
 - `default` is `default_value`, rendering `[default: …]`, and the CLI sends it;
 - flag `aliases` and `visible_aliases` are `.aliases()` and
@@ -675,21 +690,17 @@ its `items` field, and forwards non-empty notes for the hint UI.
 
 Request-body fields the verb's spec does not declare are kept by a flattened
 `extra` map on the create and patch bodies and forwarded to the call, so the
-tool entry reports them (§4) as it does for every other surface. Declared
+tool entry refuses them (§4) as it does for every other surface. Declared
 fields a route does not model stay out of the call, so forwarding adds no
 dashboard capability.
 
-**Planned:** once unknown fields are refused (phase 0b's second step), the tool
-entry refuses an undeclared field for every caller, and `FrictionCall::set`'s
-own check becomes redundant. It stays as a thin builder; it is not copied to
-other nouns.
+Since phase 0c the tool entry refuses an undeclared field for every caller, so
+`FrictionCall::set`'s own check is redundant. It stays as a thin builder; it is
+not copied to other nouns.
 
 ## 9. Migration plan
 
-**Implemented:** phases 0a and 1–5 and phase 0b's warn mode are complete.
-The friction unknown-field refusal remains planned. Its compatibility window
-expired on 2026-11-12; [ORB-15934] is archived and backlog task [ORB-31428] tracks
-the warning audit and refusal. This replaces
+**Implemented:** phases 0a–0c and 1–5 are complete. This plan replaces
 the touch-it-move-it ratchet; see
 [Migrate the remaining nouns on a plan, not on contact](./4_decisions.md#migrate-the-remaining-nouns-on-a-plan-not-on-contact).
 
@@ -700,7 +711,7 @@ slice); the task IDs follow the table. Each starts with cookbook Step 0 and puts
 |---|---|---|
 | 0a (done) | Kernel v2 structure, ported onto friction: noun spec, `cli_path`, `effect`, parameter groups, `redact`, the registry macro, generic tool and CLI adapters, CLI surface tables | Proves v2 against existing goldens with no new noun at stake; the only behaviour change is §5's read-only runtime for three verbs |
 | 0b (warn mode done) | Kernel v2 input validation on friction: `parse_input`, aliases, retired fields, `at_least_one_of`, unknown-field warnings | Moves the friction handlers onto canonical names and the warn-then-refuse rollout onto the one migrated noun |
-| 0c (planned; [ORB-31428] in backlog) | Audit the full friction warning window, then refuse undeclared fields | Preserves the 30-day compatibility window and resolves legitimate callers before tightening the tool contract |
+| 0c (done) | Audit the full friction warning window, then refuse undeclared fields | Preserves the 30-day compatibility window and resolves legitimate callers before tightening the tool contract |
 | 1 (done) | auto-task: 5 tools (`show` inactive), 10 CLI verbs | Second pilot. First noun whose CLI calls core directly; exercises `Enum`, `default`, parameter groups, CLI-only verbs (`toggle`, `delete`, `restore`, `recover`, `reset` with `mcp_scope: None`) and the tool-path rule |
 | 2 (done) | drain (6 tools) and workspace claim (3 inactive tools) | Tool-only, mechanical; collapses nine `OrbitBuiltinAction` variants; drain verbs keep their agent-floor rows in `GOVERNED_OPERATIONS` |
 | 3 (done) | task, in slices: reads (`show`, `list`, `eligible`, `lint`); writes (`add`, `update`, with the guarded schema extension); `artifact get`/`put` (nested); `locks` (nested); review (`reconcile_review`, `review_reset`, `reject`); `delete` | Largest noun; slices keep each PR reviewable. `export`, `import`, `publication`, `reindex`, `recheck-blocked` and `archive` have no tool and are judged per subcommand, not migrated by default |
@@ -708,9 +719,9 @@ slice); the task IDs follow the table. Each starts with cookbook Step 0 and puts
 | 5 (done) | `search` with `orbit search`; the remaining builtin tools judged individually below | Routine pause/resume is host-local state, not a definition toggle. Wider agent/job CLIs and tool-only operations retain their contracts |
 
 Tasks: phase 0a is [ORB-15932] (kernel v2 structure, done); phase 0b is
-[ORB-15933] (input validation, warn mode, done); phase 0c was assigned to
-[ORB-15934] (archived without implementation) and is now tracked by backlog
-[ORB-31428]; phase 1
+[ORB-15933] (input validation, warn mode, done); phase 0c is [ORB-31428]
+(warning audit and refusal, done; [ORB-15934] was archived without
+implementation); phase 1
 [ORB-15935] (done); phase 2 [ORB-15936] (done); phase 3 [ORB-15937] (reads, done), [ORB-15938]
 (add/update, done), [ORB-15939] (artifact and locks, done), [ORB-15940] (review and
 lifecycle, done); phase 4 [ORB-15941] (done); phase 5 [ORB-15942] (done). [ORB-15943] verifies the
@@ -1072,8 +1083,8 @@ migration phase.
   mode, with aliases, retired fields and `at_least_one_of`.
 - [ORB-15934] — phase 0c: assigned the unknown-field refusal after the
   compatibility window; archived without implementing it.
-- [ORB-31428] — backlog phase 0c follow-up to audit warning history and
-  refuse undeclared friction fields.
+- [ORB-31428] — phase 0c: audited the friction unknown-field warning history
+  and switched friction to refusal.
 - [ORB-15935] — phase 1: migrated auto-task and built the switch, enum, object
   and CLI-only parameter kinds.
 - [ORB-15936] — phase 2, drain and workspace claim.

@@ -9,23 +9,28 @@
 //! `script.execution` audit entry.
 
 use orbit_agent::loop_engine::InMemorySink;
+use orbit_common::OrbitError;
+use orbit_common::process::Launch;
+use orbit_engine::activity_job::audit_writer::EnvelopeSink;
 use orbit_engine::activity_job::{
     ScriptLoadError, V2ActivityCatalog, V2ScriptCatalog, load_job_asset, load_script_asset,
     resolve_job_target_refs, resolve_job_target_refs_with_scripts,
 };
 use orbit_engine::test_support::impl_test_host;
 use orbit_engine::{
-    ScriptStepEnd, ScriptStepRan, ScriptStepRequest, ScriptStepRun, V2AuditWriter, V2SqliteSink,
-    execute_job_with_resume,
+    ScriptStepEnd, ScriptStepOutputs, ScriptStepRan, ScriptStepRequest, ScriptStepRun,
+    V2AuditWriter, V2SqliteSink, execute_job_with_resume,
 };
 use orbit_store::V2AuditEventFilter;
 use orbit_types::workflow::activity_job::{
-    ScriptExecutionRecord, ScriptValidationError, V2_EVENT_TYPE_SCRIPT_EXECUTION, script_failure,
-    script_refusal,
+    ScriptExecutionRecord, ScriptValidationError, V2_EVENT_TYPE_SCRIPT_EXECUTION, V2AuditEvent,
+    V2AuditEventKind, script_failure, script_refusal,
 };
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 const FAST_RETRY: &str = r#"{"max_attempts": 2, "initial_backoff_ms": 1, "backoff_cap_ms": 1}"#;
@@ -111,7 +116,11 @@ impl ScriptedRunHost {
 
 impl_test_host! {
     impl Dispatch for ScriptedRunHost {
-        fn run_script_step(&self, request: &ScriptStepRequest) -> ScriptStepRun {
+        fn run_script_step(
+            &self,
+            request: &ScriptStepRequest,
+            _launch: Launch<'_>,
+        ) -> ScriptStepRun {
             self.requests.lock().unwrap().push(request.clone());
             ScriptStepRun::Ran(Box::new(ScriptStepRan {
                 end: self.end,
@@ -464,6 +473,109 @@ fn a_host_without_the_script_profile_refuses_before_spawn_and_records_the_refusa
         script_refusal::SANDBOX_UNAVAILABLE
     );
     assert_eq!(executions[0]["step_id"], "package");
+}
+
+/// A step whose process cannot be recorded does not run. The store is at fault
+/// and not the script or its sandbox, so the step's `retry` repeats it.
+#[test]
+fn a_failed_record_of_the_process_is_retried() {
+    /// Loses the first `step.process.started` event.
+    #[derive(Default)]
+    struct BusyOnce(AtomicBool);
+
+    impl EnvelopeSink for BusyOnce {
+        fn write_envelope(&self, event: &V2AuditEvent) -> Result<(), OrbitError> {
+            if matches!(event.kind, V2AuditEventKind::StepProcessStarted { .. })
+                && !self.0.swap(true, Ordering::Relaxed)
+            {
+                return Err(OrbitError::Store("the store is busy".to_string()));
+            }
+            Ok(())
+        }
+    }
+
+    /// Starts each script in the entry's folder, as the sandbox would.
+    struct StartingHost {
+        marker: PathBuf,
+        attempts: AtomicUsize,
+    }
+
+    impl_test_host! {
+        impl Dispatch for StartingHost {
+            fn run_script_step(
+                &self,
+                request: &ScriptStepRequest,
+                launch: Launch<'_>,
+            ) -> ScriptStepRun {
+                self.attempts.fetch_add(1, Ordering::Relaxed);
+                let record = ScriptExecutionRecord {
+                    script: request.script.clone(),
+                    ..ScriptExecutionRecord::default()
+                };
+                let mut command = Command::new("/bin/mkdir");
+                command.arg(&self.marker);
+                match launch.spawn(command) {
+                    Ok(mut child) => {
+                        assert!(child.wait().expect("wait").success(), "it ran before");
+                        ScriptStepRun::Ran(Box::new(ScriptStepRan {
+                            end: ScriptStepEnd::Exited(0),
+                            stdout: b"{}".to_vec(),
+                            stdout_over_cap: false,
+                            output_schema: Value::Null,
+                            log: Vec::new(),
+                            record,
+                            outputs: ScriptStepOutputs::None,
+                        }))
+                    }
+                    Err(error) => ScriptStepRun::Refused {
+                        code: script_refusal::SANDBOX_UNAVAILABLE,
+                        message: error.to_string(),
+                        record: Box::new(record),
+                    },
+                }
+            }
+        }
+    }
+    impl_test_host! { impl HostEnvironment for StartingHost {} }
+    impl_test_host! { impl RuntimeHostRunSettings for StartingHost {} }
+    impl_test_host! { impl RunLifecycle for StartingHost {} }
+    impl_test_host! { impl Recovery for StartingHost {} }
+    impl_test_host! { impl ReviewGate for StartingHost {} }
+
+    let fixture = Fixture::new();
+    fixture.package_script();
+    for (retry, attempts) in [(None, 1), (Some(FAST_RETRY), 2)] {
+        let retry = retry.map(|retry| serde_json::from_str(retry).unwrap());
+        let retried = retry.is_some();
+        let job = resolved_script_job(&fixture, retry);
+        let blobs = tempfile::tempdir().unwrap();
+        let sink = Arc::new(InMemorySink::new(blobs.path().to_path_buf()));
+        let audit = Arc::new(
+            V2AuditWriter::new("jrun-busy-store", "test-agent", sink)
+                .with_envelope_sink(Arc::new(BusyOnce::default())),
+        );
+        let host = StartingHost {
+            marker: fixture.workspace().join(format!("ran-{attempts}")),
+            attempts: AtomicUsize::new(0),
+        };
+        let ended = execute_job_with_resume(
+            &job,
+            json!({"label": "v1"}),
+            "jrun-busy-store",
+            audit,
+            &host,
+            None,
+        );
+        assert_eq!(host.attempts.into_inner(), attempts);
+        assert_eq!(host.marker.exists(), retried, "only a recorded child runs");
+        if retried {
+            assert!(ended.expect("the second attempt is recorded").success);
+        } else {
+            let error = ended.expect_err("the only attempt was not recorded");
+            assert!(!error.is_non_retryable(), "{error:?}");
+            assert!(error.to_string().contains("the store is busy"), "{error}");
+        }
+    }
 }
 
 /// The `Ok(success = false)` leaf ORB-00374 removed with its audit-message

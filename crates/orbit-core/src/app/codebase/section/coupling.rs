@@ -18,6 +18,10 @@ pub(in crate::app::codebase) struct CouplingPairs<'a> {
     below_support: usize,
     counted: usize,
     excluded_large: usize,
+    /// Counted reservations naming fewer than two paths, which pair nothing.
+    single_path: usize,
+    /// Pairs found, ranked or not.
+    found: usize,
 }
 
 /// Path pairs reserved together: Jaccard overlap of the reservations naming
@@ -32,6 +36,7 @@ pub(in crate::app::codebase) fn coupling_pairs<'a>(
     let mut pairs: BTreeMap<(String, String), Vec<&ReservationFacts>> = BTreeMap::new();
     let mut counted = 0;
     let mut excluded_large = 0;
+    let mut single_path = 0;
     for reservation in &facts.reservations {
         if !params.within(reservation.at) {
             continue;
@@ -42,6 +47,7 @@ pub(in crate::app::codebase) fn coupling_pairs<'a>(
         }
         counted += 1;
         let keys: Vec<String> = params.rollup.keys(&reservation.files).into_iter().collect();
+        single_path += usize::from(keys.len() < 2);
         for (index, left) in keys.iter().enumerate() {
             *singles.entry(left.clone()).or_default() += 1;
             for right in &keys[index + 1..] {
@@ -52,6 +58,7 @@ pub(in crate::app::codebase) fn coupling_pairs<'a>(
             }
         }
     }
+    let found = pairs.len();
     let mut below_support = 0;
     let mut ranked: Vec<CouplingPair> = pairs
         .into_iter()
@@ -83,6 +90,8 @@ pub(in crate::app::codebase) fn coupling_pairs<'a>(
         below_support,
         counted,
         excluded_large,
+        single_path,
+        found,
     }
 }
 
@@ -92,8 +101,19 @@ pub(in crate::app::codebase) fn change_coupling(facts: &CodebaseFacts, params: &
         below_support,
         counted,
         excluded_large,
+        single_path,
+        found,
         ..
     } = coupling_pairs(facts, params);
+    let coverage = ranking_coverage(
+        "reservation",
+        counted - single_path,
+        found,
+        ranked.len(),
+        below_support,
+    )
+    .excluding("large_footprint", excluded_large as u64)
+    .excluding("single_path", single_path as u64);
     let rows: Vec<Value> = ranked
         .into_iter()
         .take(ROW_LIMIT)
@@ -114,5 +134,6 @@ pub(in crate::app::codebase) fn change_coupling(facts: &CodebaseFacts, params: &
         "reservations": counted,
         "excluded_large": excluded_large,
         "large_footprint_cap": LARGE_FOOTPRINT_CAP,
+        "coverage": coverage,
     })
 }

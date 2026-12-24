@@ -194,8 +194,13 @@ impl Host {
     }
 }
 
-fn is_human_label(label: &str) -> bool {
-    matches!(label, "human" | "operator") || label.starts_with("human:")
+/// Whether `label` is one of the default shapes Orbit writes for a person:
+/// `human`, `operator`, or `human:<user>` with a non-empty user.
+pub fn is_human_label(label: &str) -> bool {
+    matches!(label, "human" | "operator")
+        || label
+            .strip_prefix("human:")
+            .is_some_and(|user| !user.trim().is_empty())
 }
 
 /// Interpret a legacy label when a caller has no richer attribution.

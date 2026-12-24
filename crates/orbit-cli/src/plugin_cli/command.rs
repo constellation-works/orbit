@@ -21,6 +21,7 @@ use std::sync::OnceLock;
 use super::schema::{DerivedArg, clap_arg, derive_args, input_from_matches};
 use crate::command::tool::ToolRunArgs;
 use crate::command::{CommandOut, Payload};
+use crate::help::fit_option_texts;
 
 /// Longest summary a listing shows for a plugin group or verb. It stays below
 /// the longest built-in root row (68 characters), so a plugin row never
@@ -74,6 +75,14 @@ impl PluginGroupInvocation {
     }
 }
 
+/// Read-only and mutating help rows for one plugin namespace.
+pub(crate) struct PluginVerbRows {
+    /// Read-only verbs in manifest order.
+    pub(crate) read: Vec<(String, String)>,
+    /// Mutating verbs in manifest order.
+    pub(crate) write: Vec<(String, String)>,
+}
+
 /// Add one subcommand group per active plugin.
 pub(crate) fn augment(command: Command, groups: &[PluginCliGroup]) -> Command {
     let mut command = command;
@@ -108,12 +117,13 @@ fn group_command(group: &PluginCliGroup) -> Command {
 
 fn verb_command(verb: &PluginCliVerb) -> Command {
     let mut command = Command::new(verb.verb.clone());
-    if !verb.description.trim().is_empty() {
-        command = command.about(description_summary(verb.description.trim()));
+    let summary = verb_summary(verb);
+    if !summary.is_empty() {
+        command = command.about(summary);
     }
     command = command.long_about(format!(
         "{}\n\nRuns `{}`{}. `--input` and `--input-file` are always accepted and override \
-         every flag.",
+         every flag. `orbit tool show {} --parameter <NAME>` prints a parameter's full text.",
         if verb.description.trim().is_empty() {
             format!("Run the {} tool.", verb.tool_name)
         } else {
@@ -125,11 +135,11 @@ fn verb_command(verb: &PluginCliVerb) -> Command {
         } else {
             ", a read-only plugin tool"
         },
+        verb.tool_name,
     ));
-    for derived in derive_args(&verb.input_schema, &verb.positional) {
-        command = command.arg(clap_arg(&derived));
-    }
+    let derived = derive_args(&verb.input_schema, &verb.positional);
     command
+        .args(fit_option_texts(derived.iter().map(clap_arg).collect()))
         .arg(
             Arg::new("input")
                 .long("input")
@@ -236,6 +246,31 @@ pub(crate) fn help_rows(groups: &[PluginCliGroup]) -> Vec<(String, String)> {
         .iter()
         .map(|group| (group.namespace.clone(), group_summary(group)))
         .collect()
+}
+
+/// Read-only and mutating verb rows for one plugin namespace, in manifest order.
+pub(crate) fn verb_rows(group: &PluginCliGroup) -> PluginVerbRows {
+    let mut read = Vec::new();
+    let mut write = Vec::new();
+    for verb in &group.verbs {
+        let row = (verb.verb.clone(), verb_summary(verb));
+        if verb.mutating {
+            write.push(row);
+        } else {
+            read.push(row);
+        }
+    }
+    PluginVerbRows { read, write }
+}
+
+/// One-line summary a plugin verb shows in `orbit <ns> --help`.
+fn verb_summary(verb: &PluginCliVerb) -> String {
+    let description = verb.description.trim();
+    if description.is_empty() {
+        String::new()
+    } else {
+        description_summary(description)
+    }
 }
 
 /// The one-line summary a group shows in the root `Plugins:` rows and as its

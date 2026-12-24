@@ -12,6 +12,7 @@ pub mod discovery;
 pub mod grants;
 pub mod host;
 pub mod paths;
+mod refusal;
 pub mod requirements;
 pub mod sandbox_mask;
 pub mod secrets;

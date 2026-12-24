@@ -364,6 +364,20 @@
       "path": null,
       "shadowed_by": []
     },
+    "machine.script_scratch_max_bytes": {
+      "scope": "built-in",
+      "state": "default",
+      "tier": "advanced",
+      "path": null,
+      "shadowed_by": []
+    },
+    "machine.script_timeout_max_seconds": {
+      "scope": "built-in",
+      "state": "default",
+      "tier": "advanced",
+      "path": null,
+      "shadowed_by": []
+    },
     "machine.task_prefix": {
       "scope": "built-in",
       "state": "unset",

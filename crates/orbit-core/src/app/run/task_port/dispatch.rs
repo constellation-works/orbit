@@ -256,8 +256,8 @@ impl TaskDispatchPort for TaskPort<'_> {
         check_explicit_task_pilot(self.0, task_id)
     }
 
-    fn decision_pilot_preflight(&self, task_id: &str) -> Result<(), String> {
-        check_decision_task_pilot(self.0, task_id).map_err(|error| error.to_string())
+    fn decision_pilot_preflight(&self, task_id: &str) -> Result<(), TaskPilotSubmitError> {
+        check_decision_task_pilot(self.0, task_id)
     }
 
     fn request_explicit_task_pilot(

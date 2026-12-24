@@ -1316,6 +1316,7 @@ fn owner_checkout(repo: &Path) -> LandingHost {
             workspace_path: repo.to_path_buf(),
             owed_hosted_checks: Vec::new(),
             automatic_repair_spent: false,
+            automatic_retries_spent: false,
             operator_approved: false,
             owner_distributed_completion_done: false,
         },

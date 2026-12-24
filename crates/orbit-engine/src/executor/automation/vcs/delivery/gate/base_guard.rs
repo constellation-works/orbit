@@ -5,7 +5,8 @@
 //! given another policy between that read and the merge request, and
 //! GitHub's merge conditions only the head sha. Immediately before the merge
 //! request, the base name, its tip and its policy are read again; any change,
-//! or any of them unread, refuses the merge.
+//! or any of them unread, refuses the merge. [`MergeBaseRefusal`] keeps the
+//! two apart, because a read that failed says nothing about the base.
 
 use orbit_common::OrbitError;
 use orbit_types::workflow::DeliveryRefusal;
@@ -35,6 +36,42 @@ impl MergeBaseEvidence {
     }
 }
 
+/// Why [`confirm_merge_base`] refused a merge. It converts to the
+/// `delivery_evidence_stale` [`OrbitError`] either way; a caller that can
+/// retry a failed read takes [`Self::Unread`] apart first.
+#[derive(Debug)]
+pub(in crate::executor::automation::vcs) enum MergeBaseRefusal {
+    /// The base or its policy was read and differs, or the landing verdict
+    /// left nothing to compare it with.
+    Stale(OrbitError),
+    /// The base, its tip or its policy could not be read again.
+    Unread {
+        /// What could not be read, naming the pull request and `error`.
+        detail: String,
+        /// The failed read, carrying the provider boundary's classification.
+        error: Box<OrbitError>,
+    },
+}
+
+impl From<MergeBaseRefusal> for OrbitError {
+    fn from(refusal: MergeBaseRefusal) -> Self {
+        match refusal {
+            MergeBaseRefusal::Stale(stale) => stale,
+            MergeBaseRefusal::Unread { detail, .. } => stale_evidence(&detail),
+        }
+    }
+}
+
+fn stale_evidence(detail: &str) -> OrbitError {
+    OrbitError::DeliveryRefused {
+        cause: None,
+        refusal: DeliveryRefusal::EvidenceStale,
+        message: format!(
+            "delivery_evidence_stale: {detail}; no merge was sent, so the task stays in review"
+        ),
+    }
+}
+
 /// The two policy sources of a `pr.required_checks` policy answer.
 fn policy_of(document: &Value) -> Value {
     json!({
@@ -52,14 +89,12 @@ pub(in crate::executor::automation::vcs) fn confirm_merge_base(
     pr: &str,
     evidence: Option<&MergeBaseEvidence>,
     deadline_ms: Option<u64>,
-) -> Result<(), OrbitError> {
-    let refuse = |why: String| OrbitError::DeliveryRefused {
-        cause: None,
-        refusal: DeliveryRefusal::EvidenceStale,
-        message: format!(
-            "delivery_evidence_stale: pull request #{pr} {why}; no merge was sent, so the task \
-             stays in review"
-        ),
+) -> Result<(), MergeBaseRefusal> {
+    let refuse =
+        |why: String| MergeBaseRefusal::Stale(stale_evidence(&format!("pull request #{pr} {why}")));
+    let unread = |what: &str, error: OrbitError| MergeBaseRefusal::Unread {
+        detail: format!("pull request #{pr} {what} could not be read again ({error})"),
+        error: Box::new(error),
     };
     let Some(evidence) = evidence else {
         return Err(refuse(
@@ -79,7 +114,7 @@ pub(in crate::executor::automation::vcs) fn confirm_merge_base(
     let current = view
         .required_checks(input.clone())
         .and_then(|answer| RequiredChecks::from_response(&answer))
-        .map_err(|error| refuse(format!("base could not be read again ({error})")))?;
+        .map_err(|error| unread("base", error))?;
     let base = current.reported_base.as_deref().unwrap_or("<none>");
     if base != evidence.base {
         return Err(refuse(format!(
@@ -98,7 +133,7 @@ pub(in crate::executor::automation::vcs) fn confirm_merge_base(
     input[operations::FINAL_PASS_FIELD] = json!(true);
     let policy = view
         .required_checks(input)
-        .map_err(|error| refuse(format!("base policy could not be read again ({error})")))?;
+        .map_err(|error| unread("base policy", error))?;
     if policy_of(&policy) != evidence.policy {
         return Err(refuse(format!(
             "base '{base}' changed its required-check policy after its landing evidence was read"

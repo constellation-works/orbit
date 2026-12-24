@@ -1,8 +1,9 @@
 ---
 title: Scheduled Tasks — Overview
+id: DS-47
 owner: claude
 created_date: 2026-10-27
-updated_date: 2026-12-06
+updated_date: 2026-12-23
 last_validated: 2026-12-05
 status: Draft
 stage: shipped

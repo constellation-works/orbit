@@ -1,8 +1,9 @@
 ---
 title: Operator Command Form — Overview
+id: DS-83
 owner: gemini
 created_date: 2026-12-09
-updated_date: 2026-12-19
+updated_date: 2026-12-23
 last_validated: 2026-12-09
 status: Deprecated
 feature: operator-command-form

@@ -27,6 +27,7 @@
 //! (`script_macos`), with the same probes, supervision and limits.
 
 use orbit_common::OrbitError;
+use orbit_common::process::Launch;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -142,6 +143,8 @@ pub struct ScriptSandboxRequest<'a> {
     /// copy chunks, independently of the running script's timer.
     pub timeout: Duration,
     pub scratch_cap_bytes: u64,
+    /// How the wrapper is started.
+    pub launch: Launch<'a>,
 }
 
 /// How a script run ended.
@@ -735,6 +738,7 @@ fn supervise_script(
         stdout_cap: Some(SCRIPT_STDOUT_CAP_BYTES),
         grace: SCRIPT_TERMINATION_GRACE,
         limits: Some(script_process_limits(request.timeout)),
+        launch: request.launch,
     };
     let mut log = super::supervise::BuildLog::with_cap(SCRIPT_LOG_CAP_BYTES);
     let started = std::time::Instant::now();

@@ -1,8 +1,9 @@
 ---
 title: Task Pilot — Overview
+id: DS-62
 owner: orbit
 created_date: 2026-11-09
-updated_date: 2026-12-07
+updated_date: 2026-12-23
 status: Draft
 stage: shipped
 next: "Build the instruction-core design, starting with its fixture suite and runner [ORB-33786]"

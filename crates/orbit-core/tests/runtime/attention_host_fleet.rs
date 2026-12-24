@@ -26,19 +26,23 @@ const FLEET: usize = 16;
 /// What one workspace's attention read cost on that host, measured live.
 const MEASURED_READ_COST: Duration = Duration::from_secs(3);
 
-struct StalledWorkspace {
-    selector: String,
-    gate: Arc<(Mutex<bool>, Condvar)>,
+pub(crate) type Gate = Arc<(Mutex<bool>, Condvar)>;
+
+pub(crate) struct StalledWorkspace {
+    pub(crate) selector: String,
+    pub(crate) gate: Gate,
 }
 
 /// A host's registered workspaces, each opening onto the fixture's store and
 /// charging the measured read cost while `cost_ms` is set.
-struct HostFleet {
-    targets: Vec<FederatedWorkspaceTarget>,
-    runtime: Run,
-    cost_ms: AtomicU64,
-    stalled: Option<StalledWorkspace>,
-    fail_selector: Option<String>,
+pub(crate) struct HostFleet {
+    pub(crate) targets: Vec<FederatedWorkspaceTarget>,
+    pub(crate) runtime: Run,
+    pub(crate) cost_ms: AtomicU64,
+    pub(crate) stalled: Option<StalledWorkspace>,
+    /// Holds the host health source, after the workspace has opened.
+    pub(crate) stalled_doctor: Option<Gate>,
+    pub(crate) fail_selector: Option<String>,
 }
 
 impl WorkspaceCatalog for HostFleet {
@@ -46,6 +50,9 @@ impl WorkspaceCatalog for HostFleet {
         &self,
         _runtime: &orbit_runtime::Stored,
     ) -> Result<Option<Vec<AttentionHealthCheck>>, OrbitError> {
+        if let Some(gate) = &self.stalled_doctor {
+            wait_for_release(gate);
+        }
         Ok(Some(vec![AttentionHealthCheck {
             check: "fixture".into(),
             status: "warning".into(),
@@ -80,14 +87,18 @@ impl WorkspaceCatalog for HostFleet {
         if let Some(stalled) = &self.stalled
             && target.workspace_id == stalled.selector
         {
-            let (lock, cvar) = &*stalled.gate;
-            let mut released = lock.lock().unwrap();
-            while !*released {
-                released = cvar.wait(released).unwrap();
-            }
+            wait_for_release(&stalled.gate);
         }
         std::thread::sleep(Duration::from_millis(self.cost_ms.load(Ordering::Relaxed)));
         Ok(self.runtime.stored().clone())
+    }
+}
+
+fn wait_for_release(gate: &Gate) {
+    let (lock, cvar) = &**gate;
+    let mut released = lock.lock().unwrap();
+    while !*released {
+        released = cvar.wait(released).unwrap();
     }
 }
 
@@ -170,6 +181,7 @@ fn a_host_fleet_reads_within_the_budget_and_matches_each_workspace_alone() {
         runtime: home.clone(),
         cost_ms: AtomicU64::new(MEASURED_READ_COST.as_millis() as u64),
         stalled: None,
+        stalled_doctor: None,
         fail_selector: None,
     });
     let runtime = orbit_core::runtime::with_workspace_catalog(home, catalog.clone());
@@ -207,7 +219,7 @@ fn a_host_fleet_reads_within_the_budget_and_matches_each_workspace_alone() {
     );
 }
 
-fn setup_flagged_home() -> (tempfile::TempDir, Run) {
+pub(crate) fn setup_flagged_home() -> (tempfile::TempDir, Run) {
     let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let global = root.path().join("home/.orbit");
     let orbit = root.path().join("repo/.orbit");
@@ -266,6 +278,7 @@ fn a_stalled_workspace_in_a_batch_preserves_completed_items_and_degrades() {
             selector: "ws_stalled".into(),
             gate: Arc::clone(&gate),
         }),
+        stalled_doctor: None,
         fail_selector: None,
     });
     let runtime = orbit_core::runtime::with_workspace_catalog(home, catalog);
@@ -325,6 +338,7 @@ fn a_stale_selector_in_a_candidate_batch_preserves_available_workspace() {
         runtime: home.clone(),
         cost_ms: AtomicU64::new(0),
         stalled: None,
+        stalled_doctor: None,
         fail_selector: Some("ws_stale".into()),
     });
     let runtime = orbit_core::runtime::with_workspace_catalog(home, catalog);
@@ -404,6 +418,7 @@ fn a_stalled_singleton_workspace_times_out_at_the_deadline_before_open_releases(
             selector: "ws_stalled".into(),
             gate: Arc::clone(&gate),
         }),
+        stalled_doctor: None,
         fail_selector: None,
     });
     let runtime = orbit_core::runtime::with_workspace_catalog(home, catalog);
@@ -499,6 +514,7 @@ fn a_completed_singleton_workspace_within_deadline_returns_items_and_degradation
         runtime: home.clone(),
         cost_ms: AtomicU64::new(20),
         stalled: None,
+        stalled_doctor: None,
         fail_selector: None,
     });
     let runtime = orbit_core::runtime::with_workspace_catalog(home, catalog);
@@ -538,4 +554,72 @@ fn a_completed_singleton_workspace_within_deadline_returns_items_and_degradation
     let echoed = response["filters"]["workspace"].as_array().unwrap();
     assert_eq!(echoed.len(), 1, "{response}");
     assert_eq!(echoed[0]["id"], "ws_fast", "{response}");
+}
+
+/// One source that stalls past the deadline costs only the answers still
+/// owed: what the other sources returned is kept [ORB-41009].
+#[test]
+fn a_stalled_source_keeps_the_items_of_the_sources_that_finished() {
+    let (root, home) = setup_flagged_home();
+    let gate = Gate::default();
+    let catalog = Arc::new(HostFleet {
+        targets: vec![FederatedWorkspaceTarget {
+            workspace_id: "ws_slow".into(),
+            name: "slow".into(),
+            repo_root: root.path().join("repo"),
+        }],
+        runtime: home.clone(),
+        cost_ms: AtomicU64::new(0),
+        stalled: None,
+        stalled_doctor: Some(Arc::clone(&gate)),
+        fail_selector: None,
+    });
+    let runtime = orbit_core::runtime::with_workspace_catalog(home, catalog);
+    let session = ToolSessionContext {
+        effective_capabilities: [McpCapability::Operator].into(),
+        ..Default::default()
+    };
+
+    let response = orbit_core::app::attention::query_with_workspace_timeout_for_test(
+        runtime,
+        json!({"workspace": ["ws_slow"], "candidate_read": true}),
+        &session,
+        Duration::from_secs(2),
+    )
+    .expect("a stalled source must degrade instead of failing");
+    *gate.0.lock().unwrap() = true;
+    gate.1.notify_all();
+
+    let kinds = response["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["kind"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        kinds,
+        ["pilot_warning", "pilot_hold"],
+        "a finished source's items must be returned: {response}"
+    );
+    // Host health stalled and `ci_red` is read after it: neither answered, so
+    // neither may look empty and complete. No finished source times out.
+    let timed_out = response["degraded"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entry| entry["code"] == "source_timeout")
+        .map(|entry| {
+            assert_eq!(entry["scope"], "workspace:ws_slow", "{response}");
+            entry["kind"].as_str().unwrap()
+        })
+        .collect::<BTreeSet<_>>();
+    assert_eq!(
+        timed_out,
+        BTreeSet::from(["ci_red", "host_unhealthy"]),
+        "{response}"
+    );
+    assert_eq!(
+        response["filters"]["workspace"][0]["id"], "ws_slow",
+        "a partly read workspace is echoed as read: {response}"
+    );
 }

@@ -124,7 +124,7 @@ const ADD: FrictionOperation = FrictionOperation {
             cli: Some(CliBinding {
                 kind: flag("model"),
                 help: Description::Static(
-                    "Agent family to attribute the record to (`codex`, `claude`, `gemini`, `grok`, or `muse`)",
+                    "Agent family to attribute: codex, claude, gemini, grok or muse",
                 ),
                 required: false,
             }),
@@ -132,7 +132,7 @@ const ADD: FrictionOperation = FrictionOperation {
     ]],
     at_least_one_of: &[],
     retired_fields: &[RETIRED_AGENT_FIELD],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     additional_properties: true,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
@@ -175,7 +175,7 @@ const LIST: FrictionOperation = FrictionOperation {
                     "Status filter: open, triaged or resolved, comma-separated for several, or `all` for every status. Omitted, every status is listed",
                 ),
                 "open,triaged",
-                "Status filter: open, triaged or resolved, comma-separated for several, or `all` for every status",
+                "open, triaged, resolved (comma-separated) or all",
             ),
             text_param("tag", "Optional tag filter"),
             text_param(
@@ -196,7 +196,7 @@ const LIST: FrictionOperation = FrictionOperation {
                     "Creation-time order: `oldest` or `newest` first. Omitted, oldest first",
                 ),
                 "newest",
-                "Creation-time order: `oldest` or `newest` first",
+                "Creation-time order: oldest or newest first",
             ),
             ParamSpec {
                 name: "response_mode",
@@ -215,7 +215,7 @@ const LIST: FrictionOperation = FrictionOperation {
     ],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     additional_properties: true,
     // Agents list frictions through `orbit.search` with `kind: friction` and
     // no query; this verb backs the CLI listing and the dashboard.
@@ -234,7 +234,7 @@ const SHOW: FrictionOperation = FrictionOperation {
     params: &[&[BARE_ID_PARAM]],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     additional_properties: true,
     // `list` already returns the record bodies an agent needs; fetching one by
     // id is a human/dashboard follow-up and stays on the CLI surface.
@@ -268,7 +268,7 @@ const STATS: FrictionOperation = FrictionOperation {
     ],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     additional_properties: true,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
@@ -285,7 +285,7 @@ const TAGS: FrictionOperation = FrictionOperation {
     params: &[],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     additional_properties: true,
     // The taxonomy is already spelled out in the `add`/`update` tag parameter
     // descriptions, so a separate advertised lookup earns nothing.
@@ -423,7 +423,7 @@ const UPDATE: FrictionOperation = FrictionOperation {
     ]],
     at_least_one_of: &["status", "tags", "body", "title", "rehome_to"],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     additional_properties: true,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::WorkspaceLocal(
@@ -442,7 +442,7 @@ const RESOLVE: FrictionOperation = FrictionOperation {
     params: &[&[BARE_ID_PARAM]],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     additional_properties: true,
     // Resolution is an operator decision taken through the CLI / dashboard.
     mcp_scope: None,
@@ -493,7 +493,7 @@ const REHOME: FrictionOperation = FrictionOperation {
     ]],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     additional_properties: true,
     // Agents move a record with `orbit.friction.update` `rehome_to`; this verb
     // remains the CLI spelling of the same move.
@@ -529,20 +529,17 @@ const MOVE_HELP: Description = Description::Static(
     "With `rehome_to`: false records disposition without moving (default true).",
 );
 
-const REHOME_TO_CLI_HELP: Description = Description::Static(
-    "Optional registered workspace that owns a misfiled friction\n\nMoves the record there unless --move false. An empty string clears a recorded disposition",
-);
+const REHOME_TO_CLI_HELP: Description =
+    Description::Static("Registered workspace that owns a misfiled friction (empty clears)");
 
-const MOVE_CLI_HELP: Description = Description::Static(
-    "With --rehome-to: false records the rehome-required disposition without moving\n\nFor a workspace that is not registered here. Defaults to true",
-);
+const MOVE_CLI_HELP: Description =
+    Description::Static("With --rehome-to: move the record there (default: true)");
 
 const TO_WORKSPACE_HELP: Description =
     Description::Static("Registered name or ID of the workspace that owns this friction");
 
-const DURING_TASK_HELP: Description = Description::Static(
-    "Optional task ID being worked on when friction occurred; an ID that names no task is refused",
-);
+const DURING_TASK_HELP: Description =
+    Description::Static("Task being worked on when it occurred; an unknown ID is refused");
 
 /// The positional record id used by `show` and `resolve`.
 ///

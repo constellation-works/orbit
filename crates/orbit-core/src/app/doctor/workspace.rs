@@ -47,6 +47,69 @@ pub(super) fn doctor_check_worktree_reclaim(runtime: &Run) -> WorkspaceDoctorRes
     }
 }
 
+/// Each installed plugin whose record this host refuses to load, with how long
+/// the refusal has stood. Its tools are absent rather than failing, so nothing
+/// else on the host names the cause.
+pub(super) fn doctor_check_plugin_load(runtime: &Host) -> WorkspaceDoctorResult {
+    const CHECK: &str = "plugin-load";
+    let load = runtime.plugin_load();
+    if load.installed.is_empty() {
+        return check(
+            CHECK,
+            WorkspaceDoctorStatus::Skipped,
+            "no plugin is installed on this host".to_string(),
+        );
+    }
+    let refused = load
+        .registered
+        .iter()
+        .filter(|entry| !entry.grants_authorized)
+        .collect::<Vec<_>>();
+    if refused.is_empty() {
+        return check(
+            CHECK,
+            WorkspaceDoctorStatus::Ok,
+            "no installed plugin's record is refused".to_string(),
+        );
+    }
+    // The refusal stands whether or not its history can be read.
+    let standing = runtime
+        .stored()
+        .stores()
+        .host_store()
+        .read()
+        .and_then(|snapshot| snapshot.plugin_load_refusal().standing())
+        .unwrap_or_default();
+    let message = refused
+        .iter()
+        .map(|entry| {
+            let reason = entry.diagnostic.as_deref().unwrap_or_default();
+            let since = standing
+                .iter()
+                .find(|refusal| {
+                    refusal.reason.plugin_name == entry.name && refusal.reason.message == reason
+                })
+                .map(|refusal| {
+                    format!(
+                        " (refused since {}, last at {}, {} load(s))",
+                        refusal.first_seen_at.to_rfc3339(),
+                        refusal.last_seen_at.to_rfc3339(),
+                        refusal.refused_loads
+                    )
+                })
+                .unwrap_or_default();
+            format!("{reason}{since}")
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    actionable_check(
+        CHECK,
+        WorkspaceDoctorStatus::Warning,
+        message,
+        "Take the step each refused plugin names, then rerun `orbit doctor`.".to_string(),
+    )
+}
+
 /// The plugin section's source-built rows: each plugin this host built from
 /// source at install time, with its command, consent, profile and artifact
 /// digest, and any drift `orbit plugin doctor` finds in those builds.

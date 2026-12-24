@@ -14,6 +14,7 @@ use orbit_types::task::{TaskComplexity, TaskStatus};
 use orbit_types::workflow::{JobRun, JobRunState, JobTargetType};
 use tempfile::tempdir_in;
 
+use super::store_support;
 use crate::task_params_test_support::task_create_params;
 
 const PIPELINE_JOB: &str = "task_pr_pipeline";
@@ -43,7 +44,7 @@ fn create_task(
     complexity: Option<TaskComplexity>,
     context_files: Vec<String>,
 ) -> String {
-    crate::admission_audit::store_support::tasks(runtime)
+    store_support::tasks(runtime)
         .create_task(TaskCreateParams {
             context_files,
             complexity,
@@ -69,10 +70,10 @@ fn couple_task(runtime: &Run, task_id: &str, run_id: &str, status: TaskStatus) {
 }
 
 fn insert_running_pipeline_run(runtime: &Run) -> JobRun {
-    let run = crate::admission_audit::store_support::jobs(runtime)
+    let run = store_support::jobs(runtime)
         .insert_job_run(PIPELINE_JOB, 1, Utc::now(), None, None)
         .expect("insert pipeline run");
-    crate::admission_audit::store_support::jobs(runtime)
+    store_support::jobs(runtime)
         .mark_job_run_running(&run.run_id, Utc::now(), std::process::id())
         .expect("mark run running");
     run
@@ -86,7 +87,7 @@ fn record_failing_step(runtime: &Run, run_id: &str) {
 
 fn record_failing_step_with_message(runtime: &Run, run_id: &str, message: &str) {
     let now = Utc::now();
-    crate::admission_audit::store_support::jobs(runtime)
+    store_support::jobs(runtime)
         .complete_job_run_step(
             run_id,
             &JobRunStepParams {

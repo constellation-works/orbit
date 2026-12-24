@@ -57,18 +57,6 @@ const PROBE: OperationSpec<DrainVerb> = OperationSpec {
             ParamType::Boolean,
             "Optional. Whether the executor's `review.timing` is `before_pr`. Diagnostic only: a claimed leaf runs the before-PR review the owner's ship contract captures, never the executor's own. After-landing review never affects admission.",
         ),
-        // Revision-4 followers still send this ignored legacy field.
-        ParamSpec {
-            name: "caller_review_policy",
-            aliases: &[],
-            param_type: ParamType::String,
-            required: false,
-            preserve_empty: false,
-            default: None,
-            redact: Redaction::None,
-            mcp_description: None,
-            cli: None,
-        },
     ]],
     at_least_one_of: &[],
     retired_fields: &[],
@@ -162,11 +150,6 @@ const PULL: OperationSpec<DrainVerb> = OperationSpec {
             "visual_resolution",
             ParamType::Integer,
             "Retired with visual review: accepted from an executor on an earlier build and ignored. Omit it.",
-        ),
-        mcp_only(
-            "caller_review_policy",
-            ParamType::String,
-            "Deprecated and ignored: the review-policy label distributed-drain protocol revisions before 5 sent. Accepted only so an older caller is refused as `protocol_mismatch` rather than for an unknown field.",
         ),
         required(mcp_only(
             "run_context",

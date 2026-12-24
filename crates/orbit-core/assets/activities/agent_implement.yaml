@@ -249,6 +249,25 @@ spec:
               minItems: 1
               items:
                 type: string
+            # Which base CI proof the criterion owes; required with, and only
+            # with, `owed_to: base_ci`. Scope `tests` also needs `platform`
+            # and `tests`.
+            base_ci:
+              type: object
+              required: [scope]
+              additionalProperties: false
+              properties:
+                scope:
+                  type: string
+                  enum: [all, tests]
+                platform:
+                  type: string
+                  enum: [linux]
+                tests:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: string
       # The typed unfinished-work signal, read only with `status: "failed"`
       # and `error.code: "implementation_incomplete"` and no `blocker`: one to
       # 32 non-empty strings naming the authorized work left (see
@@ -318,10 +337,9 @@ spec:
     - Take argument names from each tool's schema (`orbit tool show <tool>`
       prints it); before task, GitHub-run or search calls, read Step 1 of the
       Orbit skill's `references/task-execution-steps.md`.
-    - To attach a file, write it under `.orbit/tmp/` and call
-      `orbit.task.artifact` action `put` with `id`, `source_path` (the local
-      file) and `path` (the artifact name). Names starting with `review-` in
-      any case are reserved for the review gate, except `review-report.json`.
+    - To attach a file, write it under `.orbit/tmp/` and `put` it with
+      `orbit.task.artifact`. Names starting with `review-` in any case are
+      reserved for the review gate, except `review-report.json`.
 
     Terminal-task guard
 
@@ -361,12 +379,11 @@ spec:
        `orbit.task.show`, then send `orbit.task.update` the deduplicated union
        of ALL existing selectors plus yours (`allow_missing_context: true` for
        a file you will create): the list replaces the old one, so never send
-       additions alone. A source-repair run (an operator-admitted repair of
-       an already published PR) is bound to its admitted scope, so
-       `orbit.task.update` refuses its `context_files` edits: when refused,
-       resend the summary or comment without `context_files` and keep your
-       changes; the delivery commit widens the selectors over them. Revert
-       accidental edits. Never delete unrelated material as cleanup.
+       additions alone. If `orbit.task.update` refuses a `context_files` edit
+       (a source-repair run keeps its admitted scope), resend the summary or
+       comment without it and keep your changes; delivery widens the
+       selectors over them. Revert accidental edits. Never delete unrelated
+       material as cleanup.
     5. Follow the workspace guide for repository practices and preserve
        compatibility. A tool being available does not prove it is installed
        or permit global installs, policy bypass or secret access.
@@ -436,10 +453,9 @@ spec:
     - Run builds and tests that take minutes in the provider's native shell
       session (for Codex, exec_command/write_stdin) or another long-running
       transport the lane provides, keeping sandboxing and build-budget
-      admission. `proc.spawn` caps `timeout_ms` at the activity's remaining
-      budget (default ceiling 45 min) and reports `timeout_ceiling_ms`; its
-      timeout on cargo or make is never a blocker: rerun through the
-      long-running transport and wait, including for build-budget admission.
+      admission. A `proc.spawn` timeout on a build or test is never a
+      blocker: rerun it through the long-running transport and wait,
+      including for build-budget admission.
     - A sandbox or runner denial (such as EPERM) proves neither a defect nor
       correctness. Try safe in-scope alternatives without bypassing policy
       and record the exact command, denial and uncertainty. Return success
@@ -521,7 +537,13 @@ spec:
       "required_checks"|"bubblewrap_tests"|"merged"|"base_ci"`. For
       `bubblewrap_tests`, also give `bubblewrap_tests` as the exact nextest
       identities ("`binary-id test`") whose only gap is a verified
-      Bubblewrap deferral in `deferred_sandbox_validation`.
+      Bubblewrap deferral in `deferred_sandbox_validation`. Use
+      `required_checks` when the PR's CI will prove it, including a suite
+      also red on the unmodified base or a platform you lack. Use `base_ci`
+      only for a criterion about the merged commit itself, and add
+      `"base_ci": {"scope": "all"}` or `{"scope": "tests", "platform":
+      "linux", "tests": [...]}` with exact nextest identities the acceptance
+      criteria name.
     - Return a short result `summary`; include `diff` only when cheap and
       accurate.
     - `no-diff-expected`: hand off the brief's outputs and execution summary

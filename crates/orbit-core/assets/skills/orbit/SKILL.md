@@ -90,6 +90,10 @@ Read `degraded` before interpreting an empty result. See [Attention](references/
 | Find the MCP tool or CLI command for a need | [`references/tool-surface-capability-map.md`](references/tool-surface-capability-map.md) |
 | Find an operations capability: delivery evidence, routines, decisions, experiments, fleet notices, host commands, distributed drain | [`references/tool-surface-capability-operations.md`](references/tool-surface-capability-operations.md) |
 | Look up CLI flag grants, projections, backfills, initialization and decision details | [`references/cli-flag-details.md`](references/cli-flag-details.md) |
+| Read what a CLI option does beyond its one help line: tasks, frictions, search, decisions, notices, experiments | [`references/cli-options-tasks.md`](references/cli-options-tasks.md) |
+| The same for runs, jobs, scripts, gc, residents, audit, logs, analytics, auto-tasks, routines, clock | [`references/cli-options-runs.md`](references/cli-options-runs.md) |
+| The same for init, update, config, workspace, host, migrate, doctor | [`references/cli-options-setup.md`](references/cli-options-setup.md) |
+| The same for plugins, tools, MCP and the dashboard | [`references/cli-options-services.md`](references/cli-options-services.md) |
 | Read command help details for rebind, readiness, retention and other commands | [`references/cli-command-help-details.md`](references/cli-command-help-details.md) |
 | Read the CLI form of lock reservations, automation explain, scorecards, CI failures, analytics, lock contention, run job and run ship, or plugins | [`references/cli-command-details.md`](references/cli-command-details.md) |
 | Read GitHub, resident or experiment tool details, model provenance, or operations with no tool | [`references/tool-surface-registry.md`](references/tool-surface-registry.md) |
@@ -102,7 +106,8 @@ Read `degraded` before interpreting an empty result. See [Attention](references/
 | Read agent scorecards or CI failures by cause | [`references/tool-surface-scorecards.md`](references/tool-surface-scorecards.md) |
 | Post, read or close a fleet notice | [`references/tool-surface-notices.md`](references/tool-surface-notices.md) |
 | Read attention: scope, filters, envelope, cursor, waiting and fixed values | [`references/attention-reading.md`](references/attention-reading.md) |
-| Interpret one attention item kind: review waits, red CI, friction, runtime kinds | [`references/attention-kinds.md`](references/attention-kinds.md) |
+| Interpret one attention item kind: review waits, friction, runtime kinds | [`references/attention-kinds.md`](references/attention-kinds.md) |
+| Interpret one red CI attention item: failing runs, degradation and phases | [`references/attention-kinds-ci.md`](references/attention-kinds-ci.md) |
 | Interpret one host, fleet, resident, routine, standing-drain, held-task or provider-limit attention kind | [`references/attention-kinds-hosts.md`](references/attention-kinds-hosts.md) |
 | Act as a manager: file a mandate and use the operator CLI forms | [`references/manager-mandates.md`](references/manager-mandates.md) |
 | Act as a manager: set cadence, relay grants and directions | [`references/manager-cadence-relays.md`](references/manager-cadence-relays.md) |

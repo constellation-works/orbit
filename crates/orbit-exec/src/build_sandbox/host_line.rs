@@ -16,6 +16,7 @@
 //! no unconfined mode.
 
 use orbit_common::OrbitError;
+use orbit_common::process::Launch;
 use std::path::Path;
 use std::time::Duration;
 
@@ -43,6 +44,8 @@ pub struct HostLineRequest<'a> {
     pub env: &'a [(String, String)],
     /// The line's wall-clock limit.
     pub timeout: Duration,
+    /// How the shell or program is started.
+    pub launch: Launch<'a>,
 }
 
 /// How a line ended.
@@ -105,6 +108,7 @@ pub fn run_host_line(request: HostLineRequest<'_>) -> Result<HostLineRun, OrbitE
             stdout_cap: None,
             grace: SCRIPT_TERMINATION_GRACE,
             limits: None,
+            launch: request.launch,
         };
         let mut log = super::supervise::BuildLog::with_cap(SCRIPT_LOG_CAP_BYTES);
         let started = std::time::Instant::now();

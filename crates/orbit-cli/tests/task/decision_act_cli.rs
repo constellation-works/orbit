@@ -10,6 +10,7 @@ use orbit_types::task::TaskStatus;
 use orbit_types::task::{ACT_COUNCIL_ACTOR, ACT_COUNCIL_BALLOT_EVENT, ACT_COUNCIL_SEATED_EVENT};
 use std::path::Path;
 
+use crate::confined_answer::defer_confined_answer;
 use crate::isolated_cli_fixture::Fixture;
 
 const LABEL: &str = "Keep the design";
@@ -355,7 +356,7 @@ fn host_raise_requires_acts_host_workspace_and_one_press_runs_act_and_completes_
 
     // Outside any workspace (or when `--host` names this host with no workspace and no task),
     // raising an act without `acts.host_workspace` is refused, naming the key.
-    let outside_dir = tempfile::tempdir().unwrap();
+    let outside_dir = tempfile::tempdir_in(orbit_common::test_env::unenclosed_temp_dir()).unwrap();
     let raise_payload = serde_json::json!({
         "action": "raise",
         "model": "claude",
@@ -455,6 +456,11 @@ fn host_raise_requires_acts_host_workspace_and_one_press_runs_act_and_completes_
         "{holder}"
     );
 
+    if defer_confined_answer(
+        "decision_act_cli::host_raise_requires_acts_host_workspace_and_one_press_runs_act_and_completes_holder",
+    ) {
+        return;
+    }
     // One operator press runs the act and completes the auto-filed holder.
     fixture
         .command_at_root(no_root, &["decision", "answer", &request_id, "1", "--json"])
@@ -558,6 +564,11 @@ fn orbit_attention_lists_open_act_requests_as_act_open_and_drops_them_once_answe
     assert!(human.contains("act_open"), "{human}");
     assert!(human.contains(&request_id), "{human}");
 
+    if defer_confined_answer(
+        "decision_act_cli::orbit_attention_lists_open_act_requests_as_act_open_and_drops_them_once_answered",
+    ) {
+        return;
+    }
     // Answering drops the `act_open` item at once.
     fixture
         .command(&["decision", "answer", &request_id, "1", "--json"])

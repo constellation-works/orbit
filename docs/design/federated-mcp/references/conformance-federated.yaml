@@ -1,8 +1,8 @@
 schema_version: 2
 contract: orbit-mcp-federated
 feature_status: Draft
-last_updated: 2026-10-07
-last_validated: 2026-11-05
+last_updated: 2026-12-23
+last_validated: 2026-12-23
 
 source_of_truth:
   design: docs/design/federated-mcp/2_design.md
@@ -68,7 +68,7 @@ authority:
     rule: owner-only; use the owner descriptor's selector
     replica_result: capability_refused
     id_only:
-      tools: id-routed task tools (orbit.task.show, update, reject, delete, artifact.get, artifact.put, review_reset, reconcile_review, requeue)
+      tools: id-routed task tools (orbit.task.show, update, reject, delete, artifact.get, artifact.put, review_reset, reconcile_review, requeue, resume_delivery, repilot)
       rule: no selector; delivered to the host the task id's prefix names, which resolves the id through its own task registry
       local_prefix: served in-process
       unregistered_prefix: unknown_task_prefix, no destination dialed
@@ -84,15 +84,14 @@ honest_limitations:
 
 validation:
   config_and_selector:
-    - crates/orbit-mcp/src/federated/tests/route.rs
+    - crates/orbit-mcp/tests/boundary/federated_routing.rs
     - crates/orbit-cli/tests/mcp/mcp_roundtrip.rs
   aggregate_list: crates/orbit-cli/tests/mcp/mcp_roundtrip.rs
   local_membership: crates/orbit-cli/tests/mcp/mcp_roundtrip.rs
-  fail_closed_routes: crates/orbit-mcp/src/federated/tests/route.rs
+  fail_closed_routes: crates/orbit-mcp/tests/boundary/federated_routing.rs
   federated_serve: crates/orbit-cli/tests/mcp/mcp_roundtrip.rs
-  capability_classes: crates/orbit-mcp/src/federated/tests/capability.rs
+  capability_classes: crates/orbit-mcp/tests/boundary/capability.rs
   id_only_task_routes:
-    - crates/orbit-mcp/src/federated/tests/task_route.rs
     - crates/orbit-mcp/tests/boundary/task_route.rs
     - crates/orbit-cli/tests/workspace/host_routing.rs
 

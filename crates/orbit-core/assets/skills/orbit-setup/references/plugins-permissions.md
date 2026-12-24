@@ -65,8 +65,8 @@ Adding an entry, or changing where a config value resolves, needs consent again.
 binds the existing inode; macOS uses a file-rooted `subpath` rule; neither grants
 siblings.
 
-Admission refuses a path with `*` or `?` in any component (file or ancestor): macOS reads
-them as wildcards.
+Admission refuses a `write` or `write_files` path with `*` or `?` in any component, as
+given or behind a link: macOS reads them as wildcards. An entry names one exact path.
 
 A plugin requesting an ungranted grant registers its tools **inactive**: a call is
 refused with a diagnostic naming the grant and the fixing `orbit plugin enable --grant …`.

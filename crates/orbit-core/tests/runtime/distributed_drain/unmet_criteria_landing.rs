@@ -628,8 +628,8 @@ fn a_claimed_handoff_with_a_malformed_unmet_list_is_refused() {
 /// obligations recorded: the owed record and the unmet-criteria hold.
 fn a_handoff_owing_post_deploy_and_reporting_unmet_records_both_holds() {
     let owner = OwnerLocal::new();
-    crate::distributed_drain::post_deploy::assess(&owner.pair, true);
-    let owed = crate::distributed_drain::post_deploy::owed();
+    post_deploy::assess(&owner.pair, true);
+    let owed = post_deploy::owed();
     let leaf = owner.handed_off_leaf_with(
         json!({
             "owed_criteria": [{

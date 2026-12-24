@@ -1,10 +1,12 @@
 //! Sandbox launch, environment and scratch lifecycle for a script attempt.
 
+use orbit_common::process::Launch;
 use orbit_common::security::redaction::{
     argv_redactor, redact_all_and_home, redact_secret_values_text,
     redact_secret_values_with_redactor,
 };
 use orbit_common::{Env, env_vars};
+use orbit_config::ScriptCeilingSettings;
 use orbit_engine::activity_job::ScriptSnapshot;
 use orbit_engine::{ScriptStepEnd, ScriptStepOutputs, ScriptStepRan, ScriptStepRequest};
 use orbit_exec::{
@@ -72,6 +74,7 @@ pub(super) struct RunPlan<'a> {
     pub(super) request: &'a ScriptStepRequest,
     pub(super) snapshot: &'a ScriptSnapshot,
     pub(super) grant: &'a ScriptGrant,
+    pub(super) ceilings: ScriptCeilingSettings,
     pub(super) interpreter: &'a [String],
     pub(super) args: &'a [String],
     pub(super) cwd: &'a Path,
@@ -84,6 +87,7 @@ pub(super) struct RunPlan<'a> {
     pub(super) launcher: &'a [String],
     pub(super) launcher_env: &'a [(String, String)],
     pub(super) stdin: Vec<u8>,
+    pub(super) launch: Launch<'a>,
     pub(super) record: &'a mut ScriptExecutionRecord,
 }
 
@@ -124,6 +128,7 @@ pub(super) fn run_in_scratch(plan: RunPlan<'_>) -> Result<ScriptStepRan, Refusal
         request,
         snapshot,
         grant,
+        ceilings,
         interpreter,
         args,
         cwd,
@@ -136,6 +141,7 @@ pub(super) fn run_in_scratch(plan: RunPlan<'_>) -> Result<ScriptStepRan, Refusal
         launcher,
         launcher_env,
         stdin,
+        launch,
         record,
     } = plan;
     let asset = &snapshot.asset;
@@ -198,12 +204,24 @@ pub(super) fn run_in_scratch(plan: RunPlan<'_>) -> Result<ScriptStepRan, Refusal
         .collect();
     readable.extend(grant.read_roots.iter().cloned());
     let home = process_env.home();
-    let timeout_seconds = request
+    let granted_timeout_seconds = request
         .timeout_seconds
         .or(asset.spec.requests.timeout_seconds)
         .unwrap_or(DEFAULT_SCRIPT_TIMEOUT_SECONDS)
-        .min(grant.limits.timeout_max_seconds)
+        .min(grant.limits.timeout_max_seconds);
+    let timeout_seconds = granted_timeout_seconds
+        .min(ceilings.timeout_max_seconds)
         .max(1);
+    if timeout_seconds < granted_timeout_seconds {
+        tracing::warn!(
+            target: "orbit.core.job_run",
+            run_id = %request.run_id,
+            step_id = %request.step_id,
+            granted_timeout_seconds,
+            timeout_seconds,
+            "machine.script_timeout_max_seconds lowers this script's timeout",
+        );
+    }
 
     let run = orbit_exec::run_script_sandboxed(
         process_env,
@@ -225,7 +243,11 @@ pub(super) fn run_in_scratch(plan: RunPlan<'_>) -> Result<ScriptStepRan, Refusal
             launcher_env,
             stdin,
             timeout: Duration::from_secs(timeout_seconds),
-            scratch_cap_bytes: grant.limits.scratch_max_bytes,
+            scratch_cap_bytes: grant
+                .limits
+                .scratch_max_bytes
+                .min(ceilings.scratch_max_bytes),
+            launch,
         },
     )
     .map_err(|error| {

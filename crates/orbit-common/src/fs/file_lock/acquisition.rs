@@ -56,7 +56,7 @@ impl Drop for FileLockGuard {
     fn drop(&mut self) {
         hold_step("holder cleanup", || {
             if let Some(record) = &self.shared_record {
-                let _ = std::fs::remove_file(record);
+                let _ = lock_wait::holder_record(|| std::fs::remove_file(record));
             }
             if self.clear_holder_on_drop
                 && let Some(file) = &self.file
@@ -417,7 +417,7 @@ fn acquire_file_lock(
                         write_file_lock_holder(&lock_file, label);
                         None
                     } else if options.record_shared_holders {
-                        write_shared_holder_record(lock_path, label)
+                        lock_wait::holder_record(|| write_shared_holder_record(lock_path, label))
                     } else {
                         None
                     }

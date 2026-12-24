@@ -4,7 +4,9 @@
 
 use orbit_common::OrbitError;
 use orbit_common::fs::io::try_with_exclusive_file_lock;
-use orbit_types::task::{DecisionRequestState, Task, decision_requests_from_history};
+use orbit_types::task::{
+    DecisionRequestState, Task, TaskHistoryEntry, decision_requests_from_history,
+};
 use orbit_types::workflow::{JobRun, JobRunState, current_completion_hold};
 
 use super::land::{bubblewrap_landing_evidence, required_checks_evidence, unproven_owed_checks};
@@ -69,23 +71,32 @@ pub(super) fn interrupted_completion(rt: &Run, task: &Task) -> Result<bool, Orbi
     )
 }
 
-/// Independent gates for interrupted completion and changed publications.
+/// The recorded completion hold or open operator decision that keeps `task`
+/// from completing, whatever its merge proves.
+pub(super) fn standing_hold(task: &Task, history: &[TaskHistoryEntry]) -> Option<String> {
+    if let Some(hold) = current_completion_hold(task.status, history) {
+        return Some(hold.summary());
+    }
+    decision_requests_from_history(task, history, None, chrono::Utc::now())
+        .iter()
+        .any(|request| request.state == DecisionRequestState::Open)
+        .then(|| "an operator decision is still open".to_string())
+}
+
+/// Independent gates for interrupted completion, changed publications, linked
+/// deliveries and stopped handoffs. `accept` is how an operator accepts the
+/// task without the evidence, as a refusal names it.
 pub(super) fn merged_landing_evidence(
     rt: &Run,
     task: &Task,
     merge: &MergedPullRequest,
     replacement: Option<&super::candidate::Replacement>,
+    accept: &str,
 ) -> Result<Vec<HeadObservedEvidence>, OrbitError> {
     let id = &task.id;
     let history = task::get_task_history(rt.stored(), id)?;
-    if let Some(hold) = current_completion_hold(task.status, &history) {
-        return Err(refused(id, &hold.summary()));
-    }
-    if decision_requests_from_history(task, &history, None, chrono::Utc::now())
-        .iter()
-        .any(|request| request.state == DecisionRequestState::Open)
-    {
-        return Err(refused(id, "an operator decision is still open"));
+    if let Some(hold) = standing_hold(task, &history) {
+        return Err(refused(id, &hold));
     }
     if let Some(proof) = replacement
         && !rt.base().completion_hold_rules().is_empty()
@@ -119,7 +130,7 @@ pub(super) fn merged_landing_evidence(
                  before retrying `orbit task settle-merged {id}`.",
                 merge.head_sha,
                 merge.base_branch,
-                safe_recovery_action(id, number, &merge.head_sha, true),
+                safe_recovery_action(id, number, &merge.head_sha, true, accept),
             ),
         )
     };
@@ -141,7 +152,10 @@ pub(super) fn merged_landing_evidence(
         || !blockers.unreported_required_checks.is_empty()
         || !blockers.inconclusive_required_checks.is_empty()
     {
-        return Err(refused(id, &format_checks_refusal(id, merge, &blockers)));
+        return Err(refused(
+            id,
+            &format_checks_refusal(id, merge, &blockers, accept),
+        ));
     }
     let owed = unproven_owed_checks(&review.landing_owed_hosted_checks(task)?, &blockers);
     if !owed.is_empty() {
@@ -149,7 +163,7 @@ pub(super) fn merged_landing_evidence(
             id,
             &format!(
                 "merged head lacks passing hosted checks {owed:?}; {}",
-                safe_recovery_action(id, number, &merge.head_sha, false),
+                safe_recovery_action(id, number, &merge.head_sha, false, accept),
             ),
         ));
     }
@@ -171,6 +185,7 @@ fn format_checks_refusal(
     id: &str,
     merge: &MergedPullRequest,
     blockers: &PullRequestBlockers,
+    accept: &str,
 ) -> String {
     let number = merge.pull.number;
     let head = &merge.head_sha;
@@ -186,7 +201,7 @@ fn format_checks_refusal(
         return format!(
             "{prefix}: required-check policy on {} could not be verified ({cause}); {}",
             merge.base_branch,
-            safe_recovery_action(id, number, head, true),
+            safe_recovery_action(id, number, head, true, accept),
         );
     }
 
@@ -231,7 +246,7 @@ fn format_checks_refusal(
         };
         return format!(
             "{prefix}: {detail}; {}",
-            safe_recovery_action(id, number, head, retryable),
+            safe_recovery_action(id, number, head, retryable, accept),
         );
     }
 
@@ -244,7 +259,7 @@ fn format_checks_refusal(
     let retryable = !blockers.pending_required_checks.is_empty();
     format!(
         "{prefix}: {detail}; {}",
-        safe_recovery_action(id, number, head, retryable),
+        safe_recovery_action(id, number, head, retryable, accept),
     )
 }
 
@@ -277,18 +292,29 @@ fn extra_blocker_buckets(blockers: &PullRequestBlockers, include_inconclusive: b
     parts.join("; ")
 }
 
-fn safe_recovery_action(id: &str, number: u64, head: &str, allow_retry: bool) -> String {
+/// How an operator accepts a task no claim holds without its missing evidence.
+pub(super) fn approve_action(id: &str) -> String {
+    format!("approve with `orbit task update {id} --approve`")
+}
+
+fn safe_recovery_action(
+    id: &str,
+    number: u64,
+    head: &str,
+    allow_retry: bool,
+    accept: &str,
+) -> String {
     if allow_retry {
         format!(
             "inspect pull request #{number} checks and workflow runs on {head} (`gh pr view {number}`), \
-             then retry `orbit task settle-merged {id}` once complete evidence is readable or approve with \
-             `orbit task update {id} --approve` after verifying the merged head"
+             then retry `orbit task settle-merged {id}` once complete evidence is readable or \
+             {accept} after verifying the merged head"
         )
     } else {
         format!(
             "inspect pull request #{number} checks on {head} (`gh pr view {number}`) and verify whether \
              the merged head satisfies the repository's requirements (or land a follow-up fix), then \
-             approve with `orbit task update {id} --approve`"
+             {accept}"
         )
     }
 }

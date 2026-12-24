@@ -39,3 +39,4 @@ The layout checks rustfmt cannot make on the stable toolchain (R12, R13, R16, R1
 | R23 | clippy::inconsistent_struct_constructor at warn, with check-inconsistent-struct-field-initializers = true in clippy.toml. |
 | R26 | `checks/source_style.py`: a path that holds `super::super`. |
 | R27 | `checks/source_style.py`: a `use` run that mixes groups, a group split by a blank line, or groups out of order. |
+| R28 | review-only. A repository MAY gate the lines a change adds; Orbit does, with `scripts/rust-style/check-source-style-diff.py`, and cleans up the older ones apart from it. |

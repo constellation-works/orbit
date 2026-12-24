@@ -1943,18 +1943,23 @@ fn stdio_task_update_shares_input_rules_and_keeps_mcp_contracts() {
         }),
     );
     let source_id = source["id"].as_str().expect("source id").to_string();
+    // This host's OS is its implicit label; a fixed `linux` label is
+    // unservable on a macOS host, so require the label this host serves.
+    let host_label = orbit_types::task::HostOs::current()
+        .expect("supported test host")
+        .as_str();
     let typed = client.update_task(
         &id,
         json!({
             "type": "bug",
             "source_task_id": source_id,
-            "requires_labels": ["linux"],
+            "requires_labels": [host_label],
             "model": "codex",
         }),
     );
     assert_eq!(typed["type"], "bug", "{typed}");
     assert_eq!(typed["source_task_id"], source_id, "{typed}");
-    assert_eq!(typed["requires_labels"], json!(["linux"]), "{typed}");
+    assert_eq!(typed["requires_labels"], json!([host_label]), "{typed}");
     client.assert_tool_error(
         "orbit_task_update",
         json!({ "id": id, "task_type": "feature", "model": "codex" }),

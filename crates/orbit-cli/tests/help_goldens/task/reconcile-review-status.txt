@@ -3,18 +3,12 @@ Show reconciliation outcomes, their runs and the next step
 Usage: orbit task reconcile-review status [OPTIONS] <ID>
 
 Arguments:
-  <ID>
-          Task whose reconciliations to show
+  <ID>  Task whose reconciliations to show
 
 Options:
-      --host <HOST>
-          Host that `--workspace` names (`orbit host list` name or `machine_id`); without it a task id routes by its prefix
-
-      --reconciliation <RECONCILIATION>
-          Show only this reconciliation
-
-  -h, --help
-          Print help (see a summary with '-h')
+      --reconciliation <RECONCILIATION>  Show only this reconciliation
+      --host <HOST>                      Host that `--workspace` names: a host name or `machine_id`
+  -h, --help                             Print help
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

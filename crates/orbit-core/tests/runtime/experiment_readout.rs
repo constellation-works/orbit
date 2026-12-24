@@ -7,6 +7,7 @@ mod per_line;
 use chrono::{DateTime, Duration, Utc};
 use orbit_core::app::experiment::{
     self, ExperimentActor, ExperimentChange, ExperimentDefinitionInput, ExperimentReadout,
+    ExperimentView,
 };
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
@@ -23,6 +24,321 @@ use orbit_types::workflow::{
     PrAutoFixBlocker, PrAutoFixOutOfRunStart,
 };
 use serde_json::json;
+use std::path::Path;
+
+/// The row of `rows` whose `field` is `name`; the readout's row types are not
+/// exported, so a function cannot return one.
+macro_rules! row {
+    ($rows:expr, $field:ident, $name:expr) => {
+        $rows
+            .iter()
+            .find(|row| row.$field == $name)
+            .unwrap_or_else(|| panic!("missing row {}", $name))
+    };
+}
+
+/// `(complexity, control tokens, treatment tokens)`.
+type PrimaryCell = (TaskComplexity, &'static [u64], &'static [u64]);
+
+/// What a first-edit case's treatment arm settles to.
+#[derive(Clone, Copy)]
+enum FirstEdit {
+    /// Settled and measured, with `(turns, result bytes)` before the edit.
+    Measured(f64, f64),
+    /// Settled, with no value in the records.
+    Unmeasured,
+    /// Still in flight.
+    Open,
+}
+
+/// Opens an experiments-enabled runtime whose roots live under `root`.
+fn runtime_at(root: &Path) -> Run {
+    let global = root.join("home/.orbit");
+    let workspace = root.join("repo/.orbit");
+    std::fs::create_dir_all(&global).unwrap();
+    std::fs::create_dir_all(&workspace).unwrap();
+    std::fs::write(
+        workspace.join("config.toml"),
+        "[experiments]\nenabled = true\n",
+    )
+    .unwrap();
+    orbit_core::composition::from_roots(&global, &workspace).unwrap()
+}
+
+/// [`runtime_at`] under a fresh temporary root, kept while the guard lives.
+fn open_runtime() -> (tempfile::TempDir, Run) {
+    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let runtime = runtime_at(root.path());
+    (root, runtime)
+}
+
+fn actor() -> ExperimentActor {
+    ExperimentActor {
+        actor: "readout-test".into(),
+        reason: None,
+    }
+}
+
+/// Creates a draft experiment judged on `primary_metric`, over `control` and
+/// `treatment` arms unless `definition` names its own.
+fn draft_experiment(
+    runtime: &Run,
+    name: &str,
+    primary_metric: &str,
+    definition: ExperimentDefinitionInput,
+) -> String {
+    let arms = definition
+        .arms
+        .clone()
+        .unwrap_or_else(|| json!([{"name":"control","control":true},{"name":"treatment"}]));
+    let definition = ExperimentDefinitionInput {
+        arms: Some(arms),
+        primary_metric: Some(primary_metric.into()),
+        ..definition
+    };
+    experiment::create_experiment(runtime.stored(), name, definition, actor())
+        .unwrap()
+        .id
+}
+
+/// [`draft_experiment`], then starts it and returns the started view.
+fn start_experiment(
+    runtime: &Run,
+    name: &str,
+    primary_metric: &str,
+    definition: ExperimentDefinitionInput,
+) -> ExperimentView {
+    let id = draft_experiment(runtime, name, primary_metric, definition);
+    change(runtime, &id, ExperimentChange::Start)
+}
+
+fn change(runtime: &Run, experiment_id: &str, change: ExperimentChange) -> ExperimentView {
+    experiment::change_experiment(runtime, experiment_id, change, actor()).unwrap()
+}
+
+fn read(runtime: &Run, experiment_id: &str) -> ExperimentReadout {
+    experiment::experiment_readout(runtime.stored(), experiment_id, None).unwrap()
+}
+
+fn archive(runtime: &Run, task_id: &str) {
+    task::archive_task_as_operator(runtime, task_id, false).unwrap();
+}
+
+/// A codex invocation by `activity_id` for `task_id`.
+fn invocation(
+    task_id: &str,
+    job_run_id: &str,
+    activity_id: &str,
+    trace: InvocationTrace,
+) -> InvocationInsertParams {
+    InvocationInsertParams {
+        agent_execution_id: None,
+        job_run_id: job_run_id.into(),
+        account: None,
+        activity_id: activity_id.into(),
+        agent: "codex".into(),
+        provider: None,
+        model: Some("gpt-6.1-sol".into()),
+        task_ids: vec![task_id.into()],
+        trace,
+    }
+}
+
+fn record(runtime: &Run, params: InvocationInsertParams) {
+    runtime
+        .stored()
+        .insert_invocation_trace_record(&params)
+        .unwrap();
+}
+
+/// A trace of `calls`, each `(tool name, result bytes)` in order. `seq` starts
+/// at 1, so a call's turn count is its position rather than its `seq`.
+fn tool_trace(calls: &[(&str, u64)]) -> InvocationTrace {
+    InvocationTrace {
+        tool_calls: calls
+            .iter()
+            .enumerate()
+            .map(|(seq, &(tool_name, result_bytes))| ToolCallTrace {
+                seq: seq as u32 + 1,
+                tool_name: tool_name.into(),
+                result_bytes,
+                ..ToolCallTrace::default()
+            })
+            .collect(),
+        ..InvocationTrace::default()
+    }
+}
+
+/// Creates a backlog task of `complexity` and enrolls it in `arm_name`.
+fn enroll_arm_task(
+    runtime: &Run,
+    experiment_id: &str,
+    arm_name: &str,
+    complexity: TaskComplexity,
+) -> String {
+    let task = task::add_task(
+        runtime,
+        TaskAddParams {
+            title: format!("experiment sample for {arm_name}"),
+            complexity,
+            task_type: Some(TaskType::Chore),
+            status: Some(TaskStatus::Backlog),
+            ..TaskAddParams::default()
+        },
+    )
+    .unwrap();
+    let workspace_id = runtime.base().workspace_id().unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
+    let assignments = store
+        .write(|tx| {
+            orbit_core::app::experiment::assign_experiments(
+                tx,
+                &workspace_id,
+                &task.id,
+                orbit_core::app::experiment::AssignmentMode::AdmitEnabled,
+                &|records, _, _| {
+                    let record = records
+                        .iter()
+                        .find(|r| r.experiment.id == experiment_id)
+                        .unwrap();
+                    let arm = record.arms.iter().find(|arm| arm.name == arm_name).unwrap();
+                    Ok(vec![ExperimentAssignment {
+                        experiment: experiment_id.into(),
+                        task_id: task.id.to_string(),
+                        arm: Some(arm_name.into()),
+                        segment: Some(1),
+                        digest: Some(arm.overlay_digest.clone()),
+                        assigned_at: Utc::now(),
+                        forced: false,
+                        exclusion_reason: None,
+                    }])
+                },
+            )
+        })
+        .unwrap();
+    assert_eq!(assignments.len(), 1);
+    task.id.to_string()
+}
+
+fn enroll_primary_sample(
+    runtime: &Run,
+    experiment_id: &str,
+    arm_name: &str,
+    complexity: TaskComplexity,
+    tokens: Option<u64>,
+) -> String {
+    let task_id = enroll_arm_task(runtime, experiment_id, arm_name, complexity);
+    if let Some(tokens) = tokens {
+        let trace = InvocationTrace {
+            usage: TokenUsage {
+                input: tokens,
+                ..TokenUsage::default()
+            },
+            ..InvocationTrace::default()
+        };
+        let run_id = format!("fixture-{task_id}");
+        record(
+            runtime,
+            invocation(&task_id, &run_id, "agent_implement", trace),
+        );
+        archive(runtime, &task_id);
+    }
+    task_id
+}
+
+/// Enrolls a task in `arm_name` whose first implement invocation made
+/// `calls`, each `(tool name, result bytes)` in order. `None` records no
+/// implement invocation. Archives the task when `terminal`, so its outcome
+/// settles.
+fn enroll_first_edit_sample(
+    runtime: &Run,
+    experiment_id: &str,
+    arm_name: &str,
+    calls: Option<&[(&str, u64)]>,
+    terminal: bool,
+) -> String {
+    let task_id = enroll_arm_task(runtime, experiment_id, arm_name, TaskComplexity::Low);
+    if let Some(calls) = calls {
+        let run_id = format!("fixture-{task_id}");
+        let trace = tool_trace(calls);
+        record(
+            runtime,
+            invocation(&task_id, &run_id, "agent_implement", trace),
+        );
+    }
+    if terminal {
+        archive(runtime, &task_id);
+    }
+    task_id
+}
+
+/// [`start_experiment`] with its primary then rewritten to the step-local
+/// `turns_before_first_edit`.
+fn start_first_edit_experiment(
+    runtime: &Run,
+    name: &str,
+    definition: ExperimentDefinitionInput,
+) -> String {
+    let id = start_experiment(runtime, name, "total_tokens", definition).id;
+    runtime
+        .stored()
+        .sqlite_store()
+        .unwrap()
+        .connection()
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE experiments SET primary_metric = 'turns_before_first_edit' WHERE id = ?1",
+            [&id],
+        )
+        .unwrap();
+    id
+}
+
+/// Starts `experiment_id` at `started_at` through the store contract, so a
+/// fixture can begin further back than the readout clock.
+fn start_experiment_at(runtime: &Run, experiment_id: &str, started_at: DateTime<Utc>) {
+    let store = runtime.stored().sqlite_store().unwrap();
+    let workspace_id = runtime.base().workspace_id().unwrap();
+    let mut record = store
+        .read()
+        .unwrap()
+        .experiment()
+        .get(&workspace_id, experiment_id)
+        .unwrap()
+        .unwrap();
+    let revision = record.experiment.revision;
+    record.experiment.status = "running".into();
+    record.experiment.segment = 1;
+    record.experiment.revision += 1;
+    assert_eq!(
+        store
+            .write(|tx| orbit_core::app::experiment::write_experiment(
+                tx,
+                &ExperimentWrite {
+                    event: ExperimentEventRow {
+                        seq: record.experiment.revision,
+                        kind: "started".into(),
+                        from_status: Some("draft".into()),
+                        to_status: Some("running".into()),
+                        segment: 1,
+                        actor: "readout-test".into(),
+                        at: started_at,
+                        reason: None,
+                        detail_json:
+                            json!({"segment": 1, "weights": {"control": 1, "treatment": 1}})
+                                .to_string(),
+                    },
+                    experiment: record.experiment,
+                    arms: None,
+                    expected_revision: Some(revision),
+                    running_limit: None,
+                }
+            ))
+            .unwrap(),
+        ExperimentWriteOutcome::Written
+    );
+}
 
 #[test]
 fn large_valid_arm_weights_produce_the_expected_sample_ratio() {
@@ -32,93 +348,27 @@ fn large_valid_arm_weights_produce_the_expected_sample_ratio() {
         return;
     }
 
-    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-    let global = root.path().join("home/.orbit");
-    let workspace = root.path().join("repo/.orbit");
-    std::fs::create_dir_all(&global).unwrap();
-    std::fs::create_dir_all(&workspace).unwrap();
-    std::fs::write(
-        workspace.join("config.toml"),
-        "[experiments]\nenabled = true\n",
-    )
-    .unwrap();
-
-    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
-    let actor = ExperimentActor {
-        actor: "readout-test".into(),
-        reason: None,
-    };
-    let experiment = experiment::create_experiment(
-        runtime.stored(),
+    let (_root, runtime) = open_runtime();
+    let started = start_experiment(
+        &runtime,
         "sample-ratio-overflow",
+        "total_tokens",
         ExperimentDefinitionInput {
             arms: Some(json!([
                 { "name": "control", "control": true, "weight": 3_000_000_000_u64 },
                 { "name": "treatment", "weight": 3_000_000_000_u64 }
             ])),
-            primary_metric: Some("total_tokens".into()),
             ..ExperimentDefinitionInput::default()
         },
-        actor.clone(),
-    )
-    .unwrap();
-    let experiment_id = experiment.id;
-    let started =
-        experiment::change_experiment(&runtime, &experiment_id, ExperimentChange::Start, actor)
-            .unwrap();
+    );
     assert_eq!(started.segment, 1);
 
-    let workspace_id = runtime.base().workspace_id().unwrap();
-    let store = runtime.stored().sqlite_store().unwrap();
     for index in 0..200 {
-        let task = task::add_task(
-            &runtime,
-            TaskAddParams {
-                title: format!("sample ratio task {index}"),
-                complexity: TaskComplexity::Low,
-                task_type: Some(TaskType::Chore),
-                status: Some(TaskStatus::Backlog),
-                ..TaskAddParams::default()
-            },
-        )
-        .unwrap();
-        let task_id = task.id.to_string();
         let arm_name = if index < 100 { "control" } else { "treatment" };
-        let assignments = store
-            .write(|tx| {
-                orbit_core::app::experiment::assign_experiments(
-                    tx,
-                    &workspace_id,
-                    &task_id,
-                    orbit_core::app::experiment::AssignmentMode::AdmitEnabled,
-                    &|records, _, _| {
-                        let record = records
-                            .iter()
-                            .find(|record| record.experiment.id == experiment_id)
-                            .expect("started experiment is in the store");
-                        let arm = record
-                            .arms
-                            .iter()
-                            .find(|arm| arm.name == arm_name)
-                            .expect("assigned arm is in the experiment");
-                        Ok(vec![ExperimentAssignment {
-                            experiment: experiment_id.clone(),
-                            task_id: task_id.clone(),
-                            arm: Some(arm_name.into()),
-                            segment: Some(1),
-                            digest: Some(arm.overlay_digest.clone()),
-                            assigned_at: Utc::now(),
-                            forced: false,
-                            exclusion_reason: None,
-                        }])
-                    },
-                )
-            })
-            .unwrap();
-        assert_eq!(assignments.len(), 1);
+        enroll_arm_task(&runtime, &started.id, arm_name, TaskComplexity::Low);
     }
 
-    let readout = experiment::experiment_readout(runtime.stored(), &experiment_id, None).unwrap();
+    let readout = read(&runtime, &started.id);
     assert_eq!(readout.enrollment.analysed, 200);
     let sample_ratio = &readout.sample_ratio;
     let segment = sample_ratio.segments.first().unwrap();
@@ -130,8 +380,6 @@ fn large_valid_arm_weights_produce_the_expected_sample_ratio() {
     assert_eq!(sample_ratio.p_value, Some(1.0));
     assert!(!sample_ratio.mismatch);
 }
-
-type PrimaryCell = (TaskComplexity, &'static [u64], &'static [u64]);
 
 #[test]
 fn expired_readout_requires_a_primary_comparison_interval() {
@@ -199,85 +447,24 @@ fn expired_readout_requires_a_primary_comparison_interval() {
     ];
     let mut failures = Vec::new();
     for case in cases {
-        let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-        let global = root.path().join("home/.orbit");
-        let workspace = root.path().join("repo/.orbit");
-        std::fs::create_dir_all(&global).unwrap();
-        std::fs::create_dir_all(&workspace).unwrap();
-        std::fs::write(
-            workspace.join("config.toml"),
-            "[experiments]\nenabled = true\n",
-        )
-        .unwrap();
-        let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
-        let actor = ExperimentActor {
-            actor: "readout-test".into(),
-            reason: None,
-        };
-        let experiment = experiment::create_experiment(
-            runtime.stored(),
+        let (_root, runtime) = open_runtime();
+        let experiment_id = draft_experiment(
+            &runtime,
             case.name,
+            "total_tokens",
             ExperimentDefinitionInput {
-                arms: Some(json!([
-                    { "name": "control", "control": true },
-                    { "name": "treatment" }
-                ])),
-                primary_metric: Some("total_tokens".into()),
                 min_sample: Some(100),
                 max_days: Some(1),
                 ..ExperimentDefinitionInput::default()
             },
-            actor.clone(),
-        )
-        .unwrap();
-        let workspace_id = runtime.base().workspace_id().unwrap();
-        let store = runtime.stored().sqlite_store().unwrap();
-        let mut record = store
-            .read()
-            .unwrap()
-            .experiment()
-            .get(&workspace_id, &experiment.id)
-            .unwrap()
-            .unwrap();
-        let revision = record.experiment.revision;
-        let started_at = Utc::now() - Duration::days(2);
-        record.experiment.status = "running".into();
-        record.experiment.segment = 1;
-        record.experiment.revision += 1;
-        // Seed a historical start through the append-only store contract,
-        // exercising expiry without sleeping or replacing the readout's clock.
-        assert_eq!(
-            store
-                .write(|tx| orbit_core::app::experiment::write_experiment(
-                    tx,
-                    &ExperimentWrite {
-                        event: ExperimentEventRow {
-                            seq: record.experiment.revision,
-                            kind: "started".into(),
-                            from_status: Some("draft".into()),
-                            to_status: Some("running".into()),
-                            segment: 1,
-                            actor: actor.actor,
-                            at: started_at,
-                            reason: None,
-                            detail_json:
-                                json!({"segment": 1, "weights": {"control": 1, "treatment": 1}})
-                                    .to_string(),
-                        },
-                        experiment: record.experiment,
-                        arms: None,
-                        expected_revision: Some(revision),
-                        running_limit: None,
-                    }
-                ))
-                .unwrap(),
-            ExperimentWriteOutcome::Written
         );
+        // Exercise expiry without sleeping or replacing the readout's clock.
+        start_experiment_at(&runtime, &experiment_id, Utc::now() - Duration::days(2));
 
         // No settled data must also cover enrolled tasks still in flight.
         if case.cells.is_empty() {
             for arm in ["control", "treatment"] {
-                enroll_primary_sample(&runtime, &experiment.id, arm, TaskComplexity::Low, None);
+                enroll_primary_sample(&runtime, &experiment_id, arm, TaskComplexity::Low, None);
             }
         }
         for (complexity, control, treatment) in case.cells {
@@ -285,7 +472,7 @@ fn expired_readout_requires_a_primary_comparison_interval() {
                 for tokens in samples {
                     enroll_primary_sample(
                         &runtime,
-                        &experiment.id,
+                        &experiment_id,
                         arm,
                         *complexity,
                         Some(*tokens),
@@ -293,15 +480,10 @@ fn expired_readout_requires_a_primary_comparison_interval() {
                 }
             }
         }
-        let readout =
-            experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
+        let readout = read(&runtime, &experiment_id);
         assert!(readout.verdict.horizon_reached, "{}", case.name);
         assert!(!readout.sample_ratio.mismatch, "{}", case.name);
-        let primary = readout
-            .metrics
-            .iter()
-            .find(|m| m.metric == "total_tokens")
-            .unwrap();
+        let primary = row!(readout.metrics, metric, "total_tokens");
         assert!(primary.measured);
         let difference = &primary.differences[0].overall;
         assert_eq!(difference.estimate, case.estimate, "{}", case.name);
@@ -353,34 +535,13 @@ fn readout_leaves_interactive_assignments_out_of_the_treated_population() {
         return;
     }
     use orbit_core::app::task::TaskUpdateParams;
-    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-    let global = root.path().join("home/.orbit");
-    let workspace = root.path().join("repo/.orbit");
-    std::fs::create_dir_all(&global).unwrap();
-    std::fs::create_dir_all(&workspace).unwrap();
-    std::fs::write(
-        workspace.join("config.toml"),
-        "[experiments]\nenabled = true\n",
-    )
-    .unwrap();
-    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
-    let actor = ExperimentActor {
-        actor: "readout-test".into(),
-        reason: None,
-    };
-    let experiment = experiment::create_experiment(
-        runtime.stored(),
+    let (_root, runtime) = open_runtime();
+    let experiment = start_experiment(
+        &runtime,
         "interactive-excluded",
-        ExperimentDefinitionInput {
-            arms: Some(json!([{"name":"control","control":true},{"name":"treatment"}])),
-            primary_metric: Some("first_pass_acceptance".into()),
-            ..Default::default()
-        },
-        actor.clone(),
-    )
-    .unwrap();
-    experiment::change_experiment(&runtime, &experiment.id, ExperimentChange::Start, actor)
-        .unwrap();
+        "first_pass_acceptance",
+        Default::default(),
+    );
     for arm in ["control", "treatment"] {
         enroll_arm_task(&runtime, &experiment.id, arm, TaskComplexity::Low);
     }
@@ -399,7 +560,7 @@ fn readout_leaves_interactive_assignments_out_of_the_treated_population() {
         .unwrap();
     }
 
-    let readout = experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
+    let readout = read(&runtime, &experiment.id);
     assert_eq!(
         readout.enrollment.analysed, 2,
         "unrun assignments stay analysed"
@@ -421,34 +582,16 @@ fn readout_counts_failed_check_heads_of_typed_and_legacy_auto_fixes() {
     ) {
         return;
     }
-    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-    let global = root.path().join("home/.orbit");
-    let workspace = root.path().join("repo/.orbit");
-    std::fs::create_dir_all(&global).unwrap();
-    std::fs::create_dir_all(&workspace).unwrap();
-    std::fs::write(
-        workspace.join("config.toml"),
-        "[experiments]\nenabled = true\n",
-    )
-    .unwrap();
-    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
-    let actor = ExperimentActor {
-        actor: "readout-test".into(),
-        reason: None,
-    };
-    let experiment = experiment::create_experiment(
-        runtime.stored(),
+    let (_root, runtime) = open_runtime();
+    let experiment = start_experiment(
+        &runtime,
         "failed-check-heads",
+        "failed_checks",
         ExperimentDefinitionInput {
             arms: Some(json!([{"name":"typed","control":true},{"name":"legacy"}])),
-            primary_metric: Some("failed_checks".into()),
             ..Default::default()
         },
-        actor.clone(),
-    )
-    .unwrap();
-    experiment::change_experiment(&runtime, &experiment.id, ExperimentChange::Start, actor)
-        .unwrap();
+    );
     for arm in ["typed", "legacy"] {
         let task_id = enroll_arm_task(&runtime, &experiment.id, arm, TaskComplexity::Low);
         let entry = |head: &str, blocker: Option<PrAutoFixBlocker>| {
@@ -500,200 +643,15 @@ fn readout_counts_failed_check_heads_of_typed_and_legacy_auto_fixes() {
                 },
             )
             .unwrap();
-        task::archive_task_as_operator(&runtime, &task_id, false).unwrap();
+        archive(&runtime, &task_id);
     }
 
-    let readout = experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
-    let metric = readout
-        .metrics
-        .iter()
-        .find(|metric| metric.metric == "failed_checks")
-        .unwrap();
+    let readout = read(&runtime, &experiment.id);
+    let metric = row!(readout.metrics, metric, "failed_checks");
     assert_eq!(metric.arms.len(), 2);
     for arm in &metric.arms {
         assert_eq!(arm.estimate.mean, Some(2.0), "{}", arm.arm);
     }
-}
-
-/// Creates a backlog task of `complexity` and enrolls it in `arm_name`.
-fn enroll_arm_task(
-    runtime: &Run,
-    experiment_id: &str,
-    arm_name: &str,
-    complexity: TaskComplexity,
-) -> String {
-    let task = task::add_task(
-        runtime,
-        TaskAddParams {
-            title: format!("experiment sample for {arm_name}"),
-            complexity,
-            task_type: Some(TaskType::Chore),
-            status: Some(TaskStatus::Backlog),
-            ..TaskAddParams::default()
-        },
-    )
-    .unwrap();
-    let workspace_id = runtime.base().workspace_id().unwrap();
-    let store = runtime.stored().sqlite_store().unwrap();
-    store
-        .write(|tx| {
-            orbit_core::app::experiment::assign_experiments(
-                tx,
-                &workspace_id,
-                &task.id,
-                orbit_core::app::experiment::AssignmentMode::AdmitEnabled,
-                &|records, _, _| {
-                    let record = records
-                        .iter()
-                        .find(|r| r.experiment.id == experiment_id)
-                        .unwrap();
-                    let arm = record.arms.iter().find(|arm| arm.name == arm_name).unwrap();
-                    Ok(vec![ExperimentAssignment {
-                        experiment: experiment_id.into(),
-                        task_id: task.id.to_string(),
-                        arm: Some(arm_name.into()),
-                        segment: Some(1),
-                        digest: Some(arm.overlay_digest.clone()),
-                        assigned_at: Utc::now(),
-                        forced: false,
-                        exclusion_reason: None,
-                    }])
-                },
-            )
-        })
-        .unwrap();
-    task.id.to_string()
-}
-
-fn enroll_primary_sample(
-    runtime: &Run,
-    experiment_id: &str,
-    arm_name: &str,
-    complexity: TaskComplexity,
-    tokens: Option<u64>,
-) -> String {
-    let task_id = enroll_arm_task(runtime, experiment_id, arm_name, complexity);
-    if let Some(tokens) = tokens {
-        runtime
-            .stored()
-            .insert_invocation_trace_record(&InvocationInsertParams {
-                agent_execution_id: None,
-                job_run_id: format!("fixture-{task_id}"),
-                account: None,
-                activity_id: "agent_implement".into(),
-                agent: "codex".into(),
-                provider: None,
-                model: Some("gpt-6.1-sol".into()),
-                task_ids: vec![task_id.clone()],
-                trace: InvocationTrace {
-                    usage: TokenUsage {
-                        input: tokens,
-                        ..TokenUsage::default()
-                    },
-                    ..InvocationTrace::default()
-                },
-            })
-            .unwrap();
-        task::archive_task_as_operator(runtime, &task_id, false).unwrap();
-    }
-    task_id
-}
-
-/// Enrolls a task in `arm_name` whose first implement invocation made
-/// `calls`, each `(tool name, result bytes)` in order. `None` records no
-/// implement invocation. Archives the task when `terminal`, so its outcome
-/// settles.
-fn enroll_first_edit_sample(
-    runtime: &Run,
-    experiment_id: &str,
-    arm_name: &str,
-    calls: Option<&[(&str, u64)]>,
-    terminal: bool,
-) -> String {
-    let task_id = enroll_arm_task(runtime, experiment_id, arm_name, TaskComplexity::Low);
-    if let Some(calls) = calls {
-        let tool_calls: Vec<ToolCallTrace> = calls
-            .iter()
-            .enumerate()
-            .map(|(seq, &(tool_name, result_bytes))| ToolCallTrace {
-                seq: seq as u32,
-                tool_name: tool_name.into(),
-                result_bytes,
-                ..ToolCallTrace::default()
-            })
-            .collect();
-        runtime
-            .stored()
-            .insert_invocation_trace_record(&InvocationInsertParams {
-                agent_execution_id: None,
-                job_run_id: format!("fixture-{task_id}"),
-                account: None,
-                activity_id: "agent_implement".into(),
-                agent: "codex".into(),
-                provider: None,
-                model: Some("gpt-6.1-sol".into()),
-                task_ids: vec![task_id.clone()],
-                trace: InvocationTrace {
-                    tool_calls,
-                    ..InvocationTrace::default()
-                },
-            })
-            .unwrap();
-    }
-    if terminal {
-        task::archive_task_as_operator(runtime, &task_id, false).unwrap();
-    }
-    task_id
-}
-
-/// Records one implement invocation for `task_id` whose tool calls are
-/// `calls`, in order. `tool_calls_incomplete` marks a suffix that outgrew the
-/// output capture. Inserts made in sequence get increasing `(ts, id)`, so the
-/// first one is the task's earlier invocation.
-fn insert_implement_calls(
-    runtime: &Run,
-    task_id: &str,
-    job_run_id: &str,
-    calls: &[&str],
-    tool_calls_incomplete: bool,
-) {
-    runtime
-        .stored()
-        .insert_invocation_trace_record(&InvocationInsertParams {
-            agent_execution_id: None,
-            job_run_id: job_run_id.into(),
-            account: None,
-            activity_id: "agent_implement".into(),
-            agent: "grok".into(),
-            provider: None,
-            model: None,
-            task_ids: vec![task_id.into()],
-            trace: InvocationTrace {
-                tool_calls: calls
-                    .iter()
-                    .enumerate()
-                    .map(|(index, tool_name)| ToolCallTrace {
-                        seq: index as u32 + 1,
-                        tool_name: (*tool_name).into(),
-                        ..ToolCallTrace::default()
-                    })
-                    .collect(),
-                tool_calls_incomplete,
-                ..InvocationTrace::default()
-            },
-        })
-        .unwrap();
-}
-
-/// What a first-edit case's treatment arm settles to.
-#[derive(Clone, Copy)]
-enum FirstEdit {
-    /// Settled and measured, with `(turns, result bytes)` before the edit.
-    Measured(f64, f64),
-    /// Settled, with no value in the records.
-    Unmeasured,
-    /// Still in flight.
-    Open,
 }
 
 #[test]
@@ -775,72 +733,22 @@ fn first_edit_readout_scores_the_first_implement_invocation() {
         },
     ];
     for case in cases {
-        let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-        let global = root.path().join("home/.orbit");
-        let workspace = root.path().join("repo/.orbit");
-        std::fs::create_dir_all(&global).unwrap();
-        std::fs::create_dir_all(&workspace).unwrap();
-        std::fs::write(
-            workspace.join("config.toml"),
-            "[experiments]\nenabled = true\n",
-        )
-        .unwrap();
-        let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
-        let actor = ExperimentActor {
-            actor: "readout-test".into(),
-            reason: None,
-        };
-        let experiment = experiment::create_experiment(
-            runtime.stored(),
-            case.name,
-            ExperimentDefinitionInput {
-                arms: Some(json!([
-                    { "name": "control", "control": true },
-                    { "name": "treatment" }
-                ])),
-                primary_metric: Some("total_tokens".into()),
-                ..ExperimentDefinitionInput::default()
-            },
-            actor.clone(),
-        )
-        .unwrap();
-        experiment::change_experiment(&runtime, &experiment.id, ExperimentChange::Start, actor)
-            .unwrap();
-        runtime
-            .stored()
-            .sqlite_store()
-            .unwrap()
-            .connection()
-            .lock()
-            .unwrap()
-            .execute(
-                "UPDATE experiments SET primary_metric = 'turns_before_first_edit' WHERE id = ?1",
-                [&experiment.id],
-            )
-            .unwrap();
+        let (_root, runtime) = open_runtime();
+        let experiment_id = start_first_edit_experiment(&runtime, case.name, Default::default());
         enroll_first_edit_sample(
             &runtime,
-            &experiment.id,
+            &experiment_id,
             "treatment",
             case.calls,
             case.terminal,
         );
 
-        let readout =
-            experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
+        let readout = read(&runtime, &experiment_id);
         // (n, mean, unmeasured, open) of the treatment arm for one metric.
         let treatment = |metric_name: &str| {
-            let metric = readout
-                .metrics
-                .iter()
-                .find(|metric| metric.metric == metric_name)
-                .unwrap();
+            let metric = row!(readout.metrics, metric, metric_name);
             assert!(metric.measured, "{}: {metric_name}", case.name);
-            let arm = metric
-                .arms
-                .iter()
-                .find(|arm| arm.arm == "treatment")
-                .unwrap();
+            let arm = row!(metric.arms, arm, "treatment");
             (arm.estimate.n, arm.estimate.mean, arm.unmeasured, arm.open)
         };
         let (want_n, want_turns, want_bytes, want_unmeasured, want_open) = match case.expected {
@@ -881,6 +789,9 @@ fn first_edit_readout_scores_the_first_implement_invocation() {
 
 /// [ORB-20534] Seeded implement tool-call records: an arm counts tasks, not
 /// calls, that recorded an explorer delegation under any stored name.
+///
+/// [ORB-20573] Exactly 100,000 newer unrelated implement invocations must not
+/// evict an enrolled task's recorded explorer call from the readout.
 #[test]
 fn readout_counts_tasks_with_a_recorded_explorer_call() {
     if !super::dispatch_admission::isolated(
@@ -889,167 +800,131 @@ fn readout_counts_tasks_with_a_recorded_explorer_call() {
         return;
     }
 
-    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-    let global = root.path().join("home/.orbit");
-    let workspace = root.path().join("repo/.orbit");
-    std::fs::create_dir_all(&global).unwrap();
-    std::fs::create_dir_all(&workspace).unwrap();
-    std::fs::write(
-        workspace.join("config.toml"),
-        "[experiments]\nenabled = true\n",
-    )
-    .unwrap();
-    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
-    let actor = ExperimentActor {
-        actor: "readout-test".into(),
-        reason: None,
-    };
-    let experiment = experiment::create_experiment(
-        runtime.stored(),
+    let (_root, runtime) = open_runtime();
+    let experiment = start_experiment(
+        &runtime,
         "explorer-uptake",
-        ExperimentDefinitionInput {
-            arms: Some(json!([
-                { "name": "control", "control": true },
-                { "name": "treatment" }
-            ])),
-            primary_metric: Some("total_tokens".into()),
-            ..ExperimentDefinitionInput::default()
-        },
-        actor.clone(),
-    )
-    .unwrap();
-    experiment::change_experiment(&runtime, &experiment.id, ExperimentChange::Start, actor)
-        .unwrap();
+        "total_tokens",
+        Default::default(),
+    );
 
-    let seed = |arm: &str, activity: &str, calls: &[(&str, u64)], suffix: &str| {
-        let task_id = enroll_arm_task(&runtime, &experiment.id, arm, TaskComplexity::Low);
-        runtime
-            .stored()
-            .insert_invocation_trace_record(&InvocationInsertParams {
-                agent_execution_id: None,
-                job_run_id: format!("fixture-{task_id}-{suffix}"),
-                account: None,
-                activity_id: activity.into(),
-                agent: "codex".into(),
-                provider: None,
-                model: Some("gpt-6.1-sol".into()),
-                task_ids: vec![task_id.clone()],
-                trace: InvocationTrace {
-                    tool_calls: calls
-                        .iter()
-                        .enumerate()
-                        .map(|(seq, &(tool_name, result_bytes))| ToolCallTrace {
-                            seq: seq as u32,
-                            tool_name: tool_name.into(),
-                            result_bytes,
-                            ..ToolCallTrace::default()
-                        })
-                        .collect(),
-                    ..InvocationTrace::default()
-                },
-            })
-            .unwrap();
-        task::archive_task_as_operator(&runtime, &task_id, false).unwrap();
-    };
-    seed(
-        "treatment",
-        "agent_implement",
-        &[("orbit_task_show", 2), ("orbit.agent.invoke", 0)],
-        "dotted",
-    );
-    seed(
-        "treatment",
-        "agent_implement",
-        &[("orbit_agent_invoke", 4)],
-        "stored",
-    );
-    seed(
-        "treatment",
-        "agent_implement",
-        &[("mcp__orbit__orbit_agent_invoke", 0)],
-        "mcp",
-    );
-    seed(
-        "treatment",
-        "agent_implement",
-        &[("Orbit.Agent.Invoke", 0)],
-        "case",
-    );
-    seed(
-        "treatment",
-        "agent_implement",
-        &[("orbit_task_show", 3)],
-        "other-tool",
-    );
-    seed(
-        "treatment",
-        "review",
-        &[("orbit_agent_invoke", 1)],
-        "not-implement",
-    );
-    let twice = enroll_arm_task(&runtime, &experiment.id, "treatment", TaskComplexity::Low);
-    for turn in 0..2 {
-        runtime
-            .stored()
-            .insert_invocation_trace_record(&InvocationInsertParams {
-                agent_execution_id: None,
-                job_run_id: format!("fixture-{twice}-{turn}"),
-                account: None,
-                activity_id: "agent_implement".into(),
-                agent: "codex".into(),
-                provider: None,
-                model: Some("gpt-6.1-sol".into()),
-                task_ids: vec![twice.clone()],
-                trace: InvocationTrace {
-                    tool_calls: vec![ToolCallTrace {
-                        seq: 1,
-                        tool_name: "orbit_agent_invoke".into(),
-                        result_bytes: 0,
-                        ..ToolCallTrace::default()
-                    }],
-                    ..InvocationTrace::default()
-                },
-            })
-            .unwrap();
+    // Each task's invocations, as `(activity, tool calls)`.
+    type Invocation = (&'static str, &'static [(&'static str, u64)]);
+    const IMPLEMENT: &str = "agent_implement";
+    let cases: [(&str, &str, &[Invocation]); 11] = [
+        (
+            "treatment",
+            "dotted",
+            &[(
+                IMPLEMENT,
+                &[("orbit_task_show", 2), ("orbit.agent.invoke", 0)],
+            )],
+        ),
+        (
+            "treatment",
+            "stored",
+            &[(IMPLEMENT, &[("orbit_agent_invoke", 4)])],
+        ),
+        (
+            "treatment",
+            "mcp",
+            &[(IMPLEMENT, &[("mcp__orbit__orbit_agent_invoke", 0)])],
+        ),
+        (
+            "treatment",
+            "case",
+            &[(IMPLEMENT, &[("Orbit.Agent.Invoke", 0)])],
+        ),
+        (
+            "treatment",
+            "other-tool",
+            &[(IMPLEMENT, &[("orbit_task_show", 3)])],
+        ),
+        (
+            "treatment",
+            "not-implement",
+            &[("review", &[("orbit_agent_invoke", 1)])],
+        ),
+        // Counted once, however many post-assignment implement calls it made.
+        (
+            "treatment",
+            "twice",
+            &[
+                (IMPLEMENT, &[("orbit.agent.invoke", 0)]),
+                (IMPLEMENT, &[("mcp__orbit__orbit_agent_invoke", 0)]),
+            ],
+        ),
+        (
+            "treatment",
+            "implement-one",
+            &[("implement_one", &[("mcp__orbit__orbit.agent.invoke", 0)])],
+        ),
+        // Backdated below: a call recorded before assignment does not count.
+        (
+            "treatment",
+            "before-assignment",
+            &[(IMPLEMENT, &[("orbit_agent_invoke", 0)])],
+        ),
+        (
+            "control",
+            "control-yes",
+            &[(IMPLEMENT, &[("orbit_agent_invoke", 0)])],
+        ),
+        ("control", "control-no", &[(IMPLEMENT, &[])]),
+    ];
+    for (arm_name, case, invocations) in cases {
+        let task_id = enroll_arm_task(&runtime, &experiment.id, arm_name, TaskComplexity::Low);
+        for (index, (activity, calls)) in invocations.iter().enumerate() {
+            let run_id = format!("fixture-{case}-{index}");
+            record(
+                &runtime,
+                invocation(&task_id, &run_id, activity, tool_trace(calls)),
+            );
+        }
+        archive(&runtime, &task_id);
     }
-    task::archive_task_as_operator(&runtime, &twice, false).unwrap();
-    seed(
-        "treatment",
-        "implement_one",
-        &[("mcp__orbit__orbit.agent.invoke", 0)],
-        "implement-one",
-    );
-    seed(
-        "control",
-        "agent_implement",
-        &[("orbit_agent_invoke", 0)],
-        "control-yes",
-    );
-    seed("control", "agent_implement", &[], "control-no");
 
-    let readout = experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
-    let arm = |name: &str| {
-        readout
-            .arms
-            .iter()
-            .find(|arm| arm.name == name)
-            .unwrap_or_else(|| panic!("missing arm {name}"))
-    };
+    let store = runtime.stored().sqlite_store().unwrap();
+    {
+        let connection = store.connection();
+        let mut connection = connection.lock().unwrap();
+        let backdated = connection
+            .execute(
+                "UPDATE invocations SET ts = ?1 WHERE job_run_id = 'fixture-before-assignment-0'",
+                [(Utc::now() - Duration::hours(2)).to_rfc3339()],
+            )
+            .unwrap();
+        assert_eq!(backdated, 1, "before-assignment");
+        // One bounded fixture batch: exactly the old scan limit of newer,
+        // unrelated (unlinked) implement invocations, in a transaction.
+        let newer = Utc::now() + Duration::days(1);
+        let tx = connection.transaction().unwrap();
+        tx.execute(
+            "WITH RECURSIVE fixture(n) AS (
+                VALUES(1) UNION ALL SELECT n + 1 FROM fixture WHERE n < 100000
+             ) INSERT INTO invocations(ts, workspace_id, job_run_id, activity_id, agent)
+             SELECT ?1, ?2, 'explorer-cap-unrelated-' || n, 'agent_implement', 'codex'
+             FROM fixture",
+            rusqlite::params![newer.to_rfc3339(), runtime.base().workspace_id().unwrap()],
+        )
+        .unwrap();
+        tx.commit().unwrap();
+    }
+
+    let readout = read(&runtime, &experiment.id);
     assert_eq!(readout.schema_version, 2);
-    assert_eq!(readout.enrollment.analysed, 10);
+    assert_eq!(readout.enrollment.analysed, 11);
     assert_eq!(readout.enrollment.interactive_excluded, 0);
+    let treatment = row!(readout.arms, name, "treatment");
+    assert_eq!(treatment.n, 9, "every enrolled treatment task is analysed");
     assert_eq!(
-        arm("treatment").n,
-        8,
-        "every enrolled treatment task is analysed"
+        treatment.tasks_with_explorer_call, 6,
+        "a non-delegation tool, a non-implement activity and a pre-assignment call do not \
+         count, two calls are one task, and 100,000 newer unrelated invocations evict none"
     );
-    assert_eq!(
-        arm("treatment").tasks_with_explorer_call,
-        6,
-        "a non-delegation tool and a non-implement activity do not count, and two calls are one task"
-    );
-    assert_eq!(arm("control").n, 2);
-    assert_eq!(arm("control").tasks_with_explorer_call, 1);
+    let control = row!(readout.arms, name, "control");
+    assert_eq!(control.n, 2);
+    assert_eq!(control.tasks_with_explorer_call, 1);
 
     let json = serde_json::to_value(&readout).unwrap();
     assert_eq!(json["schema_version"], 2);
@@ -1067,385 +942,143 @@ fn readout_counts_tasks_with_a_recorded_explorer_call() {
 /// [ORB-20572] An invocation whose output outgrew the capture bound keeps only
 /// the suffix of its tool calls: its surviving editor is not a measured first
 /// edit, and a missing explorer call is not a confirmed absence.
-#[test]
-fn readout_does_not_measure_or_rule_out_calls_from_a_truncated_tool_trace() {
-    if !super::dispatch_admission::isolated(
-        "experiment_readout::readout_does_not_measure_or_rule_out_calls_from_a_truncated_tool_trace",
-    ) {
-        return;
-    }
-
-    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-    let global = root.path().join("home/.orbit");
-    let workspace = root.path().join("repo/.orbit");
-    std::fs::create_dir_all(&global).unwrap();
-    std::fs::create_dir_all(&workspace).unwrap();
-    std::fs::write(
-        workspace.join("config.toml"),
-        "[experiments]\nenabled = true\n",
-    )
-    .unwrap();
-    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
-    let actor = ExperimentActor {
-        actor: "readout-test".into(),
-        reason: None,
-    };
-    let experiment = experiment::create_experiment(
-        runtime.stored(),
-        "truncated-tool-trace",
-        ExperimentDefinitionInput {
-            arms: Some(json!([
-                { "name": "control", "control": true },
-                { "name": "treatment" }
-            ])),
-            primary_metric: Some("total_tokens".into()),
-            ..ExperimentDefinitionInput::default()
-        },
-        actor.clone(),
-    )
-    .unwrap();
-    experiment::change_experiment(&runtime, &experiment.id, ExperimentChange::Start, actor)
-        .unwrap();
-
-    let seed = |arm: &str, calls: &[&str], tool_calls_incomplete: bool| {
-        let task_id = enroll_arm_task(&runtime, &experiment.id, arm, TaskComplexity::Low);
-        insert_implement_calls(
-            &runtime,
-            &task_id,
-            &format!("fixture-{task_id}"),
-            calls,
-            tool_calls_incomplete,
-        );
-        task::archive_task_as_operator(&runtime, &task_id, false).unwrap();
-    };
-    // The early explorer and read were lost; only the late editor survives.
-    seed("treatment", &["hashline_edit"], true);
-    // An explorer call that survived is a call whatever else was lost.
-    seed("treatment", &["orbit.agent.invoke", "hashline_edit"], true);
-    seed("control", &["read_file", "hashline_edit"], false);
-
-    let readout = experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
-    let arm = |name: &str| readout.arms.iter().find(|arm| arm.name == name).unwrap();
-    assert_eq!(arm("treatment").tasks_with_explorer_call, 1);
-    assert_eq!(
-        arm("treatment").tasks_explorer_unobserved,
-        1,
-        "the lost early calls may have held an explorer delegation"
-    );
-    assert_eq!(arm("control").tasks_with_explorer_call, 0);
-    assert_eq!(arm("control").tasks_explorer_unobserved, 0);
-
-    let first_edit = |arm_name: &str| {
-        let metric = readout
-            .metrics
-            .iter()
-            .find(|metric| metric.metric == "turns_before_first_edit")
-            .unwrap();
-        let arm = metric.arms.iter().find(|arm| arm.arm == arm_name).unwrap();
-        (arm.estimate.n, arm.estimate.mean, arm.unmeasured)
-    };
-    assert_eq!(
-        first_edit("treatment"),
-        (0, None, 2),
-        "a suffix's surviving editor is not a measured first edit"
-    );
-    assert_eq!(first_edit("control"), (1, Some(1.0), 0));
-    assert!(
-        readout
-            .warnings
-            .iter()
-            .any(|warning| warning.kind == "tool_trace_incomplete"),
-        "{:?}",
-        readout.warnings
-    );
-}
-
+///
 /// [ORB-20590] A truncated later invocation leaves a task's complete first
 /// edit measured: only its explorer uptake is unconfirmed. A truncated first
 /// invocation is the case whose first edit stays unmeasured, so it alone
 /// raises `tool_trace_incomplete`.
 #[test]
-fn readout_keeps_a_complete_first_edit_when_a_later_invocation_is_truncated() {
+fn readout_scores_only_what_a_truncated_tool_trace_proves() {
     if !super::dispatch_admission::isolated(
-        "experiment_readout::readout_keeps_a_complete_first_edit_when_a_later_invocation_is_truncated",
+        "experiment_readout::readout_scores_only_what_a_truncated_tool_trace_proves",
     ) {
         return;
     }
 
-    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-    let global = root.path().join("home/.orbit");
-    let workspace = root.path().join("repo/.orbit");
-    std::fs::create_dir_all(&global).unwrap();
-    std::fs::create_dir_all(&workspace).unwrap();
-    std::fs::write(
-        workspace.join("config.toml"),
-        "[experiments]\nenabled = true\n",
-    )
-    .unwrap();
-    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
-    let actor = ExperimentActor {
-        actor: "readout-test".into(),
-        reason: None,
-    };
-    let experiment = experiment::create_experiment(
-        runtime.stored(),
-        "complete-first-then-truncated-retry",
-        ExperimentDefinitionInput {
-            arms: Some(json!([
-                { "name": "control", "control": true },
-                { "name": "treatment" }
-            ])),
-            primary_metric: Some("total_tokens".into()),
-            ..ExperimentDefinitionInput::default()
-        },
-        actor.clone(),
-    )
-    .unwrap();
-    experiment::change_experiment(&runtime, &experiment.id, ExperimentChange::Start, actor)
-        .unwrap();
-
-    let first_edit = |readout: &ExperimentReadout, arm_name: &str| {
-        let metric = readout
-            .metrics
-            .iter()
-            .find(|metric| metric.metric == "turns_before_first_edit")
-            .unwrap();
-        let arm = metric.arms.iter().find(|arm| arm.arm == arm_name).unwrap();
-        (arm.estimate.n, arm.estimate.mean, arm.unmeasured)
-    };
-
-    // The complete invocation is recorded first, so it is the task's first
-    // edit; the truncated retry only leaves its explorer delegation unproven.
-    let retried = enroll_arm_task(&runtime, &experiment.id, "treatment", TaskComplexity::Low);
-    insert_implement_calls(
-        &runtime,
-        &retried,
-        "retry-first",
-        &["read_file", "hashline_edit"],
-        false,
-    );
-    insert_implement_calls(&runtime, &retried, "retry-later", &["hashline_edit"], true);
-    task::archive_task_as_operator(&runtime, &retried, false).unwrap();
-    let control = enroll_arm_task(&runtime, &experiment.id, "control", TaskComplexity::Low);
-    insert_implement_calls(
-        &runtime,
-        &control,
-        "control",
-        &["read_file", "hashline_edit"],
-        false,
-    );
-    task::archive_task_as_operator(&runtime, &control, false).unwrap();
-
-    let readout = experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
-    let arm = |name: &str| readout.arms.iter().find(|arm| arm.name == name).unwrap();
-    assert_eq!(
-        first_edit(&readout, "treatment"),
-        (1, Some(1.0), 0),
-        "the complete first invocation is the measured first edit"
-    );
-    assert_eq!(first_edit(&readout, "control"), (1, Some(1.0), 0));
-    assert_eq!(arm("treatment").tasks_with_explorer_call, 0);
-    assert_eq!(
-        arm("treatment").tasks_explorer_unobserved,
-        1,
-        "the truncated retry may have held an explorer delegation"
-    );
-    assert!(
-        readout
-            .warnings
-            .iter()
-            .any(|warning| warning.kind == "explorer_trace_incomplete"),
-        "{:?}",
-        readout.warnings
-    );
-    assert!(
-        readout
-            .warnings
-            .iter()
-            .all(|warning| warning.kind != "tool_trace_incomplete"),
-        "no first edit is unmeasured in this readout: {:?}",
-        readout.warnings
-    );
-
-    // A truncated first invocation on a second task leaves that task's first
-    // edit unmeasured, while the complete task's sample is still kept.
-    let truncated = enroll_arm_task(&runtime, &experiment.id, "treatment", TaskComplexity::Low);
-    insert_implement_calls(
-        &runtime,
-        &truncated,
-        "truncated-first",
-        &["hashline_edit"],
-        true,
-    );
-    task::archive_task_as_operator(&runtime, &truncated, false).unwrap();
-    let readout = experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
-    assert_eq!(
-        first_edit(&readout, "treatment"),
-        (1, Some(1.0), 1),
-        "a truncated first invocation is unmeasured; the complete one still counts"
-    );
-    assert!(
-        readout
-            .warnings
-            .iter()
-            .any(|warning| warning.kind == "tool_trace_incomplete"),
-        "{:?}",
-        readout.warnings
-    );
-}
-
-/// [ORB-20573] Exactly 100,000 newer unrelated implement invocations must
-/// not evict an enrolled task's recorded explorer call from the readout.
-#[test]
-fn readout_counts_explorer_call_beyond_workspace_invocation_scan_limit() {
-    if !super::dispatch_admission::isolated(
-        "experiment_readout::readout_counts_explorer_call_beyond_workspace_invocation_scan_limit",
-    ) {
-        return;
+    /// A task's arm and its implement invocations in the order recorded, each
+    /// `(tool calls, calls incomplete)`.
+    type Task = (&'static str, &'static [(&'static [&'static str], bool)]);
+    struct Case {
+        name: &'static str,
+        tasks: &'static [Task],
+        /// `(tasks with an explorer call, tasks with it unobserved)` per arm.
+        treatment_explorer: (usize, usize),
+        /// `(n, mean, unmeasured)` turns before the first edit per arm.
+        treatment_first_edit: (usize, Option<f64>, usize),
+        warns: &'static [&'static str],
+        silent: &'static [&'static str],
     }
-
-    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-    let global = root.path().join("home/.orbit");
-    let workspace = root.path().join("repo/.orbit");
-    std::fs::create_dir_all(&global).unwrap();
-    std::fs::create_dir_all(&workspace).unwrap();
-    std::fs::write(
-        workspace.join("config.toml"),
-        "[experiments]\nenabled = true\n",
-    )
-    .unwrap();
-    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
-    let actor = ExperimentActor {
-        actor: "readout-test".into(),
-        reason: None,
-    };
-    let experiment = experiment::create_experiment(
-        runtime.stored(),
-        "explorer-uptake-beyond-scan-limit",
-        ExperimentDefinitionInput {
-            arms: Some(json!([
-                { "name": "control", "control": true },
-                { "name": "treatment" }
-            ])),
-            primary_metric: Some("total_tokens".into()),
-            ..ExperimentDefinitionInput::default()
-        },
-        actor.clone(),
-    )
-    .unwrap();
-    experiment::change_experiment(&runtime, &experiment.id, ExperimentChange::Start, actor)
-        .unwrap();
-
-    let seed = |activity: &str, tool_name: &str, suffix: &str| {
-        let task_id = enroll_arm_task(&runtime, &experiment.id, "treatment", TaskComplexity::Low);
-        runtime
-            .stored()
-            .insert_invocation_trace_record(&InvocationInsertParams {
-                agent_execution_id: None,
-                job_run_id: format!("explorer-cap-{task_id}-{suffix}"),
-                account: None,
-                activity_id: activity.into(),
-                agent: "codex".into(),
-                provider: None,
-                model: Some("gpt-6.1-sol".into()),
-                task_ids: vec![task_id.clone()],
-                trace: InvocationTrace {
-                    tool_calls: vec![ToolCallTrace {
-                        seq: 0,
-                        tool_name: tool_name.into(),
-                        result_bytes: 0,
-                        ..ToolCallTrace::default()
-                    }],
-                    ..InvocationTrace::default()
-                },
-            })
-            .unwrap();
-        task_id
-    };
-
-    // Counted once, however many post-assignment implement calls it made.
-    let counted = seed("agent_implement", "orbit.agent.invoke", "counted");
-    runtime
-        .stored()
-        .insert_invocation_trace_record(&InvocationInsertParams {
-            agent_execution_id: None,
-            job_run_id: format!("explorer-cap-{counted}-counted-again"),
-            account: None,
-            activity_id: "agent_implement".into(),
-            agent: "codex".into(),
-            provider: None,
-            model: Some("gpt-6.1-sol".into()),
-            task_ids: vec![counted.clone()],
-            trace: InvocationTrace {
-                tool_calls: vec![ToolCallTrace {
-                    seq: 0,
-                    tool_name: "mcp__orbit__orbit_agent_invoke".into(),
-                    result_bytes: 0,
-                    ..ToolCallTrace::default()
-                }],
-                ..InvocationTrace::default()
-            },
-        })
-        .unwrap();
-    task::archive_task_as_operator(&runtime, &counted, false).unwrap();
-
-    // An explorer call recorded before assignment does not count.
-    let before_assignment = seed("agent_implement", "orbit_agent_invoke", "before-assignment");
-    let store = runtime.stored().sqlite_store().unwrap();
-    store
-        .connection()
-        .lock()
-        .unwrap()
-        .execute(
-            "UPDATE invocations SET ts = ?1 WHERE job_run_id = ?2",
-            rusqlite::params![
-                (Utc::now() - Duration::hours(2)).to_rfc3339(),
-                format!("explorer-cap-{before_assignment}-before-assignment")
+    const COMPLETE: &[&str] = &["read_file", "hashline_edit"];
+    const CONTROL: Task = ("control", &[(COMPLETE, false)]);
+    let cases = [
+        Case {
+            name: "truncated-tool-trace",
+            tasks: &[
+                // The early explorer and read were lost; the late editor survives.
+                ("treatment", &[(&["hashline_edit"], true)]),
+                // An explorer call that survived is a call whatever else was lost.
+                (
+                    "treatment",
+                    &[(&["orbit.agent.invoke", "hashline_edit"], true)],
+                ),
+                CONTROL,
             ],
-        )
-        .unwrap();
-    task::archive_task_as_operator(&runtime, &before_assignment, false).unwrap();
+            treatment_explorer: (1, 1),
+            treatment_first_edit: (0, None, 2),
+            warns: &["tool_trace_incomplete"],
+            silent: &[],
+        },
+        Case {
+            name: "complete-first-then-truncated-retry",
+            tasks: &[
+                (
+                    "treatment",
+                    &[(COMPLETE, false), (&["hashline_edit"], true)],
+                ),
+                CONTROL,
+            ],
+            treatment_explorer: (0, 1),
+            treatment_first_edit: (1, Some(1.0), 0),
+            warns: &["explorer_trace_incomplete"],
+            silent: &["tool_trace_incomplete"],
+        },
+        Case {
+            name: "complete-task-beside-a-truncated-first",
+            tasks: &[
+                (
+                    "treatment",
+                    &[(COMPLETE, false), (&["hashline_edit"], true)],
+                ),
+                CONTROL,
+                ("treatment", &[(&["hashline_edit"], true)]),
+            ],
+            treatment_explorer: (0, 2),
+            treatment_first_edit: (1, Some(1.0), 1),
+            warns: &["tool_trace_incomplete"],
+            silent: &[],
+        },
+    ];
+    for case in cases {
+        let name = case.name;
+        let (_root, runtime) = open_runtime();
+        let experiment = start_experiment(&runtime, name, "total_tokens", Default::default());
+        for (task_index, (arm_name, invocations)) in case.tasks.iter().enumerate() {
+            let task_id = enroll_arm_task(&runtime, &experiment.id, arm_name, TaskComplexity::Low);
+            // Inserts made in sequence get increasing `(ts, id)`, so the first
+            // one is the task's earlier invocation.
+            for (index, (calls, incomplete)) in invocations.iter().enumerate() {
+                let calls: Vec<_> = calls.iter().map(|tool| (*tool, 0)).collect();
+                let trace = InvocationTrace {
+                    tool_calls_incomplete: *incomplete,
+                    ..tool_trace(&calls)
+                };
+                let run_id = format!("fixture-{task_index}-{index}");
+                record(
+                    &runtime,
+                    InvocationInsertParams {
+                        agent: "grok".into(),
+                        model: None,
+                        ..invocation(&task_id, &run_id, "agent_implement", trace)
+                    },
+                );
+            }
+            archive(&runtime, &task_id);
+        }
 
-    // An explorer call outside an implement activity does not count.
-    let review_only = seed("review", "orbit_agent_invoke", "review-only");
-    task::archive_task_as_operator(&runtime, &review_only, false).unwrap();
-
-    // An implement invocation without an explorer call does not count.
-    let no_explorer = seed("agent_implement", "orbit_task_show", "no-explorer");
-    task::archive_task_as_operator(&runtime, &no_explorer, false).unwrap();
-
-    // One bounded fixture batch: exactly the old scan limit of newer,
-    // unrelated (unlinked) implement invocations, in a transaction.
-    let newer = Utc::now() + Duration::days(1);
-    {
-        let connection = store.connection();
-        let mut connection = connection.lock().unwrap();
-        let tx = connection.transaction().unwrap();
-        tx.execute(
-            "WITH RECURSIVE fixture(n) AS (
-                VALUES(1) UNION ALL SELECT n + 1 FROM fixture WHERE n < 100000
-             ) INSERT INTO invocations(ts, workspace_id, job_run_id, activity_id, agent)
-             SELECT ?1, ?2, 'explorer-cap-unrelated-' || n, 'agent_implement', 'codex'
-             FROM fixture",
-            rusqlite::params![newer.to_rfc3339(), runtime.base().workspace_id().unwrap()],
-        )
-        .unwrap();
-        tx.commit().unwrap();
+        let readout = read(&runtime, &experiment.id);
+        for (arm_name, explorer, first_edit) in [
+            (
+                "treatment",
+                case.treatment_explorer,
+                case.treatment_first_edit,
+            ),
+            ("control", (0, 0), (1, Some(1.0), 0)),
+        ] {
+            let arm = row!(readout.arms, name, arm_name);
+            assert_eq!(
+                (arm.tasks_with_explorer_call, arm.tasks_explorer_unobserved),
+                explorer,
+                "{name}: {arm_name} explorer (called, unobserved)"
+            );
+            let turns = row!(
+                row!(readout.metrics, metric, "turns_before_first_edit").arms,
+                arm,
+                arm_name
+            );
+            assert_eq!(
+                (turns.estimate.n, turns.estimate.mean, turns.unmeasured),
+                first_edit,
+                "{name}: {arm_name} turns before first edit"
+            );
+        }
+        let warned = |kind: &str| readout.warnings.iter().any(|warning| warning.kind == kind);
+        for kind in case.warns {
+            assert!(warned(kind), "{name}: {kind}: {:?}", readout.warnings);
+        }
+        for kind in case.silent {
+            assert!(!warned(kind), "{name}: {kind}: {:?}", readout.warnings);
+        }
     }
-
-    let readout = experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
-    assert_eq!(readout.enrollment.analysed, 4);
-    let treatment = readout
-        .arms
-        .iter()
-        .find(|arm| arm.name == "treatment")
-        .unwrap();
-    assert_eq!(treatment.n, 4);
-    assert_eq!(
-        treatment.tasks_with_explorer_call, 1,
-        "100,000 newer unrelated invocations must not evict the enrolled \
-         task's post-assignment implement explorer call, and it counts once"
-    );
 }
 
 #[test]
@@ -1456,61 +1089,26 @@ fn first_edit_readout_excludes_a_retry_when_same_timestamp_paging_stalls() {
         return;
     }
 
-    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-    let global = root.path().join("home/.orbit");
-    let workspace = root.path().join("repo/.orbit");
-    std::fs::create_dir_all(&global).unwrap();
-    std::fs::create_dir_all(&workspace).unwrap();
-    std::fs::write(
-        workspace.join("config.toml"),
-        "[experiments]\nenabled = true\n",
-    )
-    .unwrap();
-    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
-    let actor = ExperimentActor {
-        actor: "readout-test".into(),
-        reason: None,
-    };
-    let experiment = experiment::create_experiment(
-        runtime.stored(),
+    let (_root, runtime) = open_runtime();
+    let experiment_id = start_first_edit_experiment(
+        &runtime,
         "first-edit-incomplete",
         ExperimentDefinitionInput {
-            arms: Some(json!([
-                { "name": "control", "control": true },
-                { "name": "treatment" }
-            ])),
-            primary_metric: Some("total_tokens".into()),
             guardrails: Some(json!({ "result_bytes_before_first_edit": "+0" })),
             min_sample: Some(1),
             ..ExperimentDefinitionInput::default()
         },
-        actor.clone(),
-    )
-    .unwrap();
-    experiment::change_experiment(&runtime, &experiment.id, ExperimentChange::Start, actor)
-        .unwrap();
-    runtime
-        .stored()
-        .sqlite_store()
-        .unwrap()
-        .connection()
-        .lock()
-        .unwrap()
-        .execute(
-            "UPDATE experiments SET primary_metric = 'turns_before_first_edit' WHERE id = ?1",
-            [&experiment.id],
-        )
-        .unwrap();
+    );
     enroll_first_edit_sample(
         &runtime,
-        &experiment.id,
+        &experiment_id,
         "control",
         Some(&[("read", 100), ("read", 100), ("edit", 0)]),
         true,
     );
     let task_id = enroll_first_edit_sample(
         &runtime,
-        &experiment.id,
+        &experiment_id,
         "treatment",
         Some(&[("read", 100), ("edit", 0)]),
         true,
@@ -1525,14 +1123,13 @@ fn first_edit_readout_excludes_a_retry_when_same_timestamp_paging_stalls() {
         .execute("UPDATE invocations SET ts = ?1", [older.to_rfc3339()])
         .unwrap();
 
-    let complete = experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
+    let complete = read(&runtime, &experiment_id);
     for (name, means) in [
         ("turns_before_first_edit", [2.0, 1.0]),
         ("result_bytes_before_first_edit", [200.0, 100.0]),
     ] {
-        let metric = complete.metrics.iter().find(|m| m.metric == name).unwrap();
         for (arm, mean) in ["control", "treatment"].into_iter().zip(means) {
-            let estimate = metric.arms.iter().find(|a| a.arm == arm).unwrap();
+            let estimate = row!(row!(complete.metrics, metric, name).arms, arm, arm);
             assert_eq!(estimate.estimate.n, 1, "complete {name}: {arm}");
             assert_eq!(estimate.estimate.mean, Some(mean));
         }
@@ -1546,26 +1143,14 @@ fn first_edit_readout_excludes_a_retry_when_same_timestamp_paging_stalls() {
             .all(|w| w.kind != "first_edit_incomplete")
     );
 
-    runtime
-        .stored()
-        .insert_invocation_trace_record(&InvocationInsertParams {
-            agent_execution_id: None,
-            job_run_id: "first-edit-retry".into(),
-            account: None,
-            activity_id: "agent_implement".into(),
-            agent: "codex".into(),
-            provider: None,
+    let retry = tool_trace(&[("edit", 0)]);
+    record(
+        &runtime,
+        InvocationInsertParams {
             model: None,
-            task_ids: vec![task_id.clone()],
-            trace: InvocationTrace {
-                tool_calls: vec![ToolCallTrace {
-                    tool_name: "edit".into(),
-                    ..ToolCallTrace::default()
-                }],
-                ..InvocationTrace::default()
-            },
-        })
-        .unwrap();
+            ..invocation(&task_id, "first-edit-retry", "agent_implement", retry)
+        },
+    );
     {
         let connection = store.connection();
         let mut connection = connection.lock().unwrap();
@@ -1595,14 +1180,9 @@ fn first_edit_readout_excludes_a_retry_when_same_timestamp_paging_stalls() {
     );
     assert_eq!(collected.by_task[&task_id].score, Some((0, 0)));
 
-    let incomplete =
-        experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
+    let incomplete = read(&runtime, &experiment_id);
     for name in ["turns_before_first_edit", "result_bytes_before_first_edit"] {
-        let metric = incomplete
-            .metrics
-            .iter()
-            .find(|m| m.metric == name)
-            .unwrap();
+        let metric = row!(incomplete.metrics, metric, name);
         for arm in &metric.arms {
             assert_eq!(arm.estimate.n, 0, "incomplete {name}: {}", arm.arm);
             assert_eq!(arm.estimate.mean, None);
@@ -1625,11 +1205,7 @@ fn first_edit_readout_excludes_a_retry_when_same_timestamp_paging_stalls() {
         .find(|w| w.kind == "first_edit_incomplete")
         .expect("incomplete collection must carry coverage evidence");
     assert!(!warning.message.is_empty());
-    let unaffected = incomplete
-        .metrics
-        .iter()
-        .find(|m| m.metric == "delivery_done_rate")
-        .unwrap();
+    let unaffected = row!(incomplete.metrics, metric, "delivery_done_rate");
     assert!(unaffected.arms.iter().all(|a| a.estimate.n == 1));
 }
 
@@ -1641,37 +1217,8 @@ fn cost_readout_excludes_partial_sums_and_identifies_estimated_tasks() {
         return;
     }
 
-    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-    let global = root.path().join("home/.orbit");
-    let workspace = root.path().join("repo/.orbit");
-    std::fs::create_dir_all(&global).unwrap();
-    std::fs::create_dir_all(&workspace).unwrap();
-    std::fs::write(
-        workspace.join("config.toml"),
-        "[experiments]\nenabled = true\n",
-    )
-    .unwrap();
-    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
-    let actor = ExperimentActor {
-        actor: "readout-test".into(),
-        reason: None,
-    };
-    let experiment = experiment::create_experiment(
-        runtime.stored(),
-        "cost-coverage",
-        ExperimentDefinitionInput {
-            arms: Some(json!([
-                { "name": "control", "control": true },
-                { "name": "treatment" }
-            ])),
-            primary_metric: Some("cost_usd".into()),
-            ..ExperimentDefinitionInput::default()
-        },
-        actor.clone(),
-    )
-    .unwrap();
-    experiment::change_experiment(&runtime, &experiment.id, ExperimentChange::Start, actor)
-        .unwrap();
+    let (_root, runtime) = open_runtime();
+    let experiment = start_experiment(&runtime, "cost-coverage", "cost_usd", Default::default());
 
     // Below the 272K prompt tier, so the totals alone fix the derived cost.
     let priced = (Some("gpt-6.1-sol"), None, 200_000, 0);
@@ -1725,41 +1272,31 @@ fn cost_readout_excludes_partial_sums_and_identifies_estimated_tasks() {
                         })
                         .unwrap()
                 });
-                runtime
-                    .stored()
-                    .insert_invocation_trace_record(&InvocationInsertParams {
+                let trace = InvocationTrace {
+                    usage: TokenUsage {
+                        input: *input,
+                        cache_read: *cache_read,
+                        ..TokenUsage::default()
+                    },
+                    provider_cost_usd: *cost,
+                    ..InvocationTrace::default()
+                };
+                record(
+                    &runtime,
+                    InvocationInsertParams {
                         agent_execution_id: execution,
-                        job_run_id: format!("fixture-{task_id}-{index}"),
-                        account: None,
-                        activity_id: if index == 0 {
-                            "agent_implement"
-                        } else {
-                            "review"
-                        }
-                        .into(),
-                        agent: "codex".into(),
-                        provider: None,
                         model: model.map(str::to_string),
-                        task_ids: vec![task_id.clone()],
-                        trace: InvocationTrace {
-                            usage: TokenUsage {
-                                input: *input,
-                                cache_read: *cache_read,
-                                ..TokenUsage::default()
-                            },
-                            provider_cost_usd: *cost,
-                            ..InvocationTrace::default()
-                        },
-                    })
-                    .unwrap();
+                        ..invocation(&task_id, &run_id, activity, trace)
+                    },
+                );
             }
             if *terminal {
-                task::archive_task_as_operator(&runtime, &task_id, false).unwrap();
+                archive(&runtime, &task_id);
             }
         }
     }
 
-    let readout = experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
+    let readout = read(&runtime, &experiment.id);
     for arm in &readout.arms {
         let efforts: std::collections::BTreeSet<_> = arm
             .effort_breakdown
@@ -1770,11 +1307,7 @@ fn cost_readout_excludes_partial_sums_and_identifies_estimated_tasks() {
             assert!(efforts.contains(expected), "{:?}", arm.effort_breakdown);
         }
     }
-    let metric = readout
-        .metrics
-        .iter()
-        .find(|metric| metric.metric == "cost_usd")
-        .unwrap();
+    let metric = row!(readout.metrics, metric, "cost_usd");
     let derived = orbit_common::derive_cost_usd(
         "gpt-6.1-sol",
         Utc::now(),
@@ -1822,40 +1355,15 @@ fn readout_warns_when_primary_is_unmeasured_on_every_settled_task() {
     ) {
         return;
     }
-    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-    let global = root.path().join("home/.orbit");
-    let workspace = root.path().join("repo/.orbit");
-    std::fs::create_dir_all(&global).unwrap();
-    std::fs::create_dir_all(&workspace).unwrap();
-    std::fs::write(
-        workspace.join("config.toml"),
-        "[experiments]\nenabled = true\n",
-    )
-    .unwrap();
-    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
-    let actor = ExperimentActor {
-        actor: "readout-test".into(),
-        reason: None,
-    };
-    let experiment = experiment::create_experiment(
-        runtime.stored(),
+    let (_root, runtime) = open_runtime();
+    let experiment = start_experiment(
+        &runtime,
         "primary-all-unmeasured",
-        ExperimentDefinitionInput {
-            arms: Some(json!([
-                { "name": "control", "control": true },
-                { "name": "treatment" }
-            ])),
-            primary_metric: Some("first_pass_acceptance".into()),
-            ..ExperimentDefinitionInput::default()
-        },
-        actor.clone(),
-    )
-    .unwrap();
-    let started =
-        experiment::change_experiment(&runtime, &experiment.id, ExperimentChange::Start, actor)
-            .unwrap();
-    assert_eq!(started.status, "running");
-    let start_event = started
+        "first_pass_acceptance",
+        Default::default(),
+    );
+    assert_eq!(experiment.status, "running");
+    let start_event = experiment
         .events
         .iter()
         .find(|event| event.kind == "started")
@@ -1873,13 +1381,13 @@ fn readout_warns_when_primary_is_unmeasured_on_every_settled_task() {
     for arm in ["control", "treatment"] {
         for _ in 0..2 {
             let task_id = enroll_arm_task(&runtime, &experiment.id, arm, TaskComplexity::Low);
-            task::archive_task_as_operator(&runtime, &task_id, false).unwrap();
+            archive(&runtime, &task_id);
         }
     }
     // A still-open task must not suppress the warning.
     enroll_arm_task(&runtime, &experiment.id, "control", TaskComplexity::Low);
 
-    let readout = experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
+    let readout = read(&runtime, &experiment.id);
     let warning = readout
         .warnings
         .iter()
@@ -1895,20 +1403,12 @@ fn readout_warns_when_primary_is_unmeasured_on_every_settled_task() {
         "{}",
         warning.message
     );
-    let repairs = readout
-        .metrics
-        .iter()
-        .find(|metric| metric.metric == "review_repairs")
-        .unwrap();
+    let repairs = row!(readout.metrics, metric, "review_repairs");
     for arm in &repairs.arms {
         assert_eq!(arm.estimate.n, 0, "{}", arm.arm);
         assert_eq!(arm.unmeasured, 2, "{}", arm.arm);
     }
-    let primary = readout
-        .metrics
-        .iter()
-        .find(|metric| metric.metric == "first_pass_acceptance")
-        .unwrap();
+    let primary = row!(readout.metrics, metric, "first_pass_acceptance");
     for arm in &primary.arms {
         assert_eq!(arm.estimate.n, 0, "{}", arm.arm);
         assert_eq!(arm.unmeasured, 2, "{}", arm.arm);
@@ -1931,8 +1431,8 @@ fn readout_warns_when_primary_is_unmeasured_on_every_settled_task() {
         None,
     )
     .unwrap();
-    task::archive_task_as_operator(&runtime, &settled, false).unwrap();
-    let readout = experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
+    archive(&runtime, &settled);
+    let readout = read(&runtime, &experiment.id);
     assert!(
         !readout
             .warnings
@@ -1940,16 +1440,8 @@ fn readout_warns_when_primary_is_unmeasured_on_every_settled_task() {
             .any(|warning| warning.kind == "primary_all_unmeasured"),
         "a measured primary outcome in one active arm silences the warning"
     );
-    let repairs = readout
-        .metrics
-        .iter()
-        .find(|metric| metric.metric == "review_repairs")
-        .unwrap();
-    let control = repairs
-        .arms
-        .iter()
-        .find(|arm| arm.arm == "control")
-        .unwrap();
+    let repairs = row!(readout.metrics, metric, "review_repairs");
+    let control = row!(repairs.arms, arm, "control");
     assert_eq!(control.estimate.n, 1);
     assert_eq!(control.estimate.mean, Some(0.0));
     assert_eq!(control.unmeasured, 2);
@@ -1958,157 +1450,12 @@ fn readout_warns_when_primary_is_unmeasured_on_every_settled_task() {
 /// A concluded experiment is judged on its collected sample: below
 /// `min_sample` and inside `max_days` it never reports `collecting`, while
 /// running and paused experiments still do [ORB-36419].
-#[test]
-fn concluded_experiment_is_judged_on_its_collected_sample() {
-    if !super::dispatch_admission::isolated(
-        "experiment_readout::concluded_experiment_is_judged_on_its_collected_sample",
-    ) {
-        return;
-    }
-
-    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-    let global = root.path().join("home/.orbit");
-    let workspace = root.path().join("repo/.orbit");
-    std::fs::create_dir_all(&global).unwrap();
-    std::fs::create_dir_all(&workspace).unwrap();
-    std::fs::write(
-        workspace.join("config.toml"),
-        "[experiments]\nenabled = true\n",
-    )
-    .unwrap();
-    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
-    let actor = ExperimentActor {
-        actor: "readout-test".into(),
-        reason: None,
-    };
-    let experiment = experiment::create_experiment(
-        runtime.stored(),
-        "concluded-early",
-        ExperimentDefinitionInput {
-            arms: Some(json!([
-                { "name": "control", "control": true },
-                { "name": "treatment" }
-            ])),
-            primary_metric: Some("total_tokens".into()),
-            min_sample: Some(40),
-            max_days: Some(42),
-            ..ExperimentDefinitionInput::default()
-        },
-        actor.clone(),
-    )
-    .unwrap();
-    experiment::change_experiment(
-        &runtime,
-        &experiment.id,
-        ExperimentChange::Start,
-        actor.clone(),
-    )
-    .unwrap();
-    // One settled outcome per arm: far below `min_sample`, inside `max_days`.
-    enroll_primary_sample(
-        &runtime,
-        &experiment.id,
-        "control",
-        TaskComplexity::Low,
-        Some(200),
-    );
-    enroll_primary_sample(
-        &runtime,
-        &experiment.id,
-        "treatment",
-        TaskComplexity::Low,
-        Some(100),
-    );
-
-    let running = experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
-    assert_eq!(running.experiment.status, "running");
-    assert_eq!(running.verdict.state, "collecting");
-
-    experiment::change_experiment(
-        &runtime,
-        &experiment.id,
-        ExperimentChange::Pause,
-        actor.clone(),
-    )
-    .unwrap();
-    let paused = experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
-    assert_eq!(paused.experiment.status, "paused");
-    assert_eq!(paused.verdict.state, "collecting");
-
-    experiment::change_experiment(
-        &runtime,
-        &experiment.id,
-        ExperimentChange::Conclude { arm: None },
-        actor,
-    )
-    .unwrap();
-    let readout = experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
-    assert_eq!(readout.experiment.status, "concluded");
-    assert_ne!(readout.verdict.state, "collecting");
-    assert_eq!(readout.verdict.state, "inconclusive");
-    assert!(readout.verdict.horizon_reached);
-    assert_eq!(readout.verdict.arm, None);
-    assert!(
-        readout
-            .verdict
-            .reasons
-            .iter()
-            .any(|reason| reason.contains("concluded")),
-        "early conclusion must be named: {:?}",
-        readout.verdict.reasons
-    );
-}
-
-/// Starts `experiment_id` at `started_at` through the store contract, so a
-/// fixture can begin further back than the readout clock.
-fn start_experiment_at(runtime: &Run, experiment_id: &str, started_at: DateTime<Utc>) {
-    let store = runtime.stored().sqlite_store().unwrap();
-    let workspace_id = runtime.base().workspace_id().unwrap();
-    let mut record = store
-        .read()
-        .unwrap()
-        .experiment()
-        .get(&workspace_id, experiment_id)
-        .unwrap()
-        .unwrap();
-    let revision = record.experiment.revision;
-    record.experiment.status = "running".into();
-    record.experiment.segment = 1;
-    record.experiment.revision += 1;
-    assert_eq!(
-        store
-            .write(|tx| orbit_core::app::experiment::write_experiment(
-                tx,
-                &ExperimentWrite {
-                    event: ExperimentEventRow {
-                        seq: record.experiment.revision,
-                        kind: "started".into(),
-                        from_status: Some("draft".into()),
-                        to_status: Some("running".into()),
-                        segment: 1,
-                        actor: "readout-test".into(),
-                        at: started_at,
-                        reason: None,
-                        detail_json:
-                            json!({"segment": 1, "weights": {"control": 1, "treatment": 1}})
-                                .to_string(),
-                    },
-                    experiment: record.experiment,
-                    arms: None,
-                    expected_revision: Some(revision),
-                    running_limit: None,
-                }
-            ))
-            .unwrap(),
-        ExperimentWriteOutcome::Written
-    );
-}
-
-/// A concluded experiment's early-conclusion reason reflects what the
-/// conclusion saw, not when a readout is opened: it stays once the ordinary
-/// horizon passes with the sample unchanged. An experiment concluded after its
-/// horizon, or with every arm at `min_sample`, names no early conclusion, and a
-/// withheld verdict keeps its own reason [ORB-36473].
+///
+/// Its early-conclusion reason reflects what the conclusion saw, not when a
+/// readout is opened: it stays once the ordinary horizon passes with the sample
+/// unchanged. An experiment concluded after its horizon, or with every arm at
+/// `min_sample`, names no early conclusion, and a withheld verdict keeps its own
+/// reason [ORB-36473].
 #[test]
 fn early_conclusion_reason_survives_the_ordinary_horizon() {
     if !super::dispatch_admission::isolated(
@@ -2117,38 +1464,21 @@ fn early_conclusion_reason_survives_the_ordinary_horizon() {
         return;
     }
 
-    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-    let global = root.path().join("home/.orbit");
-    let workspace = root.path().join("repo/.orbit");
-    std::fs::create_dir_all(&global).unwrap();
-    std::fs::create_dir_all(&workspace).unwrap();
-    std::fs::write(
-        workspace.join("config.toml"),
-        "[experiments]\nenabled = true\n",
-    )
-    .unwrap();
-    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
-    let actor = ExperimentActor {
-        actor: "readout-test".into(),
-        reason: None,
+    let (_root, runtime) = open_runtime();
+    let definition = |min_sample: usize| ExperimentDefinitionInput {
+        min_sample: Some(min_sample),
+        max_days: Some(14),
+        ..ExperimentDefinitionInput::default()
     };
-    let create = |name: &str, primary: &str, min_sample: usize| {
-        experiment::create_experiment(
-            runtime.stored(),
-            name,
-            ExperimentDefinitionInput {
-                arms: Some(json!([
-                    { "name": "control", "control": true },
-                    { "name": "treatment" }
-                ])),
-                primary_metric: Some(primary.into()),
-                min_sample: Some(min_sample),
-                max_days: Some(14),
-                ..ExperimentDefinitionInput::default()
-            },
-            actor.clone(),
-        )
-        .unwrap()
+    let start = |name: &str, min_sample: usize| {
+        start_experiment(&runtime, name, "total_tokens", definition(min_sample)).id
+    };
+    let conclude = |id: &str| change(&runtime, id, ExperimentChange::Conclude { arm: None });
+    // One settled outcome per arm.
+    let settle_each_arm = |id: &str| {
+        for (arm, tokens) in [("control", 200), ("treatment", 100)] {
+            enroll_primary_sample(&runtime, id, arm, TaskComplexity::Low, Some(tokens));
+        }
     };
     let early_named = |readout: &ExperimentReadout| {
         readout
@@ -2158,11 +1488,7 @@ fn early_conclusion_reason_survives_the_ordinary_horizon() {
             .any(|reason| reason.contains("concluded before"))
     };
     let measured = |readout: &ExperimentReadout| -> Vec<(String, usize)> {
-        readout
-            .metrics
-            .iter()
-            .find(|metric| metric.metric == "total_tokens")
-            .unwrap()
+        row!(readout.metrics, metric, "total_tokens")
             .arms
             .iter()
             .map(|arm| (arm.arm.clone(), arm.estimate.n))
@@ -2171,32 +1497,33 @@ fn early_conclusion_reason_survives_the_ordinary_horizon() {
 
     // Concluded on day 0 with one settled outcome per arm: far below
     // `min_sample`, with the 14-day horizon still ahead.
-    let early = create("early-conclusion", "total_tokens", 40);
-    experiment::change_experiment(&runtime, &early.id, ExperimentChange::Start, actor.clone())
-        .unwrap();
-    enroll_primary_sample(
-        &runtime,
-        &early.id,
-        "control",
-        TaskComplexity::Low,
-        Some(200),
-    );
-    enroll_primary_sample(
-        &runtime,
-        &early.id,
-        "treatment",
-        TaskComplexity::Low,
-        Some(100),
-    );
-    experiment::change_experiment(
-        &runtime,
-        &early.id,
-        ExperimentChange::Conclude { arm: None },
-        actor.clone(),
-    )
-    .unwrap();
-    let concluded = experiment::experiment_readout(runtime.stored(), &early.id, None).unwrap();
+    let early = start("early-conclusion", 40);
+    settle_each_arm(&early);
+    let running = read(&runtime, &early);
+    assert_eq!(running.experiment.status, "running");
+    assert_eq!(running.verdict.state, "collecting");
+
+    change(&runtime, &early, ExperimentChange::Pause);
+    let paused = read(&runtime, &early);
+    assert_eq!(paused.experiment.status, "paused");
+    assert_eq!(paused.verdict.state, "collecting");
+
+    conclude(&early);
+    let concluded = read(&runtime, &early);
+    assert_eq!(concluded.experiment.status, "concluded");
+    assert_ne!(concluded.verdict.state, "collecting");
     assert_eq!(concluded.verdict.state, "inconclusive");
+    assert!(concluded.verdict.horizon_reached);
+    assert_eq!(concluded.verdict.arm, None);
+    assert!(
+        concluded
+            .verdict
+            .reasons
+            .iter()
+            .any(|reason| reason.contains("concluded")),
+        "early conclusion must be named: {:?}",
+        concluded.verdict.reasons
+    );
     assert!(early_named(&concluded), "{:?}", concluded.verdict.reasons);
 
     // Day 15: the ordinary horizon has passed and the sample is unchanged.
@@ -2205,7 +1532,7 @@ fn early_conclusion_reason_survives_the_ordinary_horizon() {
         .with_timezone(&Utc);
     let later = experiment::experiment_readout_at(
         runtime.stored(),
-        &early.id,
+        &early,
         None,
         horizon + Duration::days(1),
     )
@@ -2216,37 +1543,10 @@ fn early_conclusion_reason_survives_the_ordinary_horizon() {
 
     // Every arm already at `min_sample` when it concluded: the conclusion is
     // not early, however soon after the start it came.
-    let sampled = create("sampled-conclusion", "total_tokens", 1);
-    experiment::change_experiment(
-        &runtime,
-        &sampled.id,
-        ExperimentChange::Start,
-        actor.clone(),
-    )
-    .unwrap();
-    enroll_primary_sample(
-        &runtime,
-        &sampled.id,
-        "control",
-        TaskComplexity::Low,
-        Some(200),
-    );
-    enroll_primary_sample(
-        &runtime,
-        &sampled.id,
-        "treatment",
-        TaskComplexity::Low,
-        Some(100),
-    );
-    experiment::change_experiment(
-        &runtime,
-        &sampled.id,
-        ExperimentChange::Conclude { arm: None },
-        actor.clone(),
-    )
-    .unwrap();
-    let sampled_readout =
-        experiment::experiment_readout(runtime.stored(), &sampled.id, None).unwrap();
+    let sampled = start("sampled-conclusion", 1);
+    settle_each_arm(&sampled);
+    conclude(&sampled);
+    let sampled_readout = read(&runtime, &sampled);
     assert_eq!(sampled_readout.experiment.status, "concluded");
     assert!(
         !early_named(&sampled_readout),
@@ -2256,16 +1556,10 @@ fn early_conclusion_reason_survives_the_ordinary_horizon() {
 
     // Started 15 days ago and concluded now: the horizon had passed when the
     // experiment concluded, so no early conclusion is named.
-    let late = create("late-conclusion", "total_tokens", 40);
-    start_experiment_at(&runtime, &late.id, Utc::now() - Duration::days(15));
-    experiment::change_experiment(
-        &runtime,
-        &late.id,
-        ExperimentChange::Conclude { arm: None },
-        actor.clone(),
-    )
-    .unwrap();
-    let late_readout = experiment::experiment_readout(runtime.stored(), &late.id, None).unwrap();
+    let late = draft_experiment(&runtime, "late-conclusion", "total_tokens", definition(40));
+    start_experiment_at(&runtime, &late, Utc::now() - Duration::days(15));
+    conclude(&late);
+    let late_readout = read(&runtime, &late);
     assert_eq!(late_readout.experiment.status, "concluded");
     assert!(
         !early_named(&late_readout),
@@ -2275,23 +1569,14 @@ fn early_conclusion_reason_survives_the_ordinary_horizon() {
 
     // Two control and thirty treatment tasks fail the sample-ratio check, so the
     // verdict is withheld with that reason rather than an early-conclusion one.
-    let skewed = create("skewed-conclusion", "total_tokens", 40);
-    experiment::change_experiment(&runtime, &skewed.id, ExperimentChange::Start, actor.clone())
-        .unwrap();
-    for _ in 0..2 {
-        enroll_primary_sample(&runtime, &skewed.id, "control", TaskComplexity::Low, None);
+    let skewed = start("skewed-conclusion", 40);
+    for (arm, count) in [("control", 2), ("treatment", 30)] {
+        for _ in 0..count {
+            enroll_arm_task(&runtime, &skewed, arm, TaskComplexity::Low);
+        }
     }
-    for _ in 0..30 {
-        enroll_primary_sample(&runtime, &skewed.id, "treatment", TaskComplexity::Low, None);
-    }
-    experiment::change_experiment(
-        &runtime,
-        &skewed.id,
-        ExperimentChange::Conclude { arm: None },
-        actor,
-    )
-    .unwrap();
-    let withheld = experiment::experiment_readout(runtime.stored(), &skewed.id, None).unwrap();
+    conclude(&skewed);
+    let withheld = read(&runtime, &skewed);
     assert_eq!(withheld.verdict.state, "withheld");
     assert!(
         withheld

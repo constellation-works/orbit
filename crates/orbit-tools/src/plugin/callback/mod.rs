@@ -57,8 +57,6 @@ use std::io::{Read, Write};
 use std::mem::ManuallyDrop;
 use std::path::{Path, PathBuf};
 
-use crate::upsert_env;
-
 pub(crate) use self::host_route::PLUGIN_HOST_ROUTE_FD;
 pub use self::host_route::{
     CallbackHolder, HostRouteCall, HostRouteEntryPoint, HostRouteOutcome, HostRoutedCall,

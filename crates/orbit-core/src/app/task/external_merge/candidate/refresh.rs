@@ -4,10 +4,10 @@ use orbit_store::TaskV2Store;
 use orbit_store::contract::{
     AdmissionIdentity, AdmissionLookup, ClaimInspection, ExecutionClaimPhase,
 };
-use orbit_types::task::{GITHUB_PR_EXTERNAL_REF_SYSTEM, Task, TaskStatus};
+use orbit_types::task::{GITHUB_PR_EXTERNAL_REF_SYSTEM, Task, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::handoff::{
-    AcceptedHandoff, HandoffDelivery, LandingAttempt, LandingAttemptState, LandingStartState,
-    LandingStopEvidence,
+    AcceptedHandoff, HandoffAuthorizationSource, HandoffDelivery, LandingAttempt,
+    LandingAttemptState, LandingStartState, LandingStopEvidence,
 };
 use orbit_types::workflow::{
     MetByPipelineRecord, ObservedEvidence, PostHandoffEvidence, UnmetCriteriaReport,
@@ -19,6 +19,7 @@ use super::landing::settlement_hold_detail;
 use crate::app::task;
 use crate::app::task::ensure_post_deploy_criteria_met;
 use crate::app::task::execution_claim_phase_label;
+use crate::app::task::external_merge::base_ci_scope::criteria_missing_scope;
 use crate::app::task::external_merge::entry::backlog_delivery;
 use crate::app::task::external_merge::interrupted;
 use crate::app::task::external_merge::land::anticipated_landing_evidence;
@@ -27,8 +28,10 @@ use crate::app::task::external_merge::model::{
     BacklogDelivery, HeadObservedEvidence, SETTLEABLE_STATUSES,
 };
 use crate::app::task::external_merge::persistence::OwnerPublicationRevision;
-use crate::app::task::external_merge::refusal::hold_refusal_already_recorded;
 use crate::app::task::external_merge::refusal::reason;
+use crate::app::task::external_merge::refusal::{
+    MergeSettlementRefusalCode, hold_refusal_already_recorded,
+};
 use crate::app::task::unsettled_claim_reason;
 use crate::runtime::Run;
 use crate::runtime::Stored;
@@ -109,6 +112,9 @@ pub(in crate::app::task::external_merge) struct RevokedHandoff {
     /// A stopped authorized handoff needs independent candidate/head verification.
     pub(in crate::app::task::external_merge) candidate:
         Option<orbit_types::workflow::handoff::HandoffCandidate>,
+    /// An operator approved this handoff and that authority still stands, so
+    /// the shortfall it reported is accepted.
+    pub(in crate::app::task::external_merge) operator_approved: bool,
     /// The latest stopped attempt's readable cause, when authority is pending.
     pub(in crate::app::task::external_merge) stopped_reason: Option<String>,
     /// The `orbit task retry-handoff` command for the stopped attempt.
@@ -116,6 +122,21 @@ pub(in crate::app::task::external_merge) struct RevokedHandoff {
 }
 
 impl RevokedHandoff {
+    /// The post-handoff evidence this handoff's settlement can observe on its
+    /// merge, judged before anything is read. Revoked authority observes
+    /// nothing.
+    pub(in crate::app::task::external_merge) fn anticipated_evidence(
+        &self,
+        history: &[TaskHistoryEntry],
+    ) -> Vec<ObservedEvidence> {
+        if self.candidate.is_none() {
+            return Vec::new();
+        }
+        std::iter::once(merge_verified_on_write())
+            .chain(anticipated_landing_evidence(history))
+            .collect()
+    }
+
     pub(in crate::app::task::external_merge) fn handoff_landing_refusal(&self) -> String {
         if self.candidate.is_some() {
             format!(
@@ -229,6 +250,15 @@ pub(in crate::app::task::external_merge) fn landing_checks_required() -> Observe
     )
 }
 
+/// The merge every settlement verifies before it writes, anticipated while it
+/// selects the candidate.
+fn merge_verified_on_write() -> ObservedEvidence {
+    ObservedEvidence::new(
+        PostHandoffEvidence::Merged,
+        "the settlement verifies the merge before it writes",
+    )
+}
+
 /// The merge a settlement verified, as post-handoff evidence.
 pub(in crate::app::task::external_merge) fn merged_evidence(
     landing: &MergedPullRequest,
@@ -325,9 +355,9 @@ pub(in crate::app::task::external_merge) fn settlement_candidate(
 /// interrupted completion or a linked delivery: the write reads them. A
 /// [`SettlementStage::PreMerge`] selection refuses every hold, so a landing
 /// never merges an open pull request that leaves any criterion open. The
-/// write rechecks against the evidence it actually observed. A stopped or
-/// revoked handoff anticipates nothing: its claim settlement records no
-/// criterion met.
+/// write rechecks against the evidence it actually observed. A stopped
+/// handoff anticipates the kinds its claim settlement reads on the merge; a
+/// revoked one anticipates nothing.
 pub(in crate::app::task::external_merge) fn settlement_candidate_with_claims(
     rt: &Run,
     task: Task,
@@ -367,14 +397,15 @@ pub(in crate::app::task::external_merge) fn settlement_candidate_with_claims(
     let revoked = revoked_handoff_with_claims(rt.stored(), &task, claims)?;
     let interrupted_completion =
         revoked.is_none() && interrupted::interrupted_completion(rt, &task).map_err(reason)?;
-    let mut anticipated: Vec<ObservedEvidence> = match revoked {
-        Some(_) => Vec::new(),
-        None => std::iter::once(ObservedEvidence::new(
-            PostHandoffEvidence::Merged,
-            "the settlement verifies the merge before it writes",
-        ))
-        .chain(pre_merge.iter().cloned())
-        .collect(),
+    let mut anticipated: Vec<ObservedEvidence> = match &revoked {
+        Some(_) if stage == SettlementStage::PreMerge => Vec::new(),
+        // Unreadable history anticipates nothing; the hold below names it.
+        Some(handoff) => task::get_task_history(rt.stored(), &task.id)
+            .map(|history| handoff.anticipated_evidence(&history))
+            .unwrap_or_default(),
+        None => std::iter::once(merge_verified_on_write())
+            .chain(pre_merge.iter().cloned())
+            .collect(),
     };
     // A manual link settles only a task none of these three already decides.
     let linked = if revoked.is_none() && backlog_delivery.is_none() && !interrupted_completion {
@@ -412,9 +443,15 @@ pub(in crate::app::task::external_merge) fn settlement_candidate_with_claims(
         // verified merge proves, so it stays a candidate when one is unrecorded.
         // The write verifies the merge before it records anything. A landing
         // has not merged yet, so it keeps every hold.
+        // A targeted settlement also goes on when the report owes base CI
+        // without a scope: its refusal shows the base CI of the merge, so the
+        // merge is read and verified first.
         let nothing_to_prove = stage == SettlementStage::PreMerge
-            || revoked.is_some()
-            || proven_while_held(rt.stored(), &task.id, &anticipated).is_none();
+            || ((revoked.is_some()
+                || proven_while_held(rt.stored(), &task.id, &anticipated).is_none())
+                && !(stage == SettlementStage::PostMerge
+                    && owed.code == MergeSettlementRefusalCode::UnmetCriteriaHeld
+                    && !criteria_missing_scope(rt.stored(), &task.id).is_empty()));
         if nothing_to_prove {
             if stage != SettlementStage::PostMergeSweep {
                 return Err(owed.message);
@@ -664,6 +701,7 @@ fn refresh_handoff_with_claims(
         None | Some(LandingStartState::Revoked) | Some(LandingStartState::Pending) => {}
     }
     let retry_command = stopped_retry_command(rt, &accepted, attempt.as_ref());
+    let operator_approved = operator_approved(rt, &accepted);
     let candidate = accepted.handoff.candidate;
     let HandoffDelivery::PullRequest { number } = candidate.delivery else {
         return Err(format!(
@@ -676,6 +714,7 @@ fn refresh_handoff_with_claims(
         pull_request: number,
         landing_branch: candidate.landing_branch.clone(),
         candidate: (authority == Some(LandingStartState::Pending)).then_some(candidate),
+        operator_approved,
         stopped_reason: None,
         retry_command,
     }))
@@ -747,6 +786,7 @@ pub(in crate::app::task::external_merge) fn revoked_handoff_with_claims(
         ));
     }
     let retry_command = stopped_retry_command(rt, &accepted, attempt.as_ref());
+    let operator_approved = operator_approved(rt, &accepted);
     let candidate = accepted.handoff.candidate;
     let HandoffDelivery::PullRequest { number } = candidate.delivery else {
         return Err(format!(
@@ -762,6 +802,7 @@ pub(in crate::app::task::external_merge) fn revoked_handoff_with_claims(
         pull_request: number,
         landing_branch: candidate.landing_branch.clone(),
         candidate: (authority == Some(LandingStartState::Pending)).then_some(candidate),
+        operator_approved,
         stopped_reason: (authority == Some(LandingStartState::Pending))
             .then(|| attempt.and_then(|attempt| attempt.evidence))
             .flatten()
@@ -771,6 +812,17 @@ pub(in crate::app::task::external_merge) fn revoked_handoff_with_claims(
             }),
         retry_command,
     }))
+}
+
+/// Whether the handoff's standing completion authority is an operator's own
+/// approval. Absent, revoked or unreadable authority is not.
+fn operator_approved(rt: &Stored, accepted: &AcceptedHandoff) -> bool {
+    rt.stores()
+        .task_coordination()
+        .current_landing_authorization(accepted)
+        .is_ok_and(|authorization| {
+            matches!(authorization.source, HandoffAuthorizationSource::Operator)
+        })
 }
 
 /// The retry command a stopped handoff's refusal names on this owner.

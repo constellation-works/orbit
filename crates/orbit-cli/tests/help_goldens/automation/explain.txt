@@ -7,17 +7,11 @@ Details: the installed orbit skill reference `cli-command-details.md`.
 Usage: orbit automation explain [OPTIONS] <DEFINITION>
 
 Arguments:
-  <DEFINITION>
-          Routine or auto-task name, or job:<name> for a job's auto-task steps
-          
-          Use routine:<name> or auto-task:<name> when both exist
+  <DEFINITION>  Routine or auto-task name, or job:<name> for a job's auto-task steps
 
 Options:
-      --subject <SUBJECT>
-          Subject whose clause tree to show (a task ID, or workspace)
-
-  -h, --help
-          Print help (see a summary with '-h')
+      --subject <SUBJECT>  Subject whose clause tree to show (a task ID, or workspace)
+  -h, --help               Print help (-h prints a summary)
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

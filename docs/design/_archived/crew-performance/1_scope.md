@@ -1,5 +1,6 @@
 ---
 title: "Scope: performance-weighted crew selection"
+id: DS-36
 owner: claude
 status: Deprecated
 feature: crew-performance
@@ -8,7 +9,7 @@ type: design
 summary: "Scope: weight crew pool draws by each crew's implementer score on the task's type within its complexity tier, either toward the crew that does that type best (absolute) or toward the type each crew does best relative to its own work (comparative)"
 tags: [crew-performance, crews, crew-pools, agent-scorecards, admission]
 created_date: 2026-10-23
-updated_date: 2026-11-07
+updated_date: 2026-12-23
 last_validated: 2026-11-07
 ---
 

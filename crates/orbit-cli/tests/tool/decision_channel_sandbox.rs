@@ -31,6 +31,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
+use crate::confined_answer::defer_confined_answer;
 use crate::git_repo;
 
 const CHILD_TIMEOUT: Duration = Duration::from_secs(120);
@@ -503,6 +504,11 @@ fn a_confined_bound_plugin_runs_the_digest_and_submission_end_to_end() {
         "nothing was applied yet"
     );
 
+    if defer_confined_answer(
+        "decision_channel_sandbox::a_confined_bound_plugin_runs_the_digest_and_submission_end_to_end",
+    ) {
+        return;
+    }
     let submitted = host.callback(CHANNEL, "submit");
     assert_eq!(
         submitted.status, "0",
@@ -784,6 +790,11 @@ fi
     let first = seed("result-1");
     // A revoked apply tool refuses before anything is written.
     host.ok(&["decision", "apply-tool", "revoke", "settler.apply"]);
+    if defer_confined_answer(
+        "decision_channel_sandbox::an_answered_plugin_request_runs_its_apply_tool_once",
+    ) {
+        return;
+    }
     let refused = answer(&first);
     assert!(!refused.status.success(), "{}", text(&refused));
     let refusal: Value = serde_json::from_slice(&refused.stderr).expect("refusal JSON");

@@ -6,6 +6,7 @@ use super::host_ssh::host_ssh_command;
 use super::output_args::{install_output_args, plain_header, requested_output};
 use super::resolved::generation_root;
 use crate::command;
+use crate::help;
 use crate::output::common::sink::FormatArg;
 use crate::plugin_cli;
 use crate::usage_error;
@@ -132,11 +133,11 @@ fn cli_command_with_width(
     groups: &[orbit_core::app::plugin::PluginCliGroup],
     term_width: u16,
 ) -> Command {
-    // Clap's own help text (flag descriptions, about, command lists,
-    // after-help) wraps to the same width with its hanging indent. `0`, the
-    // piped width, tells Clap to keep source formatting rather than assume a
-    // terminal; it also overrides Clap's own 100-column ceiling, so a long
-    // line wraps at 120 as it does at 60.
+    // Clap's own help text (about, command lists, after-help) wraps to the
+    // same width with its hanging indent. `0`, the piped width, tells Clap to
+    // keep source formatting rather than assume a terminal; it also overrides
+    // Clap's own 100-column ceiling, so a long line wraps at 120 as it does at
+    // 60. The option rows are laid out by `help::install_option_rows`.
     // `--version` adds the build commit on a second line; the first line stays
     // `orbit <version>`, which `orbit update` reads back from a candidate.
     let build = orbit_common::process::build::current_orbit_build();
@@ -153,16 +154,42 @@ fn cli_command_with_width(
         .term_width(usize::from(term_width));
     // The hand-rolled top-level template lists plugin groups alongside the
     // built-ins so their names share the root description column and width.
+    // The Plugins section travels as the grouped prefix, not template text:
+    // a manifest description may hold braces clap reads as tags.
     let plugin_rows = plugin_cli::help_rows(groups);
-    let mut root = root.help_template(crate::help::root_help_template(term_width, &plugin_rows));
-    root = root.mut_subcommand("run", |cmd| {
-        cmd.help_template(crate::help::run_help_template(term_width))
-    });
-    root = root.mut_subcommand("task", |cmd| {
-        cmd.help_template(crate::help::task_help_template(term_width))
-    });
-    // After `install_output_args`, which adds the global-options footer.
-    crate::help::hang_wrap_footers(install_output_args(root, true), usize::from(term_width))
+    let (root_template, plugin_section) = help::root_help_template(term_width, &plugin_rows);
+    let mut grouped = vec![
+        ("orbit".to_string(), root_template, plugin_section),
+        (
+            "orbit run".to_string(),
+            help::run_help_template(term_width),
+            String::new(),
+        ),
+        (
+            "orbit task".to_string(),
+            help::task_help_template(term_width),
+            String::new(),
+        ),
+    ];
+    for group in groups {
+        if group.verbs.len() > help::MAX_GROUP_COMMANDS {
+            let rows = plugin_cli::verb_rows(group);
+            let (template, sections) =
+                help::plugin_group_help_template(term_width, &rows.read, &rows.write);
+            grouped.push((format!("orbit {}", group.namespace), template, sections));
+        }
+    }
+    let width = usize::from(term_width);
+    // After `install_output_args`, which adds the global-options footer and
+    // hides the options it lists.
+    let root = help::install_option_rows(install_output_args(root, true), &grouped, width);
+    help::hang_wrap_footers(root, width)
+}
+
+/// Assemble the command tree with explicit plugin groups at piped width `0`.
+#[cfg(test)]
+pub(super) fn cli_command_for_test(groups: &[orbit_core::app::plugin::PluginCliGroup]) -> Command {
+    cli_command_with_width(groups, 0)
 }
 
 /// Assemble the static built-in command tree without discovering plugins.

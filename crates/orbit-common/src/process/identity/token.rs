@@ -88,6 +88,25 @@ pub fn token_pid_namespace(token: &str) -> Option<&str> {
     (namespace != UNKNOWN_PID_NAMESPACE).then_some(namespace)
 }
 
+/// True when `token` names a boot of this host other than the running one, so
+/// that nothing of its process can be left. Only a v3 token names its boot.
+#[cfg(unix)]
+pub fn token_is_from_another_boot(token: &str) -> bool {
+    let boot = |token: &str| {
+        if !token.starts_with(STABLE_TOKEN_PREFIX_V3) {
+            return None;
+        }
+        let (boot, _ticks) = token_start_identity(token)?.split_once(':')?;
+        Some(boot.to_string())
+    };
+    let Some(recorded) = boot(token) else {
+        return false;
+    };
+    process_start_identity_token(std::process::id())
+        .and_then(|own| boot(&own))
+        .is_some_and(|running| running != recorded)
+}
+
 /// The process-start portion of a versioned token, with any namespace field
 /// stripped. `None` when the token is not versioned.
 pub fn token_start_identity(token: &str) -> Option<&str> {

@@ -3,26 +3,13 @@ Show what each kind of delivery costs on this host, minute by minute
 Usage: orbit run profiles [OPTIONS]
 
 Options:
-      --accuracy
-          Compare recorded admission forecasts with the host's measured load
-
-      --since <TIMESTAMP>
-          Include forecasts at or after this RFC3339 timestamp; without --last, every one of them (accuracy only)
-
-      --last <N>
-          Include only the newest N matching forecasts, whatever their age (accuracy only)
-
-      --drain <RUN>
-          Select an exact drain run id (accuracy only)
-
-      --mode <MODE>
-          Select the recorded admission mode: shadow or enforce (accuracy only)
-
-      --wide
-          Print every per-offset accuracy column instead of the summary (accuracy only)
-
-  -h, --help
-          Print help (see a summary with '-h')
+      --accuracy     Compare recorded admission forecasts with the host's measured load
+      --since <TIMESTAMP>  Accuracy only: forecasts at or after this RFC 3339 time
+      --last <N>  Include only the newest N matching forecasts, whatever their age (accuracy only)
+      --drain <RUN>  Select an exact drain run id (accuracy only)
+      --mode <MODE>  Select the recorded admission mode (accuracy only) [values: shadow, enforce]
+      --wide         Print every per-offset accuracy column instead of the summary (accuracy only)
+  -h, --help         Print help
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

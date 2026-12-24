@@ -71,7 +71,7 @@ pub(crate) use readout::block_json;
 pub(crate) use recheck::BlockedRecheckSettlement;
 pub(crate) use triage::blocked_triage_view;
 pub(crate) use triage::{
-    BLOCKED_TASK_TRIAGE_RESUMED_EVENT, BLOCKED_TASK_TRIAGED_EVENT, TriageCandidacy, TriageTarget,
+    BLOCKED_TASK_TRIAGE_RESUMED_EVENT, BLOCKED_TASK_TRIAGED_EVENT, TriageCandidacy,
     triage_candidacy,
 };
 pub(crate) use triage::{

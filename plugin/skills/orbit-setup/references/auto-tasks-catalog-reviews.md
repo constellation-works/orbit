@@ -157,6 +157,12 @@ For ongoing selection and reconciliation, follow [Seeding policy](configuration-
   review whose agent persists no execution summary leaves its batch owed.
   Hands-on QA of recent changes is `qa-sweep`; of the whole product at one
   commit, `qa-full-sweep`.
+
+  A security-behaviour finding is filed tagged `security-review` as well as
+  `delivery-code-review`, with a title that names the change, not the gap. The
+  pull request body carries the task's description, acceptance criteria and
+  execution summary by default, so the gap's evidence stays in `context_files`
+  and a task comment.
 - **`doc-duties`** (`low`) — daily. Validates a small batch of the
   least-recently-attempted workspace documentation against current behavior,
   correcting factual drift and broken links. Each run attaches a
@@ -179,6 +185,13 @@ For ongoing selection and reconciliation, follow [Seeding policy](configuration-
   latest attempt, releases the hold. A later `skipped` or `partial` attempt,
   even on the same day, holds it again. A ledger row with no `attempted_at`
   time is compared by date, so a same-day task releases it.
+
+  A security gap found while validating a page is filed first as a
+  `security-review` task. Until its repair lands the page keeps only a true
+  general statement, never a claim that the protection is complete; that
+  document's outcome is `partial`. The filed task is named by ID only, in the
+  ledger, the execution summary, the commit message and the PR body, never on
+  the page; its details stay in the task.
 
   A batch already accurate is a successful no-diff run with validated no-diff
   evidence.

@@ -2,6 +2,7 @@
 //! original paths; only the selected skill directories are materialized.
 
 use orbit_common::env_vars;
+use orbit_common::security::child_env::upsert_env;
 use orbit_types::workflow::{ExperimentActivityOverlay, experiment_skill_provider_supported};
 use std::path::{Path, PathBuf};
 
@@ -102,11 +103,11 @@ pub(super) fn prepare_experiment_skill_root(
             }
         }
     }
-    child_env.retain(|(key, _)| key != env_vars::CLAUDE_CONFIG_DIR);
-    child_env.push((
-        env_vars::CLAUDE_CONFIG_DIR.into(),
+    upsert_env(
+        child_env,
+        env_vars::CLAUDE_CONFIG_DIR,
         private.path().display().to_string(),
-    ));
+    );
     Ok(Some(private))
 }
 

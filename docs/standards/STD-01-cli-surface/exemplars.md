@@ -42,3 +42,5 @@ Paths are relative to the constellation root. Live `orbit` invocations were chec
 - R36 — `codebases/orbit/crates/orbit-cli/tests/mcp/mcp_roundtrip/plugins.rs#an_enabled_plugin_tool_is_advertised_and_callable_and_a_disabled_one_is_not`, and `codebases/orbit/crates/orbit-mcp/src/federated/descriptor.rs#advertised_capabilities`.
 - R39 — the `fields` projection on `orbit.task.show` and `orbit.task.update`.
 - R40 — `codebases/orbit/crates/orbit-engine/src/context/dispatch_contract.rs#worktree_dispatch_message`: the `WorktreeIntegrity` step error is a plain-text display message, and the JSON diagnostic stays structured in `error_diagnostic` rather than interpolated into the message.
+- R41 — `codebases/satellites/crates/cw-cli/src/help/group.rs#grouped` builds the headings from the parser's own commands (R25). A command named in no group is left off the page, which is what the test must catch.
+- R42 — none yet for the whole group. `codebases/satellites/crates/cw-cli/src/completion.rs#command` already gives `completions` this description, for every tool on the kit.

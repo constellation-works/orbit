@@ -1508,6 +1508,36 @@ class ReleaseBreakingChangesTest(unittest.TestCase):
         })
         self.assertEqual(report["bump"], "minor")
 
+    def test_one_line_option_rows_keep_the_surface_they_replace(self):
+        # The same options and values in the one-line layout are no removal;
+        # dropping one from a named value heading still is.
+        rows = ("Show a task by ID\n\nUsage: orbit task show [OPTIONS] <ID>\n\n"
+                "Arguments:\n  <ID>  Task ID\n\nOptions:\n"
+                "      --view <VIEW>    Projection [see \"--view values\"]\n"
+                "      --pretty         Indent the JSON\n"
+                "      --format <MODE>  Output format [values: auto, json]\n"
+                "  -h, --help           Print help\n\n"
+                "--view values:\n  full     Every field\n  compact\n")
+        self.repo.write(f"{GOLDENS}/task/show.txt", rows)
+        self.repo.commit("feat: one-line options [ORB-60] (#1)")
+        self.assertEqual(self.signals(self.report()), set())
+        self.repo.write(f"{GOLDENS}/task/show.txt", rows.replace("  compact\n", ""))
+        self.repo.commit("feat: drop a value [ORB-61] (#2)")
+        self.assertEqual(self.signals(self.report()), {
+            ("ORB-61", "cli-help", "possible value `compact` of `orbit task show --view` removed")})
+        # A comma-separated heading, and values the value name spells.
+        more = rows.replace("Options:\n", "Options:\n"
+                            "      --kind <KIND>    Kind [see \"--kind values\"]\n"
+                            "      --size <s|m|l>   Size\n") + "\n--kind values:\n  one, two,\n  three\n"
+        self.repo.write(f"{GOLDENS}/task/show.txt", more)
+        self.repo.commit("feat: restore and add values [ORB-62] (#3)")
+        self.repo.write(f"{GOLDENS}/task/show.txt",
+                        more.replace("two,\n  three", "two").replace("s|m|l", "s|m"))
+        self.repo.commit("feat: drop more values [ORB-63] (#4)")
+        self.assertEqual({found for found in self.signals(self.report()) if found[0] == "ORB-63"}, {
+            ("ORB-63", "cli-help", "possible value `three` of `orbit task show --kind` removed"),
+            ("ORB-63", "cli-help", "possible value `l` of `orbit task show --size` removed")})
+
 
 if __name__ == "__main__":
     unittest.main()

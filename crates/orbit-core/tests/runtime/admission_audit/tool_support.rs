@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use tempfile::tempdir_in;
 
+use super::store_support;
 use crate::task_params_test_support::task_create_params;
 
 /// Run a tool with an explicit operator session context.
@@ -85,7 +86,7 @@ fn create_task_with_crew(
     context_files: &[&str],
     crew: Option<&str>,
 ) -> Task {
-    crate::admission_audit::store_support::tasks(runtime)
+    store_support::tasks(runtime)
         .create_task(TaskCreateParams {
             context_files: context_files
                 .iter()

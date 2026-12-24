@@ -1,7 +1,7 @@
 ---
 type: design
-summary: "What a criterion owed to base CI must name, what proves it on the merge commit, and how settlement checks it; parts 1 and 2 approved, not built"
-last_validated: 2026-12-22
+summary: "What a criterion owed to base CI must name, what proves it on the merge commit, and how settlement checks it; parts 1 and 2 built, part 3 not approved"
+last_validated: 2026-12-23
 title: Spec — Base CI evidence
 owner: claude
 status: Accepted
@@ -10,7 +10,7 @@ tags: [review-gate, spec, delivery]
 related_features: [review-gate, distributed-drain, vcs-domain]
 related_artifacts: [ORB-39797, ORB-39796, ORB-39798, ORB-39577, ORB-40093, ORB-37981, ORB-35424]
 created_date: 2026-12-21
-updated_date: 2026-12-22
+updated_date: 2026-12-23
 ---
 
 # Spec: Base CI evidence
@@ -25,8 +25,8 @@ keeps the task open and says what is missing.
 Slice 3 is not approved. It returns to the operator once five new reports correctly owe
 `base_ci`.
 
-Nothing here is built. Statements about current behavior were checked at `d2eb8cf88a` and
-again at `679c3d5db1`.
+Slices 1 and 2 are built. Slice 3 is not. Statements about current behavior outside those
+slices were checked at `d2eb8cf88a` and again at `679c3d5db1`.
 
 ## Why This Exists
 
@@ -37,8 +37,8 @@ owes it can never settle by itself.
 Two separate gaps kept [ORB-39577] open after its pull request merged:
 
 1. Its report said `base_ci` without saying which test or platform.
-2. Its owner landing had stopped, and settlement of a stopped handoff observes no evidence
-   of any kind. The right kind would have held too.
+2. Its owner landing had stopped, and settlement of a stopped handoff then observed no
+   evidence of any kind. The right kind would have held too.
 
 ### What the records show
 
@@ -160,18 +160,19 @@ task is done does not reopen it, and the red-CI sweep handles it as it would any
 
 ### Stopped handoffs
 
-| Handoff | Today | Proposed |
+| Handoff | Built (slice 2) | Slice 3 |
 |---|---|---|
-| Owner landing stopped, completion authority intact | Observes nothing | Observes the kinds the report owes: `merged`, `required_checks`, `bubblewrap_tests`, `base_ci` |
+| Owner landing stopped, completion authority intact | Observes the kinds the report owes: `merged`, `required_checks`, `bubblewrap_tests` | Adds `base_ci` |
 | Completion authority revoked by an operator | Observes nothing | No change |
 
-`ClaimMutation::SettleExternalMerge` gains an `observed` list. The store weighs the task's
+`ClaimMutation::SettleExternalMerge` carries an `observed` list. The store weighs the task's
 report against it in the commit that ends the claim, and refuses a non-empty list for
 revoked authority. `required_checks` and `bubblewrap_tests` come from
 `merged_landing_evidence`, which already applies the review, decision and check gates. It is
 called only when the report owes one of those kinds, so a stopped handoff with no shortfall
-settles exactly as it does now. Where that function refuses because a check is missing or
-failed, settlement records the matching `owed` state for each criterion instead.
+settles exactly as before. Where that function refuses because a check is missing or failed,
+the refusal names the criterion and the check. Slice 3 adds the matching `owed` state.
+Settlement is all or nothing: while any criterion holds, none is recorded met.
 
 Two rules of the claim path stay in force:
 
@@ -180,9 +181,15 @@ Two rules of the claim path stay in force:
   `merged_landing_evidence` is not enough by itself: it looks up the run in the owner's store,
   and a run from another machine may not be there.
 - **Operator approval.** An operator who approved the handoff already accepted its shortfall, so
-  `CompleteLanding` holds nothing for it. External settlement holds the same handoff today. It
-  will follow `CompleteLanding`, through the same `owner_policy_unmet_hold` function. Post-deploy
-  criteria and every other fence still hold.
+  `CompleteLanding` holds nothing for it. External settlement follows `CompleteLanding`,
+  through the same `owner_policy_unmet_hold` function. Post-deploy criteria and every other
+  fence still hold. Approval accepts only a shortfall that can be read: settlement of a stopped
+  handoff refuses an unreadable report, in core and in the store.
+
+A stopped landing may never have reached the owner's `completion.hold` rules. A shortfall that
+settlement would discharge, by evidence or by an approval, therefore meets those rules on the
+accepted diff first. This is stricter than an approved owner landing, which skips them. A
+stopped handoff without a shortfall is not checked, as before.
 
 Nothing here restores authority, releases a live claim, merges again or forces a close.
 Post-deploy criteria, unapplied mutation proposals, completion holds and open decisions hold
@@ -241,7 +248,7 @@ No new acceptance command is added.
 | Orbit #15595 as recorded | `base_ci`, no scope | Held, `scope_missing`. Shows `ci.yml` passed and `macOS Platform` failed on `5ecc0d3ee2`. |
 | #15595 with the Linux test named | `tests` | Settles on run 50659533985, attempt 1. |
 | #15595 asking for all of base CI | `all` | Held, `failed`: macOS Platform run 50659533466. |
-| #15595 with the kind its reason described | `required_checks` | Settles once stopped handoffs observe evidence. |
+| #15595 with the kind its reason described | `required_checks` | Settles: a stopped handoff observes its checks. |
 | #15595, test named, then a failing rerun before the write | `tests` | Held, `failed`. |
 | #15596, #15598 | No shortfall | No change. No base CI read. |
 | #15603, #15604 | `partial`, no `owed_to` | Held as today. No base CI read. |
@@ -271,8 +278,8 @@ Each slice is useful alone and lands in this order.
 
 | Slice | Contents | Depends on |
 |---|---|---|
-| 1. State the proof (approved) | The `base_ci` object and its handoff checks, the kind-choice guidance, `scope_missing` with evidence shown by `settle-merged` | Nothing |
-| 2. Stopped handoffs observe evidence (approved) | `observed` on the settlement mutation, the store's check, the `merged`, `required_checks` and `bubblewrap_tests` kinds, the operator-approval rule | Slice 1; [ORB-40093] changed the same paths and has landed |
+| 1. State the proof (built) | The `base_ci` object and its handoff checks, the kind-choice guidance, `scope_missing` with evidence shown by `settle-merged` | Nothing |
+| 2. Stopped handoffs observe evidence (built) | `observed` on the settlement mutation, the store's check, the `merged`, `required_checks` and `bubblewrap_tests` kinds, the operator-approval rule | Slice 1; [ORB-40093] changed the same paths and has landed |
 | 3. Observe `base_ci` (not approved) | The trusted-run reader, both scopes, the `owed` states and the two-hour limit | Slices 1 and 2, five correct reports and the owner's approval |
 
 Slice 1 tests the refusals and an older report. Slice 2 runs the stopped-handoff cases

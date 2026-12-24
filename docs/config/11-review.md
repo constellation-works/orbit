@@ -455,7 +455,9 @@ A rule holds when **any** of its fields matches. Write one rule per reason so ea
 - The task gets a comment and a `completion_held` history entry naming the rule and the match. For example: `held for review: paths .github/workflows/** matched .github/workflows/ci.yml (rule ci-workflows)`.
 - `orbit task show` prints the hold as `Completion Hold:`. The JSON record carries it as `completion_hold` while the task is still in review. It has `rule`, `field`, `pattern`, `matched`, `run_id`, and `matched_task_id` when another task of a bundle matched. The dashboard shows it under **Held for review** and in the task history.
 - The `complete_pr` step succeeds. Its output names the tasks in `held_task_ids` with the `completion_hold`. Nothing is completed or reported as failed.
-- With `--auto-fix`, the step still watches a held pull request. If that watch ends in a delivery refusal, for example because the pull request is a draft or was closed, or in a timeout, the step still succeeds as held. Its output adds `watch_error`, with the failure's `code` and `message`, and `advice`, which states the hold first. Decide the hold before acting on the watch error. Every other failure still fails the step, such as failed checks, a conflict, a repair that fails validation or an unreachable forge. The hold is then recorded on the task only.
+- With `--auto-fix`, the step still watches a held pull request. If that watch ends in a delivery refusal or in a timeout, the step still succeeds as held. Refusals of this kind include a pull request that is a draft or was closed, failed checks the run holds rather than repairs (such as a runner or network failure, check evidence that cannot be read, or failed checks that wait on the base's result), a repair already dispatched for the head, a conflict that no authorized repair is admitted for, and a forge that stays unreachable once the completion deadline has passed with no merge request sent, or after the run has repaired or rebased the branch. The output adds `watch_error`, with the failure's `code` and `message`, and `advice`, which states the hold first. Decide the hold before acting on the watch error.
+- An admitted `--auto-fix` check repair still fails the step, so the repair can run. The step's error names the hold first, says that a person must decide the hold before the change can be completed, and then gives the repair handoff.
+- Every other failure still fails the step, and the hold is recorded on the task only. Examples are a recoverable rebase conflict, a repair that fails validation, a policy refusal, an exhausted repair budget, and a transient forge read error within the completion deadline.
 - The `task_complete` transition itself also refuses a task whose complexity, type or tags match a rule, so no completion route reaches `done` past it.
 
 ### Holds on other routes
@@ -464,8 +466,8 @@ A rule holds when **any** of its fields matches. Write one rule per reason so ea
 - **Local delivery.** `--mode local --complete` decides the rules in its merge step, against the candidate's diff, before anything lands on the base. A held candidate stays on its branch, is not pushed and is not completed. The run ends with the task in `review`, and the merge step's output names `held_task_ids` with the `completion_hold`.
 - **Owner landing of a claimed leaf under `workflow.distributed_completion = "done"`.** The owner decides the rules before it merges the pull request or fast-forwards the landing branch. It uses the accepted candidate's diff and the owner's rules, in the owner's config.
 - **A held claimed leaf.** The landing attempt stops unmerged and unlanded, with the same comment and `completion_held` record. The task stays in `review`.
-- **The `review` policy.** Under the `review` policy nothing is held, because a person already approved every landing there.
-- **Already merged.** A candidate a person already merged or landed is settled as that fact, never held after the fact.
+- **The `review` policy.** Under the `review` policy the owner landing holds nothing, because a person already approved every landing there.
+- **Already merged.** A candidate a person already merged or landed is settled as that fact, never held after the fact. The exception is a claimed handoff whose landing stopped and whose report still names a criterion: settling it would also discharge that criterion, so the rules are decided first on the accepted diff, whether evidence or an operator's approval covers the criterion.
 
 ### Rule errors
 
@@ -561,7 +563,7 @@ Retrying the same `--complete` run or owner landing re-decides the rules, so it 
 
 ### How the hold is recorded
 
-The implementer names each such criterion in its handoff's `unmet_criteria`, as `[{"criterion": N, "status": "unmet"|"partial", "reason": ...}]`, optionally adding `"owed_to": "required_checks"|"bubblewrap_tests"|"merged"|"base_ci"` on a `partial` entry. The implement step records the list on the task as an `unmet_criteria_reported` history entry.
+The implementer names each such criterion in its handoff's `unmet_criteria`, as `[{"criterion": N, "status": "unmet"|"partial", "reason": ...}]`, optionally adding `"owed_to": "required_checks"|"bubblewrap_tests"|"merged"|"base_ci"` on a `partial` entry. An entry owed to `base_ci` also [says which proof it needs](#say-which-base-ci-proof-a-criterion-owes). The implement step records the list on the task as an `unmet_criteria_reported` history entry.
 
 When completion runs on a route that does not discharge every reported criterion — or when the newest report cannot be read — the task stays in `review` and is not completed, and its dependents stay ineligible:
 
@@ -592,11 +594,12 @@ The hold also governs `orbit.workflow` action `land` (operator authority, or a r
 
 - **`orbit.workflow` action `land` and owner auto-landing** anticipate `required_checks`, `merged` and the reported `bubblewrap_tests` during candidate selection, so a task whose only partials are owed to them (with a readable report and no post-deploy hold) is not refused before merging. Before merging, they verify any owed Bubblewrap tests and all required checks (from rulesets and classic branch protection together) on the current PR head, refusing to merge while any required check is failed, pending, unreported, inconclusive (skipped or neutral) or unreadable, even when `enforce_admins` is false; after merging, they settle with the evidence actually observed (`merged`, plus `bubblewrap_tests` when verified, and `required_checks` when at least one required check passed and none failed, is pending, went unreported or is inconclusive). The already-merged path of `orbit.workflow` action `land` does not fetch fresh checks; see ordinary external-merge settlement below for how it uses any checks previously recorded by a native Orbit landing. Any other criterion, unobserved evidence or an unreadable report refuses before merge (or leaves the task in `review` if checks went unobserved after merge).
 - **Ordinary external-merge settlement** (unclaimed tasks and rescued claims after recovery) observes `merged` once the merge is verified. For a verified external merge with no recorded check evidence matching it, settlement observes `merged` only (never `required_checks` or `base_ci`). A pull request [linked by hand](../runbooks/RB-33-settle-merged-delivery-prs.md#a-pull-request-you-opened-by-hand) is different: its settlement reads the merged head's checks, so it can also observe `required_checks` and `bubblewrap_tests`. On a retry of a native Orbit merge, settlement can also use persisted pre-merge required-check and Bubblewrap test evidence, but only when it is bound to the same pull request, head and merge commit; missing or mismatched observations do not discharge either kind. A task whose only partials are owed to `merged` settles to `done` unless an independent hold (such as outstanding post-deploy criteria) still applies. When another criterion keeps an ordinary task held and post-deploy criteria are all met, verifying the merge still records any `merged`-owed partial in `unmet_criteria_met_by_pipeline` once per merge and keeps the task in its current status naming only the remaining criteria.
-- **Stopped or revoked `handed_off` claim settlement** observes no post-handoff evidence and records no criterion met. Any reported criterion (including `owed_to: "merged"`) or an unreadable report refuses settlement and leaves the task in `review`.
+- **Stopped `handed_off` claim settlement** (the landing stopped and the handoff still holds completion authority) first verifies that the merge delivered the accepted candidate. It then observes the kinds the report owes: `merged`, and `required_checks` or `bubblewrap_tests` read fresh from the merged head's checks. Those checks are read only when the report owes one of the two. The write that ends the claim weighs the report as it stands at that moment, so a report that changed after the read is judged as changed. It settles only when nothing remains, and then records the partials in `unmet_criteria_met_by_pipeline`. Otherwise nothing is recorded met, the task stays in `review`, and the refusal names the criterion and the missing, skipped or failed check. An open operator decision, a recorded completion hold, a matching `completion.hold` rule and outstanding post-deploy criteria each still hold it. `base_ci` is not observed.
+- **Revoked `handed_off` claim settlement** observes no post-handoff evidence and records no criterion met. Any reported criterion (including `owed_to: "merged"`) or an unreadable report refuses settlement and leaves the task in `review`.
 - **Claimed owner landing under `workflow.distributed_completion = "done"`** lands the candidate, unless the Bubblewrap preflight in the next bullet refuses its merge. For a PR handoff (ordinary or intent reconciliation), it attaches observed post-handoff evidence (`merged`, `required_checks` when owed and readable, and `bubblewrap_tests` when hosted evidence proves the deferred tests on the merged head with all required checks explicitly passed), records matching partials met in `unmet_criteria_met_by_pipeline`, and completes the task to `done` when none remain and no outstanding post-deploy hold applies. Non-PR owner landings (`LocalCandidate`, `NoDiff`, `AlreadyLanded`) and absent or malformed `post_handoff_evidence` observe no evidence, so the reported criteria that need evidence stay unresolved. The task stays in `review` with the same comment and `unmet_criteria_held` entry while a reported criterion remains: an `unmet` or unowed `partial`, a `partial` owed to evidence the landing did not observe (such as `base_ci`), or an unreadable report. Apart from that preflight, the route and the absence of evidence do not hold the task by themselves: with no criterion or independent hold (such as outstanding post-deploy criteria) left, no evidence is needed and the landing completes to `done`.
 - **Bubblewrap preflight before a claimed PR merge.** For a PR handoff without operator approval, a readable newest report that owes `bubblewrap_tests` is checked before the merge request. Orbit sends no merge unless hosted Linux CI passed every named test on the exact head with all required checks explicitly passed, and settling the report with that coverage, `merged` and `required_checks` leaves no criterion held. A refusal leaves the pull request open and writes no `unmet_criteria_held` entry, so it is not the post-merge hold above. An unreadable report is not checked by the preflight. Operator approval skips it.
 
-An operator's own approval of a handoff (`workflow.distributed_completion = "review"` or **Approve handoff**) is the decision the hold waits for. It is exempt from the unmet-criteria hold and records no `unmet_criteria_met_by_pipeline` entry, so the landing reaches `done` unless an outstanding post-deploy measurement still holds it in `review`.
+An operator's own approval of a handoff (`workflow.distributed_completion = "review"` or **Approve handoff**) is the decision the hold waits for. It is exempt from the unmet-criteria hold and records no `unmet_criteria_met_by_pipeline` entry, so the landing reaches `done` unless an outstanding post-deploy measurement still holds it in `review`. The same approval covers a handoff whose landing then stopped and whose accepted work merged outside Orbit: settlement accepts its shortfall once the merge and every other hold pass. It accepts only a shortfall that can be read, so an unreadable newest report still holds. An approval that was withdrawn accepts nothing.
 
 ### When an operator merges the pull request
 
@@ -619,6 +622,32 @@ For `bubblewrap_tests`, give the exact nextest identities in the criterion's `bu
 When the completing or landing step observed that evidence on the landed head, it records the criterion met in an `unmet_criteria_met_by_pipeline` history entry. The `pr_complete` step output lists the task in `criteria_met_by_pipeline_task_ids`. The hold then names only the criteria left; when none are left, no `unmet_criteria_held` entry is written, and the task reaches `done` unless an independent hold still applies (outstanding post-deploy criteria, a matching `completion.hold` rule, or unapplied mutation proposals / non-local resolves on settlement).
 
 A partial without `owed_to`, a partial whose evidence was not observed or could not be read, or an unreadable newest report holds as above. No step observes `base_ci` yet, so such a criterion always holds.
+
+#### Say which base CI proof a criterion owes
+
+Choose the kind by what proves the criterion:
+
+- **`required_checks`** when the pull request's CI will prove it. That includes a suite that also fails locally on the unmodified base, and a platform the worker does not have.
+- **`base_ci`** only when the criterion is about the merged commit itself.
+
+A handoff that owes `base_ci` must carry a `base_ci` object with one of two scopes:
+
+```json
+{"criterion": 4, "status": "partial", "reason": "...", "owed_to": "base_ci",
+ "base_ci": {"scope": "all"}}
+
+{"criterion": 2, "status": "partial", "reason": "...", "owed_to": "base_ci",
+ "base_ci": {"scope": "tests", "platform": "linux", "tests": ["binary-id module::test"]}}
+```
+
+The implement step refuses the handoff, so the implementer can correct it, in these cases. The owner repeats the checks when it accepts a claimed handoff.
+
+- The object is missing, or it appears with another kind.
+- `tests` is empty, or an entry is not an exact nextest identity.
+- `platform` is not `linux`. No other platform publishes per-test results.
+- A named test's path does not appear in the task's acceptance criteria. A criterion that names the path only under a longer binary ID or module path does not count: `other-orbit-web::http_api::friction_writes::shared_reads` does not name `orbit-web::http_api friction_writes::shared_reads`. A different qualified binary ID before the path does not count either: `orbit-cli::cli friction_writes::shared_reads` and `orbit-web::other_api friction_writes::shared_reads` do not name `orbit-web::http_api friction_writes::shared_reads`.
+
+A report stored before this object existed stays readable and holds the task, even when all of base CI is green. Orbit does not guess the scope from its reason text. `orbit task settle-merged <id>` answers `scope_missing`, lists the base CI runs it found on the merge commit, and names the command that accepts the shortfall. See [settling a merged delivery](../runbooks/RB-33-settle-merged-delivery-prs.md#a-report-that-owes-base-ci).
 
 ### Release a task held on unmet criteria
 

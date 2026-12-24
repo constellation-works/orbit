@@ -27,6 +27,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
+use super::dispatch_admission::PressureProbe;
 use super::dispatch_admission::isolated;
 
 const JOB: &str = "worker_exit_fixture";
@@ -153,7 +154,7 @@ fn runtime_at(root: &Path) -> Run {
     orbit_core::runtime::with_host_resource_probe(
         orbit_core::composition::from_roots(&root.join("home/.orbit"), &root.join("repo/.orbit"))
             .unwrap(),
-        crate::dispatch_admission::PressureProbe::calm(),
+        PressureProbe::calm(),
     )
 }
 

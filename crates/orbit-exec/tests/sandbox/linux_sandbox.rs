@@ -861,6 +861,74 @@ fn absent_anchor_kind_comes_from_rule_semantics_not_filename_shape() {
     }
 }
 
+/// A directory above a denied path is a mount point only if no later bind
+/// covers it, so each deny binds its own parents just before its own mount:
+/// after the earlier deny and the re-allow that both cover `scratch`.
+#[test]
+fn a_deny_binds_its_parents_after_every_mount_that_covers_them() {
+    let (_temp, worktree) = fresh_worktree();
+    let worktree = worktree.canonicalize().expect("canonical worktree");
+    let config = worktree.join("config");
+    let scratch = config.join("scratch");
+    let keep = scratch.join("keep");
+    let deeper = keep.join("deeper");
+    fs::create_dir_all(&deeper).expect("nested directories");
+    let resolved = profile(vec![
+        subtree(&worktree),
+        deny(subtree(&config)),
+        subtree(&scratch),
+        deny(subtree(&deeper)),
+    ]);
+
+    let plan = compile_true(&resolved, &worktree, true).expect("compile");
+    let joined = plan.args.join(" ");
+
+    let expected = [
+        bind(&worktree),
+        ro_bind(&config),
+        bind(&scratch),
+        bind(&keep),
+        ro_bind(&deeper),
+    ]
+    .join(" ");
+    assert_contains(&joined, &expected, "nested deny");
+}
+
+/// The same profile, run: the parent of the nested deny stays where it is, and
+/// its other entries stay writable.
+#[test]
+fn bwrap_child_cannot_rename_the_parent_of_a_nested_write_deny() {
+    if probe_or_defer("bwrap_child_cannot_rename_the_parent_of_a_nested_write_deny").is_none() {
+        return;
+    }
+    let (_temp, worktree) = fresh_worktree();
+    let worktree = worktree.canonicalize().expect("canonical worktree");
+    let config = worktree.join("config");
+    let scratch = config.join("scratch");
+    let deeper = scratch.join("keep/deeper");
+    fs::create_dir_all(&deeper).expect("nested directories");
+    let resolved = profile(vec![
+        subtree(&worktree),
+        deny(subtree(&config)),
+        subtree(&scratch),
+        deny(subtree(&deeper)),
+    ]);
+    let script = "if echo ok > config/scratch/keep/sibling; then echo wrote; fi; \
+                  if mv config/scratch/keep config/scratch/moved; then echo renamed; fi; \
+                  if : > config/scratch/keep/deeper/file; then echo wrote-under-deny; fi";
+
+    let plan = compile_sh(&resolved, script, Some(&worktree), true).expect("compile");
+    let output = run_captured(&plan, &child_env(&[("PATH", PATH)]), Some(&worktree));
+
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        "wrote",
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(deeper.is_dir(), "the denied directory stays at its path");
+}
+
 #[test]
 fn ungranted_paths_are_never_materialized_and_report_the_deny_that_shadows_them() {
     let (_temp, worktree) = fresh_worktree();

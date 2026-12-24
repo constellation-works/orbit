@@ -177,7 +177,7 @@ enabled the channel.
 
 The live route is operator-owned by default, not a seat route. [Decision routing](./decision-routing.md)
 ([ORB-33806]) marks its former resident-consensus routing table historical: resident consensus
-([ORB-38938]) and the `[consensus]` configuration table ([ORB-38939]) were removed at 1.0.0, and
+([ORB-38938]) and the `[consensus]` configuration table ([ORB-38939]) were removed in v0.62.0, and
 nothing routes requests to a resident seat anymore. A landing-stop request therefore reaches the
 operator directly unless an act council is enabled under `[acts]`. These options declare no kind,
 so they read as `unknown`. That is deliberate, and it is not what routes the request any more: the

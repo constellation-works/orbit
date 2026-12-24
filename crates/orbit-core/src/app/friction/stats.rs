@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use crate::app::task;
 use crate::runtime::Stored;
+use crate::runtime::stored::friction::CompletedTasks;
 use crate::runtime::stored::friction::TaskSnapshot;
 use crate::runtime::stored::friction::completed_tasks_by_family;
 use crate::runtime::stored::friction::store_for;
@@ -16,7 +17,7 @@ use crate::unit::change_watch::task_change_stamps;
 use crate::unit::friction::ReadOptions;
 
 struct ScopeTaskCounts {
-    tasks_done: Option<BTreeMap<String, u64>>,
+    tasks_done: Option<CompletedTasks>,
     period_pending: Vec<String>,
 }
 
@@ -206,7 +207,7 @@ fn completed_tasks_by_family_in_scope(
     to: Option<chrono::DateTime<chrono::Utc>>,
 ) -> Result<ScopeTaskCounts, OrbitError> {
     let own = runtime.base().workspace_id()?;
-    let mut counts = BTreeMap::new();
+    let mut counts = CompletedTasks::default();
     let mut period_pending = Vec::new();
     for (id, target) in origins {
         let label = target.as_ref().map_or_else(
@@ -233,7 +234,7 @@ fn completed_tasks_by_family_in_scope(
                 .map(task::metadata_task)
                 .collect()
         };
-        let tasks = if from.is_some() || to.is_some() {
+        let (tasks, undated) = if from.is_some() || to.is_some() {
             match completed_tasks_in_period(owner, tasks, from, to)? {
                 Some(dated) => dated,
                 None => {
@@ -242,11 +243,12 @@ fn completed_tasks_by_family_in_scope(
                 }
             }
         } else {
-            tasks
+            (tasks, 0)
         };
-        for (family, done) in completed_tasks_by_family(&tasks) {
-            *counts.entry(family).or_default() += done;
-        }
+        counts.merge(CompletedTasks {
+            no_completion_date: undated,
+            ..completed_tasks_by_family(&tasks)
+        });
     }
     Ok(ScopeTaskCounts {
         tasks_done: period_pending.is_empty().then_some(counts),
@@ -272,12 +274,15 @@ fn origin_runtime(
     Ok(Some(catalog.open_observational(target)?))
 }
 
+/// The completed tasks whose latest completion falls in the period, and how
+/// many completed tasks could fall in it but record no completion to date them
+/// by. `None` when a pending commit hides some history.
 fn completed_tasks_in_period(
     owner: &crate::runtime::Stored,
     tasks: Vec<Task>,
     from: Option<chrono::DateTime<chrono::Utc>>,
     to: Option<chrono::DateTime<chrono::Utc>>,
-) -> Result<Option<Vec<Task>>, OrbitError> {
+) -> Result<Option<(Vec<Task>, u64)>, OrbitError> {
     let candidates: Vec<Task> = tasks
         .into_iter()
         .filter(|task| {
@@ -288,19 +293,23 @@ fn completed_tasks_in_period(
     let ids: Vec<String> = candidates.iter().map(|task| task.id.clone()).collect();
     match owner.task().observe_histories(&ids)? {
         orbit_store::contract::ObservedTaskHistories::Pending => Ok(None),
-        orbit_store::contract::ObservedTaskHistories::Settled(histories) => Ok(Some(
-            candidates
-                .into_iter()
-                .zip(histories)
-                .filter_map(|(task, history)| {
-                    let history = history?;
-                    task::latest_status_entry_at(&history, TaskStatus::Done)
-                        .is_some_and(|at| {
-                            from.is_none_or(|from| at >= from) && to.is_none_or(|to| at <= to)
-                        })
-                        .then_some(task)
-                })
-                .collect(),
-        )),
+        orbit_store::contract::ObservedTaskHistories::Settled(histories) => {
+            let mut dated = Vec::new();
+            let mut undated = 0;
+            for (task, history) in candidates.into_iter().zip(histories) {
+                let done_at = history
+                    .and_then(|history| task::latest_status_entry_at(&history, TaskStatus::Done));
+                match done_at {
+                    Some(at) => {
+                        if from.is_none_or(|from| at >= from) && to.is_none_or(|to| at <= to) {
+                            dated.push(task);
+                        }
+                    }
+                    // A task filed after the period cannot have completed in it.
+                    None => undated += u64::from(to.is_none_or(|to| task.created_at <= to)),
+                }
+            }
+            Ok(Some((dated, undated)))
+        }
     }
 }

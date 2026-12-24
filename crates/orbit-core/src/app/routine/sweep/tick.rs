@@ -1,5 +1,9 @@
 use chrono::Utc;
-use orbit_automation::routines::sweep::run_sweep_core;
+use orbit_automation::routines::due::natural_slot_grace_for_cadence;
+use orbit_automation::routines::pass_start::PassStartLog;
+use orbit_automation::routines::sweep::{
+    PassTimer, SweepStep, record_held_pass, run_sweep_core_timed,
+};
 use orbit_clock::TICK_DEADLINE;
 use orbit_common::OrbitError;
 use orbit_common::observability::log_rotation::{self, LogRotationConfig};
@@ -26,8 +30,8 @@ use crate::app::routine::RoutineMachineIdentity;
 use crate::app::routine::RoutineStore;
 use crate::app::routine::loader::HostRoutines;
 use crate::app::routine::loader::{
-    DiscoveredWorkspaces, OwnerOnlyRoutine, RoutineCollection, RoutineLoadError,
-    RoutineWorkspaceProvider, apply_peer_name_collisions, collect_host_routines,
+    DiscoveredWorkspaces, RoutineCollection, RoutineLoadError, RoutineWorkspaceProvider,
+    apply_peer_name_collisions, collect_host_routines,
 };
 use crate::app::run::KeeperDecision;
 use crate::app::run::auto_resume_forge_held_runs;
@@ -36,7 +40,7 @@ use crate::app::run::run_standing_drain_keeper_tick;
 use crate::app::run::wake_parked_job_runs;
 use crate::app::task;
 use crate::runtime::host_signal::{HostSignalProbe, default_host_signal_probe};
-use crate::unit::backlog_forecast::record_scheduled_backlog_forecast;
+use crate::unit::backlog_forecast::submit_due_backlog_forecast;
 use crate::unit::landing;
 use crate::unit::pull_drain;
 use crate::unit::routine_sweep_lock::try_acquire_routine_sweep_lock;
@@ -106,23 +110,27 @@ pub fn run_sweep(
     options: SweepOptions,
     local_machine: RoutineMachineIdentity,
     workspace_provider: &dyn RoutineWorkspaceProvider,
+    timer: &mut PassTimer,
 ) -> Result<SweepOutcome, OrbitError> {
     let global_root = crate::runtime::resolve_global_root(env)?;
     // The OS clock invokes this every minute forever; on macOS launchd
     // redirects stdout/stderr into `logs/sweep.log`. Opportunistically roll +
     // prune it here (rename-based, best-effort) so an always-on host cannot
     // grow it without bound. No-op until the file exceeds the
-    // configured per-file budget. `run_sweep_pass` (the explicit-context seam)
-    // is left untouched so tests never rotate real logs.
-    log_rotation::rotate_and_prune(
-        &orbit_clock::sweep_log_path(&global_root),
-        &LogRotationConfig::default(),
-    );
-    run_sweep_pass(
+    // configured per-file budget. `run_sweep_pass_timed` (the explicit-context
+    // seam) is left untouched so tests never rotate real logs.
+    timer.time(SweepStep::Setup, None, || {
+        log_rotation::rotate_and_prune(
+            &orbit_clock::sweep_log_path(&global_root),
+            &LogRotationConfig::default(),
+        );
+    });
+    run_sweep_pass_timed(
         opener,
         SweepContext::production(env, &global_root, workspace_provider),
         options,
         local_machine,
+        timer,
     )
 }
 
@@ -133,6 +141,66 @@ pub fn run_sweep_pass(
     context: SweepContext<'_>,
     options: SweepOptions,
     local_machine: RoutineMachineIdentity,
+) -> Result<SweepOutcome, OrbitError> {
+    run_sweep_pass_timed(
+        opener,
+        context,
+        options,
+        local_machine,
+        &mut PassTimer::start(),
+    )
+}
+
+/// [`run_sweep_pass`], timed into the caller's `timer`, so a caller can still
+/// report where a pass that failed spent its time.
+pub fn run_sweep_pass_timed(
+    opener: StoreOpener,
+    context: SweepContext<'_>,
+    options: SweepOptions,
+    local_machine: RoutineMachineIdentity,
+    timer: &mut PassTimer,
+) -> Result<SweepOutcome, OrbitError> {
+    let mut outcome =
+        timer.count_lock_time(|timer| run_pass(opener, context, options, local_machine, timer))?;
+    outcome.timing = Some(timer.timing(outcome.skipped_workspaces.len()));
+    Ok(outcome)
+}
+
+/// Log that a pass started at `at`. The caller holds the sweep lock. Clock
+/// settings that cannot be read fail the pass later; the default cadence
+/// stands in here.
+fn record_pass_start(
+    global_root: &Path,
+    options: SweepOptions,
+    at: chrono::DateTime<Utc>,
+) -> PassStartLog {
+    let cadence = workspaces::configured_sweep_options(global_root, options)
+        .unwrap_or(options)
+        .sweep_cadence_seconds;
+    // A cadence too large to double fails the pass where it is used; zero
+    // grace only keeps starts apart.
+    let grace = natural_slot_grace_for_cadence(cadence).unwrap_or_default();
+    PassStartLog::record(&global_root.join("state"), at, grace)
+}
+
+/// Log a pass that failed before it could be run, such as on unreadable host
+/// settings. A pass that holds the sweep lock records its own start.
+pub fn record_failed_pass_start(
+    global_root: &Path,
+    at: chrono::DateTime<Utc>,
+) -> Result<(), OrbitError> {
+    if let Some(_lock) = try_acquire_routine_sweep_lock(&global_root.join("state"))? {
+        let _ = record_pass_start(global_root, SweepOptions::default(), at);
+    }
+    Ok(())
+}
+
+fn run_pass(
+    opener: StoreOpener,
+    context: SweepContext<'_>,
+    options: SweepOptions,
+    local_machine: RoutineMachineIdentity,
+    timer: &mut PassTimer,
 ) -> Result<SweepOutcome, OrbitError> {
     let SweepContext {
         env,
@@ -153,6 +221,7 @@ pub fn run_sweep_pass(
     // crashed sweep never wedges the next one. `lock_busy` reports a recorded
     // holder or a refusal that persisted past the unclaimed-lock grace period;
     // pin cleanup also uses this lock, and a refusal need not identify a holder.
+    let setup = timer.step(SweepStep::Setup, None);
     let lock = try_acquire_routine_sweep_lock(&global_root.join("state"))?;
     let Some(_lock) = lock else {
         return Ok(SweepOutcome {
@@ -161,6 +230,15 @@ pub fn run_sweep_pass(
             lock_busy: true,
             ..SweepOutcome::default()
         });
+    };
+
+    // Before anything below can fail, so a pass that does still counts as one
+    // that started when a slot's reason is read. A dry run and a scoped pass
+    // fire nothing on the host's behalf and are left out, as from the history.
+    let pass_start_log = if options.dry_run || workspace_provider.is_scoped() {
+        PassStartLog::load(&global_root.join("state"))
+    } else {
+        record_pass_start(global_root, options, now_utc)
     };
 
     let store = RoutineStore {
@@ -173,13 +251,16 @@ pub fn run_sweep_pass(
     // configured five-minute clock therefore keeps a slot natural for two
     // five-minute intervals instead of retaining the old 120-second default.
     let options = workspaces::configured_sweep_options(global_root, options)?;
+    drop(setup);
     let scope = TickScope {
         deadline,
         now_utc,
         dry_run: options.dry_run,
     };
     // One runtime per active workspace; discovery and dispatch share them.
-    let mut discovered = workspace_provider.discover_workspaces_until(global_root, deadline)?;
+    let mut discovered = timer.time(SweepStep::Discovery, None, || {
+        workspace_provider.discover_workspaces_until(global_root, deadline)
+    })?;
     let mut skipped_workspaces: BTreeSet<String> =
         discovered.skipped_workspaces.iter().cloned().collect();
     let mut load_errors: Vec<RoutineLoadError> = discovered.errors.clone();
@@ -188,7 +269,8 @@ pub fn run_sweep_pass(
     // [ORB-14173] [ORB-16354] Replica checkouts contribute only their
     // host-local worktree GC and store GC routines; the rest are reported
     // as owner work below.
-    let host = if Instant::now() < deadline {
+    let collecting = timer.step(SweepStep::RoutineCollection, None);
+    let mut host = if Instant::now() < deadline {
         let mut host = collect_host_routines(&discovered);
         // [ORB-28162] A scoped pass sees one workspace, but host scheduler
         // state is keyed by routine name alone, so a name another registered
@@ -230,8 +312,17 @@ pub fn run_sweep_pass(
             owner_only: Vec::new(),
         }
     };
-    let mut collection = host.collection;
-    load_errors.append(&mut collection.errors);
+    drop(collecting);
+    load_errors.append(&mut host.collection.errors);
+    // What a missed slot's reason is later read from.
+    host.collection.unloaded_workspaces = discovered
+        .errors
+        .iter()
+        .map(|error| error.source_workspace.clone())
+        .chain(discovered.unloaded_workspaces.iter().cloned())
+        .collect();
+    host.collection.partial = workspace_provider.is_scoped();
+    host.collection.pass_start_log = pass_start_log;
 
     let PreAdmissionReport {
         clock_env_loaded,
@@ -243,6 +334,7 @@ pub fn run_sweep_pass(
         &mut discovered,
         &mut skipped_workspaces,
         &mut load_errors,
+        timer,
     );
 
     // [ORB-12968] A host shutdown inside the hold horizon would kill anything
@@ -258,15 +350,17 @@ pub fn run_sweep_pass(
             target: "orbit.core.sweep",
             mode = shutdown.mode.as_str(),
             scheduled_at = %shutdown.scheduled_at,
-            routines = collection.routines.len(),
+            routines = host.collection.routines.len(),
             "sweep.host_shutdown_hold: {}; no routine or auto-task fires this tick",
             shutdown.describe(),
         );
+        record_held_pass(&store, &host.collection, options, now_utc)?;
         return Ok(SweepOutcome {
             machine_name: local_machine.machine_name,
             machine_id: local_machine.machine_id,
             lock_busy: false,
-            reports: collection
+            reports: host
+                .collection
                 .routines
                 .iter()
                 .map(|routine| RoutineSweepReport {
@@ -278,6 +372,7 @@ pub fn run_sweep_pass(
                     slot: None,
                     run_id: None,
                     batch: Vec::new(),
+                    elapsed_ms: 0,
                 })
                 .collect(),
             auto_task_reports: Vec::new(),
@@ -287,6 +382,7 @@ pub fn run_sweep_pass(
             external_merge_settlements,
             deadline_exceeded: Instant::now() >= deadline,
             skipped_workspaces: skipped_workspaces.into_iter().collect(),
+            timing: None,
         });
     }
 
@@ -296,15 +392,15 @@ pub fn run_sweep_pass(
     } = run_work_admission(
         &store,
         &discovered,
-        &collection,
-        &host.owner_only,
+        &host,
         options,
         scope,
         &mut skipped_workspaces,
+        timer,
     )?;
 
     let skipped_workspaces =
-        run_post_scheduling_maintenance(global_root, scope, &discovered, skipped_workspaces);
+        run_post_scheduling_maintenance(global_root, scope, &discovered, skipped_workspaces, timer);
 
     let deadline_exceeded = Instant::now() >= deadline;
     if deadline_exceeded {
@@ -323,6 +419,7 @@ pub fn run_sweep_pass(
         external_merge_settlements,
         deadline_exceeded,
         skipped_workspaces: skipped_workspaces.into_iter().collect(),
+        timing: None,
     })
 }
 
@@ -337,6 +434,7 @@ fn run_pre_admission_maintenance(
     discovered: &mut DiscoveredWorkspaces,
     skipped_workspaces: &mut BTreeSet<String>,
     load_errors: &mut Vec<RoutineLoadError>,
+    timer: &mut PassTimer,
 ) -> PreAdmissionReport {
     let TickScope {
         deadline,
@@ -358,6 +456,7 @@ fn run_pre_admission_maintenance(
         deadline,
         skipped_workspaces,
         None,
+        (&mut *timer, SweepStep::PullSettlements),
         |workspace, runtime| {
             workspaces::deliver_recorded_pull_settlements(workspace, runtime);
             // After delivery, so a leaf whose claim just settled is not
@@ -370,9 +469,12 @@ fn run_pre_admission_maintenance(
     // Lifetime maintenance starts no work and must also run during an
     // admission hold. Load the clock credentials before checking the forge or
     // reading provider usage.
-    report.clock_env_loaded =
-        workspaces::load_clock_env_for(env, global_root, discovered, load_errors);
-    provider_usage::refresh_direct_provider_usage(global_root, discovered, now_utc, deadline);
+    report.clock_env_loaded = timer.time(SweepStep::ClockEnv, None, || {
+        workspaces::load_clock_env_for(env, global_root, discovered, load_errors)
+    });
+    timer.time(SweepStep::ProviderUsage, None, || {
+        provider_usage::refresh_direct_provider_usage(global_root, discovered, now_utc, deadline);
+    });
 
     // Settle owner tasks whose delivery PR merged outside Orbit. Runs after
     // the clock environment loads so forge credentials are available, and
@@ -384,6 +486,7 @@ fn run_pre_admission_maintenance(
         deadline,
         skipped_workspaces,
         Some("sweep.external_merge_settlement_failed"),
+        (&mut *timer, SweepStep::ExternalMerges),
         |workspace, runtime| {
             let settled = task::settle_externally_merged_tasks(runtime)?;
             report
@@ -409,6 +512,7 @@ fn run_pre_admission_maintenance(
         deadline,
         skipped_workspaces,
         Some("sweep.owner_auto_landing_failed"),
+        (&mut *timer, SweepStep::AutoLanding),
         |workspace, runtime| {
             for landed in task::land_completion_authorized_tasks(runtime)? {
                 tracing::info!(
@@ -433,6 +537,7 @@ fn run_pre_admission_maintenance(
         deadline,
         skipped_workspaces,
         Some("sweep.notice_closure_failed"),
+        (&mut *timer, SweepStep::NoticeClosure),
         |_, runtime| {
             if !runtime.base().role().is_replica() {
                 run_notice_closure_tick(runtime)?;
@@ -450,6 +555,7 @@ fn run_pre_admission_maintenance(
         deadline,
         skipped_workspaces,
         Some("sweep.resident_deadline_expiry_failed"),
+        (&mut *timer, SweepStep::MandateExpiry),
         |workspace, runtime| {
             let expired = resident::expire_resident_mandates_past_deadline(runtime, now_utc)?;
             if !expired.is_empty() {
@@ -472,11 +578,11 @@ fn run_pre_admission_maintenance(
 fn run_work_admission(
     store: &Store,
     discovered: &DiscoveredWorkspaces,
-    collection: &RoutineCollection,
-    owner_only: &[OwnerOnlyRoutine],
+    host: &HostRoutines,
     options: SweepOptions,
     scope: TickScope,
     skipped_workspaces: &mut BTreeSet<String>,
+    timer: &mut PassTimer,
 ) -> Result<WorkAdmissionReport, OrbitError> {
     let TickScope {
         deadline,
@@ -492,7 +598,10 @@ fn run_work_admission(
                 skipped_workspaces.insert(workspace.name.clone());
                 continue;
             }
-            if let Err(error) = landing::dispatch_landing_requests_at(runtime, now_utc) {
+            let dispatched = timer.time(SweepStep::LandingDispatch, Some(&workspace.name), || {
+                landing::dispatch_landing_requests_at(runtime, now_utc)
+            });
+            if let Err(error) = dispatched {
                 tracing::warn!(
                     target: "orbit_core::application::routines::sweep",
                     workspace = %workspace.name,
@@ -514,7 +623,10 @@ fn run_work_admission(
         source_cache: SourceCache::default(),
     };
 
-    let mut reports = run_sweep_core(store, collection, &dispatch, options, now_utc, deadline)?;
+    let collection = &host.collection;
+    let mut reports = run_sweep_core_timed(
+        store, collection, &dispatch, options, now_utc, deadline, timer,
+    )?;
     skipped_workspaces.extend(
         reports
             .iter()
@@ -532,8 +644,9 @@ fn run_work_admission(
         slot: None,
         run_id: None,
         batch: Vec::new(),
+        elapsed_ms: 0,
     }));
-    reports.extend(owner_only.iter().map(|owned| RoutineSweepReport {
+    reports.extend(host.owner_only.iter().map(|owned| RoutineSweepReport {
         routine: owned.routine.definition.name.clone(),
         source: owned.routine.source_workspace.clone(),
         origin: owned.routine.origin.as_str(),
@@ -542,6 +655,7 @@ fn run_work_admission(
         slot: None,
         run_id: None,
         batch: Vec::new(),
+        elapsed_ms: 0,
     }));
 
     // Auto-tasks run second so their task-store writes cannot delay routine
@@ -562,12 +676,15 @@ fn run_work_admission(
             });
             continue;
         }
-        let rows = match run_auto_task_scheduler_with_cache(
-            runtime,
-            now_utc,
-            SchedulerOptions { dry_run },
-            &dispatch.source_cache,
-        ) {
+        let scheduled = timer.time(SweepStep::AutoTasks, Some(&workspace.name), || {
+            run_auto_task_scheduler_with_cache(
+                runtime,
+                now_utc,
+                SchedulerOptions { dry_run },
+                &dispatch.source_cache,
+            )
+        });
+        let rows = match scheduled {
             Ok(outcome) => {
                 let mut rows: Vec<AutoTaskSweepReport> = outcome
                     .reports
@@ -628,6 +745,7 @@ fn run_post_scheduling_maintenance(
     scope: TickScope,
     discovered: &DiscoveredWorkspaces,
     mut skipped_workspaces: BTreeSet<String>,
+    timer: &mut PassTimer,
 ) -> BTreeSet<String> {
     let TickScope {
         deadline,
@@ -648,6 +766,7 @@ fn run_post_scheduling_maintenance(
             deadline,
             skipped,
             Some("sweep.upgrade_interrupted_runs_resume_failed"),
+            (&mut *timer, SweepStep::UpgradeResume),
             |workspace, runtime| {
                 let resumed = auto_resume_upgrade_interrupted_runs(runtime, now_utc)?;
                 if !resumed.is_empty() {
@@ -675,6 +794,7 @@ fn run_post_scheduling_maintenance(
             deadline,
             skipped,
             Some("sweep.standing_drain_keeper_failed"),
+            (&mut *timer, SweepStep::DrainKeeper),
             |workspace, runtime| {
                 if let Some(KeeperDecision::Submitted { run_id }) =
                     run_standing_drain_keeper_tick(runtime, now_utc)?
@@ -698,6 +818,7 @@ fn run_post_scheduling_maintenance(
             deadline,
             skipped,
             Some("sweep.resident_shift_keeper_failed"),
+            (&mut *timer, SweepStep::ResidentKeeper),
             |workspace, runtime| {
                 match resident::ResidentSeats(runtime).run_keeper_tick(now_utc)? {
                     Some(resident::ResidentKeeperDecision::Opened {
@@ -738,6 +859,7 @@ fn run_post_scheduling_maintenance(
         deadline,
         skipped,
         Some("sweep.forge_held_runs_failed"),
+        (&mut *timer, SweepStep::ForgeHeldRuns),
         |workspace, runtime| {
             let tick = auto_resume_forge_held_runs(runtime, now_utc)?;
             if !tick.resumed.is_empty() || !tick.expired.is_empty() {
@@ -760,6 +882,7 @@ fn run_post_scheduling_maintenance(
         deadline,
         skipped,
         Some("sweep.parked_runs_wake_failed"),
+        (&mut *timer, SweepStep::ParkedRuns),
         |workspace, runtime| {
             let woken = wake_parked_job_runs(runtime, now_utc)?;
             if !woken.is_empty() {
@@ -783,7 +906,10 @@ fn run_post_scheduling_maintenance(
         if !workspaces::tick_allows_workspace(deadline, workspace, skipped) {
             continue;
         }
-        match task::run_blocked_task_recovery_tick(runtime, now_utc) {
+        let recovery = timer.time(SweepStep::BlockedRecovery, Some(&workspace.name), || {
+            task::run_blocked_task_recovery_tick(runtime, now_utc)
+        });
+        match recovery {
             Ok(tick) => {
                 if !tick.dispatched.is_empty()
                     || !tick.settled.is_empty()
@@ -811,7 +937,10 @@ fn run_post_scheduling_maintenance(
         if !workspaces::tick_allows_workspace(deadline, workspace, skipped) {
             continue;
         }
-        match run_review_evidence_fulfilment_tick(runtime, now_utc) {
+        let fulfilment = timer.time(SweepStep::ReviewEvidence, Some(&workspace.name), || {
+            run_review_evidence_fulfilment_tick(runtime, now_utc)
+        });
+        match fulfilment {
             Ok(tick) => {
                 if !tick.dispatched.is_empty() {
                     tracing::info!(
@@ -832,14 +961,30 @@ fn run_post_scheduling_maintenance(
     }
 
     // Persist unattended forecasts on the owner clock as well as canonical
-    // reads. A recent hourly slot avoids history reads and simulation; all
-    // failures stay local to this workspace and never fail the tick.
+    // reads. The pass computes none: a forecast is heavy, so it only submits a
+    // detached run for one due workspace, and none while one is live on the
+    // host. Failures stay local to their workspace and never fail the tick.
+    let mut forecast_submitted = false;
     workspaces::each_workspace_in_tick(
         discovered.entries.iter(),
         deadline,
         skipped,
         Some("sweep.backlog_forecast_failed"),
-        |_, runtime| record_scheduled_backlog_forecast(runtime, now_utc),
+        (&mut *timer, SweepStep::BacklogForecast),
+        |workspace, runtime| {
+            if !forecast_submitted
+                && let Some(run_id) = submit_due_backlog_forecast(runtime, now_utc)?
+            {
+                forecast_submitted = true;
+                tracing::info!(
+                    target: "orbit.core.sweep",
+                    workspace = %workspace.name,
+                    run_id = %run_id,
+                    "sweep.backlog_forecast_submitted"
+                );
+            }
+            Ok(())
+        },
     );
 
     // [ORB-14739, ORB-14823] Standing baseline-red holds are re-checked
@@ -852,6 +997,7 @@ fn run_post_scheduling_maintenance(
         deadline,
         skipped,
         Some("sweep.baseline_holds_failed"),
+        (&mut *timer, SweepStep::BaselineHolds),
         |workspace, runtime| {
             let refresh = task::run_baseline_hold_tick(runtime, deadline)?;
             if !refresh.lifted.is_empty()

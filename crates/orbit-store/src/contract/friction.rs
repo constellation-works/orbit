@@ -158,6 +158,15 @@ pub struct FrictionReportedCount {
     pub count: u64,
 }
 
+/// Records no `(tag, family)` cell can hold, each counted once.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FrictionTagExclusions {
+    /// Records with no tag.
+    pub untagged: u64,
+    /// Tagged records whose reporting model is blank.
+    pub tagged_without_model: u64,
+}
+
 /// Aggregate inputs for the shared rate projection. No report bodies are read.
 #[derive(Debug, Default)]
 pub struct FrictionCounts {
@@ -165,4 +174,5 @@ pub struct FrictionCounts {
     pub resolved_this_month: u64,
     pub by_model: Vec<FrictionReportedCount>,
     pub by_tag_and_model: Vec<(String, String, u64)>,
+    pub tag_exclusions: FrictionTagExclusions,
 }

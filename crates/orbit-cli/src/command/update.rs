@@ -35,14 +35,13 @@ use crate::command::{CommandOut, Payload};
                   skill reference `cli-command-help-details.md`."
 )]
 pub struct UpdateCommand {
-    /// Install this exact release (for example 0.19.0) instead of the newest published one
+    /// Install this exact release after 0.62.0 instead of the newest published
     #[arg(long, value_name = "VERSION", conflicts_with = "local_candidate")]
     pub version: Option<String>,
     /// Report the available release without downloading or replacing anything
     #[arg(long, conflicts_with = "local_candidate")]
     pub check: bool,
-    /// Permit installing a release older than the running one, if it can still
-    /// open this workspace's state
+    /// Permit an older release, if it can still open this workspace's state
     #[arg(long)]
     pub allow_downgrade: bool,
     /// Describe the executable admission protocol without opening state
@@ -61,20 +60,15 @@ pub struct UpdateCommand {
     #[arg(long, conflicts_with_all = ["check", "version", "allow_downgrade", "local_candidate"])]
     pub preflight: bool,
     /// With --preflight: the executable an installer will rename over this one
-    ///
-    /// Live processes that hand over to it after the rename are admitted and
-    /// named, as `orbit update` and --local-candidate admit them when they
-    /// install.
     #[arg(long, value_name = "PATH", requires = "preflight")]
     pub candidate: Option<PathBuf>,
-    /// Install this locally built executable instead of a published release
-    /// (operator-attested, never a signed release)
+    /// Install this local build instead of a release (operator-attested)
     #[arg(long, value_name = "PATH", requires = "source_commit")]
     pub local_candidate: Option<PathBuf>,
-    /// The full Git commit the local candidate was built from (40 or 64 hex digits)
+    /// Full Git commit of the local candidate (40 or 64 hex digits)
     #[arg(long, value_name = "SHA", requires = "local_candidate")]
     pub source_commit: Option<String>,
-    /// The local candidate's manifest, as written by --write-candidate-manifest
+    /// Local candidate's manifest, from --write-candidate-manifest
     #[arg(
         long,
         value_name = "PATH",
@@ -82,7 +76,7 @@ pub struct UpdateCommand {
         requires = "install_target"
     )]
     pub candidate_manifest: Option<PathBuf>,
-    /// The managed orbit executable a local candidate replaces; never inferred
+    /// Managed orbit executable a local candidate replaces; never inferred
     #[arg(
         long,
         value_name = "PATH",
@@ -90,7 +84,7 @@ pub struct UpdateCommand {
         requires = "candidate_manifest"
     )]
     pub install_target: Option<PathBuf>,
-    /// Describe the local candidate in a new manifest instead of installing it
+    /// Write a manifest for the local candidate; install nothing
     #[arg(
         long,
         value_name = "PATH",

@@ -217,7 +217,7 @@ plugin.
 
 | Field under permissions | Requests |
 |---|---|
-| fs.read, fs.write | Directory roots to read or write. |
+| fs.read, fs.write | Directory roots to read or write. A write root names one exact folder: a path containing `*` or `?`, directly or through a link, is refused. |
 | fs.write_files | Existing files to modify without access to their parent directory. |
 | network | `none`, `loopback` or `any`. |
 | env_pass | Environment variables to pass through. `ORBIT_*` names are reserved. |

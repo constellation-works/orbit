@@ -192,9 +192,8 @@ pub(crate) trait TaskDispatchPort {
     /// Check an explicit pilot request before saving its task edit.
     fn explicit_pilot_preflight(&self, task_id: &str) -> Result<(), TaskPilotSubmitError>;
 
-    /// Whether a decision option may request a task-pilot for `task_id`;
-    /// the refusal or failure is returned as its display text.
-    fn decision_pilot_preflight(&self, task_id: &str) -> Result<(), String>;
+    /// Check a decision option's task-pilot request before saving its task edit.
+    fn decision_pilot_preflight(&self, task_id: &str) -> Result<(), TaskPilotSubmitError>;
 
     /// Submit an explicit task-pilot run for `task_id` with the requested mode.
     fn request_explicit_task_pilot(

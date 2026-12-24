@@ -956,6 +956,7 @@ guard_pool_started=$SECONDS
   run_guard "$repo_root/scripts/mcp/test-smoke-claude-mcp.py"
   run_guard "$repo_root/scripts/qa/test-wsl2-smoke.py"
   run_guard "$repo_root/scripts/ci/test-ci-repack-nextest.py"
+  run_guard "$repo_root/scripts/ci/test-ci-download-artifact.py"
   run_guard "$repo_root/scripts/build/test-cpu-utilisation.py"
   run_guard "$repo_root/scripts/build/test-gitignore-bytecode.py"
   run_guard "$repo_root/scripts/build/test-bench-build-budget.py"

@@ -1,8 +1,10 @@
+use orbit_common::process::Launch;
 use orbit_common::process::build_budget::{WAIT_DIRECTORY_ENV, read_waits};
 use orbit_common::process::stopped_descendants::StoppedDescendant;
 use orbit_common::process::supervisor::{
     Periodic, ProcessStopCause, Stdin, Stream, SupervisedChild, Supervision, Termination,
 };
+use orbit_common::security::child_env::env_pair;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -12,10 +14,10 @@ use super::capture::{
     finish_captured_output,
 };
 use super::output::{OutputLineContext, TracedCaptureSink};
-use crate::activity_job::cli_runner::spawn::{
-    SpawnError, SpawnedChild, spawn_child_with_optional_sandbox,
-};
 use crate::activity_job::dispatcher::ResolvedSandbox;
+use crate::sandbox_spawn::{
+    ChildStart, SpawnError, SpawnedChild, spawn_child_with_optional_sandbox,
+};
 
 /// Newest stdout bytes a progress sample carries. Large enough for one
 /// provider event holding a long assistant message.
@@ -118,11 +120,22 @@ pub(in crate::activity_job::cli_runner) fn spawn_for_supervision(
     sandbox: Option<&ResolvedSandbox>,
     provider: &str,
 ) -> Result<SpawnedChild, SpawnError> {
-    spawn_child_with_optional_sandbox(process_env, program, args, env, cwd, sandbox, provider)
-        .map_err(|err| SpawnError {
-            permanent: err.permanent,
-            message: format!("spawn {program}: {}", err.message),
-        })
+    spawn_child_with_optional_sandbox(
+        process_env,
+        ChildStart {
+            program,
+            args,
+            env,
+            cwd,
+            launch: Launch::plain(),
+        },
+        sandbox,
+        provider,
+    )
+    .map_err(|err| SpawnError {
+        permanent: err.permanent,
+        message: format!("spawn {program}: {}", err.message),
+    })
 }
 
 pub(in crate::activity_job::cli_runner) fn spawn_with_timeout(
@@ -188,11 +201,7 @@ pub(in crate::activity_job::cli_runner) fn spawn_with_timeout(
     };
 
     let deadline = deadline_start + timeout;
-    let wait_directory = env
-        .iter()
-        .rev()
-        .find(|(name, _)| name == WAIT_DIRECTORY_ENV)
-        .map(|(_, value)| Path::new(value));
+    let wait_directory = env_pair(env, WAIT_DIRECTORY_ENV).map(Path::new);
     // Build-budget queue credit extends the deadline while the provider runs.
     // The deadline is kept on the supervision clock and handed to the
     // supervisor as the matching real instant.

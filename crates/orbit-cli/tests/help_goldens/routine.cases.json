@@ -1,0 +1,8 @@
+[
+  {
+    "argv": [
+      "routine"
+    ],
+    "golden": "routine/root.txt"
+  }
+]

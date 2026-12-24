@@ -429,6 +429,91 @@ render_feature_board() {
   done
 }
 
+# The folder of the design of the project as a whole, the only one that takes DS-00.
+project_design="0-orbit"
+
+# Every design's entry doc carries a permanent `DS-nn` id (STD-06 §R18). Active and archived
+# designs are read together, so a number is never held twice, and listed in id order.
+render_design_ids() {
+  local directory
+  local entry
+  local name
+  local id
+  local number
+  local first
+  local stage
+  local relative
+  local seen=$'\n'
+  local rows=""
+
+  while IFS= read -r directory; do
+    if ! dir_is_versioned "$directory"; then
+      continue
+    fi
+    if [[ "$directory" == "$archived_dir/"* ]]; then
+      entry="$(archived_entry_doc "$directory")" || return 1
+      stage="archived"
+    else
+      entry="$(design_entry_doc "$directory")" || return 1
+      stage="$(frontmatter_value "$entry" stage)"
+    fi
+    if ! is_versioned "$entry"; then
+      continue
+    fi
+
+    id="$(frontmatter_value "$entry" id)"
+    if [[ -z "$id" ]]; then
+      echo "error: $entry needs id: DS-nn, the design's permanent number" >&2
+      return 1
+    fi
+    if [[ ! "$id" =~ ^DS-([0-9]{2}|[1-9][0-9]{2,})$ ]]; then
+      echo "error: $entry has a malformed id '$id'; expected DS-nn" >&2
+      return 1
+    fi
+
+    name="${directory##*/}"
+    if [[ "$directory" == "$design_dir/$project_design" ]]; then
+      if [[ "$id" != "DS-00" ]]; then
+        echo "error: $entry is the project design and must carry id: DS-00 (got '$id')" >&2
+        return 1
+      fi
+      if [[ ! -f "$directory/3_vision.md" ]] || ! is_versioned "$directory/3_vision.md"; then
+        echo "error: $directory has no 3_vision.md, which the project design needs" >&2
+        return 1
+      fi
+    elif [[ "$name" == 0-* || "$id" == "DS-00" ]]; then
+      echo "error: $directory is not named $project_design; only docs/design/$project_design takes the 0- prefix and id DS-00" >&2
+      return 1
+    fi
+
+    relative="${entry#"$design_dir/"}"
+    if [[ "$seen" == *$'\n'"$id "* ]]; then
+      first="${seen#*$'\n'"$id "}"
+      echo "error: duplicate design id $id in ${first%%$'\n'*} and $relative" >&2
+      return 1
+    fi
+    seen+="$id $relative"$'\n'
+
+    number="${id#DS-}"
+    rows+="$(printf '%s\t| %s | [%s](./%s) | %s |' \
+      "$number" \
+      "$id" \
+      "$(markdown_escape "$(design_feature_title "$directory" "$entry")")" \
+      "$relative" \
+      "$(titleize_slug "$stage")")"$'\n'
+  done < <(
+    find "$design_dir" -mindepth 1 -maxdepth 1 -type d ! -name '_templates' ! -name '_archived' | sort
+    if [[ -d "$archived_dir" ]]; then
+      find "$archived_dir" -mindepth 1 -maxdepth 1 -type d | sort
+    fi
+  )
+
+  printf '\n### By id\n\n'
+  printf '| Id | Feature | Stage |\n'
+  printf '| --- | --- | --- |\n'
+  printf '%s' "$rows" | sort -n | cut -f2-
+}
+
 render_index() {
   local output="$1"
   local last_validated
@@ -523,6 +608,7 @@ render_features() {
     printf '\nWhere each feature in `docs/design/` stands, from the `stage` and `next` fields of its\n'
     printf 'entry doc. Stages run idea, designing, building, shipped, with parked for work on hold.\n'
     printf 'Live task progress is in Orbit; this board records what the feature lead last set.\n'
+    printf 'The last table lists every design by its permanent id.\n'
     render_feature_board
     if [[ -d "$archived_dir" ]]; then
       printf '\n### Archived\n\n'
@@ -536,6 +622,7 @@ render_features() {
         printf '| [%s](./%s) |\n' "$(markdown_escape "$(design_feature_title "$directory" "$entry")")" "$relative"
       done < <(find "$archived_dir" -mindepth 1 -maxdepth 1 -type d | sort)
     fi
+    render_design_ids
   } > "$output"
 }
 

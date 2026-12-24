@@ -3,36 +3,18 @@ Put an installed plugin's tools on the tool surface
 Usage: orbit plugin enable [OPTIONS] <NAME>
 
 Arguments:
-  <NAME>
-          Plugin namespace
+  <NAME>  Plugin namespace
 
 Options:
-      --grant <GRANTS>
-          Permission grants to record, or `none`, `all` or `requested`
-          
-          Set the complete grant set, including optional filesystem roots. See the installed Orbit skill reference `cli-flag-details.md` for details.
+      --grant <GRANTS>    Permission grants to record, or `none`, `all` or `requested`
+      --follow <PROGRAM>  Follow a declared program's PATH symlink when it moves (repeatable)
+      --force             Overwrite a seeded routine or auto-task edited after Orbit wrote it
+      --scope <SCOPE>     Enable state to write [default: host] [see "--scope values"]
+  -h, --help              Print help
 
-      --follow <PROGRAM>
-          Follow a declared program's PATH symlink when its target changes (repeatable, host scope)
-
-      --force
-          Overwrite a seeded routine or auto-task edited after Orbit wrote it
-          
-          Without this, a customised file is preserved with a warning.
-
-      --scope <SCOPE>
-          Enable state to write: `host` (default) or `workspace`
-          
-          `host` (the default) enables the plugin on this machine for every workspace. `workspace` only turns a host-enabled plugin back on in the selected workspace (`--workspace` or the current directory) and seeds its routines and auto-tasks there; it is refused while the host has the plugin disabled, and never records grants.
-
-          Possible values:
-          - host:      The host row every workspace on this machine inherits
-          - workspace: Only the selected workspace's toggle; the host row is untouched
-          
-          [default: host]
-
-  -h, --help
-          Print help (see a summary with '-h')
+--scope values:
+  host       The host row every workspace on this machine inherits
+  workspace  Only the selected workspace's toggle; the host row is untouched
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

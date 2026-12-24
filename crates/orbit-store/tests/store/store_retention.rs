@@ -991,13 +991,13 @@ fn backlog_forecast_delete_ranks_nothing_under_the_writer() {
         let plan = {
             let db = store.connection();
             let db = db.lock().unwrap();
-            let mut stmt = db
-                .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
-                .unwrap();
-            stmt.query_map(rusqlite::params!["ws_a", "x"], |row| row.get::<_, String>(3))
-                .unwrap()
-                .collect::<Result<Vec<_>, _>>()
-                .unwrap()
+            let mut stmt = db.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+            stmt.query_map(rusqlite::params!["ws_a", "x"], |row| {
+                row.get::<_, String>(3)
+            })
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap()
         };
         assert!(
             plan.iter().all(|line| !line.contains("TEMP B-TREE")
@@ -1021,5 +1021,217 @@ fn backlog_forecast_delete_ranks_nothing_under_the_writer() {
         ),
         1,
         "another workspace is out of scope"
+    );
+}
+
+#[test]
+fn standing_plugin_refusal_keeps_its_audit_row_until_ended() {
+    const TEST: &str = "standing_plugin_refusal_keeps_its_audit_row_until_ended";
+    let Some(root) = store_retention_isolated(TEST, Duration::from_secs(60)) else {
+        return;
+    };
+    use orbit_store::contract::PluginLoadRefusalReason;
+
+    let store = Store::open(&root.join("orbit.db")).unwrap();
+    let cutoff = Utc.with_ymd_and_hms(2026, 9, 1, 0, 0, 0).unwrap();
+    let old = cutoff - TimeDelta::days(10);
+    let ended_at = cutoff - TimeDelta::days(1);
+
+    let refusal = |plugin: &str| PluginLoadRefusalReason {
+        plugin_name: plugin.to_string(),
+        check_name: "verify_grants".to_string(),
+        message: format!("plugin {plugin} refused"),
+        claim_json: format!("{{\"plugin\":\"{plugin}\",\"claimed_grants\":[\"fs\"]}}"),
+    };
+    let insert_step = |store: &Store, execution_id: &str, outcome: &str| {
+        store
+            .connection()
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO audit_steps (execution_id, step, recorded_at, kind, code_path, outcome) \
+                 VALUES (?1, 1, ?2, 'effect', 'test', ?3)",
+                rusqlite::params![execution_id, old.to_rfc3339(), outcome],
+            )
+            .unwrap();
+    };
+
+    insert_command_audit(&store, "ordinary-old", old);
+    insert_command_audit(&store, "refusal-batch", old);
+    insert_command_audit(&store, "refusal-direct", old);
+    insert_step(&store, "ordinary-old", "committed");
+    insert_step(&store, "refusal-batch", "committed");
+    insert_step(&store, "refusal-direct", "committed");
+    store
+        .write(|tx| {
+            tx.plugin_load_refusal()
+                .begin(&refusal("plugin-a"), "refusal-batch", old)?;
+            tx.plugin_load_refusal()
+                .begin(&refusal("plugin-b"), "refusal-direct", old)
+        })
+        .unwrap();
+
+    // While both refusals stand, only the ordinary old row is selectable and removed.
+    let announced = store
+        .read()
+        .unwrap()
+        .retention()
+        .audit_selection(AuditRetentionTable::Command, workspace_only("ws_a"), cutoff)
+        .unwrap()
+        .rows;
+    assert_eq!(announced, 1, "standing refusals hold their audit rows");
+    let (removed, _) = drain(|| {
+        store
+            .write(|tx| {
+                tx.retention().delete_audit_batch(
+                    AuditRetentionTable::Command,
+                    workspace_only("ws_a"),
+                    cutoff,
+                    10,
+                )
+            })
+            .unwrap()
+    });
+    assert_eq!(removed as u64, announced, "announced count equals removed");
+    assert_eq!(
+        store
+            .read()
+            .unwrap()
+            .retention()
+            .audit_selection(AuditRetentionTable::Command, workspace_only("ws_a"), cutoff)
+            .unwrap()
+            .rows,
+        0
+    );
+    let direct_removed = store.write(|tx| tx.audit_event().prune(&cutoff)).unwrap();
+    assert_eq!(
+        direct_removed, 0,
+        "direct prune keeps both standing refusals"
+    );
+    assert_eq!(count(&store, "SELECT COUNT(*) FROM audit_events"), 2);
+    assert_eq!(
+        count(&store, "SELECT COUNT(*) FROM audit_steps"),
+        2,
+        "step clean-up agrees with the prune keep-rule"
+    );
+    assert_eq!(
+        count(&store, "SELECT COUNT(*) FROM plugin_load_refusals"),
+        2
+    );
+
+    // Ending plugin-a releases its audit row for retention batches while plugin-b stays.
+    assert_eq!(
+        store
+            .write(|tx| tx.plugin_load_refusal().end("plugin-a", ended_at))
+            .unwrap(),
+        1
+    );
+    let announced = store
+        .read()
+        .unwrap()
+        .retention()
+        .audit_selection(AuditRetentionTable::Command, workspace_only("ws_a"), cutoff)
+        .unwrap()
+        .rows;
+    assert_eq!(announced, 1, "ended refusal's audit row becomes prunable");
+    let (removed, _) = drain(|| {
+        store
+            .write(|tx| {
+                tx.retention().delete_audit_batch(
+                    AuditRetentionTable::Command,
+                    workspace_only("ws_a"),
+                    cutoff,
+                    10,
+                )
+            })
+            .unwrap()
+    });
+    assert_eq!(removed as u64, announced, "announced count equals removed");
+    store
+        .write(|tx| tx.retention().delete_ended_refusals_before(cutoff))
+        .unwrap();
+    assert_eq!(count(&store, "SELECT COUNT(*) FROM audit_events"), 1);
+    assert_eq!(count(&store, "SELECT COUNT(*) FROM audit_steps"), 1);
+    assert_eq!(
+        count(&store, "SELECT COUNT(*) FROM plugin_load_refusals"),
+        1
+    );
+
+    // Ending plugin-b releases its row for direct prune as well.
+    assert_eq!(
+        store
+            .write(|tx| tx.plugin_load_refusal().end("plugin-b", ended_at))
+            .unwrap(),
+        1
+    );
+    let announced = store
+        .read()
+        .unwrap()
+        .retention()
+        .audit_selection(AuditRetentionTable::Command, workspace_only("ws_a"), cutoff)
+        .unwrap()
+        .rows;
+    assert_eq!(announced, 1);
+    let direct_removed = store.write(|tx| tx.audit_event().prune(&cutoff)).unwrap();
+    assert_eq!(direct_removed as u64, announced);
+    assert_eq!(count(&store, "SELECT COUNT(*) FROM audit_events"), 0);
+    assert_eq!(count(&store, "SELECT COUNT(*) FROM audit_steps"), 0);
+    assert_eq!(
+        count(&store, "SELECT COUNT(*) FROM plugin_load_refusals"),
+        0
+    );
+
+    // A store without `plugin_load_refusals` keeps prepared-step retention working.
+    let legacy = Store::open(&root.join("without-refusals.db")).unwrap();
+    legacy
+        .connection()
+        .lock()
+        .unwrap()
+        .execute("DROP TABLE plugin_load_refusals", [])
+        .unwrap();
+    insert_command_audit(&legacy, "legacy-old", old);
+    insert_command_audit(&legacy, "legacy-held", old);
+    insert_step(&legacy, "legacy-held", "prepared");
+
+    let announced = legacy
+        .read()
+        .unwrap()
+        .retention()
+        .audit_selection(AuditRetentionTable::Command, workspace_only("ws_a"), cutoff)
+        .unwrap()
+        .rows;
+    assert_eq!(announced, 1);
+    let (removed, _) = drain(|| {
+        legacy
+            .write(|tx| {
+                tx.retention().delete_audit_batch(
+                    AuditRetentionTable::Command,
+                    workspace_only("ws_a"),
+                    cutoff,
+                    10,
+                )
+            })
+            .unwrap()
+    });
+    assert_eq!(removed as u64, announced);
+    legacy
+        .write(|tx| tx.retention().delete_ended_refusals_before(cutoff))
+        .unwrap();
+
+    insert_command_audit(&legacy, "legacy-direct", old);
+    let announced = legacy
+        .read()
+        .unwrap()
+        .retention()
+        .audit_selection(AuditRetentionTable::Command, workspace_only("ws_a"), cutoff)
+        .unwrap()
+        .rows;
+    assert_eq!(announced, 1);
+    let direct_removed = legacy.write(|tx| tx.audit_event().prune(&cutoff)).unwrap();
+    assert_eq!(direct_removed as u64, announced);
+    assert_eq!(
+        count(&legacy, "SELECT COUNT(*) FROM audit_events"),
+        1,
+        "prepared-step row stays when plugin_load_refusals is absent"
     );
 }

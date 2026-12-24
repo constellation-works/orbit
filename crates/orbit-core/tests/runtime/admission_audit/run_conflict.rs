@@ -14,6 +14,7 @@ use orbit_engine::RunLifecycle;
 use orbit_types::workflow::{JobRun, JobRunState};
 
 use super::run_support::{insert_pending_run, test_runtime};
+use super::store_support;
 
 const TERMINAL_OUTCOME_CONFLICT_CODE: &str = "terminal_outcome_conflict";
 
@@ -46,7 +47,7 @@ fn success_after_a_false_interrupt_is_recorded_not_discarded() {
     let (_root, runtime) = test_runtime();
     let run = insert_pending_run(&runtime, "qa_conflict");
     let started_at = Utc::now() - Duration::seconds(60);
-    crate::admission_audit::store_support::jobs(&runtime)
+    store_support::jobs(&runtime)
         .mark_job_run_running(&run.run_id, started_at, std::process::id())
         .expect("mark running");
 

@@ -1358,3 +1358,308 @@ fn outside_agent_comment_after_early_clear_wakes_while_cycle_writes_stay_suppres
     fx.checkpoint(&brief, &wake_run);
     fx.finish_cycle(&wake_run);
 }
+
+/// Complete a live cycle where `write_comment` runs while `run` is active,
+/// assert the stored comment's `by` label, and verify that the mandate wakes
+/// once after the floor and stays quiet after that wake cycle finishes.
+fn assert_live_cycle_person_comment_wakes_once(
+    fx: &Fixture,
+    key_prefix: &str,
+    expected_by: &str,
+    message: &str,
+    write_comment: impl FnOnce(&str, &str),
+) {
+    let (_, mandate) = fx.watched_mandate(&format!("Live comment wake {key_prefix}"));
+    let t0 = Utc::now();
+    let (run, brief) = fx.start_cycle(&mandate, &format!("{key_prefix}-cycle-1"), t0);
+    write_comment(&mandate, &run);
+    let stored = task::get_task_comments(fx.runtime.stored(), &mandate)
+        .unwrap()
+        .into_iter()
+        .find(|comment| comment.message == message)
+        .expect("comment should be persisted on the mandate");
+    assert_eq!(stored.by, expected_by, "stored comment author");
+    fx.checkpoint(&brief, &run);
+    fx.finish_cycle(&run);
+
+    let wake_at = t0 + Duration::minutes(11);
+    assert!(
+        fx.due_mandates(wake_at).contains(&mandate),
+        "comment by `{expected_by}` during live cycle must wake the mandate"
+    );
+    let wake_run = fx.cycle_run(&mandate, &format!("{key_prefix}-cycle-2"));
+    let wake_brief = fx.begin_cycle(&wake_run, wake_at);
+    assert_eq!(wake_brief["cycle_count"], 1, "{wake_brief}");
+    assert!(
+        wake_brief["wake"]["reasons"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("digest_changed")),
+        "wake reason should be digest_changed: {wake_brief}"
+    );
+    assert!(
+        wake_brief["comments_since_last_cycle"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["by"] == expected_by && entry["message"] == message),
+        "brief should carry the comment by `{expected_by}`: {wake_brief}"
+    );
+    fx.checkpoint(&wake_brief, &wake_run);
+    fx.finish_cycle(&wake_run);
+
+    // After the wake cycle finishes, the same comment does not wake it again.
+    let quiet_at = wake_at + Duration::minutes(11);
+    assert!(
+        !fx.due_mandates(quiet_at).contains(&mandate),
+        "comment by `{expected_by}` must wake the mandate only once"
+    );
+    let quiet_run = fx.cycle_run(&mandate, &format!("{key_prefix}-cycle-3"));
+    let skipped = fx.begin_cycle(&quiet_run, quiet_at);
+    assert_eq!(skipped["cycle_count"], 0, "{skipped}");
+    assert_eq!(skipped["skip_reason"], "not_due", "{skipped}");
+    fx.stop_run(&quiet_run, JobRunState::Success);
+}
+
+#[test]
+fn operator_cli_comment_during_live_cycle_wakes_mandate_once() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::wake_scope::operator_cli_comment_during_live_cycle_wakes_mandate_once",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let message = "Pause the next dispatch until the canary settles.";
+    assert_live_cycle_person_comment_wakes_once(
+        &fx,
+        "operator-cli",
+        "operator",
+        message,
+        |mandate, _| {
+            fx.with_tool_env(&[("ORBIT_OPERATOR", Some("1"))], || {
+                let cli_runtime = fx.automation_runtime();
+                call_cli(
+                    &cli_runtime,
+                    "orbit.task.update",
+                    json!({"id": mandate, "comment": message}),
+                )
+                .unwrap();
+            });
+        },
+    );
+}
+
+#[test]
+fn orbit_actor_cli_comment_during_live_cycle_wakes_mandate_once() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::wake_scope::orbit_actor_cli_comment_during_live_cycle_wakes_mandate_once",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let message = "Check the failing migration first.";
+    assert_live_cycle_person_comment_wakes_once(
+        &fx,
+        "orbit-actor-cli",
+        "alice",
+        message,
+        |mandate, _| {
+            fx.with_tool_env(&[("ORBIT_ACTOR", Some("alice"))], || {
+                let cli_runtime = fx.automation_runtime();
+                call_cli(
+                    &cli_runtime,
+                    "orbit.task.update",
+                    json!({"id": mandate, "comment": message}),
+                )
+                .unwrap();
+            });
+        },
+    );
+}
+
+#[test]
+fn dashboard_author_comment_during_live_cycle_wakes_mandate_once() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::wake_scope::dashboard_author_comment_during_live_cycle_wakes_mandate_once",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let message = "Prioritize the release blocker over the cleanup PR.";
+    assert_live_cycle_person_comment_wakes_once(
+        &fx,
+        "dashboard-author",
+        "alice",
+        message,
+        |mandate, _| {
+            let dashboard = orbit_core::composition::core_for_session(
+                fx.runtime.clone(),
+                orbit_core::app::Session::new(true),
+            );
+            task::exec(
+                &dashboard,
+                task::Command::dashboard(task::DashboardWrite {
+                    verb: "comment",
+                    target_id: Some(mandate.to_string()),
+                    caller: Some("dashboard-session".into()),
+                    role: None,
+                    model: None,
+                    detail: json!({}),
+                    origin: Default::default(),
+                    action: task::DashboardAction::Comment {
+                        id: mandate.to_string(),
+                        message: message.to_string(),
+                        author: "alice".to_string(),
+                    },
+                }),
+            )
+            .unwrap();
+        },
+    );
+}
+
+#[test]
+fn cycle_own_and_other_program_comments_during_live_cycle_do_not_wake() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::wake_scope::cycle_own_and_other_program_comments_during_live_cycle_do_not_wake",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let t0 = Utc::now();
+    let check_not_due = |mandate: &str, run: &str, brief: &Value, label: &str| {
+        fx.checkpoint(brief, run);
+        fx.finish_cycle(run);
+        let later = t0 + Duration::minutes(11);
+        assert!(
+            !fx.due_mandates(later).contains(&mandate.to_string()),
+            "{label} during live cycle must not wake the mandate"
+        );
+    };
+
+    // 1. The live cycle's own plain comment with a model.
+    let (_, own_with_model) = fx.watched_mandate("Cycle own with model");
+    let (run, brief) = fx.start_cycle(&own_with_model, "own-model-1", t0);
+    fx.update_in_cycle(
+        &run,
+        json!({"id": own_with_model, "comment": "Working note.", "model": "codex"}),
+    )
+    .unwrap();
+    check_not_due(&own_with_model, &run, &brief, "cycle own comment (model)");
+
+    // 2. The live cycle's own plain comment without a model argument.
+    let (_, own_bare) = fx.watched_mandate("Cycle own without model");
+    let (run, brief) = fx.start_cycle(&own_bare, "own-bare-1", t0);
+    fx.update_in_cycle(
+        &run,
+        json!({"id": own_bare, "comment": "Working note without model."}),
+    )
+    .unwrap();
+    check_not_due(&own_bare, &run, &brief, "cycle own comment (no model)");
+
+    // 3. Another agent session commenting during the live cycle.
+    let (_, other_agent) = fx.watched_mandate("Other agent session");
+    let (run, brief) = fx.start_cycle(&other_agent, "other-agent-1", t0);
+    fx.agent_call(
+        "orbit.task.update",
+        json!({"id": other_agent, "comment": "External agent note.", "model": "claude"}),
+    )
+    .unwrap();
+    check_not_due(&other_agent, &run, &brief, "other agent session comment");
+
+    // 4. Another (non-resident) job run commenting during the live cycle.
+    let (_, other_run_mandate) = fx.watched_mandate("Other job run");
+    let (run, brief) = fx.start_cycle(&other_run_mandate, "other-run-1", t0);
+    let KeyedJobRunAdmission::Admitted(other_run) = fx
+        .jobs
+        .insert_automation_job_run(
+            "task_pr_pipeline",
+            json!({"task_ids": [other_run_mandate]}),
+            "unrelated-job-run",
+        )
+        .unwrap()
+    else {
+        panic!("unrelated job run should admit");
+    };
+    fx.as_cycle_agent(&other_run.run_id, || {
+        fx.agent_call(
+            "orbit.task.update",
+            json!({"id": other_run_mandate, "comment": "Another run note.", "model": "codex"}),
+        )
+        .unwrap();
+    });
+    fx.stop_run(&other_run.run_id, JobRunState::Success);
+    check_not_due(&other_run_mandate, &run, &brief, "other job run comment");
+
+    // 5. Automation routines (`system`, `task-pilot`) and non-person labels
+    // (`humanoid-bot`, `human:`).
+    for (index, label) in ["system", "task-pilot", "humanoid-bot", "human:"]
+        .into_iter()
+        .enumerate()
+    {
+        let (_, mandate) = fx.watched_mandate(&format!("Program label {index}"));
+        let (run, brief) = fx.start_cycle(&mandate, &format!("program-label-{index}"), t0);
+        task::update_task_as_human(
+            &fx.runtime,
+            &mandate,
+            TaskUpdateParams {
+                comment: Some(format!("Program note {index}.")),
+                ..Default::default()
+            },
+            label.into(),
+        )
+        .unwrap();
+        check_not_due(&mandate, &run, &brief, &format!("comment by `{label}`"));
+    }
+
+    // 6. Unidentified MCP session (origin_session_id, no model/provider) during the live cycle.
+    let (_, unknown_mcp) = fx.watched_mandate("Unknown MCP session");
+    let (run, brief) = fx.start_cycle(&unknown_mcp, "unknown-mcp-1", t0);
+    let mcp_session = ToolSessionContext {
+        effective_capabilities: [McpCapability::Agent].into(),
+        origin_session_id: Some("mcp-session-anon".into()),
+        ..Default::default()
+    };
+    dispatch_tool(
+        &fx.runtime,
+        "orbit.task.update",
+        json!({"id": unknown_mcp, "comment": "Unidentified MCP note."}),
+        ToolEntryPoint::Mcp,
+        mcp_session,
+    )
+    .unwrap();
+    check_not_due(&unknown_mcp, &run, &brief, "unidentified MCP session");
+}
+
+#[test]
+fn human_label_requires_non_empty_user_and_includes_operator() {
+    use orbit_core::runtime::record_actor::{actor_for_label, is_human_label};
+    use orbit_types::identity::RecordActorKind;
+
+    assert!(is_human_label("human"));
+    assert!(is_human_label("operator"));
+    assert!(is_human_label("human:daniel"));
+    assert!(!is_human_label("human:"));
+    assert!(!is_human_label("human:   "));
+    assert!(!is_human_label("humanoid-bot"));
+    assert!(!is_human_label("codex"));
+    assert!(!is_human_label("system"));
+
+    assert_eq!(actor_for_label("human").actor_kind, RecordActorKind::Human);
+    assert_eq!(
+        actor_for_label("operator").actor_kind,
+        RecordActorKind::Human
+    );
+    assert_eq!(
+        actor_for_label("human:daniel").actor_kind,
+        RecordActorKind::Human
+    );
+    assert_eq!(
+        actor_for_label("human:").actor_kind,
+        RecordActorKind::Unknown
+    );
+    assert_eq!(
+        actor_for_label("human:   ").actor_kind,
+        RecordActorKind::Unknown
+    );
+}

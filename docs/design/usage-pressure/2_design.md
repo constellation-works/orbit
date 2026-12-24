@@ -2,7 +2,7 @@
 title: Usage Pressure — Design
 owner: claude
 created_date: 2026-10-23
-updated_date: 2026-11-28
+updated_date: 2026-12-23
 last_validated: 2026-11-20
 status: Accepted
 feature: usage-pressure
@@ -70,11 +70,11 @@ effective_weight = weight × clamp(pressure ^ strength, 1 / cap, cap)
 ```
 
 - A weight of `0` stays `0`: a parked crew is never revived.
-- `cap` (default `8`) bounds how far pressure can move a draw. In the example, Claude's ×8
+- `cap` is fixed at `8` and bounds how far pressure can move a draw. In the example, Claude's ×8
   against Codex's ×1 turns `opus:50, sonnet:25, sol:25` into 96% Claude (600 of 625 tickets). That moves
   most of the traffic while still exercising the Codex crew.
-- `strength` (default `1`) is the exponent. `0` disables pressure, and values above `1` sharpen
-  it.
+- `strength` is fixed at `1`, the exponent. [ORB-22808] removed both keys. Under
+  `crew_selection = "static"` no pressure applies at all.
 - The draw keeps integer tickets: effective weights are scaled (×1000) and rounded, so
   `weighted_draw` and its seeded reproducibility are unchanged.
 
@@ -138,10 +138,11 @@ Readings stay per host.
 ## Concerns and honest limitations
 
 - **Readings lag.** Claude, Codex and Muse report usage only after a run of that account;
-  the sweep clock also reads Antigravity (`agy usage --json`) directly
+  the sweep clock also reads Antigravity (`agy usage --json`, [ORB-17775]) directly
   at most once every five minutes while the host has an enabled Antigravity crew. A drain that
   admits 15 Claude tasks in one pass still draws all of them against the same reading. The
-  existing limit gate bounds the overshoot, and the next reading corrects it.
+  existing limit gate bounds the overshoot, and the next reading corrects it. Grok's billing
+  reads, added by [ORB-17774], were removed by [ORB-39542]; its exhaustion handling stays.
 - **Herding is intended but blunt.** A high-pressure account takes most draws until the limit
   gate removes it. Then the draw falls back to the pool's other members, as today. Under heavy
   load this alternates rather than spreading smoothly.
@@ -158,7 +159,7 @@ Readings stay per host.
 1. **Pressure view (done: [ORB-17769]).** Compute per-account and per-crew pressure from the existing readings, and
    show it in readiness, doctor and the dashboard strip. Selection does not change. This lets an
    operator check the numbers against the provider's own page before they steer anything.
-2. **Pressure-weighted task draws (done: [ORB-17770]).** The `crew_selection` / `usage_pressure_*` keys, the
+2. **Pressure-weighted task draws (done: [ORB-17770]).** The `crew_selection` key (the `usage_pressure_*` keys it first shipped with were removed by [ORB-22808]), the
    multiplier in the creation draw, the admission re-draw of automatic assignments, run
    provenance and history. Default `static`.
 3. **Shared seam for other draws (done: [ORB-17771]).** The original rollout applied the
@@ -201,10 +202,12 @@ as neutral 1.0 — so an older or `static` follower orders exactly as before.
 - [ORB-17770] — weights task draws and redraws automatic crews at admission
 - [ORB-17771] — applies pressure to shared pool draws
 - [ORB-17773] — applies follower pressure to pull-drain draws and offers
-- [ORB-17774] — added Grok billing reads, retired by [ORB-39542]
+- [ORB-17774] — added Grok billing reads.
 - [ORB-17775] — records Antigravity usage windows
 - [ORB-20383] — removes the explorer agent and its explore job
 - [ORB-22808] — removes the `usage_pressure_cap` and `usage_pressure_strength` keys and fixes both at 8 and 1.
 - [ORB-22844] — removes the finding-verification routine whose pool partitions the shared draw seam had served.
+- [ORB-30369] — skips provider-limited crews in the final-recovery crew draw.
+- [ORB-39542] — removed Grok account billing reads and kept provider exhaustion handling.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

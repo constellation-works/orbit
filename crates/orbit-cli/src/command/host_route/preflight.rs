@@ -21,6 +21,7 @@ use crate::command::task::TaskInvocation;
 use crate::command::task::TaskSubcommand;
 use crate::command::tool::{self, ToolSubcommand};
 use crate::command::{Cli, CommandOut, Commands};
+use crate::entry::forward_warning::ForwardWarning;
 use crate::entry::resolved::Resolved;
 
 /// What the preflight decided.
@@ -44,6 +45,7 @@ pub(crate) fn preflight(
     env: &Env,
     resolved: &Resolved,
     command_changed: &mut bool,
+    forward_warning: &mut ForwardWarning,
 ) -> Result<Preflight, OrbitError> {
     let host = requested_host(&cli.command);
     if host.is_none() && !may_route(cli) {
@@ -127,7 +129,14 @@ pub(crate) fn preflight(
         return attention_preflight(cli, attention, global_root, env);
     }
     if is_cli_decision_raise(&cli.command) {
-        return decision_raise_preflight(cli, global_root, resolved, env, command_changed);
+        return decision_raise_preflight(
+            cli,
+            global_root,
+            resolved,
+            env,
+            command_changed,
+            forward_warning,
+        );
     }
     if let Some(host) = host {
         let value = workspace_value(cli)?.ok_or_else(|| {
@@ -138,7 +147,7 @@ pub(crate) fn preflight(
             )
         })?;
         let route = hosts::resolve_host_workspace(env, global_root, &host, &value)?;
-        print_forward_warning(&route);
+        raise_forward_warning(&route, forward_warning);
         let resolved = match route {
             HostWorkspaceRoute::Local { workspace_id, .. } => workspace_id,
             HostWorkspaceRoute::Remote { selector, .. } => selector,
@@ -325,6 +334,7 @@ fn decision_raise_preflight(
     resolved: &Resolved,
     env: &Env,
     command_changed: &mut bool,
+    forward_warning: &mut ForwardWarning,
 ) -> Result<Preflight, OrbitError> {
     if explicit_root(cli, env) {
         return Ok(Preflight::Local);
@@ -361,7 +371,7 @@ fn decision_raise_preflight(
     if let Some(selector) = workspace_value(cli)? {
         if let Some(ref host) = requested_host {
             let route = hosts::resolve_host_workspace(env, global_root, host, &selector)?;
-            print_forward_warning(&route);
+            raise_forward_warning(&route, forward_warning);
             match route {
                 HostWorkspaceRoute::Local { workspace_id, .. } => {
                     set_workspace_value(cli, workspace_id)?;
@@ -699,11 +709,11 @@ fn workspace_value(cli: &Cli) -> Result<Option<String>, OrbitError> {
         .map(ToOwned::to_owned))
 }
 
-/// Show a `--host` retired-name forward on stderr, as a local `--workspace`
-/// binding does.
-fn print_forward_warning(route: &HostWorkspaceRoute) {
+/// Report a `--host` retired-name forward, as a local `--workspace` binding
+/// does.
+fn raise_forward_warning(route: &HostWorkspaceRoute, forward_warning: &mut ForwardWarning) {
     if let Some(warning) = route.forward_warning() {
-        eprintln!("warning: {warning}");
+        forward_warning.raise(warning);
     }
 }
 

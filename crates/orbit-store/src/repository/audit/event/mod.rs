@@ -79,7 +79,9 @@ impl<'a, 'tx> AuditEventRepository<'a, Tx<'tx>> {
         insert::insert_on_connection(self.conn, params, invocation)
     }
 
-    /// Delete audit rows with `timestamp < older_than`.
+    /// Delete audit rows with `timestamp < older_than` (except those held by
+    /// an open step or a standing plugin load refusal), and the plugin load
+    /// refusals that ended before it.
     pub fn prune(&self, older_than: &DateTime<Utc>) -> Result<usize, OrbitError> {
         queries::prune(self.conn, older_than)
     }
@@ -136,6 +138,7 @@ impl<Access> AuditEventRepository<'_, Access> {
     }
 
     /// Status counts, average duration and max duration for the `since`/`tool` window.
+    /// The denied count takes a refused call once, though it can leave two rows.
     pub fn stats(
         &self,
         since: Option<&DateTime<Utc>>,

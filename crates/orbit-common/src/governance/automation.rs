@@ -35,7 +35,7 @@ const EXPLAIN_PARAMS: &[ParamSpec] = &[
         "`routine:<name>`, `auto-task:<name>`, a bare routine or auto-task name, or \
          `job:<name>`. List auto-tasks with `orbit.auto_task` (`action: \"list\"`).",
         CliArgKind::Positional,
-        "Routine or auto-task name, or job:<name> for a job's auto-task steps\n\nUse routine:<name> or auto-task:<name> when both exist",
+        "Routine or auto-task name, or job:<name> for a job's auto-task steps",
     )),
     both(
         "subject",
@@ -82,7 +82,7 @@ const CLEAR_STALL_PARAMS: &[ParamSpec] = &[
         ParamType::String,
         "The stalled routine or auto-task: its name, or `routine:<name>` / `auto-task:<name>` when a routine and an auto-task share the name.",
         CliArgKind::Positional,
-        "Routine or auto-task name (routine:<name> or auto-task:<name> when both exist)",
+        "Routine or auto-task name; `routine:` or `auto-task:` prefix when both exist",
     )),
     required(both(
         "reason",

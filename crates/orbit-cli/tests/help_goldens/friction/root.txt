@@ -2,19 +2,20 @@ Report, list, and triage friction records
 
 Usage: orbit friction [OPTIONS] <COMMAND>
 
-Commands:
+Records:
   add      Append a friction report
-  list     List friction records
-  show     Show a single friction record
-  stats    Compute friction rates
-  tags     List configured friction taxonomy tags
   update   Update triage metadata for a friction record
   resolve  Mark a friction record as resolved
   rehome   Move a friction record into the registered workspace that owns it
 
+Inspect:
+  list     List friction records
+  show     Show a single friction record
+  stats    Compute friction rates
+  tags     List configured friction taxonomy tags
+
 Options:
-  -h, --help
-          Print help (see a summary with '-h')
+  -h, --help  Print help
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

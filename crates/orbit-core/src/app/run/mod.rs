@@ -164,11 +164,11 @@ pub use locate::{LookupError, RunLookup, admit_dashboard_replay};
 pub use logs::{LogFollower, LogSnapshot};
 pub use metrics::{
     ActivityCount, ActivityRole, BucketGranularity, BucketOutcomeRow, DoubleReadSummary,
-    JobOutcomeRow, JobRunReliability, KnowledgeStatsSummary, MIN_CONFIDENT_SAMPLE,
-    ManagedExecutionCost, MetricsWindow, NormalizedTokenSummary, OrchestrationBucketKind,
-    OrchestrationBucketSummary, OrchestrationModelSummary, OrchestrationSummary, OutcomeCounts,
-    Rate, RatioSummary, RecoveryReliability, ReliabilityWindow, RuntimeReliability, TaskTokenSpend,
-    TaskTokenTotals, TokenInputSummary,
+    JobOutcomeRow, JobRunReliability, KnowledgeCoverage, KnowledgeStatsSummary,
+    MIN_CONFIDENT_SAMPLE, ManagedExecutionCost, MetricsWindow, NormalizedTokenSummary,
+    OrchestrationBucketKind, OrchestrationBucketSummary, OrchestrationModelSummary,
+    OrchestrationSummary, OutcomeCounts, Rate, RatioSummary, RecoveryReliability,
+    ReliabilityWindow, RuntimeReliability, TaskTokenSpend, TaskTokenTotals, TokenInputSummary,
 };
 pub(crate) use orphan_adoption::{AdoptionAuthority, adopt_orphaned_deliveries};
 #[cfg(not(feature = "test-support"))]
@@ -265,8 +265,8 @@ pub(crate) use record::{
     complete_graceful_drain_cancel, count_job_runs, diagnostic_step, drain_admission_windows_since,
     drain_admissions_stopped, drain_deadline, drain_intent_json, ensure_run_not_terminal,
     event_count, find_task_delivery, get_job_run_backend, get_job_run_state_backend,
-    grant_after_stale_owner_reconcile, job_run_query, keep_rescue_candidate, kept_candidate,
-    kept_clause, list_job_run_durations, list_orphaned_pending_job_runs,
+    grant_after_stale_owner_reconcile, job_live_on_host, job_run_query, keep_rescue_candidate,
+    kept_candidate, kept_clause, list_job_run_durations, list_orphaned_pending_job_runs,
     list_orphaned_running_job_runs, list_stale_task_reservations, observe_claimed_leaf_delivery,
     observe_codebase_task_delivery, observe_run_delivery_for_task, pipeline_audit,
     pipeline_worker_file_name, provider_evidence_allows_orphan_finalization, pull_window_closed,

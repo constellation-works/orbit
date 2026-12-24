@@ -114,14 +114,14 @@ const DEFINITION: &[ParamSpec] = &[
         ParamType::Object,
         POPULATION_DESCRIPTION,
         CliArgKind::flag("population"),
-        "Which tasks to enroll, as a JSON object (complexity, task_type, tags_include, tags_exclude, origin)",
+        "Tasks to enroll, as a JSON object of task filters",
     ),
     both(
         "primary_metric",
         ParamType::Enum(PRIMARY_METRICS),
         METRIC_DESCRIPTION,
         CliArgKind::flag("primary-metric"),
-        "The metric the verdict is read on",
+        "Metric the verdict reads",
     ),
     both(
         "guardrails",
@@ -445,7 +445,7 @@ const LIST_FILTER: &[ParamSpec] = &[both(
     ParamType::Enum(STATUSES),
     "Only experiments in this status.",
     CliArgKind::flag("status"),
-    "Only experiments in this status",
+    "Only this status",
 )];
 
 const LIST: OperationSpec<ExperimentVerb> = OperationSpec {

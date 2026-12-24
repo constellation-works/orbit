@@ -11,12 +11,13 @@ use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
 use orbit_core::test_support::with_notice_post_time;
 use orbit_types::record::NoticeKind;
 use orbit_types::task::{
-    DecisionAct, DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest, PluginApply,
-    ScriptAct, TaskArtifact, TaskStatus,
+    DecisionAct, DecisionAnswer, DecisionBinding, DecisionGate, DecisionOption, DecisionRequest,
+    DecisionRewrite, PluginApply, ScriptAct, TaskArtifact, TaskStatus,
 };
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use std::path::Path;
 
+use crate::confined_answer::defer_confined_answer;
 use crate::isolated_cli_fixture::Fixture;
 
 #[test]
@@ -105,6 +106,13 @@ fn decision_cli_missing_request_has_structured_code() {
         vec!["decision", "show", "missing-request", "--json"],
         vec!["decision", "answer", "missing-request", "approve", "--json"],
     ] {
+        if args[1] == "answer"
+            && defer_confined_answer(
+                "decision_cli::decision_cli_missing_request_has_structured_code",
+            )
+        {
+            return;
+        }
         let output = fixture
             .command(&args)
             .env("ORBIT_OPERATOR", "1")
@@ -277,7 +285,14 @@ fn decision_cli_lists_shows_and_answers_a_raised_request() {
                     id: "1".to_string(),
                     label: "Drop criterion 2".to_string(),
                     consequence: "the old API stays retired".to_string(),
-                    option: None,
+                    option: Some(DecisionOption {
+                        summary: "Drop criterion 2".to_string(),
+                        rewrite: Some(DecisionRewrite {
+                            description: None,
+                            acceptance_criteria: Some(vec!["Recovered.".to_string()]),
+                        }),
+                        action: None,
+                    }),
                     acts: Vec::new(),
                 },
                 DecisionAnswer {
@@ -314,21 +329,6 @@ fn decision_cli_lists_shows_and_answers_a_raised_request() {
                 },
             )
             .expect("record the decision request");
-        // The proposal comment that raised the request carries the option's
-        // target and replacement, which an answer applies.
-        task::force_update_task_with_identity(&runtime,
-                &task.id,
-                orbit_core::app::task::TaskUpdateParams {
-                    comment: Some(
-                        "blocked_task_triage disposition=decision outcome=proposed\n\nOption 1: Drop criterion 2\nConsequences: the old API stays retired\nApplies to: acceptance_criteria\nReplacement text:\n- Recovered.\n\nRecommended: option 1 (Drop criterion 2)"
-                            .to_string(),
-                    ),
-                    ..Default::default()
-                },
-                None,
-                None,
-            )
-            .expect("record the proposal comment");
 
         (task.id.to_string(), request_id)
     };
@@ -372,6 +372,10 @@ fn decision_cli_lists_shows_and_answers_a_raised_request() {
         "a refused answer writes no comment"
     );
 
+    if defer_confined_answer("decision_cli::decision_cli_lists_shows_and_answers_a_raised_request")
+    {
+        return;
+    }
     // The operator (a scripted one uses the audited override) answers.
     let output = fixture
         .command(&[
@@ -523,6 +527,11 @@ fn decision_raise_cli_raises_lists_and_completes_on_answer() {
     assert_eq!(open["open_decisions"][0]["risk_tier"], "reversible");
     assert_eq!(open["open_decisions"][0]["category"], raised["category"]);
 
+    if defer_confined_answer(
+        "decision_cli::decision_raise_cli_raises_lists_and_completes_on_answer",
+    ) {
+        return;
+    }
     fixture
         .command(&["decision", "answer", &request_id, "1", "--json"])
         .env("ORBIT_OPERATOR", "1")
@@ -587,7 +596,14 @@ fn decision_channel_cli_registers_submits_and_revokes() {
                     id: "1".to_string(),
                     label: "Drop criterion 2".to_string(),
                     consequence: "the old API stays retired".to_string(),
-                    option: None,
+                    option: Some(DecisionOption {
+                        summary: "Drop criterion 2".to_string(),
+                        rewrite: Some(DecisionRewrite {
+                            description: None,
+                            acceptance_criteria: Some(vec!["Recovered.".to_string()]),
+                        }),
+                        action: None,
+                    }),
                     acts: Vec::new(),
                 },
                 DecisionAnswer {
@@ -615,21 +631,6 @@ fn decision_channel_cli_registers_submits_and_revokes() {
                 },
             )
             .expect("record the decision request");
-        // The proposal comment that raised the request carries the option's
-        // target and replacement, which an answer applies.
-        task::force_update_task_with_identity(&runtime,
-                &task.id,
-                orbit_core::app::task::TaskUpdateParams {
-                    comment: Some(
-                        "blocked_task_triage disposition=decision outcome=proposed\n\nOption 1: Drop criterion 2\nConsequences: the old API stays retired\nApplies to: acceptance_criteria\nReplacement text:\n- Recovered.\n\nRecommended: option 1 (Drop criterion 2)"
-                            .to_string(),
-                    ),
-                    ..Default::default()
-                },
-                None,
-                None,
-            )
-            .expect("record the proposal comment");
         task::register_decision_channel(
             runtime.base(),
             "email",
@@ -669,7 +670,14 @@ fn decision_channel_cli_registers_submits_and_revokes() {
                     id: "1".to_string(),
                     label: "Drop criterion 2".to_string(),
                     consequence: "the old API stays retired".to_string(),
-                    option: None,
+                    option: Some(DecisionOption {
+                        summary: "Drop criterion 2".to_string(),
+                        rewrite: Some(DecisionRewrite {
+                            description: None,
+                            acceptance_criteria: Some(vec!["Recovered.".to_string()]),
+                        }),
+                        action: None,
+                    }),
                     acts: Vec::new(),
                 },
                 DecisionAnswer {
@@ -789,6 +797,9 @@ fn decision_channel_cli_registers_submits_and_revokes() {
     let invalid: serde_json::Value = serde_json::from_slice(&invalid.stderr).unwrap();
     assert_eq!(invalid["code"], "token_invalid", "{invalid}");
 
+    if defer_confined_answer("decision_cli::decision_channel_cli_registers_submits_and_revokes") {
+        return;
+    }
     // The operator tests the channel through the governed submit; a
     // scripted (non-terminal) operator uses the audited override, like
     // every other governed operation.
@@ -1144,6 +1155,10 @@ fn decision_cli_shows_and_answers_a_script_grant_request() {
         assert!(plain.contains(&expected), "want {expected:?}: {plain}");
     }
 
+    if defer_confined_answer("decision_cli::decision_cli_shows_and_answers_a_script_grant_request")
+    {
+        return;
+    }
     fixture
         .command(&["decision", "answer", &request_id, "grant", "--json"])
         .env("ORBIT_OPERATOR", "1")

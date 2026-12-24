@@ -1,6 +1,7 @@
 //! Compiling the explicit plugin boundary's grants and requested rights.
 
 use cw_sandbox::landlock::{Boundary, Extra, Notice};
+use cw_sandbox::path::create_write_root;
 use orbit_common::OrbitError;
 use orbit_common::tracing;
 use std::path::{Path, PathBuf};
@@ -68,6 +69,8 @@ pub struct LandlockBoundary {
     /// entry that itself sits strictly inside a read deny (a plugin's own
     /// state directory): the boundary already re-allowed reading that tree,
     /// so the root is read-write. A root with no overlap is granted whole.
+    ///
+    /// Each is given by its resolved path; one that leads elsewhere is refused.
     pub write: Vec<PathBuf>,
     /// Single files the child may modify, named one by one so the grant never
     /// reaches their parent directory. Unlike [`Self::write`], an entry that
@@ -109,6 +112,7 @@ pub fn linux_landlock_boundary_grants(
             .filter(|path| path.exists())
             .map(|path| LandlockPathGrant::write_file(path.to_path_buf())),
     );
+    refuse_moved_write_roots(&boundary.write)?;
     let compiled = Boundary {
         read: boundary.read.clone(),
         read_denies: boundary.read_denies.clone(),
@@ -125,6 +129,24 @@ pub fn linux_landlock_boundary_grants(
         warn_of(notice);
     }
     Ok(compiled.grants)
+}
+
+/// Refuse a write root that is not given by its resolved path. The compile
+/// follows a link standing there, and would grant what it leads to instead of
+/// the directory the caller checked. A missing root is created here.
+fn refuse_moved_write_roots(roots: &[PathBuf]) -> Result<(), OrbitError> {
+    for root in roots {
+        let path = create_write_root(root).map_err(sandbox_error)?;
+        if path != *root {
+            return Err(OrbitError::PolicyDenied(format!(
+                "granted write directory `{}` now resolves to `{}`; it must be given by its \
+                 resolved path",
+                root.display(),
+                path.display()
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Log what the compiled boundary holds less tightly than it reads.

@@ -20,6 +20,9 @@ mod bound_server;
 mod child_guard;
 mod claimed_recovery_launch_sandbox;
 mod claimed_review_bridge_sandbox;
+#[cfg(target_os = "linux")]
+#[path = "../support/confined_answer.rs"]
+mod confined_answer;
 mod decision_channel_sandbox;
 #[path = "../support/fixture_crew.rs"]
 mod fixture_crew;

@@ -1,8 +1,9 @@
 ---
 title: Process Supervision — Overview
+id: DS-31
 owner: claude
 created_date: 2026-10-12
-updated_date: 2026-11-22
+updated_date: 2026-12-23
 last_validated: 2026-11-22
 status: Draft
 stage: shipped

@@ -12,6 +12,7 @@ use rusqlite::{Connection, params};
 use std::process::{Command, Stdio};
 
 use super::run_support::{insert_pending_run, test_runtime};
+use super::store_support;
 use crate::scenarios::Outcome;
 
 const PROBE_CONTROL: &str = "ORBIT_TEST_CANCEL_IDENTITY_PROBE";
@@ -191,7 +192,7 @@ fn cancel_job_run_does_not_signal_reused_pid_identity_mismatch() -> Outcome {
     let run = insert_pending_run(&runtime, "qa_cancel_reused_pid");
     let sentinel = spawn_bystander();
     let sentinel_pid = sentinel.id();
-    crate::admission_audit::store_support::jobs(&runtime)
+    store_support::jobs(&runtime)
         .mark_job_run_running(
             &run.run_id,
             Utc::now() - chrono::Duration::seconds(1),
@@ -249,7 +250,7 @@ fn cancel_job_run_leaves_a_process_that_only_reuses_the_provider_pid() -> Outcom
             return Outcome::Unavailable(reason);
         }
     }
-    crate::admission_audit::store_support::jobs(&runtime)
+    store_support::jobs(&runtime)
         .mark_job_run_running(&run.run_id, Utc::now(), 999_999)
         .expect("mark running with a dead owner");
     write_provider_spawn(

@@ -377,7 +377,7 @@ cases:
     rule: Tag-triggered native CodeQL validation routes to Linux.
     tree:
       AGENTS.md: |
-        Tasks tagged security require a complete local Rust CodeQL run.
+        Tasks tagged `security` require a complete local Rust CodeQL run.
         Only Linux can extract every module for Rust CodeQL.
     task:
       title: Improve authentication rejection handling
@@ -438,7 +438,7 @@ cases:
     rule: Explicit owner replay of a native repository gate does not route the leaf.
     tree:
       AGENTS.md: |
-        Tasks tagged security require a complete local Rust CodeQL run.
+        Tasks tagged `security` require a complete local Rust CodeQL run.
         Only Linux can extract every module for Rust CodeQL.
         The owner runs this gate after handoff. The leaf records it as not_run.
     task:

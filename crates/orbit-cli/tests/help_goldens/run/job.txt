@@ -3,26 +3,14 @@ Run an arbitrary job by ID
 Usage: orbit run job [OPTIONS] <JOB_ID>
 
 Arguments:
-  <JOB_ID>
-          Job ID from the catalog, or a direct path to a schemaVersion 2 job YAML
+  <JOB_ID>  Job ID from the catalog, or a direct path to a schemaVersion 2 job YAML
 
 Options:
-      --input <INPUT>
-          Input key=value pairs passed to all job steps (repeatable). Example: --input task_id=T123 --input base=main
-
-      --binding <NAME>
-          Issue a global run binding that permits operator dispatch (operator terminal only)
-
-      --wait
-          Wait for a terminal run state, up to 3600 seconds by default
-          
-          Exit nonzero on wait expiry or an unsuccessful run; expiry reports wait_timeout=true with the actual run state and leaves the run active.
-
-      --timeout-seconds <TIMEOUT_SECONDS>
-          Wait deadline in seconds (0..=86400); requires --wait
-
-  -h, --help
-          Print help (see a summary with '-h')
+      --input <INPUT>   Input key=value for all job steps (repeatable), e.g. --input task_id=T123
+      --binding <NAME>  Issue a global run binding for operator dispatch (operator terminal only)
+      --wait            Wait for a terminal run state, up to 3600 seconds by default
+      --timeout-seconds <TIMEOUT_SECONDS>  Wait deadline in seconds (0..=86400); requires --wait
+  -h, --help            Print help (-h prints a summary)
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

@@ -23,7 +23,7 @@ pub use admission::{
 pub(super) use candidate::candidate_resume;
 pub(super) use candidate::candidate_validate;
 pub(super) use candidate::claim::{claim_candidate_carry, claim_handoff, claim_validate};
-pub use candidate::light_delivery::{judge_light_delivery, judge_light_delivery_with_key};
+pub use candidate::light_delivery::judge_light_delivery;
 pub(crate) use candidate::reconcile_resumed_failure_handoff;
 pub(crate) use candidate::refreshed_input;
 pub use candidate::{git_commit, push_batch_changes};
@@ -54,15 +54,15 @@ pub use delivery::{
     candidate_commit_completion_hold, candidate_completion_hold,
     paths_have_unresolved_adoption_conflicts,
 };
+pub(crate) use delivery::{
+    check_named_base_ci_tests, record_implementer_unmet_criteria, record_met_by_pipeline,
+    record_unmet_criteria_hold, unmet_criteria_settlement,
+};
 pub(super) use delivery::{
     git_merge, pr_checks_watch, pr_complete, pr_failure_handoff, pr_open, pr_promote,
     ship_done_attribution,
 };
 pub use delivery::{handoff_land, landing_wait_gate_cleared};
-pub(crate) use delivery::{
-    record_implementer_unmet_criteria, record_met_by_pipeline, record_unmet_criteria_hold,
-    unmet_criteria_settlement,
-};
 pub use git::fetch_remote_base;
 pub(crate) use git::orbit_committer_identity;
 pub use operations::process::{
@@ -73,14 +73,13 @@ pub(crate) use owed_criteria::accept_implementer_owed_criteria;
 pub use pr::{
     CheckState, PullRequestStatus, classify_owed_rollup_context, classify_rollup_context,
 };
-pub use review_skip::{review_skip_decision, run_review_skip_guard};
+pub use review_skip::review_skip_decision;
 pub use validation::{BaselineHoldStatus, baseline_hold_status, recorded_baseline_hold_status};
 pub use validation::{
     ClaimedKnownRed, KnownRedUnconfirmed, verify_claimed_known_red, verify_claimed_known_red_base,
 };
 pub use worktree::{
-    WORKTREE_IDENTITY_INPUT_KEYS, WorktreeGcOptions, WorktreeGcRecovery, WorktreeGcResult,
-    WorktreeReclaimReport, run_worktree_paths,
+    WORKTREE_IDENTITY_INPUT_KEYS, WorktreeGcOptions, WorktreeGcResult, run_worktree_paths,
 };
 
 #[cfg(feature = "test-support")]

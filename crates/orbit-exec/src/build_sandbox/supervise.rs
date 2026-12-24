@@ -2,6 +2,7 @@
 //! build-directory size bound (§3.4, §4 resource exhaustion).
 
 use orbit_common::OrbitError;
+use orbit_common::process::Launch;
 use orbit_common::process::supervisor::{
     OutputSink, Periodic, ProcessStopCause, SinkVerdict, Stdin, Stream, SupervisedChild,
     Supervision, Termination,
@@ -135,6 +136,7 @@ pub(super) struct Phase<'a> {
     /// Resource limits set on the wrapper before it execs, so the script and
     /// every descendant inherit them; `None` sets only `RLIMIT_CORE`.
     pub(super) limits: Option<ProcessLimits>,
+    pub(super) launch: Launch<'a>,
 }
 
 /// The `RLIMIT_*` limits of one script run (script steps §3 Resources).
@@ -230,6 +232,7 @@ pub(super) fn run(
         stdout_cap: None,
         grace: crate::supervision::TERMINATION_GRACE_PERIOD,
         limits: None,
+        launch: Launch::plain(),
     };
     Ok(run_phase(command, &phase, log)?.end)
 }
@@ -311,7 +314,7 @@ pub(super) fn run_phase(
             });
         }
     }
-    let child = SupervisedChild::adopt(command.spawn().map_err(|error| {
+    let child = SupervisedChild::adopt(request.launch.spawn(command).map_err(|error| {
         OrbitError::Execution(format!(
             "failed to start {}: {error}",
             request.launch_subject

@@ -975,6 +975,40 @@ fn audit_cli_lists_a_completed_call_held_by_an_unknown_effect_until_resolved() {
     assert_eq!(stats["held_calls"], json!([]), "{stats}");
 }
 
+/// The stored text of a plugin refusal is escaped before a terminal shows it.
+#[test]
+fn audit_cli_stats_escapes_a_stored_plugin_refusal() {
+    const TEST: &str = "audit_cli::audit_cli_stats_escapes_a_stored_plugin_refusal";
+    if run_in_child(TEST, |_| {}) {
+        return;
+    }
+    let fixture = Fixture::new();
+    Connection::open(fixture.root.join("orbit.db"))
+        .unwrap()
+        .execute(
+            "INSERT INTO plugin_load_refusals (execution_id, plugin_name, check_name, message,
+                 claim_json, first_seen_at, last_seen_at)
+             VALUES ('exec-1', ?1, ?2, ?3, '{}', ?4, ?4)",
+            params![
+                "name\u{1b}[1m",
+                "check\u{1b}[2m",
+                "message\u{1b}]0;title\u{7}",
+                "2026-01-01T00:00:00+00:00"
+            ],
+        )
+        .unwrap();
+    let output = fixture.command(&["audit", "stats"]).assert().success();
+    let text = String::from_utf8_lossy(&output.get_output().stdout);
+    for shown in [
+        "name\\u{1b}[1m",
+        "check\\u{1b}[2m",
+        "message\\u{1b}]0;title\\u{7}",
+    ] {
+        assert!(text.contains(shown), "{shown}: {text:?}");
+    }
+    assert!(!text.contains(['\u{1b}', '\u{7}']), "{text:?}");
+}
+
 #[test]
 fn audit_cli_reports_on_an_older_host_store_name_the_migration() {
     const TEST: &str = "audit_cli::audit_cli_reports_on_an_older_host_store_name_the_migration";
@@ -1016,6 +1050,7 @@ fn audit_cli_reports_on_an_older_host_store_name_the_migration() {
         .execute_batch(
             "DELETE FROM schema_meta
                  WHERE key LIKE 'migration.v%' AND key >= 'migration.v0114';
+             DROP TABLE plugin_load_refusals;
              DROP TABLE run_memory_pressure;
              DROP TABLE audit_call_keys;
              DROP TABLE audit_steps;

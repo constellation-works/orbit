@@ -57,12 +57,7 @@ const TOGGLE_STATE_VALUES: &[EnumValue] = &[
     EnumValue::helped("off", "Disable the definition (preserved, not deleted)"),
 ];
 
-const DELIVERIES_LANDED_HELP: &str = concat!(
-    "Delivery trigger JSON: branch, threshold, max_wait_minutes, coverage (landed_code_review_v1|scoped_security_review_v1)\n\n",
-    "Optional: owner_machine (defaults to this workspace's registered owner machine), ",
-    "max_items, retries, security_policy (boundaries and low_risk_paths globs extending the built-in path rules; ",
-    "accepted with either coverage, and with landed_code_review_v1 each batch also needs security evidence)"
-);
+const DELIVERIES_LANDED_HELP: &str = "Delivery trigger as JSON, e.g. branch and threshold";
 
 /// `--granted-tools`: repeatable or comma-separated, as `orbit task` spells it.
 const GRANTED_TOOLS_FLAG: CliArgKind = CliArgKind::Flag {
@@ -100,7 +95,7 @@ const ADD: AutoTaskOperation = AutoTaskOperation {
             ParamType::String,
             "Unique name ([a-z0-9][a-z0-9_-]*).",
             CliArgKind::flag("name"),
-            "Unique definition name (lowercase alphanumeric, `-`/`_`, starts alphanumeric)",
+            "Unique name: lowercase letters, digits, `-` or `_`; starts alphanumeric",
         )),
         defaulted(
             free_text(both(
@@ -108,7 +103,7 @@ const ADD: AutoTaskOperation = AutoTaskOperation {
                 ParamType::String,
                 "Chore description.",
                 CliArgKind::flag("description"),
-                "Human description of this definition, not of its minted tasks (those take `--body`)",
+                "Describes the definition; tasks take `--body`",
             )),
             "",
         ),
@@ -151,7 +146,7 @@ const ADD: AutoTaskOperation = AutoTaskOperation {
                 "body",
                 ParamType::String,
                 CliArgKind::flag("body"),
-                "Description of each minted task (this definition's own is `--description`)",
+                "Description of each minted task",
             ),
             "",
         ),
@@ -163,14 +158,14 @@ const ADD: AutoTaskOperation = AutoTaskOperation {
                 &["criterion"],
                 Some("ACCEPTANCE_CRITERIA"),
             ),
-            "Acceptance criterion of each minted task. Repeat for multiple",
+            "Acceptance criterion of each task (repeatable)",
         ),
         defaulted(
             cli_only(
                 "task_type",
                 ParamType::Enum(TASK_TYPE_VALUES),
                 CliArgKind::flag("type"),
-                "Task type (defaults to chore)",
+                "Task type",
             ),
             "chore",
         ),
@@ -178,7 +173,7 @@ const ADD: AutoTaskOperation = AutoTaskOperation {
             "tags",
             ParamType::StringList,
             CliArgKind::flag("tag"),
-            "Tag applied to each minted task (in addition to the provenance tag). Repeat",
+            "Tag for each minted task, beside the provenance tag (repeatable)",
         ),
         cli_only(
             "required_tools",
@@ -198,7 +193,7 @@ const ADD: AutoTaskOperation = AutoTaskOperation {
                 "priority",
                 ParamType::Enum(TASK_PRIORITY_VALUES),
                 CliArgKind::flag("priority"),
-                "Priority (defaults to medium)",
+                "Priority",
             ),
             "medium",
         ),
@@ -206,7 +201,7 @@ const ADD: AutoTaskOperation = AutoTaskOperation {
             "complexity",
             ParamType::Enum(TASK_COMPLEXITY_VALUES),
             CliArgKind::flag("complexity"),
-            "Assessed complexity copied to every minted task",
+            "Complexity copied to every minted task",
         ),
         cli_only(
             "crew",
@@ -219,7 +214,7 @@ const ADD: AutoTaskOperation = AutoTaskOperation {
                 "status",
                 ParamType::Enum(TASK_STATUS_VALUES),
                 CliArgKind::flag("status"),
-                "Status each minted task enters (defaults to backlog)",
+                "Status each minted task enters",
             ),
             "backlog",
         ),
@@ -229,7 +224,7 @@ const ADD: AutoTaskOperation = AutoTaskOperation {
                 ParamType::Enum(DEDUPE_VALUES),
                 "Dedupe policy (default: `skip_if_open`).",
                 CliArgKind::flag("dedupe"),
-                "Dedupe policy (defaults to skip-if-open)",
+                "Dedupe policy",
             ),
             "skip-if-open",
         ),
@@ -238,7 +233,7 @@ const ADD: AutoTaskOperation = AutoTaskOperation {
             ParamType::StringList,
             "Operator-granted tools for minted tasks (not in `template`).",
             GRANTED_TOOLS_FLAG,
-            "Exact canonical tool names an operator grants every minted task's implementing activity (operator only)",
+            "Tools an operator grants each minted task (operator only)",
         ),
     ]],
     at_least_one_of: &[],
@@ -283,7 +278,7 @@ const LIST: AutoTaskOperation = AutoTaskOperation {
                 value_name: None,
                 multiple: false,
             },
-            "Also list definitions seeded by a plugin that is switched off\n\nCovers a plugin switched off in this workspace or on the host; each is marked inactive with the reason",
+            "Also list definitions of switched-off plugins",
         ),
         mcp_only(
             "view",
@@ -355,7 +350,7 @@ const UPDATE: AutoTaskOperation = AutoTaskOperation {
             ParamType::String,
             "New description.",
             CliArgKind::flag("description"),
-            "New description of this definition, not of its minted tasks (those take `--body`)",
+            "New description of the definition; minted tasks use `--body`",
         ))),
         mcp_only(
             "schedule",
@@ -366,7 +361,7 @@ const UPDATE: AutoTaskOperation = AutoTaskOperation {
             "cron",
             ParamType::String,
             CliArgKind::flag("cron"),
-            "New 5-field cron expression (mutually exclusive with `--every-minutes`)",
+            "New 5-field cron expression; excludes `--every-minutes`",
         ),
         cli_only(
             "every_minutes",
@@ -402,7 +397,7 @@ const UPDATE: AutoTaskOperation = AutoTaskOperation {
             "body",
             ParamType::String,
             CliArgKind::flag("body"),
-            "New description of each minted task (this definition's own is `--description`)",
+            "New description of each minted task",
         )),
         cli_only(
             "criteria",
@@ -412,7 +407,7 @@ const UPDATE: AutoTaskOperation = AutoTaskOperation {
                 &["criterion"],
                 Some("ACCEPTANCE_CRITERIA"),
             ),
-            "Replace the acceptance criteria of each minted task. Repeat for multiple",
+            "Replace each task's criteria (repeatable)",
         ),
         cli_only(
             "task_type",
@@ -431,7 +426,7 @@ const UPDATE: AutoTaskOperation = AutoTaskOperation {
             "required_tools",
             ParamType::String,
             CliArgKind::flag("required-tools"),
-            "Replacement exact canonical tools copied to minted tasks (empty clears)",
+            "Replace the tools minted tasks require (empty clears)",
         )),
         cli_only(
             "priority",
@@ -443,7 +438,7 @@ const UPDATE: AutoTaskOperation = AutoTaskOperation {
             "complexity",
             ParamType::Enum(TASK_COMPLEXITY_VALUES),
             CliArgKind::flag("complexity"),
-            "New assessed complexity for minted tasks",
+            "Assessed complexity for minted tasks",
         ),
         cli_only(
             "crew",
@@ -496,14 +491,14 @@ const UPDATE: AutoTaskOperation = AutoTaskOperation {
             ParamType::Switch,
             "Append omitted bundled contract; no other edits.",
             CliArgKind::flag("adopt-bundled-contract"),
-            "Append the bundled contract this body omits, preserving every other field",
+            "Append the bundled contract this body omits; keep other fields",
         ),
         preserve_empty(both(
             "granted_tools",
             ParamType::StringList,
             "Replacement operator-granted tools (empty clears).",
             GRANTED_TOOLS_FLAG,
-            "Replacement tool names an operator grants every minted task (operator only; empty string clears)",
+            "Replace granted tools (operator only; empty clears)",
         )),
         // The CLI's field-scoped template edit, composed from its flags. Not
         // advertised: MCP replaces the whole `template` instead.
@@ -542,14 +537,14 @@ const TOGGLE: AutoTaskOperation = AutoTaskOperation {
             ParamType::Enum(TOGGLE_STATE_VALUES),
             "`on` enables the definition; `off` disables it (preserved, not deleted). Required.",
             CliArgKind::Positional,
-            "Whether to enable (`on`) or disable (`off`)",
+            "New state of the definition",
         )),
         both(
             "dry_run",
             ParamType::Switch,
             "With `on` for a condition definition: list the subjects enabling would baseline or fire, and whether `max_matches` refuses it, without enabling anything.",
             CliArgKind::flag("dry-run"),
-            "With `on` for a condition definition: show what enabling would do, without enabling it\n\nShows what it would baseline or fire, and whether max_matches refuses it",
+            "With `on` for a condition definition: preview the effect without enabling it",
         ),
     ]],
     at_least_one_of: &[],
@@ -588,7 +583,7 @@ const DELETE: AutoTaskOperation = AutoTaskOperation {
             ParamType::Switch,
             "Delete even while a minted task is open or a delivery action is executing. The open tasks stay as they are.",
             CliArgKind::flag("force"),
-            "Delete even while a minted task is open or a delivery action is executing. The open tasks stay as they are",
+            "Delete even with a minted task open or an action executing; open tasks stay",
         ),
     ]],
     at_least_one_of: &[],
@@ -667,28 +662,28 @@ const RECOVER: AutoTaskOperation = AutoTaskOperation {
             ParamType::Switch,
             "Adopt the definition's current settings, retaining every pending, unresolved and accepted fact.",
             CliArgKind::flag("adopt-settings"),
-            "Adopt the definition's current settings, retaining every pending, unresolved and accepted fact\n\nRefused when the repository, branch, owner, coverage class or security policy changed, or while an action is executing",
+            "Adopt the definition's current settings; keep every recorded fact",
         ),
         both(
             "reissue_action",
             ParamType::Switch,
             "Reissue the settled action that closed without accepted evidence, as a new task over its existing frozen obligations.",
             CliArgKind::flag("reissue-action"),
-            "Reissue the settled action that closed without accepted evidence, as a new task\n\nThe new task covers the existing frozen obligations. The closed task is left exactly as it settled",
+            "Reissue the settled action that closed without evidence, as a new task",
         ),
         both(
             "replay_history",
             ParamType::Switch,
             "Prove and reconcile a content-preserving branch rebase. Cannot be combined with `adopt_settings` or `reissue_action`.",
             CliArgKind::flag("replay-history"),
-            "Prove and reconcile a content-preserving branch rebase\n\nWithout `--reason` this only previews the mapping and added obligations",
+            "Reconcile a content-preserving rebase; previews without `--reason`",
         ),
         both(
             "reason",
             ParamType::String,
             "Operator explanation, retained in the recovery audit record. Required to apply.",
             CliArgKind::flag("reason"),
-            "Operator explanation, retained in the recovery audit record\n\nRequired for settings adoption, action reissue, or history-replay apply",
+            "Why, for the audit record; required to apply a recovery",
         ),
     ]],
     at_least_one_of: &[],
@@ -714,14 +709,14 @@ const RESET: AutoTaskOperation = AutoTaskOperation {
             ParamType::String,
             "Operator explanation, retained in the audit record. Required to apply.",
             CliArgKind::flag("reason"),
-            "Operator explanation, retained in the audit record\n\nRequired to apply; without it the command previews and writes nothing",
+            "Why, for the audit record; without it the command only previews",
         ),
         both(
             "force",
             ParamType::Switch,
             "Reset even while an action is executing. The admitted task or run is abandoned, not cancelled.",
             CliArgKind::flag("force"),
-            "Reset even while an action is executing. The admitted task or run is abandoned, not cancelled",
+            "Reset even while an action executes; its task or run is abandoned",
         ),
     ]],
     at_least_one_of: &[],

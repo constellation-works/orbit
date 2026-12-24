@@ -1,7 +1,7 @@
 use orbit_common::OrbitError;
 use orbit_common::governance::authorization::agent_context_declared;
 use orbit_common::security::redaction::redact_all;
-use orbit_types::identity::normalize_attribution_label;
+use orbit_types::identity::{RecordActorKind, normalize_attribution_label};
 use orbit_types::task::{
     ArtifactWriter, CANDIDATE_DISCARDED_EVENT, CREW_ASSIGNED_EVENT, CrewAssignmentState,
     CrewSource, FINAL_RECOVERY_DECIDED_EVENT, FINDING_ACCEPTANCE_EVENT,
@@ -94,7 +94,14 @@ pub(super) fn update_task_applied(
             Some(run_id) => rt.host().automated_record_actor(Some(run_id)),
             None => rt.host().local_record_actor(),
         };
-        if actor.job_run_id.is_some() {
+        if actor.job_run_id.is_some()
+            || (context.calling_run_id.is_none()
+                && context.actor_override.is_none()
+                && context.agent.is_none()
+                && context.model.is_none()
+                && !context.system_writer
+                && actor.actor_kind == RecordActorKind::Human)
+        {
             provenance.actor = Some(Box::new(actor));
         }
     }

@@ -59,6 +59,8 @@ mod rescue_candidate;
 mod root_cause;
 mod standing_drain;
 mod state_write;
+#[cfg(unix)]
+mod step_child;
 mod step_recovery;
 mod types;
 mod window_extension;
@@ -139,7 +141,7 @@ pub(crate) use reconcile::{
     list_orphaned_running_job_runs, list_stale_task_reservations,
 };
 pub(crate) use reconcile::{
-    provider_evidence_allows_orphan_finalization, reconcile_stale_job_run,
+    job_live_on_host, provider_evidence_allows_orphan_finalization, reconcile_stale_job_run,
     reconcile_stale_job_run_by_id, reconcile_stale_job_runs, reconcile_stale_job_runs_on_open,
     stale_job_run_candidates,
 };

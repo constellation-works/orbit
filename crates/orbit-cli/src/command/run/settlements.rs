@@ -31,8 +31,7 @@ use crate::parse::parse_since;
                        orbit run settlements --since 2026-10-01T00:00:00Z --no-reconcile --json"
 )]
 pub struct RunSettlementsArgs {
-    /// Only settlements recorded at or after this RFC 3339 time or relative
-    /// duration (7d, 24h)
+    /// Only settlements since this RFC 3339 time or duration ago (7d, 24h)
     #[arg(long)]
     pub since: Option<String>,
 

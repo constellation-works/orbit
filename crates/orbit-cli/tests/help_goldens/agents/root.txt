@@ -8,8 +8,7 @@ Commands:
   ci-failures  List required-check failures on candidate heads by cause
 
 Options:
-  -h, --help
-          Print help (see a summary with '-h')
+  -h, --help  Print help
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

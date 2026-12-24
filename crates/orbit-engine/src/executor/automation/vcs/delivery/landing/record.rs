@@ -18,6 +18,11 @@ use crate::executor::automation::vcs::delivery::completion_hold::{
 use crate::executor::automation::vcs::pr::answer::PullRequestStatus;
 use crate::executor::automation::vcs::pr::{PrMergeState, diagnostics};
 
+/// What a waiting stop adds once the sweep has no automatic attempt left.
+const AUTOMATIC_RETRIES_SPENT: &str = "the automatic landing attempts for this handoff are used \
+     up, so the owner waiting-gate sweep will not retry it; use Retry landing or \
+     `orbit task retry-handoff`";
+
 pub(super) fn record<H: ReviewGate + ?Sized>(
     host: &H,
     context: &LandingPass,
@@ -175,7 +180,7 @@ pub(super) fn stop_waiting_checks<H: ReviewGate + ?Sized>(
     observation: &Value,
     reason: &str,
 ) -> Result<OrbitError, OrbitError> {
-    record_refusal(
+    let stopped = record_refusal(
         host,
         context,
         observation,
@@ -183,10 +188,13 @@ pub(super) fn stop_waiting_checks<H: ReviewGate + ?Sized>(
         reason,
         Some(LandingWaitGate::RequiredChecksPending),
     )?;
-    Ok(OrbitError::DeliveryRefused {
-        cause: None,
-        refusal: DeliveryRefusal::RequirementsUnsatisfied,
-        message: format!("handoff_land: {reason}"),
+    Ok(match stopped {
+        OrbitError::Execution(message) => OrbitError::DeliveryRefused {
+            cause: None,
+            refusal: DeliveryRefusal::RequirementsUnsatisfied,
+            message,
+        },
+        other => other,
     })
 }
 
@@ -200,10 +208,15 @@ fn record_refusal<H: ReviewGate + ?Sized>(
 ) -> Result<OrbitError, OrbitError> {
     let requeue = matches!(step, HandoffLandingStep::StopForRequeue);
     let repairable = requeue || matches!(step, HandoffLandingStep::Stop { repairable: true });
+    let reason = if waiting_gate.is_some() && context.automatic_retries_spent {
+        format!("{reason}; {AUTOMATIC_RETRIES_SPENT}")
+    } else {
+        reason.to_string()
+    };
     let refusal = OwnerLandingRefusal {
         schema_version: 1,
         kind: OwnerLandingRefusalKind::OwnerLandingRefusal,
-        reason: diagnostics::reason(reason),
+        reason: diagnostics::reason(&reason),
         repairable,
         waiting_gate,
         accepted: json!({

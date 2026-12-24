@@ -75,7 +75,13 @@ test('failed rename leaves the final path absent and removes the temp file', (t)
 
 // Exercise the real postinstall entrypoint against loopback without adding a
 // production download/trust bypass. Only transport and backoff time are faked.
-async function releaseFixture(t, { failures = [], fallback = false, corrupt = '', token = '' } = {}) {
+const sha256 = (data) => crypto.createHash('sha256').update(data).digest('hex');
+const versionEntry = (version) => `${sha256(`${version}\n`)}  orbit-version.txt\n`;
+
+async function releaseFixture(t, {
+  failures = [], fallback = false, corrupt = '', token = '', installed = '',
+  listed = versionEntry(require('../package.json').version),
+} = {}) {
   const scratch = path.resolve(__dirname, '../../.orbit/tmp');
   fs.mkdirSync(scratch, { recursive: true });
   const root = fs.mkdtempSync(path.join(scratch, 'npm-download-'));
@@ -93,7 +99,11 @@ async function releaseFixture(t, { failures = [], fallback = false, corrupt = ''
   const archivePath = path.join(root, asset);
   execFileSync('tar', ['-czf', archivePath, '-C', root, 'orbit']);
   const archive = fs.readFileSync(archivePath);
-  const checksums = Buffer.from(`${crypto.createHash('sha256').update(archive).digest('hex')}  ${asset}\n`);
+  const checksums = Buffer.from(`${listed}${sha256(archive)}  ${asset}\n`);
+  if (installed) {
+    fs.mkdirSync(path.join(root, 'binaries'));
+    fs.writeFileSync(path.join(root, 'binaries/orbit'), installed);
+  }
   const { privateKey, publicKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
   fs.writeFileSync(path.join(root, 'key.pub'), publicKey.export({ type: 'spki', format: 'pem' }));
   const signature = crypto.sign('RSA-SHA256', checksums, privateKey);
@@ -207,4 +217,18 @@ for (const fallback of [false, true]) {
       assert.equal(fs.existsSync(path.join(root, 'binaries/orbit')), false);
     });
   }
+}
+
+for (const [label, listed, reason] of [
+  ['of another release', versionEntry('0.0.1'), /belongs to another release/],
+  ['that names no release', '', /does not list orbit-version\.txt/],
+  ['that names a file twice', versionEntry(require('../package.json').version).repeat(2), /lists orbit-version\.txt more than once/],
+]) {
+  test(`postinstall refuses a signed checksum list ${label}`, async (t) => {
+    const { root, requests, outcome, asset } = await releaseFixture(t, { listed, installed: 'previous binary' });
+    assert.equal(outcome.code, 1);
+    assert.match(outcome.stderr, reason);
+    assert.equal(requests.some((request) => request.url.endsWith(asset)), false, 'the archive must not be downloaded');
+    assert.equal(fs.readFileSync(path.join(root, 'binaries/orbit'), 'utf8'), 'previous binary');
+  });
 }

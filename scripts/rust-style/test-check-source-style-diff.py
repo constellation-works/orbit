@@ -1707,7 +1707,7 @@ class SourceStyleDiffGate(unittest.TestCase):
         commit(root, {"src/refused.rs": REFUSED_INLINE}, "add an inline crate path")
         result = gate(root, base)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        findings = [line for line in result.stderr.splitlines() if "style-guard:" in line]
+        findings = [line for line in result.stderr.splitlines() if ": R28: " in line]
         expected_rows = [
             index
             for index, line in enumerate(REFUSED_INLINE.splitlines(), 1)
@@ -1719,10 +1719,9 @@ class SourceStyleDiffGate(unittest.TestCase):
             reported_rows.append(int(line.split(":", 2)[1]))
             self.assertIn("use", line)
             self.assertIn("super::", line)
-            self.assertIn("this repository's style guard", line)
-            self.assertNotIn("STD-12", line)
+            self.assertIn("STD-12 R28", line)
         self.assertEqual(sorted(set(reported_rows)), expected_rows)
-        self.assertNotIn(": R", result.stderr)
+        self.assertEqual(result.stderr.count(": R"), len(findings), result.stderr)
 
     def test_inline_crate_path_exemptions_pass(self):
         root, base = make_repo(self)
@@ -1730,7 +1729,7 @@ class SourceStyleDiffGate(unittest.TestCase):
         result = gate(root, base)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("no new findings", result.stdout)
-        self.assertNotIn("style-guard", result.stderr)
+        self.assertNotIn("R28", result.stderr)
 
     def test_existing_inline_crate_path_on_an_untouched_line_is_not_reported(self):
         root, _ = make_repo(self)
@@ -1743,7 +1742,7 @@ class SourceStyleDiffGate(unittest.TestCase):
         )
         result = gate(root, base)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertNotIn("style-guard", result.stderr)
+        self.assertNotIn("R28", result.stderr)
         self.assertNotIn("crate::a::b::Item", result.stderr)
 
     def test_renamed_file_does_not_report_its_existing_inline_crate_path(self):
@@ -1754,15 +1753,47 @@ class SourceStyleDiffGate(unittest.TestCase):
         commit(root, {}, "rename the file")
         result = gate(root, base)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertNotIn("style-guard", result.stderr)
+        self.assertNotIn("R28", result.stderr)
 
     def test_untracked_inline_crate_path_is_refused(self):
         root, base = make_repo(self)
         write(root, {"src/refused.rs": REFUSED_INLINE})
         result = gate(root, base)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("src/refused.rs:2: style-guard:", result.stderr)
+        self.assertIn("src/refused.rs:2: R28:", result.stderr)
         self.assertIn("super::", result.stderr)
+
+
+    def test_only_an_inline_crate_path_is_reported_as_r28(self):
+        root, base = make_repo(self)
+        wide = "// " + "w" * 120
+        commit(
+            root,
+            {
+                # The refused path, and one whose exemption gives no two-word reason.
+                "src/refused.rs": "pub fn show() {\n    let _ = crate::a::b::Item;\n"
+                "    let _ = crate::a::b::Other; // style-guard: inline-crate-path: collide\n}\n",
+                # Two segments, and another rule's finding.
+                "src/other.rs": f"pub fn near() {{\n    let _ = crate::a::Item;\n}}\n\n{wide}\n",
+            },
+            "add a refused path beside unrelated lines",
+        )
+        result = gate(root, base)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        reported = sorted(
+            line.split(": ", 2)[:2]
+            for line in result.stderr.splitlines()
+            if line.startswith("src/")
+        )
+        self.assertEqual(
+            reported,
+            [
+                ["src/other.rs:5", "R13"],
+                ["src/refused.rs:2", "R28"],
+                ["src/refused.rs:3", "R28"],
+            ],
+            result.stderr,
+        )
 
 
 def load_diff_wrapper():
@@ -1790,12 +1821,11 @@ class InlineCratePathRules(unittest.TestCase):
         found = self.findings("pub fn show() {\n    let _ = crate::a::b::Item;\n}\n")
         self.assertEqual(len(found), 1)
         path, row, rule, message = found[0]
-        self.assertEqual((path, row, rule), ("src/case.rs", 2, "style-guard"))
+        self.assertEqual((path, row, rule), ("src/case.rs", 2, "R28"))
         self.assertIn("crate::a::b::Item", message)
         self.assertIn("use", message)
         self.assertIn("super::", message)
-        self.assertIn("this repository's style guard", message)
-        self.assertNotIn("STD-12", message)
+        self.assertIn("STD-12 R28", message)
         associated = self.findings(
             "pub fn show() {\n    let _ = crate::a::b::Deadline::from_input();\n}\n"
         )
@@ -1819,7 +1849,7 @@ class InlineCratePathRules(unittest.TestCase):
                 self.assertEqual(len(found), 1)
                 self.assertEqual(found[0][1], 2 if "json!" in source else 1)
                 self.assertIn("crate::a::b::Item", found[0][3])
-                self.assertIn("this repository's style guard", found[0][3])
+                self.assertIn("STD-12 R28", found[0][3])
 
     def test_two_segments_after_one_colon_stay_allowed(self):
         source = 'fn stamp() {\n    let _ = json!({"item":crate::a::Item});\n}\n'

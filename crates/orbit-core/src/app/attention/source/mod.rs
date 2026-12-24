@@ -42,6 +42,7 @@ pub(super) struct AttentionSourceContext<'a> {
     pub(super) now: DateTime<Utc>,
 }
 
+#[derive(Clone, Default)]
 pub(super) struct AttentionCandidates {
     pub items: Vec<AttentionItem>,
     pub degraded: Vec<AttentionDegraded>,

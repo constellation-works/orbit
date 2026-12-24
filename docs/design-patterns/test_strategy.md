@@ -1450,6 +1450,9 @@ median measured for all four parts together.
 
 ### Shard download attempts widened to four minutes (2026-12-12)
 
+The per-part retry steps and the four-minute limits below were replaced on 2026-12-23; see
+[Shard download retry drops and resumes stalls](#shard-download-retry-drops-and-resumes-stalls-2026-12-23).
+
 Run [48971492765](https://github.com/constellation-works/orbit/actions/runs/48971492765),
 job `Test shard 3/3` (150625044807), head `828e6565`. `actions/download-artifact`
 for `nextest-archive-1` (195191806 bytes) started, then each of the three attempts
@@ -1477,6 +1480,25 @@ with five minutes to observe success. The job cap allows 10 minutes of checks be
 wait and time to report expiry; queue delays or longer checks consume those margins.
 `test-pr-state-workflows.py` models the retry path and near-cap jobs, and rejects the
 former 70-minute wait for early entry.
+
+### Shard download retry drops and resumes stalls (2026-12-23)
+
+Friction F2026-12-505. In runs 50760979014 and 51190618178, `Test partition 11` failed
+before any test ran: one 207 MB part stalled in the parallel attempt and in both of its
+retries, each for the full four minutes, while other parts finished in 8 to 11 s. A
+longer limit only lengthens such a stall.
+
+The eight per-part retry steps are now one step that runs `ci-download-artifact.py` for
+each part. It drops a connection that is silent for 30 s and resumes at the byte it
+reached, so a slow part no longer needs a longer limit to pass. That lets the parallel
+attempt go back to two minutes, over twice the 50.7 s maximum of 285 measured healthy
+downloads. The current bounds are in [hosted CI](../development/hosted-ci.md).
+
+`test-ci-download-artifact.py` runs the helper against a local server that stops
+sending, sends slowly, closes early or alters bytes. `test-pr-state-workflows.py` keeps
+the workflow contract: the retry's condition, limits, permissions and directory. The
+cases that checked the chain of per-part steps went with those steps. No hosted stall
+has been observed with this helper yet.
 
 ### Thirteenth count partition (2026-11-20)
 

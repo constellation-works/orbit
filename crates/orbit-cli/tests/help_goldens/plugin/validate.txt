@@ -3,22 +3,12 @@ Check a plugin source without installing it
 Usage: orbit plugin validate [OPTIONS] <DIR>
 
 Arguments:
-  <DIR>
-          Plugin source: a directory holding `.orbit-plugin/plugin.yaml`, or that `.orbit-plugin` directory itself
+  <DIR>  Plugin source: a directory holding `.orbit-plugin/plugin.yaml`, or `.orbit-plugin` itself
 
 Options:
-      --first-party
-          Treat the source as a verified first-party checkout
-          
-          An `origin: orbit` manifest is then validated as it would be on install.
-
-      --render
-          Print the effective sandbox profile and child environment without running the backend
-          
-          Uses the registered workspace's config. Outside one, renders with host config; use `--workspace` for workspace config.
-
-  -h, --help
-          Print help (see a summary with '-h')
+      --first-party  Treat the source as a verified first-party checkout
+      --render       Print the effective sandbox profile and child environment; run nothing
+  -h, --help         Print help
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

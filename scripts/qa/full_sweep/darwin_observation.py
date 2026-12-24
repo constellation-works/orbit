@@ -1,4 +1,4 @@
-"""Process-table reader source for hosts with no /proc (macOS)."""
+"""Process observation sources shared by the supervisor program and the outer harness."""
 
 from __future__ import annotations
 
@@ -13,14 +13,16 @@ _libproc = None
 # exiting or being replaced can refuse one read and then be gone or readable.
 DARWIN_REFUSAL_ATTEMPTS = 4
 DARWIN_REFUSAL_RETRY_SECONDS = 0.025
-# Reasons a read was refused rather than finding the process gone. A caller
-# clears it before a read and treats any entry as an unknown observation.
+# (reason, errno or None) for each read that failed other than by finding the
+# process gone. A caller clears it before a read and treats any entry as an
+# unknown observation.
 DARWIN_DENIED = []
 
 def _darwin_refused(what, pid):
     code = ctypes.get_errno()
     if code != errno.ESRCH:
-        DARWIN_DENIED.append(f"{what} for process {pid} failed: {os.strerror(code) if code else 'short read'}")
+        cause = os.strerror(code) if code else "short read"
+        DARWIN_DENIED.append((f"{what} for process {pid} failed: {cause}", code))
 
 def _libproc_handle():
     global _libproc
@@ -148,16 +150,16 @@ def darwin_snapshot(with_cmdline=True):
         return None
     count = lib.proc_listpids(1, 0, None, 0)
     if count <= 0:
-        DARWIN_DENIED.append("process listing failed")
+        DARWIN_DENIED.append(("process listing failed", None))
         return None
     pids = (ctypes.c_int * (count // 4 + 64))()
     got = lib.proc_listpids(1, 0, pids, ctypes.sizeof(pids))
     if got <= 0:
-        DARWIN_DENIED.append("process listing failed")
+        DARWIN_DENIED.append(("process listing failed", None))
         return None
     if got >= ctypes.sizeof(pids):
         # A full buffer may have dropped entries.
-        DARWIN_DENIED.append("process listing truncated")
+        DARWIN_DENIED.append(("process listing truncated", None))
         return None
     found = {}
     for pid in pids[:got // 4]:
@@ -188,3 +190,290 @@ def darwin_snapshot(with_cmdline=True):
                 found[pid] = info
     return found
 """
+
+# How this harness observes and signals a process. The supervisor program and
+# process.py each run this source in their own namespace, which must provide:
+#   _DARWIN_PROC      the loaded _DARWIN_PROC_TABLE names, empty off macOS;
+#   _unreadable_read  called with the error whenever _proc_state answers "unknown".
+_PROCESS_OBSERVATION = r'''import errno, os, signal, subprocess, sys
+
+class ProcessObservationUnavailable(OSError):
+    """A process-table read failed for a reason other than the process being gone.
+
+    What that read would have shown is unknown: never an empty table, a
+    missing worker or an exited one (STD-02 R29, STD-03 R29).
+
+    ``refused`` says the system denied the read (EPERM or EACCES), as opposed
+    to a read that failed, was truncated or returned a malformed record.
+    ``cause_errno`` supplies the errno when the message does not carry one."""
+
+    def __init__(self, *args, cause_errno=None):
+        super().__init__(*args)
+        code = self.errno if cause_errno is None else cause_errno
+        self.refused = code in (errno.EPERM, errno.EACCES)
+
+
+def _process_gone_error(error):
+    """Whether a failed process read means the process no longer exists."""
+    return isinstance(error, (FileNotFoundError, ProcessLookupError)) or error.errno in (errno.ENOENT, errno.ESRCH)
+
+
+def _proc_stat(pid):
+    """Status fields from /proc, None when the process is gone.
+
+    Raises ProcessObservationUnavailable when the read is refused or the
+    record is unreadable."""
+    try:
+        data = open(f"/proc/{pid}/stat", "rb").read()
+    except OSError as error:
+        if _process_gone_error(error):
+            return None
+        raise ProcessObservationUnavailable(error.errno, f"process {pid} status is unreadable: {error}") from error
+    end = data.rfind(b")")
+    fields = data[end + 2:].split() if end >= 0 else []
+    try:
+        if len(fields) < 20:
+            raise ValueError(f"{len(fields)} fields")
+        return {"state": fields[0].decode(), "ppid": int(fields[1]), "pgrp": int(fields[2]),
+                "sid": int(fields[3]), "starttime": int(fields[19])}
+    except (ValueError, UnicodeError) as error:
+        raise ProcessObservationUnavailable(f"process {pid} status is malformed: {error}") from error
+
+
+def _is_descendant(pid, ancestor=None):
+    """Whether pid descends from ancestor (default: this process).
+
+    Walks the /proc parent chain with stat reads only. Returns False only
+    when the chain provably ends without the ancestor; None when a link in
+    the chain is unreadable for a reason other than the process being gone.
+    """
+    if ancestor is None:
+        ancestor = os.getpid()
+    if pid == ancestor:
+        return True
+    seen = set()
+    current = pid
+    for _ in range(1024):
+        if current == ancestor:
+            return True
+        if current <= 1 or current in seen:
+            return False
+        seen.add(current)
+        try:
+            stat = _proc_stat(current)
+        except ProcessObservationUnavailable:
+            return None
+        if stat is None:
+            return False
+        try:
+            parent = int(stat.get("ppid", 0))
+        except (TypeError, ValueError):
+            return None
+        if parent == current:
+            return False
+        current = parent
+    return None
+
+
+def _proc_table_native():
+    """Whether identities come from /proc or libproc, with working directories."""
+    if os.path.isdir("/proc"):
+        return True
+    return bool(_DARWIN_PROC) and _DARWIN_PROC["_libproc_handle"]() is not None
+
+
+def _proc_identity(pid):
+    """Process identity from /proc or libproc. None only when the pid is gone.
+
+    A refused or failed read raises ProcessObservationUnavailable. A working
+    directory this user cannot read is unknown only for its own processes:
+    another user's process could not be one of this sweep's workers."""
+    if not os.path.isdir("/proc"):
+        if _DARWIN_PROC and _DARWIN_PROC["_libproc_handle"]() is not None:
+            denied = _DARWIN_PROC["DARWIN_DENIED"]
+            denied.clear()
+            info = _DARWIN_PROC["darwin_identity_settled"](pid)
+            if denied:
+                reason, code = denied[0]
+                raise ProcessObservationUnavailable(
+                    f"process {pid} is unreadable: {reason}", cause_errno=code)
+            return info
+        return None
+    stat = _proc_stat(pid)
+    if stat is None:
+        return None
+    try:
+        cwd = os.readlink(f"/proc/{pid}/cwd")
+    except OSError as error:
+        if _process_gone_error(error):
+            return None
+        try:
+            owner = os.stat(f"/proc/{pid}").st_uid
+        except OSError as owner_error:
+            if _process_gone_error(owner_error):
+                return None
+            raise ProcessObservationUnavailable(
+                owner_error.errno, f"process {pid} owner is unreadable: {owner_error}") from owner_error
+        if owner == os.geteuid():
+            raise ProcessObservationUnavailable(
+                error.errno, f"process {pid} working directory is unreadable: {error}") from error
+        cwd = None
+    try:
+        raw = open(f"/proc/{pid}/cmdline", "rb").read()
+        cmdline = raw.replace(b"\0", b" ").decode(errors="replace").strip()[:240]
+    except OSError:
+        cmdline = ""
+    stat.update(pid=pid, cwd=cwd, cmdline=cmdline)
+    return stat
+
+
+def _proc_snapshot():
+    """Every visible process identity.
+
+    Raises ProcessObservationUnavailable when the table or any relevant
+    entry in it could not be read: a partial table is not a complete one.
+    A same-user entry that is provably not a descendant of this process is
+    skipped without poisoning the table; descendants and indeterminate
+    ancestry still raise so unknown stays unknown."""
+    found = {}
+    if os.path.isdir("/proc"):
+        try:
+            entries = os.listdir("/proc")
+        except OSError as error:
+            raise ProcessObservationUnavailable(error.errno, f"process table is unreadable: {error}") from error
+        for entry in entries:
+            if entry.isdigit():
+                pid = int(entry)
+                try:
+                    info = _proc_identity(pid)
+                except ProcessObservationUnavailable:
+                    # A same-user sibling that is provably not a descendant
+                    # (for example a Yama ptrace_scope=1 denial for an
+                    # unrelated runner agent) cannot be one of this sweep's
+                    # workers. Skip it without poisoning the table; a
+                    # descendant or an indeterminate ancestry still aborts
+                    # so unknown stays unknown.
+                    try:
+                        descendant = _is_descendant(pid)
+                    except OSError:
+                        descendant = None
+                    if descendant is False:
+                        continue
+                    raise
+                if info is not None:
+                    found[info["pid"]] = info
+        return found
+    if _DARWIN_PROC and _DARWIN_PROC["_libproc_handle"]() is not None:
+        denied = _DARWIN_PROC["DARWIN_DENIED"]
+        denied.clear()
+        table = _DARWIN_PROC["darwin_snapshot"]()
+        if denied or table is None:
+            reason, code = denied[0] if denied else ("libproc listing failed", None)
+            raise ProcessObservationUnavailable(
+                f"process table is unreadable: {reason}", cause_errno=code)
+        return table
+    try:
+        output = subprocess.check_output(["ps", "-axo", "pid=,ppid=,pgid=,sess="], text=True)
+    except (OSError, subprocess.CalledProcessError) as error:
+        raise ProcessObservationUnavailable(
+            f"process table is unreadable: {error}",
+            cause_errno=getattr(error, "errno", None)) from error
+    for line in output.splitlines():
+        parts = line.split()
+        if len(parts) < 4:
+            continue
+        try:
+            pid, ppid, pgrp, sid = (int(part) for part in parts[:4])
+        except ValueError:
+            continue
+        found[pid] = {"pid": pid, "ppid": ppid, "pgrp": pgrp, "sid": sid, "starttime": 0,
+                      "state": "?", "cwd": None, "cmdline": ""}
+    return found
+
+
+def _proc_state(pid, starttime):
+    """"alive" for the same running incarnation, "gone" once it has exited or
+    been replaced, and "unknown" when its identity cannot be read."""
+    try:
+        if _proc_table_native():
+            info = _proc_identity(pid)
+        else:
+            info = _proc_snapshot().get(pid)
+    except ProcessObservationUnavailable as error:
+        _unreadable_read(error)
+        return "unknown"
+    if info is None or info.get("state") == "Z" or info.get("starttime") != starttime:
+        return "gone"
+    return "alive"
+
+
+def _proc_alive(pid, starttime):
+    """True only while the same process identity is observed running."""
+    return _proc_state(pid, starttime) == "alive"
+
+
+def _cwd_under(cwd, root):
+    """Whether a process cwd, including a deleted suffix, is inside root."""
+    if not isinstance(cwd, str) or not cwd:
+        return False
+    text = cwd[:-len(" (deleted)")] if cwd.endswith(" (deleted)") else cwd
+    if not text:
+        return False
+    root_text = os.path.abspath(root)
+    candidates = [os.path.abspath(text)]
+    try:
+        candidates.append(os.path.realpath(text))
+    except OSError:
+        pass
+    try:
+        root_real = os.path.realpath(root_text)
+    except OSError:
+        root_real = root_text
+    for candidate in candidates:
+        for base in {root_text, root_real}:
+            if candidate == base or candidate.startswith(base.rstrip(os.sep) + os.sep):
+                return True
+    return False
+
+
+def _pidfd_supported():
+    return (sys.platform.startswith("linux")
+            and getattr(os, "pidfd_open", None) is not None
+            and getattr(signal, "pidfd_send_signal", None) is not None)
+
+
+def _signal_confirmed(info, sig):
+    # Signal only through a pidfd bound to the observed incarnation. A
+    # starttime check followed by kill(pid) races with PID reuse: the
+    # process can exit and be replaced between the two operations. With
+    # no identity-bound handle (non-Linux or no pidfd) fail closed: send
+    # nothing, so the worker stays recorded as not exited.
+    if not _proc_alive(info["pid"], info["starttime"]):
+        return False
+    if not _pidfd_supported():
+        return False
+    try:
+        pidfd = os.pidfd_open(info["pid"], 0)
+    except OSError:
+        return False
+    try:
+        if not _proc_alive(info["pid"], info["starttime"]):
+            return False
+        try:
+            signal.pidfd_send_signal(pidfd, sig)
+        except OSError:
+            return False
+        return True
+    finally:
+        try:
+            os.close(pidfd)
+        except OSError:
+            pass
+
+
+def _worker_record(info):
+    """The evidence row of an observed worker, not exited until proven."""
+    return {"pid": info["pid"], "pgid": info["pgrp"], "sid": info["sid"],
+            "ppid": info["ppid"], "cwd": info["cwd"], "cmdline": info["cmdline"],
+            "starttime": info["starttime"], "exited": False}
+'''

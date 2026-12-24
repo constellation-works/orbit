@@ -77,8 +77,10 @@ def verify_retained_evidence(results):
                 raise ValueError("retained evidence manifest is empty")
             for item in files:
                 path = (directory / item["path"]).resolve()
-                if not path.is_relative_to(directory) or not path.is_file():
-                    raise ValueError(f"retained evidence is missing or escapes its directory: {path}")
+                if not path.is_relative_to(directory):
+                    raise ValueError(f"retained evidence escapes its directory: {path} is outside {directory}")
+                if not path.is_file():
+                    raise ValueError(f"retained evidence is missing: {path} is not a file under {directory}")
                 if hashlib.sha256(path.read_bytes()).hexdigest() != item["sha256"]:
                     raise ValueError(f"retained evidence hash mismatch: {path}")
         except (OSError, ValueError, KeyError, TypeError) as error:
@@ -121,16 +123,10 @@ def validate_plugin_result(repo, command, evidence):
         "plugin-installs-from-candidate-assets",
         "plugin-invalid-install-is-refused",
     )
-    # The smoke prints each assertion label only after exercising it: the
+    # The smoke prints each delimited `label:` only after exercising it: the
     # valid-install label after the scratch installs are checked, and the
     # refusal label only after both validators reject an invalid candidate.
-    markers = {
-        "plugin-installs-from-candidate-assets":
-            "Claude Code and Codex scratch installs expose Orbit MCP and skill assets",
-        "plugin-invalid-install-is-refused":
-            "plugin-invalid-install-is-refused: invalid plugin candidate refused",
-    }
-    missing = [label for label in required if markers[label] not in stdout]
+    missing = [label for label in required if f"{label}:" not in stdout]
     if missing:
         raise ValueError(f"plugin-install smoke did not exercise: {', '.join(missing)}")
     return list(required)
@@ -366,17 +362,27 @@ def validate_node_test_evidence(command, evidence, required_cases=()):
         raise ValueError("node test executed zero passing cases; check the selection")
 
 
+def scenario_finding(scenario, kind, detail):
+    """One finding: the typed scenario and kind, beside the text readers see."""
+    return {"scenario": scenario, "kind": kind, "finding": f"{scenario}: {detail}"}
+
+
 def scenario_decision(inventory, results, candidate_id):
+    """Return whether the sweep passes, and a finding record for each reason it does not."""
     verify_retained_evidence(results)
     failures = []
     for scenario in inventory["scenarios"]:
         if not scenario["required"]:
             continue
         if scenario.get("kind") == "coverage-gap":
-            failures.append(f"{scenario['id']}: required coverage gap: {scenario.get('coverage_gap')}")
+            failures.append(scenario_finding(
+                scenario["id"], "coverage-gap",
+                f"required coverage gap: {scenario.get('coverage_gap')}"))
             continue
         if scenario.get("coverage_gaps"):
-            failures.append(f"{scenario['id']}: required boundary coverage gaps: {scenario['coverage_gaps']}")
+            failures.append(scenario_finding(
+                scenario["id"], "boundary-coverage-gap",
+                f"required boundary coverage gaps: {scenario['coverage_gaps']}"))
             continue
         rows = [row for row in results if row["scenario"] == scenario["id"]]
         if scenario.get("capability") == "browser":
@@ -386,18 +392,30 @@ def scenario_decision(inventory, results, candidate_id):
                                retained_evidence_error="browser execution has no retained evidence manifest")
         observed = {item for row in rows for item in row.get("assertions", [])}
         required = set(scenario["assertions"])
-        if not rows or any(row["outcome"] != "PASS" for row in rows):
-            failures.append(f"{scenario['id']}: missing, failed, or unrun evidence")
+        if not rows:
+            failures.append(scenario_finding(
+                scenario["id"], "missing-evidence", "missing evidence"))
+        elif any(row["outcome"] not in ("PASS", "NOT_RUN") for row in rows):
+            failures.append(scenario_finding(
+                scenario["id"], "failed-evidence", "failed evidence"))
+        elif any(row["outcome"] != "PASS" for row in rows):
+            failures.append(scenario_finding(scenario["id"], "unrun-evidence", "unrun evidence"))
         elif observed != required:
-            failures.append(f"{scenario['id']}: assertions missing={sorted(required-observed)} unexpected={sorted(observed-required)}")
+            failures.append(scenario_finding(
+                scenario["id"], "assertion-mismatch",
+                f"assertions missing={sorted(required-observed)} "
+                f"unexpected={sorted(observed-required)}"))
         elif any(row.get("candidate_id") != candidate_id for row in rows):
-            failures.append(f"{scenario['id']}: mixed or stale candidate evidence")
+            failures.append(scenario_finding(
+                scenario["id"], "stale-candidate", "mixed or stale candidate evidence"))
         else:
             for case in scenario.get("retired_cases") or []:
                 command = case.get("command") if isinstance(case, dict) else None
                 if command and not any(row.get("command") == command for row in rows):
-                    failures.append(
-                        f"{scenario['id']}: retired case {case.get('retired')} has no executed command")
+                    failures.append(scenario_finding(
+                        scenario["id"], "retired-case-unexecuted",
+                        f"retired case {case.get('retired')} has no executed command"))
     for surface, reason in inventory.get("required_capability_gaps", {}).items():
-        failures.append(f"{surface}: required capability gap: {reason}")
+        failures.append({"surface": surface, "kind": "capability-gap",
+                         "finding": f"{surface}: required capability gap: {reason}"})
     return not failures, failures

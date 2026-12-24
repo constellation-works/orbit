@@ -32,17 +32,13 @@ pub struct ReadinessCommand {
     /// Optional task IDs to explain. Omit to inspect a bounded backlog snapshot.
     #[arg(value_name = "TASK_ID", num_args = 0..)]
     pub task_ids: Vec<String>,
-    /// Leaf-run concurrency to evaluate. Omit for the live local drain's
-    /// ceiling, else a live pull drain's, else 5.
+    /// Leaf concurrency to evaluate (default: the live drain's ceiling, else 5)
     #[arg(long, value_name = "N")]
     pub concurrency: Option<u32>,
     /// Maximum tasks to explain, including an explicit selection (1-500).
     #[arg(long, default_value_t = DEFAULT_LIMIT, value_name = "N")]
     pub limit: usize,
     /// Evaluate as if the drain were restricted to these configured crews
-    ///
-    /// Repeatable and comma-separated. Omitted, the live drain's own crew
-    /// restriction applies (none when no drain is live or it has none).
     #[arg(long = "allow-crew", value_name = "CREW", value_delimiter = ',')]
     pub allow_crew: Vec<String>,
 }

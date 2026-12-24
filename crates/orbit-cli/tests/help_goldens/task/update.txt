@@ -3,152 +3,69 @@ Update task fields, or take the next approval step with `--approve` (proposed ->
 Usage: orbit task update [OPTIONS] <ID>
 
 Arguments:
-  <ID>
-          Task ID
+  <ID>  Task ID
 
 Options:
-      --host <HOST>
-          Host that `--workspace` names (`orbit host list` name or `machine_id`); without it a task id routes by its prefix
+      --host <HOST>              Host that `--workspace` names: a host name or `machine_id`
+      --title <TITLE>            New title
+      --description <DESCRIPTION>  New description (empty string clears)
+      --acceptance-criteria <ACCEPTANCE_CRITERIA>  Replace the acceptance criteria (repeatable)
+      --dependencies <DEPENDENCIES>  Replace the dependency task IDs (empty clears)
+      --tag <TAGS>               Replace the task tags; `os:linux|macos|windows` limits the host OS
+      --hold-reason <REASON>  Reason to keep the task out of automatic drains. Use with --hold-until
+      --hold-until <CONDITION>   Condition for releasing the hold. Use with --hold-reason
+      --release-hold             Release the hold and remove the no-drain tag
+      --granted-tools <GRANTED_TOOLS>  Replace granted tools (operator only; empty clears)
+      --requires-labels <LABEL>  Replace the labels a host must carry (empty clears)
+      --not-before <TIME>        Earliest start: RFC 3339, or local `YYYY-MM-DDTHH:MM`
+      --clear-not-before         Clear the scheduled start; the task may start at the next pass
+      --plan <PLAN>              New task plan (empty string clears)
+      --execution-summary <EXECUTION_SUMMARY>  New execution summary (empty string clears)
+      --comment <COMMENT>        Append a task comment
+      --status <STATUS>  New status; any is accepted on human-crew tasks [see "--status values"]
+      --type <TASK_TYPE>         New task type [see "--type values"]
+      --priority <PRIORITY>      New dispatch priority [values: low, medium, high, critical]
+      --complexity <COMPLEXITY>  Task complexity [see "--complexity values"]
+      --planned-by <PLANNED_BY>  Explicit planning attribution label (empty string clears)
+      --implemented-by <IMPLEMENTED_BY>  Implementation attribution label (empty clears)
+      --pr-status <PR_STATUS>    PR review status: `approve` or `request-changes` (empty clears)
+      --job-run-id <JOB_RUN_ID>  Job run ID to associate with the task (empty string clears)
+      --crew <CREW>  Named crew to use when running this task (empty string draws a fresh one)
+      --orchestrator <ORCHESTRATOR>  Crew credited with orchestration (empty clears)
+      --origin <ORIGIN>          Replace the recorded origin of the work [see "--origin values"]
+      --context <CONTEXT_FILES>  Replace the whole selector list; resend existing ones to extend it
+      --allow-missing-context    Accept context selectors for files this task will create
+      --artifact <ARTIFACTS>     Artifact to write, as `path=content` (repeatable)
+      --model <MODEL>            Explicit agent model to persist on the task artifact
+      --approve                  Take the next approval step (proposed -> backlog, review -> done)
+      --note <NOTE>  Note recorded on the status history entry (with `--status` or `--approve`)
+      --discard-candidate  Discard the last failed run's candidate; pair with `--status backlog`
+      --delivery-pr <NUMBER>     Link the task's hand-opened pull request; needs `--delivery-head`
+      --delivery-head <COMMIT>   Full commit ID of the delivered head; only its merge settles
+      --force  Apply `--status` even when the lifecycle refuses it (recorded as `forced`)
+      --allow-drop-system-tags   Let a tag replacement drop a system tag (`ci-failure:*`)
+      --repilot                  Request one new pilot after updating (operator only)
+  -h, --help                     Print help
 
-      --title <TITLE>
-          New title
+--status values:
+  proposed, backlog, someday, in-progress, review, done, blocked, archived, rejected
 
-      --description <DESCRIPTION>
-          New description (empty string clears)
+--type values:
+  feature
+  bug       An attributable defect; lineage is recorded through typed task relations
+  refactor
+  chore
 
-      --acceptance-criteria <ACCEPTANCE_CRITERIA>
-          Replacement acceptance criteria. Repeat the flag for multiple criteria
+--complexity values:
+  low
+  medium
+  hard
+  xhard   Reserved top tier for the most capable (and most expensive) crews
 
-      --dependencies <DEPENDENCIES>
-          Replacement dependency task IDs; repeat or comma-separate (empty string clears)
-
-      --tag <TAGS>
-          Replacement task tags; repeat or comma-separate. `os:linux|macos|windows` limits the host OS
-
-      --hold-reason <REASON>
-          Reason to keep the task out of automatic drains. Use with --hold-until
-
-      --hold-until <CONDITION>
-          Condition for releasing the hold. Use with --hold-reason
-
-      --release-hold
-          Release the hold and remove the no-drain tag
-
-      --granted-tools <GRANTED_TOOLS>
-          Replacement operator-granted tool names (operator only; empty string clears)
-
-      --requires-labels <LABEL>
-          Replacement labels a host must all carry to run the task (empty string clears)
-
-      --not-before <TIME>
-          Earliest dispatch start: an RFC 3339 instant (`2026-11-06T09:00:00Z`) or local `YYYY-MM-DDTHH:MM`
-
-      --clear-not-before
-          Clear the task's scheduled start, so dispatchers may start it at their next admission pass
-
-      --plan <PLAN>
-          New task plan (empty string clears)
-
-      --execution-summary <EXECUTION_SUMMARY>
-          New execution summary (empty string clears)
-
-      --comment <COMMENT>
-          Append a task comment
-
-      --status <STATUS>
-          New status (human-crew tasks accept any status, recorded as a bypass)
-          
-          [possible values: proposed, backlog, someday, in-progress, review, done, blocked, archived, rejected]
-
-      --type <TASK_TYPE>
-          New task type
-
-          Possible values:
-          - feature
-          - bug:      An attributable defect; lineage is recorded through typed task relations
-          - refactor
-          - chore
-
-      --priority <PRIORITY>
-          New dispatch priority
-          
-          [possible values: low, medium, high, critical]
-
-      --complexity <COMPLEXITY>
-          Task complexity
-
-          Possible values:
-          - low
-          - medium
-          - hard
-          - xhard:  Reserved top tier for the most capable (and most expensive) crews
-
-      --planned-by <PLANNED_BY>
-          Explicit planning attribution label (empty string clears)
-
-      --implemented-by <IMPLEMENTED_BY>
-          Explicit implementation attribution label (empty string clears)
-
-      --pr-status <PR_STATUS>
-          PR review status: `approve` or `request-changes` (empty string clears)
-
-      --job-run-id <JOB_RUN_ID>
-          Job run ID to associate with the task (empty string clears)
-
-      --crew <CREW>
-          Named crew to use when running this task (empty string draws a fresh one)
-
-      --orchestrator <ORCHESTRATOR>
-          Named crew responsible for orchestration attribution (empty string clears)
-
-      --origin <ORIGIN>
-          Replacement provenance category, not free text: operator_request, orchestrator_initiative, automation
-
-          Possible values:
-          - operator_request:        A human operator asked for the work
-          - orchestrator_initiative: An orchestrator decided the work was needed on its own
-          - automation:              Filed by automation: an auto-task, routine, sweep or other system filer
-
-      --context <CONTEXT_FILES>
-          Replace the whole context selector list; to extend, resend existing ones too (empty string clears)
-
-      --allow-missing-context
-          Accept context selectors for files this task will create
-
-      --artifact <ARTIFACTS>
-          Task artifact write in `path=content` form. Repeat for multiple artifacts
-
-      --model <MODEL>
-          Explicit agent model to persist on the task artifact
-
-      --approve
-          Take the next approval step (proposed -> backlog, review -> done); no field edits or `--status`
-
-      --note <NOTE>
-          Note recorded on the status history entry (with `--status` or `--approve`)
-
-      --discard-candidate
-          Discard the last failed run's preserved candidate; pair with `--status backlog` to requeue
-
-      --delivery-pr <NUMBER>
-          Link the pull request opened by hand as this task's delivery (operator only); needs `--delivery-head`
-          
-          The link records the task's description, acceptance criteria and run as they stand, so this update cannot also set those or attach artifacts. Change them in an update first, then link in a second one.
-
-      --delivery-head <COMMIT>
-          Full commit id of the delivered head; the task settles only from a merge of exactly this head
-
-      --force
-          Apply `--status` even when the lifecycle refuses it (human override, recorded as `forced`)
-
-      --allow-drop-system-tags
-          Allow a tag replacement that drops a system identity tag (`ci-failure:*`)
-
-      --repilot
-          Request one new pilot after updating (operator only)
-
-  -h, --help
-          Print help (see a summary with '-h')
+--origin values:
+  operator_request         A human operator asked for the work
+  orchestrator_initiative  An orchestrator decided the work was needed on its own
+  automation               Filed by automation: an auto-task, routine, sweep or other system filer
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

@@ -15,7 +15,6 @@ use crate::activity_job::cli_runner::orchestrator::environment::codex_home;
 use crate::activity_job::cli_runner::orchestrator::evidence::emit_build_waits;
 use crate::activity_job::cli_runner::orchestrator::limit::UsageWindowContext;
 use crate::activity_job::cli_runner::plugin_broker::RunPluginBroker;
-use crate::activity_job::cli_runner::spawn::SpawnError;
 use crate::activity_job::cli_runner::stdout_preview::{
     PROGRESS_MESSAGE_LIMIT_BYTES, bounded_assistant_message,
 };
@@ -28,6 +27,7 @@ use crate::activity_job::dispatcher::DispatchError;
 use crate::activity_job::dispatcher::{ResolvedCliExecutor, ResolvedSandbox};
 use crate::activity_job::workspace::WorktreeBoundaryGuard;
 use crate::context::{HostEnvironment, Recovery, ReviewGate, RunLifecycle};
+use crate::sandbox_spawn::SpawnError;
 
 /// How often a running provider's stdout is sampled for progress. Bounds the
 /// staleness of `last_activity_at` and the progress rows one invocation writes.
