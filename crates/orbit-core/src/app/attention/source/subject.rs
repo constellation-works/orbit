@@ -153,7 +153,8 @@ impl Subject<'_> {
     /// The approval step for a `review` task. `held` is the unmet-criteria
     /// hold it settles, when there is one. While a pull-request `handed_off`
     /// claim is open, `settle-merged` clears only a hold the merge can
-    /// discharge; any other hold is accepted through the claim's recovery.
+    /// discharge while completion authority is not revoked; any other hold is
+    /// accepted through the claim's recovery.
     fn approve_next(
         &self,
         summary: &str,
@@ -167,7 +168,9 @@ impl Subject<'_> {
                 );
                 recover.also.push(self.show_next());
                 recover
-            } else if let Some(held) = held.filter(|held| !held.merge_can_discharge()) {
+            } else if let Some(held) =
+                held.filter(|held| claim.authority_revoked || !held.merge_can_discharge())
+            {
                 // `settle-merged` refuses this shortfall, so the claim owns its acceptance.
                 let mut recover = self.recover_handed_off_claim_next(
                     &claim.claim_id,
@@ -617,6 +620,9 @@ fn derive_shortfall_hold(
                 state["claim_id"] = json!(claim.claim_id);
                 if claim.local_candidate {
                     state["local_candidate"] = json!(true);
+                }
+                if claim.authority_revoked {
+                    state["authority_revoked"] = json!(true);
                 }
             }
             Ok(Some(KindDerivation {

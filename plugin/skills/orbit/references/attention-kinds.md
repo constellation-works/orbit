@@ -26,7 +26,7 @@ While an open `handed_off` claim blocks approval (for `completion_hold`, `unmet_
 
 For `unmet_criteria_held` whose held criteria a merge cannot discharge (an `unmet` criterion, or a `partial` with no `owed_to` or owed to `base_ci`), `settle-merged` would be refused, so `next` names that `recover_claim` directly: its `summary` names the unmet criteria, and `orbit.task.show` is in `also`.
 
-`settle-merged` stays first when every held criterion is a `partial` owed to `required_checks`, `bubblewrap_tests` or `merged`.
+`settle-merged` stays first when completion authority is not revoked and every held criterion is a `partial` owed to `required_checks`, `bubblewrap_tests` or `merged`. A revoked `handed_off` claim observes no post-handoff evidence, so any `unmet_criteria_held` item on it names `recover_claim` directly.
 
 A readable unmet-criteria report names `detail.run_id`, the `partial_only`/`landed`/`excluded` flags, and `detail.criteria`; `next` inspects the hold and approves, or accepts a partial shortfall only when `partial_only && landed && !excluded` (excluded tasks keep inspect-and-approve).
 
