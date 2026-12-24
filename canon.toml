@@ -208,9 +208,3 @@ rule = "STD-12@12 §R27"
 decision = "docs/design/architecture-restructure/4_decisions.md"
 kind = "waiver"
 scope = "existing Rust import grouping findings in canon.baseline only"
-
-[[adopt.deviation]]
-rule = "STD-02@21 §R10"
-decision = "docs/design/state-compatibility/4_decisions.md"
-kind = "waiver"
-scope = "legacy_check CI sweep brief fallback until 2027-01-08 (ORB-34704)"
