@@ -65,7 +65,7 @@ fn disabled_external_tool_remains_inspectable_without_becoming_executable() {
     let home = temp.path().join("home");
     let work = temp.path().join("work");
     std::fs::create_dir_all(&home).unwrap();
-    git_repo::init(&work);
+    git_repo::seal_lookup_boundary(&work);
     let json = |args: &[&str]| -> Value {
         let stdout = orbit_at_home(&work, &home)
             .args(args)
@@ -168,7 +168,7 @@ fn tool_list_json_hides_inactive_tools_by_default() {
     let home = temp.path().join("home");
     let work = temp.path().join("work");
     std::fs::create_dir_all(&home).expect("create home");
-    git_repo::init(&work);
+    git_repo::seal_lookup_boundary(&work);
 
     let output = orbit_at_home(&work, &home)
         .args(["tool", "list", "--json"])
@@ -219,7 +219,7 @@ fn abandon_tool_description_scopes_effect_to_selected_experiment() {
     let home = temp.path().join("home");
     let work = temp.path().join("work");
     std::fs::create_dir_all(&home).expect("create home");
-    git_repo::init(&work);
+    git_repo::seal_lookup_boundary(&work);
 
     let json = orbit_at_home(&work, &home)
         .args(["tool", "list", "--json"])
@@ -270,7 +270,7 @@ fn retired_docs_tools_are_absent_and_unknown_to_tool_run() {
     let home = temp.path().join("home");
     let work = temp.path().join("work");
     std::fs::create_dir_all(&home).expect("create home");
-    git_repo::init(&work);
+    git_repo::seal_lookup_boundary(&work);
 
     let output = orbit_at_home(&work, &home)
         .args(["tool", "list", "--json"])
@@ -302,7 +302,7 @@ fn tool_list_json_all_includes_inactive_tools_with_status() {
     let home = temp.path().join("home");
     let work = temp.path().join("work");
     std::fs::create_dir_all(&home).expect("create home");
-    git_repo::init(&work);
+    git_repo::seal_lookup_boundary(&work);
 
     let output = orbit_at_home(&work, &home)
         .args(["tool", "list", "--json", "--all"])
@@ -370,7 +370,7 @@ fn structured_array_parameters_advertise_object_items() {
     let home = temp.path().join("home");
     let work = temp.path().join("work");
     std::fs::create_dir_all(&home).expect("create home");
-    git_repo::init(&work);
+    git_repo::seal_lookup_boundary(&work);
     let output = orbit_at_home(&work, &home)
         .args(["tool", "list", "--json"])
         .assert()
@@ -403,7 +403,7 @@ fn tool_show_displays_lock_reservation_shapes() {
     let home = temp.path().join("home");
     let work = temp.path().join("work");
     std::fs::create_dir_all(&home).expect("create home");
-    git_repo::init(&work);
+    git_repo::seal_lookup_boundary(&work);
 
     orbit_at_home(&work, &home)
         .args(["tool", "show", "orbit.task.locks.reserve"])
@@ -759,7 +759,7 @@ fn every_listed_tool_belongs_to_one_mcp_toolset() {
     let home = temp.path().join("home");
     let work = temp.path().join("work");
     std::fs::create_dir_all(&home).expect("create home");
-    git_repo::init(&work);
+    git_repo::seal_lookup_boundary(&work);
 
     let output = orbit_at_home(&work, &home)
         .args(["tool", "list", "--json", "--all"])
@@ -980,7 +980,7 @@ fn tool_list_json_bounds_builtin_description_length() {
     let home = temp.path().join("home");
     let work = temp.path().join("work");
     std::fs::create_dir_all(&home).expect("create home");
-    git_repo::init(&work);
+    git_repo::seal_lookup_boundary(&work);
 
     for args in [
         &["tool", "list", "--json"][..],
