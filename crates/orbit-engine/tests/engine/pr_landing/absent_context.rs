@@ -998,6 +998,7 @@ fn live_pr_gate_emission_contract_and_push_only_platform_workflows() {
             });
             for case in [
                 "scope_script",
+                "scope_persist_credentials",
                 "scope_output",
                 "scope_condition",
                 "scope_failure",
@@ -1033,6 +1034,9 @@ fn live_pr_gate_emission_contract_and_push_only_platform_workflows() {
                     match case {
                         "scope_script" => {
                             scope["steps"][1]["run"] = json!("scripts/ci-change-scope.sh --docs")
+                        }
+                        "scope_persist_credentials" => {
+                            scope["steps"][0]["with"]["persist-credentials"] = json!(true)
                         }
                         "scope_output" => {
                             scope["outputs"]["mode"] = json!("${{ steps.foreign.outputs.mode }}")
