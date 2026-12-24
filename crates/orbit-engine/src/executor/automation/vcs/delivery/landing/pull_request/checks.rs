@@ -244,6 +244,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
                     status.head_sha.as_deref(),
                     now,
                     deadline_ms,
+                    self.context.automatic_retries_spent,
                 ) {
                     ReadWait::Wait { delay_ms, note } => {
                         self.diagnostic["log_read_gap"] = note.clone();

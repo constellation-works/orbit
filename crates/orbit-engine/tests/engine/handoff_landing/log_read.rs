@@ -215,8 +215,18 @@ fn non_transient_required_check_reads_keep_their_failure() {
 
 #[test]
 fn exhausted_log_reads_keep_a_waiting_gate_that_clears_while_ci_is_red() {
-    for max_wait_seconds in [0, 6, 300] {
-        let (_sandbox, forge, candidate, base) = forge_fixture(false, false);
+    // `max_wait_seconds` 0 and 300 hold from `landing_log_read_wait`; 6 expires
+    // the deadline after one backoff and holds from `LandingPoll::timeout`.
+    for (max_wait_seconds, retries_spent) in [
+        (0, false),
+        (0, true),
+        (6, false),
+        (6, true),
+        (300, false),
+        (300, true),
+    ] {
+        let (_sandbox, mut forge, candidate, base) = forge_fixture(false, false);
+        forge.context.automatic_retries_spent = retries_spent;
         forge.job(&candidate, failed(1, 11, CANDIDATE_ERROR));
         forge.job(&base, passed(2, 21));
         forge.state.lock().unwrap().log_timeouts.insert(11, 100);
@@ -280,6 +290,22 @@ fn exhausted_log_reads_keep_a_waiting_gate_that_clears_while_ci_is_red() {
         };
         let gate = refusal.waiting_gate.expect("the owner sweep needs a gate");
         assert_eq!(gate, LandingWaitGate::JobLogsUnavailable);
+        let reason = &refusal.reason.value;
+        assert_eq!(
+            reason.contains("the owner will re-read the logs and resume"),
+            !retries_spent,
+            "the sweep re-reads logs only while an automatic attempt remains: {reason}"
+        );
+        assert_eq!(
+            reason.contains("automatic landing attempts for this handoff are used up"),
+            retries_spent,
+            "the spent notice follows the automatic attempts: {reason}"
+        );
+        assert!(
+            reason.contains("the candidate stays in review")
+                && (!retries_spent || reason.contains("orbit task retry-handoff")),
+            "{reason}"
+        );
         assert!(!orbit_engine::landing_wait_gate_cleared(&forge, &forge.context, gate).unwrap());
         forge.state.lock().unwrap().log_timeouts.clear();
         assert!(

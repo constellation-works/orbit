@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use crate::context::retry_wait::fixed_wait as sleep;
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, VcsEnvironment};
-use crate::executor::automation::vcs::checks::{CheckRecovery, failed_checks};
+use crate::executor::automation::vcs::checks::{CheckRecovery, failed_checks, log_hold_outcome};
 use crate::executor::automation::vcs::delivery::UnreportedChecks;
 use crate::executor::automation::vcs::delivery::base::refresh::RefreshStep;
 use crate::executor::automation::vcs::delivery::completion_hold::pull_request_changed_paths;
@@ -214,13 +214,13 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         };
         waiting.push_str(&self.unreported.timeout_note());
         if let Some(gap) = self.diagnostic["log_read_gap"]["reason"].as_str() {
+            let outcome = log_hold_outcome(self.context.automatic_retries_spent);
             return self.hold(
                 false,
                 DeliveryRefusal::ForgeObservationUnavailable,
                 &format!(
                     "pull request #{number} is waiting for failed-job logs after \
-                     {max_wait_seconds}s: {gap}; the owner will re-read the logs and \
-                     resume when evidence is available; the candidate stays in review"
+                     {max_wait_seconds}s: {gap}; {outcome}"
                 ),
             );
         }
