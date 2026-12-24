@@ -1579,7 +1579,9 @@ candidate's own script or tests. Details are in the
 A claimed leaf fulfils its own `host_sandbox_test` requirements before it
 holds. An owner before-landing settlement also attempts this replay for an
 otherwise evidence-only `incomplete`; its task is already in `review`, outside
-the in-progress fulfilment tick's selection. An incomplete report that also
+the in-progress fulfilment tick's selection. The reviewer writes a question to
+the owner on its own `escalation` line, starting with `Owner decision:`, and
+attaching a report refuses the words elsewhere. An incomplete report that also
 contains `Owner decision:` is not evidence-only: settlement does not run or
 accept it, and it blocks, but it still records each admitted Linux
 `host_sandbox_test` with a required unavailable record. A Linux owner fulfils

@@ -24,7 +24,7 @@ use super::{
 };
 use crate::review_gate_audit::Fixture;
 
-const OWNER_QUESTION: &str = "Host runs are needed at this tree before a verdict. \
+const OWNER_QUESTION: &str = "Host runs are needed at this tree before a verdict.\n\
     Owner decision: criterion 3 asks that git diff -M show the files as moves. \
     Confirm that -M20% is the intended measure, or amend the criterion.";
 
