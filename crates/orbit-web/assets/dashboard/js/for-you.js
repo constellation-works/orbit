@@ -84,8 +84,14 @@ function hasElsewhere() {
   return isMultiWorkspace() && Boolean(getWorkspace());
 }
 
+/// Reads all workspaces, one read at a time. A call that finds one running asks
+/// for another after it, as what the running one read may already be old.
 async function readElsewhere() {
-  if (!hasElsewhere() || (elsewhereIsCurrent(elsewhere) && elsewhere.busy)) return;
+  if (!hasElsewhere()) return;
+  if (elsewhereIsCurrent(elsewhere) && elsewhere.busy) {
+    elsewhere.again = true;
+    return;
+  }
   const kept = elsewhereIsCurrent(elsewhere) ? elsewhere : null;
   const entry = { host: getHostRevision(), busy: true, settledAt: 0, body: kept?.body || null, receivedAt: kept?.receivedAt || 0, failed: false };
   elsewhere = entry;
@@ -98,7 +104,9 @@ async function readElsewhere() {
     entry.failed = true;
   }
   Object.assign(entry, { busy: false, settledAt: Date.now() });
-  if (entry === elsewhere && elsewhereIsCurrent(entry)) renderForYou();
+  if (entry !== elsewhere || !elsewhereIsCurrent(entry)) return;
+  renderForYou();
+  if (entry.again) void readElsewhere();
 }
 
 const SEVERITY_ORDER = ["critical", "high", "medium", "low"];
@@ -330,8 +338,9 @@ function actionNode(item, action = itemAction(item)) {
 }
 
 /// The muted facts of an item. A host belongs to no workspace: the one its
-/// check was read through is named only behind the line.
-function factNodes(item, prefix) {
+/// check was read through is named only behind the line. `more` is how many
+/// other items a folded line stands for.
+function factNodes(item, prefix, more) {
   const facts = [];
   if (item.refs?.task_id) facts.push(el("span", { class: "mono", text: item.refs.task_id }));
   const workspace = item.kind === "host_unhealthy" ? "" : item.workspace?.name || item.workspace?.id;
@@ -342,6 +351,7 @@ function factNodes(item, prefix) {
   if (closes) {
     facts.push(el("span", { text: `closes ${relativeTime(item.expires_at)}`, title: formatDateTime(item.expires_at) }));
   }
+  if (more) facts.push(el("span", { class: "for-you-others", text: `+${more} more` }));
   if (prefix && !closes) facts.push(el("span", { class: "for-you-name for-you-prefix", text: prefix }));
   return facts;
 }
@@ -385,7 +395,7 @@ function lineNode(line, grouped = false) {
   const open = isOpenLine(line);
   const { title, prefix } = attentionSubject(lead);
   const place = lead.workspace?.name || lead.host?.name || lead.id;
-  const facts = factNodes(lead, prefix);
+  const facts = factNodes(lead, prefix, open ? 0 : others.length);
   const factsNode = facts.length ? el("span", { class: "for-you-facts" }, facts) : null;
   const compact = !grouped && !title;
   const toggle = el("button", { class: "for-you-open", type: "button", "aria-expanded": String(open) }, [
@@ -489,8 +499,11 @@ function gapsOf(read) {
   if (partly.size > NAMES_SHOWN) parts.push(`${partly.size} workspaces were read only in part`);
   else if (partly.size) parts.push(`${listed([...partly])} ${partly.size === 1 ? "was" : "were"} read only in part`);
   for (const body of read.bodies) {
-    const matching = body.counts?.matching;
-    if (body.counts?.truncated && Number.isFinite(matching)) parts.push(`${body.counts.returned} of ${matching} items were read`);
+    if (!body.counts?.truncated) continue;
+    const { matching, returned } = body.counts;
+    const counted = Number.isFinite(matching) && Number.isFinite(returned);
+    const part = counted ? `${returned} of ${matching} items were read` : "Not every item was read";
+    if (!parts.includes(part)) parts.push(part);
   }
   return parts;
 }
