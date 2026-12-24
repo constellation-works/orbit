@@ -12,6 +12,7 @@ import * as taskHistory from './task-history.js';
 import * as taskReadiness from './task-readiness.js';
 import * as taskEvidence from './task-evidence.js';
 import * as taskDecision from './task-decision.js';
+import { buildDecisionSections } from './task-decision-section.js';
 import * as taskFields from './task-fields.js';
 import * as taskComments from './task-comments.js';
 import * as taskWhyStuck from './task-why-stuck.js';
@@ -246,11 +247,6 @@ export function buildTaskDetail(task, context, drain = null) {
   const known = lastKnownClaims(task.id);
   if (known) paintDelivery(known);
 
-  const approvalDecision = taskDecision.approvalDecision(task);
-  if (approvalDecision) {
-    addField(leftCol, `Decision needed (${approvalDecision.id})`, taskDecision.buildDecisionCard(task, approvalDecision, detail, context));
-  }
-
   if (showsEditor("acceptance_criteria")) {
     const count = Array.isArray(task.acceptance_criteria) ? task.acceptance_criteria.length : 0;
     const actions = actionSlot();
@@ -330,12 +326,6 @@ export function buildTaskDetail(task, context, drain = null) {
     });
   }
 
-  const disclosedDecisions = taskDecision.disclosedDecisions(task);
-  if (disclosedDecisions.length) {
-    addField(disclosures, "Decision needed", taskDecision.buildOpenDecisions(task, detail, context), false, false, {
-      count: disclosedDecisions.length,
-    });
-  }
   // The rows an act request's press answered with, until they expire.
   const actOutcomes = taskDecision.buildActOutcomes(task, context);
   if (actOutcomes) addField(disclosures, "Act results", actOutcomes);
@@ -432,14 +422,16 @@ export function buildTaskDetail(task, context, drain = null) {
   // the tab strip.
   const [tabStrip, ...tabPanels] = sections;
   const band = el("div", { class: "detail-band" });
+  // What the operator is asked leads; the task it is about follows.
+  band.append(...buildDecisionSections(task, detail, context));
   band.appendChild(metaBlock);
   const triageBadges = taskReadiness.buildActiveTriageBadges(task);
   if (triageBadges.length) band.appendChild(el("div", { class: "task-active-triage" }, triageBadges));
-  const blockCallout = taskWhyStuck.buildTaskBlockCallout(task, context, detail);
+  const blockCallout = taskWhyStuck.buildTaskBlockCallout(task, detail);
   if (blockCallout) band.appendChild(blockCallout);
   const whyStuck = taskWhyStuck.buildWhyStuckCard(task, context);
   if (whyStuck) band.appendChild(whyStuck);
-  const pilotCallout = taskReadiness.buildPilotWarnings(task, detail, context);
+  const pilotCallout = taskReadiness.buildPilotWarnings(task);
   if (pilotCallout) band.appendChild(pilotCallout);
   const admissionCallout = taskReadiness.buildPilotAdmissionHold(task, detail, context);
   if (admissionCallout) band.appendChild(admissionCallout);

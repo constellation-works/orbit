@@ -5,7 +5,7 @@ summary: Locate, filter, rotate, and retain Orbit process and routine-sweep logs
 reader: "an operator looking for Orbit process or routine-sweep logs, or checking why logs are missing or growing"
 question: "where are Orbit's logs, how do I read and filter them, and how do they rotate?"
 tags: [operations, logs, tracing, rotation, routines]
-paths: ["crates/orbit-common/src/observability/log_rotation.rs", "crates/orbit-core/src/app/routine/sweep/tick.rs"]
+paths: ["crates/orbit-common/src/observability/log_rotation.rs", "crates/orbit-core/src/app/routine/sweep/tick/run.rs"]
 related_features: [auditability, routines]
 related_artifacts: [ORB-00423]
 last_validated: 2026-10-30

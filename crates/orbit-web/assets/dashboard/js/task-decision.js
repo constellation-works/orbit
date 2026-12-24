@@ -141,35 +141,82 @@ function decisionDetailSignature(task) {
   return parts.join("\n");
 }
 
+// What a request without a summary of its own asks, by gate.
+const GATE_QUESTION = {
+  block_triage: "What should happen to this blocked task?",
+  pilot_admission: "Should this task run although its pilot holds it?",
+  proposed_approval: "Approve this proposed task?",
+  review_approval: "Approve this reviewed work?",
+};
+
+function decisionQuestion(task, request) {
+  if (request.summary) return request.summary;
+  if (request === blockDecision(task) && task.block?.reason) return task.block.reason;
+  return GATE_QUESTION[request.gate] || "Which option should Orbit apply?";
+}
+
+// The task's open requests, the one that expires first leading.
+export function decisionsByUrgency(task) {
+  const expiry = (request) => Date.parse(request.expires_at) || Infinity;
+  return [...openDecisions(task)].sort((a, b) => expiry(a) - expiry(b) || 0);
+}
+
 // Open revision-bound requests already reflect supersession on the server.
 export function approvalDecision(task) {
   if (task.status !== "proposed" && task.status !== "review") return null;
   return openDecisions(task).find(request => request.binding?.kind === "task_revision") || null;
 }
 
-// The open block decision on a blocked task: final recovery's decision card,
-// shown by the block callout.
+// The open block decision on a blocked task: final recovery's decision card.
 export function blockDecision(task) {
   if (task.status !== "blocked") return null;
   return openDecisions(task).find((request) => request.gate === "block_triage") || null;
 }
 
 // The open decision card on a proposed task a pilot warning holds: the pilot
-// warning triage's summary and options, shown by the pilot-hold callout.
+// warning triage's summary and options.
 export function pilotHoldDecision(task) {
   if (task.status !== "proposed" || approvalDecision(task)) return null;
   return openDecisions(task).find((request) => request.gate === "proposed_approval" && request.summary) || null;
 }
 
-// The open requests no callout card shows: they list under "Decision needed".
-export function disclosedDecisions(task) {
-  const card = [blockDecision(task), pilotHoldDecision(task), approvalDecision(task)];
-  return openDecisions(task).filter((request) => !card.includes(request));
+// The person or part of Orbit that raised the request, from its full read.
+function decisionAsker(request) {
+  const asker = request?.raised_by || request?.filer || request?.actor?.label;
+  return asker ? String(asker).replaceAll("_", " ") : "";
 }
 
-// One decision as a card: the short summary, the exact human action when only
-// a person outside Orbit can resolve it, a note field, and one button per
-// option beside its consequence, the recommended option marked. A deferred
+// Who asks and until when, under everything the answer needs. An act card
+// already names its raiser beside the raiser's words.
+function decisionFacts(request, load) {
+  const read = load?.state === "loaded" ? load.request : request;
+  const asker = isActRequest(request) ? "" : decisionAsker(read);
+  return el("p", { class: "decision-facts" }, [
+    asker ? el("span", { text: `Asked by ${asker}` }) : null,
+    request.expires_at ? el("span", { text: `Expires ${formatDateTime(request.expires_at)}` }) : null,
+    el("span", { class: "mono", text: request.id }),
+  ]);
+}
+
+// Bring a task's first decision into view with its first choice, for the
+// action bar's Answer. An act request opens on Orbit's account of its call,
+// never on the control that makes it.
+export function showFirstDecision(detail) {
+  const section = detail.querySelector(".task-decision");
+  if (!section) return;
+  // The section leads the detail, so its top is the pane's own top: that keeps
+  // it clear of the sticky head, whatever height the title gives it.
+  const pane = section.closest(".task-detail-body");
+  if (pane) pane.scrollTop = 0;
+  section.querySelector(".decision-option")?.scrollIntoView({ block: "nearest" });
+  section.focus({ preventScroll: true });
+}
+
+// One decision as a card: the question, one button per option beside its
+// consequence with the recommended option first and marked, then the exact
+// human action when only a person outside Orbit can resolve it, a note field,
+// and who asks. An act card keeps its own order (`decision-act.js`): Orbit's
+// account of each call, the raiser's words, then the press. A deferred
 // summary loads its options when the card renders. Answering
 // posts to the decisions API, which applies the option in core as the human
 // writer — the same apply step as `orbit decision answer` — and the detail
@@ -183,13 +230,18 @@ export function buildDecisionCard(task, request, detail, context) {
   card.dataset.requestId = request.id;
   // An act request's question is the raiser's: it shows with the raiser's
   // words, below Orbit's account of the calls.
-  if (request.summary && !isActRequest(request)) card.appendChild(el("p", { class: "decision-summary", text: request.summary }));
-  if (request.human_action) {
-    card.appendChild(el("p", { class: "decision-human-action" }, [
-      el("strong", { text: "Do this: " }),
-      el("span", { text: request.human_action }),
-    ]));
-  }
+  const act = isActRequest(request);
+  if (!act) card.appendChild(el("p", { class: "decision-summary", text: decisionQuestion(task, request) }));
+  const humanAction = request.human_action ? el("p", { class: "decision-human-action" }, [
+    el("strong", { text: "Do this: " }),
+    el("span", { text: request.human_action }),
+  ]) : null;
+  // An act's press runs its calls at once, so what to do first stays above it.
+  if (act && humanAction) card.appendChild(humanAction);
+  const finish = (...controls) => {
+    card.append(...[...controls, act ? null : humanAction, decisionFacts(request, card.decisionDetailLoad)].filter(Boolean));
+    return card;
+  };
   const refusalKey = decisionRefusalKey(task, request.id);
   let listed = request.options;
   let actRequest = null;
@@ -202,8 +254,7 @@ export function buildDecisionCard(task, request, detail, context) {
       card.dataset.decisionRefusalHost = request.id;
       const refusal = taskShared.taskState.decisionAnswerRefusals.get(refusalKey);
       if (refusal) card.appendChild(decisionRefusalNode(refusalKey, refusal, context));
-      card.appendChild(deferred.node);
-      return card;
+      return finish(deferred.node);
     }
     listed = deferred.options;
     if (deferred.notice) card.appendChild(deferred.notice);
@@ -217,10 +268,7 @@ export function buildDecisionCard(task, request, detail, context) {
   const options = (Array.isArray(listed) ? [...listed] : [])
     .sort((a, b) => actRequest ? 0 : Number(Boolean(b.recommended)) - Number(Boolean(a.recommended)));
   if (!options.length) {
-    if (!request.human_action) {
-      card.appendChild(el("div", { class: "decision-pending", role: "status", text: "Answer options are unavailable for this request." }));
-    }
-    return card;
+    return finish(humanAction ? null : el("div", { class: "decision-pending", role: "status", text: "Answer options are unavailable for this request." }));
   }
   const mutable = taskShared.canMutateTask(task);
   const note = el("input", {
@@ -253,7 +301,7 @@ export function buildDecisionCard(task, request, detail, context) {
       list.appendChild(btn);
     }
     card.appendChild(list);
-    return card;
+    return finish();
   }
   for (const answer of options) {
     const answerId = String(answer.id);
@@ -277,8 +325,9 @@ export function buildDecisionCard(task, request, detail, context) {
     option.appendChild(el("span", { class: "decision-consequence", text: answer.consequence }));
     list.appendChild(option);
   }
-  card.appendChild(list);
-  return card;
+  // The choices come before the note that goes with them.
+  card.append(list, ...card.querySelectorAll(":scope > .decision-note"));
+  return finish();
 }
 
 // Notes belong to the mounted request, so a refresh may rebuild its card
@@ -311,7 +360,7 @@ export function retireClosedDecisionCards(container, task) {
     if (key.startsWith(prefix) && !open.has(key.slice(prefix.length))) decisionDetailLoads.delete(key);
   }
   for (const card of container.querySelectorAll(".decision-fields")) {
-    if (!open.has(card.dataset.requestId)) card.remove();
+    if (!open.has(card.dataset.requestId)) (card.closest(".task-decision") || card).remove();
   }
 }
 
@@ -388,20 +437,6 @@ export function buildAnsweredDecisions(task) {
     });
   };
   load();
-  return wrap;
-}
-
-// Open human decision requests no callout shows, one row per request.
-export function buildOpenDecisions(task, detail, context) {
-  const wrap = el("div", { class: "decision-requests" });
-  for (const request of disclosedDecisions(task)) {
-    const row = el("div", { class: "card card-dense decision-request" });
-    row.appendChild(el("div", {
-      text: `${request.gate} decision needed (${request.id}), expires ${request.expires_at}`,
-    }));
-    row.appendChild(buildDecisionCard(task, request, detail, context));
-    wrap.appendChild(row);
-  }
   return wrap;
 }
 
@@ -533,7 +568,8 @@ function decisionRefusalNode(key, message, context) {
   node.appendChild(dismiss);
   if (taskShared.taskState.decisionAnswerFocus === key) {
     taskShared.taskState.decisionAnswerFocus = null;
-    requestAnimationFrame(() => node.scrollIntoView?.({ block: "nearest" }));
+    // Centred: at the nearest edge the pane's sticky head would cover it.
+    requestAnimationFrame(() => node.scrollIntoView?.({ block: "center" }));
   }
   return node;
 }

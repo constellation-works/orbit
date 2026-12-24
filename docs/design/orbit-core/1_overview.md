@@ -431,7 +431,7 @@ edges leave or enter it from outside the chain:
   `unit::backlog_forecast`, and any reference from `app::codebase` back to the
   forecast.
 - **`routines` → forecast (downward).** The sweep clock in
-  `routines/sweep/tick.rs` calls `submit_due_backlog_forecast`. It only
+  `routines/sweep/tick/maintenance.rs` calls `submit_due_backlog_forecast`. It only
   submits one detached `backlog_forecast_pipeline` run, whose step computes
   the forecast ([Hourly forecast
   run](../../architecture/orbit-clock.md#hourly-forecast-run)). `routines` is
