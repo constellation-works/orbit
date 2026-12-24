@@ -5,8 +5,8 @@ use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
-use crate::Store;
 use crate::contract::{ExecutorCensusEntry, TaskCoordinationRow};
+use crate::{Snapshot, Store};
 
 /// v90 `idx_task_coordination_claims_by_task`. The kind is a literal so the
 /// partial index applies, and `json_extract` is spelled exactly as the
@@ -218,47 +218,7 @@ impl Store {
         workspace_id: &str,
         kind: &str,
     ) -> Result<Vec<TaskCoordinationRow>, OrbitError> {
-        self.with_read_connection(|conn| {
-            read_coordination_rows(
-                conn,
-                "SELECT kind, row_id, payload_json
-                 FROM task_coordination_rows
-                 WHERE workspace_id = ?1 AND kind = ?2
-                 ORDER BY row_id ASC",
-                params![workspace_id, kind],
-            )
-        })
-    }
-
-    /// Rows of `kind` with the optional payload of `related_kind` at the
-    /// same identity. The left join reads the whole set in one statement and
-    /// probes the related rows through the coordination primary key.
-    pub(crate) fn task_coordination_rows_with_related_payload(
-        &self,
-        workspace_id: &str,
-        kind: &str,
-        related_kind: &str,
-    ) -> Result<Vec<(TaskCoordinationRow, Option<String>)>, OrbitError> {
-        self.with_read_connection(|conn| {
-            let mut stmt = conn
-                .prepare(
-                    "SELECT r.kind, r.row_id, r.payload_json, related.payload_json
-                     FROM task_coordination_rows r
-                     LEFT JOIN task_coordination_rows related
-                       ON related.workspace_id = r.workspace_id
-                         AND related.kind = ?3 AND related.row_id = r.row_id
-                     WHERE r.workspace_id = ?1 AND r.kind = ?2
-                     ORDER BY r.row_id ASC",
-                )
-                .map_err(sqlite_store_error)?;
-            let rows = stmt
-                .query_map(params![workspace_id, kind, related_kind], |row| {
-                    Ok((decode_coordination_row(row)?, row.get(3)?))
-                })
-                .map_err(sqlite_store_error)?;
-            rows.collect::<Result<Vec<_>, _>>()
-                .map_err(sqlite_store_error)
-        })
+        self.with_read_connection(|conn| PartitionRows { conn, workspace_id }.of_kind(kind))
     }
 
     /// Coordination rows of one kind whose id starts with `prefix`, by an
@@ -297,7 +257,9 @@ impl Store {
         workspace_id: &str,
         task_id: &str,
     ) -> Result<Vec<TaskCoordinationRow>, OrbitError> {
-        self.coordination_rows_by_sql(CLAIM_ROWS_FOR_TASK_SQL, workspace_id, task_id)
+        self.with_read_connection(|conn| {
+            PartitionRows { conn, workspace_id }.claims_for_task(task_id)
+        })
     }
 
     /// Claim rows whose phase protects a footprint, in `row_id` order.
@@ -308,7 +270,7 @@ impl Store {
         workspace_id: &str,
     ) -> Result<Vec<TaskCoordinationRow>, OrbitError> {
         self.with_read_connection(|conn| {
-            read_coordination_rows(conn, CLAIM_ROWS_PROTECTING_SQL, params![workspace_id])
+            PartitionRows { conn, workspace_id }.claims_protecting_footprint()
         })
     }
 
@@ -386,17 +348,111 @@ impl Store {
         kind: &str,
         row_id: &str,
     ) -> Result<Option<TaskCoordinationRow>, OrbitError> {
-        self.with_read_connection(|conn| {
-            conn.query_row(
+        self.with_read_connection(|conn| PartitionRows { conn, workspace_id }.find(kind, row_id))
+    }
+}
+
+impl Snapshot<'_> {
+    /// The coordination rows of one partition as this snapshot holds them.
+    pub(crate) fn partition_rows<'a>(&'a self, workspace_id: &'a str) -> PartitionRows<'a> {
+        PartitionRows {
+            conn: self.connection(),
+            workspace_id,
+        }
+    }
+}
+
+/// One partition's coordination rows, read through one connection. Reads
+/// through a [`Snapshot`] all see the same commits, so rows that a claim
+/// mutation publishes together are found together.
+#[derive(Clone, Copy)]
+pub(crate) struct PartitionRows<'a> {
+    conn: &'a rusqlite::Connection,
+    workspace_id: &'a str,
+}
+
+impl PartitionRows<'_> {
+    /// Rows of `kind`, in `row_id` order.
+    pub(crate) fn of_kind(&self, kind: &str) -> Result<Vec<TaskCoordinationRow>, OrbitError> {
+        read_coordination_rows(
+            self.conn,
+            "SELECT kind, row_id, payload_json
+             FROM task_coordination_rows
+             WHERE workspace_id = ?1 AND kind = ?2
+             ORDER BY row_id ASC",
+            params![self.workspace_id, kind],
+        )
+    }
+
+    /// Rows of `kind` with the optional payload of `related_kind` at the
+    /// same identity. The left join reads the whole set in one statement and
+    /// probes the related rows through the coordination primary key.
+    pub(crate) fn of_kind_with_related(
+        &self,
+        kind: &str,
+        related_kind: &str,
+    ) -> Result<Vec<(TaskCoordinationRow, Option<String>)>, OrbitError> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT r.kind, r.row_id, r.payload_json, related.payload_json
+                 FROM task_coordination_rows r
+                 LEFT JOIN task_coordination_rows related
+                   ON related.workspace_id = r.workspace_id
+                     AND related.kind = ?3 AND related.row_id = r.row_id
+                 WHERE r.workspace_id = ?1 AND r.kind = ?2
+                 ORDER BY r.row_id ASC",
+            )
+            .map_err(sqlite_store_error)?;
+        let rows = stmt
+            .query_map(params![self.workspace_id, kind, related_kind], |row| {
+                Ok((decode_coordination_row(row)?, row.get(3)?))
+            })
+            .map_err(sqlite_store_error)?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(sqlite_store_error)
+    }
+
+    /// [`Store::execution_claim_rows_for_task`] on this connection.
+    pub(crate) fn claims_for_task(
+        &self,
+        task_id: &str,
+    ) -> Result<Vec<TaskCoordinationRow>, OrbitError> {
+        read_coordination_rows(
+            self.conn,
+            CLAIM_ROWS_FOR_TASK_SQL,
+            params![self.workspace_id, task_id],
+        )
+    }
+
+    /// [`Store::execution_claim_rows_protecting_footprint`] on this
+    /// connection.
+    pub(crate) fn claims_protecting_footprint(
+        &self,
+    ) -> Result<Vec<TaskCoordinationRow>, OrbitError> {
+        read_coordination_rows(
+            self.conn,
+            CLAIM_ROWS_PROTECTING_SQL,
+            params![self.workspace_id],
+        )
+    }
+
+    /// One row, looked up by identity.
+    pub(crate) fn find(
+        &self,
+        kind: &str,
+        row_id: &str,
+    ) -> Result<Option<TaskCoordinationRow>, OrbitError> {
+        self.conn
+            .query_row(
                 "SELECT kind, row_id, payload_json
                  FROM task_coordination_rows
                  WHERE workspace_id = ?1 AND kind = ?2 AND row_id = ?3",
-                params![workspace_id, kind, row_id],
+                params![self.workspace_id, kind, row_id],
                 decode_coordination_row,
             )
             .optional()
             .map_err(sqlite_store_error)
-        })
     }
 }
 

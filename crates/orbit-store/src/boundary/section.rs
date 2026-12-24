@@ -328,7 +328,8 @@ impl TaskCommitBoundary {
         applies.finish(self, result)
     }
 
-    /// Inspect under the shared host and partition locks without triggering recovery.
+    /// Run `op` under the shared host and partition locks without triggering recovery.
+    /// `op` takes a [`Self::pinned_snapshot`]; the caller reads it once this returns.
     /// It never waits for a database reader while it holds them
     /// ([`Self::await_reader_outside`]).
     #[track_caller]
