@@ -529,6 +529,7 @@ fn recording_post_deploy_under_handed_off_claim_enforces_fence_and_keeps_recover
             orbit_engine::TaskActivityUpdate {
                 status: Review,
                 expected_status: Review,
+                status_decision: None,
                 execution_summary: None,
                 comment: Some("post-deploy: met 1\nmeasured".into()),
                 note: None,

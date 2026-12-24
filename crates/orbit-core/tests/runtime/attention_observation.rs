@@ -12,7 +12,9 @@ use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::Run;
 use orbit_engine::activity_job::load_job_asset;
 use orbit_engine::test_support::impl_test_host;
-use orbit_engine::{DispatchError, V2AuditWriter, execute_job_with_resume};
+use orbit_engine::{
+    DispatchError, RunLifecycle, TaskAutomationUpdate, V2AuditWriter, execute_job_with_resume,
+};
 use orbit_store::contract::{
     AdmissionRunContext, ClaimInspection, ClaimRun, ExecutionClaim, ExecutionClaimPhase,
     ExecutionLocation, FrictionAddParams, JobRunStepParams, LeafObservation, LocalPullAdmission,
@@ -20,11 +22,14 @@ use orbit_store::contract::{
 };
 use orbit_tools::ToolContext;
 use orbit_types::record::FrictionStatus;
-use orbit_types::task::TaskStatus;
+use orbit_types::task::{TaskDecision, TaskHistoryEntry, TaskStatus};
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use orbit_types::workflow::PipelineState;
 use orbit_types::workflow::activity_job::{JobV2, ScriptOutputSet};
-use orbit_types::workflow::{JobRunState, JobTargetType};
+use orbit_types::workflow::{
+    COMPLETION_HELD_EVENT, CompletionHold, CompletionHoldField, JobRunState, JobTargetType,
+    UNMET_CRITERIA_HELD_EVENT, UNMET_CRITERIA_REPORTED_EVENT,
+};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -936,6 +941,134 @@ fn delivery_hold_attention_next_is_workspace_qualified_with_tool() {
             next["input"], exp,
             "{code}: next.input must carry run id and workspace"
         );
+    }
+
+    // Both completion_hold (ReviewHold::next_command) and unmet_criteria_held
+    // (Subject::approve_next) keep --approve when no handed-off claim is open,
+    // and switch to settle-merged + recover-claim in `also` while one is open.
+    for waiting_on in ["completion_hold", "unmet_criteria_held"] {
+        for with_claim in [false, true] {
+            let (_root, rt) = base_runtime();
+            let (ws, now) = (rt.base().workspace_id().unwrap(), Utc::now());
+            let tid = add_named_task(&rt, "Review hold claim next fixture", TaskStatus::Review);
+            let entries = if waiting_on == "completion_hold" {
+                vec![
+                    TaskHistoryEntry::new(now, "system", COMPLETION_HELD_EVENT).with_decision(
+                        Some(TaskDecision::CompletionHeld(CompletionHold {
+                            rule: "guarded".into(),
+                            field: CompletionHoldField::Paths,
+                            pattern: "src/**".into(),
+                            matched: "src/lib.rs".into(),
+                            matched_task_id: None,
+                            run_id: "jrun-hold".into(),
+                        })),
+                    ),
+                ]
+            } else {
+                vec![
+                    TaskHistoryEntry::new(now, "system", UNMET_CRITERIA_REPORTED_EVENT).with_note(
+                        Some(
+                            json!({
+                                "run_id": "jrun-shortfall",
+                                "criteria": [{
+                                    "criterion": 1,
+                                    "status": "partial",
+                                    "reason": "needs manual check",
+                                }],
+                            })
+                            .to_string(),
+                        ),
+                    ),
+                    TaskHistoryEntry::new(now, "system", UNMET_CRITERIA_HELD_EVENT)
+                        .with_note(Some("held for review: criterion 1 partial".into())),
+                ]
+            };
+            orbit_core::test_support::EngineHost::new(&rt)
+                .apply_task_automation_update(
+                    &tid,
+                    TaskAutomationUpdate {
+                        append_history: entries,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let claim_id = "claim-handed-off-review";
+            if with_claim {
+                seed_bound_claim(
+                    &rt,
+                    &tid,
+                    "handed-off-review",
+                    ExecutionClaimPhase::HandedOff,
+                    ATTENTION_HOST,
+                );
+            }
+
+            let case = format!("{waiting_on}/with_claim={with_claim}");
+            let r = op_kind(&rt, "review_waiting");
+            let item = one_item(&r, &case);
+            let next = &item["next"];
+            assert_eq!(item["detail"]["waiting_on"], waiting_on, "{case}: {r}");
+            if with_claim {
+                assert_eq!(item["refs"]["claim_id"], claim_id, "{case}: {r}");
+                assert_eq!(
+                    next["command"],
+                    format!("orbit --workspace '{ws}' task settle-merged {tid}"),
+                    "{case}: {r}"
+                );
+                assert!(
+                    !next["command"].as_str().unwrap().contains("--approve"),
+                    "{case}: {r}"
+                );
+                assert!(next.get("tool").is_none(), "{case}: {r}");
+                assert!(next.get("input").is_none(), "{case}: {r}");
+                let recover = &next["also"][0];
+                assert_eq!(recover["tool"], "orbit.task.recover", "{case}: {r}");
+                assert_eq!(
+                    recover["input"],
+                    json!({
+                        "action": "recover_claim",
+                        "claim_id": claim_id,
+                        "workspace": ws,
+                        "expected_phase": "handed_off",
+                        "status": "done",
+                    }),
+                    "{case}: {r}"
+                );
+                assert_eq!(
+                    recover["command"],
+                    format!(
+                        "orbit --workspace '{ws}' task recover-claim {claim_id} --phase handed_off --status done --reason '<reason>' --request '<key>'"
+                    ),
+                    "{case}: {r}"
+                );
+                assert_eq!(
+                    recover["needs"],
+                    json!(["reason", "request_key"]),
+                    "{case}: {r}"
+                );
+            } else {
+                assert_eq!(
+                    next["command"],
+                    format!("orbit --workspace '{ws}' task update {tid} --approve"),
+                    "{case}: {r}"
+                );
+                assert_eq!(next["tool"], "orbit.task.update", "{case}: {r}");
+                assert_eq!(
+                    next["input"],
+                    json!({"id": tid, "workspace": ws, "status": "done"}),
+                    "{case}: {r}"
+                );
+                assert!(
+                    next["also"].as_array().unwrap().iter().all(|alt| {
+                        !alt["command"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .contains("recover-claim")
+                    }),
+                    "{case}: {r}"
+                );
+            }
+        }
     }
 }
 

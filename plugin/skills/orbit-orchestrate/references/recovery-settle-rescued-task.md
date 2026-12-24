@@ -62,8 +62,13 @@ workspace, the run or a `security-state-review` tag requires Orbit's review,
 its certificate must cover the merged head, else the task stays open.
 
 A stale link (changed task contract, later run, shelved task) or another
-merged head refuses and asks for a new link. Orbit never merges, refreshes or
-closes a linked PR.
+merged head refuses and asks for a new link. Orbit never merges or refreshes a
+linked PR, but it can close one.
+
+A PR closes only when its head branch is `orbit/<TASK-ID>-…`, its body names the
+task, and its author is a delivery login or an accepted follower handoff's PR.
+A terminal or requeue move also needs a recorded delivery (a `github-pr`
+reference or an accepted follower handoff), which a link alone lacks.
 
 When a replacement or interrupted completion is refused for check proof, rerun
 the checks on that exact merged head where they can run, then retry
@@ -216,19 +221,15 @@ merge commit
 
 Settling to `done` also closes the task's other open delivery and preservation PRs,
 each with a `superseded by #N` comment naming the landing PR and a
-`pull_request_closed` history entry. Closure keys on the author login, not on who
-opened the PR. A PR closes when all of these hold:
-
-- the task has a recorded delivery;
-- its head branch is `orbit/<TASK-ID>-…` and its body names the task;
-- its author is a delivery login (`pr.delivery_authors`, else the login this
-  machine's forge credentials act as), or it is an accepted follower handoff's PR.
+`pull_request_closed` history entry. Closure keys on the author login
+(`pr.delivery_authors`, else this machine's forge login), not on who opened the
+PR. The tests above decide which PRs close.
 
 So a PR opened by hand under the delivery login closes too. The landing PR
-(`pull request #N` in its landing note), PRs under other logins and other tasks' PRs
-stay open. Branches are kept. Closure is best effort: if the forge fails, settlement
-stands and a warning is recorded. Check task history and closure warnings before
-closing a remaining stale PR by hand.
+(`pull request #N` in its landing note), PRs under other logins or tasks
+stay open. Branches are kept. Closure is best effort: a forge failure records a
+warning; settlement stands. Check history and warnings before closing a stale PR
+by hand.
 
 If a follower's handoff was refused before its PR was recorded, and an operator
 rebased and merged that PR, recover the stopped claim to `blocked` first, then
