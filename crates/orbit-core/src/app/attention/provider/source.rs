@@ -183,33 +183,120 @@ impl<'a> RepairAssociation<'a> {
     }
 }
 
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
-pub fn expire_ci_cache_for_test(workspace_id: &str) {
-    let mut cache = ci_cache().lock().unwrap_or_else(|p| p.into_inner());
-    if let Some(entry) = cache.get_mut(workspace_id) {
-        entry.force_expired = true;
+pub(in crate::app::attention) fn read_ci_attention(
+    context: &AttentionSourceContext<'_>,
+    session: &ToolSessionContext,
+    candidates: &mut AttentionCandidates,
+    open_tasks: &SharedOpenTasks,
+    ci_cache_only: bool,
+    provider_timeout: Duration,
+) {
+    let runtime = context.runtime;
+    let workspace = context.workspace;
+    let filter = context.filter;
+    let now = context.now;
+    if !filter.selected(AttentionKind::CiRed) {
+        return;
     }
-}
-
-fn ci_cache() -> &'static Mutex<HashMap<String, CachedRuns>> {
-    static CACHE: OnceLock<Mutex<HashMap<String, CachedRuns>>> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-pub(super) fn value_string(value: &Value) -> String {
-    match value {
-        Value::String(text) => text.clone(),
-        Value::Number(number) => number.to_string(),
-        _ => String::new(),
+    let started = Instant::now();
+    // ci_red is derived only on the home owner: a replica must not read the
+    // provider, and its local CI state is not authoritative.
+    if !runtime.stored().task().reads_visible() {
+        if !ci_cache_only && !filter.candidate_read {
+            candidates.degraded.push(workspace_degraded(
+                workspace,
+                AttentionKind::CiRed.as_str(),
+                "source_unavailable",
+                "CI results on a replica are not authoritative; read the workspace owner",
+            ));
+        }
+        candidates
+            .timings
+            .insert("ci_red".into(), started.elapsed().as_micros());
+        return;
     }
-}
-
-pub(super) fn parse_time(value: &Value) -> Option<DateTime<Utc>> {
-    value
-        .as_str()
-        .and_then(|text| DateTime::parse_from_rfc3339(text).ok())
-        .map(|time| time.with_timezone(&Utc))
+    if workspace_remote(runtime.base()).is_none() {
+        return;
+    }
+    let base_branch = runtime.base().workspace_base_branch().to_string();
+    let head_sha = base_head_sha(runtime.base(), &base_branch);
+    if head_sha.is_empty() {
+        // No fetched remote-tracking head: freshness is unknown, so no
+        // run can be shown to be on the current base head. Degrade
+        // explicitly rather than treating any reported head as current.
+        if !ci_cache_only {
+            candidates.degraded.push(workspace_degraded(
+                workspace,
+                AttentionKind::CiRed.as_str(),
+                "source_unavailable",
+                format!(
+                    "Current head of base branch '{base_branch}' is unavailable; fetch the branch and retry"
+                ),
+            ));
+        }
+        candidates
+            .timings
+            .insert("ci_red".into(), started.elapsed().as_micros());
+        return;
+    }
+    let Some(RunEvidence {
+        runs,
+        freshness,
+        history_summary,
+    }) = read_run_evidence(
+        context,
+        session,
+        candidates,
+        &base_branch,
+        &head_sha,
+        ci_cache_only,
+        provider_timeout,
+    )
+    else {
+        candidates
+            .timings
+            .insert("ci_red".into(), started.elapsed().as_micros());
+        return;
+    };
+    let (newest_by_workflow, missing_history) =
+        newest_red_candidates(&runs, &base_branch, &head_sha);
+    let history_suffix = history_summary
+        .as_ref()
+        .filter(|summary| summary.attempted > 0 || summary.incomplete())
+        .map(|summary| format!(" ({})", summary.diagnostic()))
+        .unwrap_or_default();
+    for (workflow_key, workflow) in missing_history {
+        let mut entry = workspace_degraded(
+            workspace,
+            AttentionKind::CiRed.as_str(),
+            "source_unavailable",
+            format!(
+                "CI workflow {workflow} is pending; its latest completed result may be outside the branch run listing{history_suffix}"
+            ),
+        );
+        entry.subject = Some(workflow_key);
+        candidates.degraded.push(entry);
+    }
+    let mut repairs = RepairAssociation::new(runtime.stored(), open_tasks, now);
+    for (workflow_key, run) in newest_by_workflow {
+        let conclusion = value_string(&run["conclusion"]);
+        if conclusion != "failure" && conclusion != "timed_out" {
+            continue;
+        }
+        repairs.report_unavailable(workspace, candidates);
+        candidates.items.extend(ci_red_item(
+            context,
+            &base_branch,
+            &head_sha,
+            freshness,
+            &workflow_key,
+            &run,
+            &mut repairs,
+        ));
+    }
+    candidates
+        .timings
+        .insert("ci_red".into(), started.elapsed().as_micros());
 }
 
 /// The workspace's git remote, when one is recognisable. A workspace with
@@ -245,183 +332,6 @@ fn base_head_sha(runtime: &Base, base_branch: &str) -> String {
         .and_then(|reference| reference.target())
         .map(|oid| oid.to_string())
         .unwrap_or_default()
-}
-
-/// The repair-task lookup for one query, in task listing order: the first
-/// open task wins each key, unless a later OS-stranded repair displaces a
-/// non-stranded one. Built once — one event-log read per open task —
-/// and reused for every red workflow, replacing the former per-workflow scan
-/// (R × M history reads). History reads settle a pending task commit, so the
-/// caller never builds this while one is pending; a shared-listing failure
-/// yields an empty lookup, as the former per-workflow read's failure yielded
-/// no repair.
-fn build_repair_lookup(
-    runtime: &Stored,
-    open_tasks: &SharedOpenTasks,
-    now: DateTime<Utc>,
-) -> RepairLookup {
-    use orbit_types::task::CiFailureIdentity;
-    let mut lookup = RepairLookup::default();
-    let Ok(tasks) = open_tasks.get(runtime) else {
-        return lookup;
-    };
-    for task in tasks {
-        if task.status.is_terminal() {
-            continue;
-        }
-        let Ok(history) = task::get_task_history(runtime, &task.id) else {
-            continue;
-        };
-        let Ok(Some(identity)) = CiFailureIdentity::from_history(&history) else {
-            continue;
-        };
-        let repair = RepairTask {
-            id: task.id.to_string(),
-            meta: attention_task(task),
-            stranded: stranded_repair(task, || fleet_label_hosts(runtime), now),
-        };
-        // One open task wins each key, in listing (newest-first) order —
-        // except that an OS-stranded repair displaces a non-stranded one,
-        // so a newer non-stranded repair cannot shadow the stranded alert.
-        for source in &identity.sources {
-            let displaces = match lookup.by_run.get(&source.run_id) {
-                Some(existing) => existing.stranded.is_none() && repair.stranded.is_some(),
-                None => true,
-            };
-            if displaces {
-                lookup.by_run.insert(source.run_id.clone(), repair.clone());
-            }
-        }
-        for check in &identity.checks {
-            let key = (check.branch.clone(), check.workflow.clone());
-            let displaces = match lookup.by_workflow.get(&key) {
-                Some(existing) => existing.stranded.is_none() && repair.stranded.is_some(),
-                None => true,
-            };
-            if displaces {
-                lookup.by_workflow.insert(key, repair.clone());
-            }
-        }
-    }
-    lookup
-}
-
-/// A run's timestamp from `primary`, falling back to `secondary`, else the
-/// epoch so an undated run never outranks a dated one.
-fn run_time(run: &Value, primary: &str, secondary: &str) -> DateTime<Utc> {
-    parse_time(&run[primary])
-        .or_else(|| parse_time(&run[secondary]))
-        .unwrap_or(DateTime::<Utc>::UNIX_EPOCH)
-}
-
-/// A run's per-workflow sequence number (`run_number`), defaulting to `0`
-/// when absent so unnumbered runs do not outrank numbered ones.
-fn run_number(run: &Value) -> u64 {
-    run["run_number"]
-        .as_u64()
-        .or_else(|| run["run_number"].as_str().and_then(|s| s.parse().ok()))
-        .unwrap_or(0)
-}
-
-/// The operator-facing workflow name: the display name, else the run id.
-fn workflow_label(run: &Value) -> String {
-    let workflow = value_string(&run["workflow"]);
-    if workflow.is_empty() {
-        value_string(&run["run_id"])
-    } else {
-        workflow
-    }
-}
-
-/// The run that decides each workflow's CI state on the base branch, keyed
-/// by the provider's workflow id (else the workflow name, else the run id).
-///
-/// A workflow with a completed run on the current base head is decided by
-/// its newest such run (by `updated_at`, then `run_number`). A workflow
-/// whose only runs on the current head are still pending is decided by its
-/// newest completed run on the base branch (by `created_at` push order,
-/// then `run_number`, then `updated_at`), whatever head it ran on: a base
-/// that keeps landing always has a pending run on its newest head, and a
-/// red result must not vanish behind it, while a newer green completion
-/// still clears it. A workflow with no run on the current head is not
-/// decided: an older head's result alone is not current.
-pub(super) fn newest_red_candidates(
-    runs: &[Value],
-    base_branch: &str,
-    head_sha: &str,
-) -> (BTreeMap<String, Value>, Vec<(String, String)>) {
-    // A run number belongs to its underlying workflow, and distinct workflows
-    // can share a display name, so the provider's workflow id (when it gives
-    // one) is the identity; the display name is the fallback. Each source has
-    // its own prefix, so a display name can never spell another workflow's
-    // key: a workflow named `id:7` is not workflow id 7.
-    let workflow_key = |run: &Value| {
-        let workflow_id = value_string(&run["workflow_id"]);
-        if !workflow_id.is_empty() {
-            return format!("id:{workflow_id}");
-        }
-        let workflow = value_string(&run["workflow"]);
-        if workflow.is_empty() {
-            format!("run:{}", value_string(&run["run_id"]))
-        } else {
-            format!("name:{workflow}")
-        }
-    };
-    let head_order = |run: &Value| (run_time(run, "updated_at", "created_at"), run_number(run));
-    let branch_order = |run: &Value| {
-        (
-            run_time(run, "created_at", "updated_at"),
-            run_number(run),
-            run_time(run, "updated_at", "created_at"),
-        )
-    };
-    let mut on_head: BTreeMap<String, Value> = BTreeMap::new();
-    let mut pending_on_head: BTreeMap<String, String> = BTreeMap::new();
-    let mut on_branch: BTreeMap<String, Value> = BTreeMap::new();
-    for run in runs {
-        if value_string(&run["head_branch"]) != base_branch {
-            continue;
-        }
-        let reported = value_string(&run["reported_head_sha"]);
-        let current = !reported.is_empty() && reported == head_sha;
-        let status = value_string(&run["status"]);
-        let key = workflow_key(run);
-        if status != "completed" {
-            if current && !status.is_empty() {
-                pending_on_head.insert(key, workflow_label(run));
-            }
-            continue;
-        }
-        if value_string(&run["conclusion"]).is_empty() {
-            continue;
-        }
-        if current {
-            let newer = on_head
-                .get(&key)
-                .is_none_or(|existing| head_order(run) > head_order(existing));
-            if newer {
-                on_head.insert(key.clone(), run.clone());
-            }
-        }
-        let newer = on_branch
-            .get(&key)
-            .is_none_or(|existing| branch_order(run) > branch_order(existing));
-        if newer {
-            on_branch.insert(key, run.clone());
-        }
-    }
-    let mut missing_history = Vec::new();
-    for (key, label) in pending_on_head {
-        if on_head.contains_key(&key) {
-            continue;
-        }
-        if let Some(run) = on_branch.remove(&key) {
-            on_head.insert(key, run);
-        } else if runs.len() >= CI_BRANCH_RUN_LIMIT {
-            missing_history.push((key, label));
-        }
-    }
-    (on_head, missing_history)
 }
 
 /// The runs for `base_branch` at `head_sha`, from the per-workspace cache or
@@ -572,55 +482,126 @@ fn read_run_evidence(
     }
 }
 
-/// What to do about a red run: start a drain for a stranded repair, else
-/// inspect the open repair task, else inspect the run.
-fn ci_red_next_step(
-    workspace_id: &str,
-    run_id: &str,
-    repair: Option<&RepairTask>,
-) -> AttentionNext {
-    let Some(repair) = repair else {
-        return AttentionNext {
-            summary: "Inspect the failing run".into(),
-            tool: Some("github.run.view".into()),
-            input: Some(json!({"run": run_id})),
-            command: format!("orbit tool run github.run.view --input '{{\"run\":\"{run_id}\"}}'"),
-            needs: Vec::new(),
-            also: Vec::new(),
-        };
-    };
-    let task_id = &repair.id;
-    let show = AttentionNext {
-        summary: "Inspect the CI repair task".into(),
-        tool: Some("orbit.task.show".into()),
-        input: Some(json!({"id": task_id, "workspace": workspace_id})),
-        command: format!(
-            "orbit --workspace '{}' task show {}",
-            workspace_id.replace('\'', "'\\''"),
-            task_id
-        ),
-        needs: Vec::new(),
-        also: Vec::new(),
-    };
-    match &repair.stranded {
-        Some(stranded) => AttentionNext {
-            summary: format!(
-                "Start a drain on a {} host to run the stranded repair task {task_id}, or escalate it",
-                stranded.required_os_label()
-            ),
-            tool: Some("orbit.workflow".into()),
-            input: Some(json!({
-                "action": "auto",
-                "mode": "start",
-                "for_seconds": 86_400,
-                "workspace": workspace_id,
-            })),
-            command: "orbit run auto --for 24h".into(),
-            needs: Vec::new(),
-            also: vec![show],
-        },
-        None => show,
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn expire_ci_cache_for_test(workspace_id: &str) {
+    let mut cache = ci_cache().lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(entry) = cache.get_mut(workspace_id) {
+        entry.force_expired = true;
     }
+}
+
+fn ci_cache() -> &'static Mutex<HashMap<String, CachedRuns>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, CachedRuns>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// The run that decides each workflow's CI state on the base branch, keyed
+/// by the provider's workflow id (else the workflow name, else the run id).
+///
+/// A workflow with a completed run on the current base head is decided by
+/// its newest such run (by `updated_at`, then `run_number`). A workflow
+/// whose only runs on the current head are still pending is decided by its
+/// newest completed run on the base branch (by `created_at` push order,
+/// then `run_number`, then `updated_at`), whatever head it ran on: a base
+/// that keeps landing always has a pending run on its newest head, and a
+/// red result must not vanish behind it, while a newer green completion
+/// still clears it. A workflow with no run on the current head is not
+/// decided: an older head's result alone is not current.
+pub(super) fn newest_red_candidates(
+    runs: &[Value],
+    base_branch: &str,
+    head_sha: &str,
+) -> (BTreeMap<String, Value>, Vec<(String, String)>) {
+    // A run number belongs to its underlying workflow, and distinct workflows
+    // can share a display name, so the provider's workflow id (when it gives
+    // one) is the identity; the display name is the fallback. Each source has
+    // its own prefix, so a display name can never spell another workflow's
+    // key: a workflow named `id:7` is not workflow id 7.
+    let workflow_key = |run: &Value| {
+        let workflow_id = value_string(&run["workflow_id"]);
+        if !workflow_id.is_empty() {
+            return format!("id:{workflow_id}");
+        }
+        let workflow = value_string(&run["workflow"]);
+        if workflow.is_empty() {
+            format!("run:{}", value_string(&run["run_id"]))
+        } else {
+            format!("name:{workflow}")
+        }
+    };
+    let head_order = |run: &Value| (run_time(run, "updated_at", "created_at"), run_number(run));
+    let branch_order = |run: &Value| {
+        (
+            run_time(run, "created_at", "updated_at"),
+            run_number(run),
+            run_time(run, "updated_at", "created_at"),
+        )
+    };
+    let mut on_head: BTreeMap<String, Value> = BTreeMap::new();
+    let mut pending_on_head: BTreeMap<String, String> = BTreeMap::new();
+    let mut on_branch: BTreeMap<String, Value> = BTreeMap::new();
+    for run in runs {
+        if value_string(&run["head_branch"]) != base_branch {
+            continue;
+        }
+        let reported = value_string(&run["reported_head_sha"]);
+        let current = !reported.is_empty() && reported == head_sha;
+        let status = value_string(&run["status"]);
+        let key = workflow_key(run);
+        if status != "completed" {
+            if current && !status.is_empty() {
+                pending_on_head.insert(key, workflow_label(run));
+            }
+            continue;
+        }
+        if value_string(&run["conclusion"]).is_empty() {
+            continue;
+        }
+        if current {
+            let newer = on_head
+                .get(&key)
+                .is_none_or(|existing| head_order(run) > head_order(existing));
+            if newer {
+                on_head.insert(key.clone(), run.clone());
+            }
+        }
+        let newer = on_branch
+            .get(&key)
+            .is_none_or(|existing| branch_order(run) > branch_order(existing));
+        if newer {
+            on_branch.insert(key, run.clone());
+        }
+    }
+    let mut missing_history = Vec::new();
+    for (key, label) in pending_on_head {
+        if on_head.contains_key(&key) {
+            continue;
+        }
+        if let Some(run) = on_branch.remove(&key) {
+            on_head.insert(key, run);
+        } else if runs.len() >= CI_BRANCH_RUN_LIMIT {
+            missing_history.push((key, label));
+        }
+    }
+    (on_head, missing_history)
+}
+
+/// A run's timestamp from `primary`, falling back to `secondary`, else the
+/// epoch so an undated run never outranks a dated one.
+fn run_time(run: &Value, primary: &str, secondary: &str) -> DateTime<Utc> {
+    parse_time(&run[primary])
+        .or_else(|| parse_time(&run[secondary]))
+        .unwrap_or(DateTime::<Utc>::UNIX_EPOCH)
+}
+
+/// A run's per-workflow sequence number (`run_number`), defaulting to `0`
+/// when absent so unnumbered runs do not outrank numbered ones.
+fn run_number(run: &Value) -> u64 {
+    run["run_number"]
+        .as_u64()
+        .or_else(|| run["run_number"].as_str().and_then(|s| s.parse().ok()))
+        .unwrap_or(0)
 }
 
 /// The `ci_red` item for one red run, or `None` when the run has no usable
@@ -719,118 +700,137 @@ fn ci_red_item(
     Some(item)
 }
 
-pub(in crate::app::attention) fn read_ci_attention(
-    context: &AttentionSourceContext<'_>,
-    session: &ToolSessionContext,
-    candidates: &mut AttentionCandidates,
-    open_tasks: &SharedOpenTasks,
-    ci_cache_only: bool,
-    provider_timeout: Duration,
-) {
-    let runtime = context.runtime;
-    let workspace = context.workspace;
-    let filter = context.filter;
-    let now = context.now;
-    if !filter.selected(AttentionKind::CiRed) {
-        return;
-    }
-    let started = Instant::now();
-    // ci_red is derived only on the home owner: a replica must not read the
-    // provider, and its local CI state is not authoritative.
-    if !runtime.stored().task().reads_visible() {
-        if !ci_cache_only && !filter.candidate_read {
-            candidates.degraded.push(workspace_degraded(
-                workspace,
-                AttentionKind::CiRed.as_str(),
-                "source_unavailable",
-                "CI results on a replica are not authoritative; read the workspace owner",
-            ));
-        }
-        candidates
-            .timings
-            .insert("ci_red".into(), started.elapsed().as_micros());
-        return;
-    }
-    if workspace_remote(runtime.base()).is_none() {
-        return;
-    }
-    let base_branch = runtime.base().workspace_base_branch().to_string();
-    let head_sha = base_head_sha(runtime.base(), &base_branch);
-    if head_sha.is_empty() {
-        // No fetched remote-tracking head: freshness is unknown, so no
-        // run can be shown to be on the current base head. Degrade
-        // explicitly rather than treating any reported head as current.
-        if !ci_cache_only {
-            candidates.degraded.push(workspace_degraded(
-                workspace,
-                AttentionKind::CiRed.as_str(),
-                "source_unavailable",
-                format!(
-                    "Current head of base branch '{base_branch}' is unavailable; fetch the branch and retry"
-                ),
-            ));
-        }
-        candidates
-            .timings
-            .insert("ci_red".into(), started.elapsed().as_micros());
-        return;
-    }
-    let Some(RunEvidence {
-        runs,
-        freshness,
-        history_summary,
-    }) = read_run_evidence(
-        context,
-        session,
-        candidates,
-        &base_branch,
-        &head_sha,
-        ci_cache_only,
-        provider_timeout,
-    )
-    else {
-        candidates
-            .timings
-            .insert("ci_red".into(), started.elapsed().as_micros());
-        return;
+/// What to do about a red run: start a drain for a stranded repair, else
+/// inspect the open repair task, else inspect the run.
+fn ci_red_next_step(
+    workspace_id: &str,
+    run_id: &str,
+    repair: Option<&RepairTask>,
+) -> AttentionNext {
+    let Some(repair) = repair else {
+        return AttentionNext {
+            summary: "Inspect the failing run".into(),
+            tool: Some("github.run.view".into()),
+            input: Some(json!({"run": run_id})),
+            command: format!("orbit tool run github.run.view --input '{{\"run\":\"{run_id}\"}}'"),
+            needs: Vec::new(),
+            also: Vec::new(),
+        };
     };
-    let (newest_by_workflow, missing_history) =
-        newest_red_candidates(&runs, &base_branch, &head_sha);
-    let history_suffix = history_summary
-        .as_ref()
-        .filter(|summary| summary.attempted > 0 || summary.incomplete())
-        .map(|summary| format!(" ({})", summary.diagnostic()))
-        .unwrap_or_default();
-    for (workflow_key, workflow) in missing_history {
-        let mut entry = workspace_degraded(
-            workspace,
-            AttentionKind::CiRed.as_str(),
-            "source_unavailable",
-            format!(
-                "CI workflow {workflow} is pending; its latest completed result may be outside the branch run listing{history_suffix}"
+    let task_id = &repair.id;
+    let show = AttentionNext {
+        summary: "Inspect the CI repair task".into(),
+        tool: Some("orbit.task.show".into()),
+        input: Some(json!({"id": task_id, "workspace": workspace_id})),
+        command: format!(
+            "orbit --workspace '{}' task show {}",
+            workspace_id.replace('\'', "'\\''"),
+            task_id
+        ),
+        needs: Vec::new(),
+        also: Vec::new(),
+    };
+    match &repair.stranded {
+        Some(stranded) => AttentionNext {
+            summary: format!(
+                "Start a drain on a {} host to run the stranded repair task {task_id}, or escalate it",
+                stranded.required_os_label()
             ),
-        );
-        entry.subject = Some(workflow_key);
-        candidates.degraded.push(entry);
+            tool: Some("orbit.workflow".into()),
+            input: Some(json!({
+                "action": "auto",
+                "mode": "start",
+                "for_seconds": 86_400,
+                "workspace": workspace_id,
+            })),
+            command: "orbit run auto --for 24h".into(),
+            needs: Vec::new(),
+            also: vec![show],
+        },
+        None => show,
     }
-    let mut repairs = RepairAssociation::new(runtime.stored(), open_tasks, now);
-    for (workflow_key, run) in newest_by_workflow {
-        let conclusion = value_string(&run["conclusion"]);
-        if conclusion != "failure" && conclusion != "timed_out" {
+}
+
+/// The operator-facing workflow name: the display name, else the run id.
+fn workflow_label(run: &Value) -> String {
+    let workflow = value_string(&run["workflow"]);
+    if workflow.is_empty() {
+        value_string(&run["run_id"])
+    } else {
+        workflow
+    }
+}
+
+pub(super) fn value_string(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        Value::Number(number) => number.to_string(),
+        _ => String::new(),
+    }
+}
+
+pub(super) fn parse_time(value: &Value) -> Option<DateTime<Utc>> {
+    value
+        .as_str()
+        .and_then(|text| DateTime::parse_from_rfc3339(text).ok())
+        .map(|time| time.with_timezone(&Utc))
+}
+
+/// The repair-task lookup for one query, in task listing order: the first
+/// open task wins each key, unless a later OS-stranded repair displaces a
+/// non-stranded one. Built once — one event-log read per open task —
+/// and reused for every red workflow, replacing the former per-workflow scan
+/// (R × M history reads). History reads settle a pending task commit, so the
+/// caller never builds this while one is pending; a shared-listing failure
+/// yields an empty lookup, as the former per-workflow read's failure yielded
+/// no repair.
+fn build_repair_lookup(
+    runtime: &Stored,
+    open_tasks: &SharedOpenTasks,
+    now: DateTime<Utc>,
+) -> RepairLookup {
+    use orbit_types::task::CiFailureIdentity;
+    let mut lookup = RepairLookup::default();
+    let Ok(tasks) = open_tasks.get(runtime) else {
+        return lookup;
+    };
+    for task in tasks {
+        if task.status.is_terminal() {
             continue;
         }
-        repairs.report_unavailable(workspace, candidates);
-        candidates.items.extend(ci_red_item(
-            context,
-            &base_branch,
-            &head_sha,
-            freshness,
-            &workflow_key,
-            &run,
-            &mut repairs,
-        ));
+        let Ok(history) = task::get_task_history(runtime, &task.id) else {
+            continue;
+        };
+        let Ok(Some(identity)) = CiFailureIdentity::from_history(&history) else {
+            continue;
+        };
+        let repair = RepairTask {
+            id: task.id.to_string(),
+            meta: attention_task(task),
+            stranded: stranded_repair(task, || fleet_label_hosts(runtime), now),
+        };
+        // One open task wins each key, in listing (newest-first) order —
+        // except that an OS-stranded repair displaces a non-stranded one,
+        // so a newer non-stranded repair cannot shadow the stranded alert.
+        for source in &identity.sources {
+            let displaces = match lookup.by_run.get(&source.run_id) {
+                Some(existing) => existing.stranded.is_none() && repair.stranded.is_some(),
+                None => true,
+            };
+            if displaces {
+                lookup.by_run.insert(source.run_id.clone(), repair.clone());
+            }
+        }
+        for check in &identity.checks {
+            let key = (check.branch.clone(), check.workflow.clone());
+            let displaces = match lookup.by_workflow.get(&key) {
+                Some(existing) => existing.stranded.is_none() && repair.stranded.is_some(),
+                None => true,
+            };
+            if displaces {
+                lookup.by_workflow.insert(key, repair.clone());
+            }
+        }
     }
-    candidates
-        .timings
-        .insert("ci_red".into(), started.elapsed().as_micros());
+    lookup
 }
