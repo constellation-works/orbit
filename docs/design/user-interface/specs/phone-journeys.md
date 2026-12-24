@@ -60,15 +60,17 @@ Wider screens reach the same view from the rail and keep Tasks as the start page
 The view needs a fact that Orbit does not state today. Every attention item gets a typed
 `awaits`:
 
-| Value | Meaning | Items |
+| Value | Meaning | Items, for example |
 | --- | --- | --- |
-| `operator` | Only the operator can settle it | Open decisions and act requests; a review that waits for approval, a completion hold or a review budget; a pilot hold for operator work on a host; a provider or host that needs a sign-in |
-| `agent` | An agent or Orbit settles it | Failed and stuck runs, red CI, frictions, pilot warnings, parked locks, refused settlements |
-| `held` | Someone holds it on purpose | Task holds and held-ready tasks |
+| `operator` | The settling act needs operator authority, a decision for the operator is open, or a person must act outside Orbit | Open decisions and act requests; blocks; a review that waits for approval, a completion hold or a review budget; a held delivery that only a new delivery settles; a pilot hold for operator work on a host; a host that needs a sign-in or does not answer |
+| `agent` | An agent or Orbit settles it | Failed and stuck runs, red CI, frictions, pilot warnings, parked locks, pilot holds a re-pilot settles |
+| `held` | Someone holds it on purpose | Held-ready tasks, a paused drain, held pilot warnings, maintenance notices |
 
 It is derived from the item's kind and typed detail in one exhaustive match, never from the
-words of a reason. A new kind does not compile without a value. A block whose cause Orbit
-cannot classify is `operator`: an item too many is seen, one too few is missed.
+words of a reason. A new kind does not compile without a value. What Orbit cannot classify is
+`operator`: an item too many is seen, one too few is missed. The value of every kind, and the
+rule it follows, is in
+[attention-item](../../operator-attention/specs/attention-item.md#who-an-item-waits-for).
 
 ## Rules for every slice
 

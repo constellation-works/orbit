@@ -116,6 +116,7 @@ fn host_item(
     let mut item = AttentionItem {
         id: cursor::attention_item_id(kind, &host.machine_id, "", &json!(cause)),
         kind,
+        awaits: Default::default(),
         severity,
         workspace: AttentionWorkspace::none(),
         host: host.clone(),

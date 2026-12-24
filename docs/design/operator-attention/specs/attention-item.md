@@ -233,6 +233,7 @@ description. `required` fields are always present; others are omitted, not `null
 | `id` | string, required | Stable identity: `att_<kind>_<16 hex>`, a hash of `kind`, `host.machine_id`, `workspace.id` and the subject ids. The same condition keeps the same `id` across calls and across material changes. |
 | `kind` | enum, required | One of the kinds above. |
 | `severity` | enum, required | `critical`, `high`, `medium` or `low`; derivation below. |
+| `awaits` | enum | Who the item waits for: `operator`, `agent` or `held` ([below](#who-an-item-waits-for)). A host that predates the field omits it, and readers take that as `operator`. |
 | `workspace` | object, required | `{id, name}`; `selector` is added in federated results. Items with no workspace (an unreachable host) use `null` for both and carry `host`. |
 | `host` | object, required | `{machine_id, name}` of the host whose state the item describes. |
 | `refs` | object | Subject ids that apply: `task_id`, `run_id`, `claim_id`, `decision_id`, `friction_id`, `pr_number`, `notice_id`, `seat`, `routine`. An unfilled-seat `resident_stalled` item carries `seat` and no `task_id`. |
@@ -310,6 +311,44 @@ alone do not change a fingerprint.
 
 `next` is a suggestion with the right shape, never an action the tool takes. Choosing among
 `also` answers, supplying `needs`, and running the call are the operator's.
+
+## Who an item waits for
+
+An item waits for the **operator** when the act that settles it needs operator authority, when a
+decision for the operator is open on it, or when a person must act outside Orbit (a sign-in, a
+host no one serves). It is **held** when someone holds it on purpose. Otherwise an **agent**, or
+Orbit itself, settles it. What Orbit cannot classify is `operator`: an item too many is seen,
+one too few is missed. Every new kind takes its value from this rule.
+
+One exhaustive match over `kind` and typed `detail` (`app/attention/awaited_party.rs` in `orbit-core`)
+derives the value, never the words of a reason; a new kind does not compile without one. An item
+with `detail.decision_awaits_operator` is `operator` whatever its kind. Otherwise:
+
+| Kind | `operator` | `agent` | `held` |
+|---|---|---|---|
+| `decision_open`, `act_open`, `act_failed`, `blocked`, `drain_breaker_open`, `delivery_stale_base` | always | | |
+| `run_failed`, `run_stuck`, `parked_lock`, `friction_untriaged`, `provider_limit_wait`, `final_recovery_wait`, `routine_tripped` | | always | |
+| `held_ready`, `drain_paused` | | | always |
+| `pilot_warning` | | `detail.held` false | `detail.held` true |
+| `pilot_hold` | `stable_tier_breaking`, `operator_validation`, `host_operational`, `native_os` | `pilot_duplicate`, `pilot_already_landed`, `pilot_assessment_stale`, `pilot_footprint_unresolved` | |
+| `review_waiting` | `approval`, `completion_hold`, `review_budget`, `unmet_criteria_held`; a `delivery_hold` that only a new or resumed delivery settles | a `delivery_hold` that a repair or a later pass settles (below) | |
+| `review_delivery_stalled` | landing stopped with a green base (the retry is an operator act) | otherwise | |
+| `merge_settlement_refused` | `unmet_criteria_held`, `unverified_merged_head` (approving and reconciling are operator acts) | `settlement_refused` | |
+| `claim_stale` | no live run | `detail.run_alive` | |
+| `ci_red` | its repair waits for an OS no serving host has | otherwise | |
+| `host_unhealthy` | a sign-in check (`detail.sign_in_needed`), an error, or an unreachable or skewed host | doctor warnings only | |
+| `notice_open` | `warn` | `incident`, `info` | `maintenance` |
+| `resident_stalled` | an unfilled seat or a disabled cycle routine | otherwise | |
+
+A held delivery (`review_waiting` with `detail.waiting_on: "delivery_hold"`) is `agent` for
+`delivery_repair_dispatched`, `delivery_landing_conflict`, `delivery_base_checks_pending`,
+`delivery_base_chase_exhausted`, `delivery_check_evidence_inconclusive`,
+`delivery_runner_or_network`, `delivery_origin_unavailable`,
+`delivery_dependency_not_delivered`, `delivery_check_runs_absent` and
+`delivery_landing_repair_requeue`. Every other code, and one Orbit cannot read, is `operator`.
+
+`awaits` is not part of the fingerprint: adding it, or a host learning to say it, marks no item as
+changed.
 
 ## Severity
 

@@ -58,6 +58,7 @@ impl Subject<'_> {
         AttentionItem {
             id: cursor::attention_item_id(kind, &self.host.machine_id, &self.workspace.id, subject),
             kind,
+            awaits: Default::default(),
             severity: AttentionSeverity::Medium,
             workspace: self.workspace.clone(),
             host: self.host.clone(),

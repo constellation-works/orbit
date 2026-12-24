@@ -135,7 +135,9 @@ The hop is a `tools/call` of `orbit.attention` with these arguments:
 ```
 
 The caller's item filters are included: `kind`, `exclude_kind`, `severity`, `status`, `tag`,
-`task`, `crew`, `orchestrator` and `older_than`. `since` and `limit` are omitted. When the
+`task`, `crew`, `orchestrator` and `older_than`. `since` and `limit` are omitted, and so is
+`awaits`: the aggregator applies it to the merged items, so no destination that predates it is
+sent it, and that destination's items count as `operator`. When the
 outer call named workspaces, `workspace` replaces `all` and `candidate_read` stays `true`.
 
 `candidate_read` is a reserved input, not a filter. The CLI has no flag for it, and the
