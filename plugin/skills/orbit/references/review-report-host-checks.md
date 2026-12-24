@@ -37,8 +37,11 @@ macOS notices (`SKIP: sandbox-exec cannot apply a profile:`,
 ## Owner question
 
 - When that incomplete report also needs the owner to decide something other
-  than running the host checks, put the ask in `escalation` in a sentence
-  that contains the prefix `Owner decision:`.
+  than running the host checks, put the ask on its own line of `escalation`,
+  starting with `Owner decision:`. In JSON, write `\n` before it when other
+  text comes first.
+- Attaching the report refuses those words, in any case, when no line starts
+  with them. If you only mention them and ask nothing, reword the mention.
 - Settlement still records each admitted Linux `host_sandbox_test` and a
   Linux owner runs it while that decision stays open; the task resumes only
   after the decision is answered and the evidence is recorded.

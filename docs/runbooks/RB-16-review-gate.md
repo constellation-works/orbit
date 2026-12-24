@@ -1020,7 +1020,7 @@ When immediate replay cannot establish the checks, the owner landing review keep
 
 ### A review that also asks the owner to decide
 
-An incomplete review that also asks the owner to decide something else names that ask with the prefix `Owner decision:` in `escalation`. The question keeps the review from being evidence-only, so settlement does not run the host tests, does not accept the candidate, and does not move the task to `review_awaiting_evidence`.
+An incomplete review that also asks the owner to decide something else puts that ask on its own line of `escalation`, starting with `Owner decision:`. Attaching a report refuses the words, in any case, when no line starts with them. Settlement reads them anywhere in the stored text, so a report written before this rule still holds. The question keeps the review from being evidence-only, so settlement does not run the host tests, does not accept the candidate, and does not move the task to `review_awaiting_evidence`.
 
 It still records, on `review-evidence-hold.json`, each admitted Linux `host_sandbox_test` that has its own required `not_run` or `denied` record and whose filter is not a scenario row. A failed required check or an open finding records nothing. The step blocks.
 
@@ -1028,7 +1028,7 @@ A Linux owner fulfils that hold while the task stays `blocked` and the block-tri
 
 - Either may finish first. Evidence that arrives while the decision is open leaves the task blocked, and an answer that arrives while the evidence is missing does too.
 - A dismiss leaves the task blocked.
-- A sandbox-gap sentence without the `Owner decision:` prefix stays an evidence-only hold and requeues when the evidence arrives, with no decision required.
+- A sandbox-gap sentence without `Owner decision:` stays an evidence-only hold and requeues when the evidence arrives, with no decision required.
 
 ### Owed evidence from host-evidence rules
 
