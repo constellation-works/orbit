@@ -976,10 +976,12 @@ fn friction_aliases_behave_as_their_parameters_and_conflicts_are_refused() {
         ));
 }
 
-fn friction_unknown_tool_fields_warn_and_audit_without_refusing() {
+fn friction_unknown_tool_fields_are_refused_without_filing() {
     let fixture = Fixture::new();
-    let input = json!({"action": "add", "body": "Unknown field fixture", "model": "codex", "severity": "high"});
-    let output = fixture
+    let input =
+        json!({"action": "add", "body": "Unknown field", "model": "codex", "titel": "Typo"})
+            .to_string();
+    fixture
         .command(&[
             "tool",
             "run",
@@ -988,38 +990,10 @@ fn friction_unknown_tool_fields_warn_and_audit_without_refusing() {
             &input.to_string(),
         ])
         .assert()
-        .success();
-    let stderr = String::from_utf8_lossy(&output.get_output().stderr).into_owned();
-    assert!(
-        stderr.contains("`orbit.friction` action `add` ignored unknown input field `severity`"),
-        "the call warns about the unknown field naming the public tool: {stderr}"
-    );
-    let created: serde_json::Value = serde_json::from_slice(&output.get_output().stdout).unwrap();
-    assert_eq!(created["body"], "Unknown field fixture");
-    assert!(
-        created["warnings"].as_array().is_some_and(|warnings| {
-            warnings.iter().any(|warning| {
-                warning.as_str().is_some_and(|text| {
-                    text.contains("`orbit.friction` action `add`") && text.contains("`severity`")
-                })
-            })
-        }),
-        "warn-mode response must carry the unknown-field warning: {created}"
-    );
-
-    let audit = fixture.json(&["audit", "list", "--json"]);
-    let rows = audit
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|row| row["command"] == "tool_input")
-        .collect::<Vec<_>>();
-    assert_eq!(rows.len(), 1, "one audit row per unknown field: {audit}");
-    assert_eq!(rows[0]["tool_name"], "orbit.friction.add");
-    let arguments: serde_json::Value =
-        serde_json::from_str(rows[0]["arguments_json"].as_str().unwrap()).unwrap();
-    assert_eq!(arguments["field"], "severity");
-    assert_eq!(arguments["tool_name"], "orbit.friction.add");
+        .failure()
+        .stderr(predicates::str::contains("unknown field 'titel'"))
+        .stderr(predicates::str::contains("did you mean 'title'?"));
+    assert_eq!(fixture.json(&["friction", "list", "--json"]), json!([]));
 }
 
 fn friction_update_without_edits_names_flags_on_the_cli_and_fields_over_the_tool() {
@@ -1201,8 +1175,8 @@ fn friction_tool_input_is_checked_against_the_spec() {
             friction_aliases_behave_as_their_parameters_and_conflicts_are_refused as fn(),
         ),
         (
-            "friction_unknown_tool_fields_warn_and_audit_without_refusing",
-            friction_unknown_tool_fields_warn_and_audit_without_refusing as fn(),
+            "friction_unknown_tool_fields_are_refused_without_filing",
+            friction_unknown_tool_fields_are_refused_without_filing as fn(),
         ),
         (
             "friction_update_without_edits_names_flags_on_the_cli_and_fields_over_the_tool",

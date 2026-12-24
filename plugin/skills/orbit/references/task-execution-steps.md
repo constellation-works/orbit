@@ -34,8 +34,8 @@ into `id`, and write `id` in every call and example. The runtime also accepts
 that sends both is refused.
 
 Unknown fields are rejected with suggestions, except declared wire aliases
-(`task_id` for `id`). `orbit.friction`, `orbit.codebase` action `related`,
-and the `orbit.drain.*` tools still warn and report ignored fields in result
+(`task_id` for `id`). `orbit.codebase` action `related` and the
+`orbit.drain.*` tools still warn and report ignored fields in result
 `warnings` and stderr.
 
 The `orbit.decision` family accepts only `list`, `show`, and `raise`; unknown

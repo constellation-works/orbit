@@ -13,7 +13,7 @@ entry doc. Stages run idea, designing, building, shipped, with parked for work o
 Live task progress is in Orbit; this board records what the feature lead last set.
 The last table lists every design by its permanent id.
 
-### Building (16)
+### Building (15)
 
 | Feature | Next | Lead |
 | --- | --- | --- |
@@ -25,7 +25,6 @@ The last table lists every design by its permanent id.
 | [Friction](./friction/1_overview.md) | Confirm rollout status and stage with the feature lead. | codex |
 | [GitHub App Auth](./github-app-auth/1_overview.md) | Verify installation authentication for gh before adding network Git and task publication | claude |
 | [Model Ranking](./model-ranking/1_overview.md) | R4 has no open task (ORB-23305 rejected): file the freeze and 4-week shadow run | claude |
-| [Operations as Data](./operations-as-data/1_overview.md) | Audit friction warnings, then refuse unknown fields: ORB-31428 | claude |
 | [Operator Acts](./operator-act/1_overview.md) | Pre-approved lines (ORB-34932, ORB-34933); then the attention page (ORB-34941). | claude |
 | [Pilot Notes](./pilot-notes/1_overview.md) | Task-pilot stays owner-side; no claimed note capture [ORB-29590] | claude |
 | [Process Inventory](./process-inventory/1_overview.md) | Slice 2: the endpoint table, with the dashboard server recording its listeners | claude |
@@ -34,7 +33,7 @@ The last table lists every design by its permanent id.
 | [Script Steps](./script-steps/1_overview.md) | File the explicit script_grant raise surface for orbit-office proposals (phase 4 part; unfiled) | claude |
 | [SQLite task store](./task-store-sqlite/1_overview.md) | ORB-28173: resolve access, confirmation and restore gaps; verify managed access | codex |
 
-### Shipped (45)
+### Shipped (46)
 
 | Feature | Next | Lead |
 | --- | --- | --- |
@@ -60,6 +59,7 @@ The last table lists every design by its permanent id.
 | [Orbit MCP](./mcp-bridge/1_overview.md) | — | codex |
 | [MCP Session Context](./mcp-session-context/1_overview.md) | — | codex |
 | [Mid-Run Operator Steering](./mid-run-steering/1_overview.md) | — | codex |
+| [Operations as Data](./operations-as-data/1_overview.md) | — | claude |
 | [Operator Attention](./operator-attention/1_overview.md) | — | claude |
 | [Orbit Core](./orbit-core/1_overview.md) | — | codex |
 | [Task Search](./orbit-search/1_overview.md) | — | codex |
@@ -139,7 +139,7 @@ The last table lists every design by its permanent id.
 | DS-16 | [Host Registry](./host-registry/1_overview.md) | Shipped |
 | DS-17 | [Orbit MCP](./mcp-bridge/1_overview.md) | Shipped |
 | DS-18 | [Resident Orchestrator](./resident-orchestrator/1_overview.md) | Building |
-| DS-19 | [Operations as Data](./operations-as-data/1_overview.md) | Building |
+| DS-19 | [Operations as Data](./operations-as-data/1_overview.md) | Shipped |
 | DS-20 | [Terminal Interface](./terminal-interface/1_overview.md) | Shipped |
 | DS-21 | [Federated MCP](./federated-mcp/1_overview.md) | Shipped |
 | DS-22 | [Task Publication](./task-publication/1_overview.md) | Shipped |
