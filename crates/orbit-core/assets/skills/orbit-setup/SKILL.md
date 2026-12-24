@@ -35,6 +35,7 @@ Open a file only when its condition holds; each stands alone.
 | MCP role choice, global MCP roles and toolsets, server flag precedence, the advertised surface | [configuration-mcp-roles](references/configuration-mcp-roles.md) |
 | Workflow policy settings: base branch, default crew, crew pools, generated paths, lock modes, CI infrastructure retries, provider limits, task types | [configuration-settings-workflow](references/configuration-settings-workflow.md) |
 | Host settings: pressure, forecast admission, GitHub quota, `execution.*`, `tasks.id_start`, fixed limits | [configuration-settings-host](references/configuration-settings-host.md) |
+| Operator acts (`[acts]`), act-council approval, `[[acts.allow]]` | [configuration-settings-host](references/configuration-settings-host.md#operator-acts-and-council-approval) |
 | `review.*` settings, review baseline commands and owed host evidence | [configuration-review](references/configuration-review.md) |
 | PR, commit and branch templates, PR labels and reviewers, the PR screenshot section | [configuration-pull-requests](references/configuration-pull-requests.md) |
 | Per-tag instruction files, review-skip tag mappings, and per-task pilot notes | [configuration-tags](references/configuration-tags.md) |
@@ -53,7 +54,7 @@ Open a file only when its condition holds; each stands alone.
 | Tune crew routing (task types, complexity and purpose pools, draw policy), review layers, analytics and regression fix layers | [workspace-tuning-crews](references/workspace-tuning-crews.md) |
 | Keep a task out of automatic drains while an interactive session owns it: the reserved `no-drain` tag, admission and approval effects, verification | [workspace-tuning-no-drain](references/workspace-tuning-no-drain.md) |
 | Roll out a tuned policy, optional features, a worked example | [workspace-tuning-rollout](references/workspace-tuning-rollout.md) |
-| Turn the scheduler on, enable or disable a routine as operator, verify it, tell an enabled routine from a host-local pause or the host clock, "why didn't it fire?" | [automation-scheduler](references/automation-scheduler.md) |
+| Turn scheduler on, enable/disable a routine, verify, host-local pause/clock, "why didn't it fire?" | [automation-scheduler](references/automation-scheduler.md) |
 | The seeded routines, authoring a routine, changing a trigger, condition triggers, routines a plugin seeds | [automation-routines](references/automation-routines.md) |
 | Final recovery of blocked tasks, red-base re-checks, Linux evidence for held reviews, GitHub evidence sweeps | [automation-built-in](references/automation-built-in.md) |
 | Workspace scripts (`target: script:<name>` job steps): grant or revoke one, grant staleness, network and root grants, verify a grant | [automation-scripts](references/automation-scripts.md) |
@@ -78,7 +79,7 @@ Open a file only when its condition holds; each stands alone.
 | MCP clients, SSH federation, role and toolset selection, authority on the destination, TCP MCP | [remote-access-mcp](references/remote-access-mcp.md) |
 | Remote dashboard over Tailscale Serve (trusted hosts and logins, public URL, identity boundary, restart and verification) | [remote-access-tailscale-serve](references/remote-access-tailscale-serve.md) |
 | Remote dashboard and switching hosts in the dashboard | [remote-access-dashboard](references/remote-access-dashboard.md) |
-| Dashboard theme: choosing Dark, Light or System, the default, the choice saved in the browser, System following the operating system, verifying the applied theme | [dashboard-theme](references/dashboard-theme.md) |
+| Dashboard theme: Dark, Light or System, default, browser choice, OS follow, verify | [dashboard-theme](references/dashboard-theme.md) |
 | Owner/replica roles, a Fleet pull start whose outcome is unknown (run history and acknowledgment first) | [multi-host](references/multi-host.md#uncertain-pull-outcomes) |
 | Upgrading a workspace across hosts, planned host downtime (`orbit host offline` and `orbit host online`), scheduling and claims, verifying another host | [multi-host-operations](references/multi-host-operations.md) |
 | Task snapshots: bind a workspace, transfer the source repository, HTTPS credentials, the weekly routine | [publication-bind](references/publication-bind.md) |
