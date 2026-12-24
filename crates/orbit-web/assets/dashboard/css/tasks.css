@@ -1040,8 +1040,12 @@ main.tasks-layout.task-pane-open #tasks-notices > * { pointer-events: auto; box-
   #tasks-notices > * { pointer-events: auto; box-shadow: 0 8px 24px var(--shadow); }
 }
 .tasks-dock .drain-throttle-line { display: block; }
-.tasks-dock #dock-pane-drain { overflow-y: auto; padding-bottom: var(--space-16); }
-.tasks-dock .drain-columns { display: block; }
+/* The 16px of room after the last card is content, not scroller padding: a
+   sticky `.drain-foot` (dock route) pins to the scroller's padding edge, so
+   padding here would seat the Stop bar 16px above the pane's bottom and let
+   the strip below it show scrolling text. */
+.tasks-dock #dock-pane-drain { overflow-y: auto; }
+.tasks-dock .drain-columns { display: block; padding-bottom: var(--space-16); }
 .tasks-dock .drain-col { display: flex; flex-direction: column; gap: var(--space-12); min-width: 0; }
 .tasks-dock .drain-col + .drain-col { margin-top: var(--space-12); }
 /* Each forecast peak is a meter against its threshold with the figure
