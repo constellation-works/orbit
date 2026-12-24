@@ -1,0 +1,110 @@
+---
+type: design
+summary: "Spec: Phone Journeys"
+tags: ["user-interface"]
+last_validated: 2026-12-24
+created_date: 2026-12-24
+---
+
+# Spec: Phone Journeys
+
+On a phone the operator is away from the desk. They want to know whether something needs
+them, settle it, and put the phone away. This page says what each journey shows first and
+the rules every slice follows. The frame (one header row, one bottom bar, gutters, widths)
+stays as [compact-viewports.md](compact-viewports.md) has it.
+
+The operator ordered this work on 2026-12-24 and left the judgement of its design to the
+seat that builds it (STD-07 R25) [ORB-41307].
+
+## What a walk found
+
+All 32 views at 390×800 with the data of a busy workspace, on agent-main `ae9202644e`:
+
+- No page scrolls sideways, and the bottom bar is in reach. The frame holds.
+- No page answers "does something need me?". Attention sits under **More** and listed
+  71 items in the words of the machine. Tasks counted 50 **Awaiting approval**, most of them
+  held by agents on purpose.
+- A task with an open decision opens on its pilot warning. The bar offers Reject, Run pilot,
+  Triage and Archive, but not the answer.
+- A running drain opens on ten label and value pairs; its steps are below the fold.
+- Task titles are cut to one line with room for two.
+- Analytics and Settings show up to seven rows of filters before the first figure.
+- An incident notice took 100 of 800 pixels on 27 of the 32 views.
+
+## The five journeys
+
+| Journey | Shows first | Then |
+| --- | --- | --- |
+| Does something need me? | **For you**: what only the operator can settle, most urgent first | One line each for the drain, incidents, and how many items agents hold |
+| Answer a decision | The question, the choices and what each one does | Who asks and why, then the task |
+| How is the drain? | One sentence: running, idle, stopped or stuck, and since when | Runs in flight, then the controls |
+| What happened to this run? | The outcome in one sentence and the step it stopped at | Steps, then facts, then the raw text |
+| Find and read a task | Title in full, state, the one action it waits for | Criteria, summary, then the rest |
+
+### For you
+
+A view of its own at `#for-you`, first in the bottom bar, and the start page at 760px and
+below. The bar becomes **For you · Tasks · Drain · Jobs · More**; Health moves under More.
+Wider screens reach the same view from the rail and keep Tasks as the start page.
+
+- An item is a sentence that says what happened, a muted line with task, workspace and age,
+  and its one action. Kind, host and run id are behind the item.
+- It lists only what waits for the operator. One last line counts the rest and links to
+  Attention, which stays the complete list.
+- Empty is the good case. It says that nothing waits and when that was read.
+- A host or source that did not answer is named above the list. "Nothing waits" is never
+  shown over a partial read.
+
+### Who an item waits for
+
+The view needs a fact that Orbit does not state today. Every attention item gets a typed
+`awaits`:
+
+| Value | Meaning | Items |
+| --- | --- | --- |
+| `operator` | Only the operator can settle it | Open decisions and act requests; a review that waits for approval, a completion hold or a review budget; a pilot hold for operator work on a host; a provider or host that needs a sign-in |
+| `agent` | An agent or Orbit settles it | Failed and stuck runs, red CI, frictions, pilot warnings, parked locks, refused settlements |
+| `held` | Someone holds it on purpose | Task holds and held-ready tasks |
+
+It is derived from the item's kind and typed detail in one exhaustive match, never from the
+words of a reason. A new kind does not compile without a value. A block whose cause Orbit
+cannot classify is `operator`: an item too many is seen, one too few is missed.
+
+## Rules for every slice
+
+1. **The answer first.** The first screen under the header holds the page's answer. Filters
+   fold into one control that names what is set.
+2. **Words first.** A row starts with what happened, in words. Ids and codes come after it.
+3. **Two lines for a title.** Titles wrap to two lines before they are cut. A bracketed
+   prefix moves to the muted line.
+4. **Facts in one line.** A row has one line of facts. Label and value pairs belong on the
+   detail page, on one row each (STD-07 R9).
+5. **One control for one choice.** Windows, modes and views each have one form on all pages
+   (STD-07 R30).
+6. **Room to touch.** A control at 760px and below is at least 44px high, or has that much
+   space of its own.
+7. **One line for a notice.** It folds to its title. An open incident stays visible.
+8. **Nothing lost.** What a phone moves behind a tap stays reachable there. The card of an
+   act request shows all it shows on a wide screen.
+
+Wider layouts do not change unless a slice says so. Who may approve, and how that is proven,
+is outside this page.
+
+## Slices
+
+Each is one pull request, checked by hand at 360, 390 and 430px, light and dark, and at
+1440px, with a picture before and after.
+
+1. `awaits` on attention items, in the API, the CLI and MCP.
+2. **For you** and the new bottom bar.
+3. The decision first on its task, with **Answer** in the bar.
+4. Attention and run failures in words, the raw text behind them.
+5. The run page as a story: outcome, steps, facts.
+6. Task rows with two-line titles, and what the list counts as awaiting approval.
+7. Filters folded on Analytics, Settings, Events and Codebase.
+8. One-row facts for auto-tasks, crews, jobs and errors.
+9. The folded notice.
+
+## Task References
+
+- ORB-41307 wrote this page.
