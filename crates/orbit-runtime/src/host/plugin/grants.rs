@@ -214,12 +214,6 @@ impl HostProgramGrants {
                     continue;
                 };
                 let params = AuditEventInsertParams {
-                    execution_id: orbit_common::observability::audit_id::audit_execution_id(
-                        "plugin-program",
-                    ),
-                    command: "plugin.program_follow".to_string(),
-                    subcommand: None,
-                    tool_name: None,
                     target_type: Some("plugin".to_string()),
                     target_id: Some(spec.provenance.name.clone()),
                     role: "system".to_string(),
@@ -236,26 +230,10 @@ impl HostProgramGrants {
                         })
                         .to_string(),
                     ),
-                    stdout_truncated: None,
-                    stderr_truncated: None,
-                    error_message: None,
-                    host: None,
-                    pid: std::process::id(),
-                    session_id: None,
-                    workspace_id: None,
-                    caller_machine_id: None,
-                    caller_machine_name: None,
-                    process_machine_id: None,
-                    process_machine_name: None,
-                    transport: None,
-                    effective_capabilities: Default::default(),
-                    origin_session_id: None,
-                    mcp_call_id: None,
-                    lease_id: None,
-                    task_id: None,
-                    job_run_id: None,
-                    activity_id: None,
-                    step_index: None,
+                    ..AuditEventInsertParams::unattributed(
+                        orbit_common::observability::audit_id::audit_execution_id("plugin-program"),
+                        "plugin.program_follow",
+                    )
                 };
                 tx.audit_event().insert_with_invocation(
                     &params,

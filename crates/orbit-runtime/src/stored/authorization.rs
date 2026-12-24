@@ -142,8 +142,6 @@ impl Stored {
             }
         };
         let params = AuditEventInsertParams {
-            execution_id: audit_execution_id("authz"),
-            command: "authorization".to_string(),
             subcommand: Some(caller.provenance().to_string()),
             tool_name,
             target_type: Some("operation".to_string()),
@@ -184,8 +182,6 @@ impl Stored {
                 }
                 (!fields.is_empty()).then(|| serde_json::Value::Object(fields).to_string())
             },
-            stdout_truncated: None,
-            stderr_truncated: None,
             error_message,
             host: self
                 .base()
@@ -193,22 +189,9 @@ impl Stored {
                 .hostname()
                 .and_then(std::ffi::OsStr::to_str)
                 .map(ToOwned::to_owned),
-            pid: std::process::id(),
-            session_id: None,
-            workspace_id: None,
             caller_machine_id: caller.remote_caller_machine_id().map(ToOwned::to_owned),
-            caller_machine_name: None,
-            process_machine_id: None,
-            process_machine_name: None,
-            transport: None,
             effective_capabilities: caller.grants().clone(),
-            origin_session_id: None,
-            mcp_call_id: None,
-            lease_id: None,
-            task_id: None,
-            job_run_id: None,
-            activity_id: None,
-            step_index: None,
+            ..AuditEventInsertParams::unattributed(audit_execution_id("authz"), "authorization")
         };
 
         if let Err(error) = self.record_audit_event_with_invocation(

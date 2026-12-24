@@ -125,7 +125,10 @@ impl AuditGuard {
                 .orbit_step_index()
                 .and_then(OsStr::to_str)
                 .and_then(|text| text.parse().ok()),
-            ..super::unattributed_row(self.execution_id.clone(), self.operation.command)
+            ..AuditEventInsertParams::unattributed(
+                self.execution_id.clone(),
+                self.operation.command,
+            )
         }
     }
 

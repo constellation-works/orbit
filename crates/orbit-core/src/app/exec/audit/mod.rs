@@ -18,8 +18,6 @@ mod role;
 mod scope;
 
 use orbit_common::OrbitError;
-use orbit_store::AuditEventInsertParams;
-use orbit_types::telemetry::AuditEventStatus;
 
 use self::dashboard::DashboardAudit;
 use self::invocation::defer_or_finish;
@@ -140,45 +138,6 @@ pub(super) fn cli_refusal_message(error: &OrbitError) -> Option<String> {
     match error {
         OrbitError::AuthorizationDenied(_) => Some(error.to_string()),
         _ => typed_refusal_message(error),
-    }
-}
-
-/// A row for `command` with the fields every row shares: this process, and
-/// no attribution a writer has not named.
-fn unattributed_row(execution_id: String, command: &str) -> AuditEventInsertParams {
-    AuditEventInsertParams {
-        execution_id,
-        command: command.to_string(),
-        subcommand: None,
-        tool_name: None,
-        target_type: None,
-        target_id: None,
-        role: String::new(),
-        status: AuditEventStatus::Failure,
-        exit_code: -1,
-        duration_ms: 0,
-        working_directory: String::new(),
-        arguments_json: None,
-        stdout_truncated: None,
-        stderr_truncated: None,
-        error_message: None,
-        host: None,
-        pid: std::process::id(),
-        session_id: None,
-        workspace_id: None,
-        caller_machine_id: None,
-        caller_machine_name: None,
-        process_machine_id: None,
-        process_machine_name: None,
-        transport: None,
-        effective_capabilities: Default::default(),
-        origin_session_id: None,
-        mcp_call_id: None,
-        lease_id: None,
-        task_id: None,
-        job_run_id: None,
-        activity_id: None,
-        step_index: None,
     }
 }
 
