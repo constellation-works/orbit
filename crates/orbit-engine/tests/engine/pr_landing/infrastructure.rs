@@ -299,7 +299,8 @@ fn missing_required_prerequisite_requires_a_literal_api_read() {
                         "only supported reads authorize one rerun: {command}"
                     );
                     assert!(fx.merge_requests().is_empty());
-                    assert!(pr_auto_fix_attempts(&host.history(TASK_ID), PR_NUMBER).is_empty());
+                    let attempts = pr_auto_fix_attempts(&host.history(TASK_ID), PR_NUMBER);
+                    assert!(attempts.unwrap().is_empty());
                     assert_eq!(host.status(TASK_ID), TaskStatus::Review);
                 });
             }
@@ -477,7 +478,9 @@ fn missing_required_prerequisite_recovers_once_without_source_repair() {
                     assert_eq!(reservations[0].evidence.workflow_source, SOURCE);
                     assert!(reservations[0].evidence.log.contains("HTTP 503"));
                     assert!(
-                        pr_auto_fix_attempts(&host.history(TASK_ID), PR_NUMBER).is_empty(),
+                        pr_auto_fix_attempts(&host.history(TASK_ID), PR_NUMBER)
+                            .unwrap()
+                            .is_empty(),
                         "no agent repair admitted"
                     );
                     assert!(
@@ -792,7 +795,11 @@ fn missing_required_prerequisite_refuses_incomplete_or_foreign_evidence() {
                     );
                     assert!(fx.merge_requests().is_empty());
                     assert_eq!(host.status(TASK_ID), TaskStatus::Review);
-                    assert!(pr_auto_fix_attempts(&host.history(TASK_ID), PR_NUMBER).is_empty());
+                    assert!(
+                        pr_auto_fix_attempts(&host.history(TASK_ID), PR_NUMBER)
+                            .unwrap()
+                            .is_empty()
+                    );
                     assert_eq!(
                         fs::read_to_string(fx.forge.join("calls"))
                             .unwrap()
@@ -865,7 +872,11 @@ fn missing_required_prerequisite_holds_unreadable_evidence() {
                     );
                     assert!(fx.merge_requests().is_empty());
                     assert_eq!(host.status(TASK_ID), TaskStatus::Review);
-                    assert!(pr_auto_fix_attempts(&host.history(TASK_ID), PR_NUMBER).is_empty());
+                    assert!(
+                        pr_auto_fix_attempts(&host.history(TASK_ID), PR_NUMBER)
+                            .unwrap()
+                            .is_empty()
+                    );
                     assert_eq!(
                         fs::read_to_string(fx.forge.join("calls"))
                             .unwrap()

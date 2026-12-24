@@ -134,7 +134,7 @@ fn owner_auto_fix_reruns_a_truncated_required_job_once() {
                     assert_eq!(reservation.run_attempt, 1, "{case}");
                     assert_eq!(reservation.roots[0].job_id, 1000, "{case}");
                     assert_eq!(
-                        pr_auto_fix_attempts(&history, "42").len(),
+                        pr_auto_fix_attempts(&history, "42").unwrap().len(),
                         usize::from(case == "readable_failure"),
                         "{case}"
                     );

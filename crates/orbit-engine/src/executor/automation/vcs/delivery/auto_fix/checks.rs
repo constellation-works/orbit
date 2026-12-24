@@ -13,8 +13,9 @@ use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::candidate::{PrBase, PrBaseError, resolve_pr_base};
 use crate::executor::automation::vcs::checks::rerun_diagnostic::CiRerunDiagnostic;
 use crate::executor::automation::vcs::checks::{
-    BaseComparison, BaseTipOutcome, CheckReadGap, DeferredLogRead, HeadCheckEvidence,
-    HeadCheckRead, dependency_base, head_check_evidence, unmoved_red_base,
+    BaseComparison, BaseTipOutcome, CheckReadGap, CiRerunStep, DeferredLogRead, HeadCheckEvidence,
+    HeadCheckRead, RerunLanding, dependency_base, head_check_evidence,
+    request_no_edit_repair_rerun, unmoved_red_base,
 };
 use crate::executor::automation::vcs::pr::answer::{
     CheckState, PullRequestStatus, RequiredChecks, read_required_checks,
@@ -267,7 +268,13 @@ pub(in crate::executor::automation::vcs::delivery) fn recover_ci_rerun<
     // result: the planner below keeps observing the original attempt (and an
     // ambiguous send reply) and stops only on a later authenticated failed
     // attempt.
-    if no_edit_repair_recorded(host, auto_fix, pr_number, head) {
+    let no_edit_repair = match no_edit_repair_recorded(host, auto_fix, pr_number, head) {
+        Ok(recorded) => recorded,
+        // The caller takes a planner error as missing check evidence and goes
+        // on to admit a repair, so an unreadable ledger stops here instead.
+        Err(error) => return Ok(CiRerunRecovery::Stopped(error.to_string())),
+    };
+    if no_edit_repair {
         match crate::executor::automation::vcs::checks::request_no_edit_repair_rerun(
             host,
             crate::executor::automation::vcs::checks::RerunLanding {
@@ -364,7 +371,8 @@ pub(in crate::executor::automation::vcs::delivery) fn recover_ci_rerun<
 /// pull request the forge reports `DIRTY`. It sends and reserves nothing: a
 /// head whose no-edit repair is not recorded, whose rerun was never reserved
 /// or has not yet produced a later authenticated failed attempt, or whose
-/// evidence cannot be read, is `None` and keeps the ordinary conflict route.
+/// check evidence cannot be read, is `None` and keeps the ordinary conflict
+/// route. An unreadable repair ledger is an error.
 pub(in crate::executor::automation::vcs::delivery) fn failed_no_edit_rerun<
     H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
 >(
@@ -375,63 +383,76 @@ pub(in crate::executor::automation::vcs::delivery) fn failed_no_edit_rerun<
     pr_number: &str,
     status: &PullRequestStatus,
     deadline_ms: u64,
-) -> Option<String> {
-    let head = status.head_sha.as_deref()?;
-    status.head_branch.as_ref()?;
-    let base_name = input_string_field(input, "base")?;
-    if !no_edit_repair_recorded(host, auto_fix, pr_number, head) {
-        return None;
+) -> Result<Option<String>, OrbitError> {
+    let (Some(head), Some(_), Some(base_name)) = (
+        status.head_sha.as_deref(),
+        status.head_branch.as_ref(),
+        input_string_field(input, "base"),
+    ) else {
+        return Ok(None);
+    };
+    if !no_edit_repair_recorded(host, auto_fix, pr_number, head)? {
+        return Ok(None);
     }
     let failed = crate::executor::automation::vcs::checks::failed_checks(status);
     if failed.is_empty() {
-        return None;
+        return Ok(None);
     }
-    let (failed, _) = required_failures(host, workspace_path, pr_number, head, &failed).ok()?;
+    let Ok((failed, _)) = required_failures(host, workspace_path, pr_number, head, &failed) else {
+        return Ok(None);
+    };
     let workspace = Path::new(workspace_path);
-    let PrBase {
+    let Ok(PrBase {
         fork_point: base,
         branch,
         ..
-    } = resolve_base(host, workspace, input, &base_name, Some(head)).ok()?;
-    match crate::executor::automation::vcs::checks::request_no_edit_repair_rerun(
-        host,
-        crate::executor::automation::vcs::checks::RerunLanding {
-            workspace,
-            tasks: &auto_fix.task_ids,
-            status,
-            base: base.as_deref().unwrap_or_default(),
-            base_branch: &branch,
-            deadline_ms,
+    }) = resolve_base(host, workspace, input, &base_name, Some(head))
+    else {
+        return Ok(None);
+    };
+    Ok(
+        match request_no_edit_repair_rerun(
+            host,
+            RerunLanding {
+                workspace,
+                tasks: &auto_fix.task_ids,
+                status,
+                base: base.as_deref().unwrap_or_default(),
+                base_branch: &branch,
+                deadline_ms,
+            },
+            &failed,
+            true,
+        ) {
+            Ok(CiRerunStep::NoEditRerunFailed(reason)) => Some(reason),
+            Ok(_) => None,
+            Err(error) => {
+                tracing::debug!(
+                    %error,
+                    "no-edit rerun readback deferred to ordinary conflict handling"
+                );
+                None
+            }
         },
-        &failed,
-        true,
-    ) {
-        Ok(crate::executor::automation::vcs::checks::CiRerunStep::NoEditRerunFailed(reason)) => {
-            Some(reason)
-        }
-        Ok(_) => None,
-        Err(error) => {
-            tracing::debug!(%error, "no-edit rerun readback deferred to ordinary conflict handling");
-            None
-        }
-    }
+    )
 }
 
 /// Whether a repair of `head` on a task this run watches ended with no
-/// edit and no scope record. An unreadable history is no record.
+/// edit and no scope record. An unreadable ledger is an error: a repair it
+/// may record must not be admitted again.
 fn no_edit_repair_recorded<H: RunLifecycle + ?Sized>(
     host: &H,
     auto_fix: &admission::AutoFix,
     pr_number: &str,
     head: &str,
-) -> bool {
-    auto_fix.task_ids.iter().any(|task| {
-        host.get_task_history(task).is_ok_and(|history| {
-            pr_auto_fix_no_edit_reruns(&history, pr_number)
-                .iter()
-                .any(|record| record.head_sha == head)
-        })
-    })
+) -> Result<bool, OrbitError> {
+    for task in &auto_fix.task_ids {
+        let recorded = pr_auto_fix_no_edit_reruns(&host.get_task_history(task)?, pr_number)?;
+        if recorded.iter().any(|record| record.head_sha == head) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Whether an earlier poll recorded `head`'s failure as inherited from the

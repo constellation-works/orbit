@@ -213,7 +213,7 @@ fn read_deferral_entries(host: &DeliveryHost) -> Vec<TaskHistoryEntry> {
 }
 
 fn repair_attempts(host: &DeliveryHost) -> Vec<PrAutoFixAttempt> {
-    pr_auto_fix_attempts(&host.history(TASK_ID), PR_NUMBER)
+    pr_auto_fix_attempts(&host.history(TASK_ID), PR_NUMBER).unwrap()
 }
 
 fn rerun_count(host: &DeliveryHost) -> usize {
@@ -224,7 +224,7 @@ fn rerun_count(host: &DeliveryHost) -> usize {
 }
 
 fn repair_pushes(host: &DeliveryHost) -> Vec<PrAutoFixPush> {
-    orbit_types::workflow::pr_auto_fix_pushes(&host.history(TASK_ID), PR_NUMBER)
+    orbit_types::workflow::pr_auto_fix_pushes(&host.history(TASK_ID), PR_NUMBER).unwrap()
 }
 
 fn scripted_ran(host: &DeliveryHost, name: &str) -> bool {
@@ -1317,6 +1317,7 @@ fn auto_fix_resume_publishes_source_admitted_local_repair_safely() {
             if case != "unpublished" {
                 assert!(
                     orbit_types::workflow::pr_auto_fix_pushes(&host.history(TASK_ID), PR_NUMBER)
+                        .unwrap()
                         .is_empty()
                 );
             }
@@ -2897,6 +2898,48 @@ fn no_edit_check_repair_repeat_failure_holds_and_caps_rerun_at_one_per_head() {
     );
 }
 
+/// A no-edit repair record that cannot be read may be of this head, so the
+/// watcher stops, naming it, instead of admitting another repair.
+#[test]
+fn unreadable_no_edit_record_admits_no_repair() {
+    auto_fix_table(
+        "auto_fix::unreadable_no_edit_record_admits_no_repair",
+        "blocked conflicting",
+        |case, row| {
+            let (fx, host) = docs_only_pr(row);
+            host.script("test_ci_repair", json!({"mode":"no_edit_red"}));
+            if case == "conflicting" {
+                script_source_contract_checks(&fx, &host, "source_contract_dirty", "true");
+                land_base_fix(
+                    &host.repo,
+                    &[("README.md", "the base rewrites the readme\n")],
+                );
+            } else {
+                script_source_contract_repair(&fx, &host);
+            }
+            seed_auto_fix_history(
+                &host,
+                orbit_types::workflow::PR_AUTO_FIX_NO_EDIT_RERUN_EVENT,
+                &json!({"pr_number": PR_NUMBER}),
+            );
+            let at = host.history(TASK_ID).last().unwrap().at.to_rfc3339();
+            let error = super::complete_with_logical_clock(&host, &auto_fix_input(&fx))
+                .expect_err(case)
+                .to_string();
+            assert!(
+                error.contains("auto_fix_stopped")
+                    && error.contains(orbit_types::workflow::PR_AUTO_FIX_NO_EDIT_RERUN_EVENT)
+                    && error.contains(&at),
+                "{case}: {error}"
+            );
+            assert!(repair_attempts(&host).is_empty(), "{case}");
+            assert_eq!(rerun_count(&host), 0, "{case}");
+            assert_candidate_head_unchanged(&fx, case);
+            assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, case);
+        },
+    );
+}
+
 /// Regression for ORB-26904: an independently created replacement workflow run
 /// on the same head, a reservation whose rerun attempt has not appeared, and
 /// legacy `SharedBudgetSpent` never claim the reserved rerun failed again or
@@ -4171,7 +4214,7 @@ fn paired_required_base_case(row: &std::path::Path, case: &str) {
     let input = waited_auto_fix_input(&fx, 15, Some(5));
     let result = super::complete_with_logical_clock(&host, &input);
     let history = host.history(TASK_ID);
-    let attempts = pr_auto_fix_attempts(&history, PR_NUMBER);
+    let attempts = pr_auto_fix_attempts(&history, PR_NUMBER).unwrap();
     let base_red = history
         .iter()
         .filter(|entry| entry.event == "pr_auto_fix_base_red")

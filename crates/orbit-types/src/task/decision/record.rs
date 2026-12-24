@@ -404,7 +404,7 @@ pub enum TaskDecision {
     /// A drain's resume of a completion the merge quota guard held, recorded
     /// on
     /// [`MERGE_QUOTA_RECOVERY_EVENT`](crate::workflow::MERGE_QUOTA_RECOVERY_EVENT).
-    /// Read it through [`MergeQuotaRecoveryRecord::from_history_entry`], which
+    /// Read it through [`MergeQuotaRecoveryRecord::from_ledger_entry`], which
     /// decodes legacy notes only when no decision is recorded.
     MergeQuotaRecovery(MergeQuotaRecoveryRecord),
     /// An auto-fix a drain or the dashboard started outside the delivery run,

@@ -281,24 +281,20 @@ fn admit_local_leaf(
         // unrepaired check-repair holds do not use the held-leaf backoff:
         // stops only clear on green checks and check repairs are bounded
         // by the PR's repair budget.
-        if !reads.fresh
-            && !held.auto_fix_hold
-            && !held.unrepaired_repair_hold
-            && let Some(until) = held_backoff_until(
-                run.finished_at,
-                held_backoff(&history, &pr_number, refusal),
-                Utc::now(),
-            )
-        {
-            return Err(skip(
-                refusal,
-                format!(
-                    "its delivery run {} held as {}; it is handed back no earlier than {}",
-                    run.run_id,
+        if !reads.fresh && !held.auto_fix_hold && !held.unrepaired_repair_hold {
+            let backoff = held_backoff(&history, &pr_number, refusal)
+                .map_err(|error| skip("store_unreadable", error.to_string()))?;
+            if let Some(until) = held_backoff_until(run.finished_at, backoff, Utc::now()) {
+                return Err(skip(
                     refusal,
-                    until.to_rfc3339()
-                ),
-            ));
+                    format!(
+                        "its delivery run {} held as {}; it is handed back no earlier than {}",
+                        run.run_id,
+                        refusal,
+                        until.to_rfc3339()
+                    ),
+                ));
+            }
         }
     }
     if task.status != TaskStatus::Review && !behind_successor {
@@ -643,7 +639,7 @@ fn guard_publication_identity(
             Err(error) => {
                 return Err(skip(
                     "store_unreadable",
-                    format!("read the run's lineage: {error}"),
+                    format!("read the run's published head: {error}"),
                 ));
             }
         }
@@ -833,7 +829,10 @@ fn repair_or_hand_back(
                     ),
                 );
             }
-            let handed_back = held_handbacks(&history, &number, &blockers.head_sha, refusal);
+            let handed_back = match held_handbacks(&history, &number, &blockers.head_sha, refusal) {
+                Ok(handed_back) => handed_back,
+                Err(error) => return skip("store_unreadable", error.to_string()),
+            };
             if handed_back >= HELD_HANDBACK_CEILING {
                 return skip(
                     refusal,
@@ -923,7 +922,7 @@ fn resolve_held_published_sha(
         .filter(|entry| entry.by == SYSTEM_ACTOR_LABEL)
         .cloned()
         .collect();
-    for push in pr_auto_fix_pushes(&system_history, pr_number) {
+    for push in pr_auto_fix_pushes(&system_history, pr_number)? {
         if ancestors.contains(&push.run_id) && push.from_head_sha == sha {
             sha = push.to_head_sha;
         }

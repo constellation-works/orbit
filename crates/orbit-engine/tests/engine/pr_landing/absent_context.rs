@@ -36,7 +36,9 @@ fn absent_context_refreshes_once_before_normal_owner_completion() {
                 1
             );
             assert!(
-                pr_auto_fix_attempts(&host.history(TASK_ID), PR_NUMBER).is_empty(),
+                pr_auto_fix_attempts(&host.history(TASK_ID), PR_NUMBER)
+                    .unwrap()
+                    .is_empty(),
                 "no source repair runs"
             );
             assert_ne!(
@@ -136,7 +138,11 @@ fn path_filtered_website_workflow_preserves_sibling_emission_recovery() {
                     .count(),
                 1
             );
-            assert!(pr_auto_fix_attempts(&host.history(TASK_ID), PR_NUMBER).is_empty());
+            assert!(
+                pr_auto_fix_attempts(&host.history(TASK_ID), PR_NUMBER)
+                    .unwrap()
+                    .is_empty()
+            );
         },
     );
 }
@@ -176,7 +182,11 @@ fn workflow_source_bounds_are_checked_during_emission_proof() {
                             "{error}"
                         );
                         assert!(!fx.forge.join("mutations").exists());
-                        assert!(pr_auto_fix_attempts(&host.history(TASK_ID), PR_NUMBER).is_empty());
+                        assert!(
+                            pr_auto_fix_attempts(&host.history(TASK_ID), PR_NUMBER)
+                                .unwrap()
+                                .is_empty()
+                        );
                     }
                 });
             }
@@ -549,7 +559,9 @@ fn unsupported_or_unproven_emission_never_updates_or_repairs() {
                         "no update/merge: {case}"
                     );
                     assert!(
-                        pr_auto_fix_attempts(&host.history(TASK_ID), PR_NUMBER).is_empty(),
+                        pr_auto_fix_attempts(&host.history(TASK_ID), PR_NUMBER)
+                            .unwrap()
+                            .is_empty(),
                         "no source agent: {case}"
                     );
                 });
@@ -784,7 +796,9 @@ fn transient_prerequisite_read_resumes_only_before_any_mutation() {
                         assert_eq!(reservations, 0, "{case}");
                     }
                     assert!(
-                        pr_auto_fix_attempts(&host.history(TASK_ID), PR_NUMBER).is_empty(),
+                        pr_auto_fix_attempts(&host.history(TASK_ID), PR_NUMBER)
+                            .unwrap()
+                            .is_empty(),
                         "{case}: no source agent"
                     );
                 });
@@ -890,7 +904,9 @@ fn reserved_refresh_observes_lost_unapplied_and_pending_outcomes_without_another
                             );
                         }
                         assert!(
-                            pr_auto_fix_attempts(&host.history(TASK_ID), PR_NUMBER).is_empty(),
+                            pr_auto_fix_attempts(&host.history(TASK_ID), PR_NUMBER)
+                                .unwrap()
+                                .is_empty(),
                             "no code agent: {mode}"
                         );
                     }

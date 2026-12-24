@@ -1,9 +1,10 @@
 //! Unchanged-head CI retries, reserved before external mutation.
 
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::auto_fix::pr_auto_fix_no_edit_reruns;
+use super::auto_fix::{PR_AUTO_FIX_NO_EDIT_RERUN_EVENT, pr_auto_fix_no_edit_reruns};
 use super::pull_request_association::PullRequestAssociation;
 use crate::plugin::is_sha1_commit_id;
 use crate::task::{TaskDecision, TaskHistoryEntry};
@@ -567,6 +568,9 @@ pub enum CiRerunRefusal {
     InvalidAuthorization,
     /// A stored reservation could not be decoded.
     UnreadableReservation,
+    /// The no-edit repair entry recorded at `at` could not be decoded, so the
+    /// rerun it authorizes is unknown.
+    UnreadableNoEditRepair { at: DateTime<Utc> },
     /// A stored reservation uses an unsupported schema version.
     UnsupportedVersion,
     /// Reservations disagree about the same provider attempt.
@@ -588,6 +592,13 @@ pub enum CiRerunRefusal {
 impl std::fmt::Display for CiRerunRefusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
+            Self::UnreadableNoEditRepair { at } => {
+                return write!(
+                    f,
+                    "unreadable `{PR_AUTO_FIX_NO_EDIT_RERUN_EVENT}` ledger entry of {}",
+                    at.to_rfc3339()
+                );
+            }
             Self::InvalidAuthorization => "incomplete CI retry authorization",
             Self::UnreadableReservation => "unreadable CI retry reservation",
             Self::UnsupportedVersion => "unsupported CI retry reservation version",
@@ -738,16 +749,25 @@ pub fn decide_ci_rerun_with_policy(
         .roots
         .iter()
         .any(|root| root.classification == "no_edit_repair");
-    if no_edit_repair
-        && (plan
+    if no_edit_repair {
+        let recorded = match pr_auto_fix_no_edit_reruns(history, &plan.pr_number) {
+            Ok(recorded) => recorded,
+            Err(error) => {
+                return CiRerunAdmission::Refused(CiRerunRefusal::UnreadableNoEditRepair {
+                    at: error.at(),
+                });
+            }
+        };
+        if plan
             .roots
             .iter()
             .any(|root| root.classification != "no_edit_repair")
-            || !pr_auto_fix_no_edit_reruns(history, &plan.pr_number)
-                .into_iter()
-                .any(|record| record.head_sha == plan.head_sha))
-    {
-        return CiRerunAdmission::Refused(CiRerunRefusal::InvalidAuthorization);
+            || !recorded
+                .iter()
+                .any(|record| record.head_sha == plan.head_sha)
+        {
+            return CiRerunAdmission::Refused(CiRerunRefusal::InvalidAuthorization);
+        }
     }
     let mut reserved: Vec<(CiRerunPlan, u64)> = Vec::new();
     let mut legacy_spent = false;
