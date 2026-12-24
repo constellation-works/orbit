@@ -182,7 +182,14 @@ function linesOf(items) {
 // work, unless they are critical.
 const BESIDE_WORK = new Set(["host_unhealthy", "notice_open", "resident_stalled"]);
 
+/// A failing check of the doctor stops no work, however severe it calls itself,
+/// unless it asks for a sign-in.
+function stopsNoWork(item) {
+  return item.kind === "host_unhealthy" && item.detail?.cause === "doctor" && item.detail.sign_in_needed !== true;
+}
+
 function groupRank(lines) {
+  if (lines.every((line) => line.items.every(stopsNoWork))) return 3;
   if (lines[0].severity === "critical") return 0;
   if (lines.some((line) => itemAction(line.lead).primary)) return 1;
   return BESIDE_WORK.has(lines[0].lead.kind) ? 3 : 2;

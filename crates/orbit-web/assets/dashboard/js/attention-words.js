@@ -121,6 +121,8 @@ function failingChecks(detail) {
 
 function healthSentence(_item, detail, hosts) {
   const many = hosts.length > 1;
+  if (detail.cause === "version_skew") return `${listed(hosts)} ${many ? "run" : "runs"} another version of Orbit`;
+  if (detail.cause && detail.cause !== "doctor") return `${listed(hosts)} could not be read`;
   const failing = failingChecks(detail).length;
   if (failing) return `${listed(hosts)} ${many ? "fail" : "fails"} ${counted(failing, "health check")}`;
   const warnings = Array.isArray(detail.checks) ? detail.checks.length : 0;
