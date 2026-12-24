@@ -47,6 +47,7 @@ template:
       warning/error checks (check, status, message, remediation) even when doctor exits
       nonzero. An execution or parse failure is unavailable coverage, not a clean bill of health.
       Version, update and migration checks are the next section; a version string alone is not that check.
+    - A doctor finding that depends on what a worker sandbox can mask or deny (credentials, keyrings, user bus, network, write access, paths outside the workspace) is `unconfirmed` when only this sandboxed run observed it and no outside evidence, such as a host service log, agrees. Retain it in the report and cursor with that reason; file no task.
     - Unit names come from the host's installed service configuration, never a baked-in list.
       On Linux enumerate `systemctl --user list-unit-files --type=service --no-legend --no-pager`
       plus loaded services, then inspect only selected properties (Id, FragmentPath, DropInPaths,
@@ -57,7 +58,7 @@ template:
       secrets, so keep only names/paths needed to establish the association.
     - On macOS inspect only Label, Program/ProgramArguments, WorkingDirectory, StandardOutPath
       and StandardErrorPath from installed user LaunchAgents plists; never dump a whole plist
-      or its EnvironmentVariables. Labels and output paths are host configuration. Read the
+      or its EnvironmentVariables. Read the
       selected output files since the cursor, or use the platform's bounded log query when
       they log there. Other platforms use their configured service manager's equivalent;
       unsupported or denied access is recorded as a coverage gap. Do not guess service names.
@@ -78,9 +79,7 @@ template:
     ## Orbit version and migrations
 
     Run this on the owner, the only host this pass executes on, before filing. It stays read-only:
-    no `orbit update` except `--check` and `--preflight`, no install, no
-    `orbit migrate --confirm`, no `orbit migrate --adopt-authority`, no
-    `orbit doctor --fix-retired-config-keys`, and no fetch, pull or checkout.
+    no `orbit update` except `--check` and `--preflight`, and no fetch, pull or checkout.
     Record every result below even when a command exits nonzero. A command that
     fails before it prints JSON is unavailable coverage for that check, not a
     clean result and not a guessed finding. Two nonzero exits are the record
@@ -143,15 +142,9 @@ template:
       Report the checks. Do not fix them.
     - A pending migration, a recorded authority gap, an available update and a
       lagging source commit are standing conditions, eligible on first sight,
-      like an ordinary doctor warning. They share the filing cap. File doctor errors
-      first, then pending migrations and authority gaps, then available
-      updates and source lag, then doctor warnings, then eligible logs.
+      like an ordinary doctor warning. They share the filing cap in the order under Bounded completion.
       A `retired-config-keys` row is recorded here and filed
       only as that doctor check, not as a second task.
-
-    Cross-host drift is not established by this pass. Automatically pinned
-    follower collectors are unavailable, so no follower version, source commit
-    or executable digest is imported.
 
     ## Windows, signatures and recurrence
 
@@ -172,8 +165,8 @@ template:
       An update or source-lag signature keeps its target version or commit
       literal, so a resolved older target is not the same finding. Every other SHA
       still becomes a placeholder.
-    - Every doctor error and every doctor warning other than a self-clearing
-      `provider-limits:*` gate is a standing condition, eligible on first sight.
+    - Every doctor error and warning is a standing condition, eligible on first sight,
+      except a self-clearing `provider-limits:*` gate and an `unconfirmed` finding (Inputs).
       A `provider-limits:*` warning whose message names a gate deadline (`until <deadline>`)
       is recorded in `host-health-report.json` with its provider, window, use (when
       present) and deadline (disposition `deferred`), and its pending deadline is carried
@@ -330,7 +323,6 @@ template:
       first/last seen, route, disposition, covering record ID, sanitized evidence and any
       omitted-excerpt reason. A `provider-limits:*` gate group also records `provider`,
       `window`, `use` and `deadline`, staying `deferred` while before its deadline.
-      There is no imported collector evidence.
       `version` is the owner host. `hosts` lists the owner only; its `gaps` name
       follower collection as unavailable. `migrations` has one object per workspace
       from `orbit workspace list --all` on the owner.
