@@ -40,12 +40,13 @@ use super::types::{JobRunCancelOutcome, JobRunCancelResult};
 use crate::app::run::{JobPullSettlementPort, log_best_effort};
 use crate::runtime::Run;
 use crate::runtime::Stored;
-use audit::record_cancellation_signal_acknowledgement;
+use audit::{record_cancellation_signal_acknowledgement, record_run_cancelled_audit};
 use cancel::{CHILD_CASCADE_SOURCE, MAX_CHILD_CANCEL_CASCADE_DEPTH};
+use cascade::settle_child_dispatches_on_cancel;
+use state::mark_cancelled_pipeline_state;
 
 pub(super) use audit::{
     persist_task_cancellation_policy, record_cancellation_completion, record_cancellation_request,
-    record_run_cancelled_audit,
 };
 pub(in crate::app::run) use cancel::cancel_job_run_for_task_close;
 #[cfg(unix)]
@@ -57,12 +58,11 @@ pub(crate) use cancel::{
 #[cfg(unix)]
 pub(crate) use cancel::{CANCELLATION_WORKER_EXIT_AUDIT, active_cancellation_request};
 pub(super) use cancel::{
-    CancellationRequest, TASK_CLOSE_CANCEL_SOURCE, cancel_job_run_cascading,
-    cancel_job_run_with_reason_and_policy_and_signal, cancellation_note, cancellation_result,
-    pull_settlements_after_cancel,
+    CancelChildSettlement, CancelSignal, CancellationRequest, TASK_CLOSE_CANCEL_SOURCE,
+    cancel_job_run_cascading, cancel_job_run_with_reason_and_policy_and_signal, cancellation_note,
+    cancellation_result, pull_settlements_after_cancel, record_cancelled_run,
+    task_cancellation_policy,
 };
 pub use cancel::{archive_job_run, cancel_job_run, cancel_job_run_with_reason, delete_job_run};
-pub(super) use cascade::settle_child_dispatches_on_cancel;
-pub(super) use state::mark_cancelled_pipeline_state;
 pub use state::{read_run_state, read_run_states, read_run_states_exact, write_run_state};
 pub(crate) use state::{read_run_state_json, read_run_state_jsons};
