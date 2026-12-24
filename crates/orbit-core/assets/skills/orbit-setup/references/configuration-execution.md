@@ -112,9 +112,10 @@ grants, plugin registrations and the audit log) on either platform, however
 broad the profile's workspace writes are.
 
 A sanctioned change is recorded before it is made and refused when it cannot
-be recorded; a mutating `orbit` command in a sandboxed run is refused with
-the tool call to use instead. Treat that as the boundary holding — never
-widen a profile for it.
+be recorded; a mutating `orbit` command in a sandboxed run is refused,
+naming the replacement tool call when one exists or instructing the operator
+to run it outside the run otherwise. Treat that as the boundary holding —
+never widen a profile for it.
 
 A sandboxed run is refused at launch when the full path of `ORBIT_ROOT`
 exceeds 54 bytes on macOS or 58 bytes on Linux. Each run's plugin broker
@@ -131,11 +132,13 @@ run when a masked file or directory — or a mount inside it — is also
 reachable through another mount, including a bind the sandbox plan itself
 would create. The refusal names the masked target and the alias path.
 
-Remedy: remove or rework the other mount; never weaken the mask. These
-launch refusals are separate from sandbox readiness: verify readiness with
-`orbit doctor providers --json` (`sandbox_ready` and
-`sandbox_readiness_detail` per executor), then diagnose a launch refusal
-from the cause it names.
+Remedy: remove or rework the other mount; never weaken the mask.
+
+These launch refusals are separate from sandbox readiness: diagnose a launch
+refusal from the cause it names. In `orbit doctor providers --json`,
+`sandbox_ready` and `sandbox_readiness_detail` report the Bubblewrap probe
+for Linux (`linux-bwrap`) executors only and are `null` for
+`macos-sandbox-exec`, `off` and `unspecified`.
 
 ## Executor definitions
 
