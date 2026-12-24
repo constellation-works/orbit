@@ -45,6 +45,15 @@ impl TaskV2Store {
         self.coordination.observe_landing_attempt(handoff_id)
     }
 
+    /// Observe one handoff's landing start request without entering or
+    /// waiting on the commit boundary.
+    pub fn observe_landing_start_request(
+        &self,
+        handoff_id: &str,
+    ) -> Result<Option<orbit_types::workflow::handoff::LandingStartRequest>, OrbitError> {
+        self.coordination.observe_landing_start_request(handoff_id)
+    }
+
     /// Landing start requests for this owner.
     pub fn landing_start_requests(
         &self,

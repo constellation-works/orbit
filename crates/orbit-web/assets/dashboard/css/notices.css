@@ -94,6 +94,9 @@
 .notice-row-main:hover { background: var(--bg-hover); }
 .notice-row-main > .pill { grid-area: severity; justify-self: start; }
 .notice-row-toggle { grid-area: title; display: block; width: 100%; min-width: 0; }
+/* The linked task's state takes its own line under the title; a row without
+   one has no such line. */
+.notice-row-main > .notice-linked-state { grid-area: auto; grid-column: 1 / -1; justify-self: start; }
 .notice-title {
   display: block;
   color: var(--fg);

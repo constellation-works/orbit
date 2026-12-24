@@ -342,7 +342,7 @@ pub(crate) use paths::{
 };
 pub(crate) use paths::{
     canonicalize_context_files_for_read, compute_task_add_warnings,
-    normalize_context_files_for_write,
+    normalize_context_files_for_write, unlinked_friction_warning,
 };
 pub(crate) use pilot_note::{admitted_pilot_notes_at, resolve_pilot_note_at};
 pub(crate) use pilot_reservation::{PilotFingerprints, PilotTaskReservation, SUPERSEDED_BY_SOURCE};

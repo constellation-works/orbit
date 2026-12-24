@@ -270,25 +270,16 @@ fn completion_replay_finishes_side_effects_after_a_post_lock_read_failure() {
     assert!(replay.replayed);
     assert_eq!(*forge.closed.lock().unwrap(), vec![12]);
     assert_eq!(friction_status(), FrictionStatus::Resolved);
-    // A desktop completion retains no delivered commit, so a target named
-    // only in text is settled on the record instead of staying owed.
-    assert_eq!(
-        text_friction_status(),
-        FrictionStatus::Open,
-        "no landing evidence authorizes the text target"
-    );
-    let settled = format!("target={text_friction}");
+    // An ID the task only quotes is neither resolved nor owed.
+    assert_eq!(text_friction_status(), FrictionStatus::Open);
     assert!(
         task::get_task_history(runtime.stored(), &task.id)
             .unwrap()
             .iter()
-            .any(|entry| {
-                entry.event == "resolves_side_effect_recovered"
-                    && entry
-                        .note
-                        .as_deref()
-                        .is_some_and(|note| note.starts_with(&settled))
-            })
+            .all(|entry| entry
+                .note
+                .as_deref()
+                .is_none_or(|note| !note.contains(&text_friction)))
     );
 
     // A human reopens the target and the forge lists #12 again; neither

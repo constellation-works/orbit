@@ -57,6 +57,8 @@ impl TaskPrForge for ReviewForge {
 struct SlowReviewForge {
     latency: StdDuration,
     head: ReviewDeliveryHead,
+    /// Pull requests that never answer before the read's deadline.
+    stuck: BTreeSet<u64>,
     in_flight: AtomicUsize,
     max_in_flight: AtomicUsize,
     max_budget_seen: Mutex<StdDuration>,
@@ -67,10 +69,16 @@ impl SlowReviewForge {
         Self {
             latency,
             head,
+            stuck: BTreeSet::new(),
             in_flight: AtomicUsize::new(0),
             max_in_flight: AtomicUsize::new(0),
             max_budget_seen: Mutex::new(StdDuration::ZERO),
         }
+    }
+
+    fn with_stuck(mut self, numbers: &[u64]) -> Self {
+        self.stuck = numbers.iter().copied().collect();
+        self
     }
 }
 
@@ -78,7 +86,7 @@ impl TaskPrForge for SlowReviewForge {
     fn review_delivery(
         &self,
         _repo_root: &Path,
-        _number: u64,
+        number: u64,
         deadline: Instant,
     ) -> Result<Option<ReviewDelivery>, OrbitError> {
         struct ActiveGuard<'a>(&'a AtomicUsize);
@@ -100,7 +108,7 @@ impl TaskPrForge for SlowReviewForge {
         }
         drop(max_budget);
 
-        if remaining < self.latency {
+        if self.stuck.contains(&number) || remaining < self.latency {
             std::thread::sleep(remaining);
             return Err(OrbitError::Execution(
                 "Review delivery read budget exhausted".into(),
@@ -466,13 +474,15 @@ fn slow_review_fixture(
     count: usize,
     first_pr: u64,
     latency: StdDuration,
+    stuck: &[u64],
 ) -> (tempfile::TempDir, Run, Vec<String>, Arc<SlowReviewForge>) {
     crate::scenarios::require_isolated_mutable_fixture("slow review delivery fixture");
     let (root, runtime) = attention_runtime();
     let repo = git2::Repository::init(root.path().join("repo")).unwrap();
     repo.remote("origin", "https://github.com/example/review-fixture.git")
         .unwrap();
-    let forge = Arc::new(SlowReviewForge::new(latency, open_head(Utc::now(), 45)));
+    let forge =
+        Arc::new(SlowReviewForge::new(latency, open_head(Utc::now(), 45)).with_stuck(stuck));
     let runtime = orbit_core::runtime::with_task_pr_forge(runtime, forge.clone());
     let mut ids = Vec::with_capacity(count);
     for idx in 0..count {
@@ -495,7 +505,8 @@ fn slow_review_fixture(
 }
 
 fn twelve_slow_pull_requests_are_read_completely_within_the_existing_budget() {
-    let (_root, runtime, ids, forge) = slow_review_fixture(12, 1, StdDuration::from_millis(800));
+    let (_root, runtime, ids, forge) =
+        slow_review_fixture(12, 1, StdDuration::from_millis(800), &[]);
     let started = Instant::now();
     let response = call(
         &runtime,
@@ -529,7 +540,8 @@ fn twelve_slow_pull_requests_are_read_completely_within_the_existing_budget() {
 }
 
 fn repeated_reads_reach_every_pull_request_when_more_wait_than_fit_in_one_read() {
-    let (_root, runtime, ids, forge) = slow_review_fixture(10, 101, StdDuration::from_millis(500));
+    let (_root, runtime, ids, forge) =
+        slow_review_fixture(10, 101, StdDuration::from_millis(500), &[]);
     let expected: BTreeSet<String> = ids.iter().cloned().collect();
     let repo_root = runtime.base().paths().repo_root.clone();
 
@@ -600,6 +612,62 @@ fn repeated_reads_reach_every_pull_request_when_more_wait_than_fit_in_one_read()
     );
 }
 
+fn stuck_reads_do_not_starve_healthy_pull_requests_across_repeated_reads() {
+    // Four pull requests never answer before the deadline, one for each read
+    // worker; the other four answer at once.
+    let (_root, runtime, ids, _forge) = slow_review_fixture(8, 1, StdDuration::ZERO, &[1, 2, 3, 4]);
+    let expected: BTreeSet<String> = ids.iter().cloned().collect();
+    let healthy: BTreeSet<String> = ids[4..].iter().cloned().collect();
+    let repo_root = runtime.base().paths().repo_root.clone();
+
+    orbit_core::app::run::with_review_read_budget_for_test(
+        &repo_root,
+        StdDuration::from_millis(400),
+        || {
+            for attempt in 1..=5 {
+                let response = call(
+                    &runtime,
+                    json!({"kind": "review_delivery_stalled"}),
+                    &session(McpCapability::Operator),
+                );
+                let items = response["items"].as_array().unwrap();
+                let degraded = response["degraded"].as_array().unwrap();
+                let read_now: BTreeSet<String> = items
+                    .iter()
+                    .map(|item| item["refs"]["task_id"].as_str().unwrap().to_owned())
+                    .collect();
+                // The first read has no history; each later read must still reach
+                // every healthy pull request, however the stuck ones fared before.
+                if attempt > 1 {
+                    assert_eq!(
+                        read_now, healthy,
+                        "read {attempt} must reach every healthy pull request: {response}"
+                    );
+                }
+                for entry in degraded {
+                    assert_eq!(entry["kind"], "review_delivery_stalled", "{response}");
+                    assert_eq!(entry["code"], "source_unavailable", "{response}");
+                }
+                for task_id in expected.difference(&read_now) {
+                    assert!(
+                        degraded.iter().any(|entry| {
+                            entry["message"]
+                                .as_str()
+                                .is_some_and(|message| message.contains(task_id))
+                        }),
+                        "unread task {task_id} must be reported as unavailable, never as fine: {response}"
+                    );
+                }
+                assert_eq!(
+                    read_now.len() + degraded.len(),
+                    expected.len(),
+                    "every pull request must be either observed or reported unreadable: {response}"
+                );
+            }
+        },
+    );
+}
+
 crate::scenario_table!(
     stalled_review_delivery,
     stop_is_immediate_and_repair_or_a_merge_clears_it,
@@ -608,4 +676,5 @@ crate::scenario_table!(
     failed_delivery_clears_on_repaired_open_head,
     twelve_slow_pull_requests_are_read_completely_within_the_existing_budget,
     repeated_reads_reach_every_pull_request_when_more_wait_than_fit_in_one_read,
+    stuck_reads_do_not_starve_healthy_pull_requests_across_repeated_reads,
 );

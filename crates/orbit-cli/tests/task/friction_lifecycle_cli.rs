@@ -7,6 +7,34 @@ use std::path::PathBuf;
 
 use crate::{git_repo, isolated_cli_fixture};
 
+fn task_add_names_a_quoted_friction_that_has_no_resolves_relation() {
+    let fixture = Fixture::new();
+    let id = "F2026-01-001";
+    let description = format!("Fix {id}.");
+    let output = fixture
+        .command(&[
+            "task",
+            "add",
+            "--title",
+            "quoted friction",
+            "--description",
+            &description,
+            "--complexity",
+            "low",
+            "--json",
+        ])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let notice = String::from_utf8_lossy(&output.stderr);
+    assert!(notice.contains(id), "{notice}");
+    assert!(
+        notice.contains("orbit tool run orbit.task.update"),
+        "{notice}"
+    );
+}
+
 fn friction_update_empty_title_restores_derivation_like_the_tool() {
     let fixture = Fixture::new();
     let created = fixture.json(&[
@@ -1302,6 +1330,10 @@ fn friction_ownership_and_redaction() {
         (
             "friction_cli_triage_stats_and_rehome_preserve_workspace_ownership",
             friction_cli_triage_stats_and_rehome_preserve_workspace_ownership as fn(),
+        ),
+        (
+            "task_add_names_a_quoted_friction_that_has_no_resolves_relation",
+            task_add_names_a_quoted_friction_that_has_no_resolves_relation as fn(),
         ),
         (
             "friction_rehome_carries_actor_provenance_and_keeps_pre_migration_absence",
