@@ -77,6 +77,17 @@ run in Orbit's offline build sandbox, which denies by default and has no network
   same sandbox and never on the host. That step starts outside the tree and names the
   manifest. Cargo then reads the owner's source settings and ignores the tree's
   `.cargo/config.toml`, which could name a program to fetch with (tried with cargo 1.98.1).
+  Four things follow:
+  - Outside the tree, rustup does not see `rust-toolchain.toml` either. The caller reads the
+    pinned version and starts that toolchain's own cargo by its absolute path, in both phases.
+    If it is not installed, the outcome is `not_run`.
+  - Cargo also reads `config.toml` in its home, which is the cache this step may write. The
+    caller writes that file anew, from the owner's settings, before each phase.
+  - The networked phase allows port 443 on every address, the owner host included, and all
+    UDP. That is accepted, because the step runs no program of the tree and takes its sources
+    from the owner.
+  - The step knows Cargo only. A repository without a `Cargo.lock` skips it, and its commands
+    have to do without a dependency cache.
 - **The cache belongs to this check alone**, for the same reason as the build folder: what one
   check writes never reaches another build.
 - **Cache and build folder stay warm between landings.** Both are thrown away after a fetch
@@ -242,6 +253,8 @@ Slice 1:
   nothing of the tree has run.
 - A compiler wrapper, a credential provider or a fetch program named by the tree does not run,
   on the host or in the sandbox.
+- The pinned toolchain is missing: `not_run`. A `config.toml` left in the cache by an earlier
+  check has no effect.
 - What one check writes into its cache reaches no other build. A failed or broken-off check
   leaves no folder behind.
 - A base that moved only in a `mod.rs`, a `Cargo.toml` or an asset that is compiled in is
