@@ -25,7 +25,10 @@ fn fixture_root() -> (tempfile::TempDir, PathBuf) {
     (temp, root)
 }
 
-fn profile(root: &Path, permissions: PluginPermissions) -> PluginSandboxProfile {
+fn try_profile(
+    root: &Path,
+    permissions: PluginPermissions,
+) -> Result<PluginSandboxProfile, orbit_common::OrbitError> {
     let plugin = root.join("plugin");
     spec(
         plugin.join("backend"),
@@ -34,7 +37,10 @@ fn profile(root: &Path, permissions: PluginPermissions) -> PluginSandboxProfile 
         &[PluginGrant::Fs],
     )
     .sandbox_profile(&Env::capture(), Some(&root.join("workspace")))
-    .expect("an ordinary profile")
+}
+
+fn profile(root: &Path, permissions: PluginPermissions) -> PluginSandboxProfile {
+    try_profile(root, permissions).expect("an ordinary profile")
 }
 
 fn writing(entry: &str) -> PluginPermissions {
@@ -135,16 +141,227 @@ fn an_absent_write_folder_is_created_where_it_was_checked() {
 
 /// The refusal of a start with `entry` granted beside the plugin's own state.
 fn refused_with_state(root: &Path, entry: &str) -> String {
+    refused_with_state_script(root, entry, "exit 0")
+}
+
+/// The refusal of a start running `script` with `entry` granted beside the
+/// plugin's own state.
+fn refused_with_state_script(root: &Path, entry: &str, script: &str) -> String {
     let mut permissions = writing(entry);
     permissions.fs.write.push("{{plugin_state}}".to_string());
-    run_process(
-        &Env::capture(),
-        &shell("exit 0"),
-        &profile(root, permissions),
-    )
-    .map(|_| ())
-    .expect_err("not started")
-    .to_string()
+    try_profile(root, permissions)
+        .and_then(|profile| run_process(&Env::capture(), &shell(script), &profile).map(|_| ()))
+        .expect_err("not started")
+        .to_string()
+}
+
+/// Planting a symlink inside `{{plugin_state}}` to an existing or missing
+/// outside folder is refused before spawn, and a write command targeting that
+/// folder never runs.
+#[test]
+fn a_planted_link_leaving_plugin_state_is_refused_before_spawn() {
+    for exists in [true, false] {
+        let (_temp, root) = fixture_root();
+        let state = root.join("plugin/state");
+        std::fs::create_dir(&state).expect("plugin state");
+        let outside = if exists {
+            root.join("other")
+        } else {
+            root.join("missing_outside")
+        };
+        symlink(&outside, state.join("sub")).expect("plant link");
+
+        let mut permissions = writing("{{plugin_state}}/sub");
+        permissions.fs.write.push("{{plugin_state}}".to_string());
+        let error = try_profile(&root, permissions.clone())
+            .map(|_| ())
+            .expect_err("profile must refuse a link leaving plugin_state");
+        assert!(
+            matches!(error, orbit_common::OrbitError::PolicyDenied(_)),
+            "exists={exists}: {error:?}"
+        );
+        assert!(
+            error.to_string().contains("may not follow symbolic links"),
+            "exists={exists}: {error}"
+        );
+
+        let escaped = outside.join("escaped");
+        let error = refused_with_state_script(
+            &root,
+            "{{plugin_state}}/sub",
+            &format!("echo x > '{}'", escaped.display()),
+        );
+        assert!(
+            error.contains("may not follow symbolic links"),
+            "exists={exists}: {error}"
+        );
+        assert!(
+            !escaped.exists(),
+            "exists={exists}: nothing must be written to the outside folder"
+        );
+    }
+}
+
+/// An entry that enters `{{plugin_state}}` indirectly (via `..` from
+/// `plugin_root` or through the physical path behind an ancestor alias), or a
+/// child symlink inside another plugin-writable directory, or an `fs.read`
+/// entry leaving `{{plugin_state}}`, is refused before spawn, while
+/// operator-made links outside plugin-writable trees continue to work.
+#[test]
+fn indirect_writable_tree_links_are_refused_while_operator_links_keep_working() {
+    // 1. Relative traversal entering `{{plugin_state}}` and escaping via `..`.
+    {
+        let (_temp, root) = fixture_root();
+        let global = root.join("global");
+        let plugin_root = global.join("plugins/demo/1.0.0");
+        let state_dir = global.join("state/plugins/demo");
+        let nested = root.join("other/a/b/c/d");
+        let outside = root.join("other/outside");
+        for dir in [&plugin_root, &state_dir, &nested, &outside] {
+            std::fs::create_dir_all(dir).expect("fixture dir");
+        }
+        symlink(&nested, state_dir.join("sub")).expect("plant link");
+        let mut permissions = writing("../../../state/plugins/demo/sub/../../../../outside");
+        permissions.fs.write.push("{{plugin_state}}".to_string());
+        let mut plugin = (*spec(
+            plugin_root.join("backend"),
+            &plugin_root,
+            permissions,
+            &[PluginGrant::Fs],
+        ))
+        .clone();
+        plugin.global_root = global;
+        plugin.state_dir = state_dir;
+
+        let escaped = outside.join("escaped");
+        let error = plugin
+            .sandbox_profile(&Env::capture(), Some(&root.join("workspace")))
+            .and_then(|profile| {
+                run_process(
+                    &Env::capture(),
+                    &shell(&format!("echo x > '{}'", escaped.display())),
+                    &profile,
+                )
+                .map(|_| ())
+            })
+            .expect_err("indirect traversal through plugin_state link must be refused");
+        assert!(
+            matches!(error, orbit_common::OrbitError::PolicyDenied(_))
+                && error.to_string().contains("may not follow symbolic links"),
+            "{error}"
+        );
+        assert!(!escaped.exists());
+    }
+
+    // 2. Physical spelling of a `{{plugin_state}}` sitting behind an ancestor alias.
+    {
+        let (_temp, root) = fixture_root();
+        let real_parent = root.join("real_parent");
+        let real_state = real_parent.join("state");
+        std::fs::create_dir_all(&real_state).expect("real state");
+        let alias_parent = root.join("alias_parent");
+        symlink(&real_parent, &alias_parent).expect("ancestor alias");
+        symlink(root.join("other"), real_state.join("sub")).expect("plant link");
+
+        let mut permissions = writing(&real_state.join("sub").display().to_string());
+        permissions.fs.write.push("{{plugin_state}}".to_string());
+        let plugin_root = root.join("plugin");
+        let mut plugin = (*spec(
+            plugin_root.join("backend"),
+            &plugin_root,
+            permissions,
+            &[PluginGrant::Fs],
+        ))
+        .clone();
+        plugin.state_dir = alias_parent.join("state");
+
+        let escaped = root.join("other/escaped");
+        let error = plugin
+            .sandbox_profile(&Env::capture(), Some(&root.join("workspace")))
+            .and_then(|profile| {
+                run_process(
+                    &Env::capture(),
+                    &shell(&format!("echo x > '{}'", escaped.display())),
+                    &profile,
+                )
+                .map(|_| ())
+            })
+            .expect_err("physical spelling through aliased state_dir must be refused");
+        assert!(
+            matches!(error, orbit_common::OrbitError::PolicyDenied(_))
+                && error.to_string().contains("may not follow symbolic links"),
+            "{error}"
+        );
+        assert!(!escaped.exists());
+    }
+
+    // 3. Symlink planted inside another plugin-writable host folder.
+    {
+        let (_temp, root) = fixture_root();
+        symlink(root.join("other"), root.join("plain/sub")).expect("plant link");
+        let mut permissions = writing(&root.join("plain").display().to_string());
+        permissions
+            .fs
+            .write
+            .push(root.join("plain/sub").display().to_string());
+        let escaped = root.join("other/escaped");
+        let error = try_profile(&root, permissions)
+            .and_then(|profile| {
+                run_process(
+                    &Env::capture(),
+                    &shell(&format!("echo x > '{}'", escaped.display())),
+                    &profile,
+                )
+                .map(|_| ())
+            })
+            .expect_err("link inside another writable host folder must be refused");
+        assert!(
+            matches!(error, orbit_common::OrbitError::PolicyDenied(_))
+                && error.to_string().contains("may not follow symbolic links"),
+            "{error}"
+        );
+        assert!(!escaped.exists());
+    }
+
+    // 4. `fs.read` entry leaving `{{plugin_state}}` through a planted symlink.
+    {
+        let (_temp, root) = fixture_root();
+        let state = root.join("plugin/state");
+        std::fs::create_dir(&state).expect("plugin state");
+        symlink(root.join("other"), state.join("sub")).expect("plant link");
+        let mut permissions = writing("{{plugin_state}}");
+        permissions.fs.read = vec!["{{plugin_state}}/sub".to_string()];
+        let error = try_profile(&root, permissions)
+            .map(|_| ())
+            .expect_err("fs.read leaving plugin_state through symlink must be refused");
+        assert!(
+            matches!(error, orbit_common::OrbitError::PolicyDenied(_))
+                && error.to_string().contains("may not follow symbolic links"),
+            "{error}"
+        );
+    }
+
+    // 5. Operator-made links outside plugin-writable trees keep working for
+    //    both `fs.write` and read-only `fs.read`.
+    {
+        let (_temp, root) = fixture_root();
+        let outside_link = root.join("op-link");
+        symlink(root.join("plain"), &outside_link).expect("operator write link");
+        let ws_link = root.join("workspace/docs");
+        symlink(root.join("other"), &ws_link).expect("operator workspace read link");
+
+        let write_profile = profile(&root, writing(&outside_link.display().to_string()));
+        assert_eq!(write_profile.write(), vec![outside_link.clone()]);
+
+        let mut read_only = PluginPermissions::default();
+        read_only.fs.read = vec![
+            outside_link.display().to_string(),
+            "{{workspace}}/docs".to_string(),
+        ];
+        let read_profile = profile(&root, read_only);
+        assert!(read_profile.read.contains(&outside_link));
+        assert!(read_profile.read.contains(&ws_link));
+    }
 }
 
 /// An entry inside the workspace or the plugin's state reaches no folder
