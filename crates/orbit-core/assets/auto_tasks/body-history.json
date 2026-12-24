@@ -678,6 +678,36 @@
         "## Rules and command surfaces",
         "## What other work owns"
       ],
+      "digest": "1ac36c839c161e00cd561315c9025fb9605805d13efb7c71017786f1c5453c0d",
+      "revision": "b311673237abfb6c11e7c8551708700f1abcac5c",
+      "settings": {
+        "complexity": "hard",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "low",
+        "schedule": {
+          "every_minutes": 4320
+        },
+        "tags": [
+          "code-health-sweep",
+          "no-diff-expected",
+          "tech-debt"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## Discover the repository's shape",
+        "## Duplicate and conflict safety",
+        "## Filing",
+        "## Handoff",
+        "## Pass A — dead code, whole repository, every run",
+        "## Pass B — one area, read in full",
+        "## Pass C — compatibility retirement, whole repository, every run",
+        "## Pin and cursor",
+        "## Rules and command surfaces",
+        "## What other work owns"
+      ],
       "digest": "29ca3bbc99952fc85648e5f4decfb2be37a7c5dc9dcdc4b24ce1af5541be4b04",
       "revision": "e89c62b5bb1ff838ad8724269c3d21cf258d38b7",
       "settings": {
@@ -1702,6 +1732,34 @@
       ],
       "digest": "d8ed26bfeafc2892f9449cfa72d82f24423df3b823e7b949453edd8774957371",
       "revision": "d9dbd2b0ae12c79221be4abbb39e81f09f31cc56",
+      "settings": {
+        "complexity": "hard",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "40 */6 * * *"
+        },
+        "tags": [
+          "code-review",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## Attribute each finding to the task that introduced it",
+        "## Build the last-reviewed map and select two modules",
+        "## File confirmed findings",
+        "## Findings that narrow a shared invariant",
+        "## Partition the tree into modules",
+        "## Pin the commit",
+        "## Record the rotation and the cursor",
+        "## Review the two selected modules in full",
+        "## Rules and command surfaces"
+      ],
+      "digest": "daaf7ffb3bfec66f0472109b5bdc6a86e98a0ded881d87ea862d2b64b72abade",
+      "revision": "b311673237abfb6c11e7c8551708700f1abcac5c",
       "settings": {
         "complexity": "hard",
         "dedupe": "skip_if_open",
