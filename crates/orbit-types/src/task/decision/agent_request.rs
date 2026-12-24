@@ -32,6 +32,16 @@ pub enum AgentDecisionRequestError {
     /// A label or consequence spans lines or is too long.
     #[error("{0} must be one line of at most 240 characters")]
     NotOneLine(String),
+    /// A one-line field carries a control, invisible or text-reordering character.
+    #[error(
+        "{field} must not contain control, invisible or text-reordering characters (found U+{code:04X})"
+    )]
+    UnsafeCharacter {
+        /// The field name that failed validation.
+        field: String,
+        /// Unicode scalar value of the offending character.
+        code: u32,
+    },
     /// An unrecognised risk tier was declared.
     #[error("unrecognised risk tier `{0}`")]
     RiskTier(String),
@@ -112,14 +122,23 @@ pub fn agent_decision_answers(
 
 /// Validate the single-line label or consequence of a decision answer.
 pub fn decision_answer_line(value: &str, field: &str) -> Result<String, AgentDecisionRequestError> {
-    let value = value.trim();
-    if value.is_empty() {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
         return Err(AgentDecisionRequestError::EmptyField(field.to_string()));
     }
-    if value.contains(['\n', '\r']) || value.chars().count() > MAX_LINE_CHARS {
+    if value.contains(['\n', '\r']) || trimmed.chars().count() > MAX_LINE_CHARS {
         return Err(AgentDecisionRequestError::NotOneLine(field.to_string()));
     }
-    Ok(value.to_string())
+    if let Some(ch) = value
+        .chars()
+        .find(|&ch| crate::plugin::is_unsafe_terminal_char(ch))
+    {
+        return Err(AgentDecisionRequestError::UnsafeCharacter {
+            field: field.to_string(),
+            code: u32::from(ch),
+        });
+    }
+    Ok(trimmed.to_string())
 }
 
 /// A request's structured topic, trimmed and checked: a short token an exact
