@@ -116,6 +116,34 @@ class ReleasePreflightOrderingTests(unittest.TestCase):
                               steps[preflight]["run"])
 
 
+@unittest.skipIf(yaml is None, "PyYAML is required to inspect workflow steps")
+class CheckoutCredentialTests(unittest.TestCase):
+    """No ci.yml checkout leaves the job token in the working copy's git configuration."""
+
+    @staticmethod
+    def checkouts_keeping_token(jobs):
+        return [f"{name}: {step.get('name', step.get('uses'))}"
+                for name, job in jobs.items()
+                for step in job.get("steps", [])
+                if step.get("uses", "").startswith("actions/checkout@")
+                and step.get("with", {}).get("persist-credentials") is not False]
+
+    def test_every_ci_checkout_sets_persist_credentials_false(self):
+        jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
+        checkouts = [step for job in jobs.values() for step in job.get("steps", [])
+                     if step.get("uses", "").startswith("actions/checkout@")]
+        self.assertGreaterEqual(len(checkouts), 10, "the detector must see every ci.yml checkout")
+        self.assertEqual(self.checkouts_keeping_token(jobs), [])
+
+    def test_a_planted_checkout_that_keeps_the_token_is_reported(self):
+        jobs = copy.deepcopy(yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"])
+        producer = next(step for step in jobs["ci"]["steps"]
+                        if step.get("with", {}).get("path") == ".orbit/tmp/dependency-producer")
+        del producer["with"]["persist-credentials"]
+        self.assertEqual(self.checkouts_keeping_token(jobs),
+                         ["ci: Check out dependency evidence producer"])
+
+
 @unittest.skipIf(yaml is None, "PyYAML is required")
 class HelperRetryTests(unittest.TestCase):
     def assert_retry(self, steps):

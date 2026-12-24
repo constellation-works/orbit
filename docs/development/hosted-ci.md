@@ -342,6 +342,8 @@ Candidate validation scripts stay in the primary checkout so they validate the P
 
 `scripts/ci/test-pr-state-workflows.py` guards helper ownership and executes an old-head two-revision checkout fixture.
 
+Every checkout sets `persist-credentials: false`, so the job token stays out of `.git/config` while build and test steps run. No job here pushes or fetches from the remote after checkout, and the one authenticated push (`release.yml`'s tap update) passes its credential to that command only. `CheckoutCredentialTests` in `scripts/ci/test-pr-state-workflows.py` fails when a `ci.yml` checkout omits the key.
+
 Orbit's CI-failure sweep (the host pipeline that reads failed GitHub runs and files remediation tasks) reads the workspace-root checkout as the commit under test. It ignores any checkout whose directory is a strict descendant of another checkout directory in the same job log. That keeps `.orbit/tmp/workflow-ci` and `.orbit/tmp/dependency-producer` from looking like a second commit identity. Two workspace checkouts naming different commits remain ambiguous.
 
 <a id="getting-a-completed-result-for-a-chosen-agent-main-sha"></a>
