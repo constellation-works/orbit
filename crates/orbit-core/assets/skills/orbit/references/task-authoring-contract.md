@@ -124,7 +124,7 @@ pickup. Do not confuse a task description with a design document or a transcript
     with matching build profiles and settings. Specify the bounded same-fixture
     protocol for both builds, including pacing, warmups, samples, repetitions,
     aggregation and the unchanged-build control.
-  - Name the lane and host
+  - Name the lane and either a specific host or the host
     requirements that can actually run it, who owns any necessary serial
     host-owned run, and the exact log or task-artifact path the reviewer will use.
     Have that run retain the resolved revisions, profiles, host environment,
