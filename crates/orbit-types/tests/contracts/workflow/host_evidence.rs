@@ -3,8 +3,9 @@
 
 use orbit_types::workflow::automation::SourceRevision;
 use orbit_types::workflow::{
-    EvidenceHostOs, HostEvidenceReason, HostSandboxCommand, ReviewEvidenceKind,
-    ReviewEvidenceRequirement, ReviewExternalEvidence, ValidationOutcome, judge_host_test_output,
+    EvidenceHostOs, GIT_FEATURE_NOTE_PREFIX, HostEvidenceReason, HostSandboxCommand,
+    ReviewEvidenceKind, ReviewEvidenceRequirement, ReviewExternalEvidence, ValidationOutcome,
+    judge_host_test_output,
 };
 
 fn required() -> Vec<String> {
@@ -205,6 +206,51 @@ fn a_skipped_deferred_or_empty_run_is_missing_evidence_never_a_pass() {
             "ORBIT_REQUIRE_SANDBOX_EXEC=1 but sandbox-exec cannot apply a profile here: denied"
         ),
         HostEvidenceReason::SandboxUnavailable
+    );
+}
+
+#[test]
+fn a_git_feature_note_does_not_fail_host_test_judgement() {
+    let cargo = HostSandboxCommand::admit("cargo test -p orbit-tools --test tools", &[]).unwrap();
+    let lib = HostSandboxCommand::admit("cargo test -p orbit-core --lib", &[]).unwrap();
+    let required = HostSandboxCommand::RequiredValidation("make ci-test-affected".into());
+    let config_get = format!(
+        "{GIT_FEATURE_NOTE_PREFIX} git version 2.43.0 lacks config get: \
+         proc_spawn_lockdown::direct_git_config_and_remote_reads_remain_available: \
+         exit status and output of [\"config\", \"get\", \"remote.origin.url\"] skipped"
+    );
+    let fsck = format!(
+        "  {GIT_FEATURE_NOTE_PREFIX} git version 2.43.0 lacks fsck ref-name checks: \
+         app::task::pilot::source::tests::source::\
+         legacy_dotfile_keep_is_replaced_with_directory_and_passes_ref_checks: \
+         the legacy dotfile fsck assertion skipped"
+    );
+    let cargo_output = format!(
+        "running 1 test\n{config_get}\n{fsck}\ntest probe ... ok\n\n\
+         test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n"
+    );
+    assert_eq!(
+        judge_host_test_output(&cargo, true, false, &cargo_output),
+        Ok(1)
+    );
+    assert_eq!(
+        judge_host_test_output(&lib, true, false, &cargo_output),
+        Ok(1)
+    );
+    assert_eq!(
+        judge_host_test_output(&required, true, false, &format!("{config_get}\n{fsck}\n")),
+        Ok(0)
+    );
+    // A real sandbox deferral beside a git-feature note is still refused.
+    let mixed = format!(
+        "{config_get}\nDEFERRED: agent lane sandbox cannot nest Bubblewrap: fixture: denied\n\
+         test result: ok. 1 passed; 0 failed\n"
+    );
+    assert_eq!(
+        judge_host_test_output(&cargo, true, false, &mixed)
+            .expect_err("a sandbox deferral beside a git-feature note must still be refused")
+            .reason,
+        HostEvidenceReason::SelfSkipped
     );
 }
 

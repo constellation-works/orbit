@@ -45,7 +45,7 @@ use crate::workflow::host_evidence::{
     BUBBLEWRAP_DEFERRAL_PREFIX, BUBBLEWRAP_NAMESPACE_REFUSALS, EvidenceHostOs,
     LEGACY_BUBBLEWRAP_DEFERRAL_PREFIX, PS_DENIED_DEFERRAL_PREFIX, PS_EXEC_REFUSAL,
     SEATBELT_APPLY_REFUSAL, SEATBELT_APPLY_REFUSAL_EXIT, SEATBELT_DEFERRAL_PREFIX,
-    is_bubblewrap_deferral_notice, is_bubblewrap_namespace_refusal,
+    is_bubblewrap_deferral_notice, is_bubblewrap_namespace_refusal, is_git_feature_note,
 };
 
 /// The task artifact an owner run keeps an accepted record in.
@@ -344,6 +344,11 @@ impl DeferralHandoff {
             .notices
             .iter()
             .map(|notice| notice.trim().to_string())
+            // Git-feature diagnostics report an older host Git rather than a
+            // sandbox refusal; drop them before checking that every remaining
+            // entry is a sanctioned sandbox deferral (and that at least one
+            // sandbox deferral is present).
+            .filter(|notice| !is_git_feature_note(notice))
             .collect::<Vec<_>>();
         if notices.is_empty() {
             return Err("lists no deferral notice".to_string());

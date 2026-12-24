@@ -1848,6 +1848,19 @@ class NextestRelayBoundTests(unittest.TestCase):
                 self.assertEqual(notices, [])
                 self.assertIn(line, relayed)
 
+    def test_git_feature_note_is_not_collected_as_a_host_notice(self):
+        note = (
+            "test-note: git feature unavailable: git version 2.43.0 lacks config get: "
+            "proc_spawn_lockdown::direct_git_config_and_remote_reads_remain_available: "
+            "exit status and output skipped\n"
+        )
+        stream = (self.PASS + note + self.NOTICE + "\n").encode()
+        code, notices, relayed, archived = self.relay([stream])
+        self.assertEqual(code, 0)
+        self.assertEqual(notices, [self.NOTICE])
+        self.assertIn(self.NOTICE, relayed)
+        self.assertIn(note.encode(), archived)
+
     def relay(self, chunks, exit_code=0):
         """Returns the exit status, notices, relayed stderr text and archived bytes."""
         import importlib.util
