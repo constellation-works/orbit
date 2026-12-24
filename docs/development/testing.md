@@ -459,7 +459,7 @@ A test whose assertion needs a Git feature probes the installed `git` itself: `p
 test-note: git feature unavailable: git version 2.43.0 lacks config get: <test>: <skipped assertion> skipped
 ```
 
-The line uses `test-note: git feature unavailable:` (`GIT_FEATURE_NOTE_PREFIX`) instead of `DEFERRED:` so required validation (`RequiredCommandRun`), the host test judge (`judge_host_test_output`), and deferred-sandbox handoffs (`DeferralHandoff::derive`) do not reject a host with an older Git as a sandbox deferral. Every other assertion in the test runs. The hosted checks are expected to run a Git that has each feature and print no such line; a line in a hosted log means that runner's Git lacks the feature.
+The line uses `test-note: git feature unavailable:` (`GIT_FEATURE_NOTE_PREFIX`) instead of `DEFERRED:` so required validation (`RequiredCommandRun`), the host test judge (`judge_host_test_output`), and deferred-sandbox handoffs (`DeferralHandoff::derive`) do not reject a host with an older Git as a sandbox deferral. Every other assertion in the test runs. The affected-test gate relays the line from a passing test into `make ci-test-affected` output and archives it in the nextest log, but does not list it in the summary's `notices`. The hosted checks are expected to run a Git that has each feature and print no such line; a line in a hosted log means that runner's Git lacks the feature.
 
 ### Tests that answer a decision
 

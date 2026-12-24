@@ -36,7 +36,9 @@ pub fn git_feature_deferral_notice(
 /// The line goes straight to this process's stderr, past the test harness's
 /// output capture, as [`report_ps_denied`](super::report_ps_denied) does, so it
 /// shows in any run's output without colliding with the `DEFERRED:` sandbox
-/// deferral prefix.
+/// deferral prefix. The affected-test gate relays it from passing tests too, but
+/// keeps it out of the validation summary's notices, so it never counts as a
+/// sandbox deferral.
 #[expect(
     clippy::disallowed_methods,
     reason = "git feature notes bypass libtest capture so they show with or without --nocapture"
