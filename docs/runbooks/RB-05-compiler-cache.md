@@ -129,7 +129,7 @@ Setup creates `$HOME/.orbit/cache/compiler`. With `--install`, it fetches sccach
 
 ### Replace a program from an earlier setup
 
-Earlier versions installed the program into `$HOME/.orbit/cache/bin`. It is no longer used, and setup and status name it when it is still there. Do not move it to the new place: install a verified copy, then delete the old one.
+Earlier versions installed the program into `$HOME/.orbit/cache/bin`. This version no longer uses it, and setup and status name it when it is still there. An older checkout or worktree still uses it, and the workers' shared outputs, until you refresh that checkout. Do not move the program to the new place: install a verified copy, then delete the old one.
 
 ```bash
 scripts/build/compiler-cache.sh setup --install
