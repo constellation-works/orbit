@@ -96,7 +96,12 @@ def darwin_cmdline(pid):
         argc = struct.unpack_from("=i", raw, 0)[0]
         rest = raw[4:]
         rest = rest[rest.find(b"\0"):].lstrip(b"\0")
-        return b" ".join(rest.split(b"\0")[:max(argc, 0)]).decode(errors="replace").strip()[:240]
+        words = [word.decode(errors="replace") for word in rest.split(b"\0")[:max(argc, 0)]]
+        # A long interpreter path keeps only its end, so it cannot push the
+        # arguments that identify a worker past the length cut.
+        if words and len(words[0]) > 160:
+            words[0] = "..." + words[0][-157:]
+        return " ".join(words).strip()[:240]
     except (OSError, AttributeError, struct.error):
         return ""
 

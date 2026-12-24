@@ -358,6 +358,7 @@ def process_self_test():
                                     "detached_workers": complete_workers})
 
             ignore_script = (
+                "# qa-held-worker\n"
                 "import os, signal, sys\n"
                 "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
                 "open(sys.argv[2], 'w').write("

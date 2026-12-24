@@ -2453,6 +2453,21 @@ def darwin_process_observation_self_test(harness, scratch):
             assert child.poll() is None, "unreadable descendant was signalled or exited"
             darwin["darwin_identity"] = original_identity
 
+        # An interpreter path longer than the whole recorded command line does
+        # not hide a held worker's marker, and gives no marker to another
+        # process. The shell keeps the long name it is started under.
+        interpreter = "/" + "long-interpreter-directory/" * 10 + "sh"
+        assert len(interpreter) >= 200, interpreter
+        for script, held in (("# qa-held-worker\nread line", True), ("read line", False)):
+            child = subprocess.Popen([interpreter, "-c", script], executable="/bin/sh",
+                                     stdin=subprocess.PIPE)
+            try:
+                seen = qa["_proc_identity"](child.pid)
+                assert seen is not None and ("qa-held-worker" in seen["cmdline"]) is held, (held, seen)
+            finally:
+                child.kill()
+                child.communicate(timeout=5)
+
         # A detached worker under an owned root, owned by this user and
         # unreadable, leaves settlement incomplete and is not signalled.
         with fixture_repo(scratch, "darwin-denial", directories=[]) as root:
@@ -2498,7 +2513,9 @@ mode = os.environ["QA_DASHBOARD_MODE"]
 if mode == "descendant-pipe":
     subprocess.Popen([sys.executable, "-c",
                       "import os, sys, time; os.setsid(); "
-                      "open(sys.argv[1], 'w').write(str(os.getpid())); time.sleep(45)",
+                      "open(sys.argv[1], 'w').write(str(os.getpid())); end = time.monotonic() + 45\n"
+                      "while time.monotonic() < end and not os.path.exists(sys.argv[1] + '.release'):\n"
+                      "    time.sleep(.05)",
                       os.environ["QA_DASHBOARD_HOLDER"]])
 shape = os.environ.get("QA_DASHBOARD_SHAPE", "valid")
 # The real API shapes: a bare array of workspace rows with a `root`, and a
@@ -2656,6 +2673,9 @@ def dashboard_builtin_self_test(harness, scratch):
         assert "last request error" not in text and "server exit status" not in text, (text, result)
         for mode in ("ready", "descendant-pipe", "cleanup-refused"):
             print(f"dashboard builtin regression: {mode}", flush=True)
+            # macOS has no identity-bound signal, so the detached pipe holder
+            # is never signalled there and cleanup stays unverified.
+            holder_survives = mode == "descendant-pipe" and sys.platform == "darwin"
             started = time.monotonic()
             try:
                 with cleanup_refusal(mode == "cleanup-refused"):
@@ -2663,6 +2683,16 @@ def dashboard_builtin_self_test(harness, scratch):
                 elapsed = time.monotonic() - started
                 # The descendant would hold the pipe for 45 s; supervision ends it.
                 assert elapsed < 40, (mode, elapsed, result)
+                if holder_survives:
+                    assert result["outcome"] == "FAIL" and result["assertions"] == [], (mode, result)
+                    assert result["cleanup_verified"] is False, (mode, result)
+                    assert "retained an output pipe" in result["stderr"], (mode, result)
+                    assert "detached worker still alive" in result["stderr"], (mode, result)
+                    pid = int(holder.read_text())
+                    workers = [worker for worker in result["detached_workers"] if worker["pid"] == pid]
+                    assert len(workers) == 1 and workers[0]["exited"] is False, (mode, pid, result)
+                    assert qa["_proc_state"](pid, workers[0]["starttime"]) == "alive", (mode, pid, result)
+                    continue
                 assert "QAF-1" in result["stdout"], (mode, result)
                 if mode == "cleanup-refused":
                     assert result["outcome"] == "FAIL" and result["assertions"] == [], (mode, result)
@@ -2675,15 +2705,19 @@ def dashboard_builtin_self_test(harness, scratch):
                 if mode == "descendant-pipe":
                     pid = int(holder.read_text())
                     state = proc_state(pid)
-                    if not os.path.isdir("/proc"):
-                        state = "gone" if subprocess.run(["kill", "-0", str(pid)],
-                                                         capture_output=True).returncode else "alive"
                     assert state in ("gone", "Z"), (mode, pid, state)
             finally:
                 if holder.exists():
                     try:
                         pid = int(holder.read_text())
-                        if os.path.isdir("/proc") and Path(f"/proc/{pid}/cmdline").read_bytes().find(
+                        if holder_survives:
+                            # The fixture's holder exits on request; wait for it.
+                            Path(f"{holder}.release").touch()
+                            deadline = time.monotonic() + 5
+                            while time.monotonic() < deadline:
+                                os.kill(pid, 0)  # raises once the holder is gone
+                                time.sleep(.05)
+                        elif os.path.isdir("/proc") and Path(f"/proc/{pid}/cmdline").read_bytes().find(
                                 str(holder).encode()) >= 0:
                             os.kill(pid, signal.SIGKILL)
                     except (OSError, ValueError):
