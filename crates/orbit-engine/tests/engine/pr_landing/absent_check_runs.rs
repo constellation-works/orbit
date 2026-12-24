@@ -82,7 +82,11 @@ fn a_head_without_any_required_check_run_is_retriggered_once_then_held() {
             assert_eq!(records[0]["head_sha"], fx.candidate.as_str());
             assert_eq!(remote_head(&fx), fx.candidate, "the head never moves");
             assert_eq!(host.status(TASK_ID), TaskStatus::Review);
-            assert!(pr_auto_fix_attempts(&host.history(TASK_ID), PR_NUMBER).is_empty());
+            assert!(
+                pr_auto_fix_attempts(&host.history(TASK_ID), PR_NUMBER)
+                    .unwrap()
+                    .is_empty()
+            );
 
             // A later completion attempt on the same head holds without
             // asking the forge again.

@@ -33,8 +33,9 @@ use orbit_engine::RunLifecycle;
 use orbit_types::task::{TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::{
     CI_BASE_SUSPECT_EVENT, CiBaseSuspectRecord, DeliveryRefreshRequest, JobRun,
-    PR_AUTO_FIX_BASE_RED_EVENT, PrAutoFixBaseRed, PullRequestRefreshOutcome,
+    PR_AUTO_FIX_BASE_RED_EVENT, PrAutoFixBaseRed, PullRequestRefreshOutcome, read_pr_ledger_note,
 };
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
@@ -150,6 +151,14 @@ pub(super) struct RouteCandidate<'a> {
     pub(super) base: Option<&'a str>,
     /// The held successor the candidate leaf stands in for.
     pub(super) successor: Option<&'a str>,
+}
+
+/// What a [`PR_INHERITED_REFRESH_EVENT`] note of any phase says was refreshed.
+#[derive(Deserialize)]
+struct RefreshIdentity {
+    pr_number: String,
+    head_sha: String,
+    base_sha: String,
 }
 
 /// Whether `history` records any failure as inherited from the base.
@@ -491,7 +500,8 @@ fn read_base_checks(
 }
 
 /// Reserve `refresh` under the task's write lock. `false` when this head was
-/// already reserved toward this base tip.
+/// already reserved toward this base tip. A record that cannot be read may
+/// name this head, so it is an error.
 fn reserve(
     rt: &Run,
     refresh: &InheritedRefresh,
@@ -503,15 +513,16 @@ fn reserve(
         .tasks()
         .with_task_write_lock(&refresh.task_id, &mut || {
             let history = task::get_task_history(rt.stored(), &refresh.task_id)?;
-            let seen = history
+            let recorded = history
                 .iter()
                 .filter(|entry| entry.event == PR_INHERITED_REFRESH_EVENT)
-                .filter_map(|entry| serde_json::from_str::<Value>(entry.note.as_deref()?).ok())
-                .any(|note| {
-                    note["pr_number"] == refresh.pr_number.as_str()
-                        && note["head_sha"] == refresh.head_sha.as_str()
-                        && note["base_sha"] == refresh.base_sha.as_str()
-                });
+                .map(read_pr_ledger_note::<RefreshIdentity>)
+                .collect::<Result<Vec<_>, _>>()?;
+            let seen = recorded.iter().any(|record| {
+                record.pr_number == refresh.pr_number
+                    && record.head_sha == refresh.head_sha
+                    && record.base_sha == refresh.base_sha
+            });
             if seen {
                 return Ok(());
             }

@@ -150,7 +150,7 @@ fn failed_zero_job_workflow_routes_by_candidate_ownership() {
                             .expect_err(case)
                             .to_string()
                     };
-                    let attempts = pr_auto_fix_attempts(&host.history(TASK_ID), PR_NUMBER);
+                    let attempts = pr_auto_fix_attempts(&host.history(TASK_ID), PR_NUMBER).unwrap();
                     assert_eq!(
                         attempts.len(),
                         usize::from(case == "repair"),
@@ -209,7 +209,9 @@ fn failed_zero_job_workflow_routes_by_candidate_ownership() {
                             "{again}"
                         );
                         assert_eq!(
-                            pr_auto_fix_attempts(&host.history(TASK_ID), PR_NUMBER).len(),
+                            pr_auto_fix_attempts(&host.history(TASK_ID), PR_NUMBER)
+                                .unwrap()
+                                .len(),
                             1
                         );
                     }
