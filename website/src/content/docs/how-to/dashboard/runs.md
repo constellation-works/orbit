@@ -189,8 +189,13 @@ copyable run ID, age, duration, and **Cancel** button (for `pending` or
 `running` runs), then follow a run's job link for its steps, events, and child
 runs. On a phone, closed entries withhold **Cancel**, and failed entries keep **Resume** visible without opening; in a multi-run
 group, each failed run inside the opened entry also has its own **Resume**
-button. A failed, timed-out, or interrupted run opens on the step it stopped at
-and the error it recorded.
+button.
+
+A run opens on its outcome: whether it succeeded, failed, is held or still
+runs, the step it stopped at or is at now, how long it ran, and the error it
+recorded. Click the step to open its error and logs. The steps come next, then
+the facts and the child runs. Long messages and lists show their beginning;
+**Full message** or **N more** opens the rest.
 
 | Action | Available for | Effect |
 |---|---|---|

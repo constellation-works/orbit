@@ -38,6 +38,7 @@ array is shown.
 | `--host <name>` (repeatable) | `host: string[]` | The item's host | A host name or `machine_id` as `orbit host list` prints it; the local machine is matched by its own name. An unregistered host is an error. |
 | `--kind <kind>` (repeatable) | `kind: string[]` | `item.kind` | Values from the closed set in [attention-item](./attention-item.md#kinds-and-sources-of-truth). An unknown value is a usage error that lists the set. |
 | `--exclude-kind <kind>` (repeatable) | `exclude_kind: string[]` | Items whose kind is *not* listed | Wins over `--kind` when a kind is in both. |
+| `--awaits <value>` (repeatable) | `awaits: string[]` | `item.awaits` | `operator`, an act only an operator or a person can do; `agent`, an agent or Orbit settles it; `held`, held on purpose ([rule](./attention-item.md#who-an-item-waits-for)). A fanned-out read applies it after merging the hosts' items, so an item from a host that predates it counts as `operator`. |
 | `--severity <min>` | `severity: string` | `item.severity` at or above `min` | `critical` > `high` > `medium` > `low`. |
 | `--status <status>` (repeatable) | `status: string[]` | `item.task.status` | Any task status (`proposed`, `blocked`, `review`, …). |
 | `--tag <tag>` (repeatable) | `tag: string[]` | Any of `item.task.tags` | OR within the flag. |

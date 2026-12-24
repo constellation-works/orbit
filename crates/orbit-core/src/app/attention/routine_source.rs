@@ -76,6 +76,7 @@ pub(super) fn routine_tripped_items(
                 &json!(name),
             ),
             kind: AttentionKind::RoutineTripped,
+            awaits: Default::default(),
             severity: AttentionSeverity::High,
             workspace: workspace.clone(),
             host: host.clone(),

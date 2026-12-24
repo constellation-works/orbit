@@ -53,6 +53,12 @@ const KINDS: &[EnumValue] = &[
     EnumValue::plain("act_failed"),
 ];
 
+const AWAITS: &[EnumValue] = &[
+    EnumValue::helped("operator", "an act only an operator or a person can do"),
+    EnumValue::helped("agent", "an agent or Orbit settles it"),
+    EnumValue::helped("held", "held on purpose"),
+];
+
 const SEVERITIES: &[EnumValue] = &[
     EnumValue::plain("low"),
     EnumValue::plain("medium"),
@@ -107,6 +113,13 @@ const QUERY: OperationSpec<AttentionVerb> = OperationSpec {
             "Exclude kinds.",
             CliArgKind::flag("exclude-kind"),
             "Exclude kinds (repeatable)",
+        ),
+        both(
+            "awaits",
+            ParamType::EnumList(AWAITS),
+            "Who settles: operator, agent or held.",
+            CliArgKind::flag("awaits"),
+            "Who the item waits for (repeatable)",
         ),
         both(
             "severity",

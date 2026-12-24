@@ -4,7 +4,7 @@ id: DS-86
 type: design
 owner: codex
 created_date: 2026-12-19
-updated_date: 2026-12-23
+updated_date: 2026-12-24
 status: Accepted
 stage: shipped
 next: "—"
@@ -38,6 +38,8 @@ Git and PR own their ports. The [host adapter](../run-execution/2_design.md#host
 ## Migration status
 
 The owner approved the design with a reduced scope on 2026-12-21 ([ORB-39838]), and that scope is built. It preserves action names, authorization, wire formats, stored evidence and every public path another crate uses. The [design](2_design.md#acceptance-and-compatibility) lists the behavior that did change. The approval did not authorize a release, a deployment or a new shared standard.
+
+One addition is a draft and not built: a [check of the merged result before landing](specs/merged-result-check.md).
 
 | Work | Tasks | Status |
 | --- | --- | --- |

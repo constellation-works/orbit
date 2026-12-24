@@ -69,6 +69,7 @@ impl RuntimeAttention<'_> {
                 &subject,
             ),
             kind,
+            awaits: Default::default(),
             severity: AttentionSeverity::Medium,
             workspace: self.workspace.clone(),
             host: self.host.clone(),

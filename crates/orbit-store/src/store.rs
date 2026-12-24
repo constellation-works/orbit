@@ -525,6 +525,24 @@ impl Store {
         Ok(Snapshot { conn })
     }
 
+    /// [`Self::read`] whose view is fixed before this returns.
+    ///
+    /// A deferred transaction takes its view at its first read, so a snapshot
+    /// opened under a lock and first read after it would see commits made in
+    /// between. This one reads once, so the caller may release the lock.
+    pub(crate) fn read_pinned(&self) -> Result<Snapshot<'_>, OrbitError> {
+        let snapshot = self.read()?;
+        snapshot
+            .connection()
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM sqlite_schema)",
+                [],
+                |_| Ok(()),
+            )
+            .map_err(sqlite_store_error)?;
+        Ok(snapshot)
+    }
+
     /// Execute `op` inside one `IMMEDIATE` write transaction.
     ///
     /// Commits when `op` returns `Ok`, rolls back on `Err` or unwind, and

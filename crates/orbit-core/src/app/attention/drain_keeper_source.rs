@@ -147,6 +147,7 @@ fn keeper_item(
             &json!("standing_drain"),
         ),
         kind: keeper.kind,
+        awaits: Default::default(),
         severity: keeper.severity,
         workspace: workspace.clone(),
         host: host.clone(),
