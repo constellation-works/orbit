@@ -540,7 +540,9 @@ function renderChips(context) {
   const counts = statusCounts(context);
   const myWorkCount = taskList(context).filter(isMyWorkTask).length;
   for (const chip of container.querySelectorAll(".chip[data-status], .chip[data-role]")) {
-    if (chip.dataset.role === "workspaces") continue;
+    // Not pills: each of these is painted by its own renderer (the phone
+    // trigger by renderPhoneTaskFilter), so the pill state never reaches it.
+    if (chip.dataset.role === "workspaces" || chip.classList.contains("task-filter-trigger")) continue;
     const status = chip.dataset.status;
     const isAll = chip.dataset.role === "all";
     const on = chip.dataset.role === "not-ready"
