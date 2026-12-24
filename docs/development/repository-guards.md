@@ -39,7 +39,8 @@ A guard is a script that checks the repository's files, not its behavior. Most r
 - self-test registration and orphan modules;
 - vendored standards integrity (`docs/standards/check.sh`);
 - doc links and indexes, design-doc frontmatter paths, instruction word budgets and the skill mirror check;
-- the body-history check (`python3 scripts/assets/update-auto-task-body-history.py --check`).
+- the body-history check (`python3 scripts/assets/update-auto-task-body-history.py --check`);
+- the pilot-fixture check (`scripts/pilot-fixtures/test-pilot-fixtures.py`), which fails when a fixture in `scripts/pilot-fixtures/cases.yaml` contradicts the pilot activity.
 
 The command uses the same bounded pool as `make ci-fast`. It names failing guards, returns a nonzero status on failure, and prints per-guard and total wall times.
 
@@ -49,7 +50,7 @@ It needs Python 3.11 or later, PyYAML, ripgrep and an installed Cargo toolchain 
 
 Cargo is used only for metadata, with `CARGO_NET_OFFLINE=true`. No compilation, formatting, Rust tests or network requests run. The QA inventory uses `--check --static`, to omit its fixture self-tests and explicitly request offline metadata.
 
-The networked workflow action-pin check, the Node UI behavior tests, scratch plugin installation and all fixture self-tests stay in `make ci-fast` and full CI.
+The networked workflow action-pin check, the Node UI behavior tests and scratch plugin installation stay in `make ci-fast` and full CI. The other fixture self-tests stay there too. `make ci-guards` prints one line saying those self-tests were not run and that they run in `make ci-fast` and full CI.
 
 ### Body history in a shallow checkout
 

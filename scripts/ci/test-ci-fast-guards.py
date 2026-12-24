@@ -406,7 +406,8 @@ jobs:
     def assert_self_tests(self, ran, mode="--guards", changed=None):
         """Assert which self-tests ran. `changed` names the candidate's self-test
         inputs; the hosted core route runs only the suites whose declared
-        inputs match them, every other route runs all of them."""
+        inputs match them, every other route runs all of them. The static lane
+        always runs the pilot-fixture check and no other self-test."""
         everything = {path.name for path in SCRIPTS_ROOT.glob("*/test-*")
                       if path.is_file() and path.suffix in (".py", ".sh")
                       and path.relative_to(SCRIPTS_ROOT).as_posix() not in self.NON_GUARD_TEST_FILES
@@ -416,6 +417,8 @@ jobs:
             selected = self_test_inventory.select_self_tests(changed)
             if selected is not None:
                 expected = {Path(relative).name for relative in selected} & everything
+        if mode == "--static":
+            expected = {"test-pilot-fixtures.py"}
         actual = {path.name for path in self.guard_calls.iterdir()} & everything
         self.assertEqual(actual, expected)
         self.assertEqual((self.guard_calls / "test-qa-full-sweep.py").exists(),
@@ -500,8 +503,9 @@ exec {shlex.quote(sys.executable)} "$@"
 
     def test_crates_only_guard_modes_check_yaml_before_the_body_history_generator(self):
         """The body-history generator runs for crates-only changes, so every guard
-        mode checks PyYAML before Cargo or any guard starts, while self-tests stay
-        unselected. --guards-core is the hosted CI guardrails route."""
+        mode checks PyYAML before Cargo or any guard starts. The static lane still
+        runs the pilot-fixture check; other self-tests stay unselected.
+        --guards-core is the hosted CI guardrails route."""
         self.prepare_python_prerequisite()
         invocations = (
             ("--fast", {}),
@@ -524,6 +528,15 @@ exec {shlex.quote(sys.executable)} "$@"
                         self.assertEqual(history_check.read_text().split(), ["--check"],
                                          "the body-history check did not run")
                         self.assert_self_tests(False, mode=mode)
+                        if mode == "--static":
+                            self.assertEqual(
+                                [line for line in result.stdout.splitlines()
+                                 if "other self-tests were not run" in line],
+                                ["ci-guardrails: other self-tests were not run; "
+                                 "they run in make ci-fast and full CI"])
+                            self.assertNotIn("SKIPPED ", result.stdout)
+                        else:
+                            self.assertNotIn("other self-tests were not run", result.stdout)
                     else:
                         self.assertNotEqual(result.returncode, 0, result.stdout)
                         self.assertIn("PyYAML", result.stderr)
@@ -1525,7 +1538,8 @@ sys.exit(3)
         fast = self.run_guard("ci-guardrails.sh", "--fast")
         self.assertEqual(fast.returncode, 0, fast.stderr)
         expected = {path.name for path in self.guard_calls.iterdir()
-                    if not path.name.startswith("test-") or path.name == "test-qa-full-sweep.py"}
+                    if not path.name.startswith("test-")
+                    or path.name in {"test-qa-full-sweep.py", "test-pilot-fixtures.py"}}
         expected -= {"check-workflow-action-pins.sh", "check-desktop-ui.sh", "smoke-plugin-install.sh"}
         self.log.unlink()
         # A real production-string guard, not a stubbed failure. Check clean,
@@ -1553,6 +1567,11 @@ sys.exit(3)
                 # still ran. Excluded network/behavior/self-test stubs did not.
                 actual = {path.name for path in self.guard_calls.iterdir()}
                 self.assertEqual(actual, expected - {"check-public-artifact-ids.py"})
+                notes = [line for line in result.stdout.splitlines()
+                         if "other self-tests were not run" in line]
+                self.assertEqual(notes, [
+                    "ci-guardrails: other self-tests were not run; "
+                    "they run in make ci-fast and full CI"])
                 calls = [json.loads(line) for line in self.log.read_text().splitlines()]
                 self.assertEqual(calls, [["metadata", "--no-deps", "--format-version", "1", "--locked"]],
                                  "static mode must use only offline metadata, never build or format")
