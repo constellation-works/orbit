@@ -9,6 +9,7 @@ use crate::app::run::catalog::check_auto_task_job;
 use crate::app::run::load_v2_job_asset_by_name;
 use crate::app::run::read_run_state;
 use crate::app::run::reconcile_stale_job_runs;
+use crate::app::run::record::WORKER_CONTAINMENT_UNAVAILABLE_ERROR_CODE;
 use crate::app::run::record_pipeline_audit;
 use crate::app::run::resolve_ci_sweep_input;
 use crate::app::run::run_definition_snapshot_path;
@@ -578,7 +579,7 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
                     rt.base().paths().repo_root.display(),
                 );
                 let error_code = matches!(error, OrbitError::WorkerContainmentUnavailable { .. })
-                    .then_some(worker::scope::WORKER_CONTAINMENT_UNAVAILABLE_ERROR_CODE);
+                    .then_some(WORKER_CONTAINMENT_UNAVAILABLE_ERROR_CODE);
                 log_best_effort(
                     "finalize startup failure",
                     &run.run_id,

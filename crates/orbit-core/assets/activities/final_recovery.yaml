@@ -632,27 +632,29 @@ spec:
       handoff refuses the decision before any evidence is written.
 
     Decisions:
-    A `decide` becomes a card the operator answers with one click, so write it
-    for someone who has not opened the code:
-    - `summary`: one or two plain sentences naming what is stuck and what has
-      to be chosen. No file paths, step ids or stack traces.
+    A `decide`, `escalate` or `friction_reported` becomes a card, read without
+    a shell or the code: plain words, no command, path, id or name of a check.
+    For `decide`:
+    - `summary`: one or two sentences naming what is stuck and what has to be
+      chosen.
     - `options`: two or three, each with a one-sentence `summary`, a one-line
-      `consequence` the operator can weigh, and at least one of `rewrite` and
-      `action`. `rewrite` is the complete new value of `description` and/or
-      `acceptance_criteria` (never a diff). `action` is `{"kind": ...}` with
+      `consequence`, and at least one of `rewrite` and `action`. `rewrite` is
+      the complete new value of `description` and/or `acceptance_criteria`
+      (never a diff). `action` is `{"kind": ...}` with
       `requeue` (back to backlog for a fresh run), `re_pilot` (back to backlog
       for a fresh task-pilot assessment), `change_crew` (`crew`), `split`
       (`title`, `description`, `acceptance_criteria` of the follow-up task;
       the option's `rewrite` narrows this task) or `reject` / `archive`
       (neither takes a rewrite).
     - `recommended`: the 1-based index of the option you would pick.
-    An option with neither a rewrite nor an action, an unknown action or a
-    count outside two to three is refused and the task escalates unresolved.
-    An `escalate` or `friction_reported` also carries a short `summary` and the
-    one exact `human_action`: the card shows both. Set `act` to
-    `reversible` for an Orbit operation the workspace seat can perform
-    under an existing right, or `authority` for an act outside Orbit,
-    such as changing credentials, a host or billing.
+    An option with neither, an unknown action or another count is refused and
+    the task escalates unresolved.
+    The other two carry a short `summary` and the one `human_action`; a
+    blocked task's buttons are "Resume candidate", "Discard and re-implement"
+    and "Settle merged PR". The exact route ends `diagnosis` or
+    `friction_body`. Set `act` to `reversible` for an Orbit operation the
+    workspace seat can perform under an existing right, or `authority` for an
+    act outside Orbit, such as changing credentials, a host or billing.
     A reviewed or pinned publication keeps its published lease. The recorded
     PR head is the repair identity: never tell the operator to push a
     repaired head onto the PR and then answer requeue. Source repair refuses

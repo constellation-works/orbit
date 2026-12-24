@@ -85,7 +85,7 @@ impl TaskPort<'_> {
         &self,
         task: &Task,
         run_id: &str,
-    ) -> Result<Option<String>, OrbitError> {
+    ) -> Result<Option<task::PublicationAct>, OrbitError> {
         let rt = self.0;
         if !rt.stored().task_run_is_local(task) {
             return Ok(None);
@@ -116,33 +116,47 @@ impl TaskPort<'_> {
                     if c == DeliveryRefusal::CheckEvidenceInconclusive.error_code()
                         || c == DeliveryRefusal::ForgeObservationUnavailable.error_code()
             );
-            let action = if in_lineage && resumable_hold {
-                format!(
-                    "Run `{run_id}` is held{local_repair} and a requeue cannot adopt it ({error}). \
+            let (act, route) = if in_lineage && resumable_hold {
+                (
+                    "The run is held with its change. To start over, press \"Discard and \
+                     re-implement\" on this task. It can also be resumed with the change it has; \
+                     the details say how.",
+                    format!(
+                        "Run `{run_id}` is held{local_repair} and a requeue cannot adopt it ({error}). \
                      Resume it with `orbit job resume {run_id}`, or discard the candidate with \
                      `orbit task requeue {} --discard-candidate --reason \
                      '<why the candidate should be discarded>'`.",
-                    task.id
+                        task.id
+                    ),
                 )
             } else if in_lineage {
-                format!(
-                    "Run `{run_id}` is held{local_repair} and cannot be requeued directly ({error}). \
+                (
+                    "The run is held with a change that a new run cannot take over. To start \
+                     over, press \"Discard and re-implement\" on this task. The change can also \
+                     be repaired; the details say how.",
+                    format!(
+                        "Run `{run_id}` is held{local_repair} and cannot be requeued directly ({error}). \
                      Run explicit source repair on `{run_id}` (`orbit.run` action `resume` with \
                      `source_repair`), or discard the candidate with `orbit task requeue {} \
                      --discard-candidate --reason \
                      '<why the candidate should be discarded>'`.",
-                    task.id
+                        task.id
+                    ),
                 )
             } else {
-                format!(
-                    "Run `{run_id}` is held outside the task's bound publication `{bound_id}` \
+                (
+                    "The held run is not the one that opened this task's pull request. To start \
+                     over, press \"Discard and re-implement\" on this task.",
+                    format!(
+                        "Run `{run_id}` is held outside the task's bound publication `{bound_id}` \
                      ({error}). Discard the candidate with `orbit task requeue {} \
                      --discard-candidate --reason '<why the candidate should be discarded>'` \
                      so a fresh delivery can start.",
-                    task.id
+                        task.id
+                    ),
                 )
             };
-            return Ok(Some(action));
+            return Ok(Some(task::PublicationAct { act, route }));
         }
         if run.state == JobRunState::Running && bound_id != run_id {
             let same_owner = run.retry_source_run_id.is_some()
@@ -155,14 +169,18 @@ impl TaskPort<'_> {
                         == Some(bound_id)
                 });
             if !same_owner {
-                return Ok(Some(format!(
-                    "Run `{run_id}` does not descend from bound publication owner `{bound_id}`, so \
+                return Ok(Some(task::PublicationAct {
+                    act: "Another run still works on this task. Once it has stopped, press \
+                          \"Discard and re-implement\" on this task to start over.",
+                    route: format!(
+                        "Run `{run_id}` does not descend from bound publication owner `{bound_id}`, so \
                      a requeue cannot adopt its candidate. Wait for `{run_id}` to stop (or cancel \
                      it with `orbit run cancel {run_id} --confirm`), then discard with `orbit task \
                      requeue {} --discard-candidate --reason \
                      '<why the candidate should be discarded>'`.",
-                    task.id
-                )));
+                        task.id
+                    ),
+                }));
             }
         }
         Ok(None)

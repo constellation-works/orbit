@@ -113,7 +113,7 @@ A **claimed** leaf, a run bound to a claim, cannot use this path. That holds whe
 
 See [claimed-run resume refusal](./RB-38-claim-recovery.md#interrupted-claimed-run-resume-refusal).
 
-When final recovery of a claimed leaf escalated an exhausted review budget, the escalation's open decision request names two things in its `human_action`. They are the owner host and the exact `orbit task requeue` command. Read it with `orbit task show <task> --json` under `open_decisions[]`.
+When final recovery of a claimed leaf escalated an exhausted review budget, the escalation's open decision request names two things in its `operator_detail`. They are the owner host and the exact `orbit task requeue` command. Read it with `orbit task show <task> --json` under `open_decisions[]`.
 
 The command has `--root` (the owner's Orbit data directory) and `--workspace` (the registered workspace), so it selects the checkout from any working directory. Run it on the owner.
 

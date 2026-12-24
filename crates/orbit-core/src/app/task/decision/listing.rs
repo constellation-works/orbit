@@ -826,7 +826,8 @@ pub(crate) fn board_decision_json(request: &DecisionRequest) -> Value {
 /// The compact `open_decisions[]` entry `orbit.task.show` carries: the
 /// request id, its gate, the answer ids a surface may offer, expiry, and the
 /// decision card: the short `summary`, the `human_action` of a request only a
-/// person outside Orbit can resolve, and `options` (each answer's id, label,
+/// person outside Orbit can resolve, the `operator_detail` behind both, and
+/// `options` (each answer's id, label,
 /// consequence and whether it is the `recommended` one) so a surface renders
 /// one button per option without a second read.
 pub(crate) fn open_decision_json(request: &DecisionRequest) -> Value {
@@ -868,6 +869,9 @@ pub(crate) fn open_decision_json(request: &DecisionRequest) -> Value {
     }
     if let Some(action) = &request.human_action {
         entry["human_action"] = json!(action);
+    }
+    if let Some(detail) = &request.operator_detail {
+        entry["operator_detail"] = json!(detail);
     }
     if let Some(topic) = &request.topic {
         entry["topic"] = json!(topic);

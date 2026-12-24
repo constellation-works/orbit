@@ -17,6 +17,7 @@ use orbit_types::workspace::{Workspace, WorkspaceStatus};
 use std::path::Path;
 
 use super::*;
+use crate::task_delivery::source_repair::assert_card_is_plain;
 use crate::task_delivery::source_repair::escalated_publication::green_forge;
 use crate::task_delivery::source_repair::handoff_requeue;
 use crate::task_delivery::source_repair::published_owner;
@@ -189,7 +190,8 @@ pub(crate) fn expired_published_base_wait_settles_through_its_options() {
     let ids: Vec<_> = request.answers.iter().map(|a| a.id.as_str()).collect();
     assert_eq!(ids, ["done", "dismiss"], "{request:?}");
     assert_eq!(request.recommended.as_deref(), Some("dismiss"));
-    let action = request.human_action.as_deref().unwrap_or_default();
+    assert_card_is_plain(request);
+    let action = request.operator_detail.as_deref().unwrap_or_default();
     assert!(action.contains("required check"), "{action}");
     assert!(action.contains("--discard-candidate"), "{action}");
     assert_displayed_requeue_commands(action, &f.task);
@@ -284,7 +286,8 @@ pub(crate) fn published_base_wait_past_the_requeue_bound_offers_a_settleable_ans
     assert_eq!(ids, ["done", "dismiss"], "{raised:?}");
     assert_eq!(raised.recommended.as_deref(), Some("dismiss"));
     assert!(raised.wait_history.join("\n").contains("base_green"));
-    let action = raised.human_action.as_deref().unwrap_or_default();
+    assert_card_is_plain(raised);
+    let action = raised.operator_detail.as_deref().unwrap_or_default();
     assert!(
         action.contains("published this task's pull request")
             && action.contains("recorded head")

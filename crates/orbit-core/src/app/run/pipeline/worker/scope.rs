@@ -58,13 +58,6 @@ use crate::app::run::{
 /// containment policy for every leaf it admits.
 pub(crate) use orbit_common::env_vars::ORBIT_WORKER_CONTAINMENT_STRICT as STRICT_WORKER_CONTAINMENT_ENV;
 
-/// Error code on the diagnostic step of a run that failed after its worker
-/// scope hit a memory or task limit.
-pub(crate) const WORKER_RESOURCE_LIMIT_ERROR_CODE: &str = "worker_resource_limit";
-
-/// Diagnostic code for a strict launch refused before any worker process ran.
-pub(crate) const WORKER_CONTAINMENT_UNAVAILABLE_ERROR_CODE: &str = "worker_containment_unavailable";
-
 /// Unit-name prefix of every worker scope. Breach detection only trusts
 /// counters from a cgroup carrying it, so a worker that fell back to its
 /// parent's service cgroup never blames sibling work on its own run.

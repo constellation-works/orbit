@@ -60,3 +60,47 @@ fn historical_and_audited_worktree_failures_keep_reachable_diagnostics() {
     assert_eq!(legacy["error_message"], "legacy plain error");
     assert_eq!(legacy["error_diagnostic"], Value::Null);
 }
+
+/// The sentence is written from the typed code. A failure without a code, or
+/// with one an agent made up, keeps its raw text alone, whatever that says.
+#[test]
+fn a_stopped_run_says_in_words_only_what_its_code_says() {
+    let limit = "held on a provider usage limit. step `implement_one`: [provider_limit] \
+                 provider=antigravity window=weekly resets_at=2026-12-26T06:49:00Z quota";
+    for (code, message, sentence) in [
+        (
+            Some("provider_limit"),
+            limit,
+            Some("Antigravity's usage limit was reached; it resets on 26 December, 06:49 UTC"),
+        ),
+        (
+            Some("provider_limit"),
+            "a record without the fields",
+            Some("The provider's usage limit was reached"),
+        ),
+        (
+            Some("delivery_pr_draft"),
+            limit,
+            Some("The pull request is still a draft"),
+        ),
+        (Some("failing_test_unidentified"), limit, None),
+        (None, limit, None),
+    ] {
+        let run: JobRun = serde_json::from_value(json!({
+            "run_id": "jrun-stopped", "job_id": "task_pr_pipeline", "attempt": 1, "state": "held",
+            "scheduled_at": "2026-12-20T20:21:00Z", "created_at": "2026-12-20T20:21:00Z",
+            "steps": [{
+                "step_index": 0, "target_type": "job", "target_id": "task_pr_pipeline",
+                "state": "held", "error_code": code, "error_message": message,
+            }],
+        }))
+        .unwrap();
+        let row = job_run_to_json(&run, None);
+        assert_eq!(row["error_sentence"], json!(sentence), "{code:?}");
+        assert_eq!(row["steps"][0]["error_sentence"], json!(sentence));
+        assert_eq!(
+            row["error_message"], message,
+            "the raw text stays beside it"
+        );
+    }
+}

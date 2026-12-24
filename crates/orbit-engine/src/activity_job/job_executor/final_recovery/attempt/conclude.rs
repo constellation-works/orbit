@@ -14,6 +14,9 @@ use crate::activity_job::job_executor::{
 use crate::context::retry_wait::fixed_wait;
 use crate::context::{CompletionObservationAdmission, FinalRecoveryApplication};
 
+/// What the card says when a repair final recovery made was not admitted.
+const REPAIR_REFUSED: &str = "Orbit repaired this run, but the repair was not accepted.";
+
 /// How long the authenticated completion retry waits before it reads the
 /// pull request again [ORB-17140].
 const COMPLETION_OBSERVATION_RETRY_BACKOFF: std::time::Duration =
@@ -287,8 +290,19 @@ fn conclude_completion_observation(
     let application = attempt.application(
         FinalRecoveryDecision::Escalate {
             act: Some(orbit_types::workflow::FinalRecoveryAct::Reversible),
-            diagnosis: format!("unchanged completion reuse refused: candidate-changed: {refusal}; original error: {error_message}"),
-            human_action: "Inspect the publication and admit current-policy source repair when its evidence or inputs changed.".into(), summary: None,
+            diagnosis: format!(
+                "unchanged completion reuse refused: candidate-changed: {refusal}. Inspect the \
+                 publication and admit current-policy source repair when its evidence or inputs \
+                 changed. Original error: {error_message}"
+            ),
+            human_action: "Look at the pull request and check that its change is still the right \
+                           one."
+                .into(),
+            summary: Some(
+                "The run could not follow its pull request to the end, and Orbit could not \
+                 confirm that the published change is still the same."
+                    .into(),
+            ),
         },
         FaultAttribution::unknown(format!(
             "run {} step `{}` could not observe completion and reuse of its publication \
@@ -393,7 +407,8 @@ pub(super) fn provider_answer(
         // failed step, so the one escalation carries both failures.
         Err(message) => {
             let mut diagnosis = format!(
-                "final recovery activity `{}` did not return a decision: {message}",
+                "final recovery activity `{}` did not return a decision: {message}; inspect the \
+                 failed run and its final-recovery invocation",
                 attempt.activity.name
             );
             append_original_failure(&mut diagnosis, step, error_message);
@@ -401,11 +416,11 @@ pub(super) fn provider_answer(
                 decision: FinalRecoveryDecision::Escalate {
                     act: Some(orbit_types::workflow::FinalRecoveryAct::Reversible),
                     diagnosis,
-                    human_action:
-                        "Inspect the failed run and its final-recovery invocation, then move \
-                                   the task by hand."
+                    human_action: orbit_types::workflow::LOOK_AT_THE_RUN.to_string(),
+                    summary: Some(
+                        "The run failed, and Orbit's own look at it ended without an answer."
                             .to_string(),
-                    summary: None,
+                    ),
                 },
                 fault: FaultAttribution::unknown(format!(
                     "final recovery activity `{}` for run {} returned no decision",
@@ -492,15 +507,15 @@ pub(super) fn admit_provider_answer(
             &evidence,
         )
     {
-        let mut diagnosis = error;
+        let mut diagnosis = format!(
+            "{error}; inspect the refused repair evidence and its candidate before resuming the run"
+        );
         append_original_failure(&mut diagnosis, attempt.step, attempt.error_message);
         decision = FinalRecoveryDecision::Escalate {
             act: Some(orbit_types::workflow::FinalRecoveryAct::Reversible),
             diagnosis,
-            human_action: "Inspect the refused repair evidence and its candidate before resuming \
-                           the run."
-                .into(),
-            summary: None,
+            human_action: orbit_types::workflow::LOOK_AT_THE_RUN.to_string(),
+            summary: Some(REPAIR_REFUSED.to_string()),
         };
         resume_index = None;
     }
@@ -538,12 +553,12 @@ fn refused_repair_escalation(
     FinalRecoveryDecision::Escalate {
         act: Some(orbit_types::workflow::FinalRecoveryAct::Reversible),
         diagnosis: format!(
-            "{refusal}{saved_diff}; original error before recovery: {}",
+            "{refusal}{saved_diff}; inspect the refused repair and its candidate ownership before \
+             resuming the run; original error before recovery: {}",
             attempt.error_message
         ),
-        human_action:
-            "Inspect the refused repair and its candidate ownership before resuming the run.".into(),
-        summary: None,
+        human_action: orbit_types::workflow::LOOK_AT_THE_RUN.to_string(),
+        summary: Some(REPAIR_REFUSED.to_string()),
     }
 }
 

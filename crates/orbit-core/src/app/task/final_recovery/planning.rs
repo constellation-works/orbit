@@ -89,7 +89,7 @@ pub(super) fn plan(
             }
             Err(reason) => {
                 let reason = format!("complete_no_diff refused: {reason}");
-                Plan::escalated_asking_action(
+                Plan::escalated_with_decision(
                     request,
                     &header,
                     &reason,
@@ -99,15 +99,19 @@ pub(super) fn plan(
                         rationale.trim()
                     ),
                     Some(reason.clone()),
-                    &reason,
-                    (
+                    RaisedDecision::asking_action(
+                        "Orbit thinks this work is on the base branch already, but the \
+                         commit it named does not show that.",
                         Some(FinalRecoveryAct::Reversible),
-                        &format!(
-                            "Find the commit that delivers this task on '{}', or move the task \
-                         by hand.",
-                            request.base_ref
-                        ),
-                    ),
+                        "Check whether the work is there. If it is, close the task; if not, send \
+                         it back for another run.",
+                    )
+                    .with_finding(&reason)
+                    .with_route(format!(
+                        "Find the commit that delivers this task on '{}', or move the task by \
+                         hand.",
+                        request.base_ref
+                    )),
                 )
             }
         },
@@ -166,16 +170,23 @@ pub(super) fn plan(
                 if after.is_some() {
                     waits.push(reason.clone());
                 }
+                let summary = format!(
+                    "Orbit has already sent this task back {recent} times in {} hours, and it \
+                     stopped again.",
+                    bound.window.num_hours()
+                );
                 let raise = if waits.is_empty() {
                     RaisedDecision::asking_action(
-                        &limit,
+                        &summary,
                         Some(FinalRecoveryAct::Reversible),
-                        "Review the retry history and decide whether to requeue the task.",
+                        "Look at why it keeps stopping, then decide whether it should be tried \
+                         again.",
                     )
                 } else {
                     let publication = TaskJob(rt).pipeline_wait_publication(task)?;
-                    RaisedDecision::review_wait_decision(publication, &limit, waits, task)
-                };
+                    RaisedDecision::review_wait_decision(publication, &summary, waits, task)
+                }
+                .with_finding(&limit);
                 Plan::escalated_with_decision(
                     request,
                     &header,
@@ -188,17 +199,19 @@ pub(super) fn plan(
                 .as_ref()
                 .and_then(|after| super::wait::refusal(task, after))
             {
-                Plan::escalated_asking_action(
+                Plan::escalated_with_decision(
                     request,
                     &header,
                     &reason,
                     "",
                     Some(reason.clone()),
-                    &reason,
-                    (
+                    RaisedDecision::asking_action(
+                        "Orbit wanted this task to wait for another one, but this task \
+                         does not depend on it.",
                         Some(FinalRecoveryAct::Reversible),
-                        "Check the wait condition and decide whether to requeue the task.",
-                    ),
+                        "Decide whether this task can be tried again now.",
+                    )
+                    .with_finding(&reason),
                 )
             } else if let Some(plan) = unresumable_publication(
                 rt,
@@ -308,6 +321,8 @@ pub(super) fn plan(
                     answers,
                     recommended: Some(recommended_id),
                     human_action: None,
+                    finding: None,
+                    route: None,
                     act: None,
                     wait_history: Vec::new(),
                 },
@@ -334,16 +349,20 @@ pub(super) fn plan(
                     )),
                 )
             },
-            None => Plan::escalated_asking_action(
+            None => Plan::escalated_with_decision(
                 request,
                 &header,
                 diagnosis.trim(),
                 "",
                 None,
-                summary
-                    .as_deref()
-                    .unwrap_or_else(|| first_sentences(diagnosis)),
-                (*act, human_action),
+                RaisedDecision::asking_action(
+                    summary
+                        .as_deref()
+                        .unwrap_or_else(|| first_sentences(diagnosis)),
+                    *act,
+                    human_action,
+                )
+                .with_finding(diagnosis),
             ),
         },
     })

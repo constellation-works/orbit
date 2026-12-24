@@ -325,8 +325,12 @@ fn without_resume_run(decision: &FinalRecoveryDecision) -> FinalRecoveryDecision
             "`resume_run` refused: the failed run is still live. Proposed run: {run_id}. Proposed \
              reason: {reason}"
         ),
-        human_action: "Read the reason, then requeue the task or move it by hand.".to_string(),
-        summary: None,
+        human_action: "The details give the reason. Decide whether the task should be tried again."
+            .to_string(),
+        summary: Some(
+            "Orbit wanted to resume the run while it was still working, which is not possible."
+                .to_string(),
+        ),
     }
 }
 

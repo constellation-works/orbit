@@ -131,12 +131,6 @@ pub use worker::supervisor::worker_scope_hook::install_worker_scope_hook;
 /// visibly failed run instead of a silent no-op success.
 pub(crate) const ROUTINE_DISPATCH_ORBIT_DIR_FIELD: &str = "__routine_dispatch_orbit_dir";
 
-/// [ORB-12038] `error_code` recorded on the diagnostic step for a routine-
-/// dispatch workspace mismatch, so `orbit run show` names the cause rather
-/// than an operator finding only a bare `cancelled` state.
-pub(crate) const ROUTINE_DISPATCH_WORKSPACE_MISMATCH_ERROR_CODE: &str =
-    "routine_dispatch_workspace_mismatch";
-
 #[derive(Debug, Clone, Serialize)]
 pub struct PipelineInvokeResult {
     pub run_id: String,

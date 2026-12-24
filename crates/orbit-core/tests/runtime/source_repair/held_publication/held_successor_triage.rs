@@ -21,6 +21,7 @@ use orbit_types::workflow::{
 use std::path::Path;
 
 use super::*;
+use crate::task_delivery::source_repair::assert_card_is_plain;
 use crate::task_delivery::source_repair::decision_answer::{answer, recorded_by_anyone};
 use crate::task_delivery::source_repair::escalated_publication::green_forge;
 use crate::task_delivery::source_repair::published_owner;
@@ -746,10 +747,11 @@ fn unapplicable_held_successor_strips_refused_options_and_names_command() {
             request.answers
         );
         assert_eq!(request.recommended.as_deref(), Some("dismiss"));
-        let action = request.human_action.as_deref().unwrap_or("");
+        assert_card_is_plain(&request);
+        let action = request.operator_detail.as_deref().unwrap_or("");
         assert!(
             action.contains(&handback.run_id) && action.contains("source_repair"),
-            "human_action must name the held run and source_repair command: {action}"
+            "the detail must name the held run and source_repair command: {action}"
         );
         answer(&f, &request, "dismiss").unwrap();
         assert_eq!(
@@ -815,10 +817,11 @@ fn unapplicable_held_successor_strips_refused_options_and_names_command() {
             request.answers
         );
         assert_eq!(request.recommended, None);
-        let action = request.human_action.as_deref().unwrap_or("");
+        assert_card_is_plain(&request);
+        let action = request.operator_detail.as_deref().unwrap_or("");
         assert!(
             action.contains(&format!("orbit job resume {}", held.run_id)),
-            "human_action must name the held run and resume command: {action}"
+            "the detail must name the held run and resume command: {action}"
         );
     }
 }
