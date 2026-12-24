@@ -1,149 +1,32 @@
-//! PR handoff preparation and deterministic branch rebasing.
-
-mod chase;
+//! The `git_rebase` step: judge the branch against its prepared checkpoint,
+//! then skip, reuse, chase or perform the rewrite.
 
 use orbit_common::OrbitError;
 use serde_json::{Value, json};
-use std::path::Path;
 
-use super::checkpoint::recovery_run_id;
-use super::divergence::{branch_freshness_against_ref, remote_branch_sha};
-use super::rebase_recovery::{
-    RecoveredRewrite, certify_empty_rebase, ensure_clean_for_rewrite, rebase_conflict_error,
-    recover_started_rebase_timeout, recovered_rewrite, refuse_or_recover_existing_rebase,
-    unmerged_paths,
-};
+use super::{OntoBase, chase, discard_rewrite, perform_rebase_onto_base};
 use crate::context::RuntimeHostRunSettings;
-use crate::context::{HostEnvironment, Recovery, ReviewGate, RunLifecycle, VcsEnvironment};
+use crate::context::{HostEnvironment, Recovery, ReviewGate, RunLifecycle};
 use crate::executor::automation::input::{input_string_field, required_input_string};
 use crate::executor::automation::vcs::candidate::absorbed::{
     AbsorbedReason, AbsorbedRefusal, verify_absorbed_candidate,
 };
 use crate::executor::automation::vcs::candidate::candidate_validate;
+use crate::executor::automation::vcs::candidate::freshness::branch_freshness_against_ref;
+use crate::executor::automation::vcs::candidate::freshness::checkpoint::recovery_run_id;
+use crate::executor::automation::vcs::candidate::freshness::preparation;
+use crate::executor::automation::vcs::candidate::freshness::rebase_recovery::{
+    RecoveredRewrite, certify_empty_rebase, rebase_conflict_error, recovered_rewrite,
+    refuse_or_recover_existing_rebase, unmerged_paths,
+};
 use crate::executor::automation::vcs::commit::handoff::{
     FailedHandoffPhase, HandoffContext, executing_git_run, load_handoff_context,
     record_failed_handoff,
 };
 use crate::executor::automation::vcs::git::{
-    self, GitTimeoutBudget, GitTimeoutBudgetGuard, commit_sha, git_command_success,
-    git_failure_error, git_output, orbit_committer_identity, rebase_in_progress,
-    resolve_worktree_start_point,
+    self, GitTimeoutBudget, GitTimeoutBudgetGuard, commit_sha, git_command_success, git_output,
+    orbit_committer_identity, rebase_in_progress,
 };
-
-/// Branch, checkpoint, and process-scoped committer for one onto-base rewrite.
-struct OntoBase<'a> {
-    /// Candidate branch name.
-    pub head: &'a str,
-    /// Durable pre-rewrite HEAD the caller has already checked out.
-    pub head_sha_before: &'a str,
-    /// Base ref the freshness check reads.
-    pub base_ref: &'a str,
-    /// Commit the rebase replays onto.
-    pub base_sha: &'a str,
-    /// `(name, email)` recorded as the committer of each rewritten commit.
-    pub committer: (&'a str, &'a str),
-}
-
-pub(in crate::executor::automation) fn prepare_pr_handoff<
-    H: RunLifecycle + ReviewGate + Recovery + RuntimeHostRunSettings + ?Sized,
->(
-    host: &H,
-    input: &Value,
-) -> Result<Value, OrbitError> {
-    let context = load_handoff_context(host, input, "pr_prepare")?;
-    if input
-        .get("authenticate_preparation")
-        .and_then(Value::as_bool)
-        == Some(true)
-    {
-        super::preparation::validate_owner(host, recovery_run_id(input, &context), &context)?;
-    }
-    match prepare_pr_handoff_inner(&host.run_settings().execution.delivery, input, &context) {
-        Ok(mut output) => {
-            if input
-                .get("authenticate_preparation")
-                .and_then(Value::as_bool)
-                == Some(true)
-            {
-                output["preparation"] =
-                    super::preparation::certify_preparation(host, input, &context, output.clone())?;
-            }
-            Ok(output)
-        }
-        Err(failure) => {
-            let (phase, error) = *failure;
-            record_failed_handoff(host, &context, input, phase, &error)?;
-            Err(error)
-        }
-    }
-}
-
-pub(super) fn prepare_pr_handoff_inner(
-    process_env: &dyn VcsEnvironment,
-    input: &Value,
-    context: &HandoffContext,
-) -> Result<Value, Box<(FailedHandoffPhase, OrbitError)>> {
-    let head = git_output(
-        process_env,
-        &context.workspace_path,
-        &["rev-parse", "--abbrev-ref", "HEAD"],
-    )
-    .map_err(prepare_error)?
-    .trim()
-    .to_string();
-    if head == "HEAD" {
-        return Err(Box::new((
-            FailedHandoffPhase::Prepare,
-            OrbitError::Execution("pr_prepare: workspace is in detached HEAD state".to_string()),
-        )));
-    }
-    let head_sha =
-        commit_sha(process_env, &context.workspace_path, &head).map_err(prepare_error)?;
-    let base = input_string_field(input, "base").unwrap_or_else(|| "main".to_string());
-    let sync_mode = crate::executor::automation::vcs::git::base_sync_mode_from_input(input)
-        .map_err(prepare_error)?;
-    let base_ref =
-        resolve_worktree_start_point(process_env, &context.workspace_path, &base, sync_mode)
-            .map_err(prepare_error)?;
-    let base_sha =
-        commit_sha(process_env, &context.workspace_path, &base_ref).map_err(prepare_error)?;
-    let freshness = branch_freshness_against_ref(
-        process_env,
-        &context.workspace_path,
-        &head,
-        &base_ref,
-        &base_sha,
-    )
-    .map_err(prepare_error)?;
-    if freshness.commits_ahead == 0 {
-        return Err(Box::new((
-            FailedHandoffPhase::EmptyBranch,
-            OrbitError::Execution(format!(
-                "pr_prepare: head '{head}' has 0 commits ahead of base '{base}' (base checkpoint '{base_sha}'); refusing an empty PR handoff"
-            )),
-        )));
-    }
-    let remote_sha =
-        remote_branch_sha(process_env, &context.workspace_path, &head).map_err(prepare_error)?;
-    let sync_required = freshness.commits_behind > 0;
-    Ok(json!({
-        "phase": "prepare",
-        "decision": if sync_required { "rebase_required" } else { "already_fresh" },
-        "head": head,
-        "head_sha": head_sha,
-        "base": base,
-        "base_ref": base_ref,
-        "base_sha": base_sha,
-        "remote_sha": remote_sha,
-        "commits_behind": freshness.commits_behind,
-        "commits_ahead": freshness.commits_ahead,
-        "sync_required": sync_required,
-    }))
-}
-
-fn prepare_error(error: OrbitError) -> Box<(FailedHandoffPhase, OrbitError)> {
-    Box::new((FailedHandoffPhase::Prepare, error))
-}
 
 pub(in crate::executor::automation) fn rebase_pr_branch<H>(
     host: &H,
@@ -157,7 +40,7 @@ where
     let writer = host.git_rewriter(executing.as_deref())?;
     let result = {
         let _timeout_budget = GitTimeoutBudgetGuard::install(GitTimeoutBudget::from_input(input)?);
-        super::preparation::synchronize(host, input, &context, |prepared, stale| {
+        preparation::synchronize(host, input, &context, |prepared, stale| {
             rebase_pr_branch_inner(host, writer, prepared, &context, stale)
         })
     };
@@ -481,107 +364,4 @@ fn absorbed_outcome<H: RunLifecycle + Recovery + RuntimeHostRunSettings + ?Sized
                 .unwrap_or_default()
         )),
     }
-}
-
-/// Run the deterministic rebase itself, from `head_sha_before` (which the
-/// caller must already have made the worktree's actual HEAD) onto `base_sha`.
-/// A clean result is self-verifying and needs no stored evidence; a conflict
-/// routes into the existing supported conflict-recovery path via
-/// [`rebase_conflict_error`].
-fn perform_rebase_onto_base(
-    writer: Option<&dyn git::Rewriter>,
-    process_env: &dyn VcsEnvironment,
-    workspace_path: &Path,
-    rebase: OntoBase<'_>,
-) -> Result<(&'static str, bool, String), OrbitError> {
-    let OntoBase {
-        head,
-        head_sha_before,
-        base_ref,
-        base_sha,
-        committer,
-    } = rebase;
-    let rebase_outcome = git::rewrite(
-        writer,
-        process_env,
-        workspace_path,
-        git::Rewrite::Onto(base_sha),
-        Some(committer),
-    )?;
-    if rebase_outcome.timed_out {
-        return recover_started_rebase_timeout(
-            writer,
-            process_env,
-            workspace_path,
-            head,
-            head_sha_before,
-            base_sha,
-            &rebase_outcome,
-        );
-    }
-    if !rebase_outcome.success {
-        let conflicting_paths = unmerged_paths(process_env, workspace_path)?;
-        if conflicting_paths.is_empty() {
-            return Err(git_failure_error(
-                workspace_path,
-                &["rebase", base_sha],
-                rebase_outcome.exit_code,
-                &rebase_outcome.stderr,
-            ));
-        }
-        return Err(rebase_conflict_error(
-            process_env,
-            workspace_path,
-            head_sha_before,
-            base_sha,
-            conflicting_paths,
-            &format!("rebase of '{head}' onto checkpoint '{base_sha}' stopped with conflicts"),
-        )?);
-    }
-    let after =
-        branch_freshness_against_ref(process_env, workspace_path, head, base_ref, base_sha)?;
-    if after.commits_behind != 0 {
-        return Err(OrbitError::Execution(
-            "git_rebase: branch remains behind the recorded base after rebase".to_string(),
-        ));
-    }
-    Ok((
-        "performed",
-        true,
-        commit_sha(process_env, workspace_path, head)?,
-    ))
-}
-
-/// Discard a changed HEAD (`what` names it in errors), restoring the worktree
-/// to the last durable pre-rewrite checkpoint so the ordinary rebase path can
-/// redo the work from there.
-///
-/// `git reset --hard` has no concept of "safe to discard": it silently drops
-/// staged changes, unstaged changes, and any untracked file or directory in
-/// the way, with nothing recorded afterward. Refuse instead of resetting
-/// whenever the worktree is not already clean, naming every dirty path so an
-/// operator can recover the state themselves before retrying.
-fn discard_rewrite(
-    writer: Option<&dyn git::Rewriter>,
-    process_env: &dyn VcsEnvironment,
-    workspace_path: &Path,
-    head_sha_before: &str,
-    what: &str,
-) -> Result<(), OrbitError> {
-    ensure_clean_for_rewrite(process_env, workspace_path, head_sha_before, what)?;
-    git::rewrite(
-        writer,
-        process_env,
-        workspace_path,
-        git::Rewrite::Reset(head_sha_before),
-        None,
-    )
-    .and_then(|outcome| outcome.checked(workspace_path, &["reset", "--hard", head_sha_before]))
-    .map(|_| ())
-    .map_err(|error| {
-        OrbitError::Execution(format!(
-            "git_rebase: failed to discard {what} before redoing the rebase from checkpoint \
-             '{head_sha_before}': {error}"
-        ))
-    })
 }
