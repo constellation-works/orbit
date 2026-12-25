@@ -123,9 +123,11 @@ fn fleet_drain_row(
                     entry["account"].as_str(),
                 ))
             };
+            let mut limited_accounts = HashSet::new();
             for limit in payload["provider_limits"].as_array().into_iter().flatten() {
                 if limit["gated"] == true
                     && let Some(account) = account(limit)
+                    && limited_accounts.insert(account.clone())
                 {
                     holds.push(json!(format!("{account} usage limit")));
                 }
