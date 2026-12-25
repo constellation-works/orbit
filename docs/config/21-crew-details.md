@@ -726,14 +726,14 @@ reset, and a `gated` badge. It shows `gating off` when the provider's gate is of
 
 The Drain card shows:
 
-- the gated readings, by name;
-- every live reading, with its age: `today` for a reading that is not stale, otherwise
-  how long ago;
-- a stale marker when `stale` is set, and `gating off` for a reading whose gate is off;
-- each standing `provider_auth_failures` item, with its host, provider, run links,
-  fix command and a per-group dismiss button (browser-local per workspace, host,
-  provider, account and failing runs; a fresh failure reappears, and dismissing does
-  not mutate drains, credentials, audit history or Fleet holds);
+- one line per provider account with a gated reading, with when it resets. Open the line
+  for each window's use, threshold, reset and skipped crews. Readings below their
+  threshold are not shown;
+- each standing `provider_auth_failures` item, led by its fix command, then its host,
+  provider and latest run link. Earlier run links open on demand. The dismiss button is
+  per group (browser-local per workspace, host, provider, account and failing runs; a
+  fresh failure reappears, and dismissing does not mutate drains, credentials, audit
+  history or Fleet holds);
 - tasks waiting with `provider_limit`.
 
 ## Usage pressure
