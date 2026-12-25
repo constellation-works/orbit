@@ -1500,11 +1500,16 @@ request usage. Their `content_block_start`, `content_block_delta` and
 frames repeat, so the runner drops these redundant content-block events before
 the bounded capture, discarding only complete, recognized ones; usage events and
 the terminal `result` stay intact. Oversized or malformed lines pass through
-unchanged. `normalize_cli_stdout` reduces the stream to its last `result` frame,
-the document `--output-format json` printed, before response,
-completion and usage projection. Assistant messages carry their own `usage`, and
-the `StructuredOutput` call quotes the envelope, so neither reaches the answer
-or the token totals; a stream with no `result` has no answer.
+unchanged. `project_cli_response` reduces the stream to its last `result` frame, the
+document `--output-format json` printed, for answer projection.
+`normalize_cli_stdout` (via `normalize_claude_stdout`) keeps every `result`
+frame when multiple `result` frames appear and at least one carries
+`model_usage_since_last_result`, so usage and trace projection sum each
+result's delta; otherwise it also keeps only the last `result` frame so
+cumulative `modelUsage` is read once. Assistant messages carry their own
+`usage`, and the `StructuredOutput` call quotes the envelope, so neither
+reaches the answer or the token totals; a stream with no `result` has no
+answer.
 
 **Status/error correlation.** The provider schema stays within Anthropic's
 structured-output subset: it has no top-level conditional and no per-status

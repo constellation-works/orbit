@@ -12,8 +12,9 @@
 //! - The usage windows are the last `rate_limit_event`'s `rate_limit_info`,
 //!   which the CLI emits when a window's rounded percentage or reset moves.
 //! - Partial message events pair each request's starting input buckets with
-//!   its final output for prompt-size pricing. Invocation totals still come
-//!   exclusively from the terminal `result`.
+//!   its final output for prompt-size pricing. Invocation totals sum
+//!   `model_usage_since_last_result` across all `result` frames when present,
+//!   and otherwise come from the terminal `result`.
 
 use chrono::{DateTime, Utc};
 use orbit_types::telemetry::ToolCallTrace;
@@ -35,8 +36,9 @@ struct ClaudeRequestUsage {
 /// Tool calls on a Claude message stream.
 ///
 /// `None` for a single `--output-format json` result document, which has no
-/// stream of tool frames. The answer and usage projections stay on the
-/// terminal `result`; this reads the raw stream the projection drops.
+/// stream of tool frames. The answer projection stays on the terminal `result`
+/// and usage projection reads only `result` frames; this reads the raw stream
+/// they drop.
 pub(crate) fn recorded_claude_tool_calls(stdout: &[u8]) -> Option<Vec<ToolCallTrace>> {
     let frames: Vec<Value> = top_level_frames(stdout).map(|(_, frame)| frame).collect();
     let stream = frames.iter().any(|frame| {
