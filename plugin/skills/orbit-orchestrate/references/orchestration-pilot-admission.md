@@ -131,22 +131,19 @@ raises its own holding warning.
 **Where it shows.** Drain promotion and CI-sweep admission withhold the task. A
 drain records `withhold` with classification `stable_tier_breaking`. The
 `pilot_hold` attention item, read with `orbit attention --kind pilot_hold --json`,
-names the next step: record an operator sign-off, or remove the tag.
+carries `detail.hold: stable_tier_breaking` and names the next step: record an
+operator sign-off, or remove the tag.
 
 **Clear it by sign-off.** Only a person clears this hold: a human-attributed
-operator, never an agent, system or pilot actor. Either:
+operator, never an agent, system or pilot actor. Add a comment whose first line is
+`task-pilot-admission: clear` or `task-pilot-admission: approve-anyway`, with the
+evidence on the following lines:
+`orbit task update <task-id> --comment $'task-pilot-admission: clear\n<evidence>'`.
+A first line with no evidence after it is refused.
 
-- answer the task's open pilot-admission decision request with its `clear` or
-  `approve_anyway` answer, giving the evidence as the note. `<answer-id>` is the id
-  `orbit decision show` lists: `orbit decision answer <request-id> <answer-id> --note "<evidence>"`; or
-- add a comment whose first line is `task-pilot-admission: clear` or
-  `task-pilot-admission: approve-anyway`, with the evidence on the following
-  lines: `orbit task update <task-id> --comment $'task-pilot-admission: clear\n<evidence>'`.
-  A first line with no evidence after it is refused.
-
-`evaluated` does not clear this hold. It is not offered as an answer, and a comment
-with that first line leaves the hold in place. A free-text comment saying the change
-is approved does not clear it either.
+`evaluated` does not clear this hold, and a comment with that first line leaves the
+hold in place. A free-text comment saying the change is approved does not clear it
+either.
 
 **Clear it by removing the tag.** Removing `stable-tier-breaking` releases the hold
 at once and records no sign-off:
@@ -162,16 +159,19 @@ not release the hold.
 **How a reader sees it cleared.** A sign-off appends a `stable_tier_breaking_resolved`
 history entry, attributed to the human actor and carrying its verdict, and its
 comment stays on the task. Read them with `orbit.task.show`, naming `history` and
-`comments` in `fields`. The hold is cleared when:
+`comments` in `fields`. The stable-tier hold is cleared when:
 
-- `orbit attention --kind pilot_hold --json` no longer lists the task;
-- its decision request, if one was raised, is no longer open; and
+- `orbit attention --kind pilot_hold --json` no longer lists the task with
+  `detail.hold` `stable_tier_breaking`. The task may still be listed under another
+  pilot hold; and
 - the next approval drain (`--approve-proposed`, see
-  [proposed approval](orchestration-proposed-approval.md)) records `promote` for it
-  instead of `withhold`.
+  [proposed approval](orchestration-proposed-approval.md)) no longer records
+  `withhold` with classification `stable_tier_breaking` for it. The drain may still
+  withhold it for another reason, such as `no-auto-approve` or a pilot warning.
 
-Clearing does not promote the task by itself. Removing the tag leaves the tag change
-in the task's history rather than a sign-off entry.
+Clearing does not promote the task by itself; the drain still decides promotion.
+Removing the tag leaves the tag change in the task's history rather than a sign-off
+entry.
 
 ### Choose a re-check or full assessment
 
