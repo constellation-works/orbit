@@ -38,8 +38,8 @@ Both combine with `branch`, `workflow`, `status` and `event`.
 
 A rerun keeps the run id. `github.run.view` and `github.run.logs` read the
 latest attempt unless `attempt` (a positive integer) names another. Job ids are
-per attempt: take `job` from a view of the same `attempt`. `github.run.logs`
-refuses a `job` outside the chosen `attempt`.
+per attempt: pass the `job_id` from a `github.run.view` of the same `attempt`
+as `job`. `github.run.logs` refuses a `job` outside the chosen `attempt`.
 
 ### GitHub run logs
 
