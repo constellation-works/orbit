@@ -10,8 +10,9 @@ use super::ledger::read_pr_ledger_note;
 use crate::task::{TaskDecision, TaskHistoryEntry};
 use crate::workflow::PrLedgerError;
 
-/// Written before a completion merge, auto-merge or local rebase is attempted.
-/// Only a matching local refusal before dispatch can disprove a merge attempt.
+/// Written before a completion merge, auto-merge, local rebase or local
+/// base-refresh merge is attempted. Only a matching local refusal before
+/// dispatch can disprove a merge attempt.
 pub const PR_COMPLETION_MUTATION_STARTED_EVENT: &str = "pr_completion_mutation_started";
 
 /// Written when the local quota guard proves a particular merge was unsent.
@@ -136,8 +137,10 @@ pub fn pr_completion_mutation_attempts(
         })
 }
 
-/// Whether a merge or auto-merge may have been sent. Unknown operations are
-/// treated as merges so an unreadable write-ahead record stays fail-closed.
+/// Whether a merge or auto-merge may have been sent. Local `rebase` and
+/// `base_refresh_merge` writes never reach the forge's merge endpoints, so they
+/// are not merge provenance. Unknown operations are treated as merges so an
+/// unreadable write-ahead record stays fail-closed.
 pub fn pr_completion_has_merge_provenance(history: &[TaskHistoryEntry]) -> bool {
     pr_completion_mutation_attempts(history).any(|(entry, unsent)| {
         unsent.is_none()
@@ -145,7 +148,12 @@ pub fn pr_completion_has_merge_provenance(history: &[TaskHistoryEntry]) -> bool 
                 .note
                 .as_deref()
                 .and_then(|note| serde_json::from_str::<Value>(note).ok())
-                .is_some_and(|note| note["operation"] == "rebase")
+                .is_some_and(|note| {
+                    matches!(
+                        note["operation"].as_str(),
+                        Some("rebase" | "base_refresh_merge")
+                    )
+                })
     })
 }
 

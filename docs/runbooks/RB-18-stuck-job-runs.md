@@ -140,7 +140,7 @@ In auto-fix, a permanent required-check evidence read failure, including a crede
 
 Permanent forge-read failures at other boundaries, including non-transport subprocess timeouts, remain failures. Eligible transient transport failures may use the [read-only recovery](./RB-26-resume-and-replay-runs.md#an-unchanged-published-completion-observation).
 
-Completion's primary read transport failures that outlast its bounded retries hold as `delivery_forge_observation_unavailable` before a merge request is sent. The same hold applies after a completion rebase without a merge request, when the read may need to reconcile a branch that already changed.
+Completion's primary read transport failures that outlast its bounded retries hold as `delivery_forge_observation_unavailable` before a merge request is sent. The same hold applies after a completion rebase or a local base-refresh merge without a merge request, when the read may need to reconcile a branch that already changed.
 
 In completion's primary observation, after a merge mutation in this invocation, or recorded merge, auto-merge, or unclassified completion-mutation provenance, a transient auto-fix required-check read holds as `delivery_check_evidence_inconclusive`. Failures at other post-merge-mutation observation boundaries remain failures.
 

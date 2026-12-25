@@ -38,9 +38,9 @@ enum CompletionHistory {
     /// No repair or completion mutation provenance: the host may authenticate
     /// the unchanged publication and retry.
     ReadOnly,
-    /// Repair, reservation, completion rebase or source-repair provenance,
-    /// but no merge or auto-merge mutation: no authenticated retry, though no
-    /// merge was requested on the forge.
+    /// Repair, reservation, completion rebase, base-refresh merge or
+    /// source-repair provenance, but no merge or auto-merge mutation: no
+    /// authenticated retry, though no merge was requested on the forge.
     Repaired,
     /// A merge or auto-merge mutation whose outcome must be reconciled.
     Mutated,
