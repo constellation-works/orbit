@@ -126,3 +126,124 @@ fn friction_submissions_emit_once_after_persistence_without_body_or_secrets() {
     );
     assert!(cli["title"].as_str().unwrap().contains("[REDACTED_SECRET]"));
 }
+
+#[test]
+fn friction_add_default_log_keeps_event_off_stderr_and_in_feed() {
+    let fixture = Fixture::new();
+
+    let human = fixture
+        .command(&[
+            "friction",
+            "add",
+            "--body",
+            "Human default report",
+            "--model",
+            "claude-opus-5-6",
+        ])
+        .env_remove("RUST_LOG")
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let human_stderr = String::from_utf8_lossy(&human.stderr);
+    assert!(
+        human_stderr.trim().is_empty(),
+        "default human friction add must not write logs to stderr: {human_stderr:?}"
+    );
+
+    let json_output = fixture
+        .command(&[
+            "--json",
+            "friction",
+            "add",
+            "--body",
+            "Json default report",
+            "--model",
+            "claude-opus-5-6",
+        ])
+        .env_remove("RUST_LOG")
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let json_stderr = String::from_utf8_lossy(&json_output.stderr);
+    assert!(
+        json_stderr.trim().is_empty(),
+        "default JSON friction add must not write logs to stderr: {json_stderr:?}"
+    );
+    let json_record: Value = serde_json::from_slice(&json_output.stdout).unwrap();
+    let json_id = json_record["id"].as_str().unwrap();
+
+    let log = std::fs::read_to_string(fixture.home.join(".orbit/state/logs/orbit.jsonl"))
+        .expect("read operational feed");
+    let events = log
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|event| event["target"] == "orbit.friction.reported")
+        .collect::<Vec<_>>();
+    assert_eq!(events.len(), 2, "both default adds reach the JSONL feed");
+    assert!(events.iter().any(|event| {
+        event["level"] == "WARN" && event["fields"]["summary"] == "Human default report"
+    }));
+    assert!(
+        events
+            .iter()
+            .any(|event| { event["level"] == "WARN" && event["fields"]["friction_id"] == json_id })
+    );
+
+    let tail_output = fixture
+        .command(&[
+            "log",
+            "tail",
+            "--target",
+            "orbit.friction.reported",
+            "--format",
+            "ndjson",
+        ])
+        .env_remove("RUST_LOG")
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let tail_events = String::from_utf8_lossy(&tail_output.stdout)
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .collect::<Vec<_>>();
+    assert!(
+        tail_events
+            .iter()
+            .any(|event| event["fields"]["summary"] == "Human default report")
+    );
+    assert!(
+        tail_events
+            .iter()
+            .any(|event| event["fields"]["friction_id"] == json_id)
+    );
+
+    let explicit = fixture
+        .command(&[
+            "--json",
+            "friction",
+            "add",
+            "--body",
+            "Explicit stderr report",
+            "--model",
+            "claude-opus-5-6",
+        ])
+        .env("RUST_LOG", "warn")
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let explicit_record: Value = serde_json::from_slice(&explicit.stdout).unwrap();
+    let explicit_id = explicit_record["id"].as_str().unwrap();
+    let explicit_stderr = String::from_utf8_lossy(&explicit.stderr);
+    assert!(
+        explicit_stderr.contains("orbit.friction.reported"),
+        "explicit RUST_LOG=warn must show orbit.friction.reported on stderr: {explicit_stderr:?}"
+    );
+    assert!(
+        explicit_stderr.contains(explicit_id),
+        "explicit RUST_LOG=warn stderr event must include friction_id {explicit_id}: {explicit_stderr:?}"
+    );
+}
