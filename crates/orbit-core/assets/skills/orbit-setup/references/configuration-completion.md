@@ -62,7 +62,8 @@ or pushed, and a held owner landing under
 fast-forwarding; both leave the task in `review`. Under the `review` policy
 nothing is held: a person already approved it.
 
-The task gets a comment and a `completion_held` history entry such as
+The task gets a comment naming the rule, and a `completion_held` history entry
+whose note reads like
 `held for review: paths .github/workflows/** matched .github/workflows/ci.yml (rule ci-workflows)`;
 `orbit task show` prints `Completion Hold:` (JSON `completion_hold`), the
 dashboard shows it under **Held for review**, and the run's `complete_pr` step

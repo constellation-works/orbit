@@ -323,9 +323,8 @@ pub(super) fn completion_hold_stop<H: RunLifecycle + ReviewGate + HostEnvironmen
     };
     record_landing_completion_hold(host, &context.handoff_id, &context.task_id, &hold)?;
     let reason = format!(
-        "{}; the owner's landing stopped before merging anything, so the candidate \
-         stays in review for a person",
-        hold.summary()
+        "the owner's landing stopped before merging, held for review by rule {}",
+        hold.rule
     );
     let stopped = stop(host, context, &reason)?;
     Ok(Some(match stopped {
