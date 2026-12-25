@@ -14,6 +14,9 @@ import tempfile
 import time
 from unittest import mock
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+from guard_scratch import SCRATCH_ROOT
+
 
 TRANSPORT = r'''#!/usr/bin/env python3
 import json
@@ -1438,8 +1441,6 @@ def scenario_supervisor_identities(root, script):
 
 def main():
     script = Path(__file__).with_name("bench-build-budget.sh").resolve()
-    scratch = Path(__file__).resolve().parents[2] / ".orbit" / "tmp"
-    scratch.mkdir(parents=True, exist_ok=True)
     scenarios = (
         ("startup-owner-identities", scenario_startup_owner_identities),
         ("supervisor-identities", scenario_supervisor_identities),
@@ -1467,7 +1468,7 @@ def main():
         ("cancellation-identity-harness-self-check", scenario_cancellation_identity),
     )
     failures = 0
-    with tempfile.TemporaryDirectory(prefix="bench-build-budget-", dir=scratch) as directory:
+    with tempfile.TemporaryDirectory(prefix="bench-build-budget-", dir=SCRATCH_ROOT) as directory:
         root = Path(directory)
         for name, scenario in scenarios:
             errors = scenario(root, script)

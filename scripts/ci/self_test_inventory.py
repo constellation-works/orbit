@@ -62,6 +62,7 @@ SELF_TEST_INPUTS = {
     "build/test-cpu-utilisation.py": (*SCRIPTS, *TOOLCHAIN, "Makefile"),
     "build/test-gitignore-bytecode.py": SCRIPTS,
     "ci/test-check-nextest-partitions.py": (*SCRIPTS, *TOOLCHAIN),
+    "ci/test-check-self-test-scratch.py": SCRIPTS,
     "ci/test-ci-await-jobs.py": (*SCRIPTS, *TOOLCHAIN),
     "ci/test-ci-download-artifact.py": SCRIPTS,
     "ci/test-ci-download-verified.py": (*SCRIPTS, *TOOLCHAIN, ".github/workflows/ci.yml"),

@@ -70,6 +70,9 @@ import subprocess
 import sys
 import tempfile
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+from guard_scratch import SCRATCH_ROOT
+
 
 ROOT = Path(__file__).resolve().parents[2]
 CHECKER = ROOT / "scripts/rust-style/check-source-style.py"
@@ -155,9 +158,7 @@ def renamed_from(fork):
     """Maps each path renamed since the merge base to its path at the merge base."""
     # Stage the delivery tree in isolated Git storage. This includes untracked,
     # non-ignored paths without touching the worktree's index or object store.
-    scratch = ROOT / ".orbit/tmp"
-    scratch.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="source-style-index.", dir=scratch) as temp:
+    with tempfile.TemporaryDirectory(prefix="source-style-index.", dir=SCRATCH_ROOT) as temp:
         index_path = Path(temp) / "index"
         real_index = Path(git("rev-parse", "--git-path", "index").strip())
         if not real_index.is_absolute():
@@ -276,9 +277,7 @@ def sources_at(fork):
 @contextlib.contextmanager
 def snapshot(rust, manifests, text):
     """A scratch repository holding every path; only the paths in `text` carry content."""
-    scratch = ROOT / ".orbit/tmp"
-    scratch.mkdir(parents=True, exist_ok=True)
-    tree = Path(tempfile.mkdtemp(prefix="source-style.", dir=scratch))
+    tree = Path(tempfile.mkdtemp(prefix="source-style.", dir=SCRATCH_ROOT))
     try:
         git("init", "-q", cwd=tree)
         for path in rust:

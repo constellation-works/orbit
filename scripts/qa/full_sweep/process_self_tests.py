@@ -736,7 +736,4 @@ while True:
                                         "cleanup_verified": reap_evidence["cleanup_verified"],
                                         "record": reap_workers[0]})
         finally:
-            scratch = Path(__file__).resolve().parents[3] / ".orbit" / "tmp"
-            scratch.mkdir(parents=True, exist_ok=True)
-            (scratch / "detached-worker-ownership.json").write_text(
-                json.dumps({"fixture": "qa-held-worker", "cases": ownership_cases}, indent=2) + "\n")
+            print("qa-held-worker ownership: " + json.dumps(ownership_cases), flush=True)

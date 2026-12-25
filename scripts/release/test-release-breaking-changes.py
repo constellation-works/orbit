@@ -22,6 +22,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
 import self_test_hang
+from guard_scratch import SCRATCH_ROOT
 from release_schema_oracle import INSTANCES, bounded_schema_pairs, schema_accepts_instance
 
 SCRIPT = Path(__file__).resolve().parent / "release-breaking-changes.py"
@@ -300,9 +301,7 @@ def siblings(first_then, second_then, reverse=False):
 
 class ReleaseBreakingChangesTest(unittest.TestCase):
     def setUp(self):
-        scratch = SCRIPT.parent.parent / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        self.tmp = tempfile.TemporaryDirectory(prefix="release-breaking-", dir=scratch)
+        self.tmp = tempfile.TemporaryDirectory(prefix="release-breaking-", dir=SCRATCH_ROOT)
         self.addCleanup(self.tmp.cleanup)
         self.repo = FixtureRepo(Path(self.tmp.name) / "repo")
         self.case_ids = itertools.count()

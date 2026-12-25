@@ -20,6 +20,9 @@ import sys
 import tempfile
 import time
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+from guard_scratch import SCRATCH_ROOT
+
 
 def group_lifetime_regression(root, namespace_source=None, watchdog_source=None,
                               anchor_failures=("eagain", "preexec")):
@@ -35,7 +38,7 @@ def group_lifetime_regression(root, namespace_source=None, watchdog_source=None,
             cases += [(delayed, failure) for failure in anchor_failures
                       for delayed in (False, True)]
         for delayed, anchor_failure in cases:
-            with tempfile.TemporaryDirectory(prefix="group-lifetime-", dir=root / ".orbit/tmp") as tmp:
+            with tempfile.TemporaryDirectory(prefix="group-lifetime-", dir=SCRATCH_ROOT) as tmp:
                 state = dict(reserved=True, child=True, killed=False, clock=0, signals=0,
                              reaped=0, child_reaped=False)
                 processes = []
@@ -210,9 +213,9 @@ def _line_mentions_pid(line, pid):
     return pid in line.replace("=", " ").split()
 
 
-def _run_allocator_shell(root, functions, body, timeout):
+def _run_allocator_shell(functions, body, timeout):
     """Run extracted allocator functions. Every kill is intercepted."""
-    with tempfile.TemporaryDirectory(prefix="allocator-identity-", dir=root / ".orbit/tmp") as tmp:
+    with tempfile.TemporaryDirectory(prefix="allocator-identity-", dir=SCRATCH_ROOT) as tmp:
         directory = Path(tmp)
         guard = directory / "bin"
         guard.mkdir()
@@ -351,7 +354,7 @@ else
 fi
 printf 'cleared_pid=%s cleared_release=%s\\n' "$HOLD_PID" "$HOLD_RELEASE"
 """
-    stdout, trace = _run_allocator_shell(root, functions, exited, timeout=10)
+    stdout, trace = _run_allocator_shell(functions, exited, timeout=10)
     assert "marker=present" in stdout, stdout
     assert "cleared_pid= cleared_release=" in stdout, stdout
     assert any(line == f"wait {foreign}" for line in trace.splitlines()), trace
@@ -382,7 +385,7 @@ else
 fi
 printf 'cleared_pid=%s cleared_release=%s\\n' "$HOLD_PID" "$HOLD_RELEASE"
 """
-    stdout, trace = _run_allocator_shell(root, functions, probed, timeout=10)
+    stdout, trace = _run_allocator_shell(functions, probed, timeout=10)
     assert "marker=present" in stdout, stdout
     assert "cleared_pid= cleared_release=" in stdout, stdout
     _assert_no_delivered_signal(
@@ -414,7 +417,7 @@ else
   printf 'marker=missing\\n'
 fi
 """
-    stdout, trace = _run_allocator_shell(root, functions, cleanup_model, timeout=10)
+    stdout, trace = _run_allocator_shell(functions, cleanup_model, timeout=10)
     assert "marker=present" in stdout, stdout + trace
     _assert_no_delivered_signal(trace, "cleanup must cancel participants without numeric signals")
     assert not any(line.startswith("SIGNAL ") and _line_mentions_pid(line, foreign) for line in trace.splitlines()), trace
@@ -461,7 +464,7 @@ fi
 printf 'cleanup-reaped pid=%s port=%s\n' "$saved" "$port"
 """
     started = time.monotonic()
-    stdout, trace = _run_allocator_shell(root, live_functions, live, timeout=15)
+    stdout, trace = _run_allocator_shell(live_functions, live, timeout=15)
     elapsed = time.monotonic() - started
     assert elapsed < 8, f"allocator release exceeded the finite bound: {elapsed:.3f}s"
     assert "released client-side-shared-tcp " in stdout, stdout

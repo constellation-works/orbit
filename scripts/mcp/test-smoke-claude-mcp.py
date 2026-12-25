@@ -17,6 +17,9 @@ import time
 import unittest
 from unittest import mock
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+from guard_scratch import SCRATCH_ROOT
+
 SCRIPTS = Path(__file__).resolve().parent
 
 FAKE_CLAUDE = r'''import json, os, re, sqlite3, subprocess, sys, time, threading
@@ -227,9 +230,7 @@ if __name__ == '__main__':
 
 class McpSmokeTests(unittest.TestCase):
     def setUp(self):
-        scratch = SCRIPTS.parents[1] / '.orbit/tmp'
-        scratch.mkdir(parents=True, exist_ok=True)
-        temporary = tempfile.TemporaryDirectory(prefix='mcp-smoke-', dir=scratch)
+        temporary = tempfile.TemporaryDirectory(prefix='mcp-smoke-', dir=SCRATCH_ROOT)
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.bin = self.root / 'bin'
@@ -278,7 +279,7 @@ class McpSmokeTests(unittest.TestCase):
                               capture_output=True, text=True, timeout=30)
 
     def test_invocation_bounds_retained_pipe_and_preserves_command_status(self):
-        with tempfile.TemporaryDirectory(dir=SCRIPTS.parents[1] / ".orbit/tmp") as temporary:
+        with tempfile.TemporaryDirectory(dir=SCRATCH_ROOT) as temporary:
             root = Path(temporary)
             holder = root / "holder.py"
             holder.write_text("import os, sys, time\n"

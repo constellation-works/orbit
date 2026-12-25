@@ -16,6 +16,9 @@ import unittest
 
 import yaml
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+from guard_scratch import SCRATCH_ROOT
+
 
 ROOT = Path(__file__).resolve().parents[2]
 REVISION = "b" * 40
@@ -99,12 +102,11 @@ class SecurityReadinessRegression(unittest.TestCase):
     )
 
     def run_adapter(self, request):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        result = subprocess.run(
-            [sys.executable, "-B", str(ROOT / "scripts/release/release-readiness-adapter.py")],
-            input=json.dumps(request), text=True, capture_output=True, timeout=30,
-            cwd=scratch)
+        with tempfile.TemporaryDirectory(dir=SCRATCH_ROOT, prefix="readiness-adapter-") as cwd:
+            result = subprocess.run(
+                [sys.executable, "-B", str(ROOT / "scripts/release/release-readiness-adapter.py")],
+                input=json.dumps(request), text=True, capture_output=True, timeout=30,
+                cwd=cwd)
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout), result.stdout, result.stderr
 
@@ -902,9 +904,7 @@ class SecurityReadinessRegression(unittest.TestCase):
 class NativeReadinessRegression(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        cls.temp = tempfile.TemporaryDirectory(dir=scratch, prefix="readiness-native-")
+        cls.temp = tempfile.TemporaryDirectory(dir=SCRATCH_ROOT, prefix="readiness-native-")
         cls.addClassCleanup(cls.temp.cleanup)
         cls.inputs = Path(cls.temp.name)
         # Mirror the sandbox's flat input mounts, without the checkout cwd.
@@ -1375,7 +1375,7 @@ class NativeReadinessRegression(unittest.TestCase):
         self.assertTrue(any(item["scenario"] == "browser-x" for item in failures), failures)
 
         # Adapter verdict on the same inventory/report shapes.
-        inputs = Path(tempfile.mkdtemp(dir=ROOT / ".orbit/tmp", prefix="readiness-parity-"))
+        inputs = Path(tempfile.mkdtemp(dir=SCRATCH_ROOT, prefix="readiness-parity-"))
         self.addCleanup(shutil.rmtree, inputs, True)
         inventory_bytes = json.dumps(inventory).encode()
         (inputs / "qa-full-sweep-inventory.json").write_bytes(inventory_bytes)
@@ -1481,12 +1481,11 @@ class PrepReadinessRegression(unittest.TestCase):
         }
 
     def verdict(self, request):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        result = subprocess.run(
-            [sys.executable, "-B", str(ROOT / "scripts/release/release-readiness-adapter.py")],
-            input=json.dumps(request), text=True, capture_output=True, timeout=30,
-            cwd=scratch)
+        with tempfile.TemporaryDirectory(dir=SCRATCH_ROOT, prefix="readiness-adapter-") as cwd:
+            result = subprocess.run(
+                [sys.executable, "-B", str(ROOT / "scripts/release/release-readiness-adapter.py")],
+                input=json.dumps(request), text=True, capture_output=True, timeout=30,
+                cwd=cwd)
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 

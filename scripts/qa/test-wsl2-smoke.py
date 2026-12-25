@@ -9,13 +9,16 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+from guard_scratch import SCRATCH_ROOT
+
 
 SCRIPT = Path(__file__).with_name("wsl2-smoke.sh").resolve()
-SCRATCH = SCRIPT.parent.parent / ".orbit" / "tmp"
 NAMESPACE_DENIED = (
     "Bubblewrap capability probe failed: bwrap: No permissions to create a new "
     "namespace, likely because the kernel does not allow non-privileged user namespaces."
@@ -200,9 +203,8 @@ def provider(detail, ready=False):
 
 class NestedSandboxRegression(unittest.TestCase):
     def test_dashboard_owner_sweeps_before_reap_on_every_exit(self):
-        SCRATCH.mkdir(parents=True, exist_ok=True)
         for scenario in ("normal", "early_exit", "failure", "interrupt"):
-            with self.subTest(scenario=scenario), tempfile.TemporaryDirectory(dir=SCRATCH) as tmp:
+            with self.subTest(scenario=scenario), tempfile.TemporaryDirectory(dir=SCRATCH_ROOT) as tmp:
                 scratch = Path(tmp) / "smoke"
                 (scratch / "repo").mkdir(parents=True)
                 result = subprocess.run(
@@ -211,8 +213,7 @@ class NestedSandboxRegression(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def run_smoke(self, rows, orbit_fixture=ORBIT_FIXTURE, extra_env=None):
-        SCRATCH.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="wsl2-regression-", dir=SCRATCH) as tmp:
+        with tempfile.TemporaryDirectory(prefix="wsl2-regression-", dir=SCRATCH_ROOT) as tmp:
             root = Path(tmp)
             bin_dir = root / "bin"
             bin_dir.mkdir()
@@ -309,8 +310,7 @@ class NestedSandboxRegression(unittest.TestCase):
         # The npm-shim fixture spawns the real server as a grandchild and
         # does not forward signals. Reaping only the shim (the old behavior)
         # leaves the grandchild listening after the script exits.
-        SCRATCH.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="wsl2-leftover-", dir=SCRATCH) as tmp:
+        with tempfile.TemporaryDirectory(prefix="wsl2-leftover-", dir=SCRATCH_ROOT) as tmp:
             pidfile = Path(tmp) / "dashboard.pid"
             code, report, _ = self.run_smoke(
                 [provider(NAMESPACE_DENIED)],
@@ -445,8 +445,7 @@ class StubCodexContract(unittest.TestCase):
         return prose + "Execution envelope:\n" + json.dumps(envelope) + "\n"
 
     def run_stub(self, envelope):
-        SCRATCH.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="wsl2-stub-", dir=SCRATCH) as tmp:
+        with tempfile.TemporaryDirectory(prefix="wsl2-stub-", dir=SCRATCH_ROOT) as tmp:
             root = Path(tmp)
             stub = self.extract_stub(root)
             calls = root / "orbit-calls.jsonl"

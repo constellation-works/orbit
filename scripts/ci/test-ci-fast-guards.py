@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "architecture"))
 # The removed-label checks load the docs guards in-process; they import a docs sibling.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "docs"))
 import dependency_guard_fixture
+from guard_scratch import SCRATCH_ROOT
 import rust_source
 import self_test_inventory
 
@@ -27,25 +28,6 @@ SCRIPTS = Path(__file__).resolve().parent
 SCRIPTS_ROOT = SCRIPTS.parent
 CHECKOUT = SCRIPTS_ROOT.parent
 SCRIPT_GROUPS = sorted(path.name for path in SCRIPTS_ROOT.iterdir() if path.is_dir())
-
-
-def fixture_parent():
-    """Return the first temp directory outside the checkout.
-
-    Fixture trees are built in the system temp directory, never in the checkout.
-    docs/standards/check.sh walks the whole repository while this suite runs beside it;
-    a tree built under .orbit/tmp was removed mid-walk and failed that check. TMPDIR may
-    point inside the checkout (`TMPDIR=$PWD/.orbit/tmp`), so fall back to /tmp then.
-    Resolved, so paths compare with the resolved checkout where the temp directory is a
-    symlink (macOS)."""
-    for candidate in (tempfile.gettempdir(), "/tmp"):
-        resolved = Path(candidate).resolve()
-        if not resolved.is_relative_to(CHECKOUT):
-            return resolved
-    raise RuntimeError(f"no temporary directory outside the checkout {CHECKOUT}")
-
-
-FIXTURE_PARENT = fixture_parent()
 
 
 def script_path(name):
@@ -124,7 +106,7 @@ def bash32_reads(source):
 
 class GuardrailTests(unittest.TestCase):
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(prefix="ci-fast-guards-", dir=FIXTURE_PARENT)
+        self.temporary = tempfile.TemporaryDirectory(prefix="ci-fast-guards-", dir=SCRATCH_ROOT)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         self.guard_calls = self.root / "guard-calls"
@@ -138,7 +120,7 @@ class GuardrailTests(unittest.TestCase):
         self.log = self.root / "cargo.log"
         self.metadata = self.root / "metadata.json"
         self.env = dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}",
-                        GIT_CEILING_DIRECTORIES=str(FIXTURE_PARENT),
+                        GIT_CEILING_DIRECTORIES=str(SCRATCH_ROOT),
                         GUARD_TEST_LOG=str(self.log), GUARD_TEST_METADATA=str(self.metadata),
                         GUARD_TEST_BIN=str(self.bin / "fixture-test-bin"),
                         GUARD_TEST_CALLS=str(self.guard_calls), GUARD_TEST_COUNTS=str(self.guard_counts))
@@ -335,6 +317,8 @@ else:
         shutil.copy2(SCRIPTS / "ci-self-test-inputs.sh", self.scripts / "ci")
         # The hosted core route selects self-tests with the real declarations.
         shutil.copy2(SCRIPTS / "self_test_inventory.py", self.scripts / "ci")
+        # The lanes take their TMPDIR from the real helper.
+        shutil.copy2(SCRIPTS / "guard_scratch.py", self.scripts / "ci")
         shutil.copy2(SCRIPTS_ROOT / "ci/check-ci-macos.sh", self.scripts / "ci/check-ci-macos.sh")
         # The lint wrapper is the environment under test, not a guard.
         shutil.copy2(SCRIPTS_ROOT / "ci/with-test-build-lint.sh", self.scripts / "ci/with-test-build-lint.sh")
@@ -453,7 +437,7 @@ exec {shlex.quote(sys.executable)} "$@"
 
     def test_fixture_trees_are_built_outside_the_checkout(self):
         """docs/standards/check.sh walks the checkout while this suite runs beside it."""
-        self.assertFalse(FIXTURE_PARENT.is_relative_to(CHECKOUT), FIXTURE_PARENT)
+        self.assertFalse(SCRATCH_ROOT.is_relative_to(CHECKOUT), SCRATCH_ROOT)
         self.assertFalse(self.root.resolve().is_relative_to(CHECKOUT), self.root)
 
     def test_temporary_directory_inside_the_checkout_is_not_used_for_fixtures(self):
@@ -462,12 +446,30 @@ exec {shlex.quote(sys.executable)} "$@"
                  "spec = importlib.util.spec_from_file_location('suite', sys.argv[1])\n"
                  "suite = importlib.util.module_from_spec(spec)\n"
                  "spec.loader.exec_module(suite)\n"
-                 "print(suite.FIXTURE_PARENT)\n")
+                 "print(suite.SCRATCH_ROOT)\n")
         result = subprocess.run(
             [sys.executable, "-c", probe, str(Path(__file__).resolve())], cwd=SCRIPTS,
             env=dict(os.environ, TMPDIR=str(CHECKOUT)), capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(Path(result.stdout.strip()).is_relative_to(CHECKOUT), result.stdout)
+
+    def test_guard_lanes_get_a_temporary_directory_outside_the_checkout(self):
+        """docs/standards/check.sh walks the checkout beside every lane, so TMPDIR must not point into it."""
+        self.prepare_ci()
+        inside = self.root / ".orbit/tmp"
+        inside.mkdir(parents=True)
+        # One guard from the pool, one from the exclusive lane, and the waiting one.
+        members = ("architecture/check-stability.sh", "ci/test-ci-await-jobs.py", "ci/test-ci-download-verified.py")
+        for member in members:
+            self.write_executable(self.scripts / member,
+                                  '#!/bin/sh\nprintf "%s" "$TMPDIR" > "$GUARD_TEST_CALLS/${0##*/}"\n')
+        result = self.run_guard("ci-guardrails.sh", "--guards", env_overrides={"TMPDIR": str(inside)})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for member in members:
+            with self.subTest(member=member):
+                used = Path((self.guard_calls / Path(member).name).read_text())
+                self.assertTrue(used.is_absolute(), used)
+                self.assertFalse(used.is_relative_to(self.root.resolve()), used)
 
     def test_selected_yaml_prerequisite_stops_before_cargo_and_guards(self):
         """Missing PyYAML must refuse before work, not skip mandatory fixtures."""
@@ -3417,7 +3419,7 @@ class DocLinkGuardrailTests(unittest.TestCase):
     """Exercise the checker through its executable boundary in real Git repos."""
 
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(prefix="doc-link-fixture-", dir=FIXTURE_PARENT)
+        self.temporary = tempfile.TemporaryDirectory(prefix="doc-link-fixture-", dir=SCRATCH_ROOT)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         self.env = dict(os.environ)
@@ -3611,7 +3613,7 @@ class DocLinkGuardrailTests(unittest.TestCase):
 
 class WorkflowActionPinGuardrailTests(unittest.TestCase):
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(prefix="workflow-pins-", dir=FIXTURE_PARENT)
+        self.temporary = tempfile.TemporaryDirectory(prefix="workflow-pins-", dir=SCRATCH_ROOT)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         self.scripts = self.root / "scripts"
@@ -3838,7 +3840,7 @@ class WorkflowYamlGuardrailTests(unittest.TestCase):
             import yaml  # noqa: F401
         except ImportError:
             self.skipTest("PyYAML not installed; the guard skips locally without it")
-        self.temporary = tempfile.TemporaryDirectory(dir=FIXTURE_PARENT)
+        self.temporary = tempfile.TemporaryDirectory(dir=SCRATCH_ROOT)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         make_script_groups(self.root / "scripts")
@@ -3926,7 +3928,7 @@ class WorkflowYamlGuardrailTests(unittest.TestCase):
 
 class CargoDenyGuardrailTests(unittest.TestCase):
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(dir=FIXTURE_PARENT)
+        self.temporary = tempfile.TemporaryDirectory(dir=SCRATCH_ROOT)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         self.bin = self.root / "bin"
@@ -4195,7 +4197,7 @@ class ErrorTranslationGuardTests(unittest.TestCase):
     def setUp(self):
         if not shutil.which("rg"):
             self.skipTest("ripgrep not installed")
-        self.temporary = tempfile.TemporaryDirectory(dir=FIXTURE_PARENT)
+        self.temporary = tempfile.TemporaryDirectory(dir=SCRATCH_ROOT)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         self.script = self.root / "check-error-translation.sh"
@@ -4317,7 +4319,7 @@ class OrphanModuleTests(unittest.TestCase):
     """Run the public orphan guard against disposable Rust source trees."""
 
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(prefix="orphan-guard-", dir=FIXTURE_PARENT)
+        self.temporary = tempfile.TemporaryDirectory(prefix="orphan-guard-", dir=SCRATCH_ROOT)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         make_script_groups(self.root / "scripts")
@@ -4887,7 +4889,7 @@ class OrphanModuleTests(unittest.TestCase):
 
 class ScriptFailClosedTests(unittest.TestCase):
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory(prefix="script-fail-closed-", dir=FIXTURE_PARENT)
+        temporary = tempfile.TemporaryDirectory(prefix="script-fail-closed-", dir=SCRATCH_ROOT)
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         make_script_groups(self.root / "scripts")
@@ -5212,7 +5214,7 @@ class StabilityCheckTests(unittest.TestCase):
     """Drive scripts/architecture/check-stability.sh against recorded `cargo metadata`."""
 
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(prefix="stability-", dir=FIXTURE_PARENT)
+        self.temporary = tempfile.TemporaryDirectory(prefix="stability-", dir=SCRATCH_ROOT)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         make_script_groups(self.root / "scripts")
@@ -5276,7 +5278,7 @@ class DoctestFenceGuardTests(unittest.TestCase):
     """Script boundary for runnable fences in line and block doc comments."""
 
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(prefix="doctest-fences-", dir=FIXTURE_PARENT)
+        self.temporary = tempfile.TemporaryDirectory(prefix="doctest-fences-", dir=SCRATCH_ROOT)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         guard = self.root / "scripts" / "docs/check-doctest-fences.sh"
@@ -5452,7 +5454,7 @@ class PythonPreflightTests(unittest.TestCase):
     """Drive scripts/ci/require-python.sh and the make gates with a stub python3."""
 
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(prefix="python-preflight-", dir=FIXTURE_PARENT)
+        self.temporary = tempfile.TemporaryDirectory(prefix="python-preflight-", dir=SCRATCH_ROOT)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         self.bin = self.root / "bin"
@@ -5550,7 +5552,7 @@ class RemovedDashboardLabelTests(unittest.TestCase):
     DOC = "docs/design/user-interface/1_overview.md"
 
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(prefix="removed-labels-", dir=FIXTURE_PARENT)
+        self.temporary = tempfile.TemporaryDirectory(prefix="removed-labels-", dir=SCRATCH_ROOT)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         scripts = self.root / "scripts"
@@ -6199,7 +6201,7 @@ class RemovedCodeIdentifierTests(unittest.TestCase):
     DOC = "docs/design/orbit-core/1_overview.md"
 
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(prefix="removed-identifiers-", dir=FIXTURE_PARENT)
+        self.temporary = tempfile.TemporaryDirectory(prefix="removed-identifiers-", dir=SCRATCH_ROOT)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         scripts = self.root / "scripts"
@@ -6874,7 +6876,7 @@ class ReleaseAndSmokeScriptRegressionTests(unittest.TestCase):
     """Regress release-check, sync-plugin-skills stderr, and smoke-npm-install hygiene."""
 
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(prefix="release-smoke-reg-", dir=FIXTURE_PARENT)
+        self.temporary = tempfile.TemporaryDirectory(prefix="release-smoke-reg-", dir=SCRATCH_ROOT)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
 

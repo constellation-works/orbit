@@ -12,6 +12,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+from guard_scratch import SCRATCH_ROOT
+
 
 SCRIPTS = Path(__file__).resolve().parent
 ROOT = SCRIPTS.parents[1]
@@ -395,10 +398,7 @@ def commit(root, files, message):
 
 def make_repo(test):
     """A repository whose base commit carries the pinned tooling and recorded debt."""
-    # Scratch lives under the checkout's git-ignored .orbit/tmp, not the system temp directory.
-    scratch_root = ROOT / ".orbit/tmp"
-    scratch_root.mkdir(parents=True, exist_ok=True)
-    scratch = tempfile.TemporaryDirectory(prefix="source-style-gate.", dir=scratch_root)
+    scratch = tempfile.TemporaryDirectory(prefix="source-style-gate.", dir=SCRATCH_ROOT)
     test.addCleanup(scratch.cleanup)
     root = Path(scratch.name)
     run_git(root, "init", "-q")
@@ -415,6 +415,7 @@ def make_repo(test):
                 for path in sorted((SCRIPTS / "source_style").glob("*.py"))
             },
             WRAPPER: (SCRIPTS / "check-source-style-diff.py").read_bytes(),
+            "scripts/ci/guard_scratch.py": (SCRIPTS.parent / "ci/guard_scratch.py").read_bytes(),
             "src/lib.rs": LIB,
             "src/clean.rs": CLEAN,
             "src/debt.rs": DEBT,
@@ -432,8 +433,8 @@ def base_with_declaration(test):
     return root, run_git(root, "rev-parse", "HEAD")
 
 
-def gate(root, base):
-    env = dict(ENV, CI_TEST_BASE=base)
+def gate(root, base, **extra_env):
+    env = dict(ENV, CI_TEST_BASE=base, **extra_env)
     index = root / ".git/index"
     before = index.read_bytes()
     sidecars = {
@@ -454,9 +455,7 @@ def gate(root, base):
 
 def scratch_repo(test, files):
     """A repository holding `files`, the checker and the formatter profile."""
-    scratch_root = ROOT / ".orbit/tmp"
-    scratch_root.mkdir(parents=True, exist_ok=True)
-    scratch = tempfile.TemporaryDirectory(prefix="source-style-check.", dir=scratch_root)
+    scratch = tempfile.TemporaryDirectory(prefix="source-style-check.", dir=SCRATCH_ROOT)
     test.addCleanup(scratch.cleanup)
     root = Path(scratch.name)
     run_git(root, "init", "-q")
@@ -1772,10 +1771,12 @@ class SourceStyleDiffGate(unittest.TestCase):
     def test_snapshot_is_removed(self):
         root, base = make_repo(self)
         commit(root, {"src/clean.rs": R22_ORDER}, "seed an impl-order violation")
-        result = gate(root, base)
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("R22", result.stderr)
-        self.assertEqual(list((root / ".orbit/tmp").glob("source-style.*")), [])
+        with tempfile.TemporaryDirectory(dir=SCRATCH_ROOT) as temporary:
+            result = gate(root, base, TMPDIR=temporary)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("R22", result.stderr)
+            self.assertEqual(list(Path(temporary).iterdir()), [])
+        self.assertFalse((root / ".orbit").exists(), "the gate leaves the walked checkout alone")
 
     def test_added_inline_crate_path_is_refused(self):
         root, base = make_repo(self)
