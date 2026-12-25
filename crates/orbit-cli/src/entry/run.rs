@@ -3,7 +3,7 @@ use orbit_core::app::InvocationAuditScope;
 use orbit_core::app::host::pin_executable_generation_as;
 
 use super::classify::report_refused_clock_tick;
-use super::discover::{explicit_root_source, parse_cli};
+use super::discover::{ParsedCli, explicit_root_source, parse_cli};
 use super::finish::{finish_command, print_error, refuse_plugin_child_cli, report_error};
 use super::forward_warning::ForwardWarning;
 use super::resolved::Resolved;
@@ -60,7 +60,13 @@ pub(crate) fn run(env: orbit_common::Env) {
     );
     output::common::pipe::install_handler();
 
-    let (mut cli, requested_format, legacy_json, header) = parse_cli(&env);
+    let ParsedCli {
+        mut cli,
+        command_path,
+        requested_format,
+        legacy_json,
+        header,
+    } = parse_cli(&env);
     if run_broker::present(&env)
         && let command::Commands::Run(run) = &mut cli.command
     {
@@ -114,7 +120,14 @@ pub(crate) fn run(env: orbit_common::Env) {
     // host routing, generation pinning, runtime bootstrap and dispatch — so no
     // plain command reads governed data around that allowlist.
     operation = operation.attribute_to(actor);
-    guard_invocation(&operation, &resolved, cli.root.as_deref(), &env, &sink);
+    guard_invocation(
+        &operation,
+        &command_path,
+        &resolved,
+        cli.root.as_deref(),
+        &env,
+        &sink,
+    );
     let env = run_broker::for_command(&resolved, cli.root.as_deref(), env);
     // A task id another host's prefix names, a selector another host lists,
     // or `--host` naming one: deliver there and open nothing here. `--host`
@@ -530,6 +543,7 @@ fn print_clock_hold_summary(root: &std::path::Path, env: &orbit_common::Env) {
 
 fn guard_invocation(
     operation: &CommandOperation,
+    command_path: &str,
     resolved: &Resolved,
     root_override: Option<&std::path::Path>,
     env: &orbit_common::Env,
@@ -543,7 +557,7 @@ fn guard_invocation(
     .and_then(|()| {
         refuse_beside_run_broker(
             &operation.beside_run_broker,
-            operation.audit_meta.as_ref(),
+            command_path,
             resolved,
             root_override,
             env,

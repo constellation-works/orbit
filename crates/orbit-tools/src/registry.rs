@@ -8,7 +8,7 @@ use orbit_types::tool::{
     mcp_advertised_tool_name, tool_family, tool_family_of_operation, validate_mcp_tool_definitions,
 };
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 
 use crate::family::{
@@ -691,6 +691,9 @@ struct BuiltinCatalog {
     id_routes: HashMap<String, McpIdRoute>,
     // Plugin validation uses standalone tool names, including family names.
     tool_names: Vec<String>,
+    // Standalone tools and family operations that are active on the agent tool
+    // surface and not run-bound.
+    active_agent_tools: HashSet<String>,
 }
 
 impl PluginValidationPolicy {
@@ -770,6 +773,22 @@ fn builtin_catalog() -> &'static BuiltinCatalog {
     CATALOG.get_or_init(|| {
         let mut registry = ToolRegistry::new();
         registry.register_builtins();
+        let active_agent_tools = registry
+            .tools
+            .iter()
+            .filter(|(name, entry)| {
+                if !entry.availability.is_active() || registry.is_run_bound(name) {
+                    return false;
+                }
+                match tool_family_of_operation(name) {
+                    Some((family, _)) => {
+                        registry.is_active(family.name) && !registry.is_run_bound(family.name)
+                    }
+                    None => true,
+                }
+            })
+            .map(|(name, _)| name.clone())
+            .collect();
         BuiltinCatalog {
             id_routes: registry.declared_id_routes(),
             tool_names: registry
@@ -777,8 +796,16 @@ fn builtin_catalog() -> &'static BuiltinCatalog {
                 .into_iter()
                 .map(|schema| schema.name)
                 .collect(),
+            active_agent_tools,
         }
     })
+}
+
+/// Whether the built-in tool or family operation `name` is active on the agent
+/// tool surface (not inactive and not run-bound, with an active family when it
+/// belongs to one).
+pub fn is_active_builtin_tool(name: &str) -> bool {
+    builtin_catalog().active_agent_tools.contains(name)
 }
 
 /// Builtin rules for name-based CLI routing, including CLI-only task operations.
