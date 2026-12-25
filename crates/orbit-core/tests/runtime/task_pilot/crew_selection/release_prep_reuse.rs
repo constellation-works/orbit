@@ -4,15 +4,19 @@
 //! (`adding_is_safe_when`) and runs the real task update the way the rule
 //! says. An instruction with no rule adds unconditionally.
 
+use orbit_core::app::config::{self, Command, ConfigGetResult, ConfigReadScope, Outcome};
 use orbit_core::app::task;
 use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_engine::{RunLifecycle, TaskAutomationUpdate};
 use orbit_types::task::{Task, TaskComplexity, TaskStatus};
 use serde::Deserialize;
+use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
 
 use super::{Workspace, redraws, runtime_at, workspace_with_low_pool};
 use crate::dispatch_admission::isolated;
+
+const TYPE_POOLS_KEY: &str = "workflow.type_complexity_crews";
 
 const RELEASE_PREP: &str = include_str!(
     "../../../../../../docs/development/examples/release-readiness/auto_tasks/release-prep.yaml"
@@ -71,6 +75,7 @@ impl Rule {
 struct Instruction {
     selectors: BTreeSet<String>,
     rules: Option<Vec<Rule>>,
+    description: String,
 }
 
 fn instruction() -> Instruction {
@@ -94,7 +99,55 @@ fn instruction() -> Instruction {
             .unwrap()
             .adding_is_safe_when
     });
-    Instruction { selectors, rules }
+    Instruction {
+        selectors,
+        rules,
+        description: text.to_string(),
+    }
+}
+
+/// Run the effective `config get` read and wrap its value in the JSON envelope
+/// emitted by `orbit config get <key> --json`.
+fn config_get_json_envelope(workspace: &Workspace, key: &str) -> Value {
+    let core = orbit_core::composition::core_for_command(workspace.runtime.clone());
+    let Outcome::Got(ConfigGetResult::Effective { value }) = config::exec(
+        &core,
+        Command::Get {
+            key: key.into(),
+            scope: ConfigReadScope::Effective,
+        },
+    )
+    .unwrap() else {
+        panic!("expected effective config get result for {key}");
+    };
+    json!({
+        "key": key,
+        "scope": "effective",
+        "value": value,
+    })
+}
+
+/// Evaluate the documented `type_pools: empty` condition against the
+/// `orbit config get workflow.type_complexity_crews --json` envelope shape.
+fn type_pools_empty_from_doc(description: &str, envelope: &Value) -> bool {
+    let prose = description.split_whitespace().collect::<Vec<_>>().join(" ");
+    let command = format!("`orbit config get {TYPE_POOLS_KEY} --json`");
+    assert!(
+        prose.contains(&command),
+        "expected {command} in release-prep.yaml description"
+    );
+    assert!(
+        prose.contains("`empty` means the returned JSON object's `value` field is `{}`"),
+        "expected envelope `value` empty condition in release-prep.yaml description"
+    );
+    assert_eq!(envelope["key"], TYPE_POOLS_KEY);
+    assert_eq!(envelope["scope"], "effective");
+    // `--json` wraps the value in an envelope object, so it is never bare `{}`.
+    assert_ne!(envelope, &json!({}));
+    envelope
+        .get("value")
+        .and_then(Value::as_object)
+        .is_some_and(Map::is_empty)
 }
 
 fn words(values: impl IntoIterator<Item = impl ToString>) -> BTreeSet<String> {
@@ -235,9 +288,15 @@ fn release_prep_reuse_keeps_the_canonical_task_assignment() {
             "{case}"
         );
 
-        let safe = instruction()
-            .rules
-            .is_none_or(|rules| rules.iter().any(|rule| rule.matches(&before, !type_pools)));
+        let instruction = instruction();
+        let envelope = config_get_json_envelope(&workspace, TYPE_POOLS_KEY);
+        let type_pools_empty = type_pools_empty_from_doc(&instruction.description, &envelope);
+        assert_eq!(type_pools_empty, !type_pools, "{case}: {envelope}");
+        let safe = instruction.rules.is_none_or(|rules| {
+            rules
+                .iter()
+                .any(|rule| rule.matches(&before, type_pools_empty))
+        });
         let mut params = if safe {
             complete_lists(&before)
         } else {
