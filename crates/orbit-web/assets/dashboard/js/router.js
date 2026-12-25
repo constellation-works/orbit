@@ -1310,7 +1310,7 @@ function initTabsImpl(ctx) {
       scrollElementIntoRailView(focused);
     }
   });
-  for (const entry of document.querySelectorAll(".rail, .rail-foot, .rail .tabs, .rail .tab, .rail-subtabs .subtab")) {
+  for (const entry of document.querySelectorAll(".rail, .rail-host, .rail-workspace, .rail-foot, .rail .tabs, .rail .tab, .rail-subtabs .subtab")) {
     railLayout.observe(entry);
   }
   const horizontalTabCueChanges = new MutationObserver(() => {
