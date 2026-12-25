@@ -128,19 +128,21 @@ orbit migrate --confirm    # apply them
 
 ```text
 COMPONENT         CURRENT  SUPPORTED
-workspace layout  10       10
-store schema      107      107
+workspace layout  13       13
+store schema      120      120
 
-workspace: /path/to/repo/.orbit (orbit 0.60.0)
+workspace: /path/to/repo/.orbit (orbit 0.62.0)
 
 Workspace is up to date.
 ```
 
 ### If a newer Orbit migrated the workspace
 
-When every newer migration is additive, an older binary opens the workspace
-read-only: read commands work and writes are refused. Otherwise commands
-refuse to open it. Upgrade Orbit in both cases.
+When every newer migration is additive, an older binary keeps reading and
+writing the workspace as usual. When no newer migration is breaking but at
+least one is read-compatible, an older binary opens the workspace read-only:
+read commands work and writes are refused. Otherwise commands refuse to open
+it. Upgrade Orbit to write or open it.
 
 ### Adopt a workspace that recorded no authority
 
