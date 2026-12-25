@@ -183,12 +183,12 @@ registered "$TMP/prunable" && fail "genuinely pruned checkout kept its registrat
 branches="$("$REAL_GIT" -C "$REPO" for-each-ref --format '%(refname:short)' refs/heads/ | sort | tr '\n' ' ')"
 [[ "$branches" == "agent-main invoking main " ]] || fail "unexpected surviving branches: $branches"
 
-# A listing that fails after prune must stop before any removal or branch deletion.
+# A listing that fails after prune must keep the worktree and its branch.
 "$REAL_GIT" -C "$REPO" worktree add -q -b doomed2 "$TMP/doomed2"
 status=0
 out="$(cd "$TMP/invoking" && FAIL_RELIST_AFTER_PRUNE=1 PATH="$TMP/bin:$PATH" "$SCRIPT" --confirm 2>&1)" || status=$?
 [[ "$status" -ne 0 ]] || fail "post-prune listing failure was accepted: $out"
-[[ "$out" == *"failed to enumerate worktrees after prune"* ]] || fail "missing post-prune diagnostic: $out"
+[[ "$out" == *"cannot re-read worktree registrations"*"$TMP/doomed2"* ]] || fail "missing post-prune diagnostic: $out"
 [[ -d "$TMP/doomed2" ]] || fail "worktree removed after failed post-prune listing"
 "$REAL_GIT" -C "$REPO" show-ref --verify --quiet refs/heads/doomed2 || fail "branch removed after failed post-prune listing"
 
@@ -205,7 +205,8 @@ out="$(cd "$TMP/invoking" && PATH="$TMP/bin:$PATH" /bin/bash "$SCRIPT" --confirm
 
 # Git keeps a locked checkout's registration after prune, even when its directory
 # is gone. The run must fail and name it, leaving the lock and registration intact.
-# An unlocked missing checkout beside it is genuinely pruned and must not be reported.
+# An unlocked missing checkout beside it is genuinely pruned and must not be
+# reported as a failure.
 "$REAL_GIT" -C "$REPO" worktree add -q --detach "$TMP/locked" HEAD
 "$REAL_GIT" -C "$REPO" worktree lock --reason 'offline checkout' "$TMP/locked"
 mv "$TMP/locked" "$TMP/locked.aside"
@@ -217,7 +218,8 @@ out="$(cd "$TMP/invoking" && PATH="$TMP/bin:$PATH" "$SCRIPT" --confirm 2>&1)" ||
 [[ "$status" -ne 0 ]] || fail "missing locked detached worktree was accepted: $out"
 [[ "$out" == *"$TMP/locked"* ]] || fail "diagnostic does not name the locked worktree: $out"
 [[ "$out" != *"Cleanup complete."* ]] || fail "missing locked worktree reported as complete: $out"
-[[ "$out" != *"$TMP/pruned"* ]] || fail "genuinely pruned checkout reported as a failure: $out"
+[[ "${out#*removal(s) failed:}" != *"$TMP/pruned"* ]] ||
+  fail "genuinely pruned checkout reported as a failure: $out"
 registered "$TMP/locked" || fail "locked worktree registration was removed"
 listing="$("$REAL_GIT" -C "$REPO" worktree list --porcelain)"
 [[ "$listing" == *"worktree $TMP/locked"$'\n'*"locked offline checkout"* ]] || fail "locked worktree lost its lock"
@@ -278,7 +280,8 @@ status=0
 out="$(cd "$NLCALL" && PATH="$TMP/bin:$PATH" "$SCRIPT" --confirm 2>&1)" || status=$?
 [[ "$status" -ne 0 ]] || fail "missing newline-named locked checkout was accepted"
 [[ "$out" == *"$NLLOCK"* ]] || fail "newline-named locked checkout not reported: $out"
-[[ "$out" != *"$NLPRUNE"* ]] || fail "pruned newline-named checkout reported: $out"
+[[ "${out#*removal(s) failed:}" != *"$NLPRUNE"* ]] ||
+  fail "pruned newline-named checkout reported as a failure: $out"
 [[ -d "$NLREPO/.git" && -d "$NLCALL" ]] || fail "newline-named protected checkout removed"
 [[ ! -e "$NLDOOM" ]] || fail "newline-named detached checkout not removed"
 registered_nl "$NLDOOM" && fail "newline-named detached checkout remains registered"
@@ -923,7 +926,7 @@ CF_RC=0
 CF_OUT="$(cat "$CF_ROOT/stdout")"
 CF_ERR="$(cat "$CF_ROOT/stderr")"
 [[ "$CF_RC" -eq 1 ]] || fail "ignored-unsavable exited $CF_RC: $CF_ERR"
-[[ "$CF_ERR" == *"ignored files hold over 15000 bytes"* ]] ||
+[[ "$CF_ERR" == *"the .ignored.tar holds over 15000 bytes"* ]] ||
   fail "missing size-limit diagnostic: $CF_ERR"
 [[ "$CF_ERR" == *"failed to save ignored files; keeping worktree: $CF_MERGED"* ]] ||
   fail "missing keep diagnostic for oversized worktree: $CF_ERR"
@@ -937,7 +940,82 @@ chmod 644 "$CF_DETACHED/unreadable.local" 2>/dev/null || true
 [[ ! -e "$CF_DIRTY" ]] || fail "savable worktree was kept beside unsavable ignored worktrees"
 [[ "$CF_OUT" != *"Saved ignored files"* ]] || fail "reported saved ignored files on failure: $CF_OUT"
 
-# 13. Makefile wires cleanup-branches safely and documents ignored files in help.
+# 13. An edit that skip-worktree or assume-unchanged hides from status keeps its
+#     worktree; after the reported commands, the edit is saved and restorable.
+setup_canon_fixture hidden-edits
+"$REAL_GIT" -C "$CF_MERGED" update-index --skip-worktree README.md
+"$REAL_GIT" -C "$CF_DETACHED" update-index --assume-unchanged README.md
+printf 'skip edit\n' >"$CF_MERGED/README.md"
+printf 'assume edit\n' >"$CF_DETACHED/README.md"
+[[ -z "$("$REAL_GIT" -C "$CF_MERGED" status --porcelain)" ]] || fail "skip-worktree edit is visible"
+run_canon_cleanup "$CF_INVOKING"
+[[ "$CF_RC" -eq 0 ]] || fail "hidden dry run exited $CF_RC: $CF_ERR"
+for name in wt-merged wt-detached; do
+  line="$(printf '%s\n' "$CF_OUT" | grep "$name" || true)"
+  [[ "$line" == *"HIDDEN_EDITS"* && "$line" != *"clean"* ]] ||
+    fail "hidden edit not marked for $name: $line"
+done
+run_canon_cleanup "$CF_INVOKING" --confirm
+[[ "$CF_RC" -eq 1 ]] || fail "hidden confirm exited $CF_RC: $CF_ERR"
+[[ "$CF_ERR" == *"$CF_MERGED/README.md"* && "$CF_ERR" == *"$CF_DETACHED/README.md"* ]] ||
+  fail "hidden edits not named: $CF_ERR"
+[[ "$(cat "$CF_MERGED/README.md")" == "skip edit" ]] || fail "lost the skip-worktree edit"
+[[ "$(cat "$CF_DETACHED/README.md")" == "assume edit" ]] || fail "lost the assume-unchanged edit"
+[[ ! -e "$CF_DIRTY" ]] || fail "other worktree kept beside hidden edits"
+"$REAL_GIT" -C "$CF_MERGED" update-index --no-skip-worktree README.md
+"$REAL_GIT" -C "$CF_DETACHED" update-index --no-assume-unchanged README.md
+run_canon_cleanup "$CF_INVOKING" --confirm
+[[ "$CF_RC" -eq 0 ]] || fail "unhidden confirm exited $CF_RC: $CF_ERR"
+for hint in wt-merged wt-detached; do
+  patch_path="$(reported_path_for "$CF_OUT" "Saved dirty worktree patch: " "$hint")"
+  base="$(reported_base_for "$CF_OUT" "Saved dirty worktree patch: " "$hint")"
+  verify_wt="$(restore_detached "verify-hidden-$hint" "$base")"
+  "$REAL_GIT" -C "$verify_wt" apply "$patch_path"
+  [[ "$(cat "$verify_wt/README.md")" == *" edit" ]] || fail "patch lost the edit of $hint"
+done
+
+# Marked files that match the index, and absent skip-worktree files (by hand or
+# by a sparse checkout), are not edits.
+setup_canon_fixture hidden-none
+"$REAL_GIT" -C "$CF_MERGED" update-index --skip-worktree README.md
+"$REAL_GIT" -C "$CF_MERGED" update-index --assume-unchanged agent.txt
+rm "$CF_MERGED/README.md"
+"$REAL_GIT" -C "$CF_DETACHED" sparse-checkout set --no-cone /detach.txt
+[[ ! -e "$CF_DETACHED/agent.txt" ]] || fail "sparse checkout kept agent.txt"
+run_canon_cleanup "$CF_INVOKING"
+line="$(printf '%s\n' "$CF_OUT" | grep 'wt-merged' || true)"
+[[ "$line" == *"[clean]"* ]] || fail "unedited marked files not [clean]: $line"
+line="$(printf '%s\n' "$CF_OUT" | grep 'wt-detached' || true)"
+[[ "$line" == *"[UNMERGED]"* ]] || fail "sparse checkout reported as edited: $line"
+run_canon_cleanup "$CF_INVOKING" --confirm
+[[ "$CF_RC" -eq 0 ]] || fail "hidden-none confirm exited $CF_RC: $CF_ERR"
+[[ ! -e "$CF_MERGED" && ! -e "$CF_DETACHED" ]] || fail "hidden-none kept a worktree"
+
+# A marked symlink or executable counts by its target and mode, and a marked
+# file that was deleted without skip-worktree is an edit.
+for change in none target mode delete; do
+  setup_canon_fixture "marked-$change"
+  printf '#!/bin/sh\n' >"$CF_MERGED/run.sh"
+  chmod +x "$CF_MERGED/run.sh"
+  ln -s README.md "$CF_MERGED/link"
+  "$REAL_GIT" -C "$CF_MERGED" add run.sh link
+  "$REAL_GIT" -C "$CF_MERGED" commit -q -m "script and link"
+  "$REAL_GIT" -C "$CF_MERGED" update-index --assume-unchanged run.sh link
+  case "$change" in
+    target) ln -sfn agent.txt "$CF_MERGED/link" ;;
+    mode) chmod -x "$CF_MERGED/run.sh" ;;
+    delete) rm "$CF_MERGED/run.sh" ;;
+  esac
+  run_canon_cleanup "$CF_INVOKING"
+  line="$(printf '%s\n' "$CF_OUT" | grep 'wt-merged' || true)"
+  if [[ "$change" == none ]]; then
+    [[ "$line" != *"HIDDEN_EDITS"* ]] || fail "unchanged link and script reported: $line"
+  else
+    [[ "$line" == *"HIDDEN_EDITS"* ]] || fail "hidden $change change not reported: $line"
+  fi
+done
+
+# 14. Makefile wires cleanup-branches safely and documents ignored files in help.
 MKCHECK="$TMP/mkcheck"
 mkdir -p "$MKCHECK/scripts/dev"
 cp "$ROOT/Makefile" "$MKCHECK/Makefile"
