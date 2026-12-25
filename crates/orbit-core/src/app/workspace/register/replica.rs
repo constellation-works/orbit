@@ -236,8 +236,8 @@ struct OwnerOnly<'a> {
 }
 
 impl Probe for OwnerOnly<'_> {
-    fn remote_row(&self, target: &HostEntry, caller_machine_id: &str, probe: bool) -> HostRow {
-        self.inner.remote_row(target, caller_machine_id, probe)
+    fn remote_row(&self, target: &HostEntry, caller_machine_id: &str) -> HostRow {
+        self.inner.remote_row(target, caller_machine_id)
     }
 
     fn doctor_row(&self, target: &HostEntry, caller_machine_id: &str) -> HostRow {
