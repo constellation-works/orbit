@@ -79,6 +79,8 @@ const MODEL_USAGE_EPHEMERAL_5M_INPUT_TOKENS_KEY: &str = "cacheCreationEphemeral5
 
 const MODEL_USAGE_EPHEMERAL_1H_INPUT_TOKENS_KEY: &str = "cacheCreationEphemeral1hInputTokens";
 
+const MODEL_USAGE_SINCE_LAST_RESULT_KEY: &str = "model_usage_since_last_result";
+
 const STANDARD_OUTPUT_KEYS: &[&str] = &[
     "output_tokens",
     "outputTokens",
@@ -124,13 +126,62 @@ struct ModelUsageRollup {
 
 // Visible through the `response` module to sibling-layout tests.
 pub(in crate::types) fn sum_usage(documents: &[Value]) -> TokenUsage {
+    // Claude's `model_usage_since_last_result` reports only the calls this
+    // process counted since its previous `result` (excluding spend restored by
+    // `--resume`). When any document carries it, sum only those delta maps
+    // across results so resumed calls never double-count earlier processes and
+    // a trailing error result without the field cannot fall back to cumulative
+    // `modelUsage`. An empty `{}` explicitly means zero tokens counted.
+    let mut since_last_usage = TokenUsage::default();
+    let mut saw_since_last = false;
+    for document in documents {
+        if let Some(since_last) = top_level_model_usage_since_last_result(document) {
+            saw_since_last = true;
+            if let Some(models) = collect_model_usage(since_last) {
+                add_usage(&mut since_last_usage, models.usage);
+            }
+        }
+    }
+    if saw_since_last {
+        return since_last_usage;
+    }
+
+    // Within one Claude process without `model_usage_since_last_result`,
+    // `modelUsage` is cumulative across `result` lines; keep only the last
+    // `result` document so earlier results are not summed on top of it.
+    let last_claude_result = documents
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(index, document)| is_claude_result_document(document).then_some(index));
     let mut usage = TokenUsage::default();
     let mut declared = TokenUsage::default();
     let mut has_provider_usage = false;
-    for document in documents {
+    for (index, document) in documents.iter().enumerate() {
+        if is_claude_result_document(document) && Some(index) != last_claude_result {
+            continue;
+        }
         has_provider_usage |= collect_usage(document, &mut usage, &mut declared);
     }
     if has_provider_usage { usage } else { declared }
+}
+
+pub(super) fn is_non_telemetry_document(map: &JsonMap) -> bool {
+    is_payload(map) || is_response_envelope(map)
+}
+
+pub(super) fn top_level_model_usage_since_last_result(document: &Value) -> Option<&JsonMap> {
+    let map = document.as_object()?;
+    if is_non_telemetry_document(map) {
+        return None;
+    }
+    map.get(MODEL_USAGE_SINCE_LAST_RESULT_KEY)?.as_object()
+}
+
+fn is_claude_result_document(document: &Value) -> bool {
+    document.as_object().is_some_and(|map| {
+        !is_non_telemetry_document(map) && map.get("type").and_then(Value::as_str) == Some("result")
+    })
 }
 
 // Provider metadata and assistant-declared usage have separate boundaries.
@@ -229,6 +280,20 @@ fn is_payload(map: &JsonMap) -> bool {
 fn collect_local_usage(map: &JsonMap, usage: &mut TokenUsage) -> bool {
     if let Some(found) = usage_from_map(map, UsageKeyMode::Standard) {
         add_usage(usage, found);
+        return true;
+    }
+
+    // Claude's `model_usage_since_last_result` is per-result and excludes
+    // restored spend from earlier `--resume`d processes. Prefer it over both
+    // cumulative `modelUsage` and sibling `usage` (which omits subagents); `{}`
+    // explicitly means nothing was counted in this result.
+    if let Some(since_last) = map
+        .get(MODEL_USAGE_SINCE_LAST_RESULT_KEY)
+        .and_then(Value::as_object)
+    {
+        if let Some(models) = collect_model_usage(since_last) {
+            add_usage(usage, models.usage);
+        }
         return true;
     }
 
