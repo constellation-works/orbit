@@ -53,6 +53,14 @@ the same session sum to the session total without double-counting; an empty
 session totals, and a multi-result stream sums every result's delta while
 answer projection stays on the terminal `result`.
 
+When a `model_usage_since_last_result` map has no 5m/1h split (Claude CLI
+2.1.310), every token total still comes from the map. The 1-hour count of that
+result's sibling `usage`, capped at the map's cache-write total, is counted in
+the 1-hour bucket, and the remaining cache writes in the 5-minute bucket. This
+is exact when both report the same cache writes. When the map reports more (for
+example when subagents ran), 1-hour writes that `usage` does not cover are
+counted at the 5-minute rate.
+
 When `model_usage_since_last_result` is absent (older CLIs or `--output-format
 json`), Orbit reads only the terminal `result` frame so cumulative within-process
 `modelUsage` is not double-counted: `modelUsage` takes precedence over its

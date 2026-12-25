@@ -1130,4 +1130,72 @@ mod usage {
             );
         }
     }
+
+    #[test]
+    fn claude_unsplit_since_last_map_takes_1h_writes_from_sibling_usage() {
+        let answer = json!({"schemaVersion": 1, "status": "success", "result": {}, "error": null});
+        let model = |input: u64, cache_create: u64| {
+            json!({
+                "inputTokens": input,
+                "outputTokens": 50,
+                "cacheReadInputTokens": 200,
+                "cacheCreationInputTokens": cache_create,
+                "costUSD": 0.5,
+            })
+        };
+        let cases = [
+            (
+                "map equals usage",
+                json!({"claude-opus-5-5": model(100, 7_875)}),
+                TokenUsage {
+                    input: 100,
+                    cache_read: 200,
+                    cache_create: 875,
+                    cache_create_1h: 7_000,
+                    output: 50,
+                },
+            ),
+            (
+                "map exceeds usage",
+                json!({
+                    "claude-opus-5-5": model(100, 7_875),
+                    "claude-haiku-5-5": model(400, 3_000),
+                }),
+                TokenUsage {
+                    input: 500,
+                    cache_read: 400,
+                    cache_create: 3_875,
+                    cache_create_1h: 7_000,
+                    output: 100,
+                },
+            ),
+        ];
+
+        for (label, since_last, expected) in cases {
+            let result = json!({
+                "type": "result",
+                "result": answer.to_string(),
+                "usage": {
+                    "input_tokens": 100,
+                    "output_tokens": 50,
+                    "cache_read_input_tokens": 200,
+                    "cache_creation_input_tokens": 7_875,
+                    "cache_creation": {
+                        "ephemeral_5m_input_tokens": 875,
+                        "ephemeral_1h_input_tokens": 7_000,
+                    }
+                },
+                "model_usage_since_last_result": since_last,
+            });
+            // A top-level result and one inside a provider frame container are
+            // read by different paths.
+            for document in [result.clone(), json!({"data": result})] {
+                let stdout = document.to_string();
+                let (_, _, trace) = ParsedStdout::parse(&stdout)
+                    .parse_and_validate(&execution(stdout.clone()))
+                    .expect("unsplit capture parses");
+                assert_eq!(trace.usage, expected, "{label}");
+            }
+        }
+    }
 }
