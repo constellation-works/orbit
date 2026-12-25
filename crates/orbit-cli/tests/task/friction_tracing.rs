@@ -141,10 +141,17 @@ fn friction_add_default_log_keeps_event_off_stderr_and_in_feed() {
             "claude-opus-5-6",
         ])
         .env_remove("RUST_LOG")
+        .env_remove("ORBIT_FORMAT")
+        .env_remove("ORBIT_LOG_PATH")
         .assert()
         .success()
         .get_output()
         .clone();
+    let human_stdout = String::from_utf8_lossy(&human.stdout);
+    assert!(
+        human_stdout.starts_with("ID: "),
+        "default friction add must render human output, not JSON: {human_stdout:?}"
+    );
     let human_stderr = String::from_utf8_lossy(&human.stderr);
     assert!(
         human_stderr.trim().is_empty(),
@@ -162,6 +169,8 @@ fn friction_add_default_log_keeps_event_off_stderr_and_in_feed() {
             "claude-opus-5-6",
         ])
         .env_remove("RUST_LOG")
+        .env_remove("ORBIT_FORMAT")
+        .env_remove("ORBIT_LOG_PATH")
         .assert()
         .success()
         .get_output()
@@ -201,6 +210,8 @@ fn friction_add_default_log_keeps_event_off_stderr_and_in_feed() {
             "ndjson",
         ])
         .env_remove("RUST_LOG")
+        .env_remove("ORBIT_FORMAT")
+        .env_remove("ORBIT_LOG_PATH")
         .assert()
         .success()
         .get_output()
@@ -231,6 +242,8 @@ fn friction_add_default_log_keeps_event_off_stderr_and_in_feed() {
             "claude-opus-5-6",
         ])
         .env("RUST_LOG", "warn")
+        .env_remove("ORBIT_FORMAT")
+        .env_remove("ORBIT_LOG_PATH")
         .assert()
         .success()
         .get_output()
