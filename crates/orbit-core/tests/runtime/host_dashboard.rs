@@ -13,7 +13,7 @@ use std::path::Path;
 pub(super) struct UnusedProbe;
 
 impl Probe for UnusedProbe {
-    fn remote_row(&self, _target: &HostEntry, _caller_machine_id: &str, _probe: bool) -> HostRow {
+    fn remote_row(&self, _target: &HostEntry, _caller_machine_id: &str) -> HostRow {
         panic!("probe should not be called")
     }
 

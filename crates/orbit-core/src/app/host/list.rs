@@ -56,7 +56,7 @@ pub fn list_registered_hosts(
     remotes.sort_by_key(|target| target.name.to_ascii_lowercase());
     if probe {
         hosts.extend(in_parallel(&remotes, |target| {
-            ports.probe.remote_row(target, &local.id, true)
+            ports.probe.remote_row(target, &local.id)
         }));
     } else {
         hosts.extend(remotes.into_iter().map(entry_row));
@@ -92,7 +92,7 @@ pub fn show_registered_host(
             dependents: None,
         },
         ResolvedHost::Entry(entry) => HostDetail {
-            host: ports.probe.remote_row(entry, &local.id, true),
+            host: ports.probe.remote_row(entry, &local.id),
             dependents: Some(host_dependents(
                 ports.pull_drains,
                 global_root,
