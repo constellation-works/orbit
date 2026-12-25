@@ -237,8 +237,27 @@ button.chip:disabled { opacity: 0.55; cursor: default; }
 .status-dot.red { background: var(--state-failed); box-shadow: 0 0 8px var(--state-failed); }
 .status-dot.orange { background: var(--state-pending); box-shadow: 0 0 8px var(--state-pending); }
 
-/* Retained dashboard counts and drain state belong to the last clean refresh. */
-.refresh-stale { opacity: .55; }
+/* Retained dashboard counts and drain state belong to the last clean refresh.
+   Keep text at full contrast (STD-07 R10) and mark stale values with a dashed
+   outline matching .rail-count.alert[data-stale="true"] and .host-block.stale. */
+.refresh-stale:not(:empty) {
+  border-radius: var(--radius-xs);
+  outline: 1px dashed currentColor;
+  outline-offset: 1px;
+}
+.refresh-stale.alert:not(:empty) {
+  border-radius: var(--radius-pill);
+  outline-color: var(--danger-fg);
+  outline-offset: -1px;
+}
+@media (max-width: 760px) {
+  .phone-nav .refresh-stale:not(.alert):not(:empty) {
+    outline: none;
+    text-decoration: underline dashed;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 3px;
+  }
+}
 
 /* ORB-11658: expandable rows and the collapsible field headers are
    keyboard-operable (role="button" plus Enter/Space), so focus has to be
