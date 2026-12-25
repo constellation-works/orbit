@@ -132,7 +132,9 @@ pub use history::{
     FailureRow, RUN_FAILURE_OUTCOMES, RunHistory, RunListFilter, RunListProfile, RunStateRefusal,
     RunStateSelector,
 };
-pub use job::{JobEntry, PilotRequest, SubmittedJob, WorkflowDispatchResult, wait_timeout};
+pub use job::{
+    JobEntry, PilotDispatch, PilotRequest, SubmittedJob, WorkflowDispatchResult, wait_timeout,
+};
 pub use leaves::{DrainLeafSummary, WaitingBacklog, WaitingTask, waiting_backlog};
 pub use locate::{LookupError, RunLookup, admit_dashboard_replay};
 pub use logs::{LogFollower, LogSnapshot};
@@ -202,6 +204,8 @@ pub use port::pull_run_detail::{
     OwnerBusyBackoff, PullCrewWindow, PullLeafClaim, RefusedPullSettlement,
 };
 pub(crate) use port::pull_settlement::SETTLEMENT_REFUSAL_REMEDY;
+pub(crate) use port::review_hook::ReviewAdmissionHook;
+pub(crate) use port::review_layer::{review_layer_json, review_layer_json_for_run};
 pub use pr_repair::{TaskAutoFixError, TaskAutoFixRefusal};
 pub(crate) use pr_repair::{
     admit_ci_rerun, admit_handoff_base_update, admit_pr_auto_fix, admit_pr_base_update,
@@ -268,17 +272,11 @@ pub(crate) use record::{
     show_job_run_without_drain_leaf_settlement, stale_job_run_candidates, stat_value,
     terminal_run_error, trim_full_show_agent_invocation_answer, validate_step_recovery_mutation,
 };
-// Linux sender capture only; unix tests read these at `record::worker_exit`.
-pub(crate) use port::review_layer::{review_layer_json, review_layer_json_for_run};
 #[cfg(target_os = "linux")]
+// Linux sender capture only; unix tests read these at `record::worker_exit`.
 pub(crate) use record::{SENDER_CGROUP_MAX_BYTES, SENDER_COMM_MAX_BYTES};
-pub(crate) use workflow_rule::{
-    AUTO_WORKFLOW_ALIAS, MAX_DRAIN_WINDOW_SECONDS, SHIP_WORKFLOW_ALIAS, build_ship_input,
-    drain_window_input_error, find_workflow, validate_drain_window,
-};
-// Linux workers write stop evidence and unix tests read it back; no other build uses these names.
-pub(crate) use port::review_hook::ReviewAdmissionHook;
 #[cfg(any(target_os = "linux", all(unix, test)))]
+// Linux workers write stop evidence and unix tests read it back; no other build uses these names.
 pub(crate) use record::{
     SIGNAL_SENDER_MARKER, STOP_EVIDENCE_HEADER, StopEvidenceHeader, stop_evidence_path,
 };
@@ -319,8 +317,8 @@ pub(crate) use script_step::{
 pub(crate) use script_step::{grant_script_from_dashboard, script_grant_overview};
 pub use show::{RunDetail, ShownRun, WaitingTasks};
 pub(crate) use stale_base::{
-    has_admitted_local_setup_after_hold, retain_local_host_runs, stale_base_hold,
-    stale_owner_base_cleared,
+    STALE_BASE_REFUSAL, has_admitted_local_setup_after_hold, retain_local_host_runs,
+    stale_base_hold, stale_owner_base_cleared,
 };
 #[cfg(not(feature = "test-support"))]
 pub(crate) use standing_drain_keeper::standing_drain_keeper_view;
@@ -337,6 +335,10 @@ pub(crate) use triage_submit::{
 pub(crate) use upgrade_resume::{
     auto_resume_upgrade_interrupted_runs, drain_upgrade_boundary, is_claimed_execution,
     yield_run_at_step_boundary,
+};
+pub(crate) use workflow_rule::{
+    AUTO_WORKFLOW_ALIAS, MAX_DRAIN_WINDOW_SECONDS, SHIP_WORKFLOW_ALIAS, build_ship_input,
+    drain_window_input_error, find_workflow, validate_drain_window,
 };
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.
 pub use crate::unit::change_watch::{RunStateStamp, TaskChangeStamp};

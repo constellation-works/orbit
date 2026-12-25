@@ -1,12 +1,13 @@
 use clap::Args;
 use orbit_common::OrbitError;
 use orbit_core::app::run::PullSettlementOutcome;
-use orbit_core::app::run::WorkflowDispatchResult;
 use orbit_core::app::run::{AutoDrainSubmissionReceipt, ShipSubmissionReceipt};
+use orbit_core::app::run::{PilotDispatch, WorkflowDispatchResult};
 use serde_json::{Value, json};
 use std::fmt::Write as _;
 
 use crate::command::{CommandOut, Payload};
+use crate::output::common::json::error_payload;
 
 #[derive(Args)]
 pub(super) struct WaitArgs {
@@ -26,31 +27,42 @@ impl WaitArgs {
     }
 }
 
-/// Render dispatched workflow runs, failing the command when any waited run
-/// ended in a non-success terminal state or its wait expired. Submitted and queued runs report no
-/// outcome yet, so they keep a zero exit.
-pub(crate) fn workflow_dispatch_payload(
-    workflow_alias: &'static str,
-    runs: &[WorkflowDispatchResult],
-) -> CommandOut {
-    let doc = if runs.len() == 1 {
-        workflow_dispatch_result_to_json(&runs[0])
-    } else {
-        json!({
-            "workflow": workflow_alias,
-            "runs": runs
-                .iter()
-                .map(workflow_dispatch_result_to_json)
-                .collect::<Vec<_>>(),
-        })
-    };
-    let lines = runs
+/// Render the submitted pilot runs, and the error that stopped the request
+/// after them, if one did. The command fails on that error, when any waited
+/// run ended in a non-success terminal state or when its wait expired.
+/// Submitted and queued runs report no outcome yet, so they keep a zero exit.
+pub(super) fn pilot_dispatch_payload(dispatch: &PilotDispatch) -> CommandOut {
+    let runs = &dispatch.runs;
+    let mut lines = runs
         .iter()
         .flat_map(workflow_dispatch_result_lines)
         .collect::<Vec<_>>();
-    let payload = Payload::detail(doc, lines.join("\n"));
-    if runs.iter().any(WorkflowDispatchResult::failed) {
-        return Ok(payload.with_exit_code(1).into());
+    let doc = match (runs.as_slice(), &dispatch.error) {
+        ([run], None) => workflow_dispatch_result_to_json(run),
+        (runs, error) => {
+            let mut doc = json!({
+                "workflow": "task-pilot",
+                "runs": runs
+                    .iter()
+                    .map(workflow_dispatch_result_to_json)
+                    .collect::<Vec<_>>(),
+            });
+            if let Some(error) = error {
+                doc["error"] = error_payload(error);
+            }
+            doc
+        }
+    };
+    if let Some(error) = &dispatch.error {
+        lines.push(format!("error: {error}"));
+        lines.push("The runs above were submitted; no later run was.".to_string());
+    }
+    let mut payload = Payload::detail(doc, lines.join("\n"));
+    if let Some(error) = &dispatch.error {
+        payload = payload.with_audit_message(error.to_string());
+    }
+    if dispatch.failed() {
+        payload = payload.with_exit_code(1);
     }
     Ok(payload.into())
 }

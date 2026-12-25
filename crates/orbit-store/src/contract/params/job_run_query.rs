@@ -103,7 +103,7 @@ pub enum JobRunExecutionHostFilter {
     Missing,
 }
 
-/// Bounded run query filtered by one recorded step target (`job_run_steps`),
+/// Bounded run query filtered by its recorded steps (`job_run_steps`),
 /// hydrating only matching steps without `agent_response_json`.
 #[derive(Debug, Clone, Default)]
 pub struct JobRunStepTargetQuery {
@@ -116,16 +116,17 @@ pub struct JobRunStepTargetQuery {
     pub recency_since: Option<DateTime<Utc>>,
     /// Filter execution location before ordering and limiting.
     pub execution_host: Option<JobRunExecutionHostFilter>,
-    /// Exact `target_id` on `job_run_steps` to select and hydrate.
-    pub step_target_id: String,
+    /// Exact `target_id` on `job_run_steps` to select and hydrate. `None`
+    /// leaves the choice to the other step filters.
+    pub step_target_id: Option<String>,
     /// Optional `target_type` on `job_run_steps`.
     pub step_target_type: Option<JobTargetType>,
     /// Optional exact `state` required on the matching step.
     pub step_state: Option<JobRunState>,
     /// Optional `state` excluded on the matching step (`step.state <> ?`).
     pub step_exclude_state: Option<JobRunState>,
-    /// Require the matching step to carry a non-null `error_message`.
-    pub step_require_error_message: bool,
+    /// Text the matching step's `error_message` must contain, case-sensitively.
+    pub step_error_message_contains: Option<&'static str>,
     /// Optional top-level string filters on `job_runs.input_json`.
     pub input_text_filters: Vec<JobRunInputTextFilter>,
     /// Top-level `input_json` keys to hydrate (`Some(&[])` skips `input_json`).

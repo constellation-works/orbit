@@ -75,7 +75,10 @@ newest delivery run ended `held` on a `delivery_*` refusal, or a
 `completion.hold` rule is still current, counts in `held_in_review`, not
 `succeeded`.
 
-That is not a failure: `failed` is unchanged. With no such leaf the counts
+A leaf that ended `held` for another reason, such as a host-manager stop,
+counts in `held`, printed only above zero.
+
+`held_in_review` is not a failure: `failed` is unchanged. With no such leaf the counts
 stay as they were and the line omits `held_in_review`. Above zero, the card
 prints `held_in_review=N`, a `Held in review:` breakdown (delivery code or
 completion-hold rule, with task ids) and one line per held task naming the

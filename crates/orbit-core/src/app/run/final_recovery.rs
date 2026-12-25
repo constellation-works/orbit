@@ -340,13 +340,7 @@ fn warn_applied_despite(run_id: &str, application: &FinalRecoveryApplication, er
     );
 }
 
-/// The engine's view of what the applier did.
-///
-/// A refusal because the task changed after the failure means a later
-/// decision stands. The run's ordinary failure path still preserves its
-/// work, so that refusal is an escalation. A refusal because the task is
-/// already terminal settles the run: the failure activity must not run
-/// over work final recovery will not reopen.
+/// The engine's view of the outcome a run's checkpoint recorded.
 fn applied_from_checkpoint_outcome(
     outcome: FinalRecoveryCheckpointOutcome,
 ) -> FinalRecoveryApplied {
@@ -361,6 +355,13 @@ fn applied_from_checkpoint_outcome(
     }
 }
 
+/// The engine's view of what the applier did.
+///
+/// A refusal because the task changed after the failure means a later
+/// decision stands. The run's ordinary failure path still preserves its
+/// work, so that refusal is an escalation. A refusal because the task is
+/// already terminal settles the run: the failure activity must not run
+/// over work final recovery will not reopen.
 fn applied_from(outcome: FinalRecoveryOutcome) -> FinalRecoveryApplied {
     match outcome {
         FinalRecoveryOutcome::Resume { .. } => FinalRecoveryApplied::Resume,

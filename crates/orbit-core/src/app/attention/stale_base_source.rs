@@ -6,7 +6,6 @@ use orbit_store::contract::{JobRunStepTargetCursor, JobRunStepTargetQuery};
 use orbit_types::tool::{AttentionItem, AttentionKind, AttentionNext, AttentionSeverity};
 use orbit_types::workflow::{
     DELIVERY_LEAF_JOBS, JobRun, JobRunState, JobTargetType, Trailer, TrailerKey,
-    WORKTREE_SETUP_STEP_ID,
 };
 use serde_json::json;
 use std::collections::BTreeSet;
@@ -16,7 +15,8 @@ use super::source::{
     AttentionCandidates, AttentionSourceContext, attention_reason, workspace_degraded,
 };
 use crate::app::run::{
-    has_admitted_local_setup_after_hold, retain_local_host_runs, stale_base_hold,
+    STALE_BASE_REFUSAL, has_admitted_local_setup_after_hold, retain_local_host_runs,
+    stale_base_hold,
 };
 
 const KIND: AttentionKind = AttentionKind::DeliveryStaleBase;
@@ -308,10 +308,9 @@ pub(super) fn read(
             let page = jobs.list_job_runs_with_step_target_page(&JobRunStepTargetQuery {
                 job_ids: delivery_jobs.clone(),
                 state: Some(JobRunState::Held),
-                step_target_id: WORKTREE_SETUP_STEP_ID.into(),
-                step_target_type: Some(JobTargetType::Activity),
+                step_target_type: Some(JobTargetType::Job),
                 step_exclude_state: Some(JobRunState::Success),
-                step_require_error_message: true,
+                step_error_message_contains: Some(STALE_BASE_REFUSAL),
                 input_keys: Some(&[]),
                 cursor: cursor.take(),
                 limit: Some(STALE_BASE_HOLD_QUERY_LIMIT.min(remaining)),

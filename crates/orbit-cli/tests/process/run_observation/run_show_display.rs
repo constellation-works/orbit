@@ -1270,7 +1270,14 @@ fn run_show_failed_leaf_uses_root_cause_and_current_task_status() {
         "workspace_auto_pipeline".into(),
         serde_json::json!({}),
     );
-    for (_, _, _, leaf) in cases {
+    // A leaf wrapper the host manager stopped: terminal, with no task in review.
+    const STOPPED: &str = "jrun-show-leaf-stopped";
+    insert(STOPPED, "task_auto_pipeline", "held", Some(&blocked));
+    for leaf in cases
+        .map(|(_, _, _, leaf)| leaf)
+        .into_iter()
+        .chain([STOPPED])
+    {
         drain.record_child_dispatch(ChildDispatch::submitted(
             leaf.into(),
             "task_auto_pipeline".into(),
@@ -1338,7 +1345,15 @@ fn run_show_failed_leaf_uses_root_cause_and_current_task_status() {
     }
 
     let shown = fixture.json(&["run", "show", DRAIN, "--no-reconcile", "--json"]);
-    let leaves = shown["drain_summary"]["failed_leaves"].as_array().unwrap();
+    let summary = &shown["drain_summary"];
+    assert_eq!(summary["running"], 0, "{summary}");
+    assert_eq!(summary["held"], 1, "{summary}");
+    let counts = lines.iter().find(|line| line.contains("Leaves:")).unwrap();
+    assert!(
+        counts.contains("running=0") && counts.contains("held=1"),
+        "{counts}"
+    );
+    let leaves = summary["failed_leaves"].as_array().unwrap();
     assert_eq!(leaves.len(), 3, "{shown}");
     for leaf in leaves {
         let wrapper = leaf["run_id"].as_str().unwrap();
@@ -1615,8 +1630,8 @@ fn successful_wrapper_reports_held_delivery() {
         None,
     );
     fixture.db().execute(
-        "INSERT INTO job_run_steps (workspace_id, run_id, step_index, target_type, target_id, state, error_code, error_message) VALUES (?1, ?2, 0, 'activity', 'worktree_setup', 'held', 'delivery_stale_branch', 'worktree setup refusing stale base: no checkout holds ''agent-main'', which is at abc')",
-        params![fixture.workspace_id(), HELD],
+        "INSERT INTO job_run_steps (workspace_id, run_id, step_index, target_type, target_id, state, error_code, error_message) VALUES (?1, ?2, 0, 'job', ?3, 'held', 'delivery_stale_branch', 'worktree setup refusing stale base: no checkout holds ''agent-main'', which is at abc')",
+        params![fixture.workspace_id(), HELD, LEAF_PR],
     ).expect("seed held setup");
     for (parent, children) in [(PARENT, vec![WRAPPER, SUCCESS]), (WRAPPER, vec![HELD])] {
         let mut state = PipelineState::new(parent.into(), "fixture_job".into(), json!({}));
@@ -1735,7 +1750,7 @@ fn successful_wrapper_reports_held_delivery() {
         None,
     );
     fixture.db().execute(
-        "INSERT INTO job_run_steps (workspace_id, run_id, step_index, target_type, target_id, state, started_at, finished_at) VALUES (?1, 'jrun-other-setup', 0, 'activity', 'worktree_setup', 'success', '2026-10-08T00:00:03+00:00', '2026-10-08T00:00:04+00:00')",
+        "INSERT INTO job_run_steps (workspace_id, run_id, step_index, target_type, target_id, state, started_at, finished_at) VALUES (?1, 'jrun-other-setup', 0, 'activity', 'worktree', 'success', '2026-10-08T00:00:03+00:00', '2026-10-08T00:00:04+00:00')",
         params![fixture.workspace_id()],
     ).expect("seed later setup");
     let readiness = fixture.json(&["run", "readiness", &task_id, "--json"]);
@@ -1768,8 +1783,8 @@ fn successful_wrapper_reports_held_delivery() {
         None,
     );
     fixture.db().execute(
-        "INSERT INTO job_run_steps (workspace_id, run_id, step_index, target_type, target_id, state, error_code, error_message) VALUES (?1, 'jrun-later-hold', 0, 'activity', 'worktree_setup', 'held', 'delivery_origin_unavailable', 'origin unavailable')",
-        params![fixture.workspace_id()],
+        "INSERT INTO job_run_steps (workspace_id, run_id, step_index, target_type, target_id, state, error_code, error_message) VALUES (?1, 'jrun-later-hold', 0, 'job', ?2, 'held', 'delivery_origin_unavailable', 'origin unavailable')",
+        params![fixture.workspace_id(), LEAF_PR],
     ).expect("seed later unrelated hold");
     let readiness = fixture.json(&["run", "readiness", &task_id, "--json"]);
     assert_eq!(
@@ -1795,8 +1810,8 @@ fn readiness_isolates_unreadable_delivery_history() {
             None,
         );
         fixture.db().execute(
-            "INSERT INTO job_run_steps (workspace_id, run_id, step_index, target_type, target_id, state, error_code, error_message) VALUES (?1, ?2, 0, 'activity', 'worktree_setup', 'held', 'delivery_origin_unavailable', 'origin unavailable')",
-            params![fixture.workspace_id(), run],
+            "INSERT INTO job_run_steps (workspace_id, run_id, step_index, target_type, target_id, state, error_code, error_message) VALUES (?1, ?2, 0, 'job', ?3, 'held', 'delivery_origin_unavailable', 'origin unavailable')",
+            params![fixture.workspace_id(), run, LEAF_PR],
         ).unwrap();
     }
     let before = fixture.json(&["run", "readiness", "--json"]);
