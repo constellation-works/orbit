@@ -140,9 +140,12 @@ Workspace is up to date.
 
 When every newer migration is additive, an older binary keeps reading and
 writing the workspace as usual. When no newer migration is breaking but at
-least one is read-compatible, an older binary opens the workspace read-only:
-read commands work and writes are refused. Otherwise commands refuse to open
-it. Upgrade Orbit to write or open it.
+least one is read-compatible, an older binary gets a read-only open for the
+store schema only: read commands work and writes are refused. When the newer
+read-compatible migration is a workspace layout migration, the older binary
+is refused because the layout cannot be held read-only. For a breaking or
+unclassified migration, commands refuse to open the workspace. Upgrade Orbit
+to write or open it.
 
 ### Adopt a workspace that recorded no authority
 
