@@ -79,9 +79,23 @@ step of its own.
 | Text, muted | `#9B9BA3` | `#5F606B` | Metadata, captions, eyebrows. |
 | Accent | `#6E9FFF` | `#2F67D8` | Links, the active page, focus, the primary button. |
 | Media backdrop | `#0A0A0A` | `#0A0A0A` | Behind the dashboard tour, so the dark capture stays dark in either theme. |
+| Caution background | `#1A140C` | `#FFF6EA` | Behind a caution. |
+| Caution line | `#5A4225` | `#F0CF9F` | A caution's edge or border. |
+| Caution text | `#F2C38B` | `#8A4B00` | A caution's title. |
 
 A colour means one thing: the accent marks what you can follow or what is current, and
-amber appears only on the changelog's breaking-changes panel.
+amber marks a caution: a caution box in the documentation and the changelog's
+breaking-changes panel.
+
+Boxes in documentation pages use these roles and no other:
+
+| Box | Background | Edge | Title |
+|---|---|---|---|
+| Tip, note | Surface | Line | Text |
+| Caution | Caution background | Caution line | Caution text |
+
+Inside either box, prose keeps its usual text colour, links keep the accent, and inline
+code sits on Background.
 
 The site opens in light mode regardless of the OS preference. The inline script in
 `ThemeProvider.astro` applies a saved `orbit-theme-choice` of `dark` before first paint.
@@ -130,7 +144,8 @@ Documentation pages use Starlight's three columns: sidebar, a content column of 
   capture gives up width, so its text stays near body size; narrower screens keep the full
   content width.
 - Below 50rem the homepage shows a Menu disclosure (`HomeMenu.astro`) for the section links
-  and theme; documentation pages keep Starlight's sidebar menu.
+  and theme; documentation pages keep Starlight's sidebar menu. Both open from the same
+  button, a bare icon like Search, styled once in `prose.css`.
 - The footer is one line: the licence and telemetry statement, and links to GitHub,
   Changelog, Security, Contributing and Privacy.
 
