@@ -139,3 +139,90 @@ test("contrast does not measure text faded out completely", async (t) => {
   assert.equal(result.status, "skipped");
   assert.equal(result.measurements.matched, 0);
 });
+
+test("contrast parses color-mix(in srgb, ...) backgrounds and foregrounds over contrasting backdrops", async (t) => {
+  // Low-contrast opaque and semi-transparent color-mix backgrounds over dark backdrop:
+  // dropping color(srgb ...) would fall through to #0b0d10 and falsely pass.
+  const low = await checkInBrowser(
+    t,
+    `<div style="background:#0b0d10">` +
+      `<div style="background:color-mix(in srgb, #e0e0e0 100%, #0b0d10)"><p id="low-opaque" style="color:#fff">Low opaque</p></div>` +
+      `<div style="background:color-mix(in srgb, #fff 80%, transparent)"><p id="low-alpha" style="color:#fff">Low alpha</p></div>` +
+      `</div>`,
+  );
+  if (low === null) return;
+  assert.equal(low.status, "fail");
+  assert.deepEqual(low.measurements.failures.map((failure) => failure.selector).sort(), ["#low-alpha", "#low-opaque"]);
+
+  // High-contrast color-mix background over white backdrop:
+  // dropping color(srgb 0 0 0) would measure #fff on #fff (1:1) and falsely fail.
+  const high = await checkInBrowser(
+    t,
+    `<div style="background:#fff"><div style="background:color-mix(in srgb, #000 100%, #fff)"><p id="high-mix" style="color:#fff">High mix</p></div></div>`,
+  );
+  assert.equal(high.status, "pass");
+  assert.equal(high.measurements.matched, 1);
+
+  // Foreground color(srgb ...) and color(srgb ... / a) composite identically to rgb()/rgba().
+  const fg = await checkInBrowser(
+    t,
+    `<div style="background:#fff">` +
+      `<p id="fg-low" style="color:color-mix(in srgb, #000 30%, transparent)">Low fg</p>` +
+      `<p id="fg-high" style="color:color-mix(in srgb, #000 100%, #fff)">High fg</p>` +
+      `</div>`,
+  );
+  assert.equal(fg.status, "fail");
+  assert.equal(fg.measurements.matched, 2);
+  assert.equal(fg.measurements.unmeasurable, 0);
+  assert.deepEqual(fg.measurements.failures.map((failure) => failure.selector), ["#fg-low"]);
+});
+
+test("contrast measures opaque color-mix(in srgb, ...) covering a background image and leaves translucent mixes unmeasurable", async (t) => {
+  const image = "background-image:linear-gradient(#000,#fff)";
+  const result = await checkInBrowser(
+    t,
+    `<div style="${image}">` +
+      `<div style="background:color-mix(in srgb, #fff 100%, #000)"><p id="covered" style="color:#000">Image covered</p></div>` +
+      `<div style="background:color-mix(in srgb, #fff 50%, transparent)"><p style="color:#000">Image shows through</p></div>` +
+      `</div>`,
+  );
+  if (result === null) return;
+  assert.equal(result.status, "pass");
+  assert.equal(result.measurements.matched, 1);
+  assert.equal(result.measurements.unmeasurable, 1);
+});
+
+test("contrast composites a faded box with a color-mix(in srgb, ...) background as one group", async (t) => {
+  const result = await checkInBrowser(
+    t,
+    `<div style="background:#fff"><div style="opacity:0.5;background:color-mix(in srgb, #000 100%, #fff)"><p id="boxed" style="color:#fff">Boxed</p></div></div>`,
+  );
+  if (result === null) return;
+  assert.equal(result.status, "fail");
+  assert.deepEqual(result.measurements.failures.map((failure) => [failure.selector, failure.ratio]), [["#boxed", 3.98]]);
+});
+
+test("contrast counts unsupported non-transparent background color spaces as unmeasurable instead of dropping them", async (t) => {
+  const result = await checkInBrowser(
+    t,
+    `<div style="background:#fff">` +
+      `<div style="background:oklch(0.6 0.15 200)"><p style="color:#000">Direct oklch</p></div>` +
+      `<div style="background:oklch(0.6 0.15 200)"><div style="opacity:0.5;background:#fff"><p style="color:#000">Faded over oklch</p></div></div>` +
+      `<div style="background:oklch(0.6 0.15 200)"><div style="background:color-mix(in srgb, #fff 100%, #000)"><p id="covered" style="color:#000">Covered oklch</p></div></div>` +
+      `<div style="background:oklch(0.6 0.15 200 / 0)"><p id="alpha-zero" style="color:#000">Zero-alpha oklch</p></div>` +
+      `</div>`,
+  );
+  if (result === null) return;
+  assert.equal(result.status, "pass");
+  assert.equal(result.measurements.matched, 2);
+  assert.equal(result.measurements.unmeasurable, 2);
+
+  // srgb-linear is not srgb and must also be counted unmeasurable.
+  const linear = await checkInBrowser(
+    t,
+    `<div style="background:color(srgb-linear 0.5 0.5 0.5)"><p style="color:#000">Linear sRGB</p></div>`,
+  );
+  assert.equal(linear.status, "skipped");
+  assert.equal(linear.measurements.matched, 0);
+  assert.equal(linear.measurements.unmeasurable, 1);
+});
