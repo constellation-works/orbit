@@ -15,9 +15,10 @@ pub(super) use add_update::{TaskWriteOutput, add, update};
 pub(super) use artifact_param::{
     artifact_put, task_update_params_from_input, write_response_fields,
 };
+pub use response::TaskWriteMetadata;
 pub(super) use response::insert_delivery_attention;
-pub use response::{
-    DashboardPageReads, TaskWriteMetadata, TaskWriteResponsePolicy, active_task_triage_map,
+pub(crate) use response::{
+    DashboardPageReads, TaskWriteResponsePolicy, active_task_triage_map,
     job_run_is_locally_navigable, link_pull_requests, mark_readiness_preparing,
     screened_task_write_response_json, summary_status_transitions,
     task_detail_with_dashboard_extras, task_write_response_from_tool_answer,

@@ -273,7 +273,7 @@ pub fn observe_task_metadata(rt: &Stored) -> Result<Vec<Task>, OrbitError> {
 /// non-terminal statuses: one observational freshness pass that reads
 /// only the open envelopes, in the same newest-first order, instead of
 /// reading every envelope and filtering terminal tasks in Rust.
-pub fn observe_open_task_metadata(rt: &Stored) -> Result<Vec<Task>, OrbitError> {
+pub(crate) fn observe_open_task_metadata(rt: &Stored) -> Result<Vec<Task>, OrbitError> {
     let open = TaskListFilter {
         statuses: Some(
             TaskStatus::ALL
@@ -324,7 +324,7 @@ pub fn observe_task_candidate_keys(
 /// workspace freshness read. `None` asks the caller to use envelope
 /// selection. Query errors are scoped to their page; a freshness error
 /// applies to the workspace.
-pub fn observe_task_candidate_key_pages(
+pub(crate) fn observe_task_candidate_key_pages(
     rt: &Stored,
     pages: &[(TaskListFilter, usize)],
 ) -> Result<Option<Vec<Result<TaskCandidateKeys, OrbitError>>>, OrbitError> {
@@ -382,14 +382,14 @@ pub fn observe_task_row(rt: &Stored, id: &str) -> Result<TaskRow, OrbitError> {
     }
 }
 
-pub fn get_listed_task_row(rt: &Stored, id: &str) -> Result<Option<TaskRow>, OrbitError> {
+pub(crate) fn get_listed_task_row(rt: &Stored, id: &str) -> Result<Option<TaskRow>, OrbitError> {
     if !rt.task().reads_visible() {
         return Ok(None);
     }
     rt.stores().tasks().get_task_row(id, true)
 }
 
-/// [`get_listed_task_row`] from the settled snapshot: no
+/// `get_listed_task_row` from the settled snapshot: no
 /// commit-boundary section or recovery. A selected bundle can still wait
 /// on its own writer. Never an admission or mutation precondition.
 pub fn observe_listed_task_row(rt: &Stored, id: &str) -> Result<Option<TaskRow>, OrbitError> {

@@ -232,7 +232,7 @@ pub(super) enum LaterTouch {
 
 /// Classify `episode` from the task's last write (`updated_at`) and the
 /// attributed writes recorded for it: history, comments and artifacts.
-pub fn episode_disposition(
+pub(crate) fn episode_disposition(
     episode: &BlockEpisode,
     updated_at: DateTime<Utc>,
     history: &[TaskHistoryEntry],

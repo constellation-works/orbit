@@ -41,7 +41,7 @@ use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// History event a recheck settlement appends, naming its kind and why.
-pub const BLOCKED_TASK_RECHECKED_EVENT: &str = "blocked_task_rechecked";
+const BLOCKED_TASK_RECHECKED_EVENT: &str = "blocked_task_rechecked";
 
 /// Why a blocked task was settled without an agent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
