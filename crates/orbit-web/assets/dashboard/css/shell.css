@@ -726,7 +726,6 @@ button.provider-usage:focus-visible { outline: 2px solid var(--accent); outline-
 .usage-row-value { margin-left: auto; font-variant-numeric: tabular-nums; font-weight: 600; }
 .usage-row.elevated .usage-row-name, .usage-row.elevated .usage-row-value { color: var(--warn-fg); }
 .usage-row.critical .usage-row-name, .usage-row.critical .usage-row-value { color: var(--danger-fg); }
-.usage-row.stale { opacity: 0.75; }
 .usage-meter { display: block; position: relative; height: 6px; margin-top: var(--space-6); border-radius: var(--radius-xs); background: var(--border-strong); }
 .usage-meter-fill { display: block; height: 100%; border-radius: inherit; background: var(--status-done); }
 .usage-row.elevated .usage-meter-fill { background: var(--warn-fg); }
