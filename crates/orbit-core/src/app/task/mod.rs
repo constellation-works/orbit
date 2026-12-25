@@ -129,6 +129,7 @@ pub(crate) use baseline_repair::BASELINE_RED_REPAIR_TAG;
 pub(crate) use block_cause::{
     Anchor, BlockCause, SettledFailure, actor_kind, classify_block, entry_marks_run,
 };
+pub(crate) use blocked_recovery::blocked_recovery_views;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use blocked_recovery::run_blocked_task_recovery_tick;
 pub(crate) use blocked_recovery::steps::{
@@ -146,15 +147,14 @@ pub(crate) use blocked_recovery::{
 #[cfg(not(feature = "test-support"))]
 pub(crate) use blocked_recovery::{
     BLOCKED_TASK_RECOVERY_JOB, BlockedRecoveryInput, EpisodeDisposition, FinalRecoveryRecord,
-    blocked_next_step, blocked_recovery_views,
+    blocked_next_step,
 };
 pub(crate) use conflict_repair::ConflictSourceRepairRoute;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use contention::task_lock_contention;
 #[cfg(not(feature = "test-support"))]
-pub(crate) use context_repair::{
-    plan_context_file_restore, restore_pruned_context_files, sweep_context_repairs,
-};
+pub(crate) use context_repair::plan_context_file_restore;
+pub(crate) use context_repair::{restore_pruned_context_files, sweep_context_repairs};
 pub(crate) use context_widening::widen_context_files_for_paths;
 pub(crate) use contract::{TaskCodebasePort, ToolCall, ToolCaller};
 pub(crate) use create::{TaskCreateCaller, assemble_task_add_params, parse_task_create_status};
@@ -281,9 +281,10 @@ pub(crate) use lint::TaskLintReport;
 pub(crate) use lint::lint_task;
 pub(crate) use mutation_audit::current_task_write_provenance;
 #[cfg(not(feature = "test-support"))]
+pub(crate) use mutation_audit::with_task_write_provenance;
 pub(crate) use mutation_audit::{
     TaskMutationAudit, audit_status_for_task_mutation_error, record_task_mutation_audit,
-    resolve_task_mutation_audit_role, with_task_write_provenance,
+    resolve_task_mutation_audit_role,
 };
 pub(crate) use mutation_proposal::{
     admit_mutation_proposal, apply_reviewed_mutation_proposals, ensure_mutation_proposals_applied,
@@ -383,18 +384,20 @@ pub(crate) use query::{
     browser_kit_backlog_waits, dependency_history, dependency_status_index, get_dependency_history,
     get_dependency_task, get_task, get_task_artifact, get_task_artifact_manifest,
     get_task_artifacts, get_task_comments, get_task_history, host_os_backlog_warning,
-    list_run_tasks, list_task_metadata, list_task_metadata_by_tags, list_task_metadata_for_ids,
-    list_task_metadata_with_any_tag, list_tasks, list_tasks_by_tags, list_tasks_filtered,
-    observe_dependency_status_index, observe_task_metadata_for_ids, registered_task_workspace,
-    resolve_dependency_task, satisfy_completed_archived_dependencies, search_tasks_filtered,
-    task_completion_by_complexity, task_complexity_by_id, task_defect_filings, task_status_index,
-    task_terminal_transitions, warning_prerequisite_is_done,
+    list_run_tasks, list_task_metadata, list_task_metadata_for_ids, list_tasks, list_tasks_by_tags,
+    list_tasks_filtered, registered_task_workspace, satisfy_completed_archived_dependencies,
+    search_tasks_filtered, task_completion_by_complexity, task_complexity_by_id,
+    task_defect_filings, task_status_index, task_terminal_transitions,
 };
 pub(crate) use query::{
     dependency_task_is_readable, get_task_artifact_inline, get_task_histories,
     given_or_read_history, in_task_read_section, observe_task, observe_task_artifact,
     search_tasks_visit, task_bundle_stamps, task_has_all_normalized_tags, task_history_stamps,
     task_lifecycle_stamps_matching, with_task_comment_write_locked, with_task_write_locked,
+};
+pub(crate) use query::{
+    list_task_metadata_by_tags, list_task_metadata_with_any_tag, observe_dependency_status_index,
+    observe_task_metadata_for_ids, resolve_dependency_task, warning_prerequisite_is_done,
 };
 pub(crate) use readiness_waiver::{
     readiness_waiver_history, refuse_filed_readiness_waiver, refuse_unauthorized_readiness_waiver,
@@ -438,10 +441,12 @@ pub(crate) use row::task_bundle_scan_result;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use row::{TaskCandidateKey, TaskCandidateKeys, TaskListHydration, TaskPage, TaskRow};
 pub(crate) use row::{TaskEligibilityQuery, metadata_task};
+pub(crate) use row::{
+    get_listed_task_row, observe_open_task_metadata, observe_task_candidate_key_pages,
+};
 #[cfg(not(feature = "test-support"))]
 pub(crate) use row::{
-    get_listed_task_row, get_task_row, observe_listed_task_row, observe_open_task_metadata,
-    observe_task_candidate_key_pages, observe_task_candidate_keys, observe_task_candidates,
+    get_task_row, observe_listed_task_row, observe_task_candidate_keys, observe_task_candidates,
     observe_task_metadata, observe_task_row, observe_task_row_pages, observe_task_rows,
     query_task_rows, query_task_rows_status_aware, task_candidate_keys, task_candidates,
     task_status_index_for,
@@ -452,9 +457,11 @@ pub(crate) use schedule::{record_schedule_override, schedule_hold};
 pub use screened::TaskUpdateAuthority;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use screened::{
-    ScreenedTaskWrite, TaskUpdateIdentity, TaskWriteScreen, add_task_screened,
-    approve_task_dashboard_screened, approve_task_screened, update_task_screened,
-    update_task_screened_with_note,
+    ScreenedTaskWrite, TaskWriteScreen, add_task_screened, approve_task_screened,
+    update_task_screened,
+};
+pub(crate) use screened::{
+    TaskUpdateIdentity, approve_task_dashboard_screened, update_task_screened_with_note,
 };
 pub(crate) use screened::{
     add_task_screened_guarded, start_task_screened, update_task_screened_for_tool,
@@ -489,10 +496,12 @@ pub(crate) use transition::{
 #[cfg(not(feature = "test-support"))]
 pub(crate) use transition::{
     EXTERNAL_MERGE_SETTLED_EVENT, TaskStartRequest, archive_task_as_operator, delete_task_guarded,
-    infra_blocked_in_rows, infra_blocked_tasks, reject_task, requeue_cleared_infra_blocked_tasks,
-    start_task_with_identity_and_crew,
+    reject_task, start_task_with_identity_and_crew,
 };
 pub(crate) use transition::{ensure_task_not_closing, task_close_in_progress};
+pub(crate) use transition::{
+    infra_blocked_in_rows, infra_blocked_tasks, requeue_cleared_infra_blocked_tasks,
+};
 pub(crate) use update::{
     AppliedTaskUpdate, TaskFieldWriter, admit_agent_artifact, ensure_seat_admitted,
     may_publish_live_mandate, task_field_writer, update_task, update_task_as_decision_automation,
@@ -510,8 +519,9 @@ pub(crate) use update_input::{
 pub(crate) use upgrade_readmission::{upgrade_readmission_deferral, upgrade_settled};
 pub(crate) use validation_tool::positive_validation_tools;
 #[cfg(not(feature = "test-support"))]
+pub(crate) use write::TaskWriteMetadata;
 pub(crate) use write::{
-    DashboardPageReads, TaskWriteMetadata, TaskWriteResponsePolicy, active_task_triage_map,
+    DashboardPageReads, TaskWriteResponsePolicy, active_task_triage_map,
     job_run_is_locally_navigable, link_pull_requests, mark_readiness_preparing,
     screened_task_write_response_json, summary_status_transitions,
     task_detail_with_dashboard_extras, task_write_response_from_tool_answer,
@@ -565,8 +575,8 @@ pub use add::{TaskAddOptions, add_task, add_task_with_options, validate_required
 #[doc(hidden)]
 pub use blocked_recovery::{
     BLOCKED_TASK_RECOVERY_JOB, BlockedRecoveryInput, EpisodeDisposition, FinalRecoveryRecord,
-    RecheckKind, blocked_next_step, blocked_recovery_view, blocked_recovery_views,
-    recheck_blocked_tasks, run_blocked_task_recovery_tick,
+    RecheckKind, blocked_next_step, blocked_recovery_view, recheck_blocked_tasks,
+    run_blocked_task_recovery_tick,
 };
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
@@ -632,10 +642,7 @@ pub use final_recovery::{
 };
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
-pub use mutation_audit::{
-    TASK_MUTATION_AUDIT_COMMAND, TaskMutationAudit, audit_status_for_task_mutation_error,
-    record_task_mutation_audit, resolve_task_mutation_audit_role, with_task_write_provenance,
-};
+pub use mutation_audit::with_task_write_provenance;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use provider_limit::{provider_limits_view, short_time};
@@ -647,16 +654,14 @@ pub use requeue::{
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use screened::{
-    ScreenedTaskWrite, TaskUpdateIdentity, TaskWriteScreen, add_task_screened,
-    approve_task_dashboard_screened, approve_task_screened, update_task_screened,
-    update_task_screened_with_note,
+    ScreenedTaskWrite, TaskWriteScreen, add_task_screened, approve_task_screened,
+    update_task_screened,
 };
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use transition::{
     EXTERNAL_MERGE_SETTLED_EVENT, TaskStartRequest, approve_task, archive_task_as_operator,
-    delete_task, delete_task_guarded, infra_blocked_in_rows, infra_blocked_tasks, reject_task,
-    requeue_cleared_infra_blocked_tasks, start_task, start_task_with_identity_and_crew,
+    delete_task, delete_task_guarded, reject_task, start_task, start_task_with_identity_and_crew,
 };
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
@@ -666,16 +671,10 @@ pub use update::{
 };
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
-pub use write::with_artifact_put_after_write_hook;
+pub use write::TaskWriteMetadata;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
-pub use write::{
-    DashboardPageReads, TaskWriteMetadata, TaskWriteResponsePolicy, active_task_triage_map,
-    job_run_is_locally_navigable, link_pull_requests, mark_readiness_preparing,
-    screened_task_write_response_json, summary_status_transitions,
-    task_detail_with_dashboard_extras, task_write_response_from_tool_answer,
-    task_write_response_json, tasks_in_pilot_preparation,
-};
+pub use write::with_artifact_put_after_write_hook;
 // Entry points a shipped build reaches only through `exec`; fixtures drive them directly.
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
@@ -693,10 +692,7 @@ pub use baseline_hold::{refresh_baseline_holds, run_baseline_hold_tick};
 pub use contention::task_lock_contention;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
-pub use context_repair::{
-    declared_context_surface, plan_context_file_restore, restore_pruned_context_files,
-    sweep_context_repairs,
-};
+pub use context_repair::plan_context_file_restore;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use finding_verification::finding_verification;
@@ -731,14 +727,11 @@ pub use pull_request_links::PullRequestLinks;
 pub use query::{
     browser_kit_backlog_waits, dependency_history, dependency_status_index, get_dependency_history,
     get_dependency_task, get_task, get_task_artifact, get_task_artifact_manifest,
-    get_task_artifacts, get_task_comments, get_task_history, host_os_backlog_waits,
-    host_os_backlog_warning, list_run_tasks, list_task_metadata, list_task_metadata_by_tags,
-    list_task_metadata_for_ids, list_task_metadata_with_any_tag, list_tasks, list_tasks_by_tags,
-    list_tasks_filtered, observe_dependency_status_index, observe_task_metadata_for_ids,
-    registered_task_workspace, resolve_dependency_task, satisfy_completed_archived_dependencies,
+    get_task_artifacts, get_task_comments, get_task_history, host_os_backlog_warning,
+    list_run_tasks, list_task_metadata, list_task_metadata_for_ids, list_tasks, list_tasks_by_tags,
+    list_tasks_filtered, registered_task_workspace, satisfy_completed_archived_dependencies,
     search_tasks, search_tasks_filtered, task_completion_by_complexity, task_complexity_by_id,
     task_defect_filings, task_status_index, task_terminal_transitions,
-    warning_prerequisite_is_done,
 };
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
@@ -761,8 +754,7 @@ pub use row::{
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use row::{
-    get_listed_task_row, get_task_row, observe_listed_task_row, observe_open_task_metadata,
-    observe_task_candidate_key_pages, observe_task_candidate_keys, observe_task_candidates,
+    get_task_row, observe_listed_task_row, observe_task_candidate_keys, observe_task_candidates,
     observe_task_metadata, observe_task_row, observe_task_row_pages, observe_task_rows,
     query_task_row_pages, query_task_rows, query_task_rows_status_aware, task_candidate_keys,
     task_candidates, task_status_index_for,

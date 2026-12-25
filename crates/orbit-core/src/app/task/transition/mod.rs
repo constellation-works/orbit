@@ -52,7 +52,7 @@ pub use reject::{archive_task_as_operator, delete_task_guarded, reject_task};
 pub(crate) use reject::{reject_blocked_task_for_triage_decision, reject_task_with_identity};
 pub(crate) use requeue::INFRA_BLOCK_CLEARED_EVENT;
 pub use requeue::InfraBlockedTask;
-pub use requeue::{
+pub(crate) use requeue::{
     infra_blocked_in_rows, infra_blocked_tasks, requeue_cleared_infra_blocked_tasks,
 };
 pub use start::TaskStartRequest;

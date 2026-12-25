@@ -55,7 +55,8 @@ use std::path::{Path, PathBuf};
 
 #[cfg(all(test, not(feature = "test-support")))]
 pub(crate) use backstop::blocked_recovery_view;
-pub use backstop::{blocked_recovery_views, run_blocked_task_recovery_tick};
+pub(crate) use backstop::blocked_recovery_views;
+pub use backstop::run_blocked_task_recovery_tick;
 pub(crate) use backstop::{
     blocked_task_recovery_disabled_reason, create_recovery_checkout, remove_recovery_checkout,
 };
@@ -88,11 +89,11 @@ pub use recheck::{RecheckKind, recheck_blocked_tasks};
 pub const BLOCKED_TASK_RECOVERY_JOB: &str = "blocked_task_recovery_pipeline";
 
 /// Recovery runs live at once; further episodes wait for a later tick.
-pub const MAX_ACTIVE_BLOCKED_RECOVERIES: usize = 2;
+pub(crate) const MAX_ACTIVE_BLOCKED_RECOVERIES: usize = 2;
 
 /// Blocks older than this are left to a human. It also bounds the first tick
 /// after an upgrade, which would otherwise recover every historical block.
-pub const MAX_EPISODE_AGE_HOURS: i64 = 72;
+pub(crate) const MAX_EPISODE_AGE_HOURS: i64 = 72;
 
 /// How far a task's `updated_at` may trail its newest attributed write and
 /// still be that write: an appended comment or history entry is stamped just

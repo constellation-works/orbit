@@ -85,7 +85,10 @@ pub fn blocked_recovery_view(
 /// [`blocked_recovery_view`] over blocked-task rows already read, for a
 /// diagnostic: one read outside the commit boundary replaces a coordinated
 /// read per task and per sidecar. The tick never dispatches from it.
-pub fn blocked_recovery_views(rows: &[TaskRow], now: DateTime<Utc>) -> Vec<BlockedRecoveryView> {
+pub(crate) fn blocked_recovery_views(
+    rows: &[TaskRow],
+    now: DateTime<Utc>,
+) -> Vec<BlockedRecoveryView> {
     let mut views = rows
         .iter()
         .filter_map(|row| {

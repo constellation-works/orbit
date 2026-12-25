@@ -73,7 +73,7 @@ pub(crate) const STORED_ARTIFACTS_KEY: &str = "stored_artifacts";
 
 /// Which existing write profile a surface serves. See the module docs.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TaskWriteResponsePolicy {
+pub(crate) enum TaskWriteResponsePolicy {
     /// `task_record_json` with sidecars.
     FullRecord,
     /// The full record plus the dashboard extras.
@@ -87,7 +87,7 @@ pub enum TaskWriteResponsePolicy {
 impl TaskWriteResponsePolicy {
     /// The tool host's policy for a write: the requested projection
     /// when one was supplied, otherwise [`Self::Compact`].
-    pub fn from_fields(fields: Option<&TaskFieldProjection>) -> Self {
+    pub(crate) fn from_fields(fields: Option<&TaskFieldProjection>) -> Self {
         match fields {
             Some(projection) => Self::Projected(projection.clone()),
             None => Self::Compact,
@@ -102,7 +102,7 @@ impl TaskWriteResponsePolicy {
 /// field name. It is false for the `field` alias, which answers one
 /// field's bare value.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TaskFieldProjection {
+pub(crate) struct TaskFieldProjection {
     /// The requested field names, in request order.
     pub fields: Vec<String>,
     /// Whether a one-element projection stays keyed by field name.
@@ -155,7 +155,7 @@ impl TaskWriteMetadata {
 
     /// The metadata a tool answer carries, for a surface (the local
     /// CLI) that re-renders a tool write in its own profile.
-    pub fn from_tool_answer(answer: &Value) -> Self {
+    fn from_tool_answer(answer: &Value) -> Self {
         let strings = |key: &str| {
             answer
                 .get(key)
@@ -209,7 +209,7 @@ impl TaskWriteMetadata {
 /// field left `None` is read by the detail itself, as a standalone detail
 /// does; a lent value must come from the same request and the same runtime.
 #[derive(Default)]
-pub struct DashboardPageReads<'a> {
+pub(crate) struct DashboardPageReads<'a> {
     /// Whether open decisions use deferred board summaries.
     pub defer_decision_options: bool,
     /// The page's origin-remote reader for unlinked pull-request refs.
@@ -226,7 +226,7 @@ pub struct DashboardPageReads<'a> {
 
 /// Build a task write's response: `task` projected under `policy`,
 /// with `metadata` inserted under its rules.
-pub fn task_write_response_json(
+pub(crate) fn task_write_response_json(
     runtime: &Run,
     task: &Task,
     policy: &TaskWriteResponsePolicy,
@@ -295,7 +295,7 @@ pub(crate) fn task_write_response_from_row(
 
 /// A screened write's response under `policy`, with the write's own
 /// warnings and unverified selectors as its metadata.
-pub fn screened_task_write_response_json(
+pub(crate) fn screened_task_write_response_json(
     runtime: &Run,
     written: &ScreenedTaskWrite,
     policy: &TaskWriteResponsePolicy,
@@ -314,7 +314,7 @@ pub fn screened_task_write_response_json(
 /// warnings, unverified selectors and redaction report. Returns
 /// the metadata beside the document so the caller can render it
 /// for a human (the CLI's stderr warnings).
-pub fn task_write_response_from_tool_answer(
+pub(crate) fn task_write_response_from_tool_answer(
     runtime: &Run,
     answer: &Value,
 ) -> Result<(Value, Task, TaskWriteMetadata), OrbitError> {
@@ -402,7 +402,7 @@ pub(crate) fn task_reference_status_index(
 /// `readiness.preparing` and active triage/recovery bindings. These are
 /// dashboard controls, not part of the shared task record; the dashboard
 /// detail and its write responses add them, no other profile does.
-pub fn with_dashboard_extras(
+fn with_dashboard_extras(
     runtime: &Run,
     task: &Task,
     object: Map<String, Value>,
@@ -459,7 +459,11 @@ fn with_dashboard_extras_from(
 /// Fill the page of a `github-pr` ref recorded without one, so the
 /// dashboard can link every delivered pull request. The refs keep the show
 /// projection's current-delivery order (latest `github-pr` first).
-pub fn link_pull_requests(object: &mut Map<String, Value>, task: &Task, links: &PullRequestLinks) {
+pub(crate) fn link_pull_requests(
+    object: &mut Map<String, Value>,
+    task: &Task,
+    links: &PullRequestLinks,
+) {
     let mut external_refs = task.external_refs.clone();
     links.link(&mut external_refs);
     let external_refs = ordered_external_refs_for_show(&external_refs);
@@ -468,7 +472,7 @@ pub fn link_pull_requests(object: &mut Map<String, Value>, task: &Task, links: &
 
 /// Whether `#runs?run_id=` can resolve this task's run on the
 /// machine `local_machine_id` names.
-pub fn job_run_is_locally_navigable(local_machine_id: Option<&str>, task: &Task) -> bool {
+pub(crate) fn job_run_is_locally_navigable(local_machine_id: Option<&str>, task: &Task) -> bool {
     if task.job_run_id.is_none() {
         return false;
     }
@@ -485,7 +489,7 @@ pub fn job_run_is_locally_navigable(local_machine_id: Option<&str>, task: &Task)
 /// to be settled by that run, so the dashboard shows them as preparing. The
 /// flag is decoration on a read: a job store that cannot be read leaves every
 /// task unmarked rather than failing the task read.
-pub fn tasks_in_pilot_preparation(runtime: &Run) -> BTreeSet<String> {
+pub(crate) fn tasks_in_pilot_preparation(runtime: &Run) -> BTreeSet<String> {
     TaskAutomation(runtime)
         .pilot_preparation_holders()
         .map(|holders| holders.into_keys().collect())
@@ -506,7 +510,7 @@ pub fn tasks_in_pilot_preparation(runtime: &Run) -> BTreeSet<String> {
 /// The binding is decoration: when an active run's pipeline state cannot be
 /// read, this logs a warning and returns no bindings rather than failing the
 /// task read or the write that rendered it.
-pub fn active_task_triage_map(runtime: &Run) -> Result<BTreeMap<String, Value>, OrbitError> {
+pub(crate) fn active_task_triage_map(runtime: &Run) -> Result<BTreeMap<String, Value>, OrbitError> {
     let workspace = match runtime.base().paths().repo_root.canonicalize() {
         Ok(path) => path,
         Err(error) => {
@@ -642,7 +646,7 @@ pub fn active_task_triage_map(runtime: &Run) -> Result<BTreeMap<String, Value>, 
 }
 
 /// Add `readiness.preparing` to a projection that carries readiness.
-pub fn mark_readiness_preparing(value: &mut Value, preparing: bool) {
+pub(crate) fn mark_readiness_preparing(value: &mut Value, preparing: bool) {
     if let Some(readiness) = value.get_mut("readiness").and_then(Value::as_object_mut) {
         readiness.insert("preparing".to_string(), Value::Bool(preparing));
     }
@@ -679,7 +683,7 @@ fn dashboard_status_transitions(runtime: &Run, task: &Task) -> Value {
 /// than `null`: the `done` requirement depends on the task's job run, which the
 /// list path no longer reads, so a client that needs the requirement asks the
 /// detail endpoint instead of treating "unknown" as "none".
-pub fn summary_status_transitions(task: &Task) -> Value {
+pub(crate) fn summary_status_transitions(task: &Task) -> Value {
     Value::Array(
         governed_status_targets(task)
             .map(|target| json!({ "status": target.to_string() }))
@@ -694,7 +698,7 @@ pub fn summary_status_transitions(task: &Task) -> Value {
 /// `page` lends the reads a list page already made for its rows (see
 /// [`DashboardPageReads`]). Board details defer decision options; an ordinary
 /// standalone detail keeps the locally stored task-show options.
-pub fn task_detail_with_dashboard_extras(
+pub(crate) fn task_detail_with_dashboard_extras(
     runtime: &Run,
     row: &TaskRow,
     status_by_id: &BTreeMap<String, TaskStatus>,

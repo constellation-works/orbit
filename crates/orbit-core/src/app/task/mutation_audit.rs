@@ -16,7 +16,7 @@ use crate::runtime::Stored;
 
 /// Audit `command` (and `tool_name`) recorded for federated, tool-session, and
 /// web task mutations on the owning host.
-pub const TASK_MUTATION_AUDIT_COMMAND: &str = "task.mutation";
+const TASK_MUTATION_AUDIT_COMMAND: &str = "task.mutation";
 
 thread_local! {
     static CURRENT_TASK_WRITE_PROVENANCE: RefCell<Option<TaskWriteProvenance>> =
@@ -36,7 +36,7 @@ impl Drop for TaskWriteProvenanceGuard {
 }
 
 /// One owner-side `task.mutation` audit record.
-pub struct TaskMutationAudit<'a> {
+pub(crate) struct TaskMutationAudit<'a> {
     pub verb: &'a str,
     pub target_id: Option<&'a str>,
     pub role: &'a str,
@@ -50,7 +50,7 @@ pub struct TaskMutationAudit<'a> {
 }
 
 /// Resolve the effective actor label recorded on a `task.mutation` row.
-pub fn resolve_task_mutation_audit_role(
+pub(crate) fn resolve_task_mutation_audit_role(
     rt: &Base,
     agent: Option<&str>,
     model: Option<&str>,
@@ -66,7 +66,7 @@ pub fn resolve_task_mutation_audit_role(
 /// Persist one owner-side `task.mutation` audit row. An audit-store failure
 /// is logged rather than raised so a committed task write is never reported
 /// as failed.
-pub fn record_task_mutation_audit(rt: &Stored, event: TaskMutationAudit<'_>) {
+pub(crate) fn record_task_mutation_audit(rt: &Stored, event: TaskMutationAudit<'_>) {
     let TaskMutationAudit {
         verb,
         target_id,
@@ -177,7 +177,7 @@ pub(crate) fn current_task_write_provenance() -> Option<TaskWriteProvenance> {
 }
 
 /// Classify a task-mutation error into its audit status.
-pub fn audit_status_for_task_mutation_error(error: &OrbitError) -> AuditEventStatus {
+pub(crate) fn audit_status_for_task_mutation_error(error: &OrbitError) -> AuditEventStatus {
     if error.is_policy_denial()
         || matches!(
             error,

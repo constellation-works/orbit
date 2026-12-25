@@ -210,7 +210,7 @@ pub(crate) fn live_local_run_owning_except(
 /// quietly reopened — a regression gets a new task with a `regression_from`
 /// relation. Reconsidering a rejection is the single exception, because a
 /// rejection closes a proposal rather than recording delivery.
-pub fn task_status_transition_allowed(from: TaskStatus, to: TaskStatus) -> bool {
+pub(crate) fn task_status_transition_allowed(from: TaskStatus, to: TaskStatus) -> bool {
     use TaskStatus::{
         Archived, Backlog, Blocked, Done, InProgress, Proposed, Rejected, Review, Someday,
     };
@@ -240,7 +240,7 @@ pub fn task_status_transition_allowed(from: TaskStatus, to: TaskStatus) -> bool 
 /// This is the read-side counterpart of `ensure_status_change_allowed`. UI
 /// projections use it to collect evidence before submitting a mutation while
 /// the guarded update path remains the authority that accepts or refuses it.
-pub fn task_status_transition_required_field(
+pub(crate) fn task_status_transition_required_field(
     runtime: &Run,
     task: &Task,
     target: TaskStatus,
