@@ -748,6 +748,89 @@ fn antigravity_basis_is_exclusive_independent_of_model_price() {
 }
 
 #[test]
+fn claude_basis_is_exclusive_without_a_price_row() {
+    use orbit_common::model::pricing::{derive_provider_cost_usd, normalize_provider_token_usage};
+    let at: DateTime<Utc> = "2026-12-25T00:00:00Z".parse().unwrap();
+    let model = "claude-unpriced";
+    // Cache buckets exceed input, so only an exclusive basis can count them.
+    let usage = TokenUsage {
+        input: 262,
+        cache_read: 23_477_431,
+        cache_create: 1_000,
+        cache_create_1h: 280_779,
+        output: 72_633,
+    };
+
+    let normalized = normalize_provider_token_usage(Some("claude"), model, at, &usage)
+        .expect("claude needs no price row to count tokens");
+
+    assert_eq!(normalized, usage);
+    assert_eq!(
+        derive_provider_cost_usd(Some("claude"), model, at, &usage, None),
+        None
+    );
+    for provider in [None, Some("codex"), Some("grok")] {
+        assert_eq!(
+            normalize_provider_token_usage(provider, model, at, &usage),
+            None,
+            "{provider:?}"
+        );
+    }
+}
+
+#[test]
+fn claude_5_6_rows_reproduce_cli_reported_costs_from_launch() {
+    let launch: DateTime<Utc> = "2026-12-21T00:00:00Z".parse().unwrap();
+    // Token splits and `total_cost_usd` of one recorded invocation per model.
+    for (model, input, cache_read, cache_create_1h, output, reported) in [
+        (
+            "claude-opus-5-6",
+            34,
+            1_187_792,
+            96_364,
+            17_215,
+            1.352_906_4,
+        ),
+        (
+            "claude-sonnet-5-6",
+            52,
+            3_139_801,
+            146_022,
+            24_228,
+            1.140_452_1,
+        ),
+    ] {
+        let usage = TokenUsage {
+            input,
+            cache_read,
+            cache_create: 0,
+            cache_create_1h,
+            output,
+        };
+        assert_cost(
+            derive_cost_usd(model, launch, &usage, None),
+            reported,
+            model,
+        );
+        let five_minute_write = TokenUsage {
+            cache_create: 1_000_000,
+            ..Default::default()
+        };
+        assert_cost(
+            derive_cost_usd(model, launch, &five_minute_write, None),
+            if model == "claude-opus-5-6" { 5.0 } else { 2.5 },
+            model,
+        );
+        let before = launch - chrono::Duration::nanoseconds(1);
+        assert_eq!(
+            derive_cost_usd(model, before, &usage, None),
+            None,
+            "{model}"
+        );
+    }
+}
+
+#[test]
 fn audit_price_rows_cover_boundaries_and_rates() {
     let cases = [
         (

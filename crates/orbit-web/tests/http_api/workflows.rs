@@ -365,7 +365,10 @@ wf_test!(
             assert_eq!(denied["operation"], operation);
             eq!(listed_runs(&fixture) => before, "a denied resume must not create or change a run");
             let receipt = ok_post(&operator, &uri, json!({}));
-            let resumed = find_run(&fixture, receipt["run_id"].as_str().unwrap());
+            // The resumed run's worker settles asynchronously (Pending ->
+            // Interrupted); wait for it so the next denied-resume snapshot
+            // is not raced by this legitimate resume.
+            let resumed = wait_terminal(&fixture, receipt["run_id"].as_str().unwrap(), 10);
             assert_eq!(resumed.input, governed.input);
         }
         let before = listed_runs(&fixture);
