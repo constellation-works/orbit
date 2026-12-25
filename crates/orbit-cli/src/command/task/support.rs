@@ -55,8 +55,9 @@ fn insert_workspace_identity(
 /// Shape `--not-before` and `--clear-not-before` into the tool's `not_before`
 /// field. The tool takes an RFC 3339 instant, or an empty string that clears
 /// it (an explicit null is an omitted field on the wire); the CLI also takes a
-/// local `YYYY-MM-DDTHH:MM`, converted here with this host's time zone. Any
-/// other text is passed through for the tool to refuse, naming it.
+/// local `YYYY-MM-DDTHH:MM`, converted here with this host's time zone. Text
+/// in neither form is refused here, naming the flag and both accepted forms,
+/// so the tool's RFC-3339-only wording stays the MCP surface's own.
 pub(crate) fn shape_not_before_flags(
     input: &mut serde_json::Map<String, Value>,
 ) -> Result<(), OrbitError> {
@@ -70,11 +71,25 @@ pub(crate) fn shape_not_before_flags(
         input.insert("not_before".to_string(), Value::String(String::new()));
         return Ok(());
     }
-    let Some(Value::String(raw)) = input.get("not_before") else {
+    let Some(Value::String(raw)) = input.get("not_before").cloned() else {
         return Ok(());
     };
-    if let Some(instant) = local_not_before(raw)? {
+    if let Some(instant) = local_not_before(&raw)? {
         input.insert("not_before".to_string(), json!(instant));
+        return Ok(());
+    }
+    // Blank text clears (update) or leaves unset (add) in the tool, and a
+    // valid RFC 3339 instant passes through unchanged for it to store.
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+    if let Err(error) = chrono::DateTime::parse_from_rfc3339(trimmed) {
+        return Err(OrbitError::InvalidInput(format!(
+            "`--not-before` must be an RFC 3339 instant with an offset, such as \
+             `2026-11-06T09:00:00Z`, or a local time `YYYY-MM-DDTHH:MM`; \
+             got `{trimmed}` ({error})"
+        )));
     }
     Ok(())
 }

@@ -93,9 +93,13 @@ fn a_local_schedule_is_converted_echoed_cleared_and_overridden_by_ship() {
 
     let malformed = refusal(
         &fixture,
-        &["task", "update", &id, "--not-before", "next tuesday"],
+        &["task", "update", &id, "--not-before", "2027-01-01"],
     );
-    assert!(malformed.contains("`next tuesday`"), "{malformed}");
+    assert!(malformed.contains("--not-before"), "{malformed}");
+    assert!(malformed.contains("RFC 3339"), "{malformed}");
+    assert!(malformed.contains("`YYYY-MM-DDTHH:MM`"), "{malformed}");
+    assert!(malformed.contains("`2026-11-06T09:00:00Z`"), "{malformed}");
+    assert!(malformed.contains("`2027-01-01`"), "{malformed}");
     let both = refusal(
         &fixture,
         &[
@@ -277,6 +281,26 @@ fn task_add_shares_hold_tags_schedule_defaults_and_refusals() {
         let error = refusal(&fixture, args);
         assert!(!error.is_empty(), "{args:?}");
     }
+
+    // A date-only `--not-before` on add names the flag, both accepted
+    // forms, and the value (the reported reproduction).
+    let bad_add = refusal(
+        &fixture,
+        &[
+            "task",
+            "add",
+            "--title",
+            "Bad schedule",
+            "--complexity",
+            "low",
+            "--not-before",
+            "2027-01-01",
+        ],
+    );
+    assert!(bad_add.contains("--not-before"), "{bad_add}");
+    assert!(bad_add.contains("RFC 3339"), "{bad_add}");
+    assert!(bad_add.contains("`YYYY-MM-DDTHH:MM`"), "{bad_add}");
+    assert!(bad_add.contains("`2027-01-01`"), "{bad_add}");
 
     // An unauthorized agent caller cannot pass `--granted-tools`.
     let denied = fixture
