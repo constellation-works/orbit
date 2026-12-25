@@ -70,14 +70,14 @@ impl Commands {
                     operation.config_set_global = Some(args.global);
                 }
                 operation.beside_run_broker = match &command.command {
-                    ConfigSubcommand::Set(_) => BesideRunBroker::Refused {
-                        tool: Some("orbit.config.set".to_string()),
-                    },
+                    ConfigSubcommand::Set(_) => {
+                        BesideRunBroker::refused_for_tool("orbit.config.set")
+                    }
                     ConfigSubcommand::Show(_)
                     | ConfigSubcommand::Get(_)
                     | ConfigSubcommand::Keys(_)
                     | ConfigSubcommand::Path(_) => BesideRunBroker::Reads,
-                    ConfigSubcommand::BrowserKit(_) => BesideRunBroker::Refused { tool: None },
+                    ConfigSubcommand::BrowserKit(_) => BesideRunBroker::refused_without_tool(),
                 };
                 operation
             }
@@ -300,7 +300,7 @@ impl Commands {
                             | RoutineSubcommand::Init(_)
                             | RoutineSubcommand::Breaker(_) => BesideRunBroker::RefusedOnHost,
                             RoutineSubcommand::Enable(_) | RoutineSubcommand::Disable(_) => {
-                                BesideRunBroker::Refused { tool: None }
+                                BesideRunBroker::refused_without_tool()
                             }
                         });
                 operation.audit_without_runtime = matches!(
@@ -363,7 +363,7 @@ impl Commands {
                 let mut operation = registry_operation(&command.query, core_dispatch!(Search));
                 if command.command.is_some() {
                     operation.runtime_need = RuntimeNeed::Required;
-                    operation.beside_run_broker = BesideRunBroker::Refused { tool: None };
+                    operation.beside_run_broker = BesideRunBroker::refused_without_tool();
                 }
                 if let Some(meta) = &mut operation.audit_meta {
                     meta.subcommand = Some(command.audit_subcommand());

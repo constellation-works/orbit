@@ -67,13 +67,13 @@ pub(super) fn workspace_operation(command: &WorkspaceCommand) -> CommandOperatio
         | WorkspaceSubcommand::Readiness(_) => BesideRunBroker::Reads,
         WorkspaceSubcommand::SourceRemote(command) => match &command.command {
             WorkspaceSourceRemoteSubcommand::Show(_) => BesideRunBroker::Reads,
-            WorkspaceSourceRemoteSubcommand::Rebind(_) => BesideRunBroker::Refused { tool: None },
+            WorkspaceSourceRemoteSubcommand::Rebind(_) => BesideRunBroker::refused_without_tool(),
         },
         WorkspaceSubcommand::Publication(command) => match &command.command {
             WorkspacePublicationSubcommand::Show(_) => BesideRunBroker::Reads,
             WorkspacePublicationSubcommand::Bind(_)
             | WorkspacePublicationSubcommand::Rebind(_)
-            | WorkspacePublicationSubcommand::Remove(_) => BesideRunBroker::Refused { tool: None },
+            | WorkspacePublicationSubcommand::Remove(_) => BesideRunBroker::refused_without_tool(),
         },
         // Each writes a checkout's `.orbit` or the host registry,
         // whatever root it names.
@@ -84,7 +84,7 @@ pub(super) fn workspace_operation(command: &WorkspaceCommand) -> CommandOperatio
         | WorkspaceSubcommand::Role(_)
         | WorkspaceSubcommand::Remove(_)
         | WorkspaceSubcommand::Rename(_)
-        | WorkspaceSubcommand::Teardown(_) => BesideRunBroker::Refused { tool: None },
+        | WorkspaceSubcommand::Teardown(_) => BesideRunBroker::refused_without_tool(),
     };
     operation
 }
