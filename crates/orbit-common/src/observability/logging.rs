@@ -533,8 +533,20 @@ pub fn init_stderr_subscriber(env: &crate::Env, stderr_default: &str) {
 /// When `stderr_mode` is [`StderrLogMode::HeldUntilReady`] and `RUST_LOG` is
 /// not explicitly set to a valid filter, formatted stderr log lines are held in
 /// memory until [`release_stderr_logs`] flushes them to stderr or
-/// [`discard_stderr_logs`] drops them. The JSONL file layer is unaffected and
-/// receives every event immediately.
+/// [`discard_stderr_logs`] drops them. Any installed JSONL file layer is
+/// unaffected and receives every event immediately.
+///
+/// No JSONL file layer is installed when `file_default` is `None` (for example
+/// below a confined plugin backend whose host owns the feed), when
+/// `run_host_owns_jsonl_feed` is true (`ORBIT_PLUGIN_BROKER` is set without an
+/// explicit root diverting the feed from the managed registry root), or when
+/// the log path cannot be initialized. In those stderr-only processes, held
+/// warnings discarded by [`discard_stderr_logs`] before a machine-mode JSON
+/// error (to keep stderr one JSON object per STD-01 R19) — or lost before
+/// release on a panic while held, a closed-stdout early exit, or held output
+/// past the gate's 256 KiB cap — are dropped with no local log copy. Setting an
+/// explicit valid `RUST_LOG` bypasses the hold and writes diagnostics to stderr
+/// immediately.
 pub fn init_subscriber_with_stderr_mode(
     env: &crate::Env,
     stderr_default: &str,
@@ -586,8 +598,11 @@ pub fn release_stderr_logs() {
 }
 
 /// Drop any held stderr tracing lines and suppress subsequent stderr logging
-/// while leaving the JSONL file feed untouched. No-op when not held (including
-/// when an explicit `RUST_LOG` bypassed the hold) or already finalized.
+/// while leaving any installed JSONL file feed untouched. When no JSONL layer
+/// was installed (beside a run's broker without a diverting explicit root, or
+/// below a confined plugin backend whose host owns the feed), dropped lines
+/// have no local log copy. No-op when not held (including when an explicit
+/// `RUST_LOG` bypassed the hold) or already finalized.
 pub fn discard_stderr_logs() {
     if let Some(gate) = STDERR_GATE.get() {
         gate.discard();

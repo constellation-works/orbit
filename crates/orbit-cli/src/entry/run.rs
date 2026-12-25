@@ -21,18 +21,26 @@ pub(crate) fn run(env: orbit_common::Env) {
     // Provider lines are retained for `run logs --follow`, while diagnostics
     // stay quiet on stderr. The last-resort actor fallback is expected in a
     // scrubbed environment (no USER/USERNAME/LOGNAME); it stays in the JSONL
-    // feed. Stderr diagnostics start held until the command and output mode
-    // settle so a warning never precedes a machine-mode JSON error on stderr
-    // (STD-01 R19), while the JSONL feed receives every event immediately.
-    // Human modes and long-lived server commands release the hold right after
-    // mode resolution; machine-mode commands release it when output is ready
-    // and discard it before printing a JSON error. An explicit RUST_LOG still
-    // overrides both defaults and bypasses the hold.
+    // feed when one is installed. Stderr diagnostics start held until the
+    // command and output mode settle so a warning never precedes a machine-mode
+    // JSON error on stderr (STD-01 R19), while any installed JSONL feed
+    // receives every event immediately. Human modes and long-lived server
+    // commands release the hold right after mode resolution; machine-mode
+    // commands release it when output is ready and discard it before printing a
+    // JSON error. An explicit valid RUST_LOG overrides both defaults and
+    // bypasses the hold.
     //
-    // A confined plugin backend's child keeps stderr only: the host that
-    // spawned the backend owns the feed, and nothing here opens it. This is
-    // decided from the environment's root, before the command line is read,
-    // so the first event already has its subscriber.
+    // Two routes install no local JSONL layer because the host owns the feed
+    // and this process must not open a log file: below a confined plugin
+    // backend (`host_owns_feed`, decided from the environment's root before CLI
+    // parsing so the first event already has its subscriber) and beside a run's
+    // broker (`ORBIT_PLUGIN_BROKER` set without an explicit root diverting the
+    // feed, decided in `init_subscriber_with_stderr_mode`). Because stderr is
+    // their only layer and must remain one JSON object on refusal (STD-01 R19),
+    // their held warnings are dropped with no local log copy when a
+    // machine-mode command ends in a JSON error — and likewise on a panic while
+    // held, an early exit on closed stdout, or held output past the 256 KiB
+    // cap. Setting an explicit valid RUST_LOG bypasses the hold.
     let host_owns_feed = below_confined_plugin_backend(
         &env,
         orbit_core::app::workspace::resolve_generation_root(&env, None)
