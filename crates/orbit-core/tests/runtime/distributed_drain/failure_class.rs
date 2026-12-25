@@ -960,6 +960,265 @@ fn git_object_link_hold_releases_without_failure_and_suppresses_host() {
     );
 }
 
+/// Pre-existing settled claim records without any newer schema field
+/// deserialize cleanly, and `complete_no_diff` accounting derives solely from
+/// owner-recorded `final_recovery_completed` history for the claim's bound
+/// leaf run id (supporting both legacy note-only and typed transition entries).
+fn legacy_complete_no_diff_settlement_accounting_reads_owner_history() {
+    use orbit_types::task::{TaskDecision, TaskHistoryEntry};
+
+    let ctx = Claimed::sol();
+    let claim = ctx
+        .pair
+        .admission(&ctx.leaf)
+        .receipt
+        .unwrap()
+        .claim
+        .unwrap();
+    let settlement = ClaimMutation::Fail(ClaimEvidence {
+        summary: Some("sync_base absorbed".into()),
+        failure: Some(orbit_store::contract::ClaimFailure {
+            class: ClaimFailureClass::Candidate,
+            review_decision_pending: false,
+            reason: "[candidate_absorbed] git_rebase: base already carries change".into(),
+            crew: Some("sol".into()),
+            candidate: None,
+            provider_limit: false,
+            provider_refusal: false,
+            owner_busy: false,
+            delivery_hold: false,
+            os_requirement: None,
+            upgrade_pending: false,
+        }),
+        final_recovery: Some(orbit_store::contract::ClaimFinalRecovery {
+            fault: Default::default(),
+            run_id: ctx.leaf.clone(),
+            decision: FinalRecoveryDecision::Escalate {
+                diagnosis: "synthetic pre-existing settlement".into(),
+                human_action: "none".into(),
+                summary: None,
+                act: None,
+            },
+        }),
+        ..ClaimEvidence::default()
+    });
+    ctx.pair
+        .wire
+        .call(
+            "",
+            "orbit.drain.claim.settle",
+            json!({"claim_id": claim.claim_id, "run_id": ctx.leaf, "settlement": settlement}),
+        )
+        .unwrap();
+    let recorded = ctx.only_settlement();
+    let legacy_json = json!({
+        "kind": "fail",
+        "evidence": "final_recovery",
+        "failure_class": "candidate",
+        "reason": "[candidate_absorbed] git_rebase: base already carries change",
+        "settled_at": recorded.settled_at,
+    });
+    let legacy_record: orbit_store::contract::ClaimSettlementRecord =
+        serde_json::from_value(legacy_json.clone())
+            .expect("pre-existing final_recovery settlement deserializes without new fields");
+    assert_eq!(legacy_record.kind, ClaimSettlementKind::Fail);
+    assert_eq!(legacy_record.evidence.as_str(), "final_recovery");
+    assert_eq!(
+        legacy_record.failure_class,
+        Some(ClaimFailureClass::Candidate)
+    );
+
+    // Rewrite the stored claim row's `$.settlement` to the minimal legacy JSON.
+    let conn = ctx
+        .pair
+        .wire
+        .owner
+        .stored()
+        .sqlite_store()
+        .unwrap()
+        .connection();
+    let updated = conn
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE task_coordination_rows \
+             SET payload_json = json_set(payload_json, '$.settlement', json(?1)) \
+             WHERE kind = 'distributed-claim-lifecycle-v1' \
+             AND json_extract(payload_json, '$.settlement') IS NOT NULL",
+            [legacy_json.to_string()],
+        )
+        .unwrap();
+    assert_eq!(updated, 1, "one settled claim rewritten to legacy shape");
+
+    // Without `final_recovery_completed`, the settlement stays a counted failure.
+    assert_acct(
+        &ctx.only_settlement(),
+        "failure",
+        true,
+        "candidate_failure",
+        "legacy settlement without final_recovery_completed",
+    );
+
+    // Non-system and mismatched-run entries never satisfy owner verification.
+    let append_history = |pair: &Pair, task_id: &str, event_id: &str, entry: TaskHistoryEntry| {
+        let registry = orbit_store::maintenance::task_registry::TaskRegistryStore::open(
+            &orbit_store::maintenance::task_registry::task_registry_path(
+                &pair.wire.owner.base().global_root(),
+            ),
+        )
+        .unwrap();
+        let events = registry
+            .find_task_binding(task_id)
+            .unwrap()
+            .expect("owner task binding")
+            .canonical_path
+            .join(orbit_types::task::TASK_EVENTS_FILE_NAME);
+        let row = orbit_types::task::TaskEventRowV2 {
+            actor: None,
+            schema_version: orbit_types::task::TASK_ARTIFACT_SCHEMA_VERSION,
+            event_id: event_id.into(),
+            at: entry.at,
+            by: entry.by,
+            event_type: entry.event,
+            note: entry.note,
+            from_status: entry.from_status,
+            to_status: entry.to_status,
+            operation_id: entry.operation_id,
+            decision: entry.decision,
+            surface: None,
+            caller: None,
+        };
+        let mut content = std::fs::read_to_string(&events).unwrap();
+        if !content.is_empty() && !content.ends_with('\n') {
+            content.push('\n');
+        }
+        content.push_str(&serde_json::to_string(&row).unwrap());
+        content.push('\n');
+        std::fs::write(&events, content).unwrap();
+    };
+    append_history(
+        &ctx.pair,
+        &ctx.task,
+        "evt-human-complete",
+        TaskHistoryEntry::new(Utc::now(), "human:fixture", "final_recovery_completed")
+            .with_decision(Some(TaskDecision::RunTransition {
+                run_id: ctx.leaf.clone(),
+            })),
+    );
+    assert_acct(
+        &ctx.only_settlement(),
+        "failure",
+        true,
+        "candidate_failure",
+        "non-system final_recovery_completed is ignored",
+    );
+    append_history(
+        &ctx.pair,
+        &ctx.task,
+        "evt-other-run",
+        TaskHistoryEntry::new(Utc::now(), "system", "final_recovery_completed").with_decision(
+            Some(TaskDecision::RunTransition {
+                run_id: "jrun-other-leaf".into(),
+            }),
+        ),
+    );
+    assert_acct(
+        &ctx.only_settlement(),
+        "failure",
+        true,
+        "candidate_failure",
+        "mismatched leaf run id stays a failure",
+    );
+
+    // A pre-existing note-only system `final_recovery_completed` entry for the
+    // matching leaf run id satisfies verification without any new schema field.
+    append_history(
+        &ctx.pair,
+        &ctx.task,
+        "evt-legacy-note-complete",
+        TaskHistoryEntry::new(Utc::now(), "system", "final_recovery_completed").with_note(Some(
+            format!(
+                "final recovery (run_id={}): covering commit deadbeef is reachable from \
+                 'refs/remotes/origin/agent-main'",
+                ctx.leaf
+            ),
+        )),
+    );
+    assert_acct(
+        &ctx.only_settlement(),
+        "complete_no_diff",
+        false,
+        "final_recovery_completed",
+        "legacy note-only final_recovery_completed matches bound leaf run id",
+    );
+
+    // A typed `RunTransition` system entry on a fresh claim also matches.
+    let typed_ctx = Claimed::sol();
+    let typed_claim = typed_ctx
+        .pair
+        .admission(&typed_ctx.leaf)
+        .receipt
+        .unwrap()
+        .claim
+        .unwrap();
+    typed_ctx
+        .pair
+        .wire
+        .call(
+            "",
+            "orbit.drain.claim.settle",
+            json!({
+                "claim_id": typed_claim.claim_id,
+                "run_id": typed_ctx.leaf,
+                "settlement": ClaimMutation::Fail(ClaimEvidence {
+                    summary: Some("sync_base absorbed".into()),
+                    failure: Some(orbit_store::contract::ClaimFailure {
+                        class: ClaimFailureClass::Candidate,
+                        review_decision_pending: false,
+                        reason: "[candidate_absorbed] git_rebase".into(),
+                        crew: Some("sol".into()),
+                        candidate: None,
+                        provider_limit: false,
+                        provider_refusal: false,
+                        owner_busy: false,
+                        delivery_hold: false,
+                        os_requirement: None,
+                        upgrade_pending: false,
+                    }),
+                    final_recovery: Some(orbit_store::contract::ClaimFinalRecovery {
+                        fault: Default::default(),
+                        run_id: typed_ctx.leaf.clone(),
+                        decision: FinalRecoveryDecision::Escalate {
+                            diagnosis: "synthetic typed settlement".into(),
+                            human_action: "none".into(),
+                            summary: None,
+                            act: None,
+                        },
+                    }),
+                    ..ClaimEvidence::default()
+                }),
+            }),
+        )
+        .unwrap();
+    append_history(
+        &typed_ctx.pair,
+        &typed_ctx.task,
+        "evt-typed-complete",
+        TaskHistoryEntry::new(Utc::now(), "system", "final_recovery_completed").with_decision(
+            Some(TaskDecision::RunTransition {
+                run_id: typed_ctx.leaf.clone(),
+            }),
+        ),
+    );
+    assert_acct(
+        &typed_ctx.only_settlement(),
+        "complete_no_diff",
+        false,
+        "final_recovery_completed",
+        "typed RunTransition final_recovery_completed matches bound leaf run id",
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn claimed_implement_git_link_refusal_finalizes_as_hold() {
@@ -3177,5 +3436,6 @@ crate::scenario_table!(
     a_lost_owner_route_during_envelope_loading_fails_as_owner_route,
     a_provider_limit_releases_the_claim_outside_the_release_budget,
     provider_limit_settlement_accounting_uses_recorded_root,
-    git_object_link_hold_releases_without_failure_and_suppresses_host
+    git_object_link_hold_releases_without_failure_and_suppresses_host,
+    legacy_complete_no_diff_settlement_accounting_reads_owner_history
 );

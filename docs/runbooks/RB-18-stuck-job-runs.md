@@ -296,10 +296,11 @@ Each settlement's typed `accounting` (`outcome`, `counts_as_failure`, `reason`) 
 | `provider_limit_hold` | `false` | `provider_limit`: a provider release recorded a usage-limit root cause. |
 | `policy_decision_hold` | `false` | `unresolved_policy_decision`: failed `candidate` whose `task_blocked_by_agent` root parses as that blocker kind with nonempty evidence. |
 | `baseline_red` | `false` | `baseline_red`: a `release` with `failure_class` `baseline_red` and `evidence` `baseline_red`. |
+| `complete_no_diff` | `false` | `final_recovery_completed`: failed `candidate` settlement with `evidence` `final_recovery` whose owning task history recorded an owner-verified `final_recovery_completed` transition for the claim's bound leaf run id. |
 | `failure` | `true` | Counted leaf failure. |
 | `unrecorded` | `true` | Legacy settlement recorded without typed accounting. |
 
-Baseline-red evidence on any other settlement (a failed one, or one with a missing or mismatched kind or class) is malformed and counts as a `failure`.
+Baseline-red evidence on any other settlement (a failed one, or one with a missing or mismatched kind or class) is malformed and counts as a `failure`. Unapplied, refused, escalated, or non-`complete_no_diff` `final_recovery` settlements have no matching `final_recovery_completed` history entry and stay counted as `failure`. Keep `accounting.counts_as_failure` as the typed failure test.
 
 ## A submitted run outlives its command
 
