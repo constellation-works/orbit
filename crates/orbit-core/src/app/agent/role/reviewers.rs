@@ -593,6 +593,7 @@ fn rows(
                 denominators: BTreeMap::new(),
                 sample_units,
                 exposure_units: Vec::new(),
+                peer_resample: None,
                 reviewed_units: None,
                 unjudged: !row.judged,
             }
