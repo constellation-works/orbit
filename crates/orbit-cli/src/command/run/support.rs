@@ -7,7 +7,6 @@ use serde_json::{Value, json};
 use std::fmt::Write as _;
 
 use crate::command::{CommandOut, Payload};
-use crate::output::common::json::error_payload;
 
 #[derive(Args)]
 pub(super) struct WaitArgs {
@@ -27,42 +26,36 @@ impl WaitArgs {
     }
 }
 
-/// Render the submitted pilot runs, and the error that stopped the request
-/// after them, if one did. The command fails on that error, when any waited
+/// Render the submitted pilot runs. An error that stopped the request after
+/// them is reported on stderr. The command fails on that error, when any waited
 /// run ended in a non-success terminal state or when its wait expired.
 /// Submitted and queued runs report no outcome yet, so they keep a zero exit.
-pub(super) fn pilot_dispatch_payload(dispatch: &PilotDispatch) -> CommandOut {
-    let runs = &dispatch.runs;
-    let mut lines = runs
+pub(super) fn pilot_dispatch_payload(dispatch: PilotDispatch) -> CommandOut {
+    let failed = dispatch.failed();
+    let PilotDispatch { runs, error } = dispatch;
+    let lines = runs
         .iter()
         .flat_map(workflow_dispatch_result_lines)
         .collect::<Vec<_>>();
-    let doc = match (runs.as_slice(), &dispatch.error) {
+    let doc = match (runs.as_slice(), &error) {
         ([run], None) => workflow_dispatch_result_to_json(run),
-        (runs, error) => {
-            let mut doc = json!({
-                "workflow": "task-pilot",
-                "runs": runs
-                    .iter()
-                    .map(workflow_dispatch_result_to_json)
-                    .collect::<Vec<_>>(),
-            });
-            if let Some(error) = error {
-                doc["error"] = error_payload(error);
-            }
-            doc
-        }
+        (runs, _) => json!({
+            "workflow": "task-pilot",
+            "runs": runs
+                .iter()
+                .map(workflow_dispatch_result_to_json)
+                .collect::<Vec<_>>(),
+        }),
     };
-    if let Some(error) = &dispatch.error {
-        lines.push(format!("error: {error}"));
-        lines.push("The runs above were submitted; no later run was.".to_string());
-    }
     let mut payload = Payload::detail(doc, lines.join("\n"));
-    if let Some(error) = &dispatch.error {
-        payload = payload.with_audit_message(error.to_string());
-    }
-    if dispatch.failed() {
+    if failed {
         payload = payload.with_exit_code(1);
+    }
+    if let Some(error) = error {
+        payload = payload.with_audit_message(error.to_string()).with_failure(
+            error,
+            "Only the listed runs were submitted; no later run was.",
+        );
     }
     Ok(payload.into())
 }
