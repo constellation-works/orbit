@@ -1011,4 +1011,123 @@ mod usage {
             assert_eq!(trace.provider_cost_usd, Some(0.50), "{label}");
         }
     }
+
+    #[test]
+    fn claude_model_usage_short_cache_split_keeps_remainder_at_5m() {
+        let answer = json!({"schemaVersion": 1, "status": "success", "result": {}, "error": null});
+        let cases = [
+            (
+                "short split with zero 5m",
+                json!({
+                    "inputTokens": 100,
+                    "outputTokens": 50,
+                    "cacheReadInputTokens": 200,
+                    "cacheCreationInputTokens": 1_000,
+                    "cacheCreationEphemeral5mInputTokens": 0,
+                    "cacheCreationEphemeral1hInputTokens": 400,
+                }),
+                (600, 400),
+                false,
+            ),
+            (
+                "short split with nonzero 5m",
+                json!({
+                    "inputTokens": 100,
+                    "outputTokens": 50,
+                    "cacheReadInputTokens": 200,
+                    "cacheCreationInputTokens": 1_000,
+                    "cacheCreationEphemeral5mInputTokens": 150,
+                    "cacheCreationEphemeral1hInputTokens": 400,
+                }),
+                (600, 400),
+                false,
+            ),
+            (
+                "all-zero split",
+                json!({
+                    "inputTokens": 100,
+                    "outputTokens": 50,
+                    "cacheReadInputTokens": 200,
+                    "cacheCreationInputTokens": 1_000,
+                    "cacheCreationEphemeral5mInputTokens": 0,
+                    "cacheCreationEphemeral1hInputTokens": 0,
+                }),
+                (1_000, 0),
+                false,
+            ),
+            (
+                "partial split omitting 5m key",
+                json!({
+                    "inputTokens": 100,
+                    "outputTokens": 50,
+                    "cacheReadInputTokens": 200,
+                    "cacheCreationInputTokens": 1_000,
+                    "cacheCreationEphemeral1hInputTokens": 400,
+                }),
+                (600, 400),
+                false,
+            ),
+            (
+                "exact split",
+                json!({
+                    "inputTokens": 100,
+                    "outputTokens": 50,
+                    "cacheReadInputTokens": 200,
+                    "cacheCreationInputTokens": 1_000,
+                    "cacheCreationEphemeral5mInputTokens": 250,
+                    "cacheCreationEphemeral1hInputTokens": 750,
+                }),
+                (250, 750),
+                false,
+            ),
+            (
+                "short split in model_usage_since_last_result",
+                json!({
+                    "inputTokens": 100,
+                    "outputTokens": 50,
+                    "cacheReadInputTokens": 200,
+                    "cacheCreationInputTokens": 1_000,
+                    "cacheCreationEphemeral5mInputTokens": 0,
+                    "cacheCreationEphemeral1hInputTokens": 400,
+                }),
+                (600, 400),
+                true,
+            ),
+        ];
+
+        for (label, model_entry, (expected_5m, expected_1h), use_since_last) in cases {
+            let mut wrapper = json!({
+                "type": "result",
+                "result": answer.to_string(),
+                "modelUsage": {
+                    "claude-opus-5-5": model_entry.clone(),
+                },
+            });
+            if use_since_last {
+                wrapper["model_usage_since_last_result"] = json!({
+                    "claude-opus-5-5": model_entry,
+                });
+            }
+            let stdout = wrapper.to_string();
+            let (_, _, trace) = ParsedStdout::parse(&stdout)
+                .parse_and_validate(&execution(stdout.clone()))
+                .expect("modelUsage capture parses");
+            assert_eq!(
+                trace.usage,
+                TokenUsage {
+                    input: 100,
+                    cache_read: 200,
+                    cache_create: expected_5m,
+                    cache_create_1h: expected_1h,
+                    output: 50,
+                },
+                "{label}"
+            );
+            assert_eq!(
+                trace.usage.cache_create + trace.usage.cache_create_1h,
+                1_000,
+                "{label}: cache-write total matches cacheCreationInputTokens"
+            );
+        }
+    }
 }

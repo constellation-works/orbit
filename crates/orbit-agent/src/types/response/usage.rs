@@ -486,6 +486,17 @@ fn usage_from_map_with_split(map: &JsonMap, key_mode: UsageKeyMode) -> Option<(T
     }
 
     let (cache_create, cache_create_1h) = match cache_creation_split {
+        // Claude's `ModelUsage` contract defines `cacheCreationInputTokens` as
+        // including the 5m and 1h counts and allows it to exceed their sum
+        // (for example when a response reports no lifetime or a session partly
+        // ran on an older CLI). Keep any unattributed remainder at the
+        // 5-minute rate so no cache-write tokens are dropped.
+        Some((five_minutes, one_hour)) if matches!(key_mode, UsageKeyMode::ModelUsage) => {
+            let unattributed = cache_create
+                .unwrap_or(0)
+                .saturating_sub(five_minutes.saturating_add(one_hour));
+            (five_minutes.saturating_add(unattributed), one_hour)
+        }
         // Claude CLI reports the aggregate cache-creation count as well as a
         // TTL split. Prefer the split whenever it is present so 1h writes can
         // be priced at their premium rate rather than being folded into 5m.

@@ -65,8 +65,11 @@ falls back to `usage` and its split; the two sources are never summed. When
 `model_usage_since_last_result` or `modelUsage` names multiple models, Orbit
 sums every model's token buckets (including each model's five-minute and
 one-hour cache creation counts) into the invocation's single `TokenUsage`
-total, while `provider_model` records the unique highest-`costUSD` model. Raw
-Codex tool events remain available to invocation tracing.
+total, while `provider_model` records the unique highest-`costUSD` model. When
+a `modelUsage` or `model_usage_since_last_result` entry's 5m and 1h counts sum
+to less than its `cacheCreationInputTokens`, the unattributed remainder is
+counted in the 5-minute bucket. Raw Codex tool events remain available to
+invocation tracing.
 
 Codex prompt-tier evidence reads every request after the session rollout's latest
 `task_started`, retaining the running-total deduplication across resumes. Earlier
