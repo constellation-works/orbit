@@ -110,7 +110,9 @@ For a pool-drawn crew, `next` is `orbit.task.update` with `crew: ""`, which draw
 
 ## Stale owner base
 
-`delivery_stale_base` reports held deliveries when the owner base diverges from origin or a behind checkout has tracked changes. Inspect the owner-only commits and preserve them and any tracked work before reconciling the base and retrying. The item uses local remote-tracking refs and clears when setup admits again.
+`delivery_stale_base` reports held deliveries when the owner base diverges from origin or a behind checkout has tracked changes. Inspect the owner-only commits and preserve them and any tracked work before reconciling the base and retrying. The item uses local remote-tracking refs and clears when the observed base is admissible or a later delivery on the same host and base succeeds.
+
+A later delivery that is still running, or that fails or is held after its setup, does not clear it, because only a successful delivery records the admitted setup.
 
 ## Memory stalls
 
