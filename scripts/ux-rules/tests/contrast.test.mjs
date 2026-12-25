@@ -91,3 +91,51 @@ test("contrast treats controls under a disabled fieldset as disabled, except ins
   assert.deepEqual(result.measurements.failures.map((failure) => failure.selector).sort(), ["#hint", "#in-legend"]);
   assert.equal(result.measurements.disabled_exempt, 1, "only the button inside the fieldset body is exempt");
 });
+
+// #595959 on white is about 7:1 at full opacity and about 2.3:1 at half.
+const fadeable = (wrapperStyle) =>
+  `<div style="background:#fff"><div style="${wrapperStyle}"><p id="note" style="color:#595959">Faded note</p></div></div>`;
+
+test("contrast counts an ancestor's opacity", async (t) => {
+  const faded = await checkInBrowser(t, fadeable("opacity:0.5"));
+  if (faded === null) return;
+  assert.equal(faded.status, "fail");
+  assert.deepEqual(faded.measurements.failures.map((failure) => failure.selector), ["#note"]);
+
+  const opaque = await checkInBrowser(t, fadeable(""));
+  assert.equal(opaque.status, "pass");
+  assert.equal(opaque.measurements.matched, 1);
+});
+
+test("contrast composites a faded box and its own background as one group over the backdrop", async (t) => {
+  // White on black at half opacity over white: the text stays #fff and the box
+  // turns mid-grey, 3.98:1. Fading only the text would report 5.28:1 and pass.
+  const result = await checkInBrowser(
+    t,
+    `<div style="background:#fff"><div style="opacity:0.5;background:#000"><p id="boxed" style="color:#fff">Boxed</p></div></div>`,
+  );
+  if (result === null) return;
+  assert.equal(result.status, "fail");
+  assert.deepEqual(result.measurements.failures.map((failure) => [failure.selector, failure.ratio]), [["#boxed", 3.98]]);
+});
+
+test("contrast leaves text over a background image unmeasurable, also through a faded opaque box", async (t) => {
+  const image = "background-image:linear-gradient(#000,#fff)";
+  const result = await checkInBrowser(
+    t,
+    `<div style="${image}"><p style="${LOW.replace(";background:#fff", "")}">On the image</p>` +
+      `<div style="opacity:0.5;background:#fff"><p style="color:#000">Image shows through</p></div>` +
+      `<div style="background:#fff"><p id="covered" style="color:#000">Image covered</p></div></div>`,
+  );
+  if (result === null) return;
+  assert.equal(result.status, "pass");
+  assert.equal(result.measurements.unmeasurable, 2);
+  assert.equal(result.measurements.matched, 1);
+});
+
+test("contrast does not measure text faded out completely", async (t) => {
+  const result = await checkInBrowser(t, `<div style="opacity:0"><p style="${LOW}">Hidden until hover</p></div>`);
+  if (result === null) return;
+  assert.equal(result.status, "skipped");
+  assert.equal(result.measurements.matched, 0);
+});
