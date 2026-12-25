@@ -200,7 +200,7 @@
       },
       {
         "name": "job",
-        "description": "Numeric job ID to narrow the log to one job",
+        "description": "Numeric job ID to narrow the log to one job; pass the `job_id` returned by `github.run.view` as `job`",
         "param_type": "string",
         "required": false
       },
