@@ -190,6 +190,38 @@ body.operations-active .rail {
 .operation-row:last-child { border-bottom: 0; }
 .operation-row .operation-row-head { grid-template-columns: var(--ops-columns); align-items: center; }
 .operation-row .operation-details { margin-top: var(--space-6); }
+/* Auto-tasks and Jobs catalogue end in an `auto` actions column. Share one
+   grid per group so headings and rows resolve every track identically
+   (matching the Hosts table pattern). Keep the 12px card gutters outside the
+   tracks so the 44px switch track stays intact and hairlines span edge to
+   edge. */
+@media (min-width: 721px) {
+  #auto-tasks-body .operation-group:not(.inactive-plugin-group),
+  #jobs-body .operation-group {
+    display: grid;
+    grid-template-columns: var(--ops-columns);
+    column-gap: var(--space-12);
+    padding-inline: var(--space-12);
+  }
+  #auto-tasks-body .operation-group:not(.inactive-plugin-group) > *,
+  #jobs-body .operation-group > *,
+  #auto-tasks-body .operation-group:not(.inactive-plugin-group) > .operation-row > *,
+  #jobs-body .operation-group > .operation-row > * {
+    grid-column: 1 / -1;
+  }
+  #auto-tasks-body .operation-group:not(.inactive-plugin-group) > :is(.operation-group-head, .operation-columns, .operation-row, .auto-tasks-group-more),
+  #jobs-body .operation-group > :is(.operation-group-head, .operation-columns, .operation-row) {
+    margin-inline: calc(var(--space-12) * -1);
+    padding-inline: var(--space-12);
+  }
+  #auto-tasks-body .operation-group:not(.inactive-plugin-group) > :is(.operation-columns, .operation-row),
+  #auto-tasks-body .operation-group:not(.inactive-plugin-group) > .operation-row > .operation-row-head,
+  #jobs-body .operation-group > :is(.operation-columns, .operation-row),
+  #jobs-body .operation-group > .operation-row > .operation-row-head {
+    display: grid;
+    grid-template-columns: subgrid;
+  }
+}
 .operation-cell { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
 .operation-cell-control, .operation-cell-action { justify-self: end; }
 .operation-cell-control { justify-self: start; }
