@@ -37,7 +37,7 @@ pub struct RunConcurrencyArgs {
     /// Job run ID of the drain to retune
     pub run_id: String,
 
-    /// New admission ceiling; pull drains apply bounded before-landing review credit
+    /// Admission ceiling; pull drains add before-landing review credit
     #[arg(long = "set", value_name = "N")]
     pub set: u32,
 

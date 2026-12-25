@@ -9,14 +9,14 @@ Arguments:
   [query]  Search terms: tasks match non-adjacent terms, frictions a substring
 
 Options:
-      --kind <KIND>  Only this corpus kind [default: all] [values: task, friction, decision, all]
+      --kind <KIND>              Corpus kind [default: all] [values: task, friction, decision, all]
       --limit <LIMIT>            Maximum total results, across all kinds [default: 10]
       --tag <TAGS>               Filter by tag (AND); decision requests carry none
       --exclude-tag <TAGS>       Drop results carrying any of these tags
       --all                      Include every status for the queried kind
       --status <STATUS>          Explicit per-kind status override, e.g. task:open,friction:open
       --workspaces <SELECTOR>    Also search this registered workspace (repeat or comma-separate)
-      --all-workspaces  Search every active workspace on this machine; overrides `--workspaces`
+      --all-workspaces           Search this machine's active workspaces; overrides `--workspaces`
       --scope <SCOPE>            Friction scope: workspace or shared
       --origin <ORIGIN>          Filter friction by origin workspace
       --applies-to <APPLIES_TO>  Filter friction by workspace applicability

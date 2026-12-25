@@ -365,7 +365,7 @@ const LIST: TaskOperation = TaskOperation {
             "ops",
             ParamType::Switch,
             CliArgKind::flag("ops"),
-            "Output signal-tier JSON (id, parent_id, title, type, status, priority, complexity)",
+            "Compact JSON: id, parent_id, title, type, status, priority, complexity",
         ),
         cli_only(
             "full",

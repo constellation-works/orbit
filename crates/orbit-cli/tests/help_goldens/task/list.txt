@@ -20,7 +20,7 @@ Options:
       --ready               Keep only tasks whose dependencies are already satisfied
       --runs-on <RUNS_ON>   Filter by host OS; unrestricted tasks match [see "--runs-on values"]
       --path <PATH>         Filter to tasks whose `context_files` selectors apply to this path
-      --ops  Output signal-tier JSON (id, parent_id, title, type, status, priority, complexity)
+      --ops                 Compact JSON: id, parent_id, title, type, status, priority, complexity
       --full                Show all table columns in text output
       --pilot-warnings      Keep proposed tasks held by pilot warning findings
   -h, --help                Print help

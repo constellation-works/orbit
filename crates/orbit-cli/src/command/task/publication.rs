@@ -75,7 +75,7 @@ impl From<CliAttachmentPolicy> for AttachmentPolicyKind {
 
 #[derive(Args)]
 pub struct TaskPublicationPublishArgs {
-    /// Attachment policy
+    /// Policy
     #[arg(long = "attachments", value_enum, default_value_t = CliAttachmentPolicy::Fail)]
     attachments: CliAttachmentPolicy,
     /// Byte limit for one attachment
@@ -207,10 +207,10 @@ struct PublicationConsumerArgs {
     /// Dedicated publication repository URL.
     #[arg(long, value_name = "URL")]
     remote: String,
-    /// Publication branch: short name or refs/heads/*
+    /// Short name or refs/heads/*
     #[arg(long, default_value = DEFAULT_PUBLICATION_BRANCH)]
     branch: String,
-    /// Inspect or restore this exact commit instead of the current branch tip.
+    /// Use this exact commit instead of the current branch tip.
     #[arg(long)]
     commit: Option<String>,
 }

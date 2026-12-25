@@ -151,7 +151,7 @@ fn verb_command(verb: &PluginCliVerb) -> Command {
                 .long("input-file")
                 .value_name("PATH")
                 .conflicts_with("input")
-                .help("Path to a JSON file to use as input; overrides every derived flag"),
+                .help("JSON file to use as input; overrides every derived flag"),
         )
         .arg(
             Arg::new("dry-run")

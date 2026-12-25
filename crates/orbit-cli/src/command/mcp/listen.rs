@@ -23,7 +23,7 @@ pub struct ListenArgs {
     /// Allow a bind address other hosts can reach
     #[arg(long)]
     pub allow_non_loopback: bool,
-    /// Serve only one role's toolsets: operator, manager, resident, agent or reader
+    /// Serve one role's toolsets: operator, manager, resident, agent or reader
     #[arg(long, value_name = "ROLE")]
     pub role: Option<String>,
     /// Also advertise these toolsets, beside the role's or default surface
