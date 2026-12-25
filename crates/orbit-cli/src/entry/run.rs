@@ -21,14 +21,16 @@ pub(crate) fn run(env: orbit_common::Env) {
     // Provider lines are retained for `run logs --follow`, while diagnostics
     // stay quiet on stderr. The last-resort actor fallback is expected in a
     // scrubbed environment (no USER/USERNAME/LOGNAME); it stays in the JSONL
-    // feed when one is installed. Stderr diagnostics start held until the
-    // command and output mode settle so a warning never precedes a machine-mode
-    // JSON error on stderr (STD-01 R19), while any installed JSONL feed
-    // receives every event immediately. Human modes and long-lived server
-    // commands release the hold right after mode resolution; machine-mode
-    // commands release it when output is ready and discard it before printing a
-    // JSON error. An explicit valid RUST_LOG overrides both defaults and
-    // bypasses the hold.
+    // feed when one is installed. Committed friction projections
+    // (`orbit.friction.reported`) are live JSONL feed events, not terminal
+    // warnings, so they stay out of stderr by default too. Stderr diagnostics
+    // start held until the command and output mode settle so a warning never
+    // precedes a machine-mode JSON error on stderr (STD-01 R19), while any
+    // installed JSONL feed receives every event immediately. Human modes and
+    // long-lived server commands release the hold right after mode resolution;
+    // machine-mode commands release it when output is ready and discard it
+    // before printing a JSON error. An explicit valid RUST_LOG overrides both
+    // defaults and bypasses the hold.
     //
     // Two routes install no local JSONL layer because the host owns the feed
     // and this process must not open a log file: below a confined plugin
@@ -52,7 +54,7 @@ pub(crate) fn run(env: orbit_common::Env) {
     );
     orbit_common::observability::logging::init_subscriber_with_stderr_mode(
         &env,
-        "warn,orbit.core.actor=off",
+        "warn,orbit.core.actor=off,orbit.friction.reported=off",
         file_filter,
         orbit_common::observability::logging::StderrLogMode::HeldUntilReady,
     );
