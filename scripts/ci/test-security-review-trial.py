@@ -9,6 +9,8 @@ import sys
 import tempfile
 import unittest
 
+from guard_scratch import SCRATCH_ROOT
+
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts/ci/security-review-trial.py"
 CONTEXT = "Security review (trial)"
@@ -54,9 +56,7 @@ def file(name, previous=None):
 
 class SecurityReviewTrialTests(unittest.TestCase):
     def setUp(self):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        temporary = tempfile.TemporaryDirectory(dir=scratch, prefix="security-review-trial-")
+        temporary = tempfile.TemporaryDirectory(dir=SCRATCH_ROOT, prefix="security-review-trial-")
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.state = self.root / "state.json"

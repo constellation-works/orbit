@@ -10,6 +10,7 @@ import fnmatch
 import re
 import select
 import self_test_hang
+from guard_scratch import SCRATCH_ROOT
 import shlex
 import shutil
 import signal
@@ -203,9 +204,7 @@ class HelperRetryTests(unittest.TestCase):
 @unittest.skipIf(yaml is None, "PyYAML not installed; the workflow guard skips locally without it")
 class PrStateWorkflowTests(unittest.TestCase):
     def setUp(self):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        self.temporary = tempfile.TemporaryDirectory(dir=scratch, prefix="pr-state-")
+        self.temporary = tempfile.TemporaryDirectory(dir=SCRATCH_ROOT, prefix="pr-state-")
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         self.output = self.root / "output"
@@ -399,9 +398,7 @@ class CiCacheWorkflowTests(unittest.TestCase):
     """Execute the ordinary CI cache contract, without network or cache uploads."""
 
     def setUp(self):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        self.temporary = tempfile.TemporaryDirectory(dir=scratch, prefix="compiler-workflow-")
+        self.temporary = tempfile.TemporaryDirectory(dir=SCRATCH_ROOT, prefix="compiler-workflow-")
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         self.document = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
@@ -938,9 +935,7 @@ class NextestShardWorkflowTests(unittest.TestCase):
     """Run the shard steps with stub tools: the shard jobs and the Check job's wait agree."""
 
     def setUp(self):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        temporary = tempfile.TemporaryDirectory(dir=scratch, prefix="nextest-shards-")
+        temporary = tempfile.TemporaryDirectory(dir=SCRATCH_ROOT, prefix="nextest-shards-")
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.document = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
@@ -1800,9 +1795,7 @@ class ChangeScopeTests(unittest.TestCase):
     SUITE = 900
 
     def setUp(self):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        temporary = tempfile.TemporaryDirectory(dir=scratch, prefix="change-scope-")
+        temporary = tempfile.TemporaryDirectory(dir=SCRATCH_ROOT, prefix="change-scope-")
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.routes = self.root / "routes.json"
@@ -2157,9 +2150,7 @@ class CoverageReportWorkflowTests(unittest.TestCase):
     """Run the coverage report step with cargo failures under GitHub's bash -e."""
 
     def setUp(self):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        self.temporary = tempfile.TemporaryDirectory(dir=scratch, prefix="coverage-report-")
+        self.temporary = tempfile.TemporaryDirectory(dir=SCRATCH_ROOT, prefix="coverage-report-")
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         self.bin = self.root / "bin"

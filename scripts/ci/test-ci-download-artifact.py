@@ -15,6 +15,8 @@ import time
 import unittest
 import zipfile
 
+from guard_scratch import SCRATCH_ROOT
+
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts/ci/ci-download-artifact.py"
@@ -89,9 +91,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 class DownloadArtifactTests(unittest.TestCase):
     def setUp(self):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        temporary = tempfile.TemporaryDirectory(dir=scratch, prefix="artifact-test-")
+        temporary = tempfile.TemporaryDirectory(dir=SCRATCH_ROOT, prefix="artifact-test-")
         self.addCleanup(temporary.cleanup)
         self.destination = Path(temporary.name)
         self.body = zipped({FILE: PAYLOAD})

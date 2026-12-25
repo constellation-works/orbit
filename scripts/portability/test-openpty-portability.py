@@ -9,6 +9,7 @@ import unittest
 SCRIPTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS.parent / "ci"))
 import self_test_hang
+from guard_scratch import SCRATCH_ROOT
 
 
 class OpenptyPortabilityTests(unittest.TestCase):
@@ -19,9 +20,7 @@ class OpenptyPortabilityTests(unittest.TestCase):
             self.check_tree({"lib.rs": f'#[cfg_attr(target_os = {literal}, cfg(unix))]\n' + call}, 1)
 
     def check_tree(self, files, expected):
-        scratch = SCRIPTS.parents[1] / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="openpty-portability-", dir=scratch) as directory:
+        with tempfile.TemporaryDirectory(prefix="openpty-portability-", dir=SCRATCH_ROOT) as directory:
             root = Path(directory)
             for name, content in files.items():
                 path = root / "crates/example/src" / name

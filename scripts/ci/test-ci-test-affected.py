@@ -20,6 +20,10 @@ import time
 import unittest
 from unittest import mock
 
+# Fixture helpers load this file by path, without its directory on sys.path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from guard_scratch import SCRATCH_ROOT
+
 
 SCRIPTS = Path(__file__).resolve().parent
 
@@ -137,9 +141,7 @@ class MarkdownReaderDeclarationTests(unittest.TestCase):
         spec.loader.exec_module(module)
         self.assertEqual(module.undeclared_markdown_reads(repo, module.FILE_READERS), [])
 
-        scratch = repo / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=scratch) as temporary:
+        with tempfile.TemporaryDirectory(dir=SCRATCH_ROOT) as temporary:
             fixture = Path(temporary)
             source = fixture / "crates/example/tests/reader.rs"
             source.parent.mkdir(parents=True)
@@ -157,9 +159,7 @@ class AffectedTestGateTests(unittest.TestCase):
     """Exercise the gate against real Git diffs and a non-compiling Cargo fixture."""
 
     def setUp(self):
-        scratch = SCRIPTS.parents[1] / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        self.temporary = tempfile.TemporaryDirectory(dir=scratch)
+        self.temporary = tempfile.TemporaryDirectory(dir=SCRATCH_ROOT)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         (self.root / "scripts/ci").mkdir(parents=True)
@@ -1062,9 +1062,7 @@ fn skipping_child() {{
 
 class ObservedPipeDrainTests(unittest.TestCase):
     def test_partial_line_is_relayed_before_producer_finishes(self):
-        scratch = SCRIPTS.parents[1] / '.orbit/tmp'
-        scratch.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=scratch) as directory:
+        with tempfile.TemporaryDirectory(dir=SCRATCH_ROOT) as directory:
             root = Path(directory)
             release = root / 'release'
             os.mkfifo(release)
@@ -1105,9 +1103,7 @@ class ObservedPipeDrainTests(unittest.TestCase):
     def test_watchdog_cancels_owned_group_when_supervisor_ignores_sigterm(self):
         if sys.platform != "linux":
             self.skipTest("the fixture checks Linux subreaper adoption")
-        scratch = SCRIPTS.parents[1] / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=scratch) as temporary:
+        with tempfile.TemporaryDirectory(dir=SCRATCH_ROOT) as temporary:
             root = Path(temporary)
             helper = root / "broken.py"
             helper.write_text(textwrap.dedent(r'''
@@ -1333,9 +1329,7 @@ class ObservedPipeDrainTests(unittest.TestCase):
         self._assert_sigterm_stops_the_separate_child_session(inside_wait=True)
 
     def _assert_sigterm_stops_the_separate_child_session(self, inside_wait):
-        scratch = SCRIPTS.parents[1] / ".orbit" / "tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=scratch) as temporary:
+        with tempfile.TemporaryDirectory(dir=SCRATCH_ROOT) as temporary:
             root = Path(temporary)
             helper = root / "sigterm.py"
             helper.write_text(textwrap.dedent(r"""
@@ -1412,9 +1406,7 @@ class ObservedPipeDrainTests(unittest.TestCase):
                 stop_owned_helper(proc)
 
     def test_relay_failures_stop_backpressured_child_and_pipe_holding_grandchild(self):
-        scratch = SCRIPTS.parents[1] / ".orbit" / "tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=scratch) as temporary:
+        with tempfile.TemporaryDirectory(dir=SCRATCH_ROOT) as temporary:
             root = Path(temporary)
             fixture = root / "relay_failure.py"
             fixture.write_text(textwrap.dedent(r'''
@@ -1880,9 +1872,7 @@ class NextestRelayBoundTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("ci_test_affected_relay", SCRIPTS / "ci-test-affected.py")
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        scratch = SCRIPTS.parents[1] / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        temporary = tempfile.TemporaryDirectory(prefix="nextest-relay-", dir=scratch)
+        temporary = tempfile.TemporaryDirectory(prefix="nextest-relay-", dir=SCRATCH_ROOT)
         self.addCleanup(temporary.cleanup)
         module.ROOT = Path(temporary.name)
         testcase = self

@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import self_test_hang
+from guard_scratch import SCRATCH_ROOT
 import shutil
 import subprocess
 import sys
@@ -87,9 +88,7 @@ class AwaitJobsTests(unittest.TestCase):
                 self.assertIn(option, result.stderr)
 
     def setUp(self):
-        scratch = SCRIPTS.parents[1] / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        temporary = tempfile.TemporaryDirectory(prefix="ci-await-jobs-", dir=scratch)
+        temporary = tempfile.TemporaryDirectory(prefix="ci-await-jobs-", dir=SCRATCH_ROOT)
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.responses = []

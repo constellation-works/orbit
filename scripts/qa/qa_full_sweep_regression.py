@@ -21,6 +21,9 @@ import tempfile
 import time
 from unittest import mock
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+from guard_scratch import SCRATCH_ROOT
+
 
 def bindings(qa, name):
     """The harness modules that bind `name`: its owner and every module that imports it."""
@@ -274,6 +277,24 @@ def fixture_repo(scratch, label, harness=None, directories=SWEEP_DIRECTORIES, **
         if harness:
             copy_harness(repo, harness)
         yield repo
+
+
+def commit_baseline(repo):
+    """Make the fixture its own Git repository with one commit; return a runner for more Git commands."""
+    def git(*argv):
+        subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                        *argv], cwd=repo, check=True, capture_output=True)
+
+    git("init", "-q")
+    git("add", "-A")
+    git("commit", "-q", "-m", "baseline")
+    return git
+
+
+def commit_ignoring_everything(repo):
+    """Give the native recorder a commit to name; its records and build output stay out of the candidate."""
+    (repo / ".gitignore").write_text("*\n!.gitignore\n")
+    commit_baseline(repo)
 
 
 def fixture_env(repo, **extra):
@@ -966,11 +987,9 @@ def self_test_cases():
     A case needs observation when it asserts verified cleanup of a real
     supervised command, or reads the live process table."""
     harness = Path(os.environ.get("QA_SWEEP_HARNESS_UNDER_TEST", Path(__file__).with_name("test-qa-full-sweep.py"))).resolve()
-    scratch = Path(__file__).resolve().parents[2] / ".orbit/tmp"
-    scratch.mkdir(parents=True, exist_ok=True)
     def case(function, needs_observation, **options):
         name = "_".join([function.__name__, *options])
-        return name, needs_observation, lambda: function(harness, scratch, **options)
+        return name, needs_observation, lambda: function(harness, SCRATCH_ROOT, **options)
 
     return [
         case(discovery_cleanup_self_test, False),
@@ -1941,17 +1960,13 @@ def source_identity_self_test(harness, scratch):
         mutation.write_text(SOURCE_MUTATION)
         script(repo / "bin/orbit", FAKE_ORBIT)
         set_mode(repo, "complete")
-        (repo / ".gitignore").write_text(".orbit/\nbin/\nmode.json\n")
+        (repo / ".gitignore").write_text(".orbit/\nbin/\nmode.json\nCargo.lock\n")
+        # The sweep reads its Cargo inventory from the workspace of the repository under test.
+        (repo / "Cargo.toml").write_text("[workspace]\n")
         copy_harness(repo, harness)
         write_inventory(repo, {})
 
-        def git(*argv):
-            subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
-                            *argv], cwd=repo, check=True, capture_output=True)
-
-        git("init", "-q")
-        git("add", "-A")
-        git("commit", "-q", "-m", "baseline")
+        git = commit_baseline(repo)
 
         def reset_untracked_inputs():
             git("clean", "-fdq")
@@ -2068,6 +2083,7 @@ def native_recorder_prefix_self_test(harness, scratch):
             'start = 3 if sys.argv[1] == "-p" else sys.argv.index("--") + 1\n'
             'command = sys.argv[start:]\n'
             'os.execvp(command[0], command)\n')
+        commit_ignoring_everything(repo)
         cargo = ["cargo", "test", "--offline", "--test", "boundary", "selected"]
         prefix = [sys.executable, str(wrapper), "--"]
         options = ["--exact", "--test-threads=1", "--nocapture", "--show-output"]
@@ -2326,6 +2342,7 @@ def process_observation_denial_self_test(harness, scratch):
         repo = repo.resolve()
         driver = repo / "denial-driver.py"
         driver.write_text("PROC_DENIAL = " + repr(PROC_DENIAL) + "\n" + DENIAL_DRIVER)
+        commit_ignoring_everything(repo)
         for mode in ("denied-scan", "lost-visibility"):
             print(f"process observation denial regression: {mode}", flush=True)
             root = repo / f"{mode}-tmp"

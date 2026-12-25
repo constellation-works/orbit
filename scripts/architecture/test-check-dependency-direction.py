@@ -25,28 +25,12 @@ import app_order
 import dependency_guard_batches as batches
 import dependency_guard_fixture
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+from guard_scratch import SCRATCH_ROOT
+
 
 SCRIPTS = Path(__file__).resolve().parent
 CHECKOUT = SCRIPTS.parents[1]
-
-
-def fixture_parent():
-    """Return the first temp directory outside the checkout.
-
-    Fixture trees are built in the system temp directory, never in the checkout.
-    docs/standards/check.sh walks the whole repository while this suite runs beside it;
-    a tree built under .orbit/tmp was removed mid-walk and failed that check. TMPDIR may
-    point inside the checkout (`TMPDIR=$PWD/.orbit/tmp`), so fall back to /tmp then.
-    Resolved, so paths compare with the resolved checkout where the temp directory is a
-    symlink (macOS)."""
-    for candidate in (tempfile.gettempdir(), "/tmp"):
-        resolved = Path(candidate).resolve()
-        if not resolved.is_relative_to(CHECKOUT):
-            return resolved
-    raise RuntimeError(f"no temporary directory outside the checkout {CHECKOUT}")
-
-
-FIXTURE_PARENT = fixture_parent()
 
 # macOS /bin/bash is Bash 3.2 [ORB-32125]. Cases that must hold there pass it
 # as `shell`; every other case runs the guard under `bash` from PATH.
@@ -374,7 +358,7 @@ class RelativeImportTests(unittest.TestCase):
                     self.assertTrue(ps_calls)
 
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory(prefix="dependency-direction-", dir=FIXTURE_PARENT)
+        temporary = tempfile.TemporaryDirectory(prefix="dependency-direction-", dir=SCRATCH_ROOT)
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         # The mandatory scan roots and minimal workspace harness are shared with
@@ -385,7 +369,7 @@ class RelativeImportTests(unittest.TestCase):
 
     def test_fixture_trees_are_built_outside_the_checkout(self):
         """docs/standards/check.sh walks the checkout while this suite runs beside it."""
-        self.assertFalse(FIXTURE_PARENT.is_relative_to(CHECKOUT), FIXTURE_PARENT)
+        self.assertFalse(SCRATCH_ROOT.is_relative_to(CHECKOUT), SCRATCH_ROOT)
         self.assertFalse(self.root.resolve().is_relative_to(CHECKOUT), self.root)
 
     def test_worker_crash_cleans_scratch(self):
@@ -1487,7 +1471,7 @@ class RelativeImportTests(unittest.TestCase):
         The sources go to a scratch directory outside the guard's tree, so the
         check costs no guard run. Each compile has the fixture deadline.
         """
-        with tempfile.TemporaryDirectory(prefix="runtime-compile-", dir=FIXTURE_PARENT) as compile_root:
+        with tempfile.TemporaryDirectory(prefix="runtime-compile-", dir=SCRATCH_ROOT) as compile_root:
             crate = Path(compile_root)
             for relative, source in files.items():
                 (crate / relative).parent.mkdir(parents=True, exist_ok=True)
@@ -5201,7 +5185,7 @@ class RunnerReportingTests(unittest.TestCase):
             "architecture_ratchet", SCRIPTS / "check-architecture-ratchet.py")
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        with tempfile.TemporaryDirectory(dir=FIXTURE_PARENT) as temp:
+        with tempfile.TemporaryDirectory(dir=SCRATCH_ROOT) as temp:
             root = Path(temp)
             path = root / "crates/example/src/lib.rs"
             path.parent.mkdir(parents=True)
@@ -5430,7 +5414,7 @@ class RunnerReportingTests(unittest.TestCase):
         case = RelativeImportTests("compile_rustc_fixture")
         case.guard = Path("guard.sh")
         case.env = dict(os.environ)
-        temporary = tempfile.TemporaryDirectory(prefix="capture-failure-", dir=FIXTURE_PARENT)
+        temporary = tempfile.TemporaryDirectory(prefix="capture-failure-", dir=SCRATCH_ROOT)
         self.addCleanup(temporary.cleanup)
         launchers = {
             "compiler": lambda: case.compile_rustc_fixture(["--version"]),
@@ -5466,7 +5450,7 @@ class RunnerReportingTests(unittest.TestCase):
         # the ordinary timeout diagnostic and group cleanup (STD-03 §R17/R22).
         # The concurrent runner shares this process, so the Popen stand-in only
         # misbehaves for children this thread launches.
-        temporary = tempfile.TemporaryDirectory(prefix="reap-exhaustion-", dir=FIXTURE_PARENT)
+        temporary = tempfile.TemporaryDirectory(prefix="reap-exhaustion-", dir=SCRATCH_ROOT)
         self.addCleanup(temporary.cleanup)
         fake = Path(temporary.name) / "rustc"
         fake.write_text("#!/bin/sh\nexec sleep 30\n")
