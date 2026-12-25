@@ -77,8 +77,13 @@ fn scorecard_blocks(value: &Value) -> Vec<Block> {
         } else {
             "each term per 100 units, weighted and summed"
         };
+        let interval = if value["role"] == "implementers" {
+            "the 10th to 90th percentile of a fixed-seed resample of the row's own units and of whole peer rows, recomputing the escaped-regression peer rates in each draw"
+        } else {
+            "the 10th to 90th percentile of a fixed-seed resample of the row's own units"
+        };
         table = table.trailing_notice(format!(
-            "Units: {}. Score: {formula}; a row above the fleet average ({}) is pulled down toward it.\nInterval: the 10th to 90th percentile of a fixed-seed resample of the row's own units; `-` for an unranked row.\nWeights: {}",
+            "Units: {}. Score: {formula}; a row above the fleet average ({}) is pulled down toward it.\nInterval: {interval}; `-` for an unranked row.\nWeights: {}",
             text(&value["unit"]),
             number(&value["fleet_average"]),
             terms
