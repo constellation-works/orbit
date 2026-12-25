@@ -47,6 +47,6 @@ impl ExecuteCore for TaskPilotCommand {
             max_partition_size: self.max_partition_size,
         };
         let dispatch = exec(core, Command::task_pilot(request, timeout))?.value;
-        pilot_dispatch_payload(&dispatch)
+        pilot_dispatch_payload(dispatch)
     }
 }

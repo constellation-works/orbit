@@ -372,7 +372,8 @@ fn task_pilot_json_flag_selects_structured_output() {
 }
 
 /// Tasks with different stored crews are piloted by separate runs. When a
-/// later submission fails, the runs already submitted are still named.
+/// later submission fails, the runs already submitted are still named on
+/// stdout and the error goes to stderr.
 #[test]
 fn task_pilot_reports_submitted_runs_when_a_later_crew_fails() {
     let fixture = Fixture::new();
@@ -403,9 +404,14 @@ fn task_pilot_reports_submitted_runs_when_a_later_crew_fails() {
     let args = ["run", "task-pilot", first, second, "--max-tasks", "2"];
     let plain = fixture.run_output(&args, &[]);
     let text = String::from_utf8_lossy(&plain.stdout);
+    let errors = String::from_utf8_lossy(&plain.stderr);
     assert_eq!(plain.status.code(), Some(1), "{plain:?}");
+    assert!(text.contains("Run ID: jrun-"), "{plain:?}");
+    assert!(!text.contains("fixture refuses this run"), "{plain:?}");
     assert!(
-        text.contains("Run ID: jrun-") && text.contains("fixture refuses this run"),
+        errors.lines().any(|line| {
+            line.starts_with("error: ") && line.contains("fixture refuses this run")
+        }),
         "{plain:?}"
     );
 
@@ -420,11 +426,17 @@ fn task_pilot_reports_submitted_runs_when_a_later_crew_fails() {
             .is_some_and(|id| id.starts_with("jrun-")),
         "{document}"
     );
+    assert!(document.get("error").is_none(), "{document}");
+    let error: Value = serde_json::from_slice(&json.stderr).expect("one JSON error on stderr");
     assert!(
-        document["error"]["error"]
+        error["error"]
             .as_str()
             .is_some_and(|error| error.contains("fixture refuses this run")),
-        "{document}"
+        "{error}"
+    );
+    assert!(
+        error["code"].as_str().is_some_and(|code| !code.is_empty()),
+        "{error}"
     );
 }
 

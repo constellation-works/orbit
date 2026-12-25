@@ -45,9 +45,11 @@ pub(super) fn refuse_plugin_child_cli(
 /// own failure: a JSON error carries it as `audit_warning`.
 ///
 /// `ready` is handed to the renderer, which calls it once the output can no
-/// longer fail to start. It is never called for a failed command.
+/// longer fail to start. It is never called for a failed command, including one
+/// whose payload carries the failure that stopped it: that output is rendered,
+/// then the error is reported.
 pub(super) fn finish_command(
-    result: command::CommandOut,
+    mut result: command::CommandOut,
     sink: &OutputSink,
     json_error_preference: Option<bool>,
     audit: Option<InvocationAuditScope>,
@@ -63,9 +65,18 @@ pub(super) fn finish_command(
         .ok()
         .and_then(command::CommandOutput::audit_message)
         .map(str::to_owned);
+    let failure = result
+        .as_mut()
+        .ok()
+        .and_then(command::CommandOutput::take_failure);
+    // A failed command's held diagnostics are left to `report_error`, which
+    // drops them in a machine mode so stderr stays one object.
+    let succeeded = failure.is_none();
     let mut ready_with_logs = || {
-        orbit_common::observability::logging::release_stderr_logs();
-        ready();
+        if succeeded {
+            orbit_common::observability::logging::release_stderr_logs();
+            ready();
+        }
     };
     let rendered = result.and_then(|output| {
         output::common::pipe::catch_closed_stdout(|| {
@@ -89,7 +100,17 @@ pub(super) fn finish_command(
         report_error(&err, sink, json_error_preference, audit_failure.as_ref());
         orbit_common::observability::logging::exit(1);
     }
-    if let Some(failure) = audit_failure {
+    if let Some(failure) = failure {
+        report_error(
+            &failure.error,
+            sink,
+            json_error_preference,
+            audit_failure.as_ref(),
+        );
+        if json_error_format(sink, json_error_preference).is_none() {
+            eprintln!("{}", failure.tip);
+        }
+    } else if let Some(failure) = audit_failure {
         eprintln!("{failure}");
     }
     if exit_code != 0 {
