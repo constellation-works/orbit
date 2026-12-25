@@ -15,7 +15,7 @@ const SUMMARY_MAX_CHARS: usize = 75;
 const STRUCTURED_NOTE: &str = "structured note";
 
 /// String fields shown as-is, in this order.
-const TEXT_FIELDS: [&str; 11] = [
+const TEXT_FIELDS: [&str; 13] = [
     "summary",
     "disposition",
     "verdict",
@@ -27,6 +27,8 @@ const TEXT_FIELDS: [&str; 11] = [
     "outcome",
     "status",
     "code",
+    "action",
+    "reason",
 ];
 
 /// The summary of a history note: a JSON object note reduces to its
@@ -37,9 +39,10 @@ const TEXT_FIELDS: [&str; 11] = [
 ///
 /// Arbitrary scalar fields can hold ledger keys, identifiers or hashes, so
 /// only `summary`, `disposition`, `verdict`, `blocker`, `detail`, `tool`,
-/// `phase`, `ref`, `outcome`, `status`, `code`, `class`, `provider`,
-/// `classification` and `attempts` are eligible (the last four, with their
-/// labels). Words containing `sha256` or a 32+ character hex run are dropped.
+/// `phase`, `ref`, `outcome`, `status`, `code`, `action`, `reason`, `class`,
+/// `provider`, `classification` and `attempts` are eligible (the last four,
+/// with their labels). Words containing `sha256` or a 32+ character hex run are
+/// dropped.
 pub fn history_note_summary(note: &str) -> String {
     let summary = match serde_json::from_str::<Value>(note) {
         Ok(Value::Object(object)) => {
