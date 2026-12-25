@@ -664,7 +664,7 @@ env_vars! {
     );
     const RUST_LOG: rust_log = (
         "Tracing directives for Orbit logging.",
-        "`warn` for CLI stderr. The CLI JSONL log also keeps provider supervision and MCP configuration at `info`.",
+        "`warn` for CLI stderr, except `orbit.core.actor` and `orbit.friction.reported`, which stay off there but still reach the CLI JSONL log at `warn`. That log also keeps provider supervision and MCP configuration at `info`. An explicit valid value overrides both the stderr and JSONL filters.",
     );
     const SHELL: shell = (
         "Login shell location forwarded to host-side Git and GitHub CLI children.",
