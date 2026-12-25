@@ -491,8 +491,8 @@ pub mod test_support {
         run_sweep_pass(
             crate::composition::store_opener(),
             SweepContext {
-                now_utc: now,
                 host_signals: std::sync::Arc::new(FixedHostSignals::none()),
+                now_utc: now,
                 ..SweepContext::production(
                     &orbit_common::Env::capture(),
                     global_root,
