@@ -2121,3 +2121,64 @@ projections_test!(
         );
     }
 );
+
+projections_test!(
+    unpriced_models_count_tokens_only_where_the_provider_fixes_the_basis,
+    fixture,
+    Fixture::new(),
+    {
+        for (provider, model, task) in [
+            ("claude", "claude-unpriced", "CLAUDE"),
+            ("codex", "gpt-unpriced", "CODEX"),
+        ] {
+            fixture
+                .runtime
+                .stored()
+                .insert_invocation_trace_record(&InvocationInsertParams {
+                    agent_execution_id: None,
+                    job_run_id: format!("unpriced-{provider}"),
+                    activity_id: "unpriced".into(),
+                    agent: provider.into(),
+                    provider: Some(provider.into()),
+                    account: None,
+                    model: Some(model.into()),
+                    task_ids: vec![task.into()],
+                    trace: InvocationTrace {
+                        usage: TokenUsage {
+                            input: 262,
+                            cache_read: 23_477_431,
+                            cache_create: 1_000,
+                            cache_create_1h: 280_779,
+                            output: 72_633,
+                        },
+                        ..InvocationTrace::default()
+                    },
+                })
+                .unwrap();
+        }
+        let server = fixture.server(false);
+        let get = |path: &str| get_ok(&server, path);
+
+        let task = get("/api/metrics/task/CLAUDE?workspace=ws_http_fixture");
+        assert_fields!(task, "total_tokens": json!(23_832_105));
+        let rows = get("/api/metrics/activity?workspace=ws_http_fixture");
+        let claude = rows
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["agent"] == "claude")
+            .unwrap();
+        assert_fields!(claude, "total_tokens": json!(23_832_105));
+
+        let cost = get("/api/cost?workspace=ws_http_fixture");
+        let tokens = &cost["orchestration"]["normalized_tokens"];
+        assert_fields!(tokens,
+            "invocation_count": json!(2),
+            "covered_invocation_count": json!(1),
+            "unknown_input_basis_or_model_count": json!(1),
+            "normalized_token_total": json!(23_832_105),
+        );
+        let spend = fixture.runtime.stored().invocation_spend(None).unwrap();
+        assert!(spend.iter().all(|row| row.derived_cost_usd.is_none()));
+    }
+);
