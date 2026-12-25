@@ -135,11 +135,14 @@ pub(in crate::types) fn sum_usage(documents: &[Value]) -> TokenUsage {
     let mut since_last_usage = TokenUsage::default();
     let mut saw_since_last = false;
     for document in documents {
-        if let Some(since_last) = top_level_model_usage_since_last_result(document) {
+        if let Some(since_last) = top_level_model_usage_since_last_result(document)
+            && let Some(result) = document.as_object()
+        {
             saw_since_last = true;
-            if let Some(models) = collect_model_usage(since_last) {
-                add_usage(&mut since_last_usage, models.usage);
-            }
+            add_usage(
+                &mut since_last_usage,
+                since_last_result_usage(result, since_last),
+            );
         }
     }
     if saw_since_last {
@@ -291,9 +294,7 @@ fn collect_local_usage(map: &JsonMap, usage: &mut TokenUsage) -> bool {
         .get(MODEL_USAGE_SINCE_LAST_RESULT_KEY)
         .and_then(Value::as_object)
     {
-        if let Some(models) = collect_model_usage(since_last) {
-            add_usage(usage, models.usage);
-        }
+        add_usage(usage, since_last_result_usage(map, since_last));
         return true;
     }
 
@@ -342,6 +343,28 @@ fn collect_local_usage(map: &JsonMap, usage: &mut TokenUsage) -> bool {
         return true;
     }
     false
+}
+
+// Claude CLI 2.1.310 writes `model_usage_since_last_result` without the 5m/1h
+// split that the sibling `usage` carries. The map stays the source of every
+// total: `usage` omits subagents, so its 1-hour count is only the part of the
+// map's cache writes known to be 1-hour. The rest stays at the 5-minute rate.
+fn since_last_result_usage(result: &JsonMap, since_last: &JsonMap) -> TokenUsage {
+    let Some(models) = collect_model_usage(since_last) else {
+        return TokenUsage::default();
+    };
+    let mut usage = models.usage;
+    if !models.any_split {
+        let one_hour = result
+            .get("usage")
+            .and_then(Value::as_object)
+            .and_then(request_usage)
+            .map_or(0, |sibling| sibling.cache_create_1h)
+            .min(usage.cache_create);
+        usage.cache_create -= one_hour;
+        usage.cache_create_1h = one_hour;
+    }
+    usage
 }
 
 fn collect_model_usage(models: &JsonMap) -> Option<ModelUsageRollup> {
