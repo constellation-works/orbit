@@ -152,6 +152,31 @@ impl StaleBaseFx {
         self.local_run(branch, secs, None)
     }
 
+    /// Production live shape of a later delivery whose setup was admitted:
+    /// the checkpoint records the worktree step in pipeline state, and no
+    /// Activity step row exists while the run is live.
+    fn admitted_later_run(&self, secs: i64) -> String {
+        let inp = sync_in("agent-main", "local");
+        let run_id = seed_job_run(
+            &self.runtime,
+            "task_local_pipeline",
+            self.at(secs),
+            Some(inp.clone()),
+            None,
+        );
+        let mut st = PipelineState::new(run_id.clone(), "task_local_pipeline".into(), inp);
+        let out = json!({"workspace_path": self.repo.to_str().unwrap()});
+        st.record_step(0, JobRunState::Success, Some(out.clone()), None);
+        st.record_pipeline_output("worktree", out);
+        self.runtime
+            .stored()
+            .stores()
+            .jobs()
+            .write_run_state(&run_id, &st)
+            .unwrap();
+        run_id
+    }
+
     fn hold(&self, branch: &str, secs: i64) -> String {
         let msg = self.msg(&self.repo, branch, &self.local);
         self.local_run(branch, secs, Some(msg))
@@ -2161,6 +2186,64 @@ fn stale_owner_base_attention_ignores_earlier_admitted_overlapping_run_finishing
 
     timed(20, 20, 21, 25);
     fx.assert_cleared("cleared by newer local-base admission");
+}
+
+/// Only a successful later delivery clears the hold. A still-running later
+/// delivery records its admitted setup only in its pipeline checkpoint, and
+/// a failed or held one keeps that checkpoint beside a single diagnostic
+/// job step; neither writes the Activity row a successful run records.
+#[test]
+fn stale_owner_base_attention_clears_only_after_a_later_delivery_succeeds() {
+    let fx = StaleBaseFx::new();
+    fx.hold("agent-main", 0);
+
+    let running = fx.admitted_later_run(10);
+    fx.assert_hold("agent-main", "running later delivery does not clear");
+
+    for (secs, state, label) in [
+        (
+            20,
+            JobRunState::Failed,
+            "failed later delivery does not clear",
+        ),
+        (30, JobRunState::Held, "held later delivery does not clear"),
+    ] {
+        let run_id = if state == JobRunState::Failed {
+            let id = running.clone();
+            record_typed_step(
+                &fx.runtime,
+                &id,
+                JobTargetType::Job,
+                (0, "task_local_pipeline", state),
+                (fx.at(secs), fx.at(secs + 1)),
+                Some(("step_failed", "a later step failed".into())),
+                None,
+            );
+            id
+        } else {
+            let id = fx.admitted_later_run(secs);
+            record_typed_step(
+                &fx.runtime,
+                &id,
+                JobTargetType::Job,
+                (0, "task_local_pipeline", state),
+                (fx.at(secs + 5), fx.at(secs + 6)),
+                Some(("held", "a later step held the run".into())),
+                None,
+            );
+            id
+        };
+        fx.runtime
+            .stored()
+            .stores()
+            .jobs()
+            .finalize_job_run(&run_id, state, fx.at(secs + 6), None)
+            .unwrap();
+        fx.assert_hold("agent-main", label);
+    }
+
+    fx.ok("agent-main", 40);
+    fx.assert_cleared("successful later delivery clears");
 }
 
 #[test]

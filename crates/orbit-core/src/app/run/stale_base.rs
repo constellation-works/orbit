@@ -113,13 +113,11 @@ fn clearing_query(
     job_ids: Vec<String>,
     allow_missing_base_sync: bool,
     branch_values: &[String],
-    state: Option<JobRunState>,
     recency_since: Option<DateTime<Utc>>,
     machine_id: Option<&str>,
 ) -> JobRunStepTargetQuery {
     JobRunStepTargetQuery {
         job_ids,
-        state,
         recency_since,
         execution_host: Some(match machine_id {
             Some(id) => JobRunExecutionHostFilter::MissingOrMachine(id.to_owned()),
@@ -162,23 +160,26 @@ pub(crate) fn has_admitted_local_setup_after_hold(
         .map(str::to_owned)
         .collect::<Vec<_>>();
     let default_local_jobs = vec![TASK_CLAIMED_LOCAL_PIPELINE_JOB.to_owned()];
+    // Only a successful later delivery clears the hold. Its Activity row is
+    // written at finalization on success; a still-running delivery holds
+    // its admitted setup only in its pipeline checkpoint, and a failed or
+    // held one keeps that checkpoint beside a single diagnostic step, so
+    // neither can match this query. That is deliberate: the hold stays
+    // until a delivery on the same host and base completes.
     let recent_since = Some(hold.at - Duration::minutes(STALE_BASE_CLEAR_LOOKBACK_MINUTES));
     for (job_ids, allow_missing) in [(explicit_local_jobs, false), (default_local_jobs, true)] {
-        for (state, recency_since) in [(None, recent_since), (Some(JobRunState::Running), None)] {
-            let candidates = jobs.list_job_runs_with_step_target(&clearing_query(
-                job_ids.clone(),
-                allow_missing,
-                &branch_values,
-                state,
-                recency_since,
-                machine_id,
-            ))?;
-            if candidates
-                .iter()
-                .any(|later| setup_admitted_after_hold(later, hold))
-            {
-                return Ok(true);
-            }
+        let candidates = jobs.list_job_runs_with_step_target(&clearing_query(
+            job_ids,
+            allow_missing,
+            &branch_values,
+            recent_since,
+            machine_id,
+        ))?;
+        if candidates
+            .iter()
+            .any(|later| setup_admitted_after_hold(later, hold))
+        {
+            return Ok(true);
         }
     }
     Ok(false)
