@@ -86,7 +86,7 @@ Fixture self-tests run only when one of their inputs changes:
 - `scripts/pilot-fixtures/`, `crates/orbit-core/assets/activities/task_pilot.yaml` and `docs/design/task-pilot/specs/instruction-core.md`;
 - `AGENTS.md`, `CLAUDE.md`, `plugin/`, `npm/`, `.agents/` and `.claude-plugin/`;
 - `server.json`, the QA npm fixture's input;
-- `docs/development/examples/release-readiness/scripts/release-readiness.yaml`, the adapter self-test's input.
+- `docs/development/examples/release-readiness/scripts/release-readiness.yaml` and `docs/development/examples/release-readiness/auto_tasks/release-prep.yaml`, the adapter self-test's inputs.
 
 Selection uses the same `CI_TEST_BASE` override and merge-base fallback as affected tests. It includes committed, staged, unstaged, deleted and untracked paths. If Git cannot resolve the base or the diff, every self-test runs.
 
