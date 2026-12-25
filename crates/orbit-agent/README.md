@@ -41,9 +41,17 @@ usage directly or on its immediate result object; deeper result data is ignored.
 Declared counters are a compatibility fallback only when the capture contains no
 provider counters. Direct, named and model rollups take precedence, including
 explicit zeroes and counters in separate provider frames.
-Claude's terminal usage rollup takes precedence over its duplicate model map and
-retains the separate five-minute and one-hour cache creation counts. Raw Codex
-tool events remain available to invocation tracing.
+Claude's terminal `modelUsage` map takes precedence over its sibling `usage`
+rollup whenever `modelUsage` is present and retains the separate five-minute
+and one-hour cache creation counts (`cacheCreationEphemeral5mInputTokens` and
+`cacheCreationEphemeral1hInputTokens`), or when `usage` carries no split to
+lose. When `modelUsage` is absent or omits the split on an older CLI while
+`usage` provides it, Orbit falls back to `usage` and its split; the two sources
+are never summed. When `modelUsage` names multiple models, Orbit sums every
+model's token buckets (including each model's five-minute and one-hour cache
+creation counts) into the invocation's single `TokenUsage` total, while
+`provider_model` records the unique highest-`costUSD` model. Raw Codex tool
+events remain available to invocation tracing.
 
 Codex prompt-tier evidence reads every request after the session rollout's latest
 `task_started`, retaining the running-total deduplication across resumes. Earlier

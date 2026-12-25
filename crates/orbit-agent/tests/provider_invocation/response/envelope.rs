@@ -232,4 +232,241 @@ mod usage {
             }
         );
     }
+
+    #[test]
+    fn claude_model_usage_precedes_partial_usage_with_cache_ttl_split() {
+        // Live shape from jrun-20261209-0850-c5: `usage` covers only part of
+        // the run while `modelUsage` carries the full billed totals and the
+        // five-minute / one-hour cache write split. `thinkingTokens` in
+        // `modelUsage` is already included in `outputTokens` and must not be
+        // added a second time.
+        let answer = json!({"schemaVersion": 1, "status": "success", "result": {}, "error": null});
+        let wrapper = json!({
+            "type": "result",
+            "total_cost_usd": 23.74,
+            "result": answer.to_string(),
+            "usage": {
+                "input_tokens": 112,
+                "output_tokens": 47_029,
+                "output_tokens_details": {"thinking_tokens": 12_000},
+                "cache_read_input_tokens": 5_702_606,
+                "cache_creation_input_tokens": 156_338,
+                "cache_creation": {
+                    "ephemeral_5m_input_tokens": 6_338,
+                    "ephemeral_1h_input_tokens": 150_000,
+                }
+            },
+            "modelUsage": {
+                "claude-opus-5-5": {
+                    "inputTokens": 8_544,
+                    "outputTokens": 211_381,
+                    "thinkingTokens": 48_000,
+                    "cacheReadInputTokens": 55_158_673,
+                    "cacheCreationInputTokens": 1_595_946,
+                    "cacheCreationEphemeral5mInputTokens": 45_946,
+                    "cacheCreationEphemeral1hInputTokens": 1_550_000,
+                    "costUSD": 23.74,
+                }
+            }
+        });
+        let stdout = wrapper.to_string();
+        let (_, _, trace) = ParsedStdout::parse(&stdout)
+            .parse_and_validate(&execution(stdout.clone()))
+            .expect("modelUsage capture parses");
+        assert_eq!(
+            trace.usage,
+            TokenUsage {
+                input: 8_544,
+                cache_read: 55_158_673,
+                cache_create: 45_946,
+                cache_create_1h: 1_550_000,
+                output: 211_381,
+            }
+        );
+    }
+
+    #[test]
+    fn claude_equal_usage_and_model_usage_store_same_values_without_double_count() {
+        let answer = json!({"schemaVersion": 1, "status": "success", "result": {}, "error": null});
+        let wrapper = json!({
+            "type": "result",
+            "total_cost_usd": 0.3956104,
+            "result": answer.to_string(),
+            "usage": {
+                "input_tokens": 2,
+                "output_tokens": 14_159,
+                "output_tokens_details": {"thinking_tokens": 500},
+                "cache_read_input_tokens": 2_438,
+                "cache_creation_input_tokens": 360_090,
+                "cache_creation": {
+                    "ephemeral_5m_input_tokens": 90,
+                    "ephemeral_1h_input_tokens": 360_000,
+                }
+            },
+            "modelUsage": {
+                "claude-haiku-5-5": {
+                    "inputTokens": 2,
+                    "outputTokens": 14_159,
+                    "thinkingTokens": 500,
+                    "cacheReadInputTokens": 2_438,
+                    "cacheCreationInputTokens": 360_090,
+                    "cacheCreationEphemeral5mInputTokens": 90,
+                    "cacheCreationEphemeral1hInputTokens": 360_000,
+                    "costUSD": 0.3956104,
+                }
+            }
+        });
+        let stdout = wrapper.to_string();
+        let (_, _, trace) = ParsedStdout::parse(&stdout)
+            .parse_and_validate(&execution(stdout.clone()))
+            .expect("equal usage capture parses");
+        assert_eq!(
+            trace.usage,
+            TokenUsage {
+                input: 2,
+                cache_read: 2_438,
+                cache_create: 90,
+                cache_create_1h: 360_000,
+                output: 14_159,
+            }
+        );
+    }
+
+    #[test]
+    fn claude_missing_or_unsplit_model_usage_falls_back_to_usage_and_split() {
+        let answer = json!({"schemaVersion": 1, "status": "success", "result": {}, "error": null});
+        let usage_block = json!({
+            "input_tokens": 112,
+            "output_tokens": 47_029,
+            "cache_read_input_tokens": 5_702_606,
+            "cache_creation_input_tokens": 156_338,
+            "cache_creation": {
+                "ephemeral_5m_input_tokens": 6_338,
+                "ephemeral_1h_input_tokens": 150_000,
+            }
+        });
+        let expected = TokenUsage {
+            input: 112,
+            cache_read: 5_702_606,
+            cache_create: 6_338,
+            cache_create_1h: 150_000,
+            output: 47_029,
+        };
+
+        for (label, wrapper) in [
+            (
+                "no modelUsage",
+                json!({
+                    "type": "result",
+                    "result": answer.to_string(),
+                    "usage": usage_block,
+                }),
+            ),
+            (
+                "modelUsage without cache write split",
+                json!({
+                    "type": "result",
+                    "result": answer.to_string(),
+                    "usage": usage_block,
+                    "modelUsage": {
+                        "claude-opus-5-5": {
+                            "inputTokens": 8_544,
+                            "outputTokens": 211_381,
+                            "cacheReadInputTokens": 55_158_673,
+                            "cacheCreationInputTokens": 1_595_946,
+                            "costUSD": 23.74,
+                        }
+                    }
+                }),
+            ),
+        ] {
+            let stdout = wrapper.to_string();
+            let (_, _, trace) = ParsedStdout::parse(&stdout)
+                .parse_and_validate(&execution(stdout.clone()))
+                .expect("fallback capture parses");
+            assert_eq!(trace.usage, expected, "{label}");
+        }
+    }
+
+    #[test]
+    fn claude_two_model_usage_sums_all_models_without_adding_sibling_usage() {
+        let answer = json!({"schemaVersion": 1, "status": "success", "result": {}, "error": null});
+        let wrapper = json!({
+            "type": "result",
+            "total_cost_usd": 23.74,
+            "result": answer.to_string(),
+            "usage": {
+                "input_tokens": 112,
+                "output_tokens": 47_029,
+                "cache_read_input_tokens": 5_702_606,
+                "cache_creation_input_tokens": 156_338,
+                "cache_creation": {
+                    "ephemeral_5m_input_tokens": 6_338,
+                    "ephemeral_1h_input_tokens": 150_000,
+                }
+            },
+            "modelUsage": {
+                "claude-opus-5-5": {
+                    "inputTokens": 8_000,
+                    "outputTokens": 200_000,
+                    "thinkingTokens": 30_000,
+                    "cacheReadInputTokens": 50_000_000,
+                    "cacheCreationInputTokens": 1_500_000,
+                    "cacheCreationEphemeral5mInputTokens": 20_000,
+                    "cacheCreationEphemeral1hInputTokens": 1_480_000,
+                    "costUSD": 22.0,
+                },
+                "claude-haiku-5-5": {
+                    "inputTokens": 544,
+                    "outputTokens": 11_381,
+                    "thinkingTokens": 1_000,
+                    "cacheReadInputTokens": 5_158_673,
+                    "cacheCreationInputTokens": 95_946,
+                    "cacheCreationEphemeral5mInputTokens": 5_946,
+                    "cacheCreationEphemeral1hInputTokens": 90_000,
+                    "costUSD": 1.74,
+                }
+            }
+        });
+        let stdout = wrapper.to_string();
+        let (_, _, trace) = ParsedStdout::parse(&stdout)
+            .parse_and_validate(&execution(stdout.clone()))
+            .expect("two-model capture parses");
+        assert_eq!(trace.provider_model.as_deref(), Some("claude-opus-5-5"));
+        assert_eq!(
+            trace.usage,
+            TokenUsage {
+                input: 8_544,
+                cache_read: 55_158_673,
+                cache_create: 25_946,
+                cache_create_1h: 1_570_000,
+                output: 211_381,
+            }
+        );
+
+        // A second model with zero cache writes and no split keys still keeps
+        // the summed `modelUsage` totals when the first model provides the split.
+        let mut second_zero_cache = wrapper;
+        second_zero_cache["modelUsage"]["claude-haiku-5-5"] = json!({
+            "inputTokens": 544,
+            "outputTokens": 11_381,
+            "cacheReadInputTokens": 5_158_673,
+            "cacheCreationInputTokens": 0,
+            "costUSD": 1.74,
+        });
+        let stdout = second_zero_cache.to_string();
+        let (_, _, trace) = ParsedStdout::parse(&stdout)
+            .parse_and_validate(&execution(stdout.clone()))
+            .expect("two-model zero-cache capture parses");
+        assert_eq!(
+            trace.usage,
+            TokenUsage {
+                input: 8_544,
+                cache_read: 55_158_673,
+                cache_create: 20_000,
+                cache_create_1h: 1_480_000,
+                output: 211_381,
+            }
+        );
+    }
 }
