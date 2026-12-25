@@ -485,6 +485,7 @@ exit "${GUARD_TEST_MACOS_EXIT:-0}"
             ".github/workflows/codeql.yml": sorted({*self.core_dependents, "orbit-engine"}),
             "scripts/release/release-readiness-adapter.py": sorted({*self.core_dependents, "orbit-engine"}),
             "docs/development/examples/release-readiness/scripts/release-readiness.yaml": sorted({*self.core_dependents, "orbit-engine"}),
+            "docs/development/examples/release-readiness/auto_tasks/release-prep.yaml": self.core_dependents,
             "docs/design/auto-tasks/1_overview.md": self.core_dependents,
             "docs/development/qa.md": ["orbit-cli"],
             "docs/config/01-environment.md": ["orbit-cli"],

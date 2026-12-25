@@ -103,6 +103,8 @@ FILE_READERS = (
     (Path("scripts/ci/ci-test-affected.py"), ("orbit-core",)),
     (Path("scripts/release/release-readiness-adapter.py"), ("orbit-engine",)),
     (Path("docs/development/examples/release-readiness/scripts/release-readiness.yaml"), ("orbit-engine",)),
+    # The reuse test follows the rule this example instruction ships.
+    (Path("docs/development/examples/release-readiness/auto_tasks/release-prep.yaml"), ("orbit-core",)),
     (Path(".github/workflows/ci.yml"), ("orbit-engine",)),
     (Path(".github/workflows/ci-macos.yml"), ("orbit-engine",)),
     (Path(".github/workflows/website-check.yml"), ("orbit-engine",)),
