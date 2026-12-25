@@ -652,8 +652,9 @@
 /* Provider usage, set off from the host warning by a thin rule: one button per
    provider with its name, its worst window's value, a small meter and the
    weekly pressure in muted mono. Detail lives in the dialog it opens (see
-   .usage-dialog). A stale provider is dashed and dimmed, a gating-off one
-   dashed, and each says so in a flag. Where the list would not fit in the bar's
+   .usage-dialog). A stale provider is dashed, a gating-off one dashed too, and
+   each says so in a flag. Neither fades its text: opacity would drop it below
+   the 4.5:1 contrast of STD-07 R10. Where the list would not fit in the bar's
    spare room, one summary chip (the worst provider) replaces it
    and opens the dialog that lists every provider. */
 .host-resource-group:has(#host-warn:not([hidden])) .provider-usage-chips::before { content: ""; flex: none; align-self: center; width: 1px; height: 18px; background: var(--border-strong); }
@@ -675,7 +676,7 @@ button.provider-usage:focus-visible { outline: 2px solid var(--accent); outline-
 .provider-usage-meter { flex: none; width: 28px; height: 4px; border-radius: var(--radius-2xs); background: var(--border-strong); overflow: hidden; }
 .provider-usage-meter-fill { display: block; height: 100%; background: var(--meter); }
 .provider-usage-pressure, .provider-usage-count { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--fg-dim); font-variant-numeric: tabular-nums; }
-.provider-usage.stale { border-style: dashed; border-color: var(--border-strong); opacity: 0.75; }
+.provider-usage.stale { border-style: dashed; border-color: var(--border-strong); }
 .provider-usage.gating-off { border-style: dashed; border-color: var(--border-strong); }
 .provider-usage-flag { font-size: var(--text-xs); letter-spacing: 0.04em; text-transform: uppercase; color: var(--fg-dim); }
 .provider-usage-chips .provider-usage-summary { display: none; }
