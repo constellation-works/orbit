@@ -175,7 +175,7 @@ const QUERY: OperationSpec<AttentionVerb> = OperationSpec {
             ParamType::String,
             "Prior response cursor.",
             CliArgKind::flag("since"),
-            "Opaque cursor from a prior response; unusable tokens restart the list",
+            "Prior response's opaque cursor; a bad one restarts the list",
         ),
         both(
             "limit",

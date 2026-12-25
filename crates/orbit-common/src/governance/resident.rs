@@ -217,7 +217,7 @@ const METRICS_PARAMS: &[ParamSpec] = &[
         ParamType::String,
         "Window start: a span such as 7d, 24h or 2w, or an RFC 3339 instant. Defaults to 30d.",
         CliArgKind::flag("since"),
-        "Window: a span such as 7d, 24h or 2w, or an RFC 3339 instant (default 30d)",
+        "Window: a span (7d, 24h, 2w) or an RFC 3339 instant (default 30d)",
     ),
     both(
         "baseline",

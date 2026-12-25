@@ -34,7 +34,7 @@ pub struct ScriptGrantArgs {
     /// Largest output file, in bytes (max 64 MiB, default 1 MiB)
     #[arg(long, value_name = "BYTES")]
     pub output_max_file_bytes: Option<u64>,
-    /// Memory ceiling (default: `machine.worker_memory_max`); bytes or K/M/G/T
+    /// Cap in bytes or K/M/G/T (default: `machine.worker_memory_max`)
     #[arg(long, value_name = "SIZE", value_parser = parse_script_memory_max)]
     pub memory_max: Option<u64>,
     /// Process and thread ceiling (default: `machine.worker_tasks_max`)

@@ -109,6 +109,7 @@ not here has nothing to add to `orbit <command> --help`, which also lists the ac
 - `lint --status <STATUSES>`: Restrict the sweep to specific statuses (repeatable; sweep mode only).
 - `list --scheduled`: List future-scheduled tasks soonest first, including proposed tasks labelled by status.
 - `list --not-before-until <NOT_BEFORE_UNTIL>`: Inclusive upper schedule bound (RFC 3339 with an offset).
+- `list --ops`: Output signal-tier JSON: one compact record per task, with only the keys the help line names.
 - `list --origin <ORIGIN>`: Filter by task origin; tasks without a recorded origin never match. Origins:
   operator_request, orchestrator_initiative, automation.
 - `list --runs-on <RUNS_ON>`: Filter by effective host OS; unrestricted tasks match. The effective OS is the tags

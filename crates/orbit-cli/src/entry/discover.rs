@@ -139,7 +139,7 @@ pub(super) fn cli_command(
 }
 
 /// Assemble the root command with the width selected for its output sink.
-fn cli_command_with_width(
+pub(super) fn cli_command_with_width(
     groups: &[orbit_core::app::plugin::PluginCliGroup],
     term_width: u16,
 ) -> Command {

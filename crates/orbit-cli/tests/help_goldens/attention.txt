@@ -6,22 +6,22 @@ Commands:
   wait  Block until attention changes, with no model turn
 
 Options:
-      --workspace <WORKSPACE>  Registered workspaces (repeatable; conflicts with --all)
-      --all                    Read every active workspace on this host and every registered host
-      --host <HOST>            Host name or machine id (repeatable); narrows which hosts are read
-      --kind <KIND>            Include kinds (repeatable) [see "--kind values"]
+      --workspace <WORKSPACE>    Registered workspaces (repeatable; conflicts with --all)
+      --all                      Read every active workspace on this host and every registered host
+      --host <HOST>              Host name or machine id (repeatable); narrows which hosts are read
+      --kind <KIND>              Include kinds (repeatable) [see "--kind values"]
       --exclude-kind <EXCLUDE_KIND>  Exclude kinds (repeatable) [see "--kind values"]
-      --awaits <AWAITS>        Who the item waits for (repeatable) [see "--awaits values"]
-      --severity <SEVERITY>    Minimum severity [values: low, medium, high, critical]
-      --status <STATUS>        Task lifecycle states (repeatable)
-      --tag <TAG>              Task tags (repeatable)
-      --task <TASK>            Task ids (repeatable)
-      --crew <CREW>            Assigned crews (repeatable)
+      --awaits <AWAITS>          Who the item waits for (repeatable) [see "--awaits values"]
+      --severity <SEVERITY>      Minimum severity [values: low, medium, high, critical]
+      --status <STATUS>          Task lifecycle states (repeatable)
+      --tag <TAG>                Task tags (repeatable)
+      --task <TASK>              Task ids (repeatable)
+      --crew <CREW>              Assigned crews (repeatable)
       --orchestrator <ORCHESTRATOR>  Attributed orchestrators (repeatable)
       --older-than <OLDER_THAN>  Minimum age, such as 90m, 36h or 3d
-      --since <SINCE>          Opaque cursor from a prior response; unusable tokens restart the list
-      --limit <LIMIT>          Public response limit, 1–500 (default 100)
-  -h, --help                   Print help
+      --since <SINCE>            Prior response's opaque cursor; a bad one restarts the list
+      --limit <LIMIT>            Public response limit, 1–500 (default 100)
+  -h, --help                     Print help
 
 --kind values:
   pilot_warning, pilot_hold, blocked, decision_open, review_waiting, review_delivery_stalled,
