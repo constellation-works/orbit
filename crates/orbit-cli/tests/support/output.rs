@@ -32,3 +32,14 @@ pub mod wrap;
 pub mod common {
     pub use super::{color, json, payload, pipe, render, sink, table, timestamp, wrap};
 }
+
+/// Production `agents scorecard` table renderer at the output boundary.
+#[path = "../../src/command/agents"]
+pub mod agent {
+    pub mod scorecard;
+    mod support;
+
+    pub fn scorecard_blocks(value: &serde_json::Value) -> Vec<super::payload::Block> {
+        scorecard::blocks(value)
+    }
+}
