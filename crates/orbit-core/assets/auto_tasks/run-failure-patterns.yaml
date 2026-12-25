@@ -85,7 +85,7 @@ template:
     falls in the window is one occurrence in its `leaf_run_id` on its host, attributed to the
     claimed pipeline job. Account for each settlement by its typed `accounting` field, never by
     matching its `reason` text: a settlement counts as a failure only when
-    `accounting.counts_as_failure` is true (`failure`, `baseline_red`, and the explicit
+    `accounting.counts_as_failure` is true (`failure` and the explicit
     `unrecorded` legacy outcome). `review_decision_hold` (a before-landing review refusal awaiting
     a recorded decision: its `kind` stays `fail`, `failure_class` stays `candidate`, its claim
     still blocks the task and its pull request stays open), `evidence_hold`, `operator_cancel`,
@@ -94,10 +94,18 @@ template:
     kept a retained branch untouched for inspection), `provider_limit_hold` (a `release`
     with `failure_class: provider`, `evidence: provider_unavailable` and recorded
     `run_evidence.root_cause.code: provider_limit`; its `accounting.reason` is `provider_limit`
-    and `accounting.counts_as_failure` is false), and `policy_decision_hold` (a failed
+    and `accounting.counts_as_failure` is false), `policy_decision_hold` (a failed
     `candidate` whose recorded `run_evidence.root_cause` is a `task_blocked_by_agent` blocker of
     kind `unresolved_policy_decision` with nonempty evidence; its `accounting.reason` is
-    `unresolved_policy_decision` and `accounting.counts_as_failure` is false) are designed outcomes: count them per outcome
+    `unresolved_policy_decision` and `accounting.counts_as_failure` is false), `baseline_red`
+    (a `release` with `failure_class: baseline_red` and `evidence: baseline_red`; its
+    `accounting.reason` is `baseline_red` and `accounting.counts_as_failure` is false;
+    `baseline_red` evidence on any other settlement stays a `failure`), and `complete_no_diff`
+    (a failed `candidate` with `evidence: final_recovery` whose owning task history recorded a
+    system-authored `final_recovery_completed` transition for the claim's bound leaf run id;
+    its `accounting.reason` is `final_recovery_completed` and `accounting.counts_as_failure` is
+    false; unapplied, refused, escalated, or non-`complete_no_diff` `final_recovery`
+    settlements stay `failure`) are designed outcomes: count them per outcome
     in the job's `held_7d` counter, not as failures. Keep the typed
     `accounting.counts_as_failure` boolean as the failure test for all settlements; do not infer
     failure from the outcome or reason. A `failure` whose `accounting.reason` is

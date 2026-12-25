@@ -84,7 +84,7 @@ These outcomes are held, not failed:
 
 Baseline-red evidence on any other settlement counts as a `failure`. That covers a failed settlement, or one with a missing or mismatched kind or class: it is malformed.
 
-The pending flag on any other settlement stays a `failure` with reason `review_decision_pending_without_candidate_failure`. Accounting is read-only: the claim stays failed and the task blocked.
+The pending flag on any other settlement stays a `failure` with reason `review_decision_pending_without_candidate_failure`. Accounting is read-only and changes no claim or task: for a failed claim the claim stays failed and the task stays blocked, except `complete_no_diff`, where the claim stays failed and the task stays in `review` (or beyond).
 
 ### Read the leaf's run evidence
 
