@@ -63,6 +63,10 @@ pub(crate) trait AutomationAutoTaskPort {
         definition: &AutoTaskDefinition,
     ) -> Result<TaskAddParams, OrbitError>;
 
+    /// The missing-definition error for `name`, listing the searched
+    /// definition roots and where valid auto-task names are listed.
+    fn auto_task_missing_error(&self, name: &str, shared_fallback: bool) -> OrbitError;
+
     /// Refuse a stale bundled contract before a mint is attempted.
     ///
     /// `Ok(())` means the definition may mint. The error is the same one a

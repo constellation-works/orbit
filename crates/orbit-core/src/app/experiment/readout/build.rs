@@ -19,6 +19,7 @@ use crate::app::experiment::definition::{
     validate_metric,
 };
 use crate::app::experiment::experiment_horizon_at;
+use crate::app::experiment::lifecycle::experiment_not_found;
 use crate::app::experiment::overlay::instruction_role;
 use crate::app::experiment::readout::outcome::{
     Observed, Outcome, REGRESSION_WINDOW_DAYS, TaskOutcome,
@@ -60,9 +61,7 @@ pub fn experiment_readout_at(
     let record = snapshot
         .experiment()
         .get(&workspace, id_or_name)?
-        .ok_or_else(|| {
-            OrbitError::InvalidInput(format!("no experiment `{id_or_name}` in this workspace"))
-        })?;
+        .ok_or_else(|| experiment_not_found(id_or_name))?;
     let rows = snapshot
         .experiment_assignment()
         .list_for_experiment(&workspace, &record.experiment.id)?;

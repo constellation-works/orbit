@@ -23,6 +23,7 @@ pub(super) fn not_found_message(kind: NotFoundKind, id: &str, guidance: Option<&
     let default_guidance;
     let guidance = guidance.unwrap_or(match kind {
         NotFoundKind::Task => "; see `orbit task list` for valid task IDs",
+        NotFoundKind::Friction => "; see `orbit friction list` for valid friction IDs",
         NotFoundKind::JobRun => {
             if orbit_types::task::is_valid_orb_task_id(id) {
                 default_guidance = format!(

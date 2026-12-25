@@ -333,13 +333,20 @@ pub(crate) fn condition_definition_for(
         }
     }
     match found.len() {
-        0 => Err(OrbitError::InvalidInput(format!(
-            "no {} named '{name}' in this workspace",
-            match kinds {
-                [only] => only.kind(),
-                _ => "routine or auto-task",
-            }
-        ))),
+        0 => Err(OrbitError::InvalidInput(match kinds {
+            [ConditionCarrier::Routine] => format!(
+                "no routine named '{name}' in this workspace{}",
+                orbit_common::not_found_guidance::ROUTINE_LIST
+            ),
+            [ConditionCarrier::AutoTask] => format!(
+                "no auto-task named '{name}' in this workspace{}",
+                orbit_common::not_found_guidance::EXPLAIN_AUTO_TASK_LIST
+            ),
+            _ => format!(
+                "no routine or auto-task named '{name}' in this workspace{}",
+                orbit_common::not_found_guidance::ROUTINE_OR_AUTO_TASK_LIST
+            ),
+        })),
         1 => {
             let carrier = found.remove(0);
             if !carrier.has_condition {

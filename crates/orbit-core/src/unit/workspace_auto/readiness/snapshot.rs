@@ -96,7 +96,8 @@ fn readiness_selected_ids(
         .find(|id| !snapshot.task_lookup.contains_key(*id))
     {
         return Err(OrbitError::InvalidInput(format!(
-            "task `{missing}` was not found in this workspace"
+            "task `{missing}` was not found in this workspace{}",
+            orbit_common::not_found_guidance::TASK_LIST
         )));
     }
     if ids.len() > limit {

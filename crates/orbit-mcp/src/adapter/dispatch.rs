@@ -194,6 +194,10 @@ impl OrbitToolServer {
             task_list: can_call("orbit_task_list", None),
             search: can_call("orbit_search", None),
             workspace_list: can_call("orbit_workspace_list", None),
+            auto_task_list: can_call("orbit_auto_task", Some("list")),
+            notice_list: can_call("orbit_notice_list", None),
+            experiment_list: can_call("orbit_experiment_list", None),
+            routine_control: can_call("orbit_routine_control", None),
         }
     }
 
