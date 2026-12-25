@@ -31,17 +31,17 @@ fn scorecard_blocks(value: &Value) -> Vec<Block> {
     };
     let mut columns = vec![
         Column::new("RANK").number(),
-        Column::new("ROW"),
-        Column::new("CREWS"),
+        Column::new("ROW").fixed(),
+        Column::new("CREWS").fixed().optional(),
         Column::new("UNITS").number(),
         Column::new("SCORE").number(),
-        Column::new("INTERVAL"),
+        Column::new("INTERVAL").fixed().optional(),
     ];
-    columns.extend(
-        terms
-            .iter()
-            .map(|term| Column::new(&text(&term["label"]).to_uppercase()).number()),
-    );
+    columns.extend(terms.iter().map(|term| {
+        Column::new(&text(&term["label"]).to_uppercase())
+            .number()
+            .optional()
+    }));
     let mut table = Table::new(columns)
         .keep_all_columns()
         .empty_message(empty)
@@ -95,13 +95,13 @@ fn scorecard_blocks(value: &Value) -> Vec<Block> {
 /// cell, with the crews that contributed to it.
 fn by_type_blocks(value: &Value) -> Vec<Block> {
     let columns = vec![
-        Column::new("CREWS").fixed(),
-        Column::new("ROW"),
-        Column::new("TIER"),
-        Column::new("TYPE"),
+        Column::new("CREWS").fixed().optional(),
+        Column::new("ROW").fixed(),
+        Column::new("TIER").fixed(),
+        Column::new("TYPE").fixed(),
         Column::new("N").number(),
-        Column::new("RAW").number(),
-        Column::new("CREW MEAN").number(),
+        Column::new("RAW").number().optional(),
+        Column::new("CREW MEAN").number().optional(),
         Column::new("SCORE").number(),
     ];
     let types = value["types"]
@@ -152,18 +152,18 @@ fn by_type_blocks(value: &Value) -> Vec<Block> {
 fn per_task_blocks(value: &Value) -> Vec<Block> {
     let terms = value["terms"].as_array().cloned().unwrap_or_default();
     let mut columns = vec![
-        Column::new("CREWS").fixed(),
-        Column::new("ROW"),
-        Column::new("TIER"),
-        Column::new("TYPE"),
+        Column::new("CREWS").fixed().optional(),
+        Column::new("ROW").fixed(),
+        Column::new("TIER").fixed(),
+        Column::new("TYPE").fixed(),
         Column::new("TAGS"),
-        Column::new("PATHS"),
+        Column::new("PATHS").path(),
     ];
-    columns.extend(
-        terms
-            .iter()
-            .map(|term| Column::new(&text(&term["label"]).to_uppercase()).number()),
-    );
+    columns.extend(terms.iter().map(|term| {
+        Column::new(&text(&term["label"]).to_uppercase())
+            .number()
+            .optional()
+    }));
     let mut table = Table::new(columns)
         .keep_all_columns()
         .empty_message("no implemented task in the window".to_string())
