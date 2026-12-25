@@ -234,6 +234,7 @@ mod shared_root_identity;
 mod standing_drain_keeper;
 mod step_recovery;
 mod store_gc;
+mod sweep_shutdown_horizon;
 mod sweep_timing;
 mod system_work_crews;
 mod tag_instructions;
