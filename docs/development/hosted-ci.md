@@ -165,7 +165,7 @@ The registration guard fails on a missing declaration (see [Declared self-test i
 Self-test trigger inputs are:
 
 - `scripts/*`, `.github/*`, `Makefile`, `.cargo/*`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `rustfmt.toml`, `desktop/rustfmt.toml`, `clippy.toml`, and `.config/nextest.toml`;
-- `install.sh`, `RELEASING.md`, `docs/runbooks/RB-15-release.md` (input to `test-release-promotion.py`), `docs/standards/*`, `AGENTS.md`, `CLAUDE.md`, `plugin/*`, `npm/*`, `.agents/*`, `.claude-plugin/*`, `server.json`, and `docs/development/examples/release-readiness/scripts/release-readiness.yaml`;
+- `install.sh`, `RELEASING.md`, `docs/runbooks/RB-15-release.md` (input to `test-release-promotion.py`), `docs/standards/*`, `AGENTS.md`, `CLAUDE.md`, `plugin/*`, `npm/*`, `.agents/*`, `.claude-plugin/*`, `server.json`, `docs/development/examples/release-readiness/scripts/release-readiness.yaml`, and `docs/development/examples/release-readiness/auto_tasks/release-prep.yaml`;
 - `crates/orbit-engine/tests/engine/pr_landing/infrastructure/fixtures/legacy-codeql.yml`, `crates/orbit-core/assets/activities/task_pilot.yaml`, and `docs/design/task-pilot/specs/instruction-core.md`.
 
 In `--guards-core`, changing only `scripts/docs/removed-dashboard-labels-allowlist.json` runs `test-ci-fast-guards.py` without the other self-tests; `--guards-qa` and unsplit modes still run all self-tests for it.

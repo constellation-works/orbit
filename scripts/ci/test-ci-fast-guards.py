@@ -801,16 +801,19 @@ done
                 self.assert_self_tests(True, mode)
 
     def test_server_json_and_release_readiness_manifest_select_self_tests(self):
-        """PR-mode runs the self-tests that read these two inputs.
+        """PR-mode runs the self-tests that read these inputs.
 
         server.json feeds the QA npm fixture, so the sweep runs full --check.
-        The release-readiness manifest feeds the adapter self-test.
+        The release-readiness manifest, release-prep example and RELEASING.md
+        feed the adapter self-test.
         """
         self.prepare_ci()
         self.init_ci_git()
         self.env["CI_TEST_BASE"] = self.git("rev-parse", "HEAD").stdout.strip()
         for path in ("server.json",
-                     "docs/development/examples/release-readiness/scripts/release-readiness.yaml"):
+                     "docs/development/examples/release-readiness/scripts/release-readiness.yaml",
+                     "docs/development/examples/release-readiness/auto_tasks/release-prep.yaml",
+                     "RELEASING.md"):
             target = self.root / path
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text("# changed input\n")
@@ -3355,7 +3358,8 @@ class SelfTestSelectionTests(unittest.TestCase):
          {"build/test-build-budget.sh", "release/test-make-install.py", "ci/test-ci-fast-guards.py"},
          ()),
         ("install.sh", {"release/test-installer-security.sh"}, ()),
-        ("RELEASING.md", {"release/test-release-promotion.py"}, ()),
+        ("RELEASING.md",
+         {"release/test-release-promotion.py", "release/test-release-readiness-adapter.py"}, ()),
         ("docs/runbooks/RB-15-release.md", {"release/test-release-promotion.py"}, ()),
         ("crates/orbit-core/assets/activities/task_pilot.yaml",
          {"pilot-fixtures/test-pilot-fixtures.py"}, ()),
@@ -3365,6 +3369,8 @@ class SelfTestSelectionTests(unittest.TestCase):
          {"release/test-check-npm-package.py", "release/test-mcp-registry-publish-workflow.sh",
           "qa/test-qa-full-sweep.py"}, ()),
         ("docs/development/examples/release-readiness/scripts/release-readiness.yaml",
+         {"release/test-release-readiness-adapter.py"}, ()),
+        ("docs/development/examples/release-readiness/auto_tasks/release-prep.yaml",
          {"release/test-release-readiness-adapter.py"}, ()),
         ("crates/orbit-engine/tests/engine/pr_landing/infrastructure/fixtures/legacy-codeql.yml",
          {"ci/test-pr-state-workflows.py"}, ()),
