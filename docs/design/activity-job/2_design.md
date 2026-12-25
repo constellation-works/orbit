@@ -4,7 +4,7 @@ type: design
 title: "Activity / Job — Design"
 owner: codex
 created_date: 2026-04-21
-updated_date: 2026-12-20
+updated_date: 2026-12-25
 last_validated: 2026-12-09
 status: Draft
 feature: activity-job
