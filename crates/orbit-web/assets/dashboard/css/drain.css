@@ -280,7 +280,17 @@
 .drain-throttle-line { display: block; }
 /* A provider-limit note the operator can dismiss until its limits change. */
 .drain-provider-limit-note { display: flex; align-items: flex-start; gap: var(--space-8); }
-.drain-provider-limit-text { flex: 1 1 auto; min-width: 0; }
+.drain-provider-limit-list { flex: 1 1 auto; min-width: 0; margin: 0; padding: 0; list-style: none; }
+/* A warning's detail opens on demand. The summary is the whole line, at least
+   24px tall for a tap. */
+.drain-warning-summary { position: relative; box-sizing: border-box; min-height: 24px; padding: var(--space-2) 0 var(--space-2) var(--space-16); list-style: none; cursor: pointer; }
+.drain-warning-summary::-webkit-details-marker { display: none; }
+.drain-warning-summary::before { content: "▸"; position: absolute; left: 0; color: var(--fg-mute); }
+.drain-warning-more[open] > .drain-warning-summary::before { content: "▾"; }
+.drain-warning-summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.drain-warning-list { margin: 0; padding: 0 0 0 var(--space-16); list-style: none; font-size: var(--text-sm); }
+.drain-warning-list > li { padding: var(--space-2) 0; }
+.drain-warning-whole { display: inline-block; max-width: 100%; }
 .drain-note-dismiss {
   flex: 0 0 auto; display: inline-grid; place-items: center; width: 20px; height: 20px; margin: 0 calc(-1 * var(--space-4)) 0 0;
   padding: 0; border: 0; border-radius: var(--radius-xs); background: transparent; color: inherit; opacity: 0.75; cursor: pointer;
@@ -303,6 +313,11 @@
   padding-top: var(--space-8); border-top: 1px solid var(--warn-line);
 }
 .drain-provider-auth-body { flex: 1 1 auto; min-width: 0; }
+.drain-provider-auth-body > p { margin: 0; }
+.drain-provider-auth-runs { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--space-12); }
+.drain-provider-auth-runs > .drain-warning-more[open] { flex: 1 1 100%; }
+/* A run ID moves to the next line whole. */
+.drain-provider-auth-runs .operation-run-link { display: inline-block; max-width: 100%; padding: var(--space-2) 0; }
 .drain-provider-auth-fix { font-family: var(--font-mono, ui-monospace, monospace); }
 
 /* The footer: the window's run and auto-concurrency, Stop, then its help. */
