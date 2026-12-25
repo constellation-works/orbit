@@ -89,9 +89,9 @@ template:
     `crew_source` with `orbit.task.show`, and the workspace's type pools with
     `orbit config get workflow.type_complexity_crews --json`. Adding is safe
     when every condition of at least one rule below holds. `unset` means the
-    task names no crew, `empty` means the command returned `{}`, `*` matches
-    any ending, and `<complexity>` is the task's own complexity. A value you
-    cannot read matches no rule.
+    task names no crew, `empty` means the returned JSON object's `value` field
+    is `{}`, `*` matches any ending, and `<complexity>` is the task's own
+    complexity. A value you cannot read matches no rule.
 
     ```yaml
     adding_is_safe_when:
