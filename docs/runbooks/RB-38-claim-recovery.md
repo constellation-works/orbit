@@ -66,7 +66,7 @@ To inspect the recorded worktree for a task's current linked run, open its dashb
 
 ### Count a settlement as held or failed
 
-Each settlement's `accounting` (`outcome`, `counts_as_failure`, `reason`) is how the scan counts it. It derives from the typed kind, class, `review_decision_pending` flag, and the leaf's recorded step code and blocker evidence. It never derives from the reason text [ORB-21840].
+Each settlement's `accounting` (`outcome`, `counts_as_failure`, `reason`) is how the scan counts it. It derives from the typed kind, class, `review_decision_pending` flag, the leaf's recorded step code and blocker evidence, and owner-recorded task history. It never derives from the reason text [ORB-21840]. Keep `accounting.counts_as_failure` as the typed failure test.
 
 These outcomes are held, not failed:
 
@@ -78,8 +78,9 @@ These outcomes are held, not failed:
 | `delivery_hold` | An `environment` settlement whose leaf recorded `delivery_stale_branch` or `no_diff_expected_changed`. |
 | `provider_limit_hold` | A `provider` release with `provider_unavailable` evidence and a recorded `provider_limit` root code. |
 | `baseline_red` | A `release` with `failure_class: baseline_red` and `evidence: baseline_red`. The base is red, and the owner holds the task until it passes. |
+| `complete_no_diff` | A failed `candidate` settlement with `evidence: final_recovery` whose owning task history recorded an owner-verified `final_recovery_completed` transition for the claim's bound leaf run id (`reason: final_recovery_completed`). |
 
-`evidence_hold` and `operator_cancel` are held too. `failure` and legacy `unrecorded` count as failures.
+`evidence_hold` and `operator_cancel` are held too. `failure` and legacy `unrecorded` count as failures. Unapplied, refused, escalated, or non-`complete_no_diff` `final_recovery` settlements have no matching `final_recovery_completed` entry and stay counted as `failure`.
 
 Baseline-red evidence on any other settlement counts as a `failure`. That covers a failed settlement, or one with a missing or mismatched kind or class: it is malformed.
 
