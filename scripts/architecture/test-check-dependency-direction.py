@@ -3338,7 +3338,7 @@ class RelativeImportTests(unittest.TestCase):
             **method,
             "../app/task/handoff_claim.rs":
                 "impl OrbitRuntime {\n    pub(crate) fn landing_claim(&self) {}\n}\n",
-            "../app/run/pr_repair/admission.rs":
+            "../app/run/resume/pr_repair/admission.rs":
                 "impl OrbitRuntime {\n    fn admit(&self) { self.landing_claim(); }\n}\n",
             "../app/review/landing_dispatch_port.rs":
                 "pub(crate) trait ReviewLandingDispatchPort {\n"
@@ -3869,7 +3869,8 @@ class RelativeImportTests(unittest.TestCase):
                 ("../app/run/worker.rs", f"{climb}super::super::{{{module}::Probe}}"),
                 ("../app/run/worker.rs", f"{climb}super::super::{{\n    RunOwnerLiveness,\n    {module}::{{Probe}},\n}}"),
                 ("../app/run/exec/mod.rs", f"{climb}super::super::{{{module}::Probe}}"),
-                ("../app/run/pr_repair/adoption.rs", f"{climb}super::super::super::{{{module}::Probe}}"),
+                ("../app/run/resume/pr_repair/adoption.rs",
+                 f"{climb}super::super::super::super::{{{module}::Probe}}"),
                 ("../app/run/worker.rs", f"super::{{super::{{{climb}{module}::Probe}}}}"),
             )], rejected=True)
 
@@ -4815,9 +4816,10 @@ class RelativeImportTests(unittest.TestCase):
         # Accepted rows share one run: any false hit on any row fails it.
         self.check_rows([
             (relative, f"use {tree};\n") for relative, tree in (
-                ("../app/run/pr_repair/adoption.rs", "super::super::{RunOwnerLiveness, run_owner_liveness}"),
+                ("../app/run/resume/pr_repair/adoption.rs",
+                 "super::super::super::{RunOwnerLiveness, run_owner_liveness}"),
                 ("../app/run/worker.rs", "super::{distributed::Probe, super::unit::pull_drain::Other}"),
-                ("../app/run/pr_repair/adoption.rs", "super::super::{distributed::Probe}"),
+                ("../app/run/resume/pr_repair/adoption.rs", "super::super::super::{distributed::Probe}"),
             )
         ], rejected=False)
 

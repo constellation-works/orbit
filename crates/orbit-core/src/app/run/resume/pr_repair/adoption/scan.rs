@@ -29,12 +29,12 @@ const CANDIDATE_STATUSES: [TaskStatus; 4] = [
 
 /// The leaf a candidate's repair decides on, and the held successor it
 /// stands in for.
-pub(in crate::app::run::pr_repair) struct RepairLeaf {
-    pub(in crate::app::run::pr_repair) run: JobRun,
+pub(in crate::app::run::resume::pr_repair) struct RepairLeaf {
+    pub(in crate::app::run::resume::pr_repair) run: JobRun,
     /// [ORB-36562] The task's newest own leaf when it is a held successor
     /// that stopped before it opened the task's pull request; `run` is then
     /// the newest own leaf that did.
-    pub(in crate::app::run::pr_repair) successor: Option<String>,
+    pub(in crate::app::run::resume::pr_repair) successor: Option<String>,
 }
 
 /// Start an out-of-run auto-fix for each blocked Orbit pull request whose
@@ -203,7 +203,7 @@ pub(crate) fn repair_out_of_run_pull_requests(
 /// envelope is read, so unrelated task history costs no reads and old leaves
 /// remain discoverable. The projection is fresh on each call, with no age
 /// window or cache.
-pub(in crate::app::run::pr_repair) fn delivery_candidate_tasks(
+pub(in crate::app::run::resume::pr_repair) fn delivery_candidate_tasks(
     rt: &Stored,
     states: Vec<JobRunState>,
     statuses: Vec<TaskStatus>,
@@ -282,7 +282,7 @@ fn push_repair_skip(
 /// The newest `task_pr_pipeline` run that carries only `task_id`, whatever
 /// its state: a later finished run speaks for the task, so the verdict
 /// never resumes an older stopped one.
-pub(in crate::app::run::pr_repair) fn newest_own_delivery_leaf(
+pub(in crate::app::run::resume::pr_repair) fn newest_own_delivery_leaf(
     rt: &Stored,
     task_id: &str,
 ) -> Result<Option<JobRun>, OrbitError> {
@@ -295,7 +295,7 @@ pub(in crate::app::run::pr_repair) fn newest_own_delivery_leaf(
 /// the task records a failure inherited from the base, nothing watches the
 /// pull request: the newest own leaf that opened it stands in, and the
 /// verdict routes only an inherited failure through it.
-pub(in crate::app::run::pr_repair) fn repair_leaf(
+pub(in crate::app::run::resume::pr_repair) fn repair_leaf(
     rt: &Stored,
     task: &Task,
 ) -> Result<Option<RepairLeaf>, OrbitError> {

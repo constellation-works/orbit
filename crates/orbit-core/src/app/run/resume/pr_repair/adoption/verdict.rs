@@ -15,12 +15,12 @@ use super::inherited::{InheritedRoute, RouteCandidate, inherited_route};
 use super::pass_types::{BlockerRead, CLEAN_RECHECK, Repair};
 use super::{PassReads, RepairAuthority, RepairObservation, Verdict};
 use crate::app::run::is_claimed_execution;
-use crate::app::run::pr_repair::held::{
+use crate::app::run::read_run_state;
+use crate::app::run::resume::pr_repair::held::{
     HELD_HANDBACK_CEILING, auto_fix_stopped, handed_back_hold, held_backoff, held_backoff_until,
     held_handbacks, held_refusal, stale_check_answer_hold, unrepaired_check_repair,
 };
-use crate::app::run::pr_repair::ledger::{budget_note, ledger_admits};
-use crate::app::run::read_run_state;
+use crate::app::run::resume::pr_repair::ledger::{budget_note, ledger_admits};
 use crate::app::run::resume_lineage_run_ids;
 use crate::app::run::shelving_run_id;
 use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
@@ -85,7 +85,7 @@ struct ObservedPull {
 /// request has spent and has left, or why ledger evidence is unavailable
 /// when the task ledger cannot be read. A pull request with nothing to
 /// repair (`no_blocker`, `checked_recently`) is reported as it is.
-pub(in crate::app::run::pr_repair) fn skip_detail_with_budget(
+pub(in crate::app::run::resume::pr_repair) fn skip_detail_with_budget(
     rt: &Stored,
     task_id: &str,
     observation: &RepairObservation,
@@ -106,7 +106,7 @@ pub(in crate::app::run::pr_repair) fn skip_detail_with_budget(
 /// Whether the pull request of `task_id`'s repair `leaf` is repaired,
 /// and if not, why. A repair still has to be planned
 /// ([`super::plan_repair`]) before it starts.
-pub(in crate::app::run::pr_repair) fn repair_verdict(
+pub(in crate::app::run::resume::pr_repair) fn repair_verdict(
     rt: &Host,
     leaf: &RepairLeaf,
     task_id: &str,

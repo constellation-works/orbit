@@ -17,8 +17,6 @@ mod detail;
 mod exec;
 mod execution;
 mod failure;
-mod final_recovery;
-mod forge_hold_resume;
 mod history;
 mod inspection;
 mod job;
@@ -28,13 +26,11 @@ mod locate;
 mod lock_holders;
 mod logs;
 mod metrics;
-mod orphan_adoption;
 mod pilot_submit;
 mod pipeline;
 mod pipeline_action;
 mod pipeline_command;
 mod port;
-mod pr_repair;
 mod read;
 mod record;
 mod reliability;
@@ -43,14 +39,12 @@ mod review_hold;
 mod script;
 mod script_step;
 mod show;
-mod stale_base;
 mod standing_drain_keeper;
 mod submission;
 mod summary;
 mod task_labels;
 mod task_port;
 mod triage_submit;
-mod upgrade_resume;
 mod workflow;
 
 use std::marker::PhantomData;
@@ -63,8 +57,8 @@ use pipeline::{
     normalize_pipeline_wait_poll_interval, normalize_pipeline_wait_timeout, resolve_ship_mode,
     ship_submission_receipt, worker_resource_limit_evidence,
 };
-use pr_repair::{auto_fix_stopped, unrepaired_check_repair};
 use resume::{OUT_OF_RUN_AUTO_FIX_KEY, shelving_run_id};
+use resume::{auto_fix_stopped, unrepaired_check_repair};
 use resume::{plan_completion_repair_resume, resume_lineage_run_ids};
 
 pub use crate::app::task::pilot::{
@@ -115,8 +109,6 @@ pub(crate) use exec::{V2RunFinalizationOptions, finalize_v2_pipeline_run, seed_v
 pub(crate) use exec::{replay_job_run_with_claim, submit_replay_run};
 pub(crate) use execution::{AdmittedInvocation, ExecutionPort};
 pub(crate) use failure::failure_root_line;
-pub(crate) use final_recovery::{admit_run_final_recovery, apply_run_final_recovery};
-pub(crate) use forge_hold_resume::auto_resume_forge_held_runs;
 pub use history::{
     FailureRow, RUN_FAILURE_OUTCOMES, RunHistory, RunListFilter, RunListProfile, RunStateRefusal,
     RunStateSelector,
@@ -135,7 +127,6 @@ pub use metrics::{
     OrchestrationSummary, OutcomeCounts, Rate, RatioSummary, RecoveryReliability,
     ReliabilityWindow, RuntimeReliability, TaskTokenSpend, TaskTokenTotals, TokenInputSummary,
 };
-pub(crate) use orphan_adoption::{AdoptionAuthority, adopt_orphaned_deliveries};
 #[cfg(not(feature = "test-support"))]
 pub(crate) use pilot_submit::submit_explicit_task_pilot;
 pub(crate) use pilot_submit::{live_task_pilot_run, validate_pilot_string_task_ids_input};
@@ -195,15 +186,6 @@ pub use port::pull_run_detail::{
 pub(crate) use port::pull_settlement::SETTLEMENT_REFUSAL_REMEDY;
 pub(crate) use port::review_hook::ReviewAdmissionHook;
 pub(crate) use port::review_layer::{review_layer_json, review_layer_json_for_run};
-pub use pr_repair::{TaskAutoFixError, TaskAutoFixRefusal};
-pub(crate) use pr_repair::{
-    admit_ci_rerun, admit_handoff_base_update, admit_pr_auto_fix, admit_pr_base_update,
-    admit_pr_infrastructure, live_out_of_run_auto_fixes, pr_auto_fix_spent,
-    recover_merge_quota_holds, repair_out_of_run_pull_requests,
-};
-pub(crate) use pr_repair::{handed_back_hold, held_refusal};
-#[cfg(not(feature = "test-support"))]
-pub(crate) use pr_repair::{start_task_pr_auto_fix, task_pr_auto_fix_readiness};
 pub use read::RunRead;
 pub(crate) use record::run_stop_sentence;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -270,9 +252,11 @@ pub(crate) use record::{SENDER_CGROUP_MAX_BYTES, SENDER_COMM_MAX_BYTES};
 pub(crate) use record::{
     SIGNAL_SENDER_MARKER, STOP_EVIDENCE_HEADER, StopEvidenceHeader, stop_evidence_path,
 };
+pub(crate) use resume::auto_resume_forge_held_runs;
 pub(crate) use resume::submit_drain_resume;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use resume::submit_resume_run;
+pub(crate) use resume::{AdoptionAuthority, adopt_orphaned_deliveries};
 pub(crate) use resume::{
     DeliveryRecoveryAuthority, authenticate_published_completion, classify_published_completion,
     desktop_native_publication_proof, escalated_publication_local_gate,
@@ -287,6 +271,24 @@ pub(crate) use resume::{
 };
 pub(crate) use resume::{DrainResume, PublishedResume, ResumePlan, task_ids_from_input};
 pub use resume::{ResumeSubmissionProfile, ResumeSubmissionReceipt};
+pub(crate) use resume::{
+    STALE_BASE_REFUSAL, has_admitted_local_setup_after_hold, retain_local_host_runs,
+    stale_base_hold, stale_owner_base_cleared,
+};
+pub use resume::{TaskAutoFixError, TaskAutoFixRefusal};
+pub(crate) use resume::{
+    admit_ci_rerun, admit_handoff_base_update, admit_pr_auto_fix, admit_pr_base_update,
+    admit_pr_infrastructure, live_out_of_run_auto_fixes, pr_auto_fix_spent,
+    recover_merge_quota_holds, repair_out_of_run_pull_requests,
+};
+pub(crate) use resume::{admit_run_final_recovery, apply_run_final_recovery};
+pub(crate) use resume::{
+    auto_resume_upgrade_interrupted_runs, drain_upgrade_boundary, is_claimed_execution,
+    yield_run_at_step_boundary,
+};
+pub(crate) use resume::{handed_back_hold, held_refusal};
+#[cfg(not(feature = "test-support"))]
+pub(crate) use resume::{start_task_pr_auto_fix, task_pr_auto_fix_readiness};
 pub use review_hold::{HandedOffReviewClaim, ReviewHold, ReviewHoldKind};
 pub(crate) use review_hold::{
     current_review_hold, open_handed_off_claim, recover_handed_off_claim_command,
@@ -304,10 +306,6 @@ pub(crate) use script_step::{
 #[cfg(not(feature = "test-support"))]
 pub(crate) use script_step::{grant_script_from_dashboard, script_grant_overview};
 pub use show::{RunDetail, ShownRun, WaitingTasks};
-pub(crate) use stale_base::{
-    STALE_BASE_REFUSAL, has_admitted_local_setup_after_hold, retain_local_host_runs,
-    stale_base_hold, stale_owner_base_cleared,
-};
 #[cfg(not(feature = "test-support"))]
 pub(crate) use standing_drain_keeper::standing_drain_keeper_view;
 pub(crate) use standing_drain_keeper::{
@@ -328,10 +326,6 @@ pub use triage_submit::{EscalationTriageRefusal, EscalationTriageSubmitError};
 #[cfg(not(feature = "test-support"))]
 pub(crate) use triage_submit::{
     escalation_triage_eligibility_json, submit_explicit_escalation_triage,
-};
-pub(crate) use upgrade_resume::{
-    auto_resume_upgrade_interrupted_runs, drain_upgrade_boundary, is_claimed_execution,
-    yield_run_at_step_boundary,
 };
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.
 pub use crate::unit::change_watch::{RunStateStamp, TaskChangeStamp};
@@ -386,9 +380,6 @@ pub use pipeline::{
     pipeline_workers_spawned,
 };
 #[cfg(feature = "test-support")]
-#[doc(hidden)]
-pub use pr_repair::{start_task_pr_auto_fix, task_pr_auto_fix_readiness};
-#[cfg(feature = "test-support")]
 pub use record::with_run_root_cause_write_hook;
 #[cfg(feature = "test-support")]
 pub(crate) use record::{add_delivery_repository_reads, delivery_repository_reads};
@@ -397,9 +388,15 @@ pub(crate) use record::{add_delivery_repository_reads, delivery_repository_reads
 pub use reliability::pipeline_reliability;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
+pub use resume::record_upgrade_interruption_for_test;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
 pub use resume::submit_resume_run;
 #[cfg(feature = "test-support")]
 pub use resume::with_merge_quota_recovery_time;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use resume::{start_task_pr_auto_fix, task_pr_auto_fix_readiness};
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use script_step::{
@@ -414,9 +411,6 @@ pub use task_port::{delivery_attention, delivery_attention_map, with_review_read
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use triage_submit::{escalation_triage_eligibility_json, submit_explicit_escalation_triage};
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
-pub use upgrade_resume::record_upgrade_interruption_for_test;
 
 /// The job a follower drain runs. Run records persist this string, so its
 /// value never changes.

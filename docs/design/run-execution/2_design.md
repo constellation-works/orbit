@@ -59,7 +59,7 @@ The first draft's `job`, `activity` and `automation` trees in the engine, and it
 | --- | --- |
 | Start and execute a run | [`app/run/exec/`](../../../crates/orbit-core/src/app/run/exec/mod.rs) and [`app/run/execution/`](../../../crates/orbit-core/src/app/run/execution/mod.rs) |
 | Resume planning | [`app/run/resume/`](../../../crates/orbit-core/src/app/run/resume/mod.rs) |
-| Final recovery | [`app/run/final_recovery.rs`](../../../crates/orbit-core/src/app/run/final_recovery.rs) |
+| Final recovery | [`app/run/resume/final_recovery.rs`](../../../crates/orbit-core/src/app/run/resume/final_recovery.rs) |
 | Run state writes | [`stored/job_runs/state.rs`](../../../crates/orbit-runtime/src/stored/job_runs/state.rs) in `orbit-runtime` |
 | Composition | [`composition/execution.rs`](../../../crates/orbit-core/src/composition/execution.rs) |
 | Host adapter | [`adapter/engine_host/`](../../../crates/orbit-core/src/adapter/engine_host/mod.rs) |
@@ -121,7 +121,7 @@ A reader cannot return a writer. Only an admitted owner gets a landing operation
 
 The last row is a known gap. Narrowing those two consumers was dropped. [ORB-39858] checked instead whether an unbound, cancelled or finished run can still act through agent, shell, script or tool calls. It found one gap: a cancelled run's shell child that ignores SIGTERM keeps running ([ORB-40292], open). The shell and tool cases were run on macOS. The agent and script cases, and Linux as a whole, were only read in the code.
 
-A host callback for recovery may record or settle a recovery. It must not start a run, resume one or re-enter a command. The one decision that starts a run is `resume_run`. When a live run applies it, Core [refuses it](../../../crates/orbit-core/src/app/run/final_recovery.rs) and the task escalates with the reason ([ORB-40548]). The blocked-task backstop and the owner of a settled claim apply decisions outside a live run and may still use it. The [dependency guard](../../../scripts/architecture/check-dependency-direction.sh) refuses an import in the callback files that would start a run ([ORB-39856]). That guard cannot see a run started through the shared applier, so the refusal has its own test.
+A host callback for recovery may record or settle a recovery. It must not start a run, resume one or re-enter a command. The one decision that starts a run is `resume_run`. When a live run applies it, Core [refuses it](../../../crates/orbit-core/src/app/run/resume/final_recovery.rs) and the task escalates with the reason ([ORB-40548]). The blocked-task backstop and the owner of a settled claim apply decisions outside a live run and may still use it. The [dependency guard](../../../scripts/architecture/check-dependency-direction.sh) refuses an import in the callback files that would start a run ([ORB-39856]). That guard cannot see a run started through the shared applier, so the refusal has its own test.
 
 ## Selecting a resume route
 
@@ -166,7 +166,7 @@ A seed copies the source state and changes the run ID. It keeps the original bat
 
 ### Applying an in-run recovery
 
-The engine asks for admission before the recovery activity starts, so a restart cannot spend the same recovery twice. [Core records it](../../../crates/orbit-core/src/app/run/final_recovery.rs). The decision and the rewind are saved in one transaction. The checks for the task, the admitted key and a different recorded decision run inside it ([ORB-39865]), so two different decisions cannot both pass.
+The engine asks for admission before the recovery activity starts, so a restart cannot spend the same recovery twice. [Core records it](../../../crates/orbit-core/src/app/run/resume/final_recovery.rs). The decision and the rewind are saved in one transaction. The checks for the task, the admitted key and a different recorded decision run inside it ([ORB-39865]), so two different decisions cannot both pass.
 
 Two operations discard finished steps, and they discard different things on purpose:
 

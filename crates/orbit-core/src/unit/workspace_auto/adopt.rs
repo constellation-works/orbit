@@ -3,7 +3,7 @@
 //! held once its reset passed, and, in an `--auto-fix` drain, hands a
 //! conflicting or red Orbit pull request whose task has no live run back to
 //! its delivery for a repair. What qualifies is
-//! `app::run::orphan_adoption`'s, `app::run::recover_merge_quota_holds`'s and
+//! `app::run::resume::orphan_adoption`'s, `app::run::recover_merge_quota_holds`'s and
 //! `app::run::repair_out_of_run_pull_requests`'s decision; this step only
 //! supplies the drain's authority and its free leaf slots. Only a malformed step input
 //! or a non-contention checkpoint failure fails it; candidate store or forge
