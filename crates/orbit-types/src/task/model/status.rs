@@ -15,8 +15,9 @@ pub const NO_AUTO_APPROVE_TAG: &str = "no-auto-approve";
 pub const APPROVAL_HOLD_TAGS_KEY: &str = "workflow.approval_hold_tags";
 
 /// The tags whose proposals no automatic promotion authority approves while
-/// [`APPROVAL_HOLD_TAGS_KEY`] is unset.
-pub const DEFAULT_APPROVAL_HOLD_TAGS: &[&str] = &["security"];
+/// [`APPROVAL_HOLD_TAGS_KEY`] is unset: `security`, and the tag the shipped
+/// review jobs file their security findings with.
+pub const DEFAULT_APPROVAL_HOLD_TAGS: &[&str] = &["security", "security-review"];
 
 /// Tasks carrying this tag are never admitted by an automatic drain
 /// (`orbit run auto`, pull-drain followers or any automatic admission pass)

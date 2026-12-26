@@ -1,9 +1,9 @@
 // `workflow.approval_hold_tags`: which proposals wait for a person.
 
-/// Unset holds `security`; a list is normalized and replaces the default, the
+/// Unset holds both security tags; a list is normalized and replaces the default, the
 /// workspace's replaces the global one, and a blank tag fails the load.
 #[test]
-fn approval_hold_tags_default_to_security_and_layer_as_a_whole_list() {
+fn approval_hold_tags_default_to_both_security_tags_and_layer_as_a_whole_list() {
     let global = tempfile::tempdir().expect("global tempdir");
     let workspace = tempfile::tempdir().expect("workspace tempdir");
     let roots = ConfigRoots::new(global.path(), workspace.path());
@@ -21,7 +21,10 @@ fn approval_hold_tags_default_to_security_and_layer_as_a_whole_list() {
             .map_err(|error| error.to_string())
     };
 
-    assert_eq!(load("", "").expect("load config"), ["security"]);
+    assert_eq!(
+        load("", "").expect("load config"),
+        ["security", "security-review"]
+    );
     assert_eq!(load("[\" Billing \"]", "").expect("load config"), ["billing"]);
     assert_eq!(load("[\"billing\"]", "[\"legal\"]").expect("load config"), ["legal"]);
     assert!(load("[\"billing\"]", "[]").expect("load config").is_empty());

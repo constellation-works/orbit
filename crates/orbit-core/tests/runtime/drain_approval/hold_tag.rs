@@ -52,7 +52,7 @@ fn a_held_proposal_is_still_assessed_and_its_receipt_does_not_approve_it() {
 /// A person's approval is enough: the tag stays and a drain takes the task.
 fn a_persons_approval_releases_the_task_to_the_drain() {
     let (ws, drain) = harness_for(3600);
-    let held = ws.tagged_task("held", &["security"]);
+    let held = ws.tagged_task("held", &["security-review"]);
     assert_idle_hold(&ws, &drain, &held, HOLD);
     task::approve_task(&ws.runtime, &held.id, Some("rated".into()), None).unwrap();
     assert_status(&ws, &held, TaskStatus::Backlog);

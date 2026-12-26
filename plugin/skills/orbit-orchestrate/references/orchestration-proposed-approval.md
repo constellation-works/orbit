@@ -46,8 +46,8 @@ does not authorize an operator action; follow the user's instructions.
   the task stays `proposed`, held with the tag's name as reason. Use
   `no-auto-approve` to stop only automatic approval, `no-drain` to also keep
   work out of drains.
-- A tag listed in `workflow.approval_hold_tags` (default `security`) holds the
-  same way, as `approval_hold_tag`. A person approves the task; keep the tag.
+- A tag listed in `workflow.approval_hold_tags` (default `security` and
+  `security-review`) holds the same way, as `approval_hold_tag`. A person approves the task; keep the tag.
 - An untagged task whose current pilot assessment is `verified_no_diff` is
   held as `pilot_verified_no_diff` with the pilot's evidence and cited
   commits. If Orbit automation filed it (`ci-failure-sweep`,
