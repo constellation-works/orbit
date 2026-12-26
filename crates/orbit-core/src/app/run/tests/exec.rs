@@ -17,13 +17,13 @@ use crate::app;
 use crate::app::audit::audit_failure_incidents;
 use crate::app::run::finalize_v2_pipeline_run;
 use crate::app::run::get_job_run_backend;
-use crate::app::run::job_run_to_json;
 use crate::app::run::pipeline::{
     V2JobRunResult, V2RunFinalizationOptions, record_delivered_worktree_cleanup,
 };
 use crate::app::run::plan_job_run_resume;
 use crate::app::run::seed_v2_pipeline_run;
 use crate::app::run::write_run_state;
+use crate::app::run::{job_run_to_json, run_display_steps};
 use crate::runtime::Run;
 
 #[derive(Clone, Copy, Debug)]
@@ -559,6 +559,165 @@ fn detached_worker_persists_unrecognized_audit_step_outcomes_as_failed() {
     );
     for field in ["error_code", "error_sentence", "error_message"] {
         assert_eq!(row[field], json!(null), "{field}");
+    }
+}
+
+/// [ORB-42024] A step that failed with a typed code and is later skipped or
+/// denied in the same run (a `when:` guard gone false after a recovery
+/// rewind, or a denied retry) must not keep the prior attempt's code or
+/// diagnostic: the closing event replaces the outcome and message, so it
+/// replaces the code too.
+#[test]
+fn skipped_and_denied_steps_drop_a_prior_attempts_error_code() {
+    use orbit_engine::V2AuditWriter;
+    use orbit_types::workflow::activity_job::V2AuditEventKind;
+
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
+        &skipped_and_denied_steps_drop_a_prior_attempts_error_code,
+    )) {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let global = root.path().join("global");
+    let workspace = root.path().join("repo/.orbit");
+    std::fs::create_dir_all(&global).unwrap();
+    std::fs::create_dir_all(&workspace).unwrap();
+    let runtime = crate::composition::from_roots(&global, &workspace).unwrap();
+    let started = Utc::now();
+    let input = json!({});
+    let run = runtime
+        .stored()
+        .stores()
+        .jobs()
+        .insert_job_run("task_pr_pipeline", 1, started, Some(input.clone()), None)
+        .unwrap();
+    runtime
+        .stored()
+        .stores()
+        .jobs()
+        .mark_job_run_running(&run.run_id, started, std::process::id())
+        .unwrap();
+    write_run_state(
+        runtime.stored(),
+        &run.run_id,
+        &PipelineState::new(run.run_id.clone(), run.job_id.clone(), input.clone()),
+    )
+    .unwrap();
+    let writer = V2AuditWriter::with_disk_sinks(
+        &runtime.base().paths().audit_dir,
+        runtime.stored().stores().host_store().clone(),
+        runtime.base().workspace_id().unwrap(),
+        &run.run_id,
+        "fixture",
+        Some(runtime.base().paths().repo_root.as_path()),
+    )
+    .unwrap();
+    let diagnostic = json!({"code": "image_not_seen", "detail": "prior attempt"});
+    let failed_attempt = |writer: &V2AuditWriter, step_id: &str| {
+        writer
+            .emit(V2AuditEventKind::StepStarted {
+                step_id: step_id.into(),
+            })
+            .unwrap();
+        writer
+            .emit(V2AuditEventKind::StepFinished {
+                step_id: step_id.into(),
+                lock_wait_ms: None,
+                outcome: "error".into(),
+                error_code: Some("image_not_seen".into()),
+                error_diagnostic: Some(diagnostic.clone()),
+                error_message: Some("the picture was not read".into()),
+            })
+            .unwrap();
+    };
+    failed_attempt(&writer, "guarded");
+    writer
+        .emit(V2AuditEventKind::StepSkipped {
+            step_id: "guarded".into(),
+            reason: "when: false".into(),
+        })
+        .unwrap();
+    failed_attempt(&writer, "denied_step");
+    writer
+        .emit(V2AuditEventKind::StepDenied {
+            step_id: "denied_step".into(),
+            reason: "denied by policy".into(),
+        })
+        .unwrap();
+    let result = V2JobRunResult {
+        run_id: run.run_id.clone(),
+        job_name: run.job_id.clone(),
+        success: true,
+        evidence_hold: None,
+        forge_hold: None,
+        child_cancelled: false,
+        pipeline: json!({}),
+        message: None,
+        failure_code: None,
+        events_emitted: 0,
+        parked: None,
+    };
+    finalize_v2_pipeline_run(
+        &runtime,
+        &run,
+        &input,
+        started,
+        Utc::now(),
+        Ok(&result),
+        V2RunFinalizationOptions::DETACHED_WORKER,
+    )
+    .unwrap();
+
+    let expected = [
+        ("guarded", "skipped", "when: false"),
+        ("denied_step", "denied", "denied by policy"),
+    ];
+    let audit_steps = runtime
+        .stored()
+        .collect_run_audit_steps(&run.run_id)
+        .unwrap();
+    for (step_id, outcome, reason) in expected {
+        let step = audit_steps
+            .iter()
+            .find(|step| step.step_id == step_id)
+            .unwrap_or_else(|| panic!("missing audit step {step_id}: {audit_steps:?}"));
+        assert_eq!(
+            step.outcome.as_ref().map(|o| o.as_str()),
+            Some(outcome),
+            "{step_id}"
+        );
+        assert_eq!(step.error_message.as_deref(), Some(reason), "{step_id}");
+        assert_eq!(step.error_code, None, "{step_id}");
+        assert_eq!(step.error_diagnostic, None, "{step_id}");
+    }
+
+    let stored = get_job_run_backend(runtime.stored(), &run.run_id)
+        .unwrap()
+        .unwrap();
+    let row = job_run_to_json(&stored, None);
+    let displayed = run_display_steps(&stored, || {
+        runtime
+            .stored()
+            .collect_run_audit_steps(&run.run_id)
+            .unwrap()
+    });
+    for (step_id, _, _) in expected {
+        let step = row["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|step| step["target_id"] == step_id)
+            .unwrap_or_else(|| panic!("missing stored step {step_id}: {row}"));
+        assert_eq!(step["error_code"], json!(null), "{step_id}");
+        assert_eq!(step["error_sentence"], json!(null), "{step_id}");
+        let shown = displayed
+            .records
+            .iter()
+            .find(|step| step.target_id == step_id)
+            .unwrap_or_else(|| panic!("missing displayed step {step_id}"));
+        assert_eq!(shown.error_code, None, "{step_id}");
+        assert_eq!(shown.error_sentence(), None, "{step_id}");
+        assert_eq!(shown.error_diagnostic, None, "{step_id}");
     }
 }
 
