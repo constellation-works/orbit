@@ -131,7 +131,7 @@ fn other_sentence(code: &str, message: Option<&str>) -> Option<String> {
             "A check fails on the base branch as well, so this change is not the cause"
         }
         FORGE_UNAVAILABLE_ERROR_CODE => {
-            "The push did not go through, because GitHub did not take it"
+            "The push did not go through, because the remote repository did not take it"
         }
         REVIEW_DECISION_PENDING_ERROR_CODE => {
             "The review did not approve the change, and someone has to decide about it"
@@ -188,10 +188,10 @@ const fn refusal_sentence(refusal: DeliveryRefusal) -> &'static str {
             "The pull request was not merged in the time the run had for it"
         }
         DeliveryRefusal::MergeInProgress => {
-            "The merge was under way, and GitHub had not finished it when the run stopped"
+            "The merge was under way and not finished when the run stopped"
         }
         DeliveryRefusal::MergeQuotaUnsent => {
-            "The merge was not sent, because GitHub's request limit was nearly used up"
+            "The merge was not sent, because the site that holds the pull request takes only a few more requests for now"
         }
         DeliveryRefusal::BaseChaseExhausted => {
             "The base branch kept moving, and the run stopped following it"
@@ -203,7 +203,7 @@ const fn refusal_sentence(refusal: DeliveryRefusal) -> &'static str {
             "A check failed because of its machine or the network, not because of the change"
         }
         DeliveryRefusal::ForgeObservationUnavailable => {
-            "GitHub did not answer, so the pull request could not be read"
+            "The site that holds the pull request did not answer, so it could not be read"
         }
         DeliveryRefusal::OriginUnavailable => {
             "The remote repository could not be reached, so the work did not start"
