@@ -562,7 +562,10 @@ function routinePhoneRow(payload, routine, workspaceId) {
   const condition = routine.automation?.condition;
   const detailsKey = `routine:${routine.name}`;
   const nextAt = routineNextAt(routine);
-  const cadence = routineEventDriven(routine) ? routineScheduleText(routine) : cronText(routine.cron, nextAt);
+  // The Guard pair below shows trigger.when, as it already does for cron
+  // (whose cadence text carries no guard), so the phone cadence omits it and
+  // the predicate appears once when the row is opened.
+  const cadence = routineEventDriven(routine) ? routineScheduleText(routine, { includeGuard: false }) : cronText(routine.cron, nextAt);
   const failure = breaker ? trippedText(routine, { includeTrial: false }) : routineFailureText(routine);
   const stall = condition?.stall ? `Stalled ${time(condition.stall.at)}: ${condition.stall.detail}. Nothing fires until the stall is cleared.` : "";
   const alerts = [stall, failure].filter(Boolean);
@@ -589,7 +592,7 @@ function routinePhoneRow(payload, routine, workspaceId) {
         el("span", { text: [cadence, condition ? conditionStateLabel(condition) : null].filter(Boolean).join(" · ") }),
         !routineEventDriven(routine) && routine.cron && cadence !== routine.cron ? el("span", { class: "mono", text: ` · ${routine.cron}` }) : null,
       ]), edit]),
-      !routineEventDriven(routine) && routine.trigger?.when ? listPair("Guard", el("span", { class: "mono", text: routine.trigger.when })) : null,
+      !routine.trigger?.condition && routine.trigger?.when ? listPair("Guard", el("span", { class: "mono", text: routine.trigger.when })) : null,
       routineEditor(payload, routine),
       listPair(trial.kind !== "idle" ? "Next trial" : "Next fire", el("span", { text: next })),
       breaker && ["timed", "due", "idle"].includes(trial.kind) ? listPair("Trial", el("span", { text: trialDetail(trial) })) : null,
