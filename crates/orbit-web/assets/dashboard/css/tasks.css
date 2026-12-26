@@ -941,9 +941,11 @@ main.tasks-layout > .controls {
   /* A badge's border sets the hold apart, so no dot can start a wrapped line. */
   .row-meta > :is(.badge, .pill) ~ .row-hold::before { content: none; }
   .row-meta.wraps > .row-meta-end { flex: 0 0 auto; max-width: 100%; height: auto; }
-  /* A part that takes a line of its own starts it without a dot. */
+  /* Where a part may take a line of its own, its dot hangs in the gap before
+     it: it shows between two parts and is clipped away at the start of a line. */
+  .row-meta.wraps { position: relative; }
   .row-meta.wraps > :is(.row-reason, .row-hold)::before,
-  .row-meta.wraps > .row-meta-end > :first-child::before { content: none; }
+  .row-meta.wraps > .row-meta-end > :first-child::before { position: absolute; margin: 0 0 0 -6px; }
   #tasks-body > .row > .crew-cell { display: none; }
   #tasks-body > .row > .task-quick-cell { grid-area: quick; }
   #tasks-body > .row.has-quick-error {
