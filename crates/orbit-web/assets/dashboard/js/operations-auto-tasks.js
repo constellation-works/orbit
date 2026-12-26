@@ -3,7 +3,7 @@
 import { el, fetchJson, getHost, getWorkspace, pinnedInfoHint, postJson, requestPanel, statusPill, relativeTime } from './common.js';
 import { conditionStateLabel, renderAutomation, renderCondition } from './automation.js';
 import { openAutoTaskCreate } from './auto-task-create.js';
-import { holdRowFocus, listPair, listRow, phoneRows } from './list-row.js';
+import { holdRowFocus, listPair, listRow, openListRow, phoneRows } from './list-row.js';
 import { autoTaskDraft, autoTaskScheduleEditor, closeEditors, editingIn, editorObserved, isOpen, openEditor, scheduleEditButton } from './schedule-editor.js';
 
 import {
@@ -353,6 +353,10 @@ function autoTaskTrigger(definition) {
 
 function autoTaskBadge(text, tone) {
   return el("span", { class: "badge mono", "data-tone": tone, text, title: text });
+}
+
+function autoTaskRowKey(definition) {
+  return `auto-task:${getWorkspace()}:${definition.name}`;
 }
 
 function autoTaskEditKey(definition) {
@@ -713,7 +717,7 @@ function autoTaskPhoneRow(payload, definition, { on, cronLabel, scheduleLabel, t
       ? el("span", { class: "mono", text: `${relativeTime(next.at) || ""} · ${clockHm(next.at)}`, title: time(next.at) })
       : el("span", { text: nextEvaluationText(next, null, definition.schedule) });
   return listRow({
-    key: `auto-task:${getWorkspace()}:${definition.name}`,
+    key: autoTaskRowKey(definition),
     title: definition.name,
     figure: nextMintFigure(definition, on),
     facts: [cronLabel || scheduleLabel, template.priority],
@@ -935,8 +939,19 @@ export function renderAutoTasks(payload, { force = false } = {}) {
   syncAutoTaskListControls();
 }
 
+function openEditedAutoTaskRows(payload) {
+  if (!getWorkspace()) return;
+  for (const definition of payload.definitions || []) {
+    if (isOpen(autoTaskEditKey(definition)) || autoTaskDeleteStates.has(autoTaskDeleteKey(definition))) {
+      openListRow(autoTaskRowKey(definition));
+    }
+  }
+}
+
 phoneRows.addEventListener("change", () => {
-  if (operationsState.lastAutoTasks) renderAutoTasks(operationsState.lastAutoTasks);
+  if (!operationsState.lastAutoTasks) return;
+  if (phoneRows.matches) openEditedAutoTaskRows(operationsState.lastAutoTasks);
+  renderAutoTasks(operationsState.lastAutoTasks, { force: true });
 });
 
 function operationCountId(bodyId) {
