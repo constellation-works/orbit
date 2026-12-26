@@ -65,7 +65,8 @@ pub use listing::{
 };
 pub(crate) use listing::{
     insert_projected_open_decisions, list_decision_requests_with_warnings,
-    open_decision_summaries_json, open_decisions_compact_json, search_decision_history,
+    listed_open_decisions_json, open_decision_summaries_json, open_decisions_compact_json,
+    search_decision_history,
 };
 pub use precedent::{reverse_decision_answer, set_decision_rule_auto};
 pub use query::get_task_decision_requests;

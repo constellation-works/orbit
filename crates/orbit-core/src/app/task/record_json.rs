@@ -504,14 +504,19 @@ pub(crate) fn task_listing_field_json(
     status_by_id: &BTreeMap<String, TaskStatus>,
     warnings: &mut Vec<String>,
 ) -> Result<Value, OrbitError> {
-    let result = task_fields_response_json_projected_hydrated(
-        runtime,
-        &row.task,
-        Some(row),
-        &[field.to_string()],
-        false,
-        Some(status_by_id),
-    );
+    // The single-task projection stays strict; a listing isolates the row.
+    let result = if field == "open_decisions" {
+        task::listed_open_decisions_json(runtime, &row.task.id, warnings)
+    } else {
+        task_fields_response_json_projected_hydrated(
+            runtime,
+            &row.task,
+            Some(row),
+            &[field.to_string()],
+            false,
+            Some(status_by_id),
+        )
+    };
     Ok(super::row::task_bundle_scan_result(result, warnings)?.unwrap_or(Value::Null))
 }
 

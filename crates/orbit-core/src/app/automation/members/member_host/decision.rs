@@ -58,7 +58,7 @@ impl Host<'_> {
             tracing::warn!(
                 routine = self.routine,
                 warning = %warning,
-                "skipping corrupt task bundle during decision_requested observation"
+                "skipping unreadable task during decision_requested observation"
             );
         }
 

@@ -181,7 +181,7 @@ pub(crate) use decision::{
 pub(crate) use decision::{
     answer_decision_request_as_human_with_commit_hook, answer_final_recovery_triage_as_resident,
     find_decision_request, has_open_plugin_decision, insert_projected_open_decisions,
-    list_decision_requests_with_warnings, local_task_decision_requests,
+    list_decision_requests_with_warnings, listed_open_decisions_json, local_task_decision_requests,
     observe_local_task_decision_requests_in, open_decision_summaries_json,
     open_decisions_compact_json, search_decision_history, show_task_decision_requests_in,
     task_decision_requests_in,
