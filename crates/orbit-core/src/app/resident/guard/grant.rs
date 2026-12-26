@@ -23,7 +23,7 @@ use crate::app::run::show_job_run_observed;
 use crate::app::run::validate_resident_job_call;
 use crate::app::task;
 use crate::app::task::open_recorded_pull_requests;
-use crate::app::task::pilot::{auto_approval_hold, is_auto_approval_hold_tag};
+use crate::app::task::pilot::{auto_approval_hold, drops_auto_approval_hold};
 use crate::runtime::authorization::is_resident_cycle_right_gated_operation;
 use crate::runtime::authorization::resident_workspace_write_right;
 use crate::runtime::{Host, Run, Stored};
@@ -322,14 +322,7 @@ pub(in crate::app::resident) fn resident_task_update_audit(
         task.status == TaskStatus::Proposed && auto_approval_hold(hold_tags, &task.tags).is_some();
     if held
         && (status == Some(TaskStatus::InProgress)
-            || tags.is_some_and(|tags| {
-                task.tags.iter().any(|stored| {
-                    is_auto_approval_hold_tag(hold_tags, stored)
-                        && !tags
-                            .iter()
-                            .any(|requested| requested.trim().eq_ignore_ascii_case(stored.trim()))
-                })
-            }))
+            || tags.is_some_and(|tags| drops_auto_approval_hold(hold_tags, &task.tags, tags)))
     {
         return Err(refused(
             "resident_held_promotion_refused",

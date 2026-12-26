@@ -104,7 +104,8 @@ pub(crate) struct AutoApprovalHold {
     /// `no-drain` or `no-auto-approve` when the filer opted out, otherwise
     /// [`APPROVAL_HOLD_TAG`].
     pub(crate) classification: &'static str,
-    tag: String,
+    /// The tag that holds the proposal.
+    pub(crate) tag: String,
 }
 
 impl AutoApprovalHold {
@@ -404,8 +405,8 @@ fn holds_promotion(
 }
 
 /// Whether `tags` keep a proposal from automatic approval. The drain, its
-/// readiness report, the CI sweep, attention and the resident's rights all ask
-/// here, so they cannot differ. `no-drain` implies the filer's opt-out;
+/// readiness report, the CI sweep, attention, the resident's rights and an
+/// act's approver all ask here, so they cannot differ. `no-drain` implies the filer's opt-out;
 /// `hold_tags` is the admitted `workflow.approval_hold_tags`.
 pub(crate) fn auto_approval_hold(
     hold_tags: &[String],
@@ -433,8 +434,23 @@ pub(crate) fn configured_hold_tag<'a>(hold_tags: &[String], tags: &'a [String]) 
         .map(|tag| tag.trim())
 }
 
+/// Whether replacing the `stored` tags of a proposal with `requested` takes
+/// off one that holds it for a person.
+pub(crate) fn drops_auto_approval_hold(
+    hold_tags: &[String],
+    stored: &[String],
+    requested: &[String],
+) -> bool {
+    stored.iter().any(|tag| {
+        is_auto_approval_hold_tag(hold_tags, tag)
+            && !requested
+                .iter()
+                .any(|kept| kept.trim().eq_ignore_ascii_case(tag.trim()))
+    })
+}
+
 /// Whether `tag` is one a proposal must keep until a person approves it.
-pub(crate) fn is_auto_approval_hold_tag(hold_tags: &[String], tag: &str) -> bool {
+fn is_auto_approval_hold_tag(hold_tags: &[String], tag: &str) -> bool {
     matches!(tag, NO_AUTO_APPROVE_TAG | NO_DRAIN_TAG) || is_configured_hold_tag(hold_tags, tag)
 }
 
