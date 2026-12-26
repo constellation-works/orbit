@@ -713,7 +713,7 @@ pub(crate) fn task_detail_with_dashboard_extras(
             .iter()
             .any(|entry| entry.event == orbit_types::task::DECISION_REQUESTED_EVENT)
     {
-        let requests = task::observe_local_task_decision_requests_in(
+        let projected = task::observe_local_task_decision_requests_in(
             runtime,
             &row.task,
             &row.history,
@@ -721,12 +721,12 @@ pub(crate) fn task_detail_with_dashboard_extras(
             &row.artifacts,
             chrono::Utc::now(),
         )?;
-        let open = task::open_decisions_compact_json(&requests);
-        if open.as_array().is_some_and(|items| !items.is_empty()) {
-            object.insert("open_decisions".into(), open);
-        } else {
-            object.remove("open_decisions");
-        }
+        let open = task::open_decisions_compact_json(&projected.requests);
+        task::insert_projected_open_decisions(
+            &mut object,
+            open,
+            projected.unreadable_pilot_evidence,
+        );
     }
     let mut value = with_dashboard_extras_from(runtime, &row.task, object, page)?;
     if let Some(object) = value.as_object_mut() {

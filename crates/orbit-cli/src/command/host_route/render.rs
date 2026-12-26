@@ -5,7 +5,7 @@ use orbit_registry::hosts::HostEntry;
 use serde_json::{Map, Value, json};
 use std::path::PathBuf;
 
-use crate::command::task::terminal_safe_text;
+use crate::command::task::{open_decisions_error_text, terminal_safe_text};
 use crate::command::tool::{self};
 use crate::command::{Block, CommandOut, Payload};
 
@@ -183,6 +183,11 @@ fn task_summary(task: &Value, holder: &HostEntry) -> String {
                 .into_iter()
                 .map(|line| format!("  {line}")),
         );
+    }
+    if let Some(object) = task.as_object()
+        && let Some(open_decisions) = open_decisions_error_text(object)
+    {
+        lines.push(format!("Open Decisions: {open_decisions}"));
     }
     lines.join("\n")
 }

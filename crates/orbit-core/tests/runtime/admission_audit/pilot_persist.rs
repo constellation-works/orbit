@@ -1016,9 +1016,10 @@ fn backlog_open_decisions_degrade_per_task_and_keep_writes_strict() {
             shown["resolvable_pilot_admission_hold"], false,
             "variant {variant}: {shown}"
         );
-        assert!(
-            shown.get("open_decisions").is_none(),
-            "variant {variant}: unreadable pilot evidence must not surface pilot decision: {shown}"
+        assert_eq!(
+            shown.get("open_decisions"),
+            Some(&Value::Null),
+            "variant {variant}: unreadable pilot evidence must mark open_decisions unknown: {shown}"
         );
 
         let admission_err = orbit_core::app::task::has_resolvable_pilot_admission_hold(
@@ -1037,12 +1038,37 @@ fn backlog_open_decisions_degrade_per_task_and_keep_writes_strict() {
         .expect_err("decision answering must refuse unreadable pilot evidence");
         let decision_read_err = task::get_task_decision_requests(&workspace.runtime, &task.id)
             .expect_err("strict decision read must refuse unreadable pilot evidence");
+        let projected_err = orbit_core::adapter::tool_execution::run_tool(
+            &workspace.runtime,
+            "orbit.task.show",
+            json!({"id": task.id, "fields": ["open_decisions"]}),
+        )
+        .expect_err("strict open_decisions field projection must refuse unreadable pilot evidence");
         let expected_sub = match variant {
             0 => "decode pilot assessment:",
             1 => "not found",
             _ => "pilot assessment artifact digest mismatch",
         };
-        for err in [&admission_err, &answer_err, &decision_read_err] {
+        let open_decisions_error = shown["open_decisions_error"]
+            .as_str()
+            .unwrap_or_else(|| panic!("variant {variant}: missing open_decisions_error: {shown}"));
+        assert!(
+            open_decisions_error
+                .to_ascii_lowercase()
+                .contains(expected_sub),
+            "variant {variant}: expected '{expected_sub}' in '{open_decisions_error}'"
+        );
+        assert!(
+            admission_err.to_string().ends_with(open_decisions_error),
+            "variant {variant}: open_decisions_error '{open_decisions_error}' must match underlying cause '{}'",
+            admission_err
+        );
+        for err in [
+            &admission_err,
+            &answer_err,
+            &decision_read_err,
+            &projected_err,
+        ] {
             let text = err.to_string();
             assert!(
                 text.to_ascii_lowercase().contains(expected_sub),
@@ -1058,6 +1084,84 @@ fn backlog_open_decisions_degrade_per_task_and_keep_writes_strict() {
             decision_read_err.to_string(),
             admission_err.to_string(),
             "variant {variant}: strict decision read error text must stay identical"
+        );
+        assert_eq!(
+            projected_err.to_string(),
+            admission_err.to_string(),
+            "variant {variant}: open_decisions projection error text must stay identical"
+        );
+
+        // A request that does not depend on pilot evidence stays visible
+        // alongside the unreadable-evidence signal.
+        let non_pilot = DecisionRequest::new(
+            task.id.clone(),
+            DecisionGate::ResidentAuthority,
+            vec![orbit_types::task::DecisionAnswer::plain(
+                "approve",
+                "Approve",
+                "Grant requested authority",
+            )],
+            DecisionBinding::ResidentAuthority { revision: 0 },
+            "resident".into(),
+            chrono::Utc::now(),
+        );
+        orbit_core::test_support::EngineHost::new(&workspace.runtime)
+            .apply_task_automation_update(
+                &task.id,
+                TaskAutomationUpdate {
+                    append_history: vec![non_pilot.history_entry("resident")],
+                    ..Default::default()
+                },
+            )
+            .expect("record non-pilot decision_requested");
+        let with_non_pilot = orbit_core::adapter::tool_execution::run_tool(
+            &workspace.runtime,
+            "orbit.task.show",
+            json!({"id": task.id}),
+        )
+        .expect("show with non-pilot request and unreadable pilot evidence");
+        assert_eq!(
+            with_non_pilot["open_decisions"][0]["id"], non_pilot.id,
+            "variant {variant}: non-pilot request must remain visible: {with_non_pilot}"
+        );
+        assert_eq!(
+            with_non_pilot["open_decisions_error"].as_str(),
+            Some(open_decisions_error),
+            "variant {variant}: unreadable pilot evidence must still be reported: {with_non_pilot}"
+        );
+
+        // A backlog task with no decision request carries neither key, even
+        // when its pilot evidence is unreadable.
+        let no_decision = add_task(
+            &workspace.runtime,
+            &format!("backlog no decision {variant}"),
+            TaskStatus::Backlog,
+        );
+        task::update_task_as_human(
+            &workspace.runtime,
+            &no_decision.id,
+            TaskUpdateParams {
+                comment: Some(format!(
+                    "operation_id={operation_id}\n{{\"assessment\":broken"
+                )),
+                ..Default::default()
+            },
+            "task-pilot".to_string(),
+        )
+        .expect("record unreadable pilot receipt on task without decision");
+        let shown_no_decision = orbit_core::adapter::tool_execution::run_tool(
+            &workspace.runtime,
+            "orbit.task.show",
+            json!({"id": no_decision.id}),
+        )
+        .expect("show backlog task without decision request");
+        assert!(
+            shown_no_decision.get("open_decisions").is_none(),
+            "variant {variant}: task without decision request must omit open_decisions: {shown_no_decision}"
+        );
+        assert!(
+            shown_no_decision.get("open_decisions_error").is_none(),
+            "variant {variant}: task without decision request must carry no open_decisions_error: {shown_no_decision}"
         );
     }
 

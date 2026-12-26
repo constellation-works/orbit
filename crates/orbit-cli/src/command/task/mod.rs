@@ -23,5 +23,6 @@ pub use command::{TaskCommand, TaskSubcommand};
 pub(crate) use pilot_comment::terminal_safe_text;
 pub use publication::TaskPublicationSubcommand;
 pub(crate) use show::{
-    completion_hold_text, final_recovery_text, next_step_text, owed_criteria_lines,
+    completion_hold_text, final_recovery_text, next_step_text, open_decisions_error_text,
+    owed_criteria_lines,
 };

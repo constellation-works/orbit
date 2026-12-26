@@ -29,11 +29,12 @@ pub(crate) enum PilotAuditReadError {
 
 impl PilotAuditReadError {
     /// Degrade unreadable, missing or payload-corrupt pilot evidence for a
-    /// task read projection, propagating every unrelated error unchanged.
+    /// task read projection and return its cause, propagating every unrelated
+    /// error unchanged.
     ///
     /// Admission, approval and decision answering must keep converting via
     /// `OrbitError::from` so they stay fail-closed.
-    pub(crate) fn degrade_read_projection(self) -> Result<(), OrbitError> {
+    pub(crate) fn degrade_read_projection(self) -> Result<String, OrbitError> {
         match self {
             // Missing, unreadable or invalid assessment evidence cannot
             // establish a hold in a read projection. Admission stays strict.
@@ -43,7 +44,7 @@ impl PilotAuditReadError {
                 ..
             })
             | Self::Other(OrbitError::Io(_))
-            | Self::Other(OrbitError::InvalidInput(_)) => Ok(()),
+            | Self::Other(OrbitError::InvalidInput(_)) => Ok(self.to_string()),
             // A dangling or tampered requested artifact blob fails the
             // selective single-artifact read that resolves pilot evidence,
             // even though the task's structural metadata (envelope, sidecars,
@@ -53,7 +54,7 @@ impl PilotAuditReadError {
             Self::Other(OrbitError::TaskBundleCorrupt {
                 payload_fault: Some(_),
                 ..
-            }) => Ok(()),
+            }) => Ok(self.to_string()),
             Self::Other(error) => Err(error),
         }
     }

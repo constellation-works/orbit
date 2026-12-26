@@ -73,27 +73,33 @@ fn with_task_show_extras_with_pilot(
         .iter()
         .any(|entry| entry.event == orbit_types::task::DECISION_REQUESTED_EVENT)
     {
-        let open = if observational {
-            task::open_decision_summaries_json(&task::observe_local_task_decision_requests_in(
+        let (open, unreadable_pilot_evidence) = if observational {
+            let projected = task::observe_local_task_decision_requests_in(
                 rt,
                 &row.task,
                 &row.history,
                 &row.comments,
                 &row.artifacts,
                 chrono::Utc::now(),
-            )?)
+            )?;
+            (
+                task::open_decision_summaries_json(&projected.requests),
+                projected.unreadable_pilot_evidence,
+            )
         } else {
-            task::open_decisions_compact_json(&task::show_task_decision_requests_in(
+            let projected = task::show_task_decision_requests_in(
                 rt,
                 &row.task,
                 &row.history,
                 &row.comments,
                 chrono::Utc::now(),
-            )?)
+            )?;
+            (
+                task::open_decisions_compact_json(&projected.requests),
+                projected.unreadable_pilot_evidence,
+            )
         };
-        if open.as_array().is_some_and(|items| !items.is_empty()) {
-            object.insert("open_decisions".to_string(), open);
-        }
+        task::insert_projected_open_decisions(&mut object, open, unreadable_pilot_evidence);
     }
     if let Some(notes) =
         pilot_notes_readout(rt.stored(), &row.task.id, &row.comments, observational)
@@ -183,7 +189,7 @@ fn task_record_json_with_pilot(
         ) {
             Ok(hold) => hold.is_some_and(|hold| hold.is_resolvable()),
             Err(error) => {
-                error.degrade_read_projection()?;
+                let _ = error.degrade_read_projection()?;
                 false
             }
         }

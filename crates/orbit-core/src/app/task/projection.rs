@@ -162,19 +162,20 @@ impl TaskListProjection {
             .iter()
             .any(|entry| entry.event == orbit_types::task::DECISION_REQUESTED_EVENT)
         {
-            let open = super::open_decision_summaries_json(
-                &super::observe_local_task_decision_requests_in(
-                    runtime,
-                    task,
-                    &row.history,
-                    &row.comments,
-                    &row.artifacts,
-                    chrono::Utc::now(),
-                )?,
+            let projected = super::observe_local_task_decision_requests_in(
+                runtime,
+                task,
+                &row.history,
+                &row.comments,
+                &row.artifacts,
+                chrono::Utc::now(),
+            )?;
+            let open = super::open_decision_summaries_json(&projected.requests);
+            super::insert_projected_open_decisions(
+                &mut object,
+                open,
+                projected.unreadable_pilot_evidence,
             );
-            if open.as_array().is_some_and(|items| !items.is_empty()) {
-                object.insert("open_decisions".into(), open);
-            }
         }
         object.insert(
             "pilot_warnings".into(),
