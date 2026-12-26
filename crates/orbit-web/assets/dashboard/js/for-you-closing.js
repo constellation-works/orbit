@@ -3,7 +3,7 @@
 // are the drain page's own; the two counts come from For you's reads. No line
 // claims anything over a read that failed.
 
-import { el, getHost, isAggregateView, workspaceDisplayName } from './common.js';
+import { el, isAggregateView, isCurrentHostToken, workspaceDisplayName } from './common.js';
 import { acknowledgedOf, degradedEntries, unansweredHosts } from './attention.js';
 import { bindItemNavLink } from './attention-actions.js';
 import { attentionSubjectKey } from './attention-words.js';
@@ -41,7 +41,7 @@ function drainNode(repaint) {
     if (document.getElementById("for-you-body")?.offsetParent) refreshDrainSentenceFacts(payload, scope, repaint);
   }
   const workspace = workspaceId && isAggregateView() ? workspaceDisplayName(workspaceId) : "";
-  const where = [workspace, host && host !== getHost() ? host : ""].filter(Boolean).join(" on ");
+  const where = [workspace, host && !isCurrentHostToken(host) ? host : ""].filter(Boolean).join(" on ");
   return closingLine("for-you-drain", where ? `${where}: ${text}` : text, "Drain", "#tasks?dock=drain");
 }
 
@@ -55,13 +55,46 @@ function covers(read, hides) {
 
 const isIncident = (item) => item.kind === "notice_open" && item.detail?.notice_kind === "incident";
 
+// Kinds whose every item waits for the operator (awaited_party.rs Rule::All(Operator)).
+// Every ByDetail kind, kind "all", empty or unknown kind may hide agent or held items.
+const OPERATOR_ONLY_KINDS = new Set([
+  "decision_open",
+  "act_open",
+  "act_failed",
+  "blocked",
+  "drain_breaker_open",
+  "delivery_stale_base",
+]);
+
+const TRUNCATION_CODES = new Set(["item_cap", "response_truncated"]);
+
+const isTruncatedGap = (entry) => TRUNCATION_CODES.has(entry.code);
+
+// Whether a degraded entry may hide an open incident notice. A host-scoped
+// capability denial only withholds doctor health checks, not notices.
+function mayHideIncident(entry) {
+  if (!entry.kind || entry.kind === "notice_open" || entry.kind === "all") return true;
+  if (isTruncatedGap(entry)) return true;
+  if (entry.scope.startsWith("host:")) {
+    return !(entry.kind === "host_unhealthy" && entry.code === "capability");
+  }
+  return false;
+}
+
+// Whether a degraded entry may hide an item with an agent or on hold. Only a
+// workspace-scoped, non-truncated gap of a strictly operator-only kind cannot.
+function mayHideOtherItem(entry) {
+  if (!entry.scope.startsWith("workspace:") || isTruncatedGap(entry)) return true;
+  if (!OPERATOR_ONLY_KINDS.has(entry.kind)) return true;
+  return entry.awaits === "agent" || entry.awaits === "held";
+}
+
 function incidentNode(read) {
   const line = (text, item = null) => closingLine("for-you-incidents", text, "Notices", "#notices", item);
   if (read.failure) return line("Open incidents not read.");
   if (!read.known) return line("Reading open incidents…");
   const found = [...new Map(read.items.filter(isIncident).map((item) => [item.refs?.notice_id || item.id, item])).values()];
-  // A source that names no kind may have held a notice.
-  const whole = covers(read, (entry) => !entry.kind || entry.kind === "notice_open");
+  const whole = covers(read, mayHideIncident);
   // "Not all read" is for reads that have ended.
   if (!found.length && !whole) return line(read.pending ? "Reading open incidents…" : "Open incidents not all read.");
   if (!found.length) return line("No open incident.");
@@ -82,8 +115,7 @@ function othersNode(read, mine) {
     .filter((item) => (item.awaits === "agent" || item.awaits === "held") && !isIncident(item))
     .map(attentionSubjectKey)
     .filter((key) => !shown.has(key))).size;
-  // What waits for the operator is not counted here, so its gaps do not matter.
-  const whole = covers(read, (entry) => entry.awaits !== "operator");
+  const whole = covers(read, mayHideOtherItem);
   if (!count && !whole) return line(read.pending ? "Reading what agents hold…" : "What agents hold was not all read.");
   if (!count) return line("Nothing else is with agents or on hold.");
   const items = count === 1 ? "1 open item is" : `${count} open items are`;

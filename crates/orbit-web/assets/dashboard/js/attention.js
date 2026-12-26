@@ -382,8 +382,15 @@ function queueRowNode(item) {
   const scopeNode = scopeLabel ? el("span", { class: "attention-scope", text: scopeLabel }) : null;
   const cueNode = cue ? el("span", { class: "attention-cue", text: cue }) : null;
   const text = attentionRowText(item);
-  // The detail opens with the reason: a row that says the same hides it then.
-  const words = el("span", { class: text === String(item.reason || "").trim() ? "attention-preview is-reason" : "attention-preview", text });
+  // The detail opens with the reason, so a row that says the same shows it once
+  // when open. Up to 760px the row keeps it, unclamped and in full, and the
+  // detail drops its copy; from 761px to 900px the row hides it; wider, the
+  // detail is a pane beside the list and both stay.
+  const isReason = text === String(item.reason || "").trim();
+  const words = el("span", {
+    class: isReason ? "attention-preview is-reason" : "attention-preview",
+    text: (isReason && phoneRows.matches && item.reason_full) || text,
+  });
 
   // A phone's row starts with what happened; the kind and the task's title are
   // on the opened item.
