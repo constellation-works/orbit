@@ -54,6 +54,35 @@ function retireFailedDrainReadiness() {
   for (const button of $("auto-drain-body")?.querySelectorAll("button") || []) button.disabled = true;
 }
 
+// The readiness answer the card holds, or why its last read failed, for a view
+// that says how the drain is. Either counts only for the visit it was read in.
+let drainAnswer = null;
+const drainListeners = new Set();
+
+/// Run `listener` after each readiness read of the card's drain.
+export function onDrainRead(listener) {
+  drainListeners.add(listener);
+}
+
+/// The drain the card shows: its `payload` and `scope`, or the `failure` of
+/// the last read, and the `host` it is asked of where that is not the serving
+/// one. All are empty before the first read of a visit.
+export function drainRead() {
+  const answer = drainAnswer?.visit.isCurrent() && drainAnswer.scope?.isCurrent() !== false ? drainAnswer : null;
+  const name = answer?.scope?.hostName || answer?.payload?.host_name || answer?.failure?.hostName || "";
+  return {
+    payload: answer?.payload || null,
+    scope: answer?.scope || null,
+    failure: answer?.failure || null,
+    host: findRegisteredHost(name)?.local ? "" : name,
+  };
+}
+
+function tellDrainListeners(answer) {
+  drainAnswer = answer ? { ...answer, visit: captureWorkspaceVisit() } : null;
+  for (const listener of drainListeners) listener();
+}
+
 function aggregateDrainScope(workspace, hostName, connection, generation, checkoutUnavailable, mode = "aggregate") {
   const host = findRegisteredHost(hostName)?.local ? "" : hostName;
   const revision = getWorkspaceRevision();
@@ -764,6 +793,7 @@ function renderUnreachableDrain(payload) {
 function renderAutoDrain(payload, generation = drainScopeGeneration) {
   const scope = aggregateDrainScopes.get(payload) || null;
   if (generation !== drainScopeGeneration || scope?.isCurrent() === false) return;
+  tellDrainListeners({ payload, scope });
   if (payload?.host_unreachable) {
     operationsState.lastAutoDrain = payload;
     setDrainReadiness({});
@@ -888,6 +918,7 @@ registerOperationsReset(() => {
   updateDrainIndicators("idle", "idle");
   repaintRailDrainFromFleet();
   clearStartCard("auto-drain-quick-start");
+  tellDrainListeners(null);
 });
 
 // How long a drain panel waits for every host before it paints the hosts that
@@ -940,6 +971,7 @@ function fetchAndRenderAutoDrain({ detailTaskId = null, forecast = true } = {}) 
         // Retire any retained controls too: a failed connection/readiness
         // refresh cannot leave a write enabled with stale authority.
         retireFailedDrainReadiness();
+        tellDrainListeners({ failure: { error, hostName: aggregateDrainHost, workspaceId: aggregateDrainWorkspace } });
         drainPhoneUnanswered($("auto-drain-body"), error, aggregateDrainHost, aggregateDrainWorkspace);
       }
       throw error;
@@ -988,7 +1020,10 @@ function fetchAndRenderAutoDrain({ detailTaskId = null, forecast = true } = {}) 
     // Asked before the retire below, which moves the generation on.
     const current = generation === drainScopeGeneration && visit.isCurrent();
     if (remembered && current) retireFailedDrainReadiness();
-    if (current) drainPhoneUnanswered($("auto-drain-body"), error, boardDrainHost, workspace.id);
+    if (current) {
+      tellDrainListeners({ failure: { error, hostName: boardDrainHost, workspaceId: workspace.id } });
+      drainPhoneUnanswered($("auto-drain-body"), error, boardDrainHost, workspace.id);
+    }
     throw error;
   });
   // The optional summary paints itself and contains its failures. A slow

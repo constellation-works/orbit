@@ -49,8 +49,8 @@ Wider screens reach the same view from the rail and keep Tasks as the start page
 
 - An item is a sentence that says what happened, a muted line with task, workspace and age,
   and its one action. Kind, host and run id are behind the item.
-- It lists only what waits for the operator. One last line counts the rest and links to
-  Attention, which stays the complete list.
+- It lists only what waits for the operator. It closes with one line each for the drain,
+  open incidents and the items agents hold; Attention stays the complete list.
 - Empty is the good case. It says that nothing waits and when that was read.
 - A host or source that did not answer is named above the list. "Nothing waits" is never
   shown over a partial read.
@@ -116,6 +116,8 @@ Each is one pull request, checked by hand at 360, 390 and 430px, light and dark,
 11. A failed read says so once and covers nothing (built: one wording with the age
     of what is shown and the way out, and room at the end of a page for the
     floating message).
+12. An Attention row starts with its sentence, and For you closes with one line
+    each for the drain, open incidents and what agents hold (built).
 
 ## Task References
 
