@@ -14,7 +14,7 @@
 // (throttle keys included), and the blocks every page shares in settings-ui.js;
 // this module owns the tab, Crews and the throttle panel.
 
-import { listPair, listRow, phoneRows } from './list-row.js';
+import { holdRowFocus, listPair, listRow, phoneRows } from './list-row.js';
 import { captureFocus, captureWorkspaceVisit, el, fetchJson, formatDateTime, getWorkspace, hostWriteRefusal, isAggregateView, onWorkspaceChange, renderPanelPlaceholder, requestJson, requestPanel, teardownNode } from './common.js';
 import { display, openDrawer, renderExecution, renderMachine, renderOther, renderReview, renderWorkflow, resetTopics, topicDrawerOpen, topicOf, workspacePolicyMissing } from './config-topics.js';
 import { fetchHostResourcePayload, hostReading, hostVerdict, onHostResources } from './host-resources.js';
@@ -135,9 +135,11 @@ function render(payload) {
   if (!editable(payload)) editing = null;
   const body = $("config-body");
   if (!body) return;
+  const restoreRowFocus = holdRowFocus(body);
   const restoreBody = captureFocus(body);
   const restoreControls = captureFocus($("config-controls"));
   renderPanels(payload, body);
+  restoreRowFocus();
   restoreBody();
   restoreControls();
 }
@@ -254,7 +256,9 @@ function cancelEdit() {
   focusEditAffordance(closing);
 }
 
-/// After an editor closes, focus returns to the Edit control that opened it.
+/// After an editor closes, focus returns to the Edit control that opened it. On a
+/// phone that control sits in the row's detail, which stays hidden until the row
+/// opens, so focus goes to the row's toggle instead.
 function focusEditAffordance(session) {
   if (!session) return;
   // A new crew that was never saved has no row yet: focus the Add button.
@@ -266,7 +270,9 @@ function focusEditAffordance(session) {
   const rows = $("config-body")?.querySelectorAll("[data-key]") || [];
   for (const row of rows) {
     if (row.dataset.key !== key) continue;
-    row.querySelector(".settings-edit")?.focus();
+    const edit = row.querySelector(".settings-edit");
+    const target = edit && !edit.closest("[hidden]") ? edit : row.querySelector(".list-row-toggle");
+    target?.focus();
     return;
   }
 }
