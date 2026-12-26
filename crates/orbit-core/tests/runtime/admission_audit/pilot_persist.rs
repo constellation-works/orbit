@@ -917,6 +917,259 @@ fn dangling_or_corrupt_pilot_blob_degrades_show() {
     .expect_err("structural corruption must remain an explicit show error");
 }
 
+fn backlog_open_decisions_degrade_per_task_and_keep_writes_strict() {
+    use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
+    use orbit_engine::RunLifecycle;
+    use orbit_types::task::{
+        DecisionBinding, DecisionGate, DecisionRequest, PilotAdmissionVerdict, TaskArtifact,
+    };
+    use std::collections::BTreeMap;
+
+    // 0: undecodable receipt body, 1: missing assessment artifact,
+    // 2: receipt digest mismatch against stored artifact.
+    for variant in 0..3 {
+        let workspace = workspace(None);
+        let task = add_task(
+            &workspace.runtime,
+            &format!("backlog unreadable {variant}"),
+            TaskStatus::Backlog,
+        );
+        let operation_id = format!("{variant:064x}");
+        let decision = DecisionRequest::new(
+            task.id.clone(),
+            DecisionGate::PilotAdmission,
+            PilotAdmissionVerdict::decision_answers(),
+            DecisionBinding::PilotOperation {
+                operation_id: operation_id.clone(),
+            },
+            "task_pilot".into(),
+            chrono::Utc::now(),
+        );
+        orbit_core::test_support::EngineHost::new(&workspace.runtime)
+            .apply_task_automation_update(
+                &task.id,
+                TaskAutomationUpdate {
+                    append_history: vec![decision.history_entry("task-pilot")],
+                    ..Default::default()
+                },
+            )
+            .expect("record decision_requested");
+
+        let receipt_comment = match variant {
+            0 => format!("operation_id={operation_id}\n{{\"assessment\":broken"),
+            1 => format!(
+                "operation_id={operation_id}\n{}",
+                json!({
+                    "summary": "missing artifact",
+                    "assessment_artifact": format!("pilot/assessment-{operation_id}.json"),
+                    "assessment_sha256": "0".repeat(64),
+                    "operation_id": operation_id,
+                })
+            ),
+            _ => {
+                let path = "pilot/assessment.json";
+                task::update_task_with_identity(
+                    &workspace.runtime,
+                    &task.id,
+                    TaskUpdateParams {
+                        upsert_artifacts: vec![TaskArtifact::from_text(
+                            path,
+                            json!({"assessment": {"task_id": task.id}}).to_string(),
+                        )],
+                        ..Default::default()
+                    },
+                    None,
+                    None,
+                )
+                .expect("store assessment artifact");
+                format!(
+                    "operation_id={operation_id}\n{}",
+                    json!({
+                        "summary": "digest mismatch",
+                        "assessment_artifact": path,
+                        "assessment_sha256": "f".repeat(64),
+                        "operation_id": operation_id,
+                    })
+                )
+            }
+        };
+        task::update_task_as_human(
+            &workspace.runtime,
+            &task.id,
+            TaskUpdateParams {
+                comment: Some(receipt_comment),
+                ..Default::default()
+            },
+            "task-pilot".to_string(),
+        )
+        .expect("record pilot receipt");
+
+        let shown = orbit_core::adapter::tool_execution::run_tool(
+            &workspace.runtime,
+            "orbit.task.show",
+            json!({"id": task.id}),
+        )
+        .unwrap_or_else(|error| {
+            panic!("variant {variant}: orbit.task.show must degrade open_decisions: {error}")
+        });
+        assert_eq!(
+            shown["resolvable_pilot_admission_hold"], false,
+            "variant {variant}: {shown}"
+        );
+        assert!(
+            shown.get("open_decisions").is_none(),
+            "variant {variant}: unreadable pilot evidence must not surface pilot decision: {shown}"
+        );
+
+        let admission_err = orbit_core::app::task::has_resolvable_pilot_admission_hold(
+            workspace.runtime.host(),
+            &task.id,
+        )
+        .expect_err("admission must refuse unreadable pilot evidence");
+        let answer_err = task::answer_decision_request_as_human(
+            &workspace.runtime,
+            &decision.id,
+            "clear",
+            None,
+            "human:daniel".into(),
+            None,
+        )
+        .expect_err("decision answering must refuse unreadable pilot evidence");
+        let decision_read_err = task::get_task_decision_requests(&workspace.runtime, &task.id)
+            .expect_err("strict decision read must refuse unreadable pilot evidence");
+        let expected_sub = match variant {
+            0 => "decode pilot assessment:",
+            1 => "not found",
+            _ => "pilot assessment artifact digest mismatch",
+        };
+        for err in [&admission_err, &answer_err, &decision_read_err] {
+            let text = err.to_string();
+            assert!(
+                text.to_ascii_lowercase().contains(expected_sub),
+                "variant {variant}: expected '{expected_sub}' in '{text}'"
+            );
+        }
+        assert_eq!(
+            answer_err.to_string(),
+            admission_err.to_string(),
+            "variant {variant}: answering error text must stay identical"
+        );
+        assert_eq!(
+            decision_read_err.to_string(),
+            admission_err.to_string(),
+            "variant {variant}: strict decision read error text must stay identical"
+        );
+    }
+
+    // An unrelated structural error raised while computing the hold still
+    // propagates through both dashboard row projection and task_show_json.
+    let workspace = workspace(None);
+    let task = add_task(
+        &workspace.runtime,
+        "backlog manifest corruption",
+        TaskStatus::Backlog,
+    );
+    let operation_id = "e".repeat(64);
+    let path = "pilot/assessment.json";
+    task::update_task_with_identity(
+        &workspace.runtime,
+        &task.id,
+        TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact::from_text(
+                path,
+                json!({"assessment": {"task_id": task.id}}).to_string(),
+            )],
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .expect("store assessment artifact");
+    let decision = DecisionRequest::new(
+        task.id.clone(),
+        DecisionGate::PilotAdmission,
+        PilotAdmissionVerdict::decision_answers(),
+        DecisionBinding::PilotOperation {
+            operation_id: operation_id.clone(),
+        },
+        "task_pilot".into(),
+        chrono::Utc::now(),
+    );
+    orbit_core::test_support::EngineHost::new(&workspace.runtime)
+        .apply_task_automation_update(
+            &task.id,
+            TaskAutomationUpdate {
+                append_history: vec![decision.history_entry("task-pilot")],
+                ..Default::default()
+            },
+        )
+        .expect("record decision_requested");
+    task::update_task_as_human(
+        &workspace.runtime,
+        &task.id,
+        TaskUpdateParams {
+            comment: Some(format!(
+                "operation_id={operation_id}\n{}",
+                json!({
+                    "summary": "valid receipt",
+                    "assessment_artifact": path,
+                    "assessment_sha256": "0".repeat(64),
+                    "operation_id": operation_id,
+                })
+            )),
+            ..Default::default()
+        },
+        "task-pilot".to_string(),
+    )
+    .expect("record pilot receipt");
+
+    let row = task::get_task_row(workspace.runtime.stored(), &task.id).expect("read row");
+    let blob = crate::artifact_tools::find_artifact_blob(
+        &workspace.runtime.base().global_root(),
+        &task.id,
+        path,
+    );
+    let manifest_path = blob
+        .parent()
+        .and_then(Path::parent)
+        .expect("artifacts dir")
+        .join("manifest.yaml");
+    std::fs::write(&manifest_path, ": [invalid manifest\n").expect("corrupt manifest");
+
+    let core = orbit_core::composition::core_for_command(workspace.runtime.clone());
+    let row_err = task::exec(
+        &core,
+        task::Command::Read(task::Read::Rows(Box::new(task::RowsRead {
+            rows: vec![row.clone()],
+            riskiness: None,
+        }))),
+    )
+    .and_then(task::Outcome::into_rows)
+    .expect_err("structural manifest corruption must propagate through row projection");
+    assert!(
+        matches!(
+            &row_err,
+            orbit_common::OrbitError::TaskBundleCorrupt {
+                payload_fault: None,
+                ..
+            }
+        ),
+        "{row_err:?}"
+    );
+    let show_err = task::task_show_json(&workspace.runtime, &row, &BTreeMap::new())
+        .expect_err("structural manifest corruption must propagate through task_show_json");
+    assert!(
+        matches!(
+            &show_err,
+            orbit_common::OrbitError::TaskBundleCorrupt {
+                payload_fault: None,
+                ..
+            }
+        ),
+        "{show_err:?}"
+    );
+}
+
 // Related boundary scenarios share the isolated table fixture.
 crate::scenario_table!(
     meaning_edits_name_the_drifted_component_and_write_nothing_scenarios,
@@ -929,5 +1182,6 @@ crate::scenario_table!(
     dependency_status_alone_still_applies_and_is_not_named_with_a_title_edit,
     missing_assessment_artifact_degrades_only_its_own_readout,
     unreadable_assessment_degrades_show_and_refuses_admission,
-    dangling_or_corrupt_pilot_blob_degrades_show
+    dangling_or_corrupt_pilot_blob_degrades_show,
+    backlog_open_decisions_degrade_per_task_and_keep_writes_strict
 );
