@@ -64,11 +64,11 @@ pub mod git;
 mod linux_landlock;
 mod linux_sandbox;
 mod macos_sandbox;
-mod path_identity;
 mod process;
 mod result;
 mod runner;
 mod sandbox;
+mod sandbox_error;
 mod supervision;
 mod validation_env;
 
@@ -139,6 +139,3 @@ pub use linux_sandbox::{
 pub use macos_sandbox::compile::render_macos_profile_with_scratch_root;
 #[cfg(feature = "test-support")]
 pub use macos_sandbox::force_seatbelt_refusal_for_test;
-
-#[cfg(test)]
-mod tests;

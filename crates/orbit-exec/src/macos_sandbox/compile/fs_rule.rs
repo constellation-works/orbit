@@ -68,7 +68,7 @@ pub(super) fn emit_denied_ancestor_pins(
     // A set, since two spellings of one scratch root resolve to one directory.
     let scratch_roots: std::collections::BTreeSet<PathBuf> = scratch_roots
         .iter()
-        .map(|root| crate::path_identity::physical_with_missing_tail(Path::new(root)))
+        .map(|root| orbit_common::fs::physical::physical_with_missing_tail(Path::new(root)))
         .collect();
     let is_writable = |entry: &Path| {
         covers_entry(&writable, entry)
@@ -335,7 +335,7 @@ pub fn append_macos_subpath_mask(profile: &mut String, subpaths: &[PathBuf]) {
 fn physical_paths(paths: &[PathBuf]) -> Vec<PathBuf> {
     paths
         .iter()
-        .map(|path| crate::path_identity::physical_with_missing_tail(path))
+        .map(|path| orbit_common::fs::physical::physical_with_missing_tail(path))
         .collect()
 }
 
@@ -432,18 +432,18 @@ pub fn append_macos_read_boundary(
                     .iter()
                     .any(|scratch| root == Path::new(scratch));
                 (
-                    crate::path_identity::physical_with_missing_tail(&root),
+                    orbit_common::fs::physical::physical_with_missing_tail(&root),
                     includes_root,
                 )
             }),
     );
     let denied: Vec<PathBuf> = denied_subpaths
         .iter()
-        .map(|path| crate::path_identity::physical_with_missing_tail(path))
+        .map(|path| orbit_common::fs::physical::physical_with_missing_tail(path))
         .collect();
     let readable_trees: Vec<PathBuf> = readable_subpaths
         .iter()
-        .map(|path| crate::path_identity::physical_with_missing_tail(path))
+        .map(|path| orbit_common::fs::physical::physical_with_missing_tail(path))
         .collect();
     let subpath = |path: &Path| {
         format!(
@@ -476,7 +476,7 @@ pub fn append_macos_read_boundary(
     emit_literal_write_denies(pins, profile);
     let readable_leaves: Vec<PathBuf> = readable_files
         .iter()
-        .map(|path| crate::path_identity::physical_with_missing_tail(path))
+        .map(|path| orbit_common::fs::physical::physical_with_missing_tail(path))
         .collect();
     let mut metadata_ancestors = std::collections::BTreeSet::new();
     for path in readable_trees.iter().chain(&readable_leaves) {

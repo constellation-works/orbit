@@ -101,6 +101,8 @@ Edge rules the guard enforces beyond the table:
   sees only the resolved `WorkerClaim` projection (bound run and task), while the full
   binding stays available through the public claimed-owner routing API
   (`Run::claim_owner()` / `ClaimOwner::binding()`).
+- **`cw-sandbox`** is an external crate that `orbit-exec` alone depends on. It holds the parts of a
+  sandbox that know nothing of Orbit; other crates reach confinement through `orbit-exec`.
 - Dependencies declared in `[workspace.dependencies]` are inherited in member manifests with
   `workspace = true`.
 

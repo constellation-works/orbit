@@ -1,3 +1,4 @@
+use cw_sandbox::rule::{Match, Matches};
 use orbit_common::OrbitError;
 use orbit_types::policy::ResolvedFsProfile;
 use std::collections::{BTreeMap, BTreeSet};
@@ -6,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 
-use super::rules::{GlobMatch, GlobMatches, expand_each_rule, post_run_deny_rules};
+use super::rules::{expand_each_rule, post_run_deny_rules};
 use super::wrapper::BwrapSource;
 use super::write_grants::UnsatisfiedWriteGrant;
 
@@ -147,7 +148,7 @@ pub struct LinuxBwrapSpawnRequest<'a> {
 pub struct LinuxBwrapPostRunGuard {
     profile: String,
     rules: Vec<String>,
-    before: BTreeSet<GlobMatch>,
+    before: BTreeSet<Match>,
 }
 
 impl LinuxBwrapPostRunGuard {
@@ -176,7 +177,7 @@ impl LinuxBwrapPostRunGuard {
     /// contribution to `before` is empty either way.
     pub(super) fn from_expansion(
         profile: &ResolvedFsProfile,
-        expanded: &GlobMatches<'_>,
+        expanded: &Matches<'_>,
     ) -> Option<Self> {
         let rules = post_run_deny_rules(profile);
         if rules.is_empty() {

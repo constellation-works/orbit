@@ -67,3 +67,6 @@ wildcards = "allow"
 # permitted; an unknown source fails closed.
 unknown-registry = "deny"
 unknown-git = "deny"
+# This draft only: the sandbox crate is pinned to a commit until its release is
+# published. Remove it with the git revision in Cargo.toml.
+allow-git = ["https://github.com/constellation-works/satellites"]
