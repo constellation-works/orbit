@@ -104,6 +104,37 @@ Preview any destructive command first, then confirm it with the same `qa …` wr
 - **Pass an explicit path to `mktemp`:** Giving `mktemp -d` the full `.orbit/tmp/...` template keeps an inherited `TMPDIR` from redirecting scratch files elsewhere.
 - **Boundary rules on `--root`:** `--root` resolves before discovery, so `qa` uses `$QA_REPO/.orbit` from any directory. `QA_REPO` and `QA_CWD` Git repos stop linked-worktree and uninitialized walks. `RequireInitialized` in [`resolve.rs`](../../crates/orbit-runtime/src/base/path/resolve.rs) still walks past a Git boundary, so un-wrapped commands could reach the checkout's `.orbit/`.
 
+### Check dashboard decision cards
+
+Three gates apply when checking a decision card in the scratch workspace above:
+
+1. **Raising a request requires an identified filer.** `qa decision raise` is refused because `qa` clears identity variables with `env -i` (the CLI has no `model` flag). Set `ORBIT_AGENT_NAME` (or `ORBIT_AGENT_MODEL`) to a canonical agent family inside the cleared environment, and target a human-crew task:
+
+```bash
+qa config set --global crews.qa-human.kind human
+TASK_ID="$(env -i PATH=/usr/bin:/bin HOME="$QA_HOME" ORBIT_AGENT_NAME=claude "$ORBIT_BIN" \
+  --root "$QA_REPO/.orbit" task add --title "Check decision card" \
+  --complexity low --crew qa-human --status backlog --json | jq -r '.id')"
+env -i PATH=/usr/bin:/bin HOME="$QA_HOME" ORBIT_AGENT_NAME=claude "$ORBIT_BIN" \
+  --root "$QA_REPO/.orbit" decision raise --task "$TASK_ID" \
+  --question "Proceed?" \
+  --options '[{"label":"Yes","consequence":"Proceeds.","recommended":true},{"label":"No","consequence":"Stops."}]' \
+  --json
+```
+
+   Running the same `decision raise` command without `ORBIT_AGENT_NAME` (or `ORBIT_AGENT_MODEL`) is still refused for lacking an identified filer.
+
+2. **Browser writes require enrolment.** An unenrolled write to the scratch dashboard returns `403 press_token_required`. `qa web open` fails because `web open` accepts `--root` only with `--host`, and before the first server start it fails with `this host has no press key yet`. After `qa web serve` has started on `<port>` (from the `Dashboard listening on http://127.0.0.1:<port>` line, or `$QA_PORT` in the scripted helper below), run `web open` from `$QA_REPO` with the scratch `HOME` and **without `--root`** to print the ticket URL:
+
+```bash
+cd "$QA_REPO"
+env -i PATH=/usr/bin:/bin HOME="$QA_HOME" "$ORBIT_BIN" web open --no-open --port "$QA_PORT"
+```
+
+   Always pass `HOME="$QA_HOME"`, never your real `HOME`: the press key belongs to `$HOME/.orbit/run`.
+
+3. **Applying an operator answer is refused from a confined lane.** Submitting an answer from a confined agent lane fails with `caller_not_allowed` (`Answer this decision from an unconfined operator session.`). Either apply the answer from an unconfined operator session, or have the QA script inject the answer response and report it as simulated.
+
 ### Clean up after manual QA
 
 Wait for `web serve` to exit before cleaning up. An operator shell deletes `QA_BASE` with `rm -rf -- "${QA_BASE:?}"`, which removes `QA_REPO` and `QA_CWD` too.
