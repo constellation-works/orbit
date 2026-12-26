@@ -239,14 +239,14 @@ pub(crate) use external_merge::{
 };
 pub(crate) use external_merge::{offer_completion_wait, pending_operator_merge};
 pub(crate) use final_recovery::wait::{RecoveryWait, recovery_wait, recovery_wait_in};
-pub(crate) use final_recovery::{
-    FINAL_RECOVERY_COMPLETED_EVENT, FinalRecoveryTaskRevision, TERMINAL_REFUSAL_MARK,
-    apply_classified_final_recovery, recorded_final_recovery, recorded_final_recovery_with,
-};
 #[cfg(not(feature = "test-support"))]
 pub(crate) use final_recovery::{
     FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest, FinalRecoveryRequeueBound,
     apply_final_recovery, final_recovery_revision,
+};
+pub(crate) use final_recovery::{
+    FinalRecoveryTaskRevision, TERMINAL_REFUSAL_MARK, apply_classified_final_recovery,
+    recorded_final_recovery, recorded_final_recovery_with,
 };
 pub(crate) use finding_verification::{
     AnalyzedFinding, InvalidFinding, VerdictWrite, crew_named_by, finding_fingerprint,

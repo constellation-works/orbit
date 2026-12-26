@@ -67,7 +67,7 @@ pub use record::{
 };
 pub use recovery::{
     FINAL_RECOVERY_COMPLETED_EVENT, PilotAdmissionOperatorRecord, PilotAdmissionRecordRefusal,
-    PilotAdmissionVerdict, RecordedFinalRecovery,
+    PilotAdmissionVerdict, RecordedFinalRecovery, paired_final_recovery_entry,
 };
 pub use request::{
     ACCEPT_FINDINGS_ANSWER_ID, ACT_ALLOW_ACTOR, ACT_COUNCIL_ACTOR, ACT_COUNCIL_APPROVE,

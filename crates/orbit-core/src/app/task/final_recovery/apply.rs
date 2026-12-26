@@ -4,7 +4,7 @@
 //! sibling modules.
 
 use orbit_common::OrbitError;
-use orbit_types::task::{Task, TaskHistoryEntry, TaskStatus};
+use orbit_types::task::{FINAL_RECOVERY_COMPLETED_EVENT, Task, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::{FaultAttribution, FinalRecoveryDecision, TransientInfraBlock};
 use serde_json::Value;
 
@@ -21,8 +21,6 @@ use crate::app::task::{
 };
 use crate::runtime::Run;
 use crate::runtime::Stored;
-
-pub(crate) use super::plan::FINAL_RECOVERY_COMPLETED_EVENT;
 
 #[cfg(test)]
 thread_local! {

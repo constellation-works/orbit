@@ -13,7 +13,7 @@ use orbit_store::contract::{
     ClaimInspection, ClaimSettlementEvidence, ClaimSettlementKind, ExecutionClaimPhase,
     LeafRootCause, LeafRunEvidence,
 };
-use orbit_types::task::TaskHistoryEntry;
+use orbit_types::task::{FINAL_RECOVERY_COMPLETED_EVENT, TaskHistoryEntry};
 use orbit_types::workflow::{
     AgentBlocker, BASELINE_RED_HOLD_EVENT, ClaimFailureClass, DeliveryRefusal,
     GIT_OBJECT_LINK_ESCAPE_ERROR_CODE, OrbitBuild, PROVIDER_LIMIT_ERROR_CODE,
@@ -354,10 +354,7 @@ impl SettlementAccounting {
                     && class == Some(ClaimFailureClass::Candidate)
                     && owner_completed_no_diff =>
             {
-                Self::of(
-                    Outcome::CompleteNoDiff,
-                    task::FINAL_RECOVERY_COMPLETED_EVENT,
-                )
+                Self::of(Outcome::CompleteNoDiff, FINAL_RECOVERY_COMPLETED_EVENT)
             }
             _ if settlement.kind == Some(ClaimSettlementKind::Fail)
                 && class == Some(ClaimFailureClass::Candidate)
@@ -591,7 +588,7 @@ fn owner_verified_complete_no_diff(
     });
     history.as_deref().is_some_and(|entries| {
         entries.iter().any(|entry| {
-            entry.event == task::FINAL_RECOVERY_COMPLETED_EVENT
+            entry.event == FINAL_RECOVERY_COMPLETED_EVENT
                 && entry.by == task::SYSTEM_ACTOR_LABEL
                 && entry.transition_run_id() == Some(leaf_run_id)
         })
