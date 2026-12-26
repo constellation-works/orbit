@@ -443,7 +443,7 @@ export function renderRunDetailMeta() {
 function buildWarningsBelowLink(held, count) {
   const there = [held ? "Requests held" : "", count ? `${count} ${count === 1 ? "warning" : "warnings"}` : ""]
     .filter(Boolean).join(" and ");
-  const link = el("button", { class: "failure-id-link run-outcome-below", type: "button", text: `${there}, below the steps` });
+  const link = el("button", { class: "failure-id-link run-outcome-below", type: "button", text: `${there}, below\u00a0the\u00a0steps` });
   link.addEventListener("click", () => {
     const target = $("run-detail-warnings");
     target?.focus({ preventScroll: true });

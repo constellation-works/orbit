@@ -1263,11 +1263,11 @@ export function renderIncidents(payload, ctx = {}, { interactive = false } = {})
   const events = asCount(category.raw_events ?? (payload.raw_events_by_class || {})[incidentClass]);
   const runs = asCount(category.affected_runs ?? (payload.affected_runs_by_class || {})[incidentClass]);
   if (!pending && events > 0) {
-    view.heading.appendChild(el("span", {
-      class: "incident-list-facts",
-      // The space before each dot does not break, so no line starts with one.
-      text: `\u00a0· ${plural(events, "event")}\u00a0· ${plural(runs, "run")}${incidentClass === "diagnostic" ? "\u00a0· excluded from tool rates" : ""}`,
-    }));
+    // A figure keeps its unit, and the space before each dot does not break, so
+    // no line starts with one.
+    const facts = [plural(events, "event"), plural(runs, "run")].map(fact => fact.replace(" ", "\u00a0"));
+    if (incidentClass === "diagnostic") facts.push("excluded from tool rates");
+    view.heading.appendChild(el("span", { class: "incident-list-facts", text: facts.map(fact => `\u00a0· ${fact}`).join("") }));
   }
   for (const button of view.modeButtons) {
     const on = button.dataset.mode === groupMode;
