@@ -176,8 +176,11 @@ function staleReadbackCallout() {
 function renderPanels(payload, body) {
   // replaceChildren detaches without running teardown, so a poll would leave
   // the previous render's clamp spans observed. Release them first.
+  // `requestPanel` keeps the note of a failed read first in the body: a redraw
+  // that dropped it would leave every value reading as current.
+  const note = Array.from(body.children).find((node) => node.dataset.panelStatus);
   teardownNode(body);
-  body.replaceChildren();
+  body.replaceChildren(...(note ? [note] : []));
   const stale = staleReadbackCallout();
   if (stale) body.appendChild(stale);
   const ctx = viewContext(payload);

@@ -516,24 +516,36 @@ function degradedTaskId(entry) {
   return TASK_SUBJECT_KINDS.has(entry.kind) && TASK_ID_PATTERN.test(entry.subject) ? entry.subject : "";
 }
 
-// Entries with the same code and wording collapse into one group, which names
-// the workspaces or hosts and the sources it stands for, so a sentence is said
-// once. Entries about a task list it as affected; any other subject stays part of the group key so
-// each distinct diagnostic remains its own row.
+// One workspace's or host's reads that failed with the same code and wording are
+// one row, and rows that say the same of the same set of reads are one again,
+// so a sentence is said once without claiming a read failed where it did not.
+// Entries about a task list it as affected; any other subject stays part of the
+// key, so each distinct diagnostic remains its own row.
 function groupDegraded(entries) {
-  const groups = new Map();
+  const byScope = new Map();
   for (const entry of entries) {
     const message = degradedMessageText(entry.message);
     const taskId = degradedTaskId(entry);
-    const key = [entry.code, message, taskId ? "" : entry.subject].join("\u0000");
-    let group = groups.get(key);
+    const said = [entry.code, message, taskId ? "" : entry.subject];
+    const key = JSON.stringify([entry.scope, ...said]);
+    let group = byScope.get(key);
     if (!group) {
-      group = { entry, message, scopes: new Set(), tasks: new Set(), kinds: new Set() };
-      groups.set(key, group);
+      group = { entry, message, said, scopes: new Set([entry.scope]), tasks: new Set(), kinds: new Set() };
+      byScope.set(key, group);
     }
-    group.scopes.add(entry.scope);
     if (entry.kind && entry.kind !== "host_unhealthy") group.kinds.add(DEGRADED_KIND_LABELS[entry.kind] || humanizeToken(entry.kind));
     if (taskId) group.tasks.add(taskId);
+  }
+  const groups = new Map();
+  for (const group of byScope.values()) {
+    const key = JSON.stringify([...group.said, [...group.kinds].sort()]);
+    const held = groups.get(key);
+    if (!held) {
+      groups.set(key, group);
+      continue;
+    }
+    for (const scope of group.scopes) held.scopes.add(scope);
+    for (const task of group.tasks) held.tasks.add(task);
   }
   return [...groups.values()];
 }

@@ -134,7 +134,7 @@ Each is one pull request, checked by hand at 360, 390 and 430px, light and dark,
     says in one sentence that this dashboard cannot change hosts).
 15. A failed read says so where it was, and no control is narrow beside a neighbour
     (built: Reliability shows only its note; Settings › Machine keeps the last host
-    readings with their time; a Metrics read that failed is not headed
+    readings with their time, and a redraw keeps the page's note; a Metrics read that failed is not headed
     "unavailable"; Attention's note names workspaces and says a sentence once; the
     narrow controls are 44px wide; an open task's action row stands clear of the
     floating message; Decisions folds its filters as Frictions does).
