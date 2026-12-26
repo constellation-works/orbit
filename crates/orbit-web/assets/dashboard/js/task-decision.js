@@ -624,15 +624,15 @@ function decisionRefusalNode(key, message, context) {
   return node;
 }
 
-// A retained detail keeps its editors. Refresh only a decision card whose
-// options changed, or update its refusal without replacing the controls.
+// Whether a card was built before its request's answer read last changed: a
+// read that finished, failed or was retried since then makes the card stale.
+export function decisionCardStale(task, request, card) {
+  return card.decisionDetailLoad !== decisionDetailLoads.get(decisionDetailKey(task, request.id));
+}
+
+// A retained detail keeps its editors. Update each decision's refusal without
+// replacing its controls; a stale card is rebuilt by refreshDecisionSections.
 export function refreshDecisionAnswerFeedback(wrap, task, context) {
-  for (const request of openDecisions(task).filter(readsDetail)) {
-    const card = wrap.querySelector(`.decision-fields[data-request-id="${CSS.escape(request.id)}"]`);
-    if (card && card.decisionDetailLoad !== decisionDetailLoads.get(decisionDetailKey(task, request.id))) {
-      card.replaceWith(buildDecisionCard(task, request, card.closest(".task-detail"), context));
-    }
-  }
   const identity = taskShared.taskDispatchIdentity(task);
   for (const host of wrap.querySelectorAll("[data-decision-refusal-host]")) {
     const requestId = host.dataset.decisionRefusalHost;

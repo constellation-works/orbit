@@ -18,6 +18,7 @@ import * as taskComments from './task-comments.js';
 import * as taskFields from './task-fields.js';
 import { whyStuckSignature } from './task-why-stuck.js';
 import { decisionAnswerSignature, refreshDecisionAnswerFeedback, retainDecisionNotes, retireClosedDecisionCards } from './task-decision.js';
+import { refreshDecisionSections } from './task-decision-section.js';
 
 // A detail kept for an open draft can refresh its read-only readiness and
 // selector displays without touching the editor holding that draft.
@@ -38,6 +39,7 @@ function refreshDraftDetails(wrap, task, context, readinessTask = task) {
   taskFields.refreshFieldCells(wrap, readinessTask);
   refreshTaskHold(wrap, readinessTask);
   taskReadiness.refreshOperatorRecordFeedback(wrap, task);
+  refreshDecisionSections(wrap, readinessTask, context);
   refreshDecisionAnswerFeedback(wrap, readinessTask, context);
   if (Array.isArray(readinessTask.context_files)) {
     const tabButton = wrap.querySelector(`#${CSS.escape(`detail-${task.id}-tab-context_files`)}`);
