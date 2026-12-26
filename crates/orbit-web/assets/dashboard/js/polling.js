@@ -15,7 +15,7 @@
 
 import { fetchJson, getHostRevision, getWorkspace, getWorkspaceRevision, isAggregateView } from './common.js';
 
-const REFRESH_INTERVAL_MS = 30_000;
+export const REFRESH_INTERVAL_MS = 30_000;
 const MAX_REFRESH_INTERVAL_MS = 5 * 60_000;
 const BACKGROUND_INTERVAL_MS = 60_000;
 const SAFETY_NET_INTERVAL_MS = 3 * 60_000;

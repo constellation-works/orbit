@@ -6,6 +6,8 @@ import { loadFleetSnapshot, paintRailDrainReading, repaintRailDrainFromFleet } f
 import { $, feedback, operationsState, pendingOperations, registerOperationsReset, runLink, selectedWorkspace, workspaceReadOnlyReason } from './operations-shared.js';
 import { taskList, taskState } from './task-shared.js';
 import { configureOperationsDrainControls, autoDrainConcurrencyValue, autoDrainStopButton, autoDrainStopNote, refreshDrainAfterAction, renderAutoDrainStart } from './operations-drain-controls.js';
+import { drainOnPhone, drainPhoneNow, drainPhoneUnanswered, refreshDrainPhoneFacts } from './operations-drain-phone.js';
+import { phoneRows } from './list-row.js';
 import { autoDrainBlocked, autoDrainCapacity, autoDrainCounts, autoDrainIntentNote, autoDrainPhase, autoDrainPlural, autoDrainProviderAuth, autoDrainProviderLimitNote, autoDrainReasons, autoDrainShortRunId, autoDrainThrottleLine, autoDrainTimeLeft, updateDrainIndicators } from './operations-drain-capacity.js';
 
 let announcedDrainState = null;
@@ -208,8 +210,8 @@ function drainTargetText(name, host, role) {
 // The header row keeps every member at full size while it fits (STD-07 R39).
 // A fixed breakpoint cannot tell fitting from overflowing rows, so the row's
 // natural width (title, phase with its word, select at its floor) is measured
-// against the header: first the phase reduces to its dot, then the title goes.
-// The select has already given up its spare width by then.
+// against the header: the title goes, never the state's word. The select has
+// already given up its spare width by then.
 let drainHeadFitWired = false;
 function drainTargetFloorWidth(select) {
   let tail = 0;
@@ -246,9 +248,7 @@ function fitDrainHeader() {
   if (!header || !header.clientWidth) return;
   const style = getComputedStyle(header);
   const room = header.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0);
-  header.classList.remove("drain-head-dot", "drain-head-notitle", "drain-head-tight");
-  if (drainHeadNaturalWidth(header) <= room) return;
-  header.classList.add("drain-head-dot");
+  header.classList.remove("drain-head-notitle", "drain-head-tight");
   if (drainHeadNaturalWidth(header) <= room) return;
   header.classList.add("drain-head-notitle");
   if (drainHeadNaturalWidth(header) > room) header.classList.add("drain-head-tight");
@@ -258,7 +258,13 @@ function wireDrainHeaderFit() {
   const header = document.querySelector("#auto-drain-panel > header");
   if (!header) return;
   drainHeadFitWired = true;
-  new ResizeObserver(fitDrainHeader).observe(header);
+  // The header gains a box when the Drain tab is shown, which is when a phone's
+  // run reads are first wanted.
+  new ResizeObserver(() => {
+    fitDrainHeader();
+    const payload = operationsState.lastAutoDrain;
+    if (payload) refreshDrainPhone(payload, aggregateDrainScopes.get(payload) || null);
+  }).observe(header);
   // The floor is measured in the select's font, so it is taken again once the
   // web font has loaded.
   document.fonts?.ready.then(() => {
@@ -464,19 +470,29 @@ function liveAgentInteger(live, key) {
   return value;
 }
 
+// "1 reviewer", for each kind of live agent there is one of or more.
+function liveAgentWords(payload) {
+  return LIVE_AGENT_FIGURES.map(([key]) => {
+    const value = liveAgentInteger(payload.live_agents, key);
+    return value > 0 ? `${value} ${value === 1 ? key.replace(/s$/, "") : key}` : "";
+  }).filter(Boolean);
+}
+
 // The three live-agent figures, or null when the payload has no complete
 // count object. A missing object leaves the row off; zeros still render.
-function liveAgentStats(live) {
-  const figures = LIVE_AGENT_FIGURES.map(([key, title]) => {
+function liveAgentStats(live, { nonzero = false } = {}) {
+  let figures = LIVE_AGENT_FIGURES.map(([key, title]) => {
     const value = liveAgentInteger(live, key);
     return value === null ? null : { key, title, value };
   });
   if (figures.some(figure => figure === null)) return null;
+  if (nonzero) figures = figures.filter(figure => figure.value > 0);
+  if (!figures.length) return null;
   const stats = el("dl", { class: "drain-window-stats" });
   stats.id = "auto-drain-live";
   for (const figure of figures) {
     const row = el("div", { class: "drain-window-stat", title: figure.title }, [
-      el("dt", { text: figure.key }),
+      el("dt", { text: nonzero && figure.value === 1 ? figure.key.replace(/s$/, "") : figure.key }),
       el("dd", { text: String(figure.value) }),
     ]);
     row.dataset.stat = figure.key;
@@ -494,8 +510,9 @@ function liveAgentStats(live) {
 function autoDrainWindow(payload) {
   const { phase, pulling, capacity } = autoDrainPhase(payload);
   if (pulling || phase === "idle") return null;
-  const stats = liveAgentStats(payload && payload.live_agents);
-  const timeLeft = phase === "draining" ? autoDrainTimeLeft(capacity.ends_at) : "";
+  const phone = drainOnPhone();
+  const stats = liveAgentStats(payload && payload.live_agents, { nonzero: phone });
+  const timeLeft = phase === "draining" && !phone ? autoDrainTimeLeft(capacity.ends_at) : "";
   if (!stats && !timeLeft) return null;
   const row = el("div", { class: "drain-window-summary" }, stats ? [stats] : []);
   if (timeLeft) row.append(el("span", { class: "drain-when", id: "auto-drain-when", text: timeLeft }));
@@ -542,8 +559,11 @@ function autoDrainFoot(payload) {
       title: `Auto-concurrency: ${mode} (${payload.auto_concurrency.source}).`,
     }));
   }
+  const stop = autoDrainStopButton(payload);
+  // With no window and nothing to stop, a phone draws no empty footer band.
+  if (drainOnPhone() && !meta.childElementCount && !stop) return null;
   return el("div", { class: "drain-foot" }, [
-    el("div", { class: "drain-foot-row" }, [meta, autoDrainStopButton(payload)]),
+    el("div", { class: "drain-foot-row" }, [meta, stop]),
     autoDrainStopNote(payload),
   ]);
 }
@@ -731,7 +751,7 @@ function renderUnreachableDrain(payload) {
   body.textContent = "";
   delete body.dataset.drainFollower;
   renderAutoDrainHead(payload);
-  body.append(el("p", { class: "operations-readonly-note", text: "Unreachable. This host stays registered and is checked again later." }));
+  body.append(drainOnPhone() ? drainPhoneNow(payload, null) : el("p", { class: "operations-readonly-note", text: "Unreachable. This host stays registered and is checked again later." }));
   clearStartCard("auto-drain-quick-start");
 }
 
@@ -765,10 +785,13 @@ function renderAutoDrain(payload, generation = drainScopeGeneration) {
   if (scope?.hostName && !isAggregateView()) body.dataset.drainFollower = scope.hostName;
   else delete body.dataset.drainFollower;
   renderAutoDrainHead(payload);
+  const phone = drainOnPhone();
+  const now = phone ? drainPhoneNow(payload, scope) : null;
   const reasons = autoDrainReasons(payload, scope?.refusal);
   const holds = [
-    autoDrainIntentNote(payload),
-    autoDrainThrottleLine(payload.capacity),
+    // A phone's sentence says these, and keeps the rest behind its hint.
+    phone ? null : autoDrainIntentNote(payload),
+    phone ? null : autoDrainThrottleLine(payload.capacity),
     autoDrainProviderLimitNote(payload.provider_limits),
     autoDrainProviderAuth(payload.provider_auth_failures, {
       workspaceId: scope?.workspace?.id || selectedWorkspace()?.id || "",
@@ -780,18 +803,21 @@ function renderAutoDrain(payload, generation = drainScopeGeneration) {
   // A follower scope keeps Start and Stop on the card, disabled, the way All
   // workspaces does. Only the board's own read-only reason replaces the body.
   if (reasons.submit && !isAggregateView() && !scope) {
-    body.append(...[autoDrainWindow(payload), autoDrainForecast(payload), ...holds, autoDrainQueued(payload)].filter(Boolean), el("div", { class: "operations-readonly-note", text: reasons.submit }));
+    body.append(...[now, autoDrainWindow(payload), autoDrainForecast(payload), ...holds, autoDrainQueued(payload)].filter(Boolean), el("div", { class: "operations-readonly-note", text: reasons.submit }));
     retargetDrainLinks(body, scope);
     renderAutoDrainStart(payload, reasons);
     if (focusKey) document.querySelector?.(`[data-drain-focus="${focusKey}"]`)?.focus();
     // Last, so the optional summary's settle moves nothing above it [ORB-31466].
     placeBacklogForecast(body);
     restoreBacklogForecastFocus(body, forecastFocus);
+    refreshDrainPhone(payload, scope);
     return;
   }
   body.append(...[
-    autoDrainWindow(payload),
-    autoDrainCapacity(payload.capacity || {}, autoDrainCounts(payload), autoDrainBlocked(payload).length, { pull: drainCheckout(payload).replica, approvalSummary: autoDrainApprovalSummary(payload) }),
+    now,
+    // On a phone the live agents join the slot bar's words.
+    phone ? null : autoDrainWindow(payload),
+    autoDrainCapacity(payload.capacity || {}, autoDrainCounts(payload), autoDrainBlocked(payload).length, { pull: drainCheckout(payload).replica, approvalSummary: autoDrainApprovalSummary(payload), phone, agents: phone ? liveAgentWords(payload) : [] }),
     ...holds,
     autoDrainForecast(payload),
     autoDrainFoot(payload),
@@ -804,6 +830,22 @@ function renderAutoDrain(payload, generation = drainScopeGeneration) {
   // Last, so the optional summary's settle moves nothing above it [ORB-31466].
   placeBacklogForecast(body);
   restoreBacklogForecastFocus(body, forecastFocus);
+  refreshDrainPhone(payload, scope);
+}
+
+// Since when and the runs in flight land after the card; only their section
+// is drawn again, and keeps the focus it had.
+function refreshDrainPhone(payload, scope) {
+  refreshDrainPhoneFacts(payload, scope, () => {
+    const body = $("auto-drain-body");
+    const old = body?.querySelector(":scope > .drain-now");
+    if (!old || operationsState.lastAutoDrain !== payload) return;
+    const focusKey = old.contains(document.activeElement) ? document.activeElement.dataset.drainFocus : null;
+    const section = drainPhoneNow(payload, scope);
+    old.replaceWith(section);
+    retargetDrainLinks(section, scope);
+    if (focusKey) section.querySelector(`[data-drain-focus="${focusKey}"]`)?.focus();
+  });
 }
 
 function clearStartCard(id) {
@@ -898,6 +940,7 @@ function fetchAndRenderAutoDrain({ detailTaskId = null, forecast = true } = {}) 
         // Retire any retained controls too: a failed connection/readiness
         // refresh cannot leave a write enabled with stale authority.
         retireFailedDrainReadiness();
+        drainPhoneUnanswered($("auto-drain-body"), aggregateDrainHost, aggregateDrainWorkspace);
       }
       throw error;
     });
@@ -942,9 +985,10 @@ function fetchAndRenderAutoDrain({ detailTaskId = null, forecast = true } = {}) 
     if (detailTaskId && visit.isCurrent() && generation === drainScopeGeneration && !boardDrainHost) {
       setDrainReadinessFailure({ id: detailTaskId, workspace_id: workspace.id }, error.message || String(error));
     }
-    if (remembered && generation === drainScopeGeneration && visit.isCurrent()) {
-      retireFailedDrainReadiness();
-    }
+    // Asked before the retire below, which moves the generation on.
+    const current = generation === drainScopeGeneration && visit.isCurrent();
+    if (remembered && current) retireFailedDrainReadiness();
+    if (current) drainPhoneUnanswered($("auto-drain-body"), boardDrainHost, workspace.id);
     throw error;
   });
   // The optional summary paints itself and contains its failures. A slow
@@ -960,6 +1004,10 @@ function fetchAndRenderAutoDrain({ detailTaskId = null, forecast = true } = {}) 
   return readiness.then(() => {});
 }
 
+
+phoneRows.addEventListener("change", () => {
+  if (operationsState.lastAutoDrain) renderAutoDrain(operationsState.lastAutoDrain);
+});
 
 configureOperationsDrainControls({
   scope: payload => aggregateDrainScopes.get(payload) || null,

@@ -111,6 +111,8 @@ Each is one pull request, checked by hand at 360, 390 and 430px, light and dark,
 8. One-row facts for auto-tasks, crews, jobs and errors (built: auto-tasks, the job catalogue,
    routines, errors and crews are two-line rows that open on a tap).
 9. The folded notice (built: each banner row is one button that opens it in place).
+10. The drain page says first how the drain is, then what is in flight (built: the
+    third journey's sentence and run rows lead the Drain card).
 
 ## Task References
 

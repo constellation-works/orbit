@@ -595,6 +595,36 @@ open `#tasks?dock=log`; `#drain/start` opens `#tasks?dock=start`, selecting
 Drain and revealing its existing Start card. There is no separate Drain page,
 composer or page-only admission-pass, recorded-inputs, pull-status or waits panel. The host-resource detail's **Open Tasks dock** link leads to the Tasks dock.
 
+At 760px and below the status card leads with how the drain is [ORB-42034]: one
+sentence (running, idle, stopped or stuck, since when, until when a window runs,
+and why it is not running as wished), then the task runs in flight, one row each
+with the task's title, id and age and a `›` sign; a row opens its run, where the
+step is. The slot bar says its count and the live agents in words, and is drawn
+only with something in flight. The controls follow as on a wide screen. A read
+that does not answer has its own sentence, above the panel's refresh note, and
+never reads as idle. A time on another day carries its date.
+
+The sentence is the phone's only statement of the state: the header draws no phase
+pill, so it keeps the card's title, and the bottom bar shows the slot count or
+nothing while winding down. The intent line and the throttle box are not drawn;
+their words are behind the sentence's hint. Only stuck and no answer are
+coloured.
+
+**Stuck** is only what is certain: the standing drain's breaker open, or a
+window's launcher stopped before it started. An open window where a throttle,
+shutdown or the leaf limit lets nothing start reads "Running ..., but nothing can
+start" with the reason; where no task is ready it reads "Nothing to start" and
+how many wait. Neither is a fault.
+
+The runs in flight and the last drain's end (read only when idle; a pulling host
+runs `workspace_pull_pipeline`) come from `GET /api/job-runs`, with the page's
+own refresh, never more often, and only while the Drain page is on screen. A time
+that is not known is left out. A phone draws no zero count, empty band or missing
+forecast.
+
+Above 760px the narrow side panel drops the card's title before the phase word,
+which stands in its place: a dot alone said the state by colour only.
+
 Both cards project `GET /api/workflows/auto/readiness`. The status header
 carries the phase (Idle, Draining, Winding down, Pull drain or Read-only). The
 live window shows live pilots, recovery agents and reviewers from readiness

@@ -317,6 +317,8 @@ export function placeBacklogForecast(card) {
   const summary = backlogForecastCache.status === "failed" ? backlogForecastFailureSummary()
     : backlogForecastCache.status === "ready" || backlogForecastCache.status === "unavailable" ? backlogForecastCache.summary : null;
   const link = drainBacklogForecastLink(summary);
+  // A phone leaves out a forecast that does not exist.
+  link.dataset.forecast = backlogForecastCache.status;
   // The backlog forecast is always the rail selection's: it was read there, and
   // it links there whichever order it and the card's readiness arrive in. On a
   // card showing a follower host, the line names that owner scope, so the

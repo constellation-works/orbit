@@ -2,6 +2,7 @@ import { AUTO_DRAIN_APPROVE_RULE, drainCheckout } from './drain-start.js';
 import { revealDockStart } from './log-tail.js';
 import { captureWorkspaceVisit, describePullSettlements, el, getHost, infoHint, pinnedInfoHint, postJson, requestJson, reviewLayerText, submissionNoticeLines } from './common.js';
 import { $, autoDrainNumber, feedback, operationsState, pendingOperations, selectedWorkspace } from './operations-shared.js';
+import { phoneRows } from './list-row.js';
 import { autoDrainAdmissionHold, autoDrainCounts, autoDrainLiveWindow, autoDrainPhase, autoDrainReasons } from './operations-drain-capacity.js';
 
 let drainControlCallbacks = null;
@@ -703,7 +704,10 @@ export function renderAutoDrainStart(payload, reasons) {
   wireDrainStartToggle(card);
   const counts = autoDrainCounts(payload);
   const sub = $("auto-drain-quick-start-sub");
-  if (sub) sub.textContent = `${counts.eligible} eligible now · ${counts.waiting} waiting`;
+  // A phone shows no count of nothing.
+  if (sub) sub.textContent = [[counts.eligible, "eligible now"], [counts.waiting, "waiting"]]
+    .filter(([count]) => count > 0 || !phoneRows.matches)
+    .map(([count, word]) => `${count} ${word}`).join(" · ");
   // The duration field, the concurrency field and the Start button are built
   // apart but depend on each other; they meet here.
   const form = {};
