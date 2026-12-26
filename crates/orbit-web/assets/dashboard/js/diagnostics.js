@@ -15,7 +15,7 @@
 // click uses setActiveTab (preserving the ?step= query for run-detail
 // pre-expansion) rather than navigateToRun, so it matches the pre-split behavior.
 
-import { panelCanRender, resetPanel, el, syncNodes, getHostRevision, getWindow, getWorkspace, getWorkspaceRevision, onWorkspaceChange, formatAge, formatDateTime, listItems, bindRunLink, truncate } from './common.js';
+import { panelCanRender, resetPanel, el, syncNodes, getHostRevision, getWindow, getWorkspace, getWorkspaceRevision, onWorkspaceChange, isAggregateView, formatAge, formatDateTime, listItems, bindRunLink, truncate } from './common.js';
 import { renderIncidents } from './incidents.js';
 import { holdRowFocus, listPair, listRow, phoneRows } from './list-row.js';
 
@@ -30,6 +30,7 @@ onWorkspaceChange(() => {
   openErrorMessages.clear();
   errorsPageStart = 0;
   errorsPageScope = "";
+  lastErrorsCtx = null;
 });
 
 // Ordinary errors are paged in the browser. The fetch cap stays a separate
@@ -441,7 +442,7 @@ function errorsCountCompactText(ordinary) {
 }
 
 phoneRows.addEventListener("change", () => {
-  if (!lastErrorsCtx) return;
+  if (!lastErrorsCtx || isAggregateView()) return;
   const sub = lastErrorsCtx.getActiveDiagSubtab ? lastErrorsCtx.getActiveDiagSubtab() : "errors";
   if (sub === "errors") renderDiagnostics(lastErrorsCtx);
 });
