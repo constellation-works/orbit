@@ -20,7 +20,8 @@ const IN_FLIGHT = new Set(["running", "retrying"]);
 const emptyFacts = key => ({ key, readAt: 0, active: null, activeFailed: false, last: undefined });
 let facts = emptyFacts("");
 let flight = null;
-// What the sentence last said, for when the next readiness read does not answer.
+// What the sentence last said, and of which card, for when that card's next
+// readiness read does not answer.
 let lastSaid = null;
 
 registerOperationsReset(() => {
@@ -42,14 +43,20 @@ function when(value) {
 
 const since = value => value ? ` since ${when(value)}` : "";
 
-// Facts belong to one card in one state: a drain that starts, stops or ends
-// takes the times read before it with it.
+// A card is one host's drain of one workspace; the board's own host is "".
+const cardOf = (hostName, workspaceId) => `${hostName || ""}|${workspaceId || ""}`;
+
+// Facts are used only for the card and the state they were read for: another
+// target's runs never show, and a drain that starts, stops or ends takes the
+// times read before it with it.
 function readScope(payload, scope) {
   const visit = captureWorkspaceVisit();
   const workspaceId = scope?.workspace?.id || selectedWorkspace()?.id || "";
   const { phase, live } = autoDrainPhase(payload);
+  const card = cardOf(scope?.hostName, workspaceId);
   return {
-    key: [scope?.hostName || "", workspaceId, visit.revision, phase, live.runId, live.pullRunId].join("|"),
+    card,
+    key: [card, visit.revision, phase, live.runId, live.pullRunId].join("|"),
     isCurrent: () => scope ? scope.isCurrent() : visit.isCurrent(),
     // A scoped card's path already carries its workspace.
     path: (route, query = "") => {
@@ -61,9 +68,9 @@ function readScope(payload, scope) {
 
 // The task runs in flight, deepest first: a wrapper whose child is also listed
 // is the same work said twice.
-function runsInFlight() {
-  if (!facts.active) return null;
-  const rows = facts.active.filter(run => IN_FLIGHT.has(run.state) && run.task_ids?.length && !DRAIN_JOBS.has(run.job_id));
+function runsInFlight(known) {
+  if (!known.active) return null;
+  const rows = known.active.filter(run => IN_FLIGHT.has(run.state) && run.task_ids?.length && !DRAIN_JOBS.has(run.job_id));
   const parents = new Set(rows.map(run => run.parent_run_id).filter(Boolean));
   return rows.filter(run => !parents.has(run.run_id));
 }
@@ -101,13 +108,13 @@ function holdWords(payload, inFlight) {
 }
 
 // The sentence: what state, since when, and why it is not running as wished.
-function stateWords(payload) {
+function stateWords(payload, known) {
   const { capacity, phase, live, pulling } = autoDrainPhase(payload);
   if (phase === "unreachable") {
     return { state: "unknown", text: `No answer from ${payload.host_name || "the host"}, so its drain state is not known.` };
   }
-  const started = id => facts.active?.find(run => run.run_id === id)?.started_at;
-  const inFlight = Boolean(runsInFlight()?.length) || Number(capacity.running_admitted_workers) > 0;
+  const started = id => known.active?.find(run => run.run_id === id)?.started_at;
+  const inFlight = Boolean(runsInFlight(known)?.length) || Number(capacity.running_admitted_workers) > 0;
   const open = (from, until) => {
     const hold = holdWords(payload, inFlight);
     const nothing = hold.stop ? ", but nothing can start" : "";
@@ -135,7 +142,7 @@ function stateWords(payload) {
     const failed = autoDrainPlural(breaker.failed_in_last_hour, "drain");
     return { state: "stuck", text: `Stuck${since(payload.drain_keeper.last_decision?.at)}: the standing drain stopped retrying after ${failed} failed within an hour.` };
   }
-  let text = facts.last === null ? "Idle. No window has run here." : `Idle${since(facts.last)}.`;
+  let text = known.last === null ? "Idle. No window has run here." : `Idle${since(known.last)}.`;
   const intent = payload.drain_intent;
   if (intent?.intent === "paused") text += ` Paused by ${intent.by || "unknown"}${since(intent.at)}.`;
   else if (intent?.intent === "on") text += " Set to stay on, but no window is open.";
@@ -151,8 +158,8 @@ function stateWords(payload) {
 
 // A phone draws no intent line and no throttle box: their words are in the
 // sentence's hint.
-function sentence(payload) {
-  const words = stateWords(payload);
+function sentence(payload, known) {
+  const words = stateWords(payload, known);
   if (words.state === "unknown") return words;
   const more = [words.detail, autoDrainIntentWords(payload)?.detail, autoDrainThrottleWords(payload.capacity)];
   return { ...words, detail: more.filter(Boolean).join("\n") };
@@ -179,21 +186,23 @@ function flightRow(run, workspaceId) {
 
 /// The section at the top of the card.
 export function drainPhoneNow(payload, scope) {
-  const { state, text, detail } = sentence(payload);
-  lastSaid = { state, at: new Date().toISOString() };
+  const read = readScope(payload, scope);
+  const known = facts.key === read.key ? facts : emptyFacts(read.key);
+  const { state, text, detail } = sentence(payload, known);
+  lastSaid = { card: read.card, state, at: new Date().toISOString() };
   const line = el("p", { class: "drain-sentence", text });
   line.dataset.state = state;
   const section = el("div", { class: "drain-now" }, [
     detail ? el("div", { class: "drain-sentence-row" }, [line, infoHint(detail)]) : line,
   ]);
-  const runs = runsInFlight();
+  const runs = runsInFlight(known);
   if (runs?.length) {
     const workspaceId = scope?.workspace?.id || selectedWorkspace()?.id;
     const list = el("div", { class: "drain-flights" }, runs.map(run => flightRow(run, workspaceId)));
     list.setAttribute("role", "group");
     list.setAttribute("aria-label", "Runs in flight");
     section.append(list);
-  } else if (facts.activeFailed) {
+  } else if (known.activeFailed) {
     section.append(el("p", { class: "drain-flight-unread", text: "The runs in flight did not answer." }));
   }
   return section;
@@ -224,25 +233,26 @@ export function refreshDrainPhoneFacts(payload, scope, repaint) {
   if (facts.key !== read.key) facts = emptyFacts(read.key);
   if (flight === read.key || Date.now() - facts.readAt < REFRESH_INTERVAL_MS) return;
   flight = read.key;
-  facts.readAt = Date.now();
+  const mine = facts;
+  mine.readAt = Date.now();
   const active = fetchJson(read.path("/api/job-runs", "state=active&limit=200")).then(page => {
     if (!Array.isArray(page?.items)) throw new Error("no run list");
-    facts.active = page.items;
-    facts.activeFailed = false;
+    mine.active = page.items;
+    mine.activeFailed = false;
   }).catch(error => {
-    facts.active = null;
-    facts.activeFailed = true;
+    mine.active = null;
+    mine.activeFailed = true;
     console.error(error);
   });
   const job = payload.replica === true || drainCheckout(payload).replica ? "workspace_pull_pipeline" : "workspace_auto_pipeline";
   const last = autoDrainPhase(payload).phase !== "idle" ? Promise.resolve() : readLastEnd(read, job).then(end => {
-    facts.last = end;
+    mine.last = end;
   }).catch(error => {
-    facts.last = undefined;
+    mine.last = undefined;
     console.error(error);
   });
   void Promise.all([active, last]).then(() => {
-    if (facts.key === read.key && read.isCurrent()) repaint();
+    if (facts === mine && read.isCurrent()) repaint();
   }).finally(() => {
     if (flight === read.key) flight = null;
   });
@@ -250,9 +260,9 @@ export function refreshDrainPhoneFacts(payload, scope, repaint) {
 
 /// The readiness read did not answer: the sentence says so, and what it last
 /// knew, in place of a state that may have changed.
-export function drainPhoneUnanswered(body) {
+export function drainPhoneUnanswered(body, hostName, workspaceId) {
   if (!drainOnPhone() || !body) return;
-  const known = lastSaid && lastSaid.state !== "unknown"
+  const known = lastSaid && lastSaid.card === cardOf(hostName, workspaceId) && lastSaid.state !== "unknown"
     ? ` At ${when(lastSaid.at)} it was ${lastSaid.state === "idle" ? "idle" : lastSaid.state}.`
     : " Whether it is draining is not known.";
   const line = el("p", { class: "drain-sentence", text: `No answer from Orbit.${known}` });

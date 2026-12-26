@@ -940,7 +940,7 @@ function fetchAndRenderAutoDrain({ detailTaskId = null, forecast = true } = {}) 
         // Retire any retained controls too: a failed connection/readiness
         // refresh cannot leave a write enabled with stale authority.
         retireFailedDrainReadiness();
-        drainPhoneUnanswered($("auto-drain-body"));
+        drainPhoneUnanswered($("auto-drain-body"), aggregateDrainHost, aggregateDrainWorkspace);
       }
       throw error;
     });
@@ -985,10 +985,10 @@ function fetchAndRenderAutoDrain({ detailTaskId = null, forecast = true } = {}) 
     if (detailTaskId && visit.isCurrent() && generation === drainScopeGeneration && !boardDrainHost) {
       setDrainReadinessFailure({ id: detailTaskId, workspace_id: workspace.id }, error.message || String(error));
     }
-    if (remembered && generation === drainScopeGeneration && visit.isCurrent()) {
-      retireFailedDrainReadiness();
-    }
-    if (generation === drainScopeGeneration && visit.isCurrent()) drainPhoneUnanswered($("auto-drain-body"));
+    // Asked before the retire below, which moves the generation on.
+    const current = generation === drainScopeGeneration && visit.isCurrent();
+    if (remembered && current) retireFailedDrainReadiness();
+    if (current) drainPhoneUnanswered($("auto-drain-body"), boardDrainHost, workspace.id);
     throw error;
   });
   // The optional summary paints itself and contains its failures. A slow
